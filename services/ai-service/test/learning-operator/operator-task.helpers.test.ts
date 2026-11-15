@@ -7,6 +7,7 @@ import { OperatorProviderError } from '../../src/agent-core/tools/operator-provi
 import { OwnerDispatchNotStartedError } from '../../src/learning-operator/remote-operator-write.boundary.js';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { stableOwnerCommandId, stableOwnerOperationId } from '../../src/learning-operator/operator-tools.js';
+import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
 
 function backgroundOutbox() {
   let row: any;
@@ -44,6 +45,306 @@ function availableOperatorCatalogTools() {
 }
 
 describe('AI Operator task helpers', () => {
+  it('toggles checkpoint.skills per WP-R4 arm (omitted in B0/Q, preserved in P/PQ and production) while keeping WP-R3 search order across all 4 arms', async () => {
+    const runArm = async (arm?: 'B0' | 'P' | 'Q' | 'PQ') => {
+      const taskId = '11111111-1111-4111-8111-111111111111';
+      const actorId = 'nexedu-canonical-student-free';
+      let currentTask: any = {
+        id: taskId, ownerId: actorId, ownerRole: 'learner', kind: 'GOAL_TO_SKILLS', status: 'RUNNING',
+        taskRevision: 0, leaseToken: 1, workerSlot: 1, writerGeneration: 1,
+        leaseUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 60_000),
+        decisionCount: 0, toolCount: 0, activeUsedMs: 0, segmentStartedAt: new Date(),
+        manifestVersion: 'manifest-v1', policyVersion: 'policy-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1',
+        executionMode: 'OPERATOR', currentOperationId: null,
+        payload: { goal: 'SQL Python GraphQL. T\u1ea1o t\u1eeb \u0111\u00fang m\u1ed9t Skill; t\u00f4i ch\u1ecdn SQL, kh\u00f4ng ch\u1ecdn thay t\u00f4i.', answers: [] },
+        checkpoint: null,
+      };
+      const tasks: any = {
+        policy: { enabled: true, allowApply: false, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1',
+          profileVersion: 'profile-v1', allowedActors: [], maxActiveMs: 120_000, maxCalls: 2, maxTools: 8, maxSlots: 2,
+          provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
+        prisma: { learningOperatorUsageAttempt: { count: vi.fn(async () => 0) }, learningOperatorOperation: { count: vi.fn(async () => 0) } },
+        get: vi.fn(async () => currentTask),
+        updateLease: vi.fn(async (_lease: any, data: any) => {
+          currentTask = { ...currentTask, ...data,
+            decisionCount: data.decisionCount?.increment ? currentTask.decisionCount + data.decisionCount.increment : currentTask.decisionCount,
+            toolCount: data.toolCount?.increment ? currentTask.toolCount + data.toolCount.increment : currentTask.toolCount,
+            taskRevision: data.taskRevision?.increment ? currentTask.taskRevision + data.taskRevision.increment : currentTask.taskRevision };
+          return currentTask;
+        }),
+        recordCapabilityRequest: vi.fn(async () => {}),
+        releaseLease: vi.fn(async (_lease: any, data: any) => { currentTask = { ...currentTask, ...data }; return currentTask; }),
+      };
+      const roadmaps = ['roadmap.graphql', 'roadmap.python', 'roadmap.sql'];
+      const tools: any = {
+        execute: vi.fn(async (ctx: any, call: any) => {
+          if (call.name === 'search_skills') {
+            for (const id of roadmaps) {
+              ctx.observedSkills[`skill.${id}`] = { id: `skill.${id}`, label: id.replace('roadmap.', '').toUpperCase(),
+                priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id } };
+              ctx.observedRefs.push(`ROADMAP:${id}`);
+            }
+            return { status: 'data', data: { results: roadmaps.map(roadmapId => ({ roadmapId })) }, sourceRefs: roadmaps.map(id => `ROADMAP:${id}`) };
+          }
+          if (call.name === 'read_skill') {
+            ctx.readSkills.push(call.args.roadmapId);
+            return { status: 'data', data: { id: call.args.roadmapId, title: call.args.roadmapId }, sourceRefs: [`ROADMAP:${call.args.roadmapId}`] };
+          }
+          if (call.name === 'preview_skills') {
+            const candidateId = 'cand-sql-1';
+            ctx.candidates[candidateId] = { operationId: '22222222-2222-4222-8222-222222222222', proposalRevision: 1,
+              controlEpoch: 1, commandId: '33333333-3333-4333-8333-333333333333', recipe: { mode: 'SKILLS', skills: [] },
+              recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), sourceFingerprint: 'c'.repeat(64),
+              documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64),
+              projection: { title: 'SQL', document: { placements: [] } },
+              publicSources: { roadmapIds: call.args.roadmapIds, itemIds: ['sql'] }, gaps: [] };
+            return { status: 'data', candidateId, sourceRefs: [`ROADMAP:${call.args.roadmapIds[0]}`] };
+          }
+          return { status: 'empty', sourceRefs: [] };
+        }),
+      };
+      let capturedInput: any;
+      const provider: any = {
+        decide: vi.fn(async (input: any) => {
+          capturedInput = input;
+          return { decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'] } } };
+        }),
+      };
+      const boundary: any = { persistProposal: vi.fn(async () => {}), renewWriter: vi.fn(async () => {}), revokeWriter: vi.fn(async () => {}) };
+      const owner: any = {};
+      const runtime: any = arm ? { mode: 'CHECK', manifest: { qualificationArm: arm } } : undefined;
+      const runner = new OperatorRunnerService(tasks, tools, provider, boundary, owner, async () => {}, undefined, runtime);
+      await (runner as any).run({ taskId, ownerId: actorId, userId: actorId, userRole: 'learner', traceId: 'trace-1', leaseToken: 1, workerSlot: 1, writerGeneration: 1, executionMode: 'OPERATOR' });
+      return capturedInput;
+    };
+
+    const prod = await runArm(undefined);
+    const b0 = await runArm('B0');
+    const p = await runArm('P');
+    const q = await runArm('Q');
+    const pq = await runArm('PQ');
+
+    expect(b0.checkpoint.skills).toBeUndefined();
+    expect(q.checkpoint.skills).toBeUndefined();
+    expect(p.checkpoint.skills.map((s: any) => s.roadmapId)).toEqual(['roadmap.graphql', 'roadmap.python', 'roadmap.sql']);
+    expect(pq.checkpoint.skills.map((s: any) => s.roadmapId)).toEqual(['roadmap.graphql', 'roadmap.python', 'roadmap.sql']);
+    expect(prod.checkpoint.skills.map((s: any) => s.roadmapId)).toEqual(['roadmap.graphql', 'roadmap.python', 'roadmap.sql']);
+  });
+
+  it('preserves arm isolation across countTokensBody and generationBody and candidate ordering after resume for B0, P, Q, and PQ', async () => {
+    const registry = new AiProviderRegistry();
+    const runResumedArm = async (arm: 'B0' | 'P' | 'Q' | 'PQ') => {
+      const taskId = '11111111-1111-4111-8111-111111111111';
+      const actorId = 'nexedu-canonical-student-free';
+      const roadmaps = ['roadmap.sql', 'roadmap.python', 'roadmap.graphql'];
+      let currentTask: any = {
+        id: taskId, ownerId: actorId, ownerRole: 'learner', kind: 'GOAL_TO_SKILLS', status: 'RUNNING',
+        taskRevision: 0, leaseToken: 1, workerSlot: 1, writerGeneration: 1,
+        leaseUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 60_000),
+        decisionCount: 0, toolCount: 0, activeUsedMs: 0, segmentStartedAt: new Date(),
+        manifestVersion: 'manifest-v1', policyVersion: 'policy-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1',
+        executionMode: 'OPERATOR', currentOperationId: null,
+        payload: { goal: 'SQL Python GraphQL', messages: [] },
+        checkpoint: null,
+      };
+      const tasks: any = {
+        policy: { enabled: true, allowApply: false, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1',
+          profileVersion: 'profile-v1', allowedActors: [], maxActiveMs: 120_000, maxCalls: 2, maxTools: 8, maxSlots: 2,
+          provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
+        prisma: {
+          learningOperatorUsageAttempt: { count: vi.fn(async () => currentTask.decisionCount) },
+          learningOperatorOperation: { count: vi.fn(async () => 0), create: vi.fn(async ({ data }: any) => data) },
+          $transaction: vi.fn(async (work: any) => work({
+            $queryRaw: vi.fn(async () => []),
+            learningOperatorTask: { findUnique: vi.fn(async () => currentTask), update: vi.fn(async ({ data }: any) => Object.assign(currentTask, data)) },
+            learningOperatorOperation: { create: vi.fn(async ({ data }: any) => data) },
+          })),
+        },
+        get: vi.fn(async () => currentTask),
+        updateLease: vi.fn(async (_lease: any, data: any) => {
+          currentTask = { ...currentTask, ...data,
+            decisionCount: data.decisionCount?.increment ? currentTask.decisionCount + data.decisionCount.increment : currentTask.decisionCount,
+            toolCount: data.toolCount?.increment ? currentTask.toolCount + data.toolCount.increment : currentTask.toolCount,
+            taskRevision: data.taskRevision?.increment ? currentTask.taskRevision + data.taskRevision.increment : currentTask.taskRevision };
+          return currentTask;
+        }),
+        recordCapabilityRequest: vi.fn(async () => {}),
+        releaseLease: vi.fn(async (_lease: any, data: any) => { currentTask = { ...currentTask, ...data }; return currentTask; }),
+      };
+      const tools: any = {
+        execute: vi.fn(async (ctx: any, call: any) => {
+          if (call.name === 'search_skills') {
+            for (const id of roadmaps) {
+              ctx.observedSkills[`skill.${id}`] = { id: `skill.${id}`, label: id.replace('roadmap.', '').toUpperCase(),
+                priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id } };
+              ctx.observedRefs.push(`ROADMAP:${id}`);
+            }
+            return { status: 'data', data: { results: roadmaps.map(roadmapId => ({ roadmapId })) }, sourceRefs: roadmaps.map(id => `ROADMAP:${id}`) };
+          }
+          if (call.name === 'read_skill') {
+            ctx.readSkills.push(call.args.roadmapId);
+            return { status: 'data', data: { id: call.args.roadmapId, title: call.args.roadmapId,
+              summary: `Summary for ${call.args.roadmapId}` }, sourceRefs: [`ROADMAP:${call.args.roadmapId}`] };
+          }
+          if (call.name === 'preview_skills') {
+            const candidateId = 'cand-sql-1';
+            ctx.candidates[candidateId] = { operationId: '22222222-2222-4222-8222-222222222222', proposalRevision: 1,
+              controlEpoch: 1, commandId: '33333333-3333-4333-8333-333333333333', recipe: { mode: 'SKILLS', skills: [] },
+              recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), sourceFingerprint: 'c'.repeat(64),
+              documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64),
+              projection: { title: 'SQL', document: { placements: [] } },
+              publicSources: { roadmapIds: call.args.roadmapIds, itemIds: ['sql'] }, gaps: [] };
+            return { status: 'data', candidateId, sourceRefs: [`ROADMAP:${call.args.roadmapIds[0]}`] };
+          }
+          return { status: 'empty', sourceRefs: [] };
+        }),
+      };
+      const bodies: Array<{ countTokensBody: string; generationBody: string }> = [];
+      let turn = 0;
+      const provider: any = {
+        decide: vi.fn(async (input: any) => {
+          turn++;
+          const prepared = registry.prepare({
+            purpose: 'operator-decision', inputSchema: 'operator.decision.v1', dataPolicy: 'GENERAL',
+            input: { reviewedGoal: input.reviewedGoal, checkpoint: input.checkpoint, toolSchemas: input.toolSchemas,
+              sourceRefs: input.sourceRefs, policyVersion: input.policyVersion },
+            options: { maxOutputTokens: 2_000 },
+          } as any, { model: 'gemini-3.5-flash-lite', policyVersion: 'policy-v1', maxOutputTokens: 2_000,
+            maxPromptBytes: 48_000, maxInputTokens: 1_000_000 } as any, { qualificationArm: arm, maxOutputTokens: 1_000 });
+          bodies.push(prepared);
+          return turn === 1
+            ? { decision: { kind: 'ask', question: 'Bạn chọn Skill nào?' } }
+            : { decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'] } } };
+        }),
+      };
+      const boundary: any = { persistProposal: vi.fn(async () => {}), renewWriter: vi.fn(async () => {}), revokeWriter: vi.fn(async () => {}) };
+      const runner = new OperatorRunnerService(tasks, tools, provider, boundary, { prepare: vi.fn(async () => ({})) } as never,
+        async () => {}, undefined, { mode: 'LIVE', manifest: { qualificationArm: arm } } as any);
+      const lease = { taskId, ownerId: actorId, userId: actorId, userRole: 'learner', traceId: 'trace-1', leaseToken: 1, workerSlot: 1, writerGeneration: 1, executionMode: 'OPERATOR' };
+      await (runner as any).run(lease);
+      expect(currentTask.status).toBe('WAITING_INPUT');
+
+      // Mutate map key insertion order before resume (DB round-trip + alphabetical sort regression check).
+      currentTask.checkpoint = JSON.parse(JSON.stringify(currentTask.checkpoint));
+      currentTask.checkpoint.context.observedSkills = Object.fromEntries(
+        Object.entries(currentTask.checkpoint.context.observedSkills).sort(([a], [b]) => a.localeCompare(b)),
+      );
+      currentTask.payload.messages.push({ id: '44444444-4444-4444-8444-444444444444', role: 'user',
+        text: 'SQL Python GraphQL; ưu tiên SQL', createdAt: new Date().toISOString() });
+      currentTask.leaseToken = 2;
+      currentTask.status = 'RUNNING';
+      await (runner as any).run({ ...lease, leaseToken: 2 });
+      expect(bodies).toHaveLength(2);
+      return bodies[1]!;
+    };
+
+    const [b0, p, q, pq] = await Promise.all([
+      runResumedArm('B0'), runResumedArm('P'), runResumedArm('Q'), runResumedArm('PQ'),
+    ]);
+    const parsePair = (entry: { countTokensBody: string; generationBody: string }) => ({
+      ct: JSON.parse(entry.countTokensBody).generateContentRequest,
+      gen: JSON.parse(entry.generationBody),
+    });
+    const [b0p, pp, qp, pqp] = [b0, p, q, pq].map(parsePair);
+
+    // Same ordering after resume in P and PQ across both CT and GEN bodies:
+    expect(JSON.parse(pp!.gen.contents[0].parts[0].text).checkpoint.skills.map((s: any) => s.roadmapId))
+      .toEqual(['roadmap.sql', 'roadmap.python', 'roadmap.graphql']);
+    expect(JSON.parse(pqp!.ct.contents[0].parts[0].text).checkpoint.skills.map((s: any) => s.roadmapId))
+      .toEqual(['roadmap.sql', 'roadmap.python', 'roadmap.graphql']);
+    expect(JSON.parse(b0p!.gen.contents[0].parts[0].text).checkpoint.skills).toBeUndefined();
+    expect(JSON.parse(qp!.ct.contents[0].parts[0].text).checkpoint.skills).toBeUndefined();
+    // Exact arm isolation on both serialized bodies after resume:
+    expect(b0p!.gen.contents).toEqual(qp!.gen.contents);
+    expect(b0p!.ct.contents).toEqual(qp!.ct.contents);
+    expect(pp!.gen.contents).toEqual(pqp!.gen.contents);
+    expect(pp!.ct.contents).toEqual(pqp!.ct.contents);
+    expect(b0p!.gen.systemInstruction).toEqual(pp!.gen.systemInstruction);
+    expect(qp!.gen.systemInstruction).toEqual(pqp!.gen.systemInstruction);
+    expect(b0p!.gen.systemInstruction).not.toEqual(qp!.gen.systemInstruction);
+    expect(b0p!.gen.generationConfig.maxOutputTokens).toBe(1_000);
+    expect(pqp!.gen.generationConfig.maxOutputTokens).toBe(1_000);
+  });
+
+  it('clears persisted checkpoint.pendingAiRequestId when settled second clarification ask releases PARTIAL WORKFLOW_SELECTION_INCOMPLETE', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const actorId = 'nexedu-canonical-student-free';
+    const roadmaps = ['roadmap.sql', 'roadmap.python', 'roadmap.graphql'];
+    let currentTask: any = {
+      id: taskId, ownerId: actorId, ownerRole: 'learner', kind: 'GOAL_TO_SKILLS', status: 'RUNNING',
+      taskRevision: 0, leaseToken: 1, workerSlot: 1, writerGeneration: 1,
+      leaseUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 60_000),
+      decisionCount: 0, toolCount: 0, activeUsedMs: 0, segmentStartedAt: new Date(),
+      manifestVersion: 'manifest-v1', policyVersion: 'policy-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1',
+      executionMode: 'OPERATOR', currentOperationId: null,
+      payload: { goal: 'SQL Python GraphQL', messages: [] },
+      checkpoint: null,
+    };
+    const tasks: any = {
+      policy: { enabled: true, allowApply: false, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1',
+        profileVersion: 'profile-v1', allowedActors: [], maxActiveMs: 120_000, maxCalls: 2, maxTools: 8, maxSlots: 2,
+        provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
+      prisma: {
+        learningOperatorUsageAttempt: { count: vi.fn(async () => currentTask.decisionCount) },
+        learningOperatorOperation: { count: vi.fn(async () => 0), create: vi.fn(async ({ data }: any) => data) },
+        $transaction: vi.fn(async (work: any) => work({
+          $queryRaw: vi.fn(async () => []),
+          learningOperatorTask: { findUnique: vi.fn(async () => currentTask), update: vi.fn(async ({ data }: any) => Object.assign(currentTask, data)) },
+          learningOperatorOperation: { create: vi.fn(async ({ data }: any) => data) },
+        })),
+      },
+      get: vi.fn(async () => currentTask),
+      updateLease: vi.fn(async (_lease: any, data: any) => {
+        const persisted = data.checkpoint !== undefined ? { ...data, checkpoint: JSON.parse(JSON.stringify(data.checkpoint)) } : data;
+        currentTask = { ...currentTask, ...persisted,
+          decisionCount: data.decisionCount?.increment ? currentTask.decisionCount + data.decisionCount.increment : currentTask.decisionCount,
+          toolCount: data.toolCount?.increment ? currentTask.toolCount + data.toolCount.increment : currentTask.toolCount,
+          taskRevision: data.taskRevision?.increment ? currentTask.taskRevision + data.taskRevision.increment : currentTask.taskRevision };
+        return currentTask;
+      }),
+      recordCapabilityRequest: vi.fn(async () => {}),
+      releaseLease: vi.fn(async (_lease: any, data: any) => { currentTask = { ...currentTask, ...data }; return currentTask; }),
+    };
+    const tools: any = {
+      execute: vi.fn(async (ctx: any, call: any) => {
+        if (call.name === 'search_skills') {
+          for (const id of roadmaps) {
+            ctx.observedSkills[`skill.${id}`] = { id: `skill.${id}`, label: id.replace('roadmap.', '').toUpperCase(),
+              priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id } };
+            ctx.observedRefs.push(`ROADMAP:${id}`);
+          }
+          return { status: 'data', data: { results: roadmaps.map(roadmapId => ({ roadmapId })) }, sourceRefs: roadmaps.map(id => `ROADMAP:${id}`) };
+        }
+        if (call.name === 'read_skill') {
+          ctx.readSkills.push(call.args.roadmapId);
+          return { status: 'data', data: { id: call.args.roadmapId, title: call.args.roadmapId }, sourceRefs: [`ROADMAP:${call.args.roadmapId}`] };
+        }
+        return { status: 'empty', sourceRefs: [] };
+      }),
+    };
+    const provider: any = {
+      decide: vi.fn(async () => ({ decision: { kind: 'ask', question: 'Bạn muốn chọn Skill nào?' } })),
+    };
+    const boundary: any = { persistProposal: vi.fn(async () => {}), renewWriter: vi.fn(async () => {}), revokeWriter: vi.fn(async () => {}) };
+    const runner = new OperatorRunnerService(tasks, tools, provider, boundary, { prepare: vi.fn(async () => ({})) } as never,
+      async () => {}, undefined, { mode: 'LIVE', manifest: { qualificationArm: 'Q' } } as any);
+    const lease = { taskId, ownerId: actorId, userId: actorId, userRole: 'learner', traceId: 'trace-1', leaseToken: 1, workerSlot: 1, writerGeneration: 1, executionMode: 'OPERATOR' };
+    await (runner as any).run(lease);
+    expect(currentTask.status).toBe('WAITING_INPUT');
+    expect(currentTask.checkpoint.pendingAiRequestId).toBeUndefined();
+
+    currentTask.checkpoint = JSON.parse(JSON.stringify(currentTask.checkpoint));
+    currentTask.payload.messages.push({ id: '44444444-4444-4444-8444-444444444444', role: 'user',
+      text: 'SQL Python GraphQL; ưu tiên SQL', createdAt: new Date().toISOString() });
+    currentTask.leaseToken = 2;
+    currentTask.status = 'RUNNING';
+    await (runner as any).run({ ...lease, leaseToken: 2 });
+
+    expect(currentTask.status).toBe('PARTIAL');
+    expect(currentTask.outcome).toEqual({ reason: 'WORKFLOW_SELECTION_INCOMPLETE' });
+    expect(currentTask.checkpoint.pendingAiRequestId).toBeUndefined();
+  });
+
   it('searches named technologies without treating schedule details and JavaScript as Java', () => {
     const vietnameseGoal = 'T\u00f4i m\u1edbi b\u1eaft \u0111\u1ea7u h\u1ecdc SQL/PostgreSQL, 4 gi\u1edd/tu\u1ea7n trong 6 tu\u1ea7n';
     expect(operatorSearchTerms(vietnameseGoal)).toEqual(['SQL', 'PostgreSQL']);
@@ -438,8 +739,12 @@ describe('AI Operator task helpers', () => {
   it('preloads public Skill evidence before selection and carries one clarification into the proposal', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const ownerId = 'learner-1';
-    const roadmapId = 'roadmap.python';
-    const itemId = 'item.python.basics';
+    const roadmapId = 'roadmap.graphql';
+    const itemId = 'item.graphql.basics';
+    const candidateIds = [roadmapId, 'roadmap.python', 'roadmap.sql', 'roadmap.mysql', 'roadmap.postgresql'];
+    const candidateItemIds = [itemId, 'item.python.basics', 'item.sql.basics', 'item.mysql.basics', 'item.postgresql.basics'];
+    const candidateLabels = ['GraphQL', 'Python', 'SQL', 'MySQL', 'PostgreSQL'];
+    const candidateRefs = candidateIds.map(id => `ROADMAP:${id}`);
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const operationId = stableOwnerOperationId(taskId, 1);
     const commandId = stableOwnerCommandId(taskId, 1);
@@ -453,12 +758,12 @@ describe('AI Operator task helpers', () => {
       policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1' };
     const lease = { taskId, ownerId, leaseToken: 1, workerSlot: 1, writerGeneration: 1, executionMode: 'OPERATOR', traceId: 'trace-composed-run' };
     const prepared = { operationId, proposalRevision: 1, controlEpoch: 3, commandId,
-      recipe: { mode: 'SKILLS' as const, commandId, title: 'Python roadmap', skills: [
-        { id: 'skill.python', label: 'Python', priority: 'UNSPECIFIED' as const, catalogRef: { kind: 'ROADMAP' as const, id: roadmapId } },
+      recipe: { mode: 'SKILLS' as const, commandId, title: 'GraphQL roadmap', skills: [
+        { id: 'skill.graphql', label: 'GraphQL', priority: 'UNSPECIFIED' as const, catalogRef: { kind: 'ROADMAP' as const, id: roadmapId } },
       ], sourceFingerprint: 'a'.repeat(64) },
       recipeHash: 'b'.repeat(64), effectiveHash: 'c'.repeat(64), sourceFingerprint: 'a'.repeat(64),
       documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64),
-      projection: { title: 'Python roadmap', document: { title: 'Python roadmap' } },
+      projection: { title: 'GraphQL roadmap', document: { title: 'GraphQL roadmap' } },
       publicSources: { roadmapIds: [roadmapId], itemIds: [itemId] }, gaps: [] };
     const opCreate = vi.fn(async ({ data }: any) => ({ id: data.id, ...data }));
     const tx = { $queryRaw: vi.fn(async () => []), learningOperatorTask: { findUnique: vi.fn(async () => task),
@@ -478,29 +783,53 @@ describe('AI Operator task helpers', () => {
       prisma: { learningOperatorOperation: { count: vi.fn(async () => 0) },
         learningOperatorUsageAttempt: { count: vi.fn(async () => 0) },
         $transaction: vi.fn(async (work: (value: unknown) => unknown) => work(tx as never)) } };
-    const provider = { decide: vi.fn()
-      .mockResolvedValueOnce({ decision: { kind: 'ask', question: 'Which Skill should I prepare?' } })
-      .mockResolvedValueOnce({ decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: [roadmapId] } } }) };
+    const registry = new AiProviderRegistry();
+    const preparedBodies: { countTokensBody: string; generationBody: string }[] = [];
+    const baselineBodies: { countTokensBody: string; generationBody: string }[] = [];
+    const provider = { decide: vi.fn(async (input: any) => {
+      const capabilityInput = { reviewedGoal: input.reviewedGoal, checkpoint: input.checkpoint, toolSchemas: input.toolSchemas,
+        sourceRefs: input.sourceRefs, policyVersion: input.policyVersion };
+      const request = (checkpoint: any) => registry.prepare({ purpose: 'operator-decision', inputSchema: 'operator.decision.v1',
+        dataPolicy: 'GENERAL', input: { ...capabilityInput, checkpoint }, options: { maxOutputTokens: 128 } } as any,
+      { model: 'gemini-3.5-flash-lite', policyVersion: 'policy-v1', maxOutputTokens: 128, maxPromptBytes: 24_000,
+        maxInputTokens: 8_000 } as any);
+      preparedBodies.push(request(input.checkpoint));
+      const { skills: _skills, ...baselineCheckpoint } = input.checkpoint;
+      baselineBodies.push(request(baselineCheckpoint));
+      return preparedBodies.length === 1
+        ? { decision: { kind: 'ask', question: 'Which Skill should I prepare?' } }
+        : { decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: [roadmapId] } } };
+    }) };
     const owner = { prepare: vi.fn(async (request: any) => ({ taskId, operationId, proposalRevision: 1, controlEpoch: 3, commandId,
       recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'c'.repeat(64), sourceFingerprint: request.recipe.sourceFingerprint,
       documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), preview: { kind: 'SKILLS', title: request.recipe.title,
         document: { title: request.recipe.title }, publicSources: { roadmapIds: [roadmapId], itemIds: [itemId] }, impacts: [], gaps: [] } })) };
     const tools = { execute: vi.fn(async (context: any, decision: any, persistOwnerPrepare: (pending: any) => Promise<void>) => {
       if (decision.name === 'search_skills') {
-        context.observedSkills['skill.python'] = { id: 'skill.python', label: 'Python', catalogRef: { kind: 'ROADMAP', id: roadmapId } };
-        context.observedRefs.push(sourceRef);
-        return { status: 'data', data: { results: [{ id: 'skill.python', label: 'Python' }] }, sourceRefs: [sourceRef], truncated: false };
+        for (const [index, id] of candidateIds.entries()) {
+          const label = candidateLabels[index]!;
+          context.observedSkills[`skill.${id}`] = { id: `skill.${id}`, label, catalogRef: { kind: 'ROADMAP', id } };
+          context.observedRefs.push(`ROADMAP:${id}`);
+        }
+        return { status: 'data', data: { results: candidateIds.map((id, index) => ({ id: `skill.${id}`,
+          label: candidateLabels[index], roadmapId: id })) }, sourceRefs: candidateRefs, truncated: false };
       }
       if (decision.name === 'read_skill') {
-        context.readSkills.push(roadmapId);
+        const readRoadmapId = decision.args.roadmapId;
+        const candidateIndex = candidateIds.indexOf(readRoadmapId);
+        const readItemId = candidateItemIds[candidateIndex];
+        context.readSkills.push(readRoadmapId);
         context.observedSkillSnapshots ??= {};
-        context.observedSkillSnapshots[roadmapId] = 'snapshot-v1';
+        context.observedSkillSnapshots[readRoadmapId] = 'snapshot-v1';
         context.observedSkillItems ??= {};
-        context.observedSkillItems[roadmapId] = [itemId];
-        context.observedItems.push(itemId);
-        context.observedRefs.push(`ITEM:${itemId}`);
-        return { status: 'data', data: { roadmapId, items: [{ id: itemId, title: 'Python basics' }] },
-          sourceRefs: [sourceRef, `ITEM:${itemId}`], truncated: false };
+        context.observedSkillItems[readRoadmapId] = [readItemId];
+        context.observedItems.push(readItemId);
+        context.observedRefs.push(`ITEM:${readItemId}`);
+        return { status: 'data', data: { roadmapId: readRoadmapId,
+          title: candidateLabels[candidateIndex], summary: candidateIndex === 0 ? 'firstfact' : `scope-${candidateIndex}`,
+          scope: { audience: 'Backend learners', inScope: [`constraint-${candidateIndex}`], outOfScope: [] },
+          privateNote: 'private-note', items: [{ id: readItemId, title: `${readRoadmapId} basics` }] },
+          sourceRefs: [`ROADMAP:${readRoadmapId}`, `ITEM:${readItemId}`], truncated: false };
       }
       expect(decision).toMatchObject({ name: 'preview_skills', args: { roadmapIds: [roadmapId] } });
       const request = { taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3, recipe: prepared.recipe };
@@ -540,11 +869,25 @@ describe('AI Operator task helpers', () => {
     await runner.runClaimed(lease);
     expect(task.status).toBe('WAITING_INPUT');
     expect(task.checkpoint.question).toBe('Which Skill should I prepare?');
-    expect(task.checkpoint.observations.map((row: any) => row.name)).toEqual(['search_skills', 'read_skill']);
+    expect(task.checkpoint.observations.map((row: any) => row.name)).toEqual(['search_skills', 'read_skill', 'read_skill', 'read_skill']);
     expect(provider.decide).toHaveBeenCalledOnce();
+    for (const { countTokensBody, generationBody } of preparedBodies) {
+      for (const providerBody of [JSON.parse(countTokensBody).generateContentRequest, JSON.parse(generationBody)]) {
+        const prompt = JSON.parse(providerBody.contents[0].parts[0].text);
+        expect(providerBody.systemInstruction.parts[0].text).toContain('reuse answered preferences');
+        expect(prompt.checkpoint.skills.map(({ roadmapId: id }: { roadmapId: string }) => id)).toEqual(candidateIds.slice(0, 3));
+        expect(JSON.stringify(prompt.checkpoint.skills[0])).toContain('firstfact');
+        for (const [index, id] of candidateIds.slice(0, 3).entries()) {
+          expect(JSON.stringify(prompt.checkpoint.skills[index])).toContain(`constraint-${index}`);
+          expect(prompt.checkpoint.skills[index].sourceRefs).toEqual([`ROADMAP:${id}`]);
+        }
+        expect(JSON.stringify(prompt.checkpoint.skills)).not.toContain('private-note');
+        expect(Buffer.byteLength(JSON.stringify(providerBody))).toBeLessThanOrEqual(24_000);
+      }
+    }
     expect(task.checkpoint.workflowSelectionAttempted).toBe(true);
     delete task.checkpoint.workflowClarificationUsed;
-    expect(provider.decide.mock.calls[0]?.[0].toolSchemas.map(({ name }: any) => name)).toEqual(['preview_skills']);
+    expect(provider.decide.mock.calls[0]?.[0].toolSchemas.map(({ name }: any) => name)).toEqual(['preview_skills', 'ask_user']);
     expect(owner.prepare).not.toHaveBeenCalled();
     expect(opCreate).not.toHaveBeenCalled();
 
@@ -573,11 +916,34 @@ describe('AI Operator task helpers', () => {
       '55555555-5555-4555-8555-555555555555', { ...replyInput, requestId: replyId }, 'input'))
       .rejects.toMatchObject({ code: 'INVALID_INPUT' });
 
+    task.checkpoint = JSON.parse(JSON.stringify(task.checkpoint));
+    task.checkpoint.context.observedSkills = Object.fromEntries(Object.entries(task.checkpoint.context.observedSkills)
+      .sort(([left], [right]) => left.localeCompare(right)));
     task.status = 'RUNNING';
     const resumedLease = { ...lease, leaseToken: task.leaseToken };
     await runner.runClaimed(resumedLease);
 
     expect(provider.decide).toHaveBeenCalledTimes(2);
+    expect(preparedBodies).toHaveLength(2);
+    for (let index = 0; index < preparedBodies.length; index++) {
+      for (const key of ['countTokensBody', 'generationBody'] as const) {
+        expect(Buffer.byteLength(preparedBodies[index]![key])).toBeGreaterThan(Buffer.byteLength(baselineBodies[index]![key]));
+      }
+    }
+    for (const providerBody of [JSON.parse(preparedBodies[1]!.countTokensBody).generateContentRequest,
+      JSON.parse(preparedBodies[1]!.generationBody)]) {
+      const prompt = JSON.parse(providerBody.contents[0].parts[0].text);
+      expect(providerBody.systemInstruction.parts[0].text).toContain('reuse answered preferences');
+      expect(prompt.checkpoint.skills.map(({ roadmapId: id }: { roadmapId: string }) => id)).toEqual(candidateIds.slice(0, 3));
+      expect(JSON.stringify(prompt.checkpoint.skills[0])).toContain('firstfact');
+      expect(prompt.checkpoint.skills).toHaveLength(3);
+      for (const [index, id] of candidateIds.slice(0, 3).entries()) {
+        expect(JSON.stringify(prompt.checkpoint.skills[index])).toContain(`constraint-${index}`);
+        expect(prompt.checkpoint.skills[index].sourceRefs).toEqual([`ROADMAP:${id}`]);
+      }
+      expect(JSON.stringify(prompt.checkpoint.skills)).not.toContain('private-note');
+      expect(Buffer.byteLength(JSON.stringify(providerBody))).toBeLessThanOrEqual(24_000);
+    }
     const decisions = provider.decide.mock.calls.map(([input]) => input);
     expect(decisions.map(({ requestId }) => requestId)).toEqual([1, 2]
       .map(decisionNumber => deriveOperatorCapabilityRequestId(taskId, decisionNumber)));
@@ -638,6 +1004,51 @@ describe('AI Operator task helpers', () => {
       outcome: { reason: 'UNAVAILABLE' } }), true);
   });
 
+  it('ends an exhausted clarification with NO_MATCHING_SKILL when the clarified search is empty', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 1, writerGeneration: 1,
+      kind: 'GOAL_TO_SKILLS', status: 'RUNNING', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000),
+      acceptedAt: new Date(), metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: null,
+      controls: { ownerControlEpoch: 1, traceId: 'trace-no-match' }, payload: { goal: 'Learn programming' }, checkpoint: null,
+      decisionCount: 0, toolCount: 0, activeUsedMs: 0, leaseToken: 1, workerSlot: 1,
+      leaseUntil: new Date(Date.now() + 60_000), segmentStartedAt: null,
+      policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1' };
+    const lease = { taskId, ownerId: task.ownerId, leaseToken: 1, workerSlot: 1, writerGeneration: 1,
+      executionMode: 'OPERATOR', traceId: 'trace-no-match' };
+    const policy = { enabled: true, allowApply: false, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1',
+      profileVersion: 'profile-v1', allowedActors: [], maxCalls: 8, maxTools: 12, maxActiveMs: 120_000,
+      provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' } };
+    const tasks = { policy, get: vi.fn(async () => task), updateLease: vi.fn(async (_lease: unknown, patch: Record<string, any>) => {
+      for (const [key, value] of Object.entries(patch)) {
+        if (value && typeof value === 'object' && 'increment' in value) task[key] += value.increment;
+        else task[key] = value;
+      }
+    }), recordCapabilityRequest: vi.fn(async () => undefined),
+    prisma: { learningOperatorOperation: { count: vi.fn(async () => 0) },
+      learningOperatorUsageAttempt: { count: vi.fn(async () => 0) } } };
+    const provider = { decide: vi.fn() };
+    const tools = { execute: vi.fn(async () => ({ status: 'empty', reason: 'NO_MATCHING_SKILL',
+      data: { results: [] }, sourceRefs: [], truncated: false })) };
+    const boundary = { renewWriter: vi.fn().mockResolvedValue(undefined), revokeWriter: vi.fn().mockResolvedValue(undefined) };
+    const runner = new OperatorRunnerService(tasks as never, tools as never, provider as never, boundary as never, {} as never,
+      async () => undefined);
+
+    await runner.runClaimed(lease as never);
+    expect(task.status).toBe('WAITING_INPUT');
+    expect(task.checkpoint.workflowClarificationUsed).toBe(true);
+
+    task.payload.messages.push({ id: '22222222-2222-4222-8222-222222222222', role: 'user', text: 'Scala',
+      createdAt: new Date().toISOString() });
+    task.status = 'RUNNING';
+    task.leaseToken++;
+    await runner.runClaimed({ ...lease, leaseToken: task.leaseToken } as never);
+
+    expect(task.status).toBe('PARTIAL');
+    expect(task.outcome).toEqual({ reason: 'NO_MATCHING_SKILL' });
+    expect(tools.execute.mock.calls.map(([, call]: any[]) => call.name)).toEqual(['search_skills', 'search_skills']);
+    expect(provider.decide).not.toHaveBeenCalled();
+  });
+
   it('recovers a pure read outage for one new read without resetting task budgets', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const unavailableDecision = { kind: 'tool', name: 'search_skills', args: { query: 'SQL', page: 1, limit: 8 } };
@@ -649,6 +1060,8 @@ describe('AI Operator task helpers', () => {
         nextProposalRevision: 1, observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} },
         observations: [{ name: 'search_skills', args: unavailableDecision.args,
           observation: { status: 'unavailable', reason: 'UNAVAILABLE', sourceRefs: [] } }],
+        conversation: [{ question: 'Which technology should I search?', answer: 'SQL' }], workflowSelectionAttempted: true,
+        workflowClarificationUsed: true, reviewedGoal: 'Learn SQL',
         lastAction: serviceBodyHash(unavailableDecision), repeated: 1 },
       expiresAt: new Date(Date.now() + 60_000), workingExpiresAt: new Date(Date.now() + 60_000),
       metadataExpiresAt: new Date(Date.now() + 60_000), policyVersion: 'policy-v1', manifestVersion: 'manifest-v1',
@@ -700,7 +1113,7 @@ describe('AI Operator task helpers', () => {
     expect(tools.execute).toHaveBeenCalledOnce();
     expect(provider.decide).not.toHaveBeenCalled();
     expect(runtimeTasks.updateLease).toHaveBeenCalledWith(lease, expect.objectContaining({ status: 'PARTIAL',
-      outcome: { reason: 'OUTSIDE_SCOPE' } }), true);
+      outcome: { reason: 'NO_MATCHING_SKILL' } }), true);
     expect(task).toMatchObject({ decisionCount: 3, toolCount: 2, activeUsedMs: 5_000 });
 
     for (const [index, mutate] of [

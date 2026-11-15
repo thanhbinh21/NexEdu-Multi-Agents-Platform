@@ -164,4 +164,123 @@ describe('qualification runtime manifest', () => {
     const live = { ...partial, mode: 'LIVE', allowance: { id: 'approved-run-1', maxPhysicalCalls: 2 } };
     expect(parseQualificationManifest(JSON.stringify(live)).resources?.turnIds).toHaveLength(1);
   });
+
+  it('validates WP-R4 pilot envelope, arm selector, free-tier / no-retry / 45m expiry, and fail-closed Owner Apply OFF', () => {
+    const expiresAt = new Date(Date.now() + 45 * 60_000).toISOString();
+    const wpR4 = {
+      version: 1 as const,
+      runId: '11111111-1111-4111-8111-111111111111',
+      actorId: 'nexedu-canonical-student-free',
+      authorizationRef: 'wp-r4-pilot-pending',
+      mode: 'LIVE' as const,
+      scope: 'OPERATOR_ONLY' as const,
+      wpR4Study: true,
+      qualificationArm: 'PQ' as const,
+      usdAccountingBasis: 'ALL_PHASES' as const,
+      freeTierOnly: true,
+      noRetry: true,
+      maxDecisionInputTokens: 5_000,
+      maxDecisionOutputTokens: 1_000,
+      maxCountTokensCalls: 36,
+      maxGenerateCalls: 36,
+      maxWindowMs: 45 * 60_000,
+      expiresAt,
+      pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1' },
+      operatorDialogue: { replies: [{ requestId: '22222222-2222-4222-8222-222222222222', answer: 'SQL' }] },
+      requestIds: {
+        conversationCreate: '33333333-3333-4333-8333-333333333333',
+        companion: ['44444444-4444-4444-8444-444444444444', '55555555-5555-4555-8555-555555555555'] as [string, string],
+        operator: '66666666-6666-4666-8666-666666666666',
+      },
+      resources: { taskId: deriveAgentTaskId('nexedu-canonical-student-free', '66666666-6666-4666-8666-666666666666') },
+      limits: { maxPhysicalCalls: 72, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+      allowance: { id: 'wp-r4-pilot', maxPhysicalCalls: 72, maxInputTokens: 180_000, maxOutputTokens: 36_000, maxUsdMicros: 1_000_000 },
+    };
+
+    const parsed = parseQualificationManifest(JSON.stringify(wpR4));
+    expect((parsed as any).qualificationArm).toBe('PQ');
+
+    const runtime = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(wpR4),
+    });
+    expect(runtime?.budget.providerDispatchAllowed).toBe(true);
+    expect((runtime?.budget.limits as any).maxDecisionInputTokens).toBe(5_000);
+    expect((runtime?.budget.limits as any).maxDecisionOutputTokens).toBe(1_000);
+
+    // Owner Apply, paid fallback, retries, expired window, or >5k/1k/72/180k/36k/$1 fail closed.
+    for (const invalidPatch of [
+      { ownerApply: true },
+      { freeTierOnly: false },
+      { noRetry: false },
+      { maxDecisionInputTokens: 5_001 },
+      { maxDecisionOutputTokens: 1_001 },
+      { maxWindowMs: 45 * 60_000 + 1 },
+      { allowance: { ...wpR4.allowance, maxInputTokens: 180_001 } },
+      { allowance: { ...wpR4.allowance, maxOutputTokens: 36_001 } },
+      { allowance: { ...wpR4.allowance, maxUsdMicros: 1_000_001 } },
+    ]) {
+      expect(() => parseQualificationManifest(JSON.stringify({ ...wpR4, ...invalidPatch })))
+        .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+    }
+
+    const expiredRuntime = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify({ ...wpR4, expiresAt: new Date(Date.now() - 1_000).toISOString() }),
+    });
+    expect(expiredRuntime?.budget.providerDispatchAllowed).toBe(false);
+
+    // Cross-manifest snapshot continuity carries usage and seen phases into child runtimes when wpR4Study is enabled.
+    const carried = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(wpR4),
+      NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON: JSON.stringify({
+        calls: 70,
+        countTokensCalls: 35,
+        generateCalls: 35,
+        inputTokens: 179_500,
+        outputTokens: 35_000,
+        usdMicros: 900_000,
+        reserved: { inputTokens: 0, outputTokens: 0, usdMicros: 0 },
+        seenRequestPhases: ['prior-req:COUNT_TOKENS', 'prior-req:GENERATE'],
+      }),
+    });
+    expect(carried?.budget.physicalCalls).toBe(70);
+    expect(carried?.budget.countTokensCalls).toBe(35);
+    expect(carried?.budget.generateCalls).toBe(35);
+    expect(() => carried?.budget.reserve({ requestId: 'prior-req', purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: 'task-x' } } as any, 'COUNT_TOKENS'))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+
+    // Rejects snapshot outside wpR4Study or malformed snapshot JSON.
+    expect(() => resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'CHECK',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(manifest),
+      NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON: JSON.stringify({
+        calls: 0, countTokensCalls: 0, generateCalls: 0, inputTokens: 0, outputTokens: 0, usdMicros: 0,
+        reserved: { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, seenRequestPhases: [],
+      }),
+    })).toThrow('INVALID_AI_QUALIFICATION_RUNTIME');
+
+    // Enforces windowDeadlineMs carried inside wpR4BudgetSnapshotSchema even if study manifest.expiresAt is further in the future.
+    const pastWindowMs = Date.now() - 500;
+    const windowExpiredRuntime = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify({
+        ...wpR4,
+        expiresAt: new Date(Date.now() + 90 * 60_000).toISOString(),
+      }),
+      NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON: JSON.stringify({
+        calls: 2, countTokensCalls: 1, generateCalls: 1, inputTokens: 100, outputTokens: 20, usdMicros: 0,
+        reserved: { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, seenRequestPhases: [],
+        windowDeadlineMs: pastWindowMs,
+      }),
+    });
+    expect(windowExpiredRuntime?.budget.limits.expiresAtMs).toBe(pastWindowMs);
+    expect(windowExpiredRuntime?.budget.providerDispatchAllowed).toBe(false);
+  });
 });

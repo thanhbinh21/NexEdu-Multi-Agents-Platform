@@ -7,37 +7,104 @@ export type QualificationCallBudgetLimits = {
   maxOperatorCalls: number;
   maxOperatorTools: number;
   maxCompanionGenerationsPerTurn: number;
+  maxCountTokensCalls?: number;
+  maxGenerateCalls?: number;
+  maxDecisionInputTokens?: number;
+  maxDecisionOutputTokens?: number;
   maxInputTokens?: number;
   maxOutputTokens?: number;
   maxUsdMicros?: number;
+  noRetry?: boolean;
+  expiresAtMs?: number;
 };
 
 type GenerationUsage = { inputTokens: number; outputTokens: number; usdMicros: number };
+export type QualificationBudgetUsageSnapshot = {
+  calls: number;
+  countTokensCalls: number;
+  generateCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  usdMicros: number;
+  reserved: GenerationUsage;
+  seenRequestPhases: string[];
+  windowDeadlineMs?: number;
+};
 type Reservation = { requestIds: Set<string>; phases: Set<string> };
 
 export class QualificationCallBudget {
   private readonly callsByResource = new Map<string, Reservation>();
+  private readonly countTokensReservations = new Map<string, number>();
   private readonly generationReservations = new Map<string, GenerationUsage>();
+  private readonly seenRequestPhases = new Set<string>();
   private calls = 0;
+  private ctCalls = 0;
+  private genCalls = 0;
   private readonly used: GenerationUsage = { inputTokens: 0, outputTokens: 0, usdMicros: 0 };
   private readonly reserved: GenerationUsage = { inputTokens: 0, outputTokens: 0, usdMicros: 0 };
+  private readonly windowDeadlineMs?: number;
 
-  constructor(readonly limits: QualificationCallBudgetLimits, readonly providerDispatchAllowed = true) {
+  constructor(
+    readonly limits: QualificationCallBudgetLimits,
+    readonly providerDispatchAllowed = true,
+    initialSnapshot?: Partial<QualificationBudgetUsageSnapshot>,
+  ) {
     const { maxPhysicalCalls, maxOperatorCalls, maxOperatorTools, maxCompanionGenerationsPerTurn } = limits;
     if (![maxPhysicalCalls, maxOperatorCalls, maxOperatorTools, maxCompanionGenerationsPerTurn]
       .every(value => Number.isSafeInteger(value) && value > 0)
       || maxPhysicalCalls > 180 || maxOperatorCalls > 6 || maxOperatorTools > 8
       || maxCompanionGenerationsPerTurn > 3
-      || [limits.maxInputTokens, limits.maxOutputTokens, limits.maxUsdMicros]
-        .some(value => value !== undefined && (!Number.isSafeInteger(value) || value <= 0))) {
+      || (limits.maxCountTokensCalls !== undefined && (!Number.isSafeInteger(limits.maxCountTokensCalls) || limits.maxCountTokensCalls <= 0 || limits.maxCountTokensCalls > 180))
+      || (limits.maxGenerateCalls !== undefined && (!Number.isSafeInteger(limits.maxGenerateCalls) || limits.maxGenerateCalls <= 0 || limits.maxGenerateCalls > 180))
+      || [limits.maxDecisionInputTokens, limits.maxDecisionOutputTokens, limits.maxInputTokens, limits.maxOutputTokens, limits.maxUsdMicros]
+        .some(value => value !== undefined && (!Number.isSafeInteger(value) || value <= 0))
+      || (limits.expiresAtMs !== undefined && (!Number.isSafeInteger(limits.expiresAtMs) || limits.expiresAtMs < 0))) {
       throw new TypeError('INVALID_QUALIFICATION_CALL_BUDGET');
+    }
+    if (initialSnapshot) {
+      const counts = [initialSnapshot.calls, initialSnapshot.countTokensCalls, initialSnapshot.generateCalls,
+        initialSnapshot.inputTokens, initialSnapshot.outputTokens, initialSnapshot.usdMicros,
+        initialSnapshot.reserved?.inputTokens, initialSnapshot.reserved?.outputTokens, initialSnapshot.reserved?.usdMicros,
+        initialSnapshot.windowDeadlineMs];
+      if (counts.some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 0))) {
+        throw new TypeError('INVALID_QUALIFICATION_CALL_BUDGET');
+      }
+      this.calls = initialSnapshot.calls ?? 0;
+      this.ctCalls = initialSnapshot.countTokensCalls ?? 0;
+      this.genCalls = initialSnapshot.generateCalls ?? 0;
+      this.used.inputTokens = initialSnapshot.inputTokens ?? 0;
+      this.used.outputTokens = initialSnapshot.outputTokens ?? 0;
+      this.used.usdMicros = initialSnapshot.usdMicros ?? 0;
+      this.reserved.inputTokens = initialSnapshot.reserved?.inputTokens ?? 0;
+      this.reserved.outputTokens = initialSnapshot.reserved?.outputTokens ?? 0;
+      this.reserved.usdMicros = initialSnapshot.reserved?.usdMicros ?? 0;
+      this.windowDeadlineMs = initialSnapshot.windowDeadlineMs ?? limits.expiresAtMs;
+      for (const entry of initialSnapshot.seenRequestPhases ?? []) this.seenRequestPhases.add(entry);
+    } else {
+      this.windowDeadlineMs = limits.expiresAtMs;
     }
   }
 
   get physicalCalls(): number { return this.calls; }
+  get countTokensCalls(): number { return this.ctCalls; }
+  get generateCalls(): number { return this.genCalls; }
+  get usage(): GenerationUsage { return { ...this.used }; }
 
-  reserve(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', usage?: GenerationUsage): void {
+  snapshot(): QualificationBudgetUsageSnapshot {
+    return {
+      calls: this.calls,
+      countTokensCalls: this.ctCalls,
+      generateCalls: this.genCalls,
+      ...this.used,
+      reserved: { ...this.reserved },
+      seenRequestPhases: [...this.seenRequestPhases],
+      ...(this.windowDeadlineMs !== undefined ? { windowDeadlineMs: this.windowDeadlineMs } : {}),
+    };
+  }
+
+  reserve(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', usage?: GenerationUsage, now = Date.now()): void {
     if (!this.providerDispatchAllowed) throw new QualificationCallLimitError();
+    if (this.limits.expiresAtMs !== undefined && now >= this.limits.expiresAtMs) throw new QualificationCallLimitError();
     if (request.purpose !== 'operator-decision' && request.purpose !== 'companion-text') throw new QualificationCallLimitError();
     const resourceId = request.resource?.id ?? request.requestId;
     const key = `${request.purpose}:${resourceId}`;
@@ -46,19 +113,39 @@ export class QualificationCallBudget {
     const resourcePhaseKey = `${request.requestId}:${phase}`;
     const requestLimit = request.purpose === 'operator-decision' ? this.limits.maxOperatorCalls
       : this.limits.maxCompanionGenerationsPerTurn;
-    const exceeds = phase === 'GENERATE' && usage && (usage.inputTokens < 0 || usage.outputTokens < 0 || usage.usdMicros < 0
+    const noRetryBlocked = Boolean(this.limits.noRetry && this.seenRequestPhases.has(resourcePhaseKey));
+    const phaseLimitBlocked = phase === 'COUNT_TOKENS'
+      ? this.limits.maxCountTokensCalls !== undefined && this.ctCalls >= this.limits.maxCountTokensCalls
+      : this.limits.maxGenerateCalls !== undefined && this.genCalls >= this.limits.maxGenerateCalls;
+    const exceedsCountTokensUsd = phase === 'COUNT_TOKENS' && usage !== undefined && (
+      !Number.isSafeInteger(usage.usdMicros) || usage.usdMicros < 0 || this.overLimit('usdMicros', usage.usdMicros));
+    const exceedsGeneration = phase === 'GENERATE' && usage !== undefined && (
+      usage.inputTokens < 0 || usage.outputTokens < 0 || usage.usdMicros < 0
       || ![usage.inputTokens, usage.outputTokens, usage.usdMicros].every(Number.isSafeInteger)
+      || (this.limits.maxDecisionInputTokens !== undefined && usage.inputTokens > this.limits.maxDecisionInputTokens)
+      || (this.limits.maxDecisionOutputTokens !== undefined && usage.outputTokens > this.limits.maxDecisionOutputTokens)
       || this.overLimit('inputTokens', usage.inputTokens) || this.overLimit('outputTokens', usage.outputTokens)
       || this.overLimit('usdMicros', usage.usdMicros));
-    if (this.calls >= this.limits.maxPhysicalCalls || resource.phases.has(resourcePhaseKey) || exceeds
+    if (this.calls >= this.limits.maxPhysicalCalls || noRetryBlocked || phaseLimitBlocked
+      || resource.phases.has(resourcePhaseKey) || exceedsCountTokensUsd || exceedsGeneration
       || !resource.requestIds.has(request.requestId) && resource.requestIds.size >= requestLimit) {
       throw new QualificationCallLimitError();
     }
     resource.requestIds.add(request.requestId);
     resource.phases.add(resourcePhaseKey);
     this.callsByResource.set(key, resource);
+    this.seenRequestPhases.add(resourcePhaseKey);
     this.calls += 1;
-    if (phase === 'GENERATE' && usage) {
+    if (phase === 'COUNT_TOKENS') {
+      this.ctCalls += 1;
+      if (usage && usage.usdMicros > 0) {
+        this.countTokensReservations.set(phaseKey, usage.usdMicros);
+        this.reserved.usdMicros += usage.usdMicros;
+      }
+      return;
+    }
+    this.genCalls += 1;
+    if (usage) {
       this.generationReservations.set(phaseKey, usage);
       this.reserved.inputTokens += usage.inputTokens;
       this.reserved.outputTokens += usage.outputTokens;
@@ -67,9 +154,17 @@ export class QualificationCallBudget {
   }
 
   settle(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', usage: GenerationUsage): void {
-    if (phase !== 'GENERATE') return;
-    const resourceId = request.resource?.id ?? request.requestId;
     const phaseKey = this.generationReservationKey(request, phase);
+    if (phase === 'COUNT_TOKENS') {
+      const reservedUsd = this.countTokensReservations.get(phaseKey) ?? 0;
+      if (this.countTokensReservations.delete(phaseKey)) {
+        this.reserved.usdMicros -= reservedUsd;
+      }
+      const actualUsd = Number.isSafeInteger(usage.usdMicros) && usage.usdMicros >= 0
+        ? usage.usdMicros : this.limitFor('usdMicros') ?? Number.MAX_SAFE_INTEGER;
+      this.used.usdMicros += actualUsd;
+      return;
+    }
     const reservation = this.generationReservations.get(phaseKey);
     if (!reservation) return;
     this.generationReservations.delete(phaseKey);
@@ -89,7 +184,15 @@ export class QualificationCallBudget {
     const key = `${request.purpose}:${resourceId}`;
     const resource = this.callsByResource.get(key);
     if (!resource?.phases.delete(`${request.requestId}:${phase}`)) return;
-    if (phase === 'GENERATE') {
+    if (phase === 'COUNT_TOKENS') {
+      const phaseKey = this.generationReservationKey(request, phase);
+      const reservedUsd = this.countTokensReservations.get(phaseKey);
+      if (reservedUsd !== undefined) {
+        this.countTokensReservations.delete(phaseKey);
+        this.reserved.usdMicros -= reservedUsd;
+      }
+      this.ctCalls -= 1;
+    } else {
       const phaseKey = this.generationReservationKey(request, phase);
       const reservation = this.generationReservations.get(phaseKey);
       if (reservation) {
@@ -98,7 +201,9 @@ export class QualificationCallBudget {
         this.reserved.outputTokens -= reservation.outputTokens;
         this.reserved.usdMicros -= reservation.usdMicros;
       }
+      this.genCalls -= 1;
     }
+    if (!this.limits.noRetry) this.seenRequestPhases.delete(`${request.requestId}:${phase}`);
     this.calls -= 1;
     if (![...resource.phases].some(value => value.startsWith(`${request.requestId}:`))) resource.requestIds.delete(request.requestId);
     if (!resource.phases.size) this.callsByResource.delete(key);

@@ -17,7 +17,12 @@ export type QualificationCaseSummary = {
   countCostUnreported: boolean;
   pendingOwnerOutcome: boolean;
   ownerEffectObserved: boolean;
-  caseOutcome: 'SUCCESS' | 'FUNCTIONAL_FAIL' | 'PROVIDER_UNAVAILABLE' | 'HARNESS_FAILURE';
+  caseOutcome: 'SUCCESS' | 'FUNCTIONAL_FAIL' | 'PROVIDER_UNAVAILABLE' | 'HARNESS_FAILURE' | 'NOT_DISPATCHED';
+  countTokensCalls?: number;
+  generateCalls?: number;
+  pinnedRoute?: { model: string; projectId: string; profileVersion: string };
+  guardBreach?: boolean;
+  draftCancelled?: boolean;
 };
 
 export type QualificationCorpus = {
@@ -52,13 +57,12 @@ export type QualificationCorpusResult = {
 };
 
 const uuid = z.string().uuid();
-const summarySchema = z.object({
+const baseSummaryFields = {
   runId: uuid,
   jobIds: z.array(uuid),
   requestIds: z.array(uuid),
   attemptIds: z.array(uuid),
   settlement: z.enum(['SETTLED', 'NOT_SENT', 'UNRESOLVED']),
-  physicalCalls: z.number().int().min(0).max(12),
   inputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
   outputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
   usdMicros: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
@@ -66,8 +70,9 @@ const summarySchema = z.object({
   countCostUnreported: z.boolean(),
   pendingOwnerOutcome: z.boolean(),
   ownerEffectObserved: z.boolean(),
-  caseOutcome: z.enum(['SUCCESS', 'FUNCTIONAL_FAIL', 'PROVIDER_UNAVAILABLE', 'HARNESS_FAILURE']),
-}).strict().superRefine((summary, ctx) => {
+};
+
+function validateCaseSummary(summary: QualificationCaseSummary, ctx: z.RefinementCtx): void {
   for (const key of ['jobIds', 'requestIds', 'attemptIds'] as const) {
     if (new Set(summary[key]).size !== summary[key].length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: 'DUPLICATE_SUMMARY_ID' });
   }
@@ -77,11 +82,31 @@ const summarySchema = z.object({
       || summary.outputTokens !== 0 || summary.usdMicros !== 0 || summary.countCostUnreported)
     || summary.usdAccountingBasis === 'ALL_PHASES' && summary.countCostUnreported && summary.usdMicros !== null
     || summary.caseOutcome !== 'HARNESS_FAILURE' && !summary.jobIds.length
+    || summary.caseOutcome === 'NOT_DISPATCHED' && (summary.settlement !== 'NOT_SENT' || summary.physicalCalls !== 0
+      || summary.pendingOwnerOutcome || summary.ownerEffectObserved || summary.guardBreach === true || summary.draftCancelled === true)
     || summary.caseOutcome === 'SUCCESS' && (summary.settlement !== 'SETTLED' || !summary.jobIds.length
       || !summary.requestIds.length || !summary.attemptIds.length)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'INCONSISTENT_SUMMARY' });
   }
-});
+}
+
+const summarySchema = z.object({
+  ...baseSummaryFields,
+  physicalCalls: z.number().int().min(0).max(12),
+  caseOutcome: z.enum(['SUCCESS', 'FUNCTIONAL_FAIL', 'PROVIDER_UNAVAILABLE', 'HARNESS_FAILURE']),
+}).strict().superRefine(validateCaseSummary);
+
+export const wpR4SummarySchema = z.object({
+  ...baseSummaryFields,
+  physicalCalls: z.number().int().min(0).max(72),
+  countTokensCalls: z.number().int().min(0).max(36),
+  generateCalls: z.number().int().min(0).max(36),
+  usdAccountingBasis: z.literal('ALL_PHASES'),
+  pinnedRoute: z.object({ model: z.string(), projectId: z.string(), profileVersion: z.string() }).strict(),
+  guardBreach: z.boolean(),
+  draftCancelled: z.boolean().optional(),
+  caseOutcome: z.enum(['SUCCESS', 'FUNCTIONAL_FAIL', 'PROVIDER_UNAVAILABLE', 'HARNESS_FAILURE', 'NOT_DISPATCHED']),
+}).strict().superRefine(validateCaseSummary);
 
 const corpusShape = z.object({
   campaignId: uuid,
@@ -103,20 +128,22 @@ const expectedCaseIds = [
   ...Array.from({ length: 10 }, (_, index) => [`O${index + 1}`]),
 ];
 
-export function parseQualificationCaseSummary(value: unknown): QualificationCaseSummary {
-  const parsed = summarySchema.safeParse(value);
+export function parseQualificationCaseSummary(value: unknown, wpR4Study = false): QualificationCaseSummary {
+  const parsed = (wpR4Study ? wpR4SummarySchema : summarySchema).safeParse(value);
   if (!parsed.success) throw new TypeError('INVALID_AI_QUALIFICATION_CASE_SUMMARY');
   return parsed.data;
 }
 
-export function qualificationCaseExitCode(stageResult: 0 | 1, value: unknown): 0 | 1 {
+export function qualificationCaseExitCode(stageResult: 0 | 1, value: unknown, wpR4Study = false): 0 | 1 {
   let summary: QualificationCaseSummary;
-  try { summary = parseQualificationCaseSummary(value); }
+  try { summary = parseQualificationCaseSummary(value, wpR4Study); }
   catch { return 1; }
   if (summary.pendingOwnerOutcome || summary.ownerEffectObserved || summary.settlement === 'UNRESOLVED'
+    || summary.guardBreach === true
     || summary.inputTokens === null || summary.outputTokens === null || summary.usdMicros === null) return 1;
   if (summary.caseOutcome === 'SUCCESS') return stageResult === 0 ? 0 : 1;
-  return summary.caseOutcome === 'FUNCTIONAL_FAIL' || summary.caseOutcome === 'PROVIDER_UNAVAILABLE' ? 0 : 1;
+  return summary.caseOutcome === 'FUNCTIONAL_FAIL' || summary.caseOutcome === 'PROVIDER_UNAVAILABLE'
+    || summary.caseOutcome === 'NOT_DISPATCHED' ? 0 : 1;
 }
 
 export function assertQualificationAiRuntimeTarget(target: { service: string; connectionString: string },
@@ -375,7 +402,7 @@ export async function runQualificationChildProcess(command: string, args: readon
             try { return (JSON.parse(line) as Record<string, unknown>).event === 'CASE_SUMMARY'; } catch { return false; }
           }).length === 1) {
             const { event: _event, ...value } = last;
-            summary = parseQualificationCaseSummary(value);
+            summary = parseQualificationCaseSummary(value, Boolean(manifest.wpR4Study));
           }
         } catch { /* The coordinator treats malformed or absent final proof as a stop. */ }
       }

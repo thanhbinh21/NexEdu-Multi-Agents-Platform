@@ -227,11 +227,12 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     this.qualificationRunStarted = true;
     try {
       const result = await this.executeCurrentJob(job, row, undefined, true, parentSignal);
-      if (job.kind === 'RUN_OPERATOR' && manifest.operatorDialogue) {
+      if (job.kind === 'RUN_OPERATOR'
+        && (manifest.operatorDialogue || manifest.ownerApply || manifest.draftCancel || manifest.wpR4Study)) {
         const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId } });
         if (!task) throw new Error('QUALIFICATION_RESOURCE_NOT_FOUND');
         let proposalOperationId: string | undefined;
-        if (manifest.operatorDialogue.changedGoal && task.status === 'WAITING_CONFIRMATION') {
+        if (manifest.operatorDialogue?.changedGoal && task.status === 'WAITING_CONFIRMATION') {
           const operation = task.currentOperationId ? await this.prisma.learningOperatorOperation.findUnique({ where: { id: task.currentOperationId } }) : null;
           if (!operation || operation.taskId !== task.id || operation.status !== 'DRAFT') throw new Error('QUALIFICATION_PROPOSAL_NOT_BOUND');
           proposalOperationId = operation.id;
@@ -300,7 +301,8 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
               if (manifest.draftCancel && operation.status === 'DRAFT') pendingOwnerOutcome = true;
               if (task.status === 'WAITING_CONFIRMATION' && operation.status !== 'DRAFT') identityValid = false;
               if (operation.status === 'DRAFT' && task.status !== 'WAITING_CONFIRMATION') identityValid = false;
-              if (task.status === 'CANCELLED' && manifest.draftCancel && operation.status !== 'REJECTED') identityValid = false;
+              if (task.status === 'CANCELLED' && manifest.draftCancel
+                && !['REVOKED', 'REJECTED'].includes(operation.status)) identityValid = false;
             }
           } else if (task.status === 'WAITING_CONFIRMATION') identityValid = false;
           pendingOwnerOutcome ||= ['APPLY_QUEUED', 'VERIFYING', 'UNKNOWN'].includes(task.status);
@@ -355,10 +357,13 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       }
       const uniqueRequestIds = [...new Set(requestIds)];
       if (uniqueRequestIds.length !== requestIds.length) identityValid = false;
+      const wpR4 = Boolean(manifest.wpR4Study);
       const requests = uniqueRequestIds.length ? await this.prisma.aiProviderRequest.findMany({
         where: { callerService: 'ai-service', requestId: { in: uniqueRequestIds } },
-        select: { requestId: true, status: true, attempts: { select: { attemptId: true, phase: true, dispatchState: true,
-          settledAt: true, observedInputTokens: true, observedOutputTokens: true, observedUsdMicros: true } } },
+        select: { requestId: true, status: true, ...(wpR4 ? { model: true, projectId: true, profileVersion: true } : {}),
+          attempts: { select: { attemptId: true, phase: true, dispatchState: true,
+            settledAt: true, observedInputTokens: true, observedOutputTokens: true, observedUsdMicros: true,
+            ...(wpR4 ? { reservedInputTokens: true, reservedOutputTokens: true, outcome: true } : {}) } } },
       }) : [];
       const rows = new Map<string, any>();
       for (const request of requests) {
@@ -420,12 +425,17 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       const providerUnavailable = outcomeReasons.some(reason => ['UNAVAILABLE', 'PROVIDER_RATE_LIMITED', 'PROVIDER_UNAVAILABLE'].includes(reason));
       const targetSuccess = outcomes.length === expectedOutcomeCount && outcomes.every(value => value.status === 'COMPLETED'
         || value.status === 'WAITING_CONFIRMATION' && value.operationStatus === 'DRAFT'
-        || value.status === 'CANCELLED' && manifest.draftCancel && value.operationStatus === 'REJECTED');
+        || value.status === 'CANCELLED' && manifest.draftCancel
+          && ['REVOKED', 'REJECTED'].includes(String(value.operationStatus)));
       const terminalFailure = outcomes.length === expectedOutcomeCount && outcomes.every(value => {
         const terminalStatus = value.status === 'PARTIAL' || value.status === 'FAILED'
           || value.status === 'EXPIRED' || value.status === 'CANCELLED';
-        return terminalStatus && Boolean(value.reason) && value.reason !== 'UNKNOWN_OUTCOME';
+        const wpR4ClarificationCancelled = wpR4 && value.status === 'CANCELLED' && value.operationStatus === undefined;
+        return terminalStatus && (wpR4ClarificationCancelled || Boolean(value.reason) && value.reason !== 'UNKNOWN_OUTCOME');
       });
+      const wpR4DeterministicNoMatch = wpR4 && requestIds.length === 0 && !unresolved
+        && outcomes.length === expectedOutcomeCount
+        && outcomes.every(value => value.status === 'PARTIAL' && value.reason === 'NO_MATCHING_SKILL');
       const executionConcluded = targetSuccess || terminalFailure;
       if (pendingOwnerOutcome || ownerEffectObserved) unresolved = true;
       const physicalCalls = physical.length;
@@ -433,11 +443,43 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       const successPredicates = await Promise.all(jobs.map(job => this.qualificationResultSettled(job, manifest)));
       const caseOutcome: QualificationCaseSummary['caseOutcome'] = settlement === 'UNRESOLVED' || !executionConcluded ? 'HARNESS_FAILURE'
         : targetSuccess && successPredicates.every(Boolean) && settlement === 'SETTLED' ? 'SUCCESS'
-          : terminalFailure && providerUnavailable ? 'PROVIDER_UNAVAILABLE'
-            : terminalFailure ? 'FUNCTIONAL_FAIL' : 'HARNESS_FAILURE';
+          : wpR4DeterministicNoMatch && settlement === 'NOT_SENT' ? 'NOT_DISPATCHED'
+            : terminalFailure && providerUnavailable ? 'PROVIDER_UNAVAILABLE'
+              : terminalFailure ? 'FUNCTIONAL_FAIL' : 'HARNESS_FAILURE';
+      let wpR4Fields: Partial<QualificationCaseSummary> = {};
+      if (wpR4) {
+        const countTokensCalls = countAttempts.length;
+        const generateCalls = tokenAttempts.length;
+        const observedRoutes = requests
+          .filter((req: any) => typeof req.model === 'string' && typeof req.projectId === 'string' && typeof req.profileVersion === 'string')
+          .map((req: any) => ({ model: req.model as string, projectId: req.projectId as string, profileVersion: req.profileVersion as string }));
+        const expectedRoute = manifest.pinnedRoute;
+        const driftedRoute = expectedRoute
+          ? observedRoutes.find(route => route.model !== expectedRoute.model || route.projectId !== expectedRoute.projectId
+            || route.profileVersion !== expectedRoute.profileVersion)
+          : undefined;
+        const pinnedRoute = driftedRoute ?? observedRoutes[0] ?? expectedRoute ?? { model: '', projectId: '', profileVersion: '' };
+        const maxDecIn = manifest.maxDecisionInputTokens ?? 5_000;
+        const maxDecOut = manifest.maxDecisionOutputTokens ?? 1_000;
+        const guardBreach = physicalCalls > manifest.limits.maxPhysicalCalls
+          || (manifest.maxCountTokensCalls !== undefined && countTokensCalls > manifest.maxCountTokensCalls)
+          || (manifest.maxGenerateCalls !== undefined && generateCalls > manifest.maxGenerateCalls)
+          || (manifest.allowance?.maxInputTokens !== undefined && inputTokens !== null && inputTokens > manifest.allowance.maxInputTokens)
+          || (manifest.allowance?.maxOutputTokens !== undefined && outputTokens !== null && outputTokens > manifest.allowance.maxOutputTokens)
+          || (manifest.allowance?.maxUsdMicros !== undefined && usdMicros !== null && usdMicros > manifest.allowance.maxUsdMicros)
+          || attempts.some((attempt: any) => attempt.outcome === 'INPUT_TOKENS_EXCEEDED'
+            || attempt.outcome === 'QUALIFICATION_CALL_LIMIT'
+            || attempt.phase === 'GENERATE' && ((safeCount(attempt.reservedInputTokens) ?? 0) > maxDecIn
+              || (safeCount(attempt.observedInputTokens) ?? 0) > maxDecIn
+              || (safeCount(attempt.reservedOutputTokens) ?? 0) > maxDecOut
+              || (safeCount(attempt.observedOutputTokens) ?? 0) > maxDecOut));
+        const draftCancelled = outcomes.some(value => value.status === 'CANCELLED'
+          && ['REVOKED', 'REJECTED'].includes(String(value.operationStatus)));
+        wpR4Fields = { countTokensCalls, generateCalls, pinnedRoute, guardBreach, ...(draftCancelled ? { draftCancelled: true } : {}) };
+      }
       return { runId: manifest.runId, jobIds, requestIds: uniqueRequestIds, attemptIds, settlement, physicalCalls,
         inputTokens, outputTokens, usdMicros, usdAccountingBasis: basis, countCostUnreported,
-        pendingOwnerOutcome, ownerEffectObserved, caseOutcome };
+        pendingOwnerOutcome, ownerEffectObserved, caseOutcome, ...wpR4Fields };
     } catch {
       throw new Error('QUALIFICATION_SUMMARY_UNAVAILABLE');
     }
@@ -615,24 +657,38 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         if (!operation || operation.status !== 'COMMITTED' || !operation.receiptKey) return false;
       }
       const cancelledDraft = Boolean(task && manifest.draftCancel && task.status === 'CANCELLED'
-        && task.currentOperationId === null && this.qualificationPreparedOperation?.taskId === task.id
+        && this.qualificationPreparedOperation?.taskId === task.id
+        && (task.currentOperationId === null || task.currentOperationId === this.qualificationPreparedOperation.id)
         && progress && progress.taskId === task.id
         && progress.status === 'WAITING_CONFIRMATION'
         && task.decisionCount === progress.decisions
-        && task.backgroundRevision > progress.revision);
+        && task.backgroundRevision >= progress.revision);
       if (cancelledDraft) {
         const operation = await this.prisma.learningOperatorOperation.findUnique({ where: { id: this.qualificationPreparedOperation!.id } });
-        if (!operation || operation.taskId !== task!.id || operation.status !== 'REJECTED') return false;
+        if (!operation || operation.taskId !== task!.id || !['REVOKED', 'REJECTED'].includes(operation.status)) return false;
       }
+      const wpR4ClarificationCancelled = Boolean(manifest.wpR4Study && manifest.draftCancel && task?.status === 'CANCELLED'
+        && task.currentOperationId === null && !this.qualificationPreparedOperation
+        && progress?.taskId === task.id && progress.status === 'WAITING_INPUT'
+        && task.decisionCount === progress.decisions && task.backgroundRevision >= progress.revision);
       const localLimitPartial = task?.status === 'PARTIAL' && task.decisionCount === 1
         && ['QUOTA_EXCEEDED', 'PROVIDER_RATE_LIMITED'].includes(String(outcome?.reason))
         && task.toolCount < manifest.limits.maxOperatorTools && task.activeUsedMs < this.tasks.policy.maxActiveMs
         && task.currentOperationId === null && typeof checkpoint?.pendingAiRequestId !== 'string';
+      const wpR4Partial = Boolean(manifest.wpR4Study && task?.status === 'PARTIAL'
+        && task.currentOperationId === null && typeof checkpoint?.pendingAiRequestId !== 'string'
+        && task.toolCount <= manifest.limits.maxOperatorTools
+        && String(outcome?.reason ?? '') !== 'UNKNOWN_OUTCOME'
+        && (task.decisionCount === 0 && String(outcome?.reason ?? '') === 'NO_MATCHING_SKILL'
+          || task.decisionCount >= 1 && task.decisionCount <= manifest.limits.maxOperatorCalls));
       if (!task || task.ownerId !== manifest.actorId || task.kind !== 'GOAL_TO_SKILLS'
-        || (manifest.operatorDialogue ? task.decisionCount < 1 || task.decisionCount > manifest.limits.maxOperatorCalls
-          || !['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status) && !applied : task.decisionCount !== 1)
+        || (wpR4Partial ? false : (manifest.operatorDialogue ? task.decisionCount < 1 || task.decisionCount > manifest.limits.maxOperatorCalls
+          || !['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)
+            && !applied && !cancelledDraft && !wpR4ClarificationCancelled
+          : task.decisionCount !== 1))
         || task.toolCount > manifest.limits.maxOperatorTools
-        || !['COMPLETED', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status) && !localLimitPartial && !cancelledDraft) return false;
+        || !['COMPLETED', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status) && !localLimitPartial && !cancelledDraft
+          && !wpR4ClarificationCancelled && !wpR4Partial) return false;
       requestIds = Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(job.targetId, index + 1));
     } else {
       const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.targetId }, include: { conversation: true } });

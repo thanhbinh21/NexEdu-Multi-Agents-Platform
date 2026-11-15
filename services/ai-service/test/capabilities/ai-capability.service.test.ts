@@ -1738,4 +1738,299 @@ describe('central AI capability requests', () => {
     expect(result).toMatchObject({ status: 'FAILED', reason: 'UNAVAILABLE' });
     expect(transport.countTokens).not.toHaveBeenCalled();
   });
+
+  it('produces exact arm-isolated countTokensBody and generationBody hashes for B0, P, Q, and PQ and remains inert without qualification runtime', async () => {
+    const registry = new AiProviderRegistry();
+    const actorId = 'nexedu-canonical-student-free';
+    const taskId = randomUUID();
+    const baseProfile = {
+      capability: 'operator-decision' as const, enabled: true, configured: true, provider: 'gemini' as const,
+      model: 'gemini-3.5-flash-lite', projectId: 'project-test', apiKey: 'test-key', routeVersion: 'route-v1',
+      profileVersion: 'part2-gemini-free-v1', termsVersion: 'terms-v1', policyVersion: 'policy-v1',
+      requiredScope: 'ai:operator:use', timeoutMs: 30_000, maxPromptBytes: 48_000, maxSchemaBytes: 16_000,
+      maxInputTokens: 1_000_000, maxOutputTokens: 2_000, freeTier: true,
+      limits: { rpm: 10, tpm: 100_000, rpd: 100 },
+      pricing: { version: 'gemini-free-tier-v1', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n, requestMicros: 0n,
+        actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n, globalDailyUsdMicros: 1_000_000n },
+      disclosure: 'Public catalog disclosure',
+    };
+    const observations = [
+      { name: 'read_skill', args: { roadmapId: 'roadmap.python', page: 1 }, observation: { status: 'data', data: { id: 'roadmap.python', title: 'Python' }, sourceRefs: ['ROADMAP:roadmap.python'] } },
+      { name: 'read_skill', args: { roadmapId: 'roadmap.sql', page: 1 }, observation: { status: 'data', data: { id: 'roadmap.sql', title: 'SQL' }, sourceRefs: ['ROADMAP:roadmap.sql'] } },
+    ];
+    const skills = [
+      { roadmapId: 'roadmap.graphql', title: 'GraphQL', scopeRead: true, facts: { id: 'roadmap.graphql', title: 'GraphQL' }, sourceRefs: ['ROADMAP:roadmap.graphql'] },
+      { roadmapId: 'roadmap.python', title: 'Python', scopeRead: true, facts: { id: 'roadmap.python', title: 'Python' }, sourceRefs: ['ROADMAP:roadmap.python'] },
+      { roadmapId: 'roadmap.sql', title: 'SQL', scopeRead: true, facts: { id: 'roadmap.sql', title: 'SQL' }, sourceRefs: ['ROADMAP:roadmap.sql'] },
+    ];
+
+    const runPrepare = async (arm?: 'B0' | 'P' | 'Q' | 'PQ') => {
+      const store = memoryPrisma();
+      const operatorReqId = randomUUID();
+      store.prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: null });
+      store.prisma.learningOperatorUsageAttempt = { count: vi.fn(async () => 0) };
+      store.prisma.learningOperatorTask.findUnique.mockResolvedValue({
+        id: taskId, ownerId: actorId, kind: 'GOAL_TO_SKILLS', taskRevision: 1, decisionCount: 0, status: 'RUNNING',
+        requestId: operatorReqId, checkpoint: {},
+      });
+      const includeSkills = arm === undefined || arm === 'P' || arm === 'PQ';
+      const reqId = deriveOperatorCapabilityRequestId(taskId, 1);
+      const input = {
+        reviewedGoal: 'SQL Python GraphQL. Tạo từ đúng một Skill; tôi chọn SQL, không chọn thay tôi.',
+        checkpoint: { observations, conversation: [], ...(includeSkills ? { skills } : {}) },
+        toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }, { name: 'ask_user' }],
+        sourceRefs: ['ROADMAP:roadmap.graphql', 'ROADMAP:roadmap.python', 'ROADMAP:roadmap.sql'],
+        policyVersion: 'policy-v1',
+      };
+      const rawRequest = {
+        requestId: reqId, purpose: 'operator-decision' as const,
+        resource: { kind: 'OPERATOR_TASK' as const, id: taskId, revision: 1 },
+        provenance: { source: 'SYSTEM' as const, requestId: reqId, actorId, taskId, traceId: `trace-${arm ?? 'prod'}` },
+        inputHash: serviceBodyHash(input), inputSchema: 'operator.decision.v1' as const,
+        dataPolicy: 'GENERAL' as const,
+        consent: { accepted: true, profileVersion: 'part2-gemini-free-v1', termsVersion: 'terms-v1' },
+        input,
+        options: { maxOutputTokens: 2_000 },
+        deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const preparedBodies: Array<{ countTokensBody: string; generationBody: string; maxOutputTokens: number }> = [];
+      const profiles = {
+        getCapabilityProfile: vi.fn(() => baseProfile),
+        getCapabilityCandidates: vi.fn(() => [baseProfile]),
+        prepare: vi.fn((req: AiCapabilityRequest, prof: any, opts?: any) => {
+          const out = registry.prepare(req, prof, opts);
+          preparedBodies.push(out);
+          return out;
+        }),
+      };
+      const quota = { isAvailable: vi.fn(async () => true), selectProjectIndex: vi.fn(async () => 0),
+        inspectCapacity: vi.fn(async () => ({ available: true as const })) };
+      const transport = { assertReady: vi.fn() };
+      const runtime = arm ? {
+        mode: 'CHECK' as const,
+        manifest: {
+          version: 1 as const, runId: randomUUID(), actorId, mode: 'CHECK' as const, scope: 'OPERATOR_ONLY' as const,
+          qualificationArm: arm, maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000,
+          usdAccountingBasis: 'ALL_PHASES' as const, freeTierOnly: true, noRetry: true, wpR4Study: true,
+          expiresAt: new Date(Date.now() + 45 * 60_000).toISOString(),
+          requestIds: { conversationCreate: randomUUID(), companion: [randomUUID(), randomUUID()] as [string, string], operator: operatorReqId },
+          limits: { maxPhysicalCalls: 4, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+        } as any,
+        budget: new QualificationCallBudget({ maxPhysicalCalls: 4, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1,
+          maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000 }, false),
+      } : undefined;
+      const service = new AiCapabilityService(store.prisma, profiles as any, quota as any, transport as any, () => Date.now(),
+        runtime?.budget, runtime);
+      const prep = await service.prepareCapability('ai-service', rawRequest, ['ai:operator:use'], runtime ? {
+        runId: runtime.manifest.runId, actorId, resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 }, requestId: reqId, mode: 'CHECK',
+      } : undefined);
+      return { prep, body: preparedBodies[0]!, inputHash: rawRequest.inputHash };
+    };
+
+    const prod = await runPrepare(undefined);
+    const b0 = await runPrepare('B0');
+    const p = await runPrepare('P');
+    const q = await runPrepare('Q');
+    const pq = await runPrepare('PQ');
+
+    const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
+    for (const entry of [b0, p, q, pq]) {
+      expect(entry.prep).toMatchObject({ status: 'PREPARED' });
+      expect((entry.prep as any).requestHashes).toEqual({
+        countTokens: sha(entry.body.countTokensBody),
+        generation: sha(entry.body.generationBody),
+      });
+      expect(entry.body.maxOutputTokens).toBe(1_000);
+      expect(JSON.parse(entry.body.generationBody).generationConfig.maxOutputTokens).toBe(1_000);
+      expect(JSON.parse(entry.body.countTokensBody).generateContentRequest.generationConfig.maxOutputTokens).toBe(1_000);
+    }
+
+    // Outside qualification runtime, full policy output cap (2000) and current Q prompt remain untouched.
+    expect(prod.prep.status).toBe('PREPARED');
+    expect(prod.body.maxOutputTokens).toBe(2_000);
+    expect(JSON.parse(prod.body.generationBody).systemInstruction.parts[0].text)
+      .toBe(JSON.parse(pq.body.generationBody).systemInstruction.parts[0].text);
+
+    // Payload inputHash matches declared P treatment boundary cleanly.
+    expect(b0.inputHash).toBe(q.inputHash);
+    expect(p.inputHash).toBe(pq.inputHash);
+    expect(b0.inputHash).not.toBe(p.inputHash);
+
+    // Every arm pair differs in both countTokensBody and generationBody hashes.
+    const hashes = new Set([b0, p, q, pq].map(x => `${sha(x.body.countTokensBody)}:${sha(x.body.generationBody)}`));
+    expect(hashes.size).toBe(4);
+
+    // Compare serialized fields: B0 vs Q differ ONLY by systemInstruction; B0 vs P differ ONLY by checkpoint.skills.
+    const parseBodies = (x: typeof b0) => ({
+      ct: JSON.parse(x.body.countTokensBody).generateContentRequest,
+      gen: JSON.parse(x.body.generationBody),
+    });
+    const [b0p, pp, qp, pqp] = [b0, p, q, pq].map(parseBodies);
+    expect(b0p.gen.contents).toEqual(qp.gen.contents);
+    expect(b0p.ct.contents).toEqual(qp.ct.contents);
+    expect(b0p.gen.systemInstruction).not.toEqual(qp.gen.systemInstruction);
+    expect(pp.gen.contents).toEqual(pqp.gen.contents);
+    expect(pp.ct.contents).toEqual(pqp.ct.contents);
+    expect(b0p.gen.systemInstruction).toEqual(pp.gen.systemInstruction);
+    expect(qp.gen.systemInstruction).toEqual(pqp.gen.systemInstruction);
+    expect(JSON.parse(b0p.gen.contents[0].parts[0].text).checkpoint.skills).toBeUndefined();
+    expect(JSON.parse(pp.gen.contents[0].parts[0].text).checkpoint.skills).toHaveLength(3);
+  });
+
+  it('enforces WP-R4 per-decision 5k/1k caps, free-tier zero paid fallback, route pinning, expiry, and COUNT_TOKENS/GENERATE accounting', async () => {
+    const registry = new AiProviderRegistry();
+    const actorId = 'nexedu-canonical-student-free';
+    const taskId = randomUUID();
+    const operatorReqId = randomUUID();
+
+    const makeHarness = (opts: { counted?: number; freeTier?: boolean | 'missing'; requestMicros?: bigint;
+      tokenMicros?: bigint; model?: string; projectId?: string; expired?: boolean } = {}) => {
+      const store = memoryPrisma();
+      store.prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: null });
+      store.prisma.learningOperatorTask.findUnique.mockResolvedValue({
+        id: taskId, ownerId: actorId, kind: 'GOAL_TO_SKILLS', taskRevision: 1, decisionCount: 0, status: 'RUNNING',
+        requestId: operatorReqId, checkpoint: {},
+      });
+      const tokenMicros = opts.tokenMicros ?? 0n;
+      const baseProfile = {
+        capability: 'operator-decision' as const, enabled: true, configured: true, provider: 'gemini' as const,
+        model: opts.model ?? 'gemini-3.5-flash-lite', projectId: opts.projectId ?? 'project-test', apiKey: 'test-key', routeVersion: 'route-v1',
+        profileVersion: 'part2-gemini-free-v1', termsVersion: 'terms-v1', policyVersion: 'policy-v1',
+        requiredScope: 'ai:operator:use', timeoutMs: 30_000, maxPromptBytes: 48_000, maxSchemaBytes: 16_000,
+        maxInputTokens: 1_000_000, maxOutputTokens: 2_000,
+        ...(opts.freeTier === 'missing' ? {} : { freeTier: opts.freeTier ?? true }),
+        limits: { rpm: 10, tpm: 100_000, rpd: 100 },
+        pricing: { version: 'gemini-free-tier-v1', inputMicrosPerMillion: tokenMicros, outputMicrosPerMillion: tokenMicros,
+          requestMicros: opts.requestMicros ?? 0n, actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n,
+          globalDailyUsdMicros: 1_000_000n },
+        disclosure: 'Public catalog disclosure',
+      };
+      const reqId = deriveOperatorCapabilityRequestId(taskId, 1);
+      const input = {
+        reviewedGoal: 'SQL Python GraphQL. Tạo từ đúng một Skill; tôi chọn SQL, không chọn thay tôi.',
+        checkpoint: { observations: [], conversation: [] },
+        toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }, { name: 'ask_user' }],
+        sourceRefs: ['ROADMAP:roadmap.sql'], policyVersion: 'policy-v1',
+      };
+      const rawRequest = {
+        requestId: reqId, purpose: 'operator-decision' as const,
+        resource: { kind: 'OPERATOR_TASK' as const, id: taskId, revision: 1 },
+        provenance: { source: 'SYSTEM' as const, requestId: reqId, actorId, taskId, traceId: 'trace-r4-live' },
+        inputHash: serviceBodyHash(input), inputSchema: 'operator.decision.v1' as const,
+        dataPolicy: 'GENERAL' as const,
+        consent: { accepted: true, profileVersion: 'part2-gemini-free-v1', termsVersion: 'terms-v1' },
+        input, options: { maxOutputTokens: 2_000 }, deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const budget = new QualificationCallBudget({
+        maxPhysicalCalls: 72, maxCountTokensCalls: 36, maxGenerateCalls: 36,
+        maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1,
+        maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000,
+        maxInputTokens: 180_000, maxOutputTokens: 36_000, maxUsdMicros: 1_000_000,
+        noRetry: true, expiresAtMs: Date.now() + (opts.expired ? -1_000 : 45 * 60_000),
+      }, !opts.expired);
+      const runtime: any = {
+        mode: 'LIVE',
+        manifest: {
+          version: 1, runId: randomUUID(), actorId, mode: 'LIVE', scope: 'OPERATOR_ONLY', wpR4Study: true,
+          qualificationArm: 'Q', usdAccountingBasis: 'ALL_PHASES', freeTierOnly: true, noRetry: true,
+          maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000, maxCountTokensCalls: 36, maxGenerateCalls: 36,
+          maxWindowMs: 45 * 60_000, expiresAt: new Date(Date.now() + (opts.expired ? -1_000 : 45 * 60_000)).toISOString(),
+          pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1' },
+          requestIds: { conversationCreate: randomUUID(), companion: [randomUUID(), randomUUID()], operator: operatorReqId },
+          limits: { maxPhysicalCalls: 72, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+          allowance: { id: 'wp-r4-live', maxPhysicalCalls: 72, maxInputTokens: 180_000, maxOutputTokens: 36_000, maxUsdMicros: 1_000_000 },
+        },
+        budget,
+      };
+      const quota = { isAvailable: vi.fn(async () => true), selectProjectIndex: vi.fn(async () => 0),
+        inspectCapacity: vi.fn(async () => ({ available: true as const })),
+        reserveCall: vi.fn(async () => ({ reserved: true })), recordCooldown: vi.fn(async () => {}) };
+      const transport = {
+        assertReady: vi.fn(),
+        countTokens: vi.fn(async () => opts.counted ?? 950),
+        generate: vi.fn(async () => ({ body: { ok: true }, responseHash: 'f'.repeat(64) })),
+      };
+      const profiles = {
+        getCapabilityProfile: vi.fn(() => baseProfile),
+        getCapabilityCandidates: vi.fn(() => [baseProfile]),
+        prepare: vi.fn((req: AiCapabilityRequest, prof: any, qOpts?: any) => registry.prepare(req, prof, qOpts)),
+        extract: vi.fn(() => ({ result: { decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'] } } },
+          usage: { inputTokens: 820, outputTokens: 140 }, responseHash: 'f'.repeat(64) })),
+      };
+      const service = new AiCapabilityService(store.prisma, profiles as any, quota as any, transport as any, () => Date.now(), budget, runtime);
+      return { service, rawRequest, transport, budget, profiles, store };
+    };
+
+    // 1. Fails closed BEFORE GENERATE when countedTokens (5001) > maxDecisionInputTokens (5000).
+    const overIn = makeHarness({ counted: 5_001 });
+    const overInView = await overIn.service.submitCapability('ai-service', overIn.rawRequest, ['ai:operator:use']);
+    expect(overInView).toMatchObject({ status: 'FAILED', reason: 'POLICY_DENIED' });
+    expect(overIn.transport.countTokens).toHaveBeenCalledOnce();
+    expect(overIn.transport.generate).not.toHaveBeenCalled();
+    expect(overIn.budget.physicalCalls).toBe(1);
+    expect((overIn.budget as any).usage.inputTokens).toBe(0);
+
+    // 2. Rejects paid fallback / non-free-tier route and model drift before any physical call.
+    const paidFallback = makeHarness({ freeTier: false });
+    await expect(paidFallback.service.submitCapability('ai-service', paidFallback.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(paidFallback.transport.countTokens).not.toHaveBeenCalled();
+
+    const paidMicros = makeHarness({ requestMicros: 100n });
+    await expect(paidMicros.service.submitCapability('ai-service', paidMicros.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(paidMicros.transport.countTokens).not.toHaveBeenCalled();
+
+    const drifted = makeHarness({ model: 'gemini-3.8-flash' });
+    await expect(drifted.service.submitCapability('ai-service', drifted.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(drifted.transport.countTokens).not.toHaveBeenCalled();
+
+    const projectDrifted = makeHarness({ projectId: 'project-other' });
+    await expect(projectDrifted.service.submitCapability('ai-service', projectDrifted.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(projectDrifted.transport.countTokens).not.toHaveBeenCalled();
+
+    const missingFreeTier = makeHarness({ freeTier: 'missing' });
+    await expect(missingFreeTier.service.submitCapability('ai-service', missingFreeTier.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(missingFreeTier.transport.countTokens).not.toHaveBeenCalled();
+
+    const paidTokenRate = makeHarness({ tokenMicros: 75_000n });
+    await expect(paidTokenRate.service.submitCapability('ai-service', paidTokenRate.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(paidTokenRate.transport.countTokens).not.toHaveBeenCalled();
+
+    // 3. Real AI_POLICY.operator.budget free-tier accounting rate (1000 micros/1M) passes freeTierOnly and enforces 1000 maxOutputTokens.
+    const realPolicyFree = makeHarness({ counted: 950, tokenMicros: 1_000n });
+    const okView = await realPolicyFree.service.submitCapability('ai-service', realPolicyFree.rawRequest, ['ai:operator:use']);
+    expect(okView.status).toBe('SETTLED');
+    expect(JSON.parse(realPolicyFree.transport.generate.mock.calls[0]![1]).generationConfig.maxOutputTokens).toBe(1_000);
+    expect(realPolicyFree.budget.physicalCalls).toBe(2);
+    expect((realPolicyFree.budget as any).countTokensCalls).toBe(1);
+    expect((realPolicyFree.budget as any).generateCalls).toBe(1);
+    expect((realPolicyFree.budget as any).usage.inputTokens).toBe(820);
+    expect((realPolicyFree.budget as any).usage.outputTokens).toBe(140);
+    expect(realPolicyFree.store.attempts.find(a => a.phase === 'COUNT_TOKENS')?.observedUsdMicros).toBe(0n);
+
+    // 4. Multi-project candidate pool filters to pinnedRoute BEFORE consent/round-robin selection.
+    const multiProject = makeHarness({ counted: 950, tokenMicros: 1_000n });
+    const unpinnedProfile = {
+      ...(multiProject.profiles.getCapabilityProfile() as any),
+      projectId: 'project-other',
+      profileVersion: 'other-profile-v9',
+      termsVersion: 'terms-other',
+    };
+    const pinnedProfile = multiProject.profiles.getCapabilityProfile();
+    multiProject.profiles.getCapabilityCandidates.mockReturnValue([unpinnedProfile, pinnedProfile]);
+    const pinnedView = await multiProject.service.submitCapability('ai-service', multiProject.rawRequest, ['ai:operator:use']);
+    expect(pinnedView.status).toBe('SETTLED');
+
+    // 5. Enforces child budget windowDeadlineMs (expiresAtMs) even when manifest.expiresAt is still in the future.
+    const expiredWindow = makeHarness({ counted: 950, tokenMicros: 1_000n });
+    (expiredWindow.budget as any).limits.expiresAtMs = Date.now() - 100;
+    await expect(expiredWindow.service.submitCapability('ai-service', expiredWindow.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(expiredWindow.transport.countTokens).not.toHaveBeenCalled();
+  });
 });

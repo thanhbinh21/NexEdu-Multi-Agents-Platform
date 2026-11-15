@@ -1,4 +1,5 @@
-import { createReadStream, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { Socket } from 'node:net';
 
 export const QUALIFICATION_STAGES = ['conversation', 'companion:0', 'companion:1', 'operator'] as const;
 export type QualificationStage = typeof QUALIFICATION_STAGES[number] | 'operator:admit' | 'operator:apply' | 'operator:cancel'
@@ -8,7 +9,7 @@ export type QualificationStageResult = { status: 'ADMISSION_REQUIRED' | 'ADMITTE
 
 export function onQualificationParentDisconnect(onDisconnect: () => void, heartbeatTimeoutMs = 2_000): () => void {
   const channel = (process.env.NEXEDU_AI_QUALIFICATION_PARENT_PIPE === '3'
-    ? createReadStream('fd:3', { fd: 3, autoClose: false })
+    ? new Socket({ fd: 3, readable: true, writable: false })
     : (process as NodeJS.Process & { stdio?: Array<NodeJS.ReadWriteStream | null> }).stdio?.[3]) as NodeJS.ReadWriteStream | undefined;
   const parentPid = Number(process.env.NEXEDU_AI_QUALIFICATION_PARENT_PID);
   const hasParentPid = Number.isSafeInteger(parentPid) && parentPid > 0 && parentPid !== process.pid;
@@ -18,20 +19,25 @@ export function onQualificationParentDisconnect(onDisconnect: () => void, heartb
   let lastHeartbeat = Date.now();
   let lastParentHeartbeat: string | undefined;
   let lastParentHeartbeatAt = Date.now();
-  const stop = () => {
-    if (stopped) return;
+  const receiveHeartbeat = (data: Buffer | string) => {
+    const message = data.toString();
+    if (message.includes('QUALIFICATION_STOP')) stop();
+    else if (message.includes('QUALIFICATION_HEARTBEAT')) lastHeartbeat = Date.now();
+  };
+  const detach = () => {
     stopped = true;
     clearInterval(timer);
     channel?.off('data', receiveHeartbeat);
     channel?.off('end', stop);
     channel?.off('error', stop);
+    if (channel && 'pause' in channel && typeof channel.pause === 'function') channel.pause();
+    if (channel && 'destroy' in channel && typeof channel.destroy === 'function') channel.destroy();
     process.off('disconnect', stop);
-    onDisconnect();
   };
-  const receiveHeartbeat = (data: Buffer | string) => {
-    const message = data.toString();
-    if (message.includes('QUALIFICATION_STOP')) stop();
-    else if (message.includes('QUALIFICATION_HEARTBEAT')) lastHeartbeat = Date.now();
+  const stop = () => {
+    if (stopped) return;
+    detach();
+    onDisconnect();
   };
   const parentAlive = () => {
     if (heartbeatPath) {
@@ -58,14 +64,7 @@ export function onQualificationParentDisconnect(onDisconnect: () => void, heartb
   channel?.once('end', stop);
   channel?.once('error', stop);
   process.once('disconnect', stop);
-  return () => {
-    stopped = true;
-    clearInterval(timer);
-    channel?.off('data', receiveHeartbeat);
-    channel?.off('end', stop);
-    channel?.off('error', stop);
-    process.off('disconnect', stop);
-  };
+  return detach;
 }
 
 export async function runQualificationStageProtocol(lines: AsyncIterable<string>, run: (stage: QualificationStage) => Promise<QualificationStageResult>,

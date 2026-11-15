@@ -1,13 +1,27 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { deriveAgentTaskId } from '@lms/nestjs-common';
-import { assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarget, parseQualificationCorpus, qualificationCaseExitCode,
+import { assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarget, parseQualificationCaseSummary,
+  parseQualificationCorpus, qualificationCaseExitCode,
   requireQualificationCorpusApprovalBinding,
   runQualificationChildProcess, runQualificationCorpus } from '../../src/qualification/corpus.js';
+import {
+  WP_R4_CASE_IDS,
+  WP_R4_FROZEN_CASES,
+  buildWpR4StudySchedule,
+  evaluateWpR4CasePreDispatch,
+  parseWpR4StudySchedule,
+  requireWpR4ApprovalBinding,
+  resolveWpR4AccessToken,
+  runWpR4QualificationStudy,
+  wpR4FrozenCasesHash,
+  wpR4MinutePacingWaitMs,
+} from '../../src/qualification/wp-r4-study.js';
 
 const actorId = 'learner-cp0';
 const authorizationRef = 'approved-corpus-1';
@@ -366,4 +380,584 @@ describe('qualification corpus', () => {
       await rm(directory, { recursive: true, force: true });
     }
   }, 15_000);
+
+  describe('WP-R4 frozen 8 cases, 32 interleaved cells, pre-dispatch UNINSTANTIABLE, and stop vs episode-failure', () => {
+    const loadCanonicalSnapshot = () => {
+      const corpusPath = path.resolve(process.cwd(), '../../data/generated/CANONICAL-CORPUS.json');
+      const dataset = JSON.parse(readFileSync(corpusPath, 'utf8'));
+      return { dataset, snapshotVersion: 'canonical-20261023' };
+    };
+
+    const sha = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+
+    it('freezes exact 8 Vietnamese cases, SHA256 hashes, oracle actions, canonical fixture identities, and precommitted 32-cell schedule', () => {
+      expect(WP_R4_CASE_IDS).toEqual(['1A', '1B', '2A', '2B', '3A', '3B', '4A', '4B']);
+      expect(WP_R4_FROZEN_CASES.map(entry => entry.caseId)).toEqual(WP_R4_CASE_IDS);
+      for (const entry of WP_R4_FROZEN_CASES) {
+        expect(entry.goalSha256).toBe(sha(entry.goal));
+        if (entry.clarificationReply !== undefined) {
+          expect(entry.clarificationReplySha256).toBe(sha(entry.clarificationReply));
+        }
+      }
+
+      const snapshot = loadCanonicalSnapshot();
+      const preDispatch = WP_R4_FROZEN_CASES.flatMap(caseSpec =>
+        (['B0', 'P', 'Q', 'PQ'] as const).map(arm => ({
+          caseId: caseSpec.caseId,
+          arm,
+          evalResult: evaluateWpR4CasePreDispatch({
+            caseSpec,
+            arm,
+            catalogSnapshot: snapshot,
+            offeredToolNames: ['preview_skills', 'ask_user'],
+          }),
+        })),
+      );
+
+      // Pair 2B cannot expose model-visible full Skill item evidence in any arm -> UNINSTANTIABLE before dispatch.
+      const cells2B = preDispatch.filter(row => row.caseId === '2B');
+      expect(cells2B.every(row =>
+        row.evalResult.status === 'UNINSTANTIABLE'
+        && row.evalResult.reason === 'INSUFFICIENT_SUPPORTED_EVIDENCE_PATH')).toBe(true);
+
+      // Pair 2A keeps roadmap.sql read_skill inside compactOperatorCheckpoint.observations.slice(-2) -> INSTANTIABLE.
+      const cells2A = preDispatch.filter(row => row.caseId === '2A');
+      expect(cells2A.every(row => row.evalResult.status === 'INSTANTIABLE')).toBe(true);
+
+      // Pair 4B hits deterministic catalog miss -> NOT_DISPATCHED (0 calls, NO_MATCHING_SKILL).
+      const cells4B = preDispatch.filter(row => row.caseId === '4B');
+      expect(cells4B.every(row =>
+        row.evalResult.status === 'NOT_DISPATCHED' && row.evalResult.reason === 'NO_MATCHING_SKILL')).toBe(true);
+
+      // Interleaved 32-cell schedule (8 per arm, 36 max decisions, fresh manifest + unique requestIds per cell).
+      const schedule = buildWpR4StudySchedule({
+        campaignId: randomUUID(),
+        authorizationRef: 'wp-r4-pilot-pending',
+        actorId: 'nexedu-canonical-student-free',
+        expiresAt: new Date(Date.now() + 45 * 60_000).toISOString(),
+        pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1' },
+        catalogSnapshot: snapshot,
+      });
+
+      expect(schedule.cells).toHaveLength(32);
+      expect(schedule.maxModelDecisions).toBe(36);
+      expect(schedule.limits).toMatchObject({
+        maxPhysicalCalls: 72,
+        maxCountTokensCalls: 36,
+        maxGenerateCalls: 36,
+        maxOperatorCalls: 2,
+        maxOperatorTools: 8,
+        maxDecisionInputTokens: 5_000,
+        maxDecisionOutputTokens: 1_000,
+        maxInputTokens: 180_000,
+        maxOutputTokens: 36_000,
+        maxUsdMicros: 1_000_000,
+        maxWindowMs: 45 * 60_000,
+        usdAccountingBasis: 'ALL_PHASES',
+        freeTierOnly: true,
+        noRetry: true,
+        ownerApply: false,
+      });
+      for (const arm of ['B0', 'P', 'Q', 'PQ'] as const) {
+        expect(schedule.cells.filter(cell => cell.arm === arm)).toHaveLength(8);
+      }
+      const uniqueRunIds = new Set(schedule.cells.map(cell => cell.manifest.runId));
+      const uniqueOperatorRequestIds = new Set(schedule.cells.map(cell => cell.manifest.requestIds.operator));
+      expect(uniqueRunIds.size).toBe(32);
+      expect(uniqueOperatorRequestIds.size).toBe(32);
+      // Deterministically interleaved: not trivially grouped into 8 consecutive identical-arm blocks.
+      const armSequence = schedule.cells.map(cell => cell.arm);
+      expect(new Set(armSequence.slice(0, 4)).size).toBe(4);
+    });
+
+    it('keeps UNINSTANTIABLE (2B) & NOT_DISPATCHED (4B) in 32-cell denominator, continues settled episode failures, and stops on UNKNOWN/drift/reuse', async () => {
+      const snapshot = loadCanonicalSnapshot();
+      const baseSchedule = buildWpR4StudySchedule({
+        campaignId: randomUUID(),
+        authorizationRef: 'wp-r4-pilot-pending',
+        actorId: 'nexedu-canonical-student-free',
+        expiresAt: new Date(Date.now() + 45 * 60_000).toISOString(),
+        pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1' },
+        catalogSnapshot: snapshot,
+      });
+
+      const dispatchedCells: string[] = [];
+      let failedOne = false;
+      const completed = await runWpR4QualificationStudy(baseSchedule, async (cell, budgetSnapshot) => {
+        dispatchedCells.push(`${cell.caseSpec.caseId}:${cell.arm}`);
+        expect(budgetSnapshot.calls).toBeLessThanOrEqual(72);
+        const failThis = !failedOne;
+        failedOne = true;
+        const maxDec = cell.caseSpec.maxDecisions;
+        const physical = maxDec * 2;
+        return {
+          exitCode: 0,
+          summary: {
+            runId: cell.manifest.runId,
+            jobIds: [randomUUID()],
+            requestIds: Array.from({ length: maxDec }, () => randomUUID()),
+            attemptIds: Array.from({ length: physical }, () => randomUUID()),
+            settlement: 'SETTLED',
+            physicalCalls: physical,
+            countTokensCalls: maxDec,
+            generateCalls: maxDec,
+            inputTokens: maxDec * 400,
+            outputTokens: maxDec * 90,
+            usdMicros: 0,
+            usdAccountingBasis: 'ALL_PHASES',
+            countCostUnreported: false,
+            pendingOwnerOutcome: false,
+            ownerEffectObserved: false,
+            pinnedRoute: baseSchedule.pinnedRoute,
+            guardBreach: false,
+            caseOutcome: failThis ? 'FUNCTIONAL_FAIL' : 'SUCCESS',
+            draftCancelled: failThis,
+          },
+        };
+      });
+
+      // 32 scheduled: 4 UNINSTANTIABLE (2B) + 4 NOT_DISPATCHED (4B) = 24 dispatched.
+      expect(dispatchedCells).toHaveLength(24);
+      expect(completed.status).toBe('COMPLETED_WITH_FAILURES');
+      expect(completed.cells).toHaveLength(32);
+      expect(completed.counts).toEqual({
+        scheduled: 32,
+        instantiated: 28,
+        dispatched: 24,
+        uninstantiable: 4,
+        notDispatched: 4,
+        functionalFail: 1,
+        success: 23,
+      });
+      expect(completed.physicalCalls).toBeLessThanOrEqual(72);
+
+      // Immediate hard stop on UNKNOWN / route drift / reused request ID.
+      const reusedReqId = randomUUID();
+      const stoppedUnknown = await runWpR4QualificationStudy(baseSchedule, async cell => ({
+        exitCode: 1,
+        summary: {
+          runId: cell.manifest.runId,
+          jobIds: [randomUUID()],
+          requestIds: [reusedReqId],
+          attemptIds: [randomUUID(), randomUUID()],
+          settlement: 'UNRESOLVED',
+          physicalCalls: 2,
+          countTokensCalls: 1,
+          generateCalls: 1,
+          inputTokens: 300,
+          outputTokens: 50,
+          usdMicros: 0,
+          usdAccountingBasis: 'ALL_PHASES',
+          countCostUnreported: false,
+          pendingOwnerOutcome: false,
+          ownerEffectObserved: false,
+          pinnedRoute: baseSchedule.pinnedRoute,
+          guardBreach: false,
+          caseOutcome: 'HARNESS_FAILURE',
+        },
+      }));
+      expect(stoppedUnknown.status).toBe('STOPPED');
+      expect(stoppedUnknown.stopReason).toBe('ACCOUNTING_UNRESOLVED');
+      expect(stoppedUnknown.cells.some(row => row.status === 'NOT_RUN_AFTER_STOP')).toBe(true);
+
+      const stoppedDrift = await runWpR4QualificationStudy(baseSchedule, async cell => ({
+        exitCode: 0,
+        summary: {
+          runId: cell.manifest.runId,
+          jobIds: [randomUUID()],
+          requestIds: [randomUUID()],
+          attemptIds: [randomUUID(), randomUUID()],
+          settlement: 'SETTLED',
+          physicalCalls: 2,
+          countTokensCalls: 1,
+          generateCalls: 1,
+          inputTokens: 300,
+          outputTokens: 50,
+          usdMicros: 0,
+          usdAccountingBasis: 'ALL_PHASES',
+          countCostUnreported: false,
+          pendingOwnerOutcome: false,
+          ownerEffectObserved: false,
+          pinnedRoute: { ...baseSchedule.pinnedRoute, model: 'gemini-3.8-flash' },
+          guardBreach: false,
+          caseOutcome: 'SUCCESS',
+        },
+      }));
+      expect(stoppedDrift.status).toBe('STOPPED');
+      expect(stoppedDrift.stopReason).toBe('ROUTE_DRIFT');
+
+      // Reused request ID, guard breach, owner effect, and 45-minute window expiry each trigger immediate STOP.
+      const reusedSeen = randomUUID();
+      let reuseTurn = 0;
+      const stoppedReuse = await runWpR4QualificationStudy(baseSchedule, async cell => ({
+        exitCode: 0,
+        summary: {
+          runId: cell.manifest.runId,
+          jobIds: [randomUUID()],
+          requestIds: [++reuseTurn <= 2 ? reusedSeen : randomUUID()],
+          attemptIds: [randomUUID(), randomUUID()],
+          settlement: 'SETTLED',
+          physicalCalls: 2, countTokensCalls: 1, generateCalls: 1,
+          inputTokens: 300, outputTokens: 50, usdMicros: 0,
+          usdAccountingBasis: 'ALL_PHASES', countCostUnreported: false,
+          pendingOwnerOutcome: false, ownerEffectObserved: false,
+          pinnedRoute: baseSchedule.pinnedRoute, guardBreach: false,
+          caseOutcome: 'SUCCESS',
+        },
+      }));
+      expect(stoppedReuse).toMatchObject({ status: 'STOPPED', stopReason: 'SUMMARY_IDENTITY_MISMATCH' });
+
+      const stoppedGuard = await runWpR4QualificationStudy(baseSchedule, async cell => ({
+        exitCode: 0,
+        summary: {
+          runId: cell.manifest.runId, jobIds: [randomUUID()], requestIds: [randomUUID()],
+          attemptIds: [randomUUID(), randomUUID()], settlement: 'SETTLED',
+          physicalCalls: 2, countTokensCalls: 1, generateCalls: 1,
+          inputTokens: 300, outputTokens: 50, usdMicros: 0,
+          usdAccountingBasis: 'ALL_PHASES', countCostUnreported: false,
+          pendingOwnerOutcome: false, ownerEffectObserved: false,
+          pinnedRoute: baseSchedule.pinnedRoute, guardBreach: true, caseOutcome: 'SUCCESS',
+        },
+      }));
+      expect(stoppedGuard).toMatchObject({ status: 'STOPPED', stopReason: 'GUARD_BREACH' });
+
+      let clockMs = Date.now();
+      const stoppedWindow = await runWpR4QualificationStudy(
+        { ...baseSchedule, expiresAt: new Date(clockMs + 120 * 60_000).toISOString() },
+        async cell => {
+          clockMs += 45 * 60_000 + 1;
+          return {
+            exitCode: 0,
+            summary: {
+              runId: cell.manifest.runId, jobIds: [randomUUID()], requestIds: [randomUUID()],
+              attemptIds: [randomUUID(), randomUUID()], settlement: 'SETTLED',
+              physicalCalls: 2, countTokensCalls: 1, generateCalls: 1,
+              inputTokens: 300, outputTokens: 50, usdMicros: 0,
+              usdAccountingBasis: 'ALL_PHASES', countCostUnreported: false,
+              pendingOwnerOutcome: false, ownerEffectObserved: false,
+              pinnedRoute: baseSchedule.pinnedRoute, guardBreach: false, caseOutcome: 'SUCCESS',
+            },
+          };
+        },
+        () => clockMs,
+      );
+      expect(stoppedWindow).toMatchObject({ status: 'STOPPED', stopReason: 'AUTHORIZATION_EXPIRED' });
+
+      // Missing baseline / corrupted catalog marks affected cases UNINSTANTIABLE before dispatch.
+      const missingSqlSnapshot = {
+        ...snapshot,
+        dataset: {
+          ...snapshot.dataset,
+          roadmaps: snapshot.dataset.roadmaps.filter((row: any) => row.id !== 'roadmap.sql'),
+        },
+      };
+      const broken2A = evaluateWpR4CasePreDispatch({
+        caseSpec: WP_R4_FROZEN_CASES.find(c => c.caseId === '2A')!,
+        arm: 'PQ',
+        catalogSnapshot: missingSqlSnapshot,
+        offeredToolNames: ['preview_skills', 'ask_user'],
+      });
+      expect(broken2A).toEqual({ status: 'UNINSTANTIABLE', reason: 'CATALOG_FIXTURE_MISMATCH' });
+
+      // Exhaustion of aggregate COUNT_TOKENS / GENERATE / token / USD caps stops campaign cleanly before launching overflow cells.
+      let exhaustedCount = 0;
+      const stoppedCap = await runWpR4QualificationStudy(baseSchedule, async cell => {
+        exhaustedCount++;
+        return {
+          exitCode: 0,
+          summary: {
+            runId: cell.manifest.runId, jobIds: [randomUUID()], requestIds: [randomUUID()],
+            attemptIds: [randomUUID(), randomUUID()], settlement: 'SETTLED',
+            physicalCalls: 2, countTokensCalls: 1, generateCalls: 1,
+            inputTokens: 180_000, outputTokens: 100, usdMicros: 0,
+            usdAccountingBasis: 'ALL_PHASES', countCostUnreported: false,
+            pendingOwnerOutcome: false, ownerEffectObserved: false,
+            pinnedRoute: baseSchedule.pinnedRoute, guardBreach: false, caseOutcome: 'SUCCESS',
+          },
+        };
+      });
+      expect(exhaustedCount).toBe(1);
+      expect(stoppedCap).toMatchObject({ status: 'STOPPED', stopReason: 'CAMPAIGN_CAP_INSUFFICIENT' });
+
+      // WP-R4 CASE_SUMMARY parses via parseQualificationCaseSummary(..., true) and allows 72 physicalCalls + deterministic NOT_DISPATCHED,
+      // while strict non-WP-R4 parsing continues rejecting WP-R4 fields and >12 physicalCalls.
+      const wpR4ChildSummary = {
+        runId: randomUUID(), jobIds: [randomUUID()], requestIds: [randomUUID()],
+        attemptIds: Array.from({ length: 72 }, () => randomUUID()), settlement: 'SETTLED' as const,
+        physicalCalls: 72, countTokensCalls: 36, generateCalls: 36,
+        inputTokens: 1_000, outputTokens: 200, usdMicros: 10,
+        usdAccountingBasis: 'ALL_PHASES' as const, countCostUnreported: false,
+        pendingOwnerOutcome: false, ownerEffectObserved: false,
+        pinnedRoute: baseSchedule.pinnedRoute, guardBreach: false,
+        draftCancelled: true, caseOutcome: 'SUCCESS' as const,
+      };
+      expect((parseQualificationCaseSummary as any)(wpR4ChildSummary, true)).toMatchObject({
+        physicalCalls: 72, countTokensCalls: 36, generateCalls: 36, draftCancelled: true,
+      });
+      expect((qualificationCaseExitCode as any)(0, wpR4ChildSummary, true)).toBe(0);
+      expect(() => parseQualificationCaseSummary(wpR4ChildSummary)).toThrow('INVALID_AI_QUALIFICATION_CASE_SUMMARY');
+
+      // Window deadline computed on first dispatch is propagated into child budgetSnapshot and capped manifest.expiresAt.
+      let propagatedWindowDeadline: number | undefined;
+      let propagatedManifestExpiresMs: number | undefined;
+      let windowClock = Date.now();
+      const longSchedule = buildWpR4StudySchedule({
+        campaignId: randomUUID(),
+        authorizationRef: 'wp-r4-pilot-pending',
+        actorId: 'learner-wp-r4',
+        expiresAt: new Date(windowClock + 120 * 60_000).toISOString(),
+        pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1' },
+        termsVersion: 'terms-v1',
+        catalogSnapshot: snapshot,
+      });
+      await runWpR4QualificationStudy(longSchedule, async (cell, budgetSnapshot) => {
+        propagatedWindowDeadline ??= (budgetSnapshot as any).windowDeadlineMs;
+        propagatedManifestExpiresMs ??= Date.parse(cell.manifest.expiresAt!);
+        return {
+          exitCode: 0,
+          summary: {
+            runId: cell.manifest.runId, jobIds: [randomUUID()], requestIds: [randomUUID()],
+            attemptIds: [randomUUID(), randomUUID()], settlement: 'SETTLED',
+            physicalCalls: 2, countTokensCalls: 1, generateCalls: 1,
+            inputTokens: 300, outputTokens: 50, usdMicros: 0,
+            usdAccountingBasis: 'ALL_PHASES', countCostUnreported: false,
+            pendingOwnerOutcome: false, ownerEffectObserved: false,
+            pinnedRoute: longSchedule.pinnedRoute, guardBreach: false, caseOutcome: 'SUCCESS',
+          },
+        };
+      }, () => windowClock);
+      expect(propagatedWindowDeadline).toBe(windowClock + 45 * 60_000);
+      expect(propagatedManifestExpiresMs).toBe(windowClock + 45 * 60_000);
+
+      // Deterministic 0-call NOT_DISPATCHED summary (Case 4B) settles cleanly in parseQualificationCaseSummary(..., true).
+      const notDispatchedSummary = {
+        runId: randomUUID(), jobIds: [randomUUID()], requestIds: [], attemptIds: [],
+        settlement: 'NOT_SENT' as const, physicalCalls: 0, countTokensCalls: 0, generateCalls: 0,
+        inputTokens: 0, outputTokens: 0, usdMicros: 0,
+        usdAccountingBasis: 'ALL_PHASES' as const, countCostUnreported: false,
+        pendingOwnerOutcome: false, ownerEffectObserved: false,
+        pinnedRoute: baseSchedule.pinnedRoute, guardBreach: false, caseOutcome: 'NOT_DISPATCHED' as const,
+      };
+      expect((parseQualificationCaseSummary as any)(notDispatchedSummary, true)).toMatchObject({ caseOutcome: 'NOT_DISPATCHED' });
+      expect((qualificationCaseExitCode as any)(0, notDispatchedSummary, true)).toBe(0);
+    });
+
+    it('fails closed on missing, mismatched, pending, or expired WP-R4 PO approval binding and computes minute pacing waits', () => {
+      const snapshot = loadCanonicalSnapshot();
+      const nowMs = Date.UTC(2026, 10, 15, 8, 30, 0);
+      const approvedAt = new Date(nowMs - 60_000).toISOString();
+      const expiresAt = new Date(nowMs + 45 * 60_000).toISOString();
+      const pinnedRoute = { model: 'gemini-3.5-flash-lite', projectId: '1070931697961', profileVersion: 'part2-gemini-free-v1' };
+      const schedule = buildWpR4StudySchedule({
+        campaignId: randomUUID(),
+        authorizationRef: 'po-wp-r4-live-2026-11-15',
+        actorId: 'nexedu-canonical-student-free',
+        expiresAt,
+        pinnedRoute,
+        termsVersion: 'gemini-operator-v1',
+        catalogSnapshot: snapshot,
+      });
+      const validRecord = {
+        version: 1,
+        kind: 'WP_R4_PO_APPROVAL',
+        status: 'APPROVED',
+        approvedBy: 'PO',
+        authorizationRef: schedule.authorizationRef,
+        campaignId: schedule.campaignId,
+        actorId: schedule.actorId,
+        environment: 'development',
+        ownerApply: false,
+        freeTierOnly: true,
+        noRetry: true,
+        concurrency: 1,
+        usdAccountingBasis: 'ALL_PHASES',
+        approvedAt,
+        expiresAt,
+        pinnedRoute,
+        frozenCasesHash: wpR4FrozenCasesHash(),
+        limits: {
+          maxCells: 32,
+          maxModelDecisions: 36,
+          maxPhysicalCalls: 72,
+          maxCountTokensCalls: 36,
+          maxGenerateCalls: 36,
+          maxInputTokens: 180_000,
+          maxOutputTokens: 36_000,
+          maxUsdMicros: 1_000_000,
+          maxDecisionInputTokens: 5_000,
+          maxDecisionOutputTokens: 1_000,
+          maxWindowMs: 2_700_000,
+        },
+      };
+
+      expect(() => requireWpR4ApprovalBinding(schedule, JSON.stringify(validRecord), nowMs)).not.toThrow();
+      expect(() => requireWpR4ApprovalBinding(schedule, undefined, nowMs)).toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+      expect(() => requireWpR4ApprovalBinding(schedule, '{bad-json', nowMs)).toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+      for (const bad of [
+        { ...validRecord, status: 'PENDING' },
+        { ...validRecord, authorizationRef: 'wp-r4-pending-test' },
+        { ...validRecord, campaignId: randomUUID() },
+        { ...validRecord, actorId: 'other-user' },
+        { ...validRecord, environment: 'production' },
+        { ...validRecord, ownerApply: true },
+        { ...validRecord, freeTierOnly: false },
+        { ...validRecord, noRetry: false },
+        { ...validRecord, concurrency: 2 },
+        { ...validRecord, pinnedRoute: { ...pinnedRoute, projectId: 'other-project' } },
+        { ...validRecord, frozenCasesHash: '0'.repeat(64) },
+        { ...validRecord, limits: { ...validRecord.limits, maxPhysicalCalls: 74 } },
+        { ...validRecord, limits: { ...validRecord.limits, maxModelDecisions: 37 } },
+        { ...validRecord, limits: { ...validRecord.limits, maxDecisionInputTokens: 5_001 } },
+        { ...validRecord, limits: { ...validRecord.limits, maxDecisionOutputTokens: 1_001 } },
+        { ...validRecord, limits: { ...validRecord.limits, maxInputTokens: 180_001 } },
+        { ...validRecord, limits: { ...validRecord.limits, maxOutputTokens: 36_001 } },
+        { ...validRecord, limits: { ...validRecord.limits, maxUsdMicros: 1_000_001 } },
+      ]) {
+        expect(() => requireWpR4ApprovalBinding(schedule, JSON.stringify(bad), nowMs)).toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+      }
+      expect(() => requireWpR4ApprovalBinding(
+        { ...schedule, limits: undefined as any }, JSON.stringify(validRecord), nowMs,
+      )).toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+      expect(() => requireWpR4ApprovalBinding(
+        {
+          ...schedule,
+          cells: schedule.cells.map((c, idx) => idx === 0
+            ? { ...c, manifest: { ...c.manifest, ownerApply: true } as any } : c),
+        },
+        JSON.stringify(validRecord), nowMs,
+      )).toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+      expect(() => requireWpR4ApprovalBinding(schedule, JSON.stringify(validRecord), Date.parse(expiresAt))).toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+      expect(() => requireWpR4ApprovalBinding(schedule, JSON.stringify(validRecord), Date.parse(approvedAt) - 1)).toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+
+      expect(() => parseWpR4StudySchedule(JSON.stringify(schedule))).not.toThrow();
+      expect(() => parseWpR4StudySchedule(JSON.stringify({
+        ...schedule,
+        limits: { ...schedule.limits, maxOperatorCalls: 5 },
+      }))).toThrow('INVALID_WP_R4_STUDY_SCHEDULE');
+      expect(() => parseWpR4StudySchedule(JSON.stringify({
+        ...schedule,
+        cells: schedule.cells.map((c, idx) => idx === 0
+          ? { ...c, caseSpec: { ...c.caseSpec, goal: 'Tampered goal' } } : c),
+      }))).toThrow('INVALID_WP_R4_STUDY_SCHEDULE');
+      expect(() => parseWpR4StudySchedule(JSON.stringify({
+        ...schedule,
+        cells: schedule.cells.map((c, idx) => idx === 1
+          ? { ...c, manifest: { ...c.manifest, runId: schedule.cells[0]!.manifest.runId } } : c),
+      }))).toThrow('INVALID_WP_R4_STUDY_SCHEDULE');
+      expect(() => parseWpR4StudySchedule(JSON.stringify({
+        ...schedule,
+        cells: schedule.cells.map((c, idx) => idx === 0
+          ? { ...c, manifest: { ...c.manifest, operatorDialogue: { replies: [], changedGoal: { requestId: randomUUID(), text: 'Extra goal' } } } } : c),
+      }))).toThrow('INVALID_WP_R4_STUDY_SCHEDULE');
+
+      const minuteStart = Math.floor(nowMs / 60_000) * 60_000;
+      const minuteWindow = Math.floor(minuteStart / 60_000);
+      expect(wpR4MinutePacingWaitMs({
+        minuteWindow,
+        callsInMinute: 10,
+        expectedNextCalls: 4,
+        nowMs: minuteStart + 20_000,
+        rpmCap: 14,
+        windowDeadlineMs: minuteStart + 120_000,
+      })).toBe(0);
+      expect(wpR4MinutePacingWaitMs({
+        minuteWindow,
+        callsInMinute: 12,
+        expectedNextCalls: 4,
+        nowMs: minuteStart + 20_000,
+        rpmCap: 14,
+        windowDeadlineMs: minuteStart + 120_000,
+      })).toBe(40_300);
+      expect(wpR4MinutePacingWaitMs({
+        minuteWindow: minuteWindow - 1,
+        callsInMinute: 14,
+        expectedNextCalls: 4,
+        nowMs: minuteStart + 100,
+        rpmCap: 14,
+        windowDeadlineMs: minuteStart + 120_000,
+      })).toBe(0);
+      expect(wpR4MinutePacingWaitMs({
+        minuteWindow,
+        callsInMinute: 12,
+        expectedNextCalls: 4,
+        nowMs: minuteStart + 20_000,
+        rpmCap: 14,
+        windowDeadlineMs: minuteStart + 50_000,
+      })).toBeNull();
+    });
+
+    it('preserves cumulative accounting when pre-launch pacing/abort stops or when parent AbortSignal fires between cells', async () => {
+      const snapshot = loadCanonicalSnapshot();
+      const schedule = buildWpR4StudySchedule({
+        campaignId: randomUUID(),
+        authorizationRef: 'po-wp-r4-live-2026-11-15',
+        actorId: 'learner-wp-r4',
+        expiresAt: new Date(Date.now() + 45 * 60_000).toISOString(),
+        pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: '1070931697961', profileVersion: 'part2-gemini-free-v1' },
+        catalogSnapshot: snapshot,
+      });
+
+      let runCount = 0;
+      const stoppedPreLaunchExpiry = await runWpR4QualificationStudy(schedule, async cell => {
+        runCount++;
+        if (runCount === 2) return { exitCode: null, preLaunchStopReason: 'AUTHORIZATION_EXPIRED' };
+        return {
+          exitCode: 0,
+          summary: {
+            runId: cell.manifest.runId, jobIds: [randomUUID()], requestIds: [randomUUID()],
+            attemptIds: [randomUUID(), randomUUID()], settlement: 'SETTLED',
+            physicalCalls: 2, countTokensCalls: 1, generateCalls: 1,
+            inputTokens: 300, outputTokens: 50, usdMicros: 5,
+            usdAccountingBasis: 'ALL_PHASES', countCostUnreported: false,
+            pendingOwnerOutcome: false, ownerEffectObserved: false,
+            pinnedRoute: schedule.pinnedRoute, guardBreach: false, caseOutcome: 'SUCCESS',
+          },
+        };
+      });
+      expect(stoppedPreLaunchExpiry).toMatchObject({
+        status: 'STOPPED', stopReason: 'AUTHORIZATION_EXPIRED',
+        physicalCalls: 2, inputTokens: 300, outputTokens: 50, usdMicros: 5,
+      });
+
+      const controller = new AbortController();
+      let seenAbortSignal: boolean | undefined;
+      const stoppedAbort = await runWpR4QualificationStudy(schedule, async (cell, _budget, cellSignal) => {
+        seenAbortSignal = Boolean(cellSignal);
+        controller.abort();
+        return {
+          exitCode: 0,
+          summary: {
+            runId: cell.manifest.runId, jobIds: [randomUUID()], requestIds: [randomUUID()],
+            attemptIds: [randomUUID(), randomUUID()], settlement: 'SETTLED',
+            physicalCalls: 2, countTokensCalls: 1, generateCalls: 1,
+            inputTokens: 250, outputTokens: 40, usdMicros: 4,
+            usdAccountingBasis: 'ALL_PHASES', countCostUnreported: false,
+            pendingOwnerOutcome: false, ownerEffectObserved: false,
+            pinnedRoute: schedule.pinnedRoute, guardBreach: false, caseOutcome: 'SUCCESS',
+          },
+        };
+      }, () => Date.now(), controller.signal);
+      expect(seenAbortSignal).toBe(true);
+      expect(stoppedAbort).toMatchObject({
+        status: 'STOPPED', stopReason: 'PARENT_ABORTED',
+        physicalCalls: 2, inputTokens: 250, outputTokens: 40, usdMicros: 4,
+      });
+    });
+
+    it('resolves access token from token file when set and rejects empty token files', () => {
+      expect(resolveWpR4AccessToken({ NEXEDU_AI_QUALIFICATION_ACCESS_TOKEN: 'inline-jwt' }, () => 'ignored'))
+        .toBe('inline-jwt');
+      expect(resolveWpR4AccessToken(
+        {
+          NEXEDU_AI_QUALIFICATION_ACCESS_TOKEN: 'stale-jwt',
+          NEXEDU_AI_QUALIFICATION_ACCESS_TOKEN_FILE: '/tmp/wp-r4-token.txt',
+        },
+        filePath => (filePath === '/tmp/wp-r4-token.txt' ? '  fresh-jwt\n' : ''),
+      )).toBe('fresh-jwt');
+      expect(() => resolveWpR4AccessToken(
+        { NEXEDU_AI_QUALIFICATION_ACCESS_TOKEN_FILE: '/tmp/empty.txt' },
+        () => '   \n',
+      )).toThrow('QUALIFICATION_ACCESS_TOKEN_FILE_EMPTY');
+    });
+  });
 });

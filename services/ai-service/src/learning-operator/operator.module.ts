@@ -6,6 +6,7 @@ import { CapabilitiesModule } from '../capabilities/capabilities.module.js';
 import { IntegrationsModule } from '../integrations/integrations.module.js';
 import { AiCapabilityError, AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { QUALIFICATION_CALL_BUDGET, type QualificationCallBudget } from '../capabilities/qualification-call-budget.js';
+import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
 import { loadAiPolicy } from '../agent-core/policies/ai-policy.js';
 import { CoursePublicClient } from '../integrations/course/course-public.client.js';
 import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
@@ -69,6 +70,7 @@ import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
         RemoteOwnerClient,
         AgentAccountClient,
         QUALIFICATION_CALL_BUDGET,
+        AI_QUALIFICATION_RUNTIME,
       ],
       useFactory: (
         tasks: OperatorTaskService,
@@ -78,6 +80,7 @@ import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
         owner: RemoteOwnerClient,
         auth: AgentAccountClient,
         qualificationBudget: QualificationCallBudget | undefined,
+        qualificationRuntime: AiQualificationRuntimeConfig | undefined,
       ) =>
         new OperatorRunnerService(
           tasks,
@@ -87,6 +90,7 @@ import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
           owner,
           (actor) => auth.assertActive(actor),
           qualificationBudget,
+          qualificationRuntime,
         ),
     },
   ],

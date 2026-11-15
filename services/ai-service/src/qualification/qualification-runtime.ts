@@ -2,7 +2,26 @@ import { z } from 'zod';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { createCompanionConversationRequestSchema, createCompanionTurnRequestSchema, startOperatorTaskInputSchema,
   type CompanionContextRef } from '@lms/types';
-import { QualificationCallBudget, QUALIFICATION_CALL_BUDGET } from '../capabilities/qualification-call-budget.js';
+import { QualificationCallBudget, QUALIFICATION_CALL_BUDGET, type QualificationBudgetUsageSnapshot } from '../capabilities/qualification-call-budget.js';
+
+const wpR4BudgetSnapshotSchema = z.object({
+  calls: z.number().int().min(0).max(180),
+  countTokensCalls: z.number().int().min(0).max(180),
+  generateCalls: z.number().int().min(0).max(180),
+  inputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  outputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  usdMicros: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  reserved: z.object({
+    inputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    outputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    usdMicros: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  }).strict(),
+  seenRequestPhases: z.array(z.string().min(1).max(200)).max(500),
+  windowDeadlineMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+}).strict();
+
+export const QUALIFICATION_ARMS = ['B0', 'P', 'Q', 'PQ'] as const;
+export const qualificationArmSchema = z.enum(QUALIFICATION_ARMS);
 
 const uuid = z.string().uuid();
 function validUtf8(value: unknown): boolean {
@@ -19,6 +38,21 @@ const manifestSchema = z.object({
   usdAccountingBasis: z.enum(['ALL_PHASES', 'GENERATION_LEDGER']).optional(),
   ownerApply: z.literal(true).optional(),
   draftOnlyIntegration: z.literal(true).optional(),
+  wpR4Study: z.literal(true).optional(),
+  qualificationArm: qualificationArmSchema.optional(),
+  freeTierOnly: z.boolean().optional(),
+  noRetry: z.boolean().optional(),
+  maxDecisionInputTokens: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+  maxDecisionOutputTokens: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+  maxCountTokensCalls: z.number().int().min(1).max(180).optional(),
+  maxGenerateCalls: z.number().int().min(1).max(180).optional(),
+  maxWindowMs: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+  expiresAt: z.string().datetime({ offset: true }).optional(),
+  pinnedRoute: z.object({
+    model: z.string().trim().min(1).max(120),
+    projectId: z.string().trim().min(1).max(120),
+    profileVersion: z.string().trim().min(1).max(120),
+  }).strict().optional(),
   operatorDialogue: z.object({ replies: z.array(z.object({ requestId: uuid,
     answer: z.string().trim().min(1).max(4000) }).strict()).max(3),
   changedGoal: z.object({ requestId: uuid, text: z.string().trim().min(1).max(4000) }).strict().optional() }).strict().optional(),
@@ -36,12 +70,12 @@ const manifestSchema = z.object({
   resources: z.object({ conversationId: uuid.optional(), turnIds: z.array(uuid).min(1).max(2).optional(), taskId: uuid.optional() })
     .strict().optional(),
   limits: z.object({
-    maxPhysicalCalls: z.number().int().min(1).max(12),
+    maxPhysicalCalls: z.number().int().min(1).max(72),
     maxOperatorCalls: z.number().int().min(1).max(6),
     maxOperatorTools: z.number().int().min(1).max(8),
     maxCompanionGenerationsPerTurn: z.number().int().min(1).max(3),
   }).strict(),
-  allowance: z.object({ id: z.string().trim().min(1).max(120), maxPhysicalCalls: z.number().int().min(1).max(12),
+  allowance: z.object({ id: z.string().trim().min(1).max(120), maxPhysicalCalls: z.number().int().min(1).max(72),
     maxInputTokens: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
     maxOutputTokens: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
     maxUsdMicros: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional() }).strict().optional(),
@@ -55,7 +89,50 @@ const manifestSchema = z.object({
   const operatorOnly = manifest.scope === 'OPERATOR_ONLY';
   const publicContextOnly = (input: z.infer<typeof createCompanionTurnRequestSchema>) =>
     !input.contextRefs?.some((ref: CompanionContextRef) => ref.kind === 'MY_ROADMAP' || ref.kind === 'LESSON');
-  if (manifest.ownerApply && (manifest.mode !== 'LIVE' || manifest.scope !== 'OPERATOR_ONLY' || !manifest.operatorDialogue
+  const wpR4Invalid = manifest.wpR4Study ? (
+    Boolean(manifest.ownerApply)
+    || manifest.scope !== 'OPERATOR_ONLY'
+    || manifest.qualificationArm === undefined
+    || manifest.freeTierOnly !== true
+    || manifest.noRetry !== true
+    || manifest.usdAccountingBasis !== 'ALL_PHASES'
+    || manifest.limits.maxPhysicalCalls > 72
+    || manifest.limits.maxOperatorCalls > 2
+    || manifest.limits.maxOperatorTools > 8
+    || manifest.limits.maxCompanionGenerationsPerTurn !== 1
+    || manifest.maxCountTokensCalls === undefined || manifest.maxCountTokensCalls > 36
+    || manifest.maxGenerateCalls === undefined || manifest.maxGenerateCalls > 36
+    || manifest.maxDecisionInputTokens === undefined || manifest.maxDecisionInputTokens > 5_000
+    || manifest.maxDecisionOutputTokens === undefined || manifest.maxDecisionOutputTokens > 1_000
+    || manifest.maxWindowMs === undefined || manifest.maxWindowMs > 45 * 60_000
+    || manifest.expiresAt === undefined || Number.isNaN(Date.parse(manifest.expiresAt))
+    || manifest.pinnedRoute === undefined
+    || Boolean(manifest.allowance && (
+      manifest.allowance.maxPhysicalCalls > 72
+      || (manifest.allowance.maxInputTokens ?? 180_001) > 180_000
+      || (manifest.allowance.maxOutputTokens ?? 36_001) > 36_000
+      || (manifest.allowance.maxUsdMicros ?? 1_000_001) > 1_000_000
+      || (manifest.mode === 'LIVE' && (
+        manifest.allowance.maxInputTokens === undefined
+        || manifest.allowance.maxOutputTokens === undefined
+        || manifest.allowance.maxUsdMicros === undefined
+      ))
+    ))
+  ) : (
+    manifest.limits.maxPhysicalCalls > 12
+    || (manifest.allowance?.maxPhysicalCalls ?? 0) > 12
+    || manifest.freeTierOnly !== undefined
+    || manifest.noRetry !== undefined
+    || manifest.maxDecisionInputTokens !== undefined
+    || manifest.maxDecisionOutputTokens !== undefined
+    || manifest.maxCountTokensCalls !== undefined
+    || manifest.maxGenerateCalls !== undefined
+    || manifest.maxWindowMs !== undefined
+    || manifest.expiresAt !== undefined
+    || manifest.pinnedRoute !== undefined
+  );
+  if (wpR4Invalid
+    || manifest.ownerApply && (manifest.mode !== 'LIVE' || manifest.scope !== 'OPERATOR_ONLY' || !manifest.operatorDialogue
       || manifest.resources?.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator))
     || manifest.draftCancel && (manifest.mode !== 'LIVE' && !(manifest.mode === 'CHECK' && manifest.draftOnlyIntegration)
       || !operatorOnly || !manifest.operatorDialogue || manifest.ownerApply
@@ -67,7 +144,7 @@ const manifestSchema = z.object({
       || manifest.resources?.conversationId !== undefined || manifest.resources?.turnIds !== undefined)
     || companionOnly && (manifest.operatorDialogue || manifest.draftCancel || manifest.ownerApply)
     || manifest.operatorDialogue && (manifest.scope !== 'OPERATOR_ONLY' || !validUtf8(manifest.operatorDialogue))
-    || !manifest.operatorDialogue && !companionOnly && (manifest.limits.maxOperatorCalls !== 1 || manifest.limits.maxPhysicalCalls > 6 || (manifest.allowance?.maxPhysicalCalls ?? 0) > 6)
+    || !manifest.operatorDialogue && !companionOnly && !manifest.wpR4Study && (manifest.limits.maxOperatorCalls !== 1 || manifest.limits.maxPhysicalCalls > 6 || (manifest.allowance?.maxPhysicalCalls ?? 0) > 6)
     || manifest.limits.maxCompanionGenerationsPerTurn > 1 && !companionOnly
     || new Set(ids).size !== ids.length || inputs && (inputs.operator && inputs.operator.requestId !== manifest.requestIds.operator
     || inputs.conversation && inputs.conversation.requestId !== manifest.requestIds.conversationCreate
@@ -139,13 +216,49 @@ export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.e
   if (env.NODE_ENV !== 'development' || mode !== 'CHECK' && mode !== 'LIVE') throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
   const manifest = parseQualificationManifest(env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON ?? '');
   if (manifest.mode !== mode) throw new TypeError('AI_QUALIFICATION_MODE_MISMATCH');
+  let initialBudgetSnapshot: QualificationBudgetUsageSnapshot | undefined;
+  const rawSnapshot = env.NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON?.trim();
+  if (rawSnapshot) {
+    if (!manifest.wpR4Study) throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
+    let decoded: unknown;
+    try { decoded = JSON.parse(rawSnapshot); } catch { throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME'); }
+    const parsedSnapshot = wpR4BudgetSnapshotSchema.safeParse(decoded);
+    if (!parsedSnapshot.success) throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
+    initialBudgetSnapshot = parsedSnapshot.data;
+  }
+  const manifestExpiresAtMs = manifest.expiresAt !== undefined ? Date.parse(manifest.expiresAt) : undefined;
+  const snapshotWindowMs = initialBudgetSnapshot?.windowDeadlineMs;
+  const expiresAtMs = manifestExpiresAtMs !== undefined && snapshotWindowMs !== undefined
+    ? Math.min(manifestExpiresAtMs, snapshotWindowMs)
+    : manifestExpiresAtMs ?? snapshotWindowMs;
+  const expired = expiresAtMs !== undefined && Date.now() >= expiresAtMs;
   const limits = { ...manifest.limits, maxPhysicalCalls: Math.min(manifest.limits.maxPhysicalCalls,
     manifest.allowance?.maxPhysicalCalls ?? manifest.limits.maxPhysicalCalls),
+  ...(manifest.maxCountTokensCalls !== undefined ? { maxCountTokensCalls: manifest.maxCountTokensCalls } : {}),
+  ...(manifest.maxGenerateCalls !== undefined ? { maxGenerateCalls: manifest.maxGenerateCalls } : {}),
+  ...(manifest.maxDecisionInputTokens !== undefined ? { maxDecisionInputTokens: manifest.maxDecisionInputTokens } : {}),
+  ...(manifest.maxDecisionOutputTokens !== undefined ? { maxDecisionOutputTokens: manifest.maxDecisionOutputTokens } : {}),
+  ...(manifest.noRetry !== undefined ? { noRetry: manifest.noRetry } : {}),
+  ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
   ...(manifest.allowance?.maxInputTokens ? { maxInputTokens: manifest.allowance.maxInputTokens } : {}),
   ...(manifest.allowance?.maxOutputTokens ? { maxOutputTokens: manifest.allowance.maxOutputTokens } : {}),
   ...(manifest.allowance?.maxUsdMicros ? { maxUsdMicros: manifest.allowance.maxUsdMicros } : {}) };
+  const wpR4AllPhasesBounded = Boolean(
+    manifest.wpR4Study
+    && manifest.freeTierOnly
+    && manifest.noRetry
+    && manifest.maxCountTokensCalls !== undefined
+    && manifest.maxGenerateCalls !== undefined
+    && manifest.maxDecisionInputTokens !== undefined
+    && manifest.maxDecisionOutputTokens !== undefined
+    && manifest.expiresAt !== undefined
+    && manifest.pinnedRoute !== undefined
+    && !expired,
+  );
   const boundedUsdAccounting = manifest.usdAccountingBasis !== undefined && manifest.allowance?.maxUsdMicros !== undefined;
   const providerDispatchAllowed = !manifest.draftOnlyIntegration
-    && !(boundedUsdAccounting && manifest.usdAccountingBasis === 'ALL_PHASES');
-  return { manifest, mode, budget: new QualificationCallBudget(limits, providerDispatchAllowed) };
+    && !manifest.ownerApply
+    && !expired
+    && (!(boundedUsdAccounting && manifest.usdAccountingBasis === 'ALL_PHASES') || wpR4AllPhasesBounded);
+  return { manifest, mode, budget: new QualificationCallBudget(limits, providerDispatchAllowed, initialBudgetSnapshot) };
 }

@@ -60,6 +60,50 @@ export function maskOperatorGoal(value: string): string {
     .replace(/\+?\d[\d ().-]{7,}\d/gu, '[phone]');
 }
 
+export type ProjectedOperatorSkill = {
+  roadmapId: string;
+  title: string;
+  scopeRead: boolean;
+  facts?: Record<string, unknown>;
+  fingerprint?: string;
+  sourceRefs: string[];
+};
+
+export function projectOperatorCheckpointSkills(checkpoint: {
+  context?: Record<string, unknown>;
+  observations?: unknown[];
+}): ProjectedOperatorSkill[] {
+  const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const context = isRec(checkpoint.context) ? checkpoint.context : {};
+  const observedSkills = isRec(context.observedSkills) ? context.observedSkills : {};
+  const readSkills = Array.isArray(context.readSkills) ? context.readSkills : [];
+  const snapshots = isRec(context.observedSkillSnapshots) ? context.observedSkillSnapshots : {};
+  const observations = Array.isArray(checkpoint.observations) ? checkpoint.observations.filter(isRec) : [];
+  const skills: ProjectedOperatorSkill[] = [];
+  for (const rawSkill of Object.values(observedSkills)) {
+    if (!isRec(rawSkill)) continue;
+    const ref = isRec(rawSkill.catalogRef) ? rawSkill.catalogRef : undefined;
+    const refId = typeof ref?.id === 'string' ? ref.id : undefined;
+    if (ref?.kind !== 'ROADMAP' || !refId || skills.some(row => row.roadmapId === refId)) continue;
+    const title = typeof rawSkill.label === 'string' ? maskOperatorGoal(rawSkill.label).trim().slice(0, 120) : '';
+    if (!title) continue;
+    const read = [...observations].reverse().find(row => row.name === 'read_skill'
+      && isRec(row.args) && row.args.roadmapId === refId && isRec(row.observation) && row.observation.status === 'data');
+    const data = read && isRec(read.observation) && isRec(read.observation.data) ? read.observation.data : undefined;
+    const fingerprint = typeof snapshots[refId] === 'string' ? snapshots[refId] : undefined;
+    skills.push({
+      roadmapId: refId,
+      title,
+      scopeRead: readSkills.includes(refId),
+      ...(data ? { facts: data } : {}),
+      ...(fingerprint ? { fingerprint } : {}),
+      sourceRefs: [`ROADMAP:${refId}`],
+    });
+    if (skills.length === 8) break;
+  }
+  return skills;
+}
+
 function hasUnavailableReadObservation(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const checkpoint = value as Record<string, unknown>;

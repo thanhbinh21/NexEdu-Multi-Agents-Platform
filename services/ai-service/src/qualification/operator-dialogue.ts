@@ -17,12 +17,15 @@ export async function runOperatorDialogue(manifest: QualificationManifest, taskI
     const before = current.counters.decisions;
     await executeSegment();
     current = await client.readTask(taskId, signal);
-    if (current.taskId !== taskId || current.counters.decisions <= before
+    const wpR4Partial = Boolean(manifest.wpR4Study && current.status === 'PARTIAL' && !current.proposal
+      && current.counters.decisions >= before);
+    if (current.taskId !== taskId || (!wpR4Partial && current.counters.decisions <= before)
       || current.counters.decisions > manifest.limits.maxOperatorCalls || current.counters.tools > manifest.limits.maxOperatorTools) {
       throw new TypeError('QUALIFICATION_DIALOGUE_BOUNDS');
     }
     emit({ mode: 'LIVE', runId: manifest.runId, event: 'OPERATOR_SEGMENT', status: current.status, revision: current.revision,
       counters: current.counters, toolTrace: current.toolTrace, ...(current.question ? { question: current.question } : {}) });
+    if (wpR4Partial) return current;
     if (current.status === 'WAITING_CONFIRMATION') {
       const proposal = current.proposal;
       if (!proposal || proposal.operationStatus !== 'DRAFT' || !proposal.operationId || !proposal.skillRoadmapIds?.length
@@ -45,6 +48,7 @@ export async function runOperatorDialogue(manifest: QualificationManifest, taskI
       return current;
     }
     if (current.status !== 'WAITING_INPUT' || !current.question || current.proposal) throw new TypeError('QUALIFICATION_DIALOGUE_STOPPED');
+    if (manifest.wpR4Study && !manifest.operatorDialogue.replies[replyIndex]) return current;
     if (current.counters.decisions >= manifest.limits.maxOperatorCalls || current.counters.tools >= manifest.limits.maxOperatorTools
       || !manifest.operatorDialogue.replies[replyIndex]) throw new TypeError('QUALIFICATION_DIALOGUE_BOUNDS');
     signal?.throwIfAborted();

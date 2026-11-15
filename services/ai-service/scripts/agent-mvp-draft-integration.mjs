@@ -17,6 +17,12 @@ const args = process.argv.slice(2);
 const selfCheckOnly = args.includes('--self-check');
 const reconcileIndex = args.indexOf('--reconcile-only');
 const taskIdsIndex = args.indexOf('--task-ids');
+const valuePositions = new Set([reconcileIndex >= 0 ? reconcileIndex + 1 : -1, taskIdsIndex >= 0 ? taskIdsIndex + 1 : -1]);
+const flags = new Set(['--self-check', '--reconcile-only', '--task-ids', '--interactive', '--changed-goal', '--verify-changed-goal', '--ssrc']);
+assert(args.every((arg, index) => valuePositions.has(index) || flags.has(arg)), 'UNKNOWN_PROBE_ARGUMENT');
+assert([selfCheckOnly, reconcileIndex >= 0, args.includes('--changed-goal'), args.includes('--ssrc')].filter(Boolean).length <= 1,
+  'INCOMPATIBLE_CLI_MODE');
+assert(taskIdsIndex < 0 || reconcileIndex >= 0, 'RECONCILE_MODE_REQUIRED');
 assert(!(selfCheckOnly && reconcileIndex >= 0), 'INCOMPATIBLE_CLI_MODE');
 let reconcileOptions;
 if (reconcileIndex >= 0) {
@@ -31,13 +37,15 @@ if (reconcileIndex >= 0) {
   assert(path.relative(root, baselinePath).startsWith('.tmp'), 'RECONCILE_BASELINE_MUST_BE_IN_TMP');
   reconcileOptions = { baselinePath, taskIds };
 }
-const scenario = process.argv.includes('--changed-goal') ? 'changed-goal' : 'clarification';
+const scenario = args.includes('--ssrc') ? 'ssrc' : args.includes('--changed-goal') ? 'changed-goal' : 'clarification';
 const runId = randomUUID(), requestId = process.env.CP4_CANCEL_REQUEST_ID ?? randomUUID(), actorId = 'nexedu-canonical-student-free';
 const taskId = deriveAgentTaskId(actorId, requestId), replyId = randomUUID(), changeId = randomUUID(),
   cancelId = process.env.CP4_CANCEL_COMMAND_ID ?? randomUUID();
-const goal = scenario === 'clarification' ? 'Tôi muốn học lập trình nhưng chưa rõ nên chọn web hay dữ liệu.'
+const goal = scenario === 'ssrc' ? 'SQL Python GraphQL'
+  : scenario === 'clarification' ? 'Tôi muốn học lập trình nhưng chưa rõ nên chọn web hay dữ liệu.'
   : 'Tôi mới bắt đầu học SQL để phân tích dữ liệu với PostgreSQL, bốn giờ mỗi tuần trong sáu tuần.';
-const answer = 'Tôi chọn SQL với PostgreSQL, mới bắt đầu, bốn giờ mỗi tuần trong sáu tuần.';
+const answer = scenario === 'ssrc' ? 'SQL Python GraphQL; ưu tiên SQL để phân tích dữ liệu.'
+  : 'Tôi chọn SQL với PostgreSQL, mới bắt đầu, bốn giờ mỗi tuần trong sáu tuần.';
 const changedGoal = 'Tôi đổi mục tiêu sang JavaScript nền tảng để học web, năm giờ mỗi tuần trong sáu tuần; chưa lưu.';
 const emit = value => process.stdout.write(`${JSON.stringify({ probe: 'CP4_DRAFT', scenario, runId, taskId, ...value })}\n`);
 const diagnosticCodePattern = /^[A-Z][A-Z0-9_]{1,63}$/u;
@@ -204,6 +212,27 @@ const inputIterator = inputs?.[Symbol.asyncIterator]();
 async function checkpoint(event, data = {}) {
   emit({ event, ...data });
   if (process.argv.includes('--interactive')) assert.equal((await inputIterator.next()).value, 'continue', 'PROBE_STOPPED');
+}
+function assertSsrcBodies(input, prepared) {
+  const expected = input.checkpoint.skills;
+  assert.equal(expected?.length, 3, 'SSRC_THREE_PUBLIC_SKILLS_REQUIRED');
+  const expectedIds = expected.map(skill => skill.roadmapId);
+  assert.deepEqual(new Set(expectedIds), new Set(['roadmap.sql', 'roadmap.python', 'roadmap.graphql']));
+  const searchIds = [...new Set(input.checkpoint.observations.filter(row => row.name === 'search_skills'
+    && row.observation?.status === 'data').flatMap(row => row.observation.data.results.map(result => result.roadmapId)))];
+  assert.deepEqual(expectedIds, searchIds.slice(0, 3), 'SSRC_SEARCH_ORDER_CHANGED');
+  for (const body of [JSON.parse(prepared.countTokensBody).generateContentRequest, JSON.parse(prepared.generationBody)]) {
+    const projected = JSON.parse(body.contents[0].parts[0].text).checkpoint;
+    assert.deepEqual(projected.skills.map(skill => skill.roadmapId), expectedIds);
+    for (const [index, skill] of expected.entries()) {
+      assert.equal(projected.skills[index].scopeRead, true);
+      assert.deepEqual(projected.skills[index].sourceRefs, [`ROADMAP:${skill.roadmapId}`]);
+      assert.deepEqual(projected.skills[index].facts.scope, skill.facts.scope);
+    }
+    assert(body.systemInstruction.parts[0].text.includes('reuse answered preferences'), 'SSRC_Q_GUIDANCE_REQUIRED');
+  }
+  return { candidateIds: expectedIds, countBytes: Buffer.byteLength(prepared.countTokensBody),
+    generateBytes: Buffer.byteLength(prepared.generationBody) };
 }
 async function hashes(owner) {
   const target = resolveDevelopmentTarget(owner); await verifyDevelopmentTarget(target);
@@ -604,6 +633,16 @@ function reconcileSnapshots(baseline, final, historical, taskIds, expectedOwnerI
 }
 
 async function selfCheck() {
+  const skills = ['roadmap.sql', 'roadmap.python', 'roadmap.graphql'].map(roadmapId => ({ roadmapId,
+    scopeRead: true, facts: { scope: { audience: 'public fixture' } }, sourceRefs: [`ROADMAP:${roadmapId}`] }));
+  const body = { contents: [{ parts: [{ text: JSON.stringify({ checkpoint: { skills } }) }] }],
+    systemInstruction: { parts: [{ text: 'reuse answered preferences' }] } };
+  const prepared = { countTokensBody: JSON.stringify({ generateContentRequest: body }), generationBody: JSON.stringify(body) };
+  const observations = [{ name: 'search_skills', observation: { status: 'data', data: {
+    results: skills.map(({ roadmapId }) => ({ roadmapId })) } } }];
+  assert.equal(assertSsrcBodies({ checkpoint: { skills, observations } }, prepared).candidateIds.length, 3);
+  assert.throws(() => assertSsrcBodies({ checkpoint: { skills: skills.slice(1) } }, prepared), /SSRC_THREE_PUBLIC_SKILLS_REQUIRED/u);
+  assert.throws(() => assertSsrcBodies({ checkpoint: { skills: [...skills].reverse(), observations } }, prepared), /SSRC_SEARCH_ORDER_CHANGED/u);
   const absent = path.join(root, '.tmp', '__missing_h13_snapshot__.json');
   assert.throws(() => readHistoricalSnapshot('ai', absent, () => false), /H13_SNAPSHOT_REQUIRED:ai/u);
   const syntheticRequestId = '11111111-1111-4111-8111-111111111111';
@@ -878,7 +917,7 @@ try {
   assert(learningReady, 'LEARNING_START_FAILED');
   const { resolveAiServiceConfig } = await import('../dist/config.js');
   const { createAiHttpRuntime } = await import('../dist/http-runtime.js');
-  const { AiDecisionProvider } = await import('../dist/learning-operator/providers/ai-decision.provider.js');
+  const { AiDecisionProvider, deriveOperatorCapabilityRequestId } = await import('../dist/learning-operator/providers/ai-decision.provider.js');
   const { PrismaService } = await import('../dist/infrastructure/prisma/prisma.service.js');
   const { OperatorTaskService } = await import('../dist/learning-operator/operator-task.service.js');
   const { OperatorRunnerService } = await import('../dist/learning-operator/operator-runner.service.js');
@@ -889,7 +928,15 @@ try {
   const app = runtime.app, db = app.get(PrismaService, { strict: false });
   const prismaTarget = await assertPrismaAiTarget(db, verifiedAiTarget);
   emit({ event: 'AI_DATABASE_TARGET_VERIFIED', ...prismaTarget });
-  const { getPublicRoadmapPage, getPublicRoadmapDetailPage } = await import('../dist/learning-companion/course-roadmap.source.js');
+  const { getPublicRoadmapPage, getPublicRoadmapDetailPage, getPublicRoadmapCatalog } = await import('../dist/learning-companion/course-roadmap.source.js');
+  if (scenario === 'ssrc') {
+    const catalog = await getPublicRoadmapCatalog();
+    for (const id of ['roadmap.sql', 'roadmap.python', 'roadmap.graphql']) {
+      assert(catalog.dataset.roadmaps.some(row => row.id === id && row.kind === 'SKILL_BASED'
+        && ['PREVIEW', 'SUPPORTED'].includes(row.status) && row.placements.length > 0), 'SSRC_PUBLIC_FIXTURE_UNAVAILABLE');
+    }
+    emit({ event: 'SSRC_PUBLIC_FIXTURES_AVAILABLE', candidateIds: ['roadmap.sql', 'roadmap.python', 'roadmap.graphql'] });
+  }
   const publicPage = await getPublicRoadmapPage({ query: 'JavaScript', kind: 'SKILL_BASED', limit: 10 });
   assert.equal(publicPage.status, 'OK'); assert.equal(publicPage.provenance.owner, 'COURSE');
   const publicSkill = publicPage.data.find(row => row.id === 'roadmap.javascript'); assert(publicSkill);
@@ -898,6 +945,8 @@ try {
   emit({ event: 'COMPANION_PUBLIC_SOURCE_READ', roadmapId: publicSkill.id, placements: publicDetail.data.length,
     proof: 'real signed Course source boundary, no Companion generation' });
   const provider = app.get(AiDecisionProvider, { strict: false });
+  const { AiProviderRegistry } = await import('../dist/infrastructure/llm/provider-registry.js');
+  const registry = app.get(AiProviderRegistry, { strict: false });
   const tasks = app.get(OperatorTaskService, { strict: false });
   const updateLease = tasks.updateLease.bind(tasks);
   tasks.updateLease = async (lease, data, ...options) => {
@@ -922,6 +971,18 @@ try {
     assert.equal(input.taskId, taskId); assert.equal(input.actorId, actorId); decisions++;
     emit({ event: 'SYNTHETIC_DECISION', ordinal: decisions, step, aborted: signal?.aborted === true });
     assert(decisions <= 2, 'MVP_SINGLE_DECISION_PER_GOAL');
+    if (scenario === 'ssrc') {
+      assert.equal(input.requestId, deriveOperatorCapabilityRequestId(taskId, decisions), 'SSRC_DECISION_IDENTITY_CHANGED');
+      const request = await provider.buildCapabilityRequest(input);
+      const profile = registry.getCapabilityProfile('operator-decision');
+      const prepared = registry.prepare(request, profile);
+      emit({ event: 'SSRC_PROVIDER_PROJECTION', ordinal: decisions, ...assertSsrcBodies(input, prepared),
+        requestId: input.requestId, physicalCalls, model: profile.model, profileVersion: profile.profileVersion,
+        policyVersion: profile.policyVersion, maxInputTokens: profile.maxInputTokens, maxOutputTokens: profile.maxOutputTokens });
+      if (decisions === 1) return { decision: { kind: 'ask', question: 'Bạn muốn ưu tiên Skill nào trong ba lựa chọn này?' },
+        usage: { inputTokens: 0, outputTokens: 0 }, providerStatus: 'SYNTHETIC_CP4' };
+      assert(input.checkpoint.conversation.some(message => message.answer === answer), 'CLARIFICATION_NOT_PERSISTED');
+    }
     let decision;
     {
       if (scenario === 'clarification') assert(input.checkpoint.conversation.some(message => message.answer === answer), 'CLARIFICATION_NOT_PERSISTED');
@@ -1034,7 +1095,7 @@ try {
   }
   await execute();
   let read = await api(`tasks/${taskId}`); assert.equal(read.http, 200);
-  if (scenario === 'clarification') {
+  if (scenario === 'clarification' || scenario === 'ssrc') {
     assert.equal(read.data.status, 'WAITING_INPUT'); await checkpoint('WAITING_INPUT', { revision: read.data.revision });
     const reply = await api(`tasks/${taskId}/input`, { requestId: replyId, expectedTaskRevision: read.data.revision, answer });
     assert([200, 202].includes(reply.http)); await execute(); read = await api(`tasks/${taskId}`);

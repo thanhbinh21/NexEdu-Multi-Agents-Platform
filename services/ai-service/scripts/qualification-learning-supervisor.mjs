@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createWriteStream, readFileSync } from 'node:fs';
+import { createServer, Socket } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,7 +17,7 @@ let learningOutputBuffer = '';
 let lastHeartbeat = Date.now();
 let lastParentHeartbeat;
 let lastParentHeartbeatAt = Date.now();
-const parentPipe = createReadStream('fd:3', { fd: 3, autoClose: false });
+const parentPipe = new Socket({ fd: 3, readable: true, writable: false });
 const statusPipe = createWriteStream('fd:4', { fd: 4, autoClose: false });
 let statusWrites = Promise.resolve();
 let statusWriteFailed = false;
@@ -72,6 +72,8 @@ function onParentStop() {
   if (stopRequested) return;
   stopRequested = true;
   clearInterval(heartbeatMonitor);
+  parentPipe.pause();
+  parentPipe.destroy();
   void stopLearning().catch(() => { process.exitCode = 1; }).finally(async () => {
     await statusWrites;
     if (!learning?.closed || learning.exitCode !== 0 || learning.signalCode !== null || !learningDrainConfirmed || statusWriteFailed) {
@@ -121,6 +123,8 @@ try {
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true,
   });
+  learning.closed = false;
+  learning.once('close', () => { learning.closed = true; });
   learning.stdout.setEncoding('utf8');
   learning.stdout.on('data', chunk => {
     learningOutputBuffer += chunk;
