@@ -1,6 +1,6 @@
 import { operatorActorAllowed } from '../operator/operator-task.service.js';
 import { z } from 'zod';
-import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult, type PracticeReveals } from './companion-practice.js';
+import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult } from './companion-practice.js';
 import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, personalRoadmapNextPlacement, companionProviderDispositionSchema } from '@lms/types';
 import type { CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, PersonalRoadmapView, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
 type CompanionProviderDisposition = z.infer<typeof companionProviderDispositionSchema>;
@@ -332,14 +332,14 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     validRole(actor);
     const allowed = this.config.enabled && (this.config.mode === 'GEMINI' || this.config.allowedActors.includes(actor.userId));
     const enabled = Boolean(allowed && this.config.mode !== 'OFF');
-    const actionsEnabled = Boolean(enabled && this.operatorTasks && (this.operatorTasks.policy as OperatorPolicy)?.enabled);
-    const imagesEnabled = Boolean(enabled && this.config.imagePolicy?.enabled);
+    const actionsEnabled = false;
+    const imagesEnabled = false;
     return companionCapabilitiesSchema.parse({
       enabled, mode: enabled ? 'READ_ONLY' : 'OFF', developmentPreview: enabled && this.config.mode === 'SCRIPTED',
       reason: enabled ? 'READY' : allowed ? this.config.reason : this.config.enabled ? 'POLICY_NOT_APPROVED' : this.config.reason,
       termsVersion: enabled ? this.config.termsVersion : null,
       profileVersion: enabled ? this.config.profileVersion : null,
-      features: { history: enabled, actions: actionsEnabled, context: enabled && !!this.contexts, practice: enabled && this.config.mode === 'SCRIPTED', images: imagesEnabled, memory: false },
+      features: { history: true, actions: actionsEnabled, context: enabled && !!this.contexts, practice: false, images: imagesEnabled, memory: false },
       ...(enabled ? {
         imagePolicy: {
           enabled: imagesEnabled,
@@ -738,9 +738,6 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const parsed = createCompanionTurnRequestSchema.safeParse(input);
     if (!parsed.success || !UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
     const request = parsed.data;
-    if (request.mode === 'PRACTICE' && this.config.mode !== 'SCRIPTED') {
-      throw operatorError('PROVIDER_POLICY_REQUIRED', 403);
-    }
     const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
     const existing = await this.prisma.learningCompanionTurn.findUnique({
       where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
@@ -749,11 +746,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (existing.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
       return companionTurnAcceptedSchema.parse({ conversationId: existing.conversationId, turnId: existing.id, revision: existing.conversationRevision });
     }
-    if (request.imageRefs && (!this.config.imagePolicy?.enabled
-      || request.imageConsent?.termsVersion !== this.config.imagePolicy.termsVersion
-      || request.imageConsent?.profileVersion !== this.config.imagePolicy.profileVersion)) {
-      throw operatorError('PROVIDER_POLICY_REQUIRED', 403);
-    }
+    if (request.mode === 'PRACTICE' || request.imageRefs) throw operatorError('UNAVAILABLE', 503);
     let imageExpiresAt: Date | undefined;
     let imageMetadata: InternalCompanionAttachmentView | undefined;
     if (request.imageRefs) {
@@ -847,102 +840,29 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
   async prepareRoadmapAction(actor: TaskActor, conversationId: string, input: CreateCompanionRoadmapActionRequest): Promise<CompanionRoadmapActionAccepted> {
     validRole(actor);
-    this.assertAdmission(actor);
     if (!UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
     const parsed = createCompanionRoadmapActionRequestSchema.safeParse(input);
     if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
     const request = parsed.data;
-
-    if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
-    const policy = this.operatorTasks.policy as OperatorPolicy;
-    if (!policy.enabled || !operatorActorAllowed(policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
-
-    const expectedTermsVersion = policy.providerEnabled ? policy.provider.termsVersion : policy.version;
-    const expectedProfileVersion = policy.profileVersion;
-    if (request.operatorConsent.termsVersion !== expectedTermsVersion || request.operatorConsent.profileVersion !== expectedProfileVersion) {
-      throw operatorError('CONSENT_STALE', 409);
-    }
-
     const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
-    const preparedRequest = { ...request, goal: maskOperatorGoal(request.goal) };
-    const replayHash = personalFingerprint({ actorId: actor.userId, conversationId, request: preparedRequest });
-
-    const { turn, legacyRawReplay } = await this.prisma.$transaction(async (tx) => {
-      await operatorAdmissionLock(tx);
-      const prior = await tx.learningCompanionTurn.findUnique({
-        where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
-      });
-      if (prior) {
-        const priorInput = record(prior.input) ? prior.input : undefined;
-        const priorBinding = priorInput && record(priorInput.actionBinding) ? priorInput.actionBinding : undefined;
-        if (prior.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
-        return { turn: prior, legacyRawReplay: typeof priorBinding?.replayHash !== 'string' };
+    const existing = await this.prisma.learningCompanionTurn.findUnique({
+      where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+    });
+    if (existing) {
+      if (existing.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+      if (!record(existing.input) || existing.input.kind !== 'ACTION_HANDOFF' || !record(existing.input.actionBinding)) {
+        throw operatorError('RECOVERY_UNAVAILABLE');
       }
-
-      const conversation = await this.lockConversation(tx, conversationId);
-      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
-      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('NOT_FOUND', 404);
-      if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
-      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
-
-      const pendingHandoff = await tx.learningCompanionTurn.findFirst({ where: {
-        ownerId: actor.userId, status: 'COMPLETED', payloadExpiresAt: { gt: new Date() },
-        input: { path: ['actionBinding', 'phase'], equals: 'PREPARED' },
-      }, select: { id: true } });
-      if (pendingHandoff) throw operatorError('BUSY', 409);
-
-      const liveTask = await tx.learningOperatorTask.findFirst({
-        where: {
-          ownerId: actor.userId,
-          status: { in: [...OPERATOR_EXECUTING_STATUSES] },
-          expiresAt: { gt: new Date() },
-        },
-      });
-      if (liveTask) throw operatorError('BUSY', 409);
-
-      const nextRevision = conversation.revision + 1;
-      const createdTurn = await tx.learningCompanionTurn.create({
-        data: {
-          id: randomUUID(),
-          conversationId,
-          ownerId: actor.userId,
-          requestId: request.requestId,
-          requestHash,
-          sequence: conversation.nextSequence,
-          conversationRevision: nextRevision,
-          status: 'COMPLETED',
-          revision: 1,
-          input: operatorJson({
-            kind: 'ACTION_HANDOFF',
-            goal: preparedRequest.goal,
-            actionBinding: {
-              phase: 'PREPARED',
-              goal: preparedRequest.goal,
-              requestHash,
-              replayHash,
-              operatorRequestId: request.requestId,
-              expectedRevision: request.expectedRevision,
-              operatorConsent: request.operatorConsent,
-            },
-          }),
-          payloadExpiresAt: conversation.payloadExpiresAt,
-          metadataExpiresAt: conversation.metadataExpiresAt,
-        },
-      });
-
-      await tx.learningCompanionConversation.update({
-        where: { id: conversationId },
-        data: {
-          revision: nextRevision,
-          nextSequence: { increment: 1 },
-        },
-      });
-
-      return { turn: createdTurn, legacyRawReplay: false };
-    }, { timeout: 15_000 });
-
-    return this.startAndBindPreparedRoadmapAction(actor, conversationId, turn, request,
-      legacyRawReplay ? request.goal : preparedRequest.goal, requestHash, legacyRawReplay ? undefined : replayHash);
+      const binding = existing.input.actionBinding;
+      if (binding.phase === 'BOUND' && typeof binding.taskId === 'string') {
+        return companionRoadmapActionAcceptedSchema.parse({ conversationId, turnId: existing.id,
+          taskId: binding.taskId, revision: existing.conversationRevision });
+      }
+      if (binding.phase !== 'PREPARED' || binding.requestHash !== requestHash) throw operatorError('RECOVERY_UNAVAILABLE');
+      return this.recoverRoadmapAction(actor, conversationId, { recovery: true, requestId: request.requestId,
+        expectedRevision: request.expectedRevision, operatorConsent: request.operatorConsent });
+    }
+    throw operatorError('UNAVAILABLE', 503);
   }
 
   private async startAndBindPreparedRoadmapAction(actor: TaskActor, conversationId: string, turn: LearningCompanionTurn,
@@ -1051,25 +971,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (turn.payloadExpiresAt <= new Date()) throw operatorError('EXPIRED');
       if (turn.status !== 'COMPLETED' || !record(turn.input) || turn.input.mode !== 'PRACTICE' || !record(turn.result)
         || turn.input.contextRefs || turn.input.lineage) throw operatorError('NOT_FOUND', 404);
-      const practice = parseStoredCompanionPractice(turn.result.practice);
-      const reveals = z.record(z.enum(['HINT', 'EXPLANATION'])).parse(turn.result.reveals ?? {}) as PracticeReveals;
       const receipts = z.array(z.object({requestId: z.string().uuid(), hash: z.string().regex(/^[a-f0-9]{64}$/)}).strict()).max(10).parse(turn.result.receipts ?? []);
       const receipt = receipts.find(value => value.requestId === request.requestId);
       if (receipt) {
         if (receipt.hash !== hash) throw operatorError('REQUEST_MISMATCH');
         return {row: turn, revision: conversation.revision};
       }
-      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
-      if (!practice.questions.some(question => question.id === request.questionId)) throw operatorError('NOT_FOUND', 404);
-      const prior = reveals[request.questionId];
-      if (prior === 'EXPLANATION' || prior === request.stage) return {row: turn, revision: conversation.revision};
-      const updated = await tx.learningCompanionTurn.update({where: {id: turn.id}, data: {
-        result: operatorJson({...turn.result, reveals: {...reveals, [request.questionId]: request.stage},
-          receipts: [...receipts, {requestId: request.requestId, hash}]}), revision: {increment: 1},
-      }});
-      const nextRevision = conversation.revision + 1;
-      await tx.learningCompanionConversation.update({where: {id: conversation.id}, data: {revision: {increment: 1}}});
-      return {row: updated, revision: nextRevision};
+      throw operatorError('UNAVAILABLE', 503);
     });
     return {conversationId, revision: result.revision, turn: await this.readTurnView(result.row, 'ACTIVE')};
   }

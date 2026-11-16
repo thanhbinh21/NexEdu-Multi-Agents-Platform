@@ -83,8 +83,7 @@ describe('Learning internal route scopes', () => {
     process.env.INTERNAL_SERVICE_CALLERS = 'ai-service';
     process.env.INTERNAL_SERVICE_SCOPES = JSON.stringify({ 'ai-service': ['agent-owner:receipt'] });
 
-    expect(Reflect.getMetadata(GUARDS_METADATA, AgentOwnerController)).toContain(ServiceTokenGuard);
-    expect(Reflect.getMetadata(GUARDS_METADATA, AgentOwnerController)).toContain(InternalGuard);
+    expect(Reflect.getMetadata(GUARDS_METADATA, AgentOwnerController)).toEqual([InternalGuard, ServiceTokenGuard]);
     expect(reflector.getAllAndOverride(INTERNAL_SCOPES_METADATA_KEY, [handler, AgentOwnerController])).toEqual(['agent-owner:receipt']);
     expect(new InternalGuard(reflector).canActivate(context)).toBe(true);
 

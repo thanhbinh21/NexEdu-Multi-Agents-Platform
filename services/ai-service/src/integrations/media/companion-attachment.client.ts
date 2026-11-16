@@ -74,7 +74,7 @@ export class CompanionAttachmentClient {
       const response = await fetch(`${mediaUrl()}/internal/companion-attachments/${encodeURIComponent(attachmentId)}/upload`, {
         method: 'PUT', headers: { ...internalHeaders('ai-service', traceId), 'content-type': 'application/octet-stream',
           ...(expectedLength !== undefined ? { 'content-length': String(expectedLength) } : {}),
-          'x-companion-owner-id': ownerId, 'x-companion-conversation-id': conversationId },
+          'x-companion-owner-id': ownerId, 'x-companion-conversation-id': conversationId }, redirect: 'error',
         body: limited as any, duplex: 'half', signal: uploadSignal,
       } as RequestInit);
       if (!response.ok) {
@@ -108,7 +108,7 @@ export class CompanionAttachmentClient {
     const response = await fetch(`${mediaUrl()}/internal/companion-attachments/${encodeURIComponent(attachmentId)}/content?${query}`, {
       headers: { ...internalHeaders('ai-service', traceId), 'x-companion-owner-id': ownerId,
         'x-companion-conversation-id': conversationId, 'x-companion-purpose': purpose },
-      signal: AbortSignal.timeout(8_000),
+      redirect: 'error', signal: AbortSignal.timeout(8_000),
     });
     if (!response.ok) throw new AgentRuntimeError(response.status === 404 ? 'NOT_FOUND' : 'UNAVAILABLE', response.status || 503);
     const rawLength = response.headers.get('content-length');

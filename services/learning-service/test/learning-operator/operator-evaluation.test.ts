@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { evaluateStage, evaluationFreezePath, importPredecessorRun, restoreEvaluationRun, safeErrorEvidence, taskRecoveryPlan, validateReviewedSourceRows, scoreReviewedGrounding, safeRow, sha256, validateEvaluationBundle, validateMinimumStageCounts, validateProfileBinding, selectExecutionCases } from '../../scripts/evaluate-learning-operator.js';
+import { executeEvaluationCases, evaluateStage, evaluationFreezePath, importPredecessorRun, restoreEvaluationRun, safeErrorEvidence, taskRecoveryPlan, validateReviewedSourceRows, scoreReviewedGrounding, safeRow, sha256, validateEvaluationBundle, validateMinimumStageCounts, validateProfileBinding, selectExecutionCases } from '../../scripts/evaluate-learning-operator.js';
 
 const cases = [
   { id: 'g-1', stage: 'GROUNDING' as const, category: 'supported', split: 'DEV' as const, prompt: 'Choose a grounded skill', learnerScript: [],
@@ -23,6 +23,158 @@ const manifest = {
 };
 
 describe('learning operator frozen evaluation', () => {
+  it('persists UNKNOWN and stops before cleanup or dispatching the next scheduled case', async () => {
+    const scheduledCases = [
+      { id: 't-unknown', stage: 'TASK' as const, prompt: 'first', learnerScript: [], expected: { outcome: 'CANCEL_NO_WRITE' } },
+      { id: 't-next', stage: 'TASK' as const, prompt: 'second', learnerScript: [], expected: { outcome: 'CANCEL_NO_WRITE' } },
+    ];
+    const saved = scheduledCases.map(item => ({ caseId: item.id, arm: 'D', run: 1, status: 'MISSING', adjudication: null }));
+    const evidence: unknown[] = [{ kind: 'run-header' }, ...scheduledCases.map(item => ({ caseId: item.id, status: 'MISSING' }))];
+    const api = vi.fn(async (path: string, method = 'GET') => method === 'POST' && path.endsWith('/tasks')
+      ? { taskId: 'task-1' }
+      : path.endsWith('/task-1') ? { status: 'UNKNOWN', revision: 7 } : {});
+    const persist = vi.fn(async () => {});
+
+    await executeEvaluationCases({ manifest: { limits: { maxActiveMs: 1, maxDecisionsPerTask: 1 } } as any,
+      scheduledCases, selectedIndexes: new Map([['t-unknown', 0], ['t-next', 1]]), saved, evidence, arm: 'D', stage: 'TASK',
+      maxCases: 2, selectedCount: 2, api, persist, token: 'token', capabilities: { allowApply: true, bounds: { activeMs: 1 } } });
+
+    expect(api.mock.calls.filter(([, method]) => method === 'POST')).toEqual([
+      ['/learning/api/learning-operator/tasks', 'POST', 'token', expect.any(Object)],
+    ]);
+    expect(saved.map(row => row.status)).toEqual(['UNKNOWN', 'MISSING']);
+    expect(evidence[1]).toEqual(expect.objectContaining({ status: 'UNKNOWN', result: expect.objectContaining({ status: 'UNKNOWN' }) }));
+    expect(evidence.at(-1)).toEqual(expect.objectContaining({ kind: 'run-stop', reason: 'UNKNOWN_TASK_STATE' }));
+    expect(persist).toHaveBeenCalled();
+    const callCount = api.mock.calls.length;
+    await executeEvaluationCases({ manifest: { limits: { maxActiveMs: 1, maxDecisionsPerTask: 1 } } as any,
+      scheduledCases, selectedIndexes: new Map([['t-unknown', 0], ['t-next', 1]]), saved, evidence, arm: 'D', stage: 'TASK',
+      maxCases: 2, selectedCount: 2, api, persist, token: 'token', capabilities: { allowApply: true, bounds: { activeMs: 1 } } });
+    expect(api).toHaveBeenCalledTimes(callCount);
+  });
+
+  it('stops after a grounding poll observes UNKNOWN without issuing cleanup', async () => {
+    vi.useFakeTimers();
+    try {
+      const item = { id: 'g-unknown', stage: 'GROUNDING' as const, prompt: 'grounding', learnerScript: [], expected: { outcome: 'ANSWER_GROUNDED' } };
+      const saved = [{ caseId: item.id, arm: 'D', run: 1, status: 'MISSING', adjudication: null }];
+      const evidence: unknown[] = [{ kind: 'run-header' }, { caseId: item.id, status: 'MISSING' }];
+      let reads = 0;
+      const api = vi.fn(async (path: string, method = 'GET') => method === 'POST' && path.endsWith('/tasks')
+        ? { taskId: 'task-1' }
+        : path.endsWith('/task-1') ? { status: ++reads === 1 ? 'RUNNING' : 'UNKNOWN', revision: 7 } : {});
+      const pending = executeEvaluationCases({ manifest: { limits: { maxActiveMs: 1, maxDecisionsPerTask: 1 } } as any,
+        scheduledCases: [item], selectedIndexes: new Map([[item.id, 0]]), saved, evidence, arm: 'D', stage: 'GROUNDING',
+        maxCases: 1, selectedCount: 1, api, persist: async () => {}, token: 'token', capabilities: {} });
+      await vi.advanceTimersByTimeAsync(1500);
+      await pending;
+
+      expect(api.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1);
+      expect(reads).toBe(2);
+      expect(saved[0]?.status).toBe('UNKNOWN');
+      expect(evidence.at(-1)).toEqual(expect.objectContaining({ kind: 'run-stop', reason: 'UNKNOWN_TASK_STATE' }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads back after a lost grounding cleanup ACK without retrying the cancel', async () => {
+    const item = { id: 'g-cancel-ack-lost', stage: 'GROUNDING' as const, prompt: 'grounding', learnerScript: [], expected: { outcome: 'ANSWER_GROUNDED' } };
+    const saved = [{ caseId: item.id, arm: 'D', run: 1, status: 'MISSING', adjudication: null }];
+    const evidence: unknown[] = [{ kind: 'run-header' }, { caseId: item.id, status: 'MISSING' }];
+    let reads = 0;
+    const api = vi.fn(async (path: string, method = 'GET') => {
+      if (method === 'POST' && path.endsWith('/tasks')) return { taskId: 'task-1' };
+      if (method === 'POST' && path.endsWith('/cancel')) throw new Error('cancel ACK lost');
+      if (path.endsWith('/task-1')) return { status: ++reads === 1 ? 'WAITING_CONFIRMATION' : 'CANCELLED', revision: 7 };
+      return {};
+    });
+
+    await executeEvaluationCases({ manifest: { limits: { maxActiveMs: 1, maxDecisionsPerTask: 1 } } as any,
+      scheduledCases: [item], selectedIndexes: new Map([[item.id, 0]]), saved, evidence, arm: 'D', stage: 'GROUNDING',
+      maxCases: 1, selectedCount: 1, api, persist: async () => {}, token: 'token', capabilities: {} });
+
+    expect(api.mock.calls.filter(([, method]) => method === 'POST').map(([path]) => path)).toEqual([
+      '/learning/api/learning-operator/tasks', '/learning/api/learning-operator/tasks/task-1/cancel',
+    ]);
+    expect(reads).toBe(2);
+    expect(evidence[1]).toEqual(expect.objectContaining({ result: expect.objectContaining({ status: 'CANCELLED' }) }));
+    expect(evidence.at(-1)).toEqual(expect.objectContaining({ kind: 'run-stop', reason: 'GROUNDING_CLEANUP_ACK_LOST' }));
+  });
+
+  it('preserves UNKNOWN when grounding cleanup readback returns UNKNOWN', async () => {
+    const item = { id: 'g-cleanup-unknown', stage: 'GROUNDING' as const, prompt: 'grounding', learnerScript: [], expected: { outcome: 'ANSWER_GROUNDED' } };
+    const saved = [{ caseId: item.id, arm: 'D', run: 1, status: 'MISSING', adjudication: null }];
+    const evidence: unknown[] = [{ kind: 'run-header' }, { caseId: item.id, status: 'MISSING' }];
+    let reads = 0;
+    const api = vi.fn(async (path: string, method = 'GET') => method === 'POST' && path.endsWith('/tasks')
+      ? { taskId: 'task-1' }
+      : method === 'POST' && path.endsWith('/cancel') ? { status: 'CANCEL_REQUESTED' }
+        : path.endsWith('/task-1') ? { status: ++reads === 1 ? 'WAITING_CONFIRMATION' : 'UNKNOWN', revision: 7 } : {});
+
+    await executeEvaluationCases({ manifest: { limits: { maxActiveMs: 1, maxDecisionsPerTask: 1 } } as any,
+      scheduledCases: [item], selectedIndexes: new Map([[item.id, 0]]), saved, evidence, arm: 'D', stage: 'GROUNDING',
+      maxCases: 1, selectedCount: 1, api, persist: async () => {}, token: 'token', capabilities: {} });
+
+    expect(api.mock.calls.filter(([, method]) => method === 'POST').map(([path]) => path)).toEqual([
+      '/learning/api/learning-operator/tasks', '/learning/api/learning-operator/tasks/task-1/cancel',
+    ]);
+    expect(saved[0]?.status).toBe('UNKNOWN');
+    expect(evidence.at(-1)).toEqual(expect.objectContaining({ kind: 'run-stop', reason: 'UNKNOWN_TASK_STATE' }));
+  });
+
+  it('does not cancel an already UNKNOWN grounding task when persistence enters the catch path', async () => {
+    const item = { id: 'g-unknown-catch', stage: 'GROUNDING' as const, prompt: 'grounding', learnerScript: [], expected: { outcome: 'ANSWER_GROUNDED' } };
+    const saved = [{ caseId: item.id, arm: 'D', run: 1, status: 'MISSING', adjudication: null }];
+    const evidence: unknown[] = [{ kind: 'run-header' }, { caseId: item.id, status: 'MISSING' }];
+    const api = vi.fn(async (path: string, method = 'GET') => method === 'POST' && path.endsWith('/tasks')
+      ? { taskId: 'task-1' } : path.endsWith('/task-1') ? { status: 'UNKNOWN', revision: 7 } : {});
+    let persists = 0;
+
+    await executeEvaluationCases({ manifest: { limits: { maxActiveMs: 1, maxDecisionsPerTask: 1 } } as any,
+      scheduledCases: [item], selectedIndexes: new Map([[item.id, 0]]), saved, evidence, arm: 'D', stage: 'GROUNDING',
+      maxCases: 1, selectedCount: 1, api, persist: async () => { if (++persists === 2) throw new Error('injected persist failure'); },
+      token: 'token', capabilities: {} });
+
+    expect(api.mock.calls.filter(([, method]) => method === 'POST').map(([path]) => path))
+      .toEqual(['/learning/api/learning-operator/tasks']);
+    expect(saved[0]?.status).toBe('UNKNOWN');
+    expect(evidence.at(-1)).toEqual(expect.objectContaining({ kind: 'run-stop', reason: 'UNKNOWN_TASK_STATE' }));
+    expect(persists).toBe(3);
+  });
+
+  it('preserves UNKNOWN returned by recovery after a scenario stops on an uncertain confirmation', async () => {
+    vi.useFakeTimers();
+    try {
+      const item = { id: 't-recovery-unknown', stage: 'TASK' as const, prompt: 'task', learnerScript: [],
+        expected: { outcome: 'CREATE_AFTER_CONFIRM' } };
+      const saved = [{ caseId: item.id, arm: 'D', run: 1, status: 'MISSING', adjudication: null }];
+      const evidence: unknown[] = [{ kind: 'run-header' }, { caseId: item.id, status: 'MISSING' }];
+      let reads = 0;
+      const api = vi.fn(async (path: string, method = 'GET') => {
+        if (method === 'POST' && path.endsWith('/tasks')) return { taskId: 'task-1' };
+        if (path.endsWith('/confirm')) throw new Error('injected uncertain confirmation');
+        if (path.endsWith('/task-1')) return { status: ++reads < 3 ? 'WAITING_CONFIRMATION' : 'UNKNOWN', revision: 7,
+          proposal: { operationId: 'op-1', revision: 2, recipeHash: 'r', effectiveHash: 'e' } };
+        return {};
+      });
+      const pending = executeEvaluationCases({ manifest: { limits: { maxActiveMs: 1, maxDecisionsPerTask: 1 } } as any,
+        scheduledCases: [item], selectedIndexes: new Map([[item.id, 0]]), saved, evidence, arm: 'D', stage: 'TASK',
+        maxCases: 1, selectedCount: 1, api, persist: async () => {}, token: 'token', capabilities: { allowApply: true, bounds: { activeMs: 1 } } });
+      await vi.runAllTimersAsync();
+      await pending;
+
+      expect(api.mock.calls.filter(([, method]) => method === 'POST').map(([path]) => path)).toEqual([
+        '/learning/api/learning-operator/tasks', '/learning/api/learning-operator/tasks/task-1/confirm',
+        '/learning/api/learning-operator/tasks/task-1/confirm',
+      ]);
+      expect(saved[0]?.status).toBe('UNKNOWN');
+      expect(evidence.at(-1)).toEqual(expect.objectContaining({ kind: 'run-stop', reason: 'UNKNOWN_TASK_STATE' }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the corrected bounded v2 corpus independently identified and unauthorized for provider calls', () => {
     const manifest = JSON.parse(readFileSync(fileURLToPath(new URL('./eval/v2/manifest.json', import.meta.url)), 'utf8'));
     const rawCases = readFileSync(fileURLToPath(new URL('./eval/v2/cases.json', import.meta.url)));

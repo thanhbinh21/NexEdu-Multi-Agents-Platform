@@ -69,6 +69,18 @@ describe('AI transcription request ownership and replay', () => {
     expect(Reflect.getMetadata(HTTP_CODE_METADATA, AiTranscriptionController.prototype.generate)).toBe(200);
   });
 
+  it('denies transcription provider work in qualification mode', async () => {
+    configure();
+    vi.stubEnv('AI_QUALIFICATION_MODE', 'CHECK');
+    const { service, prisma } = createHarness();
+
+    await expect(service.transcribe(input)).rejects.toBeInstanceOf(AiTranscriptionError);
+    expect(provider.transcribeGeminiCaptions).not.toHaveBeenCalled();
+    expect(prisma.aiTranscriptionRequest.create).not.toHaveBeenCalled();
+    await expect(service.deleteProviderFile('files/qualification-file')).resolves.toBe(false);
+    expect(provider.deleteGeminiFile).not.toHaveBeenCalled();
+  });
+
   it('returns the retained result on replay without calling the provider twice', async () => {
     configure();
     const { service, readRow } = createHarness();

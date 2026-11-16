@@ -28,7 +28,7 @@ import { AgentAiClient, createOwnerUserIntent } from './clients/ai-service-clien
 type AgentOwnerRequest = Request & { userIntent?: VerifiedUserIntent };
 
 @Controller('internal/agent-owner')
-@UseGuards(ServiceTokenGuard, InternalGuard)
+@UseGuards(InternalGuard, ServiceTokenGuard)
 export class AgentOwnerController {
   private readonly ai = new AgentAiClient();
   constructor(private readonly owners: AgentOwnerService) {}
