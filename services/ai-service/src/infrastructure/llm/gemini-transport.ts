@@ -31,6 +31,7 @@ export type GeminiProviderDiagnosticCode =
   | 'SCHEMA_TOO_COMPLEX'
   | 'SCHEMA_KEYWORD_UNSUPPORTED'
   | 'SCHEMA_FIELD_SEMANTICS'
+  | 'FUNCTION_CALLING_CONFIG_INVALID'
   | 'OTHER_REDACTED';
 
 export type GeminiGoogleStatus = 'OK' | 'CANCELLED' | 'UNKNOWN' | 'INVALID_ARGUMENT' | 'DEADLINE_EXCEEDED' | 'NOT_FOUND'
@@ -97,24 +98,34 @@ function safeProviderFieldPaths(details: unknown): string[] {
     if (!Array.isArray(violations)) return [];
     return violations.flatMap((violation) => {
       if (!violation || typeof violation !== 'object' || Array.isArray(violation)) return [];
-      const field = (violation as { field?: unknown }).field;
+      const rawField = (violation as { field?: unknown }).field;
+      const field = typeof rawField === 'string' ? rawField.replace(/^GenerateContentRequest\./u, '') : undefined;
       return typeof field === 'string' && field.length <= 240 && SAFE_PROVIDER_FIELD_PATH.test(field) ? [field] : [];
     });
   });
   return [...new Set(paths)].slice(0, 3);
 }
 
-function providerDiagnosticCode(message: string): GeminiProviderDiagnosticCode {
+function providerDiagnosticCode(message: string, safeFieldPaths: readonly string[]): GeminiProviderDiagnosticCode {
   const normalized = message.slice(0, 4_000).toLowerCase();
-  if (normalized.includes('thinking is not enabled for this model')) return 'MODEL_THINKING_UNSUPPORTED';
+  if (normalized.includes('thinking is not enabled for this model')
+    || normalized.includes('thinking level is not supported for this model')
+    || /thinking (?:budget|level)[^\r\n]{0,80}(?:not supported|unsupported|not enabled)/u.test(normalized)
+    || /(?:not supported|unsupported|not enabled)[^\r\n]{0,80}thinking (?:budget|level)/u.test(normalized)) {
+    return 'MODEL_THINKING_UNSUPPORTED';
+  }
   if (normalized.includes('input token count') && normalized.includes('exceeds the maximum number of tokens allowed')) {
     return 'TOKEN_LIMIT_EXCEEDED';
   }
-  if (normalized.includes('too many states') || normalized.includes('too much branching')) return 'SCHEMA_TOO_COMPLEX';
+  if (normalized.includes('too many states') || normalized.includes('too much branching')
+    || normalized.includes('schema exceeds the maximum nesting depth')
+    || normalized.includes('schema has too many levels of nesting')) return 'SCHEMA_TOO_COMPLEX';
   if (normalized.includes('should be non-empty for object type')) return 'SCHEMA_FIELD_SEMANTICS';
-  if (normalized.includes('invalid json payload received')
-    && /unknown name "[a-z][a-z0-9_]*" at [^\r\n]*function(?:_|)declarations[^\r\n]*\.parameters(?:\.|\[)[^\r\n]*: cannot find field\./u.test(normalized)) {
+  if (/unknown name ["'][a-z][a-z0-9_]*["'] at [^\r\n]*function(?:_|)declarations[^\r\n]*\.(?:parameters|parametersjsonschema|parameters_json_schema)(?:\.|\[)[^\r\n]*: cannot find field\./u.test(normalized)) {
     return 'SCHEMA_KEYWORD_UNSUPPORTED';
+  }
+  if (safeFieldPaths.some((field) => /^(?:toolConfig\.functionCallingConfig|tool_config\.function_calling_config)(?:\.|$)/u.test(field))) {
+    return 'FUNCTION_CALLING_CONFIG_INVALID';
   }
   return 'OTHER_REDACTED';
 }
@@ -216,7 +227,11 @@ function retryAfterMs(response: Response): number | undefined {
 async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'GENERATE', shape: GeminiRequestShape): Promise<GeminiProviderError> {
   const retryAfter = retryAfterMs(response);
   const status = response.status;
-  let category: GeminiErrorCategory = 'UNKNOWN';
+  let category: GeminiErrorCategory = status === 402 ? 'PRECONDITION_FAILED'
+    : status === 429 ? 'QUOTA_EXCEEDED'
+      : status === 400 ? 'BAD_REQUEST'
+        : status === 401 || status === 403 ? 'AUTH_FAILED'
+          : status >= 500 ? 'TRANSIENT_SERVER_ERROR' : 'UNKNOWN';
   let structuredReason: string | undefined;
   let safeFieldPaths: string[] = [];
   let diagnosticCode: GeminiProviderDiagnosticCode | undefined = status === 400 ? 'OTHER_REDACTED' : undefined;
@@ -232,7 +247,7 @@ async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'G
       const googleMessage = typeof errObj?.message === 'string' ? errObj.message : '';
       if (status === 400) {
         safeFieldPaths = safeProviderFieldPaths(errObj?.details);
-        diagnosticCode = providerDiagnosticCode(googleMessage);
+        diagnosticCode = providerDiagnosticCode(googleMessage, safeFieldPaths);
       }
       if (status === 402 || googleStatus === 'FAILED_PRECONDITION') {
         category = 'PRECONDITION_FAILED';
@@ -253,13 +268,7 @@ async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'G
         structuredReason = googleStatus ?? 'INTERNAL';
       }
     }
-  } catch {
-    if (status === 402) category = 'PRECONDITION_FAILED';
-    else if (status === 429) category = 'QUOTA_EXCEEDED';
-    else if (status === 400) category = 'BAD_REQUEST';
-    else if (status === 401 || status === 403) category = 'AUTH_FAILED';
-    else if (status >= 500) category = 'TRANSIENT_SERVER_ERROR';
-  }
+  } catch { /* Keep HTTP classification when the response body is malformed or unavailable. */ }
 
   return new GeminiProviderError(phase, status, retryAfter, category, structuredReason, safeFieldPaths, diagnosticCode,
     undefined, 'SENT', googleErrorStatus, shape);
@@ -269,9 +278,29 @@ async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'G
 export class GeminiProviderTransport {
   constructor(private readonly boundedFetch: typeof fetchBounded = fetchBounded) {}
 
-  async countTokens(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal): Promise<number> {
+  assertReady(profile: ProviderProfile, body: string, phase: 'COUNT_TOKENS' | 'GENERATE', deadlineAt: number, signal?: AbortSignal):
+    asserts profile is ProviderProfile & { model: string; apiKey: string } {
+    if (!profile.model || !profile.apiKey || Buffer.byteLength(body, 'utf8') > AI_REQUEST_MAX_BYTES) {
+      throw new GeminiProviderError(phase, undefined, undefined, 'REQUEST_LIMIT_EXCEEDED', undefined, [], undefined, undefined, 'NOT_SENT');
+    }
+    if (!Number.isSafeInteger(deadlineAt) || deadlineAt <= 0 || !Number.isFinite(new Date(deadlineAt).getTime())
+      || deadlineAt <= Date.now()) {
+      throw new GeminiProviderError(phase, undefined, undefined, 'LOCAL_DEADLINE_EXCEEDED', undefined, [], undefined, undefined, 'NOT_SENT');
+    }
+    try {
+      new Headers({ 'content-type': 'application/json', 'x-goog-api-key': profile.apiKey });
+    } catch {
+      throw new GeminiProviderError(phase, undefined, undefined, 'REQUEST_LIMIT_EXCEEDED', undefined, [], undefined, undefined, 'NOT_SENT');
+    }
+    if (signal?.aborted) {
+      throw new GeminiProviderError(phase, undefined, undefined, abortCategory(signal), undefined, [], undefined, undefined, 'NOT_SENT');
+    }
+  }
+
+  async countTokens(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal,
+    beforeFetch?: () => void | Promise<void>): Promise<number> {
     const shape = requestShape(body);
-    const response = await this.post(profile, 'COUNT_TOKENS', 'countTokens', body, deadlineAt, AI_REQUEST_MAX_BYTES, signal);
+    const response = await this.post(profile, 'COUNT_TOKENS', 'countTokens', body, deadlineAt, AI_REQUEST_MAX_BYTES, signal, beforeFetch);
     if (!response.ok) throw await parseErrorResponse(response, 'COUNT_TOKENS', shape);
     let parsed: unknown;
     try { parsed = await response.json(); } catch {
@@ -285,9 +314,10 @@ export class GeminiProviderTransport {
     return totalTokens as number;
   }
 
-  async generate(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal): Promise<GeminiGenerationResponse> {
+  async generate(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal,
+    beforeFetch?: () => void | Promise<void>): Promise<GeminiGenerationResponse> {
     const shape = requestShape(body);
-    const response = await this.post(profile, 'GENERATE', 'generateContent', body, deadlineAt, AI_REQUEST_MAX_BYTES, signal);
+    const response = await this.post(profile, 'GENERATE', 'generateContent', body, deadlineAt, AI_REQUEST_MAX_BYTES, signal, beforeFetch);
     if (!response.ok) throw await parseErrorResponse(response, 'GENERATE', shape);
     let text: string;
     let parsed: unknown;
@@ -297,16 +327,9 @@ export class GeminiProviderTransport {
   }
 
   private async post(profile: ProviderProfile, phase: 'COUNT_TOKENS' | 'GENERATE', operation: string, body: string,
-    deadlineAt: number, maxResponseBytes: number, signal?: AbortSignal): Promise<Response> {
-    if (!profile.model || !profile.apiKey || Buffer.byteLength(body, 'utf8') > AI_REQUEST_MAX_BYTES) {
-      throw new GeminiProviderError(phase, undefined, undefined, 'REQUEST_LIMIT_EXCEEDED', undefined, [], undefined, undefined, 'NOT_SENT');
-    }
-    if (deadlineAt <= Date.now()) {
-      throw new GeminiProviderError(phase, undefined, undefined, 'LOCAL_DEADLINE_EXCEEDED', undefined, [], undefined, undefined, 'NOT_SENT');
-    }
-    if (signal?.aborted) {
-      throw new GeminiProviderError(phase, undefined, undefined, abortCategory(signal), undefined, [], undefined, undefined, 'NOT_SENT');
-    }
+    deadlineAt: number, maxResponseBytes: number, signal?: AbortSignal, beforeFetch?: () => void | Promise<void>): Promise<Response> {
+    this.assertReady(profile, body, phase, deadlineAt, signal);
+    await beforeFetch?.();
     try {
       return await this.boundedFetch(`${GEMINI_API_ROOT}/${encodeURIComponent(profile.model)}:${operation}`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': profile.apiKey },

@@ -142,4 +142,14 @@ describe('runtime environment ownership', () => {
       expect(ownerCommandEnvironment(owner, env)).toEqual({});
     }
   });
+
+  it('passes shared service-client signer keys only to current callers', () => {
+    const env = { SERVICE_CLIENT_AUTH_KEYS: 'service-client-signer-fixture' };
+    for (const owner of ['ai', 'learning', 'course']) {
+      expect(ownerCommandEnvironment(owner, env)).toEqual(env);
+    }
+    for (const owner of ['auth', 'media', 'notification', 'payment']) {
+      expect(ownerCommandEnvironment(owner, env)).toEqual({});
+    }
+  });
 });

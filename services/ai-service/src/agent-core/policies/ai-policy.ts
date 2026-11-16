@@ -106,6 +106,7 @@ export type ProviderProfile = {
   quotaBucketId?: string;
   thinkingLevel?: string;
   agentRoutingEnabled?: boolean;
+  freeTier?: boolean;
   pricing: { version: string; inputMicrosPerMillion: bigint; outputMicrosPerMillion: bigint; requestMicros: bigint;
     actorDailyUsdMicros: bigint; projectDailyUsdMicros: bigint; globalDailyUsdMicros: bigint; textOutputMicrosPerMillion?: bigint };
   disclosure: string;
@@ -387,6 +388,7 @@ function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | un
       ...(eligibility ? { eligibilityState: eligibility.state, qualificationVersion: eligibility.qualificationVersion,
         quotaBucketId: eligibility.bucketId } : {}), agentRoutingEnabled: routingEnabled } : { agentRoutingEnabled: routingEnabled }),
     thinkingLevel: model ? AI_POLICY.agentRouting.thinkingLevels[model] : undefined,
+    freeTier: Boolean(project),
     pricing: { version: routing ? group!.pricingVersion : capability === 'career-intelligence' ? 'career-ai-flat-v1' : AI_POLICY.operator.budget.pricingVersion,
       inputMicrosPerMillion: BigInt(AI_POLICY.operator.budget.inputMicrosPerMillion), outputMicrosPerMillion: BigInt(AI_POLICY.operator.budget.outputMicrosPerMillion),
       requestMicros: capability === 'career-intelligence' ? AI_POLICY.career.reservedUsdMicros : 0n,

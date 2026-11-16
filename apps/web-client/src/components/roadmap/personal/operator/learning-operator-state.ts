@@ -2,6 +2,7 @@ import type { OperatorTaskView } from '@lms/types';
 
 export type OperatorCapabilities = {
   enabled: boolean;
+  supportedKinds?: Array<'GOAL_TO_SKILLS' | 'EDIT_OWNED_ROADMAP' | 'ARCHIVE_CREATED_PLAN'>;
   allowApply: boolean;
   providerEnabled: boolean;
   provider: string;
@@ -14,7 +15,7 @@ export type OperatorCapabilities = {
   bounds: { skills: number; calls: number; tools: number; activeMs: number };
 };
 
-export type OperatorPendingCommand = { path: string; body: Record<string, unknown> };
+export type OperatorPendingCommand = { path: string; body: Record<string, unknown>; submittedDraft?: string };
 
 export function canRebindExistingRoadmapAction(recovery: {
   phase: string;
@@ -72,7 +73,7 @@ function operatorPendingActionMatchesTask(task: OperatorTaskView) {
 }
 
 export function operatorTaskNeedsRecovery(task: OperatorTaskView) {
-  if (task.harness?.state === 'UNKNOWN' || task.pendingAction?.state === 'UNKNOWN' || !operatorPendingActionMatchesTask(task)) return true;
+  if (task.status === 'UNKNOWN' || task.harness?.state === 'UNKNOWN' || task.pendingAction?.state === 'UNKNOWN' || !operatorPendingActionMatchesTask(task)) return true;
   if (task.outcome && 'kind' in task.outcome && typeof task.outcome.kind === 'string') {
     return ['UNKNOWN', 'APPLIED_UNVERIFIED', 'INTEGRITY_FAILURE'].includes(task.outcome.kind);
   }
@@ -180,4 +181,18 @@ export function operatorConfirmationBody(task: OperatorTaskView, requestId: stri
   const proposal = task.proposal!;
   return { requestId, expectedTaskRevision: task.revision, operationId: proposal.operationId,
     proposalRevision: proposal.revision, recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash };
+}
+
+/** Enable the GOAL_TO_SKILLS composer whenever Operator is enabled and GOAL_TO_SKILLS is supported (or legacy omitted). */
+export function canComposeOperatorGoal<T extends Pick<OperatorCapabilities, 'enabled' | 'supportedKinds'>>(
+  capabilities: T | null | undefined,
+): capabilities is T {
+  return !!capabilities?.enabled && (capabilities.supportedKinds ? capabilities.supportedKinds.includes('GOAL_TO_SKILLS') : true);
+}
+
+/** Require explicit EDIT_OWNED_ROADMAP support before exposing owned roadmap mutation controls. */
+export function canEditOwnedRoadmap<T extends Pick<OperatorCapabilities, 'enabled' | 'supportedKinds'>>(
+  capabilities: T | null | undefined,
+): capabilities is T {
+  return !!capabilities?.enabled && capabilities.supportedKinds?.includes('EDIT_OWNED_ROADMAP') === true;
 }

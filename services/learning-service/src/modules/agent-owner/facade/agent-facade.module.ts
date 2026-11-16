@@ -8,6 +8,7 @@ import {
   LearningCompanionFacadeController,
   LearningOperatorFacadeController,
 } from './agent-facade.controller.js';
+import { AGENT_QUALIFICATION_POLICY, AgentQualificationGuard, CompanionQualificationBindings, parseAgentQualificationPolicy } from './qualification-guard.js';
 
 @Module({
   imports: [AgentOwnerModule],
@@ -20,6 +21,9 @@ import {
     AuthGuard,
     AgentAccountGuard,
     InternalGuard,
+    AgentQualificationGuard,
+    { provide: AGENT_QUALIFICATION_POLICY, useFactory: () => parseAgentQualificationPolicy() },
+    CompanionQualificationBindings,
     {
       provide: AgentAiClient,
       useFactory: () => new AgentAiClient(),
