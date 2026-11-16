@@ -221,3 +221,27 @@ it('builds the exact owner confirmation DTO from the current proposal', () => {
   });
   expect(() => operatorConfirmationBody(task({status: 'RUNNING'}), current.taskId)).toThrow();
 });
+
+it('gates GOAL_TO_SKILLS composer and EDIT_OWNED_ROADMAP button by their own supportedKinds', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { canComposeOperatorGoal, canEditOwnedRoadmap } = await import('./learning-operator-state');
+  const goalOnly = { enabled: true, supportedKinds: ['GOAL_TO_SKILLS' as const] };
+  const both = { enabled: true, supportedKinds: ['GOAL_TO_SKILLS' as const, 'EDIT_OWNED_ROADMAP' as const] };
+  const editOnly = { enabled: true, supportedKinds: ['EDIT_OWNED_ROADMAP' as const] };
+  const disabled = { enabled: false, supportedKinds: ['GOAL_TO_SKILLS' as const, 'EDIT_OWNED_ROADMAP' as const] };
+
+  expect(canComposeOperatorGoal(goalOnly)).toBe(true);
+  expect(canComposeOperatorGoal(both)).toBe(true);
+  expect(canComposeOperatorGoal(editOnly)).toBe(false);
+  expect(canComposeOperatorGoal(disabled)).toBe(false);
+
+  expect(canEditOwnedRoadmap(goalOnly)).toBe(false);
+  expect(canEditOwnedRoadmap(both)).toBe(true);
+  expect(canEditOwnedRoadmap(editOnly)).toBe(true);
+  expect(canEditOwnedRoadmap(disabled)).toBe(false);
+
+  const panelSource = readFileSync(new URL('./learning-operator-panel.tsx', import.meta.url), 'utf8');
+  expect(panelSource).toContain('canComposeOperatorGoal(capabilities)');
+  expect(panelSource).toContain('canEditOwnedRoadmap(capabilities)');
+  expect(panelSource).toContain("router.replace('/my-roadmaps/operator?view=tasks')");
+});

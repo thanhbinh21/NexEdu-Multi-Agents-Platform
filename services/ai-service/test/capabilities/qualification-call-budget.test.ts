@@ -157,4 +157,47 @@ describe('QualificationCallBudget', () => {
     expect((carried as any).countTokensCalls).toBe(36);
     expect(() => carried.reserve(request('ct-34', 'operator-decision', 'task-34'), 'COUNT_TOKENS', undefined, now)).toThrow('QUALIFICATION_CALL_LIMIT');
   });
+
+  it('enforces non-study Companion 12k/3k and batch $0.002 / 12-call caps with same absolute expiry and noRetry', () => {
+    const now = 1_700_000_000_000;
+    const budget = new QualificationCallBudget({
+      maxPhysicalCalls: 4,
+      maxCountTokensCalls: 2,
+      maxGenerateCalls: 2,
+      maxOperatorCalls: 1,
+      maxOperatorTools: 8,
+      maxCompanionGenerationsPerTurn: 1,
+      maxDecisionInputTokens: 12_000,
+      maxDecisionOutputTokens: 3_000,
+      maxInputTokens: 24_000,
+      maxOutputTokens: 6_000,
+      maxUsdMicros: 2_000,
+      noRetry: true,
+      expiresAtMs: now + 45 * 60_000,
+    }, true);
+
+    expect(() => budget.reserve(request('c-over-in', 'companion-text', 'turn-1'), 'GENERATE',
+      { inputTokens: 12_001, outputTokens: 1_000, usdMicros: 10 }, now)).toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(() => budget.reserve(request('c-over-out', 'companion-text', 'turn-1'), 'GENERATE',
+      { inputTokens: 1_000, outputTokens: 3_001, usdMicros: 10 }, now)).toThrow('QUALIFICATION_CALL_LIMIT');
+
+    budget.reserve(request('c-1', 'companion-text', 'turn-1'), 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, now);
+    budget.settle(request('c-1', 'companion-text', 'turn-1'), 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 0 });
+    budget.reserve(request('c-1', 'companion-text', 'turn-1'), 'GENERATE', { inputTokens: 2_500, outputTokens: 800, usdMicros: 5 }, now);
+    budget.settle(request('c-1', 'companion-text', 'turn-1'), 'GENERATE', { inputTokens: 2_200, outputTokens: 500, usdMicros: 3 });
+
+    // noRetry blocks same request+phase and expiry blocks at expiresAtMs
+    expect(() => budget.reserve(request('c-1', 'companion-text', 'turn-1'), 'COUNT_TOKENS', undefined, now))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(() => budget.reserve(request('c-2', 'companion-text', 'turn-2'), 'COUNT_TOKENS', undefined, now + 45 * 60_000))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+
+    // Second turn within window succeeds up to phase limit (2 COUNT + 2 GENERATE = 4 physical calls)
+    budget.reserve(request('c-2', 'companion-text', 'turn-2'), 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, now + 1_000);
+    budget.settle(request('c-2', 'companion-text', 'turn-2'), 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 0 });
+    budget.reserve(request('c-2', 'companion-text', 'turn-2'), 'GENERATE', { inputTokens: 3_000, outputTokens: 900, usdMicros: 5 }, now + 1_000);
+    budget.settle(request('c-2', 'companion-text', 'turn-2'), 'GENERATE', { inputTokens: 2_800, outputTokens: 700, usdMicros: 4 });
+    expect(budget.physicalCalls).toBe(4);
+    expect(budget.usage).toEqual({ inputTokens: 5_000, outputTokens: 1_200, usdMicros: 7 });
+  });
 });

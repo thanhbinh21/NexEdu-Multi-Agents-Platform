@@ -89,6 +89,8 @@ const manifestSchema = z.object({
   const operatorOnly = manifest.scope === 'OPERATOR_ONLY';
   const publicContextOnly = (input: z.infer<typeof createCompanionTurnRequestSchema>) =>
     !input.contextRefs?.some((ref: CompanionContextRef) => ref.kind === 'MY_ROADMAP' || ref.kind === 'LESSON');
+  const maxInputCap = companionOnly || !manifest.scope ? 12_000 : 5_000;
+  const maxOutputCap = companionOnly || !manifest.scope ? 3_000 : 1_000;
   const wpR4Invalid = manifest.wpR4Study ? (
     Boolean(manifest.ownerApply)
     || manifest.scope !== 'OPERATOR_ONLY'
@@ -121,15 +123,14 @@ const manifestSchema = z.object({
   ) : (
     manifest.limits.maxPhysicalCalls > 12
     || (manifest.allowance?.maxPhysicalCalls ?? 0) > 12
-    || manifest.freeTierOnly !== undefined
-    || manifest.noRetry !== undefined
-    || manifest.maxDecisionInputTokens !== undefined
-    || manifest.maxDecisionOutputTokens !== undefined
-    || manifest.maxCountTokensCalls !== undefined
-    || manifest.maxGenerateCalls !== undefined
-    || manifest.maxWindowMs !== undefined
-    || manifest.expiresAt !== undefined
-    || manifest.pinnedRoute !== undefined
+    || manifest.freeTierOnly === false
+    || manifest.noRetry === false
+    || (manifest.maxCountTokensCalls !== undefined && manifest.maxCountTokensCalls > 12)
+    || (manifest.maxGenerateCalls !== undefined && manifest.maxGenerateCalls > 12)
+    || (manifest.maxDecisionInputTokens !== undefined && manifest.maxDecisionInputTokens > maxInputCap)
+    || (manifest.maxDecisionOutputTokens !== undefined && manifest.maxDecisionOutputTokens > maxOutputCap)
+    || (manifest.maxWindowMs !== undefined && manifest.maxWindowMs > 45 * 60_000)
+    || (manifest.expiresAt !== undefined && Number.isNaN(Date.parse(manifest.expiresAt)))
   );
   if (wpR4Invalid
     || manifest.ownerApply && (manifest.mode !== 'LIVE' || manifest.scope !== 'OPERATOR_ONLY' || !manifest.operatorDialogue
@@ -243,22 +244,25 @@ export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.e
   ...(manifest.allowance?.maxInputTokens ? { maxInputTokens: manifest.allowance.maxInputTokens } : {}),
   ...(manifest.allowance?.maxOutputTokens ? { maxOutputTokens: manifest.allowance.maxOutputTokens } : {}),
   ...(manifest.allowance?.maxUsdMicros ? { maxUsdMicros: manifest.allowance.maxUsdMicros } : {}) };
-  const wpR4AllPhasesBounded = Boolean(
-    manifest.wpR4Study
-    && manifest.freeTierOnly
-    && manifest.noRetry
+  const finiteAllPhasesBounded = Boolean(
+    manifest.freeTierOnly === true
+    && manifest.noRetry === true
     && manifest.maxCountTokensCalls !== undefined
     && manifest.maxGenerateCalls !== undefined
     && manifest.maxDecisionInputTokens !== undefined
     && manifest.maxDecisionOutputTokens !== undefined
     && manifest.expiresAt !== undefined
     && manifest.pinnedRoute !== undefined
+    && (manifest.mode !== 'LIVE' || (
+      manifest.allowance?.maxInputTokens !== undefined
+      && manifest.allowance?.maxOutputTokens !== undefined
+      && manifest.allowance?.maxUsdMicros !== undefined
+    ))
     && !expired,
   );
-  const boundedUsdAccounting = manifest.usdAccountingBasis !== undefined && manifest.allowance?.maxUsdMicros !== undefined;
   const providerDispatchAllowed = !manifest.draftOnlyIntegration
     && !manifest.ownerApply
     && !expired
-    && (!(boundedUsdAccounting && manifest.usdAccountingBasis === 'ALL_PHASES') || wpR4AllPhasesBounded);
+    && (manifest.usdAccountingBasis !== 'ALL_PHASES' || finiteAllPhasesBounded);
   return { manifest, mode, budget: new QualificationCallBudget(limits, providerDispatchAllowed, initialBudgetSnapshot) };
 }

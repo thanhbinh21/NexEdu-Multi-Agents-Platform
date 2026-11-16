@@ -283,4 +283,103 @@ describe('qualification runtime manifest', () => {
     expect(windowExpiredRuntime?.budget.limits.expiresAtMs).toBe(pastWindowMs);
     expect(windowExpiredRuntime?.budget.providerDispatchAllowed).toBe(false);
   });
+
+  it('validates finite non-study Companion and Operator LIVE manifests without wpR4Study or qualificationArm', () => {
+    const expiresAt = new Date(Date.now() + 45 * 60_000).toISOString();
+    const pinnedRoute = { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'companion-general-live-dev-v1@abc' };
+    const companionLive = {
+      ...manifest,
+      mode: 'LIVE' as const,
+      scope: 'COMPANION_ONLY' as const,
+      usdAccountingBasis: 'ALL_PHASES' as const,
+      freeTierOnly: true,
+      noRetry: true,
+      maxDecisionInputTokens: 12_000,
+      maxDecisionOutputTokens: 3_000,
+      maxCountTokensCalls: 2,
+      maxGenerateCalls: 2,
+      maxWindowMs: 45 * 60_000,
+      expiresAt,
+      pinnedRoute,
+      limits: { maxPhysicalCalls: 4, maxOperatorCalls: 1, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+      allowance: { id: 'fc-w2-companion', maxPhysicalCalls: 4, maxInputTokens: 24_000, maxOutputTokens: 6_000, maxUsdMicros: 500 },
+    };
+    const parsedCompanion = parseQualificationManifest(JSON.stringify(companionLive));
+    expect(parsedCompanion.wpR4Study).toBeUndefined();
+    expect(parsedCompanion.qualificationArm).toBeUndefined();
+
+    const companionRuntime = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(companionLive),
+    });
+    expect(companionRuntime?.budget.providerDispatchAllowed).toBe(true);
+    expect(companionRuntime?.budget.limits.maxDecisionInputTokens).toBe(12_000);
+    expect(companionRuntime?.budget.limits.maxDecisionOutputTokens).toBe(3_000);
+    expect(companionRuntime?.budget.limits.expiresAtMs).toBe(Date.parse(expiresAt));
+
+    const operatorLive = {
+      ...companionLive,
+      scope: 'OPERATOR_ONLY' as const,
+      maxDecisionInputTokens: 5_000,
+      maxDecisionOutputTokens: 1_000,
+      pinnedRoute: { ...pinnedRoute, profileVersion: 'part2-gemini-free-v1' },
+      operatorDialogue: { replies: [] },
+      resources: { taskId: deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator) },
+    };
+    const operatorRuntime = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(operatorLive),
+    });
+    expect(operatorRuntime?.budget.providerDispatchAllowed).toBe(true);
+
+    // Rejects over-cap non-study bounds, >12 physical calls, paid fallback, retries, or invalid window.
+    for (const bad of [
+      { ...companionLive, limits: { ...companionLive.limits, maxPhysicalCalls: 13 }, allowance: { ...companionLive.allowance, maxPhysicalCalls: 13 } },
+      { ...companionLive, maxDecisionInputTokens: 12_001 },
+      { ...companionLive, maxDecisionOutputTokens: 3_001 },
+      { ...operatorLive, maxDecisionInputTokens: 5_001 },
+      { ...operatorLive, maxDecisionOutputTokens: 1_001 },
+      { ...companionLive, maxCountTokensCalls: 13 },
+      { ...companionLive, maxGenerateCalls: 13 },
+      { ...companionLive, maxWindowMs: 45 * 60_000 + 1 },
+      { ...companionLive, freeTierOnly: false },
+      { ...companionLive, noRetry: false },
+    ]) {
+      expect(() => parseQualificationManifest(JSON.stringify(bad))).toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+    }
+
+    // Expired or incomplete ALL_PHASES bounds fail closed before dispatch.
+    const expired = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify({ ...companionLive, expiresAt: new Date(Date.now() - 1_000).toISOString() }),
+    });
+    expect(expired?.budget.providerDispatchAllowed).toBe(false);
+
+    const missingPin = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify((({ pinnedRoute: _p, ...rest }) => rest)(companionLive)),
+    });
+    expect(missingPin?.budget.providerDispatchAllowed).toBe(false);
+
+    const missingTokenCap = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify({ ...companionLive, allowance: { id: 'no-usd-caps', maxPhysicalCalls: 4, maxUsdMicros: 500 } }),
+    });
+    expect(missingTokenCap?.budget.providerDispatchAllowed).toBe(false);
+
+    const missingUsdCapAllPhases = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify({
+        ...companionLive,
+        allowance: { id: 'no-usd-cap', maxPhysicalCalls: 4, maxInputTokens: 20_000, maxOutputTokens: 6_000 },
+      }),
+    });
+    expect(missingUsdCapAllPhases?.budget.providerDispatchAllowed).toBe(false);
+  });
 });

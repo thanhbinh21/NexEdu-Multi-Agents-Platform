@@ -567,11 +567,11 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       profileVersion: profile.profileVersion, keyHash: createHash('sha256').update(profile.apiKey ?? '').digest('hex') });
     const inDialogue = (profile: ProviderProfile) => !pinDialogue || !this.qualificationOperatorProfile
       || profileIdentity(profile) === this.qualificationOperatorProfile;
-    const wpR4Manifest = this.qualificationRuntime?.manifest;
-    const filterWpR4Pinned = (pool: ProviderProfile[]): ProviderProfile[] => {
+    const runtimeManifest = this.qualificationRuntime?.manifest;
+    const filterPinned = (pool: ProviderProfile[]): ProviderProfile[] => {
       const dialoguePool = pool.filter(inDialogue);
-      if (!(wpR4Manifest?.wpR4Study && wpR4Manifest.pinnedRoute) || dialoguePool.length === 0) return dialoguePool;
-      const pinned = wpR4Manifest.pinnedRoute;
+      if (!runtimeManifest?.pinnedRoute || dialoguePool.length === 0) return dialoguePool;
+      const pinned = runtimeManifest.pinnedRoute;
       const matched = dialoguePool.filter(candidate =>
         candidate.model === pinned.model
         && candidate.projectId === pinned.projectId
@@ -579,7 +579,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (matched.length === 0) throw new AiCapabilityError('FORBIDDEN');
       return matched;
     };
-    let candidates = filterWpR4Pinned(this.registry.getCapabilityCandidates(request.purpose, true, routing));
+    let candidates = filterPinned(this.registry.getCapabilityCandidates(request.purpose, true, routing));
     if (!routing && (request.purpose === 'companion-text' || request.purpose === 'operator-decision')
       && candidates.some(candidate => candidate.agentRoutingEnabled)) throw new AiCapabilityError('INVALID_INPUT');
     const initialProfile = candidates[0];
@@ -600,7 +600,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       catch { throw new AiCapabilityError('UNAVAILABLE'); }
     }
     if (routing) {
-      candidates = filterWpR4Pinned(this.registry.getCapabilityCandidates(request.purpose, true, { ...routing, projectStartIndex: startIndex }));
+      candidates = filterPinned(this.registry.getCapabilityCandidates(request.purpose, true, { ...routing, projectStartIndex: startIndex }));
       startIndex = 0;
     }
     const resolution = await this.resolveCapabilityProfile(request.purpose, true, candidates, startIndex);
@@ -616,25 +616,25 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
     if (qualification && (profile.eligibilityState !== 'QUALIFICATION_ONLY' || profile.qualificationVersion !== qualification.version
       || profile.projectId !== qualification.projectId || profile.model !== qualification.model)) throw new AiCapabilityError('FORBIDDEN');
-    const wpR4DeadlineMs = wpR4Manifest?.wpR4Study ? Math.min(
-      wpR4Manifest.expiresAt !== undefined ? Date.parse(wpR4Manifest.expiresAt) : Number.MAX_SAFE_INTEGER,
+    const runtimeDeadlineMs = runtimeManifest ? Math.min(
+      runtimeManifest.expiresAt !== undefined ? Date.parse(runtimeManifest.expiresAt) : Number.MAX_SAFE_INTEGER,
       this.qualificationBudget?.limits.expiresAtMs ?? Number.MAX_SAFE_INTEGER,
     ) : undefined;
-    if (wpR4Manifest?.wpR4Study) {
-      if (wpR4DeadlineMs !== undefined && wpR4DeadlineMs !== Number.MAX_SAFE_INTEGER && this.now() >= wpR4DeadlineMs) {
+    if (runtimeManifest) {
+      if (runtimeDeadlineMs !== undefined && runtimeDeadlineMs !== Number.MAX_SAFE_INTEGER && this.now() >= runtimeDeadlineMs) {
         throw new AiCapabilityError('FORBIDDEN');
       }
       const maxFreeInputMicros = BigInt(AI_POLICY.operator.budget.inputMicrosPerMillion);
       const maxFreeOutputMicros = BigInt(AI_POLICY.operator.budget.outputMicrosPerMillion);
-      if (wpR4Manifest.freeTierOnly && (profile.freeTier !== true
+      if (runtimeManifest.freeTierOnly && (profile.freeTier !== true
         || profile.pricing.requestMicros > 0n
         || profile.pricing.inputMicrosPerMillion > maxFreeInputMicros
         || profile.pricing.outputMicrosPerMillion > maxFreeOutputMicros)) {
         throw new AiCapabilityError('FORBIDDEN');
       }
-      if (wpR4Manifest.pinnedRoute && (profile.model !== wpR4Manifest.pinnedRoute.model
-        || profile.projectId !== wpR4Manifest.pinnedRoute.projectId
-        || profile.profileVersion !== wpR4Manifest.pinnedRoute.profileVersion)) {
+      if (runtimeManifest.pinnedRoute && (profile.model !== runtimeManifest.pinnedRoute.model
+        || profile.projectId !== runtimeManifest.pinnedRoute.projectId
+        || profile.profileVersion !== runtimeManifest.pinnedRoute.profileVersion)) {
         throw new AiCapabilityError('FORBIDDEN');
       }
     }
@@ -662,7 +662,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
     const effectiveQualExpiresAt = Math.min(
       qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER,
-      wpR4DeadlineMs ?? Number.MAX_SAFE_INTEGER,
+      runtimeDeadlineMs ?? Number.MAX_SAFE_INTEGER,
     );
     if (prepared && !forDispatch) {
       const prepareDeadline = Math.min(Date.parse(request.deadlineAt), this.now() + profile.timeoutMs,

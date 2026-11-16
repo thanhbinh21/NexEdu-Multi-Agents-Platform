@@ -201,7 +201,7 @@ describe('AI-local Operator Gemini protocol', () => {
     expect(Buffer.byteLength(OPERATOR_SYSTEM_PROMPT, 'utf8')).toBe(1967);
     expect(sha256(OPERATOR_SYSTEM_PROMPT)).toBe('669a8c799049f728ef731aad9d3e79841bb8ebbff18a9b16eb7ba03614870e25');
 
-    expect(operatorSystemPromptForArm(undefined)).toBe(OPERATOR_SYSTEM_PROMPT);
+    expect(operatorSystemPromptForArm(undefined)).toBe(PRE_Q_OPERATOR_SYSTEM_PROMPT);
     expect(operatorSystemPromptForArm('B0')).toBe(PRE_Q_OPERATOR_SYSTEM_PROMPT);
     expect(operatorSystemPromptForArm('P')).toBe(PRE_Q_OPERATOR_SYSTEM_PROMPT);
     expect(operatorSystemPromptForArm('Q')).toBe(OPERATOR_SYSTEM_PROMPT);

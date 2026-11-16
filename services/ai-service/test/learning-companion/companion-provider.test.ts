@@ -848,4 +848,30 @@ describe('Companion Gemini tool routing', () => {
     });
     expect(result.answer.blocks[0]?.text).toBe('Trợ lý AI chưa hỗ trợ đổi tên lộ trình.');
   });
+
+  it('instructs general Q&A follow-ups with empty passages to answer directly as GENERAL instead of INSUFFICIENT_EVIDENCE', () => {
+    const followUpRequest: AiCapabilityRequest = {
+      ...request,
+      input: {
+        approvedProfile: { id: 'companion.default', version: 'profile-v1' },
+        query: 'Nếu đặt điều kiện lọc trong WHERE so với ON của LEFT JOIN thì khác nhau thế nào?',
+        messages: [
+          { role: 'user', text: 'Giải thích INNER JOIN và LEFT JOIN với bảng customers và orders.' },
+          { role: 'assistant', text: 'INNER JOIN lấy phần khớp; LEFT JOIN giữ toàn bộ customers.' },
+        ],
+        passages: [],
+        retrievalReason: 'NO_MATCH',
+      },
+    };
+    const prepared = new AiProviderRegistry().prepare(followUpRequest, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 3000, maxPromptBytes: 36_000, maxInputTokens: 12_000,
+    } as any);
+    const body = JSON.parse(prepared.generationBody);
+    const sysText = String(body.systemInstruction?.parts?.[0]?.text ?? '');
+
+    expect(sysText).toContain('When passages are empty');
+    expect(sysText).toContain('follow-ups that reference prior turns in messages');
+    expect(sysText).toContain('groundingStatus "GENERAL"');
+    expect(sysText).toContain('do not invent Skills or Roadmaps');
+  });
 });

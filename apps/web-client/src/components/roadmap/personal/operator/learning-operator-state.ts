@@ -182,3 +182,17 @@ export function operatorConfirmationBody(task: OperatorTaskView, requestId: stri
   return { requestId, expectedTaskRevision: task.revision, operationId: proposal.operationId,
     proposalRevision: proposal.revision, recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash };
 }
+
+/** Enable the GOAL_TO_SKILLS composer whenever Operator is enabled and GOAL_TO_SKILLS is supported (or legacy omitted). */
+export function canComposeOperatorGoal<T extends Pick<OperatorCapabilities, 'enabled' | 'supportedKinds'>>(
+  capabilities: T | null | undefined,
+): capabilities is T {
+  return !!capabilities?.enabled && (capabilities.supportedKinds ? capabilities.supportedKinds.includes('GOAL_TO_SKILLS') : true);
+}
+
+/** Require explicit EDIT_OWNED_ROADMAP support before exposing owned roadmap mutation controls. */
+export function canEditOwnedRoadmap<T extends Pick<OperatorCapabilities, 'enabled' | 'supportedKinds'>>(
+  capabilities: T | null | undefined,
+): capabilities is T {
+  return !!capabilities?.enabled && capabilities.supportedKinds?.includes('EDIT_OWNED_ROADMAP') === true;
+}

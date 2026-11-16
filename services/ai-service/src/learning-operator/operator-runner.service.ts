@@ -714,7 +714,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             ...(checkpoint.context.observedSkillSnapshots?.[roadmapId]
               ? { fingerprint: checkpoint.context.observedSkillSnapshots[roadmapId] } : {}), sourceRefs: [ref] }];
         });
-        const skills = arm === 'B0' || arm === 'Q' ? [] : rawSkills;
+        const skills = arm === 'P' || arm === 'PQ' ? rawSkills : [];
         const result = await this.provider.decide({ actorId: actor.userId, reviewedGoal: goal, checkpoint: { observations: checkpoint.observations,
           conversation: checkpoint.conversation ?? [], ...(skills.length ? { skills } : {}) }, toolSchemas: [
             { name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }, { name: 'ask_user' }],
