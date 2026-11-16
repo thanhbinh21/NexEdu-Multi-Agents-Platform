@@ -1,7 +1,7 @@
-import { BadRequestException, Controller, Delete, Get, HttpException, NotFoundException, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, Get, Header, HttpException, NotFoundException, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, InternalGuard, InternalScopes, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
-import { CreatorLearningPathContractError } from '@lms/types';
+import { CreatorLearningPathContractError, creatorPathThumbnailInputSchema } from '@lms/types';
 import { z } from 'zod';
 import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
 import type { Request, Response } from '../../../common/http.js';
@@ -71,6 +71,16 @@ export class CreatorLearningPathController {
   @Roles('CREATOR')
   async getOwner(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     return this.run(req, res, () => this.paths.getOwner(actor(req), pathId), 'Đã tải bản nháp lộ trình Creator');
+  }
+
+  @Post('api/creator/learning-paths/:pathId/thumbnail-suggestion')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('CREATOR')
+  async generateThumbnail(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const parsed = creatorPathThumbnailInputSchema.safeParse(req.body);
+    if (!parsed.success) throw new BadRequestException('Kiểm tra tên lộ trình và thử tạo ảnh lại.');
+    return this.run(req, res, () => this.paths.generateThumbnail(actor(req), pathId, parsed.data), 'Đã tạo ảnh bìa');
   }
 
   @Post('api/creator/learning-paths/:pathId/draft-save')
@@ -173,6 +183,17 @@ export class CreatorLearningPathController {
   @InternalScopes('course:creator-path:manifest:read')
   async getPurchaseManifest(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     return this.run(req, res, () => this.paths.getPurchaseManifest(pathId), 'Creator Path purchase manifest loaded');
+  }
+
+  @Get('internal/creator-learning-paths/:pathId/thumbnail-upload-authorization')
+  @UseGuards(InternalGuard)
+  async getThumbnailUploadAuthorization(
+    @Param('pathId') pathId: string, @Query('creatorId') creatorId: string, @Req() req: Request, @Res() res: Response,
+  ): Promise<Response> {
+    if (typeof creatorId !== 'string' || creatorId.trim().length === 0 || creatorId.length > 255) {
+      throw new BadRequestException('Creator Path owner is required.');
+    }
+    return this.run(req, res, () => this.paths.getThumbnailUploadAuthorization(pathId, creatorId), 'Creator Path upload authorization loaded');
   }
 
   private async run<T>(req: Request, res: Response, operation: () => Promise<T>, message: string, successStatus = 200): Promise<Response> {

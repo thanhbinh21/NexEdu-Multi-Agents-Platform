@@ -1164,8 +1164,9 @@ describe('MediaController', () => {
 
       expect(res.status).toHaveBeenCalledWith(500);
       expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({
-        success: false, code: 500, message: 'Internal server error',
+        success: false, code: 500, message: 'Không thể hoàn tất yêu cầu lúc này. Vui lòng thử lại sau.',
       }));
+      expect(JSON.stringify(jsonMock.mock.calls)).not.toContain('provider configuration detail');
       expect(prismaMock.mediaAsset.delete).not.toHaveBeenCalled();
     });
 

@@ -39,7 +39,7 @@ describe('Creator application status action', () => {
       success: false,
       request: null,
       eligibility: null,
-      message: 'unavailable',
+      message: 'Dịch vụ tạm thời chưa xử lý được yêu cầu. Hãy thử lại sau.',
     });
   });
 

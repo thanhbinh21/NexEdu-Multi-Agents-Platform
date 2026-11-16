@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { validateAuthServiceEnv, validateNotificationServiceEnv, validatePaymentServiceEnv } from '../src/index.js';
+import { isDevelopmentLoopbackWebAppUrl, isPublicHttpsWebAppUrl, validateAuthServiceEnv, validateNotificationServiceEnv, validatePaymentServiceEnv } from '../src/index.js';
 
 const base = {
   DATABASE_URL: 'postgresql://user:password@example.test/db',
@@ -134,6 +134,22 @@ describe('Auth email environment validation', () => {
     expect(validateNotificationServiceEnv().AUTH_DEV_EMAIL_REDIRECT).toBe('dev-mailbox@example.test');
     stubMailEnv({ AUTH_DEV_EMAIL_REDIRECT: 'dev-mailbox@example.test', NODE_ENV: 'production' });
     expect(() => validateNotificationServiceEnv()).toThrow('forbidden in production');
+  });
+
+  it('allows a partial Creator Gmail sender configuration without preventing Notification startup', () => {
+    stubMailEnv({ CREATOR_GMAIL_USER: 'creator-sender@gmail.com', CREATOR_GMAIL_APP_PASSWORD: undefined });
+
+    expect(validateNotificationServiceEnv()).toMatchObject({ CREATOR_GMAIL_USER: 'creator-sender@gmail.com' });
+  });
+
+  it('distinguishes public HTTPS Creator URLs from development-only loopback URLs', () => {
+    expect(isPublicHttpsWebAppUrl('https://app.nexedu.com')).toBe(true);
+    expect(isPublicHttpsWebAppUrl('http://app.nexedu.com')).toBe(false);
+    expect(isPublicHttpsWebAppUrl('https://localhost:3000')).toBe(false);
+    expect(isDevelopmentLoopbackWebAppUrl('http://localhost:3000', 'development')).toBe(true);
+    expect(isDevelopmentLoopbackWebAppUrl('http://127.0.0.1:3000', 'test')).toBe(true);
+    expect(isDevelopmentLoopbackWebAppUrl('http://localhost:3000', 'production')).toBe(false);
+    expect(isDevelopmentLoopbackWebAppUrl('http://app.nexedu.com', 'development')).toBe(false);
   });
 });
 

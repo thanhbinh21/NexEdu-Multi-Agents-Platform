@@ -193,6 +193,7 @@ export interface MediaUploadRequestInput {
   accessClass?: 'PUBLIC_CATALOG' | 'CREATOR_APPLICATION_EVIDENCE';
   courseId?: string;
   lessonId?: string;
+  creatorPathId?: string;
 }
 
 export interface CourseCurriculumDto {

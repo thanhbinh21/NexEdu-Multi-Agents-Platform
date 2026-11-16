@@ -3,6 +3,13 @@ import { spawnSync } from 'node:child_process';
 import { ownerCommandEnvironment, webRuntimeEnvironment, serviceOrchestrationEnvironment } from '../../scripts/lib/runtime-environment.mjs';
 
 describe('runtime environment ownership', () => {
+  it('keeps Creator Gmail configuration inside Notification Service', () => {
+    const env = { CREATOR_GMAIL_USER: 'sender@example.test', CREATOR_GMAIL_APP_PASSWORD: 'fixture' };
+    expect(ownerCommandEnvironment('notification', env)).toEqual(env);
+    expect(ownerCommandEnvironment('auth', env)).toEqual({});
+    expect(webRuntimeEnvironment(env)).toEqual({});
+  });
+
   it('keeps OTP signing and SMTP delivery config with the owning services', () => {
     const env = { AUTH_OTP_SECRET: 'otp-fixture', AUTH_EMAIL_MODE: 'smtp', SMTP_PASS: 'mail-fixture' };
     expect(ownerCommandEnvironment('auth', env)).toEqual({ AUTH_OTP_SECRET: env.AUTH_OTP_SECRET });

@@ -104,6 +104,16 @@ describe('development startup process ownership', () => {
     expect(packageManifest.scripts['docker:down']).not.toContain('down --remove-orphans');
   });
 
+  it('routes the Windows launchers through the same guarded development commands', () => {
+    const root = path.resolve(import.meta.dirname, '../..');
+    const start = fs.readFileSync(path.join(root, 'start-dev.bat'), 'utf8');
+    const stop = fs.readFileSync(path.join(root, 'stop-dev.bat'), 'utf8');
+
+    expect(start).toContain('call pnpm dev:services --with-web %*');
+    expect(stop).toContain('call pnpm docker:down');
+    expect(`${start}\n${stop}`).not.toMatch(/docker compose|--remove-orphans/i);
+  });
+
   it('checks configured targets, starts owned infrastructure, then verifies connectivity', () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
     const configured = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs']);");

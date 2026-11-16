@@ -398,7 +398,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     }, { timeout: 60_000 }).toBe('COMPLETED');
 
     if (!orderPage) throw new Error('The checkout browser page was not available for fulfillment verification.');
-    await expect(orderPage.getByRole('status').filter({ hasText: 'Đã nhận thanh toán. Đang chờ Learning xác nhận quyền cho tất cả Content…' }))
+    await expect(orderPage.getByRole('status').filter({ hasText: 'Thanh toán thành công' }))
       .toBeVisible({ timeout: 30_000 });
 
     await expect.poll(
