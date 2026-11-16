@@ -9,9 +9,16 @@ export function resolveAiProcessRole(env: NodeJS.ProcessEnv = process.env): AiPr
   return role;
 }
 
-export function canRunAiInlinePumps(role: AiProcessRole): boolean { return role === 'combined'; }
-export function canDispatchAiJobs(role: AiProcessRole): boolean { return role === 'dispatcher' || role === 'combined'; }
-export function canConsumeAiJobs(role: AiProcessRole): boolean { return role === 'worker' || role === 'combined'; }
+export function isAiQualificationRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.AI_QUALIFICATION_MODE === 'CHECK' || env.AI_QUALIFICATION_MODE === 'LIVE';
+}
+export function canRunAiInlinePumps(role: AiProcessRole): boolean { return !isAiQualificationRuntime() && role === 'combined'; }
+export function canDispatchAiJobs(role: AiProcessRole): boolean { return !isAiQualificationRuntime() && (role === 'dispatcher' || role === 'combined'); }
+export function canConsumeAiJobs(role: AiProcessRole): boolean { return !isAiQualificationRuntime() && (role === 'worker' || role === 'combined'); }
+
+export function applyProviderDispatchForRole(role: AiProcessRole, env: NodeJS.ProcessEnv): void {
+  if (role === 'dispatcher') env.AI_PROVIDER_DISPATCH_ENABLED = 'false';
+}
 
 /** Preserve launcher-provided process configuration over local development defaults. */
 export function applyLocalEnvDefaults(contents: string, env: NodeJS.ProcessEnv): void {

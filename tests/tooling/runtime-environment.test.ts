@@ -3,6 +3,13 @@ import { spawnSync } from 'node:child_process';
 import { ownerCommandEnvironment, webRuntimeEnvironment, serviceOrchestrationEnvironment } from '../../scripts/lib/runtime-environment.mjs';
 
 describe('runtime environment ownership', () => {
+  it('keeps Creator Gmail configuration inside Notification Service', () => {
+    const env = { CREATOR_GMAIL_USER: 'sender@example.test', CREATOR_GMAIL_APP_PASSWORD: 'fixture' };
+    expect(ownerCommandEnvironment('notification', env)).toEqual(env);
+    expect(ownerCommandEnvironment('auth', env)).toEqual({});
+    expect(webRuntimeEnvironment(env)).toEqual({});
+  });
+
   it('keeps OTP signing and SMTP delivery config with the owning services', () => {
     const env = { AUTH_OTP_SECRET: 'otp-fixture', AUTH_EMAIL_MODE: 'smtp', SMTP_PASS: 'mail-fixture' };
     expect(ownerCommandEnvironment('auth', env)).toEqual({ AUTH_OTP_SECRET: env.AUTH_OTP_SECRET });
@@ -126,5 +133,23 @@ describe('runtime environment ownership', () => {
       COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS: env.COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS });
     for (const owner of ['learning', 'auth', 'media', 'payment', 'notification']) expect(ownerCommandEnvironment(owner, env)).toEqual({});
     expect(webRuntimeEnvironment(env)).toEqual({});
+  });
+
+  it('keeps AI outbound service-auth signing secrets inside the AI process', () => {
+    const env = { AI_SERVICE_AUTH_SECRET_LEARNING: 'learning-fixture', AI_SERVICE_AUTH_SECRET_AUTH_ELIGIBILITY: 'auth-fixture' };
+    expect(ownerCommandEnvironment('ai', env)).toEqual(env);
+    for (const owner of ['auth', 'course', 'learning', 'media', 'notification', 'payment']) {
+      expect(ownerCommandEnvironment(owner, env)).toEqual({});
+    }
+  });
+
+  it('passes shared service-client signer keys only to current callers', () => {
+    const env = { SERVICE_CLIENT_AUTH_KEYS: 'service-client-signer-fixture' };
+    for (const owner of ['ai', 'learning', 'course']) {
+      expect(ownerCommandEnvironment(owner, env)).toEqual(env);
+    }
+    for (const owner of ['auth', 'media', 'notification', 'payment']) {
+      expect(ownerCommandEnvironment(owner, env)).toEqual({});
+    }
   });
 });

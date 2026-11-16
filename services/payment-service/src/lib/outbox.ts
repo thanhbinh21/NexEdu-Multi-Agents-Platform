@@ -22,7 +22,7 @@ import {
 import { logger } from '@lms/logger';
 import { recordOwnerOutboxPublishFailure } from '@lms/nestjs-common';
 import { refreshPaymentOutboxMetrics } from '../observability/outbox-metrics.js';
-import type { Prisma, PrismaClient } from '../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../generated/prisma/index.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 
 const MAX_ATTEMPTS = 3;

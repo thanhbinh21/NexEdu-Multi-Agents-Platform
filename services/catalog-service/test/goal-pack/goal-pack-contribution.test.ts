@@ -6,7 +6,10 @@ const authMock = vi.hoisted(() => ({
   fetchInternalInstructors: vi.fn(async () => []),
   fetchPublicCreators: vi.fn(async () => ({ available: true, creatorIds: ['creator-1'], candidateCount: 1, truncated: false })),
 }));
-vi.mock('../../src/infrastructure/clients/auth-client.js', () => authMock);
+vi.mock('../../src/infrastructure/clients/auth-client.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/infrastructure/clients/auth-client.js')>(),
+  ...authMock,
+}));
 
 import { GoalPackController } from '../../src/modules/legacy-compat/goal-pack/goal-pack.controller.js';
 import { creatorContributionContentHash } from '../../src/modules/legacy-compat/goal-pack/contribution-review.js';

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isIP } from 'node:net';
 
 /**
  * Xac thuc bien moi truong bang Zod.
@@ -120,7 +121,44 @@ const smtpEnvSchema = z.object({
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().optional(),
   AUTH_DEV_EMAIL_REDIRECT: z.string().email().optional(),
+  CREATOR_GMAIL_USER: z.preprocess((value) => typeof value === 'string' && !value.trim() ? undefined : value, z.string().trim().email().optional()),
+  CREATOR_GMAIL_APP_PASSWORD: z.preprocess((value) => typeof value === 'string' && !value.trim() ? undefined : value, z.string().min(1).optional()),
 });
+
+function normalizedHostname(value: string): string | null {
+  try {
+    return new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/u, '');
+  } catch {
+    return null;
+  }
+}
+
+export function isPublicHttpsWebAppUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    const hostname = normalizedHostname(value);
+    if (!hostname || url.protocol !== 'https:' || url.username || url.password || isIP(hostname) !== 0) return false;
+    if (!hostname.includes('.') || hostname === 'localhost' || hostname.endsWith('.localhost')
+      || hostname.endsWith('.local') || hostname.endsWith('.test') || hostname.endsWith('.invalid')
+      || hostname.endsWith('.internal')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isDevelopmentLoopbackWebAppUrl(value: string, nodeEnv: string): boolean {
+  if (!['development', 'test'].includes(nodeEnv)) return false;
+  try {
+    const url = new URL(value);
+    const hostname = normalizedHostname(value);
+    if (!hostname || url.protocol !== 'http:' || url.username || url.password) return false;
+    return hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '::1'
+      || /^127(?:\.\d{1,3}){3}$/u.test(hostname) || /^::ffff:127\./u.test(hostname);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Xac thuc env vars voi cac schema Zod da merge

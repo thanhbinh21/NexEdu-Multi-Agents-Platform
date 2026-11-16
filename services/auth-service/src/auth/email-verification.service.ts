@@ -2,6 +2,7 @@ import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ApiResponse, AuthSessionIssued, EmailVerificationPending, EmailVerificationResendResult, EmailVerificationResult, RegistrationPending } from '@lms/types';
+import type { Prisma } from '../generated/prisma';
 import { logger } from '@lms/logger';
 import { withRetry } from '@lms/db-prisma';
 import { z } from 'zod';
@@ -83,16 +84,14 @@ function invalidTicketError(traceId: string): HttpException {
 export class EmailVerificationService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async register(body: unknown, traceId: string): Promise<ApiResponse<RegistrationPending>> {
+  async register(body: unknown, traceId: string): Promise<ApiResponse<RegistrationPending | AuthSessionIssued>> {
     const parsed = registrationSchema.safeParse(body);
     if (!parsed.success) {
       throw authException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', parsed.error.issues[0]?.message || 'Invalid registration details', traceId);
     }
     await consumeEmailActionBudget(parsed.data.email, traceId);
 
-    if (parsed.data.accountType === 'CREATOR' && !parsed.data.creatorInvitationTicket) {
-      throw authException(403, 'PERMISSION_DENIED', 'Cần lời mời Creator hợp lệ để đăng ký.', traceId);
-    }
+    if (parsed.data.accountType === 'CREATOR') return this.registerCreatorFromInvitation(parsed.data, traceId);
 
     const [passwordHash, existing] = await Promise.all([
       bcrypt.hash(parsed.data.password, 10),
@@ -104,47 +103,6 @@ export class EmailVerificationService {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + OTP_TTL_MINUTES * 60_000);
     const resendAvailableAt = new Date(now.getTime() + RESEND_COOLDOWN_SECONDS * 1000);
-
-    if (parsed.data.accountType === 'CREATOR') {
-      const invitationTicket = parsed.data.creatorInvitationTicket!;
-      const challenge = await this.prisma.authChallenge.findUnique({ where: { ticketHash: hashTicket(invitationTicket) } });
-      const invitation = challenge?.payload as { accountType?: string; stage?: string; accessRequestId?: string; invitationVersion?: number; reviewedBy?: string | null } | null;
-      const accessRequest = invitation?.accessRequestId
-        ? await this.prisma.creatorAccessRequest.findUnique({ where: { id: invitation.accessRequestId } })
-        : null;
-      if (!challenge || challenge.purpose !== 'REGISTER' || challenge.email !== parsed.data.email
-        || challenge.consumedAt || challenge.expiresAt <= now || invitation?.accountType !== 'CREATOR'
-        || invitation.stage !== 'INVITATION_VALIDATED' || !accessRequest || accessRequest.email !== parsed.data.email
-        || accessRequest.status !== 'APPROVED' || accessRequest.invitationUsedAt
-        || accessRequest.invitationVersion !== invitation.invitationVersion
-        || !accessRequest.invitationExpiresAt || accessRequest.invitationExpiresAt <= now) {
-        throw authException(403, 'PERMISSION_DENIED', 'Lời mời Creator không hợp lệ hoặc đã hết hạn.', traceId);
-      }
-      if (existing.length > 0) {
-        throw authException(HttpStatus.CONFLICT, 'EMAIL_ALREADY_REGISTERED', 'Email này đã có tài khoản NexEdu. Hãy đăng nhập hoặc khôi phục mật khẩu.', traceId);
-      }
-
-      const codeVersion = challenge.codeVersion + 1;
-      const changed = await this.prisma.authChallenge.updateMany({
-        where: { id: challenge.id, purpose: 'REGISTER', consumedAt: null, codeVersion: challenge.codeVersion, attemptCount: challenge.attemptCount, expiresAt: { gt: now } },
-        data: {
-          codeVersion,
-          attemptCount: { increment: 1 },
-          otpHash: createCodeHash(getEnv().AUTH_OTP_SECRET, challenge.id, 'REGISTER', codeVersion, code),
-          payload: { passwordHash, name: parsed.data.name, accountType: 'CREATOR', accessRequestId: accessRequest.id, invitationVersion: accessRequest.invitationVersion, reviewedBy: accessRequest.reviewedBy ?? invitation.reviewedBy ?? null },
-          expiresAt,
-        },
-      });
-      if (changed.count !== 1) throw authException(409, 'ACCOUNT_CHANGED', 'Lời mời vừa được sử dụng; hãy xác thực lại.', traceId);
-      this.dispatchVerificationEmail({ challengeId: challenge.id, codeVersion, email: parsed.data.email, code, purpose: 'REGISTER', traceId });
-      const resendAvailableAt = new Date(now.getTime() + RESEND_COOLDOWN_SECONDS * 1000);
-      return {
-        success: true, code: HttpStatus.ACCEPTED,
-        message: 'If the registration details are eligible, a verification code will be sent.',
-        data: { verificationRequired: true, challengeTicket: invitationTicket, maskedEmail: maskedEmail(parsed.data.email), expiresAt: expiresAt.toISOString(), resendAvailableAt: resendAvailableAt.toISOString() },
-        trace_id: traceId,
-      };
-    }
 
     if (parsed.data.accountType === 'LEARNER' && existing.length === 0) {
       const codeVersion = 1;
@@ -177,6 +135,190 @@ export class EmailVerificationService {
       },
       trace_id: traceId,
     };
+  }
+
+  private async registerCreatorFromInvitation(input: z.infer<typeof registrationSchema>, traceId: string): Promise<ApiResponse<AuthSessionIssued>> {
+    const invitationTicket = input.creatorInvitationTicket;
+    if (!invitationTicket) {
+      throw authException(403, 'PERMISSION_DENIED', 'Cần lời mời Creator hợp lệ để đăng ký.', traceId);
+    }
+    const passwordHash = await bcrypt.hash(input.password, 10);
+    const challengeRef = await this.prisma.authChallenge.findUnique({ where: { ticketHash: hashTicket(invitationTicket) } });
+    if (!challengeRef) throw authException(403, 'PERMISSION_DENIED', 'Lời mời Creator không hợp lệ hoặc đã hết hạn.', traceId);
+
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM auth_challenges WHERE id = ${challengeRef.id} FOR UPDATE`;
+      const current = await tx.authChallenge.findUnique({ where: { id: challengeRef.id } });
+      const now = new Date();
+      const invitation = current?.payload as {
+        accountType?: string; stage?: string; accessRequestId?: string; invitationVersion?: number;
+      } | null;
+      if (!current || current.purpose !== 'REGISTER' || current.email !== input.email || current.consumedAt
+        || current.expiresAt <= now || current.otpHash !== null || current.ticketHash !== hashTicket(invitationTicket)
+        || invitation?.accountType !== 'CREATOR' || invitation.stage !== 'INVITATION_OTP_VERIFIED'
+        || !invitation.accessRequestId || !Number.isInteger(invitation.invitationVersion)) {
+        return { kind: 'INVALID' as const };
+      }
+
+      const applicationRef = await tx.instructorRequest.findFirst({
+        where: {
+          email: { equals: input.email, mode: 'insensitive' },
+          requestType: 'APPLICATION',
+          status: 'approved',
+        },
+        select: { id: true },
+      });
+      if (!applicationRef) return { kind: 'INVALID' as const };
+      await tx.$queryRaw`SELECT id FROM instructor_requests WHERE id = ${applicationRef.id} FOR UPDATE`;
+      const application = await tx.instructorRequest.findUnique({
+        where: { id: applicationRef.id }, select: { email: true, requestType: true, status: true },
+      });
+      if (!application || application.requestType !== 'APPLICATION' || application.status !== 'approved'
+        || application.email.trim().toLowerCase() !== input.email) return { kind: 'INVALID' as const };
+
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${input.email}, 0))`;
+      await tx.$queryRaw`SELECT id FROM creator_access_requests WHERE id = ${invitation.accessRequestId} FOR UPDATE`;
+      const request = await tx.creatorAccessRequest.findUnique({ where: { id: invitation.accessRequestId } });
+      if (!request || request.email !== input.email || request.status !== 'APPROVED' || request.invitationUsedAt || request.userId
+        || request.invitationVersion !== invitation.invitationVersion || request.invitationOtpHash !== null
+        || !request.invitationExpiresAt || request.invitationExpiresAt <= now) return { kind: 'INVALID' as const };
+
+      const existing = await tx.user.findMany({
+        where: { email: { equals: input.email, mode: 'insensitive' } }, take: 1, select: { id: true },
+      });
+      if (existing.length) return { kind: 'EXISTING' as const };
+
+      const consumed = await tx.authChallenge.updateMany({
+        where: {
+          id: current.id, purpose: 'REGISTER', email: input.email, ticketHash: hashTicket(invitationTicket),
+          consumedAt: null, otpHash: null, codeVersion: current.codeVersion, attemptCount: current.attemptCount, expiresAt: { gt: now },
+        },
+        data: { consumedAt: now },
+      });
+      if (consumed.count !== 1) return { kind: 'INVALID' as const };
+
+      const registered = await this.createRegistrationAccount(tx, {
+        email: input.email,
+        payload: {
+          passwordHash, name: input.name, accountType: 'CREATOR',
+          accessRequestId: request.id, invitationVersion: request.invitationVersion, reviewedBy: request.reviewedBy,
+        },
+        traceId,
+        now,
+      });
+      return { kind: 'REGISTERED' as const, ...registered };
+    });
+
+    if (outcome.kind === 'EXISTING') {
+      throw authException(HttpStatus.CONFLICT, 'EMAIL_ALREADY_REGISTERED', 'Email này đã có tài khoản NexEdu. Hãy đăng nhập hoặc khôi phục mật khẩu.', traceId);
+    }
+    if (outcome.kind !== 'REGISTERED') {
+      throw authException(403, 'PERMISSION_DENIED', 'Lời mời Creator không hợp lệ hoặc đã hết hạn.', traceId);
+    }
+
+    await setSession(outcome.user.id, { email: outcome.user.email, role: outcome.user.role, loginAt: new Date().toISOString() }, SESSION_SECONDS);
+    return {
+      success: true,
+      code: HttpStatus.OK,
+      message: 'Tài khoản Creator đã được tạo và đăng nhập.',
+      data: {
+        user: { id: outcome.user.id, email: outcome.user.email, name: outcome.user.name, username: outcome.user.username, avatar: outcome.user.avatar, role: outcome.user.role },
+        accessToken: outcome.tokens.accessToken,
+        refreshToken: outcome.tokens.refreshToken,
+        session: { persistence: 'session', expiresAt: outcome.expiresAt.toISOString() },
+      },
+      trace_id: traceId,
+    };
+  }
+
+  private async createRegistrationAccount(tx: Prisma.TransactionClient, params: {
+    email: string;
+    payload: EmailChallengePayload & { accessRequestId?: string; invitationVersion?: number; reviewedBy?: string | null };
+    traceId: string;
+    now: Date;
+  }): Promise<{ user: any; tokens: { accessToken: string; refreshToken: string }; expiresAt: Date }> {
+    const { email, payload, traceId, now } = params;
+    const isCreator = payload.accountType === 'CREATOR';
+    if (isCreator) {
+      if (!payload.accessRequestId || !Number.isInteger(payload.invitationVersion)) throw genericVerificationError(traceId);
+      const invitationClaim = await tx.creatorAccessRequest.updateMany({
+        where: {
+          id: payload.accessRequestId, email, status: 'APPROVED', invitationVersion: payload.invitationVersion,
+          invitationUsedAt: null, invitationExpiresAt: { gt: now }, userId: null,
+        },
+        data: { invitationUsedAt: now },
+      });
+      if (invitationClaim.count !== 1) throw genericVerificationError(traceId);
+    }
+
+    const user = await tx.user.create({
+      data: {
+        ...(isCreator ? { id: randomUUID() } : {}),
+        email,
+        password: payload.passwordHash,
+        name: payload.name,
+        username: await generateUniqueUsername(tx as unknown as Pick<PrismaService, 'user'>, email),
+        role: payload.accountType,
+        sourceType: 'CREDENTIALS',
+        emailVerifiedAt: now,
+        passwordSetAt: now,
+        legacyAuthAllowed: false,
+      },
+      select: { id: true, email: true, name: true, username: true, avatar: true, role: true },
+    });
+
+    if (isCreator) {
+      const linkedInvitation = await tx.creatorAccessRequest.updateMany({
+        where: {
+          id: payload.accessRequestId!, email, status: 'APPROVED', invitationVersion: payload.invitationVersion!,
+          invitationUsedAt: now, userId: null,
+        },
+        data: { userId: user.id },
+      });
+      if (linkedInvitation.count !== 1) throw genericVerificationError(traceId);
+      await tx.creatorCredential.create({
+        data: {
+          userId: user.id,
+          status: 'ACTIVE',
+          reason: 'Approved Creator access request',
+          reviewedBy: payload.reviewedBy ?? null,
+          effectiveAt: now,
+        },
+      });
+    }
+
+    await lockUserSessions(tx, user.id);
+    const expiresAt = new Date(now.getTime() + SESSION_SECONDS * 1000);
+    const sessionId = randomUUID();
+    const tokens = generateTokenPair(
+      { userId: user.id, email: user.email, role: user.role, sid: sessionId },
+      getEnv().JWT_SECRET,
+      `${SESSION_SECONDS}s`,
+      `${SESSION_SECONDS}s`,
+    );
+    await tx.authSession.create({
+      data: {
+        id: sessionId, userId: user.id, method: 'REGISTRATION_OTP', persistence: 'SESSION', deviceLabel: null,
+        createdAt: now, lastSeenAt: now, expiresAt, revokedAt: null,
+      },
+    });
+    await tx.refreshToken.create({
+      data: { token: hashToken(tokens.refreshToken), userId: user.id, sessionId, expiresAt, persistence: 'SESSION' },
+    });
+    await writeAuditLog({
+      actorId: user.id,
+      actorRole: user.role,
+      action: 'USER_EMAIL_VERIFIED',
+      resourceType: 'USER', resourceId: user.id,
+      targetLabel: user.id,
+      payload: { method: 'REGISTRATION_OTP', authSecurityEventVersion: 1 },
+      traceId,
+    }, tx);
+    await writeAuditLog({
+      actorId: user.id, actorRole: user.role, action: 'USER_LOGIN', resourceType: 'USER', resourceId: user.id,
+      payload: { method: 'REGISTRATION_OTP', authSecurityEventVersion: 1 }, traceId,
+    }, tx);
+    return { user, tokens, expiresAt };
   }
 
   async startEmailVerification(binding: EmailVerificationSessionBinding, traceId: string): Promise<ApiResponse<EmailVerificationPending | EmailVerificationResult>> {
@@ -236,7 +378,7 @@ export class EmailVerificationService {
             || !await hasActiveAuthSession(tx, current.userId!, params.binding.sessionId, now)) return { kind: 'INVALID' as const };
           const user = await tx.user.findUnique({ where: { id: current.userId! }, select: { id: true, role: true, status: true, authVersion: true } });
           if (!user || user.authVersion !== current.authVersion || user.status !== 'ACTIVE') return { kind: 'INVALID' as const };
-        } else if (current.purpose !== 'REGISTER') {
+        } else if (current.purpose !== 'REGISTER' || !current.otpHash) {
           return { kind: 'INVALID' as const };
         }
 
@@ -261,90 +403,15 @@ export class EmailVerificationService {
             await tx.authChallenge.updateMany({ where: { id: current.id, consumedAt: null }, data: { consumedAt: now } });
             return { kind: 'INVALID' as const };
           }
-          const creatorUserId = payload.accountType === 'CREATOR' ? randomUUID() : undefined;
           const claimed = await tx.authChallenge.updateMany({
             where: { id: current.id, consumedAt: null, codeVersion: current.codeVersion, attemptCount: current.attemptCount, expiresAt: { gt: now } },
             data: { consumedAt: now },
           });
           if (claimed.count !== 1) return { kind: 'INVALID' as const };
-
-          if (payload.accountType === 'CREATOR') {
-            const invitationClaim = await tx.creatorAccessRequest.updateMany({
-              where: {
-                id: payload.accessRequestId!, email: current.email, status: 'APPROVED', invitationVersion: payload.invitationVersion!,
-                invitationUsedAt: null, invitationExpiresAt: { gt: now }, userId: null,
-              },
-              data: { invitationUsedAt: now },
-            });
-            if (invitationClaim.count !== 1) return { kind: 'INVALID' as const };
-          }
-
-          const user = await tx.user.create({
-            data: {
-              ...(creatorUserId ? { id: creatorUserId } : {}),
-              email: current.email,
-              password: payload.passwordHash,
-              name: payload.name,
-              username: await generateUniqueUsername(tx as unknown as Pick<PrismaService, 'user'>, current.email),
-              role: payload.accountType,
-              sourceType: 'CREDENTIALS',
-              emailVerifiedAt: now,
-              passwordSetAt: now,
-              legacyAuthAllowed: false,
-            },
-            select: { id: true, email: true, name: true, username: true, avatar: true, role: true },
+          const registered = await this.createRegistrationAccount(tx, {
+            email: current.email, payload, traceId: params.traceId, now,
           });
-          if (payload.accountType === 'CREATOR') {
-            const linkedInvitation = await tx.creatorAccessRequest.updateMany({
-              where: {
-                id: payload.accessRequestId!, email: current.email, status: 'APPROVED', invitationVersion: payload.invitationVersion!,
-                invitationUsedAt: now, userId: null,
-              },
-              data: { userId: user.id },
-            });
-            if (linkedInvitation.count !== 1) throw genericVerificationError(params.traceId);
-            await tx.creatorCredential.create({
-              data: {
-                userId: user.id,
-                status: 'ACTIVE',
-                reason: 'Approved Creator access request',
-                reviewedBy: payload.reviewedBy ?? null,
-                effectiveAt: now,
-              },
-            });
-          }
-          await lockUserSessions(tx, user.id);
-          const expiresAt = new Date(now.getTime() + SESSION_SECONDS * 1000);
-          const sessionId = randomUUID();
-          const tokens = generateTokenPair(
-            { userId: user.id, email: user.email, role: user.role, sid: sessionId },
-            getEnv().JWT_SECRET,
-            `${SESSION_SECONDS}s`,
-            `${SESSION_SECONDS}s`,
-          );
-          await tx.authSession.create({
-            data: {
-              id: sessionId, userId: user.id, method: 'REGISTRATION_OTP', persistence: 'SESSION', deviceLabel: null,
-              createdAt: now, lastSeenAt: now, expiresAt, revokedAt: null,
-            },
-          });
-          await tx.refreshToken.create({
-            data: { token: hashToken(tokens.refreshToken), userId: user.id, sessionId, expiresAt, persistence: 'SESSION' },
-          });
-          await writeAuditLog({
-            actorId: user.id,
-            actorRole: user.role,
-            action: 'USER_EMAIL_VERIFIED',
-            resourceType: 'USER', resourceId: user.id,
-            targetLabel: user.id,
-            payload: { method: 'REGISTRATION_OTP', authSecurityEventVersion: 1 },
-            traceId: params.traceId,
-          }, tx);
-          await writeAuditLog({
-            actorId: user.id, actorRole: user.role, action: 'USER_LOGIN', resourceType: 'USER', resourceId: user.id,
-            payload: { method: 'REGISTRATION_OTP', authSecurityEventVersion: 1 }, traceId: params.traceId,
-          }, tx);
-          return { kind: 'REGISTERED' as const, user, tokens, expiresAt };
+          return { kind: 'REGISTERED' as const, ...registered };
         }
 
         const claimed = await tx.authChallenge.updateMany({
@@ -400,7 +467,7 @@ export class EmailVerificationService {
     if (!ticket.success) throw invalidTicketError(params.traceId);
     const challenge = await this.prisma.authChallenge.findUnique({ where: { ticketHash: hashTicket(ticket.data) } });
     const now = new Date();
-    if (!challenge || challenge.consumedAt || challenge.expiresAt <= now || challenge.attemptCount >= MAX_CHALLENGE_ATTEMPTS
+    if (!challenge || challenge.consumedAt || challenge.expiresAt <= now || challenge.attemptCount >= MAX_CHALLENGE_ATTEMPTS || !challenge.otpHash
       || !['REGISTER', 'EMAIL_VERIFY'].includes(challenge.purpose)) throw invalidTicketError(params.traceId);
     if (challenge.purpose === 'EMAIL_VERIFY'
       && (!params.binding || challenge.userId !== params.binding.userId || challenge.sessionRevision !== params.binding.sessionRevision

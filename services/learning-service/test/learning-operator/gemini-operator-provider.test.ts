@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { operatorDecisionSchema } from '@lms/types';
 import { closeCache, getCacheClient, initCache } from '@lms/cache';
-import { GeminiOperatorProvider, getPacificDayString } from '../../src/modules/agent-owner/gemini-operator-provider.js';
-import { compactOperatorCheckpoint, OPERATOR_SYSTEM_PROMPT } from '../../src/modules/agent-owner/operator-provider.js';
-import { RedisGeminiQuotaStore } from '../../src/modules/agent-owner/gemini-quota-store.js';
-import { loadOperatorPolicy, type OperatorPolicy } from '../../src/modules/agent-owner/operator-policy.js';
+import { GeminiOperatorProvider, getPacificDayString } from '../../src/modules/agent-owner/operator/gemini-operator-provider.js';
+import { compactOperatorCheckpoint, OPERATOR_SYSTEM_PROMPT } from '../../src/modules/agent-owner/operator/operator-provider.js';
+import { RedisGeminiQuotaStore } from '../../src/modules/agent-owner/operator/gemini-quota-store.js';
+import { loadOperatorPolicy, type OperatorPolicy } from '../../src/modules/agent-owner/policies/operator-policy.js';
 
 const policy = {
   providerEnabled: true,

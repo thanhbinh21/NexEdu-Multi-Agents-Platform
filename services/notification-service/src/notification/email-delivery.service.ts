@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DrainTracker } from '@lms/nestjs-common';
-import { closeMailTransports, sendAuthEmail, sendEmail, type AuthEmailContent } from './smtp.adapter.js';
+import { closeMailTransports, sendAuthEmail, sendCreatorInvitationEmail, sendEmail, type AuthEmailContent } from './smtp.adapter.js';
 
 @Injectable()
 export class EmailDeliveryService {
@@ -12,6 +12,10 @@ export class EmailDeliveryService {
 
   sendAuthEmail(input: AuthEmailContent & { to: string; idempotencyKey: string }): Promise<{ simulated: boolean; messageId?: string }> {
     return this.drain.track(sendAuthEmail(input));
+  }
+
+  sendCreatorInvitationEmail(input: AuthEmailContent & { to: string; idempotencyKey: string }): Promise<{ simulated: false; messageId: string }> {
+    return this.drain.track(sendCreatorInvitationEmail(input));
   }
 
   close(): void {

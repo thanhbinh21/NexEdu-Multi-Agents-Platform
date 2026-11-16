@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash, deriveAgentTaskId, type VerifiedUserIntent } from '@lms/nestjs-common';
-import { PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/personal-roadmap-command.js';
+import { PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-command.js';
 import {
   LearningCompanionFacadeController,
   LearningOperatorFacadeController,
-} from '../../src/modules/agent-owner/agent-facade.controller.js';
-import { AgentAiClient } from '../../src/modules/agent-owner/ai-service-client.js';
+} from '../../src/modules/agent-owner/facade/agent-facade.controller.js';
+import { AgentAiClient } from '../../src/modules/agent-owner/clients/ai-service-client.js';
 
 describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
   const userId = '11111111-1111-4111-8111-111111111111';
@@ -136,6 +136,7 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
   } as any;
 
   const mockOwners = {
+    findCancellationReceipt: vi.fn(async () => null),
     admit: vi.fn(async (_intent: VerifiedUserIntent, input: any) => {
       const existing = ownerFences.get(input.taskId);
       if (existing) {

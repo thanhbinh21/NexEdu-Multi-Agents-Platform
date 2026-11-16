@@ -7,7 +7,7 @@ import { agentActorAllowed } from '../../agent-core/policies/actor-policy.js';
 import type { AdminActorClient } from '../../integrations/auth/admin-actor.client.js';
 import type { AiCapabilityService } from '../../capabilities/ai-capability.service.js';
 import type { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
-import type { CompanionService } from '../../learning-companion/companion.service.js';
+import type { CompanionLease, CompanionService } from '../../learning-companion/companion.service.js';
 import type { OperatorTaskService } from '../operator-task.service.js';
 import { operatorAdmissionLock } from '../operator-task.service.js';
 import { classifyBackgroundRecovery, type BackgroundDispatchProof } from './background-recovery.js';
@@ -21,6 +21,8 @@ const replayInputSchema = z.object({
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const safeTrace = (value: unknown): string | undefined => typeof value === 'string'
   && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value) ? value : undefined;
+const elapsedInLease = (target: any, now: Date): number => target.segmentStartedAt
+  ? Math.max(0, Math.min(now.getTime(), target.leaseUntil?.getTime() ?? now.getTime()) - target.segmentStartedAt.getTime()) : 0;
 const RETRY_DELAY_MS = 30_000;
 
 type RecoveryInspection = {
@@ -51,8 +53,19 @@ export class BackgroundJobRecoveryService {
     const inspection = await this.inspect(job, this.prisma as any, row, new Date());
     const target = inspection.target;
     if (!target) return 'HOLD';
+    if (job.kind === 'RUN_COMPANION' && (target.ownerId !== target.conversation?.ownerId
+      || target.conversationId !== target.conversation?.id || target.conversation?.profileVersion !== job.profileVersion)) return 'HOLD';
     const unknownTarget = target.status === 'UNKNOWN' || (job.kind === 'RUN_OPERATOR'
       ? target.outcome?.reason === 'UNKNOWN_OUTCOME' : target.reason === 'UNKNOWN_OUTCOME');
+    if (target.status === 'COMPLETED') {
+      const companionLease = lease as CompanionLease;
+      return inspection.generationMatches && target.id === job.targetId && target.ownerId === companionLease.ownerId
+        && (job.kind === 'RUN_OPERATOR' ? target.profileVersion === job.profileVersion : target.conversationId === companionLease.conversationId)
+        && target.backgroundRevision === job.targetRevision
+        && target.writerGeneration === job.writerGeneration && target.writerGeneration === lease.writerGeneration
+        && target.leaseToken === lease.leaseToken + (job.kind === 'RUN_COMPANION' ? 1 : 0)
+        && target.workerSlot == null && target.leaseUntil === null ? 'NOOP' : 'HOLD';
+    }
     if (inspection.action === 'HOLD_UNRESOLVED' && !unknownTarget) return 'HOLD';
     const safeFailure = this.isSafeFailure(job, target);
     if (!unknownTarget && !safeFailure) return 'NOOP';
@@ -66,20 +79,28 @@ export class BackgroundJobRecoveryService {
       const currentTarget = job.kind === 'RUN_OPERATOR'
         ? await tx.learningOperatorTask.findUnique({ where: { id: job.targetId } })
         : await tx.learningCompanionTurn.findUnique({ where: { id: job.targetId }, include: { conversation: true } });
+      const target = currentTarget as any;
+      const companionLease = lease as CompanionLease;
+      const releasedCompanionTerminal = job.kind === 'RUN_COMPANION' && target?.id === job.targetId
+        && target.ownerId === companionLease.ownerId && target.conversationId === companionLease.conversationId
+        && target.leaseToken === lease.leaseToken + 1 && target.workerSlot == null && target.leaseUntil === null
+        && (target.status === 'UNKNOWN' && target.reason === 'UNKNOWN_OUTCOME' && ['SENT', 'UNKNOWN'].includes(target.dispatchState)
+          || this.isSafeFailure(job, target));
       if (!currentTarget || currentTarget.backgroundRevision !== job.targetRevision
         || currentTarget.writerGeneration !== job.writerGeneration
-        || currentTarget.leaseToken !== lease.leaseToken || currentTarget.writerGeneration !== lease.writerGeneration
+        || currentTarget.leaseToken !== lease.leaseToken && !releasedCompanionTerminal
+        || currentTarget.writerGeneration !== lease.writerGeneration
         || !await this.matchesInspectionSnapshot(tx, job, currentTarget, inspection.snapshotHash)) return 'NONE' as const;
 
       if (unknownTarget || inspection.action === 'COMPLETE_UNKNOWN') {
-        if (currentTarget.status !== 'UNKNOWN' && !await this.releaseStaleTarget(tx, job, currentTarget, 'UNKNOWN')) return 'NONE' as const;
+        if (currentTarget.status !== 'UNKNOWN' && !await this.releaseStaleTarget(tx, job, currentTarget, 'UNKNOWN', now)) return 'NONE' as const;
         await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: { deliveryState: 'COMPLETE',
           claimToken: null, lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null,
           lastErrorCode: 'UNKNOWN_OUTCOME' } });
         return 'HANDLED' as const;
       }
       if (inspection.action === 'COMPLETE_EXPIRED') {
-        if (!await this.releaseStaleTarget(tx, job, currentTarget, job.kind === 'RUN_OPERATOR' ? 'EXPIRED' : 'CANCELLED')) return 'NONE' as const;
+        if (!await this.releaseStaleTarget(tx, job, currentTarget, job.kind === 'RUN_OPERATOR' ? 'EXPIRED' : 'CANCELLED', now)) return 'NONE' as const;
         await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: { deliveryState: 'COMPLETE',
           claimToken: null, lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null,
           lastErrorCode: 'TARGET_EXPIRED' } });
@@ -100,7 +121,7 @@ export class BackgroundJobRecoveryService {
         }, data: { status: 'FAILED', outcome: 'CENTRAL_REQUEST_FAILED', settledAt: now } });
       }
       const targetChanged = deadLetter ? await this.markExhaustedTarget(tx, job, currentTarget, now)
-        : await this.requeueStaleTarget(tx, job, currentTarget);
+        : await this.requeueStaleTarget(tx, job, currentTarget, now);
       if (!targetChanged) return 'NONE' as const;
 
       await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: {
@@ -170,7 +191,7 @@ export class BackgroundJobRecoveryService {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('INVALID_BACKGROUND_BATCH_LIMIT');
     const eligible: Prisma.AiAgentJobOutboxWhereInput = { schemaVersion: 2, status: 'V2', OR: [
       { deliveryState: 'CLAIMED', boundLeaseToken: { not: null } },
-      { deliveryState: 'RETRY_WAIT', lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', nextAttemptAt: { gt: now } },
+      { deliveryState: 'RETRY_WAIT', lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', nextAttemptAt: { lte: now } },
     ] };
     const cursor = this.recoveryCursor;
     let rows = await this.prisma.aiAgentJobOutbox.findMany({ where: {
@@ -190,7 +211,16 @@ export class BackgroundJobRecoveryService {
       let inspection: RecoveryInspection;
       try { inspection = await this.inspect(job, this.prisma as any, row, now); }
       catch { continue; }
-      if (inspection.action === 'HOLD_UNRESOLVED') { counts.held++; continue; }
+      const inspectedTarget = inspection.target;
+      const alreadyUnknown = inspectedTarget?.status === 'UNKNOWN' || (job.kind === 'RUN_OPERATOR'
+        ? inspectedTarget?.outcome?.reason === 'UNKNOWN_OUTCOME' : inspectedTarget?.reason === 'UNKNOWN_OUTCOME');
+      const committedReadback = job.kind === 'RUN_OPERATOR' && inspectedTarget?.status === 'VERIFYING'
+        && inspectedTarget.outcome?.status === 'APPLIED_UNVERIFIED' && inspectedTarget.currentOperationId;
+      const companionBindingCurrent = job.kind !== 'RUN_COMPANION' || inspectedTarget?.ownerId === inspectedTarget?.conversation?.ownerId
+        && inspectedTarget?.conversationId === inspectedTarget?.conversation?.id
+        && inspectedTarget?.conversation?.profileVersion === job.profileVersion;
+      if (job.kind === 'RUN_COMPANION' && !companionBindingCurrent) { counts.held++; continue; }
+      if (inspection.action === 'HOLD_UNRESOLVED' && !alreadyUnknown && !committedReadback) { counts.held++; continue; }
       const result = await this.prisma.$transaction(async tx => {
         await operatorAdmissionLock(tx);
         await tx.$queryRaw`SELECT id FROM ai_agent_job_outbox WHERE id = ${row.id} FOR UPDATE`;
@@ -201,39 +231,78 @@ export class BackgroundJobRecoveryService {
           ? await tx.learningOperatorTask.findUnique({ where: { id: job.targetId } })
           : await tx.learningCompanionTurn.findUnique({ where: { id: job.targetId }, include: { conversation: true } });
         if (!target || target.backgroundRevision !== job.targetRevision || target.writerGeneration !== job.writerGeneration) return 'NONE' as const;
+        const companionTarget = target as any;
+        const releasedLease = current.deliveryState === 'CLAIMED'
+          && current.boundLeaseToken !== null && current.boundWriterGeneration === companionTarget.writerGeneration
+          && companionTarget.leaseToken === current.boundLeaseToken + 1 && companionTarget.workerSlot == null && companionTarget.leaseUntil === null;
+        const sharedClaimRelease = releasedLease && job.kind === 'RUN_COMPANION'
+          && companionTarget.ownerId === companionTarget.conversation?.ownerId
+          && companionTarget.conversationId === companionTarget.conversation?.id
+          && companionTarget.conversation?.profileVersion === job.profileVersion
+          && (companionTarget.status === 'QUEUED' && companionTarget.dispatchState === 'NOT_SENT'
+            || companionTarget.status === 'UNKNOWN' && companionTarget.reason === 'UNKNOWN_OUTCOME' && companionTarget.dispatchState === 'UNKNOWN'
+            || companionTarget.status === 'CANCELLED' && companionTarget.reason === 'EXPIRED' && companionTarget.dispatchState === 'NOT_SENT');
+        const sharedOperatorClaimRelease = releasedLease && job.kind === 'RUN_OPERATOR'
+          && typeof companionTarget.ownerId === 'string' && companionTarget.profileVersion === job.profileVersion
+          && (companionTarget.status === 'QUEUED' && companionTarget.currentOperationId === null
+            || companionTarget.status === 'UNKNOWN' && companionTarget.outcome?.reason === 'UNKNOWN_OUTCOME'
+            || companionTarget.status === 'PARTIAL' && companionTarget.outcome?.reason === 'UNKNOWN_OUTCOME'
+            || companionTarget.status === 'EXPIRED'
+            || companionTarget.status === 'FAILED' && companionTarget.outcome?.reason === 'QUOTA_EXCEEDED'
+            || companionTarget.status === 'VERIFYING' && companionTarget.outcome?.status === 'APPLIED_UNVERIFIED');
         if (current.deliveryState === 'CLAIMED' && current.boundLeaseToken !== null
-          && (target.leaseToken !== current.boundLeaseToken || current.boundWriterGeneration !== target.writerGeneration)) return 'NONE' as const;
+          && (companionTarget.leaseToken !== current.boundLeaseToken || current.boundWriterGeneration !== companionTarget.writerGeneration)
+          && !sharedClaimRelease && !sharedOperatorClaimRelease) return 'NONE' as const;
         if (!await this.matchesInspectionSnapshot(tx, job, target, inspection.snapshotHash)) return 'NONE' as const;
         const stale = target.workerSlot === null || target.workerSlot === undefined || !target.leaseUntil || target.leaseUntil <= now;
         const generationHold = current.deliveryState === 'RETRY_WAIT' && current.lastErrorCode === 'GENERATION_RECOVERY_REQUIRED';
         if (!generationHold && !stale) return 'NONE' as const;
+        if (sharedOperatorClaimRelease && companionTarget.status === 'FAILED' && companionTarget.outcome?.reason === 'QUOTA_EXCEEDED') {
+          await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: { deliveryState: 'COMPLETE', claimToken: null,
+            lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'QUOTA_EXCEEDED' } });
+          return 'COMPLETED' as const;
+        }
+        if (sharedOperatorClaimRelease && companionTarget.status === 'VERIFYING' && companionTarget.currentOperationId) {
+          const operation = await tx.learningOperatorOperation.findUnique({ where: { id: companionTarget.currentOperationId } });
+          if (operation?.status === 'COMMITTED') {
+            await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: { deliveryState: 'RETRY_WAIT',
+              deliveryRevision: { increment: 1 }, nextAttemptAt: new Date(now.getTime() + RETRY_DELAY_MS), claimToken: null,
+              lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'OWNER_COMMITTED_REQUIRES_READBACK' } });
+            return 'REQUEUED' as const;
+          }
+        }
         if (inspection.action === 'HOLD_GENERATION') {
-          if (stale && !await this.releaseStaleTarget(tx, job, target, 'QUEUED')) return 'NONE' as const;
+          if (stale && !sharedClaimRelease && !sharedOperatorClaimRelease
+            && !await this.releaseStaleTarget(tx, job, target, 'QUEUED', now)) return 'NONE' as const;
           if (!generationHold) await tx.aiAgentJobOutbox.update({ where: { id: row.id }, data: {
             deliveryState: 'RETRY_WAIT', nextAttemptAt: new Date(job.expiresAt), claimToken: null, lockedUntil: null,
             boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'GENERATION_RECOVERY_REQUIRED',
           } });
           return 'HELD' as const;
         }
-        if (inspection.action === 'COMPLETE_UNKNOWN' || inspection.action === 'COMPLETE_EXPIRED') {
-          if (!await this.releaseStaleTarget(tx, job, target, inspection.action === 'COMPLETE_UNKNOWN' ? 'UNKNOWN'
-            : job.kind === 'RUN_OPERATOR' ? 'EXPIRED' : 'CANCELLED')) return 'NONE' as const;
+        if (inspection.action === 'COMPLETE_UNKNOWN' || alreadyUnknown || inspection.action === 'COMPLETE_EXPIRED') {
+          const unknown = alreadyUnknown || inspection.action === 'COMPLETE_UNKNOWN';
+          const releaseAlreadyApplied = (sharedClaimRelease || sharedOperatorClaimRelease)
+            && !(inspection.action === 'COMPLETE_EXPIRED' && target.status === 'QUEUED');
+          if (!releaseAlreadyApplied && !await this.releaseStaleTarget(tx, job, target, unknown ? 'UNKNOWN'
+            : job.kind === 'RUN_OPERATOR' ? 'EXPIRED' : 'CANCELLED', now)) return 'NONE' as const;
           await tx.aiAgentJobOutbox.update({ where: { id: row.id }, data: { deliveryState: 'COMPLETE',
             claimToken: null, lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null,
-            lastErrorCode: inspection.action === 'COMPLETE_UNKNOWN' ? 'UNKNOWN_OUTCOME' : 'TARGET_EXPIRED' } });
+            lastErrorCode: unknown ? 'UNKNOWN_OUTCOME' : 'TARGET_EXPIRED' } });
           return 'COMPLETED' as const;
         }
         if (inspection.action !== 'RETRY' && inspection.action !== 'DEAD_LETTER') return 'NONE' as const;
-        if (target.status !== 'RUNNING' && !this.isSafeFailure(job, target)) return 'NONE' as const;
+        if (target.status !== 'RUNNING' && !this.isSafeFailure(job, target)
+          && !((sharedClaimRelease || sharedOperatorClaimRelease) && target.status === 'QUEUED')) return 'NONE' as const;
         if (job.kind === 'RUN_OPERATOR' && inspection.notSentAttemptIds.length) {
           await tx.learningOperatorUsageAttempt.updateMany({ where: { taskId: job.targetId,
             requestId: { in: inspection.notSentAttemptIds }, status: { in: ['PENDING', 'UNKNOWN'] } },
             data: { status: 'FAILED', outcome: 'CENTRAL_REQUEST_FAILED', settledAt: now } });
         }
         const deadLetter = inspection.action === 'DEAD_LETTER';
-        const targetReleased = deadLetter
-          ? await this.markExhaustedTarget(tx, job, target, now)
-          : await this.requeueStaleTarget(tx, job, target);
+        const targetReleased = (sharedClaimRelease || sharedOperatorClaimRelease) && target.status === 'QUEUED' && !deadLetter
+          || (deadLetter ? await this.markExhaustedTarget(tx, job, target, now)
+            : await this.requeueStaleTarget(tx, job, target, now));
         if (!targetReleased) return 'NONE' as const;
         await tx.aiAgentJobOutbox.update({ where: { id: row.id }, data: {
           deliveryState: deadLetter ? 'DEAD_LETTER' : 'RETRY_WAIT',
@@ -261,7 +330,8 @@ export class BackgroundJobRecoveryService {
         select: { requestId: true, status: true, outcome: true }, orderBy: { attemptNumber: 'asc' } });
       const checkpoint = record(target.checkpoint) ? target.checkpoint : undefined;
       const pendingRequestId = typeof checkpoint?.pendingAiRequestId === 'string' ? checkpoint.pendingAiRequestId : undefined;
-      const requestIds = [...new Set([...attempts.map((attempt: any) => attempt.requestId), ...(pendingRequestId ? [pendingRequestId] : [])])];
+      const requestIds = [...new Set([...attempts.filter((attempt: any) => ['PENDING', 'UNKNOWN'].includes(attempt.status))
+        .map((attempt: any) => attempt.requestId), ...(pendingRequestId ? [pendingRequestId] : [])])];
       const dispatchStates: BackgroundDispatchProof[] = [];
       for (const requestId of requestIds) {
         try {
@@ -275,7 +345,7 @@ export class BackgroundJobRecoveryService {
       const checkpointSafe = !!checkpoint && checkpoint.pendingOwnerPrepare === undefined && target.currentOperationId === null;
       const targetExpired = Math.min(target.expiresAt?.getTime?.() ?? 0, target.workingExpiresAt?.getTime?.() ?? 0,
         Date.parse(job.expiresAt)) <= now.getTime();
-      const taskSnapshot = { id: target.id, status: target.status, outcome: target.outcome, currentOperationId: target.currentOperationId,
+      const taskSnapshot = { id: target.id, ownerId: target.ownerId, status: target.status, outcome: target.outcome, currentOperationId: target.currentOperationId,
         backgroundRevision: target.backgroundRevision, writerGeneration: target.writerGeneration, profileVersion: target.profileVersion,
         expiresAt: target.expiresAt, workingExpiresAt: target.workingExpiresAt, checkpoint: target.checkpoint, attempts,
         leaseToken: target.leaseToken, workerSlot: target.workerSlot, leaseUntil: target.leaseUntil,
@@ -316,7 +386,7 @@ export class BackgroundJobRecoveryService {
       tx.learningOperatorUsageAttempt.findMany({ where: { taskId: task.id }, select: { requestId: true, status: true, outcome: true }, orderBy: { attemptNumber: 'asc' } }),
       tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { state: true, generation: true } }),
     ]);
-    if (serviceBodyHash({ id: task.id, status: task.status, outcome: task.outcome, currentOperationId: task.currentOperationId,
+    if (serviceBodyHash({ id: task.id, ownerId: task.ownerId, status: task.status, outcome: task.outcome, currentOperationId: task.currentOperationId,
       backgroundRevision: task.backgroundRevision, writerGeneration: task.writerGeneration, profileVersion: task.profileVersion,
       expiresAt: task.expiresAt, workingExpiresAt: task.workingExpiresAt, checkpoint: task.checkpoint, attempts,
       leaseToken: task.leaseToken, workerSlot: task.workerSlot, leaseUntil: task.leaseUntil,
@@ -358,10 +428,12 @@ export class BackgroundJobRecoveryService {
   }
 
   private async companionSnapshot(target: any): Promise<{ snapshotHash: string; dispatchState: BackgroundDispatchProof }> {
-    const targetSnapshot = { id: target.id, status: target.status, reason: target.reason, dispatchState: target.dispatchState,
+    const targetSnapshot = { id: target.id, ownerId: target.ownerId, conversationId: target.conversationId,
+      status: target.status, reason: target.reason, dispatchState: target.dispatchState,
       revision: target.revision, backgroundRevision: target.backgroundRevision, writerGeneration: target.writerGeneration,
       payloadExpiresAt: target.payloadExpiresAt,
       usageJournal: target.usageJournal, leaseToken: target.leaseToken, workerSlot: target.workerSlot, leaseUntil: target.leaseUntil,
+      conversationRecordId: target.conversation?.id, conversationOwnerId: target.conversation?.ownerId,
       conversationStatus: target.conversation?.status, conversationProfileVersion: target.conversation?.profileVersion,
       conversationExpiresAt: target.conversation?.payloadExpiresAt };
     const localJournalHash = serviceBodyHash(target.usageJournal ?? null);
@@ -376,8 +448,8 @@ export class BackgroundJobRecoveryService {
     return { snapshotHash: serviceBodyHash({ target: targetSnapshot, proofSnapshotHash, dispatchState }), dispatchState };
   }
 
-  private async requeueStaleTarget(tx: any, job: AiBackgroundJob, target: any): Promise<boolean> {
-    if (target.status === 'RUNNING') return this.releaseStaleTarget(tx, job, target, 'QUEUED');
+  private async requeueStaleTarget(tx: any, job: AiBackgroundJob, target: any, now: Date): Promise<boolean> {
+    if (target.status === 'RUNNING') return this.releaseStaleTarget(tx, job, target, 'QUEUED', now);
     if (!this.isSafeFailure(job, target)) return false;
     if (job.kind === 'RUN_OPERATOR') {
       const changed = await tx.learningOperatorTask.updateMany({ where: { id: target.id, status: 'PARTIAL',
@@ -395,7 +467,7 @@ export class BackgroundJobRecoveryService {
 
   private async markExhaustedTarget(tx: any, job: AiBackgroundJob, target: any, now: Date): Promise<boolean> {
     if (job.kind === 'RUN_OPERATOR') {
-      const elapsed = target.segmentStartedAt ? Math.max(0, now.getTime() - target.segmentStartedAt.getTime()) : 0;
+      const elapsed = elapsedInLease(target, now);
       const changed = await tx.learningOperatorTask.updateMany({ where: { id: target.id, status: target.status,
         backgroundRevision: job.targetRevision, writerGeneration: job.writerGeneration,
         leaseToken: target.leaseToken, workerSlot: target.workerSlot ?? null, leaseUntil: target.leaseUntil ?? null }, data: {
@@ -412,9 +484,9 @@ export class BackgroundJobRecoveryService {
     return changed.count === 1;
   }
 
-  private async releaseStaleTarget(tx: any, job: AiBackgroundJob, target: any, status: string): Promise<boolean> {
+  private async releaseStaleTarget(tx: any, job: AiBackgroundJob, target: any, status: string, now: Date): Promise<boolean> {
     if (job.kind === 'RUN_OPERATOR') {
-      const elapsed = target.segmentStartedAt ? Math.max(0, Date.now() - target.segmentStartedAt.getTime()) : 0;
+      const elapsed = elapsedInLease(target, now);
       const changed = await tx.learningOperatorTask.updateMany({ where: { id: target.id, leaseToken: target.leaseToken,
         workerSlot: target.workerSlot ?? null, leaseUntil: target.leaseUntil ?? null,
         backgroundRevision: job.targetRevision, writerGeneration: job.writerGeneration }, data: {
@@ -441,7 +513,7 @@ export class BackgroundJobRecoveryService {
     if (job.kind === 'RUN_OPERATOR') {
       const attempts = await tx.learningOperatorUsageAttempt.findMany({ where: { taskId: job.targetId },
         select: { requestId: true, status: true, outcome: true }, orderBy: { attemptNumber: 'asc' } });
-      return serviceBodyHash({ id: target.id, status: target.status, outcome: target.outcome, currentOperationId: target.currentOperationId,
+      return serviceBodyHash({ id: target.id, ownerId: target.ownerId, status: target.status, outcome: target.outcome, currentOperationId: target.currentOperationId,
         backgroundRevision: target.backgroundRevision, writerGeneration: target.writerGeneration, profileVersion: target.profileVersion,
         expiresAt: target.expiresAt, workingExpiresAt: target.workingExpiresAt, checkpoint: target.checkpoint, attempts,
         leaseToken: target.leaseToken, workerSlot: target.workerSlot, leaseUntil: target.leaseUntil,

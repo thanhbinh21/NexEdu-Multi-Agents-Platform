@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { GraduationCap, Loader2, MailCheck, UserPlus } from 'lucide-react';
 import { logoutAction, registerAction } from '@/app/actions/auth';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
-import { logout } from '@/lib/redux/authSlice';
+import { logout, setUser } from '@/lib/redux/authSlice';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { PASSWORD_POLICY_HELP_TEXT, registerSchema, type RegisterInput } from '@/lib/schemas/auth.schema';
 import { normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
@@ -37,6 +37,8 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [invitationVerified, setInvitationVerified] = useState(false);
+  const [invitationExpiresAt, setInvitationExpiresAt] = useState<string | null>(null);
+  const [invitationRecoveryNotice, setInvitationRecoveryNotice] = useState('');
   const isCreator = accountType === 'CREATOR';
   const returnTo = normalizeReturnIntent(searchParams.get('returnTo'));
   const oauthError = searchParams.get('oauthError');
@@ -73,8 +75,23 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
     setError('');
     let navigationStarted = false;
     try {
-      const result = await registerAction({ ...data, accountType });
-      if (result.success && result.verificationRequired && result.maskedEmail) {
+      const result = await withAuthSessionLock(async () => {
+        const result = await registerAction({ ...data, accountType });
+        if (result.success && result.user && result.sessionRevision) {
+          dispatch(setUser({
+            user: result.user,
+            sessionRevision: result.sessionRevision,
+            accessTokenExpiresAt: result.accessTokenExpiresAt,
+          }));
+        }
+        return result;
+      });
+
+      if (isCreator && result.success && result.user?.role === 'CREATOR' && result.sessionRevision) {
+        clearGoogleRegisterDraft(window.sessionStorage);
+        navigationStarted = true;
+        window.location.replace('/creator/studio');
+      } else if (!isCreator && result.success && result.verificationRequired && result.maskedEmail) {
         clearGoogleRegisterDraft(window.sessionStorage);
         saveRegistrationPending(window.sessionStorage, {
           maskedEmail: result.maskedEmail,
@@ -87,9 +104,16 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
         navigationStarted = true;
         router.replace('/verify-email');
       } else {
-        const message = mapUiErrorMessage(result.message, 'Không thể bắt đầu đăng ký. Vui lòng thử lại.');
+        const message = result.message || 'Không thể bắt đầu đăng ký. Vui lòng thử lại.';
         setError(message);
         authToast('error', 'Đăng ký chưa thành công', message);
+        if (isCreator && [401, 403, 410].includes(result.code ?? 0)) {
+          setInvitationVerified(false);
+          setInvitationExpiresAt(null);
+          setInvitationRecoveryNotice(message);
+          form.setValue('password', '');
+          form.setValue('confirmPassword', '');
+        }
       }
     } catch (cause) {
       const message = mapUiErrorMessage(cause, 'Không thể kết nối đến máy chủ. Vui lòng thử lại.');
@@ -161,8 +185,10 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
   }
 
   if (isCreator && !invitationVerified) {
-    return <CreatorInvitationForm onVerified={(email) => {
+    return <CreatorInvitationForm recoveryNotice={invitationRecoveryNotice || undefined} onVerified={(email, expiresAt) => {
       setValue('email', email, { shouldValidate: true });
+      setInvitationExpiresAt(expiresAt);
+      setInvitationRecoveryNotice('');
       setInvitationVerified(true);
     }} />;
   }
@@ -187,9 +213,14 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
         </h1>
         <CardDescription className="text-xs leading-normal text-slate-600">
           {isCreator
-            ? 'Lời mời đã được xác nhận. Tạo tài khoản và xác minh email để tiếp tục nộp hồ sơ Creator.'
+            ? 'Lời mời và email đã được xác nhận. Hoàn tất thông tin để tạo tài khoản và mở Creator Studio.'
             : 'Khởi đầu lộ trình học tập được chuẩn hóa và theo dõi tiến độ.'}
         </CardDescription>
+        {isCreator && invitationExpiresAt && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Lượt xác nhận có hiệu lực tối đa 15 phút. Nếu hết hạn trước khi hoàn tất, hãy liên hệ Admin để được cấp lại lời mời và mã xác minh mới.
+          </p>
+        )}
       </CardHeader>
 
       <CardContent className="flex flex-col gap-3 px-4 sm:px-6">
@@ -293,11 +324,11 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
               {isLoading ? (
                 <>
                   <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-                  Đang gửi mã xác minh…
+                  {isCreator ? 'Đang tạo tài khoản…' : 'Đang gửi mã xác minh…'}
                 </>
               ) : (
                 <>
-                  Gửi mã xác minh
+                  {isCreator ? 'Tạo tài khoản Creator' : 'Gửi mã xác minh'}
                   <MailCheck className="size-3.5" />
                 </>
               )}
@@ -344,10 +375,10 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
             <p className="text-[10.5px] text-slate-500">
               Bạn là giảng viên hoặc chuyên gia?{' '}
               <Link
-                href="/creator/request-access"
+                href="/contribute"
                 className="font-semibold text-indigo-700 hover:text-indigo-800 hover:underline underline-offset-2"
               >
-                Gửi yêu cầu Creator
+                Gửi hồ sơ Creator
               </Link>
             </p>
           ) : (

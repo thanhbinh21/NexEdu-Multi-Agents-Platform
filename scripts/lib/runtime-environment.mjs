@@ -2,6 +2,7 @@
 const providerOwners = [
   [/^AUTH_OTP_SECRET$/, ['auth']],
   [/^AUTH_EMAIL_MODE$/, ['notification']],
+  [/^CREATOR_GMAIL_(?:USER|APP_PASSWORD)$/i, ['notification']],
   [/^REDIS_URL$/, ['auth']],
   [/^CACHE_REDIS_URL$/, ['course', 'ai']],
   [/^JWT_SECRET$/, ['auth']],
@@ -11,10 +12,12 @@ const providerOwners = [
   [/^(GEMINI_|NEXEDU_GEMINI_|NEXEDU_COMPANION_)/, ['ai']],
   [/^NEXEDU_OPERATOR_(?!(?:ENABLED|ALLOW_APPLY|APPROVED_POLICY)$)/, ['ai']],
   [/^CAREER_AI_/, ['learning', 'ai']],
+  [/^AI_SERVICE_AUTH_SECRET_/, ['ai']],
   [/^(GROQ_API_KEY|OPENAI_API_KEY|DEEPGRAM_API_KEY|TRANSCRIPT_.*)$/, ['ai']],
   [/^DRAFT_ASSISTANCE_/, ['course']],
   [/^COURSE_METADATA_/, ['course']],
   [/^AI_TRANSCRIPTION_/, ['ai']],
+  [/^(AI_CREATOR_PATH_CLOUDFLARE_FREE_TIER_CONFIRMED|CLOUDFLARE_WORKERS_AI_API_TOKEN)$/, ['ai']],
   [/^COURSE_TRANSCRIPTION_(ENABLED|MODE|ACTOR_DAILY_SECONDS|PROJECT_DAILY_SECONDS|FFMPEG_PATH|FFPROBE_PATH|WORKER_MODE)$/, ['course']],
   [/^COURSE_TRANSCRIPTION_(?!(ENABLED|MODE|ACTOR_DAILY_SECONDS|PROJECT_DAILY_SECONDS|FFMPEG_PATH|FFPROBE_PATH|WORKER_MODE)$)/, []],
   [/^SEPAY_/, ['payment']],
@@ -22,10 +25,12 @@ const providerOwners = [
   [/^(CLOUDINARY_URL|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|S3_.*|MEDIA_DELIVERY_SECRET)$/, ['media']],
 ];
 const genericServiceCredentials = /^SERVICE_(AUTH|INTENT)_(KEYS|AUDIENCE)$/;
+const serviceClientCredentialOwners = new Set(['ai', 'learning', 'course']);
 
 export function ownerCommandEnvironment(owner, env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key, value]) => {
     if (value === undefined) return false;
+    if (key === 'SERVICE_CLIENT_AUTH_KEYS' && !serviceClientCredentialOwners.has(owner)) return false;
     if (owner === 'ai' && /^(DATABASE_URL|DIRECT_URL)$/i.test(key)) return false;
     if (owner === 'ai' && key === 'DIRECT_URL_AI') return false;
     if (genericServiceCredentials.test(key)) return false;

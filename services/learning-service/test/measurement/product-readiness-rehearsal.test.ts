@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ObservationController } from '../../src/modules/roadmap-knowledge/observation.controller.js';
+import { ObservationController } from '../../src/modules/roadmap-knowledge/foundation/observation.controller.js';
 import { resolveEffectiveReviewsAtCutoff } from '../../src/modules/measurement/capture.js';
 import { computeLearningMetrics } from '../../src/modules/measurement/metrics.js';
 import type {

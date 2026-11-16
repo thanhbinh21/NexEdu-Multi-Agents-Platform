@@ -1,5 +1,7 @@
 # RF-P0-02 — D0-7 Rename Inventory
 
+> HOUSEKEEPING-03 (2026-11-12) supersedes the historical TOOL retention below for retired pre-M6/Phase 7/22/23 runners. Current deletions and moved operational entrypoints are recorded in [EXECUTION-STATE.md](EXECUTION-STATE.md). The rows below retain the original rename-phase decisions, not current runnable commands. Frozen M5 obligations are unchanged.
+
 Status: **FROZEN / ACCEPTED — 2026-11-09**, after independent review and manager verification. This WP changes documentation only; it does not execute the rename. The containing local commit is resolved with `git log -1 --format=%H -- docs/refactoring/RF-P0-02-RENAME-INVENTORY.md`.
 
 Baseline: branch `refactor/nexedu-backend-modularization-20261108`, HEAD `d43c952af04216523552fec85654f5d887fd63eb`. Authority: the user's RF-P0-02 instruction, [refactor plan A1](../refactor/NEXEDU-BACKEND-REFACTORING-MASTER-PLAN.md), and the accepted boundaries in [execution state](EXECUTION-STATE.md). RF-P0-01 and RF-P1-01A remain accepted and are not repeated.

@@ -18,6 +18,7 @@ import {
   getPaymentSuccessTemplate,
   isAllowedTestIdentity,
   sendAuthEmail,
+  sendCreatorInvitationEmail,
 } from '../../src/notification/smtp.adapter.js';
 import * as mailer from '../../src/notification/smtp.adapter.js';
 
@@ -151,14 +152,58 @@ describe('authentication email delivery', () => {
     }));
   });
 
-  it('renders the Creator invitation link and one-time code in both mail formats', () => {
-    const template = getCreatorInvitationTemplate('http://localhost:3000/register/creator?requestId=request-1', 'a'.repeat(64), 7);
+  it('renders the Creator invitation link, invitation code and OTP in both mail formats', () => {
+    const template = getCreatorInvitationTemplate('http://localhost:3000/register/creator?requestId=request-1', 'a'.repeat(64), '004207', 7);
     expect(template.subject).toContain('Creator');
     expect(template.text).toContain('http://localhost:3000/register/creator?requestId=request-1');
     expect(template.text).toContain('a'.repeat(64));
+    expect(template.text).toContain('004207');
+    expect(template.text).toContain('Mã mời (64 ký tự)');
+    expect(template.text).toContain('Mã OTP (6 chữ số)');
     expect(template.html).toContain('Mở biểu mẫu đăng ký Creator');
     expect(template.html).toContain('a'.repeat(64));
+    expect(template.html).toContain('004207');
+    expect(template.html).toContain('Mã mời (64 ký tự)');
+    expect(template.html).toContain('Mã OTP (6 chữ số)');
     expect(template.html).toContain('7 ngày');
+  });
+
+  it('sends Creator invitations directly through Gmail TLS without SMTP fallback or dev redirect', async () => {
+    vi.stubEnv('CREATOR_GMAIL_USER', 'creator-sender@gmail.com');
+    vi.stubEnv('CREATOR_GMAIL_APP_PASSWORD', 'abcd efgh ijkl mnop');
+    vi.stubEnv('AUTH_DEV_EMAIL_REDIRECT', 'dev-inbox@example.test');
+    mailerMocks.sendMail.mockResolvedValueOnce({ messageId: '<gmail-message-id@gmail.com>', accepted: ['applicant@example.test'] });
+    const content = getCreatorInvitationTemplate('http://localhost:3000/register/creator?requestId=request-1', 'a'.repeat(64), '004207', 7);
+
+    await expect(sendCreatorInvitationEmail({
+      to: 'applicant@example.test', ...content, idempotencyKey: 'creator-invitation/request-1/2',
+    })).resolves.toEqual({ simulated: false, messageId: '<gmail-message-id@gmail.com>' });
+
+    expect(mailerMocks.createTransport).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'smtp.gmail.com', port: 465, secure: true,
+      auth: { user: 'creator-sender@gmail.com', pass: 'abcdefghijklmnop' },
+      connectionTimeout: 5_000, greetingTimeout: 5_000, socketTimeout: 10_000,
+    }));
+    expect(mailerMocks.sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      from: 'creator-sender@gmail.com', to: 'applicant@example.test', subject: content.subject,
+      text: content.text, html: content.html,
+    }));
+    expect(mailerMocks.sendMail.mock.calls[0]?.[0]).not.toHaveProperty('headers.Resend-Idempotency-Key');
+  });
+
+  it('classifies Gmail transport errors as uncertain and missing Gmail settings as pre-SMTP unavailable', async () => {
+    vi.stubEnv('CREATOR_GMAIL_USER', 'creator-sender@gmail.com');
+    vi.stubEnv('CREATOR_GMAIL_APP_PASSWORD', 'test-only-gmail-app-password');
+    mailerMocks.sendMail.mockRejectedValueOnce(new Error('provider response must not escape'));
+    const content = getCreatorInvitationTemplate('https://app.nexedu.com/register/creator?requestId=request-1', 'a'.repeat(64), '004207', 7);
+
+    await expect(sendCreatorInvitationEmail({ to: 'applicant@example.test', ...content, idempotencyKey: 'creator-invitation/request-1/2' }))
+      .rejects.toThrow('AUTH_EMAIL_DELIVERY_UNCERTAIN');
+    expect(JSON.stringify(mailerMocks.sendMail.mock.calls)).not.toContain('provider response must not escape');
+
+    vi.stubEnv('CREATOR_GMAIL_APP_PASSWORD', '');
+    await expect(sendCreatorInvitationEmail({ to: 'applicant@example.test', ...content, idempotencyKey: 'creator-invitation/request-1/2' }))
+      .rejects.toThrow('AUTH_EMAIL_UNAVAILABLE');
   });
 
   it('uses a setup-specific label and escapes the reset link in HTML', () => {

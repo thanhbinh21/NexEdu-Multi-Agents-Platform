@@ -479,7 +479,8 @@ describe('Kafka topic provisioning', () => {
 
 describe('AI background Kafka topic provisioning', () => {
   it('creates the v2 topics with the required partitions and seven-day retention', async () => {
-    const names = ['ai.background.jobs.v2', 'ai.background.jobs.v2.retry-30s', 'ai.background.jobs.v2.retry-30s-2', 'ai.background.jobs.v2.dlq'];
+    const names = ['ai.background.jobs.v2', 'ai.background.jobs.v2.retry-30s', 'ai.background.jobs.v2.retry-30s-2',
+      'ai.background.jobs.v2.dlq', 'ai.background.jobs.v2.quarantine'];
     const admin = {
       connect: vi.fn().mockResolvedValue(undefined),
       createTopics: vi.fn().mockResolvedValue(true),
@@ -503,6 +504,8 @@ describe('AI background Kafka topic provisioning', () => {
         { topic: 'ai.background.jobs.v2.retry-30s-2', numPartitions: 3, replicationFactor: 1,
           configEntries: [{ name: 'retention.ms', value: '604800000' }] },
         { topic: 'ai.background.jobs.v2.dlq', numPartitions: 3, replicationFactor: 1,
+          configEntries: [{ name: 'retention.ms', value: '604800000' }] },
+        { topic: 'ai.background.jobs.v2.quarantine', numPartitions: 3, replicationFactor: 1,
           configEntries: [{ name: 'retention.ms', value: '604800000' }] },
       ],
       waitForLeaders: true,

@@ -1,9 +1,11 @@
 import Link from 'next/link';
 import { ArrowRight, BookOpen, Clock3 } from 'lucide-react';
 import type { CreatorLearningPathPublicDto } from '@lms/types';
+import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
+import { CreatorLearningPathCardThumbnail } from './creator-learning-path-card-thumbnail';
 
 export function CreatorLearningPathCards({ paths, headingLevel = 2 }: {
   paths: CreatorLearningPathPublicDto[];
@@ -63,6 +65,8 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2 }: {
           )}
         </div>
 
+        <CreatorLearningPathCardThumbnail src={path.thumbnailUrl} title={path.title} />
+
         <CardContent className="flex flex-1 flex-col gap-4 p-5">
           <div className="space-y-2.5">
             <Heading className="line-clamp-2 min-h-12 text-lg font-bold leading-6 tracking-tight text-foreground transition-colors group-hover:text-primary sm:text-xl">
@@ -79,8 +83,8 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2 }: {
           </div>
 
           <div className="flex items-center gap-3 border-t border-border/60 pt-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-primary to-blue-700 text-sm font-bold text-white shadow-sm ring-4 ring-primary/10" aria-hidden="true">
-              {creatorInitial}
+            <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-gradient-to-br from-primary to-blue-700 text-sm font-bold text-white shadow-sm ring-4 ring-primary/10" aria-hidden="true">
+              <InstructorAvatar src={path.creatorAvatar} alt="" fallback={creatorInitial} />
             </span>
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">{path.creatorName || 'Creator NexEdu'}</p>

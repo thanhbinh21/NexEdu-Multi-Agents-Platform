@@ -13,15 +13,22 @@ import {
   agentRoadmapReadSummaryV1Schema,
   ownerAdmissionSchema,
   ownerCommandAckSchema,
+  ownerConfirmRequestSchema,
   ownerControlAckSchema,
   ownerInvalidateRequestSchema,
   ownerDispatchResolutionSchema,
   ownerGrantAckSchema,
   ownerPreparedProposalSchema,
+  ownerPrepareRequestSchema,
+  ownerExecuteV2RequestSchema,
   ownerReadbackResultSchema,
   ownerReceiptResultSchema,
   ownerResolveContextResultSchema,
+  ownerResolveContextRequestSchema,
   ownerWriterPermitAckSchema,
+  ownerWriterPermitActivationRequestSchema,
+  ownerWriterPermitRenewRequestSchema,
+  ownerWriterPermitRevokeRequestSchema,
   personalRoadmapCloneProposalViewSchema,
   type AgentOwnedRoadmapReadQueryV1,
   type AgentRoadmapDetailQueryV1,
@@ -48,8 +55,11 @@ import {
   type OwnerWriterPermitRenewRequest,
   type OwnerWriterPermitRevokeRequest,
 } from '@lms/types';
+import { deriveAgentTaskId } from '@lms/nestjs-common';
 import { z } from 'zod';
 import { logAgentDependencyReadFailure } from '../dependency-diagnostic.js';
+import { isAiQualificationRuntime } from '../../process-role.js';
+import { parseQualificationManifest } from '../../qualification/qualification-runtime.js';
 
 const OWNER_TIMEOUT_MS = 8_000;
 const CONTEXT_TIMEOUT_MS = 3_000;
@@ -110,6 +120,56 @@ export class RemoteOwnerClient {
     method: 'GET' | 'POST'; path: string; requestId: string; purpose: string; scope: string;
     body?: unknown; traceId: string; signal?: AbortSignal; timeoutMs?: number; intentProof?: string;
   }, parse: (value: unknown) => T): Promise<T> {
+    if (isAiQualificationRuntime() && input.method === 'POST') {
+      const runtime = process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON;
+      let actorId: string | undefined;
+      let prepareTaskId: string | undefined;
+      let ownerApplyTaskId: string | undefined;
+      try {
+        const parsed = parseQualificationManifest(runtime ?? '');
+        actorId = parsed.actorId;
+        const boundTaskId = deriveAgentTaskId(parsed.actorId, parsed.requestIds.operator);
+        const draftIntegration = parsed.draftOnlyIntegration === true && parsed.mode === 'CHECK'
+          && process.env.AI_QUALIFICATION_MODE === 'CHECK' && process.env.NEXEDU_OPERATOR_ALLOW_APPLY === 'false';
+        if ((process.env.AI_QUALIFICATION_MODE === 'LIVE' && parsed.mode === 'LIVE' || draftIntegration)
+          && parsed.scope === 'OPERATOR_ONLY' && parsed.operatorDialogue && parsed.admissions?.operator?.kind === 'GOAL_TO_SKILLS'
+          && parsed.resources?.taskId === boundTaskId) {
+          if (process.env.NEXEDU_OPERATOR_ALLOW_APPLY === 'false' || parsed.ownerApply === true
+            && process.env.NEXEDU_OPERATOR_ALLOW_APPLY === 'true') prepareTaskId = parsed.resources?.taskId;
+          if (parsed.ownerApply === true && process.env.NEXEDU_OPERATOR_ALLOW_APPLY === 'true') ownerApplyTaskId = parsed.resources?.taskId;
+        }
+      } catch { /* Qualification writes fail closed if the run scope is malformed. */ }
+      const actorBody = z.object({ actorId: z.literal(actorId ?? '') });
+      const contextSchema = input.path === '/internal/agent-owner/contexts/resolve' ? ownerResolveContextRequestSchema
+        : input.path === '/internal/agent-owner/roadmaps/query' ? actorBody.extend({ query: agentOwnedRoadmapReadQueryV1Schema.optional() }).strict()
+          : input.path === '/internal/agent-owner/roadmaps/detail' ? actorBody.extend({ roadmapId: z.string().uuid(), query: agentRoadmapDetailQueryV1Schema.optional() }).strict()
+            : /^\/internal\/agent-owner\/roadmap-proposals\/[0-9a-f-]{36}\/read$/u.test(input.path)
+              && z.string().uuid().safeParse(input.path.split('/')[4]).success ? actorBody.strict() : undefined;
+      const context = contextSchema?.safeParse(input.body);
+      const readContext = Boolean(actorId) && input.purpose === 'agent-owner:context' && input.scope === 'agent-owner:context'
+        && z.string().uuid().safeParse(input.requestId).success && context?.success && context.data.actorId === actorId;
+      const prepared = ownerPrepareRequestSchema.safeParse(input.body);
+      const prepareDraft = Boolean(prepareTaskId) && input.purpose === 'agent-owner:prepare' && input.scope === 'agent-owner:prepare'
+        && input.requestId === prepareTaskId && input.path === `/internal/agent-owner/tasks/${prepareTaskId}/prepare` && prepared.success
+        && prepared.data.taskId === prepareTaskId && prepared.data.recipe.mode === 'SKILLS';
+      const confirmed = ownerConfirmRequestSchema.safeParse(input.body);
+      const confirmOwner = Boolean(ownerApplyTaskId) && input.purpose === 'agent-owner:confirm' && input.scope === 'agent-owner:confirm'
+        && confirmed.success && confirmed.data.taskId === ownerApplyTaskId && confirmed.data.requestId === input.requestId
+        && input.path === `/internal/agent-owner/tasks/${ownerApplyTaskId}/confirm`;
+      const execute = ownerExecuteV2RequestSchema.safeParse(input.body);
+      const executeOwner = Boolean(ownerApplyTaskId) && input.purpose === 'agent-owner:execute' && input.scope === 'agent-owner:execute'
+        && execute.success && execute.data.taskId === ownerApplyTaskId && execute.data.commandId === input.requestId
+        && input.path === `/internal/agent-owner/tasks/${ownerApplyTaskId}/execute`;
+      const writerRoute = (['activate', 'renew', 'revoke'] as const).find(action =>
+        input.path === `/internal/agent-owner/tasks/${ownerApplyTaskId}/writer/${action}`);
+      const writerSchema = writerRoute === 'activate' ? ownerWriterPermitActivationRequestSchema
+        : writerRoute === 'renew' ? ownerWriterPermitRenewRequestSchema
+          : writerRoute === 'revoke' ? ownerWriterPermitRevokeRequestSchema : undefined;
+      const writer = writerSchema?.safeParse(input.body);
+      const writerOwner = Boolean(ownerApplyTaskId && writerRoute) && input.purpose === 'agent-owner:execute' && input.scope === 'agent-owner:execute'
+        && writer?.success === true && writer.data.taskId === ownerApplyTaskId && writer.data.requestId === input.requestId;
+      if (!readContext && !prepareDraft && !confirmOwner && !executeOwner && !writerOwner) throw new RemoteOwnerError('OUTSIDE_SCOPE', 403);
+    }
     const operation = input.purpose === 'agent-owner:readback' ? 'OWNER_READBACK'
       : input.purpose === 'agent-owner:receipt' ? 'OWNER_RECEIPT' : 'OWNER_READ';
     const logReadFailure = (phase: 'FETCH' | 'RESPONSE' | 'PARSE' | 'SCHEMA', options: { httpStatus?: number; error?: unknown } = {}) => {

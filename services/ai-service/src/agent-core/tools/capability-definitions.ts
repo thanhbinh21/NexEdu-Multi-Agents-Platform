@@ -172,17 +172,24 @@ export function projectProviderSchema(input: z.ZodTypeAny): Record<string, unkno
 
 function failUnsupported(): never { throw new Error('UNSUPPORTED_PROVIDER_SCHEMA'); }
 
-function omitLegacySchemaAdditionalProperties(schema: Record<string, unknown>): Record<string, unknown> {
-  const { additionalProperties: _unsupported, properties, items, anyOf, ...legacy } = schema;
+function projectOperatorDecodingSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const { additionalProperties: _unsupported, properties, items, anyOf, description,
+    minLength, maxLength, minItems, maxItems, minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, pattern, ...legacy } = schema;
+  // Bounds guide generation without multiplying decoder states; executor schemas still enforce every constraint.
+  const constraints = Object.entries({ minLength, maxLength, minItems, maxItems, minimum, maximum,
+    exclusiveMinimum, exclusiveMaximum, multipleOf, pattern })
+    .filter(([, value]) => value !== undefined).map(([key, value]) => `${key}=${value}`).join('; ');
+  const guidance = [description, constraints ? `Constraints: ${constraints}.` : undefined].filter(Boolean).join(' ');
   return {
     ...legacy,
+    ...(guidance ? { description: guidance } : {}),
     ...(properties && typeof properties === 'object' && !Array.isArray(properties)
       ? { properties: Object.fromEntries(Object.entries(properties).map(([name, property]) =>
-        [name, omitLegacySchemaAdditionalProperties(property as Record<string, unknown>)])) } : {}),
+        [name, projectOperatorDecodingSchema(property as Record<string, unknown>)])) } : {}),
     ...(items && typeof items === 'object' && !Array.isArray(items)
-      ? { items: omitLegacySchemaAdditionalProperties(items as Record<string, unknown>) } : {}),
+      ? { items: projectOperatorDecodingSchema(items as Record<string, unknown>) } : {}),
     ...(Array.isArray(anyOf) ? { anyOf: anyOf.map((variant) =>
-      omitLegacySchemaAdditionalProperties(variant as Record<string, unknown>)) } : {}),
+      projectOperatorDecodingSchema(variant as Record<string, unknown>)) } : {}),
   };
 }
 
@@ -193,8 +200,7 @@ export function projectOperatorProviderDeclarations(allowedNames?: readonly stri
   }
   return definitions.filter(({ name }) => !allowedNames || allowedNames.includes(name)).map(({ name, description, inputSchema }) => {
     if (!inputSchema) throw new Error(`MISSING_CAPABILITY_SCHEMA:${name}`);
-    // Gemini's legacy Schema subset omits additionalProperties; executor Zod validation stays strict.
-    return { name, description, parameters: omitLegacySchemaAdditionalProperties(projectProviderSchema(inputSchema)) };
+    return { name, description, parameters: projectOperatorDecodingSchema(projectProviderSchema(inputSchema)) };
   });
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_POLICY, invalidAiEnvironmentKeys } from '../../src/modules/agent-owner/ai-policy.js';
+import { AI_POLICY, invalidAiEnvironmentKeys } from '../../src/modules/agent-owner/policies/ai-policy.js';
 
 describe('Learning AI policy', () => {
   it('keeps authorized context lanes available and practice provider purposes off', () => {

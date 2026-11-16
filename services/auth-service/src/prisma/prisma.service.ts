@@ -7,7 +7,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnAppli
   constructor() {
     super({
       adapter: createAuthPrismaAdapter(),
-      log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : [],
+      // Prisma's development query/error logs can include bind values such as email addresses and OTP digests.
+      log: [],
     });
   }
   async onModuleInit() {

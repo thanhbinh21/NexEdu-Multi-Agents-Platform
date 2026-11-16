@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 import type { ApiResponse } from '@lms/types';
 import { createInternalToken, INTERNAL_SCOPES_METADATA_KEY, type InternalScope } from '../governance';
@@ -38,8 +39,8 @@ export class InternalGuard implements CanActivate {
     ]) || [];
     const knownCallers = new Set((process.env.INTERNAL_SERVICE_CALLERS || 'auth-service,course-service,learning-service,payment-service,media-service,notification-service,ai-service').split(',').map((item) => item.trim()).filter(Boolean));
 
-    const sharedSecretValid = Boolean(expected && providedSecret && providedSecret === expected);
-    const scopedTokenValid = Boolean(caller && providedToken && providedToken === createInternalToken(caller, expected));
+    const sharedSecretValid = Boolean(expected && providedSecret && constantTimeEqual(providedSecret, expected));
+    const scopedTokenValid = Boolean(caller && providedToken && constantTimeEqual(providedToken, createInternalToken(caller, expected)));
     if (!sharedSecretValid || !caller || !knownCallers.has(caller)) {
       const body: ApiResponse<null> = {
         success: false,
@@ -107,6 +108,17 @@ function readCallerSecrets(): { valid: boolean; secrets: Map<string, string> } {
   }
 }
 
+function constantTimeEqual(actual: string, expected: string): boolean {
+  const actualBytes = Buffer.from(actual);
+  const expectedBytes = Buffer.from(expected);
+  const length = Math.max(actualBytes.length, expectedBytes.length);
+  const paddedActual = Buffer.alloc(length);
+  const paddedExpected = Buffer.alloc(length);
+  actualBytes.copy(paddedActual);
+  expectedBytes.copy(paddedExpected);
+  return timingSafeEqual(paddedActual, paddedExpected) && actualBytes.length === expectedBytes.length;
+}
+
 function defaultCallerScopes(caller: string): Set<InternalScope> {
   const map: Record<string, InternalScope[]> = {
     'auth-service': ['notification:write', 'auth:audit:write', 'payment:order:read', 'learning:enrollment:check', 'course:read'],
@@ -115,6 +127,7 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
       'learning:read', 'learning:assessment:read', 'learning:producer:preflight',
       'learning:ai:metadata',
       'ai:transcription:generate',
+      'ai:creator-path-thumbnail:generate',
       'learning:completion:read', 'learning:enrollment:check',
       'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read',
     ],
@@ -124,7 +137,7 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
     'notification-service': ['auth:user:read', 'auth:user:broadcast-read'],
     'ai-service': ['agent-owner:admit', 'agent-owner:prepare', 'agent-owner:confirm', 'agent-owner:execute',
       'agent-owner:receipt', 'agent-owner:readback', 'agent-owner:invalidate', 'agent-owner:clone-cancel', 'agent-owner:context',
-      'auth:admin-actor:verify'],
+      'auth:admin-actor:verify', 'media:companion-attachment:manage'],
     'ai-replay-operator': ['ai:jobs:replay'],
   };
   return new Set(map[caller] || []);

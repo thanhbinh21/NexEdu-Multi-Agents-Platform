@@ -8,7 +8,7 @@ import {
   InternalAssessmentVersionController,
   InternalGoalPackProducerController,
 } from '../../src/modules/assessment/assessment.controller.js';
-import { RetrievalDefinitionController } from '../../src/modules/roadmap-knowledge/retrieval-definition.controller.js';
+import { RetrievalDefinitionController } from '../../src/modules/roadmap-knowledge/knowledge/retrieval-definition.controller.js';
 import { LearningController } from '../../src/modules/learning/learning.controller.js';
 import { OperationsMetricsController } from '../../src/infrastructure/observability/operations-metrics.controller.js';
 import { AgentOwnerController } from '../../src/modules/agent-owner/agent-owner.controller.js';
@@ -83,8 +83,7 @@ describe('Learning internal route scopes', () => {
     process.env.INTERNAL_SERVICE_CALLERS = 'ai-service';
     process.env.INTERNAL_SERVICE_SCOPES = JSON.stringify({ 'ai-service': ['agent-owner:receipt'] });
 
-    expect(Reflect.getMetadata(GUARDS_METADATA, AgentOwnerController)).toContain(ServiceTokenGuard);
-    expect(Reflect.getMetadata(GUARDS_METADATA, AgentOwnerController)).toContain(InternalGuard);
+    expect(Reflect.getMetadata(GUARDS_METADATA, AgentOwnerController)).toEqual([InternalGuard, ServiceTokenGuard]);
     expect(reflector.getAllAndOverride(INTERNAL_SCOPES_METADATA_KEY, [handler, AgentOwnerController])).toEqual(['agent-owner:receipt']);
     expect(new InternalGuard(reflector).canActivate(context)).toBe(true);
 

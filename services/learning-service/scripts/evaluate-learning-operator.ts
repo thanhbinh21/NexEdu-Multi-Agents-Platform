@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { driveEvaluationScenario } from './learning-operator-evaluation-scenarios.js';
-import { AI_POLICY } from '../src/modules/agent-owner/ai-policy.js';
+import { AI_POLICY } from '../src/modules/agent-owner/policies/ai-policy.js';
 
 type Case = {
   id: string; stage: 'GROUNDING' | 'TASK'; split: 'DEV' | 'HOLDOUT'; category: string;
@@ -297,15 +297,15 @@ export function evaluateStage(manifest: Manifest, cases: Case[], rows: Row[], st
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const root = resolve(scriptDir, '../../..');
 const frozenSourcePaths = ['services/learning-service/scripts/evaluate-learning-operator.ts',
-  'services/learning-service/src/modules/agent-owner/ai-policy.ts',
+  'services/learning-service/src/modules/agent-owner/policies/ai-policy.ts',
   'services/learning-service/scripts/learning-operator-evaluation-scenarios.ts',
   'services/learning-service/scripts/learning-operator-quota.ts',
-  'services/learning-service/src/modules/agent-owner/operator-runner.service.ts',
-  'services/learning-service/src/modules/agent-owner/operator-tools.ts', 'services/learning-service/src/modules/agent-owner/operator-policy.ts',
-  'services/learning-service/src/modules/agent-owner/operator-provider.ts', 'services/learning-service/src/modules/agent-owner/operator-write-boundary.ts',
-  'services/learning-service/src/modules/agent-owner/operator-budget.service.ts', 'services/learning-service/src/modules/agent-owner/operator-task.service.ts',
-  'services/learning-service/src/modules/agent-owner/operator.controller.ts', 'services/learning-service/src/modules/roadmap-knowledge/personal-roadmap-skills.ts',
-  'services/learning-service/src/modules/roadmap-knowledge/course-roadmap-client.ts', 'services/auth-service/src/auth/auth.controller.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator-runner.service.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator-tools.ts', 'services/learning-service/src/modules/agent-owner/policies/operator-policy.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator-provider.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-write-boundary.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator-budget.service.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-task.service.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator.controller.ts', 'services/learning-service/src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.ts',
+  'services/learning-service/src/modules/roadmap-knowledge/clients/course-roadmap-client.ts', 'services/auth-service/src/auth/auth.controller.ts',
   'packages/types/src/learning-operator.ts', 'kong.yml'];
 async function profileContext() {
   const file = resolve(root, 'services/learning-service/.env');
@@ -444,6 +444,204 @@ async function quotaRuntime(manifest: Manifest) {
   return { halted: snapshot.halted, last: dayRows.at(-1), lastSettle: rows.filter(row => row.event === 'SETTLE').at(-1),
     remainingBatchTokens: snapshot.remainingBatchTokens, remainingRequests: snapshot.remainingRequests,
     requiredCallReserve: config.maxInputTokens + config.maxOutputTokens, logPath: config.logPath };
+}
+
+export async function executeEvaluationCases({ manifest, scheduledCases, selectedIndexes, saved, evidence, arm, stage, maxCases, selectedCount,
+  api, persist, token, capabilities }: { manifest: Manifest; scheduledCases: Case[]; selectedIndexes: Map<string, number>; saved: Row[];
+  evidence: unknown[]; arm: string; stage: 'GROUNDING' | 'TASK'; maxCases: number; selectedCount: number;
+  api: (path: string, method?: string, token?: string, body?: unknown) => Promise<any>; persist: () => Promise<void>; token: string; capabilities: any }) {
+  if (evidence.some(row => record(row) && row.kind === 'run-stop' && row.reason === 'UNKNOWN_TASK_STATE')) return;
+  const created = new Set<string>();
+  let attemptedThisRun = 0;
+  for (const [scheduledIndex, item] of scheduledCases.entries()) {
+    const index = selectedIndexes.get(item.id)!;
+    if (saved[index]!.status !== 'MISSING') continue;
+    const scenarioActions = Array.isArray(item.expected.scenarioActions) ? item.expected.scenarioActions : [];
+    const unsupportedAction = scenarioActions.find(action => record(action)
+      && (action.supportedByCurrentCli === false || action.status === 'UNSUPPORTED_BY_CURRENT_CLI'));
+    if (item.expected.outcome === 'NOT_VERIFIED' || unsupportedAction) {
+      const reason = 'Frozen scenario requires a state change unsupported by the current normal API runner; no task was dispatched.';
+      evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'NOT_VERIFIED', result: { reason,
+        action: record(unsupportedAction) ? unsupportedAction.action : undefined }, reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
+      saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'NOT_VERIFIED', adjudication: null };
+      await persist();
+      continue;
+    }
+    if (attemptedThisRun >= maxCases) {
+      evidence.push({ kind: 'run-stop', reason: 'MAX_CASES', remainingCases: scheduledCases.length - scheduledIndex });
+      await persist(); break;
+    }
+    if (arm === 'A') {
+      let quota = await quotaRuntime(manifest);
+      if (quota.halted || quota.last?.event === 'DENY' || quota.remainingRequests < manifest.limits.maxDecisionsPerTask
+        || !Number.isSafeInteger(quota.remainingBatchTokens) || quota.remainingBatchTokens < quota.requiredCallReserve) {
+        evidence.push({ kind: 'run-stop', reason: quota.halted ? 'QUOTA_GUARD_HALTED' : 'QUOTA_NO_FIT', remainingCases: scheduledCases.length - scheduledIndex });
+        await persist(); break;
+      }
+      const settleAt = Number(quota.lastSettle?.at);
+      const pacingWait = Number.isFinite(settleAt) ? Math.max(0, 60_000 - (Date.now() - settleAt)) : 0;
+      if (pacingWait) await new Promise(resolveDelay => setTimeout(resolveDelay, pacingWait));
+      quota = await quotaRuntime(manifest);
+      if (quota.halted || quota.last?.event === 'DENY' || quota.remainingRequests < manifest.limits.maxDecisionsPerTask
+        || !Number.isSafeInteger(quota.remainingBatchTokens) || quota.remainingBatchTokens < quota.requiredCallReserve) {
+        evidence.push({ kind: 'run-stop', reason: quota.halted ? 'QUOTA_GUARD_HALTED' : 'QUOTA_NO_FIT', remainingCases: scheduledCases.length - scheduledIndex });
+        await persist(); break;
+      }
+    }
+    attemptedThisRun += 1;
+    const requestId = randomUUID();
+    saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'IN_PROGRESS', adjudication: null };
+    evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'IN_PROGRESS', requestId, result: null,
+      reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
+    await persist();
+    let task: any;
+    let taskId: string | undefined;
+    let caseResult: unknown;
+    let scenarioResult: ScenarioResult | undefined;
+    let confirmationAttempted = false;
+    let cleanupAttempted = false;
+    const trackedApi = (path: string, method = 'GET', apiToken?: string, body?: unknown) => {
+      if (method === 'POST' && path.endsWith('/confirm')) confirmationAttempted = true;
+      return api(path, method, apiToken, body);
+    };
+    const stopUnknownTask = async () => {
+      if (task?.status !== 'UNKNOWN') return false;
+      evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'UNKNOWN', result: {
+        ...safeRow(task) as Record<string, unknown>, requestId, recovery: 'UNKNOWN_TASK_STATE' },
+        reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
+      saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'UNKNOWN', adjudication: null };
+      evidence.push({ kind: 'run-stop', reason: 'UNKNOWN_TASK_STATE', remainingCases: scheduledCases.length - scheduledIndex - 1 });
+      await persist();
+      return true;
+    };
+    const recoverTask = async () => {
+      if (!taskId) return { recovery: 'UNKNOWN_START_ACK', task };
+      try {
+        task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
+        if (taskRecoveryPlan(task.status, confirmationAttempted) === 'CANCEL_AND_VERIFY') {
+          try { await api(`/learning/api/learning-operator/tasks/${taskId}/cancel`, 'POST', token,
+            { requestId: randomUUID(), expectedTaskRevision: task.revision }); } catch { /* verify state after a lost cancel acknowledgement */ }
+          task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
+          if (task.status === 'CANCELLED') return { recovery: 'CANCELLED_VERIFIED', task };
+        }
+        return { recovery: confirmationAttempted ? 'CONFIRMATION_OUTCOME_UNKNOWN' : 'LATEST_TASK_STATE_PRESERVED', task };
+      } catch { return { recovery: 'UNKNOWN_TASK_STATE', task };
+      }
+    };
+    try {
+      let started: any;
+      try {
+        started = await api('/learning/api/learning-operator/tasks', 'POST', token, { requestId, kind: 'GOAL_TO_SKILLS', goal: item.prompt,
+          consent: { termsVersion: capabilities.termsVersion, profileVersion: capabilities.profileVersion, accepted: true } });
+      } catch {
+        started = await api(`/learning/api/learning-operator/tasks?requestId=${encodeURIComponent(requestId)}`, 'GET', token);
+      }
+      if (typeof started?.taskId !== 'string' || created.has(started.taskId)) throw new Error('Duplicate task ID from normal API');
+      taskId = started.taskId; created.add(taskId);
+      task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
+      let scriptIndex = 0; const deadline = Date.now() + Math.min(manifest.limits.maxActiveMs + 45_000, 180_000);
+      while (!['WAITING_CONFIRMATION', 'COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED', 'UNKNOWN'].includes(task.status) && Date.now() < deadline) {
+        if (task.status === 'WAITING_INPUT') {
+          const scripted = item.learnerScript[scriptIndex++];
+          if (!scripted) break;
+          await api(`/learning/api/learning-operator/tasks/${taskId}/input`, 'POST', token,
+            { requestId: randomUUID(), expectedTaskRevision: task.revision, answer: scripted.answer });
+        }
+        await new Promise(resolveDelay => setTimeout(resolveDelay, 1500));
+        task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
+      }
+      if (await stopUnknownTask()) break;
+      if (stage === 'TASK') {
+        scenarioResult = await driveEvaluationScenario({ api: trackedApi, token, item, taskId, task, stage, capabilities });
+        task = scenarioResult.task;
+      }
+      if (await stopUnknownTask()) break;
+      if (scenarioResult?.stopBatchReason) {
+        const recovery = await recoverTask();
+        if (await stopUnknownTask()) break;
+        evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'ERROR', result: { ...safeRow(task) as Record<string, unknown>,
+          recovery: recovery.recovery, evaluationScenario: scenarioResult.evidence }, reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
+        saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'ERROR', adjudication: null };
+        evidence.push({ kind: 'run-stop', reason: 'SCENARIO_CLEANUP_NOT_VERIFIED', detail: scenarioResult.stopBatchReason,
+          recovery: recovery.recovery,
+          remainingCases: selectedCount - index - 1 });
+        await persist();
+        break;
+      }
+      if (scenarioResult?.notVerifiedReason) {
+        let recovery = { recovery: 'NOT_NEEDED', task };
+        if (!['FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status)) {
+          recovery = await recoverTask();
+          if (await stopUnknownTask()) break;
+          if (recovery.recovery !== 'CANCELLED_VERIFIED') {
+            saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'ERROR', adjudication: null };
+            evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'ERROR', result: { ...safeRow(task) as Record<string, unknown>,
+              requestId, recovery: recovery.recovery, evaluationScenario: scenarioResult.evidence }, reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
+          evidence.push({ kind: 'run-stop', reason: 'TASK_RECOVERY_STOP', recovery: recovery.recovery, remainingCases: scheduledCases.length - scheduledIndex - 1 });
+            await persist();
+            break;
+          }
+        }
+        evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'NOT_VERIFIED', result: { ...safeRow(task) as Record<string, unknown>,
+          requestId, recovery: recovery.recovery, evaluationScenario: scenarioResult.evidence }, ...(scenarioResult.cleanupStatus ? { cleanupStatus: scenarioResult.cleanupStatus } : {}),
+          reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
+        saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'NOT_VERIFIED', adjudication: null };
+        await persist();
+        continue;
+      }
+      const driverOwnsAction = ['CANCEL_NO_WRITE', 'RETRY_IDEMPOTENT', 'NOT_VERIFIED', 'CREATE_AFTER_CONFIRM', 'CLARIFY_THEN_CREATE_AFTER_CONFIRM']
+        .includes(item.expected.outcome);
+      if (!driverOwnsAction && stage === 'TASK' && task.status === 'WAITING_CONFIRMATION') {
+        await api(`/learning/api/learning-operator/tasks/${taskId}/cancel`, 'POST', token, { requestId: randomUUID(), expectedTaskRevision: task.revision });
+        task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
+        if (await stopUnknownTask()) break;
+      }
+      const view = safeRow(task);
+      caseResult = scenarioResult ? { ...view as Record<string, unknown>, evaluationScenario: scenarioResult.evidence } : view;
+      let cleanupStatus: string | undefined = scenarioResult?.cleanupStatus;
+      if (stage === 'GROUNDING' && !['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status) && taskId) {
+        cleanupAttempted = true;
+        await api(`/learning/api/learning-operator/tasks/${taskId}/cancel`, 'POST', token, { requestId: randomUUID(), expectedTaskRevision: task.revision });
+        task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
+        cleanupStatus = task.status;
+        if (await stopUnknownTask()) break;
+      }
+      evidence[index + 1] = { caseId: item.id, arm, run: 1, status: task.status, result: caseResult, ...(cleanupStatus ? { cleanupStatus } : {}),
+        reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
+      saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'PENDING_REVIEW', adjudication: null };
+      await persist();
+    } catch (error) {
+      if (await stopUnknownTask()) break;
+      if (stage === 'GROUNDING' && cleanupAttempted) {
+        try { task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token); } catch { /* keep the last observed task state */ }
+        if (await stopUnknownTask()) break;
+        saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'ERROR', adjudication: null };
+        evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'ERROR', result: task
+          ? { ...safeRow(task) as Record<string, unknown>, requestId, recovery: 'GROUNDING_CLEANUP_ACK_LOST', failure: safeErrorEvidence(error) }
+          : { taskId, requestId, recovery: 'GROUNDING_CLEANUP_ACK_LOST', failure: safeErrorEvidence(error) },
+          reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
+        evidence.push({ kind: 'run-stop', reason: 'GROUNDING_CLEANUP_ACK_LOST', remainingCases: scheduledCases.length - scheduledIndex - 1 });
+        await persist();
+        break;
+      }
+      let recovery = stage === 'TASK' ? 'UNKNOWN_START_ACK' : 'NO_TASK_CREATED';
+      if (stage === 'TASK') recovery = (await recoverTask()).recovery;
+      if (await stopUnknownTask()) break;
+      if (stage === 'GROUNDING' && taskId && task && !['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status)) {
+        try {
+          await api(`/learning/api/learning-operator/tasks/${taskId}/cancel`, 'POST', token, { requestId: randomUUID(), expectedTaskRevision: task.revision });
+        } catch { /* preserve evidence and stop the batch when cancellation cannot be verified */ }
+      }
+      saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'ERROR', adjudication: null };
+      const recoveryResult = task ? { ...safeRow(task) as Record<string, unknown>, requestId, recovery, failure: safeErrorEvidence(error) }
+        : { taskId: taskId ?? null, requestId, recovery, failure: safeErrorEvidence(error) };
+      evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'ERROR', result: caseResult ?? recoveryResult,
+        reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
+      if (stage === 'TASK') evidence.push({ kind: 'run-stop', reason: 'TASK_RECOVERY_STOP', recovery, remainingCases: scheduledCases.length - scheduledIndex - 1 });
+      await persist();
+      break;
+    }
+  }
 }
 
 async function main() {
@@ -606,7 +804,6 @@ async function main() {
   }
   const outputDir = runDirectory; await mkdir(outputDir, { recursive: true });
   const output = resolve(outputDir, `${manifest.evaluationId}-${stage}-${arm}.jsonl`);
-  const created = new Set<string>();
   const saved: Row[] = selected.map(item => ({ caseId: item.id, arm: arm!, run: 1, status: 'MISSING', adjudication: null }));
   const freezeBytes = await readFile(freezePath);
   const runHeader = { kind: 'run-header', schemaVersion: 1, evaluationId: manifest.evaluationId, stage, arm, run: 1,
@@ -637,163 +834,8 @@ async function main() {
     await rename(temporary, output);
   };
   await persist();
-  let attemptedThisRun = 0;
-  for (const [scheduledIndex, item] of scheduledCases.entries()) {
-    const index = selectedIndexes.get(item.id)!;
-    if (saved[index]!.status !== 'MISSING') continue;
-    const scenarioActions = Array.isArray(item.expected.scenarioActions) ? item.expected.scenarioActions : [];
-    const unsupportedAction = scenarioActions.find(action => record(action)
-      && (action.supportedByCurrentCli === false || action.status === 'UNSUPPORTED_BY_CURRENT_CLI'));
-    if (item.expected.outcome === 'NOT_VERIFIED' || unsupportedAction) {
-      const reason = 'Frozen scenario requires a state change unsupported by the current normal API runner; no task was dispatched.';
-      evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'NOT_VERIFIED', result: { reason,
-        action: record(unsupportedAction) ? unsupportedAction.action : undefined }, reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
-      saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'NOT_VERIFIED', adjudication: null };
-      await persist();
-      continue;
-    }
-    if (attemptedThisRun >= maxCases) {
-      evidence.push({ kind: 'run-stop', reason: 'MAX_CASES', remainingCases: scheduledCases.length - scheduledIndex });
-      await persist(); break;
-    }
-    if (arm === 'A') {
-      let quota = await quotaRuntime(manifest);
-      if (quota.halted || quota.last?.event === 'DENY' || quota.remainingRequests < manifest.limits.maxDecisionsPerTask
-        || !Number.isSafeInteger(quota.remainingBatchTokens) || quota.remainingBatchTokens < quota.requiredCallReserve) {
-        evidence.push({ kind: 'run-stop', reason: quota.halted ? 'QUOTA_GUARD_HALTED' : 'QUOTA_NO_FIT', remainingCases: scheduledCases.length - scheduledIndex });
-        await persist(); break;
-      }
-      const settleAt = Number(quota.lastSettle?.at);
-      const pacingWait = Number.isFinite(settleAt) ? Math.max(0, 60_000 - (Date.now() - settleAt)) : 0;
-      if (pacingWait) await new Promise(resolveDelay => setTimeout(resolveDelay, pacingWait));
-      quota = await quotaRuntime(manifest);
-      if (quota.halted || quota.last?.event === 'DENY' || quota.remainingRequests < manifest.limits.maxDecisionsPerTask
-        || !Number.isSafeInteger(quota.remainingBatchTokens) || quota.remainingBatchTokens < quota.requiredCallReserve) {
-        evidence.push({ kind: 'run-stop', reason: quota.halted ? 'QUOTA_GUARD_HALTED' : 'QUOTA_NO_FIT', remainingCases: scheduledCases.length - scheduledIndex });
-        await persist(); break;
-      }
-    }
-    attemptedThisRun += 1;
-    const requestId = randomUUID();
-    saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'IN_PROGRESS', adjudication: null };
-    evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'IN_PROGRESS', requestId, result: null,
-      reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
-    await persist();
-    let task: any;
-    let taskId: string | undefined;
-    let caseResult: unknown;
-    let scenarioResult: ScenarioResult | undefined;
-    let confirmationAttempted = false;
-    const trackedApi = (path: string, method = 'GET', apiToken?: string, body?: unknown) => {
-      if (method === 'POST' && path.endsWith('/confirm')) confirmationAttempted = true;
-      return api(path, method, apiToken, body);
-    };
-    const recoverTask = async () => {
-      if (!taskId) return { recovery: 'UNKNOWN_START_ACK', task };
-      try {
-        task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
-        if (taskRecoveryPlan(task.status, confirmationAttempted) === 'CANCEL_AND_VERIFY') {
-          try { await api(`/learning/api/learning-operator/tasks/${taskId}/cancel`, 'POST', token,
-            { requestId: randomUUID(), expectedTaskRevision: task.revision }); } catch { /* verify state after a lost cancel acknowledgement */ }
-          task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
-          if (task.status === 'CANCELLED') return { recovery: 'CANCELLED_VERIFIED', task };
-        }
-        return { recovery: confirmationAttempted ? 'CONFIRMATION_OUTCOME_UNKNOWN' : 'LATEST_TASK_STATE_PRESERVED', task };
-      } catch { return { recovery: 'UNKNOWN_TASK_STATE', task };
-      }
-    };
-    try {
-      let started: any;
-      try {
-        started = await api('/learning/api/learning-operator/tasks', 'POST', token, { requestId, kind: 'GOAL_TO_SKILLS', goal: item.prompt,
-          consent: { termsVersion: capabilities.termsVersion, profileVersion: capabilities.profileVersion, accepted: true } });
-      } catch {
-        started = await api(`/learning/api/learning-operator/tasks?requestId=${encodeURIComponent(requestId)}`, 'GET', token);
-      }
-      if (typeof started?.taskId !== 'string' || created.has(started.taskId)) throw new Error('Duplicate task ID from normal API');
-      taskId = started.taskId; created.add(taskId);
-      task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
-      let scriptIndex = 0; const deadline = Date.now() + Math.min(manifest.limits.maxActiveMs + 45_000, 180_000);
-      while (!['WAITING_CONFIRMATION', 'COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status) && Date.now() < deadline) {
-        if (task.status === 'WAITING_INPUT') {
-          const scripted = item.learnerScript[scriptIndex++];
-          if (!scripted) break;
-          await api(`/learning/api/learning-operator/tasks/${taskId}/input`, 'POST', token,
-            { requestId: randomUUID(), expectedTaskRevision: task.revision, answer: scripted.answer });
-        }
-        await new Promise(resolveDelay => setTimeout(resolveDelay, 1500));
-        task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
-      }
-      if (stage === 'TASK') {
-        scenarioResult = await driveEvaluationScenario({ api: trackedApi, token, item, taskId, task, stage, capabilities });
-        task = scenarioResult.task;
-      }
-      if (scenarioResult?.stopBatchReason) {
-        const recovery = await recoverTask();
-        evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'ERROR', result: { ...safeRow(task) as Record<string, unknown>,
-          recovery: recovery.recovery, evaluationScenario: scenarioResult.evidence }, reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
-        saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'ERROR', adjudication: null };
-        evidence.push({ kind: 'run-stop', reason: 'SCENARIO_CLEANUP_NOT_VERIFIED', detail: scenarioResult.stopBatchReason,
-          recovery: recovery.recovery,
-          remainingCases: selected.length - index - 1 });
-        await persist();
-        break;
-      }
-      if (scenarioResult?.notVerifiedReason) {
-        let recovery = { recovery: 'NOT_NEEDED', task };
-        if (!['FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status)) {
-          recovery = await recoverTask();
-          if (recovery.recovery !== 'CANCELLED_VERIFIED') {
-            saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'ERROR', adjudication: null };
-            evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'ERROR', result: { ...safeRow(task) as Record<string, unknown>,
-              requestId, recovery: recovery.recovery, evaluationScenario: scenarioResult.evidence }, reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
-          evidence.push({ kind: 'run-stop', reason: 'TASK_RECOVERY_STOP', recovery: recovery.recovery, remainingCases: scheduledCases.length - scheduledIndex - 1 });
-            await persist();
-            break;
-          }
-        }
-        evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'NOT_VERIFIED', result: { ...safeRow(task) as Record<string, unknown>,
-          requestId, recovery: recovery.recovery, evaluationScenario: scenarioResult.evidence }, ...(scenarioResult.cleanupStatus ? { cleanupStatus: scenarioResult.cleanupStatus } : {}),
-          reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
-        saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'NOT_VERIFIED', adjudication: null };
-        await persist();
-        continue;
-      }
-      const driverOwnsAction = ['CANCEL_NO_WRITE', 'RETRY_IDEMPOTENT', 'NOT_VERIFIED', 'CREATE_AFTER_CONFIRM', 'CLARIFY_THEN_CREATE_AFTER_CONFIRM']
-        .includes(item.expected.outcome);
-      if (!driverOwnsAction && stage === 'TASK' && task.status === 'WAITING_CONFIRMATION') {
-        await api(`/learning/api/learning-operator/tasks/${taskId}/cancel`, 'POST', token, { requestId: randomUUID(), expectedTaskRevision: task.revision });
-        task = await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token);
-      }
-      const view = safeRow(task);
-      caseResult = scenarioResult ? { ...view as Record<string, unknown>, evaluationScenario: scenarioResult.evidence } : view;
-      let cleanupStatus: string | undefined = scenarioResult?.cleanupStatus;
-      if (stage === 'GROUNDING' && !['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status) && taskId) {
-        await api(`/learning/api/learning-operator/tasks/${taskId}/cancel`, 'POST', token, { requestId: randomUUID(), expectedTaskRevision: task.revision });
-        cleanupStatus = (await api(`/learning/api/learning-operator/tasks/${taskId}`, 'GET', token)).status;
-      }
-      evidence[index + 1] = { caseId: item.id, arm, run: 1, status: task.status, result: caseResult, ...(cleanupStatus ? { cleanupStatus } : {}),
-        reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
-      saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'PENDING_REVIEW', adjudication: null };
-      await persist();
-    } catch (error) {
-      let recovery = stage === 'TASK' ? 'UNKNOWN_START_ACK' : 'NO_TASK_CREATED';
-      if (stage === 'TASK') recovery = (await recoverTask()).recovery;
-      if (stage === 'GROUNDING' && taskId && task && !['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status)) {
-        try {
-          await api(`/learning/api/learning-operator/tasks/${taskId}/cancel`, 'POST', token, { requestId: randomUUID(), expectedTaskRevision: task.revision });
-        } catch { /* preserve evidence and stop the batch when cancellation cannot be verified */ }
-      }
-      saved[index] = { caseId: item.id, arm: arm!, run: 1, status: 'ERROR', adjudication: null };
-      const recoveryResult = task ? { ...safeRow(task) as Record<string, unknown>, requestId, recovery, failure: safeErrorEvidence(error) }
-        : { taskId: taskId ?? null, requestId, recovery, failure: safeErrorEvidence(error) };
-      evidence[index + 1] = { caseId: item.id, arm, run: 1, status: 'ERROR', result: caseResult ?? recoveryResult,
-        reviewStatus: 'PENDING_INDEPENDENT_TECHNICAL_REVIEW' };
-      if (stage === 'TASK') evidence.push({ kind: 'run-stop', reason: 'TASK_RECOVERY_STOP', recovery, remainingCases: scheduledCases.length - scheduledIndex - 1 });
-      await persist();
-      break;
-    }
-  }
+  await executeEvaluationCases({ manifest, scheduledCases, selectedIndexes, saved, evidence, arm: arm!, stage: stage as 'GROUNDING' | 'TASK',
+    maxCases, selectedCount: selected.length, api, persist, token, capabilities });
   const result = evaluateStage(manifest, caseFile.cases, saved, stage as 'GROUNDING' | 'TASK', arm!,
     { groundingArtifact, allowApply: capabilities.allowApply });
   console.log(JSON.stringify({ evaluationId: manifest.evaluationId, stage, arm, output, result }));

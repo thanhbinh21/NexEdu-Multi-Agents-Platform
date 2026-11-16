@@ -9,6 +9,7 @@ export interface SePayConfig {
   qrTemplate: string;
   currency: 'VND';
   webhookMode: 'test' | 'live';
+  sandboxQrAccount?: string;
   webhookSecret: string;
   verifyTimeoutMs: number;
   apiUrl: string;
@@ -120,6 +121,7 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
     qrTemplate: env.SEPAY_QR_TEMPLATE?.trim() || 'compact',
     currency: 'VND',
     webhookMode: webhookMode as 'test' | 'live',
+    sandboxQrAccount: webhookMode === 'test' ? env.SEPAY_SANDBOX_QR_ACCOUNT?.trim() : undefined,
     webhookSecret,
     verifyTimeoutMs: parseDurationMs(env.SEPAY_VERIFY_TIMEOUT || '30s'),
     apiUrl,
@@ -128,7 +130,7 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
 }
 
 export function buildSePayPaymentInfo(
-  config: Pick<SePayConfig, 'accountNumber' | 'bankName' | 'accountName' | 'qrTemplate' | 'currency' | 'webhookMode'>,
+  config: Pick<SePayConfig, 'accountNumber' | 'bankName' | 'accountName' | 'qrTemplate' | 'currency' | 'webhookMode' | 'sandboxQrAccount'>,
   params: { orderCode: string; amount: number },
 ): SePayPaymentInfo {
   if (!Number.isSafeInteger(params.amount) || params.amount <= 0) {
@@ -147,16 +149,18 @@ export function buildSePayPaymentInfo(
     showinfo: 'true',
     holder: config.accountName,
   });
+  const showTransferDetails = config.webhookMode === 'live' || config.sandboxQrAccount === config.accountNumber;
 
   return {
     environment: config.webhookMode,
     paymentCode: params.orderCode,
-    accountNumber: config.webhookMode === 'live' ? config.accountNumber : null,
-    bankName: config.webhookMode === 'live' ? config.bankName : null,
-    accountName: config.webhookMode === 'live' ? config.accountName : null,
+    accountNumber: showTransferDetails ? config.accountNumber : null,
+    bankName: showTransferDetails ? config.bankName : null,
+    accountName: showTransferDetails ? config.accountName : null,
     amount: params.amount,
     currency: config.currency,
-    qrCodeUrl: config.webhookMode === 'live' ? `https://vietqr.app/img?${query.toString()}` : null,
+    qrCodeUrl: showTransferDetails
+      ? `https://vietqr.app/img?${query.toString()}` : null,
   };
 }
 

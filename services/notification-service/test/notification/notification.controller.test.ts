@@ -9,6 +9,7 @@ import * as userLib from '../../src/lib/user.js';
 const mailerMocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   sendAuthEmail: vi.fn(),
+  sendCreatorInvitationEmail: vi.fn(),
   getEmailVerificationTemplate: vi.fn(),
   getCreatorInvitationTemplate: vi.fn(),
   getPasswordResetTemplate: vi.fn(),
@@ -17,6 +18,7 @@ const mailerMocks = vi.hoisted(() => ({
 vi.mock('../../src/notification/smtp.adapter.js', () => ({
   sendEmail: mailerMocks.sendEmail,
   sendAuthEmail: mailerMocks.sendAuthEmail,
+  sendCreatorInvitationEmail: mailerMocks.sendCreatorInvitationEmail,
   getEmailVerificationTemplate: mailerMocks.getEmailVerificationTemplate,
   getCreatorInvitationTemplate: mailerMocks.getCreatorInvitationTemplate,
   getPasswordResetTemplate: mailerMocks.getPasswordResetTemplate,
@@ -138,6 +140,7 @@ describe('NotificationController', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('NODE_ENV', 'test');
     vi.stubEnv('WEB_APP_URL', 'http://localhost:3000');
 
     prismaMock = {
@@ -158,6 +161,7 @@ describe('NotificationController', () => {
     vi.spyOn(userLib, 'getUserStatus').mockResolvedValue({ ok: true, id: 'user-123', role: 'STUDENT', status: 'ACTIVE' });
     mailerMocks.sendEmail.mockResolvedValue(undefined);
     mailerMocks.sendAuthEmail.mockResolvedValue({ simulated: false, messageId: '<delivery-123@resend.dev>' });
+    mailerMocks.sendCreatorInvitationEmail.mockResolvedValue({ simulated: false, messageId: '<gmail-message-id@gmail.com>' });
     mailerMocks.getEmailVerificationTemplate.mockReturnValue({
       subject: 'Mã xác minh NexEdu',
       text: 'code text',
@@ -1068,7 +1072,7 @@ describe('NotificationController', () => {
       const requestId = '8f74e73b-cfc4-47e1-a213-4c86c1d35ec2';
       const req: any = {
         headers: { 'x-trace-id': 'trace-invite', 'idempotency-key': `creator-invitation/${requestId}/2` },
-        body: { email: 'Creator@example.test', requestId, code: 'a'.repeat(64), expiresInDays: 7 },
+        body: { email: 'Creator@example.test', requestId, code: 'a'.repeat(64), otp: '004207', expiresInDays: 7 },
         internalCaller: 'auth-service',
       };
       const jsonMock = vi.fn();
@@ -1077,9 +1081,9 @@ describe('NotificationController', () => {
       await notificationController.sendCreatorInvitation(req, res);
 
       expect(mailerMocks.getCreatorInvitationTemplate).toHaveBeenCalledWith(
-        `http://localhost:3000/register/creator?requestId=${requestId}`, 'a'.repeat(64), 7,
+        `http://localhost:3000/register/creator?requestId=${requestId}`, 'a'.repeat(64), '004207', 7,
       );
-      expect(mailerMocks.sendAuthEmail).toHaveBeenCalledWith(expect.objectContaining({
+      expect(mailerMocks.sendCreatorInvitationEmail).toHaveBeenCalledWith(expect.objectContaining({
         to: 'creator@example.test', subject: 'invite subject', text: 'invite text', html: 'invite html',
         idempotencyKey: `creator-invitation/${requestId}/2`,
       }));
@@ -1092,7 +1096,7 @@ describe('NotificationController', () => {
       const requestId = '8f74e73b-cfc4-47e1-a213-4c86c1d35ec2';
       const req: any = {
         headers: { 'idempotency-key': `creator-invitation/${requestId}/1` },
-        body: { email: 'creator@example.test', requestId, code: 'a'.repeat(64), expiresInDays: 7 },
+        body: { email: 'creator@example.test', requestId, code: 'a'.repeat(64), otp: '004207', expiresInDays: 7 },
         internalCaller: 'payment-service',
       };
       const jsonMock = vi.fn();
@@ -1104,7 +1108,27 @@ describe('NotificationController', () => {
       req.body.requestId = '../../other';
       await notificationController.sendCreatorInvitation(req, res);
       expect(res.status).toHaveBeenLastCalledWith(400);
-      expect(mailerMocks.sendAuthEmail).not.toHaveBeenCalled();
+      expect(mailerMocks.sendCreatorInvitationEmail).not.toHaveBeenCalled();
+    });
+
+    it('requires public HTTPS outside development and returns a safe unavailable result before SMTP', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('WEB_APP_URL', 'http://localhost:3000');
+      const requestId = '8f74e73b-cfc4-47e1-a213-4c86c1d35ec2';
+      const req: any = {
+        headers: { 'x-trace-id': 'trace-private-url', 'idempotency-key': `creator-invitation/${requestId}/2` },
+        body: { email: 'creator@example.test', requestId, code: 'a'.repeat(64), otp: '004207', expiresInDays: 7 },
+        internalCaller: 'auth-service',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.sendCreatorInvitation(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(503);
+      expect(jsonMock.mock.calls[0][0]).toMatchObject({ data: { reason: 'AUTH_EMAIL_UNAVAILABLE' } });
+      expect(mailerMocks.sendCreatorInvitationEmail).not.toHaveBeenCalled();
+      expect(JSON.stringify(jsonMock.mock.calls)).not.toContain('localhost');
     });
   });
 });

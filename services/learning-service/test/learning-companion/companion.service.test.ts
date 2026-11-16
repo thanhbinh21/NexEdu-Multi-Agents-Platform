@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { COMPANION_BOUNDS } from '@lms/types';
-import { CompanionService, type CompanionRuntimeConfig } from '../../src/modules/agent-owner/companion.service.js';
-import * as companionServiceModule from '../../src/modules/agent-owner/companion.service.js';
-import { operatorError } from '../../src/modules/agent-owner/operator-task.service.js';
+import { serviceBodyHash } from '@lms/nestjs-common';
+import { CompanionService, type CompanionRuntimeConfig } from '../../src/modules/agent-owner/companion/companion.service.js';
+import * as companionServiceModule from '../../src/modules/agent-owner/companion/companion.service.js';
+import { operatorError } from '../../src/modules/agent-owner/operator/operator-task.service.js';
 
 const actor = { userId: 'learner-fixture', userRole: 'learner', traceId: 'companion-read-test' };
 const conversationId = 'c6d087ea-8bd2-4c44-aeb3-4e5d8d9a4210';
@@ -724,7 +725,8 @@ describe('Learning Companion persisted answer projection', () => {
           payloadExpiresAt: new Date(now.getTime() + 86_400_000) }), update: vi.fn() },
         learningOperatorTask: { findFirst: vi.fn().mockResolvedValue(null) },
       };
-      const prisma = { $transaction: vi.fn(async (run: (value: unknown) => unknown) => run(tx)) };
+      const prisma = { learningCompanionTurn: { findUnique: vi.fn().mockResolvedValue(null) },
+        $transaction: vi.fn(async (run: (value: unknown) => unknown) => run(tx)) };
       const operatorTasks = {
         policy: { enabled: true, allowedActors: [actor.userId], version: 'terms-v1', profileVersion: 'profile-v1', providerEnabled: false },
         getByRequestId: vi.fn().mockRejectedValue(new Error('Not found')),
@@ -865,7 +867,8 @@ describe('Learning Companion persisted answer projection', () => {
             requestId, kind: 'GOAL_TO_SKILLS', payload: { goal: 'Lộ trình Fullstack Web' } }),
         },
       };
-      const prisma = { $transaction: vi.fn(async (run: (value: unknown) => unknown) => run(tx)) };
+      const prisma = { learningCompanionTurn: { findUnique: vi.fn().mockResolvedValue(null) },
+        $transaction: vi.fn(async (run: (value: unknown) => unknown) => run(tx)) };
       const operatorPolicy = {
         enabled: true,
         allowedActors: [actor.userId],
@@ -882,7 +885,7 @@ describe('Learning Companion persisted answer projection', () => {
         { generateCompanionAnswer: vi.fn() }, { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() },
         undefined, undefined, operatorTasks as never);
 
-      const result = await service.prepareRoadmapAction(actor, conversationId, {
+      await expect(service.prepareRoadmapAction(actor, conversationId, {
         requestId,
         expectedRevision: 3,
         goal: 'Lộ trình Fullstack Web',
@@ -891,29 +894,9 @@ describe('Learning Companion persisted answer projection', () => {
           profileVersion: 'profile-v1',
           accepted: true,
         },
-      });
-
-      expect(result).toEqual({
-        conversationId,
-        turnId,
-        taskId,
-        revision: 4,
-      });
-      expect(operatorTasks.start).toHaveBeenCalledWith(actor, {
-        requestId,
-        kind: 'GOAL_TO_SKILLS',
-        goal: 'Lộ trình Fullstack Web',
-        consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
-      }, { conversationId, turnId, requestHash: expect.any(String) });
-      expect(tx.learningCompanionTurn.update).toHaveBeenCalledWith(expect.objectContaining({
-        where: { id: turnId },
-        data: expect.objectContaining({
-          input: expect.objectContaining({
-            kind: 'ACTION_HANDOFF',
-            actionBinding: expect.objectContaining({ phase: 'BOUND', taskId }),
-          }),
-        }),
-      }));
+      })).rejects.toMatchObject({ code: 'UNAVAILABLE', statusCode: 503 });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(operatorTasks.start).not.toHaveBeenCalled();
     });
 
     it('rejects prepareRoadmapAction when user already has an executing operator task', async () => {
@@ -938,7 +921,8 @@ describe('Learning Companion persisted answer projection', () => {
           findFirst: vi.fn().mockResolvedValue({ id: 'active-task-1', status: 'RUNNING' }),
         },
       };
-      const prisma = { $transaction: vi.fn(async (run: (value: unknown) => unknown) => run(tx)) };
+      const prisma = { learningCompanionTurn: { findUnique: vi.fn().mockResolvedValue(null) },
+        $transaction: vi.fn(async (run: (value: unknown) => unknown) => run(tx)) };
       const operatorTasks = {
         policy: { enabled: true, allowedActors: [actor.userId], version: 'terms-v1', profileVersion: 'profile-v1', providerEnabled: false },
         getByRequestId: vi.fn(),
@@ -953,7 +937,9 @@ describe('Learning Companion persisted answer projection', () => {
         expectedRevision: 3,
         goal: 'Lộ trình Fullstack Web',
         operatorConsent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
-      })).rejects.toMatchObject({ code: 'BUSY', statusCode: 409 });
+      })).rejects.toMatchObject({ code: 'UNAVAILABLE', statusCode: 503 });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(operatorTasks.start).not.toHaveBeenCalled();
     });
 
     it('serializes PREPARED handoffs across the actor’s conversations', async () => {
@@ -975,7 +961,8 @@ describe('Learning Companion persisted answer projection', () => {
           payloadExpiresAt: new Date(now.getTime() + 86_400_000) }), update: vi.fn() },
         learningOperatorTask: { findFirst: vi.fn().mockResolvedValue(null) },
       };
-      const prisma = { $transaction: vi.fn(async (run: (value: unknown) => unknown) => run(tx)) };
+      const prisma = { learningCompanionTurn: { findUnique: vi.fn().mockResolvedValue(null) },
+        $transaction: vi.fn(async (run: (value: unknown) => unknown) => run(tx)) };
       const operatorTasks = {
         policy: { enabled: true, allowedActors: [actor.userId], version: 'terms-v1', profileVersion: 'profile-v1', providerEnabled: false },
         start: vi.fn().mockResolvedValue({ id: 'b4b1a1a2-1111-4000-8000-000000000001' }),
@@ -987,7 +974,8 @@ describe('Learning Companion persisted answer projection', () => {
       await expect(service.prepareRoadmapAction(actor, conversationId, {
         requestId: 'f395a798-da34-4623-801c-6eca4166183c', expectedRevision: 3, goal: 'New goal',
         operatorConsent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
-      })).rejects.toMatchObject({ code: 'BUSY', statusCode: 409 });
+      })).rejects.toMatchObject({ code: 'UNAVAILABLE', statusCode: 503 });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(tx.learningCompanionTurn.create).not.toHaveBeenCalled();
       expect(operatorTasks.start).not.toHaveBeenCalled();
     });
@@ -1070,6 +1058,64 @@ describe('Learning Companion persisted answer projection', () => {
 
 
 describe('Plan 3 purpose admission', () => {
+  it('replays the exact previously bound roadmap action while keeping new actions off', async () => {
+    const request = { requestId: turnId, expectedRevision: 2, goal: 'Prepare a SQL learning roadmap',
+      operatorConsent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true as const } };
+    const requestHash = serviceBodyHash({ actorId: actor.userId, conversationId, request });
+    const prior = { id: refId, conversationId, ownerId: actor.userId, requestId: request.requestId, requestHash,
+      conversationRevision: 3, status: 'COMPLETED', payloadExpiresAt: new Date(Date.now() + 60_000),
+      input: { kind: 'ACTION_HANDOFF', actionBinding: { phase: 'BOUND', requestHash, operatorRequestId: request.requestId,
+        taskId: turnId } } };
+    const findUnique = vi.fn().mockResolvedValue(prior);
+    const transaction = vi.fn();
+    const service = new CompanionService({ learningCompanionTurn: { findUnique }, $transaction: transaction } as never,
+      config, { generateCompanionAnswer: vi.fn() }, { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() });
+
+    await expect(service.prepareRoadmapAction(actor, conversationId, request)).resolves.toEqual({
+      conversationId, turnId: prior.id, taskId: turnId, revision: prior.conversationRevision,
+    });
+    expect(findUnique).toHaveBeenCalledOnce();
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('keeps non-MVP Companion features off even when runtime policy enables them', () => {
+    const service = new CompanionService({} as never, { ...config, enabled: true, mode: 'SCRIPTED',
+      imagePolicy: { enabled: true, termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' } },
+    { generateCompanionAnswer: vi.fn() }, { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() },
+    { policy: { enabled: true } } as never);
+
+    expect(service.capabilities(actor).features).toMatchObject({ history: true, actions: false, practice: false, images: false });
+  });
+
+  it('rejects new practice, image and roadmap-action requests before persistence or provider work', async () => {
+    const transaction = vi.fn(async () => ({ conversationId, turnId, revision: 2 }));
+    const findUnique = vi.fn().mockResolvedValue(null);
+    const attachmentGet = vi.fn();
+    const provider = { generateCompanionAnswer: vi.fn(), generateCompanionPractice: vi.fn() };
+    const service = new CompanionService({ $transaction: transaction,
+      learningCompanionTurn: { findUnique },
+    } as never, { ...config, enabled: true, mode: 'SCRIPTED', allowedActors: [actor.userId],
+      imagePolicy: { enabled: true, termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1' } },
+    provider as never, { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() },
+    { policy: { enabled: true } } as never, undefined, undefined, undefined, undefined, undefined,
+    { get: attachmentGet } as never);
+    const base = { requestId: turnId, expectedRevision: 1, text: 'Explain this' };
+
+    await expect(service.createTurn(actor, conversationId, { ...base, mode: 'PRACTICE', practice: { count: 2, format: 'MCQ' } } as never))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(service.createTurn(actor, conversationId, { ...base,
+      imageRefs: [{ attachmentId: refId }], imageConsent: { termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1', accepted: true },
+    } as never)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(service.prepareRoadmapAction(actor, conversationId, { requestId: turnId, expectedRevision: 1, goal: 'Learn SQL',
+      operatorConsent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true } }))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(attachmentGet).not.toHaveBeenCalled();
+    expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(provider.generateCompanionPractice).not.toHaveBeenCalled();
+  });
+
   it('denies Gemini practice before reserving or writing while admitting valid context references', async () => {
     const transaction = vi.fn(async (cb: (tx: any) => Promise<any>) => {
       return { conversationId, turnId, revision: 2 };
@@ -1082,12 +1128,12 @@ describe('Plan 3 purpose admission', () => {
       {retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn()});
     const base = {requestId: turnId, expectedRevision: 1, text: 'Explain this'};
     await expect(service.createTurn(actor, conversationId, {...base, mode: 'PRACTICE', practice: {count: 3, format: 'MCQ'}} as never))
-      .rejects.toMatchObject({code: 'PROVIDER_POLICY_REQUIRED'});
+      .rejects.toMatchObject({code: 'UNAVAILABLE'});
     expect(transaction).not.toHaveBeenCalled();
     await expect(service.createTurn(actor, conversationId, {...base,
       imageRefs: [{attachmentId: '00000000-0000-4000-8000-000000000004'}],
       imageConsent: {termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true},
-    } as never)).rejects.toMatchObject({code: 'PROVIDER_POLICY_REQUIRED'});
+    } as never)).rejects.toMatchObject({code: 'UNAVAILABLE'});
     expect(transaction).not.toHaveBeenCalled();
 
     await service.createTurn(actor, conversationId, {...base, contextRefs: [{kind: 'ITEM', id: 'item.test'}],
@@ -1096,7 +1142,7 @@ describe('Plan 3 purpose admission', () => {
     expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
   });
 
-  it('requires a ready image and bounds its payload expiry to the attachment', async () => {
+  it('safe-offs new image requests before attachment or persistence work', async () => {
     const attachmentId = '00000000-0000-4000-8000-000000000004';
     const now = new Date();
     const conversation = { id: conversationId, ownerId: actor.userId, status: 'ACTIVE', revision: 1, nextSequence: 1,
@@ -1120,31 +1166,26 @@ describe('Plan 3 purpose admission', () => {
     const request = { requestId: turnId, expectedRevision: 1, text: 'Explain this screenshot',
       imageRefs: [{ attachmentId }], imageConsent: { termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1', accepted: true as const } };
 
-    await expect(service.createTurn(actor, conversationId, request)).rejects.toMatchObject({ code: 'EXPIRED' });
+    await expect(service.createTurn(actor, conversationId, request)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(transaction).not.toHaveBeenCalled();
-
-    const attachmentExpiry = new Date(now.getTime() + 3_600_000);
-    attachments.get.mockResolvedValue({ attachmentId, status: 'READY', mimeType: 'image/png', size: 123, sha256: 'a'.repeat(64), expiresAt: attachmentExpiry.toISOString() });
-    await service.createTurn(actor, conversationId, request);
-    expect(create.mock.calls[0]![0].data.payloadExpiresAt).toEqual(attachmentExpiry);
-    expect(create.mock.calls[0]![0].data.input.imageBinding).toEqual({
-      attachmentId, sha256: 'a'.repeat(64), mimeType: 'image/png', size: 123, expiresAt: attachmentExpiry.toISOString(),
-      termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1',
-    });
+    expect(attachments.get).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
   });
 
-  it('recovers an exact accepted image request after policy changes but still rejects mismatches and new requests', async () => {
+  it('replays only an exact previously accepted image request after policy changes', async () => {
     const attachmentId = '00000000-0000-4000-8000-000000000004';
     const requestId = '00000000-0000-4000-8000-000000000005';
     const now = new Date();
     const conversation = { id: conversationId, ownerId: actor.userId, status: 'ACTIVE', revision: 1, nextSequence: 1,
       payloadExpiresAt: new Date(now.getTime() + 7 * 86_400_000), metadataExpiresAt: new Date(now.getTime() + 30 * 86_400_000),
       termsVersion: 'terms-v1', profileVersion: 'profile-v1' };
-    let storedTurn: any;
-    const findUnique = vi.fn(async ({ where }: any) => where.ownerId_requestId.requestId === storedTurn?.requestId ? storedTurn : null);
+    const request = { requestId, expectedRevision: 1, text: 'Explain this image', imageRefs: [{ attachmentId }],
+      imageConsent: { termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1', accepted: true as const } };
+    const storedTurn = { id: turnId, conversationId, requestId, requestHash: serviceBodyHash({ actorId: actor.userId, conversationId, request }),
+      conversationRevision: 2 };
+    const findUnique = vi.fn(async ({ where }: any) => where.ownerId_requestId.requestId === requestId ? storedTurn : null);
     const create = vi.fn(async ({ data }: any) => {
-      storedTurn = { id: turnId, conversationId, requestId: data.requestId, conversationRevision: 2, requestHash: data.requestHash };
-      return storedTurn;
+      return { id: turnId, conversationId, requestId: data.requestId, conversationRevision: 2, requestHash: data.requestHash };
     });
     const turn = { findUnique, findFirst: vi.fn().mockResolvedValue(null), count: vi.fn().mockResolvedValue(0), create };
     const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([conversation]), learningCompanionTurn: turn,
@@ -1158,20 +1199,18 @@ describe('Plan 3 purpose admission', () => {
     const service = new CompanionService({ ...tx, learningCompanionTurn: { findUnique }, $transaction: transaction } as never,
       serviceConfig, { generateCompanionAnswer: vi.fn() }, { retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn() },
       undefined, undefined, undefined, undefined, undefined, undefined, attachments as never);
-    const request = { requestId, expectedRevision: 1, text: 'Explain this image', imageRefs: [{ attachmentId }],
-      imageConsent: { termsVersion: 'image-terms-v1', profileVersion: 'image-profile-v1', accepted: true as const } };
-
     const accepted = await service.createTurn(actor, conversationId, request);
     serviceConfig.imagePolicy = { enabled: false, termsVersion: 'new-image-terms', profileVersion: 'new-image-profile' };
     const recovered = await service.createTurn(actor, conversationId, request);
 
     expect(recovered).toEqual(accepted);
-    expect(create).toHaveBeenCalledOnce();
-    expect(attachments.get).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+    expect(attachments.get).not.toHaveBeenCalled();
     await expect(service.createTurn(actor, conversationId, { ...request, text: 'Changed request' }))
       .rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
     await expect(service.createTurn(actor, conversationId, { ...request, requestId: '00000000-0000-4000-8000-000000000006' }))
-      .rejects.toMatchObject({ code: 'PROVIDER_POLICY_REQUIRED' });
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(transaction).not.toHaveBeenCalled();
   });
 
   it('strips Media digests from public attachment metadata and completion views', async () => {
@@ -1192,7 +1231,7 @@ describe('Plan 3 purpose admission', () => {
 });
 
 it('projects practice without hidden fields and purges it after expiry', async () => {
-  const {parseCompanionPractice} = await import('../../src/modules/agent-owner/companion-practice.js');
+  const {parseCompanionPractice} = await import('../../src/modules/agent-owner/companion/companion-practice.js');
   const practice = parseCompanionPractice({questions: [{kind: 'SHORT_ANSWER', prompt: 'Explain a concept', answer: 'Hidden answer',
     hint: 'Hidden hint', explanation: 'Hidden explanation', citationRefs: []}], groundingStatus: 'GENERAL'}, {count: 1, format: 'SHORT_ANSWER'});
   const row = {id: turnId, conversationId, ownerId: actor.userId, sequence: 1, status: 'COMPLETED', revision: 1,
@@ -1214,23 +1253,26 @@ it('projects practice without hidden fields and purges it after expiry', async (
   expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
 });
 
-it('reveals monotonically under the owner lock and replays before stale revision', async () => {
-  const {parseCompanionPractice} = await import('../../src/modules/agent-owner/companion-practice.js');
+it('replays an exact historical practice reveal and safe-offs new reveal requests', async () => {
+  const {parseCompanionPractice} = await import('../../src/modules/agent-owner/companion/companion-practice.js');
   const practice = parseCompanionPractice({questions: [{kind: 'SHORT_ANSWER', prompt: 'Concept?', answer: 'Answer', hint: 'Hint', explanation: 'Why', citationRefs: []}], groundingStatus: 'GENERAL'}, {count: 1, format: 'SHORT_ANSWER'});
   const conversation = {id: conversationId, ownerId: actor.userId, status: 'ACTIVE', revision: 2, payloadExpiresAt: new Date(Date.now()+100000)};
+  const request = {requestId: refId, expectedRevision: 2, questionId: practice.questions[0]!.id, stage: 'EXPLANATION' as const};
+  const hash = serviceBodyHash({conversationId, turnId, request});
   const row = {id: turnId, conversationId, ownerId: actor.userId, sequence: 1, status: 'COMPLETED', revision: 1, acceptedAt: new Date(), payloadExpiresAt: conversation.payloadExpiresAt,
-    input: {mode: 'PRACTICE', text: 'Topic'}, result: {payloadVersion: 2, practice, reveals: {}, receipts: []}};
+    input: {mode: 'PRACTICE', text: 'Topic'}, result: {payloadVersion: 2, practice, reveals: {[practice.questions[0]!.id]: 'EXPLANATION'}, receipts: [{requestId: request.requestId, hash}]}};
   const tx = {$executeRaw: vi.fn(), $queryRaw: vi.fn(async () => [row]), learningCompanionTurn: {findUnique: vi.fn(async () => row), update: vi.fn(async ({data}: any) => {Object.assign(row, {...data, revision: row.revision + 1}); return row;})},
     learningCompanionConversation: {update: vi.fn(async () => {const updated = {...conversation, revision: conversation.revision + 1}; Object.assign(conversation, updated); return updated;})}};
   const service = new CompanionService({$transaction: async (run: any) => run(tx)} as never, config,
     {generateCompanionAnswer: vi.fn()}, {retrieveCompanionKnowledge: vi.fn(), projectCompanionAnswer: vi.fn()});
   (service as any).lockConversation = vi.fn(async () => conversation);
-  const request = {requestId: refId, expectedRevision: 2, questionId: practice.questions[0]!.id, stage: 'EXPLANATION' as const};
-  const first = await service.revealCompanionPractice(actor, conversationId, turnId, request);
-  expect(first.turn.practice?.questions[0]).toMatchObject({answer: 'Answer', revealedStage: 'EXPLANATION'});
-  await expect(service.revealCompanionPractice(actor, conversationId, turnId, request)).resolves.toMatchObject({revision: 3});
+  const replay = await service.revealCompanionPractice(actor, conversationId, turnId, request);
+  expect(replay.turn.practice?.questions[0]).toMatchObject({answer: 'Answer', revealedStage: 'EXPLANATION'});
+  await expect(service.revealCompanionPractice(actor, conversationId, turnId, {...request,
+    requestId: '00000000-0000-4000-8000-000000000101'})).rejects.toMatchObject({code: 'UNAVAILABLE'});
   await expect(service.revealCompanionPractice(actor, conversationId, turnId, {...request, stage: 'HINT'})).rejects.toMatchObject({code: 'REQUEST_MISMATCH'});
-  expect(tx.learningCompanionTurn.update).toHaveBeenCalledTimes(1);
+  expect(tx.learningCompanionTurn.update).not.toHaveBeenCalled();
+  expect(tx.learningCompanionConversation.update).not.toHaveBeenCalled();
   conversation.status = 'DELETED';
   await expect(service.revealCompanionPractice(actor, conversationId, turnId, request)).rejects.toMatchObject({code: 'EXPIRED'});
 });

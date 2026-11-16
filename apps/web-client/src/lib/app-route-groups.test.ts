@@ -40,8 +40,10 @@ describe('App Router organization', () => {
     expect(fs.existsSync(path.join(workspace, 'loading.tsx'))).toBe(true);
     expect(fs.existsSync(path.join(workspace, 'studio/loading.tsx'))).toBe(true);
     expect(fs.existsSync(path.join(workspace, 'studio/error.tsx'))).toBe(true);
-    for (const route of ['page.tsx', 'apply/page.tsx', 'status/page.tsx']) {
+    for (const route of ['page.tsx', 'apply/page.tsx']) {
       expect(fs.existsSync(path.join(app, '(creator)/creator', route))).toBe(true);
     }
+    expect(fs.existsSync(path.join(app, '(creator)/contribute/status/page.tsx'))).toBe(true);
+    expect(fs.existsSync(path.join(app, '(creator)/contribute/layout.tsx'))).toBe(false);
   });
 });

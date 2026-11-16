@@ -34,6 +34,10 @@ export interface InternalUserSummary {
   avatarCustomized?: boolean;
 }
 
+export function resolveCreatorAvatar(account: InternalUserSummary | undefined, legacyAvatar: string | null | undefined): string | null {
+  return account?.avatar || (account && !account.avatarCustomized ? legacyAvatar ?? null : null);
+}
+
 export type PublicCreatorProjection =
   | { available: true; creatorIds: string[]; candidateCount: number; truncated: boolean }
   | { available: false; reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE' };

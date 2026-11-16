@@ -6,7 +6,7 @@ import type { Prisma } from '../../generated/prisma/index.js';
 import type { ApiResponse, PublicCreatorContributionSummary } from '@lms/types';
 import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
-import { checkCreatorMutationEligibility, fetchInternalInstructors, fetchInternalUsersBatch, fetchPublicCreators } from '../../infrastructure/clients/auth-client.js';
+import { checkCreatorMutationEligibility, fetchInternalInstructors, fetchInternalUsersBatch, fetchPublicCreators, resolveCreatorAvatar } from '../../infrastructure/clients/auth-client.js';
 import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
 import { publicCourseCatalogWhere } from '../../course/public-course-visibility.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
@@ -176,7 +176,7 @@ export class InstructorController {
       const profile = await this.ensureInstructorProfile(userId);
       const userMap = await fetchInternalUsersBatch([userId], traceId);
       const user = userMap[userId];
-      const effectiveAvatar = user?.avatar || (user && !user.avatarCustomized ? profile.avatar : null);
+      const effectiveAvatar = resolveCreatorAvatar(user, profile.avatar);
 
       const response: ApiResponse<typeof profile & { effectiveAvatar: string | null }> = {
         success: true,
@@ -619,7 +619,7 @@ export class InstructorController {
         fetchInternalUsersBatch([profile.instructorId], traceId),
       ]);
       const account = accountUsers[profile.instructorId];
-      const accountAvatar = account?.avatar || (account && !account.avatarCustomized ? profile.avatar : null);
+      const accountAvatar = resolveCreatorAvatar(account, profile.avatar);
       const enrichedProfile = { ...profile, avatar: accountAvatar, creatorCredibility: creator?.creatorCredibility ?? null };
 
       const [courseStats, courses] = await this.prisma.$transaction([

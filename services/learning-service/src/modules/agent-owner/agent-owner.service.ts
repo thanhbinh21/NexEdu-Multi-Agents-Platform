@@ -59,21 +59,21 @@ import { serviceBodyHash as hashSignedBody, type VerifiedUserIntent } from '@lms
 import type { AiCapabilityProfile } from '@lms/nestjs-common';
 import type { Prisma, AgentOwnerCommand, AgentOwnerTaskFence } from '../../generated/prisma/index.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { CompanionContextResolver } from './companion-context.js';
-import { operatorError, operatorJson, type TaskActor } from './operator-task.service.js';
-import { verifyOperatorSnapshot, type OperatorProof } from './operator-write-boundary.js';
+import { CompanionContextResolver } from './companion/companion-context.js';
+import { operatorError, operatorJson, type TaskActor } from './operator/operator-task.service.js';
+import { verifyOperatorSnapshot, type OperatorProof } from './operator/operator-write-boundary.js';
 import {
   personalCommandHash,
   personalFingerprint,
   type CommandAck,
   type PersonalCommandBoundary,
-} from '../roadmap-knowledge/personal-roadmap-command.js';
-import type { OwnerArchivePreparation, PersonalRoadmapService, PreparedAgentEdit, PreparedSkillAppend } from '../roadmap-knowledge/personal-roadmap.service.js';
-import type { PreparedSkillsCreate, SkillsCreateRecipe } from '../roadmap-knowledge/personal-roadmap-skills.js';
+} from '../roadmap-knowledge/roadmap/personal-roadmap-command.js';
+import type { OwnerArchivePreparation, PersonalRoadmapService, PreparedAgentEdit, PreparedSkillAppend } from '../roadmap-knowledge/roadmap/personal-roadmap.service.js';
+import type { PreparedSkillsCreate, SkillsCreateRecipe } from '../roadmap-knowledge/roadmap/personal-roadmap-skills.js';
 
 type ServiceActor = { traceId: string };
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-export type AgentOwnerPolicy = Pick<import('./operator-task.service.js').TaskPolicy,
+export type AgentOwnerPolicy = Pick<import('./operator/operator-task.service.js').TaskPolicy,
   'enabled' | 'allowApply' | 'version' | 'manifestVersion' | 'profileVersion' | 'taskTtlMs'>;
 type OwnerJournalProof = OperatorProof & { payloadHash: string; ownerEpoch: number };
 type PreparedOwnerEffect = PreparedSkillsCreate | PreparedSkillAppend | OwnerArchivePreparation | PreparedAgentEdit;
@@ -171,6 +171,8 @@ export class AgentOwnerService {
         return this.writerPermitAck(prior, true);
       }
 
+      if (action !== 'REVOKE') this.assertPolicyReady();
+
       const now = await this.databaseNow(tx);
       let status: 'ACTIVE' | 'REVOKED';
       let expiresAt: Date;
@@ -261,7 +263,7 @@ export class AgentOwnerService {
     await this.assertActive(actor);
     const existing = await this.prisma.agentOwnerTaskFence.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } } });
     if (existing) return this.admissionReplay(existing, request);
-    this.assertPolicyReady();
+    this.assertPolicyReady(false);
     if (request.kind === 'GOAL_TO_SKILLS' || request.kind === 'EDIT_OWNED_ROADMAP') {
       const profile = await this.currentOperatorProfile();
       this.assertCurrentProfile(profile);
@@ -298,7 +300,7 @@ export class AgentOwnerService {
     await this.assertActive(actor);
     const profile = fence.kind === 'GOAL_TO_SKILLS' || fence.kind === 'EDIT_OWNED_ROADMAP' ? await this.currentOperatorProfile() : undefined;
     this.assertWritableFence(fence, request.expectedControlEpoch);
-    this.assertCurrentPolicy(fence, profile);
+    this.assertCurrentPolicy(fence, profile, false);
     this.assertConsent(fence, profile);
     const recipeKind = request.recipe.mode === 'ARCHIVE' ? 'ARCHIVE_CREATED_PLAN'
       : isOwnerEditMode(request.recipe.mode) ? 'EDIT_OWNED_ROADMAP' : 'GOAL_TO_SKILLS';
@@ -312,7 +314,7 @@ export class AgentOwnerService {
       const proposal = await this.prisma.$transaction(async (tx) => {
         const current = await this.lockFence(tx, request.taskId);
         this.assertWritableFence(current, request.expectedControlEpoch);
-        this.assertCurrentPolicy(current, profile);
+        this.assertCurrentPolicy(current, profile, false);
         this.assertConsent(current, profile);
         if (current.ownerId !== actor.userId || current.status === 'UNCERTAIN') throw operatorError('UNKNOWN_OUTCOME');
         const prior = await tx.agentOwnerCommand.findFirst({ where: { taskId: request.taskId, proposalRevision: request.proposalRevision } });
@@ -648,9 +650,12 @@ export class AgentOwnerService {
       if (prior.hash !== hash) throw operatorError('REQUEST_MISMATCH');
       return ownerControlAckSchema.parse({ ...prior.result, replayed: true });
     }
-    const profile = fence.kind === 'GOAL_TO_SKILLS' || fence.kind === 'EDIT_OWNED_ROADMAP' ? await this.currentOperatorProfile() : undefined;
-    this.assertCurrentPolicy(fence, profile);
-    this.assertConsent(fence, profile);
+    const profile = request.action !== 'CANCEL' && (fence.kind === 'GOAL_TO_SKILLS' || fence.kind === 'EDIT_OWNED_ROADMAP')
+      ? await this.currentOperatorProfile() : undefined;
+    if (request.action !== 'CANCEL') {
+      this.assertCurrentPolicy(fence, profile, false);
+      this.assertConsent(fence, profile);
+    }
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const result = await this.prisma.$transaction(async (tx) => {
@@ -663,8 +668,10 @@ export class AgentOwnerService {
         return ownerControlAckSchema.parse({ ...prior.result, replayed: true });
       }
       if (request.controlEpoch !== current.controlEpoch) throw operatorError('STALE_TASK');
-      this.assertCurrentPolicy(current, profile);
-      this.assertConsent(current, profile);
+      if (request.action !== 'CANCEL') {
+        this.assertCurrentPolicy(current, profile, false);
+        this.assertConsent(current, profile);
+      }
       if (Object.keys(controls).length >= 32) throw operatorError('QUOTA_EXCEEDED', 429);
       const currentCommand = current.currentOperationId
         ? await this.lockOperation(tx, current.taskId, current.ownerId, current.currentOperationId)
@@ -910,8 +917,8 @@ export class AgentOwnerService {
     if (fence.ownerId !== ownerId) throw operatorError('NOT_FOUND', 404);
   }
 
-  private assertPolicyReady(): void {
-    if (!this.policy.enabled || !this.policy.allowApply || this.policy.taskTtlMs <= 0) throw operatorError('UNAVAILABLE', 503);
+  private assertPolicyReady(requireApply = true): void {
+    if (!this.policy.enabled || requireApply && !this.policy.allowApply || this.policy.taskTtlMs <= 0) throw operatorError('UNAVAILABLE', 503);
   }
 
   private async currentOperatorProfile(): Promise<AiCapabilityProfile> {
@@ -926,8 +933,8 @@ export class AgentOwnerService {
     }
   }
 
-  private assertCurrentPolicy(fence: AgentOwnerTaskFence, profile?: AiCapabilityProfile): void {
-    this.assertPolicyReady();
+  private assertCurrentPolicy(fence: AgentOwnerTaskFence, profile?: AiCapabilityProfile, requireApply = true): void {
+    this.assertPolicyReady(requireApply);
     if (fence.manifestVersion !== this.policy.manifestVersion || fence.policyVersion !== this.policy.version) throw operatorError('CONSENT_STALE');
     if (fence.kind === 'GOAL_TO_SKILLS' || fence.kind === 'EDIT_OWNED_ROADMAP') {
       if (!profile) throw operatorError('UNAVAILABLE', 503);

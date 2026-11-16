@@ -402,8 +402,8 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
 
   if (!user) {
     return <Card className="glass-panel border-white/60">
-      <CardHeader><CardTitle>Đăng nhập để gửi hồ sơ Creator</CardTitle><CardDescription>Nếu đã có tài khoản Learner, hãy đăng nhập bằng tài khoản đó rồi điền hồ sơ cùng email Creator khác. Tài khoản và lịch sử học hiện tại sẽ được giữ nguyên. Nếu chưa có tài khoản, bạn có thể gửi yêu cầu bằng email.</CardDescription></CardHeader>
-      <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href={withReturnIntent('/login', '/contribute')}>Đăng nhập tài khoản hiện có</Link></Button><Button asChild variant="outline"><Link href="/creator/request-access">Chưa có tài khoản NexEdu</Link></Button></CardContent>
+      <CardHeader><CardTitle>Đăng nhập để gửi hồ sơ Creator</CardTitle><CardDescription>Nếu đã có tài khoản Learner, hãy đăng nhập bằng tài khoản đó rồi điền hồ sơ cùng email Creator khác. Tài khoản và lịch sử học hiện tại sẽ được giữ nguyên. Nếu chưa có tài khoản, hãy đăng ký Học viên trước để tiếp tục gửi đầy đủ hồ sơ.</CardDescription></CardHeader>
+      <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href={withReturnIntent('/login', '/contribute')}>Đăng nhập tài khoản hiện có</Link></Button><Button asChild variant="outline"><Link href={withReturnIntent('/register', '/contribute')}>Đăng ký Học viên để gửi hồ sơ</Link></Button></CardContent>
     </Card>;
   }
   if (!canSubmitCreatorApplication && !isLearnerAccount) return <Card className="glass-panel border-white/60"><CardHeader><CardTitle>Tài khoản hiện tại chưa thể gửi hồ sơ Creator</CardTitle><CardDescription>Hãy đăng nhập bằng tài khoản Creator để quản lý hồ sơ chuyên môn.</CardDescription></CardHeader></Card>;
@@ -462,7 +462,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
               <h2 id="creator-email-heading" className="font-semibold text-foreground">Email nhận lời mời Creator</h2>
               <p className="text-sm leading-relaxed text-muted-foreground">Nhập email khác với email Learner hiện tại. Admin sẽ xét hồ sơ một lần và gửi lời mời tạo tài khoản Creator đến địa chỉ này.</p>
             </div>
-            <Field id="email" label="Email dùng để tạo tài khoản Creator" required className="w-full" value={form.email} error={errors.email} onChange={(value) => updateField('email', value)} placeholder="Nhập email chưa đăng ký NexEdu" type="email" autoComplete="off" />
+            <Field id="email" label="Email sẽ nhận lời mời Creator" required className="w-full" value={form.email} error={errors.email} onChange={(value) => updateField('email', value)} placeholder="Nhập email chưa đăng ký NexEdu" type="email" autoComplete="off" />
           </section>}
           <section aria-labelledby="creator-profile-heading" className="space-y-4">
             <SectionHeader id="creator-profile-heading" title="Thông tin và chuyên môn" description="Cho biết cách liên hệ và lĩnh vực bạn có thể đóng góp." />
