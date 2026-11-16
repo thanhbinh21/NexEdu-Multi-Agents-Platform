@@ -19,16 +19,16 @@ import {
 } from '@lms/types';
 import { InternalGuard, InternalScopes, RequireUserIntent, ServicePurpose, ServiceScopes, ServiceTokenGuard, type InternalScope, type VerifiedUserIntent } from '@lms/nestjs-common';
 import { z } from 'zod';
-import { PersonalRoadmapError } from '../roadmap-knowledge/personal-roadmap-command.js';
-import { operatorError, type TaskActor } from './operator-task.service.js';
+import { PersonalRoadmapError } from '../roadmap-knowledge/roadmap/personal-roadmap-command.js';
+import { operatorError, type TaskActor } from './operator/operator-task.service.js';
 import { readHeaderValue, type Request, type Response } from '../../common/http.js';
 import { AgentOwnerService } from './agent-owner.service.js';
-import { AgentAiClient, createOwnerUserIntent } from './ai-service-client.js';
+import { AgentAiClient, createOwnerUserIntent } from './clients/ai-service-client.js';
 
 type AgentOwnerRequest = Request & { userIntent?: VerifiedUserIntent };
 
 @Controller('internal/agent-owner')
-@UseGuards(ServiceTokenGuard, InternalGuard)
+@UseGuards(InternalGuard, ServiceTokenGuard)
 export class AgentOwnerController {
   private readonly ai = new AgentAiClient();
   constructor(private readonly owners: AgentOwnerService) {}

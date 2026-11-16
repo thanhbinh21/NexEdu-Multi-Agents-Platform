@@ -82,5 +82,8 @@ describe('ServiceTokenGuard', () => {
     expect(req.userIntent).toMatchObject({ actorId, taskId, requestId });
     delete req.headers['x-service-intent'];
     expect(() => new ServiceTokenGuard(new Reflector()).canActivate(context('confirm', req))).toThrow(HttpException);
+    req.headers['x-service-intent'] = proof;
+    req.userId = 'foreign-actor';
+    expect(() => new ServiceTokenGuard(new Reflector()).canActivate(context('confirm', req))).toThrow(HttpException);
   });
 });

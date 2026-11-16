@@ -13,7 +13,7 @@ import { ConfirmDialog } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toast';
 import { CheckCircle2, Mail, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 
-type PendingAction = { id: string; action: 'approve' | 'reject' | 'revoke' | 'reissue'; email: string } | null;
+type PendingAction = { id: string; action: 'reject' | 'revoke' | 'reissue'; email: string } | null;
 
 const statusLabels: Record<string, string> = {
   PENDING: 'Chờ duyệt', APPROVED: 'Đã duyệt', REJECTED: 'Từ chối', REVOKED: 'Đã thu hồi',
@@ -77,8 +77,8 @@ export function AdminCreatorAccessRequestsPanel() {
     }
     toast(
       'success',
-      action === 'approve' ? 'Đã thêm email vào whitelist' : action === 'reject' ? 'Đã từ chối hồ sơ Creator' : 'Đã cập nhật whitelist',
-      action === 'approve' ? 'Lời mời tạo tài khoản Creator đang được gửi đến email đã duyệt.' : 'Trạng thái email đã được lưu.',
+      action === 'reject' ? 'Đã từ chối yêu cầu email cũ' : action === 'revoke' ? 'Đã thu hồi quyền đăng ký' : 'Đã gửi lại lời mời Creator',
+      action === 'reject' ? 'Email này không được thêm vào whitelist.' : action === 'revoke' ? 'Lời mời hiện tại đã mất hiệu lực.' : 'Lời mời mới đang được gửi đến địa chỉ đã duyệt.',
     );
     await load();
     return true;
@@ -87,7 +87,7 @@ export function AdminCreatorAccessRequestsPanel() {
   const emptyState = status === 'APPROVED'
     ? { title: 'Chưa có email trong whitelist', description: 'Email sẽ xuất hiện tại đây sau khi Admin duyệt hồ sơ Creator.' }
     : status === 'PENDING'
-      ? { title: 'Không có email chờ duyệt', description: 'Chỉ thêm email vào whitelist sau khi đã xem xét hồ sơ Creator.' }
+      ? { title: 'Không có email chờ xử lý', description: 'Email ghi nhận qua biểu mẫu cũ không thay thế hồ sơ chuyên môn đầy đủ.' }
       : { title: 'Không có email phù hợp', description: 'Thử đổi trạng thái hoặc từ khóa tìm kiếm.' };
   const listTitle = status === 'APPROVED'
     ? 'Email được phép đăng ký'
@@ -95,7 +95,7 @@ export function AdminCreatorAccessRequestsPanel() {
   const listDescription = status === 'APPROVED'
     ? 'Danh sách email đã được duyệt. Admin có thể theo dõi lời mời, gửi lại lời mời chưa sử dụng hoặc thu hồi quyền đăng ký.'
     : status === 'PENDING'
-      ? 'Email chờ duyệt chưa thuộc whitelist. Chỉ duyệt sau khi đã xem xét hồ sơ ứng viên; quyết định này sẽ thêm email vào whitelist và gửi lời mời.'
+      ? 'Các email chờ duyệt được ghi nhận qua biểu mẫu cũ và chưa có hồ sơ chuyên môn đầy đủ. Không thể duyệt email riêng tại đây.'
       : 'Tra cứu trạng thái xử lý email Creator. Các email chưa được duyệt hoặc đã bị thu hồi không thể dùng để đăng ký.';
 
   return (
@@ -103,7 +103,7 @@ export function AdminCreatorAccessRequestsPanel() {
       <PageHeader
         eyebrow="Quản lý quyền đăng ký Creator"
         title="Whitelist email Creator"
-        description="Theo dõi các email đã được duyệt để tạo tài khoản Creator. Admin xem xét hồ sơ một lần; khi duyệt, email được thêm vào whitelist và hệ thống gửi lời mời. Learner vẫn giữ nguyên tài khoản và lịch sử học."
+        description="Theo dõi email được duyệt từ hồ sơ chuyên môn đầy đủ. Khi duyệt hồ sơ, email nhận lời mời được thêm vào whitelist; tài khoản Learner và lịch sử học vẫn được giữ nguyên."
       />
       <Card className="glass-panel border-white/70">
         <CardHeader>
@@ -149,10 +149,9 @@ export function AdminCreatorAccessRequestsPanel() {
                     </div>
                     <p className="text-xs text-muted-foreground">{request.status === 'APPROVED' ? 'Được duyệt:' : 'Ghi nhận:'} {new Date(request.reviewedAt || request.createdAt).toLocaleString('vi-VN')}</p>
                     {request.status === 'APPROVED' && !request.invitationUsedAt && request.emailDeliveryError && <p role="status" className="text-xs text-amber-800">Chưa xác nhận gửi được email. Bạn có thể gửi lại lời mời để tạo mã mới.</p>}
-                    {request.status === 'PENDING' && <p className="text-xs text-amber-800">Email này chưa được phép đăng ký. Chỉ duyệt sau khi đã xem xét hồ sơ ứng viên.</p>}
+                    {request.status === 'PENDING' && <p className="text-xs text-amber-800">Email này được ghi nhận qua biểu mẫu cũ, chưa có hồ sơ chuyên môn đầy đủ và không thể được duyệt riêng.</p>}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {request.status === 'PENDING' && <Button size="sm" disabled={busyId === request.id} onClick={() => setConfirm({ id: request.id, action: 'approve', email: request.email })}>Duyệt hồ sơ & thêm whitelist</Button>}
                     {request.status === 'PENDING' && <Button size="sm" variant="outline" disabled={busyId === request.id} onClick={() => setConfirm({ id: request.id, action: 'reject', email: request.email })}>Từ chối</Button>}
                     {usable && <>
                       <Button size="sm" variant="outline" disabled={busyId === request.id} onClick={() => setConfirm({ id: request.id, action: 'reissue', email: request.email })}><Mail className="mr-1 size-3.5" />Gửi lại lời mời</Button>
@@ -176,9 +175,9 @@ export function AdminCreatorAccessRequestsPanel() {
       <ConfirmDialog
         isOpen={Boolean(confirm)}
         onClose={() => setConfirm(null)}
-        onConfirm={() => update(confirm?.action || 'approve')}
-        title={confirm?.action === 'approve' ? 'Duyệt hồ sơ và thêm email vào whitelist?' : confirm?.action === 'reject' ? 'Từ chối hồ sơ Creator?' : confirm?.action === 'revoke' ? 'Thu hồi quyền đăng ký Creator?' : 'Gửi lại lời mời Creator?'}
-        message={confirm?.action === 'approve' ? `Sau khi xác nhận đã xem xét hồ sơ, ${confirm.email} sẽ được thêm vào whitelist và nhận lời mời tạo tài khoản Creator riêng.` : confirm?.action === 'reject' ? `Từ chối hồ sơ của ${confirm.email}? Email này sẽ không được thêm vào whitelist.` : confirm?.action === 'revoke' ? `Thu hồi quyền đăng ký của ${confirm?.email}? Lời mời hiện tại sẽ mất hiệu lực.` : `Lời mời hiện tại của ${confirm?.email} sẽ mất hiệu lực và hệ thống gửi lời mời mới.`}
+        onConfirm={() => update(confirm?.action || 'reject')}
+        title={confirm?.action === 'reject' ? 'Từ chối yêu cầu email cũ?' : confirm?.action === 'revoke' ? 'Thu hồi quyền đăng ký Creator?' : 'Gửi lại lời mời Creator?'}
+        message={confirm?.action === 'reject' ? `Từ chối yêu cầu email cũ của ${confirm.email}? Email này sẽ không được thêm vào whitelist.` : confirm?.action === 'revoke' ? `Thu hồi quyền đăng ký của ${confirm?.email}? Lời mời hiện tại sẽ mất hiệu lực.` : `Lời mời hiện tại của ${confirm?.email} sẽ mất hiệu lực và hệ thống gửi lời mời mới.`}
       />
     </div>
   );

@@ -5,10 +5,12 @@ import type { AiCapabilityRequest } from '@lms/types';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import { GeminiProviderError } from '../../src/infrastructure/llm/gemini-transport.js';
 import { PrismaService } from '../../src/infrastructure/prisma/prisma.service.js';
+import { resolveDevelopmentTarget, verifyDevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 
 describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability request persistence in the owner database', () => {
   const caller = 'wp05-ai-database-test';
   const requestId = randomUUID();
+  const resultRequestId = randomUUID();
   const input = { prompt: 'Write a short title', schema: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] } };
   const request: AiCapabilityRequest = {
     requestId, purpose: 'creator-metadata', resource: { kind: 'COURSE', id: randomUUID() },
@@ -33,7 +35,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
     } });
     databasePort = new Proxy(prisma, { get(target, property, receiver) {
       if (property === 'aiRuntimeAuthority') return authority;
-      if (property === '$transaction') return (operation: (tx: unknown) => unknown) => target.$transaction((tx) => operation(transactionProxy(tx)) as never);
+      if (property === '$transaction') return (operation: (tx: unknown) => unknown, options?: unknown) =>
+        target.$transaction((tx) => operation(transactionProxy(tx)) as never, options as never);
       const value = Reflect.get(target, property, receiver);
       return typeof value === 'function' ? value.bind(target) : value;
     } }) as PrismaService;
@@ -51,12 +54,82 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
 
   afterAll(async () => {
     if (!prisma) return;
-    const requestIds = [requestId, responseRequestId];
+    const requestIds = [requestId, responseRequestId, resultRequestId];
     const rows = await prisma.aiProviderRequest.findMany({ where: { callerService: caller, requestId: { in: requestIds } }, select: { id: true } });
     await prisma.aiProviderAttempt.deleteMany({ where: { requestRowId: { in: rows.map((row) => row.id) } } });
     await prisma.aiProviderRequest.deleteMany({ where: { callerService: caller, requestId: { in: requestIds } } });
     await prisma.$disconnect();
   });
+
+  function waitForLock(ready: Promise<void>, holder: Promise<unknown>): Promise<void> {
+    return Promise.race([ready, holder.then(() => {
+      throw new Error('Lock holder completed before acquiring the row lock');
+    }, error => Promise.reject(error))]);
+  }
+
+  it('keeps dispatch fencing atomic across a six-second authority lock without calling a provider', async () => {
+    const target = resolveDevelopmentTarget('ai');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL_AI).toBe(target.connectionString);
+    const authority = await prisma!.aiRuntimeAuthority.findUniqueOrThrow({ where: { id: 'ai' } });
+    const rowId = randomUUID(), attemptId = randomUUID();
+    const rollback = new Error('ROLLBACK_DISPATCH_PROBE');
+    let locked!: () => void;
+    const ready = new Promise<void>(resolve => { locked = resolve; });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const holder = prisma!.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+      locked(); await held;
+    }, { timeout: 20_000 });
+    const timer = setTimeout(release, 6_500);
+    const port = { $transaction: (work: (tx: unknown) => Promise<unknown>, options: unknown) => prisma!.$transaction(async tx => {
+      await tx.aiProviderRequest.create({ data: { id: rowId, callerService: caller, requestId: randomUUID(), inputHash: 'a'.repeat(64),
+        capability: 'operator-decision', purpose: 'operator-decision', profileVersion: 'rollback-no-provider', policyVersion: 'rollback-no-provider',
+        deadlineAt: new Date(Date.now() + 60_000), dispatchGeneration: authority.generation } });
+      await tx.aiProviderAttempt.create({ data: { id: attemptId, requestRowId: rowId, attemptNumber: 1, attemptId: randomUUID(),
+        phase: 'GENERATE', dispatchState: 'RESERVED', policyVersion: 'rollback-no-provider', deadlineAt: new Date(Date.now() + 60_000) } });
+      await work(tx);
+      throw rollback;
+    }, options as never) };
+    try {
+      await waitForLock(ready, holder);
+      await expect((AiCapabilityService.prototype as any).markDispatched.call({ prisma: port }, { id: rowId }, { id: attemptId }, authority.generation))
+        .rejects.toBe(rollback);
+    } finally { clearTimeout(timer); release(); await holder; }
+    expect(await prisma!.aiProviderRequest.findUnique({ where: { id: rowId } })).toBeNull();
+    expect(await prisma!.aiProviderAttempt.findUnique({ where: { id: attemptId } })).toBeNull();
+  }, 30_000);
+
+  it('persists a settled provider result after a six-second request-row lock without calling a provider', async () => {
+    const target = resolveDevelopmentTarget('ai');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL_AI).toBe(target.connectionString);
+    const rowId = randomUUID();
+    await prisma!.aiProviderRequest.create({ data: { id: rowId, callerService: caller, requestId: resultRequestId,
+      inputHash: 'a'.repeat(64), capability: 'companion-text', purpose: 'companion-text', profileVersion: 'result-write-test',
+      policyVersion: 'result-write-test', deadlineAt: new Date(Date.now() + 60_000), status: 'RUNNING', dispatchGeneration: 1 } });
+    let locked!: () => void;
+    const ready = new Promise<void>(resolve => { locked = resolve; });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const holder = prisma!.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM ai_provider_requests WHERE id = ${rowId} FOR UPDATE`;
+      locked(); await held;
+    }, { timeout: 20_000 });
+    const timer = setTimeout(release, 6_500);
+    try {
+      await waitForLock(ready, holder);
+      await (AiCapabilityService.prototype as any).writeRequestResult.call({ prisma: databasePort }, rowId, 1, 'SETTLED', {
+        payload: { functionCall: { name: 'answer_learning', args: { blocks: [] } } }, usage: { inputTokens: 4, outputTokens: 2 },
+      }, new Date(Date.now() + 60_000));
+    } finally {
+      clearTimeout(timer); release(); await holder;
+    }
+    const row = await prisma!.aiProviderRequest.findUnique({ where: { id: rowId } });
+    expect(row).toMatchObject({ status: 'SETTLED', result: { payload: { functionCall: { name: 'answer_learning' } },
+      usage: { inputTokens: 4, outputTokens: 2 } } });
+  }, 30_000);
 
   it('persists one caller/request row across concurrent submits and rejects a changed payload', async () => {
     const scopes = ['ai:metadata:generate'];

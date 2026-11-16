@@ -18,6 +18,29 @@ const view = {
 };
 
 describe('resolvePriorReadView', () => {
+  it.each(['IT là gì?', 'Tell me about IT security', 'Explain IT systems', 'Continue trong Java hoạt động thế nào?', 'Tiếp tục giải thích SQL JOIN'])
+    ('does not bind an unrelated technology question to the prior list: %s', async text => {
+      const revalidate = vi.fn(async () => true);
+      const result = await resolvePriorReadView({ text, actorId, conversationId,
+        priorTurns: [{ actorId, conversationId, readView: { ...view, complete: false, nextCursor: 'next' }, searchArgs: args,
+          selectedRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.frontend' }] }], revalidate });
+      expect(result).toEqual({ kind: 'NOT_APPLICABLE' });
+      expect(revalidate).not.toHaveBeenCalled();
+    });
+
+  it.each(['Cho tôi xem cái 2', 'Giải thích mục 2'])('resolves an explicit Vietnamese ordinal: %s', text => {
+    expect(resolveRequestedReadRefs(text, view)).toEqual({ kind: 'RESOLVED', refs: [{ kind: 'SKILL_ROADMAP', id: 'skill.backend' }] });
+  });
+
+  it('does not silently renumber a truncated ledger for ordinal selection', () => {
+    const previous = { ...view, candidates: Array.from({ length: 20 }, (_, i) => ({ ...view.candidates[0]!, id: `roadmap.old-${i}`, title: `Old ${i}` })) };
+    const current = { ...view, candidates: [{ ...view.candidates[0]!, id: 'roadmap.new', title: 'New Roadmap' }] };
+    const ledger = mergeReadViewCandidateLedger(previous, current);
+    expect(ledger.candidateLedgerOmitted).toBe(true);
+    expect(resolveRequestedReadRefs('the first roadmap', ledger)).toEqual({ kind: 'UNRESOLVED' });
+    expect(resolveRequestedReadRefs('New Roadmap', ledger)).toEqual({ kind: 'RESOLVED', refs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.new' }] });
+  });
+
   it('pins named targets while trimming an overflowing paginated candidate ledger', () => {
     const makeCandidate = (id: string, title: string) => ({ ...view.candidates[0]!, id, title });
     const previous = { ...view, complete: false, nextCursor: 'cursor-next', candidates: [

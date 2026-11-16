@@ -15,14 +15,38 @@ import {
 } from '@/app/actions/payment';
 import { getEnrollmentStatusAction, getLearnerCreatorPathManifestAction, registerFreeCreatorPathAction } from '@/app/actions/learning';
 import { enrollCourseAction } from '@/app/actions/student';
+import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
 import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui/toast';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { CreatorPathPurchaseQuoteDto } from '@lms/types';
 import { getCreatorPathContentLessonHref, withCreatorPathReturnContext } from '@/lib/creator/creator-path-reader-navigation';
 import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
-import { withReturnIntent } from '@/lib/return-intent';
+import { withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { cn } from '@/lib/utils';
 import { useAppSelector } from '@/lib/redux/hooks';
+
+function TransferCountdown({ expiresAt }: { expiresAt: string }) {
+  const deadline = Date.parse(expiresAt);
+  const [now, setNow] = useState(() => Date.now());
+  const seconds = Math.max(0, Math.ceil((deadline - now) / 1_000));
+  const expired = seconds === 0;
+
+  useEffect(() => {
+    if (!Number.isFinite(deadline) || expired) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(interval);
+  }, [deadline, expired]);
+
+  if (!Number.isFinite(deadline)) return null;
+  const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  return (
+    <p role="timer" className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
+      <Clock3 className="size-4" aria-hidden="true" />
+      {expired ? 'Đã hết thời gian chuyển khoản.' : <>Thời gian chuyển khoản còn lại <strong className="tabular-nums">{time}</strong></>}
+    </p>
+  );
+}
 
 function formatPrice(price: number | null, access: string): string {
   if (access === 'FREE') return 'Miễn phí';
@@ -108,6 +132,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   const [registered, setRegistered] = useState(false);
   const [activeOrder, setActiveOrder] = useState<CreateOrderResult | null>(null);
   const [orderStatus, setOrderStatus] = useState<OrderStatus | null>(null);
+  const [orderStatusUnavailable, setOrderStatusUnavailable] = useState(false);
   const [checkoutAccessReady, setCheckoutAccessReady] = useState(false);
   const [accessUpdate, setAccessUpdate] = useState<PathAccessSnapshot | null>(null);
   const [openingContentId, setOpeningContentId] = useState<string | null>(null);
@@ -384,6 +409,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
       }
       setActiveOrder(result.data);
       setOrderStatus('PENDING');
+      setOrderStatusUnavailable(false);
     } catch {
       setCheckoutError('Không thể tạo đơn lộ trình.');
     } finally {
@@ -392,23 +418,37 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   }
 
   useEffect(() => {
-    if (!activeOrder?.orderId || !path || !learnerId || checkoutAccessReady) return;
+    if (!activeOrder?.orderId || !path || checkoutAccessReady) return;
     let active = true;
+    let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
-      const order = await getOrderAction(activeOrder.orderId);
-      if (!active || !order.success || !order.data) return;
-      setOrderStatus(order.data.status);
-      if (order.data.status === 'COMPLETED') {
-        const manifest = await getLearnerCreatorPathManifestAction(path.id, undefined, learnerId);
-        if (active && manifest.success && manifest.data?.sourceOrderId === activeOrder.orderId) {
-          setAccessUpdate({ learnerId, status: 'ready', manifest: manifest.data });
-          setCheckoutAccessReady(true);
+      try {
+        const order = await getOrderAction(activeOrder.orderId);
+        if (!active) return;
+        if (!order.success || !order.data) {
+          setOrderStatusUnavailable(true);
+          return;
         }
+        setOrderStatusUnavailable(false);
+        setOrderStatus(order.data.status);
+        if (order.data.status === 'COMPLETED' && learnerId) {
+          const manifest = await getLearnerCreatorPathManifestAction(path.id, undefined, learnerId);
+          if (active && manifest.success && manifest.data?.sourceOrderId === activeOrder.orderId) {
+            setAccessUpdate({ learnerId, status: 'ready', manifest: manifest.data });
+            setCheckoutAccessReady(true);
+            setActiveOrder(null);
+            setQuote(null);
+            toast('success', 'Thanh toán thành công');
+          }
+        }
+      } catch {
+        if (active) setOrderStatusUnavailable(true);
+      } finally {
+        if (active) timer = setTimeout(() => { void refresh(); }, 4_000);
       }
     };
     void refresh();
-    const interval = setInterval(() => { void refresh(); }, 4_000);
-    return () => { active = false; clearInterval(interval); };
+    return () => { active = false; clearTimeout(timer); };
   }, [activeOrder?.orderId, path, learnerId, checkoutAccessReady]);
 
   useEffect(() => {
@@ -443,7 +483,22 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
         {!path ? (
           <div role="alert" className="space-y-3 rounded-xl border border-destructive/30 bg-white/65 p-6"><h1 className="text-xl font-semibold">Chưa tải được lộ trình</h1><p className="text-sm text-muted-foreground">{pathError || 'Lộ trình này không còn công khai.'}</p><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={refreshing} onClick={refreshPage}><RefreshCw className="mr-2 size-4" aria-hidden="true" />{refreshing ? 'Đang tải lại…' : 'Thử lại'}</Button><Button asChild variant="ghost"><Link href="/creator-paths">Quay lại Lộ trình Creator</Link></Button></div></div>
         ) : <>
-          <header className="space-y-3"><span className="inline-flex rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{path.schemaVersion === 2 ? 'Lộ trình Content Creator' : 'Lộ trình Creator lịch sử'}</span><h1 className="text-3xl font-bold tracking-tight sm:text-5xl">{path.title}</h1><p className="max-w-3xl text-muted-foreground">{path.description}</p><p className="text-sm text-muted-foreground">{path.creatorName ? `Tác giả: ${path.creatorName}` : 'Tác giả Creator'}{path.targetAudience ? ` · Dành cho ${path.targetAudience}` : ''}</p></header>
+          <header className="space-y-3">
+            <span className="inline-flex rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{path.schemaVersion === 2 ? 'Lộ trình Content Creator' : 'Lộ trình Creator lịch sử'}</span>
+            <h1 className="text-3xl font-bold tracking-tight sm:text-5xl">{path.title}</h1>
+            <p className="max-w-3xl text-muted-foreground">{path.description}</p>
+            <div className="flex items-center gap-3">
+              <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-primary text-sm font-bold text-primary-foreground" aria-hidden="true">
+                <InstructorAvatar src={path.creatorAvatar} alt="" fallback={path.creatorName?.trim().charAt(0).toLocaleUpperCase() || 'C'} />
+              </span>
+              <p className="text-sm text-muted-foreground">
+                {path.creatorProfileSlug ? (
+                  <>Tác giả: <Link className="rounded-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" href={withNestedReturnIntent(`/creators/${encodeURIComponent(path.creatorProfileSlug)}`, `/creator-paths/${encodeURIComponent(path.slug)}`)}>{path.creatorName || 'Xem hồ sơ Creator'}</Link></>
+                ) : path.creatorName ? `Tác giả: ${path.creatorName}` : 'Tác giả Creator'}
+                {path.targetAudience ? ` · Dành cho ${path.targetAudience}` : ''}
+              </p>
+            </div>
+          </header>
           {path.schemaVersion === 2 && <section aria-labelledby="path-purchase-title" className="rounded-2xl border border-primary/20 bg-white/80 p-5 shadow-sm sm:p-6">
               {accessChecking ? (
                 <h2 id="path-purchase-title" role="status" className="font-medium text-muted-foreground">Đang kiểm tra quyền học…</h2>
@@ -597,25 +652,48 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
             <Button className="w-full" disabled={checkoutLoading || Boolean(checkoutError) || !quote.quoteId} onClick={() => { void createOrder(); }}>Tạo đơn và thanh toán một lần</Button>
           </div>}
           {activeOrder && <div className="space-y-4">
-            {activeOrder.paymentInfo?.environment === 'test' ? (
+            {activeOrder.paymentInfo?.qrCodeUrl ? (
+              <div className="grid gap-4 rounded-xl border bg-background/80 p-4 text-sm sm:grid-cols-[minmax(0,176px)_minmax(0,1fr)] sm:items-center">
+                <img src={activeOrder.paymentInfo.qrCodeUrl} alt="Mã QR thanh toán lộ trình" className="mx-auto w-44 max-w-full rounded-lg border bg-white p-2" />
+                <dl className="min-w-0 space-y-3">
+                  {activeOrder.paymentInfo.accountNumber && (
+                    <div>
+                      <dt className="text-muted-foreground">Tài khoản ngân hàng</dt>
+                      <dd className="font-medium">{activeOrder.paymentInfo.bankName} · <span className="select-all">{activeOrder.paymentInfo.accountNumber}</span></dd>
+                      {activeOrder.paymentInfo.accountName && <dd>{activeOrder.paymentInfo.accountName}</dd>}
+                    </div>
+                  )}
+                  <div>
+                    <dt className="text-muted-foreground">Số tiền chuyển khoản</dt>
+                    <dd className="font-semibold">{activeOrder.amount.toLocaleString('vi-VN')}đ</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Nội dung chuyển khoản</dt>
+                    <dd className="select-all break-all font-mono font-medium">{activeOrder.paymentInfo.paymentCode}</dd>
+                  </div>
+                </dl>
+              </div>
+            ) : activeOrder.paymentInfo?.environment === 'test' ? (
               <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-slate-700">
                 <div>
                   <p className="font-semibold text-sky-900">Thanh toán kiểm thử · Không chuyển tiền thật</p>
                   <p className="mt-1">Dùng SePay Test Mode để mô phỏng giao dịch cho đơn này.</p>
                 </div>
                 <p>Số tiền: <strong>{activeOrder.amount.toLocaleString('vi-VN')}đ</strong></p>
-                <p>Nội dung chuyển khoản: <strong className="break-all font-mono">{activeOrder.paymentInfo.paymentCode}</strong></p>
+                <div className="rounded-lg border border-sky-200 bg-white p-3">
+                  <p className="font-semibold text-sky-900">Mã chuyển khoản SePay Test Mode</p>
+                  <p className="mt-1 select-all break-all font-mono font-semibold">{activeOrder.paymentInfo.paymentCode}</p>
+                </div>
                 <ol className="list-inside list-decimal space-y-1">
                   <li>Mở mục mô phỏng giao dịch trong SePay Test Mode.</li>
                   <li>Chọn tài khoản Test Mode, loại giao dịch tiền vào.</li>
-                  <li>Nhập đúng số tiền và nội dung ở trên rồi gửi giao dịch thử.</li>
+                  <li>Nhập đúng số tiền, dán mã trên vào ô Nội dung chuyển khoản rồi gửi giao dịch thử.</li>
                 </ol>
-                <p className="text-xs">Sau khi webhook được xác nhận, Learning sẽ mở quyền học cho nội dung trong đơn. Không quét QR hoặc chuyển khoản từ ngân hàng thật.</p>
+                <p className="text-xs">Khi SePay xác nhận giao dịch thử, quyền học sẽ tự cập nhật.</p>
                 <p className="text-xs text-muted-foreground">Đơn hết hạn lúc {new Date(activeOrder.paymentInfo.expiresAt).toLocaleTimeString('vi-VN')}.</p>
               </div>
             ) : activeOrder.paymentInfo ? (
               <div className="grid gap-4 sm:grid-cols-[180px_1fr]">
-                {activeOrder.paymentInfo.qrCodeUrl ? <img src={activeOrder.paymentInfo.qrCodeUrl} alt="Mã QR thanh toán lộ trình Creator" className="mx-auto aspect-square w-44 rounded-lg border bg-white object-contain p-2" /> : null}
                 <div className="space-y-2 text-sm">
                   <p>Chuyển khoản đúng số tiền <strong>{activeOrder.amount.toLocaleString('vi-VN')}đ</strong> với nội dung <strong className="font-mono">{activeOrder.paymentInfo.paymentCode}</strong>.</p>
                   {activeOrder.paymentInfo.bankName && activeOrder.paymentInfo.accountNumber && activeOrder.paymentInfo.accountName
@@ -625,7 +703,14 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 </div>
               </div>
             ) : null}
-            <p role="status" aria-live="polite" className="rounded-lg border bg-muted/30 p-3 text-sm">{checkoutAccessReady ? 'Đã mở khóa toàn bộ Content trong snapshot đã mua.' : orderStatus === 'COMPLETED' ? 'Đã nhận thanh toán. Đang chờ Learning xác nhận quyền cho tất cả Content…' : orderStatus === 'EXPIRED' ? 'Đơn đã hết hạn. Hãy đóng cửa sổ và lấy báo giá mới.' : 'Đang chờ xác nhận thanh toán. Quyền học sẽ hiện sau khi Learning xác nhận đủ Content.'}</p>
+            {orderStatus === 'PENDING' && activeOrder.paymentInfo?.expiresAt && (
+              <TransferCountdown key={activeOrder.orderId} expiresAt={activeOrder.paymentInfo.expiresAt} />
+            )}
+            <p role="status" aria-live="polite" className="rounded-lg border bg-muted/30 p-3 text-sm">
+              {orderStatus === 'COMPLETED' ? 'Thanh toán thành công' : orderStatus === 'EXPIRED'
+                ? 'Đơn đã hết hạn. Hãy đóng cửa sổ và lấy báo giá mới.' : orderStatusUnavailable
+                  ? 'Chưa kiểm tra được trạng thái đơn hàng. Hệ thống sẽ tự thử lại.' : 'Đang chờ xác nhận thanh toán.'}
+            </p>
           </div>}
         </DialogContent>
       </Dialog>

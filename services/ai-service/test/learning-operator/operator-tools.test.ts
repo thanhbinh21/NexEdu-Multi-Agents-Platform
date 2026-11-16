@@ -5,6 +5,46 @@ import { ownerPrepareRequestSchema } from '@lms/types';
 import { stableOwnerCommandId, stableOwnerOperationId, OperatorTools } from '../../src/learning-operator/operator-tools.js';
 
 describe('OperatorTools owner request identity', () => {
+  it('compares scope-only evidence with paged evidence without confusing native validation with disclosure', async () => {
+    const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
+    const roadmap = dataset.roadmaps.find((row: any) => row.id === 'roadmap.sql');
+    const context = () => ({ actorId: 'learner-1', taskId: '11111111-1111-4111-8111-111111111111',
+      observedRefs: [], observedSkills: { sql: { id: 'skill.sql', label: roadmap.title,
+        priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id: roadmap.id } } },
+      observedItems: [], readSkills: [], candidates: {} } as any);
+    const tools = new OperatorTools({} as never, { getPublicRoadmapSnapshot: async () => ({ dataset }) } as never);
+    const scopeContext = context();
+    const pagedContext = context();
+    const scope = await tools.execute(scopeContext, { kind: 'tool', name: 'read_skill', args: { roadmapId: roadmap.id } });
+    const paged = await tools.execute(pagedContext, { kind: 'tool', name: 'read_skill', args: { roadmapId: roadmap.id, page: 1 } });
+    expect(scope.status).toBe('data');
+    expect(paged.status).toBe('data');
+    expect(scopeContext.observedSkillItems).toEqual(pagedContext.observedSkillItems);
+    expect(scopeContext.observedSkillSnapshots).toEqual(pagedContext.observedSkillSnapshots);
+    expect(scopeContext.observedItems).toEqual([]);
+    expect(pagedContext.observedItems.length).toBeGreaterThan(0);
+    expect((scope.data as any).items).toBeUndefined();
+    expect((paged.data as any).items[0].id).toBe(roadmap.placements[0].itemId);
+    expect(Buffer.byteLength(JSON.stringify(scope))).toBeLessThan(Buffer.byteLength(JSON.stringify(paged)));
+    const undisclosed = await tools.execute(scopeContext, { kind: 'tool', name: 'read_item',
+      args: { itemId: roadmap.placements[0].itemId } });
+    expect(undisclosed.status).toBe('denied');
+    expect({ scopeBytes: Buffer.byteLength(JSON.stringify(scope)),
+      pagedBytes: Buffer.byteLength(JSON.stringify(paged)), scopeReadCalls: 1, pagedReadCalls: 1,
+      nativeItems: scopeContext.observedSkillItems[roadmap.id].length,
+      disclosedScopeItems: scopeContext.observedItems.length, disclosedPagedItems: pagedContext.observedItems.length }).toMatchInlineSnapshot(`
+        {
+          "disclosedPagedItems": 7,
+          "disclosedScopeItems": 0,
+          "nativeItems": 7,
+          "pagedBytes": 2167,
+          "pagedReadCalls": 1,
+          "scopeBytes": 514,
+          "scopeReadCalls": 1,
+        }
+      `);
+  });
+
   it('uses the readable default title when preparing Skills without a title', async () => {
     const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
     const taskId = '11111111-1111-4111-8111-111111111111';

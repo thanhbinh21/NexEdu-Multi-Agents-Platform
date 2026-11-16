@@ -19,6 +19,53 @@ async function login(page: Page) {
   await page.waitForURL(url => url.pathname === '/my-roadmaps/operator', { waitUntil: 'domcontentloaded' });
 }
 
+test('qualification CHECK admits and reads back only the exact Operator task', async ({ page }) => {
+  test.skip(process.env.E2E_QUALIFICATION_OPERATOR_CHECK !== 'true', 'Explicit bounded CHECK manifest; provider dispatch is disabled.');
+  test.setTimeout(90_000);
+  const manifest = JSON.parse(process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON ?? 'null');
+  expect(manifest).toMatchObject({ version: 1, mode: 'CHECK' });
+  expect(typeof manifest.actorId).toBe('string');
+  expect(manifest.actorId.length).toBeGreaterThan(0);
+  expect(manifest.requestIds.operator).toMatch(/^[0-9a-f-]{36}$/i);
+
+  await login(page);
+  await page.context().setExtraHTTPHeaders({ origin });
+  const headers = { Origin: origin, 'x-expected-user-id': manifest.actorId };
+  const capabilitiesResponse = await page.request.get('/api/learning-operator/capabilities', { headers });
+  expect(capabilitiesResponse.status()).toBe(200);
+  const capabilities = (await capabilitiesResponse.json()).data;
+  expect(capabilities.enabled).toBe(true);
+  const input = { requestId: manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS',
+    goal: 'Learn the fundamentals of SQL.', consent: { accepted: true,
+      termsVersion: capabilities.termsVersion, profileVersion: capabilities.profileVersion } };
+  const admitted = await page.request.post('/api/learning-operator/tasks', { headers, data: input });
+  expect(admitted.status()).toBe(202);
+  const taskId = (await admitted.json()).data.taskId as string;
+  expect(taskId).toMatch(/^[0-9a-f-]{36}$/i);
+  if (manifest.resources?.taskId) expect(taskId).toBe(manifest.resources.taskId);
+
+  const [readback, foreign, listing, requestReadback] = await Promise.all([
+    page.request.get(`/api/learning-operator/tasks/${taskId}`, { headers }),
+    page.request.get(`/api/learning-operator/tasks/${randomUUID()}`, { headers }),
+    page.request.get('/api/learning-operator/tasks', { headers }),
+    page.request.get(`/api/learning-operator/tasks?requestId=${encodeURIComponent(manifest.requestIds.operator)}`, { headers }),
+  ]);
+  expect(readback.status()).toBe(200);
+  const task = (await readback.json()).data;
+  expect(task.taskId).toBe(taskId);
+  expect(['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION']).toContain(task.status);
+  expect(foreign.status()).toBe(403);
+  expect(listing.status()).toBe(400);
+  expect(requestReadback.status()).toBe(200);
+  expect((await requestReadback.json()).data.taskId).toBe(taskId);
+  const confirmation = await page.request.post(`/api/learning-operator/tasks/${taskId}/confirm`, { headers,
+    data: { requestId: manifest.requestIds.operator, expectedTaskRevision: task.revision, operationId: randomUUID(),
+      proposalRevision: 1, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64) } });
+  expect(confirmation.status()).toBe(403);
+  console.log(JSON.stringify({ gate: 'operator-qualification-check', taskId, status: task.status,
+    providerDispatchAuthorized: false, ownerConfirmations: 0 }));
+});
+
 async function composeGoal(page: Page, goal = 'Learn SQL') {
   await page.locator('#operator-composer').fill(goal);
   await page.getByRole('checkbox').check();
@@ -66,6 +113,47 @@ async function archiveCreatedPlan(page: Page, sourceTaskId: string) {
   expect(confirmed.status()).toBe(202);
   await waitForOperatorTask(page, archiveTaskId, ['COMPLETED']);
 }
+
+test('G3 live Operator admission is idempotent and reaches a persisted checkpoint', async ({ page }) => {
+  test.skip(process.env.E2E_G3_OPERATOR_LIVE !== 'true', 'One bounded real-provider Operator request; no confirmation or owner write.');
+  test.setTimeout(180_000);
+  let taskId: string | undefined;
+  try {
+    await login(page);
+    const capabilitiesResponse = await page.request.get('/api/learning-operator/capabilities');
+    expect(capabilitiesResponse.status()).toBe(200);
+    const capabilities = (await capabilitiesResponse.json()).data;
+    expect(capabilities.providerEnabled).toBe(true);
+    expect(capabilities.provider).toBe('gemini');
+    const request = { requestId: randomUUID(), kind: 'GOAL_TO_SKILLS',
+      goal: 'I am new to programming. Help me choose a first skill to study.',
+      consent: { accepted: true, termsVersion: capabilities.termsVersion, profileVersion: capabilities.profileVersion } };
+    const started = await page.request.post('/api/learning-operator/tasks', { headers: { Origin: origin }, data: request });
+    expect(started.status()).toBe(202);
+    taskId = (await started.json()).data.taskId as string;
+    const duplicate = await page.request.post('/api/learning-operator/tasks', { headers: { Origin: origin }, data: request });
+    expect(duplicate.status()).toBe(202);
+    expect((await duplicate.json()).data.taskId).toBe(taskId);
+    const task = await waitForOperatorTask(page, taskId, ['WAITING_INPUT', 'WAITING_CONFIRMATION', 'PARTIAL', 'FAILED'], 120_000);
+    console.log(JSON.stringify({ evidence: 'G3_OPERATOR_LIVE', taskId, status: task.status,
+      executionMode: task.executionMode, decisions: task.counters?.decisions, tools: task.counters?.tools }));
+    expect(task.status).toMatch(/^(WAITING_INPUT|WAITING_CONFIRMATION)$/u);
+    expect(task.executionMode).toBe('OPERATOR');
+    expect(task.counters.decisions + task.counters.tools).toBeGreaterThan(0);
+  } finally {
+    if (taskId) {
+      const current = await page.request.get(`/api/learning-operator/tasks/${encodeURIComponent(taskId)}`);
+      if (current.ok()) {
+        const task = (await current.json()).data;
+        if (['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)) {
+          await page.request.post(`/api/learning-operator/tasks/${encodeURIComponent(taskId)}/cancel`, {
+            headers: { Origin: origin }, data: { requestId: randomUUID(), expectedTaskRevision: task.revision },
+          });
+        }
+      }
+    }
+  }
+});
 
 test('proposal correction to confirmed roadmap uses owner readback and preserves the task receipt', async ({ page, browser }) => {
   const taskCandidate = randomUUID();
@@ -783,6 +871,136 @@ test('a recorded unavailable turn can resume from the same chat without recreati
   } finally {
     await page.unroute('**/api/learning-operator/tasks/**');
   }
+});
+
+for (const full of [true, false]) {
+  for (const start of [true, false]) {
+  for (const outcome of ['accepted', 'edited', 'failure'] as const) {
+    test(`stabilization synthetic ACK ${start ? 'start' : 'message'} ${full ? 'full' : 'compact'} ${outcome} preserves draft binding`, async ({ page }) => {
+      test.setTimeout(45_000);
+      const runtimeErrors: string[] = [];
+      page.on('pageerror', error => runtimeErrors.push(error.message));
+      page.on('console', message => {
+        if (message.type() === 'error' && /hydration failed|hydrated but some attributes/i.test(message.text())) runtimeErrors.push(message.text());
+      });
+      const taskId = randomUUID();
+      let posts = 0;
+      const requestIds: string[] = [];
+      let release!: () => void;
+      const released = new Promise<void>(resolve => { release = resolve; });
+      const unexpected: string[] = [];
+      const view = { taskId, revision: 1, kind: 'GOAL_TO_SKILLS', status: 'WAITING_INPUT', executionMode: 'OPERATOR',
+        reviewedGoal: 'Synthetic ACK fixture', question: 'Which skill?', messages: [],
+        budget: { reservedUsdMicros: '0', actualUsdMicros: '0' }, counters: { decisions: 1, tools: 0 }, toolTrace: [] };
+      await page.route('**/api/**', async route => {
+        if (['GET', 'HEAD'].includes(route.request().method())) return route.continue();
+        unexpected.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
+        await route.abort();
+      });
+      await page.route('**/api/learning-operator/**', async route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (request.method() === 'GET') {
+          if (path.endsWith('/capabilities')) {
+            await route.fulfill({ json: { success: true, code: 200, message: 'Synthetic capabilities', trace_id: 'synthetic-ack', data: { enabled: true, providerEnabled: true,
+              allowApply: false, provider: 'gemini', termsVersion: 'synthetic', profileVersion: 'synthetic', bounds: {} } } });
+          } else await route.fulfill({ json: { success: true, code: 200, message: 'Synthetic task', trace_id: 'synthetic-ack', data: view } });
+          return;
+        }
+        if (path === (start ? '/api/learning-operator/tasks' : `/api/learning-operator/tasks/${taskId}/messages`) && request.method() === 'POST') {
+          posts++;
+          requestIds.push(request.postDataJSON().requestId);
+          expect(start ? request.postDataJSON().goal : request.postDataJSON().text).toBe('Learn SQL');
+          await released;
+          const failed = outcome === 'failure' && posts === 1;
+          await route.fulfill({ status: failed ? 503 : 202, json: {
+            success: !failed, code: failed ? 503 : 202,
+            message: 'Synthetic response', data: failed ? null : full ? view : { taskId, revision: 1, status: 'QUEUED' },
+          } });
+          return;
+        }
+        unexpected.push(`${request.method()} ${path}`);
+        await route.abort();
+      });
+      try {
+        await login(page);
+        await page.goto(start ? '/my-roadmaps/operator?view=tasks' : `/my-roadmaps/operator?task=${taskId}`);
+        const composer = page.locator(start ? '#operator-composer' : '#operator-message');
+        await composer.fill('Learn SQL');
+        if (start) await page.getByRole('checkbox').check();
+        if (start) await composer.locator('xpath=ancestor::form').locator('button[type="submit"]').click();
+        else await composer.press('Enter');
+        await expect.poll(() => posts).toBe(1);
+        if (outcome === 'edited') await composer.fill('New draft');
+        release();
+        await expect(page.locator(outcome === 'failure' && start ? '#operator-composer' : '#operator-message'))
+          .toHaveValue(outcome === 'accepted' ? '' : outcome === 'edited' ? 'New draft' : 'Learn SQL');
+        expect(posts).toBe(1);
+        if (outcome === 'failure') {
+          await composer.fill('New draft after failure');
+          await page.getByRole('button', { name: 'Thử lại cùng yêu cầu', exact: true }).click();
+          await expect.poll(() => posts).toBe(2);
+          expect(requestIds[1]).toBe(requestIds[0]);
+          await expect(page.locator('#operator-message')).toHaveValue('New draft after failure');
+        }
+        expect(unexpected).toEqual([]);
+        await page.reload();
+        await expect(page.locator('#operator-message')).toBeVisible();
+        expect(runtimeErrors).toEqual([]);
+      } finally { release(); }
+    });
+  }
+  }
+}
+
+test('stabilization synthetic UNKNOWN recovery retains the original task without offering replacement', async ({ page }) => {
+  const taskId = randomUUID();
+  const recoveryRequests: Array<{ path: string; body: any }> = [];
+  const unexpected: string[] = [];
+  const view = { taskId, revision: 1, kind: 'GOAL_TO_SKILLS', status: 'UNKNOWN', executionMode: 'OPERATOR',
+    reviewedGoal: 'Synthetic uncertain cancellation', messages: [], outcome: { reason: 'UNKNOWN_OUTCOME' },
+    budget: { reservedUsdMicros: '4', actualUsdMicros: '0' }, counters: { decisions: 1, tools: 0 }, toolTrace: [] };
+  await login(page);
+  const ownedRead = await page.request.get('/api/my-roadmaps?status=ACTIVE&page=1&pageSize=1');
+  expect(ownedRead.status()).toBe(200);
+  expect(Array.isArray((await ownedRead.json()).data.entries)).toBe(true);
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    if (['GET', 'HEAD'].includes(request.method())) return route.continue();
+    unexpected.push(`${request.method()} ${new URL(request.url()).pathname}`);
+    await route.abort();
+  });
+  await page.route('**/api/learning-operator/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'GET') {
+      const data = path.endsWith('/capabilities')
+        ? { enabled: true, providerEnabled: true, allowApply: false, provider: 'gemini', termsVersion: 'synthetic', profileVersion: 'synthetic', bounds: {} }
+        : view;
+      return route.fulfill({ json: { success: true, code: 200, message: 'Synthetic UI projection', data, trace_id: 'synthetic-unknown' } });
+    }
+    if (request.method() === 'POST' && path === `/api/learning-operator/tasks/${taskId}/recover`) {
+      recoveryRequests.push({ path, body: request.postDataJSON() });
+      view.revision++;
+      return route.fulfill({ status: 202, json: { success: true, code: 202, message: 'Synthetic unresolved lookup', data: view, trace_id: 'synthetic-unknown' } });
+    }
+    unexpected.push(`${request.method()} ${path}`);
+    return route.abort();
+  });
+  await page.goto(`/my-roadmaps/operator?task=${taskId}`);
+  await expect(page.getByRole('status').filter({ hasText: /^Chưa xác định kết quả$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Bắt đầu yêu cầu mới', exact: true })).toHaveCount(0);
+  await expect(page.locator('.animate-ping, .motion-safe\\:animate-ping')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Kiểm tra lại kết quả', exact: true }).click();
+  await expect.poll(() => recoveryRequests.length).toBe(1);
+  expect(recoveryRequests[0]?.body).toMatchObject({ expectedTaskRevision: 1 });
+  expect(recoveryRequests[0]?.body.requestId).toMatch(/^[0-9a-f-]{36}$/i);
+  await expect(page.getByRole('status').filter({ hasText: /^Chưa xác định kết quả$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Tiếp tục yêu cầu an toàn', exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('status').filter({ hasText: /^Chưa xác định kết quả$/ })).toBeVisible();
+  expect(recoveryRequests).toHaveLength(1);
+  expect(unexpected).toEqual([]);
 });
 
 test('chat preserves a draft while the current turn is running and waits for admission', async ({ page }) => {

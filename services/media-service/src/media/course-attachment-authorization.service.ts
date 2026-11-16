@@ -166,6 +166,18 @@ export class CourseAttachmentAuthorizationService {
     return { allowed: true };
   }
 
+  async authorizeCreatorPathUpload(actorId: string, pathId: string, traceId: string): Promise<AttachmentDecision> {
+    const result = await this.fetchInternal<{ id: string; creatorId: string }>(
+      `/internal/creator-learning-paths/${encodeURIComponent(pathId)}/thumbnail-upload-authorization?creatorId=${encodeURIComponent(actorId)}`,
+      traceId,
+    );
+    if (!result.ok) return result.decision;
+    if (result.data.id !== pathId || result.data.creatorId !== actorId) {
+      return { allowed: false, status: 503, message: 'Creator Path authorization data is invalid' };
+    }
+    return { allowed: true };
+  }
+
   private async fetchInternal<T>(path: string, traceId: string): Promise<
     | { ok: true; data: T }
     | { ok: false; decision: AttachmentDecision }
@@ -199,6 +211,13 @@ export class CourseAttachmentAuthorizationService {
         const expectedId = decodeURIComponent(path.split('/').at(-1) || '');
         if (!isCourseInfo(response.data, expectedId)) {
           return { ok: false, decision: { allowed: false, status: 503, message: 'Course authorization data is invalid' } };
+        }
+      }
+      if (/^\/internal\/creator-learning-paths\/[^/]+\/thumbnail-upload-authorization\?creatorId=/.test(path)) {
+        const expectedId = decodeURIComponent(path.split('/')[3] || '');
+        const value = response.data as { id?: unknown; creatorId?: unknown };
+        if (value.id !== expectedId || typeof value.creatorId !== 'string' || !value.creatorId) {
+          return { ok: false, decision: { allowed: false, status: 503, message: 'Creator Path authorization data is invalid' } };
         }
       }
       if (/^\/internal\/media-assets\/[^/]+\/course-versions$/.test(path)) {

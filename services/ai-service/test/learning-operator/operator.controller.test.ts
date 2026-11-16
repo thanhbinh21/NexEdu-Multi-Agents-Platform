@@ -4,6 +4,22 @@ import { AgentRuntimeError } from '../../src/agent-core/agent-runtime.error.js';
 import * as taskViews from '../../src/learning-operator/operator-task-view.js';
 
 describe('OperatorController (AI Service)', () => {
+  it.each([
+    ['UNKNOWN', 'Yêu cầu dừng đã ghi nhận; kết quả thao tác đang được đối soát.'],
+    ['PARTIAL', 'Yêu cầu dừng đã được ghi nhận. Hãy kiểm tra kết quả thao tác.'],
+    ['COMPLETED', 'Yêu cầu dừng đã được ghi nhận. Hãy kiểm tra kết quả thao tác.'],
+    ['CANCELLED', 'Đã hủy tác vụ Operator.'],
+  ])('reports cancellation truthfully for %s', async (status, message) => {
+    const task = { id: '11111111-1111-4111-8111-111111111111', status };
+    const tasks = { control: vi.fn(async () => task) };
+    const controller = new OperatorController({} as any, tasks as any, {} as any);
+    vi.spyOn(controller as any, 'project').mockResolvedValue(task);
+    const response = await controller.cancel(task.id, { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner',
+      'x-trace-id': 'trace-1' } } as any, { input: { requestId: '22222222-2222-4222-8222-222222222222' } });
+
+    expect(response).toMatchObject({ data: { status }, message });
+  });
+
   it('exposes composed cancellation binding only when the actor-owned parent journal names this exact child', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const parentTurnId = '22222222-2222-4222-8222-222222222222';

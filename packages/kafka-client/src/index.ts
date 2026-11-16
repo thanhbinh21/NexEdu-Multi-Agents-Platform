@@ -1,10 +1,12 @@
-import { Kafka, Producer, Consumer, Partitioners, EachMessagePayload, ConfigResourceTypes, logLevel } from 'kafkajs';
+import KafkaJS from 'kafkajs';
+import type { Producer, Consumer, EachMessagePayload } from 'kafkajs';
 import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
 import { context, metrics, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context } from '@opentelemetry/api';
 
 // ─── Kafka client (shared) ────────────────────────────────────────────────────
 
+const { Kafka, Partitioners, ConfigResourceTypes, logLevel } = KafkaJS;
 const kafka = new Kafka({
   clientId: process.env.KAFKA_CLIENT_ID || 'lms-platform',
   brokers: (process.env.KAFKA_BROKER || 'localhost:9092').split(',').map((b) => b.trim()),
@@ -121,6 +123,7 @@ export const AI_BACKGROUND_TOPICS = {
   RETRY_30S: 'ai.background.jobs.v2.retry-30s',
   RETRY_30S_2: 'ai.background.jobs.v2.retry-30s-2',
   DEAD_LETTER: 'ai.background.jobs.v2.dlq',
+  QUARANTINE: 'ai.background.jobs.v2.quarantine',
 } as const;
 const AI_BACKGROUND_TOPIC_NAMES = Object.values(AI_BACKGROUND_TOPICS);
 const AI_BACKGROUND_RETENTION_MS = '604800000';

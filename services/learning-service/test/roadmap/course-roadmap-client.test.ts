@@ -6,7 +6,7 @@ import {
   getPublicRoadmapCatalog,
   getPublicRoadmapItem,
   invalidateRoadmapCatalogSnapshotCache,
-} from '../../src/modules/roadmap-knowledge/course-roadmap-client.js';
+} from '../../src/modules/roadmap-knowledge/clients/course-roadmap-client.js';
 
 describe('course-roadmap-client', () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });

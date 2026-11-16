@@ -116,7 +116,9 @@ Thumbs.db
 /docs/evidence/agent1/**/checkpoint-*.jsonl
 /docs/evidence/agent1/**/stopped-services.json
 /docs/ai-agent/evidence
-/docs/research
+# Keep research local except reviewed SSRC documentation (no raw artifacts).
+/docs/research/*
+
 /tasks/
 !/tasks/
 /tasks/*

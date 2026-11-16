@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyLocalEnvDefaults, canConsumeAiJobs, canDispatchAiJobs, canRunAiInlinePumps,
-  resolveAiProcessRole, resolveAiServiceConfig } from '../src/config.js';
+  applyProviderDispatchForRole, resolveAiProcessRole, resolveAiServiceConfig } from '../src/config.js';
 
 const databaseUrl = (host: string) => `postgresql://user:password@${host}/neondb?sslmode=require&schema=public`;
 
@@ -22,6 +22,17 @@ describe('AI service runtime configuration', () => {
     const env: NodeJS.ProcessEnv = { AI_PROCESS_ROLE: 'worker', AI_PROVIDER_DISPATCH_ENABLED: 'false' };
     applyLocalEnvDefaults('AI_PROCESS_ROLE=combined\nAI_PROVIDER_DISPATCH_ENABLED=true\nLOCAL_DEFAULT=loaded', env);
     expect(env).toEqual({ AI_PROCESS_ROLE: 'worker', AI_PROVIDER_DISPATCH_ENABLED: 'false', LOCAL_DEFAULT: 'loaded' });
+  });
+
+  it('preserves an explicit provider dispatch stop for API and workers while fencing dispatchers off', () => {
+    for (const role of ['api', 'worker'] as const) {
+      const env: NodeJS.ProcessEnv = { AI_PROVIDER_DISPATCH_ENABLED: 'false' };
+      applyProviderDispatchForRole(role, env);
+      expect(env.AI_PROVIDER_DISPATCH_ENABLED).toBe('false');
+    }
+    const dispatcherEnv: NodeJS.ProcessEnv = { AI_PROVIDER_DISPATCH_ENABLED: 'true' };
+    applyProviderDispatchForRole('dispatcher', dispatcherEnv);
+    expect(dispatcherEnv.AI_PROVIDER_DISPATCH_ENABLED).toBe('false');
   });
 
   it('requires owner-specific URLs and refuses generic database fallback', () => {

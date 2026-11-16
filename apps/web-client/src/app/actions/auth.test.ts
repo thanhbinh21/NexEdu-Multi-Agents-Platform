@@ -31,6 +31,7 @@ import {
   getAuthSecurityHistoryAction,
   getAuthSessionsAction,
   logoutAction,
+  loginAction,
   registerAction,
   revokeAuthSessionAction,
   revokeAllAuthSessionsAction,
@@ -39,6 +40,7 @@ import {
   restoreSessionAction,
   verifyAccountEmailAction,
   verifyRegistrationEmailAction,
+  validateCreatorInvitationAction,
 } from './auth';
 import { callApi } from '@/lib/server/api-client';
 
@@ -48,6 +50,14 @@ describe('logout recovery', () => {
     vi.clearAllMocks();
     callApiMock.mockReset();
     session.values.clear();
+  });
+
+  it('reports an unavailable sign-in without blaming credentials or exposing backend diagnostics', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ success: false, code: 500,
+      message: 'Prisma private-database-detail', data: null }, { status: 500 })));
+    const result = await loginAction({ email: 'learner@example.test', password: 'test-password', rememberMe: false });
+    expect(result).toEqual({ success: false, code: 500, message: 'Không thể đăng nhập lúc này. Vui lòng thử lại.' });
+    expect(session.set).not.toHaveBeenCalled();
   });
 
   it('clears the browser session when the Auth owner cannot be reached', async () => {
@@ -174,6 +184,137 @@ describe('verified session restore', () => {
     expect(session.values.get('authRegistration')).toBe('server-only-ticket');
     const ticketCookie = session.set.mock.calls.find(([name, value]) => name === 'authRegistration' && value === 'server-only-ticket');
     expect(ticketCookie?.[2]).toMatchObject({ httpOnly: true, sameSite: 'lax' });
+  });
+
+  it('validates a Creator invitation with the OTP and keeps its registration ticket HttpOnly', async () => {
+    const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true,
+      code: 200,
+      data: {
+        email: 'creator@example.test',
+        challengeTicket: 'server-only-creator-registration-ticket-1234567890',
+        expiresAt,
+      },
+    }), { status: 200 })));
+
+    const result = await validateCreatorInvitationAction(
+      'A'.repeat(64),
+      '001234',
+    );
+
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]?.body as string)).toEqual({
+      code: 'a'.repeat(64), otp: '001234',
+    });
+    expect(result).toMatchObject({ success: true, data: { email: 'creator@example.test', expiresAt } });
+    expect(result).not.toHaveProperty('challengeTicket');
+    expect(session.values.get('authRegistration')).toBe('server-only-creator-registration-ticket-1234567890');
+    const ticketOptions = session.set.mock.calls.find(([name, value]) => name === 'authRegistration' && value === 'server-only-creator-registration-ticket-1234567890')?.[2];
+    expect(ticketOptions).toMatchObject({ httpOnly: true, sameSite: 'lax' });
+    expect(ticketOptions?.maxAge).toBeGreaterThan(0);
+    expect(ticketOptions?.maxAge).toBeLessThanOrEqual(15 * 60);
+  });
+
+  it('registers a Creator directly into an authenticated session and clears the invitation ticket', async () => {
+    const accessPayload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
+    session.values.set('authRegistration', 'server-only-creator-ticket');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true,
+      code: 200,
+      data: {
+        user: { id: 'creator-1', email: 'creator@example.test', name: 'Example Creator', role: 'CREATOR' },
+        accessToken: `header.${accessPayload}.signature`,
+        refreshToken: 'server-only-refresh-token',
+        session: { persistence: 'session', expiresAt: new Date(Date.now() + 86_400_000).toISOString() },
+      },
+    }), { status: 200 })));
+
+    const result = await registerAction({
+      name: 'Example Creator', email: 'creator@example.test', password: 'long-enough-password',
+      confirmPassword: 'long-enough-password', accountType: 'CREATOR',
+    });
+
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]?.body as string)).toMatchObject({
+      accountType: 'CREATOR', creatorInvitationTicket: 'server-only-creator-ticket',
+    });
+    expect(result).toMatchObject({ success: true, code: 200, user: { id: 'creator-1', role: 'CREATOR' } });
+    expect(result).not.toHaveProperty('verificationRequired');
+    expect(session.values.get('accessToken')).toBe(`header.${accessPayload}.signature`);
+    expect(session.values.has('authRegistration')).toBe(false);
+  });
+
+  it('maps an expired Creator ticket to recovery guidance without exposing backend text', async () => {
+    session.values.set('authRegistration', 'expired-creator-ticket');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: false,
+      code: 403,
+      message: 'private auth-service implementation detail',
+      data: { reason: 'VERIFICATION_INVALID_OR_EXPIRED' },
+    }), { status: 403 })));
+
+    const result = await registerAction({
+      name: 'Example Creator', email: 'creator@example.test', password: 'long-enough-password',
+      confirmPassword: 'long-enough-password', accountType: 'CREATOR',
+    });
+
+    expect(result).toMatchObject({ success: false, code: 403 });
+    expect(result.message).toMatch(/hết hạn|cấp lại/i);
+    expect(result.message).not.toContain('private auth-service');
+    expect(session.values.has('authRegistration')).toBe(false);
+  });
+
+  it('does not accept a pending 202 response for Creator registration', async () => {
+    session.values.set('authRegistration', 'server-only-creator-ticket');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true,
+      code: 202,
+      data: {
+        verificationRequired: true,
+        challengeTicket: 'server-only-creator-ticket',
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        resendAvailableAt: new Date(Date.now() + 30_000).toISOString(),
+      },
+    }), { status: 202 })));
+
+    const result = await registerAction({
+      name: 'Example Creator', email: 'creator@example.test', password: 'long-enough-password',
+      confirmPassword: 'long-enough-password', accountType: 'CREATOR',
+    });
+
+    expect(result).toMatchObject({ success: false, code: 202 });
+    expect(result).not.toHaveProperty('verificationRequired');
+    expect(session.values.has('accessToken')).toBe(false);
+    expect(session.values.get('authRegistration')).toBe('server-only-creator-ticket');
+  });
+
+  it('treats Creator invitation service failures as retryable without exposing backend text', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: false,
+      code: 503,
+      message: 'private gateway or provider diagnostic',
+      data: { reason: 'SERVICE_UNAVAILABLE' },
+    }), { status: 503 })));
+
+    const result = await validateCreatorInvitationAction('a'.repeat(64), '012345');
+
+    expect(result).toMatchObject({ success: false, code: 503 });
+    expect(result.message).toMatch(/thử lại sau/i);
+    expect(result.message).not.toContain('private gateway');
+  });
+
+  it('keeps Auth invalid-invitation responses at HTTP 400 and maps their reason safely', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: false,
+      code: 400,
+      message: 'private Auth implementation detail',
+      data: { reason: 'VERIFICATION_INVALID_OR_EXPIRED' },
+    }), { status: 400 })));
+
+    const result = await validateCreatorInvitationAction('a'.repeat(64), '001234');
+
+    expect(result).toMatchObject({ success: false, code: 400 });
+    expect(result.message).toMatch(/không hợp lệ hoặc đã hết hạn/i);
+    expect(result.message).not.toContain('private Auth');
   });
 
   it('verifies with the HttpOnly ticket and keeps leading zeroes in the OTP', async () => {

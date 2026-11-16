@@ -10,6 +10,7 @@ import type { Prisma } from '../../../src/generated/prisma/index.js';
 
 function fixtureStore(tx: Prisma.TransactionClient, id: string) {
   return { $transaction: (work: (client: Prisma.TransactionClient) => Promise<unknown>) => work(tx),
+    aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', backgroundTransportLane: 'KAFKA' })) },
     aiJobQuarantine: tx.aiJobQuarantine, learningOperatorTask: tx.learningOperatorTask, learningCompanionTurn: tx.learningCompanionTurn,
     aiAgentJobOutbox: { ...tx.aiAgentJobOutbox,
       findMany: (args: Prisma.AiAgentJobOutboxFindManyArgs) => tx.aiAgentJobOutbox.findMany({

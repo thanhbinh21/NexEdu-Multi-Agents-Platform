@@ -8,7 +8,7 @@ import { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
 import { OperatorTaskService } from '../operator-task.service.js';
 import { RemoteOperatorWriteBoundary } from '../remote-operator-write.boundary.js';
 import { completeOwnerReconcile, failOwnerReconcile, ownerReconcileDedupeKey, retryOwnerReconcile } from './agent-job-outbox.js';
-import { canConsumeAiJobs, canDispatchAiJobs, resolveAiProcessRole } from '../../process-role.js';
+import { canConsumeAiJobs, canDispatchAiJobs, isAiQualificationRuntime, resolveAiProcessRole } from '../../process-role.js';
 
 const POLL_INTERVAL_MS = 5_000;
 const PUBLISH_LEASE_MS = 30_000;
@@ -32,6 +32,7 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    if (isAiQualificationRuntime()) return;
     const role = resolveAiProcessRole();
     if (!canDispatchAiJobs(role) && !canConsumeAiJobs(role)) return;
     if (!process.env.KAFKA_BROKER) throw new Error('AI_AGENT_OUTBOX_KAFKA_REQUIRED');
@@ -71,10 +72,12 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
     if (this.consumerConnecting) return this.consumerConnecting;
     this.consumerConnecting = (async () => {
       await this.ensureProducer();
+      const producer = this.producer;
+      if (!producer) throw new Error('AI_AGENT_OUTBOX_PRODUCER_UNAVAILABLE');
       if (this.consumer) return;
       const consumer = await createConsumer('ai-agent-recovery-v1');
       this.consumer = consumer;
-      void consumeTopicRoutes(consumer, this.producer, {
+      void consumeTopicRoutes(consumer, producer, {
         routes: [TOPICS.AI_AGENT_JOBS, ...AI_AGENT_JOBS_RETRY.retryChain.map(step => step.topic)].map(topic => ({
           topic,
           consumerId: 'ai-agent-recovery-v1',

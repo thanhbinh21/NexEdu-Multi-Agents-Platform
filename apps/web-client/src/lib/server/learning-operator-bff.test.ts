@@ -15,6 +15,19 @@ const uuid = 'a65f9638-b8f5-4a4f-a6bb-cd888f5abda1';
 beforeEach(() => vi.clearAllMocks());
 
 describe('Learning Operator BFF boundary', () => {
+  it('allows bounded Owner control phases and propagates command cancellation', async () => {
+    const abort = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 202, message: 'Accepted', data: null, trace_id: '' });
+    const command = new NextRequest(`${origin}/api/learning-operator/tasks`, { signal: abort.signal });
+    await proxyOperator(command, '/learning/api/learning-operator/tasks', 'POST', {});
+    const signal = vi.mocked(callApi).mock.calls.at(-1)?.[1]?.signal;
+    expect(timeout).toHaveBeenCalledWith(45_000);
+    expect(signal?.aborted).toBe(false);
+    abort.abort();
+    expect(signal?.aborted).toBe(true);
+    timeout.mockRestore();
+  });
   it('validates task UUIDs and rejects malformed or non-strict command bodies', async () => {
     expect(validateOperatorTaskId(uuid)).toBe(true);
     expect(validateOperatorTaskId('task-1')).toBe(false);
@@ -36,7 +49,7 @@ describe('Learning Operator BFF boundary', () => {
     const upstream = { success: false, code: 429, message: 'Busy', data: { reason: 'BUSY' }, trace_id: 'trace' };
     vi.mocked(callApi).mockResolvedValue(upstream);
     const result = await proxyOperator(new NextRequest(`${origin}/api/learning-operator/tasks`, { headers: { 'x-expected-user-id': 'actor-1' } }), '/learning/api/learning-operator/tasks', 'POST', parsed.data);
-    expect(callApi).toHaveBeenCalledWith('/learning/api/learning-operator/tasks', { method: 'POST', body: JSON.stringify(parsed.data) }, true, undefined, 'actor-1');
+    expect(callApi).toHaveBeenCalledWith('/learning/api/learning-operator/tasks', { method: 'POST', body: JSON.stringify(parsed.data), signal: expect.any(AbortSignal) }, true, undefined, 'actor-1');
     expect(result.status).toBe(429);
     expect(result.headers.get('cache-control')).toBe('no-store, private');
     expect(await result.json()).toEqual(upstream);
@@ -66,7 +79,7 @@ describe('Learning Operator BFF boundary', () => {
     vi.mocked(callApi).mockResolvedValue(upstream);
     const body = { requestId: uuid, expectedTaskRevision: 2, text: 'Keep SQL and remove Python.' };
     const result = await sendOperatorMessage(request(JSON.stringify(body)), { params: Promise.resolve({ taskId: uuid }) });
-    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-operator/tasks/${uuid}/messages`, { method: 'POST', body: JSON.stringify(body) }, true, undefined, undefined);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-operator/tasks/${uuid}/messages`, { method: 'POST', body: JSON.stringify(body), signal: expect.any(AbortSignal) }, true, undefined, undefined);
     expect(result.status).toBe(202);
     expect(result.headers.get('cache-control')).toBe('no-store, private');
     expect(await result.json()).toEqual(upstream);
@@ -82,7 +95,7 @@ describe('Learning Operator BFF boundary', () => {
     vi.mocked(callApi).mockResolvedValue(upstream);
     const body = { requestId: uuid, expectedTaskRevision: 2 };
     const result = await recoverOperatorTask(request(JSON.stringify(body)), { params: Promise.resolve({ taskId: uuid }) });
-    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-operator/tasks/${uuid}/recover`, { method: 'POST', body: JSON.stringify(body) }, true, undefined, undefined);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-operator/tasks/${uuid}/recover`, { method: 'POST', body: JSON.stringify(body), signal: expect.any(AbortSignal) }, true, undefined, undefined);
     expect(result.status).toBe(202);
     expect(result.headers.get('cache-control')).toBe('no-store, private');
   });

@@ -3,7 +3,7 @@ import { createHash, createHmac } from 'node:crypto';
 
 const mocks = vi.hoisted(() => ({
   hash: vi.fn(),
-  axiosPost: vi.fn(),
+  fetchWithTimeout: vi.fn(),
   generateTokenPair: vi.fn(),
   setSession: vi.fn(),
   writeAuditLog: vi.fn(),
@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 const OTP_SECRET = 'development-test-secret-at-least-32-bytes';
 
 vi.mock('bcryptjs', () => ({ default: { hash: mocks.hash } }));
-vi.mock('axios', () => ({ default: { post: mocks.axiosPost } }));
+vi.mock('../../src/lib/http', () => ({ fetchWithTimeout: mocks.fetchWithTimeout }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@lms/db-prisma', () => ({ withRetry: (operation: () => unknown) => operation() }));
 vi.mock('../../src/lib/env', () => ({ getEnv: () => ({
@@ -41,6 +41,7 @@ function createPrismaMock() {
     user: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     authChallenge: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     creatorAccessRequest: { findUnique: vi.fn(), updateMany: vi.fn() },
+    instructorRequest: { findFirst: vi.fn(), findUnique: vi.fn() },
     creatorCredential: { create: vi.fn() },
     refreshToken: { create: vi.fn() },
     authSession: { create: vi.fn() },
@@ -96,7 +97,7 @@ describe('Email registration verification', () => {
     prisma.refreshToken.create.mockResolvedValue({ id: 'refresh-1' });
     prisma.authSession.create.mockResolvedValue({ id: 'session-1' });
     mocks.hash.mockResolvedValue('stored-hash');
-    mocks.axiosPost.mockResolvedValue({ status: 202, data: { data: { messageId: 'mail-1', simulated: false } } });
+    mocks.fetchWithTimeout.mockResolvedValue({ ok: true, status: 202, json: async () => ({ data: { messageId: 'mail-1', simulated: false } }) });
     mocks.generateTokenPair.mockReturnValue({ accessToken: 'access-token', refreshToken: 'refresh-token' });
     mocks.redisEval.mockResolvedValue([1, 1, 900, 86400]);
     mocks.redisSet.mockResolvedValue('OK');
@@ -265,19 +266,38 @@ describe('Email registration verification', () => {
     expect(prisma.authChallenge.create).not.toHaveBeenCalled();
   });
 
+  it('requires Admin reissue for a legacy invitation ticket that was never preverified by OTP', async () => {
+    const ticket = 'creator-invitation-ticket-with-enough-entropy-123456';
+    const challenge = challengeFor('000000', ticket);
+    challenge.email = 'creator@example.test';
+    challenge.otpHash = null;
+    challenge.payload = { accountType: 'CREATOR', stage: 'INVITATION_VALIDATED', accessRequestId: 'access-1', invitationVersion: 3 };
+    prisma.authChallenge.findUnique.mockResolvedValue(challenge);
+
+    await expect(service.register({
+      email: challenge.email, password: 'A-long-registration-password1!', name: 'Creator', accountType: 'CREATOR', creatorInvitationTicket: ticket,
+    }, 'trace-legacy-unverified-ticket')).rejects.toMatchObject({ status: 403 });
+
+    expect(prisma.creatorAccessRequest.findUnique).not.toHaveBeenCalled();
+    expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
   it('does not start Creator OTP registration when the invited email already has a NexEdu account', async () => {
     const invitationTicket = 'creator-invitation-ticket-with-enough-entropy-123456';
     const invitationChallenge = challengeFor('000000', invitationTicket);
     invitationChallenge.email = 'creator@example.test';
     invitationChallenge.otpHash = null;
     invitationChallenge.payload = {
-      accountType: 'CREATOR', stage: 'INVITATION_VALIDATED', accessRequestId: 'access-1', invitationVersion: 3,
+      accountType: 'CREATOR', stage: 'INVITATION_OTP_VERIFIED', accessRequestId: 'access-1', invitationVersion: 3,
     };
     prisma.authChallenge.findUnique.mockResolvedValue(invitationChallenge);
     prisma.creatorAccessRequest.findUnique.mockResolvedValue({
       id: 'access-1', email: 'creator@example.test', status: 'APPROVED', invitationVersion: 3,
-      invitationUsedAt: null, invitationExpiresAt: new Date(Date.now() + 60_000),
+      invitationOtpHash: null, invitationUsedAt: null, invitationExpiresAt: new Date(Date.now() + 60_000),
     });
+    prisma.instructorRequest.findFirst.mockResolvedValue({ id: 'application-1' });
+    prisma.instructorRequest.findUnique.mockResolvedValue({ email: 'creator@example.test', requestType: 'APPLICATION', status: 'approved' });
     prisma.user.findMany.mockResolvedValue([{ id: 'existing-user' }]);
 
     await expect(service.register({
@@ -289,42 +309,117 @@ describe('Email registration verification', () => {
     expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
     expect(prisma.authChallenge.create).not.toHaveBeenCalled();
     expect(prisma.user.create).not.toHaveBeenCalled();
-    expect(mocks.axiosPost).not.toHaveBeenCalled();
+    expect(mocks.fetchWithTimeout).not.toHaveBeenCalled();
   });
 
-  it('binds verified Creator account creation to the approved single-use invitation', async () => {
+  it('creates a Creator account and session from the OTP-preverified invitation ticket in one transaction', async () => {
     const invitationTicket = 'creator-invitation-ticket-with-enough-entropy-123456';
     const invitationChallenge = challengeFor('000000', invitationTicket);
+    invitationChallenge.email = 'creator@example.test';
     invitationChallenge.otpHash = null;
-    invitationChallenge.expiresAt = new Date(Date.now() + 14 * 60_000);
     invitationChallenge.payload = {
-      accountType: 'CREATOR', stage: 'INVITATION_VALIDATED', accessRequestId: 'access-1', invitationVersion: 3,
+      accountType: 'CREATOR', stage: 'INVITATION_OTP_VERIFIED', accessRequestId: 'access-1', invitationVersion: 3,
     };
     const request = {
-      id: 'access-1', email: 'learner@example.test', status: 'APPROVED', invitationVersion: 3,
+      id: 'access-1', email: 'creator@example.test', status: 'APPROVED', invitationVersion: 3,
+      invitationOtpHash: null, invitationUsedAt: null, invitationExpiresAt: new Date(Date.now() + 60_000), reviewedBy: 'admin-1', userId: null,
+    };
+    prisma.authChallenge.findUnique.mockResolvedValue(invitationChallenge);
+    prisma.creatorAccessRequest.findUnique.mockResolvedValue(request);
+    prisma.instructorRequest.findFirst.mockResolvedValue({ id: 'application-1' });
+    prisma.instructorRequest.findUnique.mockResolvedValue({ email: request.email, requestType: 'APPLICATION', status: 'approved' });
+    prisma.user.create.mockResolvedValue({
+      id: 'creator-user-1', email: request.email, name: 'Creator', username: 'creator', avatar: null, role: 'CREATOR',
+    });
+
+    const result = await service.register({
+      email: request.email, password: 'A-long-registration-password1!', name: 'Creator', accountType: 'CREATOR', creatorInvitationTicket: invitationTicket,
+    }, 'trace-creator-direct-register');
+
+    expect(result.code).toBe(200);
+    expect(result.data).toMatchObject({ user: { id: 'creator-user-1', role: 'CREATOR' }, session: { persistence: 'session' } });
+    expect(prisma.authChallenge.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: invitationChallenge.id, consumedAt: null, expiresAt: { gt: expect.any(Date) } }),
+      data: { consumedAt: expect.any(Date) },
+    }));
+    expect(prisma.creatorAccessRequest.updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: expect.objectContaining({ id: 'access-1', status: 'APPROVED', invitationVersion: 3, invitationUsedAt: null, userId: null }),
+      data: { invitationUsedAt: expect.any(Date) },
+    }));
+    expect(prisma.user.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ role: 'CREATOR', emailVerifiedAt: expect.any(Date) }) }));
+    expect(prisma.instructorRequest.findFirst).toHaveBeenCalledWith({
+      where: { email: { equals: request.email, mode: 'insensitive' }, requestType: 'APPLICATION', status: 'approved' },
+      select: { id: true },
+    });
+    expect(prisma.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(prisma.$executeRaw.mock.invocationCallOrder[0]);
+    expect(prisma.creatorCredential.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ userId: 'creator-user-1', status: 'ACTIVE' }) }));
+    expect(prisma.authSession.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ userId: 'creator-user-1', method: 'REGISTRATION_OTP' }) }));
+    expect(prisma.refreshToken.create).toHaveBeenCalled();
+    expect(mocks.fetchWithTimeout).not.toHaveBeenCalled();
+    expect(mocks.setSession).toHaveBeenCalledWith('creator-user-1', expect.any(Object), 24 * 60 * 60);
+  });
+
+  it('rejects a preverified ticket if its full Creator application is no longer approved', async () => {
+    const invitationTicket = 'creator-invitation-ticket-with-enough-entropy-123456';
+    const invitationChallenge = challengeFor('000000', invitationTicket);
+    invitationChallenge.email = 'creator@example.test';
+    invitationChallenge.otpHash = null;
+    invitationChallenge.payload = {
+      accountType: 'CREATOR', stage: 'INVITATION_OTP_VERIFIED', accessRequestId: 'access-1', invitationVersion: 3,
+    };
+    prisma.authChallenge.findUnique.mockResolvedValue(invitationChallenge);
+    prisma.instructorRequest.findFirst.mockResolvedValue({ id: 'application-1' });
+    prisma.instructorRequest.findUnique.mockResolvedValue({
+      email: 'creator@example.test', requestType: 'APPLICATION', status: 'rejected',
+    });
+
+    await expect(service.register({
+      email: 'creator@example.test', password: 'A-long-registration-password1!', name: 'Creator', accountType: 'CREATOR', creatorInvitationTicket: invitationTicket,
+    }, 'trace-creator-application-revoked')).rejects.toMatchObject({ status: 403 });
+
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    expect(prisma.creatorAccessRequest.findUnique).not.toHaveBeenCalled();
+    expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it('does not let email resend or OTP verification bypass an invitation ticket already preverified by Auth', async () => {
+    const ticket = 'creator-invitation-ticket-with-enough-entropy-123456';
+    const challenge = challengeFor('000000', ticket);
+    challenge.email = 'creator@example.test';
+    challenge.otpHash = null;
+    challenge.payload = {
+      accountType: 'CREATOR', stage: 'INVITATION_OTP_VERIFIED', accessRequestId: 'access-1', invitationVersion: 3,
+    };
+    challenge.createdAt = new Date(Date.now() - 61_000);
+    prisma.authChallenge.findUnique.mockResolvedValue(challenge);
+
+    await expect(service.resendEmail({ challengeTicket: ticket, traceId: 'trace-preverified-resend' })).rejects.toMatchObject({ status: 400 });
+    await expect(service.verifyEmail({ challengeTicket: ticket, code: '000000', traceId: 'trace-preverified-verify' })).rejects.toMatchObject({ status: 400 });
+
+    expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(mocks.fetchWithTimeout).not.toHaveBeenCalled();
+  });
+
+  it('keeps an already-dispatched Creator OTP challenge verifiable until its expiry', async () => {
+    const invitationTicket = 'creator-invitation-ticket-with-enough-entropy-123456';
+    const request = {
+      id: 'access-1', email: 'creator@example.test', status: 'APPROVED', invitationVersion: 3,
       invitationUsedAt: null, invitationExpiresAt: new Date(Date.now() + 60_000), reviewedBy: 'admin-1',
     };
     const verificationChallenge = {
-      ...invitationChallenge,
+      ...challengeFor('012345', invitationTicket),
+      email: request.email,
       codeVersion: 2,
       otpHash: createHmac('sha256', OTP_SECRET).update('REGISTER:challenge-1:2:012345').digest('hex'),
       payload: { passwordHash: 'stored-hash', name: 'Creator', accountType: 'CREATOR', accessRequestId: 'access-1', invitationVersion: 3, reviewedBy: 'admin-1' },
     };
-    prisma.authChallenge.findUnique.mockResolvedValueOnce(invitationChallenge).mockResolvedValue(verificationChallenge);
+    prisma.authChallenge.findUnique.mockResolvedValue(verificationChallenge);
     prisma.creatorAccessRequest.findUnique.mockResolvedValue(request);
     prisma.user.create.mockResolvedValue({
-      id: 'creator-user-1', email: 'learner@example.test', name: 'Creator', username: 'creator', avatar: null, role: 'CREATOR',
+      id: 'creator-user-1', email: request.email, name: 'Creator', username: 'creator', avatar: null, role: 'CREATOR',
     });
-
-    const pending = await service.register({
-      email: request.email, password: 'A-long-registration-password1!', name: 'Creator', accountType: 'CREATOR', creatorInvitationTicket: invitationTicket,
-    }, 'trace-creator-register');
-    expect(pending.code).toBe(202);
-    expect(prisma.authChallenge.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: invitationChallenge.id, codeVersion: 1 }),
-      data: expect.objectContaining({ codeVersion: 2, payload: expect.objectContaining({ accessRequestId: 'access-1' }) }),
-    }));
-    expect(prisma.authChallenge.create).not.toHaveBeenCalled();
 
     const verified = await service.verifyEmail({ challengeTicket: invitationTicket, code: '012345', traceId: 'trace-creator-verify' });
     expect(verified.data).toMatchObject({ user: { id: 'creator-user-1', role: 'CREATOR' } });
@@ -411,7 +506,7 @@ describe('Email registration verification', () => {
       purpose: 'REGISTER', traceId: 'trace-stale-email',
     });
 
-    expect(mocks.axiosPost).not.toHaveBeenCalled();
+    expect(mocks.fetchWithTimeout).not.toHaveBeenCalled();
   });
 
   it('invalidates only the rejected OTP version after a permanent mail rejection', async () => {
@@ -420,8 +515,8 @@ describe('Email registration verification', () => {
       consumedAt: null,
       expiresAt: new Date(Date.now() + 60_000),
     });
-    mocks.axiosPost.mockRejectedValueOnce({
-      response: { status: 503, data: { data: { reason: 'AUTH_EMAIL_REJECTED' } } },
+    mocks.fetchWithTimeout.mockResolvedValueOnce({
+      ok: false, status: 503, json: async () => ({ data: { reason: 'AUTH_EMAIL_REJECTED' } }),
     });
 
     await (service as any).sendVerificationEmail({

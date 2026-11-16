@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { isAiQualificationRuntime } from '../process-role.js';
 import { deleteGeminiFile, GEMINI_TEXT_TRANSCRIPTION_MODEL, MAX_TRANSCRIPTION_AUDIO_BYTES, transcribeGeminiCaptions, type Segment } from './transcription-provider.js';
 
 export type AiTranscriptionProfile = {
@@ -50,6 +51,7 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit() {
+    if (isAiQualificationRuntime()) return;
     this.cleanupTimer = setInterval(() => {
       void this.cleanupPendingFiles().catch(() => undefined);
       void this.expireStoredResults().catch(() => undefined);
@@ -64,6 +66,7 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
   getProfile(): AiTranscriptionProfile { return profile(); }
 
   async deleteProviderFile(name: string): Promise<boolean> {
+    if (isAiQualificationRuntime()) return false;
     const key = process.env.AI_TRANSCRIPTION_GEMINI_API_KEY;
     if (!key || !/^files\/[A-Za-z0-9_-]+$/.test(name)) return false;
     const deleted = await deleteGeminiFile(name, key);
@@ -74,6 +77,7 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
   async transcribe(input: { requestId: string; audioBase64: string; duration: number; language: 'vi' | 'en' | 'auto'; expectedModel: string }): Promise<{
     provider: 'gemini'; model: string; fullText: string; segments: Segment[];
   }> {
+    if (isAiQualificationRuntime()) throw new AiTranscriptionError('UNAVAILABLE', 503);
     const current = profile();
     if (!current.enabled || !current.model || !process.env.AI_TRANSCRIPTION_GEMINI_API_KEY) throw new AiTranscriptionError('UNAVAILABLE', 503);
     if (!/^[0-9a-f-]{36}$/iu.test(input.requestId) || input.expectedModel !== current.model

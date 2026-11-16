@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { PersonalPathError, PersonalPathService } from '../../src/modules/roadmap-knowledge/personal-path.service.js';
+import { PersonalPathError, PersonalPathService } from '../../src/modules/roadmap-knowledge/foundation/personal-path.service.js';
 import { getCatalogSelectionSnapshot, getCreatorResourceManifest, getGoalLearningPackVersionSnapshot } from '../../src/infrastructure/clients/course-client.js';
 
 vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCatalogSelectionSnapshot: vi.fn(), getCreatorResourceManifest: vi.fn(), getGoalLearningPackVersionSnapshot: vi.fn() }));

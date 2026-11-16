@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { verifyServiceAuthToken, serviceBodyHash, type ServiceAuthKey } from '@lms/nestjs-common';
-import { AiProviderClient } from '../../src/modules/agent-owner/ai-client.js';
+import { AiProviderClient } from '../../src/modules/agent-owner/clients/ai-client.js';
 
 const key: ServiceAuthKey = {
   keyId: 'learning-ai-test', issuer: 'learning-service', audience: 'ai-service', secret: 'test-service-auth-secret-0123456789abcdef',

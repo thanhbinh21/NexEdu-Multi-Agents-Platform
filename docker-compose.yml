@@ -139,7 +139,7 @@ volumes:
     name: olms-microservices_postgres-course-data
   kafka-kraft-data:
     external: true
-    name: nexedu_kafka-kraft-data
+    name: ${NEXEDU_KAFKA_DATA_VOLUME:-nexedu_kafka-kraft-data}
   grafana-settings:
 
 networks:

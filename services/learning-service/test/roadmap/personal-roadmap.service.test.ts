@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PersonalRoadmapService } from '../../src/modules/roadmap-knowledge/personal-roadmap.service.js';
-import * as catalogClient from '../../src/modules/roadmap-knowledge/course-roadmap-client.js';
-import { PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/personal-roadmap-command.js';
+import { PersonalRoadmapService } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap.service.js';
+import * as catalogClient from '../../src/modules/roadmap-knowledge/clients/course-roadmap-client.js';
+import { PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-command.js';
 import { careerCatalogFingerprint, publicRoadmapDataset } from '@lms/types';
 import { ROADMAP_DATASET } from '../../../../data/canonical/dataset.js';
 

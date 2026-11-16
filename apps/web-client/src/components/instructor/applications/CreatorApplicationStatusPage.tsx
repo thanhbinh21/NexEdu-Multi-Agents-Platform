@@ -148,7 +148,7 @@ export default function CreatorApplicationStatusPage() {
             <CardHeader><CardTitle>Bạn chưa đăng nhập</CardTitle><CardDescription>Hồ sơ được xét một lần. Nếu bạn dùng tài khoản Learner, tài khoản và lịch sử học sẽ được giữ nguyên; email Creator sẽ dùng để tạo tài khoản riêng sau khi được duyệt.</CardDescription></CardHeader>
             <CardContent className="flex flex-wrap gap-3">
               <Button asChild><Link href={withReturnIntent('/login', '/contribute')}>Đăng nhập để gửi hồ sơ</Link></Button>
-              <Button asChild variant="outline"><Link href="/creator/request-access">Chưa có tài khoản NexEdu</Link></Button>
+              <Button asChild variant="outline"><Link href={withReturnIntent('/register', '/contribute')}>Đăng ký Học viên để gửi hồ sơ</Link></Button>
             </CardContent>
           </Card>
         </div>

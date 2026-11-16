@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
-import { CompanionAttachmentAuthorizationController, CompanionController } from '../../src/modules/agent-owner/companion.controller.js';
-import { CompanionAttachmentClient } from '../../src/modules/agent-owner/companion-attachment.client.js';
-import { PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/personal-roadmap-command.js';
+import { CompanionAttachmentAuthorizationController, CompanionController } from '../../src/modules/agent-owner/companion/companion.controller.js';
+import { CompanionAttachmentClient } from '../../src/modules/agent-owner/clients/companion-attachment.client.js';
+import { PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-command.js';
 
 function harness(userRole = 'learner') {
   const companion = {
@@ -113,7 +113,7 @@ it('rejects client source text at the local context boundary', async () => {
 });
 
 it('preserves context resolver status and safe reason', async () => {
-  const {CompanionContextError} = await import('../../src/modules/agent-owner/companion-context.js');
+  const {CompanionContextError} = await import('../../src/modules/agent-owner/companion/companion-context.js');
   const {controller, req, res, read} = harness();
   (controller.companion as any).resolveContexts = vi.fn().mockRejectedValue(new CompanionContextError('INVALID_INPUT', 400));
   await controller.resolveContexts(req, res, {refs: [{kind: 'ITEM', id: 'item.test'}, {kind: 'ITEM', id: 'item.test'}]});

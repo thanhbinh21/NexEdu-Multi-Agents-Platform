@@ -55,7 +55,9 @@ function permitMember(permit: BackgroundWorkerPermit): string {
 }
 
 function valid(permit: BackgroundWorkerPermit, ttlMs?: number, maxSlots?: number): boolean {
-  return /^[0-9a-f-]{36}$/iu.test(permit.ownerId) && /^[0-9a-f-]{36}$/iu.test(permit.targetId)
+  return typeof permit.ownerId === 'string' && permit.ownerId.length > 0 && permit.ownerId.length <= 255
+    && permit.ownerId.trim() === permit.ownerId && !/[\u0000-\u001f\u007f-\u009f]/u.test(permit.ownerId)
+    && /^[0-9a-f-]{36}$/iu.test(permit.targetId)
     && Number.isSafeInteger(permit.leaseToken) && permit.leaseToken > 0
     && Number.isSafeInteger(permit.writerGeneration) && permit.writerGeneration > 0
     && (ttlMs === undefined || Number.isSafeInteger(ttlMs) && ttlMs > 0 && ttlMs <= 120_000)
