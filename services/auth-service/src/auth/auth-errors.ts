@@ -22,6 +22,7 @@ const messages: Record<AuthErrorReason, string> = {
   GOOGLE_OAUTH_UNAVAILABLE: 'Hiện chưa thể tiếp tục với Google. Bạn có thể dùng email hoặc thử lại sau.',
   SESSION_INVALID: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
   ACCOUNT_CHANGED: 'Tài khoản đã thay đổi. Vui lòng đăng nhập lại để tiếp tục.',
+  CREATOR_PROFILE_REQUIRED: 'Hãy mở hồ sơ Creator đầy đủ trong danh sách ứng viên để duyệt hoặc cấp lại lời mời.',
   AUTHENTICATION_REQUIRED: 'Vui lòng đăng nhập để tiếp tục.',
   PERMISSION_DENIED: 'Bạn không có quyền thực hiện thao tác này.',
   OAUTH_INVALID_OR_EXPIRED: 'Lượt xác thực Google không hợp lệ hoặc đã hết hạn. Hãy bắt đầu lại.',

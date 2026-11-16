@@ -227,15 +227,52 @@ export async function registerAction(data: RegisterInput): Promise<AuthResponse>
     };
     if (validated.accountType === 'CREATOR') {
       const creatorInvitationTicket = await readAuthCookie('authRegistration');
-      if (!creatorInvitationTicket) return { success: false, code: 401, message: 'Lời mời đã hết hạn. Hãy nhập lại email và mã mời.' };
+      if (!creatorInvitationTicket) return {
+        success: false, code: 401,
+        message: 'Lượt xác nhận đã hết hạn. Hãy liên hệ Admin để được cấp lại lời mời và mã xác minh mới rồi bắt đầu lại.',
+      };
       Object.assign(registerData, { creatorInvitationTicket });
     }
     const { response, result } = await publicAuthRequest('/register', 'POST', registerData);
+
+    if (validated.accountType === 'CREATOR') {
+      const accessToken = result.data?.accessToken;
+      const refreshToken = result.data?.refreshToken;
+      const session = normalizeSessionMetadata(result.data?.session);
+      const user = normalizeUserFromApi(result.data?.user);
+      if (response.status !== 200 || !response.ok || !result.success || typeof accessToken !== 'string'
+        || typeof refreshToken !== 'string' || !session || user?.role !== 'CREATOR') {
+        const reason = result.data?.reason;
+        const expiredTicket = reason === 'VERIFICATION_INVALID_OR_EXPIRED'
+          || reason === 'PERMISSION_DENIED'
+          || [401, 403, 410].includes(response.status);
+        if (expiredTicket) await clearTransientAuthCookie('authRegistration');
+
+        let message = 'Chưa thể tạo tài khoản Creator lúc này. Vui lòng thử lại sau.';
+        if (reason === 'EMAIL_ALREADY_REGISTERED') {
+          message = mapAuthErrorReason(reason, 'Email này đã có tài khoản. Hãy đăng nhập hoặc khôi phục mật khẩu.');
+        } else if (reason === 'RATE_LIMITED') {
+          message = mapAuthErrorReason(reason, 'Bạn đã thử quá nhiều lần. Vui lòng chờ một lát rồi thử lại.');
+        } else if (expiredTicket) {
+          message = 'Lượt xác nhận đã hết hạn hoặc đã được sử dụng. Hãy liên hệ Admin để được cấp lại lời mời và mã xác minh mới rồi bắt đầu lại.';
+        }
+        return { success: false, code: response.status === 200 ? 502 : response.status, message };
+      }
+
+      await writeAuthSessionCookies({ accessToken, refreshToken, session });
+      await clearTransientAuthCookie('authRegistration');
+      return authSessionResponse(result, accessToken);
+    }
+
     const pending = result.data;
     if (response.status !== 202 || !result.success || pending?.verificationRequired !== true
       || typeof pending.challengeTicket !== 'string' || typeof pending.expiresAt !== 'string'
       || typeof pending.resendAvailableAt !== 'string') {
-      return { success: false, code: response.status, message: result.message || 'Không thể bắt đầu đăng ký. Vui lòng thử lại.' };
+      return {
+        success: false,
+        code: response.status,
+        message: mapAuthErrorReason(result.data?.reason, 'Không thể bắt đầu đăng ký. Vui lòng thử lại.'),
+      };
     }
 
     await writeTransientAuthCookie('authRegistration', pending.challengeTicket, pending.expiresAt);
@@ -271,23 +308,54 @@ export async function submitCreatorAccessRequestAction(email: string): Promise<A
   }
 }
 
-export async function validateCreatorInvitationAction(email: string, code: string): Promise<ActionResponse<{ email: string; expiresAt: string }>> {
+export async function validateCreatorInvitationAction(code: string, otp: string): Promise<ActionResponse<{ email: string; expiresAt: string }>> {
   try {
     await assertSameOriginRequest();
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(normalizedEmail) || !/^[a-f0-9]{64}$/i.test(code)) {
-      return { success: false, code: 400, message: 'Email hoặc mã mời không hợp lệ.' };
+    if (!/^[a-f0-9]{64}$/i.test(code) || !/^\d{6}$/.test(otp)) {
+      return { success: false, code: 400, message: 'Nhập mã mời gồm 64 ký tự và mã xác minh gồm 6 chữ số.' };
     }
-    const { response, result } = await publicAuthRequest('/creator/invitations/validate', 'POST', { email: normalizedEmail, code });
+    const normalizedCode = code.toLowerCase();
+    const { response, result } = await publicAuthRequest('/creator/invitations/validate', 'POST', { code: normalizedCode, otp });
     const challengeTicket = result.data?.challengeTicket;
+    const returnedEmail = result.data?.email;
     const expiresAt = result.data?.expiresAt;
-    if (!response.ok || !result.success || typeof challengeTicket !== 'string' || typeof expiresAt !== 'string') {
-      return failure(response, result, 'Lời mời không hợp lệ hoặc đã hết hạn.');
+    if (response.status !== 200 || !response.ok || !result.success) {
+      if (result.data?.reason === 'EMAIL_ALREADY_REGISTERED') {
+        return failure(response, { ...result, message: mapAuthErrorReason(result.data.reason, 'Email này đã có tài khoản. Hãy đăng nhập hoặc khôi phục mật khẩu.') }, 'Email này đã có tài khoản.');
+      }
+      if (result.data?.reason === 'RATE_LIMITED') {
+        return { success: false, code: response.status, message: mapAuthErrorReason(result.data.reason, 'Bạn đã thử quá nhiều lần. Vui lòng chờ một lát rồi thử lại.') };
+      }
+      if (response.status >= 500) {
+        return { success: false, code: response.status, message: 'Chưa thể xác nhận lời mời lúc này. Hãy thử lại sau.' };
+      }
+      if (result.data?.reason !== 'VERIFICATION_INVALID_OR_EXPIRED'
+        && ![400, 401, 403, 410].includes(response.status)) {
+        return { success: false, code: response.status, message: 'Chưa thể xác nhận lời mời lúc này. Hãy thử lại sau.' };
+      }
+      return {
+        success: false,
+        code: response.status,
+        message: 'Mã mời hoặc mã xác minh không hợp lệ hoặc đã hết hạn. Hãy kiểm tra email mới nhất; nếu mã xác minh đã dùng hoặc hết hạn, liên hệ Admin để được cấp lại lời mời và mã mới.',
+      };
     }
-    await writeTransientAuthCookie('authRegistration', challengeTicket, expiresAt);
-    return { success: true, code: 200, data: { email: normalizedEmail, expiresAt } };
+    if (typeof challengeTicket !== 'string' || challengeTicket.length < 32 || challengeTicket.length > 128
+      || typeof returnedEmail !== 'string' || typeof expiresAt !== 'string') {
+      return { success: false, code: 502, message: 'Chưa thể xác nhận lời mời lúc này. Hãy thử lại sau.' };
+    }
+    const normalizedEmail = returnedEmail.trim().toLowerCase();
+    if (normalizedEmail.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(normalizedEmail)) {
+      return { success: false, code: 502, message: 'Chưa thể xác nhận lời mời lúc này. Hãy thử lại sau.' };
+    }
+    const serverExpiry = Date.parse(expiresAt);
+    if (!Number.isFinite(serverExpiry) || serverExpiry <= Date.now()) {
+      return { success: false, code: 400, message: 'Lượt xác nhận đã hết hạn. Hãy liên hệ Admin để được cấp lại lời mời và mã xác minh mới.' };
+    }
+    const boundedExpiry = new Date(Math.min(serverExpiry, Date.now() + 15 * 60_000)).toISOString();
+    await writeTransientAuthCookie('authRegistration', challengeTicket, boundedExpiry);
+    return { success: true, code: 200, data: { email: normalizedEmail, expiresAt: boundedExpiry } };
   } catch {
-    return { success: false, code: 503, message: 'Không thể xác nhận lời mời. Vui lòng thử lại.' };
+    return { success: false, code: 503, message: 'Chưa thể xác nhận lời mời lúc này. Hãy thử lại; nếu mã đã hết hạn, liên hệ Admin để được cấp lại.' };
   }
 }
 
@@ -318,7 +386,7 @@ export async function listCreatorAccessRequestsAdminAction(query: { status?: str
   }
 }
 
-export async function updateCreatorAccessRequestAdminAction(id: string, action: 'approve' | 'reject' | 'revoke' | 'reissue', reason?: string) {
+export async function updateCreatorAccessRequestAdminAction(id: string, action: 'reject' | 'revoke' | 'reissue', reason?: string) {
   try {
     const { response, result } = await protectedAuthRequest(`/admin/creator/access-requests/${encodeURIComponent(id)}/${action}`, 'POST', action === 'reject' ? { reason } : {});
     if (!response?.ok || !result?.success) return { success: false as const, message: result?.message || 'Không thể cập nhật yêu cầu.' };

@@ -6,11 +6,14 @@ import { RedisGeminiQuotaStore } from '../infrastructure/llm/gemini-quota.store.
 import { GeminiProviderTransport } from '../infrastructure/llm/gemini-transport.js';
 import { AI_QUALIFICATION_RUNTIME, QUALIFICATION_CALL_BUDGET, resolveAiQualificationRuntime,
   type AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
+import { CreatorPathThumbnailController } from './creator-path-thumbnail.controller.js';
+import { CreatorPathThumbnailService } from './creator-path-thumbnail.service.js';
 
 @Module({
-  controllers: [AiCapabilityController],
+  controllers: [AiCapabilityController, CreatorPathThumbnailController],
   providers: [
     AiCapabilityService,
+    CreatorPathThumbnailService,
     AiProviderRegistry,
     { provide: RedisGeminiQuotaStore, useFactory: () => new RedisGeminiQuotaStore() },
     { provide: GeminiProviderTransport, useFactory: () => new GeminiProviderTransport() },

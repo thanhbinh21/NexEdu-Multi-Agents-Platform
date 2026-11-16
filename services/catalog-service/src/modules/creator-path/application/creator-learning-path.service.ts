@@ -13,19 +13,24 @@ import type {
   CreatorLearningPathPurchaseCatalog,
   CreatorLearningPathPublicDto,
   CreatorLearningPathReferencesDto,
+  CreatorPathThumbnailImage,
+  CreatorPathThumbnailInput,
 } from '@lms/types';
 import { parseCreatorContentDocument } from '@lms/types';
 import { Prisma } from '../../../generated/prisma/index.js';
-import { fetchInternalUsersBatch, checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
+import { fetchInternalUsersBatch, fetchPublicCreators, checkCreatorMutationEligibility, resolveCreatorAvatar } from '../../../infrastructure/clients/auth-client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { RoadmapService } from '../../roadmap-catalog/application/roadmap.service.js';
 import { enqueueCourseNotificationIntent } from '../../../infrastructure/messaging/notification-outbox/notification-outbox.js';
+import { fetchInternalMediaReadiness, type InternalMediaReadiness } from '../../../infrastructure/clients/media-client.js';
+import { requestCreatorPathThumbnail } from '../../../infrastructure/clients/ai-creator-path-thumbnail-client.js';
 import {
   parseCreatorLearningPathDocument,
   validateCreatorLearningPathForSubmission,
 } from '@lms/types';
 
 type Actor = { id: string; role: string; traceId: string };
+type PublicPathAuthor = { creatorName: string | null; creatorAvatar: string | null; creatorProfileSlug?: string | null };
 type CreateInput = { commandId: string; expectedRevision: number; document: unknown };
 type SaveInput = { commandId: string; expectedRevision: number; document: unknown };
 type SubmitInput = { commandId: string; expectedRevision: number };
@@ -82,7 +87,7 @@ function safeSlug(value: string): string {
   return base || 'creator-path';
 }
 
-function ownerView(path: PathRecord): CreatorLearningPathOwnerDto {
+function ownerView(path: PathRecord, thumbnailUrl: string | null = null): CreatorLearningPathOwnerDto {
   const latest = (path as PathRecord & { submissions?: Array<{ id: string; status: string; revision: number; draftRevision: number; fingerprint: string; reason: string | null }> }).submissions?.[0];
   const document = path.draftDocument as { schemaVersion?: unknown } | null;
   const canDelete = path.status !== 'DELETED' && document?.schemaVersion === 2
@@ -95,6 +100,7 @@ function ownerView(path: PathRecord): CreatorLearningPathOwnerDto {
     status: path.status as CreatorLearningPathOwnerDto['status'],
     draftRevision: path.draftRevision,
     document: path.draftDocument as CreatorLearningPathDocument,
+    thumbnailUrl,
     canDelete,
     publicRevision: path.publicRevision,
     publicFingerprint: path.publicFingerprint,
@@ -105,6 +111,23 @@ function ownerView(path: PathRecord): CreatorLearningPathOwnerDto {
       fingerprint: latest.fingerprint, reason: latest.reason,
     } : null,
   };
+}
+
+function parseDraftDocument(value: unknown): CreatorLearningPathDocument {
+  const parsed = parseCreatorLearningPathDocument(value);
+  const draft = { ...parsed };
+  delete draft.thumbnailUrl;
+  return draft;
+}
+
+function safeMediaUrl(value: string | null | undefined): string | null {
+  if (!value || value.length > 2_048) return null;
+  try {
+    const parsed = new URL(value);
+    return ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 function assertCommand(commandId: string, expectedRevision: number): void {
@@ -179,6 +202,39 @@ export class CreatorLearningPathService {
     }
   }
 
+  private async readOwnedThumbnails(paths: PathRecord[], traceId: string): Promise<Map<string, string | null>> {
+    const ids = [...new Set(paths.flatMap((path) => {
+      const id = (path.draftDocument as CreatorLearningPathDocument | null)?.thumbnailMediaId;
+      return typeof id === 'string' ? [id] : [];
+    }))];
+    if (ids.length === 0) return new Map();
+    const assets = await fetchInternalMediaReadiness(ids, traceId);
+    const result = new Map<string, string | null>();
+    for (const path of paths) {
+      const mediaId = (path.draftDocument as CreatorLearningPathDocument | null)?.thumbnailMediaId;
+      if (!mediaId) continue;
+      const asset = assets.get(mediaId);
+      result.set(path.id, asset?.uploaderId === path.creatorId && asset.creatorPathId === path.id
+        && asset.type === 'IMAGE' && ['UPLOADED', 'PROCESSED'].includes(asset.status)
+        && asset.accessClass === 'PUBLIC_CATALOG' && !asset.courseId && !asset.lessonId
+        ? safeMediaUrl(asset.url) : null);
+    }
+    return result;
+  }
+
+  private async requireOwnedThumbnail(actorId: string, pathId: string, mediaId: string | undefined, traceId: string): Promise<string | null> {
+    if (!mediaId) return null;
+    const assets = await fetchInternalMediaReadiness([mediaId], traceId);
+    const asset = assets.get(mediaId) as InternalMediaReadiness | undefined;
+    const url = safeMediaUrl(asset?.url);
+    if (!asset || asset.uploaderId !== actorId || asset.creatorPathId !== pathId || asset.type !== 'IMAGE'
+      || !['UPLOADED', 'PROCESSED'].includes(asset.status) || asset.accessClass !== 'PUBLIC_CATALOG'
+      || asset.courseId || asset.lessonId || !url) {
+      throw new BadRequestException('Ảnh bìa chưa sẵn sàng hoặc không thuộc lộ trình này. Hãy tải ảnh lên lại.');
+    }
+    return url;
+  }
+
   private async loadOwned(actorId: string, pathId: string): Promise<PathRecord> {
     const path = await this.prisma.creatorLearningPath.findFirst({ where: { id: pathId, creatorId: actorId, status: { not: 'DELETED' } } });
     if (!path) throw new NotFoundException('Creator path not found');
@@ -191,7 +247,9 @@ export class CreatorLearningPathService {
       where: { creatorId: actor.id, status: { not: 'DELETED' } }, orderBy: { updatedAt: 'desc' }, take: 100,
       include: { submissions: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, status: true, revision: true, draftRevision: true, fingerprint: true, reason: true } } },
     });
-    return paths.map((path) => ownerView(path as unknown as PathRecord));
+    const records = paths as unknown as PathRecord[];
+    const thumbnails = await this.readOwnedThumbnails(records, actor.traceId);
+    return records.map((path) => ownerView(path, thumbnails.get(path.id) ?? null));
   }
 
   async getOwner(actor: Actor, pathId: string): Promise<CreatorLearningPathOwnerDto> {
@@ -201,7 +259,9 @@ export class CreatorLearningPathService {
       include: { submissions: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, status: true, revision: true, draftRevision: true, fingerprint: true, reason: true } } },
     });
     if (!path) throw new NotFoundException('Creator path not found');
-    return ownerView(path as unknown as PathRecord);
+    const record = path as unknown as PathRecord;
+    const thumbnails = await this.readOwnedThumbnails([record], actor.traceId);
+    return ownerView(record, thumbnails.get(record.id) ?? null);
   }
 
   async listReferences(actor: Actor): Promise<CreatorLearningPathReferencesDto> {
@@ -235,7 +295,8 @@ export class CreatorLearningPathService {
     await this.assertEligible(actor);
     assertCommand(input.commandId, input.expectedRevision);
     if (input.expectedRevision !== 0) throw new ConflictException('New Creator paths start at revision 0');
-    const document = parseCreatorLearningPathDocument(input.document);
+    const document = parseDraftDocument(input.document);
+    if (document.thumbnailMediaId) throw new BadRequestException('Thêm ảnh bìa sau khi tạo bản nháp lộ trình.');
     const payload = { expectedRevision: 0, document };
     const requestHash = hash(payload);
     const receipt = await this.findReceipt(actor.id, input.commandId, 'CREATE_PATH', 'new', requestHash);
@@ -280,7 +341,7 @@ export class CreatorLearningPathService {
   async save(actor: Actor, pathId: string, input: SaveInput): Promise<CreatorLearningPathOwnerDto & { replayed: boolean }> {
     await this.assertEligible(actor);
     assertCommand(input.commandId, input.expectedRevision);
-    const document = parseCreatorLearningPathDocument(input.document);
+    const document = parseDraftDocument(input.document);
     const payload = { pathId, expectedRevision: input.expectedRevision, document };
     const requestHash = hash(payload);
     const receipt = await this.findReceipt(actor.id, input.commandId, 'SAVE_PATH', pathId, requestHash);
@@ -288,6 +349,7 @@ export class CreatorLearningPathService {
     const owned = await this.loadOwned(actor.id, pathId);
     if (owned.draftRevision !== input.expectedRevision) throw new ConflictException(`REVISION_CONFLICT: Current revision is ${owned.draftRevision}`);
     await this.validateReferences(actor.id, document);
+    const thumbnailUrl = await this.requireOwnedThumbnail(actor.id, pathId, document.thumbnailMediaId, actor.traceId);
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -306,7 +368,7 @@ export class CreatorLearningPathService {
           where: { id: pathId },
           data: { draftDocument: document as unknown as Prisma.InputJsonValue, draftRevision: { increment: 1 }, status: 'DRAFT' },
         });
-        const data = ownerView(updated as unknown as PathRecord);
+        const data = ownerView(updated as unknown as PathRecord, thumbnailUrl);
         await tx.creatorLearningPathAudit.create({ data: { pathId, actorId: actor.id, action: 'SAVE_DRAFT', fromState: current.status, toState: 'DRAFT', revision: updated.draftRevision, traceId: actor.traceId } });
         await tx.creatorLearningPathCommand.create({ data: {
           actorId: actor.id, commandId: input.commandId, operation: 'SAVE_PATH', subjectId: pathId, pathId,
@@ -332,9 +394,11 @@ export class CreatorLearningPathService {
     if (receipt) return { ...receipt, replayed: true };
     const path = await this.loadOwned(actor.id, pathId);
     if (path.draftRevision !== input.expectedRevision) throw new ConflictException(`REVISION_CONFLICT: Current revision is ${path.draftRevision}`);
-    const document = validateCreatorLearningPathForSubmission(path.draftDocument);
+    const document = validateCreatorLearningPathForSubmission(parseDraftDocument(path.draftDocument));
     await this.validateReferences(actor.id, document);
-    const fingerprint = hash(document);
+    const thumbnailUrl = await this.requireOwnedThumbnail(actor.id, pathId, document.thumbnailMediaId, actor.traceId);
+    const snapshot = { ...document, ...(thumbnailUrl ? { thumbnailUrl } : {}) };
+    const fingerprint = hash(snapshot);
 
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM creator_learning_paths WHERE id = ${pathId} FOR UPDATE`;
@@ -348,7 +412,7 @@ export class CreatorLearningPathService {
       if (current.draftRevision !== input.expectedRevision) throw new ConflictException(`REVISION_CONFLICT: Current revision is ${current.draftRevision}`);
       const submission = await tx.creatorLearningPathSubmission.create({ data: {
         pathId, submittedBy: actor.id, draftRevision: current.draftRevision, fingerprint,
-        snapshot: document as unknown as Prisma.InputJsonValue, status: 'SUBMITTED',
+        snapshot: snapshot as unknown as Prisma.InputJsonValue, status: 'SUBMITTED',
       } });
       await enqueueCourseNotificationIntent(tx, {
         eventId: `creator-path-submission:${submission.id}`,
@@ -576,9 +640,8 @@ export class CreatorLearningPathService {
     const q = query.q?.trim().toLocaleLowerCase();
     const docs = paths.map((path) => ({ path: path as unknown as PathRecord, doc: parseCreatorLearningPathDocument(path.publicSnapshot) }))
       .filter(({ doc }) => !q || [doc.title, doc.description, doc.goal, doc.targetAudience].some((value) => value.toLocaleLowerCase().includes(q)));
-    const users = await fetchInternalUsersBatch([...new Set(docs.map(({ path }) => path.creatorId))], traceId);
-    const views = await Promise.all(docs.map(({ path, doc }) => this.toPublicView(path, doc, users[path.creatorId]?.name ?? null)));
-    return views;
+    const authors = await this.loadPublicAuthors(docs.map(({ path }) => path.creatorId), traceId);
+    return Promise.all(docs.map(({ path, doc }) => this.toPublicView(path, doc, authors.get(path.creatorId))));
   }
 
   async getPurchaseManifest(pathId: string): Promise<CreatorLearningPathPurchaseCatalog> {
@@ -639,15 +702,63 @@ export class CreatorLearningPathService {
     };
   }
 
+  async getThumbnailUploadAuthorization(pathId: string, creatorId: string): Promise<{ id: string; creatorId: string }> {
+    const path = await this.prisma.creatorLearningPath.findFirst({
+      where: { id: pathId, creatorId, status: { not: 'DELETED' } },
+      select: { id: true, creatorId: true },
+    });
+    if (!path) throw new NotFoundException('Creator path not found');
+    return path;
+  }
+
+  async generateThumbnail(actor: Actor, pathId: string, input: CreatorPathThumbnailInput): Promise<CreatorPathThumbnailImage> {
+    await this.assertEligible(actor);
+    const path = await this.loadOwned(actor.id, pathId);
+    if (path.draftRevision !== input.expectedRevision) {
+      throw new ConflictException('Bản nháp đã thay đổi. Hãy tải lại trước khi tạo ảnh.');
+    }
+    return requestCreatorPathThumbnail({ ...input, pathId: path.id }, actor.traceId);
+  }
+
   async getPublic(slug: string, traceId: string): Promise<CreatorLearningPathPublicDto | null> {
     const path = await this.prisma.creatorLearningPath.findFirst({ where: { slug, publishedAt: { not: null }, archivedAt: null } });
     if (!path) return null;
     const doc = parseCreatorLearningPathDocument(path.publicSnapshot);
-    const users = await fetchInternalUsersBatch([path.creatorId], traceId);
-    return this.toPublicView(path as unknown as PathRecord, doc, users[path.creatorId]?.name ?? null);
+    const [authors, projection] = await Promise.all([
+      this.loadPublicAuthors([path.creatorId], traceId),
+      fetchPublicCreators(traceId),
+    ]);
+    const profile = projection.available && projection.creatorIds.includes(path.creatorId)
+      ? await this.prisma.instructorProfile.findUnique({ where: { instructorId: path.creatorId }, select: { slug: true } })
+      : null;
+    const author = authors.get(path.creatorId);
+    return this.toPublicView(path as unknown as PathRecord, doc, {
+      creatorName: author?.creatorName ?? null,
+      creatorAvatar: author?.creatorAvatar ?? null,
+      creatorProfileSlug: profile?.slug ?? null,
+    });
   }
 
-  private async toPublicView(path: PathRecord, document: CreatorLearningPathDocument, creatorName: string | null): Promise<CreatorLearningPathPublicDto> {
+  private async loadPublicAuthors(creatorIds: string[], traceId: string): Promise<Map<string, PublicPathAuthor>> {
+    const ids = [...new Set(creatorIds)];
+    const users = await fetchInternalUsersBatch(ids, traceId);
+    const legacyIds = ids.filter((id) => {
+      const account = users[id];
+      return account && !account.avatar && !account.avatarCustomized;
+    });
+    const profiles = legacyIds.length ? await this.prisma.instructorProfile.findMany({
+      where: { instructorId: { in: legacyIds } },
+      select: { instructorId: true, avatar: true },
+    }) : [];
+    const legacyAvatars = new Map(profiles.map(({ instructorId, avatar }) => [instructorId, avatar]));
+
+    return new Map(ids.map((id) => [id, {
+      creatorName: users[id]?.name ?? null,
+      creatorAvatar: resolveCreatorAvatar(users[id], legacyAvatars.get(id)),
+    }]));
+  }
+
+  private async toPublicView(path: PathRecord, document: CreatorLearningPathDocument, author?: PublicPathAuthor): Promise<CreatorLearningPathPublicDto> {
     const entries = document.stages.flatMap((stage) => stage.entries);
     const courseIds = [...new Set(entries.flatMap((entry) => entry.kind === 'COURSE' ? [entry.courseId] : entry.kind === 'CONTENT' ? [entry.contentId] : []))];
     const courses = await this.prisma.course.findMany({
@@ -714,12 +825,15 @@ export class CreatorLearningPathService {
       }),
     }));
     return {
-      id: path.id, slug: path.slug, revision: path.publicRevision ?? path.draftRevision, creatorId: path.creatorId, creatorName,
+      id: path.id, slug: path.slug, revision: path.publicRevision ?? path.draftRevision, creatorId: path.creatorId,
+      creatorName: author?.creatorName ?? null,
+      creatorAvatar: author?.creatorAvatar ?? null,
+      ...(author?.creatorProfileSlug === undefined ? {} : { creatorProfileSlug: author.creatorProfileSlug }),
       ...(document.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
       learningMode: document.learningMode ?? 'FREE',
       title: document.title, description: document.description, goal: document.goal,
       targetAudience: document.targetAudience, prerequisites: document.prerequisites,
-      estimatedHours: document.estimatedHours, stages,
+      estimatedHours: document.estimatedHours, thumbnailUrl: document.thumbnailUrl ?? null, stages,
       publishedAt: path.publishedAt?.toISOString() ?? '', fingerprint: path.publicFingerprint ?? '',
     };
   }

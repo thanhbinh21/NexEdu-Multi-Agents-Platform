@@ -2,6 +2,7 @@
 const providerOwners = [
   [/^AUTH_OTP_SECRET$/, ['auth']],
   [/^AUTH_EMAIL_MODE$/, ['notification']],
+  [/^CREATOR_GMAIL_(?:USER|APP_PASSWORD)$/i, ['notification']],
   [/^REDIS_URL$/, ['auth']],
   [/^CACHE_REDIS_URL$/, ['course', 'ai']],
   [/^JWT_SECRET$/, ['auth']],
@@ -16,6 +17,7 @@ const providerOwners = [
   [/^DRAFT_ASSISTANCE_/, ['course']],
   [/^COURSE_METADATA_/, ['course']],
   [/^AI_TRANSCRIPTION_/, ['ai']],
+  [/^(AI_CREATOR_PATH_CLOUDFLARE_FREE_TIER_CONFIRMED|CLOUDFLARE_WORKERS_AI_API_TOKEN)$/, ['ai']],
   [/^COURSE_TRANSCRIPTION_(ENABLED|MODE|ACTOR_DAILY_SECONDS|PROJECT_DAILY_SECONDS|FFMPEG_PATH|FFPROBE_PATH|WORKER_MODE)$/, ['course']],
   [/^COURSE_TRANSCRIPTION_(?!(ENABLED|MODE|ACTOR_DAILY_SECONDS|PROJECT_DAILY_SECONDS|FFMPEG_PATH|FFPROBE_PATH|WORKER_MODE)$)/, []],
   [/^SEPAY_/, ['payment']],

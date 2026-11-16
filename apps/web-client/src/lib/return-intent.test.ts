@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loginDestination, normalizeReturnIntent, withNestedReturnIntent, withReturnIntent } from './return-intent';
 
 describe('safe authentication return intent', () => {
-  it('accepts only known relative course, learning, and order destinations', () => {
+  it('accepts only known relative destinations', () => {
     expect(normalizeReturnIntent('/courses/react-fundamentals')).toBe('/courses/react-fundamentals');
     expect(normalizeReturnIntent('/courses/react-fundamentals?returnTo=/dashboard?resume=goal')).toBe('/courses/react-fundamentals?returnTo=/dashboard?resume=goal');
     expect(normalizeReturnIntent('/learn/12345678-1234-1234-1234-123456789012')).toBe('/learn/12345678-1234-1234-1234-123456789012');
@@ -10,6 +10,7 @@ describe('safe authentication return intent', () => {
     expect(normalizeReturnIntent('/community/new')).toBe('/community/new');
     expect(normalizeReturnIntent('/community/threads/thread-123?reply=1')).toBe('/community/threads/thread-123?reply=1');
     expect(normalizeReturnIntent('/profile')).toBe('/profile');
+    expect(normalizeReturnIntent('/contribute')).toBe('/contribute');
     expect(normalizeReturnIntent('/technology?window=24h')).toBe('/technology?window=24h');
     expect(normalizeReturnIntent('/technology/react-query-v5')).toBe('/technology/react-query-v5');
     expect(normalizeReturnIntent('/learning-packs/foundation-pack')).toBe('/learning-packs/foundation-pack');
@@ -63,8 +64,10 @@ describe('safe authentication return intent', () => {
     expect(loginDestination('ADMIN', '/learn/12345678-1234-1234-1234-123456789012')).toBe('/learn/12345678-1234-1234-1234-123456789012');
     expect(loginDestination('INSTRUCTOR', '/community/threads/thread-123?reply=1')).toBe('/community/threads/thread-123?reply=1');
     expect(loginDestination('STUDENT', '/profile')).toBe('/profile');
+    expect(loginDestination('LEARNER', '/contribute')).toBe('/contribute');
     expect(loginDestination('INSTRUCTOR', 'https://attacker.example')).toBe('/dashboard');
-    expect(loginDestination('CREATOR', 'https://attacker.example')).toBe('/contribute');
+    expect(loginDestination('CREATOR', 'https://attacker.example')).toBe('/creator/studio');
     expect(withReturnIntent('/login', '/learn/12345678-1234-1234-1234-123456789012')).toContain('returnTo=');
+    expect(withReturnIntent('/register', '/contribute')).toBe('/register?returnTo=%2Fcontribute');
   });
 });

@@ -1,6 +1,7 @@
 'use server';
 
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
+import { refreshAuthSession } from '@/lib/auth/server-session';
 import type { CreatorPathPurchaseQuoteDto } from '@lms/types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -115,8 +116,13 @@ export async function createCreatorPathOrderAction(pathId: string, quoteId: stri
 
 /** Xem chi tiet mot order. */
 export async function getOrderAction(orderId: string) {
+  const path = `/payment/api/orders/${encodeURIComponent(orderId)}`;
+  let result = await callApi<OrderDto>(path, { method: 'GET' }, true);
+  if (result.code === 401 && await refreshAuthSession()) {
+    result = await callApi<OrderDto>(path, { method: 'GET' }, true);
+  }
   return safePaymentActionResponse(
-    await callApi<OrderDto>(`/payment/api/orders/${encodeURIComponent(orderId)}`, { method: 'GET' }, true),
+    result,
     'Chưa kiểm tra được trạng thái đơn hàng. Hãy thử lại.',
   );
 }
