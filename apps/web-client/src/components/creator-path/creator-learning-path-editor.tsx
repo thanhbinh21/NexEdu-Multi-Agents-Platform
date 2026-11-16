@@ -22,6 +22,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 
 const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
@@ -330,25 +331,45 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
                   <div key={entry.id} className="grid gap-3 rounded-lg border bg-white/75 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:p-4">
                     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                       <label className="space-y-1 text-sm font-medium">Loại nội dung
-                        <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={entry.kind === 'EXTERNAL_FREE' ? entry.kind : entrySelection(entry)} onChange={(event) => {
-                          const value = event.target.value;
-                          if (value === 'EXTERNAL_FREE') { setEntry(stageIndex, entryIndex, (current) => ({ ...newEntry('EXTERNAL_FREE'), id: current.id })); return; }
-                          const [kind, referenceId] = value.split(':', 2);
-                          if (kind === 'CONTENT') {
-                            const content = references.contents.find((item) => item.id === referenceId);
-                            if (content) setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'CONTENT', contentId: content.id, context: current.context }));
-                          }
-                          if (kind === 'COURSE') setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'COURSE', courseId: referenceId ?? '', context: current.context }));
-                          if (kind === 'SYSTEM_ITEM') setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'SYSTEM_ITEM', itemId: referenceId ?? '', context: current.context }));
-                        }}>
-                          <option value="">Chọn Content đã công bố</option>
-                          {(document.schemaVersion === 2 || entry.kind === 'CONTENT') && <optgroup label="Content của bạn">{references.contents.map((content) => <option key={content.id} value={`CONTENT:${content.id}`}>{content.title} · {content.price > 0 ? 'Có phí' : 'Miễn phí'} · v{content.courseVersionId.slice(0, 8)}</option>)}</optgroup>}
-                          {document.schemaVersion !== 2 && <>
-                            <optgroup label="Course đã xuất bản của bạn">{references.courses.map((course) => <option key={course.id} value={`COURSE:${course.id}`}>{course.title} · {course.price > 0 ? 'Có phí' : 'Miễn phí'}</option>)}</optgroup>
-                            <optgroup label="Item trong Roadmap chuẩn">{references.items.map((item) => <option key={item.id} value={`SYSTEM_ITEM:${item.id}`}>{item.title}</option>)}</optgroup>
-                            <option value="EXTERNAL_FREE">Liên kết học miễn phí</option>
-                          </>}
-                        </select>
+                        <SoftSelect
+                          size="sm"
+                          value={entry.kind === 'EXTERNAL_FREE' ? entry.kind : entrySelection(entry)}
+                          options={[
+                            { value: '', label: 'Chọn Content đã công bố' },
+                            ...((document.schemaVersion === 2 || entry.kind === 'CONTENT')
+                              ? references.contents.map((content) => ({
+                                  value: `CONTENT:${content.id}`,
+                                  label: `${content.title} · ${content.price > 0 ? 'Có phí' : 'Miễn phí'} · v${content.courseVersionId.slice(0, 8)}`,
+                                  group: 'Content của bạn',
+                                }))
+                              : []),
+                            ...(document.schemaVersion !== 2
+                              ? [
+                                  ...references.courses.map((course) => ({
+                                    value: `COURSE:${course.id}`,
+                                    label: `${course.title} · ${course.price > 0 ? 'Có phí' : 'Miễn phí'}`,
+                                    group: 'Course đã xuất bản của bạn',
+                                  })),
+                                  ...references.items.map((item) => ({
+                                    value: `SYSTEM_ITEM:${item.id}`,
+                                    label: item.title,
+                                    group: 'Item trong Roadmap chuẩn',
+                                  })),
+                                  { value: 'EXTERNAL_FREE', label: 'Liên kết học miễn phí' },
+                                ]
+                              : []),
+                          ]}
+                          onValueChange={(value) => {
+                            if (value === 'EXTERNAL_FREE') { setEntry(stageIndex, entryIndex, (current) => ({ ...newEntry('EXTERNAL_FREE'), id: current.id })); return; }
+                            const [kind, referenceId] = value.split(':', 2);
+                            if (kind === 'CONTENT') {
+                              const content = references.contents.find((item) => item.id === referenceId);
+                              if (content) setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'CONTENT', contentId: content.id, context: current.context }));
+                            }
+                            if (kind === 'COURSE') setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'COURSE', courseId: referenceId ?? '', context: current.context }));
+                            if (kind === 'SYSTEM_ITEM') setEntry(stageIndex, entryIndex, (current) => ({ id: current.id, kind: 'SYSTEM_ITEM', itemId: referenceId ?? '', context: current.context }));
+                          }}
+                        />
                       </label>
                       {entry.kind === 'EXTERNAL_FREE' ? <label className="space-y-1 text-sm font-medium">Tên tài liệu
                         <Input value={entry.title} maxLength={200} onChange={(event) => setEntry(stageIndex, entryIndex, (current) => current.kind === 'EXTERNAL_FREE' ? { ...current, title: event.target.value } : current)} />
