@@ -86,10 +86,11 @@ async function prepareOperator(app: Awaited<ReturnType<typeof NestFactory.create
   const traceId = typeof controls.traceId === 'string' && controls.traceId.length > 0 ? controls.traceId : manifest.runId;
   const rawCheckpoint = stored ?? { context: { actorId: task.ownerId, taskId: task.id, traceId, ownerControlEpoch,
     nextProposalRevision: 1, observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} }, observations: [] };
-  const rawSkills = !Array.isArray(rawCheckpoint.skills)
+  const includeP = manifest.qualificationArm === 'P' || manifest.qualificationArm === 'PQ';
+  const rawSkills = includeP && !Array.isArray(rawCheckpoint.skills)
     ? projectOperatorCheckpointSkills(rawCheckpoint as { context?: Record<string, unknown>; observations?: unknown[] })
     : undefined;
-  const checkpoint = manifest.qualificationArm === 'B0' || manifest.qualificationArm === 'Q'
+  const checkpoint = !includeP
     ? (({ skills: _omitted, ...rest }) => rest)(rawCheckpoint)
     : rawSkills?.length ? { ...rawCheckpoint, skills: rawSkills } : rawCheckpoint;
   const context = checkpoint.context && typeof checkpoint.context === 'object' && !Array.isArray(checkpoint.context)

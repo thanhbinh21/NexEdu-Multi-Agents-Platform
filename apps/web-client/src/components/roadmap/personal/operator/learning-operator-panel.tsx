@@ -28,7 +28,7 @@ import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { PersonalRoadmapGraph } from '../learning/personal-roadmap-graph';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from '../personal-client';
-import { canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandErrorMessage, operatorCommandHasTask, operatorCommandRejectionMessage, operatorStorageKey, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, type OperatorCapabilities, type OperatorPendingCommand } from './learning-operator-state';
+import { canComposeOperatorGoal, canConfirmOperatorTask, canEditOwnedRoadmap, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandErrorMessage, operatorCommandHasTask, operatorCommandRejectionMessage, operatorStorageKey, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, type OperatorCapabilities, type OperatorPendingCommand } from './learning-operator-state';
 import { searchCareerCatalog } from '../catalog/personal-career-catalog-search';
 
 const statusLabels: Record<OperatorTaskView['status'] | 'UNKNOWN', string> = {
@@ -204,7 +204,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     setOwnedEditGroupId(''); setOwnedEditOrder([]); setOwnedEditConsent(false); setOwnedEditMode(null);
     setOwnedEditError(''); setOwnedEditLoading(false); setOwnedEditPlanLoading(false);
     setTaskLookupTerminal(false); setRecoveryExhausted(false); setLoading(false); setSessionChanged(true);
-    router.replace('/my-roadmaps/operator');
+    router.replace('/my-roadmaps/operator?view=tasks');
   }, [router]);
 
   useEffect(() => {
@@ -424,7 +424,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     proposalRevisionRef.current = '';
     setTaskId(''); setTask(null); setPending(null); setError(''); setCommandError(''); setRequestRecoveryId(''); setRecoveryNotFound(false); setTaskLookupTerminal(false); setRecoveryExhausted(false);
     setComposer(''); setTitle(''); setSelectedSkills([]); setSkillQuery(''); setConsent(false);
-    router.replace('/my-roadmaps/operator');
+    router.replace('/my-roadmaps/operator?view=tasks');
   }
 
   async function send(command: OperatorPendingCommand, actor: string, run: number) {
@@ -527,7 +527,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   }, [actorId, ownedEditLoading, invalidateSession]);
 
   const editRequested = searchParams.get('edit') === '1' && searchParams.get('view') === 'tasks'
-    && capabilities?.supportedKinds?.includes('EDIT_OWNED_ROADMAP') === true;
+    && canEditOwnedRoadmap(capabilities);
   const assistedEditRequested = searchParams.get('assisted') === '1';
   const requestedEditMode = searchParams.get('operation');
   useEffect(() => {
@@ -772,7 +772,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
             </Alert>
           )}
 
-          {!taskId && !requestRecoveryId && capabilities?.enabled && capabilities.supportedKinds?.includes('EDIT_OWNED_ROADMAP') && (
+          {!taskId && !requestRecoveryId && canComposeOperatorGoal(capabilities) && (
             <Card className="glass-panel overflow-hidden border-primary/20 shadow-md">
               <CardHeader className="bg-gradient-to-r from-primary/5 via-primary/[0.02] to-transparent border-b border-border/40 pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -849,7 +849,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
             </Card>
           )}
 
-          {!taskId && !requestRecoveryId && capabilities?.enabled && (
+          {!taskId && !requestRecoveryId && canEditOwnedRoadmap(capabilities) && (
             <section className="grid gap-3">
               <Button type="button" variant="outline" className="w-fit rounded-xl" aria-expanded={editFormOpen}
                 onClick={() => {

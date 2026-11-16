@@ -1845,11 +1845,13 @@ describe('central AI capability requests', () => {
       expect(JSON.parse(entry.body.countTokensBody).generateContentRequest.generationConfig.maxOutputTokens).toBe(1_000);
     }
 
-    // Outside qualification runtime, full policy output cap (2000) and current Q prompt remain untouched.
+    // Outside qualification runtime, full policy output cap (2000) and default B0 (pre-Q) prompt are active.
     expect(prod.prep.status).toBe('PREPARED');
     expect(prod.body.maxOutputTokens).toBe(2_000);
     expect(JSON.parse(prod.body.generationBody).systemInstruction.parts[0].text)
-      .toBe(JSON.parse(pq.body.generationBody).systemInstruction.parts[0].text);
+      .toBe(JSON.parse(b0.body.generationBody).systemInstruction.parts[0].text);
+    expect(JSON.parse(prod.body.generationBody).systemInstruction.parts[0].text)
+      .not.toBe(JSON.parse(pq.body.generationBody).systemInstruction.parts[0].text);
 
     // Payload inputHash matches declared P treatment boundary cleanly.
     expect(b0.inputHash).toBe(q.inputHash);
@@ -2032,5 +2034,115 @@ describe('central AI capability requests', () => {
     await expect(expiredWindow.service.submitCapability('ai-service', expiredWindow.rawRequest, ['ai:operator:use']))
       .rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(expiredWindow.transport.countTokens).not.toHaveBeenCalled();
+  });
+
+  it('enforces finite non-study LIVE bounds (pinnedRoute, freeTierOnly, expiry, per-generation token caps, ALL_PHASES accounting) without wpR4Study or qualificationArm', async () => {
+    const registry = new AiProviderRegistry();
+    const actorId = 'nexedu-canonical-student-free';
+    const taskId = randomUUID();
+    const operatorReqId = randomUUID();
+
+    const makeNormalHarness = (opts: { freeTier?: boolean; model?: string; projectId?: string;
+      profileVersion?: string; expired?: boolean; counted?: number } = {}) => {
+      const store = memoryPrisma();
+      store.prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: null });
+      store.prisma.learningOperatorTask.findUnique.mockResolvedValue({
+        id: taskId, ownerId: actorId, kind: 'GOAL_TO_SKILLS', taskRevision: 1, decisionCount: 0, status: 'RUNNING',
+        requestId: operatorReqId, checkpoint: {},
+      });
+      const baseProfile = {
+        capability: 'operator-decision' as const, enabled: true, configured: true, provider: 'gemini' as const,
+        model: opts.model ?? 'gemini-3.5-flash-lite', projectId: opts.projectId ?? 'project-test', apiKey: 'test-key', routeVersion: 'route-v1',
+        profileVersion: opts.profileVersion ?? 'part2-gemini-free-v1', termsVersion: 'terms-v1', policyVersion: 'policy-v1',
+        requiredScope: 'ai:operator:use', timeoutMs: 30_000, maxPromptBytes: 48_000, maxSchemaBytes: 16_000,
+        maxInputTokens: 1_000_000, maxOutputTokens: 2_000,
+        freeTier: opts.freeTier ?? true,
+        limits: { rpm: 10, tpm: 100_000, rpd: 100 },
+        pricing: { version: 'gemini-free-tier-v1', inputMicrosPerMillion: 1_000n, outputMicrosPerMillion: 1_000n,
+          requestMicros: 0n, actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n, globalDailyUsdMicros: 1_000_000n },
+        disclosure: 'Public catalog disclosure',
+      };
+      const reqId = deriveOperatorCapabilityRequestId(taskId, 1);
+      const input = {
+        reviewedGoal: 'Learn SQL basics', checkpoint: { observations: [], conversation: [] },
+        toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }, { name: 'ask_user' }],
+        sourceRefs: ['ROADMAP:roadmap.sql'], policyVersion: 'policy-v1',
+      };
+      const rawRequest = {
+        requestId: reqId, purpose: 'operator-decision' as const,
+        resource: { kind: 'OPERATOR_TASK' as const, id: taskId, revision: 1 },
+        provenance: { source: 'SYSTEM' as const, requestId: reqId, actorId, taskId, traceId: 'trace-normal-live' },
+        inputHash: serviceBodyHash(input), inputSchema: 'operator.decision.v1' as const, dataPolicy: 'GENERAL' as const,
+        consent: { accepted: true, profileVersion: baseProfile.profileVersion, termsVersion: 'terms-v1' },
+        input, options: { maxOutputTokens: 2_000 }, deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const expiresAt = new Date(Date.now() + (opts.expired ? -1_000 : 45 * 60_000)).toISOString();
+      const budget = new QualificationCallBudget({
+        maxPhysicalCalls: 4, maxCountTokensCalls: 2, maxGenerateCalls: 2,
+        maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1,
+        maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000,
+        maxInputTokens: 10_000, maxOutputTokens: 2_000, maxUsdMicros: 1_000,
+        noRetry: true, expiresAtMs: Date.parse(expiresAt),
+      }, !opts.expired);
+      const runtime: any = {
+        mode: 'LIVE',
+        manifest: {
+          version: 1, runId: randomUUID(), actorId, mode: 'LIVE', scope: 'OPERATOR_ONLY',
+          usdAccountingBasis: 'ALL_PHASES', freeTierOnly: true, noRetry: true,
+          maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000, maxCountTokensCalls: 2, maxGenerateCalls: 2,
+          maxWindowMs: 45 * 60_000, expiresAt,
+          pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1' },
+          requestIds: { conversationCreate: randomUUID(), companion: [randomUUID(), randomUUID()], operator: operatorReqId },
+          limits: { maxPhysicalCalls: 4, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+          allowance: { id: 'fc-w1-normal', maxPhysicalCalls: 4, maxInputTokens: 10_000, maxOutputTokens: 2_000, maxUsdMicros: 1_000 },
+        },
+        budget,
+      };
+      const quota = { isAvailable: vi.fn(async () => true), selectProjectIndex: vi.fn(async () => 0),
+        inspectCapacity: vi.fn(async () => ({ available: true as const })),
+        reserveCall: vi.fn(async () => ({ reserved: true })), recordCooldown: vi.fn(async () => {}) };
+      const transport = {
+        assertReady: vi.fn(),
+        countTokens: vi.fn(async () => opts.counted ?? 600),
+        generate: vi.fn(async () => ({ body: { ok: true }, responseHash: 'f'.repeat(64) })),
+      };
+      const profiles = {
+        getCapabilityProfile: vi.fn(() => baseProfile),
+        getCapabilityCandidates: vi.fn(() => [baseProfile]),
+        prepare: vi.fn((req: AiCapabilityRequest, prof: any, qOpts?: any) => registry.prepare(req, prof, qOpts)),
+        extract: vi.fn(() => ({ result: { decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'] } } },
+          usage: { inputTokens: 600, outputTokens: 120 }, responseHash: 'f'.repeat(64) })),
+      };
+      const service = new AiCapabilityService(store.prisma, profiles as any, quota as any, transport as any, () => Date.now(), budget, runtime);
+      return { service, rawRequest, transport, budget, profiles, store };
+    };
+
+    // Pinned route filtering and mismatch rejection work without wpR4Study
+    const wrongProject = makeNormalHarness({ projectId: 'other-project' });
+    await expect(wrongProject.service.submitCapability('ai-service', wrongProject.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(wrongProject.transport.countTokens).not.toHaveBeenCalled();
+
+    const paid = makeNormalHarness({ freeTier: false });
+    await expect(paid.service.submitCapability('ai-service', paid.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    const expired = makeNormalHarness({ expired: true });
+    await expect(expired.service.submitCapability('ai-service', expired.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    const multi = makeNormalHarness();
+    const unpinnedProfile = { ...(multi.profiles.getCapabilityProfile() as any), projectId: 'other-project',
+      profileVersion: 'other-v1', termsVersion: 'other-terms' };
+    const pinnedProfile = multi.profiles.getCapabilityProfile();
+    multi.profiles.getCapabilityCandidates.mockReturnValue([unpinnedProfile, pinnedProfile]);
+    const okView = await multi.service.submitCapability('ai-service', multi.rawRequest, ['ai:operator:use']);
+    expect(okView.status).toBe('SETTLED');
+    expect(JSON.parse(multi.transport.generate.mock.calls[0]![1]).generationConfig.maxOutputTokens).toBe(1_000);
+    expect(JSON.parse(multi.transport.generate.mock.calls[0]![1]).systemInstruction.parts[0].text)
+      .not.toContain('reuse answered preferences');
+    expect(multi.budget.physicalCalls).toBe(2);
+    expect(multi.budget.countTokensCalls).toBe(1);
+    expect(multi.budget.generateCalls).toBe(1);
   });
 });

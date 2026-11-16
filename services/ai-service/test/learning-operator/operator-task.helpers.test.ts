@@ -45,7 +45,7 @@ function availableOperatorCatalogTools() {
 }
 
 describe('AI Operator task helpers', () => {
-  it('toggles checkpoint.skills per WP-R4 arm (omitted in B0/Q, preserved in P/PQ and production) while keeping WP-R3 search order across all 4 arms', async () => {
+  it('toggles checkpoint.skills per WP-R4 arm (omitted in B0/Q and undefined default, preserved in P/PQ) while keeping WP-R3 search order across all arms', async () => {
     const runArm = async (arm?: 'B0' | 'P' | 'Q' | 'PQ') => {
       const taskId = '11111111-1111-4111-8111-111111111111';
       const actorId = 'nexedu-canonical-student-free';
@@ -128,12 +128,12 @@ describe('AI Operator task helpers', () => {
     expect(q.checkpoint.skills).toBeUndefined();
     expect(p.checkpoint.skills.map((s: any) => s.roadmapId)).toEqual(['roadmap.graphql', 'roadmap.python', 'roadmap.sql']);
     expect(pq.checkpoint.skills.map((s: any) => s.roadmapId)).toEqual(['roadmap.graphql', 'roadmap.python', 'roadmap.sql']);
-    expect(prod.checkpoint.skills.map((s: any) => s.roadmapId)).toEqual(['roadmap.graphql', 'roadmap.python', 'roadmap.sql']);
+    expect(prod.checkpoint.skills).toBeUndefined();
   });
 
-  it('preserves arm isolation across countTokensBody and generationBody and candidate ordering after resume for B0, P, Q, and PQ', async () => {
+  it('preserves arm isolation across countTokensBody and generationBody and candidate ordering after resume for default, B0, P, Q, and PQ', async () => {
     const registry = new AiProviderRegistry();
-    const runResumedArm = async (arm: 'B0' | 'P' | 'Q' | 'PQ') => {
+    const runResumedArm = async (arm?: 'B0' | 'P' | 'Q' | 'PQ') => {
       const taskId = '11111111-1111-4111-8111-111111111111';
       const actorId = 'nexedu-canonical-student-free';
       const roadmaps = ['roadmap.sql', 'roadmap.python', 'roadmap.graphql'];
@@ -210,7 +210,7 @@ describe('AI Operator task helpers', () => {
               sourceRefs: input.sourceRefs, policyVersion: input.policyVersion },
             options: { maxOutputTokens: 2_000 },
           } as any, { model: 'gemini-3.5-flash-lite', policyVersion: 'policy-v1', maxOutputTokens: 2_000,
-            maxPromptBytes: 48_000, maxInputTokens: 1_000_000 } as any, { qualificationArm: arm, maxOutputTokens: 1_000 });
+            maxPromptBytes: 48_000, maxInputTokens: 1_000_000 } as any, { ...(arm ? { qualificationArm: arm } : {}), maxOutputTokens: 1_000 });
           bodies.push(prepared);
           return turn === 1
             ? { decision: { kind: 'ask', question: 'Bạn chọn Skill nào?' } }
@@ -219,7 +219,7 @@ describe('AI Operator task helpers', () => {
       };
       const boundary: any = { persistProposal: vi.fn(async () => {}), renewWriter: vi.fn(async () => {}), revokeWriter: vi.fn(async () => {}) };
       const runner = new OperatorRunnerService(tasks, tools, provider, boundary, { prepare: vi.fn(async () => ({})) } as never,
-        async () => {}, undefined, { mode: 'LIVE', manifest: { qualificationArm: arm } } as any);
+        async () => {}, undefined, arm ? { mode: 'LIVE', manifest: { qualificationArm: arm } } as any : undefined);
       const lease = { taskId, ownerId: actorId, userId: actorId, userRole: 'learner', traceId: 'trace-1', leaseToken: 1, workerSlot: 1, writerGeneration: 1, executionMode: 'OPERATOR' };
       await (runner as any).run(lease);
       expect(currentTask.status).toBe('WAITING_INPUT');
@@ -238,14 +238,19 @@ describe('AI Operator task helpers', () => {
       return bodies[1]!;
     };
 
-    const [b0, p, q, pq] = await Promise.all([
-      runResumedArm('B0'), runResumedArm('P'), runResumedArm('Q'), runResumedArm('PQ'),
+    const [undef, b0, p, q, pq] = await Promise.all([
+      runResumedArm(undefined), runResumedArm('B0'), runResumedArm('P'), runResumedArm('Q'), runResumedArm('PQ'),
     ]);
     const parsePair = (entry: { countTokensBody: string; generationBody: string }) => ({
       ct: JSON.parse(entry.countTokensBody).generateContentRequest,
       gen: JSON.parse(entry.generationBody),
     });
-    const [b0p, pp, qp, pqp] = [b0, p, q, pq].map(parsePair);
+    const [undefP, b0p, pp, qp, pqp] = [undef, b0, p, q, pq].map(parsePair);
+
+    // Default (undefined arm) matches explicit B0 across both COUNT_TOKENS and GENERATE bodies:
+    expect(undefP!.gen).toEqual(b0p!.gen);
+    expect(undefP!.ct).toEqual(b0p!.ct);
+    expect(JSON.parse(undefP!.gen.contents[0].parts[0].text).checkpoint.skills).toBeUndefined();
 
     // Same ordering after resume in P and PQ across both CT and GEN bodies:
     expect(JSON.parse(pp!.gen.contents[0].parts[0].text).checkpoint.skills.map((s: any) => s.roadmapId))
@@ -792,7 +797,7 @@ describe('AI Operator task helpers', () => {
       const request = (checkpoint: any) => registry.prepare({ purpose: 'operator-decision', inputSchema: 'operator.decision.v1',
         dataPolicy: 'GENERAL', input: { ...capabilityInput, checkpoint }, options: { maxOutputTokens: 128 } } as any,
       { model: 'gemini-3.5-flash-lite', policyVersion: 'policy-v1', maxOutputTokens: 128, maxPromptBytes: 24_000,
-        maxInputTokens: 8_000 } as any);
+        maxInputTokens: 8_000 } as any, { qualificationArm: 'PQ' });
       preparedBodies.push(request(input.checkpoint));
       const { skills: _skills, ...baselineCheckpoint } = input.checkpoint;
       baselineBodies.push(request(baselineCheckpoint));
@@ -842,7 +847,7 @@ describe('AI Operator task helpers', () => {
     const boundary = { renewWriter: vi.fn().mockResolvedValue(undefined), revokeWriter: vi.fn().mockResolvedValue(undefined),
       execute: vi.fn(), reconcile: vi.fn() };
     const runner = new OperatorRunnerService(tasks as never, tools as never, provider as never, boundary as never, {} as never,
-      async () => undefined);
+      async () => undefined, undefined, { mode: 'LIVE', manifest: { qualificationArm: 'PQ' } } as any);
     const controlOutbox = backgroundOutbox();
     const controlTx = {
       $queryRaw: vi.fn(async () => [{ generation: 1, state: 'ACTIVE', lane: 'DATABASE' }]),
