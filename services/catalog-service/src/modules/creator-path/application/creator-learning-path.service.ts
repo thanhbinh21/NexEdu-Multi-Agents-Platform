@@ -559,10 +559,19 @@ export class CreatorLearningPathService {
     });
   }
 
-  async listPublic(query: { q?: string; limit?: number }, traceId: string): Promise<CreatorLearningPathPublicDto[]> {
+  async listPublic(query: { q?: string; limit?: number; creatorId?: string }, traceId: string): Promise<CreatorLearningPathPublicDto[]> {
     const limit = Number.isSafeInteger(query.limit) ? Math.min(Math.max(query.limit ?? 30, 1), 100) : 30;
     const paths = await this.prisma.creatorLearningPath.findMany({
-      where: { publishedAt: { not: null }, archivedAt: null }, orderBy: { publishedAt: 'desc' }, take: limit,
+      where: {
+        publishedAt: { not: null },
+        archivedAt: null,
+        ...(query.creatorId ? {
+          creatorId: query.creatorId,
+          publicSnapshot: { path: ['schemaVersion'], equals: 2 },
+        } : {}),
+      },
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+      take: limit,
     });
     const q = query.q?.trim().toLocaleLowerCase();
     const docs = paths.map((path) => ({ path: path as unknown as PathRecord, doc: parseCreatorLearningPathDocument(path.publicSnapshot) }))

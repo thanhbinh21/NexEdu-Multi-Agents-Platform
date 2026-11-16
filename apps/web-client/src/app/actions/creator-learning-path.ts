@@ -100,10 +100,11 @@ export async function reviewAdminCreatorLearningPathAction(pathId: string, input
   return result;
 }
 
-export async function listPublicCreatorLearningPathsAction(query: { q?: string; limit?: number } = {}) {
+export async function listPublicCreatorLearningPathsAction(query: { q?: string; limit?: number; creatorId?: string } = {}) {
   const params = new URLSearchParams();
   if (query.q?.trim()) params.set('q', query.q.trim().slice(0, 160));
   if (query.limit) params.set('limit', String(query.limit));
+  if (query.creatorId) params.set('creatorId', query.creatorId);
   return callApi<CreatorLearningPathPublicDto[]>(`${PUBLIC}${params.size ? `?${params.toString()}` : ''}`, { method: 'GET', cache: 'no-store' });
 }
 

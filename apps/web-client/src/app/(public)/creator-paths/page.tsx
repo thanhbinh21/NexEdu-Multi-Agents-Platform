@@ -11,17 +11,19 @@ export const metadata: Metadata = {
 export default async function CreatorLearningPathCatalogPage({
   searchParams,
 }: {
-  searchParams: Promise<Record<string, string>>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  const pathsResult = await listPublicCreatorLearningPathsAction({ q: params.q || undefined, limit: 100 });
+  const query = typeof params.q === 'string' ? params.q : undefined;
+  const creatorId = typeof params.creatorId === 'string' ? params.creatorId : undefined;
+  const pathsResult = await listPublicCreatorLearningPathsAction({ q: query, creatorId, limit: 100 });
   const currentPaths = pathsResult.success
     ? (pathsResult.data ?? []).filter((path) => path.schemaVersion === 2)
     : null;
 
   return (
     <PublicPageShell mainClassName="space-y-8 py-8 md:py-10">
-      <DiscoveryLayout paths={currentPaths} />
+      <DiscoveryLayout paths={currentPaths} creatorScoped={Boolean(creatorId)} />
     </PublicPageShell>
   );
 }

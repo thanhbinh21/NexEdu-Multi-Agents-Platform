@@ -11,6 +11,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { PageHeader } from '@/components/ui/page-header';
 import { LoadingState } from '@/components/ui/empty-state';
 import { toast } from '@/components/ui/toast';
+import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
+import { setUser } from '@/lib/redux/authSlice';
+import { updateProfileAvatarAction } from '@/app/actions/auth';
 import {
   confirmMediaUploadAction,
   getMyInstructorProfileAction,
@@ -18,10 +21,6 @@ import {
   updateMyInstructorProfileAction,
   type InstructorProfileDto,
 } from '@/app/actions/instructor';
-
-function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Có lỗi xảy ra. Vui lòng thử lại.';
-}
 
 function validateUrl(value: string) {
   if (!value.trim()) return true;
@@ -45,11 +44,15 @@ function validateProfile(params: { displayName: string; slug: string; socialLink
 
 export default function InstructorProfilePage() {
   const router = useRouter();
+  const dispatch = useAppDispatch();
+  const { user, sessionRevision } = useAppSelector((state) => state.auth);
+  const identityRef = useRef({ userId: user?.id, sessionRevision });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [profile, setProfile] = useState<InstructorProfileDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [deletingAvatar, setDeletingAvatar] = useState(false);
 
   const [displayName, setDisplayName] = useState('');
   const [headline, setHeadline] = useState('');
@@ -68,6 +71,22 @@ export default function InstructorProfilePage() {
   const [success, setSuccess] = useState('');
 
   useEffect(() => {
+    identityRef.current = { userId: user?.id, sessionRevision };
+  }, [user?.id, sessionRevision]);
+
+  useEffect(() => {
+    if (loading) return;
+    const targetId = window.location.hash.slice(1);
+    if (targetId !== 'anh-dai-dien' && targetId !== 'gioi-thieu') return;
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.getElementById(targetId);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [loading]);
+
+  useEffect(() => {
     async function load() {
       setLoading(true);
       const res = await getMyInstructorProfileAction();
@@ -77,7 +96,7 @@ export default function InstructorProfilePage() {
         setHeadline(res.data.headline || '');
         setBio(res.data.bio || '');
         setSlug(res.data.slug || '');
-        setAvatar(res.data.avatar || '');
+        setAvatar(res.data.effectiveAvatar !== undefined ? res.data.effectiveAvatar || '' : res.data.avatar || '');
         setSocialLinks({
           website: res.data.socialLinks?.website || '',
           facebook: res.data.socialLinks?.facebook || '',
@@ -86,7 +105,7 @@ export default function InstructorProfilePage() {
           linkedin: res.data.socialLinks?.linkedin || '',
         });
       } else {
-        setError(res.message || 'Không thể tải hồ sơ Creator.');
+        setError('Không thể tải hồ sơ Creator. Vui lòng thử lại.');
       }
       setLoading(false);
     }
@@ -97,7 +116,7 @@ export default function InstructorProfilePage() {
     const file = event.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
       setError('Vui lòng chọn file ảnh hợp lệ.');
       return;
     }
@@ -105,6 +124,15 @@ export default function InstructorProfilePage() {
       setError('Kích thước ảnh tối đa là 5MB.');
       return;
     }
+
+    if (!user || !sessionRevision) {
+      setError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      return;
+    }
+
+    const requestIdentity = { userId: user.id, sessionRevision };
+    const isCurrentIdentity = () => requestIdentity.userId === identityRef.current.userId
+      && requestIdentity.sessionRevision === identityRef.current.sessionRevision;
 
     try {
       setUploading(true);
@@ -115,9 +143,10 @@ export default function InstructorProfilePage() {
         size: file.size,
         type: 'IMAGE',
         accessClass: 'PUBLIC_CATALOG',
-      });
+      }, user.id);
+      if (!isCurrentIdentity()) return;
 
-      if (!res.success || !res.data) throw new Error(res.message || 'Không thể lấy URL upload.');
+      if (!res.success || !res.data) throw new Error('Không thể bắt đầu tải ảnh lên. Vui lòng thử lại.');
 
       const { presignedUrl, mediaId } = res.data;
       let uploadRes: Response;
@@ -134,22 +163,62 @@ export default function InstructorProfilePage() {
         });
       }
 
-      if (!uploadRes.ok) throw new Error('Upload ảnh thất bại.');
+      if (!isCurrentIdentity()) return;
+      if (!uploadRes.ok) throw new Error('Ảnh chưa được tải lên. Hồ sơ chưa thay đổi.');
 
-      const confirmRes = await confirmMediaUploadAction(mediaId);
-      if (confirmRes.success && confirmRes.data?.url) {
-        setAvatar(confirmRes.data.url);
-        toast('success', 'Đã upload ảnh đại diện');
-      } else {
-        throw new Error(confirmRes.message || 'Không thể xác nhận upload.');
-      }
+      const confirmRes = await confirmMediaUploadAction(mediaId, user.id);
+      if (!isCurrentIdentity()) return;
+      if (!confirmRes.success || !confirmRes.data?.url) throw new Error('Ảnh chưa được xác nhận. Hồ sơ chưa thay đổi.');
+
+      const nextAvatar = confirmRes.data.url;
+      const avatarRes = await updateProfileAvatarAction(nextAvatar, user.id);
+      if (!isCurrentIdentity()) return;
+      if (!avatarRes.success) throw new Error(avatarRes.code === 401 ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' : 'Chưa xác nhận được cập nhật ảnh. Tải lại hồ sơ trước khi thử lại.');
+
+      setAvatar(nextAvatar);
+      dispatch(setUser({ user: { ...user, avatar: nextAvatar }, sessionRevision }));
+      toast('success', 'Ảnh đại diện đã được cập nhật.');
     } catch (uploadError) {
-      const message = getErrorMessage(uploadError);
+      const safeMessages = new Set([
+        'Không thể bắt đầu tải ảnh lên. Vui lòng thử lại.',
+        'Ảnh chưa được tải lên. Hồ sơ chưa thay đổi.',
+        'Ảnh chưa được xác nhận. Hồ sơ chưa thay đổi.',
+        'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+        'Chưa xác nhận được cập nhật ảnh. Tải lại hồ sơ trước khi thử lại.',
+      ]);
+      const message = uploadError instanceof Error && safeMessages.has(uploadError.message)
+        ? uploadError.message
+        : 'Không thể cập nhật ảnh đại diện. Vui lòng thử lại.';
+      if (!isCurrentIdentity()) return;
       setError(message);
       toast('error', 'Upload ảnh đại diện thất bại', message);
     } finally {
-      setUploading(false);
+      if (isCurrentIdentity()) setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleAvatarDelete = async () => {
+    if (!avatar || !user || !sessionRevision || uploading || deletingAvatar) return;
+    const requestIdentity = { userId: user.id, sessionRevision };
+    const isCurrentIdentity = () => requestIdentity.userId === identityRef.current.userId
+      && requestIdentity.sessionRevision === identityRef.current.sessionRevision;
+    setDeletingAvatar(true);
+    setError('');
+    try {
+      const result = await updateProfileAvatarAction(null, user.id);
+      if (!isCurrentIdentity()) return;
+      if (!result.success) throw new Error(result.code === 401 ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' : 'Chưa xác nhận được xóa ảnh. Tải lại hồ sơ trước khi thử lại.');
+      setAvatar('');
+      dispatch(setUser({ user: { ...user, avatar: null }, sessionRevision }));
+      toast('success', 'Ảnh đại diện đã được xóa.');
+    } catch (deleteError) {
+      if (!isCurrentIdentity()) return;
+      const message = deleteError instanceof Error ? deleteError.message : 'Không thể xóa ảnh đại diện. Vui lòng thử lại.';
+      setError(message);
+      toast('error', 'Xóa ảnh đại diện thất bại', message);
+    } finally {
+      if (isCurrentIdentity()) setDeletingAvatar(false);
     }
   };
 
@@ -171,12 +240,11 @@ export default function InstructorProfilePage() {
         headline: headline.trim(),
         bio: bio.trim(),
         slug: slug.trim(),
-        avatar: avatar.trim(),
         socialLinks,
       });
 
       if (!res.success) {
-        const message = res.message || 'Có lỗi xảy ra khi lưu hồ sơ.';
+        const message = res.code === 401 ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' : 'Không thể lưu hồ sơ Creator. Vui lòng kiểm tra thông tin và thử lại.';
         setError(message);
         toast('error', 'Lưu hồ sơ thất bại', message);
         return;
@@ -190,8 +258,8 @@ export default function InstructorProfilePage() {
       }
       router.refresh();
       setTimeout(() => setSuccess(''), 3000);
-    } catch (saveError) {
-      const message = getErrorMessage(saveError);
+    } catch {
+      const message = 'Không thể lưu hồ sơ Creator. Vui lòng thử lại.';
       setError(message);
       toast('error', 'Lưu hồ sơ thất bại', message);
     } finally {
@@ -239,7 +307,7 @@ export default function InstructorProfilePage() {
           {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
           {success && <div className="rounded-xl border border-emerald-300/70 bg-emerald-50/60 p-4 text-sm font-semibold text-emerald-800">{success}</div>}
 
-          <Card className="glass-panel rounded-2xl border-white/70">
+          <Card id="anh-dai-dien" tabIndex={-1} className="glass-panel scroll-mt-24 rounded-2xl border-white/70 outline-none focus-visible:ring-2 focus-visible:ring-primary">
             <CardHeader className="border-b border-white/50 pb-4">
               <div className="flex items-center gap-2">
                 <UserCircle className="size-4 text-primary" />
@@ -257,7 +325,7 @@ export default function InstructorProfilePage() {
                   ) : (
                     <UserCircle className="size-full text-slate-300" />
                   )}
-                  {uploading && (
+                  {(uploading || deletingAvatar) && (
                     <div className="absolute inset-0 flex items-center justify-center bg-black/40">
                       <Loader2 className="size-6 animate-spin text-white" />
                     </div>
@@ -267,10 +335,16 @@ export default function InstructorProfilePage() {
                   <p className="text-sm font-bold text-foreground">Ảnh đại diện</p>
                   <p className="text-xs text-muted-foreground">Khuyến nghị ảnh vuông, tối thiểu 256x256px, tối đa 5MB.</p>
                   <input type="file" accept="image/png, image/jpeg, image/webp" className="hidden" ref={fileInputRef} onChange={handleAvatarUpload} />
-                  <Button type="button" variant="outline" size="sm" className="mt-2 text-xs font-semibold rounded-xl bg-white/70 shadow-xs" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+                  <Button type="button" variant="outline" size="sm" className="mt-2 text-xs font-semibold rounded-xl bg-white/70 shadow-xs" onClick={() => fileInputRef.current?.click()} disabled={uploading || deletingAvatar}>
                     {uploading ? <Loader2 className="mr-2 size-3.5 animate-spin" /> : <Upload className="mr-2 size-3.5" />}
-                    Tải ảnh lên
+                    Đổi ảnh
                   </Button>
+                  {avatar ? (
+                    <Button type="button" variant="ghost" size="sm" className="mt-2 ml-2 text-xs font-semibold text-muted-foreground" onClick={() => void handleAvatarDelete()} disabled={uploading || deletingAvatar}>
+                      {deletingAvatar ? <Loader2 className="mr-2 size-3.5 animate-spin" /> : null}
+                      Xóa ảnh
+                    </Button>
+                  ) : null}
                 </div>
               </div>
 
@@ -296,7 +370,7 @@ export default function InstructorProfilePage() {
                 />
               </div>
 
-              <div className="space-y-2">
+              <div id="gioi-thieu" tabIndex={-1} className="space-y-2 scroll-mt-24 outline-none focus-visible:ring-2 focus-visible:ring-primary">
                 <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Tiểu sử</label>
                 <Textarea
                   className="min-h-32"

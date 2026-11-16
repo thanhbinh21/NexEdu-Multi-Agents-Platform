@@ -261,6 +261,7 @@ export interface InstructorProfileDto {
   headline?: string | null;
   bio?: string | null;
   avatar?: string | null;
+  effectiveAvatar?: string | null;
   socialLinks: Record<string, string>;
   createdAt: string;
   updatedAt: string;
