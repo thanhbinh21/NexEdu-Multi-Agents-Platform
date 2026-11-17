@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 
 const AUDIENCE_LABEL: Record<NotificationAudience, string> = {
@@ -163,10 +163,11 @@ export function AdminNotificationBroadcastPanel() {
             <div className="grid gap-4 sm:grid-cols-[minmax(220px,0.7fr)_1fr]">
               <label className="space-y-2 text-sm font-semibold text-foreground">
                 <span>Nhóm người nhận</span>
-                <Select
+                <SoftSelect
                   aria-label="Nhóm người nhận"
                   value={audience}
-                  onChange={(event) => setAudience(event.target.value as NotificationAudience)}
+                  onValueChange={(value) => setAudience(value as NotificationAudience)}
+                  size="sm"
                   options={Object.entries(AUDIENCE_LABEL).map(([value, label]) => ({ value, label }))}
                 />
               </label>

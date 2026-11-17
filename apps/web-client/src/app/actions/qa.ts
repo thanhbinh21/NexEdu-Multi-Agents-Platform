@@ -1,6 +1,7 @@
 'use server';
 
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
+import type { CreatorQaInboxDto } from '@lms/types';
 
 export type QaAnswer = {
   id: string;
@@ -49,6 +50,23 @@ export async function listQuestionsAction(
   if (options?.courseVersionId) params.set('courseVersionId', options.courseVersionId);
   const query = params.toString() ? `?${params.toString()}` : '';
   return callApi(`/learning/api/courses/${courseId}/qa${query}`, { method: 'GET' }, true);
+}
+
+export async function getCreatorQaInboxAction(filters: {
+  courseId?: string;
+  status?: 'all' | 'unanswered';
+  date?: string;
+  page?: number;
+  questionId?: string;
+} = {}): Promise<ApiResponse<CreatorQaInboxDto>> {
+  const params = new URLSearchParams();
+  if (filters.courseId) params.set('courseId', filters.courseId);
+  if (filters.status) params.set('status', filters.status);
+  if (filters.date) params.set('date', filters.date);
+  if (filters.page) params.set('page', String(filters.page));
+  if (filters.questionId) params.set('questionId', filters.questionId);
+  const query = params.size > 0 ? `?${params.toString()}` : '';
+  return callApi(`/learning/api/creator/qa-inbox${query}`, { method: 'GET' }, true);
 }
 
 export async function listMyQuestionsAction(

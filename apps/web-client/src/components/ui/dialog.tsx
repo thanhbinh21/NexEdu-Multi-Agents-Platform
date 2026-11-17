@@ -15,10 +15,11 @@ export interface DialogProps {
   'aria-describedby'?: string;
   focusTrapOptions?: FocusTrapProps['focusTrapOptions'];
   contentClassName?: string;
+  overlayClassName?: string;
   children: React.ReactNode;
 }
 
-export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy, focusTrapOptions, contentClassName, children }: DialogProps) {
+export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy, focusTrapOptions, contentClassName, overlayClassName, children }: DialogProps) {
   const dialogRef = React.useRef<HTMLDivElement>(null);
   const trapOptions = React.useMemo<FocusTrapProps['focusTrapOptions']>(() => ({
     escapeDeactivates: false,
@@ -53,7 +54,7 @@ export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'ari
           tabIndex={-1}
         >
           <div
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity"
+            className={cn('fixed inset-0 bg-slate-900/15 backdrop-blur-none transition-opacity', overlayClassName)}
             onClick={() => onOpenChange(false)}
           />
           <div className={cn("relative z-10 w-full max-w-lg", contentClassName)}>{children}</div>
@@ -84,7 +85,7 @@ export function DialogContent({ className, children, onClose, ...props }: Dialog
   return (
     <div
       className={cn(
-        'glass-panel rounded-2xl border-white/80 bg-white/95 p-6 shadow-elevated transition-all md:p-8',
+        'rounded-2xl border border-border/70 bg-white p-6 shadow-elevated transition-all md:p-8',
         className
       )}
       onClick={(e) => e.stopPropagation()}

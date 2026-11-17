@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import {
@@ -333,10 +333,11 @@ export default function AdminCoursesPage() {
                   />
                 </div>
                 <div className="w-full sm:w-56">
-                  <Select
+                  <SoftSelect
                     aria-label="Lọc theo trạng thái"
+                    size="sm"
                     value={statusFilter}
-                    onChange={(event) => setStatusFilter(event.target.value)}
+                    onValueChange={setStatusFilter}
                     options={[
                       { label: 'Tất cả trạng thái', value: '' },
                       { label: 'Bản nháp', value: 'DRAFT' },

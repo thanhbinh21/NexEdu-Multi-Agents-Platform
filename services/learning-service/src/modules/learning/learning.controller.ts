@@ -1,10 +1,17 @@
 import { Controller, Get, Patch, Post, Put, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { ApiResponse, CreatorContentDocument, CreatorContentLearningDocument } from '@lms/types';
+import type {
+  ApiResponse,
+  CreatorContentDocument,
+  CreatorContentLearningDocument,
+  CreatorQaInboxDto,
+  LearnerActivityEventDto,
+  LearnerActivityFeedDto,
+} from '@lms/types';
 import { creatorAllowsDedicatedQa, parseCreatorContentDocument } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { getCourseById, getLessonById, getCourseVersionById, getCreatorPathPurchaseManifest, getCreatorContentCatalog, type CourseVersionInfo } from '../../infrastructure/clients/course-client.js';
+import { getCourseById, getLessonById, getCourseVersionById, getCreatorPathPurchaseManifest, getCreatorContentCatalog, getCreatorCourseCatalog, type CourseVersionInfo } from '../../infrastructure/clients/course-client.js';
 import { checkCreatorMutationEligibility, getUserDisplayName, getUsersBatch } from '../../infrastructure/clients/auth-client.js';
 import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../../common/http.js';
@@ -72,6 +79,47 @@ function isIsoDateTime(value: string): boolean {
     && minute <= 59
     && second <= 59
     && Number.isFinite(Date.parse(value));
+}
+
+function parseCreatorQaDateRange(value: unknown): { from: Date; to: Date } | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') return null;
+
+  const yearMatch = /^(\d{4})$/.exec(value);
+  const monthMatch = /^(\d{4})-(\d{2})$/.exec(value);
+  const dayMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const match = yearMatch ?? monthMatch ?? dayMatch;
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  if (year < 1000) return null;
+
+  let startUtc: number;
+  let endUtc: number;
+  if (yearMatch) {
+    startUtc = Date.UTC(year, 0, 1);
+    endUtc = Date.UTC(year + 1, 0, 1);
+  } else if (monthMatch) {
+    const month = Number(match[2]);
+    if (month < 1 || month > 12) return null;
+    startUtc = Date.UTC(year, month - 1, 1);
+    endUtc = Date.UTC(year, month, 1);
+  } else {
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const localDay = new Date(Date.UTC(year, month - 1, day));
+    if (month < 1 || month > 12 || day < 1
+      || localDay.getUTCFullYear() !== year
+      || localDay.getUTCMonth() !== month - 1
+      || localDay.getUTCDate() !== day) return null;
+    startUtc = Date.UTC(year, month - 1, day);
+    endUtc = Date.UTC(year, month - 1, day + 1);
+  }
+
+  const vietnamOffset = 7 * 60 * 60 * 1000;
+  startUtc -= vietnamOffset;
+  endUtc -= vietnamOffset;
+  return { from: new Date(startUtc), to: new Date(endUtc) };
 }
 
 function isUuid(value: string): boolean {
@@ -1179,6 +1227,270 @@ export class LearningController {
     }
   }
 
+  @Get('api/learner-activity')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async getLearnerActivity(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const daysValue = typeof req.query.days === 'string' ? Number(req.query.days) : 30;
+    const days = ([7, 30, 90] as const).find((value) => value === daysValue) ?? null;
+    const limitValue = typeof req.query.limit === 'string' ? Number(req.query.limit) : 100;
+    const categoryValue = typeof req.query.category === 'string' ? req.query.category : 'ALL';
+    if (!days) {
+      return res.status(400).json({ success: false, code: 400, message: 'Chọn khoảng thời gian 7, 30 hoặc 90 ngày.', data: null, trace_id: traceId });
+    }
+    if (!Number.isSafeInteger(limitValue) || limitValue < 1 || limitValue > 1000) {
+      return res.status(400).json({ success: false, code: 400, message: 'Số hoạt động yêu cầu không hợp lệ.', data: null, trace_id: traceId });
+    }
+    if (categoryValue !== 'ALL' && categoryValue !== 'CREATOR') {
+      return res.status(400).json({ success: false, code: 400, message: 'Bộ lọc hoạt động không hợp lệ.', data: null, trace_id: traceId });
+    }
+
+    const now = new Date();
+    const from90Days = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
+    const selectedFrom = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+    const eventTypes = [
+      'COURSE_COMPLETED',
+      'CREATOR_CONTENT_STARTED',
+      'CREATOR_CONTENT_COMPLETED',
+      'CREATOR_PATH_CONTENT_STARTED',
+    ];
+
+    try {
+      const [journeyRows, completionRows, progressRows, pathRegistrations] = await Promise.all([
+        this.prisma.learningJourneyEvent.findMany({
+          where: { userId, eventType: { in: eventTypes }, occurredAt: { gte: from90Days, lte: now } },
+          orderBy: { occurredAt: 'desc' },
+          select: { id: true, eventType: true, entityId: true, occurredAt: true, metadata: true },
+        }),
+        this.prisma.lessonCompletionEvidence.findMany({
+          where: { enrollment: { userId }, completedAt: { gte: from90Days, lte: now } },
+          orderBy: { completedAt: 'desc' },
+          select: {
+            id: true,
+            lessonVersionId: true,
+            stableLessonKey: true,
+            completedAt: true,
+            enrollment: { select: { courseId: true, courseVersionId: true } },
+          },
+        }),
+        this.prisma.lessonProgress.findMany({
+          where: { userId, enrollmentId: { not: null }, createdAt: { gte: from90Days, lte: now } },
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            lessonId: true,
+            createdAt: true,
+            enrollment: { select: { userId: true, courseId: true, courseVersionId: true } },
+          },
+        }),
+        this.prisma.creatorPathEnrollmentManifest.findMany({ where: { userId }, select: { manifest: true } }),
+      ]);
+
+      type ActivityCandidate = {
+        id: string;
+        type: LearnerActivityEventDto['type'];
+        occurredAt: Date;
+        courseId: string;
+        courseVersionId: string | null;
+        lessonVersionId: string | null;
+        stableLessonKey: string | null;
+        courseTitle: string | null;
+        lessonTitle: string | null;
+        pathTitle: string | null;
+        pathId: string | null;
+        pathRevision: number | null;
+      };
+      const readText = (value: unknown, key: string) => {
+        if (!isRecord(value)) return null;
+        const candidate = value[key];
+        return typeof candidate === 'string' && candidate.trim() ? candidate.trim().slice(0, 300) : null;
+      };
+
+      const creatorCourseIds = new Set(journeyRows.flatMap((row) =>
+        ['CREATOR_CONTENT_STARTED', 'CREATOR_CONTENT_COMPLETED', 'CREATOR_PATH_CONTENT_STARTED'].includes(row.eventType)
+          && typeof row.entityId === 'string' ? [row.entityId] : [],
+      ));
+      for (const registration of pathRegistrations) {
+        if (!isRecord(registration.manifest)) continue;
+        const contentOrder = registration.manifest.contentOrder;
+        if (Array.isArray(contentOrder)) {
+          for (const contentId of contentOrder) if (typeof contentId === 'string') creatorCourseIds.add(contentId);
+        }
+        const entries = registration.manifest.entries;
+        if (Array.isArray(entries)) {
+          for (const entry of entries) {
+            if (isRecord(entry) && typeof entry.contentId === 'string') creatorCourseIds.add(entry.contentId);
+          }
+        }
+      }
+      const candidates: ActivityCandidate[] = [];
+      for (const row of journeyRows) {
+        if (!row.entityId) continue;
+        const metadata = isRecord(row.metadata) ? row.metadata : {};
+        const courseId = readText(metadata, 'courseId') ?? (
+          row.eventType === 'COURSE_COMPLETED' ? null : row.entityId
+        );
+        if (!courseId) continue;
+        if (row.eventType === 'COURSE_COMPLETED' && creatorCourseIds.has(courseId)) continue;
+        if (!['COURSE_COMPLETED', 'CREATOR_CONTENT_STARTED', 'CREATOR_CONTENT_COMPLETED', 'CREATOR_PATH_CONTENT_STARTED'].includes(row.eventType)) continue;
+        candidates.push({
+          id: `journey:${row.id}`,
+          type: row.eventType as LearnerActivityEventDto['type'],
+          occurredAt: row.occurredAt,
+          courseId,
+          courseVersionId: readText(metadata, 'courseVersionId'),
+          lessonVersionId: null,
+          stableLessonKey: null,
+          courseTitle: readText(metadata, 'courseTitle'),
+          lessonTitle: readText(metadata, 'lessonTitle'),
+          pathTitle: readText(metadata, 'pathTitle'),
+          pathId: readText(metadata, 'creatorPathId'),
+          pathRevision: isRecord(metadata) && Number.isSafeInteger(metadata.creatorPathRevision)
+            ? Number(metadata.creatorPathRevision)
+            : null,
+        });
+      }
+
+      for (const row of completionRows) {
+        const enrollment = row.enrollment;
+        if (!enrollment?.courseId) continue;
+        candidates.push({
+          id: `lesson:${row.id}`,
+          type: 'LESSON_COMPLETED',
+          occurredAt: row.completedAt,
+          courseId: enrollment.courseId,
+          courseVersionId: enrollment.courseVersionId,
+          lessonVersionId: row.lessonVersionId,
+          stableLessonKey: row.stableLessonKey,
+          courseTitle: null,
+          lessonTitle: null,
+          pathTitle: null,
+          pathId: null,
+          pathRevision: null,
+        });
+      }
+
+      for (const row of progressRows) {
+        const enrollment = row.enrollment;
+        if (!enrollment || enrollment.userId !== userId || !enrollment.courseId || !enrollment.courseVersionId) continue;
+        candidates.push({
+          id: `lesson-start:${row.id}`,
+          type: 'LESSON_STARTED',
+          occurredAt: row.createdAt,
+          courseId: enrollment.courseId,
+          courseVersionId: enrollment.courseVersionId,
+          lessonVersionId: row.lessonId,
+          stableLessonKey: row.lessonId,
+          courseTitle: null,
+          lessonTitle: null,
+          pathTitle: null,
+          pathId: null,
+          pathRevision: null,
+        });
+      }
+
+      const deduplicatedStarts = candidates.filter((candidate) => {
+        if (candidate.type === 'CREATOR_CONTENT_STARTED') {
+          return !candidates.some((other) => other.type === 'CREATOR_PATH_CONTENT_STARTED'
+            && other.courseId === candidate.courseId
+            && other.courseVersionId === candidate.courseVersionId
+            && Math.abs(other.occurredAt.getTime() - candidate.occurredAt.getTime()) <= 5_000);
+        }
+        if (candidate.type !== 'LESSON_STARTED') return true;
+        const normalizeLessonKey = (value: string | null) => value
+          ? value.startsWith('lesson:') ? value : `lesson:${value}`
+          : null;
+        const sameLesson = (other: ActivityCandidate) => other.courseId === candidate.courseId
+          && other.courseVersionId === candidate.courseVersionId
+          && (other.lessonVersionId === candidate.lessonVersionId
+            || normalizeLessonKey(other.stableLessonKey) === normalizeLessonKey(candidate.stableLessonKey)
+            || normalizeLessonKey(other.stableLessonKey) === normalizeLessonKey(candidate.lessonVersionId)
+            || normalizeLessonKey(other.lessonVersionId) === normalizeLessonKey(candidate.stableLessonKey));
+        const nearCompletion = candidates.some((other) => other.type === 'LESSON_COMPLETED'
+          && sameLesson(other)
+          && Math.abs(other.occurredAt.getTime() - candidate.occurredAt.getTime()) <= 5_000);
+        const nearCreatorStart = candidates.some((other) =>
+          (other.type === 'CREATOR_CONTENT_STARTED' || other.type === 'CREATOR_PATH_CONTENT_STARTED')
+          && other.courseId === candidate.courseId
+          && other.courseVersionId === candidate.courseVersionId
+          && Math.abs(other.occurredAt.getTime() - candidate.occurredAt.getTime()) <= 5_000);
+        return !nearCompletion && !nearCreatorStart;
+      });
+      const ordered = deduplicatedStarts.sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
+      const categorized = ordered.map((candidate) => ({
+        ...candidate,
+        category: candidate.type.startsWith('CREATOR_') || creatorCourseIds.has(candidate.courseId) ? 'CREATOR' as const : 'LEARNING' as const,
+      }));
+      const inRange = categorized.filter((candidate) => candidate.occurredAt >= selectedFrom && candidate.occurredAt <= now);
+      const filtered = categoryValue === 'CREATOR' ? inRange.filter((candidate) => candidate.category === 'CREATOR') : inRange;
+      const selected = filtered.slice(0, limitValue);
+      const versionIds = [...new Set(selected.flatMap((candidate) => candidate.courseVersionId
+        && (!candidate.courseTitle || candidate.lessonVersionId) ? [candidate.courseVersionId] : []))];
+      const versions = new Map<string, CourseVersionInfo | null>(await Promise.all(versionIds.map(async (versionId) => [
+        versionId,
+        await getCourseVersionById(versionId),
+      ] as const)));
+
+      const events: LearnerActivityEventDto[] = selected.map((candidate) => {
+        const version = candidate.courseVersionId ? versions.get(candidate.courseVersionId) ?? null : null;
+        const lesson = candidate.lessonVersionId
+          ? version?.sections.flatMap((section) => section.lessons).find((item) => item.id === candidate.lessonVersionId
+            || item.stableLessonKey === candidate.stableLessonKey
+            || item.stableLessonKey === `lesson:${candidate.lessonVersionId}`
+            || item.id === candidate.stableLessonKey?.replace(/^lesson:/, ''))
+          : undefined;
+        const courseTitle = candidate.courseTitle || version?.title || (candidate.category === 'CREATOR' ? 'Creator Content' : 'Khóa học');
+        const lessonTitle = candidate.lessonTitle || lesson?.title || 'Bài học';
+        const detail = candidate.type === 'LESSON_STARTED' || candidate.type === 'LESSON_COMPLETED'
+          ? `Trong ${courseTitle}`
+          : candidate.type === 'CREATOR_PATH_CONTENT_STARTED'
+            ? candidate.pathTitle ? `Lộ trình ${candidate.pathTitle}` : 'Lộ trình Creator'
+            : null;
+        const labels: Record<LearnerActivityEventDto['type'], string> = {
+          LESSON_STARTED: 'Bắt đầu bài học',
+          LESSON_COMPLETED: 'Hoàn thành bài học',
+          ROADMAP_CHECKPOINT: 'Vị trí đã lưu',
+          COURSE_COMPLETED: 'Hoàn thành khóa học',
+          CREATOR_CONTENT_STARTED: 'Bắt đầu Creator Content',
+          CREATOR_CONTENT_COMPLETED: 'Hoàn thành Creator Content',
+          CREATOR_PATH_CONTENT_STARTED: 'Bắt đầu học trong lộ trình Creator',
+        };
+        const params = new URLSearchParams({ returnTo: '/dashboard/activity' });
+        if (candidate.pathId) params.set('creatorPathId', candidate.pathId);
+        if (candidate.pathRevision !== null) params.set('creatorPathRevision', String(candidate.pathRevision));
+        return {
+          id: candidate.id,
+          type: candidate.type,
+          category: candidate.category,
+          occurredAt: candidate.occurredAt.toISOString(),
+          label: labels[candidate.type],
+          title: candidate.type === 'LESSON_STARTED' || candidate.type === 'LESSON_COMPLETED' ? lessonTitle : courseTitle,
+          detail,
+          href: lesson
+            ? `/learn/${encodeURIComponent(candidate.courseId)}/lesson/${encodeURIComponent(lesson.id)}?${params.toString()}`
+            : `/learn/${encodeURIComponent(candidate.courseId)}?${params.toString()}`,
+        };
+      });
+
+      const countSince = (daysBack: number) => categorized.filter((candidate) =>
+        candidate.occurredAt.getTime() >= now.getTime() - daysBack * 24 * 60 * 60 * 1000,
+      ).length;
+      const data: LearnerActivityFeedDto = {
+        days,
+        events,
+        total: filtered.length,
+        hasMore: filtered.length > events.length,
+        summary: { last7Days: countSince(7), last30Days: countSince(30) },
+      };
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải hoạt động học tập.', data, trace_id: traceId });
+    } catch {
+      logger.error({ event: 'learner_activity.load_failed', userId, traceId }, 'Learner activity could not be loaded');
+      return res.status(503).json({ success: false, code: 503, message: 'Chưa thể tải hoạt động học tập. Vui lòng thử lại.', data: null, trace_id: traceId });
+    }
+  }
+
   @Post('api/lessons/:lessonId/complete')
   @UseGuards(AuthGuard, ActiveAccountGuard)
   async completeLesson(@Req() req: Request) {
@@ -1364,7 +1676,7 @@ export class LearningController {
           entityType: 'ENROLLMENT',
           entityId: enrollment.id,
           dedupeKey: `${enrollment.id}:COURSE_COMPLETED`,
-          metadata: { courseId },
+          metadata: { courseId, courseVersionId: enrollment.courseVersionId, courseTitle: version.title },
         });
       }
 
@@ -1381,7 +1693,7 @@ export class LearningController {
                 entityType: 'CREATOR_CONTENT',
                 entityId: courseId,
                 dedupeKey: `${enrollment.id}:CREATOR_CONTENT_STARTED:${enrollment.courseVersionId}`,
-                metadata: { courseId, courseVersionId: enrollment.courseVersionId },
+                metadata: { courseId, courseVersionId: enrollment.courseVersionId, courseTitle: version.title },
               });
               await recordLearningJourneyEvent(this.prisma, {
                 userId,
@@ -1389,7 +1701,7 @@ export class LearningController {
                 entityType: 'CREATOR_CONTENT',
                 entityId: courseId,
                 dedupeKey: `${enrollment.id}:CREATOR_CONTENT_COMPLETED:${enrollment.courseVersionId}`,
-                metadata: { courseId, courseVersionId: enrollment.courseVersionId },
+                metadata: { courseId, courseVersionId: enrollment.courseVersionId, courseTitle: version.title },
               });
             }
           }
@@ -1545,7 +1857,7 @@ export class LearningController {
               entityType: 'CREATOR_CONTENT',
               entityId: courseId,
               dedupeKey: `${enrollment.id}:CREATOR_CONTENT_STARTED:${enrollment.courseVersionId}`,
-              metadata: { courseId, courseVersionId: enrollment.courseVersionId },
+              metadata: { courseId, courseVersionId: enrollment.courseVersionId, courseTitle: version.title },
             });
           }
         } catch {
@@ -3202,6 +3514,96 @@ export class LearningController {
   private presentQaAnswer(answer: any) {
     const isCreator = Boolean(answer.isInstructor) || answer.userRole === 'CREATOR' || answer.userRole === 'ADMIN';
     return { ...answer, isCreator, isInstructor: isCreator };
+  }
+
+  @Get('api/creator/qa-inbox')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async listCreatorQaInbox(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    if (userRole !== 'CREATOR') {
+      return res.status(403).json({ success: false, code: 403, message: 'Bạn không có quyền xem hộp thư Creator.', data: null, trace_id: traceId });
+    }
+
+    const rawStatus = req.query.status;
+    const status = rawStatus === undefined ? 'all' : rawStatus;
+    const rawPage = req.query.page === undefined ? '1' : req.query.page;
+    const page = typeof rawPage === 'string' ? Number(rawPage) : NaN;
+    const dateRange = parseCreatorQaDateRange(req.query.date);
+    const courseId = typeof req.query.courseId === 'string' ? req.query.courseId.trim() : '';
+    const questionId = typeof req.query.questionId === 'string' ? req.query.questionId.trim() : '';
+    if ((status !== 'all' && status !== 'unanswered')
+      || !Number.isSafeInteger(page) || page < 1
+      || dateRange === null
+      || (req.query.courseId !== undefined && (!courseId || typeof req.query.courseId !== 'string'))
+      || (req.query.questionId !== undefined && (!questionId || questionId.length > 128 || typeof req.query.questionId !== 'string'))) {
+      return res.status(400).json({ success: false, code: 400, message: 'Bộ lọc hộp thư chưa hợp lệ. Vui lòng kiểm tra và thử lại.', data: null, trace_id: traceId });
+    }
+
+    try {
+      const courses = await getCreatorCourseCatalog(userId, traceId);
+      const courseIds = courses.map((course) => course.id);
+      if (courseId && !courseIds.includes(courseId)) {
+        return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy khóa học trong hộp thư của bạn.', data: null, trace_id: traceId });
+      }
+
+      const allWhere: Record<string, unknown> = {
+        courseId: { in: courseId ? [courseId] : courseIds },
+        visibility: 'COURSE',
+        deletedAt: null,
+        isHidden: false,
+      };
+      if (dateRange) allWhere.createdAt = { gte: dateRange.from, lt: dateRange.to };
+      const pinnedWhere: Record<string, unknown> = {
+        courseId: { in: courseId ? [courseId] : courseIds },
+        visibility: 'COURSE',
+        deletedAt: null,
+        isHidden: false,
+      };
+
+      const unansweredWhere = {
+        ...allWhere,
+        answers: { none: { isInstructor: true, isHidden: false, deletedAt: null } },
+      };
+      const pageWhere = status === 'unanswered' ? unansweredWhere : allWhere;
+      const skip = (page - 1) * 20;
+      const [allCount, unansweredCount, questions, pinnedRow] = await Promise.all([
+        this.prisma.question.count({ where: allWhere as any }),
+        this.prisma.question.count({ where: unansweredWhere as any }),
+        this.prisma.question.findMany({
+          where: pageWhere as any,
+          include: { answers: { where: { isHidden: false, deletedAt: null }, orderBy: { createdAt: 'asc' } } },
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take: 20,
+        }),
+        questionId && courseIds.length > 0
+          ? this.prisma.question.findFirst({
+            where: { id: questionId, ...pinnedWhere } as any,
+            include: { answers: { where: { isHidden: false, deletedAt: null }, orderBy: { createdAt: 'asc' } } },
+          })
+          : Promise.resolve(null),
+      ]);
+
+      const [enrichedQuestions, enrichedPinned] = await Promise.all([
+        this.enrichQaQuestionRows(questions),
+        pinnedRow ? this.enrichQaQuestionRows([pinnedRow]) : Promise.resolve([]),
+      ]);
+      const total = status === 'unanswered' ? unansweredCount : allCount;
+      const data: CreatorQaInboxDto = {
+        courses,
+        counts: { all: allCount, unanswered: unansweredCount },
+        questions: enrichedQuestions,
+        pinnedQuestion: enrichedPinned[0] ?? null,
+        pagination: { page, limit: 20, total, totalPages: Math.ceil(total / 20) },
+      };
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải hộp thư Q&A.', data, trace_id: traceId });
+    } catch {
+      logger.error({ event: 'creator_qa.inbox_failed', userId, traceId }, 'Creator Q&A inbox failed');
+      return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hộp thư Q&A. Vui lòng thử lại.', data: null, trace_id: traceId });
+    }
   }
 
   @Get('api/qa/my')

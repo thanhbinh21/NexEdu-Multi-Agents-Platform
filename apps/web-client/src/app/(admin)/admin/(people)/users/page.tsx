@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import {
   Table,
@@ -238,10 +238,11 @@ export default function AdminUsersPage() {
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input placeholder="Tìm theo tên hoặc email..." className="h-10 rounded-xl pl-9" value={search} onChange={(event) => setSearch(event.target.value)} />
             </div>
-            <Select
+            <SoftSelect
               aria-label="Lọc theo vai trò"
+              size="sm"
               value={roleFilter}
-              onChange={(event) => setRoleFilter(event.target.value)}
+              onValueChange={setRoleFilter}
               options={[
                 { label: 'Tất cả vai trò', value: '' },
                 { label: 'Học viên', value: 'STUDENT' },
@@ -249,10 +250,11 @@ export default function AdminUsersPage() {
                 { label: 'Admin', value: 'ADMIN' },
               ]}
             />
-            <Select
+            <SoftSelect
               aria-label="Lọc theo trạng thái"
+              size="sm"
               value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value)}
+              onValueChange={setStatusFilter}
               options={[
                 { label: 'Tất cả trạng thái', value: '' },
                 { label: 'Đang hoạt động', value: 'ACTIVE' },
@@ -295,11 +297,12 @@ export default function AdminUsersPage() {
                       <TableCell className="text-right">
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           <div className="w-28 text-left">
-                            <Select
+                            <SoftSelect
                               aria-label={`Đổi vai trò cho ${user.name}`}
-                              className="h-8 text-xs rounded-xl"
+                              className="h-8 rounded-xl px-2.5 text-xs"
+                              size="sm"
                               value={user.role}
-                              onChange={(event) => (user.role === 'ADMIN' ? showCannotEditAdmin() : handleRoleChange(user.id, user.role, event.target.value))}
+                              onValueChange={(nextRole) => (user.role === 'ADMIN' ? showCannotEditAdmin() : handleRoleChange(user.id, user.role, nextRole))}
                               disabled={user.role === 'ADMIN' || actionLoading}
                               options={[
                                 { label: 'Học viên', value: user.role === 'STUDENT' ? 'STUDENT' : 'LEARNER' },
@@ -366,8 +369,8 @@ export default function AdminUsersPage() {
       />
 
       {passwordDialogOpen && passwordTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onClick={() => (!passwordSaving ? setPasswordDialogOpen(false) : null)}>
-          <div className="w-full max-w-md glass-panel rounded-2xl border-white/80 p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/15 p-4 backdrop-blur-none" onClick={() => (!passwordSaving ? setPasswordDialogOpen(false) : null)}>
+          <div className="w-full max-w-md rounded-2xl border border-border/70 bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
             <div className="mb-4 flex items-start justify-between">
               <div className="flex items-center gap-3">
                 <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">

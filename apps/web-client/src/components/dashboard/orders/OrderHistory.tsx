@@ -103,7 +103,7 @@ export async function OrderHistory() {
               </Link>{' '}
               để tiếp tục xem đơn hàng.
             </>
-          ) : result.message || 'Đã xảy ra sự cố khi tải dữ liệu đơn hàng.'}
+          ) : 'Chưa tải được danh sách đơn hàng. Vui lòng thử lại.'}
           action={!sessionExpired ? <PageRetry /> : undefined}
         />
       )}
@@ -130,8 +130,8 @@ export async function OrderHistory() {
                 ? <span className="text-xs font-semibold text-muted-foreground">Đơn đang chờ · thanh toán đang tắt</span>
                 : <StatusBadge status={order.status} size="sm" />}
             </CardHeader>
-            <CardContent className="grid gap-4 pt-4 text-sm md:grid-cols-[1fr_auto] md:items-end">
-              <div className="grid gap-3 sm:grid-cols-2">
+            <CardContent className="space-y-4 pt-4 text-sm">
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     {order.productType === 'CREATOR_PATH' ? 'Lộ trình Creator' : 'Khóa học'}
@@ -143,7 +143,7 @@ export async function OrderHistory() {
                   <p className="mt-1 font-extrabold text-primary">{formatCurrency(order.amount, order.currency)}</p>
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2 md:justify-end">
+              <div className="flex min-w-0 flex-col items-start gap-3 border-t border-white/50 pt-4">
                 {order.checkoutEnabled === false && <p className="text-xs text-muted-foreground">Thanh toán đang tắt trong môi trường development. Lịch sử và quyền học vẫn được giữ.</p>}
                 {order.productType === 'CREATOR_PATH' && order.creatorPathSlug ? (
                   <Button asChild variant="outline">

@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
@@ -436,11 +436,11 @@ export default function AdminSupportPage() {
                 setSearch(nextSearch);
               }} placeholder="Tìm theo tiêu đề hoặc mô tả..." className="h-10 rounded-xl pl-9" />
             </div>
-            <Select
+            <SoftSelect
               aria-label="Lọc theo trạng thái"
+              size="sm"
               value={statusFilter}
-              onChange={(event) => {
-                const nextStatus = event.target.value;
+              onValueChange={(nextStatus) => {
                 currentListQuery.current = JSON.stringify([nextStatus, categoryFilter, roleFilter, search, 1]);
                 setPage(1);
                 setStatusFilter(nextStatus);
@@ -450,11 +450,11 @@ export default function AdminSupportPage() {
                 ...Object.entries(STATUS_LABEL).map(([val, lab]) => ({ label: lab, value: val })),
               ]}
             />
-            <Select
+            <SoftSelect
               aria-label="Lọc theo nhóm"
+              size="sm"
               value={categoryFilter}
-              onChange={(event) => {
-                const nextCategory = event.target.value;
+              onValueChange={(nextCategory) => {
                 currentListQuery.current = JSON.stringify([statusFilter, nextCategory, roleFilter, search, 1]);
                 setPage(1);
                 setCategoryFilter(nextCategory);
@@ -464,11 +464,11 @@ export default function AdminSupportPage() {
                 ...Object.entries(CATEGORY_LABEL).map(([val, lab]) => ({ label: lab, value: val })),
               ]}
             />
-            <Select
+            <SoftSelect
               aria-label="Lọc theo vai trò người gửi"
+              size="sm"
               value={roleFilter}
-              onChange={(event) => {
-                const nextRole = event.target.value;
+              onValueChange={(nextRole) => {
                 currentListQuery.current = JSON.stringify([statusFilter, categoryFilter, nextRole, search, 1]);
                 setPage(1);
                 setRoleFilter(nextRole);

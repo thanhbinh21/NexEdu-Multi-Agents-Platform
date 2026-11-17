@@ -53,15 +53,14 @@ const navGroups: NavGroup[] = [
       { label: 'Content', description: 'Tạo bài học video hoặc bài đọc/PDF', href: '/creator/studio/contents', icon: BookOpen },
       { label: 'Lộ trình Creator', description: 'Sắp xếp Content thành roadmap học tập', href: '/creator/studio/learning-paths', icon: Compass },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/creator/studio/qa', icon: MessageSquare },
+      { label: 'Học viên', description: 'Hoạt động học tập và câu hỏi theo Content', href: '/creator/studio/learning-analytics', icon: BarChart3 },
       { label: 'Hỗ trợ', description: 'Trao đổi riêng với Admin', href: '/creator/studio/support', icon: Headphones },
-      { label: 'Cập nhật công nghệ', description: 'Nối thay đổi với cơ hội học', href: '/creator/studio/technology', icon: Compass },
     ],
   },
   {
     title: 'Doanh thu & thanh toán',
     links: [
       { label: 'Phân tích', description: 'Doanh thu và đơn hàng', href: '/creator/studio/analytics', icon: BarChart3 },
-      { label: 'Học viên', description: 'Hoạt động theo lộ trình và câu hỏi theo Content', href: '/creator/studio/learning-analytics', icon: BarChart3 },
       { label: 'Kênh thanh toán', description: 'Số dư, ngân hàng, rút tiền', href: '/creator/studio/settings', icon: Settings },
     ],
   },
