@@ -26,7 +26,7 @@ test('Creator Content analytics isolates questions and private notes, then publi
   const privateNote = `Private Creator note ${suffix}; only the Content owner can read it.`;
   const faqAnswer = 'Keep the question attached to the published Content version, then write a reviewed answer in the FAQ editor.';
   let courseId: string | undefined;
-  let learnerId = learner.id;
+  const learnerId = learner.id;
   let creatorContext: Awaited<ReturnType<typeof browser.newContext>> | undefined;
   let learnerContext: Awaited<ReturnType<typeof browser.newContext>> | undefined;
   let otherContext: Awaited<ReturnType<typeof browser.newContext>> | undefined;
@@ -110,22 +110,57 @@ test('Creator Content analytics isolates questions and private notes, then publi
       content: questionBody,
       idempotencyKey: randomUUID(),
     }, 201);
-    const answer = await scenario.ok(scenario.creator.token, `/learning/api/courses/${courseId}/qa/${question.id}/answers`, 'POST', {
-      content: 'The owner has reviewed this development question and can now pin a version-specific FAQ.',
-      idempotencyKey: randomUUID(),
-    }, 201);
+
+    creatorContext = await browser.newContext({ baseURL });
+    const creatorPage = await creatorContext.newPage();
+    const creatorPageErrors: string[] = [];
+    creatorPage.on('pageerror', (error) => creatorPageErrors.push(error.message));
+    await scenario.signIn(creatorPage, scenario.creator.email, `/creator/studio/qa?courseId=${courseId}&questionId=${question.id}`);
+    const questionThread = creatorPage.locator(`#qa-question-${question.id}`);
+    await expect(questionThread).toHaveAttribute('aria-current', 'true');
+    await questionThread.locator('summary').press('Enter');
+    await expect(questionThread).not.toHaveAttribute('open');
+    await questionThread.locator('summary').press('Enter');
+    await expect(questionThread).toHaveAttribute('open', '');
+    await expect(creatorPage.getByRole('button', { name: /Cần xử lý/ })).toContainText('1');
+    await creatorPage.getByRole('button', { name: /Cần xử lý/ }).click();
+    await expect(questionThread).toBeVisible();
+    await creatorPage.getByRole('combobox', { name: 'Loại bộ lọc thời gian' }).click();
+    await creatorPage.getByRole('option', { name: 'Theo ngày' }).click();
+    const vietnamDate = await creatorPage.evaluate(() => new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(new Date()));
+    await creatorPage.getByLabel('Chọn ngày').fill(vietnamDate);
+    await expect(questionThread).toBeVisible();
+    await creatorPage.getByRole('combobox', { name: 'Loại bộ lọc thời gian' }).click();
+    await creatorPage.getByRole('option', { name: 'Theo tháng' }).click();
+    await creatorPage.getByLabel('Chọn tháng').fill(vietnamDate.slice(0, 7));
+    await expect(questionThread).toBeVisible();
+    await creatorPage.getByRole('combobox', { name: 'Loại bộ lọc thời gian' }).click();
+    await creatorPage.getByRole('option', { name: 'Theo năm' }).click();
+    await creatorPage.getByLabel('Nhập năm').fill(vietnamDate.slice(0, 4));
+    await expect(questionThread).toBeVisible();
+    await creatorPage.setViewportSize({ width: 390, height: 844 });
+    expect(await creatorPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await creatorPage.setViewportSize({ width: 1280, height: 800 });
+    await creatorPage.getByRole('button', { name: /Danh sách câu hỏi/ }).click();
+
+    const answerContent = 'The owner has reviewed this development question and can now pin a version-specific FAQ.';
+    await questionThread.getByLabel('Trả lời học viên').fill(answerContent);
+    await questionThread.getByRole('button', { name: 'Trả lời', exact: true }).click();
+    await expect(questionThread.getByLabel('Trả lời học viên')).toHaveValue('');
+    await expect(questionThread.getByText(answerContent, { exact: true })).toBeVisible();
+    await expect(creatorPage.getByRole('button', { name: /Cần xử lý/ })).toContainText('0');
+    const answeredThreads = await scenario.ok(scenario.creator.token, `/learning/api/courses/${courseId}/qa?courseVersionId=${published.activeVersionId}`);
+    const answer = answeredThreads.find((item: { id: string }) => item.id === question.id).answers.find((item: { content: string }) => item.content === answerContent);
     expect(answer.isInstructor).toBe(true);
+
     const ownerAnalytics = await scenario.ok(scenario.creator.token, '/learning/api/creator/content-analytics?days=30');
     const analyticsContent = ownerAnalytics.contents.find((content: { contentId: string }) => content.contentId === courseId);
     expect(analyticsContent).toBeTruthy();
     expect(analyticsContent.versions.find((version: { courseVersionId: string }) => version.courseVersionId === published.activeVersionId))
       .toMatchObject({ questionCount: 1, unansweredQuestionCount: 0 });
 
-    creatorContext = await browser.newContext({ baseURL });
-    const creatorPage = await creatorContext.newPage();
-    const creatorPageErrors: string[] = [];
-    creatorPage.on('pageerror', (error) => creatorPageErrors.push(error.message));
-    await scenario.signIn(creatorPage, scenario.creator.email, '/creator/studio/learning-analytics');
     await expect(creatorPage.locator('a[href="/creator/studio/contents"]')).toBeVisible();
     await expect(creatorPage.locator('a[href="/creator/studio/learning-paths"]')).toBeVisible();
     await expect(creatorPage.getByRole('button', { name: /Nội dung cũ/ })).toHaveCount(0);

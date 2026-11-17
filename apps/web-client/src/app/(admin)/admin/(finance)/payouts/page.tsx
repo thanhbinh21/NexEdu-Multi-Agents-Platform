@@ -8,7 +8,7 @@ import { MetricCard } from '@/components/ui/metric-card';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import {
   Table,
@@ -200,10 +200,11 @@ export default function AdminPayoutsPage() {
                 <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input placeholder="Lọc theo mã Creator" className="h-10 rounded-xl pl-9" value={instructorFilter} onChange={(event) => setInstructorFilter(event.target.value)} />
               </div>
-              <Select
+              <SoftSelect
                 aria-label="Lọc theo trạng thái"
+                size="sm"
                 value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
+                onValueChange={setStatusFilter}
                 options={[
                   { label: 'Tất cả trạng thái', value: '' },
                   { label: 'Chờ xử lý', value: 'PENDING' },

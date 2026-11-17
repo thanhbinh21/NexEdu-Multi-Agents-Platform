@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { PageHeader } from '@/components/ui/page-header';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ConfirmDialog } from '@/components/ui/dialog';
@@ -119,9 +120,14 @@ export function AdminCreatorAccessRequestsPanel() {
         <CardContent className="space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row">
             <div className="relative flex-1"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input aria-label="Tìm email Creator" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder="Tìm email Creator…" className="pl-9" /></div>
-            <select aria-label="Lọc danh sách email" value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }} className="h-10 rounded-xl border border-input bg-background px-3 text-sm">
-              {statusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
+            <SoftSelect
+              aria-label="Lọc danh sách email"
+              value={status}
+              onValueChange={(value) => { setStatus(value); setPage(1); }}
+              size="sm"
+              className="sm:w-56"
+              options={statusOptions}
+            />
             <Button type="button" variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={`mr-2 size-4 ${loading ? 'animate-spin' : ''}`} />Tải lại</Button>
           </div>
           {error ? <ErrorState title="Không tải được danh sách email" description={error} onRetry={() => void load()} /> : loading ? <LoadingState title="Đang tải whitelist…" /> : requests.length === 0 ? <EmptyState title={emptyState.title} description={emptyState.description} /> : (

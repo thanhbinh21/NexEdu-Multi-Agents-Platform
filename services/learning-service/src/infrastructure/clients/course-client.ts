@@ -38,6 +38,11 @@ export interface CreatorContentCatalogEntry {
   activeVersionId: string | null;
 }
 
+export interface CreatorCourseCatalogEntry {
+  id: string;
+  title: string;
+}
+
 export interface LessonCompanionContext {
   courseId: string;
   courseVersionId: string;
@@ -359,7 +364,7 @@ export async function getCourseVersionById(versionId: string, options: CourseLoo
       options.signal?.removeEventListener('abort', abort);
     }
   } catch (err) {
-    logger.warn({ err, versionId }, '[learning-service] getCourseVersionById failed');
+    logger.warn({ event: 'course.version.lookup_failed', versionId }, '[learning-service] getCourseVersionById failed');
     if (options.throwOnUnavailable) {
       throw err instanceof ServiceUnavailableException
         ? err
@@ -759,5 +764,31 @@ export async function getCreatorContentCatalog(creatorId: string, traceId = ''):
     throw error instanceof ServiceUnavailableException
       ? error
       : new ServiceUnavailableException('Creator Content catalog is unavailable; retry analytics');
+  }
+}
+
+export async function getCreatorCourseCatalog(creatorId: string, traceId = ''): Promise<CreatorCourseCatalogEntry[]> {
+  try {
+    const response = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/instructors/${encodeURIComponent(creatorId)}/courses`, {
+      headers: internalHeaders('learning-service', traceId),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const body: unknown = await response.json();
+    if (!response.ok || !isRecord(body) || body.success !== true || body.code !== response.status
+      || !isRecord(body.data) || !Array.isArray(body.data.courses)) {
+      throw new ServiceUnavailableException('Creator course catalog is unavailable');
+    }
+    const courses: CreatorCourseCatalogEntry[] = [];
+    for (const course of body.data.courses) {
+      if (!isRecord(course) || typeof course.id !== 'string' || !course.id
+        || typeof course.title !== 'string' || !course.title.trim()) {
+        throw new ServiceUnavailableException('Creator course catalog response is invalid');
+      }
+      courses.push({ id: course.id, title: course.title });
+    }
+    return courses;
+  } catch {
+    logger.warn({ creatorId, traceId, code: 'CREATOR_COURSE_CATALOG_UNAVAILABLE' }, 'Creator Q&A course catalog lookup failed');
+    throw new ServiceUnavailableException('Creator course catalog is unavailable; retry Q&A inbox');
   }
 }
