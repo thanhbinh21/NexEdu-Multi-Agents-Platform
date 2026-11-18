@@ -1,6 +1,6 @@
 'use client';
 
-import { CompanionContextPicker } from './companion-context-picker';
+import { CompanionContextPicker, formatContextScope } from './companion-context-picker';
 import { CompanionMarkdown } from './companion-markdown';
 import type { CompanionActionDecision, CompanionContextRef, CompanionContextResolution, PersonalRoadmapView, PersonalRoadmapPreview, PersonalRoadmapListResult, ResolvedCompanionContext, RoadmapCatalogSnapshot, StartOperatorTaskInput } from '@lms/types';
 import { CompanionPracticeCard } from './companion-practice-card';
@@ -180,6 +180,10 @@ export function companionCompositionProgressSummary(turn: CompanionTurnView, clo
       label: compositionStepLabels[step.kind] ?? 'Bước xử lý',
       statusLabel: compositionStateLabels[cloneCompleted ? 'COMPLETED' : step.state] ?? 'Đang xử lý' })),
   };
+}
+
+export function companionPendingTurnMessage(status: string) {
+  return status === 'QUEUED' ? 'Yêu cầu đang được xử lý…' : 'AI đang suy nghĩ và soạn câu trả lời…';
 }
 
 type CompanionPublicReadCandidate = Extract<CompanionRoadmapReadSummaryV1, { type: 'PUBLIC_ROADMAP' }>;
@@ -612,6 +616,7 @@ function CompanionTurnArticle({
   conversation,
   catalog,
   operatorCapabilities,
+  companionActionsEnabled,
   cloneFlows,
   busy,
   actionPending,
@@ -645,6 +650,7 @@ function CompanionTurnArticle({
   conversation: CompanionConversationView | null;
   catalog?: RoadmapCatalogSnapshot | null;
   operatorCapabilities: OperatorCapabilities | null;
+  companionActionsEnabled: boolean;
   cloneFlows: Record<string, CompanionCloneFlow>;
   busy: boolean;
   actionPending: boolean;
@@ -867,13 +873,13 @@ function CompanionTurnArticle({
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               Mở lại bản xem trước cho đúng yêu cầu này. Bạn vẫn cần kiểm tra và xác nhận trước khi lưu vào My Roadmap.
             </p>
-            <Button type="button" size="sm" className="mt-3" disabled={busy || actionPending || activeTurnPending || hasPending}
+            {companionActionsEnabled ? <Button type="button" size="sm" className="mt-3" disabled={busy || actionPending || activeTurnPending || hasPending}
               loading={busy} onClick={() => void handlePrepareClone(conversationId, turn.turnId,
                 selectedComposedClone.sourceRoadmapId, selectedComposedClone.sourceTitle)}>
               Tiếp tục xem trước
-            </Button>
+            </Button> : <p role="status" className="mt-3 text-xs text-muted-foreground">Để chuẩn bị đề xuất My Roadmap, hãy dùng Agent Operator.</p>}
           </section>
-        ) : decision ? (
+        ) : decision && companionActionsEnabled ? (
           <section aria-label="Đề xuất My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 shadow-2xs">
             <p className="text-sm font-medium text-foreground">
               {append
@@ -942,6 +948,7 @@ function CompanionTurnArticle({
         <CompanionPracticeCard
           practice={turn.practice}
           busy={busy}
+          interactive={false}
           onReveal={(questionId, stage) => void handlePracticeReveal(turn.turnId, questionId, stage)}
         />
       )}
@@ -965,7 +972,7 @@ function CompanionTurnArticle({
 
           {turn.contextSummary?.length ? (
             <p className="mb-3 text-xs text-muted-foreground">
-              {turn.contextSummary.map(context => `${context.title}${context.providerDisposition === 'LOCAL_ONLY' ? ' (Chỉ dùng trong NexEdu)' : ' (Đã kết nối AI)'}`).join(' · ')}
+              {turn.contextSummary.map(context => `${context.title}${context.providerDisposition === 'LOCAL_ONLY' ? ' (Chỉ dùng trong NexEdu)' : ' (Có thể dùng với AI)'}`).join(' · ')}
             </p>
           ) : null}
 
@@ -1144,11 +1151,11 @@ function CompanionTurnArticle({
                   <p className="break-words text-sm font-medium text-foreground">{candidate.title}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">{candidate.kind === 'SKILL_BASED' ? 'Lộ trình kỹ năng' : 'Lộ trình nghề nghiệp'}</p>
                 </div>
-                <Button type="button" size="sm" disabled={busy || actionPending || activeTurnPending || hasPending}
+                {companionActionsEnabled && <Button type="button" size="sm" disabled={busy || actionPending || activeTurnPending || hasPending}
                   loading={busy} onClick={() => void handleSelectComposedClone(turn, candidate.id)}>
                   Sao chép lộ trình: {candidate.title}
-                </Button>
-                {operatorCapabilities?.enabled && (
+                </Button>}
+                {companionActionsEnabled && operatorCapabilities?.enabled && (
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" size="sm" variant="outline" disabled={busy || actionPending || activeTurnPending || hasPending}
                       onClick={() => handleOpenComposedOperatorSelection(turn, candidate.id, 'CREATE')}>
@@ -1165,6 +1172,7 @@ function CompanionTurnArticle({
               </li>
             ))}
           </ul>
+          {!companionActionsEnabled && <p role="status" className="mt-3 text-xs text-muted-foreground">Kết quả chỉ để tham khảo. Để lập My Roadmap, hãy dùng Agent Operator.</p>}
         </section>
       )}
 
@@ -1183,7 +1191,7 @@ function CompanionTurnArticle({
       {pendingStatus(runStatus) && (
         <div role="status" className="mr-auto flex items-center gap-2.5 rounded-2xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground shadow-2xs backdrop-blur-md">
           <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none text-primary" />
-          <span>{runStatus === 'QUEUED' ? 'Đang tìm nguồn học trên NexEdu…' : 'AI đang suy nghĩ và soạn câu trả lời…'}</span>
+          <span>{companionPendingTurnMessage(runStatus)}</span>
         </div>
       )}
 
@@ -1222,6 +1230,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const [consentVersion, setConsentVersion] = useState('');
   const [privacyExpanded, setPrivacyExpanded] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteTargetId, setDeleteTargetId] = useState('');
   const [retry, setRetry] = useState(0);
 
   // Layout states: Left Sidebar and Right Context Panel
@@ -1232,12 +1241,19 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   );
   const [userSidebarToggle, setUserSidebarToggle] = useState<boolean | null>(null);
   const sidebarOpen = userSidebarToggle !== null ? userSidebarToggle : isDesktop;
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
+  const sidebarWasOpen = useRef(sidebarOpen);
   const setSidebarOpen = useCallback((action: boolean | ((prev: boolean) => boolean)) => {
     setUserSidebarToggle(prev => {
       const current = prev !== null ? prev : (typeof window !== 'undefined' ? window.innerWidth >= 1024 : false);
       return typeof action === 'function' ? action(current) : action;
     });
   }, []);
+  useEffect(() => {
+    if (sidebarWasOpen.current && !sidebarOpen && window.innerWidth < 1024) sidebarToggleRef.current?.focus();
+    sidebarWasOpen.current = sidebarOpen;
+  }, [sidebarOpen]);
+  const confirmDeleteConversation = (id: string) => { setDeleteTargetId(id); setDeleteOpen(true); };
   const [contextPanelOpen, setContextPanelOpen] = useState(Boolean(preselect));
 
   useEffect(() => {
@@ -2567,7 +2583,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   }, [conversation?.conversationId, persistContextCleared]);
 
   const handlePracticeReveal = useCallback(async (turnId: string, questionId: string, stage: string) => {
-    if (commandLock.current || !conversation) return;
+    if (commandLock.current || !conversation || !capabilities?.features.practice) return;
     commandLock.current = true;
     setBusy(true);
     const id = conversation.conversationId;
@@ -2583,7 +2599,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       commandLock.current = false;
       if (alive.current) setBusy(false);
     }
-  }, [conversation, api, refresh]);
+  }, [conversation, capabilities?.features.practice, api, refresh]);
 
   const handleOpenRoadmapAction = useCallback((turn: CompanionTurnView, decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }>, cloneTitle: string | null) => {
     const clone = decision.destination.kind === 'CLONE' ? decision.destination : null;
@@ -2744,10 +2760,8 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
             });
             if (!ownsActiveImageSend(alive.current, selectedImageRef.current, selectedImage.requestId, attachmentId)) return;
             if (!uploaded.ok) {
-              let message = 'Tải ảnh lên chưa hoàn tất. Hãy thử lại cùng ảnh hoặc gỡ ảnh để gửi dạng chữ.';
-              try { const payload = await uploaded.json(); if (typeof payload?.message === 'string') message = payload.message; } catch {}
               if (!alive.current) return;
-              setError(message); return;
+              setError('Tải ảnh lên chưa hoàn tất. Bản nháp được giữ; hãy kiểm tra trạng thái ảnh trước khi thử lại.'); return;
             }
           } finally {
             requests.current.delete(uploadController);
@@ -2760,7 +2774,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
           if (!ownsActiveImageSend(alive.current, selectedImageRef.current, selectedImage.requestId, attachmentId)) return;
           const parsedCompletion = companionAttachmentViewSchema.safeParse(completed.data);
           if (!completed.success || !parsedCompletion.success || parsedCompletion.data.status !== 'READY') {
-            setError(completed.message || 'Ảnh chưa sẵn sàng. Bản nháp được giữ; hãy kiểm tra trạng thái rồi thử lại.'); return;
+            setError('Ảnh chưa sẵn sàng. Bản nháp được giữ; hãy kiểm tra trạng thái rồi thử lại.'); return;
           }
           if (!ownsActiveImageSend(alive.current, selectedImageRef.current, selectedImage.requestId, attachmentId)) return;
           readyAttachmentId = attachmentId;
@@ -2886,6 +2900,9 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
 
         {/* Left Sidebar */}
         <aside
+          id="companion-history-sidebar"
+          aria-hidden={!sidebarOpen}
+          inert={!sidebarOpen}
           className={cn(
             'fixed inset-y-0 left-0 z-50 w-72 bg-card border-r border-border p-4 shadow-xl flex flex-col md:relative md:inset-auto md:z-auto md:shadow-none md:bg-card/40 md:backdrop-blur-md transition-all duration-200 shrink-0 h-full min-h-0',
             sidebarOpen ? 'translate-x-0 md:w-64 lg:w-72' : '-translate-x-full md:hidden'
@@ -2906,6 +2923,9 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
               variant="ghost"
               size="icon-sm"
               className="size-7 text-muted-foreground hover:text-foreground md:flex"
+              aria-label="Đóng thanh bên"
+              aria-expanded={sidebarOpen}
+              aria-controls="companion-history-sidebar"
               onClick={() => setSidebarOpen(false)}
               title="Thu gọn thanh bên"
             >
@@ -2976,17 +2996,9 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                         type="button"
                         aria-label={`Xóa hội thoại ${item.title}`}
                         disabled={busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback}
-                        onClick={async (e) => {
+                        onClick={(e) => {
                           e.stopPropagation();
-                          try {
-                            const result = await api(`/conversations/${item.id}`, { method: 'DELETE' });
-                            if (!alive.current) return;
-                            if (!result.success) { setError(result.message); return; }
-                            setHistoryList(prev => prev.filter(c => c.id !== item.id));
-                            if (currentConversationId.current === item.id) newChat();
-                          } catch {
-                            if (alive.current) setError('Chưa xác nhận được việc xóa hội thoại.');
-                          }
+                          confirmDeleteConversation(item.id);
                         }}
                         className="opacity-70 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 p-1 text-muted-foreground hover:text-destructive rounded transition-opacity"
                       >
@@ -3057,6 +3069,10 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                 <Button
                   variant="ghost"
                   size="icon-sm"
+                  ref={sidebarToggleRef}
+                  aria-expanded={sidebarOpen}
+                  aria-controls="companion-history-sidebar"
+                  aria-label="Mở thanh bên"
                   className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
                   onClick={() => setSidebarOpen(true)}
                   title="Mở thanh bên"
@@ -3105,7 +3121,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                   aria-label="Xóa hội thoại hiện tại"
                   title="Xóa hội thoại này"
                   className="size-8 text-muted-foreground hover:text-destructive"
-                  onClick={() => setDeleteOpen(true)}
+                  onClick={() => confirmDeleteConversation(conversationId)}
                   disabled={busy || actionPending || hasPendingFeedback}
                 >
                   <Trash2 className="size-3.5" />
@@ -3141,6 +3157,11 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
               {!loading && capabilities && !capabilities.enabled && (
                 <Alert className="mb-2">
                   <AlertDescription>Trợ lý AI hiện chưa thể trả lời. Bạn vẫn có thể khám phá nguồn học NexEdu bên dưới.</AlertDescription>
+                </Alert>
+              )}
+              {!loading && capabilities?.enabled && !capabilities.features.actions && (
+                <Alert className="mb-2">
+                  <AlertDescription>Companion hỗ trợ hỏi đáp công nghệ và tra cứu Skill công khai. Để lập hoặc thay đổi My Roadmap, hãy dùng Agent Operator.</AlertDescription>
                 </Alert>
               )}
               {capabilities?.developmentPreview && (
@@ -3200,6 +3221,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                   conversation={conversation}
                   catalog={catalog}
                   operatorCapabilities={operatorCapabilities}
+                  companionActionsEnabled={capabilities?.features.actions === true}
                   cloneFlows={cloneFlows}
                   busy={busy}
                   actionPending={actionPending}
@@ -3287,13 +3309,13 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                           ? 'Roadmap · Công khai'
                           : selectedContext.ref.kind === 'SKILL_ROADMAP'
                             ? 'Skill · Công khai'
-                            : selectedContext.ref.kind === 'LESSON' ? 'Bài học · Theo quyền ghi danh' : 'Mục học · Công khai'} · {selectedContext.scope}
+                            : selectedContext.ref.kind === 'LESSON' ? 'Bài học · Theo quyền ghi danh' : 'Mục học · Công khai'} · {formatContextScope(selectedContext.ref.kind, selectedContext.scope)}
                     </p>
-                    {selectedContext.providerDisposition === 'LOCAL_ONLY' ? (
-                      <p className="text-xs text-amber-800 dark:text-amber-300">Chỉ dùng trong NexEdu; chưa gửi nội dung nguồn cho AI.</p>
-                    ) : (
-                      <p className="text-xs text-emerald-800 dark:text-emerald-400">Đã kết nối ngữ cảnh với AI để giải đáp chuyên sâu.</p>
-                    )}
+                    <p className="text-xs text-amber-800 dark:text-amber-300">
+                      {selectedContext.providerDisposition === 'LOCAL_ONLY'
+                        ? 'Chỉ dùng trong NexEdu; chưa gửi nội dung nguồn cho AI.'
+                        : 'Đã chọn ngữ cảnh cho câu hỏi tiếp theo. Nội dung chưa được gửi tới AI.'}
+                    </p>
                   </div>
                   <Button type="button" size="sm" variant="outline" disabled={busy || actionPending} onClick={() => setContextPanelOpen(true)}>Đổi</Button>
                   <Button type="button" size="icon" variant="ghost" aria-label={`Bỏ ${selectedContext.title}`}
@@ -3349,7 +3371,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                 <Textarea
                   ref={composer}
                   id="companion-question"
-                  placeholder={feedbackTask ? 'Nhập yêu cầu điều chỉnh lộ trình (ví dụ: bổ sung Docker, tập trung vào REST API)...' : 'Hỏi NexEdu một câu về công nghệ hoặc yêu cầu tạo lộ trình…'}
+                  placeholder={feedbackTask ? 'Nhập yêu cầu điều chỉnh lộ trình (ví dụ: bổ sung Docker, tập trung vào REST API)...' : 'Hỏi về công nghệ hoặc tìm Skill công khai trong NexEdu…'}
                   value={draft}
                   maxLength={4000}
                   disabled={busy || hasPending || hasPendingFeedback || !actorId}
@@ -3741,32 +3763,40 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       {/* Confirm Delete Dialog */}
       <ConfirmDialog
         isOpen={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
+        onClose={() => { setDeleteOpen(false); setDeleteTargetId(''); }}
         title="Xóa hội thoại này?"
         message="Câu hỏi và câu trả lời sẽ bị xóa, hội thoại này không thể nhận lượt mới. Các đề xuất My Roadmap đã xác nhận trước đó vẫn được lưu an toàn trong Lộ trình của tôi."
         variant="danger"
         confirmLabel="Xóa hội thoại"
         onConfirm={async () => {
-          const result = await api(`/conversations/${conversationId}`, { method: 'DELETE' });
+          if (!deleteTargetId || busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback) return false;
+          const targetId = deleteTargetId;
+          let result;
+          try { result = await api(`/conversations/${targetId}`, { method: 'DELETE' }); }
+          catch { throw new Error('Conversation deletion was not confirmed.'); }
           if (!alive.current) return false;
-          if (!result.success) { setError(result.message); return false; }
-          currentConversationId.current = '';
-          turnPaginationConversation.current = '';
-          setAcceptedTurnId(null);
-          clearSelectedImage();
-          setConversation(null);
-          setConversationId('');
-          setDraft('');
-          setConsentVersion('');
-          setHasPending(false); setActionPending(false); setPendingActionRecovery(false); setHasPendingFeedback(false);
-          contextSelectionVersion.current += 1;
-          setFeedbackTask(null); setSelectedContext(null); setContextEpoch(value => value + 1);
-          pendingAction.current = null; pendingFeedback.current = null;
-          pending.current = null;
-          setPendingImageReplay(false);
-          creationId.current = '';
-          try { sessionStorage.removeItem(storageKey); } catch {}
-          router.replace('/my-roadmaps/operator', { scroll: false });
+          if (!result.success) throw new Error('Conversation deletion was not confirmed.');
+          setHistoryList(previous => previous.filter(item => item.id !== targetId));
+          if (currentConversationId.current === targetId) {
+            currentConversationId.current = '';
+            turnPaginationConversation.current = '';
+            setAcceptedTurnId(null);
+            clearSelectedImage();
+            setConversation(null);
+            setConversationId('');
+            setDraft('');
+            setConsentVersion('');
+            setHasPending(false); setActionPending(false); setPendingActionRecovery(false); setHasPendingFeedback(false);
+            contextSelectionVersion.current += 1;
+            setFeedbackTask(null); setSelectedContext(null); setContextEpoch(value => value + 1);
+            pendingAction.current = null; pendingFeedback.current = null;
+            pending.current = null;
+            setPendingImageReplay(false);
+            creationId.current = '';
+            try { sessionStorage.removeItem(storageKey); } catch {}
+            router.replace('/my-roadmaps/operator', { scroll: false });
+          }
+          setDeleteTargetId('');
           void loadHistory();
         }}
       />

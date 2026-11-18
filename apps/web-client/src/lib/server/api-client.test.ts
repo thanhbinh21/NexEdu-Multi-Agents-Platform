@@ -177,6 +177,22 @@ describe('callApi response contract', () => {
   });
 });
 
+it('returns a safe Vietnamese upload failure when the single-use stream transport rejects', async () => {
+  cookieJar.values.set('accessToken', accessToken());
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network details')));
+
+  const response = await uploadAuthenticatedCompanionAttachment(
+    'conversation-1', 'attachment-1', new Request('http://localhost/upload', { method: 'PUT', body: 'payload' }),
+  );
+  const body = await response.json();
+
+  expect(response.status).toBe(503);
+  expect(body).toMatchObject({ success: false, code: 503, data: null });
+  expect(body.message).toContain('Tải ảnh lên chưa hoàn tất');
+  expect(body.message).not.toContain('network details');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 describe('refresh cookie persistence', () => {
   it('keeps a session refresh cookie non-persistent when the owner rotates it', async () => {
     cookieJar.values.set('accessToken', accessToken());

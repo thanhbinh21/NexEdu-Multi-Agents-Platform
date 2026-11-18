@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { AiCompanionProvider, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
+import { AiCompanionProvider, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
 import { CompanionService, truncateCompanionText, type CompanionLease } from '../../src/learning-companion/companion.service.js';
 import { createAgentComposition, displayedCompositionFingerprint } from '../../src/learning-companion/companion-composition.js';
+import { QualificationCallBudget } from '../../src/capabilities/qualification-call-budget.js';
 
 const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
 const conversationId = 'f395a798-da34-4623-801c-6eca4166183c';
@@ -109,6 +110,7 @@ describe('Companion text projection boundaries', () => {
 
 type ReadHarnessOptions = {
   decisions?: any[];
+  qualificationBudget?: QualificationCallBudget;
   legacyRead?: boolean;
   initialReadCalls?: any[];
   publicPages?: unknown[];
@@ -219,7 +221,56 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
   const operatorTasks = options.operatorChild ? { get: vi.fn(async () => options.operatorChild),
     getCompositionUsage: vi.fn(async () => options.operatorUsage) } : undefined;
   const service: any = new CompanionService(prisma, config, provider as any, grounding, async () => {}, operatorTasks as any, contexts,
-    catalogReader, undefined, publicPageReader, publicDetailReader);
+    catalogReader, undefined, publicPageReader, publicDetailReader, options.qualificationBudget);
+  const originalProcessTurn = service.processTurn.bind(service);
+  const usesLegacyRead = Boolean(options.decisions || options.initialReadCalls || options.legacyRead || options.publicPages
+    || options.publicDetailPages || options.ownedPages || options.ownedDetailPages || options.afterPublicPageRead || options.previousTurns);
+  if (usesLegacyRead) {
+    service.processTurn = async (activeLease: CompanionLease, signal: AbortSignal, deadlineAt?: string) => {
+      const text = row.input.text as string;
+      const profileVersion = row.conversation.profileVersion as string;
+      const generation = { approvedProfile: { id: 'companion.default', version: profileVersion }, query: text,
+        messages: [], passages: [], retrievalReason: 'NO_MATCH' as const };
+      let initialDecision: any;
+      let initialDispatchState: 'SENT' | 'NOT_SENT' | 'UNKNOWN' | undefined;
+      let initialUsage: any;
+      let generationCount = 0;
+      if (options.initialReadCalls || options.legacyRead) {
+        const dispatchJournal = await service.prepareDispatch(activeLease);
+        if (!dispatchJournal) return;
+        const initial = await provider.generateCompanionAnswer(generation, signal, undefined, {
+          actorId: ownerId, conversationId, turnId: activeLease.turnId,
+          requestId: dispatchJournal.requestId, turnRevision: row.revision,
+          traceId: typeof row.input.traceId === 'string' ? row.input.traceId : `turn-${activeLease.turnId}`,
+          deadlineAt: deadlineAt ?? new Date(Date.now() + config.turnTimeoutMs).toISOString(),
+        });
+        initialDecision = options.legacyRead
+          ? { kind: 'READ', calls: [{ name: 'search_owned_roadmaps', args: { status: 'ACTIVE', limit: 20 } }] }
+          : initial.actionDecision;
+        initialDispatchState = initial.dispatch.state;
+        initialUsage = initial.usage;
+        generationCount = 1;
+        await service.adoptLegacyReadPhase(activeLease, dispatchJournal.requestId, serviceBodyHash(generation),
+          initialDispatchState, initialUsage);
+      }
+      const actor = { userId: ownerId, userRole: 'learner', traceId: typeof row.input.traceId === 'string'
+        ? row.input.traceId : `turn-${activeLease.turnId}` };
+      const cutoff = deadlineAt ?? new Date(Date.now() + config.turnTimeoutMs).toISOString();
+      if (options.previousTurns && await service.continuePriorReadFollowup(activeLease, actor, text, profileVersion,
+        row.revision, signal, cutoff, options.previousTurns)) return;
+      if (options.previousTurns && !options.decisions && !options.initialReadCalls && !options.legacyRead
+        && !options.publicPages && !options.publicDetailPages && !options.ownedPages && !options.ownedDetailPages) {
+        return originalProcessTurn(activeLease, signal, cutoff);
+      }
+      await service.executeReadTurn(activeLease, actor, text, profileVersion, row.revision, signal, {
+        generation, observations: [], searches: [], ...(options.contextRefs ? { contextRefs: options.contextRefs } : {}),
+        ...(initialDecision ? { initialDecision, initialDispatchState, initialUsage } : {}),
+        ...(options.legacyRead ? { legacyActionDecision: { kind: 'READ_MY_ROADMAPS' } } : {}),
+        phase: 'DECIDE', generationCount, readCount: 0, revision: row.revision,
+        publicOnly: Boolean(options.qualificationBudget),
+      }, deadlineAt);
+    };
+  }
   const currentContextCitations = vi.fn(async (_actor: unknown, refs: Array<{ kind: string; id?: string }>) => refs.map((ref) => ({
     ref,
     fingerprint: 'b'.repeat(64),
@@ -337,6 +388,126 @@ function priorComposedReadTurn(selectedRefs: Array<{ kind: string; id: string }>
 }
 
 describe('Companion observation-driven READ', () => {
+  it('routes explicit public Skill lookup through bounded public READ in qualification without forcing lookup for general questions', async () => {
+    const budget = () => new QualificationCallBudget({ maxPhysicalCalls: 12, maxOperatorCalls: 6,
+      maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 3 });
+    const detail = { placementId: 'placement-javascript', group: { id: 'foundations', title: 'Foundations', order: 0 },
+      itemRef: { kind: 'ITEM', id: 'item.javascript' }, itemTitle: 'JavaScript', itemSummary: 'Language fundamentals', order: 0,
+      importance: 'REQUIRED', relations: [] };
+    const test = harness('Find the public JavaScript Skill in NexEdu', { qualificationBudget: budget(), decisions: [
+      { kind: 'READ', calls: [{ name: 'search_public_roadmaps', args: { query: 'javascript', kind: 'SKILL_BASED', limit: 10 } }] },
+      readDetails('skill.javascript'), answerFromPassages,
+    ], publicPages: [readPage('OK', [publicCandidate('skill.javascript', 'JavaScript Foundations', 'SKILL_BASED')])],
+    publicDetailPages: [readPage('OK', [detail], 'COURSE', { entityRefs: [{ kind: 'SKILL_ROADMAP', id: 'skill.javascript' }] })] });
+    const beginComposition = vi.spyOn(test.service, 'beginComposition');
+    const prepareRoadmapAction = vi.spyOn(test.service, 'prepareRoadmapAction');
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.result.answer).toMatchObject({ groundingStatus: 'GROUNDED',
+      blocks: [{ evidence: 'GROUNDED', text: expect.stringContaining('Foundations: JavaScript') }] });
+    expect(test.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(test.provider.generateReadDecision.mock.calls.map(([input]) => input.phase)).toEqual(['DECIDE', 'REFINE', 'SYNTHESIZE']);
+    expect(test.provider.generateReadDecision.mock.calls.map(([input]) => input.allowedTools)).toEqual([
+      ['search_public_roadmaps'], ['read_public_roadmap'], [],
+    ]);
+    expect(test.publicPageReader).toHaveBeenCalledOnce();
+    expect(test.publicDetailReader).toHaveBeenCalledOnce();
+    expect(test.queryUserRoadmaps).not.toHaveBeenCalled();
+    expect(test.getUserRoadmapDetail).not.toHaveBeenCalled();
+    expect(beginComposition).not.toHaveBeenCalled();
+    expect(prepareRoadmapAction).not.toHaveBeenCalled();
+    expect(test.row.result).not.toHaveProperty('composition');
+
+    const general = harness('Explain JavaScript Promise and setTimeout in the event loop', { qualificationBudget: budget() });
+    await general.service.processTurn(general.lease, new AbortController().signal);
+    expect(general.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+    expect(general.provider.generateReadDecision).not.toHaveBeenCalled();
+    expect(general.publicPageReader).not.toHaveBeenCalled();
+  });
+
+  it('rejects an owner READ returned to an explicit public-only qualification lookup', async () => {
+    const test = harness('Find the public JavaScript Skill in NexEdu', {
+      qualificationBudget: new QualificationCallBudget({ maxPhysicalCalls: 12, maxOperatorCalls: 6,
+        maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 3 }),
+      decisions: [{ kind: 'READ', calls: [{ name: 'search_owned_roadmaps', args: { query: 'JavaScript', limit: 10 } }] }],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.status).toBe('FAILED');
+    expect(test.row.reason).toBe('PROVIDER_RESPONSE_INVALID');
+    expect(test.publicPageReader).not.toHaveBeenCalled();
+    expect(test.queryUserRoadmaps).not.toHaveBeenCalled();
+    expect(test.getUserRoadmapDetail).not.toHaveBeenCalled();
+    expect(test.row.result?.composition).toBeUndefined();
+  });
+
+  it('rejects private-owner provenance returned for a public qualification read before continuing', async () => {
+    const test = harness('Find the public JavaScript Skill in NexEdu', {
+      qualificationBudget: new QualificationCallBudget({ maxPhysicalCalls: 12, maxOperatorCalls: 6,
+        maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 3 }),
+      decisions: [{ kind: 'READ', calls: [{ name: 'search_public_roadmaps', args: { query: 'javascript', kind: 'SKILL_BASED', limit: 10 } }] }],
+      publicPages: [readPage('OK', [ownedCandidate('private.javascript', 'Private JavaScript')], 'LEARNING')],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.generateReadDecision).toHaveBeenCalledOnce();
+    expect(test.publicPageReader).toHaveBeenCalledOnce();
+    expect(test.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(test.row.status).toBe('FAILED');
+    expect(test.row.reason).toBe('SOURCE_UNAVAILABLE');
+    expect(test.publicDetailReader).not.toHaveBeenCalled();
+    expect(test.queryUserRoadmaps).not.toHaveBeenCalled();
+  });
+
+  it('does not claim grounding from a denied selected public roadmap detail', async () => {
+    const test = harness('Find the public JavaScript Skill in NexEdu', {
+      qualificationBudget: new QualificationCallBudget({ maxPhysicalCalls: 12, maxOperatorCalls: 6,
+        maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 3 }),
+      decisions: [publicSearch({ query: 'javascript', kind: 'SKILL_BASED', limit: 10 }), readDetails('skill.javascript')],
+      publicPages: [readPage('OK', [publicCandidate('skill.javascript', 'JavaScript Foundations')])],
+      publicDetailPages: [readPage('DENIED')],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.result.answer).toMatchObject({ groundingStatus: 'GENERAL', blocks: [
+      expect.objectContaining({ evidence: 'GENERAL', citationRefs: [] }),
+    ] });
+    expect(test.provider.generateReadDecision.mock.calls.map(([input]) => input.allowedTools)).toEqual([
+      ['search_public_roadmaps'], ['read_public_roadmap'], [],
+    ]);
+    expect(test.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(test.publicPageReader).toHaveBeenCalledOnce();
+    expect(test.publicDetailReader).toHaveBeenCalledOnce();
+    expect(test.queryUserRoadmaps).not.toHaveBeenCalled();
+    expect(test.getUserRoadmapDetail).not.toHaveBeenCalled();
+  });
+
+  it('does not invent a public result when the qualification search source is unavailable', async () => {
+    const test = harness('Find the public JavaScript Skill in NexEdu', {
+      qualificationBudget: new QualificationCallBudget({ maxPhysicalCalls: 12, maxOperatorCalls: 6,
+        maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 3 }),
+      decisions: [publicSearch({ query: 'javascript', kind: 'SKILL_BASED', limit: 10 })],
+      publicPages: [readPage('UNAVAILABLE')],
+    });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.status).toBe('FAILED');
+    expect(test.row.reason).toBe('SOURCE_UNAVAILABLE');
+    expect(test.row.result?.answer).toBeUndefined();
+    expect(test.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(test.publicPageReader).toHaveBeenCalledOnce();
+    expect(test.publicDetailReader).not.toHaveBeenCalled();
+    expect(test.queryUserRoadmaps).not.toHaveBeenCalled();
+    expect(test.getUserRoadmapDetail).not.toHaveBeenCalled();
+  });
+
   it('persists a bounded admission trace separately from the actor and request hash', async () => {
     const test = harness('Explain event loops.');
     const traceId = 'trace-admission-42';
@@ -649,7 +820,7 @@ describe('Companion observation-driven READ', () => {
     expect(test.queryUserRoadmaps).not.toHaveBeenCalled();
   });
 
-  it('compares one explicitly selected public roadmap with one owner roadmap without opening another search stream', async () => {
+  it('keeps mixed public and private-owner context local without opening a search stream', async () => {
     const publicRef = { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' };
     const ownedRef = { kind: 'MY_ROADMAP', id: readEntityId };
     const test = harness('Compare my Backend roadmap with this public roadmap', {
@@ -662,38 +833,27 @@ describe('Companion observation-driven READ', () => {
           freshness: { contentHash: 'e'.repeat(64), roadmapRevision: 1 }, readable: true, providerDisposition: 'ELIGIBLE', omittedFields: [],
           sourceSummary: [{ id: readEntityId, kind: 'ROADMAP', locator: 'roadmap' }] },
       ],
-      catalogDataset: { roadmaps: [{ id: 'roadmap.backend', kind: 'ROLE_BASED', status: 'SUPPORTED', title: 'Backend Developer',
-        description: '', slug: 'backend', groups: [], placements: [], relations: [] }], items: [] },
-      initialReadCalls: [
-        { name: 'read_public_roadmap', args: { roadmapId: 'roadmap.backend', limit: 10 } },
-        { name: 'read_owned_roadmap', args: { roadmapId: readEntityId, limit: 10 } },
-      ],
-      decisions: [answerFromPassages],
-      publicDetailPages: [readPage('OK', [{ placementId: 'public-placement', group: { id: 'public', title: 'Public', order: 0 },
-        itemRef: { kind: 'ITEM', id: 'item.shared' }, itemTitle: 'HTTP', itemSummary: '', order: 0, importance: 'REQUIRED', relations: [] }],
-      'COURSE', { entityRefs: [publicRef] })],
-      ownedDetailPages: [readPage('OK', [{ placementId: 'owned-placement', group: { id: 'owned', title: 'Owned', order: 0 },
-        itemRef: { kind: 'ITEM', id: 'item.shared' }, itemTitle: 'HTTP', itemSummary: '', order: 0, importance: 'REQUIRED', relations: [] }],
-      'LEARNING', { entityRefs: [ownedRef] })],
     });
 
     await test.service.processTurn(test.lease, new AbortController().signal);
 
-    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
-    expect(test.provider.generateReadDecision.mock.calls.map(([input]) => input.phase)).toEqual(['REFINE']);
-    expect(test.publicDetailReader).toHaveBeenCalledOnce();
-    expect(test.getUserRoadmapDetail.mock.calls.some(([, , , args]) => args !== undefined)).toBe(true);
+    expect(test.service.qualificationBudget).toBeUndefined();
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.dispatchState).toBe('NOT_SENT');
+    expect(test.row.result.answer).toMatchObject({ groundingStatus: 'GENERAL', blocks: [
+      expect.objectContaining({ evidence: 'GENERAL', citationRefs: [] }),
+    ] });
+    expect(test.row.result.contextSummary).toMatchObject([
+      { ref: publicRef, providerDisposition: 'ELIGIBLE' },
+      { ref: ownedRef, providerDisposition: 'LOCAL_ONLY' },
+    ]);
+    expect(test.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(test.provider.generateReadDecision).not.toHaveBeenCalled();
+    expect(test.catalogReader).not.toHaveBeenCalled();
     expect(test.publicPageReader).not.toHaveBeenCalled();
+    expect(test.publicDetailReader).not.toHaveBeenCalled();
     expect(test.queryUserRoadmaps).not.toHaveBeenCalled();
-    expect(test.row.result.answer.blocks).toEqual(expect.arrayContaining([
-      expect.objectContaining({ text: expect.stringContaining('hai lộ trình cùng có: HTTP'), evidence: 'GROUNDED' }),
-    ]));
-    expect(test.provider.generateReadDecision.mock.calls[0]?.[0].observations).toEqual(expect.arrayContaining([
-      expect.objectContaining({ capability: 'read_public_roadmap', page: expect.objectContaining({ status: 'OK',
-        provenance: expect.objectContaining({ owner: 'COURSE' }) }) }),
-      expect.objectContaining({ capability: 'read_owned_roadmap', page: expect.objectContaining({ status: 'OK',
-        provenance: expect.objectContaining({ owner: 'LEARNING' }) }) }),
-    ]));
+    expect(test.getUserRoadmapDetail).not.toHaveBeenCalled();
   });
 
   it('compares two owner roadmaps using observed canonical Item IDs', async () => {
@@ -1415,4 +1575,58 @@ it('completes a multi-target discovery turn from a combined search query through
     { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
   ]);
   expect(test.row.result.answer.groundingStatus).toBe('GROUNDED');
+});
+
+describe('Companion MVP safe-off', () => {
+  it('answers a missing Catalog lookup without creating a composition or calling a provider', async () => {
+    const test = harness('Tìm Skill SQL');
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.result.answerPurpose).toBe('CATALOG_LOOKUP');
+    expect(test.row.result.answer.blocks[0].text).toMatch(/không tìm thấy|chưa tìm thấy/i);
+    expect(test.row.result.composition).toBeUndefined();
+    expect(test.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(test.provider.generateReadDecision).not.toHaveBeenCalled();
+  });
+
+  it('reports unsupported creation features disabled while keeping history available', async () => {
+    const test = harness('A question');
+    const readView = { version: 1, searchCapability: 'search_public_roadmaps', queryFingerprint: 'a'.repeat(64),
+      candidates: [publicCandidate('roadmap.java', 'Java Foundations')], complete: true };
+    test.row.result = { answer: { blocks: [{ text: 'Java Foundations found.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
+      knowledgeBundle: { query: 'Find Java', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' }, readView,
+      readState: { observations: [], searches: [], selectedRefs: [], readView },
+      composition: createAgentComposition({ conversationId, turnId, conversationRevision: 1 }) };
+    test.row.status = 'COMPLETED';
+    const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
+    expect(test.service.capabilities(actor).features).toMatchObject({ history: true, actions: false, practice: false, images: false });
+    await expect(test.service.selectComposedAction(actor, conversationId, {
+      action: 'SELECT_COMPOSED_ACTION', requestId: '11111111-1111-4111-8111-111111111111', expectedRevision: 1,
+      selection: { originTurnId: turnId, expectedTurnRevision: 1, compositionRevision: 1,
+        displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.java' } }, operation: 'CLONE',
+    })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    vi.spyOn(test.service.prisma.learningCompanionTurn, 'findUnique').mockResolvedValue(null);
+    await expect(test.service.prepareRoadmapAction(actor, conversationId, {
+      requestId: '11111111-1111-4111-8111-111111111111', expectedRevision: 1, goal: 'Learn SQL',
+      operatorConsent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
+    })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('safe-offs new practice reveal commands without writing history', async () => {
+    const test = harness('Practice history');
+    test.row.status = 'COMPLETED';
+    test.row.input = { mode: 'PRACTICE', text: 'SQL' };
+    test.row.result = { receipts: [] };
+    const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
+
+    await expect(test.service.revealCompanionPractice(actor, conversationId, turnId, {
+      requestId: '11111111-1111-4111-8111-111111111111', expectedRevision: 1,
+      questionId: '22222222-2222-4222-8222-222222222222', stage: 'HINT',
+    })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(test.service.prisma.$transaction).toHaveBeenCalledOnce();
+    expect(test.row.result).toEqual({ receipts: [] });
+    expect(test.row.conversation.revision).toBe(1);
+  });
 });

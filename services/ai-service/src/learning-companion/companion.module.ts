@@ -6,6 +6,7 @@ import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { CapabilitiesModule } from '../capabilities/capabilities.module.js';
 import { IntegrationsModule } from '../integrations/integrations.module.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
+import { QUALIFICATION_CALL_BUDGET, type QualificationCallBudget } from '../capabilities/qualification-call-budget.js';
 import { loadAiPolicy } from '../agent-core/policies/ai-policy.js';
 import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
 import { AgentAccountClient } from '../integrations/auth/agent-account.client.js';
@@ -71,6 +72,7 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         OperatorTaskService,
         RemoteCompanionContextResolver,
         CompanionAttachmentClient,
+        QUALIFICATION_CALL_BUDGET,
       ],
       useFactory: (
         prisma: PrismaService,
@@ -80,6 +82,7 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         operatorTasks: OperatorTaskService,
         contexts: RemoteCompanionContextResolver,
         attachments: CompanionAttachmentClient,
+        qualificationBudget: QualificationCallBudget | undefined,
       ) => {
         const config = loadCompanionRuntimeConfig();
         return new CompanionService(
@@ -92,6 +95,9 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
           contexts,
           getPublicRoadmapCatalog,
           attachments,
+          undefined,
+          undefined,
+          qualificationBudget,
         );
       },
     },
