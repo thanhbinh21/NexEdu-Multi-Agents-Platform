@@ -136,6 +136,7 @@ describe('G1 WP08 End-to-End Inter-Process Integration & Safety Gates', () => {
   } as any;
 
   const mockOwners = {
+    findCancellationReceipt: vi.fn(async () => null),
     admit: vi.fn(async (_intent: VerifiedUserIntent, input: any) => {
       const existing = ownerFences.get(input.taskId);
       if (existing) {

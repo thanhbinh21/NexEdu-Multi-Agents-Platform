@@ -59,6 +59,7 @@ import { readHeaderValue, type Request, type Response } from '../../../common/ht
 import { PersonalRoadmapError } from '../../roadmap-knowledge/roadmap/personal-roadmap-command.js';
 import { AgentOwnerService } from '../agent-owner.service.js';
 import { AgentAiClient, AgentAiClientError, createOwnerUserIntent as userIntentFor, type FacadeActor } from '../clients/ai-service-client.js';
+import { AgentQualificationGuard, CompanionQualificationBindings } from './qualification-guard.js';
 
 function actorFrom(req: Request): FacadeActor {
   const userId = req.user?.userId ?? readHeaderValue(req.headers['x-user-id']);
@@ -66,6 +67,12 @@ function actorFrom(req: Request): FacadeActor {
   const traceId = readTraceId(req.headers);
   if (!userId) throw new HttpException({ success: false, code: 401, message: 'Unauthenticated', data: { reason: 'UNAUTHENTICATED' }, trace_id: traceId }, 401);
   return { userId, userRole, traceId };
+}
+
+function cancellationMessage(data: unknown): string {
+  const status = typeof data === 'object' && data !== null ? (data as Record<string, unknown>).status : undefined;
+  return status === 'UNKNOWN' ? 'Yêu cầu dừng đã ghi nhận; kết quả thao tác đang được đối soát.'
+    : status === 'CANCELLED' ? 'Đã hủy tác vụ Operator.' : 'Yêu cầu dừng đã được ghi nhận. Hãy kiểm tra kết quả thao tác.';
 }
 
 function handleFacadeError(error: unknown, traceId: string): never {
@@ -123,7 +130,7 @@ function handleFacadeError(error: unknown, traceId: string): never {
 }
 
 @Controller('api/learning-operator')
-@UseGuards(AuthGuard, AgentAccountGuard)
+@UseGuards(AuthGuard, AgentAccountGuard, AgentQualificationGuard)
 export class LearningOperatorFacadeController {
   constructor(
     private readonly ai: AgentAiClient,
@@ -302,6 +309,7 @@ export class LearningOperatorFacadeController {
       const data = await this.ai.request({
         method: 'POST',
         path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/messages`,
+        timeoutMs: 30_000,
         requestId: parsedBody.requestId,
         purpose: 'ai:operator:use',
         scope: 'ai:operator:use',
@@ -398,11 +406,25 @@ export class LearningOperatorFacadeController {
     try {
       const parsedId = z.string().uuid().parse(taskId);
       const parsedBody = cancelOperatorTaskInputSchema.parse(body);
+      let prior: Awaited<ReturnType<AgentOwnerService['findCancellationReceipt']>> | null = null;
+      try { prior = await this.owners.findCancellationReceipt(actor, parsedId, parsedBody.requestId); }
+      catch (error) {
+        if (!(error instanceof PersonalRoadmapError) || error.code !== 'NOT_FOUND') throw error;
+      }
+      if (prior) {
+        if (prior.invalidation.expectedTaskRevision !== parsedBody.expectedTaskRevision) {
+          throw new PersonalRoadmapError('REQUEST_MISMATCH', 409, 'Yêu cầu dừng đã thay đổi. Hãy tải lại trạng thái trước khi tiếp tục.');
+        }
+        const data = await this.ai.request({ method: 'POST', path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/cancel`,
+          requestId: parsedBody.requestId, purpose: 'ai:operator:use', scope: 'ai:operator:use',
+          body: { input: parsedBody, ownerAck: prior.ownerAck, invalidation: prior.invalidation }, actor });
+        return res.status(200).json({ success: true, code: 200, message: cancellationMessage(data), data, trace_id: actor.traceId });
+      }
       const context = await this.controlContext(actor, parsedId);
       if (context.revision !== parsedBody.expectedTaskRevision) {
         const data = await this.ai.request({ method: 'POST', path: `/internal/learning-operator/tasks/${encodeURIComponent(parsedId)}/cancel`,
           requestId: parsedBody.requestId, purpose: 'ai:operator:use', scope: 'ai:operator:use', body: { input: parsedBody }, actor });
-        return res.status(200).json({ success: true, code: 200, message: 'Operator task cancelled', data, trace_id: actor.traceId });
+        return res.status(200).json({ success: true, code: 200, message: cancellationMessage(data), data, trace_id: actor.traceId });
       }
       const controlEpoch = context.ownerControlEpoch;
       const cancelInput = { ...parsedBody, taskId: parsedId, controlEpoch, action: 'CANCEL' as const };
@@ -423,7 +445,7 @@ export class LearningOperatorFacadeController {
         body: { input: parsedBody, ownerAck, invalidation },
         actor,
       });
-      return res.status(202).json({ success: true, code: 202, message: 'Operator task cancelled', data, trace_id: actor.traceId });
+      return res.status(202).json({ success: true, code: 202, message: cancellationMessage(data), data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -431,11 +453,12 @@ export class LearningOperatorFacadeController {
 }
 
 @Controller('api/learning-companion')
-@UseGuards(AuthGuard, AgentAccountGuard)
+@UseGuards(AuthGuard, AgentAccountGuard, AgentQualificationGuard)
 export class LearningCompanionFacadeController {
   constructor(
     private readonly ai: AgentAiClient,
     private readonly owners: AgentOwnerService,
+    private readonly qualification?: CompanionQualificationBindings,
   ) {}
 
   private async projectNativeClonePendingAction(actor: FacadeActor, conversationId: string, turn: CompanionTurnView): Promise<CompanionTurnView> {
@@ -565,6 +588,9 @@ export class LearningCompanionFacadeController {
         body: input,
         actor,
       });
+      const conversationId = typeof data === 'object' && data !== null && 'conversationId' in data
+        ? (data as { conversationId?: unknown }).conversationId : undefined;
+      if (typeof conversationId === 'string') this.qualification?.recordConversation(actor.userId, input.requestId, conversationId);
       return res.status(201).json({ success: true, code: 201, message: 'Companion conversation created', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
@@ -648,6 +674,8 @@ export class LearningCompanionFacadeController {
         body: input,
         actor,
       });
+      const turnId = typeof data === 'object' && data !== null && 'turnId' in data ? (data as { turnId?: unknown }).turnId : undefined;
+      if (typeof turnId === 'string') this.qualification?.recordTurn(actor.userId, parsedId, input.requestId, turnId);
       return res.status(202).json({ success: true, code: 202, message: 'Companion turn created', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
@@ -819,7 +847,7 @@ export class LearningCompanionFacadeController {
 }
 
 @Controller('internal/learning-companion')
-@UseGuards(InternalGuard)
+@UseGuards(InternalGuard, AgentQualificationGuard)
 export class CompanionAttachmentAuthorizationController {
   constructor(private readonly ai: AgentAiClient) {}
 

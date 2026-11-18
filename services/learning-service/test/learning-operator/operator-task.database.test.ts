@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
-import { loadDevelopmentIdentityEnv } from '../../../../scripts/lib/development-identities.cjs.cjs';
+import { loadDevelopmentIdentityEnv } from '../../../../scripts/lib/development-identities.cjs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
 import { appendOperatorTaskMessage, OperatorTaskService, operatorRequestHash, type TaskPolicy } from '../../src/modules/agent-owner/operator/operator-task.service.js';

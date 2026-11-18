@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Readable } from 'node:stream';
 import * as common from '@lms/nestjs-common';
 import { CompanionAttachmentClient } from '../../../src/integrations/media/companion-attachment.client.js';
 
@@ -23,5 +24,21 @@ describe('CompanionAttachmentClient JSON dependency policy', () => {
 
     expect(common.callDependency).toHaveBeenCalledWith(expect.objectContaining({ dependency: 'media', capability: 'internal-json', operation: 'UNSAFE_WRITE' }));
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each(['upload', 'content'] as const)('rejects media %s redirects before forwarding internal credentials', async (operation) => {
+    vi.stubEnv('MEDIA_SERVICE_URL', 'http://localhost:3004');
+    const fetchMock = vi.fn(async () => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/private' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new CompanionAttachmentClient();
+
+    if (operation === 'upload') {
+      await expect(client.upload('owner-1', 'conversation-1', 'attachment-1', Readable.from([Buffer.from('x')]),
+        'trace-1', new AbortController().signal, 1)).rejects.toBeDefined();
+    } else {
+      await expect(client.content('owner-1', 'conversation-1', 'attachment-1', 'READ', 'trace-1')).rejects.toBeDefined();
+    }
+
+    expect(fetchMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ redirect: 'error' }));
   });
 });

@@ -12,6 +12,7 @@
     "ai:background:activate": "node ../../scripts/with-development-database.mjs --service ai -- node dist/learning-operator/jobs/background-transport-activation.js",
     "ai:background:pause": "node ../../scripts/with-development-database.mjs --service ai -- node dist/learning-operator/jobs/background-transport-activation.js --pause",
     "ai:background:backfill": "node ../../scripts/with-development-database.mjs --service ai -- node dist/learning-operator/jobs/background-transport-backfill.js",
+    "ai:qualification": "node ../../scripts/with-development-database.mjs --service ai -- node dist/qualification/runner.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:migrate": "node ../../scripts/with-development-database.mjs --service ai --migration-target -- prisma migrate dev",
