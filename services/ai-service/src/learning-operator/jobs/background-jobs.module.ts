@@ -16,6 +16,7 @@ import { BackgroundJobDispatcherService } from './background-job-dispatcher.serv
 import { BackgroundJobWorkerService } from './background-job-worker.service.js';
 import { OperatorRunnerService } from '../operator-runner.service.js';
 import { resolveAiProcessRole } from '../../process-role.js';
+import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../../qualification/qualification-runtime.js';
 
 @Module({
   imports: [PrismaModule, CapabilitiesModule, IntegrationsModule, OperatorModule, CompanionModule],
@@ -36,10 +37,10 @@ import { resolveAiProcessRole } from '../../process-role.js';
     },
     {
       provide: BackgroundJobWorkerService,
-      inject: [PrismaService, OperatorTaskService, CompanionService, OperatorRunnerService, BackgroundJobRecoveryService],
+      inject: [PrismaService, OperatorTaskService, CompanionService, OperatorRunnerService, BackgroundJobRecoveryService, AI_QUALIFICATION_RUNTIME],
       useFactory: (prisma: PrismaService, tasks: OperatorTaskService, companion: CompanionService,
-        runner: OperatorRunnerService, recovery: BackgroundJobRecoveryService) =>
-        new BackgroundJobWorkerService(prisma, tasks, companion, runner, undefined, recovery, resolveAiProcessRole()),
+        runner: OperatorRunnerService, recovery: BackgroundJobRecoveryService, qualification: AiQualificationRuntimeConfig | undefined) =>
+        new BackgroundJobWorkerService(prisma, tasks, companion, runner, undefined, recovery, resolveAiProcessRole(), undefined, qualification),
     },
   ],
 })

@@ -178,6 +178,7 @@ export class OperatorController {
       message: 'Operator capabilities loaded',
       data: {
         enabled: policy.enabled && agentActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady,
+        supportedKinds: ['GOAL_TO_SKILLS'],
         allowApply: policy.allowApply,
         providerEnabled: policy.providerEnabled ?? false,
         provider: policy.provider?.id ?? 'disabled',
@@ -461,7 +462,8 @@ export class OperatorController {
       return {
         success: true,
         code: HttpStatus.OK,
-        message: 'Operator task cancelled',
+        message: task.status === 'UNKNOWN' ? 'Yêu cầu dừng đã ghi nhận; kết quả thao tác đang được đối soát.'
+          : task.status === 'CANCELLED' ? 'Đã hủy tác vụ Operator.' : 'Yêu cầu dừng đã được ghi nhận. Hãy kiểm tra kết quả thao tác.',
         data,
         trace_id: actor.traceId,
       };

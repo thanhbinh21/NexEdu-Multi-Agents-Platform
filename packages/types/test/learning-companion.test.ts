@@ -352,6 +352,8 @@ describe('Learning Companion shared contracts', () => {
       features: { history: false, actions: false, context: false, practice: false, images: false, memory: false }, bounds,
     };
     expect(companionCapabilitiesSchema.safeParse(capabilities).success).toBe(true);
+    expect(companionCapabilitiesSchema.safeParse({ ...capabilities, features: { ...capabilities.features, history: true } }).success).toBe(true);
+    expect(companionCapabilitiesSchema.safeParse({ ...capabilities, features: { ...capabilities.features, actions: true } }).success).toBe(false);
     expect(companionCapabilitiesSchema.safeParse({ ...capabilities, bounds: { ...bounds, turnsPerActorDay: 12, turnsPerProfileDay: 12 } }).success).toBe(false);
     expect(companionCapabilitiesSchema.safeParse({ ...capabilities, bounds: { ...bounds, turnsPerActorDay: 21 } }).success).toBe(false);
     expect(companionCapabilitiesSchema.safeParse({ ...capabilities, developmentPreview: true }).success).toBe(true);

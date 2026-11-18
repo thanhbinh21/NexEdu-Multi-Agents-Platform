@@ -326,13 +326,15 @@ function safeLabel(value: string, max: number): string {
   return value.trim().slice(0, max).trim();
 }
 
-function projectRelatedResources(itemId: string, view: RoadmapItemView): CompanionRelatedResourceCard[] {
-  const mappings = new Map(view.resourceMappings.filter((mapping) => mapping && mapping.status === 'REVIEWED').map((mapping) => [mapping.resourceId, mapping]));
+function projectRelatedResources(itemId: string, view: RoadmapItemView, query?: string): CompanionRelatedResourceCard[] {
+  const mappings = new Map(view.resourceMappings.filter((mapping) => mapping && mapping.itemId === itemId && mapping.status === 'REVIEWED').map((mapping) => [mapping.resourceId, mapping]));
   return view.resources.flatMap((resource) => {
     if (!resource) return [];
     const mapping = mappings.get(resource.id);
     const source = view.sources.find((candidate) => candidate.id === resource.sourceId);
     if (!mapping || resource.reviewStatus !== 'REVIEWED' || !source) return [];
+    // Item-level relevance does not establish relevance for every attached resource.
+    if (query && !tokens(query).some(token => tokens(resource.title).includes(token))) return [];
     const href = resource.access === 'PREMIUM' && resource.courseSlug
       ? `/courses/${encodeURIComponent(resource.courseSlug)}`
       : source.url;
@@ -481,7 +483,7 @@ export async function retrieveCompanionKnowledge(
 
   for (const candidate of relatedMatches) {
     const view = currentViews.get(candidate.item.id);
-    if (view) relatedResources.push(...projectRelatedResources(candidate.item.id, view));
+    if (view) relatedResources.push(...projectRelatedResources(candidate.item.id, view, relatedTopic));
   }
 
   for (const candidate of matches) {
@@ -509,7 +511,8 @@ export async function retrieveCompanionKnowledge(
   const uniqueRelated = dedupeRelatedResources(relatedResources);
   const uniquePassages = passages.slice(0, COMPANION_BOUNDS.passages);
   const retrievalReason = uniquePassages.length ? 'MATCH' : unavailable ? 'SOURCE_UNAVAILABLE' : 'NO_MATCH';
-  return companionKnowledgeBundleSchema.parse({ query, passages: uniquePassages, relatedResources: uniqueRelated,
+  return companionKnowledgeBundleSchema.parse({ query, ...(relatedTopic !== query ? { relatedResourceQuery: relatedTopic } : {}),
+    passages: uniquePassages, relatedResources: uniqueRelated,
     ...(relatedLearning.length ? { relatedLearning } : {}), retrievalReason });
 }
 
@@ -632,7 +635,8 @@ export async function projectCompanionAnswer(
 
   const relatedResources = dedupeRelatedResources(bundle.relatedResources.flatMap((card) => {
     const view = currentViews.get(card.itemId);
-    return view ? projectRelatedResources(card.itemId, view).filter((current) => current.resourceId === card.resourceId) : [];
+    return view ? projectRelatedResources(card.itemId, view, bundle.relatedResourceQuery ?? bundle.query)
+      .filter((current) => current.resourceId === card.resourceId) : [];
   }));
   const relatedLearning = bundle.relatedLearning?.flatMap((card) => {
     const current = catalog?.roadmaps.find((roadmap) => roadmap.id === card.roadmapId);

@@ -37,7 +37,7 @@ export class AiDecisionProvider {
     return this.capabilities.getUsageProjection('ai-service', requestId);
   }
 
-  async decide(input: DecisionInput, signal?: AbortSignal): Promise<ProviderDecisionResult> {
+  async buildCapabilityRequest(input: DecisionInput): Promise<AiCapabilityRequest> {
     let profile: Awaited<ReturnType<AiCapabilityService['getCapabilityProfile']>>;
     try { profile = await this.capabilities.getCapabilityProfile('operator-decision', ['ai:operator:use']); }
     catch (error) {
@@ -73,6 +73,11 @@ export class AiDecisionProvider {
       options: { maxOutputTokens: profile.maxOutputTokens },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     };
+    return request;
+  }
+
+  async decide(input: DecisionInput, signal?: AbortSignal): Promise<ProviderDecisionResult> {
+    const request = await this.buildCapabilityRequest(input);
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
     try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:operator:use'], signal); }
     catch (error) {
@@ -97,6 +102,10 @@ export class AiDecisionProvider {
       dispatchState ??= projection?.dispatchCertainty ?? projection?.generateDispatchState;
       const notDispatched = dispatchState === 'NOT_SENT';
       const failure = projection?.providerFailure;
+      if (failure?.category === 'BAD_REQUEST' && failure.providerStatus === 400) {
+        throw new OperatorProviderError('PROVIDER_HTTP_ERROR', undefined, 400, undefined, undefined, notDispatched,
+          { phase: failure.phase === 'COUNT_TOKENS' ? 'countTokens' : 'generateContent' });
+      }
       if (failure?.category === 'TRANSIENT_SERVER_ERROR' && failure.providerStatus !== undefined
         && failure.providerStatus >= 500 && failure.providerStatus < 600) {
         throw new OperatorProviderError('PROVIDER_HTTP_ERROR', undefined, failure.providerStatus, undefined, undefined, notDispatched,
@@ -105,9 +114,11 @@ export class AiDecisionProvider {
       if (view.status === 'UNKNOWN' || view.status === 'RUNNING' || view.status === 'PENDING') {
         throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, notDispatched);
       }
-      const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED'
-        : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH'
-          : 'UNAVAILABLE';
+      if (view.reason === 'POLICY_DENIED' || view.reason === 'CONSENT_STALE') {
+        const generateNotDispatched = (view.reason === 'POLICY_DENIED' && projection?.generateDispatchState === 'NOT_SENT') || notDispatched;
+        throw new OperatorProviderError('POLICY_MISMATCH', view.usage, undefined, undefined, undefined, generateNotDispatched);
+      }
+      const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED' : 'UNAVAILABLE';
       throw new OperatorProviderError(notDispatched && ['QUOTA_EXCEEDED', 'UNAVAILABLE'].includes(String(view.reason))
         ? 'CAPACITY_UNAVAILABLE' : code, view.usage, undefined, undefined, undefined, notDispatched);
     }

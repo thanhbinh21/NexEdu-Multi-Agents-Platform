@@ -134,7 +134,7 @@ export async function uploadAuthenticatedCompanionAttachment(conversationId: str
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]),
     } as RequestInit & { duplex: 'half' });
   } catch {
-    return Response.json({ success: false, code: 503, message: 'Upload did not complete. Keep the draft and check attachment status before retrying.', data: null, trace_id: '' }, { status: 503 });
+    return Response.json({ success: false, code: 503, message: 'Tải ảnh lên chưa hoàn tất. Bản nháp được giữ; hãy kiểm tra trạng thái ảnh trước khi thử lại.', data: null, trace_id: '' }, { status: 503 });
   }
 }
 

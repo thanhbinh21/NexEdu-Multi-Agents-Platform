@@ -20,6 +20,7 @@ export async function driveEvaluationScenario({ api, token, item, taskId, task: 
   let task = initialTask;
   const evidence: Record<string, unknown> = { status: task.status };
   if (stage !== 'TASK') return { task, evidence };
+  if (task.status === 'UNKNOWN') return { task, evidence, stopBatchReason: 'Task outcome is UNKNOWN; batch stopped without another write.' };
 
   if (item.expected.outcome === 'NOT_VERIFIED') {
     return { task, evidence: { status: 'NOT_VERIFIED', reason: 'Required source/catalog drift cannot be induced without mutating shared public catalog data.' },
@@ -69,9 +70,11 @@ export async function driveEvaluationScenario({ api, token, item, taskId, task: 
     }
     do {
       task = await api(taskPath, 'GET', token);
-      if (['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status)) break;
+      if (['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED', 'UNKNOWN'].includes(task.status)) break;
       await new Promise(resolve => setTimeout(resolve, Math.min(1000, Math.max(0, deadline - Date.now()))));
     } while (Date.now() < deadline);
+    if (task.status === 'UNKNOWN') return { task, evidence: { ...evidence, status: task.status, confirmationStatus: 'UNKNOWN' },
+      stopBatchReason: 'Task outcome is UNKNOWN; batch stopped without another write.' };
     if (retry) evidence.sameCommandReplay = true;
     if (confirmationUncertain && task.status === 'WAITING_CONFIRMATION') {
       return { task, evidence: { ...evidence, status: task.status, confirmationStatus: 'UNKNOWN' }, cleanupStatus: 'NOT_VERIFIED',
