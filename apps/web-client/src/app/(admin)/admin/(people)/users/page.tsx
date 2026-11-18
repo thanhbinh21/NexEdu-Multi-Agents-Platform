@@ -26,7 +26,6 @@ import { AdminTimeSeriesChart } from '@/components/admin/AdminTimeSeriesChart';
 import {
   getAdminUsers,
   updateAdminUserPassword,
-  updateAdminUserRole,
   updateAdminUserStatus,
 } from '@/app/actions/admin';
 import type { AdminUserDto, PaginationDto } from '@/app/actions/admin/types';
@@ -158,32 +157,6 @@ export default function AdminUsersPage() {
     });
   }
 
-  function handleRoleChange(userId: string, currentRole: string, nextRole: string) {
-    if (currentRole === nextRole) return;
-    setConfirmDialog({
-      isOpen: true,
-      title: 'Cập nhật vai trò người dùng',
-      message: `Bạn có chắc muốn đổi vai trò người dùng này từ ${currentRole} sang ${nextRole}? Thao tác này ảnh hưởng trực tiếp đến quyền truy cập.`,
-      variant: nextRole === 'ADMIN' ? 'danger' : 'default',
-      confirmLabel: 'Đổi vai trò',
-      onConfirm: async () => {
-        setActionLoading(true);
-        try {
-          const result = await updateAdminUserRole(userId, nextRole);
-          if (result.success) {
-            toast('success', 'Đã cập nhật vai trò người dùng', 'Thao tác đã được ghi audit log.');
-            await fetchUsers();
-            return true;
-          }
-          toast('error', 'Cập nhật vai trò thất bại', result.message || 'Vui lòng thử lại.');
-          return false;
-        } finally {
-          setActionLoading(false);
-        }
-      },
-    });
-  }
-
   function handleStatusToggle(userId: string, currentStatus: string) {
     const nextStatus = currentStatus === 'ACTIVE' ? 'BANNED' : 'ACTIVE';
     const label = nextStatus === 'BANNED' ? 'Cấm' : 'Kích hoạt';
@@ -251,7 +224,7 @@ export default function AdminUsersPage() {
       <PageHeader
         eyebrow="Người dùng"
         title="Quản lý người dùng"
-        description="Tìm kiếm, phân quyền, khóa hoặc kích hoạt tài khoản. Các thao tác nhạy cảm đều yêu cầu xác nhận."
+        description="Tìm kiếm, xem vai trò, đổi mật khẩu, khóa hoặc kích hoạt tài khoản. Các thao tác nhạy cảm đều yêu cầu xác nhận."
         variant="workspace"
       />
 
@@ -379,22 +352,7 @@ export default function AdminUsersPage() {
                       <TableCell><StatusBadge status={user.status} size="sm" /></TableCell>
                       <TableCell className="text-xs text-muted-foreground">{new Intl.DateTimeFormat('vi-VN', { timeZone: DEFAULT_ADMIN_TIME_ZONE }).format(new Date(user.createdAt))}</TableCell>
                       <TableCell className="text-right">
-                        <div className="flex flex-wrap items-center justify-end gap-2">
-                          <div className="w-28 text-left">
-                            <SoftSelect
-                              aria-label={`Đổi vai trò cho ${user.name}`}
-                              className="h-8 rounded-xl px-2.5 text-xs"
-                              size="sm"
-                              value={user.role}
-                              onValueChange={(nextRole) => (user.role === 'ADMIN' ? showCannotEditAdmin() : handleRoleChange(user.id, user.role, nextRole))}
-                              disabled={user.role === 'ADMIN' || actionLoading}
-                              options={[
-                                { label: 'Học viên', value: user.role === 'STUDENT' ? 'STUDENT' : 'LEARNER' },
-                                ...(user.role === 'CREATOR' ? [{ label: 'Creator', value: 'CREATOR' }] : []),
-                                { label: 'Admin', value: 'ADMIN' },
-                              ]}
-                            />
-                          </div>
+                        <div className="flex items-center justify-end gap-2 whitespace-nowrap">
                           <Button
                             variant="outline"
                             size="sm"

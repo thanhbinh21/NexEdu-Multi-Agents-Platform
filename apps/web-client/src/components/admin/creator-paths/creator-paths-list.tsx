@@ -310,9 +310,9 @@ export function CreatorPathsList() {
               Tải lại
             </Button>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <div className="sm:col-span-2 xl:col-span-1">
-              <label className="sr-only" htmlFor="creator-path-search">Tìm lộ trình hoặc Creator</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor="creator-path-search">Tìm lộ trình hoặc Creator</label>
               <div className="relative">
                 <Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -320,53 +320,66 @@ export function CreatorPathsList() {
                   type="search"
                   aria-label="Tìm lộ trình hoặc Creator"
                   placeholder="Tìm lộ trình hoặc Creator"
+                  aria-describedby="creator-path-search-hint"
                   maxLength={160}
                   className="h-10 rounded-xl pl-9"
                   value={search}
                   onChange={(event) => updateQuery('pathSearch', event.target.value)}
                 />
-                <p className="mt-1 text-xs text-muted-foreground">Tìm theo tên, slug hoặc ID lộ trình; Creator hiển thị trong từng kết quả.</p>
               </div>
+              <p id="creator-path-search-hint" className="mt-1 text-xs text-muted-foreground">Tìm theo tên, slug hoặc ID lộ trình; Creator hiển thị trong từng kết quả.</p>
             </div>
-            <SoftSelect
-              aria-label="Lọc trạng thái của Creator"
-              size="sm"
-              value={lifecycle}
-              onValueChange={(value) => updateQuery('pathStatus', value)}
-              options={[
-                { label: 'Mọi trạng thái Creator', value: '' },
-                { label: 'Có bản nháp mới', value: 'DRAFT' },
-                { label: 'Bản mới đang chờ duyệt', value: 'SUBMITTED' },
-                { label: 'Bản mới cần chỉnh sửa', value: 'CHANGES_REQUESTED' },
-                { label: 'Bản gửi mới đã từ chối', value: 'REJECTED' },
-                { label: 'Bản mới đã duyệt', value: 'APPROVED' },
-                { label: 'Creator đang xuất bản', value: 'PUBLISHED' },
-                { label: 'Creator đã lưu trữ', value: 'ARCHIVED' },
-              ]}
-            />
-            <SoftSelect
-              aria-label="Lọc trạng thái hiển thị của Admin"
-              size="sm"
-              value={moderation}
-              onValueChange={(value) => updateQuery('pathModeration', value)}
-              options={[
-                { label: 'Mọi trạng thái Admin', value: '' },
-                { label: 'Admin không ẩn', value: 'VISIBLE' },
-                { label: 'Admin đã ẩn', value: 'HIDDEN' },
-              ]}
-            />
-            <SoftSelect
-              aria-label="Lọc trạng thái góp ý"
-              size="sm"
-              value={feedback}
-              onValueChange={(value) => updateQuery('pathFeedback', value)}
-              options={[
-                { label: 'Mọi trạng thái góp ý', value: '' },
-                { label: 'Chờ Creator phản hồi', value: 'WAITING_CREATOR' },
-                { label: 'Chờ Admin xử lý', value: 'WAITING_ADMIN' },
-                { label: 'Đã xử lý', value: 'RESOLVED' },
-              ]}
-            />
+            <div className="grid gap-1">
+              <label htmlFor="creator-path-lifecycle" className="text-xs font-medium text-muted-foreground">Trạng thái Creator</label>
+              <SoftSelect
+                id="creator-path-lifecycle"
+                aria-label="Lọc trạng thái của Creator"
+                size="sm"
+                value={lifecycle}
+                onValueChange={(value) => updateQuery('pathStatus', value)}
+                options={[
+                  { label: 'Mọi trạng thái Creator', value: '' },
+                  { label: 'Có bản nháp mới', value: 'DRAFT' },
+                  { label: 'Bản mới đang chờ duyệt', value: 'SUBMITTED' },
+                  { label: 'Bản mới cần chỉnh sửa', value: 'CHANGES_REQUESTED' },
+                  { label: 'Bản gửi mới đã từ chối', value: 'REJECTED' },
+                  { label: 'Bản mới đã duyệt', value: 'APPROVED' },
+                  { label: 'Creator đang xuất bản', value: 'PUBLISHED' },
+                  { label: 'Creator đã lưu trữ', value: 'ARCHIVED' },
+                ]}
+              />
+            </div>
+            <div className="grid gap-1">
+              <label htmlFor="creator-path-moderation" className="text-xs font-medium text-muted-foreground">Trạng thái Admin</label>
+              <SoftSelect
+                id="creator-path-moderation"
+                aria-label="Lọc trạng thái hiển thị của Admin"
+                size="sm"
+                value={moderation}
+                onValueChange={(value) => updateQuery('pathModeration', value)}
+                options={[
+                  { label: 'Mọi trạng thái Admin', value: '' },
+                  { label: 'Admin không ẩn', value: 'VISIBLE' },
+                  { label: 'Admin đã ẩn', value: 'HIDDEN' },
+                ]}
+              />
+            </div>
+            <div className="grid gap-1">
+              <label htmlFor="creator-path-feedback" className="text-xs font-medium text-muted-foreground">Trạng thái góp ý</label>
+              <SoftSelect
+                id="creator-path-feedback"
+                aria-label="Lọc trạng thái góp ý"
+                size="sm"
+                value={feedback}
+                onValueChange={(value) => updateQuery('pathFeedback', value)}
+                options={[
+                  { label: 'Mọi trạng thái góp ý', value: '' },
+                  { label: 'Chờ Creator phản hồi', value: 'WAITING_CREATOR' },
+                  { label: 'Chờ Admin xử lý', value: 'WAITING_ADMIN' },
+                  { label: 'Đã xử lý', value: 'RESOLVED' },
+                ]}
+              />
+            </div>
             <label className="grid gap-1 text-xs font-medium text-muted-foreground">
               Xuất bản từ
               <Input type="date" value={publishedFrom} onChange={(event) => updateQuery('pathFrom', event.target.value)} aria-label="Lọc từ ngày xuất bản" className="h-10 rounded-xl text-sm text-foreground" />
