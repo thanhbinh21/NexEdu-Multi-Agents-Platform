@@ -85,9 +85,15 @@ if (withObservability) {
     serviceEnv.NODE_OPTIONS = [serviceEnv.NODE_OPTIONS, preload].filter(Boolean).join(' ');
   }
 }
-const children = [];
+const children = new Set();
 let stopping = false;
 let exitCode = 0;
+const stop = (signal) => {
+  if (stopping) return;
+  stopping = true;
+  for (const child of children) if (!child.killed) child.kill(signal);
+};
+
 let nextAiRole = 0;
 for (const filter of selectedServices.slice(0, concurrency())) {
   const packageOwner = filter.replace(/^@lms\//, '').replace(/-service$/, '');
@@ -116,25 +122,26 @@ for (const filter of selectedServices.slice(0, concurrency())) {
         env: childEnv,
         shell: process.platform === 'win32',
       });
-  children.push(child);
-  child.on('error', (error) => {
-    console.error(`[dev:services] unable to start ${filter}`);
+  children.add(child);
+  child.on('error', () => {
+    if (!child.pid) children.delete(child);
+    if (stopping) return;
+    console.error('[dev:services] SERVICE_START_FAILED', { service: filter, role: currentAiRole ?? 'api' });
     exitCode = 1;
-    stop('SIGTERM');
   });
   child.on('exit', (code, signal) => {
-    if (!stopping && (code !== 0 || signal)) {
-      exitCode = code ?? 1;
-      stop('SIGTERM');
-    }
+    children.delete(child);
+    if (stopping) return;
+    // A failed child must not take down independent owners (or the optional Web).
+    // Even an unexpected clean exit means a long-running service is unavailable.
+    exitCode = 1;
+    console.error('[dev:services] SERVICE_EXITED', {
+      service: filter, role: currentAiRole ?? 'api', code, signal, remainingServices: children.size,
+    });
+    console.error('[dev:services] Other services remain running; restart the stopped service separately.');
   });
 }
 
-const stop = (signal) => {
-  if (stopping) return;
-  stopping = true;
-  for (const child of children) if (!child.killed) child.kill(signal);
-};
 process.once('SIGINT', () => stop('SIGINT'));
 process.once('SIGTERM', () => stop('SIGTERM'));
 process.on('exit', () => { process.exitCode = exitCode; });
