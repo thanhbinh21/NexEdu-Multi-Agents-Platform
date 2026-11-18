@@ -23,7 +23,73 @@ const USER_SELECT = {
 
 const VALID_ROLES = ['LEARNER', 'CREATOR', 'ADMIN', 'STUDENT'] as const;
 const VALID_STATUSES = ['ACTIVE', 'BANNED', 'SUSPENDED'] as const;
+const USER_TIME_INTERVALS = ['hour', 'day', 'month'] as const;
 const BCRYPT_SALT_ROUNDS = 10;
+
+type UserTimeInterval = (typeof USER_TIME_INTERVALS)[number];
+
+interface AdminUserTimeRange {
+  from: Date;
+  to: Date;
+  fromIso: string;
+  toIso: string;
+  interval: UserTimeInterval;
+}
+
+interface AdminUserAnalyticsRow {
+  bucketKey: string;
+  students: bigint | number | string;
+  creators: bigint | number | string;
+  admins: bigint | number | string;
+  activeUsers: bigint | number | string;
+  bannedUsers: bigint | number | string;
+}
+
+function invalidUserTimeFilter(traceId: string): HttpException {
+  return new HttpException({
+    success: false,
+    code: 400,
+    message: 'Khoảng thời gian chưa hợp lệ.',
+    data: null,
+    trace_id: traceId,
+  } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+}
+
+function parseUserTimeRange(query: Record<string, unknown>, traceId: string): AdminUserTimeRange | null {
+  const hasTimeFilter = ['from', 'to', 'interval'].some((key) => query[key] !== undefined && query[key] !== '');
+  if (!hasTimeFilter) return null;
+
+  const parsed = z.object({
+    from: z.string().datetime({ offset: true }),
+    to: z.string().datetime({ offset: true }),
+    interval: z.enum(USER_TIME_INTERVALS),
+  }).safeParse({ from: query.from, to: query.to, interval: query.interval });
+  if (!parsed.success) throw invalidUserTimeFilter(traceId);
+
+  const from = new Date(parsed.data.from);
+  const to = new Date(parsed.data.to);
+  const duration = to.getTime() - from.getTime();
+  if (!Number.isFinite(duration) || duration <= 0) throw invalidUserTimeFilter(traceId);
+  if (parsed.data.interval === 'hour' && duration > 24 * 60 * 60 * 1000) throw invalidUserTimeFilter(traceId);
+  if (parsed.data.interval === 'day' && duration > 90 * 24 * 60 * 60 * 1000) throw invalidUserTimeFilter(traceId);
+
+  return {
+    from,
+    to,
+    fromIso: from.toISOString(),
+    toIso: to.toISOString(),
+    interval: parsed.data.interval,
+  };
+}
+
+function escapeLikePattern(value: string): string {
+  return `%${value.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+}
+
+function aggregateCount(value: bigint | number | string): number {
+  const count = Number(value);
+  return Number.isFinite(count) ? count : 0;
+}
 
 const updatePasswordSchema = z.object({
   password: newPasswordSchema,
@@ -116,30 +182,109 @@ export class AdminService {
   async listUsers(query: any, traceId: string) {
     const page = Math.max(1, parseInt(query.page) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(query.limit) || 20));
-    const search = query.search || undefined;
+    const search = typeof query.search === 'string' ? query.search.trim() || undefined : undefined;
     const role = query.role?.toUpperCase() || undefined;
     const status = query.status?.toUpperCase() || undefined;
+    const timeRange = parseUserTimeRange(query, traceId);
+    const matchesStudentRole = role === 'STUDENT' || role === 'LEARNER';
+    const validRole = role && VALID_ROLES.includes(role as any) && !matchesStudentRole ? role : undefined;
+    const validStatus = status && VALID_STATUSES.includes(status as any) ? status : undefined;
 
     const where: Record<string, unknown> = {};
     if (search) {
       where.OR = [
-        { name: { contains: search, mode: 'insensitive' } },
-        { email: { contains: search, mode: 'insensitive' } },
+        { name: { contains: search.replace(/[\\%_]/g, (character: string) => `\\${character}`), mode: 'insensitive' } },
+        { email: { contains: search.replace(/[\\%_]/g, (character: string) => `\\${character}`), mode: 'insensitive' } },
       ];
     }
-    if (role && VALID_ROLES.includes(role as any)) where.role = role;
-    if (status && VALID_STATUSES.includes(status as any)) where.status = status;
+    if (matchesStudentRole) where.role = { in: ['LEARNER', 'STUDENT'] };
+    else if (validRole) where.role = validRole;
+    if (validStatus) where.status = validStatus;
+    if (timeRange) where.createdAt = { gte: timeRange.from, lt: timeRange.to };
 
-    const [users, total] = await Promise.all([
+    const [users, total, analytics] = await Promise.all([
       this.prisma.user.findMany({ where, select: USER_SELECT, skip: (page - 1) * limit, take: limit, orderBy: { createdAt: 'desc' } }),
       this.prisma.user.count({ where }),
+      timeRange
+        ? this.getFilteredUserAnalytics(timeRange, search, validRole, validStatus, matchesStudentRole)
+        : Promise.resolve(null),
     ]);
 
     return {
       success: true, code: 200, message: 'Users retrieved successfully',
-      data: { users, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } },
+      data: {
+        users,
+        pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+        ...(analytics ? { analytics } : {}),
+      },
       trace_id: traceId,
     } as ApiResponse<any>;
+  }
+
+  private async getFilteredUserAnalytics(
+    timeRange: AdminUserTimeRange,
+    search: string | undefined,
+    role: string | undefined,
+    status: string | undefined,
+    matchesStudentRole: boolean,
+  ) {
+    const searchPattern = search ? escapeLikePattern(search) : null;
+    const keyFormat = timeRange.interval === 'hour'
+      ? 'YYYY-MM-DD"T"HH24'
+      : timeRange.interval === 'day'
+        ? 'YYYY-MM-DD'
+        : 'YYYY-MM';
+
+    // created_at is a timestamp without timezone that stores UTC wall time.
+    // Convert it to an instant and then to Vietnam local time before bucketing.
+    const rows = await this.prisma.$queryRaw<AdminUserAnalyticsRow[]>`
+      WITH matching_users AS (
+        SELECT created_at, status, role
+        FROM users
+        WHERE created_at >= (${timeRange.fromIso}::timestamptz AT TIME ZONE 'UTC')
+          AND created_at < (${timeRange.toIso}::timestamptz AT TIME ZONE 'UTC')
+          AND (
+            ${searchPattern}::text IS NULL
+            OR name ILIKE ${searchPattern} ESCAPE CHR(92)
+            OR email ILIKE ${searchPattern} ESCAPE CHR(92)
+          )
+          AND (
+            (${matchesStudentRole}::boolean AND role::text IN ('LEARNER', 'STUDENT'))
+            OR (${role}::text IS NOT NULL AND role::text = ${role})
+            OR (${role}::text IS NULL AND NOT ${matchesStudentRole}::boolean)
+          )
+          AND (${status}::text IS NULL OR status::text = ${status})
+      )
+      SELECT
+        to_char(
+          date_trunc(${timeRange.interval}, (created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Ho_Chi_Minh'),
+          ${keyFormat}
+        ) AS "bucketKey",
+        COUNT(*) FILTER (WHERE role::text IN ('LEARNER', 'STUDENT'))::bigint AS students,
+        COUNT(*) FILTER (WHERE role::text = 'CREATOR')::bigint AS creators,
+        COUNT(*) FILTER (WHERE role::text = 'ADMIN')::bigint AS admins,
+        COUNT(*) FILTER (WHERE status::text = 'ACTIVE')::bigint AS "activeUsers",
+        COUNT(*) FILTER (WHERE status::text = 'BANNED')::bigint AS "bannedUsers"
+      FROM matching_users
+      GROUP BY 1
+      ORDER BY 1
+    `;
+
+    const totals = rows.reduce((sum, row) => ({
+      activeUsers: sum.activeUsers + aggregateCount(row.activeUsers),
+      creators: sum.creators + aggregateCount(row.creators),
+      bannedUsers: sum.bannedUsers + aggregateCount(row.bannedUsers),
+    }), { activeUsers: 0, creators: 0, bannedUsers: 0 });
+
+    return {
+      ...totals,
+      registrations: rows.map((row) => ({
+        bucketKey: row.bucketKey,
+        students: aggregateCount(row.students),
+        creators: aggregateCount(row.creators),
+        admins: aggregateCount(row.admins),
+      })),
+    };
   }
 
   async getUser(id: string, traceId: string) {

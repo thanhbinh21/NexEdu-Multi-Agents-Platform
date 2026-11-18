@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
 import { ChevronLeft, ChevronRight, Headphones, Search, Send } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,15 +14,26 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { SupportEvidencePanel } from '@/components/admin/support-evidence-panel';
+import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
+import { AdminTimeSeriesChart, type AdminTimeSeriesDataPoint } from '@/components/admin/AdminTimeSeriesChart';
 import {
   getSupportTicketAction,
   getAdminSupportTicketsAction,
   replyAdminSupportTicketAction,
   updateAdminSupportTicketAction,
+  type SupportTicketAnalyticsDto,
   type SupportTicketCategory,
   type SupportTicketDto,
   type SupportTicketStatus,
 } from '@/app/actions/support/support';
+import {
+  getDefaultAdminTimeFilter,
+  parseAdminTimeFilter,
+  resolveAdminTimeRange,
+  serializeAdminTimeFilter,
+  type AdminTimeFilterValue,
+  type AdminTimeInterval,
+} from '@/lib/admin-time';
 import { resolveSupportTicketRequest } from '@/lib/support/support-ticket';
 import { useAppSelector } from '@/lib/redux/hooks';
 
@@ -42,11 +53,49 @@ const CATEGORY_LABEL: Record<SupportTicketCategory, string> = {
 const ROLE_LABEL = { LEARNER: 'Học viên', CREATOR: 'Creator' } as const;
 
 type AdminReplyCommand = { commandId: string; actorId: string; message: string };
+type SupportListFilters = {
+  statusFilter: string;
+  categoryFilter: string;
+  roleFilter: string;
+  search: string;
+  page: number;
+  from: string;
+  to: string;
+  interval: AdminTimeInterval;
+};
+
+function supportListQuery(filters: SupportListFilters): string {
+  return JSON.stringify([
+    filters.statusFilter,
+    filters.categoryFilter,
+    filters.roleFilter,
+    filters.search,
+    filters.page,
+    filters.from,
+    filters.to,
+    filters.interval,
+  ]);
+}
+
+const SUPPORT_TIME_SERIES = [
+  { key: 'OPEN', label: 'Mới', colorToken: 'warning' },
+  { key: 'IN_PROGRESS', label: 'Đang xử lý', colorToken: 'info' },
+  { key: 'CLOSED', label: 'Đã đóng', colorToken: 'success' },
+] as const;
 
 export default function AdminSupportPage() {
   const userId = useAppSelector((state) => state.auth.user?.id);
   const currentUserId = useRef(userId);
   const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParamString = searchParams.toString();
+  const timeFilter = useMemo(
+    () => parseAdminTimeFilter(new URLSearchParams(searchParamString)),
+    [searchParamString],
+  );
+  const timeRange = useMemo(() => resolveAdminTimeRange(timeFilter), [timeFilter]);
+  const timeFilterKey = `${timeFilter.preset}:${timeFilter.startDate}:${timeFilter.endDate}`;
   const requestedTicketValues = searchParams.getAll('ticketId');
   const requestedTicketQuery = JSON.stringify(requestedTicketValues);
   const currentTicketQuery = useRef(requestedTicketQuery);
@@ -63,9 +112,20 @@ export default function AdminSupportPage() {
   const [roleFilter, setRoleFilter] = useState('');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
-  const listQuery = JSON.stringify([statusFilter, categoryFilter, roleFilter, search, page]);
+  const [analytics, setAnalytics] = useState<SupportTicketAnalyticsDto | null>(null);
+  const listFilters: SupportListFilters = {
+    statusFilter,
+    categoryFilter,
+    roleFilter,
+    search,
+    page,
+    from: timeRange.from,
+    to: timeRange.to,
+    interval: timeRange.interval,
+  };
+  const listQuery = supportListQuery(listFilters);
   const currentListQuery = useRef(listQuery);
-  const currentFilters = useRef({ statusFilter, categoryFilter, roleFilter, search, page });
+  const currentFilters = useRef<SupportListFilters>(listFilters);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [caseReason, setCaseReason] = useState('');
   const [caseBusy, setCaseBusy] = useState(false);
@@ -103,8 +163,8 @@ export default function AdminSupportPage() {
 
   useLayoutEffect(() => {
     currentListQuery.current = listQuery;
-    currentFilters.current = { statusFilter, categoryFilter, roleFilter, search, page };
-  }, [listQuery, statusFilter, categoryFilter, search]);
+    currentFilters.current = listFilters;
+  }, [listQuery]);
 
   const loadTickets = useCallback(async () => {
     const version = ++loadVersion.current;
@@ -116,6 +176,7 @@ export default function AdminSupportPage() {
     const isCurrent = () => version === loadVersion.current && currentTicketQuery.current === requestTicketQuery
       && currentListQuery.current === requestListQuery && currentUserId.current === requestUserId;
     setLoading(true);
+    setAnalytics(null);
     try {
     const result = await getAdminSupportTicketsAction({
       page: filters.page,
@@ -124,30 +185,22 @@ export default function AdminSupportPage() {
       category: filters.categoryFilter ? filters.categoryFilter as SupportTicketCategory : undefined,
       role: filters.roleFilter ? filters.roleFilter as 'LEARNER' | 'CREATOR' : undefined,
       search: filters.search || undefined,
+      from: filters.from,
+      to: filters.to,
+      interval: filters.interval,
     });
     if (!isCurrent()) return;
     if (result.success && result.data) {
       const data = result.data;
       setPagination(data.pagination);
+      setAnalytics(data.analytics ?? null);
       let items = data.items;
+      let ticketLookupMessage = '';
       if (ticketRequestNow.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequestNow.id)) {
-        for (let page = 2; page <= data.pagination.totalPages; page += 1) {
-          const pageResult = await getAdminSupportTicketsAction({
-            page,
-            limit: 20,
-            status: filters.statusFilter ? filters.statusFilter as SupportTicketStatus : undefined,
-            category: filters.categoryFilter ? filters.categoryFilter as SupportTicketCategory : undefined,
-            role: filters.roleFilter ? filters.roleFilter as 'LEARNER' | 'CREATOR' : undefined,
-            search: filters.search || undefined,
-          });
-          if (!isCurrent()) return;
-          if (!pageResult.success || !pageResult.data) break;
-          const target = pageResult.data.items.find((ticket) => ticket.id === ticketRequestNow.id);
-          if (target) {
-            items = [...items, target];
-            break;
-          }
-        }
+        const ticketResult = await getSupportTicketAction(ticketRequestNow.id, requestUserId);
+        if (!isCurrent()) return;
+        if (ticketResult.success && ticketResult.data) items = [ticketResult.data, ...items];
+        else ticketLookupMessage = ticketResult.message || 'Không thể mở yêu cầu qua liên kết. Hãy tải lại danh sách.';
       }
       setTickets(items);
       if (reconciliationTicketId && replyCommandsRef.current[reconciliationTicketId]?.actorId !== requestUserId
@@ -158,7 +211,10 @@ export default function AdminSupportPage() {
         return items.some((ticket) => ticket.id === current) ? current : items[0]?.id || '';
       });
       if (ticketRequestNow.kind === 'invalid' || (ticketRequestNow.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequestNow.id))) {
-        setMessage({ type: 'error', text: 'Không tìm thấy yêu cầu hoặc yêu cầu không có trong bộ lọc hiện tại.' });
+        setMessage({
+          type: 'error',
+          text: ticketLookupMessage || 'Không tìm thấy yêu cầu hoặc yêu cầu không có trong bộ lọc hiện tại.',
+        });
       } else {
         setMessage(null);
       }
@@ -175,20 +231,46 @@ export default function AdminSupportPage() {
   useEffect(() => {
     const cancel = scheduleTask(() => void loadTickets());
     return () => { loadVersion.current += 1; cancel(); };
-  }, [loadTickets, statusFilter, categoryFilter, roleFilter, page, requestedTicketQuery]);
+  }, [loadTickets, statusFilter, categoryFilter, roleFilter, page, requestedTicketQuery, timeFilterKey]);
 
   function applySearch() {
-    const nextFilters = { statusFilter, categoryFilter, roleFilter, search, page: 1 };
+    const nextFilters = { ...currentFilters.current, statusFilter, categoryFilter, roleFilter, search, page: 1 };
     currentFilters.current = nextFilters;
-    currentListQuery.current = JSON.stringify([statusFilter, categoryFilter, roleFilter, search, 1]);
+    currentListQuery.current = supportListQuery(nextFilters);
     setPage(1);
     void loadTickets();
+  }
+
+  function applyTimeFilter(value: AdminTimeFilterValue) {
+    const range = resolveAdminTimeRange(value);
+    const nextFilters = { ...currentFilters.current, page: 1, from: range.from, to: range.to, interval: range.interval };
+    currentFilters.current = nextFilters;
+    currentListQuery.current = supportListQuery(nextFilters);
+    setPage(1);
+    const params = serializeAdminTimeFilter(value, searchParamString);
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
   }
 
   const selectedTicket = useMemo(
     () => tickets.find((ticket) => ticket.id === selectedId) || (selectedId ? null : tickets[0] || null),
     [selectedId, tickets],
   );
+  const timeSeriesChartData = useMemo<AdminTimeSeriesDataPoint[]>(() => {
+    const valuesByBucketAndStatus = new Map<string, number>();
+    for (const point of analytics?.timeSeries ?? []) {
+      const bucketStart = new Date(point.bucketStart).toISOString();
+      const key = `${bucketStart}:${point.status}`;
+      valuesByBucketAndStatus.set(key, (valuesByBucketAndStatus.get(key) ?? 0) + point.count);
+    }
+
+    return timeRange.buckets.map((bucket) => ({
+      bucketKey: bucket.key,
+      values: Object.fromEntries(SUPPORT_TIME_SERIES.map((series) => [
+        series.key,
+        valuesByBucketAndStatus.get(`${bucket.start}:${series.key}`) ?? 0,
+      ])),
+    }));
+  }, [analytics, timeRange]);
   const hasAdminReply = selectedTicket?.replies.some((reply) => reply.authorRole === 'ADMIN') ?? false;
   const closedTicketCannotReopen = selectedTicket?.status === 'CLOSED';
 
@@ -416,6 +498,68 @@ export default function AdminSupportPage() {
       />
 
       {message && <StatusMessage type={message.type} message={message.text} />}
+      <AdminTimeFilter
+        value={timeFilter}
+        onApply={applyTimeFilter}
+        onReset={() => applyTimeFilter(getDefaultAdminTimeFilter())}
+      />
+      {analytics ? (
+        <section className="space-y-3" aria-label="Thống kê yêu cầu hỗ trợ">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Tổng quan trong kỳ</CardTitle>
+              <CardDescription>
+                Ticket được tính theo ngày tạo và nhóm theo trạng thái hiện tại.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  ['Tổng yêu cầu', analytics.summary.total],
+                  [STATUS_LABEL.OPEN, analytics.summary.byStatus.OPEN],
+                  [STATUS_LABEL.IN_PROGRESS, analytics.summary.byStatus.IN_PROGRESS],
+                  [STATUS_LABEL.CLOSED, analytics.summary.byStatus.CLOSED],
+                ].map(([label, value]) => (
+                  <div key={label} className="min-w-0 rounded-lg border border-border p-3">
+                    <p className="text-sm text-muted-foreground">{label}</p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{value}</p>
+                  </div>
+                ))}
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Theo nhóm: {Object.entries(CATEGORY_LABEL)
+                  .map(([category, label]) => `${label} ${analytics.summary.byCategory[category as SupportTicketCategory]}`)
+                  .join(' · ')}
+              </p>
+            </CardContent>
+          </Card>
+          {analytics.summary.total > 0 ? (
+            <AdminTimeSeriesChart
+              title="Yêu cầu theo thời gian"
+              buckets={timeRange.buckets}
+              series={SUPPORT_TIME_SERIES}
+              data={timeSeriesChartData}
+              kind="stacked-bar"
+            />
+          ) : (
+            <Card>
+              <CardContent className="pt-6">
+                <EmptyState
+                  icon={Headphones}
+                  title="Chưa có yêu cầu phù hợp"
+                  description="Không có yêu cầu hỗ trợ trong khoảng thời gian và bộ lọc đã chọn. Hãy thử một khoảng khác hoặc điều chỉnh bộ lọc."
+                />
+              </CardContent>
+            </Card>
+          )}
+        </section>
+      ) : loading ? (
+        <Card>
+          <CardContent className="pt-6">
+            <LoadingState title="Đang tải thống kê yêu cầu hỗ trợ..." />
+          </CardContent>
+        </Card>
+      ) : null}
       {!caseBusy && selectedTicket && (reconciliationTicketId === selectedTicket.id || replyCommands[selectedTicket.id]?.actorId === userId) && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
           <span>Kết quả gửi chưa được xác minh. Đối chiếu ticket này trước khi thử lại cùng yêu cầu.</span>
@@ -432,7 +576,9 @@ export default function AdminSupportPage() {
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input value={search} onChange={(event) => {
                 const nextSearch = event.target.value;
-                currentListQuery.current = JSON.stringify([statusFilter, categoryFilter, roleFilter, nextSearch, 1]);
+                const nextFilters = { ...listFilters, search: nextSearch, page: 1 };
+                currentFilters.current = nextFilters;
+                currentListQuery.current = supportListQuery(nextFilters);
                 setSearch(nextSearch);
               }} placeholder="Tìm theo tiêu đề hoặc mô tả..." className="h-10 rounded-xl pl-9" />
             </div>
@@ -441,7 +587,9 @@ export default function AdminSupportPage() {
               size="sm"
               value={statusFilter}
               onValueChange={(nextStatus) => {
-                currentListQuery.current = JSON.stringify([nextStatus, categoryFilter, roleFilter, search, 1]);
+                const nextFilters = { ...listFilters, statusFilter: nextStatus, page: 1 };
+                currentFilters.current = nextFilters;
+                currentListQuery.current = supportListQuery(nextFilters);
                 setPage(1);
                 setStatusFilter(nextStatus);
               }}
@@ -455,7 +603,9 @@ export default function AdminSupportPage() {
               size="sm"
               value={categoryFilter}
               onValueChange={(nextCategory) => {
-                currentListQuery.current = JSON.stringify([statusFilter, nextCategory, roleFilter, search, 1]);
+                const nextFilters = { ...listFilters, categoryFilter: nextCategory, page: 1 };
+                currentFilters.current = nextFilters;
+                currentListQuery.current = supportListQuery(nextFilters);
                 setPage(1);
                 setCategoryFilter(nextCategory);
               }}
@@ -469,7 +619,9 @@ export default function AdminSupportPage() {
               size="sm"
               value={roleFilter}
               onValueChange={(nextRole) => {
-                currentListQuery.current = JSON.stringify([statusFilter, categoryFilter, nextRole, search, 1]);
+                const nextFilters = { ...listFilters, roleFilter: nextRole, page: 1 };
+                currentFilters.current = nextFilters;
+                currentListQuery.current = supportListQuery(nextFilters);
                 setPage(1);
                 setRoleFilter(nextRole);
               }}

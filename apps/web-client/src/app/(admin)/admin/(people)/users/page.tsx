@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import { CheckCircle2, ChevronLeft, ChevronRight, KeyRound, Search, ShieldAlert, UserCheck, Users, X } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-header';
@@ -21,6 +21,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toast';
+import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
+import { AdminTimeSeriesChart } from '@/components/admin/AdminTimeSeriesChart';
 import {
   getAdminUsers,
   updateAdminUserPassword,
@@ -28,6 +30,15 @@ import {
   updateAdminUserStatus,
 } from '@/app/actions/admin';
 import type { AdminUserDto, PaginationDto } from '@/app/actions/admin/types';
+import type { AdminUserAnalyticsDto } from '@/app/actions/admin/users';
+import {
+  getDefaultAdminTimeFilter,
+  parseAdminTimeFilter,
+  resolveAdminTimeRange,
+  serializeAdminTimeFilter,
+  DEFAULT_ADMIN_TIME_ZONE,
+  type AdminTimeFilterValue,
+} from '@/lib/admin-time';
 
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<AdminUserDto[]>([]);
@@ -38,7 +49,12 @@ export default function AdminUsersPage() {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [timeFilter, setTimeFilter] = useState<AdminTimeFilterValue>(() => getDefaultAdminTimeFilter());
+  const [timeFilterReady, setTimeFilterReady] = useState(false);
+  const [analytics, setAnalytics] = useState<AdminUserAnalyticsDto | null>(null);
+  const [analyticsError, setAnalyticsError] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
+  const requestSequence = useRef(0);
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
     title: string;
@@ -55,24 +71,62 @@ export default function AdminUsersPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSaving, setPasswordSaving] = useState(false);
 
+  const timeRange = useMemo(() => resolveAdminTimeRange(timeFilter), [timeFilter]);
+  const chartData = useMemo(() => (analytics?.registrations ?? []).map((bucket) => ({
+    bucketKey: bucket.bucketKey,
+    values: { students: bucket.students, creators: bucket.creators, admins: bucket.admins },
+  })), [analytics]);
+
   const fetchUsers = useCallback(async () => {
+    if (!timeFilterReady) return;
+    const sequence = ++requestSequence.current;
     setLoading(true);
     setError('');
-    const result = await getAdminUsers({
-      page,
-      limit: 10,
-      search: search || undefined,
-      role: roleFilter || undefined,
-      status: statusFilter || undefined,
-    });
-    if (result.success && result.data) {
-      setUsers(result.data.users);
-      setPagination(result.data.pagination);
-    } else {
-      setError(result.message || 'Không thể tải danh sách người dùng.');
+    setAnalytics(null);
+    setAnalyticsError('');
+    try {
+      const result = await getAdminUsers({
+        page,
+        limit: 10,
+        search: search || undefined,
+        role: roleFilter || undefined,
+        status: statusFilter || undefined,
+        from: timeRange.from,
+        to: timeRange.to,
+        interval: timeRange.interval,
+      });
+      if (sequence !== requestSequence.current) return;
+      if (result.success && result.data) {
+        setUsers(result.data.users);
+        setPagination(result.data.pagination);
+        if (result.data.analytics) setAnalytics(result.data.analytics);
+        else setAnalyticsError('Chưa thể tải đầy đủ thống kê cho bộ lọc hiện tại. Vui lòng tải lại.');
+      } else {
+        setUsers([]);
+        setPagination(null);
+        setError(result.message || 'Không thể tải danh sách người dùng. Vui lòng thử lại.');
+      }
+    } catch {
+      if (sequence === requestSequence.current) {
+        setUsers([]);
+        setPagination(null);
+        setError('Không thể tải danh sách người dùng. Vui lòng thử lại.');
+      }
+    } finally {
+      if (sequence === requestSequence.current) setLoading(false);
     }
-    setLoading(false);
-  }, [page, search, roleFilter, statusFilter]);
+  }, [page, search, roleFilter, statusFilter, timeFilterReady, timeRange]);
+
+  useEffect(() => {
+    const syncTimeFilter = () => {
+      setTimeFilter(parseAdminTimeFilter(new URLSearchParams(window.location.search)));
+      setPage(1);
+      setTimeFilterReady(true);
+    };
+    syncTimeFilter();
+    window.addEventListener('popstate', syncTimeFilter);
+    return () => window.removeEventListener('popstate', syncTimeFilter);
+  }, []);
 
   useEffect(() => {
     return scheduleTask(() => void fetchUsers());
@@ -82,12 +136,17 @@ export default function AdminUsersPage() {
     return scheduleTask(() => setPage(1));
   }, [search, roleFilter, statusFilter]);
 
-  const summary = useMemo(() => {
-    const active = users.filter((user) => user.status === 'ACTIVE').length;
-    const creators = users.filter((user) => user.role === 'CREATOR').length;
-    const banned = users.filter((user) => user.status === 'BANNED').length;
-    return { active, creators, banned };
-  }, [users]);
+  function applyTimeFilter(nextValue: AdminTimeFilterValue) {
+    const params = serializeAdminTimeFilter(nextValue, window.location.search);
+    const query = params.toString();
+    window.history.pushState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+    setTimeFilter(nextValue);
+    setPage(1);
+  }
+
+  function resetTimeFilter() {
+    applyTimeFilter(getDefaultAdminTimeFilter());
+  }
 
   function showCannotEditAdmin() {
     setConfirmDialog({
@@ -196,43 +255,63 @@ export default function AdminUsersPage() {
         variant="workspace"
       />
 
+      <AdminTimeFilter value={timeFilter} onApply={applyTimeFilter} onReset={resetTimeFilter} />
+
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
           label="Tổng kết quả"
-          value={pagination?.total ?? users.length}
+          value={loading ? '...' : pagination?.total ?? '—'}
           hint="Theo bộ lọc hiện tại"
           icon={<Users className="size-5" />}
           tone="default"
         />
         <MetricCard
           label="Đang hoạt động"
-          value={loading ? '...' : summary.active}
-          hint="Trong trang hiện tại"
+          value={loading ? '...' : analytics?.activeUsers ?? '—'}
+          hint="Tất cả kết quả phù hợp"
           icon={<CheckCircle2 className="size-5" />}
           tone="success"
         />
         <MetricCard
           label="Creator"
-          value={loading ? '...' : summary.creators}
-          hint="Trong trang hiện tại"
+          value={loading ? '...' : analytics?.creators ?? '—'}
+          hint="Tất cả kết quả phù hợp"
           icon={<UserCheck className="size-5" />}
           tone="primary"
         />
         <MetricCard
           label="Bị cấm"
-          value={loading ? '...' : summary.banned}
-          hint="Cần theo dõi"
+          value={loading ? '...' : analytics?.bannedUsers ?? '—'}
+          hint="Tất cả kết quả phù hợp"
           icon={<ShieldAlert className="size-5" />}
-          tone={summary.banned > 0 ? 'danger' : 'default'}
+          tone={(analytics?.bannedUsers ?? 0) > 0 ? 'danger' : 'default'}
         />
       </div>
 
-      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
+      {loading ? (
+        <Card><CardContent className="pt-6"><LoadingState title="Đang tải thống kê người dùng..." /></CardContent></Card>
+      ) : analytics ? (
+        <AdminTimeSeriesChart
+          title="Người dùng đăng ký theo thời gian"
+          buckets={timeRange.buckets}
+          series={[
+            { key: 'students', label: 'Học viên', colorToken: 'primary' },
+            { key: 'creators', label: 'Creator', colorToken: 'primary' },
+            { key: 'admins', label: 'Admin', colorToken: 'primary' },
+          ]}
+          data={chartData}
+        />
+      ) : analyticsError ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive" role="alert">
+          <p>{analyticsError}</p>
+          <Button variant="outline" size="sm" onClick={() => void fetchUsers()}>Tải lại</Button>
+        </div>
+      ) : null}
 
       <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="border-b border-white/50 pb-4">
           <CardTitle className="text-base font-bold text-foreground">Danh sách người dùng</CardTitle>
-          <CardDescription className="text-xs text-muted-foreground">Lọc theo tên, email, vai trò hoặc trạng thái tài khoản.</CardDescription>
+          <CardDescription className="text-xs text-muted-foreground">Lọc theo thời gian, tên, email, vai trò hoặc trạng thái tài khoản.</CardDescription>
           <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_180px_180px]">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -267,6 +346,11 @@ export default function AdminUsersPage() {
         <CardContent className="pt-5">
           {loading ? (
             <LoadingState title="Đang tải danh sách người dùng..." />
+          ) : error ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive" role="alert">
+              <p>{error}</p>
+              <Button variant="outline" size="sm" onClick={() => void fetchUsers()}>Thử lại</Button>
+            </div>
           ) : users.length === 0 ? (
             <EmptyState
               icon={Users}
@@ -293,7 +377,7 @@ export default function AdminUsersPage() {
                       <TableCell className="text-xs text-muted-foreground">{user.email}</TableCell>
                       <TableCell><StatusBadge status={user.role} size="sm" /></TableCell>
                       <TableCell><StatusBadge status={user.status} size="sm" /></TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{new Date(user.createdAt).toLocaleDateString('vi-VN')}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{new Intl.DateTimeFormat('vi-VN', { timeZone: DEFAULT_ADMIN_TIME_ZONE }).format(new Date(user.createdAt))}</TableCell>
                       <TableCell className="text-right">
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           <div className="w-28 text-left">

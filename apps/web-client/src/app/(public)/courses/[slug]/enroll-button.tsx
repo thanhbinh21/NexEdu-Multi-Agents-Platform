@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
+import { SoftSelect } from '@/components/ui/soft-select';
 import {
   enrollCourseAction,
   getCourseReviewsAction,
@@ -428,29 +429,29 @@ export function CourseReviewPanel({
         <h2 className="text-xl font-bold">{heading}</h2>
         <div className="inline-flex items-center gap-2 rounded-xl border border-white/70 bg-white/70 px-3 py-2 text-sm">
           <Filter className="size-4 text-muted-foreground" />
-          <select
+          <SoftSelect
+            aria-label="Sắp xếp đánh giá"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortByType)}
-            className="bg-transparent text-sm font-semibold outline-none"
-          >
-            {SORT_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <select
-            value={ratingFilter}
-            onChange={(e) => setRatingFilter(Number(e.target.value))}
-            className="bg-transparent text-sm font-semibold outline-none"
-          >
-            <option value={0}>Tất cả sao</option>
-            <option value={5}>5 sao</option>
-            <option value={4}>4 sao</option>
-            <option value={3}>3 sao</option>
-            <option value={2}>2 sao</option>
-            <option value={1}>1 sao</option>
-          </select>
+            onValueChange={(value) => setSortBy(value as SortByType)}
+            options={SORT_OPTIONS}
+            size="sm"
+            className="w-auto min-w-32 bg-transparent px-2.5 shadow-none"
+          />
+          <SoftSelect
+            aria-label="Lọc đánh giá theo số sao"
+            value={String(ratingFilter)}
+            onValueChange={(value) => setRatingFilter(Number(value))}
+            options={[
+              { value: '0', label: 'Tất cả sao' },
+              { value: '5', label: '5 sao' },
+              { value: '4', label: '4 sao' },
+              { value: '3', label: '3 sao' },
+              { value: '2', label: '2 sao' },
+              { value: '1', label: '1 sao' },
+            ]}
+            size="sm"
+            className="w-auto min-w-24 bg-transparent px-2.5 shadow-none"
+          />
         </div>
       </div>
       <input

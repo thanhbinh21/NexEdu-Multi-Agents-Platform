@@ -66,7 +66,7 @@ describe('Creator Knowledge mapping history', () => {
     expect(html).toContain('Archived SQL');
     expect(html).toContain('course-v1');
 
-    const sourceCourseSelect = html.split('<select aria-label="Khóa học Creator"')[1]?.split('</select>')[0] ?? '';
+    const sourceCourseSelect = html.match(/<select\b[^>]*aria-label="Khóa học Creator"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? '';
     expect(sourceCourseSelect).toContain('Current SQL');
     expect(sourceCourseSelect).not.toContain('Archived SQL');
 

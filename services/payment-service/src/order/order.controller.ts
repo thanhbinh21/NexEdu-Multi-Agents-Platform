@@ -1360,36 +1360,53 @@ export class OrderController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const fromRaw = req.query.from as string | undefined;
     const toRaw = req.query.to as string | undefined;
+    const intervalRaw = req.query.interval as string | undefined;
+    const toExclusiveRaw = req.query.toExclusive as string | undefined;
     const from = fromRaw ? new Date(fromRaw) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const to = toRaw ? new Date(toRaw) : new Date();
+    const interval = intervalRaw ?? 'day';
+    const intervalFormats: Record<string, string> = {
+      hour: 'YYYY-MM-DD"T"HH24',
+      day: 'YYYY-MM-DD',
+      month: 'YYYY-MM',
+    };
+    const toExclusive = toExclusiveRaw === 'true';
 
-    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+    if (
+      Number.isNaN(from.getTime())
+      || Number.isNaN(to.getTime())
+      || from.getTime() > to.getTime()
+      || (toExclusiveRaw !== undefined && !['true', 'false'].includes(toExclusiveRaw))
+      || !Object.hasOwn(intervalFormats, interval)
+    ) {
       return apiError(res, 400, 'Invalid date range', traceId);
     }
 
     try {
-      const [orderAgg, completedOrders, topCourses, topInstructors] = await Promise.all([
+      const paidAtFilter = {
+        gte: from,
+        ...(toExclusive ? { lt: to } : { lte: to }),
+      };
+      const completedOrderFilter = {
+        status: 'COMPLETED',
+        paidAt: paidAtFilter,
+      } satisfies Prisma.OrderWhereInput;
+      const paidAtUpperBound = toExclusive
+        ? Prisma.sql`o.paid_at < ${to}`
+        : Prisma.sql`o.paid_at <= ${to}`;
+      const bucketFormat = intervalFormats[interval]!;
+
+      const [orderAgg, topCourses, topInstructors, seriesRows] = await Promise.all([
         this.prisma.order.aggregate({
-          where: {
-            status: 'COMPLETED',
-            paidAt: { gte: from, lte: to },
-          },
+          where: completedOrderFilter,
           _sum: { amount: true },
-          _count: true,
-        }),
-        this.prisma.order.findMany({
-          where: {
-            status: 'COMPLETED',
-            paidAt: { gte: from, lte: to },
-          },
-          select: { id: true },
+          _count: { _all: true },
         }),
         this.prisma.order.groupBy({
           by: ['courseId'],
           where: {
+            ...completedOrderFilter,
             productType: 'COURSE',
-            status: 'COMPLETED',
-            paidAt: { gte: from, lte: to },
           },
           _sum: { amount: true },
           _count: { _all: true },
@@ -1398,34 +1415,79 @@ export class OrderController {
         }),
         this.prisma.order.groupBy({
           by: ['instructorId'],
-          where: {
-            status: 'COMPLETED',
-            paidAt: { gte: from, lte: to },
-          },
+          where: completedOrderFilter,
           _sum: { amount: true },
           _count: { _all: true },
           orderBy: { _sum: { amount: 'desc' } },
           take: 5,
         }),
+        this.prisma.$queryRaw<Array<{
+          bucketKey: string;
+          grossRevenue: Prisma.Decimal;
+          platformFeeRevenue: Prisma.Decimal;
+          creatorAccruedRevenue: Prisma.Decimal;
+          completedOrders: number;
+        }>>(Prisma.sql`
+          WITH completed_orders AS (
+            SELECT
+              o.id,
+              o.amount,
+              timezone('Asia/Ho_Chi_Minh', o.paid_at AT TIME ZONE 'UTC') AS paid_local
+            FROM orders o
+            WHERE o.status = 'COMPLETED'
+              AND o.paid_at >= ${from}
+              AND ${paidAtUpperBound}
+          ),
+          order_series AS (
+            SELECT
+              to_char(date_trunc(${interval}, paid_local), ${bucketFormat}) AS "bucketKey",
+              SUM(amount) AS "grossRevenue",
+              COUNT(*)::int AS "completedOrders"
+            FROM completed_orders
+            GROUP BY 1
+          ),
+          earning_series AS (
+            SELECT
+              to_char(date_trunc(${interval}, completed_orders.paid_local), ${bucketFormat}) AS "bucketKey",
+              COALESCE(SUM(earning.platform_fee), 0) AS "platformFeeRevenue",
+              COALESCE(SUM(earning.net_amount), 0) AS "creatorAccruedRevenue"
+            FROM completed_orders
+            LEFT JOIN instructor_earnings earning ON earning.order_id = completed_orders.id
+            GROUP BY 1
+          )
+          SELECT
+            order_series."bucketKey",
+            order_series."grossRevenue",
+            earning_series."platformFeeRevenue",
+            earning_series."creatorAccruedRevenue",
+            order_series."completedOrders"
+          FROM order_series
+          INNER JOIN earning_series USING ("bucketKey")
+          ORDER BY order_series."bucketKey" ASC
+        `),
       ]);
-      const earningRows = completedOrders.length === 0
-        ? []
-        : await this.prisma.instructorEarning.findMany({
-            where: { orderId: { in: completedOrders.map((order) => order.id) } },
-            select: { platformFee: true, netAmount: true },
-          });
-      const platformFeeRevenue = earningRows.reduce((total, row) => total + row.platformFee.toNumber(), 0);
-      const instructorNetRevenue = earningRows.reduce((total, row) => total + row.netAmount.toNumber(), 0);
+      const platformFeeRevenue = seriesRows.reduce((total, row) => total + toNumberAmount(row.platformFeeRevenue), 0);
+      const instructorNetRevenue = seriesRows.reduce((total, row) => total + toNumberAmount(row.creatorAccruedRevenue), 0);
 
       const response: ApiResponse<{
         from: string;
         to: string;
+        interval: 'hour' | 'day' | 'month';
+        timeZone: 'Asia/Ho_Chi_Minh';
         grossRevenue: number;
         platformFeeRevenue: number;
         instructorNetRevenue: number;
+        creatorAccruedRevenue: number;
         totalCompletedOrders: number;
         dateBasis: { grossRevenue: string; earningRevenue: string };
-        formulas: { grossRevenue: string; platformFeeRevenue: string; instructorNetRevenue: string };
+        formulas: { grossRevenue: string; platformFeeRevenue: string; instructorNetRevenue: string; creatorAccruedRevenue: string };
+        series: Array<{
+          bucketKey: string;
+          grossRevenue: number;
+          platformFeeRevenue: number;
+          creatorAccruedRevenue: number;
+          completedOrders: number;
+        }>;
         topCourses: Array<{ courseId: string; grossRevenue: number; completedOrders: number }>;
         topInstructors: Array<{ instructorId: string; grossRevenue: number; completedOrders: number }>;
       }> = {
@@ -1435,24 +1497,35 @@ export class OrderController {
         data: {
           from: from.toISOString(),
           to: to.toISOString(),
-          grossRevenue: Number(orderAgg._sum.amount ?? 0),
+          interval: interval as 'hour' | 'day' | 'month',
+          timeZone: 'Asia/Ho_Chi_Minh',
+          grossRevenue: toNumberAmount(orderAgg._sum?.amount ?? 0),
           platformFeeRevenue,
           instructorNetRevenue,
-          totalCompletedOrders: orderAgg._count ?? 0,
+          creatorAccruedRevenue: instructorNetRevenue,
+          totalCompletedOrders: orderAgg._count._all,
           dateBasis: { grossRevenue: 'orders.paidAt', earningRevenue: 'orders.paidAt via orderId' },
           formulas: {
             grossRevenue: 'SUM(completed orders.amount)',
             platformFeeRevenue: 'SUM(earning.platformFee for completed orders)',
             instructorNetRevenue: 'SUM(earning.netAmount for completed orders)',
+            creatorAccruedRevenue: 'SUM(earning.netAmount for completed orders)',
           },
+          series: seriesRows.map((row) => ({
+            bucketKey: row.bucketKey,
+            grossRevenue: toNumberAmount(row.grossRevenue),
+            platformFeeRevenue: toNumberAmount(row.platformFeeRevenue),
+            creatorAccruedRevenue: toNumberAmount(row.creatorAccruedRevenue),
+            completedOrders: row.completedOrders,
+          })),
           topCourses: topCourses.flatMap((item) => item.courseId === null ? [] : [{
             courseId: item.courseId,
-            grossRevenue: Number(item._sum.amount ?? 0),
+            grossRevenue: toNumberAmount(item._sum?.amount ?? 0),
             completedOrders: item._count._all,
           }]),
           topInstructors: topInstructors.map((item) => ({
             instructorId: item.instructorId,
-            grossRevenue: Number(item._sum.amount ?? 0),
+            grossRevenue: toNumberAmount(item._sum?.amount ?? 0),
             completedOrders: item._count._all,
           })),
         },
@@ -1471,20 +1544,66 @@ export class OrderController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const page = Math.max(1, parseInt((req.query.page as string) || '1', 10));
     const limit = Math.min(50, Math.max(1, parseInt((req.query.limit as string) || '20', 10)));
-    const status = req.query.status as string | undefined;
-    const userId = req.query.userId as string | undefined;
+    const statusRaw = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const status = statusRaw && ['PENDING', 'COMPLETED', 'FAILED', 'EXPIRED', 'REFUNDED'].includes(statusRaw)
+      ? statusRaw
+      : undefined;
+    const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
+    const fromRaw = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const toRaw = typeof req.query.to === 'string' ? req.query.to : undefined;
+    const intervalRaw = typeof req.query.interval === 'string' ? req.query.interval : undefined;
+    const toExclusiveRaw = typeof req.query.toExclusive === 'string' ? req.query.toExclusive : undefined;
+    const hasDateRange = fromRaw !== undefined || toRaw !== undefined;
+    const from = fromRaw === undefined ? undefined : new Date(fromRaw);
+    const to = toRaw === undefined ? undefined : new Date(toRaw);
+    const intervalFormats: Record<string, string> = {
+      hour: 'YYYY-MM-DD"T"HH24',
+      day: 'YYYY-MM-DD',
+      month: 'YYYY-MM',
+    };
+    const interval = intervalRaw ?? 'month';
+    const toExclusive = toExclusiveRaw === 'true';
+
+    if (
+      (hasDateRange && (!from || !to || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from.getTime() > to.getTime()))
+      || (toExclusiveRaw !== undefined && !['true', 'false'].includes(toExclusiveRaw))
+      || !Object.hasOwn(intervalFormats, interval)
+    ) {
+      return apiError(res, 400, 'Invalid date range', traceId);
+    }
+
     const skip = (page - 1) * limit;
 
     try {
       const where: Record<string, unknown> = {};
-      if (status && ['PENDING', 'COMPLETED', 'FAILED', 'EXPIRED', 'REFUNDED'].includes(status)) {
-        where.status = status;
-      }
+      if (status) where.status = status;
       if (userId) {
         where.userId = userId;
       }
+      if (hasDateRange) {
+        where.createdAt = {
+          gte: from,
+          ...(toExclusive ? { lt: to } : { lte: to }),
+        };
+      }
 
-      const [orders, total] = await Promise.all([
+      const statusCondition = status
+        ? Prisma.sql`AND o.status::text = ${status}`
+        : Prisma.sql``;
+      const userCondition = userId
+        ? Prisma.sql`AND o.user_id = ${userId}`
+        : Prisma.sql``;
+      const rawToCondition = !hasDateRange
+        ? Prisma.sql``
+        : toExclusive
+          ? Prisma.sql`o.created_at < (${to!}::timestamptz AT TIME ZONE 'UTC')`
+          : Prisma.sql`o.created_at <= (${to!}::timestamptz AT TIME ZONE 'UTC')`;
+      const dateCondition = hasDateRange
+        ? Prisma.sql`AND o.created_at >= (${from!}::timestamptz AT TIME ZONE 'UTC') AND ${rawToCondition}`
+        : Prisma.sql``;
+      const bucketFormat = intervalFormats[interval]!;
+
+      const [orders, aggregate, groupedStatuses, statusTimeline] = await Promise.all([
         this.prisma.order.findMany({
           where,
           orderBy: { createdAt: 'desc' },
@@ -1512,12 +1631,67 @@ export class OrderController {
             instructorId: true,
           },
         }),
-        this.prisma.order.count({ where }),
+        this.prisma.order.aggregate({
+          where,
+          _sum: { amount: true },
+          _count: { _all: true },
+        }),
+        this.prisma.order.groupBy({
+          by: ['status'],
+          where,
+          _count: { _all: true },
+        }),
+        this.prisma.$queryRaw<Array<{
+          bucketKey: string;
+          pending: number;
+          completed: number;
+          failed: number;
+          expired: number;
+          refunded: number;
+        }>>(Prisma.sql`
+          WITH filtered_orders AS (
+            SELECT
+              o.status::text AS status,
+              timezone('Asia/Ho_Chi_Minh', o.created_at AT TIME ZONE 'UTC') AS created_local
+            FROM orders o
+            WHERE TRUE
+              ${statusCondition}
+              ${userCondition}
+              ${dateCondition}
+          )
+          SELECT
+            to_char(date_trunc(${interval}, created_local), ${bucketFormat}) AS "bucketKey",
+            COUNT(*) FILTER (WHERE status = 'PENDING')::int AS pending,
+            COUNT(*) FILTER (WHERE status = 'COMPLETED')::int AS completed,
+            COUNT(*) FILTER (WHERE status = 'FAILED')::int AS failed,
+            COUNT(*) FILTER (WHERE status = 'EXPIRED')::int AS expired,
+            COUNT(*) FILTER (WHERE status = 'REFUNDED')::int AS refunded
+          FROM filtered_orders
+          GROUP BY 1
+          ORDER BY 1 ASC
+        `),
       ]);
+      const total = aggregate._count._all;
+      const byStatus: Record<'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED', number> = {
+        PENDING: 0,
+        COMPLETED: 0,
+        FAILED: 0,
+        EXPIRED: 0,
+        REFUNDED: 0,
+      };
+      for (const item of groupedStatuses) {
+        byStatus[item.status as keyof typeof byStatus] = item._count._all;
+      }
 
       const response: ApiResponse<{
         orders: OrderDto[];
         pagination: { page: number; limit: number; total: number; totalPages: number };
+        summary: {
+          totalOrders: number;
+          totalAmount: number;
+          byStatus: typeof byStatus;
+        };
+        statusTimeline: typeof statusTimeline;
       }> = {
         success: true,
         code: 200,
@@ -1525,6 +1699,12 @@ export class OrderController {
         data: {
           orders: orders.map((o) => toDto(o as PaymentOrderRecord)),
           pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+          summary: {
+            totalOrders: total,
+            totalAmount: toNumberAmount(aggregate._sum.amount ?? 0),
+            byStatus,
+          },
+          statusTimeline,
         },
         trace_id: traceId,
       };

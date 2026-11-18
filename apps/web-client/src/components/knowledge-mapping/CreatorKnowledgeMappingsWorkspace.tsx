@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
 import { StatusMessage } from '@/components/ui/status-message';
+import { Select } from '@/components/ui/select';
 
 type CourseResult = ApiResponse<CourseDto[]>;
 type MappingResult = ApiResponse<KnowledgeResourceMappingDto[]>;
@@ -281,7 +282,7 @@ export function CreatorKnowledgeMappingsWorkspace({ coursesResult, mappingsResul
             <form className="space-y-4" onSubmit={submitProposal}>
               <label className="block space-y-1.5 text-sm font-medium">
                 <span>Khóa học Creator</span>
-                <select aria-label="Khóa học Creator" value={selectedCourseId} onChange={(event) => {
+                <Select aria-label="Khóa học Creator" value={selectedCourseId} onChange={(event) => {
                   setSelectedCourseId(event.target.value);
                   setSelectedCourseVersionId(null);
                   setSourceSelection('');
@@ -289,15 +290,15 @@ export function CreatorKnowledgeMappingsWorkspace({ coursesResult, mappingsResul
                   setEditingId(null);
                 }} disabled={pending} className="h-10 w-full rounded-md border border-input bg-background px-3">
                   {courses.map((course) => <option key={course.id} value={course.id}>{course.title} · version {course.activeVersionNumber ?? 'đang công bố'}</option>)}
-                </select>
+                </Select>
               </label>
               <label className="block space-y-1.5 text-sm font-medium">
                 <span>Nguồn Creator</span>
-                <select aria-label="Nguồn Creator" value={sourceSelection} onChange={(event) => setSourceSelection(event.target.value)} disabled={pending || resourcesLoading || resources.length === 0} className="h-10 w-full rounded-md border border-input bg-background px-3">
+                <Select aria-label="Nguồn Creator" value={sourceSelection} onChange={(event) => setSourceSelection(event.target.value)} disabled={pending || resourcesLoading || resources.length === 0} className="h-10 w-full rounded-md border border-input bg-background px-3">
                   {resources.map((resource) => <option key={sourceKey(resource.source)} value={sourceKey(resource.source)}>
                     {sourceLabel(resource.source)} · {resource.source.courseVersionId} · {resource.title}
                   </option>)}
-                </select>
+                </Select>
                 {resourcesLoading ? <span role="status" className="block text-xs font-normal text-muted-foreground">Đang tải nguồn của Course version…</span> : null}
                 {!resourcesLoading && !resourceError && resources.length === 0 ? <span className="block text-xs font-normal text-muted-foreground">Course version này chưa có nguồn có thể liên kết.</span> : null}
               </label>
@@ -314,9 +315,9 @@ export function CreatorKnowledgeMappingsWorkspace({ coursesResult, mappingsResul
               </label>
               <label className="block space-y-1.5 text-sm font-medium">
                 <span>Mức độ liên kết</span>
-                <select aria-label="Mức độ liên kết" value={coverage} onChange={(event) => setCoverage(event.target.value as KnowledgeResourceCoverage)} disabled={pending} className="h-10 w-full rounded-md border border-input bg-background px-3">
+                <Select aria-label="Mức độ liên kết" value={coverage} onChange={(event) => setCoverage(event.target.value as KnowledgeResourceCoverage)} disabled={pending} className="h-10 w-full rounded-md border border-input bg-background px-3">
                   {coverageOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
+                </Select>
                 <span className="block text-xs font-normal text-muted-foreground">Mô tả phạm vi nội dung; không thay đổi Course, giá, outcome hoặc quyền truy cập.</span>
               </label>
               <label className="block space-y-1.5 text-sm font-medium">

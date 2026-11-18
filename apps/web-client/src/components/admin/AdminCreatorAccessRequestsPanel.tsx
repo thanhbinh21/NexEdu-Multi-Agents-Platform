@@ -1,7 +1,7 @@
 'use client';
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listCreatorAccessRequestsAdminAction, updateCreatorAccessRequestAdminAction, type CreatorAccessRequestDto } from '@/app/actions/auth';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,8 +11,10 @@ import { SoftSelect } from '@/components/ui/soft-select';
 import { PageHeader } from '@/components/ui/page-header';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ConfirmDialog } from '@/components/ui/dialog';
+import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
 import { toast } from '@/components/ui/toast';
 import { CheckCircle2, Mail, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { DEFAULT_ADMIN_TIME_ZONE, resolveAdminTimeRange, type AdminTimeFilterValue } from '@/lib/admin-time';
 
 type PendingAction = { id: string; action: 'reject' | 'revoke' | 'reissue'; email: string } | null;
 
@@ -31,7 +33,13 @@ const statusOptions = [
   { value: 'ALL', label: 'Tất cả trạng thái' },
 ];
 
-export function AdminCreatorAccessRequestsPanel() {
+type AdminCreatorAccessRequestsPanelProps = {
+  timeFilter: AdminTimeFilterValue;
+  onApplyTimeFilter: (value: AdminTimeFilterValue) => void;
+  onResetTimeFilter: () => void;
+};
+
+export function AdminCreatorAccessRequestsPanel({ timeFilter, onApplyTimeFilter, onResetTimeFilter }: AdminCreatorAccessRequestsPanelProps) {
   const [requests, setRequests] = useState<CreatorAccessRequestDto[]>([]);
   const [total, setTotal] = useState(0);
   const [now, setNow] = useState<number | null>(null);
@@ -42,13 +50,21 @@ export function AdminCreatorAccessRequestsPanel() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<PendingAction>(null);
+  const range = useMemo(
+    () => resolveAdminTimeRange(timeFilter),
+    [timeFilter],
+  );
 
+  const loadVersion = useRef(0);
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setError('');
     const result = await listCreatorAccessRequestsAdminAction({
-      ...(status === 'ALL' ? {} : { status }), ...(query.trim() ? { search: query.trim() } : {}), page, limit: 100,
+      ...(status === 'ALL' ? {} : { status }), ...(query.trim() ? { search: query.trim() } : {}),
+      from: range.from, to: range.to, page, limit: 100,
     });
+    if (version !== loadVersion.current) return;
     if (!result.success) {
       setError(safeCreatorActionError(undefined, 'Không tải được danh sách email.'));
       setRequests([]);
@@ -59,11 +75,11 @@ export function AdminCreatorAccessRequestsPanel() {
     }
     setNow(Date.now());
     setLoading(false);
-  }, [page, query, status]);
+  }, [page, query, range.from, range.to, status]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => { void load(); }, 250);
-    return () => window.clearTimeout(timeout);
+    return () => { window.clearTimeout(timeout); loadVersion.current += 1; };
   }, [load]);
 
   const update = async (action: NonNullable<PendingAction>['action']) => {
@@ -106,6 +122,12 @@ export function AdminCreatorAccessRequestsPanel() {
         title="Whitelist email Creator"
         description="Theo dõi email được duyệt từ hồ sơ chuyên môn đầy đủ. Khi duyệt hồ sơ, email nhận lời mời được thêm vào whitelist; tài khoản Learner và lịch sử học vẫn được giữ nguyên."
       />
+      <AdminTimeFilter
+        value={timeFilter}
+        onApply={(value) => { setPage(1); onApplyTimeFilter(value); }}
+        onReset={() => { setPage(1); onResetTimeFilter(); }}
+        disabled={loading}
+      />
       <Card className="glass-panel border-white/70">
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2 text-base">
@@ -115,7 +137,7 @@ export function AdminCreatorAccessRequestsPanel() {
               {loading ? 'Đang tải…' : `${total} email`}
             </span>
           </CardTitle>
-          <CardDescription>{listDescription} Hồ sơ chuyên môn và email được duyệt được xử lý trong cùng một lần xét duyệt.</CardDescription>
+          <CardDescription>{listDescription} Hồ sơ chuyên môn và email được duyệt được xử lý trong cùng một lần xét duyệt. Bộ lọc thời gian dựa trên ngày tạo yêu cầu.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -153,7 +175,10 @@ export function AdminCreatorAccessRequestsPanel() {
                       {request.invitationExpiresAt && <span>Hết hạn: {new Date(request.invitationExpiresAt).toLocaleDateString('vi-VN')}</span>}
                       {request.invitationUsedAt && <span>Kích hoạt: {new Date(request.invitationUsedAt).toLocaleDateString('vi-VN')}</span>}
                     </div>
-                    <p className="text-xs text-muted-foreground">{request.status === 'APPROVED' ? 'Được duyệt:' : 'Ghi nhận:'} {new Date(request.reviewedAt || request.createdAt).toLocaleString('vi-VN')}</p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                      <span>Ngày tạo yêu cầu: {new Date(request.createdAt).toLocaleString('vi-VN', { timeZone: DEFAULT_ADMIN_TIME_ZONE })}</span>
+                      {request.reviewedAt && <span>Ngày xử lý: {new Date(request.reviewedAt).toLocaleString('vi-VN', { timeZone: DEFAULT_ADMIN_TIME_ZONE })}</span>}
+                    </div>
                     {request.status === 'APPROVED' && !request.invitationUsedAt && request.emailDeliveryError && <p role="status" className="text-xs text-amber-800">Chưa xác nhận gửi được email. Bạn có thể gửi lại lời mời để tạo mã mới.</p>}
                     {request.status === 'PENDING' && <p className="text-xs text-amber-800">Email này được ghi nhận qua biểu mẫu cũ, chưa có hồ sơ chuyên môn đầy đủ và không thể được duyệt riêng.</p>}
                   </div>

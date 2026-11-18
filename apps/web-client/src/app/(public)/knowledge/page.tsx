@@ -5,6 +5,7 @@ import { KNOWLEDGE_KIND_LABELS } from '@/components/knowledge/knowledge-labels';
 import { KnowledgeNodeCard } from '@/components/knowledge/KnowledgeNodeCard';
 import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 
 const kinds = ['ROLE', 'SKILL', 'MODULE', 'UNIT'] as const;
 
@@ -26,9 +27,9 @@ export default async function KnowledgeCatalogPage({ searchParams }: { searchPar
       <label className="space-y-1.5 text-sm font-medium">Tìm kiến thức
         <span className="relative block"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><input name="q" defaultValue={q} placeholder="Vai trò, kỹ năng, chủ đề..." className="h-10 w-full rounded-lg border bg-background pl-9 pr-3" /></span>
       </label>
-      <label className="space-y-1.5 text-sm font-medium">Cấp kiến thức<select name="kind" defaultValue={kind ?? ''} className="h-10 w-full rounded-lg border bg-background px-3"><option value="">Tất cả cấp</option>{kinds.map(value => <option key={value} value={value}>{KNOWLEDGE_KIND_LABELS[value]}</option>)}</select></label>
-      <label className="space-y-1.5 text-sm font-medium">Công nghệ<select name="technology" defaultValue={technology ?? ''} className="h-10 w-full rounded-lg border bg-background px-3"><option value="">Tất cả công nghệ</option>{technologies.map(value => <option key={value}>{value}</option>)}</select></label>
-      <label className="space-y-1.5 text-sm font-medium">Ngôn ngữ<select name="language" defaultValue={language ?? ''} className="h-10 w-full rounded-lg border bg-background px-3"><option value="">Tất cả</option>{languages.map(value => <option key={value}>{value}</option>)}</select></label>
+      <label className="space-y-1.5 text-sm font-medium">Cấp kiến thức<Select name="kind" defaultValue={kind ?? ''}><option value="">Tất cả cấp</option>{kinds.map(value => <option key={value} value={value}>{KNOWLEDGE_KIND_LABELS[value]}</option>)}</Select></label>
+      <label className="space-y-1.5 text-sm font-medium">Công nghệ<Select name="technology" defaultValue={technology ?? ''}><option value="">Tất cả công nghệ</option>{technologies.map(value => <option key={value}>{value}</option>)}</Select></label>
+      <label className="space-y-1.5 text-sm font-medium">Ngôn ngữ<Select name="language" defaultValue={language ?? ''}><option value="">Tất cả</option>{languages.map(value => <option key={value}>{value}</option>)}</Select></label>
       <Button type="submit">Tìm kiếm</Button>
     </form>
     <nav aria-label="Duyệt theo cấp" className="flex flex-wrap gap-2">{kinds.map(value => <Link key={value} href={`/knowledge?kind=${value}`} className={`rounded-full border px-3 py-1.5 text-sm font-medium ${kind === value ? 'border-primary bg-primary/5 text-primary' : 'text-muted-foreground hover:text-foreground'}`}>{KNOWLEDGE_KIND_LABELS[value]}</Link>)}<Link href="/knowledge" className="rounded-full border px-3 py-1.5 text-sm font-medium text-muted-foreground">Xóa bộ lọc</Link></nav>

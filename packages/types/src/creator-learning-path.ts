@@ -69,7 +69,14 @@ export interface CreatorLearningPathOwnerDto {
   slug: string;
   creatorId: string;
   status: 'DRAFT' | 'SUBMITTED' | 'CHANGES_REQUESTED' | 'REJECTED' | 'APPROVED' | 'PUBLISHED' | 'ARCHIVED' | 'DELETED';
+  moderationStatus: CreatorLearningPathModerationStatus;
+  moderationVersion: number;
+  moderationReason: string | null;
+  moderatedBy: string | null;
+  moderatedAt: string | null;
   draftRevision: number;
+  /** Fingerprint of the parsed draft; null only when a legacy draft cannot be parsed. */
+  draftFingerprint: string | null;
   document: CreatorLearningPathDocument;
   thumbnailUrl?: string | null;
   canDelete?: boolean;
@@ -85,6 +92,153 @@ export interface CreatorLearningPathOwnerDto {
     fingerprint: string;
     reason: string | null;
   } | null;
+}
+
+export type CreatorLearningPathModerationStatus = 'VISIBLE' | 'HIDDEN';
+export type CreatorLearningPathModerationAction = 'HIDE' | 'UNHIDE';
+
+export type CreatorLearningPathPublishInput = CreatorLearningPathCommandInput & {
+  expectedFingerprint: string;
+};
+
+export interface CreatorLearningPathModerationDto {
+  moderationStatus: CreatorLearningPathModerationStatus;
+  moderationVersion: number;
+  moderationReason: string | null;
+  moderatedBy: string | null;
+  moderatedAt: string | null;
+}
+
+export interface CreatorLearningPathPublicationDto {
+  id: string;
+  revision: number;
+  draftRevision: number;
+  fingerprint: string;
+  snapshot: CreatorLearningPathDocument;
+  publishedBy: string;
+  publishedAt: string;
+}
+
+export interface CreatorLearningPathModerationHistoryDto {
+  id: string;
+  pathId: string;
+  action: CreatorLearningPathModerationAction;
+  fromStatus: CreatorLearningPathModerationStatus;
+  toStatus: CreatorLearningPathModerationStatus;
+  moderationVersion: number;
+  reason: string;
+  actorId: string;
+  createdAt: string;
+  commandId: string;
+}
+
+export interface CreatorLearningPathAdminListItemDto extends CreatorLearningPathModerationDto {
+  id: string;
+  slug: string;
+  title: string;
+  creatorId: string;
+  creatorName: string | null;
+  creatorAvatar: string | null;
+  contentCount: number;
+  learningMode: 'FREE' | 'SEQUENTIAL';
+  priceVnd: number | null;
+  status: CreatorLearningPathOwnerDto['status'];
+  publicRevision: number | null;
+  publicFingerprint: string | null;
+  publishedAt: string | null;
+  archivedAt: string | null;
+  adminHiddenAt: string | null;
+  openFeedbackCount: number;
+}
+
+export interface CreatorLearningPathAdminListDto {
+  items: CreatorLearningPathAdminListItemDto[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+  summary: { publishedCount: number; hiddenCount: number; openFeedbackCount: number };
+}
+
+export interface CreatorLearningPathAdminDetailDto {
+  path: CreatorLearningPathAdminListItemDto & { publicSnapshot: CreatorLearningPathDocument | null };
+  publicationHistory: CreatorLearningPathPublicationDto[];
+  moderationHistory: CreatorLearningPathModerationHistoryDto[];
+  submissionHistory: CreatorLearningPathSubmissionHistoryDto[];
+  feedbackThreads: CreatorPathFeedbackThreadDto[];
+}
+
+export interface CreatorLearningPathSubmissionHistoryDto {
+  id: string;
+  pathId: string;
+  submittedBy: string;
+  draftRevision: number;
+  fingerprint: string;
+  snapshot: CreatorLearningPathDocument;
+  revision: number;
+  status: string;
+  reason: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface CreatorLearningPathAdminModerationInput {
+  commandId: string;
+  expectedModerationVersion: number;
+  action: CreatorLearningPathModerationAction;
+  reason: string;
+}
+
+export type CreatorPathFeedbackStatus = 'WAITING_CREATOR' | 'WAITING_ADMIN' | 'RESOLVED';
+export type CreatorPathFeedbackReportState = 'OPEN' | 'UPDATED';
+
+export interface CreatorPathFeedbackMessageDto {
+  id: string;
+  authorId: string;
+  authorRole: 'CREATOR' | 'ADMIN';
+  message: string;
+  reportUpdated: boolean;
+  updatedPublicRevision: number | null;
+  createdAt: string;
+}
+
+export interface CreatorPathFeedbackThreadDto {
+  id: string;
+  pathId: string;
+  pathSlug: string;
+  pathTitle: string;
+  creatorId: string;
+  subject: string;
+  status: CreatorPathFeedbackStatus;
+  publicRevision: number;
+  publicFingerprint: string;
+  reportState: CreatorPathFeedbackReportState;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: CreatorPathFeedbackMessageDto[];
+}
+
+export interface CreatorPathFeedbackThreadCreateInput {
+  commandId: string;
+  expectedPublicRevision: number;
+  subject: string;
+  message: string;
+}
+
+export interface CreatorPathFeedbackReplyInput {
+  commandId: string;
+  message: string;
+  reportUpdated?: boolean;
+  updatedPublicRevision?: number;
+}
+
+export interface CreatorPathFeedbackResolveInput {
+  commandId: string;
+  status: 'RESOLVED';
+}
+
+export interface CreatorPathFeedbackAdminListDto {
+  items: CreatorPathFeedbackThreadDto[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
 }
 
 export const creatorPathThumbnailInputSchema = z.object({

@@ -31,6 +31,7 @@ import { toast } from '@/components/ui/toast';
 import { SectionHeader } from '@/components/ui/page-header';
 import { withReturnIntent } from '@lms/types';
 import { withAuthSessionLock } from '@/components/auth/auth-session-restore';
+import { Select } from '@/components/ui/select';
 
 type InstructorRequestForm = {
   email: string; fullName: string; phone: string; expertise: string; specialization: string; experienceYears: string;
@@ -526,11 +527,11 @@ function SelectField({ id, label, value, onChange }: {
   const inputId = `creator-${id}`;
   return <div className="space-y-1.5">
     <label htmlFor={inputId} className="text-sm font-semibold text-foreground">{label}</label>
-    <select id={inputId} name={id} value={value} onChange={(event) => onChange(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+    <Select id={inputId} name={id} value={value} onChange={(event) => onChange(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
       <option value="TEACHING_SAMPLE">Bài dạy mẫu</option>
       <option value="PROJECT">Dự án đã thực hiện</option>
       <option value="ARTICLE">Bài viết chuyên môn</option>
-    </select>
+    </Select>
   </div>;
 }
 

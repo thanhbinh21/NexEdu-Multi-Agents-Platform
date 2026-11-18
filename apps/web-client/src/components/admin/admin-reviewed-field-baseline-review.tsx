@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 
 type UnitRecord = Record<string, unknown> & {
@@ -362,27 +363,31 @@ export function AdminReviewedFieldBaselineReview({ versionId, onReviewed }: { ve
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor={`baseline-unit-${versionId}`}>Unit</Label>
-                    <select
+                    <SoftSelect
                       id={`baseline-unit-${versionId}`}
-                      value={unitIndex}
+                      size="sm"
+                      value={String(unitIndex)}
                       disabled={busy || units.length < 2}
-                      onChange={(event) => changeUnit(Number(event.target.value))}
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                    >
-                      {units.map((item, index) => <option key={item.id ?? item.key ?? index} value={index}>{item.key || `Unit ${index + 1}`} · {item.title || 'Chưa có tiêu đề'}</option>)}
-                    </select>
+                      onValueChange={(value) => changeUnit(Number(value))}
+                      options={units.map((item, index) => ({
+                        value: String(index),
+                        label: `${item.key || `Unit ${index + 1}`} · ${item.title || 'Chưa có tiêu đề'}`,
+                      }))}
+                    />
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor={`baseline-source-${versionId}`}>Nguồn đã gắn với Unit</Label>
-                    <select
+                    <SoftSelect
                       id={`baseline-source-${versionId}`}
-                      value={sourceIndex}
+                      size="sm"
+                      value={String(sourceIndex)}
                       disabled={busy || sources.length < 2}
-                      onChange={(event) => changeSource(Number(event.target.value))}
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                    >
-                      {sources.map((item, index) => <option key={sourceKey(item) || index} value={index}>{item.title || 'Nguồn chưa có tiêu đề'} · {item.version || 'Chưa có phiên bản'}</option>)}
-                    </select>
+                      onValueChange={(value) => changeSource(Number(value))}
+                      options={sources.map((item, index) => ({
+                        value: String(index),
+                        label: `${item.title || 'Nguồn chưa có tiêu đề'} · ${item.version || 'Chưa có phiên bản'}`,
+                      }))}
+                    />
                   </div>
                 </div>
 

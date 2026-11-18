@@ -6,6 +6,7 @@ const outboxMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock('@lms/nestjs-common', () => ({ internalHeaders: vi.fn(() => ({})) }));
 vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({ fetchInternalAdminIds: outboxMocks.fetchInternalAdminIds }));
 vi.mock('../../src/lib/http.js', () => ({ fetchWithTimeout: outboxMocks.fetchWithTimeout }));
 
@@ -59,5 +60,34 @@ describe('Catalog notification outbox worker lifecycle', () => {
       where: { id: 'outbox-1' },
       data: expect.objectContaining({ status: 'DELIVERED' }),
     }));
+  });
+
+  it('delivers directed Creator intents to one recipient without Admin fanout', async () => {
+    vi.resetModules();
+    outboxMocks.fetchInternalAdminIds.mockReset();
+    outboxMocks.fetchWithTimeout.mockReset().mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
+    const event = {
+      id: 'outbox-directed', eventId: 'path-feedback:thread-1:reply-1', type: 'MODERATION_DECISION',
+      title: 'Góp ý lộ trình Creator', body: 'Admin đã gửi góp ý riêng cho lộ trình Creator của bạn.', metadata: { pathId: 'path-1', threadId: 'thread-1' },
+      recipientUserId: 'creator-1', recipientRole: 'CREATOR',
+      sourceService: 'course-service', sourceResourceType: 'CREATOR_PATH_FEEDBACK_THREAD', sourceResourceId: 'thread-1', traceId: 'trace-1',
+      status: 'PENDING', attemptCount: 0, updatedAt: new Date('2026-01-01T00:00:00Z'), createdAt: new Date('2026-01-01T00:00:00Z'),
+    };
+    const prisma = {
+      notificationOutbox: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findMany: vi.fn().mockResolvedValue([event]),
+        update: vi.fn().mockResolvedValue(event),
+      },
+    };
+    const worker = await import('../../src/infrastructure/messaging/notification-outbox/notification-outbox.js');
+    worker.startCourseNotificationOutboxWorker(prisma as never);
+    await vi.waitFor(() => expect(outboxMocks.fetchWithTimeout).toHaveBeenCalledOnce());
+    await worker.stopCourseNotificationOutboxWorker();
+
+    expect(outboxMocks.fetchInternalAdminIds).not.toHaveBeenCalled();
+    const [, init] = outboxMocks.fetchWithTimeout.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toMatchObject({ userId: 'creator-1', recipientRole: 'CREATOR', eventId: 'path-feedback:thread-1:reply-1:creator-1' });
+    expect(prisma.notificationOutbox.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'DELIVERED' }) }));
   });
 });
