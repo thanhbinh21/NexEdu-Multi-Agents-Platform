@@ -10,6 +10,7 @@ import type { LearningPathCatalogDto } from '@lms/types';
 import { GoalOnboarding } from '@/components/learning/goal-onboarding';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 import { normalizeReturnIntent } from '@/lib/return-intent';
 import { catalogPathHref, learningPathCoverageLabel } from '@/lib/learning/learning-path-catalog-ui';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -111,7 +112,7 @@ export default function LearningPacksPage() {
 
         <form action="/learning-packs" method="get" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
           {rawOrigin && <input type="hidden" name="returnTo" value={rawOrigin} />}
-          <div className="min-w-44 space-y-2"><label htmlFor="learning-mode" className="block text-sm font-semibold text-slate-700">Cách học</label><select id="learning-mode" name="mode" defaultValue={mode} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Mọi cách học</option><option value="KNOWLEDGE">Học và ôn kiến thức</option><option value="INTERVIEW">Luyện phỏng vấn</option></select></div>
+          <div className="min-w-44 space-y-2"><label htmlFor="learning-mode" className="block text-sm font-semibold text-slate-700">Cách học</label><Select id="learning-mode" name="mode" defaultValue={mode}><option value="">Mọi cách học</option><option value="KNOWLEDGE">Học và ôn kiến thức</option><option value="INTERVIEW">Luyện phỏng vấn</option></Select></div>
           {mode === 'INTERVIEW' ? <CatalogTaxonomySelect key={`${mode}:${role}`} id="learning-role" name="role" label="Vai trò" value={role} emptyLabel="Mọi vai trò" options={roleOptions} /> : <CatalogTaxonomySelect key={`${mode}:${topic}`} id="learning-topic" name="topic" label="Chủ đề" value={topic} emptyLabel="Mọi chủ đề" options={topicOptions} />}
           <div className="min-w-44 space-y-2"><label htmlFor="learning-focus" className="block text-sm font-semibold text-slate-700">Trọng tâm (không bắt buộc)</label><input id="learning-focus" name="focus" defaultValue={focus} maxLength={300} placeholder="Ví dụ: xử lý retry an toàn trong API" className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm" /></div>
           <Button type="submit" variant="outline">Lọc lộ trình</Button>
@@ -173,10 +174,10 @@ function CatalogTaxonomySelect({ id, name, label, value, emptyLabel, options }: 
   const [selected, setSelected] = useState(value);
   return <div className="min-w-44 space-y-2">
     <label htmlFor={id} className="block text-sm font-semibold text-slate-700">{label}</label>
-    <select id={id} name={name} value={selected} onChange={(event) => setSelected(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
+    <Select id={id} name={name} value={selected} onChange={(event) => setSelected(event.target.value)}>
       <option value="">{emptyLabel}</option>
       {options.map((key) => <option key={key} value={key}>{readableTerm(key)}</option>)}
-    </select>
+    </Select>
   </div>;
 }
 

@@ -1,5 +1,5 @@
-import { CreatorLearningPathReviewQueue } from '@/components/creator-path/creator-learning-path-review-queue';
+import { redirect } from 'next/navigation';
 
 export default function AdminCreatorLearningPathsPage() {
-  return <CreatorLearningPathReviewQueue />;
+  redirect('/admin/courses?tab=creatorPaths');
 }

@@ -8,12 +8,11 @@ import {
   ChevronRight,
   GitBranch,
   Layers,
-  RefreshCw,
   Search,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import {
@@ -27,11 +26,10 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ConfirmDialog } from '@/components/ui/dialog';
-import { Pagination } from '@/components/ui/pagination';
 import { toast } from '@/components/ui/toast';
 import { getAdminCourseModerationHistory, getAdminCourses, updateAdminCourseStatus } from '@/app/actions/admin';
 import { CreatorResourceMappingReview } from '@/components/admin/creator-resource-mapping-review';
-import { CreatorLearningPathReviewQueue } from '@/components/creator-path/creator-learning-path-review-queue';
+import { CreatorPathsList } from '@/components/admin/creator-paths/creator-paths-list';
 import type { AdminCourseDto, PaginationDto } from '@/app/actions/admin/types';
 
 export default function AdminCoursesPage() {
@@ -222,7 +220,7 @@ export default function AdminCoursesPage() {
       <PageHeader
         eyebrow="Kiểm duyệt & Quản trị"
         title="Vận hành nội dung Creator"
-        description="Duyệt lộ trình Creator, xét duyệt liên kết Roadmap Item và quản lý danh mục nội dung công khai."
+        description="Quản lý Lộ trình Creator, nội dung độc lập và Mapping tri thức trong cùng một không gian."
         variant="workspace"
       />
 
@@ -237,18 +235,7 @@ export default function AdminCoursesPage() {
           aria-pressed={activeTab === 'creatorPaths'}
         >
           <GitBranch className="mr-1.5 size-3.5" />
-          Duyệt lộ trình Creator
-        </Button>
-        <Button
-          type="button"
-          variant={activeTab === 'mappings' ? 'default' : 'ghost'}
-          size="sm"
-          className="rounded-xl text-xs font-bold"
-          onClick={() => setActiveTab('mappings')}
-          aria-pressed={activeTab === 'mappings'}
-        >
-          <Layers className="mr-1.5 size-3.5" />
-          Duyệt liên kết Roadmap
+          Lộ trình
         </Button>
         <Button
           type="button"
@@ -259,21 +246,32 @@ export default function AdminCoursesPage() {
           aria-pressed={activeTab === 'catalog'}
         >
           <BookOpen className="mr-1.5 size-3.5" />
-          Danh mục nội dung (Catalog)
+          Nội dung độc lập
+        </Button>
+        <Button
+          type="button"
+          variant={activeTab === 'mappings' ? 'default' : 'ghost'}
+          size="sm"
+          className="rounded-xl text-xs font-bold"
+          onClick={() => setActiveTab('mappings')}
+          aria-pressed={activeTab === 'mappings'}
+        >
+          <Layers className="mr-1.5 size-3.5" />
+          Mapping tri thức
         </Button>
       </div>
 
-      {activeTab === 'creatorPaths' && <CreatorLearningPathReviewQueue embedded />}
+      {activeTab === 'creatorPaths' && <CreatorPathsList />}
 
       {/* TAB 2: Roadmap Resource Mapping Review */}
       {activeTab === 'mappings' && (
         <Card className="glass-panel rounded-2xl border-white/70">
           <CardHeader className="border-b border-white/50 pb-4">
             <CardTitle className="text-base font-bold text-foreground">
-              Xét duyệt đề xuất liên kết Roadmap Item
+              Mapping tri thức
             </CardTitle>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Duyệt các bài học hoặc tài nguyên do Creator đề xuất gắn vào lộ trình học chuẩn của NexEdu.
+              Rà soát đề xuất liên kết nội dung Creator với các mục tri thức chuẩn của NexEdu.
             </p>
           </CardHeader>
           <CardContent className="pt-5">
@@ -333,10 +331,11 @@ export default function AdminCoursesPage() {
                   />
                 </div>
                 <div className="w-full sm:w-56">
-                  <Select
+                  <SoftSelect
                     aria-label="Lọc theo trạng thái"
+                    size="sm"
                     value={statusFilter}
-                    onChange={(event) => setStatusFilter(event.target.value)}
+                    onValueChange={setStatusFilter}
                     options={[
                       { label: 'Tất cả trạng thái', value: '' },
                       { label: 'Bản nháp', value: 'DRAFT' },
@@ -481,7 +480,7 @@ export default function AdminCoursesPage() {
                     Lịch sử vận hành: {historyCourse.title}
                   </CardTitle>
                   <p className="text-xs text-muted-foreground">
-                    Lịch sử archive/hide từ course-service, có actor và trace để đối soát.
+                    Theo dõi lý do ẩn nội dung, người thực hiện và thời điểm cập nhật.
                   </p>
                 </div>
                 <Button

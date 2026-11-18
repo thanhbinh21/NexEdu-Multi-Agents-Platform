@@ -147,6 +147,7 @@ describe('InternalGuard', () => {
     ['media-service', 'learning:companion-attachment:authorize'],
     ['ai-service', 'media:companion-attachment:manage'],
     ['learning-service', 'media:companion-attachment:manage'],
+    ['learning-service', 'notification:write'],
     ['learning-service', 'ai:operator:use'],
     ['learning-service', 'ai:companion:use'],
     ['learning-service', 'learning:ops-metrics:read'],

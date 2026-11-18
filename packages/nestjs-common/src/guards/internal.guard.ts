@@ -131,7 +131,7 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
       'learning:completion:read', 'learning:enrollment:check',
       'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read',
     ],
-    'learning-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read', 'payment:order:read', 'dlq:replay', 'learning:reconciliation:read', 'learning:ops-metrics:read', 'media:companion-attachment:manage', 'ai:operator:use', 'ai:companion:use'],
+    'learning-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read', 'payment:order:read', 'notification:write', 'dlq:replay', 'learning:reconciliation:read', 'learning:ops-metrics:read', 'media:companion-attachment:manage', 'ai:operator:use', 'ai:companion:use'],
     'payment-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'course:read', 'course:creator-path:manifest:read', 'learning:creator-path:grant', 'payment:order:read', 'payment:ops-metrics:read', 'learning:enrollment:check', 'learning:enrollment:reconcile', 'learning:reconciliation:read', 'course:reconciliation:read', 'course:reconciliation:repair', 'notification:write', 'dlq:replay'],
     'media-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'learning:enrollment:check', 'media:storage:remediate', 'learning:companion-attachment:authorize'],
     'notification-service': ['auth:user:read', 'auth:user:broadcast-read'],

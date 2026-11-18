@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { personalApi, newPersonalCommandId } from '../personal-client';
 import { usePersonalActorId } from '../editor/personal-draft-provider';
 import { learningStatusLabels } from './personal-learning';
+import { Select } from '@/components/ui/select';
 
 const statuses: RoadmapProgressStatus[] = ['NOT_STARTED', 'LEARNING', 'REVIEWED', 'COMPLETED'];
 
@@ -256,7 +257,7 @@ function PersonalProgressControlsForm({ planId, planRevision, progress, placemen
         {/* Accessible Fallback Select (hidden or subtle) */}
         <div className="pt-1">
           <label className="sr-only" htmlFor="personal-progress-status">Trạng thái</label>
-          <select
+          <Select
             aria-label="Trạng thái"
             id="personal-progress-status"
             disabled={pending !== null || busy}
@@ -269,7 +270,7 @@ function PersonalProgressControlsForm({ planId, planRevision, progress, placemen
                 {learningStatusLabels[value]}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
 

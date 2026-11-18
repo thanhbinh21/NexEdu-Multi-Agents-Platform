@@ -12,6 +12,8 @@ import {
 } from '@/app/actions/technology';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 
 const defaults = {
@@ -135,15 +137,15 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
   return (
     <div className="space-y-5 rounded-3xl border border-border/70 bg-card/80 p-6 shadow-sm">
       <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">{audience === 'admin' ? 'Biên tập discovery' : 'Creator discovery'}</p><h2 className="mt-2 text-xl font-bold">Chia sẻ nguồn công nghệ đáng khám phá</h2><p className="mt-1 text-sm text-muted-foreground">Cần nguồn thật và tác động rõ. Tham chiếu kiến thức là tùy chọn; Tech News không phải Foundation, không tự vào Goal hoặc thay đổi evidence.</p></div>
-      {draftList.length > 0 ? <label className="space-y-2"><span className="block text-sm font-semibold">Bản nháp của bạn</span><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={selectedId} onChange={(event) => chooseDraft(event.target.value)}><option value="new">Tạo opportunity mới</option>{draftList.map((draft) => <option key={draft.id} value={draft.id}>{draft.title} · {draft.status}</option>)}</select></label> : null}
+      {draftList.length > 0 ? <label className="space-y-2"><span className="block text-sm font-semibold">Bản nháp của bạn</span><SoftSelect size="sm" className="w-full" value={selectedId} onValueChange={chooseDraft} options={[{ value: 'new', label: 'Tạo opportunity mới' }, ...draftList.map((draft) => ({ value: draft.id, label: `${draft.title} · ${draft.status}` }))]} /></label> : null}
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Slug" value={form.slug} onChange={(value) => set('slug', value)} placeholder="retry-idempotency-update" />
         <Field label="Tiêu đề" value={form.title} onChange={(value) => set('title', value)} />
         <Field label="Tên nguồn" value={form.sourceName} onChange={(value) => set('sourceName', value)} />
         <Field label="URL nguồn" value={form.sourceUrl} onChange={(value) => set('sourceUrl', value)} placeholder="https://..." />
         <Field label="Technology keys (phân tách bằng dấu phẩy)" value={form.technologyKeys} onChange={(value) => set('technologyKeys', value)} className="md:col-span-2" />
-        <label className="space-y-2"><span className="block text-sm font-semibold">Pack tham khảo (tùy chọn)</span><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={selectedOption?.versionId || form.packVersionId} onChange={(event) => { set('packVersionId', event.target.value); set('unitId', ''); setStatus(''); }}><option value="">Không gắn Pack</option>{options.map((option) => <option key={option.versionId} value={option.versionId}>{option.packTitle} · v{option.version}</option>)}</select></label>
-        <label className="space-y-2"><span className="block text-sm font-semibold">Unit tham khảo (tùy chọn)</span><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.unitId} onChange={(event) => set('unitId', event.target.value)} disabled={!selectedOption}><option value="">Không gắn Unit</option>{selectedOption?.units.map((unit) => <option key={unit.id} value={unit.id}>{unit.title} · {unit.conceptKey}</option>)}</select></label>
+        <label className="space-y-2"><span className="block text-sm font-semibold">Pack tham khảo (tùy chọn)</span><Select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={selectedOption?.versionId || form.packVersionId} onChange={(event) => { set('packVersionId', event.target.value); set('unitId', ''); setStatus(''); }}><option value="">Không gắn Pack</option>{options.map((option) => <option key={option.versionId} value={option.versionId}>{option.packTitle} · v{option.version}</option>)}</Select></label>
+        <label className="space-y-2"><span className="block text-sm font-semibold">Unit tham khảo (tùy chọn)</span><Select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.unitId} onChange={(event) => set('unitId', event.target.value)} disabled={!selectedOption}><option value="">Không gắn Unit</option>{selectedOption?.units.map((unit) => <option key={unit.id} value={unit.id}>{unit.title} · {unit.conceptKey}</option>)}</Select></label>
         {form.unitId || form.packVersionId ? <Button type="button" variant="ghost" className="justify-self-start" onClick={() => { setForm((current) => ({ ...current, packVersionId: '', unitId: '' })); setStatus('Đã bỏ tham chiếu kiến thức; nguồn Tech News vẫn độc lập.'); }}>Bỏ tham chiếu kiến thức</Button> : null}
         <TextField label="Tóm tắt" value={form.summary} onChange={(value) => set('summary', value)} />
         <TextField label="Tác động" value={form.impactSummary} onChange={(value) => set('impactSummary', value)} />

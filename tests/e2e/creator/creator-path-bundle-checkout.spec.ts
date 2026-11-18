@@ -23,7 +23,7 @@ async function ownerDb(service: string) {
 
 function runCourseDatabase(action: 'start' | 'stop'): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile('docker', ['compose', action, 'course-db'], {
+    execFile('docker', ['compose', '-p', 'nexedu', action, 'catalog-postgres'], {
       cwd: process.cwd(),
       timeout: 30_000,
       windowsHide: true,
@@ -71,7 +71,7 @@ function readPaymentDevelopmentConfig() {
     || get('SEPAY_SANDBOX_ACCOUNT') !== accountNumber
     || !webhookSecret
     || /^(replace-with|change-this)/i.test(webhookSecret)) return null;
-  return { accountNumber, webhookSecret };
+  return { accountNumber, webhookSecret, sandboxQrEnabled: get('SEPAY_SANDBOX_QR_ACCOUNT') === accountNumber };
 }
 
 const paymentConfig = readPaymentDevelopmentConfig();
@@ -208,27 +208,8 @@ test('one development Creator Path order unlocks and navigates its unique pinned
 
     const readPath = () => scenario.ok(creator.token, `/course/api/creator/learning-paths/${path.id}`);
     let ownerPath = await readPath();
-    await scenario.ok(creator.token, `/course/api/creator/learning-paths/${path.id}/submit`, 'POST', {
-      commandId: randomUUID(), expectedRevision: ownerPath.draftRevision,
-    });
-    ownerPath = await readPath();
-    const submission = ownerPath.latestSubmission;
-    expect(submission?.status).toBe('SUBMITTED');
-    await scenario.ok(scenario.admin, `/course/api/admin/creator-learning-paths/${path.id}/review`, 'POST', {
-      commandId: randomUUID(),
-      submissionId: submission.id,
-      expectedRevision: submission.revision,
-      expectedFingerprint: submission.fingerprint,
-      decision: 'APPROVE',
-      reason: 'Synthetic development review: Content ownership, order and duplicate reference are technically consistent.',
-    });
-    ownerPath = await readPath();
-    expect(ownerPath.status).toBe('APPROVED');
     await scenario.ok(creator.token, `/course/api/creator/learning-paths/${path.id}/publish`, 'POST', {
-      commandId: randomUUID(),
-      expectedRevision: ownerPath.latestSubmission.draftRevision,
-      submissionId: ownerPath.latestSubmission.id,
-      expectedFingerprint: ownerPath.latestSubmission.fingerprint,
+      commandId: randomUUID(), expectedRevision: ownerPath.draftRevision, expectedFingerprint: ownerPath.draftFingerprint,
     });
     ownerPath = await readPath();
     expect(ownerPath.status).toBe('PUBLISHED');
@@ -277,8 +258,12 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       await expect(quoteFailure).toHaveCount(0);
       await expect(orderPage.getByRole('dialog').getByText('3.000đ', { exact: true })).toBeVisible();
       await createOrderButton.click();
-      await expect(orderPage.getByRole('dialog').getByText('Thanh toán kiểm thử · Không chuyển tiền thật', { exact: true })).toBeVisible();
-      await expect(orderPage.getByRole('dialog').locator('img')).toHaveCount(0);
+      if (paymentConfig!.sandboxQrEnabled) {
+        await expect(orderPage.getByRole('dialog').getByRole('img', { name: 'Mã QR thanh toán lộ trình' })).toBeVisible();
+      } else {
+        await expect(orderPage.getByRole('dialog').getByText('Thanh toán kiểm thử · Không chuyển tiền thật', { exact: true })).toBeVisible();
+        await expect(orderPage.getByRole('dialog').locator('img')).toHaveCount(0);
+      }
       const pathOrders = await scenario.ok(learner.token, '/payment/api/orders/my');
       const matchingPathOrders = pathOrders.filter((order: { productType: string; creatorPathId: string }) =>
         order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id);
@@ -292,7 +277,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       expect(createdOrder.lines).toHaveLength(2);
       expect(createdOrder.lines.map((line: { courseVersionId: string }) => line.courseVersionId).sort())
         .toEqual(checkoutContent.map((content) => content.versionId).sort());
-      paymentCode = (await orderPage.getByRole('dialog').locator('strong.font-mono').textContent())?.trim() || '';
+      paymentCode = (await orderPage.getByRole('dialog').getByText(/^NEX[A-Z0-9]+$/).textContent())?.trim() || '';
       orderAmount = createdOrder.amount;
       expect(paymentCode).toBeTruthy();
       const concurrentAttempts = await Promise.all([
@@ -328,7 +313,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       code: paymentCode!,
       transferType: 'in',
       transferAmount: orderAmount,
-      transactionDate: new Date().toISOString(),
+      transactionDate: new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' '),
       referenceCode: 'synthetic-development-event',
     };
     const rawBody = JSON.stringify(callbackPayload);
@@ -526,9 +511,14 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       await learningPage.goto('/dashboard/creator-paths');
       await expect(learningPage.getByRole('heading', { name: 'Lộ trình Creator của tôi' })).toBeVisible();
       const purchasedPath = learningPage.locator('details').filter({ hasText: pathTitle }).first();
-      await purchasedPath.locator('summary').click();
-      const continueFirstContent = purchasedPath.locator(`a[href^="/learn/${checkoutContent[0].id}/lesson/"]`).first();
+      await expect(purchasedPath).toBeVisible();
+      if (await purchasedPath.getAttribute('open') === null) await purchasedPath.locator('summary').click();
+      await expect(purchasedPath).toHaveAttribute('open', '');
+      const continueFirstContent = purchasedPath.locator(`a[href^="/learn/${checkoutContent[0].id}?"]`).first();
       await expect(continueFirstContent).toBeVisible();
+      const continueUrl = new URL((await continueFirstContent.getAttribute('href'))!, baseURL);
+      expect(continueUrl.searchParams.get('creatorVersionId')).toBe(checkoutContent[0].versionId);
+      expect(continueUrl.searchParams.get('creatorPathId')).toBe(path.id);
       const [continuedContentPage] = await Promise.all([
         learningPage.waitForEvent('popup'),
         continueFirstContent.click(),
@@ -558,25 +548,8 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     const savedAmendment = await scenario.ok(creator.token, `/course/api/creator/learning-paths/${path.id}/draft-save`, 'POST', {
       commandId: randomUUID(), expectedRevision: pathDraft.draftRevision, document: amendedDocument,
     });
-    const amendedSubmissionPath = await scenario.ok(creator.token, `/course/api/creator/learning-paths/${path.id}/submit`, 'POST', {
-      commandId: randomUUID(), expectedRevision: savedAmendment.draftRevision,
-    });
-    const amendedSubmission = (await readPath()).latestSubmission;
-    expect(amendedSubmission.id).toBe(amendedSubmissionPath.submissionId);
-    await scenario.ok(scenario.admin, `/course/api/admin/creator-learning-paths/${path.id}/review`, 'POST', {
-      commandId: randomUUID(),
-      submissionId: amendedSubmission.id,
-      expectedRevision: amendedSubmission.revision,
-      expectedFingerprint: amendedSubmission.fingerprint,
-      decision: 'APPROVE',
-      reason: 'Synthetic development review: the added Content is valid in a new Path revision.',
-    });
-    const approvedAmendment = await readPath();
     await scenario.ok(creator.token, `/course/api/creator/learning-paths/${path.id}/publish`, 'POST', {
-      commandId: randomUUID(),
-      expectedRevision: approvedAmendment.latestSubmission.draftRevision,
-      submissionId: approvedAmendment.latestSubmission.id,
-      expectedFingerprint: approvedAmendment.latestSubmission.fingerprint,
+      commandId: randomUUID(), expectedRevision: savedAmendment.draftRevision, expectedFingerprint: savedAmendment.draftFingerprint,
     });
 
     const pinnedManifest = await scenario.ok(learner.token, `/learning/api/creator-paths/${path.id}/manifest`);
@@ -613,25 +586,8 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     }, 201);
     scenario.paths.push(secondPath.id);
     let secondOwnerPath = await scenario.ok(creator.token, `/course/api/creator/learning-paths/${secondPath.id}`);
-    await scenario.ok(creator.token, `/course/api/creator/learning-paths/${secondPath.id}/submit`, 'POST', {
-      commandId: randomUUID(), expectedRevision: secondOwnerPath.draftRevision,
-    });
-    secondOwnerPath = await scenario.ok(creator.token, `/course/api/creator/learning-paths/${secondPath.id}`);
-    const secondSubmission = secondOwnerPath.latestSubmission;
-    await scenario.ok(scenario.admin, `/course/api/admin/creator-learning-paths/${secondPath.id}/review`, 'POST', {
-      commandId: randomUUID(),
-      submissionId: secondSubmission.id,
-      expectedRevision: secondSubmission.revision,
-      expectedFingerprint: secondSubmission.fingerprint,
-      decision: 'APPROVE',
-      reason: 'Synthetic development review: shared Content ownership and free registration are valid.',
-    });
-    secondOwnerPath = await scenario.ok(creator.token, `/course/api/creator/learning-paths/${secondPath.id}`);
     await scenario.ok(creator.token, `/course/api/creator/learning-paths/${secondPath.id}/publish`, 'POST', {
-      commandId: randomUUID(),
-      expectedRevision: secondOwnerPath.latestSubmission.draftRevision,
-      submissionId: secondOwnerPath.latestSubmission.id,
-      expectedFingerprint: secondOwnerPath.latestSubmission.fingerprint,
+      commandId: randomUUID(), expectedRevision: secondOwnerPath.draftRevision, expectedFingerprint: secondOwnerPath.draftFingerprint,
     });
 
     const orderHistoryBeforeFreeRegistration = await scenario.ok(learner.token, '/payment/api/orders/my');

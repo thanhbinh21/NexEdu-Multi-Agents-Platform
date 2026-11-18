@@ -28,6 +28,7 @@ import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { Select } from '@/components/ui/select';
 
 interface SourceDraft {
   title: string;
@@ -867,7 +868,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-price" className="text-sm font-semibold">Quyền truy cập</label>
-            <select id="single-video-price" value={accessMode} onChange={(event) => {
+            <Select id="single-video-price" value={accessMode} onChange={(event) => {
               const nextMode = event.target.value as 'FREE' | 'PAID';
               setAccessMode(nextMode);
               setPrice(nextMode === 'FREE' ? '0' : price === '0' ? '' : price);
@@ -875,7 +876,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
             }} className="h-10 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <option value="FREE">Miễn phí</option>
               <option value="PAID">Trả phí</option>
-            </select>
+            </Select>
             {accessMode === 'PAID' && <Input aria-label="Giá nội dung" type="number" min={1} step={1} value={price} onChange={(event) => { setPrice(event.target.value); markDirty(); }} placeholder="Giá (VND)" className="rounded-xl" />}
             <p className="text-xs text-muted-foreground">{qnaRequired
               ? 'Course trả phí bắt buộc có Q&A trong CourseVersion này.'
@@ -983,11 +984,11 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
                   </div>
                 )}
               </div>
-              <select aria-label={`Loại tài liệu ${index + 1}`} value={resource.kind} onChange={(event) => { setResources((current) => current.map((item) => item.key === resource.key
+              <Select aria-label={`Loại tài liệu ${index + 1}`} value={resource.kind} onChange={(event) => { setResources((current) => current.map((item) => item.key === resource.key
                 ? { ...item, kind: event.target.value as CreatorResource['kind'], uri: event.target.value === 'LINK' ? item.uri : undefined }
                 : item)); markDirty(); }} className="h-10 rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <option value="LINK">Liên kết</option><option value="FILE">Tệp</option><option value="CODE">Mã nguồn</option>
-              </select>
+              </Select>
               <Button type="button" size="icon" variant="ghost" aria-label={`Xóa tài liệu ${index + 1}`} onClick={() => { setResources((current) => current.filter((item) => item.key !== resource.key)); markDirty(); }}><Trash2 className="size-4 text-destructive" /></Button>
             </div>
           ))}

@@ -30,6 +30,7 @@ import { PersonalRoadmapGraph } from '../learning/personal-roadmap-graph';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from '../personal-client';
 import { canComposeOperatorGoal, canConfirmOperatorTask, canEditOwnedRoadmap, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandErrorMessage, operatorCommandHasTask, operatorCommandRejectionMessage, operatorStorageKey, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, type OperatorCapabilities, type OperatorPendingCommand } from './learning-operator-state';
 import { searchCareerCatalog } from '../catalog/personal-career-catalog-search';
+import { Select } from '@/components/ui/select';
 
 const statusLabels: Record<OperatorTaskView['status'] | 'UNKNOWN', string> = {
   QUEUED: 'Đang xếp hàng', RUNNING: 'Đang xử lý', WAITING_INPUT: 'Cần bạn bổ sung thông tin',
@@ -874,16 +875,16 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                       <div className="grid gap-4 sm:grid-cols-2">
                         <label htmlFor="operator-edit-plan" className="grid gap-2 text-sm font-medium">
                           My Roadmap cần chỉnh sửa
-                          <select id="operator-edit-plan" value={ownedEditPlanId} disabled={busy || ownedEditLoading}
+                          <Select id="operator-edit-plan" value={ownedEditPlanId} disabled={busy || ownedEditLoading}
                             onChange={event => void loadOwnedEditPlan(event.target.value)}
                             className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm font-normal shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                             <option value="">Chọn My Roadmap</option>
                             {ownedEditPlans.map(plan => <option key={plan.id} value={plan.id}>{plan.title} · phiên bản {plan.revision}</option>)}
-                          </select>
+                          </Select>
                         </label>
                         <label htmlFor="operator-edit-mode" className="grid gap-2 text-sm font-medium">
                           Thao tác
-                          <select id="operator-edit-mode" value={ownedEditMode ?? ''} disabled={busy || ownedEditLoading || !ownedEditPlan}
+                          <Select id="operator-edit-mode" value={ownedEditMode ?? ''} disabled={busy || ownedEditLoading || !ownedEditPlan}
                             onChange={event => {
                               const mode = event.target.value ? event.target.value as OwnerEditOperationV1 : null;
                               setOwnedEditMode(mode);
@@ -901,7 +902,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                             <option value="REMOVE_PLACEMENTS">Xóa mục đã chọn</option>
                             <option value="RENAME_TITLE">Đổi tên lộ trình</option>
                             <option value="REORDER_PLACEMENTS">Sắp xếp mục trong một nhóm</option>
-                          </select>
+                          </Select>
                         </label>
                       </div>
                     )}
@@ -943,7 +944,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                           <div className="grid gap-3">
                             <label htmlFor="operator-edit-group" className="grid gap-2 text-sm font-medium">
                               Nhóm cần sắp xếp
-                              <select id="operator-edit-group" value={ownedEditGroupId} disabled={busy || ownedEditLoading}
+                              <Select id="operator-edit-group" value={ownedEditGroupId} disabled={busy || ownedEditLoading}
                                 onChange={event => {
                                   const groupId = event.target.value;
                                   setOwnedEditGroupId(groupId);
@@ -953,7 +954,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                                 className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm font-normal shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                                 {ownedEditPlan.document.groups.filter(group => ownedEditPlan.document.placements.some(placement => placement.groupId === group.id))
                                   .map(group => <option key={group.id} value={group.id}>{group.title}</option>)}
-                              </select>
+                              </Select>
                             </label>
                             <ol aria-label="Thứ tự mục trong nhóm" className="grid gap-2">
                               {ownedEditOrder.map((placementId, index) => (

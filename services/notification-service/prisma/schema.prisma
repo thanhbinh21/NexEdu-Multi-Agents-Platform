@@ -30,8 +30,15 @@ enum NotificationType {
   PAYOUT_UPDATED
   SUPPORT_CASE_UPDATED
   MODERATION_DECISION
+  CREATOR_LEARNING_REMINDER
   ADMIN_BROADCAST
   SYSTEM
+}
+
+enum CreatorLearningReminderOutcome {
+  SENT
+  OPTED_OUT
+  COOLDOWN
 }
 
 enum NotificationBroadcastAudience {
@@ -104,6 +111,38 @@ model Notification {
   @@index([status, createdAt])
   @@index([sourceService, sourceResourceType, sourceResourceId], map: "notifications_source_service_source_resource_type_source_resour")
   @@map("notifications")
+}
+
+model CreatorLearningReminderPreference {
+  learnerId String   @id @map("learner_id")
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("creator_learning_reminder_preferences")
+}
+
+model CreatorLearningReminderCommand {
+  commandId      String                           @id @map("command_id")
+  payloadHash    String                           @map("payload_hash") @db.Char(64)
+  outcome        CreatorLearningReminderOutcome
+  notificationId String?                          @map("notification_id")
+  createdAt      DateTime                         @default(now()) @map("created_at")
+
+  @@index([createdAt(sort: Desc)])
+  @@map("creator_learning_reminder_commands")
+}
+
+model CreatorLearningReminderCooldown {
+  creatorId  String    @map("creator_id")
+  learnerId  String    @map("learner_id")
+  lastSentAt DateTime? @map("last_sent_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@id([creatorId, learnerId])
+  @@index([lastSentAt])
+  @@map("creator_learning_reminder_cooldowns")
 }
 
 model NotificationBroadcast {

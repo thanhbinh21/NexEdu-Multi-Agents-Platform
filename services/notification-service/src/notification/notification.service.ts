@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { canonicalRole } from '@lms/nestjs-common';
 import { withRetry } from '@lms/db-prisma';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -45,6 +46,29 @@ const AUTH_SECURITY_ALERT_TYPES = [
   'REFRESH_REUSE',
 ] as const;
 const AUTH_SECURITY_RECEIPT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+const CREATOR_LEARNING_REMINDER_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+const CREATOR_LEARNING_REMINDER_EVENT_PREFIX = 'creator-learning-reminder:';
+
+type CreatorLearningReminderOutcome = 'SENT' | 'OPTED_OUT' | 'COOLDOWN';
+type CreatorLearningReminderInput = {
+  commandId: string;
+  creatorId: string;
+  learnerId: string;
+  courseId: string;
+  title: string;
+  body: string;
+};
+type CreatorLearningReminderResult = {
+  outcome: CreatorLearningReminderOutcome;
+  notificationId?: string;
+};
+
+export class CreatorLearningReminderError extends Error {
+  constructor(readonly statusCode: 400 | 403 | 409 | 503, readonly code: string, message: string) {
+    super(message);
+    this.name = 'CreatorLearningReminderError';
+  }
+}
 
 type NotificationAccessFailure = { code: 403 | 503; message: string };
 type InternalNotificationInput = {
@@ -67,6 +91,44 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function hasExactKeys(value: Record<string, unknown>, expected: string[]): boolean {
+  const keys = Object.keys(value);
+  return keys.length === expected.length && keys.every((key) => expected.includes(key));
+}
+
+function normalizeReminderText(value: unknown, maximumLength: number): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value
+    .normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  return text.length > 0 && text.length <= maximumLength ? text : null;
+}
+
+function normalizeCreatorLearningReminderInput(value: unknown): CreatorLearningReminderInput | null {
+  if (!isRecord(value) || !hasExactKeys(value, ['commandId', 'creatorId', 'learnerId', 'courseId', 'title', 'body'])) return null;
+  const { commandId, creatorId, learnerId, courseId } = value;
+  if (typeof commandId !== 'string' || !/^[A-Za-z0-9._:/-]{1,256}$/.test(commandId)) return null;
+  if (typeof creatorId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(creatorId)) return null;
+  if (typeof learnerId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(learnerId)) return null;
+  if (typeof courseId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(courseId)) return null;
+  const title = normalizeReminderText(value.title, 120);
+  const body = normalizeReminderText(value.body, 1000);
+  if (!title || !body) return null;
+  return { commandId, creatorId, learnerId, courseId, title, body };
+}
+
+function reminderPayloadHash(input: CreatorLearningReminderInput): string {
+  return createHash('sha256')
+    .update(JSON.stringify([input.creatorId, input.learnerId, input.courseId, input.title, input.body]))
+    .digest('hex');
+}
+
+function isUniqueConstraintViolation(error: unknown): boolean {
+  return isRecord(error) && error.code === 'P2002';
+}
+
 @Injectable()
 export class NotificationService {
   constructor(private readonly prisma: PrismaService) {}
@@ -87,6 +149,187 @@ export class NotificationService {
       return { code: 403, message: 'Account restricted; private notifications are unavailable' };
     }
     return null;
+  }
+
+  async requireActiveLearner(userId: string, traceId: string): Promise<NotificationAccessFailure | null> {
+    const learner = await getUserStatus(userId, traceId);
+    if (!learner.ok) {
+      return {
+        code: learner.reason === 'unavailable' ? 503 : 403,
+        message: learner.reason === 'not-found'
+          ? 'Tài khoản không khả dụng. Vui lòng đăng nhập lại.'
+          : learner.reason === 'forbidden'
+            ? 'Bạn chưa thể sử dụng tùy chọn nhắc học. Vui lòng liên hệ hỗ trợ nếu cần.'
+            : 'Chưa xác minh được tài khoản. Vui lòng thử lại sau.',
+      };
+    }
+    if (learner.status !== 'ACTIVE' || canonicalRole(learner.role) !== 'learner') {
+      return { code: 403, message: 'Tùy chọn nhắc học chỉ dành cho học viên đang hoạt động.' };
+    }
+    return null;
+  }
+
+  async getCreatorLearningReminderPreference(learnerId: string): Promise<{ enabled: boolean }> {
+    const preference = await withRetry(() => this.prisma.creatorLearningReminderPreference.findUnique({
+      where: { learnerId },
+      select: { enabled: true },
+    }));
+    return { enabled: preference?.enabled ?? true };
+  }
+
+  async setCreatorLearningReminderPreference(learnerId: string, enabled: boolean): Promise<{ enabled: boolean }> {
+    const preference = await withRetry(() => this.prisma.creatorLearningReminderPreference.upsert({
+      where: { learnerId },
+      create: { learnerId, enabled },
+      update: { enabled },
+      select: { enabled: true },
+    }));
+    return { enabled: preference.enabled };
+  }
+
+  async createCreatorLearningReminder(
+    value: unknown,
+    internalCaller: string,
+    traceId: string,
+  ): Promise<CreatorLearningReminderResult> {
+    if (internalCaller !== 'learning-service') {
+      throw new CreatorLearningReminderError(403, 'REMINDER_CALLER_FORBIDDEN', 'Yêu cầu chưa được chấp nhận.');
+    }
+    const input = normalizeCreatorLearningReminderInput(value);
+    if (!input) {
+      throw new CreatorLearningReminderError(400, 'REMINDER_COMMAND_INVALID', 'Thông tin lời nhắc chưa hợp lệ.');
+    }
+    const payloadHash = reminderPayloadHash(input);
+    const existing = await withRetry(() => this.prisma.creatorLearningReminderCommand.findUnique({
+      where: { commandId: input.commandId },
+      select: { payloadHash: true, outcome: true, notificationId: true },
+    }));
+    if (existing) return this.replayCreatorLearningReminder(existing, payloadHash);
+
+    await this.requireActiveReminderParticipants(input, traceId);
+
+    try {
+      return await withRetry(() => this.prisma.$transaction(async (tx) => {
+        const command = await tx.creatorLearningReminderCommand.findUnique({
+          where: { commandId: input.commandId },
+          select: { payloadHash: true, outcome: true, notificationId: true },
+        });
+        if (command) return this.replayCreatorLearningReminder(command, payloadHash);
+
+        await tx.creatorLearningReminderPreference.createMany({
+          data: [{ learnerId: input.learnerId, enabled: true }],
+          skipDuplicates: true,
+        });
+        const [preference] = await tx.$queryRaw<Array<{ enabled: boolean }>>`
+          SELECT "enabled"
+          FROM "creator_learning_reminder_preferences"
+          WHERE "learner_id" = ${input.learnerId}
+          FOR UPDATE
+        `;
+        if (preference?.enabled === false) {
+          await tx.creatorLearningReminderCommand.create({
+            data: { commandId: input.commandId, payloadHash, outcome: 'OPTED_OUT' },
+          });
+          return { outcome: 'OPTED_OUT' };
+        }
+
+        await tx.creatorLearningReminderCooldown.createMany({
+          data: [{ creatorId: input.creatorId, learnerId: input.learnerId }],
+          skipDuplicates: true,
+        });
+        const sentAt = new Date();
+        const cooldownCutoff = new Date(sentAt.getTime() - CREATOR_LEARNING_REMINDER_COOLDOWN_MS);
+        const claim = await tx.creatorLearningReminderCooldown.updateMany({
+          where: {
+            creatorId: input.creatorId,
+            learnerId: input.learnerId,
+            OR: [{ lastSentAt: null }, { lastSentAt: { lte: cooldownCutoff } }],
+          },
+          data: { lastSentAt: sentAt },
+        });
+        if (claim.count === 0) {
+          await tx.creatorLearningReminderCommand.create({
+            data: { commandId: input.commandId, payloadHash, outcome: 'COOLDOWN' },
+          });
+          return { outcome: 'COOLDOWN' };
+        }
+
+        const notification = await tx.notification.create({
+          data: {
+            userId: input.learnerId,
+            type: 'CREATOR_LEARNING_REMINDER',
+            channel: 'IN_APP',
+            status: 'SENT',
+            title: input.title,
+            body: input.body,
+            metadata: {
+              courseId: input.courseId,
+              route: `/learn/${encodeURIComponent(input.courseId)}`,
+            } as never,
+            eventId: `${CREATOR_LEARNING_REMINDER_EVENT_PREFIX}${input.commandId}`,
+            traceId,
+            sourceService: 'learning-service',
+            sourceResourceType: 'COURSE',
+            sourceResourceId: input.courseId,
+            sentAt,
+          },
+        });
+        await tx.creatorLearningReminderCommand.create({
+          data: {
+            commandId: input.commandId,
+            payloadHash,
+            outcome: 'SENT',
+            notificationId: notification.id,
+          },
+        });
+        return { outcome: 'SENT', notificationId: notification.id };
+      }));
+    } catch (error) {
+      if (isUniqueConstraintViolation(error)) {
+        const persistedCommand = await withRetry(() => this.prisma.creatorLearningReminderCommand.findUnique({
+          where: { commandId: input.commandId },
+          select: { payloadHash: true, outcome: true, notificationId: true },
+        }));
+        if (persistedCommand) return this.replayCreatorLearningReminder(persistedCommand, payloadHash);
+      }
+      throw error;
+    }
+  }
+
+  private replayCreatorLearningReminder(
+    command: { payloadHash: string; outcome: string; notificationId: string | null },
+    expectedPayloadHash: string,
+  ): CreatorLearningReminderResult {
+    if (command.payloadHash !== expectedPayloadHash) {
+      throw new CreatorLearningReminderError(409, 'IDEMPOTENCY_CONFLICT', 'Yêu cầu này đã được dùng cho một nội dung nhắc học khác.');
+    }
+    if (command.outcome !== 'SENT' && command.outcome !== 'OPTED_OUT' && command.outcome !== 'COOLDOWN') {
+      throw new CreatorLearningReminderError(503, 'REMINDER_RESULT_UNAVAILABLE', 'Chưa xác định được kết quả lời nhắc. Vui lòng thử lại sau.');
+    }
+    return {
+      outcome: command.outcome,
+      ...(command.notificationId ? { notificationId: command.notificationId } : {}),
+    };
+  }
+
+  private async requireActiveReminderParticipants(input: CreatorLearningReminderInput, traceId: string): Promise<void> {
+    const [creator, learner] = await Promise.all([
+      getUserStatus(input.creatorId, traceId),
+      getUserStatus(input.learnerId, traceId),
+    ]);
+    if (!creator.ok || !learner.ok) {
+      const unavailable = (!creator.ok && creator.reason === 'unavailable')
+        || (!learner.ok && learner.reason === 'unavailable');
+      throw new CreatorLearningReminderError(
+        unavailable ? 503 : 403,
+        unavailable ? 'REMINDER_PARTICIPANT_CHECK_UNAVAILABLE' : 'REMINDER_PARTICIPANT_UNAVAILABLE',
+        unavailable ? 'Chưa xác minh được người gửi và người nhận. Vui lòng thử lại sau.' : 'Người gửi hoặc người nhận không khả dụng.',
+      );
+    }
+    if (creator.status !== 'ACTIVE' || canonicalRole(creator.role) !== 'creator'
+      || learner.status !== 'ACTIVE' || canonicalRole(learner.role) !== 'learner') {
+      throw new CreatorLearningReminderError(403, 'REMINDER_PARTICIPANT_FORBIDDEN', 'Người gửi hoặc người nhận chưa đủ điều kiện nhận lời nhắc.');
+    }
   }
 
   async requireActiveAdmin(userId: string, claimedRole: string, traceId: string): Promise<NotificationAccessFailure | null> {

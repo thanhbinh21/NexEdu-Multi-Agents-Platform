@@ -6,6 +6,7 @@ import { answerQuestionAction, createQuestionAction, listQuestionsAction, type Q
 import { listCourseFaqsAction, reportCourseFaqAction, type CourseFaqDto } from '@/app/actions/course-faq';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 import { scheduleTask } from '@/lib/schedule-task';
 
@@ -155,10 +156,17 @@ export function QaPanel({ courseId, lessonId, supportEnabled, contentMode = fals
           <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); void loadQuestions(search); }}>
             <Input aria-label={`Tìm câu hỏi trong ${contentMode ? 'Content' : 'khóa học'}`} value={search} onChange={(event) => setSearch(event.target.value)} maxLength={120} placeholder="Tìm trong tiêu đề và nội dung" />
             <label className="sr-only" htmlFor="qa-search-scope">Phạm vi tìm kiếm</label>
-            <select id="qa-search-scope" className="h-10 rounded-lg border border-input bg-background px-3 text-sm" value={scope} onChange={(event) => setScope(event.target.value as QaScope)}>
-              <option value="LESSON">Bài học này</option>
-              <option value="COURSE">{contentMode ? 'Toàn Content' : 'Toàn khóa học'}</option>
-            </select>
+            <SoftSelect
+              id="qa-search-scope"
+              aria-label="Phạm vi tìm kiếm"
+              size="sm"
+              value={scope}
+              onValueChange={(value) => setScope(value as QaScope)}
+              options={[
+                { value: 'LESSON', label: 'Bài học này' },
+                { value: 'COURSE', label: contentMode ? 'Toàn Content' : 'Toàn khóa học' },
+              ]}
+            />
             <Button type="submit" variant="outline"><Search className="mr-2 size-4" />Tìm</Button>
           </form>
 

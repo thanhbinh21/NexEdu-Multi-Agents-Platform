@@ -14,6 +14,8 @@ export type SoftSelectOption = {
 
 type SoftSelectProps = {
   id?: string;
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
   value: string;
   options: SoftSelectOption[];
   onValueChange: (value: string) => void;
@@ -27,6 +29,8 @@ type MenuPosition = { top: number; left: number; width: number; maxHeight: numbe
 
 export function SoftSelect({
   id,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
   value,
   options,
   onValueChange,
@@ -271,11 +275,14 @@ export function SoftSelect({
         id={controlId}
         type="button"
         role="combobox"
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={isOpen ? listboxId : undefined}
         aria-activedescendant={isOpen && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined}
         disabled={disabled}
+        title={selectedOption?.label}
         onClick={() => isOpen ? closeMenu() : openMenu()}
         onKeyDown={handleKeyDown}
         onBlur={closeMenu}

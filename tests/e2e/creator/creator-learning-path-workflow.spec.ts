@@ -18,7 +18,7 @@ async function cleanupScenario(input: { creatorId?: string; creatorEmail?: strin
 
   try {
     if (input.pathId && input.creatorId) {
-      await course.creatorLearningPath.deleteMany({ where: { id: input.pathId, creatorId: input.creatorId } });
+      await course.creatorLearningPath.updateMany({ where: { id: input.pathId, creatorId: input.creatorId }, data: { status: 'ARCHIVED', archivedAt: new Date() } });
     }
     if (!input.creatorId || !input.creatorEmail) return;
 
@@ -55,7 +55,7 @@ async function cleanupScenario(input: { creatorId?: string; creatorEmail?: strin
   }
 }
 
-test('Creator path requires an active credential, receives independent Admin review, then publishes a public snapshot', async ({ page, browser }) => {
+test('Creator path requires an active credential, self-publishes without Admin approval and preserves a public snapshot', async ({ page, browser }) => {
   test.setTimeout(180_000);
   const client = await playwrightRequest.newContext();
   const creatorEmail = `creator-path-${randomUUID()}@nexedu.test`;
@@ -127,7 +127,7 @@ test('Creator path requires an active credential, receives independent Admin rev
     const document = {
       title: pathTitle,
       description: 'Technical snapshot only; this is not a human usefulness evaluation.',
-      goal: 'Show a Creator can submit, receive an independent decision, and publish.',
+      goal: 'Show an eligible Creator can publish directly without an Admin approval.',
       targetAudience: 'Development acceptance',
       prerequisites: [],
       estimatedHours: 0.5,
@@ -147,31 +147,11 @@ test('Creator path requires an active credential, receives independent Admin rev
     expect(created.response.status()).toBe(201);
     pathId = created.body.data.id as string;
     const pathSlug = created.body.data.slug as string;
-    const submitted = await call(`/course/api/creator/learning-paths/${pathId}/submit`, 'POST', creatorToken, {
-      commandId: randomUUID(), expectedRevision: created.body.data.draftRevision,
-    });
-    expect(submitted.response.status()).toBe(200);
-
-    page.on('pageerror', (error) => pageErrors.push(error.message));
-    await page.goto('/login?returnTo=%2Fadmin%2Fcreator-learning-paths');
-    await page.getByLabel('Email', { exact: true }).fill(adminEmail!);
-    await page.getByLabel('Mật khẩu', { exact: true }).fill(password!);
-    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-    await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30_000 });
-    await page.goto('/admin/creator-learning-paths');
-    await expect(page.getByRole('heading', { name: 'Duyệt lộ trình Creator', exact: true })).toBeVisible();
-    await expect(page.getByText(pathTitle, { exact: true })).toBeVisible();
-    await page.getByLabel('Nhận xét có ý nghĩa cho Creator').last().fill('Independent technical review completed for this development fixture.');
-    await page.getByRole('button', { name: 'Duyệt', exact: true }).last().click();
-    await expect(page.getByRole('status').filter({ hasText: 'Đã ghi nhận quyết định và audit.' })).toBeVisible();
-
     const owner = await call(`/course/api/creator/learning-paths/${pathId}`, 'GET', creatorToken);
-    expect(owner.body.data.status).toBe('APPROVED');
-    expect(owner.body.data.latestSubmission.status).toBe('APPROVED');
+    expect(owner.body.data.status).toBe('DRAFT');
     const published = await call(`/course/api/creator/learning-paths/${pathId}/publish`, 'POST', creatorToken, {
-      commandId: randomUUID(), expectedRevision: owner.body.data.latestSubmission.draftRevision,
-      submissionId: owner.body.data.latestSubmission.id,
-      expectedFingerprint: owner.body.data.latestSubmission.fingerprint,
+      commandId: randomUUID(), expectedRevision: owner.body.data.draftRevision,
+      expectedFingerprint: owner.body.data.draftFingerprint,
     });
     expect(published.response.status()).toBe(200);
     const publicBefore = await call(`/course/api/creator-learning-paths/${pathSlug}`);
@@ -181,8 +161,9 @@ test('Creator path requires an active credential, receives independent Admin rev
     guestPage = await browser.newPage();
     guestPage.on('pageerror', (error) => pageErrors.push(error.message));
     await guestPage.goto('/creator-paths');
-    await expect(guestPage.getByRole('heading', { name: pathTitle, exact: true })).toBeVisible();
-    await guestPage.locator(`a[href="/creator-paths/${pathSlug}"]`).click();
+    // Legacy references remain readable by deep link; discovery offers Content paths only.
+    await expect(guestPage.getByRole('heading', { name: pathTitle, exact: true })).toHaveCount(0);
+    await guestPage.goto(`/creator-paths/${pathSlug}`);
     await expect(guestPage.getByRole('heading', { name: pathTitle, exact: true })).toBeVisible();
     await expect(guestPage.getByRole('link', { name: 'Mở tài liệu' })).toHaveAttribute('href', 'https://developer.mozilla.org/');
     await guestPage.setViewportSize({ width: 390, height: 844 });

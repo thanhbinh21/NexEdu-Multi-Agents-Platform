@@ -130,10 +130,27 @@ export interface AdminAuditLogDto {
 export interface AdminRevenueAnalyticsDto {
   from: string;
   to: string;
+  interval: 'hour' | 'day' | 'month';
+  timeZone: 'Asia/Ho_Chi_Minh';
   grossRevenue: number;
   platformFeeRevenue: number;
   instructorNetRevenue: number;
+  creatorAccruedRevenue: number;
   totalCompletedOrders: number;
+  dateBasis: { grossRevenue: string; earningRevenue: string };
+  formulas: {
+    grossRevenue: string;
+    platformFeeRevenue: string;
+    instructorNetRevenue: string;
+    creatorAccruedRevenue: string;
+  };
+  series: Array<{
+    bucketKey: string;
+    grossRevenue: number;
+    platformFeeRevenue: number;
+    creatorAccruedRevenue: number;
+    completedOrders: number;
+  }>;
   topCourses: Array<{ courseId: string; grossRevenue: number; completedOrders: number }>;
   topInstructors: Array<{ instructorId: string; grossRevenue: number; completedOrders: number }>;
 }

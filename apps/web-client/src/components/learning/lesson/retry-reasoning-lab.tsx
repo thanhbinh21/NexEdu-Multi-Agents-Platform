@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { Check, CircleAlert, FlaskConical, ShieldCheck, X } from 'lucide-react';
 import { simulateRetryLab, type RetryLabFailureMode } from '@lms/types';
+import { Select } from '@/components/ui/select';
 
 const failureModes: Array<{ value: RetryLabFailureMode; label: string }> = [
   { value: 'TRANSIENT', label: 'Lỗi tạm thời' },
@@ -32,9 +33,9 @@ export function RetryReasoningLab() {
             <input type="number" min={1} max={5} value={attempts} onChange={(event) => setAttempts(Number(event.target.value) || 1)} className="mt-1 block h-10 w-full rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/30" />
           </label>
           <label className="text-xs font-semibold text-slate-300">Tình huống
-            <select value={failureMode} onChange={(event) => setFailureMode(event.target.value as RetryLabFailureMode)} className="mt-1 block h-10 w-full rounded-xl border border-white/15 bg-slate-900 px-3 text-sm text-white outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/30">
+            <Select value={failureMode} onChange={(event) => setFailureMode(event.target.value as RetryLabFailureMode)} className="mt-1 block h-10 w-full rounded-xl border border-white/15 bg-slate-900 px-3 text-sm text-white outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/30">
               {failureModes.map((mode) => <option key={mode.value} value={mode.value}>{mode.label}</option>)}
-            </select>
+            </Select>
           </label>
           <label className="flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-xs font-semibold text-slate-200">
             <input type="checkbox" checked={idempotencyEnabled} onChange={(event) => setIdempotencyEnabled(event.target.checked)} className="size-4 accent-cyan-300" />

@@ -129,24 +129,30 @@ describe('OrderController revenue analytics', () => {
     expect(prisma.order.aggregate).not.toHaveBeenCalled();
   });
 
-  it('uses earnings belonging to the same completed-order period', async () => {
+  it('returns hourly/day/month series and revenue totals for the selected completed paid-order period', async () => {
     const prisma = {
       order: {
-        aggregate: vi.fn().mockResolvedValue({ _sum: { amount: 100 }, _count: 1 }),
-        findMany: vi.fn().mockResolvedValue([{ id: 'completed-order' }]),
+        aggregate: vi.fn().mockResolvedValue({ _sum: { amount: 100 }, _count: { _all: 1 } }),
         groupBy: vi.fn().mockResolvedValue([]),
       },
-      instructorEarning: {
-        findMany: vi.fn().mockResolvedValue([
-          { platformFee: { toNumber: () => 30 }, netAmount: { toNumber: () => 70 } },
-        ]),
-      },
+      $queryRaw: vi.fn().mockResolvedValue([{
+        bucketKey: '2026-01-01',
+        grossRevenue: { toNumber: () => 100 },
+        platformFeeRevenue: { toNumber: () => 30 },
+        creatorAccruedRevenue: { toNumber: () => 70 },
+        completedOrders: 1,
+      }]),
     };
     const response = createResponse();
     const controller = new OrderController(prisma as never);
 
     const result = await controller.getAdminRevenueAnalytics({
-      query: { from: '2026-01-01T00:00:00.000Z', to: '2026-02-01T00:00:00.000Z' },
+      query: {
+        from: '2026-01-01T00:00:00.000Z',
+        to: '2026-02-01T00:00:00.000Z',
+        toExclusive: 'true',
+        interval: 'day',
+      },
       headers: { 'x-trace-id': 'trace-revenue' },
     } as never, response);
 
@@ -156,11 +162,77 @@ describe('OrderController revenue analytics', () => {
         grossRevenue: 100,
         platformFeeRevenue: 30,
         instructorNetRevenue: 70,
+        creatorAccruedRevenue: 70,
+        interval: 'day',
+        timeZone: 'Asia/Ho_Chi_Minh',
+        series: [{
+          bucketKey: '2026-01-01',
+          grossRevenue: 100,
+          platformFeeRevenue: 30,
+          creatorAccruedRevenue: 70,
+          completedOrders: 1,
+        }],
       },
     });
-    expect(prisma.instructorEarning.findMany).toHaveBeenCalledWith({
-      where: { orderId: { in: ['completed-order'] } },
-      select: { platformFee: true, netAmount: true },
+    expect(prisma.order.aggregate).toHaveBeenCalledWith({
+      where: { status: 'COMPLETED', paidAt: {
+        gte: new Date('2026-01-01T00:00:00.000Z'),
+        lt: new Date('2026-02-01T00:00:00.000Z'),
+      } },
+      _sum: { amount: true },
+      _count: { _all: true },
     });
+    expect(prisma.$queryRaw).toHaveBeenCalledOnce();
+    const seriesQuery = prisma.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(seriesQuery.sql).toContain("timezone('Asia/Ho_Chi_Minh', o.paid_at AT TIME ZONE 'UTC')");
+    expect(seriesQuery.sql).toContain('LEFT JOIN instructor_earnings');
+    expect(seriesQuery.values).toContain('day');
+    expect(seriesQuery.values.some((value) => value instanceof Date && value.toISOString() === '2026-01-01T00:00:00.000Z')).toBe(true);
+    expect(seriesQuery.values.some((value) => value instanceof Date && value.toISOString() === '2026-02-01T00:00:00.000Z')).toBe(true);
+  });
+
+  it('keeps the existing inclusive `to` boundary for legacy admin revenue requests', async () => {
+    const prisma = {
+      order: {
+        aggregate: vi.fn().mockResolvedValue({ _sum: { amount: 100 }, _count: { _all: 1 } }),
+        groupBy: vi.fn().mockResolvedValue([]),
+      },
+      $queryRaw: vi.fn().mockResolvedValue([]),
+    };
+    const controller = new OrderController(prisma as never);
+
+    await controller.getAdminRevenueAnalytics({
+      query: { from: '2026-01-01T00:00:00.000Z', to: '2026-02-01T00:00:00.000Z' },
+      headers: { 'x-trace-id': 'trace-revenue-legacy' },
+    } as never, createResponse());
+
+    expect(prisma.order.aggregate).toHaveBeenCalledWith({
+      where: { status: 'COMPLETED', paidAt: {
+        gte: new Date('2026-01-01T00:00:00.000Z'),
+        lte: new Date('2026-02-01T00:00:00.000Z'),
+      } },
+      _sum: { amount: true },
+      _count: { _all: true },
+    });
+    const seriesQuery = prisma.$queryRaw.mock.calls[0][0] as { sql: string };
+    expect(seriesQuery.sql).toContain('o.paid_at <=');
+  });
+
+  it('rejects unsupported revenue series intervals before querying the database', async () => {
+    const prisma = {
+      order: { aggregate: vi.fn(), groupBy: vi.fn() },
+      $queryRaw: vi.fn(),
+    };
+    const response = createResponse();
+    const controller = new OrderController(prisma as never);
+
+    const result = await controller.getAdminRevenueAnalytics({
+      query: { interval: 'minute' },
+      headers: { 'x-trace-id': 'trace-revenue-invalid' },
+    } as never, response);
+
+    expect(result).toMatchObject({ success: false, code: 400, data: null });
+    expect(prisma.order.aggregate).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Req, Res, UseGuards, Param, Body } from '@nestjs/common';
+import { Controller, Get, Post, Put, Req, Res, UseGuards, Param, Body } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { createNotificationBroadcastSchema, type ApiResponse } from '@lms/types';
 import { isDevelopmentLoopbackWebAppUrl, isPublicHttpsWebAppUrl } from '@lms/env-validator';
@@ -12,7 +12,7 @@ import {
 } from './smtp.adapter.js';
 import { NotificationEventsService, NotificationReplayError } from './notification-events.service.js';
 import { NotificationBroadcastService } from './notification-broadcast.service.js';
-import { NotificationService } from './notification.service.js';
+import { CreatorLearningReminderError, NotificationService } from './notification.service.js';
 import { AuthSecurityEmailService } from './auth-security-email.service.js';
 import { EmailDeliveryService } from './email-delivery.service.js';
 
@@ -38,6 +38,11 @@ function normalizeEmail(value: unknown): string | null {
 function readAuthIdempotencyKey(req: Request): string | null {
   const value = req.headers['idempotency-key'];
   return typeof value === 'string' && /^[A-Za-z0-9._:/-]{1,256}$/.test(value) ? value : null;
+}
+
+function hasMatchingOptionalIdempotencyKey(req: Request, commandId: string): boolean {
+  const value = req.headers['idempotency-key'];
+  return value === undefined || (typeof value === 'string' && value === commandId);
 }
 
 function buildPasswordResetUrl(token: string): string {
@@ -220,6 +225,52 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(500).json(response);
+    }
+  }
+
+  @Get('api/my/learning-reminder-preference')
+  @UseGuards(AuthGuard)
+  async getMyLearningReminderPreference(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const learnerId = readUserId(req, res);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const failure = await this.notifications.requireActiveLearner(learnerId, traceId);
+    if (failure) {
+      res.status(failure.code).json({ success: false, code: failure.code, message: failure.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+
+    try {
+      const data = await this.notifications.getCreatorLearningReminderPreference(learnerId);
+      res.status(200).json({ success: true, code: 200, message: 'Đã tải tùy chọn nhắc học.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+    } catch {
+      logger.error({ errorCode: 'LEARNING_REMINDER_PREFERENCE_READ_FAILED', traceId }, 'Learning reminder preference could not be loaded');
+      res.status(503).json({ success: false, code: 503, message: 'Chưa tải được tùy chọn nhắc học. Vui lòng thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+  }
+
+  @Put('api/my/learning-reminder-preference')
+  @UseGuards(AuthGuard)
+  async updateMyLearningReminderPreference(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const learnerId = readUserId(req, res);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const failure = await this.notifications.requireActiveLearner(learnerId, traceId);
+    if (failure) {
+      res.status(failure.code).json({ success: false, code: failure.code, message: failure.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+
+    const body = req.body;
+    if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.enabled !== 'boolean') {
+      res.status(400).json({ success: false, code: 400, message: 'Tùy chọn nhắc học chưa hợp lệ.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+
+    try {
+      const data = await this.notifications.setCreatorLearningReminderPreference(learnerId, body.enabled);
+      res.status(200).json({ success: true, code: 200, message: 'Đã lưu tùy chọn nhắc học.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+    } catch {
+      logger.error({ errorCode: 'LEARNING_REMINDER_PREFERENCE_WRITE_FAILED', traceId }, 'Learning reminder preference could not be saved');
+      res.status(503).json({ success: false, code: 503, message: 'Chưa lưu được tùy chọn nhắc học. Vui lòng thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
   }
 
@@ -506,6 +557,58 @@ export class NotificationController {
         success: false,
         code: 500,
         message: 'Internal error',
+        data: null,
+        trace_id: traceId,
+      } satisfies ApiResponse<null>);
+    }
+  }
+
+  @Post('internal/creator-learning-reminders')
+  @UseGuards(InternalGuard)
+  @InternalScopes('notification:write')
+  async createCreatorLearningReminder(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const internalCaller = String((req as Request & { internalCaller?: string }).internalCaller || '').trim();
+    const body = req.body;
+    if (internalCaller !== 'learning-service') {
+      res.status(403).json({ success: false, code: 403, message: 'Yêu cầu chưa được chấp nhận.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    if (!isRecord(body)
+      || Object.keys(body).length !== 6
+      || !hasOnlyKeys(body, ['commandId', 'creatorId', 'learnerId', 'courseId', 'title', 'body'])
+      || typeof body.commandId !== 'string'
+      || !hasMatchingOptionalIdempotencyKey(req, body.commandId)) {
+      res.status(400).json({ success: false, code: 400, message: 'Thông tin lời nhắc chưa hợp lệ.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+
+    try {
+      const result = await this.notifications.createCreatorLearningReminder(body, internalCaller, traceId);
+      res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Đã xử lý yêu cầu nhắc học.',
+        data: result,
+        trace_id: traceId,
+      } satisfies ApiResponse<typeof result>);
+    } catch (error) {
+      if (error instanceof CreatorLearningReminderError) {
+        logger.warn({ errorCode: error.code, traceId }, 'Creator learning reminder command was not accepted');
+        res.status(error.statusCode).json({
+          success: false,
+          code: error.statusCode,
+          message: error.message,
+          data: { reason: error.code },
+          trace_id: traceId,
+        } satisfies ApiResponse<{ reason: string }>);
+        return;
+      }
+      logger.error({ errorCode: 'CREATOR_LEARNING_REMINDER_WRITE_FAILED', traceId }, 'Creator learning reminder could not be stored');
+      res.status(503).json({
+        success: false,
+        code: 503,
+        message: 'Chưa gửi được lời nhắc học. Vui lòng thử lại.',
         data: null,
         trace_id: traceId,
       } satisfies ApiResponse<null>);
