@@ -51,14 +51,14 @@ export function SupportEvidencePanel({
     const result = await getAdminSupportEvidenceAction(userId.trim(), courseId.trim());
     setLoading(false);
     if (!result.success || !result.data) {
-      setMessage({ type: 'error', text: `${result.message || 'Không tải được evidence.'} Correlation: ${result.trace_id || 'n/a'}` });
+      setMessage({ type: 'error', text: 'Chưa thể tải thông tin hỗ trợ. Hãy thử lại sau.' });
       return;
     }
     setEvidence(result.data);
     setOrderId((current) => current || result.data?.enrollment?.orderId || '');
     setCourseVersionId((current) => current || result.data?.enrollment?.courseVersionId || '');
     setAttemptId((current) => current || result.data?.attempts[0]?.id || '');
-    setMessage({ type: 'success', text: `Đã tải evidence canonical. Correlation: ${result.trace_id || 'n/a'}` });
+    setMessage({ type: 'success', text: 'Đã tải thông tin hỗ trợ.' });
   }
 
   function preview(kind: CommandKind) {
@@ -67,15 +67,15 @@ export function SupportEvidencePanel({
       return;
     }
     if (!userId.trim() || !courseId.trim()) {
-      setMessage({ type: 'error', text: 'userId và courseId là bắt buộc.' });
+      setMessage({ type: 'error', text: 'Hãy chọn người dùng và khóa học cần xử lý.' });
       return;
     }
     if (kind === 'RECONCILE_ENROLLMENT' && (!orderId.trim() || !courseVersionId.trim())) {
-      setMessage({ type: 'error', text: 'Enrollment reconcile cần orderId và courseVersionId.' });
+      setMessage({ type: 'error', text: 'Cần có đơn hàng và phiên bản nội dung để khôi phục quyền học.' });
       return;
     }
     if (kind === 'REGRADE_ATTEMPT' && !attemptId.trim()) {
-      setMessage({ type: 'error', text: 'Regrade cần attemptId.' });
+      setMessage({ type: 'error', text: 'Hãy chọn lượt làm bài cần chấm lại.' });
       return;
     }
     setPendingCommand({
@@ -105,7 +105,7 @@ export function SupportEvidencePanel({
     if (result.success) setPendingCommand(null);
     setMessage({
       type: result.success ? 'success' : 'error',
-      text: `${result.message || (result.success ? 'Command hoàn tất.' : 'Command thất bại.')} Correlation: ${result.trace_id || 'n/a'}`,
+      text: result.success ? 'Đã hoàn tất thao tác hỗ trợ.' : 'Chưa thể hoàn tất thao tác. Hãy kiểm tra thông tin và thử lại.',
     });
     if (result.success) await loadEvidence();
   }
@@ -113,47 +113,47 @@ export function SupportEvidencePanel({
   return (
     <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-lg"><Activity className="size-5 text-primary" /> Evidence & bounded commands</CardTitle>
-        <CardDescription>Đọc timeline canonical, preview rồi mới thực thi. Không có thao tác sửa trạng thái tùy ý hoặc truy cập DB trực tiếp.</CardDescription>
+        <CardTitle className="flex items-center gap-2 text-lg"><Activity className="size-5 text-primary" /> Thông tin và xử lý hỗ trợ</CardTitle>
+        <CardDescription>Kiểm tra lịch sử học tập và xem lại nội dung trước khi xác nhận xử lý.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
         {message && <StatusMessage type={message.type} message={message.text} />}
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" aria-label="Support case context" aria-busy={loading}>
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" aria-label="Thông tin yêu cầu hỗ trợ" aria-busy={loading}>
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
             <p className="text-xs text-slate-700">Người dùng</p>
-            <p className="break-all font-mono text-xs">{userId || 'Chưa có context'}</p>
+            <p className="break-all font-mono text-xs">{userId || 'Chưa có thông tin'}</p>
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
             <p className="text-xs text-slate-700">Khóa học</p>
-            <p className="break-all font-mono text-xs">{courseId || 'Chưa có context'}</p>
+            <p className="break-all font-mono text-xs">{courseId || 'Chưa có thông tin'}</p>
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-            <p className="text-xs text-slate-700">Order / version</p>
-            <p className="break-all font-mono text-xs">{orderId || 'MISSING'} / {courseVersionId || 'MISSING'}</p>
+            <p className="text-xs text-slate-700">Đơn hàng / phiên bản nội dung</p>
+            <p className="break-all font-mono text-xs">{orderId || 'Chưa có thông tin'} / {courseVersionId || 'Chưa có thông tin'}</p>
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-            <p className="text-xs text-slate-700">Assessment attempt</p>
-            <p className="break-all font-mono text-xs">{attemptId || 'MISSING'}</p>
+            <p className="text-xs text-slate-700">Lượt làm bài</p>
+            <p className="break-all font-mono text-xs">{attemptId || 'Chưa có thông tin'}</p>
           </div>
-          <Input className="md:col-span-2" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Lý do có thể audit (tối thiểu 5 ký tự)" aria-label="Command reason" />
+          <Input className="md:col-span-2" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Lý do xử lý (tối thiểu 5 ký tự)" aria-label="Lý do xử lý" />
           <Button variant="outline" disabled={loading || !userId.trim() || !courseId.trim()} onClick={() => void loadEvidence()}>
-            {loading ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Search className="mr-2 size-4" />} Tải evidence
+            {loading ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Search className="mr-2 size-4" />} Tải thông tin
           </Button>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => preview('RECONCILE_ENROLLMENT')}>Preview paid → enrollment</Button>
-          <Button size="sm" variant="outline" onClick={() => preview('RECONCILE_COMPLETION')}>Preview completion → certificate</Button>
-          <Button size="sm" variant="outline" onClick={() => preview('REGRADE_ATTEMPT')}>Preview regrade</Button>
-          <Button size="sm" variant="outline" onClick={() => preview('REVOKE_ENROLLMENT')}>Preview thu hồi quyền học</Button>
-          {orderId && <Button asChild size="sm" variant="ghost"><Link href={`/admin/orders/${encodeURIComponent(orderId)}`}>Mở payment evidence</Link></Button>}
+          <Button size="sm" variant="outline" onClick={() => preview('RECONCILE_ENROLLMENT')}>Xem trước khôi phục quyền học</Button>
+          <Button size="sm" variant="outline" onClick={() => preview('RECONCILE_COMPLETION')}>Xem trước cập nhật hoàn thành</Button>
+          <Button size="sm" variant="outline" onClick={() => preview('REGRADE_ATTEMPT')}>Xem trước chấm lại bài</Button>
+          <Button size="sm" variant="outline" onClick={() => preview('REVOKE_ENROLLMENT')}>Xem trước thu hồi quyền học</Button>
+          {orderId && <Button asChild size="sm" variant="ghost"><Link href={`/admin/orders/${encodeURIComponent(orderId)}`}>Xem thông tin thanh toán</Link></Button>}
         </div>
 
         {pendingCommand && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm" role="alert">
-            <p className="font-bold">Preview: {pendingCommand.kind}</p>
-            <p className="mt-1 text-amber-900">Actor lấy từ gateway. Command dùng idempotency key cố định, reason “{pendingCommand.reason}”, không cho phép arbitrary status/score.</p>
-            <p className="mt-1 break-all font-mono text-xs text-amber-800">{pendingCommand.idempotencyKey}</p>
+            <p className="font-bold">Xem lại thao tác: {{ RECONCILE_ENROLLMENT: 'Khôi phục quyền học', RECONCILE_COMPLETION: 'Cập nhật hoàn thành', REGRADE_ATTEMPT: 'Chấm lại bài', REVOKE_ENROLLMENT: 'Thu hồi quyền học' }[pendingCommand.kind]}</p>
+            <p className="mt-1 text-amber-900">Lý do xử lý: “{pendingCommand.reason}”. Hãy kiểm tra thông tin trước khi xác nhận.</p>
+
             <div className="mt-3 flex gap-2">
               <Button size="sm" disabled={loading} onClick={() => void executeCommand()}><PlayCircle className="mr-2 size-4" />Xác nhận thực thi</Button>
               <Button size="sm" variant="ghost" onClick={() => setPendingCommand(null)}>Hủy</Button>
@@ -164,19 +164,19 @@ export function SupportEvidencePanel({
         {evidence && (
           <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
             <div className="rounded-xl border bg-white/70 p-4 text-sm">
-              <p className="font-bold">Snapshot</p>
+              <p className="font-bold">Thông tin hiện tại</p>
               <dl className="mt-3 space-y-2 text-xs">
-                <div><dt className="text-muted-foreground">Enrollment</dt><dd className="break-all font-mono">{evidence.enrollment?.id || 'MISSING'}</dd></div>
-                <div><dt className="text-muted-foreground">Course version</dt><dd className="break-all font-mono">{evidence.enrollment?.courseVersionId || 'MISSING'}</dd></div>
-                <div><dt className="text-muted-foreground">Lesson evidence</dt><dd>{evidence.lessonEvidence.length}</dd></div>
-                <div><dt className="text-muted-foreground">Completion decisions</dt><dd>{evidence.completionDecisions.length}</dd></div>
-                <div><dt className="text-muted-foreground">Certificates</dt><dd>{evidence.certificates.length}</dd></div>
-                <div><dt className="text-muted-foreground">Attempts</dt><dd>{evidence.attempts.length}</dd></div>
+                <div><dt className="text-muted-foreground">Enrollment</dt><dd className="break-all font-mono">{evidence.enrollment?.id || 'Chưa có thông tin'}</dd></div>
+                <div><dt className="text-muted-foreground">Phiên bản nội dung</dt><dd className="break-all font-mono">{evidence.enrollment?.courseVersionId || 'Chưa có thông tin'}</dd></div>
+                <div><dt className="text-muted-foreground">Hoạt động học</dt><dd>{evidence.lessonEvidence.length}</dd></div>
+                <div><dt className="text-muted-foreground">Kết quả hoàn thành</dt><dd>{evidence.completionDecisions.length}</dd></div>
+                <div><dt className="text-muted-foreground">Chứng chỉ</dt><dd>{evidence.certificates.length}</dd></div>
+                <div><dt className="text-muted-foreground">Lượt làm bài</dt><dd>{evidence.attempts.length}</dd></div>
               </dl>
             </div>
             <div className="rounded-xl border bg-white/70 p-4">
-              <p className="font-bold">Evidence timeline</p>
-              {evidence.timeline.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Chưa có canonical evidence.</p> : (
+              <p className="font-bold">Lịch sử xử lý</p>
+              {evidence.timeline.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Chưa có lịch sử xử lý.</p> : (
                 <ol className="mt-3 space-y-3">
                   {evidence.timeline.map((item, index) => (
                     <li key={`${item.type}:${item.resourceId}:${index}`} className="border-l-2 border-primary/25 pl-3 text-sm">

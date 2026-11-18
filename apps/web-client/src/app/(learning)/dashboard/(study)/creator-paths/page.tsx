@@ -7,9 +7,7 @@ import { BookOpen, CheckCircle2, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
-import { toast } from '@/components/ui/toast';
-import { getMyEnrollmentsAction } from '@/app/actions/student';
-import { getMyLearnerCreatorPathManifestsAction, type LearnerCreatorPathManifestDto, type MyCourseSummary } from '@/app/actions/learning';
+import { getMyLearnerCreatorPathManifestsAction, type LearnerCreatorPathManifestDto } from '@/app/actions/learning';
 import { getMyOrdersAction, type OrderDto } from '@/app/actions/payment';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { MyUnlockedCreatorPaths } from '@/components/learning/dashboard/my-unlocked-creator-paths';
@@ -17,14 +15,12 @@ import { MyUnlockedCreatorPaths } from '@/components/learning/dashboard/my-unloc
 export default function MyCreatorPathsPage() {
   const router = useRouter();
   const { isAuthenticated, isLoading, user } = useAppSelector((state) => state.auth);
-  const [items, setItems] = useState<MyCourseSummary[] | null>(null);
   const [pathOrders, setPathOrders] = useState<OrderDto[] | null>(null);
   const [pathManifests, setPathManifests] = useState<LearnerCreatorPathManifestDto[] | null>(null);
   const [pathLoading, setPathLoading] = useState(true);
   const [pathError, setPathError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [ownerId, setOwnerId] = useState<string | null>(null);
-  const visibleItems = ownerId === user?.id ? items : null;
   const visiblePathOrders = ownerId === user?.id ? pathOrders : null;
   const visiblePathManifests = ownerId === user?.id ? pathManifests : null;
 
@@ -36,32 +32,24 @@ export default function MyCreatorPathsPage() {
     }
     let active = true;
     async function loadCourses() {
-      setItems(null);
       setPathOrders(null);
       setPathManifests(null);
       setPathError(null);
       setPathLoading(true);
       setOwnerId(user?.id ?? null);
-      const [res, ordersRes, manifestsRes] = await Promise.all([
-        getMyEnrollmentsAction(user?.id),
+      const [orderState, manifestState] = await Promise.allSettled([
         getMyOrdersAction(user?.id),
         getMyLearnerCreatorPathManifestsAction(user?.id),
       ]);
       if (!active) return;
-      if (res.success && res.data) {
-        setItems(res.data as MyCourseSummary[]);
-      } else {
-        const message = 'Không thể tải nội dung học tập lúc này. Vui lòng thử lại.';
-        setItems(null);
-        toast('error', 'Tải khóa học thất bại', message);
-      }
-      setPathOrders(ordersRes.success && Array.isArray(ordersRes.data) ? ordersRes.data : []);
-      if (manifestsRes.success && Array.isArray(manifestsRes.data)) {
+      const ordersRes = orderState.status === 'fulfilled' ? orderState.value : null;
+      const manifestsRes = manifestState.status === 'fulfilled' ? manifestState.value : null;
+      setPathOrders(ordersRes?.success && Array.isArray(ordersRes.data) ? ordersRes.data : []);
+      if (manifestsRes?.success && Array.isArray(manifestsRes.data)) {
         setPathManifests(manifestsRes.data);
       } else {
         const message = 'Không thể tải lộ trình đã mở khóa lúc này. Vui lòng thử lại.';
         setPathError(message);
-        toast('error', 'Tải lộ trình thất bại', message);
       }
       setPathLoading(false);
     }
@@ -121,9 +109,9 @@ export default function MyCreatorPathsPage() {
       </div>
 
       <MyUnlockedCreatorPaths
+        expandFirstPath
         orders={visiblePathOrders}
         manifests={visiblePathManifests}
-        courses={visibleItems ?? []}
         loading={pathLoading || visiblePathOrders === null || visiblePathManifests === null}
         error={pathError}
         onRetry={() => setRetryKey((value) => value + 1)}

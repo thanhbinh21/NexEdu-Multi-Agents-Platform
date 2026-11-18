@@ -1,7 +1,27 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, CreatorContentLearningAnalyticsDto, CreatorPathLearningAnalyticsDto, CourseSupportPromise, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
+import type {
+  CatalogSelectionSnapshot,
+  ContentSourceReference,
+  CreatorContentSnapshot,
+  CreatorContentLearningAnalyticsDto,
+  CreatorLearnerDetailDto,
+  CreatorLearnerListDto,
+  CreatorLearnerStatus,
+  CreatorLearningReminderRequestDto,
+  CreatorLearningReminderResultDto,
+  CreatorPathLearningAnalyticsDto,
+  LearnerActivityFeedDto,
+  CourseSupportPromise,
+  LearningPathCatalogDto,
+  PersonalPathItem,
+  PersonalPathSnapshot,
+  SavePersonalPathInput,
+  PublicContributionEditorialReview,
+  CreatorContributionMetadata,
+  StudyGuide,
+} from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import type { MediaDeliveryPayload } from '@/lib/learning/lesson-media-delivery';
 
@@ -726,6 +746,50 @@ export async function getCreatorContentAnalyticsAction(days: 7 | 30 | 90 = 30) {
   );
 }
 
+export async function getCreatorLearnersAction(input: {
+  courseId?: string;
+  pathIds?: string[];
+  search?: string;
+  status?: CreatorLearnerStatus;
+  page?: number;
+  limit?: number;
+}) {
+  const params = new URLSearchParams({ page: String(input.page ?? 1), limit: String(input.limit ?? 20) });
+  if (input.courseId) params.set('courseId', input.courseId);
+  if (input.pathIds?.length) params.set('pathIds', input.pathIds.join(','));
+  if (input.search?.trim()) params.set('search', input.search.trim().slice(0, 120));
+  if (input.status) params.set('status', input.status);
+  return callApi<CreatorLearnerListDto>(
+    `${LEARNING_API_PREFIX}/creator/learners?${params.toString()}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getCreatorLearnerDetailAction(learnerId: string, courseId?: string, pathIds?: string[]) {
+  const params = new URLSearchParams();
+  if (courseId) params.set('courseId', courseId);
+  if (pathIds?.length) params.set('pathIds', pathIds.join(','));
+  const query = params.size ? `?${params.toString()}` : '';
+  return callApi<CreatorLearnerDetailDto>(
+    `${LEARNING_API_PREFIX}/creator/learners/${encodeURIComponent(learnerId)}${query}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function sendCreatorLearningReminderAction(
+  learnerId: string,
+  input: CreatorLearningReminderRequestDto,
+  idempotencyKey: string,
+) {
+  return callApi<CreatorLearningReminderResultDto>(
+    `${LEARNING_API_PREFIX}/creator/learners/${encodeURIComponent(learnerId)}/reminders`,
+    { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(input) },
+    true,
+  );
+}
+
 export async function getCreatorPathAnalyticsAction(days: 7 | 30 | 90 = 30) {
   return callApi<CreatorPathLearningAnalyticsDto>(
     `${LEARNING_API_PREFIX}/creator/path-analytics?days=${days}`,
@@ -753,6 +817,22 @@ export interface CompletionDecisionSummary {
 export interface CourseProgressResponse {
   lessons: LessonProgressDto[];
   completionDecision: CompletionDecisionSummary | null;
+}
+
+export async function getLearnerActivityAction(
+  days: 7 | 30 | 90,
+  limit: number,
+  category: 'ALL' | 'CREATOR',
+  expectedUserId?: string,
+) {
+  const params = new URLSearchParams({ days: String(days), limit: String(limit), category });
+  return callApi<LearnerActivityFeedDto>(
+    `${LEARNING_API_PREFIX}/learner-activity?${params.toString()}`,
+    { method: 'GET' },
+    true,
+    undefined,
+    expectedUserId,
+  );
 }
 
 export async function getCourseProgressAction(courseId: string) {

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { FileText, Loader2 } from 'lucide-react';
 import { getLearnerTranscriptsAction, type LearnerTranscriptDto } from '@/app/actions/learning';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { scheduleTask } from '@/lib/schedule-task';
 
 function timestamp(seconds: number) {
@@ -105,18 +106,14 @@ export function LearnerTranscriptPanel({
           {transcripts.length > 1 && (
             <label className="mb-4 flex flex-wrap items-center gap-2 font-semibold text-slate-600">
               Ngôn ngữ phụ đề
-              <select
+              <SoftSelect
                 aria-label="Ngôn ngữ phụ đề"
+                size="sm"
+                className="min-w-40"
                 value={selectedLanguage}
-                onChange={(event) => setSelectedLanguage(event.target.value)}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {transcripts.map((item) => (
-                  <option key={item.language} value={item.language}>
-                    {transcriptLanguageLabel(item.language)}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setSelectedLanguage}
+                options={transcripts.map((item) => ({ value: item.language, label: transcriptLanguageLabel(item.language) }))}
+              />
             </label>
           )}
           {transcript && ['und', 'auto'].includes(transcript.language.toLowerCase()) && (

@@ -4,6 +4,8 @@ import { useState, useTransition } from 'react';
 import type { KnowledgeLearningPathExpansion } from '@lms/types';
 import { expandKnowledgeLearningPath } from '@/app/actions/knowledge/knowledge-learning';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 
 export interface KnowledgeCompositionEntry {
   id: string;
@@ -92,21 +94,20 @@ export function KnowledgeUnitComposer({
       {onRemove ? <p className="text-xs text-muted-foreground">Bỏ Module sẽ bỏ các Unit trong bản xem trước khỏi lộ trình này, kể cả Unit đang được Module khác dùng chung. Thay đổi chờ bạn lưu; lộ trình khác và lịch sử review vẫn giữ nguyên.</p> : null}
     </div>
     <div className="flex flex-col gap-2 sm:flex-row">
-      <select
+      <SoftSelect
         aria-label="Chọn Module hoặc Unit"
+        size="sm"
+        className="min-w-0 flex-1"
         value={selectedEntryId}
-        onChange={event => { setSelectedEntryId(event.target.value); setExpansion(null); setError(null); }}
+        onValueChange={value => { setSelectedEntryId(value); setExpansion(null); setError(null); }}
         disabled={disabled || pending || entries.length === 0}
-        className="h-10 min-w-0 flex-1 rounded-md border px-3"
-      >
-        <option value="">Chọn Module hoặc Unit</option>
-        <optgroup label="Module">
-          {entries.filter(entry => entry.kind === 'MODULE').map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
-        </optgroup>
-        <optgroup label="Unit">
-          {entries.filter(entry => entry.kind === 'UNIT').map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
-        </optgroup>
-      </select>
+        placeholder="Chọn Module hoặc Unit"
+        options={[
+          { value: '', label: 'Chọn Module hoặc Unit' },
+          ...entries.filter(entry => entry.kind === 'MODULE').map(entry => ({ value: entry.id, label: entry.title, group: 'Module' })),
+          ...entries.filter(entry => entry.kind === 'UNIT').map(entry => ({ value: entry.id, label: entry.title, group: 'Unit' })),
+        ]}
+      />
       <Button type="button" variant="outline" onClick={() => preview()} disabled={disabled || pending || !selectedEntryId}>
         {pending ? 'Đang xem trước…' : 'Xem trước'}
       </Button>
@@ -120,7 +121,7 @@ export function KnowledgeUnitComposer({
       {missingPrerequisites.length ? <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm"><p className="font-semibold">Prerequisite cần chọn riêng</p><ul className="mt-1 list-disc pl-5">{missingPrerequisites.map(item => <li key={item.nodeId}>{item.title}</li>)}</ul><p className="mt-1 text-xs">NexEdu không tự thêm hoặc đánh dấu đã nắm prerequisite.</p></div> : null}
       {expansion.choices.map(choice => <label key={`${choice.parentId}:${choice.group}`} className="block space-y-1 text-sm font-medium">
         <span>{choice.required ? 'Lựa chọn bắt buộc' : 'Lựa chọn tùy chọn'} · {choice.group}</span>
-        <select
+        <Select
           aria-label={`${choice.required ? 'Lựa chọn bắt buộc' : 'Lựa chọn tùy chọn'} ${choice.group}`}
           value={choice.selectedNodeId ?? ''}
           disabled={disabled || pending}
@@ -129,7 +130,7 @@ export function KnowledgeUnitComposer({
         >
           <option value="">Chưa chọn</option>
           {choice.options.map(option => <option key={option.nodeId} value={option.nodeId}>{option.title}{option.technologies.length ? ` · ${option.technologies.join(', ')}` : ''}</option>)}
-        </select>
+        </Select>
         {choice.required && !choice.selectedNodeId ? <span className="block text-xs font-normal text-amber-800">Chọn một phương án trước khi thêm Module.</span> : null}
       </label>)}
       <div className="flex flex-wrap gap-2"><Button type="button" onClick={addExpandedUnits} disabled={disabled || pending || !expansionIsCurrent || unresolvedChoice || newUnitIds.length === 0}>

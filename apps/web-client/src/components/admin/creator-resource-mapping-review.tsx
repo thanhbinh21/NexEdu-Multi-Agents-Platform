@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { StatusMessage } from '@/components/ui/status-message';
 import { ConfirmDialog } from '@/components/ui/dialog';
-import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import {
   listAdminRoadmapMappingsAction,
   reviewAdminRoadmapMappingAction,
@@ -191,10 +191,11 @@ function CreatorResourceMappingReviewPage({ actorId }: { actorId?: string }) {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="w-full sm:w-56">
-          <Select
+          <SoftSelect
             aria-label="Lọc trạng thái liên kết"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onValueChange={setStatusFilter}
+            size="sm"
             options={[
               { label: 'Chờ duyệt (PROPOSED)', value: 'PROPOSED' },
               { label: 'Đã duyệt (APPROVED)', value: 'APPROVED' },

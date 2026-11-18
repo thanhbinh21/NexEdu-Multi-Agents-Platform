@@ -20,6 +20,8 @@ import {
 import { validateRoadmapDataset, type RoadmapDataset, type RoadmapAdminState } from '@lms/types';
 import { getRoadmapAdminState, saveRoadmapDraft, reviewRoadmapDraft, publishRoadmapDraft } from '@/app/actions/roadmap';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import {
   Dialog,
   DialogContent,
@@ -565,49 +567,71 @@ export function RoadmapEditor({
             </div>
 
             {collection === 'roadmaps' && (
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="w-full rounded-xl border border-input bg-background/80 px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              <SoftSelect
                 aria-label="Lọc theo trạng thái lộ trình"
-              >
-                <option value="ALL">Tất cả trạng thái</option>
-                <option value="DRAFT">DRAFT</option>
-                <option value="PREVIEW">PREVIEW</option>
-                <option value="SUPPORTED">SUPPORTED</option>
-              </select>
+                size="sm"
+                className="h-9 w-full text-xs"
+                value={statusFilter}
+                onValueChange={setStatusFilter}
+                options={[
+                  { value: 'ALL', label: 'Tất cả trạng thái' },
+                  { value: 'DRAFT', label: 'DRAFT' },
+                  { value: 'PREVIEW', label: 'PREVIEW' },
+                  { value: 'SUPPORTED', label: 'SUPPORTED' },
+                ]}
+              />
             )}
 
             {(collection === 'resources' || collection === 'itemResourceMappings') && (
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="w-full rounded-xl border border-input bg-background/80 px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              <SoftSelect
                 aria-label="Lọc theo trạng thái review"
-              >
-                <option value="ALL">Tất cả trạng thái review</option>
-                <option value="PENDING">PENDING (Chờ duyệt)</option>
-                <option value="REVIEWED">REVIEWED (Đã duyệt)</option>
-                <option value="REJECTED">REJECTED (Từ chối)</option>
-              </select>
+                size="sm"
+                className="h-9 w-full text-xs"
+                value={statusFilter}
+                onValueChange={setStatusFilter}
+                options={[
+                  { value: 'ALL', label: 'Tất cả trạng thái review' },
+                  { value: 'PENDING', label: 'PENDING (Chờ duyệt)' },
+                  { value: 'REVIEWED', label: 'REVIEWED (Đã duyệt)' },
+                  { value: 'REJECTED', label: 'REJECTED (Từ chối)' },
+                ]}
+              />
             )}
 
             {collection === 'items' && (
               <>
-                <select value={itemTopicFilter} onChange={event => setItemTopicFilter(event.target.value)} className="w-full rounded-xl border border-input bg-background/80 px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Lọc theo chủ đề Item">
-                  <option value="ALL">Tất cả chủ đề</option>
-                  {itemTopics.map(topic => <option key={topic} value={topic}>{topic}</option>)}
-                </select>
-                <select value={itemValidationFilter} onChange={event => setItemValidationFilter(event.target.value as typeof itemValidationFilter)} className="w-full rounded-xl border border-input bg-background/80 px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Lọc theo lỗi validation bản nháp">
-                  <option value="ALL">Mọi trạng thái validation</option>
-                  <option value="ISSUES">Có lỗi validation theo Item</option>
-                  <option value="CLEAN">Không có lỗi Item theo validator</option>
-                </select>
-                <select value={itemUsageFilter} onChange={event => setItemUsageFilter(event.target.value as typeof itemUsageFilter)} className="w-full rounded-xl border border-input bg-background/80 px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Lọc theo nơi sử dụng Item">
-                  <option value="ALL">Có dùng và chưa dùng</option>
-                  <option value="USED">Đang dùng trong lộ trình</option>
-                  <option value="UNPLACED">Chưa được đặt vào lộ trình</option>
-                </select>
+                <SoftSelect
+                  aria-label="Lọc theo chủ đề Item"
+                  size="sm"
+                  className="h-9 w-full text-xs"
+                  value={itemTopicFilter}
+                  onValueChange={setItemTopicFilter}
+                  options={[{ value: 'ALL', label: 'Tất cả chủ đề' }, ...itemTopics.map(topic => ({ value: topic, label: topic }))]}
+                />
+                <SoftSelect
+                  aria-label="Lọc theo lỗi validation bản nháp"
+                  size="sm"
+                  className="h-9 w-full text-xs"
+                  value={itemValidationFilter}
+                  onValueChange={value => setItemValidationFilter(value as typeof itemValidationFilter)}
+                  options={[
+                    { value: 'ALL', label: 'Mọi trạng thái validation' },
+                    { value: 'ISSUES', label: 'Có lỗi validation theo Item' },
+                    { value: 'CLEAN', label: 'Không có lỗi Item theo validator' },
+                  ]}
+                />
+                <SoftSelect
+                  aria-label="Lọc theo nơi sử dụng Item"
+                  size="sm"
+                  className="h-9 w-full text-xs"
+                  value={itemUsageFilter}
+                  onValueChange={value => setItemUsageFilter(value as typeof itemUsageFilter)}
+                  options={[
+                    { value: 'ALL', label: 'Có dùng và chưa dùng' },
+                    { value: 'USED', label: 'Đang dùng trong lộ trình' },
+                    { value: 'UNPLACED', label: 'Chưa được đặt vào lộ trình' },
+                  ]}
+                />
               </>
             )}
 
@@ -896,7 +920,7 @@ export function RoadmapEditor({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="grid gap-1 text-xs font-bold text-foreground">
                 Nhóm đích trong lộ trình
-                <select
+                <Select
                   value={itemReuseGroupId}
                   onChange={(e) => setItemReuseGroupId(e.target.value)}
                   className="rounded-xl border border-input bg-background px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -909,7 +933,7 @@ export function RoadmapEditor({
                   {(!row?.groups || (row.groups as Array<unknown>).length === 0) && (
                     <option value="group-foundation">Nội dung cốt lõi (Mặc định)</option>
                   )}
-                </select>
+                </Select>
               </label>
 
               <label className="grid gap-1 text-xs font-bold text-foreground">

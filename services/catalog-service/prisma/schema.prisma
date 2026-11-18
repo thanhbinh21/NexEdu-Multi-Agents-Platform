@@ -135,6 +135,11 @@ model CreatorLearningPath {
   slug                String   @unique
   creatorId           String   @map("creator_id")
   status              String   @default("DRAFT")
+  moderationStatus    String   @default("VISIBLE") @map("moderation_status")
+  moderationVersion   Int      @default(0) @map("moderation_version")
+  moderationReason    String?  @map("moderation_reason") @db.Text
+  moderatedBy         String?  @map("moderated_by")
+  moderatedAt         DateTime? @map("moderated_at")
   draftDocument       Json     @map("draft_document")
   draftRevision       Int      @default(0) @map("draft_revision")
   publicSnapshot      Json?    @map("public_snapshot")
@@ -148,10 +153,94 @@ model CreatorLearningPath {
   submissions         CreatorLearningPathSubmission[]
   commands            CreatorLearningPathCommand[]
   auditEvents         CreatorLearningPathAudit[]
+  publications        CreatorLearningPathPublication[]
+  moderationActions   CreatorLearningPathModerationAction[]
+  feedbackThreads     CreatorPathFeedbackThread[]
 
   @@index([creatorId, updatedAt(sort: Desc)])
   @@index([status, publishedAt(sort: Desc)])
+  @@index([moderationStatus, publishedAt(sort: Desc)])
   @@map("creator_learning_paths")
+}
+
+/// Immutable public revisions. The fields on CreatorLearningPath remain the latest-public pointer.
+model CreatorLearningPathPublication {
+  id             String   @id @default(uuid())
+  pathId         String   @map("path_id")
+  revision       Int
+  draftRevision  Int      @map("draft_revision")
+  fingerprint    String
+  snapshot       Json     @db.JsonB
+  publishedBy    String   @map("published_by")
+  publishedAt    DateTime @map("published_at")
+
+  path           CreatorLearningPath       @relation(fields: [pathId], references: [id], onDelete: Restrict)
+  feedbackThreads CreatorPathFeedbackThread[]
+
+  @@unique([pathId, revision])
+  @@unique([id, pathId])
+  @@index([pathId, publishedAt(sort: Desc)])
+  @@map("creator_learning_path_publications")
+}
+
+model CreatorLearningPathModerationAction {
+  id                String   @id @default(uuid())
+  pathId            String   @map("path_id")
+  commandId         String   @unique @map("command_id")
+  action            String
+  fromStatus        String   @map("from_status")
+  toStatus          String   @map("to_status")
+  moderationVersion Int      @map("moderation_version")
+  actorId           String   @map("actor_id")
+  reason            String   @db.Text
+  traceId           String?  @map("trace_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  path              CreatorLearningPath @relation(fields: [pathId], references: [id], onDelete: Restrict)
+
+  @@index([pathId, createdAt(sort: Desc)])
+  @@map("creator_learning_path_moderation_actions")
+}
+
+model CreatorPathFeedbackThread {
+  id                String   @id @default(uuid())
+  pathId            String   @map("path_id")
+  publicationId     String   @map("publication_id")
+  creatorId         String   @map("creator_id")
+  publicRevision    Int      @map("public_revision")
+  publicFingerprint String   @map("public_fingerprint")
+  subject           String   @db.VarChar(120)
+  status            String   @default("WAITING_CREATOR")
+  createdBy         String   @map("created_by")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  path              CreatorLearningPath           @relation(fields: [pathId], references: [id], onDelete: Restrict)
+  publication       CreatorLearningPathPublication @relation(fields: [publicationId, pathId], references: [id, pathId], onDelete: Restrict)
+  messages          CreatorPathFeedbackMessage[]
+
+  @@index([status, updatedAt(sort: Desc)])
+  @@index([pathId, publicRevision, createdAt(sort: Desc)])
+  @@index([creatorId, updatedAt(sort: Desc)])
+  @@map("creator_path_feedback_threads")
+}
+
+model CreatorPathFeedbackMessage {
+  id                    String   @id @default(uuid())
+  threadId              String   @map("thread_id")
+  authorId              String   @map("author_id")
+  authorRole            String   @map("author_role")
+  message               String   @db.Text
+  reportUpdated         Boolean  @default(false) @map("report_updated")
+  updatedPublicRevision Int?     @map("updated_public_revision")
+  commandId             String   @map("command_id")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  thread                CreatorPathFeedbackThread @relation(fields: [threadId], references: [id], onDelete: Restrict)
+
+  @@unique([authorId, commandId])
+  @@index([threadId, createdAt, id])
+  @@map("creator_path_feedback_messages")
 }
 
 model CreatorLearningPathSubmission {
@@ -589,6 +678,7 @@ model NotificationOutbox {
   id                 String    @id @default(uuid())
   eventId            String    @unique @map("event_id")
   recipientRole      String    @default("ADMIN") @map("recipient_role")
+  recipientUserId    String?   @map("recipient_user_id")
   type               String
   title              String
   body               String    @db.Text

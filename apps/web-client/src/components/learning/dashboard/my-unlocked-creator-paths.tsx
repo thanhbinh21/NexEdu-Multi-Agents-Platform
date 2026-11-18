@@ -4,19 +4,18 @@ import { useMemo } from 'react';
 import Link from 'next/link';
 import { BookOpen, CheckCircle2, ChevronDown, Clock3, LockKeyhole, PlayCircle } from 'lucide-react';
 import type { OrderDto } from '@/app/actions/payment';
-import type { LearnerCreatorPathManifestDto, MyCourseSummary } from '@/app/actions/learning';
+import type { LearnerCreatorPathManifestDto } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
-import { courseHasStarted } from '@/lib/learning/course-learning-state';
 import { withCreatorPathReturnContext } from '@/lib/creator/creator-path-reader-navigation';
 
 interface MyUnlockedCreatorPathsProps {
   orders: OrderDto[] | null;
   manifests: LearnerCreatorPathManifestDto[] | null;
-  courses: MyCourseSummary[];
   loading: boolean;
   error: string | null;
+  expandFirstPath?: boolean;
   onRetry: () => void;
 }
 
@@ -28,9 +27,9 @@ function formatDate(value?: string | null) {
 export function MyUnlockedCreatorPaths({
   orders,
   manifests,
-  courses,
   loading,
   error,
+  expandFirstPath = false,
   onRetry,
 }: MyUnlockedCreatorPathsProps) {
   const library = useMemo(() => {
@@ -40,7 +39,6 @@ export function MyUnlockedCreatorPaths({
       order.productType === 'CREATOR_PATH' && order.status === 'COMPLETED' && Boolean(order.creatorPathId),
     );
     const orderById = new Map(orders.map((order) => [order.id, order]));
-    const courseById = new Map(courses.map((course) => [course.id, course]));
     const paths = manifests.flatMap((manifest) => {
       const order = manifest.sourceOrderId ? orderById.get(manifest.sourceOrderId) ?? null : null;
       const pathSlug = manifest.pathSlug || order?.creatorPathSlug || null;
@@ -56,14 +54,10 @@ export function MyUnlockedCreatorPaths({
           : [];
       }));
       const entries = manifest.contentOrder.map((contentId) => {
-        const course = courseById.get(contentId) ?? null;
         const expectedVersionId = versions.get(contentId) ?? null;
-        const versionMatches = Boolean(expectedVersionId && (!course?.courseVersionId || course.courseVersionId === expectedVersionId));
-        const isAvailable = Boolean(manifest.entitledContentIds?.includes(contentId) && versionMatches && course?.accessStatus !== 'REVOKED' && course?.accessStatus !== 'UNAVAILABLE'
-          && course?.courseAvailability !== 'UNAVAILABLE' && course?.curriculumAvailability !== 'UNAVAILABLE');
+        const isAvailable = Boolean(manifest.entitledContentIds?.includes(contentId) && expectedVersionId);
         return {
           contentId,
-          course,
           isAvailable,
           isCompleted: manifest.completedContentIds.includes(contentId),
           isUnlocked: manifest.unlockedContentIds.includes(contentId),
@@ -88,7 +82,7 @@ export function MyUnlockedCreatorPaths({
       .flatMap((manifest) => manifest.sourceOrderId ? [manifest.sourceOrderId] : []));
     const pendingOrders = purchasedOrders.filter((order) => !manifestOrderIds.has(order.id));
     return { paths, pendingOrders };
-  }, [courses, manifests, orders]);
+  }, [manifests, orders]);
 
   const hasUnlockedPath = Boolean(
     manifests?.some((manifest) => (manifest.entitledContentIds?.length ?? 0) > 0) || library.pendingOrders.length > 0,
@@ -129,8 +123,8 @@ export function MyUnlockedCreatorPaths({
                 <Button type="button" size="sm" variant="outline" onClick={onRetry}>Tải lại</Button>
               </div>
             )}
-            {library.paths.map(({ order, manifest, pathSlug, versions, title, entries, completedCount, progress, isCompleted }) => (
-              <details key={manifest.id} className="group rounded-xl border border-white/70 bg-white/35">
+            {library.paths.map(({ order, manifest, pathSlug, versions, title, entries, completedCount, progress, isCompleted }, pathIndex) => (
+              <details key={manifest.id} open={expandFirstPath && pathIndex === 0} className="group rounded-xl border border-white/70 bg-white/35">
                 <summary className="flex cursor-pointer list-none flex-wrap items-center gap-4 p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                     <BookOpen className="size-5" aria-hidden="true" />
@@ -154,12 +148,11 @@ export function MyUnlockedCreatorPaths({
                     <div className={`h-full rounded-full ${isCompleted ? 'bg-emerald-500' : 'bg-primary'}`} style={{ width: `${progress}%` }} />
                   </div>
                   <ul className="divide-y divide-border/70">
-                    {entries.map(({ contentId, course, isAvailable, isCompleted: contentCompleted, isUnlocked }, index) => {
-                      const title = course?.title || `Bài học ${index + 1}`;
+                    {entries.map(({ contentId, isAvailable, isCompleted: contentCompleted, isUnlocked }, index) => {
+                      const title = `Bài học ${index + 1}`;
                       const versionId = versions.get(contentId);
-                      const lessonId = course?.lastLessonId || course?.primaryLessonId;
                       const query = new URLSearchParams({ creatorVersionId: versionId || '' });
-                      const readerHref = `/learn/${contentId}${lessonId ? `/lesson/${encodeURIComponent(lessonId)}` : ''}?${query.toString()}`;
+                      const readerHref = `/learn/${contentId}?${query.toString()}`;
                       const href = pathSlug
                         ? withCreatorPathReturnContext(readerHref, {
                           slug: pathSlug,
@@ -174,7 +167,7 @@ export function MyUnlockedCreatorPaths({
                       if (!readerUrl.searchParams.has('returnTo')) readerUrl.searchParams.set('returnTo', '/dashboard/creator-paths');
                       const pathReaderHref = `${readerUrl.pathname}${readerUrl.search}${readerUrl.hash}`;
                       const canOpen = isAvailable && isUnlocked && Boolean(versionId);
-                      const status = !isAvailable ? 'Nội dung hiện không khả dụng' : !isUnlocked ? 'Hoàn thành bài trước để mở' : contentCompleted ? 'Đã hoàn thành' : course && courseHasStarted(course) ? 'Đang học' : 'Chưa bắt đầu';
+                      const status = !isAvailable ? 'Nội dung hiện không khả dụng' : !isUnlocked ? 'Hoàn thành bài trước để mở' : contentCompleted ? 'Đã hoàn thành' : 'Chưa bắt đầu';
                       return (
                         <li key={`${contentId}:${versionId || 'missing'}`} className="flex flex-wrap items-center justify-between gap-3 py-3">
                           <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -187,7 +180,7 @@ export function MyUnlockedCreatorPaths({
                           </div>
                           {canOpen ? (
                             <Button asChild size="sm" variant="outline" className="shrink-0 gap-1.5 rounded-lg">
-                              <Link href={pathReaderHref} target="_blank" rel="noreferrer"><PlayCircle className="size-4" aria-hidden="true" />{contentCompleted ? 'Xem lại' : course && courseHasStarted(course) ? 'Tiếp tục' : 'Xem bài học'}</Link>
+                              <Link href={pathReaderHref} target="_blank" rel="noreferrer"><PlayCircle className="size-4" aria-hidden="true" />{contentCompleted ? 'Xem lại' : 'Xem bài học'}</Link>
                             </Button>
                           ) : (
                             <Button type="button" size="sm" variant="outline" disabled className="shrink-0 gap-1.5 rounded-lg">

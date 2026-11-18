@@ -389,6 +389,34 @@ describe('Creator access invitations', () => {
     expect(request).not.toHaveProperty('invitationCodeHash');
   });
 
+  it('filters whitelist rows and total by creation time before pagination', async () => {
+    prisma.creatorAccessRequest.findMany.mockResolvedValue([]);
+    prisma.creatorAccessRequest.count.mockResolvedValue(12);
+    const range = {
+      from: '2026-11-16T17:00:00.000Z',
+      to: '2026-11-17T17:00:00.000Z',
+      status: 'APPROVED',
+      search: 'creator',
+      page: 2,
+      limit: 10,
+    };
+
+    const result = await service.listRequests(range, 'trace-whitelist-range');
+    const where = {
+      status: 'APPROVED',
+      email: { contains: 'creator', mode: 'insensitive' },
+      createdAt: { gte: new Date(range.from), lt: new Date(range.to) },
+    };
+
+    expect(prisma.creatorAccessRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where,
+      skip: 10,
+      take: 10,
+    }));
+    expect(prisma.creatorAccessRequest.count).toHaveBeenCalledWith({ where });
+    expect(result.data).toMatchObject({ total: 12, page: 2, limit: 10 });
+  });
+
   it('rejects approvals after the request has already been handled', async () => {
     prisma.creatorAccessRequest.findUnique.mockResolvedValue({ id: 'request-1', status: 'APPROVED', invitationUsedAt: new Date() });
 

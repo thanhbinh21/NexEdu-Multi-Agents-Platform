@@ -21,6 +21,7 @@ import {
 import { getAiSourceReviewsAction, grantAiSourceAction, type ReviewedAiSource } from '@/app/actions/instructor/goal-packs';
 import { resolveCreatorCitationSource, shouldRotateDraftAssistanceRequestId } from '@/lib/creator/draft-assistance-presentation';
 import type { GoalPackEditorState, UnitForm } from './goal-pack-structured-editor';
+import { Select } from '@/components/ui/select';
 
 type Props = {
   versionId: string | null;
@@ -306,9 +307,9 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
           </p>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="draft-assistance-unit">Unit</Label>
-            <select id="draft-assistance-unit" value={selectedUnit.key} disabled={loading || proposal?.status === 'PROPOSED'} onChange={(event) => { const unit = editor.units.find((item) => item.key === event.target.value); if (unit) selectUnit(unit); }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+            <Select id="draft-assistance-unit" value={selectedUnit.key} disabled={loading || proposal?.status === 'PROPOSED'} onChange={(event) => { const unit = editor.units.find((item) => item.key === event.target.value); if (unit) selectUnit(unit); }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
               {editor.units.map((unit, index) => <option key={unitKey(unit, index)} value={unit.key}>{unit.key} · {unit.title}</option>)}
-            </select>
+            </Select>
           </div>
 
           <section aria-labelledby="draft-assistance-sources-title" className="flex flex-col gap-3">
@@ -333,15 +334,15 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
           {operation === 'rewrite' && <div className="grid gap-3 md:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="draft-assistance-field">Trường cần viết lại</Label>
-              <select id="draft-assistance-field" value={selectedField} disabled={loading || proposal?.status === 'PROPOSED'} onChange={(event) => { setSelectedField(event.target.value as DraftAssistanceFieldName); setAllowSelectedFieldProcessing(false); requestId.current = ''; }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+              <Select id="draft-assistance-field" value={selectedField} disabled={loading || proposal?.status === 'PROPOSED'} onChange={(event) => { setSelectedField(event.target.value as DraftAssistanceFieldName); setAllowSelectedFieldProcessing(false); requestId.current = ''; }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
                 {fieldLabels.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-              </select>
+              </Select>
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="draft-assistance-intent">Ý định chỉnh sửa</Label>
-              <select id="draft-assistance-intent" value={editIntent} disabled={loading || proposal?.status === 'PROPOSED'} onChange={(event) => { setEditIntent(event.target.value as DraftAssistanceEditIntent); requestId.current = ''; }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+              <Select id="draft-assistance-intent" value={editIntent} disabled={loading || proposal?.status === 'PROPOSED'} onChange={(event) => { setEditIntent(event.target.value as DraftAssistanceEditIntent); requestId.current = ''; }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
                 {editIntents.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-              </select>
+              </Select>
             </div>
           </div>}
 

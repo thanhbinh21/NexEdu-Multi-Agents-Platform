@@ -28,8 +28,10 @@ import {
 } from 'lucide-react';
 import {
   getMyNotificationsAction,
+  getMyLearningReminderPreferenceAction,
   markAllNotificationsReadAction,
   markNotificationReadAction,
+  updateMyLearningReminderPreferenceAction,
   type NotificationDto,
   type NotificationType,
 } from '@/app/actions/notification';
@@ -143,6 +145,15 @@ function relativeTime(iso: string): string {
 export function NotificationsPanel() {
   const ownerId = useAppSelector((state) => state.auth.user?.id);
   const role = useAppSelector((state) => state.auth.user?.role);
+  const isLearner = role === 'LEARNER' || role === 'STUDENT';
+  const [reminderPreference, setReminderPreference] = useState<boolean | null>(null);
+  const [preferenceOwnerId, setPreferenceOwnerId] = useState<string | null>(null);
+  const [preferenceLoading, setPreferenceLoading] = useState(true);
+  const [preferenceSaving, setPreferenceSaving] = useState(false);
+  const [preferenceError, setPreferenceError] = useState<string | null>(null);
+  const [preferenceRefresh, setPreferenceRefresh] = useState(0);
+  const preferenceGeneration = useRef(0);
+  const preferenceIdentity = useRef({ ownerId, role });
   const [items, setItems] = useState<NotificationDto[] | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
@@ -157,6 +168,81 @@ export function NotificationsPanel() {
   const currentScope = useRef(scope);
   const requestGeneration = useRef(0);
   const mutationOwner = useRef<NotificationMutationOwner | null>(null);
+
+  useLayoutEffect(() => {
+    preferenceIdentity.current = { ownerId, role };
+  }, [ownerId, role]);
+
+  useEffect(() => {
+    const generation = ++preferenceGeneration.current;
+    const requestedOwnerId = ownerId;
+    const isCurrent = () => generation === preferenceGeneration.current
+      && preferenceIdentity.current.ownerId === requestedOwnerId
+      && (preferenceIdentity.current.role === 'LEARNER' || preferenceIdentity.current.role === 'STUDENT');
+    if (!requestedOwnerId || !isLearner) {
+      return;
+    }
+    let active = true;
+    const isActive = () => active && isCurrent();
+    const cancel = scheduleTask(() => {
+      setPreferenceLoading(true);
+      setPreferenceError(null);
+      setPreferenceOwnerId(null);
+      setPreferenceSaving(false);
+      void getMyLearningReminderPreferenceAction(requestedOwnerId)
+        .then((result) => {
+          if (!isActive()) return;
+          setPreferenceOwnerId(requestedOwnerId);
+          if (result.success && result.data) {
+            setReminderPreference(result.data.enabled);
+            setPreferenceError(null);
+          } else {
+            setPreferenceError(result.code === 401
+              ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại để tải tùy chọn.'
+              : 'Chưa tải được tùy chọn nhận lời nhắc. Hãy thử lại.');
+          }
+        })
+        .catch(() => {
+          if (!isActive()) return;
+          setPreferenceOwnerId(requestedOwnerId);
+          setPreferenceError('Chưa kết nối được để tải tùy chọn nhận lời nhắc. Hãy thử lại.');
+        })
+        .finally(() => {
+          if (isActive()) setPreferenceLoading(false);
+        });
+    });
+    return () => {
+      active = false;
+      preferenceGeneration.current += 1;
+      cancel();
+    };
+  }, [isLearner, ownerId, preferenceRefresh]);
+
+  const updateReminderPreference = async (enabled: boolean) => {
+    if (!ownerId || !isLearner || preferenceOwnerId !== ownerId || reminderPreference === null || preferenceSaving) return;
+    const requestedOwnerId = ownerId;
+    const generation = preferenceGeneration.current;
+    const isCurrent = () => generation === preferenceGeneration.current
+      && preferenceIdentity.current.ownerId === requestedOwnerId
+      && (preferenceIdentity.current.role === 'LEARNER' || preferenceIdentity.current.role === 'STUDENT');
+    setPreferenceSaving(true);
+    setPreferenceError(null);
+    try {
+      const result = await updateMyLearningReminderPreferenceAction(enabled, requestedOwnerId);
+      if (!isCurrent()) return;
+      if (!result.success || !result.data) {
+        setPreferenceError(result.code === 401
+          ? 'Phiên đăng nhập đã hết hạn. Tùy chọn hiện tại vẫn được giữ.'
+          : 'Chưa lưu được thay đổi. Tùy chọn hiện tại vẫn được giữ.');
+        return;
+      }
+      setReminderPreference(result.data.enabled);
+    } catch {
+      if (isCurrent()) setPreferenceError('Chưa xác nhận được thay đổi. Tùy chọn hiện tại vẫn được giữ.');
+    } finally {
+      if (isCurrent()) setPreferenceSaving(false);
+    }
+  };
 
   useLayoutEffect(() => {
     currentScope.current = scope;
@@ -290,7 +376,56 @@ export function NotificationsPanel() {
   };
 
   return (
-    <Card className="glass-panel rounded-[2rem] border-white/60 shadow-xl">
+    <div className="space-y-5">
+      {isLearner ? (
+        <Card className="glass-panel rounded-2xl border-white/70">
+          <CardHeader className="pb-3">
+            <div className="flex items-center gap-3">
+              <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><BellRing className="size-5" aria-hidden="true" /></div>
+              <div>
+                <CardTitle className="text-lg">Lời nhắc học tập</CardTitle>
+                <CardDescription>Chọn có nhận lời nhắc trong ứng dụng từ Creator về khóa học bạn đã ghi danh hay không.</CardDescription>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {preferenceError ? (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/60 p-4 text-sm text-rose-700">
+                <span>{preferenceError}</span>
+                {preferenceOwnerId === ownerId ? <Button type="button" size="sm" variant="outline" onClick={() => setPreferenceRefresh((value) => value + 1)}>Thử lại</Button> : null}
+              </div>
+            ) : !ownerId ? (
+              <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50/60 p-4 text-sm text-rose-700">Tài khoản hiện tại chưa được xác nhận. Hãy đăng nhập lại để tải tùy chọn.</p>
+            ) : preferenceLoading || preferenceOwnerId !== ownerId ? (
+              <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground" role="status"><Loader2 className="size-4 animate-spin" aria-hidden="true" />Đang tải tùy chọn...</div>
+            ) : reminderPreference !== null ? (
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/70 bg-white/60 p-4">
+                <div className="min-w-0">
+                  <p className="font-semibold text-foreground">Nhận lời nhắc trong ứng dụng</p>
+                  <p className="mt-1 text-sm text-muted-foreground">{reminderPreference ? 'Đang bật. Bạn có thể tắt bất cứ lúc nào.' : 'Đang tắt. Creator sẽ không gửi được lời nhắc học tập.'}</p>
+                  {preferenceSaving ? <p className="mt-1 text-xs text-muted-foreground" role="status">Đang lưu tùy chọn...</p> : null}
+                </div>
+                <label className="inline-flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2 focus-within:outline-none focus-within:ring-2 focus-within:ring-primary/40">
+                  <span className="text-sm font-semibold">{reminderPreference ? 'Bật' : 'Tắt'}</span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label="Nhận lời nhắc học tập trong ứng dụng"
+                    aria-checked={reminderPreference}
+                    checked={reminderPreference}
+                    disabled={preferenceSaving || preferenceLoading}
+                    onChange={(event) => void updateReminderPreference(event.target.checked)}
+                    className="peer sr-only"
+                  />
+                  <span aria-hidden="true" className="relative h-6 w-11 rounded-full bg-muted transition-colors peer-checked:bg-primary peer-focus-visible:ring-2 peer-focus-visible:ring-primary/50 peer-focus-visible:ring-offset-2 peer-disabled:opacity-50 after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-5" />
+                </label>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <Card className="glass-panel rounded-[2rem] border-white/60 shadow-xl">
       <CardHeader className="p-8 pb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -437,6 +572,7 @@ export function NotificationsPanel() {
           </ul>
         )}
       </CardContent>
-    </Card>
+      </Card>
+    </div>
   );
 }

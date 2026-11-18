@@ -13,6 +13,7 @@ import type {
   CreatorLearningPathPurchaseCatalog,
   CreatorLearningPathPublicDto,
   CreatorLearningPathReferencesDto,
+  CreatorLearningPathPublishInput,
   CreatorPathThumbnailImage,
   CreatorPathThumbnailInput,
 } from '@lms/types';
@@ -42,12 +43,7 @@ type ReviewInput = {
   decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT';
   reason: string;
 };
-type PublishInput = {
-  commandId: string;
-  submissionId: string;
-  expectedRevision: number;
-  expectedFingerprint: string;
-};
+type PublishInput = CreatorLearningPathPublishInput;
 type ArchiveInput = { commandId: string; expectedRevision: number; reason: string };
 type PathRecord = {
   id: string;
@@ -61,6 +57,11 @@ type PathRecord = {
   publicFingerprint: string | null;
   publishedAt: Date | null;
   archivedAt: Date | null;
+  moderationStatus?: string;
+  moderationVersion?: number;
+  moderationReason?: string | null;
+  moderatedBy?: string | null;
+  moderatedAt?: Date | null;
   updatedAt: Date;
 };
 
@@ -90,6 +91,8 @@ function safeSlug(value: string): string {
 function ownerView(path: PathRecord, thumbnailUrl: string | null = null): CreatorLearningPathOwnerDto {
   const latest = (path as PathRecord & { submissions?: Array<{ id: string; status: string; revision: number; draftRevision: number; fingerprint: string; reason: string | null }> }).submissions?.[0];
   const document = path.draftDocument as { schemaVersion?: unknown } | null;
+  let draftFingerprint: string | null = null;
+  try { draftFingerprint = hash(parseDraftDocument(path.draftDocument)); } catch { /* Keep malformed legacy drafts readable; publish validation will reject them. */ }
   const canDelete = path.status !== 'DELETED' && document?.schemaVersion === 2
     && path.publishedAt === null && path.publicRevision === null
     && path.publicFingerprint === null && path.publicSnapshot === null;
@@ -98,7 +101,13 @@ function ownerView(path: PathRecord, thumbnailUrl: string | null = null): Creato
     slug: path.slug,
     creatorId: path.creatorId,
     status: path.status as CreatorLearningPathOwnerDto['status'],
+    moderationStatus: (path.moderationStatus ?? 'VISIBLE') as CreatorLearningPathOwnerDto['moderationStatus'],
+    moderationVersion: path.moderationVersion ?? 0,
+    moderationReason: path.moderationReason ?? null,
+    moderatedBy: path.moderatedBy ?? null,
+    moderatedAt: path.moderatedAt?.toISOString() ?? null,
     draftRevision: path.draftRevision,
+    draftFingerprint,
     document: path.draftDocument as CreatorLearningPathDocument,
     thumbnailUrl,
     canDelete,
@@ -506,42 +515,75 @@ export class CreatorLearningPathService {
     });
   }
 
-  async publish(actor: Actor, pathId: string, input: PublishInput): Promise<Record<string, unknown>> {
+  async publish(actor: Actor, pathId: string, input: PublishInput): Promise<CreatorLearningPathOwnerDto & { replayed: boolean }> {
     await this.assertEligible(actor);
     assertCommand(input.commandId, input.expectedRevision);
-    const payload = { pathId, submissionId: input.submissionId, expectedRevision: input.expectedRevision, expectedFingerprint: input.expectedFingerprint };
+    if (!/^[a-f0-9]{64}$/i.test(input.expectedFingerprint)) throw new BadRequestException('Fingerprint bản nháp không hợp lệ. Hãy tải lại lộ trình.');
+    const payload = { pathId, expectedRevision: input.expectedRevision, expectedFingerprint: input.expectedFingerprint.toLowerCase() };
     const requestHash = hash(payload);
     const receipt = await this.findReceipt(actor.id, input.commandId, 'PUBLISH_PATH', pathId, requestHash);
-    if (receipt) return { ...receipt, replayed: true };
-    return this.prisma.$transaction(async (tx) => {
+    if (receipt) return { ...(receipt.path as CreatorLearningPathOwnerDto), replayed: true };
+
+    const owned = await this.loadOwned(actor.id, pathId);
+    if (owned.draftRevision !== input.expectedRevision) throw new ConflictException(`REVISION_CONFLICT: Current revision is ${owned.draftRevision}`);
+    const draft = parseDraftDocument(owned.draftDocument);
+    const draftFingerprint = hash(draft);
+    if (draftFingerprint !== input.expectedFingerprint.toLowerCase()) {
+      throw new ConflictException('FINGERPRINT_CONFLICT: Bản nháp đã thay đổi. Hãy tải lại trước khi xuất bản.');
+    }
+    const document = validateCreatorLearningPathForSubmission(draft);
+    await this.validateReferences(actor.id, document);
+    const thumbnailUrl = await this.requireOwnedThumbnail(actor.id, pathId, document.thumbnailMediaId, actor.traceId);
+    const snapshot = { ...document, ...(thumbnailUrl ? { thumbnailUrl } : {}) };
+    const fingerprint = hash(snapshot);
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM creator_learning_paths WHERE id = ${pathId} FOR UPDATE`;
       const raced = await tx.creatorLearningPathCommand.findUnique({ where: { actorId_commandId: { actorId: actor.id, commandId: input.commandId } } });
       if (raced) {
         if (raced.operation !== 'PUBLISH_PATH' || raced.subjectId !== pathId || raced.requestHash !== requestHash) commandWasReused();
-        return { ...(raced.result as Record<string, unknown>), replayed: true };
+        return { ...((raced.result as unknown as { path: CreatorLearningPathOwnerDto }).path), replayed: true };
       }
       const path = await tx.creatorLearningPath.findFirst({ where: { id: pathId, creatorId: actor.id } });
-      const submission = await tx.creatorLearningPathSubmission.findFirst({ where: { id: input.submissionId, pathId } });
-      if (!path || !submission) throw new NotFoundException('Creator path approval not found');
-      if (path.status !== 'APPROVED' || submission.status !== 'APPROVED' || submission.draftRevision !== input.expectedRevision
-        || path.draftRevision !== input.expectedRevision || submission.fingerprint !== input.expectedFingerprint) {
-        throw new ConflictException('PUBLISH_STALE: Publish requires the current approved revision and fingerprint');
+      if (!path || path.status === 'DELETED') throw new NotFoundException('Creator path not found');
+      if (path.draftRevision !== input.expectedRevision) throw new ConflictException(`REVISION_CONFLICT: Current revision is ${path.draftRevision}`);
+      const currentDraftFingerprint = hash(parseDraftDocument(path.draftDocument));
+      if (currentDraftFingerprint !== input.expectedFingerprint.toLowerCase()) throw new ConflictException('FINGERPRINT_CONFLICT: Bản nháp đã thay đổi. Hãy tải lại trước khi xuất bản.');
+
+      const existingPublication = await tx.creatorLearningPathPublication.findUnique({
+        where: { pathId_revision: { pathId, revision: path.draftRevision } },
+      });
+      if (existingPublication && hash(existingPublication.snapshot) !== fingerprint) {
+        throw new ConflictException('PUBLICATION_IMMUTABLE: Phiên bản này đã được xuất bản và không thể thay đổi.');
       }
-      const publishedAt = new Date();
-      await tx.creatorLearningPath.update({ where: { id: pathId }, data: {
-        status: 'PUBLISHED', publicSnapshot: submission.snapshot as Prisma.InputJsonValue,
-        publicRevision: submission.draftRevision, publicFingerprint: submission.fingerprint,
+      const publishedAt = existingPublication?.publishedAt ?? new Date();
+      if (!existingPublication) {
+        await tx.creatorLearningPathPublication.create({ data: {
+          pathId, revision: path.draftRevision, draftRevision: path.draftRevision, fingerprint,
+          snapshot: snapshot as unknown as Prisma.InputJsonValue, publishedBy: actor.id, publishedAt,
+        } });
+      }
+      const updated = await tx.creatorLearningPath.update({ where: { id: pathId }, data: {
+        status: 'PUBLISHED', publicSnapshot: snapshot as unknown as Prisma.InputJsonValue,
+        publicRevision: path.draftRevision, publicFingerprint: fingerprint,
         publishedAt, archivedAt: null,
       } });
-      await tx.creatorLearningPathSubmission.update({ where: { id: submission.id }, data: { status: 'PUBLISHED', revision: { increment: 1 } } });
-      const result = { pathId, submissionId: submission.id, status: 'PUBLISHED', publicRevision: submission.draftRevision, fingerprint: submission.fingerprint, publishedAt: publishedAt.toISOString() };
-      await tx.creatorLearningPathAudit.create({ data: { pathId, actorId: actor.id, action: 'PUBLISH', fromState: 'APPROVED', toState: 'PUBLISHED', revision: submission.draftRevision, fingerprint: submission.fingerprint, traceId: actor.traceId } });
+      const owner = ownerView(updated as unknown as PathRecord, thumbnailUrl);
+      await tx.creatorLearningPathAudit.create({ data: { pathId, actorId: actor.id, action: 'PUBLISH', fromState: path.status, toState: 'PUBLISHED', revision: path.draftRevision, fingerprint, traceId: actor.traceId } });
       await tx.creatorLearningPathCommand.create({ data: {
         actorId: actor.id, commandId: input.commandId, operation: 'PUBLISH_PATH', subjectId: pathId, pathId,
-        requestHash, result: result as unknown as Prisma.InputJsonValue, traceId: actor.traceId,
+        requestHash, result: { path: owner } as unknown as Prisma.InputJsonValue, traceId: actor.traceId,
       } });
-      return { ...result, replayed: false };
-    });
+      return { ...owner, replayed: false };
+      });
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+        const replay = await this.findReceipt(actor.id, input.commandId, 'PUBLISH_PATH', pathId, requestHash);
+        if (replay) return { ...(replay.path as CreatorLearningPathOwnerDto), replayed: true };
+      }
+      throw error;
+    }
   }
 
   async archive(actor: Actor, pathId: string, input: ArchiveInput): Promise<Record<string, unknown>> {
@@ -629,6 +671,7 @@ export class CreatorLearningPathService {
       where: {
         publishedAt: { not: null },
         archivedAt: null,
+        moderationStatus: 'VISIBLE',
         ...(query.creatorId ? {
           creatorId: query.creatorId,
           publicSnapshot: { path: ['schemaVersion'], equals: 2 },
@@ -646,7 +689,7 @@ export class CreatorLearningPathService {
 
   async getPurchaseManifest(pathId: string): Promise<CreatorLearningPathPurchaseCatalog> {
     const path = await this.prisma.creatorLearningPath.findFirst({
-      where: { id: pathId, publishedAt: { not: null }, archivedAt: null },
+      where: { id: pathId, publishedAt: { not: null }, archivedAt: null, moderationStatus: 'VISIBLE' },
     });
     if (!path) throw new NotFoundException('Creator path not found');
     const document = parseCreatorLearningPathDocument(path.publicSnapshot);
@@ -721,7 +764,7 @@ export class CreatorLearningPathService {
   }
 
   async getPublic(slug: string, traceId: string): Promise<CreatorLearningPathPublicDto | null> {
-    const path = await this.prisma.creatorLearningPath.findFirst({ where: { slug, publishedAt: { not: null }, archivedAt: null } });
+    const path = await this.prisma.creatorLearningPath.findFirst({ where: { slug, publishedAt: { not: null }, archivedAt: null, moderationStatus: 'VISIBLE' } });
     if (!path) return null;
     const doc = parseCreatorLearningPathDocument(path.publicSnapshot);
     const [authors, projection] = await Promise.all([

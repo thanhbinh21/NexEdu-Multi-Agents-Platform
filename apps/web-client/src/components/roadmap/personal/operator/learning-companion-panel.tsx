@@ -64,6 +64,7 @@ import { clearPendingImageTurn, readCompanionSessionHint, serializeCompanionSess
 import { canClearClonePreviewMarker, canRestoreCloneProposalCommand, claimCloneProposalLookup, classifyCloneFailure, classifyCloneProposalLookup, cloneFlowFromPendingAction, cloneProposalResolution, cloneReadbackMatches, companionClonePersistenceMessage, conversationAfterCloneCancellation, hasActiveCompanionClone, isCompanionAssent, isSafeCloneProposalAbsence, markCloneLookupOnly, parseCloneProposalView, readCompanionCloneFlows, restoreCloneProposalPreview, serializeCompanionCloneFlows, shouldIgnoreCloneProposalView, type CloneProposalLookup, type CompanionCloneFlow, type CompanionClonePending } from './companion-clone-state';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from '../personal-client';
 import { canRebindExistingRoadmapAction, operatorConfirmationBody, canConfirmOperatorTask, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandRejectionMessage, type OperatorCapabilities, isOperatorTaskId, isOperatorAuthContextChanged } from './learning-operator-state';
+import { Select } from '@/components/ui/select';
 
 const base = '/api/learning-companion';
 const cloneCopy = {
@@ -3617,12 +3618,12 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
               {composedOperatorSelection.operation === 'APPEND' && (
                 <>
                   <label htmlFor="composed-append-target" className="text-xs font-medium text-foreground">My Roadmap cần cập nhật</label>
-                  <select id="composed-append-target" value={composedAppendPlanId} disabled={busy || composedAppendPlansLoading}
+                  <Select id="composed-append-target" value={composedAppendPlanId} disabled={busy || composedAppendPlansLoading}
                     onChange={event => setComposedAppendPlanId(event.target.value)}
                     className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     <option value="">Chọn My Roadmap</option>
                     {composedAppendPlans?.entries.map(plan => <option key={plan.id} value={plan.id}>{plan.title} · phiên bản {plan.revision}</option>)}
-                  </select>
+                  </Select>
                   {composedAppendPlansLoading && <p role="status" className="text-xs text-muted-foreground">Đang tải My Roadmap…</p>}
                   {composedAppendPlansError && <div className="grid gap-2">
                     <p role="alert" className="text-xs text-destructive">{composedAppendPlansError}</p>

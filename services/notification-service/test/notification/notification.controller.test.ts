@@ -144,6 +144,10 @@ describe('NotificationController', () => {
     vi.stubEnv('WEB_APP_URL', 'http://localhost:3000');
 
     prismaMock = {
+      creatorLearningReminderPreference: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        upsert: vi.fn().mockImplementation(async ({ create, update }: any) => ({ enabled: update.enabled ?? create.enabled })),
+      },
       notification: {
         findMany: vi.fn(),
         findUnique: vi.fn(),
@@ -362,6 +366,120 @@ describe('NotificationController', () => {
       expect(res.status).toHaveBeenCalledWith(200);
       expect(prismaMock.notification.findMany).toHaveBeenCalledOnce();
       expect(prismaMock.notification.count).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('learning reminder preference', () => {
+    it('defaults to enabled for the authenticated active learner', async () => {
+      const req: any = { headers: { 'x-trace-id': 'trace-reminder-pref' }, body: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-123' } };
+
+      await notificationController.getMyLearningReminderPreference(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ data: { enabled: true } }));
+      expect(prismaMock.creatorLearningReminderPreference.findUnique).toHaveBeenCalledWith({
+        where: { learnerId: 'user-123' },
+        select: { enabled: true },
+      });
+    });
+
+    it('stores an explicit opt-out for the authenticated learner only', async () => {
+      const req: any = { headers: {}, body: { enabled: false } };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-123' } };
+
+      await notificationController.updateMyLearningReminderPreference(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ data: { enabled: false } }));
+      expect(prismaMock.creatorLearningReminderPreference.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        where: { learnerId: 'user-123' },
+        create: { learnerId: 'user-123', enabled: false },
+        update: { enabled: false },
+      }));
+    });
+
+    it('rejects malformed preferences and accounts that are not active learners', async () => {
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-123' } };
+      await notificationController.updateMyLearningReminderPreference({ headers: {}, body: { enabled: false, learnerId: 'other-user' } } as any, res);
+      expect(res.status).toHaveBeenLastCalledWith(400);
+      expect(prismaMock.creatorLearningReminderPreference.upsert).not.toHaveBeenCalled();
+
+      vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: true, id: 'user-123', role: 'CREATOR', status: 'ACTIVE' });
+      await notificationController.getMyLearningReminderPreference({ headers: {} } as any, res);
+      expect(res.status).toHaveBeenLastCalledWith(403);
+      expect(prismaMock.creatorLearningReminderPreference.findUnique).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('internal creator learning reminder command', () => {
+    it('accepts commands only from Learning and returns the persisted outcome', async () => {
+      const reminderService = (notificationController as any).notifications;
+      const createReminder = vi.spyOn(reminderService, 'createCreatorLearningReminder').mockResolvedValue({ outcome: 'SENT', notificationId: 'notification-1' });
+      const body = {
+        commandId: 'learning-reminder/command-1',
+        creatorId: 'creator-1',
+        learnerId: 'learner-1',
+        courseId: 'course-1',
+        title: 'Tiếp tục học nhé',
+        body: 'Bạn có thể tiếp tục khóa học của mình.',
+      };
+      const req: any = { headers: {}, body, internalCaller: 'learning-service' };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.createCreatorLearningReminder(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ data: { outcome: 'SENT', notificationId: 'notification-1' } }));
+      expect(createReminder).toHaveBeenCalledWith(body, 'learning-service', '');
+    });
+
+    it('rejects another internal caller and a mismatched idempotency header', async () => {
+      const reminderService = (notificationController as any).notifications;
+      const createReminder = vi.spyOn(reminderService, 'createCreatorLearningReminder');
+      const body = {
+        commandId: 'learning-reminder/command-1',
+        creatorId: 'creator-1',
+        learnerId: 'learner-1',
+        courseId: 'course-1',
+        title: 'Tiếp tục học nhé',
+        body: 'Bạn có thể tiếp tục khóa học của mình.',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.createCreatorLearningReminder({ headers: {}, body, internalCaller: 'course-service' } as any, res);
+      expect(res.status).toHaveBeenLastCalledWith(403);
+      await notificationController.createCreatorLearningReminder({ headers: { 'idempotency-key': 'different-command' }, body, internalCaller: 'learning-service' } as any, res);
+      expect(res.status).toHaveBeenLastCalledWith(400);
+      expect(createReminder).not.toHaveBeenCalled();
+    });
+
+    it('returns a safe retry message and logs no raw database failure', async () => {
+      const reminderService = (notificationController as any).notifications;
+      vi.spyOn(reminderService, 'createCreatorLearningReminder').mockRejectedValue(new Error('private SQL and connection detail'));
+      const body = {
+        commandId: 'learning-reminder/command-1',
+        creatorId: 'creator-1',
+        learnerId: 'learner-1',
+        courseId: 'course-1',
+        title: 'Tiếp tục học nhé',
+        body: 'Bạn có thể tiếp tục khóa học của mình.',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.createCreatorLearningReminder({ headers: {}, body, internalCaller: 'learning-service' } as any, res);
+
+      const response = jsonMock.mock.calls[0][0];
+      expect(res.status).toHaveBeenCalledWith(503);
+      expect(response.message).toBe('Chưa gửi được lời nhắc học. Vui lòng thử lại.');
+      expect(JSON.stringify(response)).not.toContain('private SQL and connection detail');
+      expect(JSON.stringify(logger.error.mock.calls)).not.toContain('private SQL and connection detail');
     });
   });
 

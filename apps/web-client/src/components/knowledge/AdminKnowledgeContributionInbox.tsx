@@ -13,6 +13,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusMessage } from '@/components/ui/status-message';
+import { Select } from '@/components/ui/select';
 
 type PacksResult = ApiResponse<AdminKnowledgeContributionPackSummary[]>;
 type RelationStatus = ContributionEditorialReview['relationDecisions'][number]['status'] | '';
@@ -205,7 +206,7 @@ export function AdminKnowledgeContributionInbox({ initialResult }: { initialResu
                   </div>
                   <label className="block space-y-1 text-sm font-medium">
                     <span>Quyết định liên kết {relationIndex + 1}</span>
-                    <select
+                    <Select
                       aria-label={`Quyết định liên kết ${relationIndex + 1}`}
                       value={relationDecisions[relationIndex]?.status ?? ''}
                       onChange={event => setRelationDecisions(current => current.map((decision, index) => index === relationIndex ? { ...decision, status: event.target.value as RelationStatus } : decision))}
@@ -214,7 +215,7 @@ export function AdminKnowledgeContributionInbox({ initialResult }: { initialResu
                     >
                       <option value="">Chọn quyết định</option>
                       {decisionOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
+                    </Select>
                   </label>
                   <label className="block space-y-1 text-sm font-medium">
                     <span>Ghi chú liên kết {relationIndex + 1}</span>

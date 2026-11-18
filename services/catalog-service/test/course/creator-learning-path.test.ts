@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import crypto from 'node:crypto';
 
 const auth = vi.hoisted(() => ({
   checkCreatorMutationEligibility: vi.fn(),
@@ -26,6 +27,7 @@ function setup() {
   const receipts = new Map<string, any>();
   const path = {
     id: 'path-1', slug: 'lo-trinh-co-ban-path-1', creatorId: actor.id, status: 'DRAFT',
+    moderationStatus: 'VISIBLE', moderationVersion: 0, moderationReason: null, moderatedBy: null, moderatedAt: null,
     draftDocument: emptyDocument, draftRevision: 0, publicSnapshot: null, publicRevision: null,
     publicFingerprint: null, publishedAt: null, archivedAt: null, updatedAt: new Date('2026-10-21T00:00:00.000Z'),
   };
@@ -42,6 +44,7 @@ function setup() {
       update: vi.fn(),
     },
     creatorLearningPathSubmission: { updateMany: vi.fn(), create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
+    creatorLearningPathPublication: { create: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn() },
     creatorLearningPathAudit: { create: vi.fn() },
     $queryRaw: vi.fn().mockResolvedValue([{ id: path.id }]),
   };
@@ -200,6 +203,44 @@ describe('Creator learning path owner API service', () => {
       pathId: path.id, pathRevision: 3, pathFingerprint: 'public-fingerprint',
       contents: [{ contentId, courseVersionId, priceVnd: 49_000, available: true }],
     });
+    expect(prisma.creatorLearningPath.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ moderationStatus: 'VISIBLE' }),
+    }));
+  });
+
+  it('self-publishes the current validated draft without an Admin submission and preserves Admin hidden state', async () => {
+    const { service, prisma, tx, path } = setup();
+    const contentId = '11111111-1111-4111-8111-111111111111';
+    const document = {
+      schemaVersion: 2 as const, learningMode: 'FREE' as const,
+      title: 'Lộ trình tự xuất bản', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      stages: [{ id: 'stage-content', title: 'Nền tảng', entries: [{ id: 'entry-content', kind: 'CONTENT' as const, contentId, context: 'Bắt đầu tại đây.' }] }],
+    };
+    const canonical = (value: unknown): string => {
+      if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+      if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+      return `{${Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(',')}}`;
+    };
+    const fingerprint = crypto.createHash('sha256').update(canonical(document)).digest('hex');
+    const current = {
+      ...path, status: 'DRAFT', draftRevision: 4, draftDocument: document,
+      moderationStatus: 'HIDDEN', moderationVersion: 2, moderationReason: 'Cần cập nhật nội dung',
+    };
+    tx.creatorLearningPath.findFirst.mockResolvedValue(current);
+    tx.creatorLearningPath.update.mockImplementation(async ({ data }: any) => ({ ...current, ...data }));
+    tx.creatorLearningPathPublication.create.mockImplementation(async ({ data }: any) => ({ id: 'publication-4', ...data }));
+    prisma.course.findMany.mockResolvedValue([{ id: contentId }]);
+
+    const result = await service.publish(actor, path.id, {
+      commandId: '44444444-4444-4444-8444-444444444444', expectedRevision: 4, expectedFingerprint: fingerprint,
+    });
+
+    expect(result).toMatchObject({ status: 'PUBLISHED', publicRevision: 4, moderationStatus: 'HIDDEN', replayed: false });
+    expect(tx.creatorLearningPathPublication.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ pathId: path.id, revision: 4, draftRevision: 4, fingerprint: expect.any(String), snapshot: document }),
+    }));
+    expect(tx.creatorLearningPathSubmission.findFirst).not.toHaveBeenCalled();
+    expect(tx.creatorLearningPathSubmission.update).not.toHaveBeenCalled();
   });
 
   it('publishes the stable lesson key needed to resume owned Content from a Path', async () => {
@@ -264,7 +305,7 @@ describe('Creator learning path owner API service', () => {
     await service.listPublic({ limit: 10 }, 'trace-1');
 
     expect(prisma.creatorLearningPath.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { publishedAt: { not: null }, archivedAt: null },
+      where: { publishedAt: { not: null }, archivedAt: null, moderationStatus: 'VISIBLE' },
     }));
   });
 
@@ -304,6 +345,7 @@ describe('Creator learning path owner API service', () => {
       where: {
         publishedAt: { not: null },
         archivedAt: null,
+        moderationStatus: 'VISIBLE',
         creatorId: 'creator-1',
         publicSnapshot: { path: ['schemaVersion'], equals: 2 },
       },
