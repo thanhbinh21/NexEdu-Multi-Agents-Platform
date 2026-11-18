@@ -17,6 +17,9 @@ import { getAdminSupportTicketsAction } from '@/app/actions/support/support';
 import type { AdminCourseStatsDto, AdminUserStatsDto } from '@/app/actions/admin/types';
 import type { PilotMetricsDto, SupportMetricsDto } from '@/app/actions/admin/metrics';
 
+import { listAdminCreatorPaths } from '@/app/actions/admin/creator-paths';
+import type { CreatorLearningPathAdminListDto } from '@lms/types';
+
 interface StatCard {
   label: string;
   value: string;
@@ -29,20 +32,26 @@ interface StatCard {
 export default function AdminDashboardPage() {
   const [userStats, setUserStats] = useState<AdminUserStatsDto | null>(null);
   const [courseStats, setCourseStats] = useState<AdminCourseStatsDto | null>(null);
-  const [supportStats, setSupportStats] = useState<{ open: number; inProgress: number }>({ open: 0, inProgress: 0 });
+  const [supportStats, setSupportStats] = useState<{ open: number; inProgress: number } | null>(null);
   const [pilotMetrics, setPilotMetrics] = useState<PilotMetricsDto | null>(null);
   const [supportMetrics, setSupportMetrics] = useState<SupportMetricsDto | null>(null);
+  const [paths, setPaths] = useState<CreatorLearningPathAdminListDto | null>(null);
+  const [waitingFeedback, setWaitingFeedback] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchStats = async () => {
-      const [userRes, courseRes, pilotRes, supportOpenRes, supportInProgRes] = await Promise.all([
+      const [userRes, courseRes, pilotRes, supportOpenRes, supportInProgRes, pathsRes, feedbackRes] = await Promise.all([
         getAdminUserStats(),
         getAdminCourseStats(),
         getAdminPilotMetricsAction(),
         getAdminSupportTicketsAction({ page: 1, limit: 1, status: 'OPEN' }),
         getAdminSupportTicketsAction({ page: 1, limit: 1, status: 'IN_PROGRESS' }),
+        listAdminCreatorPaths({ page: 1, limit: 1 }),
+        listAdminCreatorPaths({ page: 1, limit: 1, feedbackStatus: 'WAITING_ADMIN' }),
       ]);
+      if (pathsRes.success) setPaths(pathsRes.data);
+      if (feedbackRes.success && feedbackRes.data) setWaitingFeedback(feedbackRes.data.pagination.total);
       if (userRes.success) setUserStats(userRes.data);
       if (courseRes.success) setCourseStats(courseRes.data);
       if (pilotRes.success && pilotRes.data) {
@@ -52,13 +61,13 @@ export default function AdminDashboardPage() {
       }
       const open = supportOpenRes.data?.pagination?.total ?? 0;
       const inProg = supportInProgRes.data?.pagination?.total ?? 0;
-      setSupportStats({ open, inProgress: inProg });
+      if (supportOpenRes.success && supportInProgRes.success) setSupportStats({ open, inProgress: inProg });
       setLoading(false);
     };
-    void fetchStats();
+    void fetchStats().catch(() => setLoading(false));
   }, []);
 
-  const totalSupport = supportStats.open + supportStats.inProgress;
+  const totalSupport = supportStats ? supportStats.open + supportStats.inProgress : null;
   const flaggedReviews = courseStats?.flaggedReviews ?? 0;
   const activationMetric = pilotMetrics?.metrics.find((metric) => metric.key === 'activation_24h');
 
@@ -94,10 +103,10 @@ export default function AdminDashboardPage() {
     },
     {
       label: 'Yêu cầu hỗ trợ',
-      value: loading ? '...' : String(totalSupport),
-      hint: loading ? 'Đang tải' : `${supportStats.open} mới · ${supportStats.inProgress} đang xử lý`,
+      value: loading ? '...' : String(totalSupport ?? '—'),
+      hint: loading ? 'Đang tải' : `${supportStats?.open ?? '—'} mới · ${supportStats?.inProgress ?? '—'} đang xử lý`,
       icon: <Headphones className="size-5" />,
-      variant: totalSupport > 0 ? 'warning' : 'default',
+      variant: (totalSupport ?? 0) > 0 ? 'warning' : 'default',
       href: '/admin/support',
     },
   ];
@@ -110,6 +119,28 @@ export default function AdminDashboardPage() {
         description="Bảng điều khiển quản trị · theo dõi người dùng, khóa học, đánh giá và hệ thống."
         variant="workspace"
       />
+
+      <section aria-labelledby="admin-work-heading" className="grid gap-3">
+        <h2 id="admin-work-heading" className="text-lg font-bold">Việc cần xử lý</h2>
+        <div className="grid gap-4 md:grid-cols-3">
+          {[
+            { title: 'Hỗ trợ chưa hoàn tất', value: loading ? '…' : totalSupport ?? '—', href: '/admin/support', hint: 'Xem yêu cầu mới và đang xử lý' },
+            { title: 'Lộ trình chờ Admin phản hồi', value: loading ? '…' : waitingFeedback ?? '—', href: '/admin/courses?tab=creatorPaths&pathFeedback=WAITING_ADMIN', hint: 'Mở trao đổi cần phản hồi hoặc kiểm tra' },
+            { title: 'Đánh giá bị gắn cờ', value: loading ? '…' : courseStats?.flaggedReviews ?? '—', href: '/admin/reviews', hint: 'Kiểm tra các đánh giá cần xử lý' },
+          ].map((item) => <Link key={item.title} href={item.href} className="rounded-xl border border-border bg-card p-5 transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-primary"><p className="text-sm font-semibold">{item.title}</p><p className="my-2 text-2xl font-bold tabular-nums">{item.value}</p><p className="text-xs text-muted-foreground">{item.hint} →</p></Link>)}
+        </div>
+      </section>
+
+      <section aria-labelledby="admin-path-heading" className="grid gap-3">
+        <h2 id="admin-path-heading" className="text-lg font-bold">Lộ trình Creator</h2>
+        <p className="text-sm text-muted-foreground">Toàn bộ lộ trình đã xuất bản hoặc có lịch sử xuất bản. Số đã xuất bản có thể bao gồm lộ trình Admin đã ẩn.</p>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <MetricCard label="Đã xuất bản" value={loading ? '…' : paths?.summary.publishedCount ?? '—'} hint="Theo trạng thái xuất bản" icon={<BookOpen className="size-5" />} />
+          <MetricCard label="Admin đã ẩn" value={loading ? '…' : paths?.summary.hiddenCount ?? '—'} hint="Cần theo dõi quyết định hiển thị" icon={<Flag className="size-5" />} />
+          <MetricCard label="Góp ý đang mở" value={loading ? '…' : paths?.summary.openFeedbackCount ?? '—'} hint="Bao gồm chờ Creator và chờ Admin" icon={<Headphones className="size-5" />} />
+        </div>
+        <Link href="/admin/courses?tab=creatorPaths" className="text-sm font-semibold text-primary underline underline-offset-4">Quản lý lộ trình Creator →</Link>
+      </section>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {statCards.map((stat) => {
@@ -217,33 +248,33 @@ export default function AdminDashboardPage() {
       <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="border-b border-white/50 pb-4">
           <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
-            <BarChart3 className="size-5 text-primary" /> Pilot learning metrics
+            <BarChart3 className="size-5 text-primary" /> Chỉ số học tập thử nghiệm
           </CardTitle>
           <CardDescription className="text-xs text-muted-foreground">
-            Chỉ hiển thị snapshot có cohort đủ dữ liệu; không thay thế operational work queue.
+            Chỉ số của nhóm thử nghiệm đủ dữ liệu; không đại diện cho toàn hệ thống.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 pt-5 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border border-white/70 bg-white/70 p-3.5 shadow-xs">
-            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Activation 24h</p>
+            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Bắt đầu học trong 24 giờ</p>
             <p className="mt-1 text-xl font-bold text-foreground">
-              {activationMetric?.status === 'AVAILABLE' ? `${activationMetric.value}%` : 'NOT_AVAILABLE'}
+              {activationMetric?.status === 'AVAILABLE' ? `${activationMetric.value}%` : 'Chưa đủ dữ liệu'}
             </p>
           </div>
           <div className="rounded-xl border border-white/70 bg-white/70 p-3.5 shadow-xs">
-            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Eligible enrollments</p>
+            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Lượt ghi danh đủ dữ liệu</p>
             <p className="mt-1 text-xl font-bold text-foreground">{pilotMetrics?.cohort.eligibleEnrollments ?? '—'}</p>
           </div>
           <div className="rounded-xl border border-white/70 bg-white/70 p-3.5 shadow-xs">
-            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Snapshot</p>
+            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Thời điểm ghi nhận</p>
             <p className="mt-1 text-sm font-semibold text-foreground">
               {pilotMetrics ? new Date(pilotMetrics.capturedAt).toLocaleString('vi-VN') : 'Chưa có dữ liệu'}
             </p>
           </div>
           <div className="rounded-xl border border-white/70 bg-white/70 p-3.5 shadow-xs">
-            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Support incidents / 100</p>
+            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Sự cố hỗ trợ / 100 lượt ghi danh</p>
             <p className="mt-1 text-xl font-bold text-foreground">
-              {supportMetrics?.ratePer100Enrollments.status === 'AVAILABLE' ? `${supportMetrics.ratePer100Enrollments.value}%` : 'NOT_AVAILABLE'}
+              {supportMetrics?.ratePer100Enrollments.status === 'AVAILABLE' ? `${supportMetrics.ratePer100Enrollments.value}%` : 'Chưa đủ dữ liệu'}
             </p>
           </div>
         </CardContent>

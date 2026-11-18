@@ -150,7 +150,7 @@ export async function getAdminUserStats(): Promise<ApiResponse<AdminUserStatsDto
     data: {
       totalUsers: res.data.totalUsers ?? 0,
       activeUsers: usersByStatus.ACTIVE ?? 0,
-      studentCount: usersByRole.STUDENT ?? 0,
+      studentCount: (usersByRole.LEARNER ?? 0) + (usersByRole.STUDENT ?? 0),
       instructorCount: usersByRole.CREATOR ?? 0,
       adminCount: usersByRole.ADMIN ?? 0,
       usersByRole,
