@@ -62,6 +62,12 @@ playwright-report
 /tests/CV_*.pdf
 /tests/artifacts/
 
+# Recreated from the portable demo JSON by seed:demo.
+/apps/web-client/public/demo/avatars/nexedu-demo-*.png
+
+# Local demo handoff contains development login credentials.
+/data/demo/TAI-KHOAN-DEMO.local.md
+
 # Database
 *.db
 *.sqlite

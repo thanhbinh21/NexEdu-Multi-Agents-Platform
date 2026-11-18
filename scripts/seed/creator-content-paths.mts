@@ -18,6 +18,8 @@ type Practice = {
 };
 type SeedContent = {
   key: string;
+  creatorKey?: string;
+  coverKey?: string;
   idempotencyKey: string;
   title: string;
   description: string;
@@ -38,6 +40,7 @@ type SeedPathEntry = { id: string; contentKey: string; context: string };
 type SeedPathStage = { id: string; title: string; description: string; entries: SeedPathEntry[] };
 type SeedPathDocument = {
   schemaVersion: 2;
+  learningMode?: 'FREE' | 'SEQUENTIAL';
   title: string;
   description: string;
   goal: string;
@@ -46,7 +49,7 @@ type SeedPathDocument = {
   estimatedHours: number | null;
   stages: SeedPathStage[];
 };
-type SeedManifest = { schemaVersion: 1; description: string; contents: SeedContent[]; paths: Array<{ key: string; document: SeedPathDocument }> };
+type SeedManifest = { schemaVersion: 1; description: string; contents: SeedContent[]; paths: Array<{ key: string; creatorKey?: string; coverKey?: string; document: SeedPathDocument }>; assets?: Record<string, { mimeType: string; imageBase64: string }> };
 type ApiEnvelope<T> = { success: boolean; data: T | null; message?: string };
 type Identity = { id: string; token: string };
 type CourseRecord = {
@@ -76,12 +79,15 @@ type OwnerPath = {
   draftRevision: number;
   document: Omit<SeedPathDocument, 'stages'> & { stages: Array<Omit<SeedPathStage, 'entries'> & { entries: Array<{ id: string; kind: 'CONTENT'; contentId: string; context: string }> }> };
   archivedAt: string | null;
+  draftFingerprint: string;
   latestSubmission?: { id: string; status: string; revision: number; draftRevision: number; fingerprint: string } | null;
 };
-type PathSubmission = { id: string; draftRevision: number; fingerprint: string; revision: number; status: string };
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const manifestPath = path.join(root, 'data', 'fixtures', 'creator-content-paths', 'manifest.json');
+const manifestFlag = process.argv.indexOf('--manifest');
+const manifestPath = manifestFlag >= 0
+  ? path.resolve(root, process.argv[manifestFlag + 1] ?? '')
+  : path.join(root, 'data', 'fixtures', 'creator-content-paths', 'manifest.json');
 const stableJson = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -146,7 +152,9 @@ function validateManifest(value: unknown): SeedManifest {
   return manifest;
 }
 
-const args = process.argv.slice(2).filter((arg) => arg !== '--');
+const args = process.argv.slice(2).filter((arg, index, values) => arg !== '--' && !['--manifest', '--creator'].includes(arg) && !['--manifest', '--creator'].includes(values[index - 1] ?? ''));
+const creatorFlag = process.argv.indexOf('--creator');
+const creatorKey = creatorFlag >= 0 ? process.argv[creatorFlag + 1] : undefined;
 if (args.some((arg) => !['--apply', '--dry-run'].includes(arg)) || (args.includes('--apply') && args.includes('--dry-run'))) {
   fail('Use either --dry-run or --apply.');
 }
@@ -160,12 +168,13 @@ if (gateway.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].include
   fail('Creator Content/Path seed only accepts the local HTTP development Gateway (localhost:8000).');
 }
 const creatorEmail = process.env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test';
-const adminEmail = process.env.E2E_ADMIN_EMAIL || 'admin@nexedu.test';
 const password = process.env.E2E_PASSWORD;
 if (!password) fail('Set the development E2E_PASSWORD in the local root .env first.');
 
 await resolveAndVerifyDevelopmentTargets(['auth', 'course']);
-const manifest = validateManifest(JSON.parse(await readFile(manifestPath, 'utf8')));
+const sourceManifest = validateManifest(JSON.parse(await readFile(manifestPath, 'utf8')));
+const manifest = creatorKey ? { ...sourceManifest, contents: sourceManifest.contents.filter((item) => item.creatorKey === creatorKey), paths: sourceManifest.paths.filter((item) => item.creatorKey === creatorKey) } : sourceManifest;
+if (!manifest.contents.length || !manifest.paths.length) fail('No Content or paths match the selected Creator.');
 
 async function api<T>(token: string | undefined, endpoint: string, method = 'GET', body?: unknown, allow404 = false): Promise<T | null> {
   for (let attempt = 0; ; attempt++) {
@@ -201,25 +210,32 @@ async function login(email: string, expectedRole: 'CREATOR' | 'ADMIN'): Promise<
   return { id: result.user.id, token: result.accessToken };
 }
 
-const [creator, admin] = await Promise.all([login(creatorEmail, 'CREATOR'), login(adminEmail, 'ADMIN')]);
-if (creator.id === admin.id) fail('Creator and Admin development identities must be separate for the review workflow.');
+const creator = await login(creatorEmail, 'CREATOR');
 const [categories, ownerCourses, existingPaths] = await Promise.all([
   api<Array<{ id: string; name: string }>>(creator.token, '/course/api/categories'),
   api<Array<Pick<CourseRecord, 'id' | 'title' | 'slug' | 'status' | 'creatorResourceKind' | 'draftRevision'>>>(creator.token, '/course/api/instructor/courses'),
   api<OwnerPath[]>(creator.token, '/course/api/creator/learning-paths'),
 ]);
 if (!categories?.length) fail('Course service has no category available for Creator Content.');
-const category = categories[0];
+const categoryName = ({ web: 'Frontend Web', backend: 'Backend', data: 'Database', platform: 'Developer Tools' } as Record<string, string>)[creatorKey ?? ''];
+const category = categories.find(item => item.name === categoryName)
+  ?? categories.find(item => !/uat|regression|test/i.test(item.name));
+if (!category) fail('Seed the normal development categories before creating demo Content.');
 const ownedCourses = new Map(ownerCourses!.map((item) => [item.id, item]));
 const contentIds = new Map(manifest.contents.map((content) => [content.key, content.idempotencyKey]));
 const materializePath = (document: SeedPathDocument): OwnerPath['document'] => ({
   ...document,
+  learningMode: document.learningMode ?? 'FREE',
   stages: document.stages.map((stage) => ({
     ...stage,
     entries: stage.entries.map(({ contentKey, ...entry }) => ({ ...entry, kind: 'CONTENT' as const, contentId: contentIds.get(contentKey)! })),
   })),
 });
 const pathSeeds = manifest.paths.map((seed) => ({ seed, document: materializePath(seed.document) }));
+const comparablePath = (document: OwnerPath['document']) => {
+  const { thumbnailMediaId: _thumbnail, ...rest } = document as OwnerPath['document'] & { thumbnailMediaId?: string };
+  return stableJson(rest);
+};
 
 console.log(`Creator Content/Path seed: ${apply ? 'APPLY' : 'DRY RUN'}; ${manifest.contents.length} article Contents, ${pathSeeds.length} Creator Paths; category "${category.name}".`);
 for (const content of manifest.contents) {
@@ -233,10 +249,10 @@ for (const { seed, document } of pathSeeds) {
   const matches = existingPaths!.filter((item) => item.document.title === document.title);
   if (matches.length > 1) fail(`More than one Creator Path is titled "${document.title}"; resolve the duplicate before seeding.`);
   const current = matches[0];
-  if (current && current.status === 'PUBLISHED' && current.archivedAt === null && stableJson(current.document) !== stableJson(document)) {
+  if (current && current.status === 'PUBLISHED' && current.archivedAt === null && comparablePath(current.document) !== comparablePath(document)) {
     fail(`Published Creator Path "${document.title}" differs from the seed. Published versions are immutable; use a new fixture title.`);
   }
-  console.log(`- Path ${seed.key}: ${current ? `${current.status}${stableJson(current.document) === stableJson(document) ? ', unchanged' : ', draft will be resumed'}` : 'new'}; ${countPathEntries(document)} Content entries.`);
+  console.log(`- Path ${seed.key}: ${current ? `${current.status}${comparablePath(current.document) === comparablePath(document) ? ', unchanged' : ', draft will be resumed'}` : 'new'}; ${countPathEntries(document)} Content entries.`);
 }
 
 if (!apply) {
@@ -245,6 +261,33 @@ if (!apply) {
 }
 
 const thumbnail = `${process.env.E2E_BASE_URL || 'http://localhost:3000'}/nexedu-logo.svg`;
+const covers = new Map<string, string>();
+
+async function uploadCover(key: string, creatorPathId?: string): Promise<{ id: string; url: string }> {
+  const asset = manifest.assets?.[key];
+  if (!asset || asset.mimeType !== 'image/png') fail('Demo cover is missing or unsupported.');
+  const bytes = Buffer.from(asset.imageBase64, 'base64');
+  const upload = await api<{ mediaId: string; presignedUrl: string; uploadMethod?: string; uploadFields?: Record<string, string> }>(creator.token, '/media/api/upload/presigned', 'POST', {
+    filename: `${key}.png`, mimeType: asset.mimeType, size: bytes.length, type: 'IMAGE', accessClass: 'PUBLIC_CATALOG', ...(creatorPathId ? { creatorPathId } : {}),
+  });
+  if (!upload) fail('Could not prepare demo cover upload.');
+  const url = new URL(upload.presignedUrl, gateway);
+  if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) fail('Unexpected upload destination.');
+  let body: BodyInit = new Uint8Array(bytes);
+  let method = 'PUT';
+  let headers: Record<string, string> = { 'content-type': asset.mimeType };
+  if (upload.uploadMethod === 'POST_FORM') {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(upload.uploadFields ?? {})) form.set(name, value);
+    form.set('file', new Blob([new Uint8Array(bytes)], { type: asset.mimeType }), `${key}.png`);
+    body = form; method = 'POST'; headers = {};
+  }
+  const response = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(60_000) });
+  if (!response.ok) fail(`Demo cover upload failed (${response.status}); signed URL omitted.`);
+  const media = await api<{ id: string; url: string }>(creator.token, '/media/api/upload/complete', 'POST', { mediaId: upload.mediaId });
+  if (!media?.url) fail('Demo cover confirmation did not return a public URL.');
+  return media;
+}
 const ownerCourseDetail = (id: string) => api<CourseRecord & { authoringDraft?: Record<string, any> }>(creator.token, `/course/api/instructor/courses/${encodeURIComponent(id)}`, 'GET', undefined, true);
 
 async function ensureContent(seed: SeedContent): Promise<{ id: string; status: string; versionId: string }> {
@@ -267,6 +310,11 @@ async function ensureContent(seed: SeedContent): Promise<{ id: string; status: s
     fail(`Could not safely resolve Creator-owned Content "${seed.key}".`);
   }
   if (current.status === 'ARCHIVED') fail(`Content "${seed.key}" is archived; the seed will not restore it automatically.`);
+
+  const coverKey = seed.coverKey;
+  const contentThumbnail = current.status === 'PUBLISHED' ? undefined : coverKey
+    ? covers.get(coverKey) ?? (await uploadCover(coverKey)).url : thumbnail;
+  if (coverKey && contentThumbnail) covers.set(coverKey, contentThumbnail);
 
   const curriculum = await api<{ chapters: Array<{ lessons: Array<{ id: string }> }> }>(creator.token, `/course/api/courses/${encodeURIComponent(current.id)}/curriculum`);
   const lessons = curriculum!.chapters.flatMap((chapter) => chapter.lessons);
@@ -333,7 +381,7 @@ async function ensureContent(seed: SeedContent): Promise<{ id: string; status: s
       metadata: {
         title: seed.title,
         description: seed.description,
-        thumbnail,
+        thumbnail: contentThumbnail ?? thumbnail,
         price: seed.priceVnd,
         level: seed.priceVnd === 0 ? 'BEGINNER' : 'INTERMEDIATE',
         categoryId: category.id,
@@ -341,7 +389,7 @@ async function ensureContent(seed: SeedContent): Promise<{ id: string; status: s
       authoringDraft: expectedDraft,
     });
   }
-  const publishInput = { ...completionPolicy, thumbnail, promise };
+  const publishInput = { ...completionPolicy, thumbnail: contentThumbnail ?? thumbnail, promise };
   const preflight = await api<{ ready: boolean; blockers: Array<{ code: string; message: string }>; sourceFingerprint: string }>(
     creator.token, `/course/api/instructor/courses/${encodeURIComponent(current.id)}/publish-preflight`, 'POST', publishInput,
   );
@@ -364,11 +412,11 @@ function countPathEntries(document: OwnerPath['document']): number {
   return document.stages.reduce((total, stage) => total + stage.entries.length, 0);
 }
 
-async function ensurePublishedPath(seed: { key: string; document: OwnerPath['document'] }, initial?: OwnerPath): Promise<{ slug: string; unchanged: boolean; entries: number }> {
+async function ensurePublishedPath(seed: { key: string; coverKey?: string; document: OwnerPath['document'] }, initial?: OwnerPath): Promise<{ slug: string; unchanged: boolean; entries: number }> {
   let current = initial;
   if (current?.archivedAt) fail(`Creator Path "${seed.key}" is archived; the seed will not restore it automatically.`);
   if (current?.status === 'PUBLISHED') {
-    if (stableJson(current.document) !== stableJson(seed.document)) fail(`Published Creator Path "${seed.key}" differs from the seed manifest.`);
+    if (comparablePath(current.document) !== comparablePath(seed.document)) fail(`Published Creator Path "${seed.key}" differs from the seed manifest.`);
     const publicPath = await api<PublicPath>(undefined, `/course/api/creator-learning-paths/${encodeURIComponent(current.slug)}`);
     if (!publicPath || publicPath.schemaVersion !== 2 || publicPath.stages.flatMap((stage) => stage.entries).some((entry) => entry.availability !== 'AVAILABLE')) {
       fail(`Published Creator Path "${seed.key}" is not fully available in the public catalog.`);
@@ -379,36 +427,22 @@ async function ensurePublishedPath(seed: { key: string; document: OwnerPath['doc
     current = await api<OwnerPath>(creator.token, '/course/api/creator/learning-paths', 'POST', {
       commandId: randomUUID(), expectedRevision: 0, document: seed.document,
     });
-  } else if (stableJson(current.document) !== stableJson(seed.document)) {
+  } else if (comparablePath(current.document) !== comparablePath(seed.document)) {
     current = await api<OwnerPath>(creator.token, `/course/api/creator/learning-paths/${encodeURIComponent(current.id)}/draft-save`, 'POST', {
       commandId: randomUUID(), expectedRevision: current.draftRevision, document: seed.document,
     });
   }
 
-  let submission: PathSubmission | null = null;
-  if ((current.status === 'SUBMITTED' || current.status === 'APPROVED') && current.latestSubmission) {
-    submission = await api<PathSubmission>(admin.token, `/course/api/admin/creator-learning-paths/submissions/${encodeURIComponent(current.latestSubmission.id)}`);
-  } else {
-    const submitted = await api<{ submissionId: string }>(creator.token, `/course/api/creator/learning-paths/${encodeURIComponent(current.id)}/submit`, 'POST', {
-      commandId: randomUUID(), expectedRevision: current.draftRevision,
+  if (seed.coverKey && !(current!.document as { thumbnailMediaId?: string }).thumbnailMediaId) {
+    const media = await uploadCover(seed.coverKey, current!.id);
+    current = await api<OwnerPath>(creator.token, `/course/api/creator/learning-paths/${encodeURIComponent(current!.id)}/draft-save`, 'POST', {
+      commandId: randomUUID(), expectedRevision: current!.draftRevision, document: { ...seed.document, thumbnailMediaId: media.id },
     });
-    submission = await api<PathSubmission>(admin.token, `/course/api/admin/creator-learning-paths/submissions/${encodeURIComponent(submitted!.submissionId)}`);
   }
-  if (submission?.status === 'SUBMITTED') {
-    await api(admin.token, `/course/api/admin/creator-learning-paths/${encodeURIComponent(current.id)}/review`, 'POST', {
-      commandId: randomUUID(), submissionId: submission.id, expectedRevision: submission.revision,
-      expectedFingerprint: submission.fingerprint, decision: 'APPROVE',
-      reason: `Development seed ${seed.key}: verifies Creator Path Content references, order, and technical publish workflow.`,
-    });
-    current = await api<OwnerPath>(creator.token, `/course/api/creator/learning-paths/${encodeURIComponent(current.id)}`);
-    submission = await api<PathSubmission>(admin.token, `/course/api/admin/creator-learning-paths/submissions/${encodeURIComponent(submission.id)}`);
-  }
-  if (!submission || current?.status !== 'APPROVED' || submission.status !== 'APPROVED') {
-    fail(`Creator Path "${seed.key}" did not reach APPROVED; current state is ${current?.status}/${submission?.status}.`);
-  }
+  if (!current?.draftFingerprint) fail(`Creator Path "${seed.key}" has no current draft fingerprint.`);
   await api(creator.token, `/course/api/creator/learning-paths/${encodeURIComponent(current.id)}/publish`, 'POST', {
-    commandId: randomUUID(), expectedRevision: submission.draftRevision,
-    submissionId: submission.id, expectedFingerprint: submission.fingerprint,
+    commandId: randomUUID(), expectedRevision: current.draftRevision,
+    expectedFingerprint: current.draftFingerprint,
   });
   const published = await api<OwnerPath>(creator.token, `/course/api/creator/learning-paths/${encodeURIComponent(current.id)}`);
   const publicPath = await api<PublicPath>(undefined, `/course/api/creator-learning-paths/${encodeURIComponent(published!.slug)}`);
@@ -426,7 +460,7 @@ const refreshedPaths = await api<OwnerPath[]>(creator.token, '/course/api/creato
 for (const { seed, document } of pathSeeds) {
   const currentMatches = refreshedPaths!.filter((item) => item.document.title === document.title);
   if (currentMatches.length > 1) fail(`More than one Creator Path is titled "${document.title}".`);
-  const result = await ensurePublishedPath({ key: seed.key, document }, currentMatches[0]);
+  const result = await ensurePublishedPath({ key: seed.key, coverKey: seed.coverKey, document }, currentMatches[0]);
   console.log(`${result.unchanged ? 'Unchanged' : 'Published'} path: /creator-paths/${result.slug} (${result.entries} Content entries).`);
 }
 console.log('Creator Content/Path development seed is ready. No payment orders were created.');

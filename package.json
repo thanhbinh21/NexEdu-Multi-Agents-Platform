@@ -56,6 +56,7 @@
     "dev:seed": "node scripts/development/dev-seed.mjs",
     "dev:seed:accounts": "node scripts/seed/development-identities.mjs",
     "seed:creator-paths": "pnpm exec tsx scripts/seed/creator-learning-paths.mts",
+    "seed:demo": "node scripts/seed/demo-catalog.mjs",
     "seed:creator-content-paths": "pnpm exec tsx scripts/seed/creator-content-paths.mts",
     "seed:creator-path-purchase": "pnpm exec tsx scripts/seed/creator-path-purchase.mts",
     "seed:canonical": "pnpm exec tsx --tsconfig services/catalog-service/tsconfig.json scripts/seed/canonical.ts",
