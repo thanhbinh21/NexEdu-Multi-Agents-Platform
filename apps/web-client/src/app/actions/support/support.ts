@@ -59,6 +59,19 @@ export interface SupportTicketDto {
   replies: SupportTicketReplyDto[];
 }
 
+export interface SupportTicketAnalyticsDto {
+  summary: {
+    total: number;
+    byStatus: Record<SupportTicketStatus, number>;
+    byCategory: Record<SupportTicketCategory, number>;
+  };
+  timeSeries: Array<{
+    bucketStart: string;
+    status: SupportTicketStatus;
+    count: number;
+  }>;
+}
+
 export async function createSupportTicketAction(payload: {
   commandId?: string;
   subject: string;
@@ -127,7 +140,14 @@ export async function getAdminSupportTicketsAction(params?: {
   category?: SupportTicketCategory;
   role?: 'LEARNER' | 'CREATOR';
   search?: string;
-}): Promise<ApiResponse<{ items: SupportTicketDto[]; pagination: { page: number; limit: number; total: number; totalPages: number } }>> {
+  from?: string;
+  to?: string;
+  interval?: 'hour' | 'day' | 'month';
+}): Promise<ApiResponse<{
+  items: SupportTicketDto[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+  analytics?: SupportTicketAnalyticsDto;
+}>> {
   const query = new URLSearchParams();
   if (params?.page) query.set('page', String(params.page));
   if (params?.limit) query.set('limit', String(params.limit));
@@ -135,9 +155,16 @@ export async function getAdminSupportTicketsAction(params?: {
   if (params?.category) query.set('category', params.category);
   if (params?.role) query.set('role', params.role);
   if (params?.search) query.set('search', params.search);
+  if (params?.from) query.set('from', params.from);
+  if (params?.to) query.set('to', params.to);
+  if (params?.interval) query.set('interval', params.interval);
   const suffix = query.toString() ? `?${query.toString()}` : '';
 
-  return safeSupportResponse(await callApi<{ items: SupportTicketDto[]; pagination: { page: number; limit: number; total: number; totalPages: number } }>(
+  return safeSupportResponse(await callApi<{
+    items: SupportTicketDto[];
+    pagination: { page: number; limit: number; total: number; totalPages: number };
+    analytics?: SupportTicketAnalyticsDto;
+  }>(
     `/auth/admin/support/tickets${suffix}`,
     { method: 'GET' },
     true,

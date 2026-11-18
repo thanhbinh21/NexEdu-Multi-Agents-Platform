@@ -21,8 +21,8 @@ export class InstructorRequestController {
 
   @Get(['admin/instructor/requests/stats', 'admin/creator/applications/stats'])
   @UseGuards(AdminGuard, CurrentAccountGuard)
-  async getStats(@TraceId() traceId: string) {
-    return this.service.getStats(traceId);
+  async getStats(@Query() query: any, @TraceId() traceId: string) {
+    return this.service.getStats(query, traceId);
   }
 
   @Get(['admin/instructor/requests', 'admin/creator/applications'])

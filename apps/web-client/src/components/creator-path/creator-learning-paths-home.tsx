@@ -19,8 +19,8 @@ const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
 };
 
 const STATUS_LABELS: Record<string, string> = {
-  DRAFT: 'Bản nháp', SUBMITTED: 'Đang chờ duyệt', CHANGES_REQUESTED: 'Cần chỉnh sửa',
-  REJECTED: 'Chưa được duyệt', APPROVED: 'Đã duyệt, chờ xuất bản', PUBLISHED: 'Đang công khai', ARCHIVED: 'Đã ẩn',
+  DRAFT: 'Bản nháp', SUBMITTED: 'Bản nháp', CHANGES_REQUESTED: 'Bản nháp',
+  REJECTED: 'Bản nháp', APPROVED: 'Bản nháp', PUBLISHED: 'Đã xuất bản', ARCHIVED: 'Creator đã lưu trữ',
 };
 
 export function CreatorLearningPathsHome() {
@@ -135,7 +135,7 @@ export function CreatorLearningPathsHome() {
           <Card className="border-white/70 bg-white/55 shadow-sm">
             <CardContent className="flex flex-col items-start gap-3 p-6 sm:p-8">
               <h2 className="text-xl font-semibold">Bắt đầu từ một bản nháp</h2>
-              <p className="max-w-2xl text-sm text-muted-foreground">Bản nháp chỉ bạn xem được. Lộ trình chỉ xuất hiện công khai sau khi Admin duyệt và bạn chủ động xuất bản.</p>
+              <p className="max-w-2xl text-sm text-muted-foreground">Bản nháp chỉ bạn xem. Khi đủ điều kiện, bạn có thể chủ động xuất bản lộ trình.</p>
             </CardContent>
           </Card>
         ) : (
@@ -150,10 +150,15 @@ export function CreatorLearningPathsHome() {
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">
                       {path.document.schemaVersion !== 2 && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">Lộ trình lịch sử</span>}
-                      <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{STATUS_LABELS[path.status] ?? path.status}</span>
+                      {path.moderationStatus === 'HIDDEN' && <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Admin đã ẩn</span>}
+                      {path.archivedAt && <span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold text-muted-foreground">Creator đã lưu trữ</span>}
+                      {path.moderationStatus !== 'HIDDEN' && !path.archivedAt && <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{STATUS_LABELS[path.status] ?? 'Bản nháp'}</span>}
                     </div>
                   </div>
-                  {path.latestSubmission?.reason && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">Phản hồi: {path.latestSubmission.reason}</p>}
+                  {path.moderationStatus === 'HIDDEN' && <div role="status" className="space-y-1 rounded-lg border border-amber-700/25 bg-amber-50 p-3 text-sm text-amber-950">
+                    <p><span className="font-semibold">Lý do Admin ẩn:</span> {path.moderationReason || 'Admin chưa ghi lý do.'}</p>
+                    <p>Chỉ Admin mới có thể mở lại lộ trình.</p>
+                  </div>}
                   <div className="mt-auto flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
                     {path.canDelete === true && <Button type="button" size="sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Xóa lộ trình ${path.document.title}`} onClick={() => { setDeleteTarget(path); setDeleteError(null); }}><Trash2 aria-hidden="true" />Xóa</Button>}
                     <span>Bản sửa {path.draftRevision} · {path.document.stages.length} chặng</span>
@@ -172,7 +177,7 @@ export function CreatorLearningPathsHome() {
         onClose={() => { setDeleteTarget(null); setDeleteError(null); }}
         onConfirm={deletePath}
         title="Xóa lộ trình Creator?"
-        message={deleteError || `Xóa “${deleteTarget?.document.title ?? ''}”? Các lần gửi duyệt của lộ trình chưa xuất bản sẽ được rút lại. Lộ trình đã xuất bản không thể xóa để bảo toàn giao dịch và quyền học; hãy ẩn khỏi danh mục.`}
+        message={deleteError || `Xóa “${deleteTarget?.document.title ?? ''}”? Lộ trình đã xuất bản không thể xóa để bảo toàn giao dịch và quyền học; hãy dùng chức năng lưu trữ lộ trình.`}
         confirmLabel="Xóa lộ trình"
         loadingLabel="Đang xóa…"
         variant="danger"

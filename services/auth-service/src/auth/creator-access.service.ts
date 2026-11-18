@@ -25,6 +25,16 @@ const listSchema = z.object({
   search: z.string().trim().max(160).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+}).superRefine((value, context) => {
+  if (Boolean(value.from) !== Boolean(value.to)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: 'Hãy chọn đủ thời gian bắt đầu và kết thúc.' });
+    return;
+  }
+  if (value.from && value.to && Date.parse(value.from) >= Date.parse(value.to)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: 'Thời gian kết thúc phải sau thời gian bắt đầu.' });
+  }
 });
 
 function hashSecret(value: string): string {
@@ -294,10 +304,11 @@ export class CreatorAccessService {
   async listRequests(query: unknown, traceId: string): Promise<ApiResponse<{ requests: unknown[]; total: number; page: number; limit: number }>> {
     const parsed = listSchema.safeParse(query);
     if (!parsed.success) throw authException(400, 'VALIDATION_ERROR', 'Bộ lọc yêu cầu không hợp lệ.', traceId);
-    const { status, search, page, limit } = parsed.data;
+    const { status, search, page, limit, from, to } = parsed.data;
     const where = {
       ...(status ? { status } : {}),
       ...(search ? { email: { contains: search, mode: 'insensitive' as const } } : {}),
+      ...(from && to ? { createdAt: { gte: new Date(from), lt: new Date(to) } } : {}),
     };
     const [requests, total] = await Promise.all([
       this.prisma.creatorAccessRequest.findMany({

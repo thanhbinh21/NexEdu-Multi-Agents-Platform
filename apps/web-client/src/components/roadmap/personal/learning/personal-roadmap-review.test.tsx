@@ -1,6 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PersonalRoadmapView, RoadmapItem } from '@lms/types';
+
+vi.mock('@/components/ui/soft-select', () => ({
+  SoftSelect: ({ options }: { options: Array<{ value: string; label: string }> }) => (
+    <div>{options.map(option => <span key={option.value} data-value={option.value}>{option.label}</span>)}</div>
+  ),
+}));
+
 import { PersonalRoadmapReview } from './personal-roadmap-review';
 
 const view = {
@@ -25,8 +32,8 @@ describe('read-only personal review', () => {
       { id: 'root', title: 'Other root', order: 1 },
     ] } } as unknown as PersonalRoadmapView;
     const html = renderToStaticMarkup(<PersonalRoadmapReview view={nested} items={[item]} mode="questions" />);
-    expect(html.indexOf('value="stage:parent"')).toBeLessThan(html.indexOf('value="stage:child"'));
-    expect(html.indexOf('value="stage:child"')).toBeLessThan(html.indexOf('value="stage:root"'));
+    expect(html.indexOf('data-value="stage:parent"')).toBeLessThan(html.indexOf('data-value="stage:child"'));
+    expect(html.indexOf('data-value="stage:child"')).toBeLessThan(html.indexOf('data-value="stage:root"'));
   });
 
   it('explains that self-review is not stored as learning evidence', () => {

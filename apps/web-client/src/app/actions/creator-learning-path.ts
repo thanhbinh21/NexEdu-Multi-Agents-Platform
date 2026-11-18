@@ -4,15 +4,30 @@ import { revalidatePath, revalidateTag } from 'next/cache';
 import type {
   CreatorLearningPathOwnerDto,
   CreatorLearningPathPublicDto,
+  CreatorLearningPathPublishInput,
   CreatorLearningPathReferencesDto,
+  CreatorPathFeedbackReplyInput,
+  CreatorPathFeedbackThreadDto,
   CreatorPathThumbnailImage,
   CreatorPathThumbnailInput,
 } from '@lms/types';
-import { callApi } from '@/lib/server/api-client';
+import { callApi, type ApiResponse } from '@/lib/server/api-client';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 const OWNER = '/course/api/creator/learning-paths';
 const PUBLIC = '/course/api/creator-learning-paths';
 const ADMIN = '/course/api/admin/creator-learning-paths';
+
+function sanitizeFailure<T>(response: ApiResponse<T>, fallback: string): ApiResponse<T> {
+  if (response.success) return response;
+  return {
+    success: false,
+    code: response.code,
+    message: safeCreatorActionError(response.code, fallback),
+    data: null,
+    trace_id: response.trace_id,
+  };
+}
 
 export async function listCreatorLearningPathsAction() {
   return callApi<CreatorLearningPathOwnerDto[]>(OWNER, { method: 'GET', cache: 'no-store' }, true);
@@ -56,8 +71,8 @@ export async function submitCreatorLearningPathAction(pathId: string, input: { c
   return result;
 }
 
-export async function publishCreatorLearningPathAction(pathId: string, input: { commandId: string; expectedRevision: number; submissionId: string; expectedFingerprint: string }) {
-  const result = await callApi<Record<string, unknown>>(`${OWNER}/${encodeURIComponent(pathId)}/publish`, {
+export async function publishCreatorLearningPathAction(pathId: string, input: CreatorLearningPathPublishInput) {
+  const result = await callApi<CreatorLearningPathOwnerDto & { replayed: boolean }>(`${OWNER}/${encodeURIComponent(pathId)}/publish`, {
     method: 'POST', body: JSON.stringify(input), cache: 'no-store',
   }, true);
   if (result.success) {
@@ -65,7 +80,28 @@ export async function publishCreatorLearningPathAction(pathId: string, input: { 
     revalidatePath('/creator-paths');
     revalidateTag('creator-learning-paths', 'max');
   }
-  return result;
+  return sanitizeFailure(result, 'Chưa xuất bản được lộ trình. Hãy kiểm tra lại rồi thử tiếp.');
+}
+
+export async function listCreatorLearningPathFeedbackThreadsAction(pathId: string) {
+  const result = await callApi<CreatorPathFeedbackThreadDto[]>(`${OWNER}/${encodeURIComponent(pathId)}/feedback-threads`, {
+    method: 'GET', cache: 'no-store',
+  }, true);
+  return sanitizeFailure(result, 'Không tải được phản hồi riêng. Hãy thử tải lại.');
+}
+
+export async function replyCreatorLearningPathFeedbackThreadAction(
+  pathId: string,
+  threadId: string,
+  input: CreatorPathFeedbackReplyInput,
+) {
+  const result = await callApi<CreatorPathFeedbackThreadDto>(
+    `${OWNER}/${encodeURIComponent(pathId)}/feedback-threads/${encodeURIComponent(threadId)}/messages`,
+    { method: 'POST', body: JSON.stringify(input), cache: 'no-store' },
+    true,
+  );
+  if (result.success) revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
+  return sanitizeFailure(result, 'Chưa gửi được phản hồi. Nội dung đang nhập vẫn được giữ lại.');
 }
 
 export async function archiveCreatorLearningPathAction(pathId: string, input: { commandId: string; expectedRevision: number; reason: string }) {

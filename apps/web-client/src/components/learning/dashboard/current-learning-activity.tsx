@@ -18,6 +18,7 @@ import { loadRoadmapHistory } from '@/components/roadmap/learner/progress-client
 import { personalApi } from '@/components/roadmap/personal/personal-client';
 import { Button } from '@/components/ui/button';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { LegacyLearningActivity } from './learning-activity';
 
 type ActivityFilter = 'all' | 'roadmaps' | 'creator';
@@ -151,16 +152,18 @@ function ActivityForActor({ userId }: { userId: string }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor="activity-range" className="text-sm text-muted-foreground">Khoảng thời gian</label>
-        <select
+        <SoftSelect
           id="activity-range"
-          value={days}
-          onChange={(event) => { setPage(1); setDays(Number(event.target.value) as ActivityRange); }}
-          className="h-10 rounded-lg border border-input bg-white px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <option value={7}>7 ngày</option>
-          <option value={30}>30 ngày</option>
-          <option value={90}>90 ngày</option>
-        </select>
+          size="sm"
+          className="w-auto min-w-28"
+          value={String(days)}
+          onValueChange={(value) => { setPage(1); setDays(Number(value) as ActivityRange); }}
+          options={[
+            { value: '7', label: '7 ngày' },
+            { value: '30', label: '30 ngày' },
+            { value: '90', label: '90 ngày' },
+          ]}
+        />
         <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
           <RefreshCw className="size-4" aria-hidden="true" />Làm mới
         </Button>

@@ -3,6 +3,7 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import type { KnowledgeLearningReference, KnowledgeSource, KnowledgeUnitContent } from '@lms/types';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 
 export function UnitLearningReferencesEditor({ content, sources, onChange }: {
   content: KnowledgeUnitContent;
@@ -26,10 +27,10 @@ export function UnitLearningReferencesEditor({ content, sources, onChange }: {
         <Button type="button" size="icon-sm" variant="ghost" aria-label={`Đưa tài liệu ${index + 1} xuống`} disabled={index === references.length - 1} onClick={() => move(index, 1)}><ArrowDown /></Button>
         <Button type="button" size="icon-sm" variant="ghost" aria-label={`Xóa tài liệu học ${index + 1}`} onClick={() => update(references.filter((_, i) => i !== index))}><Trash2 /></Button>
       </div></div>
-      <label className="block space-y-1 text-sm font-medium"><span>Nguồn học</span><select aria-label={`Nguồn học ${index + 1}`} className={fieldClass} value={ref.sourceId} onChange={event => {
+      <label className="block space-y-1 text-sm font-medium"><span>Nguồn học</span><Select aria-label={`Nguồn học ${index + 1}`} className={fieldClass} value={ref.sourceId} onChange={event => {
         const source = sources.find(item => item.id === event.target.value);
         patch(index, { sourceId: event.target.value, ...(source?.type !== 'VIDEO' ? { startSeconds: undefined, endSeconds: undefined } : {}) });
-      }}><option value="">Chọn nguồn đã đăng ký</option>{sources.filter(source => source.category !== 'FRAMEWORK').map(source => <option key={source.id} value={source.id}>{source.title} · {source.type ?? 'chưa phân loại'}</option>)}</select></label>
+      }}><option value="">Chọn nguồn đã đăng ký</option>{sources.filter(source => source.category !== 'FRAMEWORK').map(source => <option key={source.id} value={source.id}>{source.title} · {source.type ?? 'chưa phân loại'}</option>)}</Select></label>
       <label className="block space-y-1 text-sm font-medium"><span>Giúp hiểu phần nào</span><textarea aria-label={`Nội dung hỗ trợ ${index + 1}`} rows={2} className={fieldClass} value={ref.supports} onChange={event => patch(index, { supports: event.target.value })} /></label>
       <fieldset className="space-y-1"><legend className="text-sm font-medium">Ý kiến thức được hỗ trợ</legend>{content.coreIdeas.map(idea => <label key={idea.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ref.coreIdeaIds.includes(idea.id)} onChange={event => patch(index, { coreIdeaIds: event.target.checked ? [...ref.coreIdeaIds, idea.id] : ref.coreIdeaIds.filter(id => id !== idea.id) })} />{idea.title}</label>)}</fieldset>
       <label className="block space-y-1 text-sm font-medium"><span>Chương/phần nên học (tùy chọn)</span><input aria-label={`Phần nên học ${index + 1}`} className={fieldClass} value={ref.section ?? ''} onChange={event => patch(index, { section: event.target.value || undefined })} /></label>

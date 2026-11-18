@@ -18,10 +18,14 @@ import type {
 export async function getAdminRevenueAnalyticsAction(params?: {
   from?: string;
   to?: string;
+  interval?: 'hour' | 'day' | 'month';
+  toExclusive?: boolean;
 }): Promise<ApiResponse<AdminRevenueAnalyticsDto>> {
   const query = new URLSearchParams();
   if (params?.from) query.set('from', params.from);
   if (params?.to) query.set('to', params.to);
+  if (params?.interval) query.set('interval', params.interval);
+  if (params?.toExclusive) query.set('toExclusive', 'true');
   const suffix = query.toString() ? `?${query.toString()}` : '';
   return callApi<AdminRevenueAnalyticsDto>(
     `/payment/api/admin/revenue-analytics${suffix}`,

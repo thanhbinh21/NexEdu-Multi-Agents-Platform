@@ -1,32 +1,51 @@
 'use server';
 
-import { revalidatePath, revalidateTag } from 'next/cache';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
-import type {
-  AdminCategoryDto,
-  AdminPayoutDto,
-  AdminAuditLogDto,
-  AdminRevenueAnalyticsDto,
-  AdminNotificationHistoryDto,
-  AdminSystemConfigDto,
-  AdminOrderDto,
-  OrderEventHistoryDto,
-  PaginationDto,
-} from './types';
+import type { AdminPayoutDto, PaginationDto } from './types';
+
+export type AdminPayoutStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
+
+export interface AdminPayoutAnalyticsDto {
+  totalRequests: number;
+  uniqueCreators: number;
+  totalAmount: number;
+  statusTotals: Record<AdminPayoutStatus, { count: number; amount: number }>;
+  series: Array<{
+    bucketKey: string;
+    status: AdminPayoutStatus;
+    count: number;
+    amount: number;
+  }>;
+}
 
 export async function getAdminPayoutsAction(params: {
   page?: number;
   limit?: number;
   status?: string;
   instructorId?: string;
-}): Promise<ApiResponse<{ items: AdminPayoutDto[]; pagination: PaginationDto }>> {
+  from?: string;
+  to?: string;
+  interval?: 'hour' | 'day' | 'month';
+}): Promise<ApiResponse<{
+  items: AdminPayoutDto[];
+  pagination: PaginationDto;
+  analytics: AdminPayoutAnalyticsDto;
+}>> {
   const query = new URLSearchParams();
   if (params.page) query.set('page', String(params.page));
   if (params.limit) query.set('limit', String(params.limit));
   if (params.status) query.set('status', params.status);
   if (params.instructorId) query.set('instructorId', params.instructorId);
+  if (params.from) query.set('from', params.from);
+  if (params.to) query.set('to', params.to);
+  if (params.interval) query.set('interval', params.interval);
+  if (params.from && params.to) query.set('toExclusive', 'true');
 
-  return callApi<{ items: AdminPayoutDto[]; pagination: PaginationDto }>(
+  return callApi<{
+    items: AdminPayoutDto[];
+    pagination: PaginationDto;
+    analytics: AdminPayoutAnalyticsDto;
+  }>(
     `/payment/api/admin/payouts?${query.toString()}`,
     { method: 'GET' },
     true,
