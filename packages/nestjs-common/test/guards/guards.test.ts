@@ -145,6 +145,7 @@ describe('InternalGuard', () => {
 
   it.each([
     ['media-service', 'learning:companion-attachment:authorize'],
+    ['ai-service', 'media:companion-attachment:manage'],
     ['learning-service', 'media:companion-attachment:manage'],
     ['learning-service', 'notification:write'],
     ['learning-service', 'ai:operator:use'],

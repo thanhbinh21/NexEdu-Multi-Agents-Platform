@@ -7,14 +7,19 @@ import { setUser } from '@/lib/redux/authSlice';
 import { makeStore } from '@/lib/redux/store';
 import type { CompanionConversationView, CompanionTurnView } from '@lms/types';
 import { claimCloneProposalLookup, hasActiveCompanionClone, markCloneLookupOnly } from './companion-clone-state';
-import { cloneDecisionTurnIds, companionCompositionProgressSummary, companionComposedCloneCandidates, companionComposedCloneSelectionRequest, companionComposedActionSelectionRequest, companionComposedCloneSelection, companionEditHandoffHref, companionSettledModelNarrative, companionSettledReadProjection, companionSettledResult, LearningCompanionPanel, parseCompanionClonePreview } from './learning-companion-panel';
+import { cloneDecisionTurnIds, companionCompositionProgressSummary, companionPendingTurnMessage, companionComposedCloneCandidates, companionComposedCloneSelectionRequest, companionComposedActionSelectionRequest, companionComposedCloneSelection, companionEditHandoffHref, companionSettledModelNarrative, companionSettledReadProjection, companionSettledResult, LearningCompanionPanel, parseCompanionClonePreview } from './learning-companion-panel';
+import { LearningOperatorPanel } from './learning-operator-panel';
+import { formatContextScope } from './companion-context-picker';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock('@/components/shared/public-page', () => ({
   PublicPageShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+  PublicPageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
+  PublicState: ({ title }: { title: string }) => <p role="status">{title}</p>,
 }));
 
 function renderPanel(authenticated: boolean) {
@@ -27,6 +32,17 @@ function renderPanel(authenticated: boolean) {
   }
 
   return renderToStaticMarkup(<Provider store={store}><LearningCompanionPanel /></Provider>);
+}
+
+function renderOperatorPanel(authenticated: boolean) {
+  const store = makeStore();
+  if (authenticated) {
+    store.dispatch(setUser({
+      user: { id: 'learner-1', email: 'learner@example.test', name: 'Learner', username: null, role: 'LEARNER' },
+      sessionRevision: 'test-revision',
+    }));
+  }
+  return renderToStaticMarkup(<Provider store={store}><LearningOperatorPanel initialTaskId="task-id" dataset={null} /></Provider>);
 }
 
 describe('Learning Companion initial render continuity', () => {
@@ -308,5 +324,33 @@ describe('Learning Companion initial render continuity', () => {
     expect(companionEditHandoffHref(turn('UPDATE'))).toBe('/my-roadmaps/operator?view=tasks&edit=1&assisted=1');
     expect(companionEditHandoffHref(turn('OTHER'))).toBeNull();
     expect(companionEditHandoffHref(turn('REMOVE', 'UNKNOWN'))).toBeNull();
+  });
+});
+
+describe('Operator and Companion panel regressions', () => {
+  it('keeps Operator deep-link server markup identical before and after auth restoration', () => {
+    const guest = renderOperatorPanel(false);
+    const authenticated = renderOperatorPanel(true);
+    expect(guest).toBe(authenticated);
+    expect(guest).toContain('Đang kiểm tra phiên đăng nhập');
+    expect(guest).not.toContain('Chưa tìm thấy yêu cầu đã gửi');
+  });
+
+  it('does not show action progress for a chat turn without composition and keeps valid CHAT composition progress', () => {
+    const withoutComposition = { status: 'QUEUED', harness: { phase: 'CHAT' } } as unknown as CompanionTurnView;
+    expect(companionCompositionProgressSummary(withoutComposition)).toBeNull();
+    expect(companionPendingTurnMessage('QUEUED')).toBe('Yêu cầu đang được xử lý…');
+
+    const withComposition = { status: 'COMPLETED', harness: { phase: 'CHAT' }, composition: {
+      id: 'turn-1', origin: { conversationId: 'conversation-1', turnId: 'turn-1' }, status: 'WAITING_INPUT',
+      steps: [{ id: 'step-1', kind: 'CHOOSE', state: 'WAITING_INPUT' }],
+    } } as unknown as CompanionTurnView;
+    expect(companionCompositionProgressSummary(withComposition)?.statusLabel).toBe('Cần thêm thông tin');
+  });
+
+  it('localizes and bounds selected context scope copy', () => {
+    expect(formatContextScope('MY_ROADMAP', 'Personal roadmap with 7 canonical placements; private content is omitted.'))
+      .toBe('Lộ trình cá nhân gồm 7 môn học; thông tin riêng tư được bảo vệ.');
+    expect(formatContextScope('PUBLIC_ROADMAP', 'internal provider scope')).toBe('Thông tin đã được kiểm tra.');
   });
 });

@@ -4,6 +4,29 @@ import { driveEvaluationScenario } from '../../scripts/learning-operator-evaluat
 const item = (id: string, outcome: string) => ({ id, stage: 'TASK', expected: { outcome } });
 
 describe('driveEvaluationScenario', () => {
+  it.each(['CREATE_AFTER_CONFIRM', 'CANCEL_NO_WRITE', 'RETRY_IDEMPOTENT'])('does not write or continue when %s starts UNKNOWN', async outcome => {
+    const api = vi.fn();
+    const result = await driveEvaluationScenario({ api, token: 'token', item: item('T-001', outcome), taskId: 'task-1',
+      task: { status: 'UNKNOWN', revision: 4 }, stage: 'TASK', capabilities: { allowApply: true } });
+
+    expect(api).not.toHaveBeenCalled();
+    expect(result.task.status).toBe('UNKNOWN');
+    expect(result.stopBatchReason).toBeTruthy();
+  });
+
+  it('stops immediately when a post-confirmation read observes UNKNOWN', async () => {
+    const api = vi.fn(async (path: string) => path.endsWith('/task-1') ? { status: 'UNKNOWN', revision: 5 } : {});
+    const result = await driveEvaluationScenario({ api, token: 'token', item: item('T-001', 'CREATE_AFTER_CONFIRM'), taskId: 'task-1',
+      task: { status: 'WAITING_CONFIRMATION', revision: 4, proposal: { operationId: 'op-1', revision: 2, recipeHash: 'r', effectiveHash: 'e' } },
+      stage: 'TASK', capabilities: { allowApply: true, bounds: { activeMs: 1 } } });
+
+    expect(api.mock.calls.filter(([path]) => path.endsWith('/confirm'))).toHaveLength(1);
+    expect(api.mock.calls.filter(([path]) => path.endsWith('/task-1'))).toHaveLength(1);
+    expect(api.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1);
+    expect(result.task.status).toBe('UNKNOWN');
+    expect(result.stopBatchReason).toBeTruthy();
+  });
+
   it('cancels a previewed task without confirming it', async () => {
     const api = vi.fn(async (path: string, method = 'GET') => method === 'POST'
       ? { status: 'CANCELLED' } : { status: path.endsWith('/task-1') ? 'CANCELLED' : 'WAITING_CONFIRMATION' });

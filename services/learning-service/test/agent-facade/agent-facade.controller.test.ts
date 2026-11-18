@@ -5,6 +5,7 @@ import {
 } from '../../src/modules/agent-owner/facade/agent-facade.controller.js';
 import { AgentAiClientError } from '../../src/modules/agent-owner/clients/ai-service-client.js';
 import { PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-command.js';
+import { CompanionQualificationBindings, parseAgentQualificationPolicy } from '../../src/modules/agent-owner/facade/qualification-guard.js';
 
 describe('AgentFacade Controllers (Learning Service)', () => {
   beforeEach(() => {
@@ -64,6 +65,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     invalidate: vi.fn(async (_intent, input) => ({ taskId: input.taskId, requestId: input.requestId, action: input.action,
       status: input.action === 'CANCEL' ? 'CANCELLED' : 'INVALIDATED', expectedTaskRevision: input.expectedTaskRevision,
       controlEpoch: input.controlEpoch + 1, replayed: false })),
+    findCancellationReceipt: vi.fn(async () => null),
     findCloneProposalForTurn: vi.fn(async () => null),
   } as any;
 
@@ -104,6 +106,37 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       data: { enabled: true },
       trace_id: 'trace-1',
     }));
+  });
+
+  it('records only successful Companion admission IDs for the configured actor and request IDs', async () => {
+    const createRequestId = '11111111-1111-4111-8111-111111111111';
+    const turnRequestId = '22222222-2222-4222-8222-222222222222';
+    const conversationId = '33333333-3333-4333-8333-333333333333';
+    const turnId = '44444444-4444-4444-8444-444444444444';
+    const policy = parseAgentQualificationPolicy(JSON.stringify({ mode: 'INFERENCE_ONLY', runId: 'run', actorId: actorHeaders['x-user-id'],
+      requestIds: [createRequestId], taskIds: ['55555555-5555-4555-8555-555555555555'], routes: [
+        { method: 'POST', path: '/api/learning-companion/conversations' },
+      ], companion: { createRequestId, turnRequestIds: [turnRequestId] } }));
+    const bindings = new CompanionQualificationBindings(policy);
+    const ai = { request: vi.fn().mockResolvedValueOnce({ conversationId, revision: 1 })
+      .mockResolvedValueOnce({ turnId, status: 'QUEUED' }) } as any;
+    const controller = new LearningCompanionFacadeController(ai, dummyOwners, bindings);
+    const create = mockRes();
+    await controller.createConversation({ headers: actorHeaders } as any, create, { requestId: createRequestId,
+      consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } });
+    expect(bindings.hasConversation(actorHeaders['x-user-id'], conversationId)).toBe(true);
+    const turn = mockRes();
+    await controller.createTurn(conversationId, { headers: actorHeaders } as any, turn,
+      { requestId: turnRequestId, expectedRevision: 1, text: 'Hello' });
+    expect(bindings.hasTurn(actorHeaders['x-user-id'], conversationId, turnId)).toBe(true);
+
+    const rejectedBindings = new CompanionQualificationBindings(policy);
+    const rejected = new LearningCompanionFacadeController({ request: vi.fn().mockRejectedValue(new Error('upstream failed')) } as any,
+      dummyOwners, rejectedBindings);
+    const failed = mockRes();
+    await expect(rejected.createConversation({ headers: actorHeaders } as any, failed, { requestId: createRequestId,
+      consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } })).rejects.toBeDefined();
+    expect(rejectedBindings.hasConversation(actorHeaders['x-user-id'], conversationId)).toBe(false);
   });
 
   it('operator start checks AI availability before Owner admission then forwards to AI service', async () => {
@@ -207,6 +240,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       action: 'FEEDBACK', controlEpoch: 4 }));
     expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
       path: '/internal/learning-operator/tasks/33333333-3333-4333-8333-333333333333/messages',
+      timeoutMs: 30_000,
       body: expect.objectContaining({ input: body, ownerAck: expect.objectContaining({ status: 'INVALIDATED', controlEpoch: 5 }) }),
     }));
     expect(res.status).toHaveBeenCalledWith(202);

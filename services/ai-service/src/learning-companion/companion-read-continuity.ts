@@ -110,7 +110,7 @@ function textOrdinals(text: string): number[] | undefined {
   ];
   const found = ordinals.filter(([phrase]) => hasPhrase(text, phrase)).map(([, ordinal]) => ordinal);
   if (hasPhrase(text, 'first two') || hasPhrase(text, 'two first')) found.push(1, 2);
-  for (const match of text.matchAll(/(?:^| )(?:the|number|option|roadmap|result|lo trinh|thu|so) (\d{1,2})(?:st|nd|rd|th)?(?= |$)/gu)) {
+  for (const match of text.matchAll(/(?:^| )(?:the|number|option|roadmap|result|lo trinh|thu|so|cai|muc) (\d{1,2})(?:st|nd|rd|th)?(?= |$)/gu)) {
     found.push(Number(match[1]));
   }
   const unique = [...new Set(found)];
@@ -118,15 +118,15 @@ function textOrdinals(text: string): number[] | undefined {
 }
 
 function isContinuation(text: string): boolean {
-  return [
-    'next', 'next page', 'next results', 'show more', 'show more results', 'more results', 'continue', 'continue results', 'continue list',
-    'trang tiep', 'ket qua tiep theo', 'xem tiep', 'xem them', 'them ket qua', 'tiep tuc',
+  return ['next', 'continue', 'please continue', 'tiep tuc'].includes(text) || [
+    'next page', 'next results', 'show more', 'show more results', 'more results', 'continue results', 'continue list',
+    'trang tiep', 'ket qua tiep theo', 'xem tiep', 'xem them', 'them ket qua',
   ].some((phrase) => hasPhrase(text, phrase));
 }
 
 function isDemonstrative(text: string): boolean {
   return [
-    'that one', 'this one', 'that roadmap', 'this roadmap', 'that result', 'this result', 'it',
+    'that one', 'this one', 'that roadmap', 'this roadmap', 'that result', 'this result',
     'cai do', 'cai nay', 'lo trinh do', 'lo trinh nay', 'roadmap do', 'roadmap nay',
   ].some((phrase) => hasPhrase(text, phrase));
 }
@@ -187,6 +187,7 @@ function selectRefs(text: string, view: CompanionReadViewV1, priorRefs?: AgentRo
 
   const ordinals = textOrdinals(text);
   if (ordinals) {
+    if (view.candidateLedgerOmitted) return { handled: true, selectedRefs: undefined };
     const selected = ordinals.map((ordinal) => candidates[ordinal - 1]?.ref);
     return { handled: true, selectedRefs: selected.every(Boolean) && selected.length <= 2
       ? selected as AgentRoadmapEntityRefV1[] : undefined };

@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AiCapabilityRequest } from '@lms/types';
-import { serviceBodyHash } from '@lms/nestjs-common';
+import { serviceBodyHash, type fetchBounded } from '@lms/nestjs-common';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import { AGENT_ROUTING_POLICY_VERSION } from '../../src/agent-core/policies/ai-policy.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
 import { GeminiQuotaStoreUnavailableError, geminiQuotaPoolKey, geminiQuotaWindow } from '../../src/infrastructure/llm/gemini-quota.store.js';
-import { GeminiProviderError } from '../../src/infrastructure/llm/gemini-transport.js';
+import { GeminiProviderError, GeminiProviderTransport } from '../../src/infrastructure/llm/gemini-transport.js';
+import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
+import { QualificationCallBudget } from '../../src/capabilities/qualification-call-budget.js';
+import { deriveCompanionCapabilityRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
+import type { AiQualificationRuntimeConfig } from '../../src/qualification/qualification-runtime.js';
 
 function memoryPrisma() {
   const requests: Array<Record<string, any>> = [];
@@ -21,6 +25,7 @@ function memoryPrisma() {
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
     learningOperatorTask: { findUnique: vi.fn(async ({ where }: any) => ({ id: where.id, ownerId: 'operator-owner-1' })) },
+    learningOperatorUsageAttempt: { count: vi.fn(async () => 0) },
     learningCompanionTurn: { findUnique: vi.fn(async () => ({ ownerId: 'operator-owner-1', conversationId: 'conversation-1',
       conversation: { ownerId: 'operator-owner-1' } })) },
     aiProviderRequest: {
@@ -193,14 +198,27 @@ function routingCheckpoint(candidates: Array<{ projectId: string; quotaBucketId:
   }])) };
 }
 
-function setup(overrides: { countTokens?: () => Promise<number>; generate?: () => Promise<any>; reserve?: () => Promise<any> } = {}) {
+function setup(overrides: { countTokens?: () => Promise<number>; generate?: () => Promise<any>; reserve?: () => Promise<any> } = {},
+  qualificationBudget?: QualificationCallBudget, qualificationRuntime?: AiQualificationRuntimeConfig) {
   const store = memoryPrisma();
   const quota = { isAvailable: vi.fn(async () => true), selectProjectIndex: vi.fn(async () => 0),
     inspectCapacity: vi.fn(async () => ({ available: true as const })),
     reserveCall: vi.fn(overrides.reserve ?? (async () => ({ reserved: true }))), recordCooldown: vi.fn(async () => {}) };
+  const wire = { countTokens: vi.fn(), generate: vi.fn() };
   const transport = {
-    countTokens: vi.fn(overrides.countTokens ?? (async () => 5)),
-    generate: vi.fn(overrides.generate ?? (async () => ({ body: { text: '{"title":"Intro"}' }, responseHash: 'a'.repeat(64) }))),
+    assertReady: vi.fn(),
+    countTokens: vi.fn(async (...args: any[]) => {
+      transport.assertReady(args[0], args[1], 'COUNT_TOKENS', args[2], args[3]);
+      await args[4]?.();
+      wire.countTokens();
+      return overrides.countTokens ? overrides.countTokens() : 5;
+    }),
+    generate: vi.fn(async (...args: any[]) => {
+      transport.assertReady(args[0], args[1], 'GENERATE', args[2], args[3]);
+      await args[4]?.();
+      wire.generate();
+      return overrides.generate ? overrides.generate() : { body: { text: '{"title":"Intro"}' }, responseHash: 'a'.repeat(64) };
+    }),
   };
   const profiles = {
     getCapabilityCandidates: vi.fn(() => [profile('project-test')]),
@@ -209,12 +227,299 @@ function setup(overrides: { countTokens?: () => Promise<number>; generate?: () =
     prepare: vi.fn(() => ({ generationBody: '{}', countTokensBody: '{}', maxOutputTokens: 128 })),
     extract: vi.fn(() => ({ result: { text: '{"title":"Intro"}', providerCalls: 1 }, usage: { inputTokens: 5, outputTokens: 3 }, responseHash: 'a'.repeat(64) })),
   };
-  const service = new AiCapabilityService(store.prisma, profiles as any, quota as any, transport as any, () => Date.now());
-  return { service, ...store, quota, transport, profiles };
+  const service = new AiCapabilityService(store.prisma, profiles as any, quota as any, transport as any, () => Date.now(),
+    qualificationBudget, qualificationRuntime);
+  return { service, ...store, quota, transport, wire, profiles };
 }
 
 describe('central AI capability requests', () => {
+  it('gives the settled provider-result write a 15-second transaction window', async () => {
+    const tx = { aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
+      aiProviderRequest: { updateMany: vi.fn(async () => ({ count: 1 })) } };
+    const transaction = vi.fn(async (work: (value: unknown) => unknown) => work(tx));
+    const service = new AiCapabilityService({ $transaction: transaction } as never, {} as never, {} as never, {} as never);
+
+    await (service as any).writeRequestResult('request-row', 1, 'SETTLED', {
+      payload: { functionCall: { name: 'answer_learning', args: {} } }, usage: { inputTokens: 2, outputTokens: 1 },
+    }, new Date(Date.now() + 60_000));
+
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 15_000 });
+    expect(tx.aiProviderRequest.updateMany).toHaveBeenCalledOnce();
+  });
+
+  it('keeps all dialogue decisions on the first dispatched project/model/key without changing normal pool rotation', async () => {
+    const taskId = randomUUID(); const original = randomUUID();
+    const manifest: any = { version: 1, runId: randomUUID(), mode: 'LIVE', scope: 'OPERATOR_ONLY', actorId: 'learner-1',
+      operatorDialogue: { replies: [] }, requestIds: { operator: original, conversationCreate: randomUUID(), companion: [randomUUID(), randomUUID()] },
+      limits: { maxPhysicalCalls: 12, maxOperatorCalls: 6, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 } };
+    const runtime: any = { mode: 'LIVE', manifest, budget: new QualificationCallBudget(manifest.limits) };
+    const { service, profiles, quota, prisma, requests } = setup({}, runtime.budget, runtime);
+    profiles.getCapabilityCandidates.mockReturnValue([profile('project-a'), profile('project-b')] as any);
+    let cursor = 0; quota.selectProjectIndex.mockImplementation(async () => cursor++ % 2);
+    for (let decision = 1; decision <= 2; decision++) {
+      const id = deriveOperatorCapabilityRequestId(taskId, decision);
+      prisma.learningOperatorTask.findUnique.mockResolvedValue({ ownerId: 'learner-1', requestId: original, taskRevision: 1,
+        decisionCount: decision - 1, checkpoint: null });
+      prisma.learningOperatorUsageAttempt.count.mockResolvedValue(decision - 1);
+      const body = { ...request(id), purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 },
+        provenance: { source: 'SYSTEM', requestId: id, taskId, actorId: 'learner-1' } };
+      await service.submitCapability('ai-service', body, ['ai:operator:use']);
+    }
+    expect(requests.map(row => row.projectId)).toEqual(['project-a', 'project-a']);
+    expect(quota.selectProjectIndex).toHaveBeenCalledOnce();
+    profiles.getCapabilityCandidates.mockReturnValue([{ ...profile('project-a'), apiKey: 'changed-fixture-key' }, profile('project-b')] as any);
+    const nextId = deriveOperatorCapabilityRequestId(taskId, 3);
+    prisma.learningOperatorTask.findUnique.mockResolvedValue({ ownerId: 'learner-1', requestId: original, taskRevision: 1, decisionCount: 2, checkpoint: null });
+    prisma.learningOperatorUsageAttempt.count.mockResolvedValue(2);
+    await expect(service.submitCapability('ai-service', { ...request(nextId), purpose: 'operator-decision',
+      resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 }, provenance: { source: 'SYSTEM', requestId: nextId, taskId, actorId: 'learner-1' } },
+      ['ai:operator:use'])).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(requests).toHaveLength(2);
+  });
   beforeEach(() => vi.clearAllMocks());
+
+  it('prepares a capability without persisting a request, attempt, or usage reservation', async () => {
+    const { service, prisma, transport, usage } = setup();
+    const body = request();
+
+    await expect(service.prepareCapability('course-service', body, ['ai:metadata:generate'])).resolves.toMatchObject({
+      status: 'PREPARED', dispatchCertainty: 'NOT_SENT', requestId: body.requestId, purpose: body.purpose,
+      resource: body.resource, profileVersion: body.consent.profileVersion, model: 'gemini-3.5-flash-lite',
+      requestBytes: { countTokens: 2, generation: 2 },
+    });
+
+    expect(prisma.aiProviderRequest.create).not.toHaveBeenCalled();
+    expect(prisma.aiProviderAttempt.create).not.toHaveBeenCalled();
+    expect(prisma.aiProviderDailyUsage.upsert).not.toHaveBeenCalled();
+    expect(transport.countTokens).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
+    expect(usage).toHaveLength(0);
+  });
+
+  it('returns a safe NOT_SENT diagnostic for invalid capability input without persistence', async () => {
+    const { service, prisma, transport } = setup();
+
+    await expect(service.prepareCapability('course-service', {}, ['ai:metadata:generate'])).resolves.toEqual({
+      status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: 'INVALID_INPUT',
+    });
+
+    expect(prisma.aiProviderRequest.create).not.toHaveBeenCalled();
+    expect(prisma.aiProviderAttempt.create).not.toHaveBeenCalled();
+    expect(transport.countTokens).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
+  });
+
+  it('does not assign fresh dispatch certainty when the request identity already exists', async () => {
+    const { service, requests, transport } = setup();
+    const body = request();
+    const provenance = { ...body.provenance };
+    delete (provenance as Record<string, unknown>).traceId;
+    const payloadHash = serviceBodyHash({ purpose: body.purpose, resource: body.resource ?? null, provenance,
+      inputHash: body.inputHash, inputSchema: body.inputSchema, dataPolicy: body.dataPolicy, consent: body.consent,
+      input: body.input, options: body.options });
+    requests.push({ id: randomUUID(), callerService: 'course-service', requestId: body.requestId, inputHash: payloadHash,
+      capability: body.purpose, status: 'UNKNOWN', attempts: [] });
+
+    await expect(service.prepareCapability('course-service', body, ['ai:metadata:generate'])).resolves.toEqual({
+      status: 'REJECTED', code: 'REQUEST_EXISTS',
+    });
+    const changedInput = { ...(body.input as Record<string, unknown>), prompt: 'different prompt' };
+    await expect(service.prepareCapability('course-service', { ...body, input: changedInput,
+      inputHash: serviceBodyHash(changedInput) }, ['ai:metadata:generate'], { runId: randomUUID(), actorId: 'foreign',
+      resource: { kind: 'COURSE', id: body.resource!.id }, requestId: body.requestId, mode: 'CHECK' })).resolves.toEqual({
+      status: 'REJECTED', code: 'REQUEST_EXISTS',
+    });
+    expect(transport.countTokens).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
+  });
+
+  it('prepares actorless GENERAL Companion only after matching persisted turn ownership', async () => {
+    const { service, prisma, transport } = setup();
+    const requestId = randomUUID();
+    const turnId = randomUUID();
+    const conversationId = randomUUID();
+    const input = { approvedProfile: { id: 'companion.default', version: 'profile-v1' }, query: 'Explain this topic',
+      messages: [], passages: [], retrievalReason: 'NO_MATCH' as const };
+    const body = { ...request(requestId), purpose: 'companion-text' as const, resource: { kind: 'COMPANION_TURN' as const, id: turnId },
+      provenance: { source: 'SYSTEM' as const, requestId, conversationId, turnId }, inputSchema: 'companion.generation.v1',
+      input, inputHash: serviceBodyHash(input) };
+    prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'learner-1', conversationId,
+      conversation: { ownerId: 'learner-1' } });
+
+    await expect(service.prepareCapability('ai-service', body, ['ai:companion:use'])).resolves.toMatchObject({
+      status: 'PREPARED', dispatchCertainty: 'NOT_SENT', requestId, purpose: 'companion-text', resource: body.resource,
+    });
+
+    expect(prisma.learningCompanionTurn.findUnique).toHaveBeenCalledOnce();
+    expect(prisma.aiProviderRequest.create).not.toHaveBeenCalled();
+    expect(prisma.aiProviderAttempt.create).not.toHaveBeenCalled();
+    expect(transport.countTokens).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
+  });
+
+  it('binds a derived Companion capability request to the manifest turn owner and admission identity', async () => {
+    const actorId = 'learner-1';
+    const conversationId = randomUUID();
+    const conversationRequestId = randomUUID();
+    const turnId = randomUUID();
+    const turnRequestId = randomUUID();
+    const capabilityRequestId = deriveCompanionCapabilityRequestId(actorId, turnId);
+    const manifest = { version: 1 as const, runId: randomUUID(), actorId, mode: 'CHECK' as const,
+      requestIds: { conversationCreate: conversationRequestId, companion: [turnRequestId, randomUUID()] as [string, string], operator: randomUUID() },
+      resources: { conversationId },
+      limits: { maxPhysicalCalls: 6, maxOperatorCalls: 1 as const, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 as const } };
+    const runtime: AiQualificationRuntimeConfig = { manifest, mode: 'CHECK',
+      budget: new QualificationCallBudget(manifest.limits) };
+    const { service, prisma, transport } = setup({}, runtime.budget, runtime);
+    const input = { approvedProfile: { id: 'companion.default', version: 'profile-v1' }, query: 'Explain this topic',
+      messages: [], passages: [], retrievalReason: 'NO_MATCH' as const };
+    const body = { ...request(capabilityRequestId), purpose: 'companion-text' as const,
+      resource: { kind: 'COMPANION_TURN' as const, id: turnId, revision: 1 },
+      provenance: { source: 'SYSTEM' as const, requestId: capabilityRequestId, conversationId, turnId },
+      inputSchema: 'companion.generation.v1', input, inputHash: serviceBodyHash(input) };
+    prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: actorId, requestId: turnRequestId, revision: 1, conversationId,
+      conversation: { ownerId: actorId, requestId: conversationRequestId } });
+
+    await expect(service.prepareCapability('ai-service', body, ['ai:companion:use'], { runId: manifest.runId, actorId,
+      resource: body.resource, requestId: capabilityRequestId, mode: 'CHECK' })).resolves.toMatchObject({
+      status: 'PREPARED', requestId: capabilityRequestId,
+    });
+    runtime.manifest.resources = { conversationId, turnIds: [randomUUID(), randomUUID()] };
+    await expect(service.prepareCapability('ai-service', body, ['ai:companion:use'], { runId: manifest.runId, actorId,
+      resource: body.resource, requestId: capabilityRequestId, mode: 'CHECK' })).resolves.toEqual({
+      status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: 'FORBIDDEN',
+    });
+    runtime.manifest.resources = { conversationId };
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    await expect(service.prepareCapability('ai-service', body, ['ai:companion:use'], { runId: manifest.runId, actorId,
+      resource: body.resource, requestId: capabilityRequestId, mode: 'CHECK' })).resolves.toEqual({
+      status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: 'FORBIDDEN',
+    });
+    delete runtime.manifest.scope;
+    prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: actorId, requestId: turnRequestId, revision: 2, conversationId,
+      conversation: { ownerId: actorId, requestId: conversationRequestId } });
+    await expect(service.prepareCapability('ai-service', body, ['ai:companion:use'], { runId: manifest.runId, actorId,
+      resource: body.resource, requestId: capabilityRequestId, mode: 'CHECK' })).resolves.toEqual({
+      status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: 'FORBIDDEN',
+    });
+    await expect(service.submitCapability('ai-service', body, ['ai:companion:use'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(prisma.aiProviderRequest.create).not.toHaveBeenCalled();
+    expect(transport.countTokens).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
+  });
+
+  it('rejects stale Operator revision before qualification preparation writes', async () => {
+    const actorId = 'learner-1';
+    const taskId = randomUUID();
+    const admissionRequestId = randomUUID();
+    const requestId = deriveOperatorCapabilityRequestId(taskId, 1);
+    const manifest = { version: 1 as const, runId: randomUUID(), actorId, mode: 'CHECK' as const,
+      requestIds: { conversationCreate: randomUUID(), companion: [randomUUID(), randomUUID()] as [string, string], operator: admissionRequestId },
+      resources: { conversationId: randomUUID(), turnIds: [randomUUID(), randomUUID()] },
+      limits: { maxPhysicalCalls: 6, maxOperatorCalls: 1 as const, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 as const } };
+    const runtime: AiQualificationRuntimeConfig = { manifest, mode: 'CHECK', budget: new QualificationCallBudget(manifest.limits) };
+    const { service, prisma, transport } = setup({}, runtime.budget, runtime);
+    const base = request(requestId);
+    const body = { ...base, purpose: 'operator-decision' as const, resource: { kind: 'OPERATOR_TASK' as const, id: taskId, revision: 1 },
+      provenance: { source: 'SYSTEM' as const, requestId, taskId, actorId } };
+    prisma.learningOperatorTask.findUnique.mockResolvedValue({ ownerId: actorId, requestId: admissionRequestId, taskRevision: 2,
+      decisionCount: 0, checkpoint: null });
+
+    await expect(service.prepareCapability('ai-service', body, ['ai:operator:use'], { runId: manifest.runId, actorId,
+      resource: body.resource, requestId, mode: 'CHECK' })).resolves.toEqual({
+      status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: 'FORBIDDEN',
+    });
+    prisma.learningOperatorTask.findUnique.mockResolvedValue({ ownerId: actorId, requestId: admissionRequestId, taskRevision: 1,
+      decisionCount: 0, checkpoint: null });
+    const actorless = { ...body, provenance: { ...body.provenance, actorId: undefined } };
+    await expect(service.prepareCapability('ai-service', actorless, ['ai:operator:use'], { runId: manifest.runId, actorId,
+      resource: body.resource, requestId, mode: 'CHECK' })).resolves.toEqual({
+      status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: 'FORBIDDEN',
+    });
+    await expect(service.prepareCapability('ai-service', body, ['ai:operator:use'], { runId: manifest.runId, actorId,
+      resource: body.resource, requestId, mode: 'CHECK' })).resolves.toMatchObject({ status: 'PREPARED', requestId });
+    runtime.manifest.resources = { ...manifest.resources, taskId: randomUUID() };
+    await expect(service.prepareCapability('ai-service', body, ['ai:operator:use'], { runId: manifest.runId, actorId,
+      resource: body.resource, requestId, mode: 'CHECK' })).resolves.toEqual({
+      status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: 'FORBIDDEN',
+    });
+    expect(prisma.aiProviderRequest.create).not.toHaveBeenCalled();
+    expect(prisma.aiProviderAttempt.create).not.toHaveBeenCalled();
+    expect(transport.countTokens).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
+  });
+
+  it('checks transport readiness and the reserved phase before each dispatch marker', async () => {
+    const budget = new QualificationCallBudget({ maxPhysicalCalls: 6, maxOperatorCalls: 1,
+      maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 });
+    const { service, transport, prisma } = setup({}, budget);
+    const body = companionReadRequest();
+    prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'learner-1', conversationId: body.provenance.conversationId,
+      conversation: { ownerId: 'learner-1' } });
+    const order: string[] = [];
+    const readiness = vi.spyOn(transport, 'assertReady').mockImplementation((_profile, _body, phase) => { order.push(`ready:${phase}`); });
+    const assertReserved = budget.assertReserved.bind(budget);
+    const reserved = vi.spyOn(budget, 'assertReserved').mockImplementation((request, phase) => {
+      order.push(`reserved:${phase}`); assertReserved(request, phase);
+    });
+    const markDispatched = (service as any).markDispatched.bind(service);
+    const mark = vi.spyOn(service as any, 'markDispatched').mockImplementation(async (...args: any[]) => {
+      order.push(`mark:${args[1].phase}`); await markDispatched(...args);
+    });
+
+    await service.submitCapability('ai-service', body, ['ai:companion:use']);
+
+    expect(order).toEqual(['ready:COUNT_TOKENS', 'reserved:COUNT_TOKENS', 'mark:COUNT_TOKENS',
+      'ready:GENERATE', 'reserved:GENERATE', 'mark:GENERATE']);
+    expect(readiness).toHaveBeenCalledTimes(2);
+    expect(reserved).toHaveBeenCalledTimes(2);
+    expect(mark).toHaveBeenCalledTimes(2);
+  });
+
+  it('blocks another provider decision on a Tranche A resource before count dispatch', async () => {
+    const budget = new QualificationCallBudget({ maxPhysicalCalls: 6, maxOperatorCalls: 1,
+      maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 });
+    const { service, transport, prisma } = setup({}, budget);
+    const first = companionReadRequest();
+    const turnId = first.resource!.id;
+    const conversationId = first.provenance.conversationId!;
+    prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'learner-1', conversationId,
+      conversation: { ownerId: 'learner-1' } });
+    const nextRead = companionReadRequest();
+    const second = { ...nextRead, resource: { kind: 'COMPANION_TURN' as const, id: turnId, revision: 2 },
+      provenance: { ...nextRead.provenance, conversationId, turnId } };
+
+    await expect(service.submitCapability('ai-service', first, ['ai:companion:use']))
+      .resolves.toMatchObject({ status: 'SETTLED' });
+    await expect(service.submitCapability('ai-service', second, ['ai:companion:use']))
+      .resolves.toMatchObject({ status: 'FAILED', reason: 'QUOTA_EXCEEDED' });
+
+    expect(transport.countTokens).toHaveBeenCalledTimes(1);
+    expect(transport.generate).toHaveBeenCalledTimes(1);
+    expect(budget.physicalCalls).toBe(2);
+  });
+
+  it('releases a prewire count reservation when attempt creation fails', async () => {
+    const budget = new QualificationCallBudget({ maxPhysicalCalls: 6, maxOperatorCalls: 6,
+      maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 3 });
+    const { service, transport, prisma } = setup({}, budget);
+    const failed = companionReadRequest();
+    const conversationId = failed.provenance.conversationId!;
+    prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'learner-1', conversationId,
+      conversation: { ownerId: 'learner-1' } });
+    prisma.aiProviderAttempt.create.mockRejectedValueOnce(new Error('synthetic attempt write failure'));
+
+    await expect(service.submitCapability('ai-service', failed, ['ai:companion:use'])).rejects.toThrow();
+    const next = companionReadRequest();
+    const nextRequest = { ...next, resource: { ...next.resource!, id: failed.resource!.id },
+      provenance: { ...next.provenance, conversationId, turnId: failed.resource!.id } };
+    await expect(service.submitCapability('ai-service', nextRequest, ['ai:companion:use']))
+      .resolves.toMatchObject({ status: 'SETTLED' });
+
+    expect(transport.countTokens).toHaveBeenCalledOnce();
+    expect(transport.generate).toHaveBeenCalledOnce();
+    expect(budget.physicalCalls).toBe(2);
+  });
 
   it('pins a routing snapshot and rejects changed routing requirements before replay or dispatch', async () => {
     const { service, profiles, requests, transport, prisma, quota } = setup();
@@ -317,7 +622,8 @@ describe('central AI capability requests', () => {
     try {
       const body = { ...companionReadRequest(), routingRequirements: { version: 1, mode: 'SINGLE_STEP', sourceCount: 0,
         requiresSynthesis: false, unresolvedReferent: false, reasoning: 'STANDARD' }, routingQualificationV1: { version: 1, runId } };
-      prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'learner-1', conversationId: body.provenance.conversationId,
+      prisma.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: 'learner-1', revision: body.resource?.revision,
+        conversationId: body.provenance.conversationId,
         conversation: { ownerId: 'learner-1' } });
       prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint:
         routingCheckpoint([{ projectId: 'project-a', quotaBucketId: 'verified-lite' }]) });
@@ -362,16 +668,22 @@ describe('central AI capability requests', () => {
   });
 
   it('dispatches one counted request and one generation, then replays the durable result without dispatching again', async () => {
-    const { service, transport, attempts } = setup();
+    const { service, prisma, profiles, transport, attempts } = setup();
     const body = request();
 
     const first = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const authorityReads = prisma.aiRuntimeAuthority.findUnique.mock.calls.length;
+    const profileReads = profiles.getCapabilityCandidates.mock.calls.length;
+    prisma.aiRuntimeAuthority.findUnique.mockImplementationOnce(async () => { throw new Error('current authority unavailable'); });
+    profiles.getCapabilityCandidates.mockImplementationOnce(() => { throw new Error('current registry unavailable'); });
     const replay = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
 
     expect(first).toMatchObject({ requestId: body.requestId, status: 'SETTLED', usage: { inputTokens: 5, outputTokens: 3 }, result: { text: '{"title":"Intro"}', providerCalls: 1 } });
     expect(first.harness).toMatchObject({ runId: expect.any(String), requestId: body.requestId, phase: 'PROVIDER',
       state: 'COMPLETED', availability: 'AVAILABLE', dispatchCertainty: 'SENT', resultStatus: 'ANSWER' });
     expect(replay).toEqual(first);
+    expect(prisma.aiRuntimeAuthority.findUnique).toHaveBeenCalledTimes(authorityReads);
+    expect(profiles.getCapabilityCandidates).toHaveBeenCalledTimes(profileReads);
     expect(transport.countTokens).toHaveBeenCalledTimes(1);
     expect(transport.generate).toHaveBeenCalledTimes(1);
     expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'SETTLED'], ['GENERATE', 'SETTLED']]);
@@ -732,6 +1044,35 @@ describe('central AI capability requests', () => {
     expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'SETTLED'], ['GENERATE', 'UNKNOWN']]);
   });
 
+  it('retries a closed result-write transaction after provider settlement without redispatching', async () => {
+    const { service, prisma, requests, attempts, usage, transport } = setup();
+    const persistRequestUpdate = prisma.aiProviderRequest.updateMany.getMockImplementation()!;
+    let resultWriteAttempts = 0;
+    prisma.aiProviderRequest.updateMany.mockImplementation(async (args: any) => {
+      if (args.data.status === 'SETTLED' && ++resultWriteAttempts === 1) {
+        throw Object.assign(new Error('Transaction already closed'), { code: 'P2028' });
+      }
+      return persistRequestUpdate(args);
+    });
+    const body = request();
+
+    const first = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const replay = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    const generation = attempts.find(attempt => attempt.phase === 'GENERATE')!;
+
+    expect(first).toMatchObject({ status: 'SETTLED', result: { text: '{"title":"Intro"}' },
+      harness: { dispatchCertainty: 'SENT', resultStatus: 'ANSWER' } });
+    expect(replay).toEqual(first);
+    expect(requests[0]).toMatchObject({ status: 'SETTLED', result: { payload: { text: '{"title":"Intro"}', providerCalls: 1 } } });
+    expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState]))
+      .toEqual([['COUNT_TOKENS', 'SETTLED'], ['GENERATE', 'SETTLED']]);
+    expect(usage.length).toBeGreaterThan(0);
+    expect(usage.every(row => row.reservedUsdMicros === 0n && row.actualUsdMicros === generation.observedUsdMicros)).toBe(true);
+    expect(transport.countTokens).toHaveBeenCalledOnce();
+    expect(transport.generate).toHaveBeenCalledOnce();
+    expect(resultWriteAttempts).toBe(2);
+  });
+
   it('shares one provider deadline and reserves settlement time inside the caller deadline', async () => {
     const { service, transport } = setup();
     const body = { ...request(), deadlineAt: new Date(Date.now() + 60_000).toISOString() };
@@ -848,8 +1189,8 @@ describe('central AI capability requests', () => {
     expect(transport.generate).toHaveBeenCalledOnce();
   });
 
-  it.each(['COUNT_TOKENS', 'GENERATE'] as const)('records NOT_SENT if the %s dispatch marker fails before transport invocation', async phase => {
-    const { service, attempts, prisma, transport, usage } = setup();
+  it.each(['COUNT_TOKENS', 'GENERATE'] as const)('records NOT_SENT if the %s dispatch marker fails before wire dispatch', async phase => {
+    const { service, attempts, prisma, transport, usage, wire } = setup();
     const updateMany = prisma.aiProviderAttempt.updateMany.getMockImplementation()!;
     prisma.aiProviderAttempt.updateMany.mockImplementation(async (args: any) => {
       const attempt = attempts.find((value: any) => value.id === args.where.id);
@@ -870,12 +1211,12 @@ describe('central AI capability requests', () => {
     expect(projection.generateDispatchState).toBe(phase === 'GENERATE' ? 'NOT_SENT' : 'NOT_SENT');
     if (phase === 'COUNT_TOKENS') {
       expect(result.harness?.dispatchCertainty).toBe('NOT_SENT');
-      expect(transport.countTokens).not.toHaveBeenCalled();
-      expect(transport.generate).not.toHaveBeenCalled();
+      expect(wire.countTokens).not.toHaveBeenCalled();
+      expect(wire.generate).not.toHaveBeenCalled();
     } else {
       expect(projection.dispatchCertainty).toBe('SENT');
-      expect(transport.countTokens).toHaveBeenCalledOnce();
-      expect(transport.generate).not.toHaveBeenCalled();
+      expect(wire.countTokens).toHaveBeenCalledOnce();
+      expect(wire.generate).not.toHaveBeenCalled();
       expect(usage.every(row => row.reservedUsdMicros === 0n)).toBe(true);
     }
   });
@@ -895,10 +1236,16 @@ describe('central AI capability requests', () => {
   it.each(['COUNT_TOKENS', 'GENERATE'] as const)('keeps safe provider schema paths in internal diagnostics only (%s)', async phase => {
     const safePath = 'tools[0].functionDeclarations[0].parameters.properties.calls';
     const failure = async () => { throw new GeminiProviderError(phase, 400, undefined, 'BAD_REQUEST', 'INVALID_ARGUMENT', [safePath], 'SCHEMA_FIELD_SEMANTICS'); };
-    const { service, attempts, transport } = setup(phase === 'COUNT_TOKENS' ? { countTokens: failure } : { generate: failure });
+    const { service, attempts, transport, requests, usage } = setup(phase === 'COUNT_TOKENS' ? { countTokens: failure } : { generate: failure });
     const body = request();
     const result = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
     const projection = await service.getUsageProjection('course-service', body.requestId);
+
+    expect(await service.submitCapability('course-service', body, ['ai:metadata:generate'])).toEqual(result);
+    expect(requests).toHaveLength(1);
+    expect(transport.countTokens).toHaveBeenCalledOnce();
+    if (phase === 'GENERATE') expect(usage.some(row => row.reservedUsdMicros > 0n)).toBe(true);
+    expect(usage.every(row => row.actualUsdMicros === 0n)).toBe(true);
 
     expect(result.status).toBe('FAILED');
     expect(result.harness?.dispatchCertainty).toBe('SENT');
@@ -934,6 +1281,43 @@ describe('central AI capability requests', () => {
     expect(body.generationConfig.thinkingConfig).not.toHaveProperty('thinkingBudget');
     expect(declarations.every((declaration: any) => declaration.parameters && !declaration.parametersJsonSchema)).toBe(true);
     expect(Buffer.byteLength(prepared.generationBody)).toBeLessThanOrEqual(profile('synthetic-project').maxPromptBytes);
+  });
+
+  it.each([
+    { name: 'ask_user', args: { question: 'Ban muon hoc SQL cho cong viec nao?' },
+      decision: { kind: 'ask', question: 'Ban muon hoc SQL cho cong viec nao?' } },
+    { name: 'present_candidate', args: { candidateId: 'fresh-candidate', reasonClaims: [{ text: 'Fits SQL', sourceRefs: ['ref-sql'] }] },
+      decision: { kind: 'present', candidateId: 'fresh-candidate', reasonClaims: [{ text: 'Fits SQL', sourceRefs: ['ref-sql'] }] } },
+  ])('composes Operator $name through the registry, capability journal and decision adapter offline', async ({ name, args, decision }) => {
+    const { profiles, prisma, quota, requests, attempts } = setup();
+    const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith(':countTokens') ? { totalTokens: 5 } : {
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: { name, args } }] } }],
+      usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 3, totalTokenCount: 8 },
+    }));
+    const transport = new GeminiProviderTransport(fetcher as unknown as typeof fetchBounded);
+    const service = new AiCapabilityService(prisma, profiles as any, quota as any, transport);
+    const registry = new AiProviderRegistry();
+    profiles.prepare.mockImplementation(registry.prepare.bind(registry));
+    profiles.extract.mockImplementation(registry.extract.bind(registry));
+    const taskId = randomUUID();
+    const requestId = randomUUID();
+    const selected = profile('project-test');
+    const result = await new AiDecisionProvider(service).decide({ actorId: 'operator-owner-1', reviewedGoal: 'Learn SQL',
+      checkpoint: { currentProposal: { candidateId: 'fresh-candidate' } }, toolSchemas: [{ name }], sourceRefs: [],
+      policyVersion: selected.policyVersion, requestId, taskId, taskRevision: 1,
+      profileVersion: selected.profileVersion, termsVersion: selected.termsVersion });
+
+    expect(result.decision).toEqual(decision);
+    expect((await service.getCapabilityRequest('ai-service', 'operator-decision', requestId, ['ai:operator:use'])).result?.decision)
+      .toEqual(decision);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ requestId, status: 'SETTLED', projectId: 'project-test' });
+    expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([
+      ['COUNT_TOKENS', 'SETTLED'], ['GENERATE', 'SETTLED'],
+    ]);
+    expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname.split(':')[1])).toEqual(['countTokens', 'generateContent']);
+    expect(JSON.parse(profiles.prepare.mock.results[0].value.generationBody).tools[0].functionDeclarations)
+      .toEqual([expect.objectContaining({ name, parameters: expect.any(Object) })]);
   });
 
   it('persists only allowlisted Google status and serialized request-shape metadata for provider failures', async () => {
@@ -1075,6 +1459,36 @@ describe('central AI capability requests', () => {
     expect(attempts).toHaveLength(0);
     expect(transport.countTokens).not.toHaveBeenCalled();
   });
+
+  it.each(['companion.generation.v1', 'companion.read.v1'] as const)(
+    'rejects a MY_ROADMAP-derived passage under GENERAL before provider dispatch (%s)', async (inputSchema) => {
+      const { service } = setup();
+      const ref = { kind: 'MY_ROADMAP', id: randomUUID() };
+      const passage = { refId: randomUUID(), target: { kind: 'CONTEXT', ref, fingerprint: 'a'.repeat(64) },
+        locator: 'my_roadmap.summary', text: 'Private roadmap details', contentHash: 'b'.repeat(64),
+        retrievedAt: new Date().toISOString(), access: 'PUBLIC', providerUseEligible: true };
+      let body: AiCapabilityRequest;
+      if (inputSchema === 'companion.read.v1') {
+        const read = companionReadRequest();
+        const input = structuredClone(read.input) as any;
+        input.generation.passages = [passage];
+        input.generation.retrievalReason = 'MATCH';
+        input.observations = [];
+        body = { ...read, resource: { kind: 'COMPANION_TURN', id: 'turn-1' },
+          provenance: { ...read.provenance, actorId: 'operator-owner-1', conversationId: 'conversation-1', turnId: 'turn-1' },
+          dataPolicy: 'GENERAL', input, inputHash: serviceBodyHash(input) };
+      } else {
+        const input = { approvedProfile: { id: 'companion.default', version: 'profile-v1' }, query: 'Explain my roadmap',
+          messages: [], passages: [passage], retrievalReason: 'MATCH' as const };
+        const requestId = randomUUID();
+        body = { ...request(), requestId, purpose: 'companion-text', resource: { kind: 'COMPANION_TURN', id: 'turn-1' },
+          provenance: { source: 'SYSTEM', requestId, actorId: 'operator-owner-1', conversationId: 'conversation-1', turnId: 'turn-1' }, inputSchema, dataPolicy: 'GENERAL', input,
+          inputHash: serviceBodyHash(input) };
+      }
+
+      expect(() => (service as any).assertDataPolicy('ai-service', body))
+        .toThrow(expect.objectContaining({ code: 'FORBIDDEN' }));
+    });
 
   it('admits owner-scoped READ only for the actor-bound Companion projection and schema', async () => {
     const { service, prisma, requests, attempts, transport } = setup();
@@ -1323,5 +1737,412 @@ describe('central AI capability requests', () => {
     const result = await service.submitCapability('course-service', request(), ['ai:metadata:generate']);
     expect(result).toMatchObject({ status: 'FAILED', reason: 'UNAVAILABLE' });
     expect(transport.countTokens).not.toHaveBeenCalled();
+  });
+
+  it('produces exact arm-isolated countTokensBody and generationBody hashes for B0, P, Q, and PQ and remains inert without qualification runtime', async () => {
+    const registry = new AiProviderRegistry();
+    const actorId = 'nexedu-canonical-student-free';
+    const taskId = randomUUID();
+    const baseProfile = {
+      capability: 'operator-decision' as const, enabled: true, configured: true, provider: 'gemini' as const,
+      model: 'gemini-3.5-flash-lite', projectId: 'project-test', apiKey: 'test-key', routeVersion: 'route-v1',
+      profileVersion: 'part2-gemini-free-v1', termsVersion: 'terms-v1', policyVersion: 'policy-v1',
+      requiredScope: 'ai:operator:use', timeoutMs: 30_000, maxPromptBytes: 48_000, maxSchemaBytes: 16_000,
+      maxInputTokens: 1_000_000, maxOutputTokens: 2_000, freeTier: true,
+      limits: { rpm: 10, tpm: 100_000, rpd: 100 },
+      pricing: { version: 'gemini-free-tier-v1', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n, requestMicros: 0n,
+        actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n, globalDailyUsdMicros: 1_000_000n },
+      disclosure: 'Public catalog disclosure',
+    };
+    const observations = [
+      { name: 'read_skill', args: { roadmapId: 'roadmap.python', page: 1 }, observation: { status: 'data', data: { id: 'roadmap.python', title: 'Python' }, sourceRefs: ['ROADMAP:roadmap.python'] } },
+      { name: 'read_skill', args: { roadmapId: 'roadmap.sql', page: 1 }, observation: { status: 'data', data: { id: 'roadmap.sql', title: 'SQL' }, sourceRefs: ['ROADMAP:roadmap.sql'] } },
+    ];
+    const skills = [
+      { roadmapId: 'roadmap.graphql', title: 'GraphQL', scopeRead: true, facts: { id: 'roadmap.graphql', title: 'GraphQL' }, sourceRefs: ['ROADMAP:roadmap.graphql'] },
+      { roadmapId: 'roadmap.python', title: 'Python', scopeRead: true, facts: { id: 'roadmap.python', title: 'Python' }, sourceRefs: ['ROADMAP:roadmap.python'] },
+      { roadmapId: 'roadmap.sql', title: 'SQL', scopeRead: true, facts: { id: 'roadmap.sql', title: 'SQL' }, sourceRefs: ['ROADMAP:roadmap.sql'] },
+    ];
+
+    const runPrepare = async (arm?: 'B0' | 'P' | 'Q' | 'PQ') => {
+      const store = memoryPrisma();
+      const operatorReqId = randomUUID();
+      store.prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: null });
+      store.prisma.learningOperatorUsageAttempt = { count: vi.fn(async () => 0) };
+      store.prisma.learningOperatorTask.findUnique.mockResolvedValue({
+        id: taskId, ownerId: actorId, kind: 'GOAL_TO_SKILLS', taskRevision: 1, decisionCount: 0, status: 'RUNNING',
+        requestId: operatorReqId, checkpoint: {},
+      });
+      const includeSkills = arm === undefined || arm === 'P' || arm === 'PQ';
+      const reqId = deriveOperatorCapabilityRequestId(taskId, 1);
+      const input = {
+        reviewedGoal: 'SQL Python GraphQL. Tạo từ đúng một Skill; tôi chọn SQL, không chọn thay tôi.',
+        checkpoint: { observations, conversation: [], ...(includeSkills ? { skills } : {}) },
+        toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }, { name: 'ask_user' }],
+        sourceRefs: ['ROADMAP:roadmap.graphql', 'ROADMAP:roadmap.python', 'ROADMAP:roadmap.sql'],
+        policyVersion: 'policy-v1',
+      };
+      const rawRequest = {
+        requestId: reqId, purpose: 'operator-decision' as const,
+        resource: { kind: 'OPERATOR_TASK' as const, id: taskId, revision: 1 },
+        provenance: { source: 'SYSTEM' as const, requestId: reqId, actorId, taskId, traceId: `trace-${arm ?? 'prod'}` },
+        inputHash: serviceBodyHash(input), inputSchema: 'operator.decision.v1' as const,
+        dataPolicy: 'GENERAL' as const,
+        consent: { accepted: true, profileVersion: 'part2-gemini-free-v1', termsVersion: 'terms-v1' },
+        input,
+        options: { maxOutputTokens: 2_000 },
+        deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const preparedBodies: Array<{ countTokensBody: string; generationBody: string; maxOutputTokens: number }> = [];
+      const profiles = {
+        getCapabilityProfile: vi.fn(() => baseProfile),
+        getCapabilityCandidates: vi.fn(() => [baseProfile]),
+        prepare: vi.fn((req: AiCapabilityRequest, prof: any, opts?: any) => {
+          const out = registry.prepare(req, prof, opts);
+          preparedBodies.push(out);
+          return out;
+        }),
+      };
+      const quota = { isAvailable: vi.fn(async () => true), selectProjectIndex: vi.fn(async () => 0),
+        inspectCapacity: vi.fn(async () => ({ available: true as const })) };
+      const transport = { assertReady: vi.fn() };
+      const runtime = arm ? {
+        mode: 'CHECK' as const,
+        manifest: {
+          version: 1 as const, runId: randomUUID(), actorId, mode: 'CHECK' as const, scope: 'OPERATOR_ONLY' as const,
+          qualificationArm: arm, maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000,
+          usdAccountingBasis: 'ALL_PHASES' as const, freeTierOnly: true, noRetry: true, wpR4Study: true,
+          expiresAt: new Date(Date.now() + 45 * 60_000).toISOString(),
+          requestIds: { conversationCreate: randomUUID(), companion: [randomUUID(), randomUUID()] as [string, string], operator: operatorReqId },
+          limits: { maxPhysicalCalls: 4, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+        } as any,
+        budget: new QualificationCallBudget({ maxPhysicalCalls: 4, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1,
+          maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000 }, false),
+      } : undefined;
+      const service = new AiCapabilityService(store.prisma, profiles as any, quota as any, transport as any, () => Date.now(),
+        runtime?.budget, runtime);
+      const prep = await service.prepareCapability('ai-service', rawRequest, ['ai:operator:use'], runtime ? {
+        runId: runtime.manifest.runId, actorId, resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 }, requestId: reqId, mode: 'CHECK',
+      } : undefined);
+      return { prep, body: preparedBodies[0]!, inputHash: rawRequest.inputHash };
+    };
+
+    const prod = await runPrepare(undefined);
+    const b0 = await runPrepare('B0');
+    const p = await runPrepare('P');
+    const q = await runPrepare('Q');
+    const pq = await runPrepare('PQ');
+
+    const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
+    for (const entry of [b0, p, q, pq]) {
+      expect(entry.prep).toMatchObject({ status: 'PREPARED' });
+      expect((entry.prep as any).requestHashes).toEqual({
+        countTokens: sha(entry.body.countTokensBody),
+        generation: sha(entry.body.generationBody),
+      });
+      expect(entry.body.maxOutputTokens).toBe(1_000);
+      expect(JSON.parse(entry.body.generationBody).generationConfig.maxOutputTokens).toBe(1_000);
+      expect(JSON.parse(entry.body.countTokensBody).generateContentRequest.generationConfig.maxOutputTokens).toBe(1_000);
+    }
+
+    // Outside qualification runtime, full policy output cap (2000) and default B0 (pre-Q) prompt are active.
+    expect(prod.prep.status).toBe('PREPARED');
+    expect(prod.body.maxOutputTokens).toBe(2_000);
+    expect(JSON.parse(prod.body.generationBody).systemInstruction.parts[0].text)
+      .toBe(JSON.parse(b0.body.generationBody).systemInstruction.parts[0].text);
+    expect(JSON.parse(prod.body.generationBody).systemInstruction.parts[0].text)
+      .not.toBe(JSON.parse(pq.body.generationBody).systemInstruction.parts[0].text);
+
+    // Payload inputHash matches declared P treatment boundary cleanly.
+    expect(b0.inputHash).toBe(q.inputHash);
+    expect(p.inputHash).toBe(pq.inputHash);
+    expect(b0.inputHash).not.toBe(p.inputHash);
+
+    // Every arm pair differs in both countTokensBody and generationBody hashes.
+    const hashes = new Set([b0, p, q, pq].map(x => `${sha(x.body.countTokensBody)}:${sha(x.body.generationBody)}`));
+    expect(hashes.size).toBe(4);
+
+    // Compare serialized fields: B0 vs Q differ ONLY by systemInstruction; B0 vs P differ ONLY by checkpoint.skills.
+    const parseBodies = (x: typeof b0) => ({
+      ct: JSON.parse(x.body.countTokensBody).generateContentRequest,
+      gen: JSON.parse(x.body.generationBody),
+    });
+    const [b0p, pp, qp, pqp] = [b0, p, q, pq].map(parseBodies);
+    expect(b0p.gen.contents).toEqual(qp.gen.contents);
+    expect(b0p.ct.contents).toEqual(qp.ct.contents);
+    expect(b0p.gen.systemInstruction).not.toEqual(qp.gen.systemInstruction);
+    expect(pp.gen.contents).toEqual(pqp.gen.contents);
+    expect(pp.ct.contents).toEqual(pqp.ct.contents);
+    expect(b0p.gen.systemInstruction).toEqual(pp.gen.systemInstruction);
+    expect(qp.gen.systemInstruction).toEqual(pqp.gen.systemInstruction);
+    expect(JSON.parse(b0p.gen.contents[0].parts[0].text).checkpoint.skills).toBeUndefined();
+    expect(JSON.parse(pp.gen.contents[0].parts[0].text).checkpoint.skills).toHaveLength(3);
+  });
+
+  it('enforces WP-R4 per-decision 5k/1k caps, free-tier zero paid fallback, route pinning, expiry, and COUNT_TOKENS/GENERATE accounting', async () => {
+    const registry = new AiProviderRegistry();
+    const actorId = 'nexedu-canonical-student-free';
+    const taskId = randomUUID();
+    const operatorReqId = randomUUID();
+
+    const makeHarness = (opts: { counted?: number; freeTier?: boolean | 'missing'; requestMicros?: bigint;
+      tokenMicros?: bigint; model?: string; projectId?: string; expired?: boolean } = {}) => {
+      const store = memoryPrisma();
+      store.prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: null });
+      store.prisma.learningOperatorTask.findUnique.mockResolvedValue({
+        id: taskId, ownerId: actorId, kind: 'GOAL_TO_SKILLS', taskRevision: 1, decisionCount: 0, status: 'RUNNING',
+        requestId: operatorReqId, checkpoint: {},
+      });
+      const tokenMicros = opts.tokenMicros ?? 0n;
+      const baseProfile = {
+        capability: 'operator-decision' as const, enabled: true, configured: true, provider: 'gemini' as const,
+        model: opts.model ?? 'gemini-3.5-flash-lite', projectId: opts.projectId ?? 'project-test', apiKey: 'test-key', routeVersion: 'route-v1',
+        profileVersion: 'part2-gemini-free-v1', termsVersion: 'terms-v1', policyVersion: 'policy-v1',
+        requiredScope: 'ai:operator:use', timeoutMs: 30_000, maxPromptBytes: 48_000, maxSchemaBytes: 16_000,
+        maxInputTokens: 1_000_000, maxOutputTokens: 2_000,
+        ...(opts.freeTier === 'missing' ? {} : { freeTier: opts.freeTier ?? true }),
+        limits: { rpm: 10, tpm: 100_000, rpd: 100 },
+        pricing: { version: 'gemini-free-tier-v1', inputMicrosPerMillion: tokenMicros, outputMicrosPerMillion: tokenMicros,
+          requestMicros: opts.requestMicros ?? 0n, actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n,
+          globalDailyUsdMicros: 1_000_000n },
+        disclosure: 'Public catalog disclosure',
+      };
+      const reqId = deriveOperatorCapabilityRequestId(taskId, 1);
+      const input = {
+        reviewedGoal: 'SQL Python GraphQL. Tạo từ đúng một Skill; tôi chọn SQL, không chọn thay tôi.',
+        checkpoint: { observations: [], conversation: [] },
+        toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }, { name: 'ask_user' }],
+        sourceRefs: ['ROADMAP:roadmap.sql'], policyVersion: 'policy-v1',
+      };
+      const rawRequest = {
+        requestId: reqId, purpose: 'operator-decision' as const,
+        resource: { kind: 'OPERATOR_TASK' as const, id: taskId, revision: 1 },
+        provenance: { source: 'SYSTEM' as const, requestId: reqId, actorId, taskId, traceId: 'trace-r4-live' },
+        inputHash: serviceBodyHash(input), inputSchema: 'operator.decision.v1' as const,
+        dataPolicy: 'GENERAL' as const,
+        consent: { accepted: true, profileVersion: 'part2-gemini-free-v1', termsVersion: 'terms-v1' },
+        input, options: { maxOutputTokens: 2_000 }, deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const budget = new QualificationCallBudget({
+        maxPhysicalCalls: 72, maxCountTokensCalls: 36, maxGenerateCalls: 36,
+        maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1,
+        maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000,
+        maxInputTokens: 180_000, maxOutputTokens: 36_000, maxUsdMicros: 1_000_000,
+        noRetry: true, expiresAtMs: Date.now() + (opts.expired ? -1_000 : 45 * 60_000),
+      }, !opts.expired);
+      const runtime: any = {
+        mode: 'LIVE',
+        manifest: {
+          version: 1, runId: randomUUID(), actorId, mode: 'LIVE', scope: 'OPERATOR_ONLY', wpR4Study: true,
+          qualificationArm: 'Q', usdAccountingBasis: 'ALL_PHASES', freeTierOnly: true, noRetry: true,
+          maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000, maxCountTokensCalls: 36, maxGenerateCalls: 36,
+          maxWindowMs: 45 * 60_000, expiresAt: new Date(Date.now() + (opts.expired ? -1_000 : 45 * 60_000)).toISOString(),
+          pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1' },
+          requestIds: { conversationCreate: randomUUID(), companion: [randomUUID(), randomUUID()], operator: operatorReqId },
+          limits: { maxPhysicalCalls: 72, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+          allowance: { id: 'wp-r4-live', maxPhysicalCalls: 72, maxInputTokens: 180_000, maxOutputTokens: 36_000, maxUsdMicros: 1_000_000 },
+        },
+        budget,
+      };
+      const quota = { isAvailable: vi.fn(async () => true), selectProjectIndex: vi.fn(async () => 0),
+        inspectCapacity: vi.fn(async () => ({ available: true as const })),
+        reserveCall: vi.fn(async () => ({ reserved: true })), recordCooldown: vi.fn(async () => {}) };
+      const transport = {
+        assertReady: vi.fn(),
+        countTokens: vi.fn(async () => opts.counted ?? 950),
+        generate: vi.fn(async () => ({ body: { ok: true }, responseHash: 'f'.repeat(64) })),
+      };
+      const profiles = {
+        getCapabilityProfile: vi.fn(() => baseProfile),
+        getCapabilityCandidates: vi.fn(() => [baseProfile]),
+        prepare: vi.fn((req: AiCapabilityRequest, prof: any, qOpts?: any) => registry.prepare(req, prof, qOpts)),
+        extract: vi.fn(() => ({ result: { decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'] } } },
+          usage: { inputTokens: 820, outputTokens: 140 }, responseHash: 'f'.repeat(64) })),
+      };
+      const service = new AiCapabilityService(store.prisma, profiles as any, quota as any, transport as any, () => Date.now(), budget, runtime);
+      return { service, rawRequest, transport, budget, profiles, store };
+    };
+
+    // 1. Fails closed BEFORE GENERATE when countedTokens (5001) > maxDecisionInputTokens (5000).
+    const overIn = makeHarness({ counted: 5_001 });
+    const overInView = await overIn.service.submitCapability('ai-service', overIn.rawRequest, ['ai:operator:use']);
+    expect(overInView).toMatchObject({ status: 'FAILED', reason: 'POLICY_DENIED' });
+    expect(overIn.transport.countTokens).toHaveBeenCalledOnce();
+    expect(overIn.transport.generate).not.toHaveBeenCalled();
+    expect(overIn.budget.physicalCalls).toBe(1);
+    expect((overIn.budget as any).usage.inputTokens).toBe(0);
+
+    // 2. Rejects paid fallback / non-free-tier route and model drift before any physical call.
+    const paidFallback = makeHarness({ freeTier: false });
+    await expect(paidFallback.service.submitCapability('ai-service', paidFallback.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(paidFallback.transport.countTokens).not.toHaveBeenCalled();
+
+    const paidMicros = makeHarness({ requestMicros: 100n });
+    await expect(paidMicros.service.submitCapability('ai-service', paidMicros.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(paidMicros.transport.countTokens).not.toHaveBeenCalled();
+
+    const drifted = makeHarness({ model: 'gemini-3.8-flash' });
+    await expect(drifted.service.submitCapability('ai-service', drifted.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(drifted.transport.countTokens).not.toHaveBeenCalled();
+
+    const projectDrifted = makeHarness({ projectId: 'project-other' });
+    await expect(projectDrifted.service.submitCapability('ai-service', projectDrifted.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(projectDrifted.transport.countTokens).not.toHaveBeenCalled();
+
+    const missingFreeTier = makeHarness({ freeTier: 'missing' });
+    await expect(missingFreeTier.service.submitCapability('ai-service', missingFreeTier.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(missingFreeTier.transport.countTokens).not.toHaveBeenCalled();
+
+    const paidTokenRate = makeHarness({ tokenMicros: 75_000n });
+    await expect(paidTokenRate.service.submitCapability('ai-service', paidTokenRate.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(paidTokenRate.transport.countTokens).not.toHaveBeenCalled();
+
+    // 3. Real AI_POLICY.operator.budget free-tier accounting rate (1000 micros/1M) passes freeTierOnly and enforces 1000 maxOutputTokens.
+    const realPolicyFree = makeHarness({ counted: 950, tokenMicros: 1_000n });
+    const okView = await realPolicyFree.service.submitCapability('ai-service', realPolicyFree.rawRequest, ['ai:operator:use']);
+    expect(okView.status).toBe('SETTLED');
+    expect(JSON.parse(realPolicyFree.transport.generate.mock.calls[0]![1]).generationConfig.maxOutputTokens).toBe(1_000);
+    expect(realPolicyFree.budget.physicalCalls).toBe(2);
+    expect((realPolicyFree.budget as any).countTokensCalls).toBe(1);
+    expect((realPolicyFree.budget as any).generateCalls).toBe(1);
+    expect((realPolicyFree.budget as any).usage.inputTokens).toBe(820);
+    expect((realPolicyFree.budget as any).usage.outputTokens).toBe(140);
+    expect(realPolicyFree.store.attempts.find(a => a.phase === 'COUNT_TOKENS')?.observedUsdMicros).toBe(0n);
+
+    // 4. Multi-project candidate pool filters to pinnedRoute BEFORE consent/round-robin selection.
+    const multiProject = makeHarness({ counted: 950, tokenMicros: 1_000n });
+    const unpinnedProfile = {
+      ...(multiProject.profiles.getCapabilityProfile() as any),
+      projectId: 'project-other',
+      profileVersion: 'other-profile-v9',
+      termsVersion: 'terms-other',
+    };
+    const pinnedProfile = multiProject.profiles.getCapabilityProfile();
+    multiProject.profiles.getCapabilityCandidates.mockReturnValue([unpinnedProfile, pinnedProfile]);
+    const pinnedView = await multiProject.service.submitCapability('ai-service', multiProject.rawRequest, ['ai:operator:use']);
+    expect(pinnedView.status).toBe('SETTLED');
+
+    // 5. Enforces child budget windowDeadlineMs (expiresAtMs) even when manifest.expiresAt is still in the future.
+    const expiredWindow = makeHarness({ counted: 950, tokenMicros: 1_000n });
+    (expiredWindow.budget as any).limits.expiresAtMs = Date.now() - 100;
+    await expect(expiredWindow.service.submitCapability('ai-service', expiredWindow.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(expiredWindow.transport.countTokens).not.toHaveBeenCalled();
+  });
+
+  it('enforces finite non-study LIVE bounds (pinnedRoute, freeTierOnly, expiry, per-generation token caps, ALL_PHASES accounting) without wpR4Study or qualificationArm', async () => {
+    const registry = new AiProviderRegistry();
+    const actorId = 'nexedu-canonical-student-free';
+    const taskId = randomUUID();
+    const operatorReqId = randomUUID();
+
+    const makeNormalHarness = (opts: { freeTier?: boolean; model?: string; projectId?: string;
+      profileVersion?: string; expired?: boolean; counted?: number } = {}) => {
+      const store = memoryPrisma();
+      store.prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: null });
+      store.prisma.learningOperatorTask.findUnique.mockResolvedValue({
+        id: taskId, ownerId: actorId, kind: 'GOAL_TO_SKILLS', taskRevision: 1, decisionCount: 0, status: 'RUNNING',
+        requestId: operatorReqId, checkpoint: {},
+      });
+      const baseProfile = {
+        capability: 'operator-decision' as const, enabled: true, configured: true, provider: 'gemini' as const,
+        model: opts.model ?? 'gemini-3.5-flash-lite', projectId: opts.projectId ?? 'project-test', apiKey: 'test-key', routeVersion: 'route-v1',
+        profileVersion: opts.profileVersion ?? 'part2-gemini-free-v1', termsVersion: 'terms-v1', policyVersion: 'policy-v1',
+        requiredScope: 'ai:operator:use', timeoutMs: 30_000, maxPromptBytes: 48_000, maxSchemaBytes: 16_000,
+        maxInputTokens: 1_000_000, maxOutputTokens: 2_000,
+        freeTier: opts.freeTier ?? true,
+        limits: { rpm: 10, tpm: 100_000, rpd: 100 },
+        pricing: { version: 'gemini-free-tier-v1', inputMicrosPerMillion: 1_000n, outputMicrosPerMillion: 1_000n,
+          requestMicros: 0n, actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n, globalDailyUsdMicros: 1_000_000n },
+        disclosure: 'Public catalog disclosure',
+      };
+      const reqId = deriveOperatorCapabilityRequestId(taskId, 1);
+      const input = {
+        reviewedGoal: 'Learn SQL basics', checkpoint: { observations: [], conversation: [] },
+        toolSchemas: [{ name: 'preview_skills', args: { roadmapIds: 'observed Skill IDs only' } }, { name: 'ask_user' }],
+        sourceRefs: ['ROADMAP:roadmap.sql'], policyVersion: 'policy-v1',
+      };
+      const rawRequest = {
+        requestId: reqId, purpose: 'operator-decision' as const,
+        resource: { kind: 'OPERATOR_TASK' as const, id: taskId, revision: 1 },
+        provenance: { source: 'SYSTEM' as const, requestId: reqId, actorId, taskId, traceId: 'trace-normal-live' },
+        inputHash: serviceBodyHash(input), inputSchema: 'operator.decision.v1' as const, dataPolicy: 'GENERAL' as const,
+        consent: { accepted: true, profileVersion: baseProfile.profileVersion, termsVersion: 'terms-v1' },
+        input, options: { maxOutputTokens: 2_000 }, deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const expiresAt = new Date(Date.now() + (opts.expired ? -1_000 : 45 * 60_000)).toISOString();
+      const budget = new QualificationCallBudget({
+        maxPhysicalCalls: 4, maxCountTokensCalls: 2, maxGenerateCalls: 2,
+        maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1,
+        maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000,
+        maxInputTokens: 10_000, maxOutputTokens: 2_000, maxUsdMicros: 1_000,
+        noRetry: true, expiresAtMs: Date.parse(expiresAt),
+      }, !opts.expired);
+      const runtime: any = {
+        mode: 'LIVE',
+        manifest: {
+          version: 1, runId: randomUUID(), actorId, mode: 'LIVE', scope: 'OPERATOR_ONLY',
+          usdAccountingBasis: 'ALL_PHASES', freeTierOnly: true, noRetry: true,
+          maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000, maxCountTokensCalls: 2, maxGenerateCalls: 2,
+          maxWindowMs: 45 * 60_000, expiresAt,
+          pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'part2-gemini-free-v1' },
+          requestIds: { conversationCreate: randomUUID(), companion: [randomUUID(), randomUUID()], operator: operatorReqId },
+          limits: { maxPhysicalCalls: 4, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+          allowance: { id: 'fc-w1-normal', maxPhysicalCalls: 4, maxInputTokens: 10_000, maxOutputTokens: 2_000, maxUsdMicros: 1_000 },
+        },
+        budget,
+      };
+      const quota = { isAvailable: vi.fn(async () => true), selectProjectIndex: vi.fn(async () => 0),
+        inspectCapacity: vi.fn(async () => ({ available: true as const })),
+        reserveCall: vi.fn(async () => ({ reserved: true })), recordCooldown: vi.fn(async () => {}) };
+      const transport = {
+        assertReady: vi.fn(),
+        countTokens: vi.fn(async () => opts.counted ?? 600),
+        generate: vi.fn(async () => ({ body: { ok: true }, responseHash: 'f'.repeat(64) })),
+      };
+      const profiles = {
+        getCapabilityProfile: vi.fn(() => baseProfile),
+        getCapabilityCandidates: vi.fn(() => [baseProfile]),
+        prepare: vi.fn((req: AiCapabilityRequest, prof: any, qOpts?: any) => registry.prepare(req, prof, qOpts)),
+        extract: vi.fn(() => ({ result: { decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['roadmap.sql'] } } },
+          usage: { inputTokens: 600, outputTokens: 120 }, responseHash: 'f'.repeat(64) })),
+      };
+      const service = new AiCapabilityService(store.prisma, profiles as any, quota as any, transport as any, () => Date.now(), budget, runtime);
+      return { service, rawRequest, transport, budget, profiles, store };
+    };
+
+    // Pinned route filtering and mismatch rejection work without wpR4Study
+    const wrongProject = makeNormalHarness({ projectId: 'other-project' });
+    await expect(wrongProject.service.submitCapability('ai-service', wrongProject.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(wrongProject.transport.countTokens).not.toHaveBeenCalled();
+
+    const paid = makeNormalHarness({ freeTier: false });
+    await expect(paid.service.submitCapability('ai-service', paid.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    const expired = makeNormalHarness({ expired: true });
+    await expect(expired.service.submitCapability('ai-service', expired.rawRequest, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    const multi = makeNormalHarness();
+    const unpinnedProfile = { ...(multi.profiles.getCapabilityProfile() as any), projectId: 'other-project',
+      profileVersion: 'other-v1', termsVersion: 'other-terms' };
+    const pinnedProfile = multi.profiles.getCapabilityProfile();
+    multi.profiles.getCapabilityCandidates.mockReturnValue([unpinnedProfile, pinnedProfile]);
+    const okView = await multi.service.submitCapability('ai-service', multi.rawRequest, ['ai:operator:use']);
+    expect(okView.status).toBe('SETTLED');
+    expect(JSON.parse(multi.transport.generate.mock.calls[0]![1]).generationConfig.maxOutputTokens).toBe(1_000);
+    expect(JSON.parse(multi.transport.generate.mock.calls[0]![1]).systemInstruction.parts[0].text)
+      .not.toContain('reuse answered preferences');
+    expect(multi.budget.physicalCalls).toBe(2);
+    expect(multi.budget.countTokensCalls).toBe(1);
+    expect(multi.budget.generateCalls).toBe(1);
   });
 });

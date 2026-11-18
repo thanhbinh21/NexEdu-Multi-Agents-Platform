@@ -5,6 +5,8 @@ import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { CapabilitiesModule } from '../capabilities/capabilities.module.js';
 import { IntegrationsModule } from '../integrations/integrations.module.js';
 import { AiCapabilityError, AiCapabilityService } from '../capabilities/ai-capability.service.js';
+import { QUALIFICATION_CALL_BUDGET, type QualificationCallBudget } from '../capabilities/qualification-call-budget.js';
+import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
 import { loadAiPolicy } from '../agent-core/policies/ai-policy.js';
 import { CoursePublicClient } from '../integrations/course/course-public.client.js';
 import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
@@ -55,7 +57,7 @@ import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
             throw operatorError(error instanceof AiCapabilityError && error.code === 'QUOTA_EXCEEDED' ? 'CAPACITY_UNAVAILABLE' : 'UNAVAILABLE',
               error instanceof AiCapabilityError ? error.statusCode : 503);
           }
-        });
+        }, requestId => capabilities.getUsageProjection('ai-service', requestId));
       },
     },
     {
@@ -67,6 +69,8 @@ import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
         RemoteOperatorWriteBoundary,
         RemoteOwnerClient,
         AgentAccountClient,
+        QUALIFICATION_CALL_BUDGET,
+        AI_QUALIFICATION_RUNTIME,
       ],
       useFactory: (
         tasks: OperatorTaskService,
@@ -75,6 +79,8 @@ import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
         boundary: RemoteOperatorWriteBoundary,
         owner: RemoteOwnerClient,
         auth: AgentAccountClient,
+        qualificationBudget: QualificationCallBudget | undefined,
+        qualificationRuntime: AiQualificationRuntimeConfig | undefined,
       ) =>
         new OperatorRunnerService(
           tasks,
@@ -83,6 +89,8 @@ import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
           boundary,
           owner,
           (actor) => auth.assertActive(actor),
+          qualificationBudget,
+          qualificationRuntime,
         ),
     },
   ],

@@ -47,6 +47,13 @@ function asRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function cleanCompanionAnswerText(value: unknown): unknown {
+  if (!asRecord(value) || !Array.isArray(value.blocks)) return value;
+  return { ...value, blocks: value.blocks.map((block) => asRecord(block) && typeof block.text === 'string'
+    ? { ...block, text: block.text.replace(/"\}\],\s*groundingStatus\s*:\s*$/u, '').trimEnd() }
+    : block) };
+}
+
 function safeUsage(value: unknown): { inputTokens: number; outputTokens: number } | undefined {
   if (!asRecord(value) || !Number.isSafeInteger(value.inputTokens) || Number(value.inputTokens) < 0
     || Number(value.inputTokens) > COMPANION_BOUNDS.inputTokens
@@ -99,8 +106,8 @@ export class AiCompanionProvider {
     }
   }
 
-  async generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal,
-    imagePart?: { mimeType: string; dataBase64: string }, context?: CompanionCapabilityContext): Promise<CompanionProviderResult> {
+  async buildCapabilityRequest(input: CompanionGenerationInput, signal: AbortSignal,
+    imagePart?: { mimeType: string; dataBase64: string }, context?: CompanionCapabilityContext) {
     const parsed = companionGenerationInputSchema.safeParse(input);
     if (!parsed.success || !context || imagePart
       || context.phase !== undefined && context.phase !== 'INITIAL' && context.phase !== 'INITIAL_ADVANCED'
@@ -165,6 +172,13 @@ export class AiCompanionProvider {
       options: { maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens) },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
+    return { request, profile, safeInput, routingRequirements };
+  }
+
+  async generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal,
+    imagePart?: { mimeType: string; dataBase64: string }, context?: CompanionCapabilityContext): Promise<CompanionProviderResult> {
+    if (!context) throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
+    const { request, profile, safeInput, routingRequirements } = await this.buildCapabilityRequest(input, signal, imagePart, context);
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
     try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }
     catch (error) {
@@ -273,6 +287,14 @@ export class AiCompanionProvider {
       const hasGroundedBlock = Array.isArray(raw.blocks) && raw.blocks.some((block) => asRecord(block) && block.evidence === 'GROUNDED');
       const validPassageRefs = new Set(safeInput.passages.map((p) => p.refId));
       const canGround = hasGroundedBlock && safeInput.passages.length > 0;
+      const rawBlocks = Array.isArray(raw.blocks) ? raw.blocks.filter(asRecord) : [];
+      const rawGroundedBlocks = rawBlocks.filter((block): block is Record<string, unknown> => block.evidence === 'GROUNDED');
+      const claimsGrounding = raw.groundingStatus === 'GROUNDED' || rawGroundedBlocks.length > 0;
+      if (claimsGrounding && (raw.groundingStatus !== 'GROUNDED' || rawGroundedBlocks.length === 0 || !canGround
+        || rawGroundedBlocks.some((block) => !Array.isArray(block.citationRefs)
+          || !block.citationRefs.some((ref: unknown) => typeof ref === 'string' && validPassageRefs.has(ref))))) {
+        throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      }
       const groundingStatus: CompanionDraftAnswer['groundingStatus'] =
         raw.groundingStatus === 'SOURCE_UNAVAILABLE' && safeInput.retrievalReason === 'SOURCE_UNAVAILABLE'
           ? 'SOURCE_UNAVAILABLE'
@@ -282,8 +304,9 @@ export class AiCompanionProvider {
               ? 'GROUNDED'
               : 'GENERAL';
 
-      const normalizedBlocks = Array.isArray(raw.blocks)
-        ? raw.blocks.map((block) => {
+      const cleaned = cleanCompanionAnswerText(raw) as Record<string, unknown>;
+      const normalizedBlocks = Array.isArray(cleaned.blocks)
+        ? cleaned.blocks.map((block) => {
             if (!asRecord(block)) return block;
             const isGrounded = groundingStatus === 'GROUNDED' && block.evidence === 'GROUNDED';
             const citations = Array.isArray(block.citationRefs)
@@ -302,7 +325,7 @@ export class AiCompanionProvider {
         : (groundingStatus === 'GROUNDED' ? 'GENERAL' : groundingStatus);
 
       const normalized = companionDraftAnswerSchema.safeParse({
-        ...raw,
+        ...cleaned,
         groundingStatus: effectiveGroundingStatus,
         blocks: normalizedBlocks,
       });
@@ -416,7 +439,9 @@ export class AiCompanionProvider {
     }
 
     const result = view.result;
-    const decision = companionReadDecisionV1Schema.safeParse(result.decision);
+    const decisionInput = asRecord(result.decision) && result.decision.kind === 'ANSWER'
+      ? { ...result.decision, answer: cleanCompanionAnswerText(result.decision.answer) } : result.decision;
+    const decision = companionReadDecisionV1Schema.safeParse(decisionInput);
     if (!decision.success || !usage
       || decision.data.kind === 'READ' && (decision.data.calls.some((readCall) => !safeInput.allowedTools.includes(readCall.name))
         || safeInput.phase === 'SYNTHESIZE')
