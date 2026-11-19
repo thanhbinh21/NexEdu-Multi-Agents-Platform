@@ -66,6 +66,7 @@ const ownerAdmissionRequestBaseSchema = z.discriminatedUnion('kind', [
   z.object({
     taskId: uuid, requestId: uuid, requestHash: hash, kind: z.literal('GOAL_TO_SKILLS'),
     consent: consentSchema, profileVersion: boundedLabel,
+    selectedSkillRoadmapIds: z.array(catalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length).optional(),
   }).strict(),
   z.object({ taskId: uuid, requestId: uuid, requestHash: hash, kind: z.literal('EDIT_OWNED_ROADMAP'),
     operations: z.array(ownerEditOperationV1Schema).min(1).max(3).refine((operations) => new Set(operations).size === operations.length),

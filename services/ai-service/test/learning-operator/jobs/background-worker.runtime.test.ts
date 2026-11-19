@@ -11,6 +11,8 @@ import { projectCompanionAnswer } from '../../../src/learning-companion/companio
 import { OperatorTaskService } from '../../../src/learning-operator/operator-task.service.js';
 import { OperatorRunnerService } from '../../../src/learning-operator/operator-runner.service.js';
 import { OperatorProviderError } from '../../../src/agent-core/tools/operator-provider-protocol.js';
+import { OperatorTools } from '../../../src/learning-operator/operator-tools.js';
+import { deriveCompanionCapabilityRequestId } from '../../../src/learning-companion/providers/ai-companion.provider.js';
 import { BackgroundJobWorkerService } from '../../../src/learning-operator/jobs/background-job-worker.service.js';
 import { BackgroundJobRecoveryService } from '../../../src/learning-operator/jobs/background-job-recovery.service.js';
 import { BackgroundJobDispatcherService } from '../../../src/learning-operator/jobs/background-job-dispatcher.service.js';
@@ -22,6 +24,7 @@ const runId = randomUUID();
 const ownerId = `postfix-${runId}`;
 const groupId = `nexedu-postfix-${runId}`;
 const profile = `postfix-${runId}`;
+const canonicalDataset = JSON.parse(readFileSync(new URL('../../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
 const permitKey = 'nexedu:ai:background-worker-permits:v1:{global}';
 const owned = new Set<string>();
 const jobIds = new Set<string>();
@@ -56,6 +59,9 @@ describe.skipIf(!enabled)('post-fix worker on approved Development DB, Kafka and
   const commits: Array<{ topic: string; partition: number; offset: string }> = [];
   const permitMembers: any[] = [];
   const syntheticFailures = new Set<string>();
+  const syntheticTools = new OperatorTools(forbiddenClient as never,
+    { getPublicRoadmapSnapshot: async () => ({ dataset: canonicalDataset }) } as never);
+  const searchSkills = vi.spyOn(syntheticTools, 'execute');
   const decisions = vi.fn(async (input: any) => {
     if (syntheticFailures.has(input.taskId)) throw new OperatorProviderError('PROVIDER_HTTP_ERROR', undefined, 400,
       undefined, undefined, false);
@@ -143,7 +149,7 @@ describe.skipIf(!enabled)('post-fix worker on approved Development DB, Kafka and
         await tx.learningOperatorTask.create({ data: { id, ownerId, requestId: randomUUID(), requestHash: runId,
           kind: 'GOAL_TO_SKILLS', status: 'QUEUED', writerGeneration: generation, backgroundRevision: 1,
           consentVersion: profile, profileVersion: profile, manifestVersion: profile, policyVersion: profile,
-          payload: { goal: 'Explain a programming concept' }, controls: { ownerControlEpoch: 1 },
+          payload: { goal: 'SQL' }, controls: { ownerControlEpoch: 1 },
           expiresAt, workingExpiresAt: expiresAt, metadataExpiresAt: expiresAt } });
       } else {
         conversationId = randomUUID(); owned.add(conversationId);
@@ -203,7 +209,7 @@ describe.skipIf(!enabled)('post-fix worker on approved Development DB, Kafka and
       projectCompanionAnswer } as never,
     async () => {}, tasks, undefined, async () => { throw new Error('CATALOG_NETWORK_FORBIDDEN'); });
     const boundary = { execute: fail, prepare: fail, renewWriter: async () => {}, revokeWriter: async () => {}, reconcile };
-    runner = new OperatorRunnerService(tasks, forbiddenClient as never,
+    runner = new OperatorRunnerService(tasks, syntheticTools as never,
       { decide: decisions, getUsageProjection: async () => projection } as never, boundary as never, forbiddenClient as never, async () => {});
     recovery = new BackgroundJobRecoveryService(store, forbiddenClient as never,
       { getUsageProjection: async () => projection } as never, tasks, companion);
@@ -308,6 +314,8 @@ describe.skipIf(!enabled)('post-fix worker on approved Development DB, Kafka and
     const task = await fixture('RUN_OPERATOR');
     expect(await publish(task)).toMatchObject({ deliveryState: 'COMPLETE', executionAttempts: 1 });
     expect(await db.learningOperatorTask.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ status: 'WAITING_INPUT' });
+    expect(searchSkills).toHaveBeenCalled();
+    expect(decisions).toHaveBeenCalledOnce();
     expect(commits.length).toBe(2);
   }, 60_000);
 
@@ -343,12 +351,13 @@ describe.skipIf(!enabled)('post-fix worker on approved Development DB, Kafka and
     const lease = await companion.claim(turn.id, turn.job); expect(lease).not.toBeNull();
     const checkpoint = { observations: [{ capability: 'search_public_roadmaps' }] };
     await store.learningCompanionTurn.update({ where: { id: turn.id }, data: { dispatchState: 'SENT',
-      usageJournal: { phase: 'SENT' }, result: { readCheckpoint: checkpoint }, leaseUntil: new Date(Date.now() - 1000) } });
+      usageJournal: { phase: 'SENT', requestId: deriveCompanionCapabilityRequestId(ownerId, turn.id) },
+      result: { readCheckpoint: checkpoint }, leaseUntil: new Date(Date.now() - 1000) } });
     const task = await fixture('RUN_OPERATOR');
     const operatorLease = await tasks.claim(task.id, task.job); expect(operatorLease).not.toBeNull();
+    expect(await recovery.sweepStaleBindings()).toMatchObject({ completed: 1 });
     expect(await db.learningCompanionTurn.findUniqueOrThrow({ where: { id: turn.id } }))
       .toMatchObject({ status: 'UNKNOWN', result: { readCheckpoint: checkpoint }, leaseToken: lease!.leaseToken + 1 });
-    expect(await recovery.sweepStaleBindings()).toMatchObject({ completed: 1 });
     expect(await db.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: turn.job.jobId } })).toMatchObject({ deliveryState: 'COMPLETE' });
     await tasks.updateLease(operatorLease!, { status: 'WAITING_INPUT' }, true);
     expect(await (worker as any).completeClaim(task.job, operatorLease!)).toBe(true);
@@ -380,8 +389,16 @@ describe.skipIf(!enabled)('post-fix worker on approved Development DB, Kafka and
       status: 'VERIFYING', outcome: { status: 'APPLIED_UNVERIFIED', planId }, leaseUntil: new Date(Date.now() - 1000) } });
     await store.aiAgentJobOutbox.update({ where: { id: task.job.jobId }, data: { executionAttempts: 3 } });
     const decoy = await fixture('RUN_OPERATOR');
-    await store.aiAgentJobOutbox.update({ where: { id: decoy.job.jobId }, data: { nextAttemptAt: new Date(Date.now() + 60_000) } });
-    expect(await tasks.claim(decoy.id, decoy.job)).toBeNull();
+    await store.aiAgentJobOutbox.update({ where: { id: decoy.job.jobId }, data: {
+      deliveryState: 'RETRY_WAIT', nextAttemptAt: new Date(Date.now() + 60_000) } });
+    const decoyDelivery = JSON.stringify({ event_id: `${decoy.job.jobId}:${decoy.job.deliveryRevision}`,
+      event_type: AI_BACKGROUND_TOPICS.retry, schema_version: 1, timestamp: new Date().toISOString(),
+      trace_id: runId, correlation_id: decoy.id, data: decoy.job });
+    const callsBeforeFutureRetry = decisions.mock.calls.length;
+    expect(await worker.handle(decoyDelivery, { topic: AI_BACKGROUND_TOPICS.retry, partition: 0, offset: '0' })).toBe('ACK');
+    expect(decisions).toHaveBeenCalledTimes(callsBeforeFutureRetry);
+    expect(await db.learningOperatorTask.findUniqueOrThrow({ where: { id: decoy.id } }))
+      .toMatchObject({ status: 'QUEUED', leaseToken: 0, workerSlot: null });
     expect(await recovery.sweepStaleBindings()).toMatchObject({ requeued: 1 });
     expect(await db.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: task.job.jobId } }))
       .toMatchObject({ deliveryState: 'RETRY_WAIT', executionAttempts: 3, lastErrorCode: 'OWNER_COMMITTED_REQUIRES_READBACK' });

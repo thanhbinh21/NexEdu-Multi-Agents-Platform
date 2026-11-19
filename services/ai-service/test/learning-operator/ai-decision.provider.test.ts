@@ -28,6 +28,34 @@ function decisionInput(profile: ReturnType<typeof operatorProfile>) {
 }
 
 describe('AiDecisionProvider capability request', () => {
+  it('uses the independent OpenRouter request only with the exact backup consent snapshot', async () => {
+    const profile = operatorProfile();
+    const backup = { profileVersion: 'backup-v1@' + 'a'.repeat(32), termsVersion: 'backup-terms', disclosure: 'Backup consent' };
+    const submitOpenRouterCapability = vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 10, outputTokens: 8 },
+      result: { decision: { kind: 'ask', question: 'Bạn muốn học SQL?' }, usage: { inputTokens: 10, outputTokens: 8 } } }));
+    const submitCapability = vi.fn();
+    const provider = new AiDecisionProvider({ getBackupConsentProfile: async () => backup,
+      submitOpenRouterCapability, submitCapability } as any);
+    const input = { ...decisionInput(profile),
+      sourceRefs: ['ROADMAP:roadmap.sql', 'ITEM:item.sql', 'SOURCE:source.sql'],
+      backupConsent: { accepted: true as const,
+      profileVersion: backup.profileVersion, termsVersion: backup.termsVersion } };
+    expect((await provider.decide(input)).decision.kind).toBe('ask');
+    expect(submitCapability).not.toHaveBeenCalled();
+    expect(submitOpenRouterCapability).toHaveBeenCalledOnce();
+    const openRouterReq = (submitOpenRouterCapability.mock.calls[0] as any[])[1];
+    expect(aiCapabilityRequestSchema.safeParse(openRouterReq).success).toBe(true);
+    expect(openRouterReq.backupConsent).toEqual(input.backupConsent);
+    await expect(provider.decide({ ...input, sourceRefs: ['MY_ROADMAP:private-1'] }))
+      .rejects.toMatchObject({ code: 'POLICY_MISMATCH', notDispatched: true });
+    await expect(provider.decide({ ...input, backupConsent: { ...input.backupConsent, termsVersion: 'stale' } }))
+      .rejects.toMatchObject({ code: 'POLICY_MISMATCH' });
+    expect(submitOpenRouterCapability).toHaveBeenCalledOnce();
+
+    submitOpenRouterCapability.mockResolvedValueOnce({ status: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID',
+      harness: { dispatchCertainty: 'SENT' } } as any);
+    await expect(provider.decide(input)).rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID', notDispatched: false });
+  });
   it('builds the same Operator contract for preflight without submission', async () => {
     const profile = operatorProfile();
     const submitCapability = vi.fn();

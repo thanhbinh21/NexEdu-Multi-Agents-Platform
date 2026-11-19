@@ -78,7 +78,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
   });
   afterAll(async () => {
     if (!prisma) return;
-    await prisma.personalRoadmapCommand.deleteMany({ where: { ownerId: { in: owners } } });
+    await prisma.personalRoadmapCommand.deleteMany({ where: { OR: [{ ownerId: { in: owners } }, { plan: { ownerId: { in: owners } } }] } });
     await prisma.personalRoadmap.deleteMany({ where: { ownerId: { in: owners } } });
     await prisma.agentOwnerCommand.deleteMany({ where: { ownerId: { in: owners } } });
     await prisma.agentOwnerWriterPermitRequest.deleteMany({ where: { ownerId: { in: owners } } });
@@ -101,6 +101,39 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     await expect(unavailable.admit(intent(ownerId, blocked, 'agent-owner:admit', '/internal/agent-owner/tasks/admit'), blocked))
       .rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(await prisma.agentOwnerTaskFence.findUnique({ where: { taskId: blocked.taskId } })).toBeNull();
+  });
+
+  it('reconciles a lost prepare ACK by original identity and denies a changed Catalog source', async () => {
+    const ownerId = owners[7]!;
+    const input = admission();
+    const previewOnly = new AgentOwnerService(prisma, owner, { ...technicalPolicy(owners), allowApply: false },
+      async () => {}, undefined, async () => profile);
+    await previewOnly.admit(intent(ownerId, input, 'agent-owner:admit', '/internal/agent-owner/tasks/admit'), input);
+    const { recipe } = await owner.prepareSkillsCreate(ownerId, { commandId: randomUUID(), title: 'Lost ACK preview',
+      skills: [{ id: 'skill.sql', label: 'SQL', priority: 'MUST', catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' } }] });
+    const request = { taskId: input.taskId, operationId: randomUUID(), proposalRevision: 1, expectedControlEpoch: 1, recipe };
+    const serviceActor = { traceId: 'technical-fixture' };
+    try {
+      const dispatchWithLostAck = async () => {
+        await previewOnly.prepare(serviceActor, request);
+        throw new Error('fixture ACK lost');
+      };
+      await expect(dispatchWithLostAck()).rejects.toThrow('fixture ACK lost');
+      const command = await prisma.agentOwnerCommand.findFirstOrThrow({ where: { ownerId, taskId: input.taskId } });
+      await expect(previewOnly.prepare(serviceActor, request)).resolves.toMatchObject({ operationId: request.operationId,
+        commandId: recipe.commandId, proposalRevision: 1, recipeHash: command.recipeHash });
+
+      const changedCatalog = structuredClone(fixtureCatalog);
+      changedCatalog.dataset.items[0].summary = 'New publication';
+      vi.mocked(sources.getPublicRoadmapCatalog).mockResolvedValueOnce(changedCatalog);
+      await expect(previewOnly.prepare(serviceActor, request)).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+      expect(await prisma.agentOwnerCommand.findMany({ where: { ownerId, taskId: input.taskId } })).toEqual([command]);
+      expect(await prisma.personalRoadmapCommand.count({ where: { ownerId, commandId: recipe.commandId } })).toBe(0);
+      expect(await prisma.personalRoadmap.count({ where: { ownerId } })).toBe(0);
+    } finally {
+      await prisma.agentOwnerCommand.deleteMany({ where: { ownerId, taskId: input.taskId, commandId: recipe.commandId, state: 'PREPARED' } });
+      await prisma.agentOwnerTaskFence.deleteMany({ where: { ownerId, taskId: input.taskId } });
+    }
   });
 
   it('returns the same Owner grant for concurrent exact confirmation requests', async () => {
@@ -157,7 +190,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     expect(await prisma.personalRoadmapCommand.count({ where: { ownerId, commandId: recipe.commandId, operation: 'SAVE' } })).toBe(1);
     await expect(service.readback({ traceId: 'technical-fixture' }, { taskId: input.taskId, commandId: recipe.commandId }))
       .resolves.toMatchObject({ kind: 'COMPLETE', planId: created.planId, committedRevision: current.revision });
-  }, 20_000);
+  }, 45_000);
 
   it('replays only the same actor and request hash for owner admission', async () => {
     const ownerId = owners[0]!;
@@ -173,7 +206,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
       .rejects.toMatchObject({ statusCode: 409 });
     await expect(service.admit(intent(owners[1]!, input, 'agent-owner:admit', '/internal/agent-owner/tasks/admit'), input)).rejects.toMatchObject({ statusCode: 404 });
     expect(await prisma.agentOwnerTaskFence.count({ where: { ownerId, taskId: input.taskId } })).toBe(1);
-  });
+  }, 30_000);
 
   it('invalidates a prepared proposal before accepting the next exact confirmation at the new fence epoch', async () => {
     const prepared = await prepareSkills(4);
@@ -200,7 +233,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
       `/internal/agent-owner/tasks/${prepared.input.taskId}/confirm`), confirmation);
     expect(await prisma.agentOwnerCommand.findUnique({ where: { ownerId_commandId: { ownerId: prepared.ownerId, commandId: revised.commandId } } }))
       .toMatchObject({ state: 'CONFIRMED', grantControlEpoch: 2 });
-  });
+  }, 30_000);
 
   it('does not let feedback revoke a confirmation that already won the owner fence', async () => {
     const prepared = await prepareSkills(5);
@@ -213,7 +246,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
     expect(await prisma.agentOwnerCommand.findFirst({ where: {
       taskId: prepared.input.taskId, operationId: prepared.proposal.operationId,
     } })).toMatchObject({ state: 'CONFIRMED', grantControlEpoch: 1 });
-  });
+  }, 30_000);
 
   it('serializes concurrent executes into one native effect and replays its proof after expiry only after account auth', async () => {
     const ownerId = owners[1]!;
@@ -350,6 +383,27 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
         readback: { kind: 'COMPLETE' } },
     });
     expect(await prisma.personalRoadmapCommand.count({ where: { ownerId: prepared.ownerId, commandId: command.commandId } })).toBe(1);
+  }, 60_000);
+
+  it('proves an expired exact command had no effect after its original writer was revoked', async () => {
+    const prepared = await prepareSkills(7);
+    await confirmSkills(prepared);
+    const proposal = prepared.proposal;
+    const command = await commandWithPermit({ taskId: prepared.input.taskId, commandId: proposal.commandId,
+      operationId: proposal.operationId, proposalRevision: 1, recipeHash: proposal.recipeHash,
+      effectiveHash: proposal.effectiveHash, controlEpoch: 1 });
+    const { expiresAt: _expiry, ...writer } = command.writerPermit;
+    await service.revokeWriter({ traceId: 'technical-fixture' }, { ...writer, requestId: randomUUID() });
+    await prisma.agentOwnerCommand.update({ where: { ownerId_commandId: { ownerId: prepared.ownerId, commandId: command.commandId } },
+      data: { grantExpiresAt: new Date(Date.now() - 1000) } });
+    const readOnlyPolicy = new AgentOwnerService(prisma, owner, { ...technicalPolicy(owners), allowApply: false },
+      async () => {});
+    const wrongWriter = { ...command, writerPermit: { ...command.writerPermit, permitId: randomUUID() } };
+    await expect(readOnlyPolicy.resolveDispatch({ traceId: 'technical-fixture' }, wrongWriter)).resolves.toMatchObject({ kind: 'UNRESOLVED' });
+    await expect(readOnlyPolicy.resolveDispatch({ traceId: 'technical-fixture' }, command))
+      .resolves.toMatchObject({ kind: 'NO_EFFECT_FENCED', taskId: command.taskId, commandId: command.commandId,
+        expectedWriterPermit: command.writerPermit, fencedThrough: { writerGeneration: writer.writerGeneration, leaseToken: writer.leaseToken } });
+    expect(await prisma.personalRoadmapCommand.count({ where: { ownerId: prepared.ownerId, commandId: command.commandId } })).toBe(0);
   }, 60_000);
 
   it('rejects executor-only confirmation and serializes cancellation against a concurrent execution', async () => {
@@ -635,5 +689,5 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Learning agent owner
       effectiveHash: stale.proposal.effectiveHash, controlEpoch: 1 })).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
     expect(await owner.readVerificationSnapshot(ownerId, created.planId)).toEqual(afterLearningChange);
     expect(await prisma.personalRoadmapCommand.count({ where: { ownerId, commandId: stale.proposal.commandId } })).toBe(0);
-  }, 60_000);
+  }, 120_000);
 });

@@ -2,6 +2,27 @@ import { describe, expect, it } from 'vitest';
 import { operatorDecisionSchema, recoverOperatorTaskInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from '../src/learning-operator.js';
 
 describe('learning operator contracts', () => {
+  it('keeps old tasks Gemini-only and accepts only a bounded backup destination consent snapshot', () => {
+    const base = { requestId: '528253b1-4717-4ff3-b460-bf21c3f58a22', kind: 'GOAL_TO_SKILLS', goal: 'Learn backend',
+      consent: { accepted: true, profileVersion: 'gemini-v1', termsVersion: 'gemini-terms-v1' } } as const;
+    expect(startOperatorTaskInputSchema.safeParse(base).success).toBe(true);
+    expect(startOperatorTaskInputSchema.safeParse({ ...base, backupConsent: {
+      accepted: true, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1',
+    } }).success).toBe(true);
+    expect(startOperatorTaskInputSchema.safeParse({ ...base, backupConsent: {
+      accepted: true, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1', provider: 'openrouter',
+    } }).success).toBe(false);
+    expect(startOperatorTaskInputSchema.safeParse({ ...base, backupConsent: {
+      accepted: false, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1',
+    } }).success).toBe(false);
+  });
+  it('accepts exact ordered public Skill preferences on GOAL_TO_SKILLS requests', () => {
+    const base = { requestId: '528253b1-4717-4ff3-b460-bf21c3f58a22', kind: 'GOAL_TO_SKILLS', goal: 'Learn backend',
+      consent: { accepted: true, profileVersion: 'gemini-v1', termsVersion: 'gemini-terms-v1' } } as const;
+    expect(startOperatorTaskInputSchema.safeParse({ ...base, selectedSkillRoadmapIds: ['skill.sql', 'skill.python'] }).success).toBe(true);
+    expect(startOperatorTaskInputSchema.safeParse({ ...base, selectedSkillRoadmapIds: ['skill.sql', 'skill.sql'] }).success).toBe(false);
+    expect(startOperatorTaskInputSchema.safeParse({ ...base, selectedSkillRoadmapIds: ['__proto__'] }).success).toBe(false);
+  });
   it('accepts exactly one bounded decision and rejects unknown fields', () => {
     expect(operatorDecisionSchema.safeParse({ kind: 'tool', name: 'search_skills', args: { query: 'backend', page: 1, limit: 8 } }).success).toBe(true);
     expect(operatorDecisionSchema.safeParse({ kind: 'tool', name: 'create_plan', args: {} }).success).toBe(false);

@@ -1,13 +1,35 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCompanionProvider, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
 import { CompanionService, truncateCompanionText, type CompanionLease } from '../../src/learning-companion/companion.service.js';
 import { createAgentComposition, displayedCompositionFingerprint } from '../../src/learning-companion/companion-composition.js';
 import { QualificationCallBudget } from '../../src/capabilities/qualification-call-budget.js';
+import { deriveFallbackCapabilityRequestId } from '../../src/infrastructure/llm/inference-fallback.js';
 
 const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
 const conversationId = 'f395a798-da34-4623-801c-6eca4166183c';
 const ownerId = 'learner-1';
+
+afterEach(() => vi.unstubAllEnvs());
+
+describe('Companion conversation detail', () => {
+  it('reads an active unexpired conversation without a write transaction', async () => {
+    const { service } = harness('SQL join');
+    service.prisma.$transaction.mockRejectedValue(new Error('Read-only connection'));
+    const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
+    await expect(service.getConversation(actor, conversationId)).resolves.toMatchObject({ conversationId, status: 'ACTIVE' });
+    expect(service.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('still enters guarded expiry for an active conversation past its retention deadline', async () => {
+    const { service, row } = harness('SQL join');
+    row.conversation.payloadExpiresAt = new Date(0);
+    const expiryGuard = new Error('Enter expiry transaction');
+    service.prisma.$transaction.mockRejectedValue(expiryGuard);
+    const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
+    await expect(service.getConversation(actor, conversationId)).rejects.toBe(expiryGuard);
+  });
+});
 
 describe('Companion composition projection', () => {
   it('uses original Owner readback over a cancelled display intent and never restores purged payload', async () => {
@@ -81,6 +103,34 @@ describe('Companion composition projection', () => {
     const expired = await test.service.getTurn(actor, conversationId, turnId);
     expect(expired.composition).toBeUndefined();
     expect(expired.compositionRef).toBeUndefined();
+  });
+});
+
+describe('Companion provider provenance', () => {
+  it('projects the direct Companion answer origin from the provider that generated it', async () => {
+    const test = harness('Hello.');
+    test.provider.generateCompanionAnswer.mockResolvedValueOnce({ answer: {
+      blocks: [{ text: 'Hello from OpenRouter.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL',
+    }, actionDecision: { kind: 'CHAT' }, usage: { inputTokens: 10, outputTokens: 5 },
+    dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' } } as any);
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.usageJournal).toMatchObject({ providerMode: 'OPENROUTER' });
+    await expect(test.service.turnView(test.row, 'ACTIVE', new AbortController().signal))
+      .resolves.toMatchObject({ status: 'COMPLETED', answerOrigin: 'OPENROUTER' });
+  });
+
+  it('keeps the actual provider through an initial read decision and final answer projection', async () => {
+    const test = harness('Explain the JavaScript Skill.', { decisions: [stop] });
+    test.provider.generateReadDecision.mockResolvedValueOnce({ decision: stop, usage: { inputTokens: 10, outputTokens: 5 },
+      dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' } } as any);
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.row.usageJournal).toMatchObject({ providerMode: 'OPENROUTER' });
+    await expect(test.service.turnView(test.row, 'ACTIVE', new AbortController().signal))
+      .resolves.toMatchObject({ status: 'COMPLETED', answerOrigin: 'OPENROUTER' });
   });
 });
 
@@ -281,7 +331,7 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
   service.currentContextCitations = currentContextCitations;
   const lease: CompanionLease = { turnId, conversationId, ownerId, leaseToken: row.leaseToken, workerSlot: 1, writerGeneration: 1 };
   return { row, turns, tx, prisma, service, provider, queryUserRoadmaps, getUserRoadmapDetail, publicPageReader, publicDetailReader,
-    catalogReader, currentContextCitations, lease, operatorTasks };
+    catalogReader, currentContextCitations, lease, operatorTasks, runOriginalProcessTurn: originalProcessTurn };
 }
 
 const readEntityId = '5748d044-4b56-41c4-b057-63e92dde44ac';
@@ -316,6 +366,20 @@ const readDetails = (...ids: string[]) => ({ kind: 'READ', calls: ids.map((roadm
 const readOwnedDetails = (...ids: string[]) => ({ kind: 'READ', calls: ids.map((roadmapId) => ({
   name: 'read_owned_roadmap', args: { roadmapId, limit: 10 },
 })) });
+it('looks up an accepted turn by original request without replaying or exposing another conversation', async () => {
+  const test = harness('Explain SQL');
+  const requestId = '11111111-1111-4111-8111-111111111111';
+  const actor = { userId: ownerId, userRole: 'learner', traceId: 'lookup-fixture' };
+  test.prisma.learningCompanionTurn.findFirst.mockImplementation(async ({ where }: any) =>
+    where.ownerId === ownerId && where.conversationId === conversationId && where.requestId === requestId
+    && where.conversation?.status === 'ACTIVE' ? { id: turnId, conversationRevision: 2 } : null);
+  await expect(test.service.getTurnByRequest(actor, conversationId, requestId)).resolves.toEqual({ conversationId, turnId, revision: 2 });
+  await expect(test.service.getTurnByRequest({ ...actor, userId: 'foreign' }, conversationId, requestId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  await expect(test.service.getTurnByRequest(actor, '33333333-3333-4333-8333-333333333333', requestId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  expect(test.prisma.$transaction).not.toHaveBeenCalled();
+  expect(test.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+});
+
 const noMatchAnswer = { kind: 'ANSWER', answer: { groundingStatus: 'GROUNDED', blocks: [{ text: 'No matching roadmap.',
   evidence: 'GROUNDED', citationRefs: ['00000000-0000-4000-8000-000000000001'] }] } };
 const answerFromPassages = (input: any) => ({ kind: 'ANSWER', answer: { groundingStatus: 'GROUNDED',
@@ -544,6 +608,232 @@ describe('Companion observation-driven READ', () => {
         writerGeneration: 1, profileVersion: 'profile-v1', deliveryRevision: 1 } });
     expect(created.requestHash).toBe(serviceBodyHash({ actorId: ownerId, conversationId, request }));
     expect(admissionEvent).toEqual(['[CompanionService] Turn admitted', expect.objectContaining({ code: 'TURN_ADMITTED', traceId })]);
+  });
+
+  it('persists the exact route-bound backup consent on a newly admitted turn', async () => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    const test = harness('Explain event loops.');
+    const backupConsentProfile = { profileVersion: 'openrouter-dev@' + 'a'.repeat(32), termsVersion: 'or-terms-v1',
+      disclosure: 'Câu hỏi sẽ được gửi đến dịch vụ dự phòng bên ngoài.' };
+    const request = { requestId: 'ea35829e-aab1-41ec-8fc6-2e813bbd312c', expectedRevision: 1,
+      text: 'Explain event loops.', backupConsent: { accepted: true as const,
+        profileVersion: backupConsentProfile.profileVersion, termsVersion: backupConsentProfile.termsVersion } };
+    test.provider.getBackupConsentProfile = vi.fn(async () => backupConsentProfile);
+    test.provider.assertAvailableForNewWork = vi.fn(async () => undefined);
+    test.prisma.learningCompanionTurn.findUnique = vi.fn(async () => null);
+    test.tx.$queryRaw = vi.fn(async () => [{ generation: 1, state: 'ACTIVE', lane: 'DATABASE' }]);
+    test.tx.learningCompanionTurn.findUnique = vi.fn(async () => null);
+    test.tx.learningCompanionTurn.findFirst = vi.fn(async () => null);
+    test.tx.learningCompanionTurn.count = vi.fn(async () => 0);
+    test.tx.learningCompanionTurn.create = vi.fn(async ({ data }: any) => data);
+    test.tx.learningOperatorTask.count = vi.fn(async () => 0);
+    let outboxRow: any;
+    test.tx.aiAgentJobOutbox = {
+      createMany: vi.fn(async ({ data }: any) => { outboxRow = { ...data, deliveryRevision: 1 }; return { count: 1 }; }),
+      findUnique: vi.fn(async () => outboxRow),
+    };
+
+    await test.service.createTurn({ userId: ownerId, userRole: 'student' }, conversationId, request);
+
+    expect(test.provider.getBackupConsentProfile).toHaveBeenCalledOnce();
+    expect(test.provider.assertAvailableForNewWork).toHaveBeenCalledWith('companion-text', request.backupConsent);
+    expect(test.tx.learningCompanionTurn.create.mock.calls[0]?.[0].data.input).toMatchObject({
+      text: request.text, backupConsent: request.backupConsent,
+    });
+  });
+
+  it('rejects a stale backup profile grant before turn admission', async () => {
+    const test = harness('Explain event loops.');
+    test.provider.getBackupConsentProfile = vi.fn(async () => undefined);
+    test.prisma.learningCompanionTurn.findUnique = vi.fn(async () => null);
+    test.tx.learningCompanionTurn.create = vi.fn();
+    const request = { requestId: '9293f70b-3f77-4cb7-9a6a-5d383af29212', expectedRevision: 1,
+      text: 'Explain event loops.', backupConsent: { accepted: true as const,
+        profileVersion: 'openrouter-dev@' + 'a'.repeat(32), termsVersion: 'or-terms-v1' } };
+
+    await expect(test.service.createTurn({ userId: ownerId, userRole: 'student' }, conversationId, request))
+      .rejects.toMatchObject({ code: 'CONSENT_STALE' });
+    expect(test.tx.learningCompanionTurn.create).not.toHaveBeenCalled();
+  });
+
+  it('claims one independent fallback, keeps source UNKNOWN accounting, and publishes the backup answer', async () => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    const test = harness('Explain event loops.');
+    const profileVersion = `openrouter-dev@${'d'.repeat(32)}`;
+    const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
+    const backupRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
+    const backupConsent = { accepted: true as const, profileVersion, termsVersion: 'or-terms-v1' };
+    test.row.input.backupConsent = backupConsent;
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...backupConsent,
+      disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
+    test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
+    test.provider.getUsageProjection = vi.fn(async (requestId: string) => requestId === sourceRequestId
+      ? { attemptIds: ['11111111-1111-4111-8111-111111111111'], reservedUsdMicros: '200', actualUsdMicros: '0',
+        dispatchCertainty: 'UNKNOWN' as const, generateDispatchState: 'UNKNOWN' as const,
+        physicalPhases: [{ attemptId: '11111111-1111-4111-8111-111111111111', phase: 'GENERATE' as const, state: 'UNKNOWN' as const }],
+        providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'TRANSIENT_SERVER_ERROR',
+          errorOrigin: 'PROVIDER' as const, providerStatus: 503 } }
+      : { attemptIds: ['22222222-2222-4222-8222-222222222222'], reservedUsdMicros: '90', actualUsdMicros: '90',
+        dispatchCertainty: 'SENT' as const, generateDispatchState: 'SENT' as const,
+        physicalPhases: [{ attemptId: '22222222-2222-4222-8222-222222222222', phase: 'GENERATE' as const, state: 'SENT' as const }] });
+    test.provider.generateCompanionAnswer.mockRejectedValueOnce(Object.assign(new Error('primary failed'), { notDispatched: false }));
+    test.provider.generateCompanionAnswer.mockResolvedValueOnce({
+      answer: { blocks: [{ text: 'A backup response.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
+      actionDecision: { kind: 'CHAT' }, usage: { inputTokens: 12, outputTokens: 6 },
+      dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' },
+    } as any);
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
+    const primaryDeadlineMs = Date.parse(test.provider.generateCompanionAnswer.mock.calls[0]?.[3]?.deadlineAt ?? '');
+    const backupDeadlineMs = Date.parse(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]?.deadlineAt ?? '');
+    expect(backupDeadlineMs - primaryDeadlineMs).toBeGreaterThanOrEqual(3_000);
+    expect(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]).toMatchObject({
+      requestId: backupRequestId, provider: 'openrouter', backupConsent,
+    });
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.dispatchState).toBe('UNKNOWN');
+    expect(test.row.usageJournal).toMatchObject({ version: 3, inferenceFallback: {
+      sourceRequestId, backupRootRequestId: backupRequestId, activeRequestId: backupRequestId, state: 'COMPLETED',
+      sourceRequestIds: [sourceRequestId], backupRequestIds: [backupRequestId],
+    }, requests: [{ dispatchCertainty: 'UNKNOWN', reservedUsdMicros: '200' }],
+    backupRequests: [{ dispatchCertainty: 'SENT', actualUsdMicros: '90' }],
+    totals: { reservedUsdMicros: '290', actualUsdMicros: '90' } });
+    const view = await test.service.turnView(test.row, 'ACTIVE', new AbortController().signal);
+    expect(view).toMatchObject({ status: 'COMPLETED', answerOrigin: 'OPENROUTER', harness: {
+      dispatchCertainty: 'UNKNOWN', inferenceRecovery: { mode: 'BACKUP', state: 'COMPLETED' }, resultStatus: 'ANSWER',
+    } });
+  });
+
+  it('keeps a typed pre-send provider hold distinct when the backup is known NOT_SENT', async () => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    const test = harness('Explain event loops.');
+    const profileVersion = `openrouter-dev@${'f'.repeat(32)}`;
+    const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
+    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'or-terms-v1' };
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'or-terms-v1',
+      disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
+    test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'FAILED' as const, dispatchState: 'NOT_SENT' as const }));
+    test.provider.getUsageProjection = vi.fn(async (requestId: string) => requestId === sourceRequestId
+      ? { attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', dispatchCertainty: 'NOT_SENT' as const,
+        generateDispatchState: 'NOT_SENT' as const, physicalPhases: [],
+        providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'PROVIDER_HOLD',
+          errorOrigin: 'PROVIDER' as const } }
+      : { attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', dispatchCertainty: 'NOT_SENT' as const,
+        generateDispatchState: 'NOT_SENT' as const, physicalPhases: [] });
+    test.provider.generateCompanionAnswer.mockRejectedValueOnce(Object.assign(new Error('provider hold'), { notDispatched: true }));
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+    expect(test.row.status).toBe('FAILED');
+    expect(test.row.dispatchState).toBe('NOT_SENT');
+    expect(test.row.usageJournal).toMatchObject({ version: 3, phase: 'NOT_SENT', inferenceFallback: { state: 'FAILED' },
+      requests: [{ dispatchCertainty: 'NOT_SENT', attemptIds: [], reservedUsdMicros: '0' }],
+      backupRequests: [{ dispatchCertainty: 'NOT_SENT', attemptIds: [], reservedUsdMicros: '0' }] });
+  });
+
+  it('does not switch on a generic internal 503 even when the turn carries backup consent', async () => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    const test = harness('Explain event loops.');
+    const profileVersion = `openrouter-dev@${'8'.repeat(32)}`;
+    const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
+    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'or-terms-v1' };
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'or-terms-v1',
+      disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
+    test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
+    test.provider.getUsageProjection = vi.fn(async () => ({ attemptIds: ['11111111-1111-4111-8111-111111111111'],
+      reservedUsdMicros: '100', actualUsdMicros: '0', dispatchCertainty: 'UNKNOWN' as const,
+      generateDispatchState: 'UNKNOWN' as const,
+      physicalPhases: [{ attemptId: '11111111-1111-4111-8111-111111111111', phase: 'GENERATE' as const, state: 'UNKNOWN' as const }],
+      providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'TRANSIENT_SERVER_ERROR',
+        errorOrigin: 'LOCAL_RUNTIME' as const, providerStatus: 503 } }));
+    test.provider.generateCompanionAnswer.mockRejectedValueOnce(Object.assign(new Error('internal 503'), { notDispatched: false }));
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+    expect(test.provider.lookupBackupRequest).not.toHaveBeenCalled();
+    expect(test.row.usageJournal).not.toMatchObject({ version: 3 });
+    expect(test.row.status).toBe('UNKNOWN');
+  });
+
+  it('consumes a settled backup result after a worker restart without sending the backup ID again', async () => {
+    const test = harness('Explain event loops.');
+    const profileVersion = `openrouter-dev@${'9'.repeat(32)}`;
+    const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
+    const backupRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
+    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'or-terms-v1' };
+    const sourceAttempt = '11111111-1111-4111-8111-111111111111';
+    const backupAttempt = '22222222-2222-4222-8222-222222222222';
+    const sourceRequest = { phase: 'DECIDE', requestId: sourceRequestId, inputHash: 'a'.repeat(64), dispatchCertainty: 'UNKNOWN',
+      attemptIds: [sourceAttempt], reservedUsdMicros: '200', actualUsdMicros: '0', inputTokens: 0, outputTokens: 0 };
+    const backupRequest = { phase: 'DECIDE', requestId: backupRequestId, inputHash: 'b'.repeat(64), dispatchCertainty: 'UNKNOWN',
+      attemptIds: [backupAttempt], reservedUsdMicros: '90', actualUsdMicros: '90', inputTokens: 12, outputTokens: 6 };
+    const totals = { attemptIds: [sourceAttempt, backupAttempt], reservedUsdMicros: '290', actualUsdMicros: '90',
+      inputTokens: 12, outputTokens: 6 };
+    test.row.usageJournal = { version: 3, requestId: backupRequestId, phase: 'UNKNOWN', activePhase: 'DECIDE',
+      sourceActivePhase: 'DECIDE', requests: [sourceRequest], sourceTotals: { ...totals, attemptIds: [sourceAttempt],
+        reservedUsdMicros: '200', actualUsdMicros: '0', inputTokens: 0, outputTokens: 0 },
+      backupRequests: [backupRequest], backupTotals: { ...totals, attemptIds: [backupAttempt],
+        reservedUsdMicros: '90', actualUsdMicros: '90' }, totals,
+      inferenceFallback: { version: 1, workflowAttempt: 1, switchConsumed: true, activeProvider: 'openrouter',
+        sourceRequestId, backupRootRequestId: backupRequestId, activeRequestId: backupRequestId, sourceRevision: 1,
+        claimedAt: new Date().toISOString(), reasonCode: 'PROVIDER_UNAVAILABLE', state: 'RUNNING',
+        sourceRequestIds: [sourceRequestId], backupRequestIds: [backupRequestId] }, providerMode: 'GEMINI' };
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'or-terms-v1',
+      disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
+    test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'SETTLED' as const, result: {
+      answer: { blocks: [{ text: 'Recovered backup response.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
+      actionDecision: { kind: 'CHAT' }, usage: { inputTokens: 12, outputTokens: 6 },
+      dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' },
+    } as any }));
+    test.provider.getUsageProjection = vi.fn(async (requestId: string) => requestId === sourceRequestId
+      ? { attemptIds: [sourceAttempt], reservedUsdMicros: '200', actualUsdMicros: '0', dispatchCertainty: 'UNKNOWN' as const,
+        generateDispatchState: 'UNKNOWN' as const, physicalPhases: [{ attemptId: sourceAttempt, phase: 'GENERATE' as const,
+          state: 'UNKNOWN' as const }], providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const,
+          category: 'TRANSIENT_SERVER_ERROR', errorOrigin: 'PROVIDER' as const, providerStatus: 503 } }
+      : { attemptIds: [backupAttempt], reservedUsdMicros: '90', actualUsdMicros: '90', dispatchCertainty: 'SENT' as const,
+        generateDispatchState: 'SENT' as const, physicalPhases: [{ attemptId: backupAttempt, phase: 'GENERATE' as const,
+          state: 'SENT' as const }] });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.lookupBackupRequest).toHaveBeenCalledWith(backupRequestId);
+    expect(test.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.result.answer.blocks[0].text).toBe('Recovered backup response.');
+    expect(test.row.usageJournal.inferenceFallback.state).toBe('COMPLETED');
+    expect(test.row.usageJournal.requests[0].dispatchCertainty).toBe('UNKNOWN');
+    expect(test.row.dispatchState).toBe('UNKNOWN');
+  });
+
+  it('fences a late primary completion after the durable fallback root has been claimed', async () => {
+    const test = harness('Explain event loops.');
+    const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
+    const backupRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
+    const request = (requestId: string) => ({ phase: 'DECIDE', requestId, inputHash: 'a'.repeat(64),
+      dispatchCertainty: 'UNKNOWN' as const, attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0',
+      inputTokens: 0, outputTokens: 0 });
+    const totals = { attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', inputTokens: 0, outputTokens: 0 };
+    test.row.usageJournal = { version: 3, requestId: backupRequestId, phase: 'UNKNOWN', activePhase: 'DECIDE',
+      sourceActivePhase: 'DECIDE', requests: [request(sourceRequestId)], sourceTotals: totals,
+      backupRequests: [request(backupRequestId)], backupTotals: totals, totals,
+      inferenceFallback: { version: 1, workflowAttempt: 1, switchConsumed: true, activeProvider: 'openrouter',
+        sourceRequestId, backupRootRequestId: backupRequestId, activeRequestId: backupRequestId, sourceRevision: 1,
+        claimedAt: new Date().toISOString(), reasonCode: 'PROVIDER_UNAVAILABLE', state: 'RUNNING',
+        sourceRequestIds: [sourceRequestId], backupRequestIds: [backupRequestId] }, providerMode: 'GEMINI' };
+    const journalBefore = structuredClone(test.row.usageJournal);
+    const answer = { groundingStatus: 'GENERAL' as const,
+      blocks: [{ text: 'Late primary answer.', evidence: 'GENERAL' as const, citationRefs: [] }] };
+    const bundle = { query: 'Explain event loops.', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' as const };
+
+    await (test.service as any).finish(test.lease, 'COMPLETED', undefined, 'SENT', answer, { inputTokens: 9, outputTokens: 4 }, bundle);
+
+    expect(test.row.status).toBe('RUNNING');
+    expect(test.row.result).toBeUndefined();
+    expect(test.row.usageJournal).toEqual(journalBefore);
   });
 
   it('carries the admission trace through READ dispatch and keeps it separate from the actor id', async () => {
@@ -1324,6 +1614,94 @@ describe('Companion observation-driven READ', () => {
     expect(test.provider.generateReadDecision).toHaveBeenCalledTimes(2);
   });
 
+  it('uses the one backup inference for a public-read synthesis failure after preserving the Gemini UNKNOWN', async () => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    const test = harness('Find Java Skills', {
+      initialReadCalls: [{ name: 'search_public_roadmaps', args: { query: 'Java', kind: 'SKILL_BASED', limit: 10 } }],
+      decisions: [readDetails('skill.java')],
+      publicPages: [readPage('OK', [publicCandidate('skill.java', 'Java Foundations', 'SKILL_BASED')])],
+      publicDetailPages: [readPage('OK', [{ placementId: 'placement-java', group: { id: 'foundations', title: 'Foundations', order: 0 },
+        itemRef: { kind: 'ITEM', id: 'item.java' }, itemTitle: 'Java', itemSummary: 'Language fundamentals', order: 0,
+        importance: 'REQUIRED', relations: [] }], 'COURSE', { entityRefs: [{ kind: 'SKILL_ROADMAP', id: 'skill.java' }] })],
+    });
+    const profileVersion = `openrouter-dev@${'a'.repeat(32)}`;
+    const sourceRequestId = deriveCompanionReadRequestId(ownerId, turnId, 'SYNTHESIZE');
+    const backupRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'SYNTHESIZE', 3);
+    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'or-terms-v1' };
+    const admittedInput = structuredClone(test.row.input);
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'or-terms-v1',
+      disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
+    test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
+    test.provider.lookupBackupReadRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
+    test.provider.getUsageProjection = vi.fn(async (requestId: string) => requestId === sourceRequestId
+      ? { attemptIds: ['11111111-1111-4111-8111-111111111111'], reservedUsdMicros: '200', actualUsdMicros: '0',
+        dispatchCertainty: 'UNKNOWN' as const, generateDispatchState: 'UNKNOWN' as const,
+        physicalPhases: [{ attemptId: '11111111-1111-4111-8111-111111111111', phase: 'GENERATE' as const, state: 'UNKNOWN' as const }],
+        providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'TRANSIENT_SERVER_ERROR',
+          errorOrigin: 'PROVIDER' as const, providerStatus: 503 } }
+      : { attemptIds: ['22222222-2222-4222-8222-222222222222'], reservedUsdMicros: '90', actualUsdMicros: '90',
+        dispatchCertainty: 'SENT' as const, generateDispatchState: 'SENT' as const,
+        physicalPhases: [{ attemptId: '22222222-2222-4222-8222-222222222222', phase: 'GENERATE' as const, state: 'SENT' as const }] });
+    let readCalls = 0;
+    test.provider.generateReadDecision.mockImplementation(async (input: any, _signal: AbortSignal, context: any) => {
+      readCalls += 1;
+      if (context?.provider === 'openrouter') return { decision: { kind: 'ANSWER', answer: {
+        groundingStatus: 'GROUNDED', blocks: [{ text: 'Java starts with variables and types.', evidence: 'GROUNDED',
+          citationRefs: input.generation.passages.map((passage: any) => passage.refId) }],
+      } }, usage: { inputTokens: 12, outputTokens: 6 }, dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' } };
+      if (readCalls === 1) return { decision: { kind: 'READ', calls: [{ name: 'read_public_roadmap', args: { roadmapId: 'skill.java', limit: 10 } }] },
+        usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' } };
+      throw Object.assign(new Error('provider unavailable'), { notDispatched: false });
+    });
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.generateReadDecision).toHaveBeenCalledTimes(3);
+    expect(test.provider.generateReadDecision.mock.calls[2]?.[2]).toMatchObject({ requestId: backupRequestId,
+      provider: 'openrouter', backupConsent: { accepted: true, profileVersion, termsVersion: 'or-terms-v1' } });
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.result.answer.groundingStatus).toBe('GROUNDED');
+    expect(test.row.usageJournal).toMatchObject({ version: 3, inferenceFallback: { sourceRequestId,
+      backupRootRequestId: backupRequestId, state: 'COMPLETED' }, requests: expect.arrayContaining([
+      expect.objectContaining({ requestId: sourceRequestId, dispatchCertainty: 'UNKNOWN', reservedUsdMicros: '200' })]),
+      backupRequests: [expect.objectContaining({ requestId: backupRequestId, dispatchCertainty: 'SENT' })] });
+
+    const checkpoint = structuredClone(test.row.result.readState);
+    expect(checkpoint).toBeDefined();
+    const resumedJournal = structuredClone(test.row.usageJournal);
+    resumedJournal.phase = 'UNKNOWN';
+    resumedJournal.inferenceFallback.state = 'RUNNING';
+    resumedJournal.backupRequests[0] = { ...resumedJournal.backupRequests[0], dispatchCertainty: 'NOT_SENT',
+      attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', inputTokens: 0, outputTokens: 0 };
+    resumedJournal.backupTotals = { attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', inputTokens: 0, outputTokens: 0 };
+    resumedJournal.totals = resumedJournal.sourceTotals;
+    test.row.input = admittedInput;
+    test.row.result = { readCheckpoint: checkpoint };
+    test.row.status = 'RUNNING';
+    test.row.dispatchState = 'UNKNOWN';
+    test.row.workerSlot = 1;
+    test.row.leaseUntil = new Date(Date.now() + 60_000);
+    test.row.leaseToken += 1;
+    test.lease.leaseToken = test.row.leaseToken;
+    test.row.revision += 1;
+    test.row.usageJournal = resumedJournal;
+    delete test.lease.inferenceFallbackRootRequestId;
+    test.provider.generateCompanionAnswer.mockClear();
+    const readCallsBeforeResume = test.provider.generateReadDecision.mock.calls.length;
+    const lookupCallsBeforeResume = test.provider.lookupBackupReadRequest.mock.calls.length;
+    await test.runOriginalProcessTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.provider.lookupBackupReadRequest).toHaveBeenCalledTimes(lookupCallsBeforeResume + 2);
+    expect(test.provider.generateReadDecision).toHaveBeenCalledTimes(readCallsBeforeResume + 1);
+    expect(test.provider.generateReadDecision.mock.calls.at(-1)?.[0]).toMatchObject({ phase: 'SYNTHESIZE', allowedTools: [],
+      observations: checkpoint.observations });
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.usageJournal.requests).toEqual(expect.arrayContaining([
+      expect.objectContaining({ requestId: sourceRequestId, dispatchCertainty: 'UNKNOWN', reservedUsdMicros: '200' }),
+    ]));
+  });
+
   it('retains successful search evidence when an unobserved detail request fails validation', async () => {
     const candidate = publicCandidate('roadmap.data-engineer', 'Kỹ sư Dữ liệu', 'ROLE_BASED');
     const test = harness('Find Python and Data Engineering roadmaps', {
@@ -1601,7 +1979,7 @@ describe('Companion MVP safe-off', () => {
       composition: createAgentComposition({ conversationId, turnId, conversationRevision: 1 }) };
     test.row.status = 'COMPLETED';
     const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
-    expect(test.service.capabilities(actor).features).toMatchObject({ history: true, actions: false, practice: false, images: false });
+    expect((await test.service.capabilities(actor)).features).toMatchObject({ history: true, actions: false, practice: false, images: false });
     await expect(test.service.selectComposedAction(actor, conversationId, {
       action: 'SELECT_COMPOSED_ACTION', requestId: '11111111-1111-4111-8111-111111111111', expectedRevision: 1,
       selection: { originTurnId: turnId, expectedTurnRevision: 1, compositionRevision: 1,

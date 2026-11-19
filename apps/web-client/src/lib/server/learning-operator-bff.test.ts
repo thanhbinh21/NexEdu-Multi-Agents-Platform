@@ -74,6 +74,24 @@ describe('Learning Operator BFF boundary', () => {
     expect(callApi).not.toHaveBeenCalled();
   });
 
+  it('allows the owner-filtered active-task index while rejecting mixed or unknown queries', async () => {
+    const upstream = { success: true, code: 200, message: 'OK', data: { items: [], nextCursor: null }, trace_id: 'trace' };
+    vi.mocked(callApi).mockResolvedValue(upstream);
+    const response = await lookupOperatorTask(new NextRequest(`${origin}/api/learning-operator/tasks?active=true&cursor=eyJpZCI6IjEifQ`, {
+      headers: { 'x-expected-user-id': 'actor-1' },
+    }));
+    expect(callApi).toHaveBeenCalledWith('/learning/api/learning-operator/tasks?active=true&cursor=eyJpZCI6IjEifQ', { method: 'GET' }, true, undefined, 'actor-1');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store, private');
+    expect(await response.json()).toEqual(upstream);
+
+    vi.clearAllMocks();
+    for (const query of ['active=false', 'active=true&requestId=' + uuid, 'active=true&unexpected=1', 'active=true&active=true']) {
+      expect((await lookupOperatorTask(new NextRequest(`${origin}/api/learning-operator/tasks?${query}`))).status).toBe(400);
+    }
+    expect(callApi).not.toHaveBeenCalled();
+  });
+
   it('posts bounded chat messages through the authenticated no-store task route', async () => {
     const upstream = { success: true, code: 202, message: 'Accepted', data: { taskId: uuid, revision: 3, status: 'QUEUED', acceptedMessageId: uuid }, trace_id: 'trace' };
     vi.mocked(callApi).mockResolvedValue(upstream);

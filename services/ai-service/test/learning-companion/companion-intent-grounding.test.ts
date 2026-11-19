@@ -220,13 +220,13 @@ async function expectWriteSafeOff(harness: any) {
 }
 
 describe('Companion intent routing and current-context grounding', () => {
-  it('keeps owner-scoped conversation history available when inference is disabled', () => {
+  it('keeps owner-scoped conversation history available when inference is disabled', async () => {
     const harness = createHarness({ text: 'Explain event loops.' });
     harness.service.config.enabled = false;
     harness.service.config.mode = 'OFF';
     harness.service.config.reason = 'CONFIG_MISSING';
 
-    const capabilities = harness.service.capabilities({ userId: ownerId, userRole: 'learner', traceId: 'trace-1' });
+    const capabilities = await harness.service.capabilities({ userId: ownerId, userRole: 'learner', traceId: 'trace-1' });
 
     expect(capabilities.enabled).toBe(false);
     expect(capabilities.features.history).toBe(true);
@@ -682,6 +682,83 @@ describe('Companion intent routing and current-context grounding', () => {
     expect(sentInput.messages).toEqual([]);
     expect(sentInput.passages).toEqual([]);
     expect(previous[0]).toMatchObject({ input: { contextRefs: [previousContextRef], contextSnapshot: previousContextSnapshot } });
+  });
+
+  it('retains the displayed order for a public follow-up only while its cited publication is current', async () => {
+    const ref = { kind: 'SKILL_ROADMAP', id: 'roadmap.sql' } as const;
+    const contentHash = 'a'.repeat(64);
+    const contextSnapshot = [{ ref, contentHash }];
+    const resolve = vi.fn(async () => ({ contexts: [{ ref, title: 'SQL', scope: 'Joins', freshness: { contentHash },
+      readable: true, providerDisposition: 'ELIGIBLE', omittedFields: [], sourceSummary: [] }], rejected: [] }));
+    const sql = { id: ref.id, kind: 'SKILL_BASED', status: 'SUPPORTED', title: 'SQL', slug: 'sql',
+      description: 'INNER JOIN and LEFT JOIN', groups: [], placements: [], relations: [] };
+    const catalog = () => Promise.resolve({ dataset: { roadmaps: [sql], items: [] } });
+    const first = createHarness({ text: 'Explain two SQL joins', resolve, catalog });
+    first.row.input = { text: 'Explain two SQL joins', contextRefs: [ref], contextSnapshot };
+    await first.service.processTurn(first.lease, new AbortController().signal);
+    const [passage] = first.provider.generateCompanionAnswer.mock.calls[0][0].passages;
+    const display = '1. LEFT JOIN keeps unmatched left rows.\n2. INNER JOIN keeps matching rows.';
+    const previous = [{ input: first.row.input, result: {
+      answer: { groundingStatus: 'GROUNDED', blocks: [{ text: display, evidence: 'GROUNDED', citationRefs: [passage.refId] }] },
+      knowledgeBundle: { query: 'Explain two SQL joins', passages: [passage], relatedResources: [], retrievalReason: 'MATCH' },
+    }, status: 'COMPLETED', payloadExpiresAt: activeUntil() }];
+    const followUp = async () => {
+      const text = 'Giải thích phần thứ hai';
+      const next = createHarness({ text, previous, resolve, catalog });
+      next.row.input = { text, contextRefs: [ref], contextSnapshot };
+      await next.service.processTurn(next.lease, new AbortController().signal);
+      return next.provider.generateCompanionAnswer.mock.calls[0][0].messages;
+    };
+    expect(await followUp()).toContainEqual({ role: 'assistant', text: display });
+    const pythonRef = { kind: 'SKILL_ROADMAP', id: 'roadmap.python' } as const;
+    const pythonHash = 'b'.repeat(64);
+    const python = { ...sql, id: pythonRef.id, title: 'Python', slug: 'python', description: 'Variables and types' };
+    const switched = createHarness({ text: 'Where should I start with Python?', previous,
+      catalog: async () => ({ dataset: { roadmaps: [sql, python], items: [] } }),
+      resolve: vi.fn(async () => ({ contexts: [{ ref: pythonRef, title: 'Python', scope: 'Basics', freshness: { contentHash: pythonHash },
+        readable: true, providerDisposition: 'ELIGIBLE', omittedFields: [], sourceSummary: [] }], rejected: [] })) });
+    switched.row.input = { text: 'Where should I start with Python?', contextRefs: [pythonRef],
+      contextSnapshot: [{ ref: pythonRef, contentHash: pythonHash }] };
+    await switched.service.processTurn(switched.lease, new AbortController().signal);
+    const switchedPacket = switched.provider.generateCompanionAnswer.mock.calls[0][0];
+    expect(switchedPacket.messages).toEqual([]);
+    expect(switchedPacket.passages.map((entry: any) => entry.target.ref)).toEqual([pythonRef]);
+
+    const cleared = createHarness({ text: 'What is a Python variable?', previous: [
+      { input: switched.row.input, result: switched.row.result, status: 'COMPLETED', payloadExpiresAt: activeUntil() }, ...previous,
+    ] });
+    await cleared.service.processTurn(cleared.lease, new AbortController().signal);
+    expect(cleared.provider.generateCompanionAnswer.mock.calls[0][0]).toMatchObject({ messages: [], passages: [] });
+
+    sql.description = 'New source revision';
+    const staleMessages = await followUp();
+    expect(staleMessages).toEqual([]);
+
+    sql.description = 'INNER JOIN and LEFT JOIN';
+    const withoutSnapshot = createHarness({
+      text: 'Giải thích phần thứ hai',
+      previous: [{
+        input: { text: 'Explain two SQL joins', contextRefs: [ref] },
+        result: previous[0]!.result,
+        status: 'COMPLETED',
+        payloadExpiresAt: activeUntil(),
+      }],
+      resolve,
+      catalog,
+    });
+    withoutSnapshot.row.input = { text: 'Giải thích phần thứ hai', contextRefs: [ref] };
+    await withoutSnapshot.service.processTurn(withoutSnapshot.lease, new AbortController().signal);
+    expect(withoutSnapshot.provider.generateCompanionAnswer.mock.calls[0][0].messages).toContainEqual({
+      role: 'assistant',
+      text: display,
+    });
+
+    const revoked = createHarness({ text: 'Giải thích phần thứ hai', previous, catalog,
+      resolve: vi.fn(async () => ({ contexts: [], rejected: [ref] })) });
+    revoked.row.input = { text: 'Giải thích phần thứ hai', contextRefs: [ref], contextSnapshot };
+    await revoked.service.processTurn(revoked.lease, new AbortController().signal);
+    expect(revoked.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(revoked.provider.generateReadDecision).not.toHaveBeenCalled();
   });
 
   it('does not export an unchanged owned roadmap in the legacy general request', async () => {
@@ -1807,5 +1884,59 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
       harness.service.onModuleDestroy();
       vi.unstubAllEnvs();
     }
+  });
+
+  it('skips retrieveCompanionKnowledge when eligible context passages are present while preserving GENERAL retrieval', async () => {
+    const catalog = {
+      dataset: {
+        roadmaps: [{
+          id: 'roadmap.sql', slug: 'sql', title: 'SQL Fundamentals', description: 'Learn SQL basics', kind: 'SKILL_BASED', status: 'SUPPORTED',
+          scope: { audience: 'Beginners', inScope: ['SELECT'], outOfScope: [], entryAssumptions: [], outcomes: ['Write SQL queries'] },
+          groups: [{ id: 'g1', title: 'Core', order: 0 }],
+          placements: [{ id: 'p1', groupId: 'g1', itemId: 'item.sql', order: 0 }],
+          relations: [], links: [],
+        }],
+        items: [{
+          id: 'item.sql', title: 'SQL SELECT', summary: 'Query rows with SELECT', aliases: [], tags: ['sql'],
+          content: { sourceIds: [], scope: 'SELECT', inScope: [], outOfScope: [], outcomes: [], coreIdeas: ['Use SELECT FROM'] },
+          provenance: { sourceIds: [], approvedAt: '2026-01-01T00:00:00.000Z', useBasis: 'APPROVED' },
+        }],
+        sources: [], resources: [], itemResourceMappings: [],
+      },
+    };
+    const contextHarness = createHarness({
+      text: 'Giải thích node đầu tiên',
+      catalog: async () => catalog,
+      resolve: vi.fn(async (_actor: unknown, refs: any[] = []) => ({
+        contexts: refs.map((ref) => ({
+          ref, title: 'SQL Fundamentals', scope: 'Public skill roadmap',
+          freshness: { contentHash: 'a'.repeat(64), roadmapRevision: 1 },
+          readable: true, providerDisposition: 'ELIGIBLE', omittedFields: [], sourceSummary: [],
+        })),
+        rejected: [],
+      })),
+    });
+    contextHarness.row.input = { text: 'Giải thích node đầu tiên', contextRefs: [{ kind: 'SKILL_ROADMAP', id: 'roadmap.sql' }] };
+    contextHarness.provider.generateCompanionAnswer.mockResolvedValue({
+      answer: { blocks: [{ text: 'Node đầu tiên là SQL SELECT.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
+      actionDecision: { kind: 'CHAT' },
+      usage: { inputTokens: 12, outputTokens: 8 },
+      dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' },
+    });
+    await contextHarness.service.processTurn(contextHarness.lease, new AbortController().signal);
+    expect(contextHarness.grounding.retrieveCompanionKnowledge).not.toHaveBeenCalled();
+
+    const generalHarness = createHarness({
+      text: 'REST khác gì GraphQL?',
+      retrievedBundle: {
+        query: 'REST khác gì GraphQL?', passages: [],
+        relatedResources: [{ itemId: 'item.http', resourceId: 'res.1', title: 'REST API Guide',
+          href: 'https://example.com/rest', kind: 'ARTICLE', language: 'en', level: 'beginner', access: 'FREE', reason: 'HTTP basics' }],
+        retrievalReason: 'NO_MATCH',
+      },
+    });
+    await generalHarness.service.processTurn(generalHarness.lease, new AbortController().signal);
+    expect(generalHarness.grounding.retrieveCompanionKnowledge).toHaveBeenCalledOnce();
+    expect(generalHarness.row.result.knowledgeBundle.relatedResources).toHaveLength(1);
   });
 });

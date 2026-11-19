@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 vi.mock('@/lib/server/api-client', () => ({ callApi: vi.fn(), fetchAuthenticatedCompanionAttachment: vi.fn(), uploadAuthenticatedCompanionAttachment: vi.fn() }));
 import { callApi, fetchAuthenticatedCompanionAttachment, uploadAuthenticatedCompanionAttachment } from '@/lib/server/api-client';
-import { companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionDelete, companionList, companionRoadmapAction, companionAttachment } from './learning-companion-bff';
+import { companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionLookupTurn, companionDelete, companionList, companionRoadmapAction, companionAttachment } from './learning-companion-bff';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const origin = 'http://localhost:3000';
@@ -11,6 +11,15 @@ const request = (body: unknown, site = origin) => new NextRequest(`${origin}/api
 });
 describe('Companion BFF trust boundary', () => {
   beforeEach(() => vi.clearAllMocks());
+  it('recovers a turn by its original request with a strict actor-bound GET', async () => {
+    const requestId = '00000000-0000-4000-8000-000000000002';
+    const url = `${origin}/api/learning-companion/conversations/${id}/turns?requestId=${requestId}`;
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'OK', data: { turnId: id }, trace_id: '' });
+    expect((await companionLookupTurn(new NextRequest(`${url}&ownerId=other`), id)).status).toBe(400);
+    expect((await companionLookupTurn(new NextRequest(url, { headers: { 'x-expected-user-id': 'student' } }), id)).status).toBe(200);
+    expect(callApi).toHaveBeenCalledExactlyOnceWith(`/learning/api/learning-companion/conversations/${id}/turns?requestId=${requestId}`,
+      { method: 'GET' }, true, undefined, 'student');
+  });
   it('rejects cross-origin, future private context, and UTF-8 oversized bodies before proxying', async () => {
     for (const req of [request({}, 'https://foreign.test'), request({ requestId: id, expectedRevision: 1, text: 'Java', context: {} }), request({ text: 'ế'.repeat(6000) })]) {
       const res = await companionCommand(req, 'turn', id);

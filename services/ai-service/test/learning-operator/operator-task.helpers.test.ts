@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { operatorError, operatorRequestHash, maskOperatorGoal, operatorTaskBudget, OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
-import { OperatorRunnerService, operatorNoMatchResponse, operatorSearchQueries, operatorSearchTerms, operatorTechnologyCompatible } from '../../src/learning-operator/operator-runner.service.js';
+import { operatorError, operatorRequestHash, maskOperatorGoal, operatorTaskBudget, OperatorTaskService, projectOperatorRequirements, retainedInferenceSources, LIVE_OPERATOR_STATUSES } from '../../src/learning-operator/operator-task.service.js';
+import { OperatorRunnerService, operatorNoMatchResponse, operatorSearchQueries, operatorSearchTerms, operatorTechnologyCompatible,
+  explicitOperatorRenameTitle, operatorFeedbackNeedsCatalogSearch, orderedOperatorSearchIds } from '../../src/learning-operator/operator-runner.service.js';
 import { operatorTaskView } from '../../src/learning-operator/operator-task-view.js';
 import { deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
-import { OperatorProviderError } from '../../src/agent-core/tools/operator-provider-protocol.js';
+import { compactOperatorCheckpoint, OperatorProviderError } from '../../src/agent-core/tools/operator-provider-protocol.js';
 import { OwnerDispatchNotStartedError } from '../../src/learning-operator/remote-operator-write.boundary.js';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { stableOwnerCommandId, stableOwnerOperationId } from '../../src/learning-operator/operator-tools.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
+import * as browserRuntime from '../../src/qualification/browser-live-session.js';
 
 function backgroundOutbox() {
   let row: any;
@@ -45,6 +47,122 @@ function availableOperatorCatalogTools() {
 }
 
 describe('AI Operator task helpers', () => {
+  it('projects the original goal and all distinct accepted learner inputs, excluding assistant text', () => {
+    const messages = Array.from({ length: 18 }, (_, index) => ({ id: `request-${index}`, role: 'user', text: `constraint-${index}` }));
+    const requirements = projectOperatorRequirements({ id: 'task-1', payload: {
+      goal: 'Learn SQL in 4 hours', messages,
+      answers: [{ requestId: 'request-0', answer: 'constraint-0' }, { requestId: 'legacy-input', answer: 'Beginner' }],
+    } } as never);
+
+    expect(requirements).toEqual({ originalGoal: 'Learn SQL in 4 hours', userInputs: [
+      { id: 'legacy-input', text: 'Beginner' }, ...messages.map(({ id, text }) => ({ id, text })),
+    ], latestUserInputId: 'request-17' });
+    expect(requirements.userInputs.map(input => input.id)).toEqual(['legacy-input', ...messages.map(message => message.id)]);
+  });
+
+  it('keeps the complete accepted user-input packet through provider checkpoint compaction', () => {
+    const messages = Array.from({ length: 18 }, (_, index) => ({ role: 'user', text: `constraint-${index}` }));
+    const compacted = compactOperatorCheckpoint({ messages, requirements: {
+      originalGoal: 'Learn SQL in 4 hours', userInputs: messages.map((row, index) => ({ id: `${index}`, ...row })),
+      latestUserInputId: '17',
+    }, currentProposal: { title: 'SQL', skillRoadmapIds: ['roadmap.sql'], proposalRevision: 8 } }) as {
+      messages: unknown[]; requirements: { userInputs: unknown[] };
+      currentProposal: { proposalRevision: number };
+    };
+
+    expect(compacted.messages).toHaveLength(16);
+    expect(compacted.requirements.userInputs).toHaveLength(18);
+    expect(compacted.currentProposal.proposalRevision).toBe(8);
+  });
+
+  it('keeps canonical chat message order when legacy answers duplicate newer messages', () => {
+    const requirements = projectOperatorRequirements({ id: 'task-order', payload: {
+      goal: 'Learn SQL',
+      answers: [{ requestId: 'reply', answer: 'Beginner' }, { requestId: 'legacy-only', answer: 'Four hours per week' }],
+      messages: [
+        { id: 'feedback', role: 'user', text: 'Keep SQL and shorten the roadmap.' },
+        { id: 'reply', role: 'user', text: 'Beginner' },
+      ],
+    } } as never);
+
+    expect(requirements.userInputs.map(input => input.id)).toEqual(['legacy-only', 'feedback', 'reply']);
+    expect(requirements.latestUserInputId).toBe('reply');
+  });
+
+  it('excludes synthetic confirmation transcript entries from refinement requirements only', () => {
+    const confirmationText = 'Xác nhận thao tác đã xem trước.';
+    const requirements = projectOperatorRequirements({ id: 'task-confirm', payload: {
+      goal: 'Learn SQL',
+      messages: [
+        { id: 'real-user-message', role: 'user', text: confirmationText },
+        { id: 'synthetic-confirmation', role: 'user', text: confirmationText },
+      ],
+      syntheticConfirmationMessageIds: ['synthetic-confirmation'],
+    } } as never);
+
+    expect(requirements.userInputs).toEqual([{ id: 'real-user-message', text: confirmationText }]);
+    expect(requirements.latestUserInputId).toBe('real-user-message');
+  });
+
+  it('lists owned live and uncertain tasks without filtering expiry or exposing payload fields', async () => {
+    const acceptedAt = new Date('2026-11-18T10:00:00.000Z');
+    const tasks = new OperatorTaskService({ learningOperatorTask: {
+      findMany: vi.fn(async () => [{ id: '11111111-1111-4111-8111-111111111111', kind: 'GOAL_TO_SKILLS', status: 'UNKNOWN',
+        taskRevision: 4, acceptedAt, updatedAt: acceptedAt, expiresAt: new Date('2026-11-17T10:00:00.000Z'),
+        payload: { goal: 'private' }, requestHash: 'private' }]),
+    } } as any, {} as any);
+
+    const result = await tasks.listActive({ userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' });
+
+    expect(result.items).toEqual([{ taskId: '11111111-1111-4111-8111-111111111111', kind: 'GOAL_TO_SKILLS', status: 'UNKNOWN',
+      revision: 4, acceptedAt: acceptedAt.toISOString(), updatedAt: acceptedAt.toISOString(), expiresAt: '2026-11-17T10:00:00.000Z' }]);
+    expect(result.items[0]).not.toHaveProperty('payload');
+    expect(result.nextCursor).toBeUndefined();
+    expect((tasks as any).prisma.learningOperatorTask.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ownerId: 'learner-1', status: { in: [...LIVE_OPERATOR_STATUSES, 'UNKNOWN', 'PARTIAL'] } },
+      orderBy: [{ acceptedAt: 'desc' }, { id: 'desc' }], take: 21,
+    }));
+  });
+
+  it('uses a bounded stable cursor and rejects malformed cursors before querying', async () => {
+    const rows = Array.from({ length: 21 }, (_, index) => ({ id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+      kind: 'GOAL_TO_SKILLS', status: index === 20 ? 'PARTIAL' : 'RUNNING', taskRevision: 1,
+      acceptedAt: new Date(Date.UTC(2026, 10, 18, 0, 0, 21 - index)),
+      updatedAt: new Date('2026-11-18T00:00:00.000Z'), expiresAt: new Date('2026-11-19T00:00:00.000Z') }));
+    const findMany = vi.fn(async () => rows);
+    const tasks = new OperatorTaskService({ learningOperatorTask: { findMany } } as any, {} as any);
+
+    const firstPage = await tasks.listActive({ userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' });
+    expect(firstPage.items).toHaveLength(20);
+    expect(firstPage.nextCursor).toBeTruthy();
+    await tasks.listActive({ userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' }, firstPage.nextCursor);
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      ownerId: 'learner-1', status: { in: [...LIVE_OPERATOR_STATUSES, 'UNKNOWN', 'PARTIAL'] },
+      OR: expect.arrayContaining([expect.objectContaining({ id: expect.objectContaining({ lt: rows[19]!.id }) })]),
+    }) }));
+    await expect(tasks.listActive({ userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' }, 'bad-cursor')).rejects.toMatchObject({ statusCode: 400 });
+    expect(findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('purges only expired workspace drafts even while task admission authority is inactive', async () => {
+    const expiredDrafts = { findMany: vi.fn(async () => [{ id: '11111111-1111-4111-8111-111111111111' }]),
+      deleteMany: vi.fn(async () => ({ count: 1 })) };
+    const prisma = { aiWorkspaceDraft: expiredDrafts, $transaction: vi.fn(async (operation: (tx: any) => Promise<any>) => operation({
+      $queryRaw: vi.fn(async () => []), $executeRaw: vi.fn(async () => 1),
+      aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'FROZEN', generation: 1 })) },
+    })) };
+    const tasks = new OperatorTaskService(prisma as any, {} as any);
+    const now = new Date('2026-11-18T10:00:00.000Z');
+
+    const result = await tasks.cleanupExpired(now, 5);
+
+    expect(result).toMatchObject({ expiredTasks: 0, purgedDrafts: 1 });
+    expect(expiredDrafts.findMany).toHaveBeenCalledWith({ where: { expiresAt: { lte: now } }, take: 5, select: { id: true } });
+    expect(expiredDrafts.deleteMany).toHaveBeenCalledWith({ where: {
+      id: { in: ['11111111-1111-4111-8111-111111111111'] }, expiresAt: { lte: now },
+    } });
+  });
+
   it('toggles checkpoint.skills per WP-R4 arm (omitted in B0/Q and undefined default, preserved in P/PQ) while keeping WP-R3 search order across all arms', async () => {
     const runArm = async (arm?: 'B0' | 'P' | 'Q' | 'PQ') => {
       const taskId = '11111111-1111-4111-8111-111111111111';
@@ -136,7 +254,7 @@ describe('AI Operator task helpers', () => {
     const runResumedArm = async (arm?: 'B0' | 'P' | 'Q' | 'PQ') => {
       const taskId = '11111111-1111-4111-8111-111111111111';
       const actorId = 'nexedu-canonical-student-free';
-      const roadmaps = ['roadmap.sql', 'roadmap.python', 'roadmap.graphql'];
+      const roadmaps = ['roadmap.ansible', 'roadmap.apache-kafka', 'roadmap.aspnet-core'];
       let currentTask: any = {
         id: taskId, ownerId: actorId, ownerRole: 'learner', kind: 'GOAL_TO_SKILLS', status: 'RUNNING',
         taskRevision: 0, leaseToken: 1, workerSlot: 1, writerGeneration: 1,
@@ -144,7 +262,7 @@ describe('AI Operator task helpers', () => {
         decisionCount: 0, toolCount: 0, activeUsedMs: 0, segmentStartedAt: new Date(),
         manifestVersion: 'manifest-v1', policyVersion: 'policy-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1',
         executionMode: 'OPERATOR', currentOperationId: null,
-        payload: { goal: 'SQL Python GraphQL', messages: [] },
+        payload: { goal: 'I am torn between learning web and data analysis.', messages: [] },
         checkpoint: null,
       };
       const tasks: any = {
@@ -174,12 +292,14 @@ describe('AI Operator task helpers', () => {
       const tools: any = {
         execute: vi.fn(async (ctx: any, call: any) => {
           if (call.name === 'search_skills') {
-            for (const id of roadmaps) {
+            const results = /PostgreSQL/iu.test(call.args.query)
+              ? ['roadmap.sql', 'roadmap.postgresql', 'roadmap.mysql'] : roadmaps;
+            for (const id of results) {
               ctx.observedSkills[`skill.${id}`] = { id: `skill.${id}`, label: id.replace('roadmap.', '').toUpperCase(),
                 priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id } };
               ctx.observedRefs.push(`ROADMAP:${id}`);
             }
-            return { status: 'data', data: { results: roadmaps.map(roadmapId => ({ roadmapId })) }, sourceRefs: roadmaps.map(id => `ROADMAP:${id}`) };
+            return { status: 'data', data: { results: results.map(roadmapId => ({ roadmapId })) }, sourceRefs: results.map(id => `ROADMAP:${id}`) };
           }
           if (call.name === 'read_skill') {
             ctx.readSkills.push(call.args.roadmapId);
@@ -230,11 +350,14 @@ describe('AI Operator task helpers', () => {
         Object.entries(currentTask.checkpoint.context.observedSkills).sort(([a], [b]) => a.localeCompare(b)),
       );
       currentTask.payload.messages.push({ id: '44444444-4444-4444-8444-444444444444', role: 'user',
-        text: 'SQL Python GraphQL; ưu tiên SQL', createdAt: new Date().toISOString() });
+        text: 'I choose data analysis; beginner and want SQL with PostgreSQL first.', createdAt: new Date().toISOString() });
       currentTask.leaseToken = 2;
       currentTask.status = 'RUNNING';
       await (runner as any).run({ ...lease, leaseToken: 2 });
       expect(bodies).toHaveLength(2);
+      expect(tools.execute.mock.calls.filter(([, call]: any[]) => call.name === 'preview_skills')
+        .map(([, call]: any[]) => call.args.roadmapIds)).toEqual([['roadmap.sql']]);
+      expect(currentTask.toolCount).toBe(8);
       return bodies[1]!;
     };
 
@@ -254,9 +377,9 @@ describe('AI Operator task helpers', () => {
 
     // Same ordering after resume in P and PQ across both CT and GEN bodies:
     expect(JSON.parse(pp!.gen.contents[0].parts[0].text).checkpoint.skills.map((s: any) => s.roadmapId))
-      .toEqual(['roadmap.sql', 'roadmap.python', 'roadmap.graphql']);
+      .toEqual(['roadmap.sql', 'roadmap.postgresql']);
     expect(JSON.parse(pqp!.ct.contents[0].parts[0].text).checkpoint.skills.map((s: any) => s.roadmapId))
-      .toEqual(['roadmap.sql', 'roadmap.python', 'roadmap.graphql']);
+      .toEqual(['roadmap.sql', 'roadmap.postgresql']);
     expect(JSON.parse(b0p!.gen.contents[0].parts[0].text).checkpoint.skills).toBeUndefined();
     expect(JSON.parse(qp!.ct.contents[0].parts[0].text).checkpoint.skills).toBeUndefined();
     // Exact arm isolation on both serialized bodies after resume:
@@ -348,6 +471,9 @@ describe('AI Operator task helpers', () => {
     expect(currentTask.status).toBe('PARTIAL');
     expect(currentTask.outcome).toEqual({ reason: 'WORKFLOW_SELECTION_INCOMPLETE' });
     expect(currentTask.checkpoint.pendingAiRequestId).toBeUndefined();
+    expect(provider.decide).toHaveBeenCalledTimes(2);
+    expect(provider.decide.mock.calls[0][0].toolSchemas.map((t: any) => t.name)).toContain('ask_user');
+    expect(provider.decide.mock.calls[1][0].toolSchemas.map((t: any) => t.name)).toEqual(['preview_skills']);
   });
 
   it('searches named technologies without treating schedule details and JavaScript as Java', () => {
@@ -366,7 +492,8 @@ describe('AI Operator task helpers', () => {
     expect(operatorSearchQueries('HTML CSS React Python SQL PostgreSQL', 'Java', ['HTML', 'CSS', 'React', 'Python']))
       .toEqual(['Java']);
     expect(operatorNoMatchResponse('Learn programming').needsClarification).toBe(true);
-    expect(operatorNoMatchResponse('Learn Java').needsClarification).toBe(false);
+    expect(operatorNoMatchResponse('Learn Java').needsClarification).toBe(true);
+    expect(operatorNoMatchResponse('Learn Java', 'Scala').needsClarification).toBe(false);
     expect(operatorTechnologyCompatible('Learn Java', 'Java')).toBe(true);
     expect(operatorTechnologyCompatible('Learn Java', 'JavaScript')).toBe(false);
     expect(operatorTechnologyCompatible('Learn Java', 'JavaScript', 'JavaScript')).toBe(false);
@@ -374,7 +501,33 @@ describe('AI Operator task helpers', () => {
     expect(operatorTechnologyCompatible('Learn Java and JavaScript', 'JavaScript')).toBe(true);
     expect(operatorTechnologyCompatible('Learn programming', 'JavaScript', 'Java')).toBe(false);
   });
-  it('uses explicit proposal feedback as the reviewed goal and prepares its newly observed JavaScript candidate', async () => {
+  it('prioritizes the latest search results after a workflow clarification while preserving earlier candidates as fallback', () => {
+    const searches = [['roadmap.aspnet-core', 'roadmap.apache-kafka'], ['roadmap.sql', 'roadmap.postgresql', 'roadmap.mysql']];
+    expect(orderedOperatorSearchIds(searches, false)).toEqual([
+      'roadmap.aspnet-core', 'roadmap.apache-kafka', 'roadmap.sql', 'roadmap.postgresql', 'roadmap.mysql',
+    ]);
+    expect(orderedOperatorSearchIds(searches, true)).toEqual([
+      'roadmap.sql', 'roadmap.postgresql', 'roadmap.mysql', 'roadmap.aspnet-core', 'roadmap.apache-kafka',
+    ]);
+  });
+  it('treats an exact quoted title as data and leaves mixed feedback with the normal decision workflow', () => {
+    expect(explicitOperatorRenameTitle('Rename the roadmap to "Replace SQL with Python".')).toBe('Replace SQL with Python');
+    expect(explicitOperatorRenameTitle('Đổi tên thành “Python”, rồi thay SQL bằng Python.')).toBeUndefined();
+    expect(explicitOperatorRenameTitle('Đổi tên thành “Python”. Chỉ đổi tên, giữ nguyên nội dung và Skill đang chọn.')).toBe('Python');
+    expect(explicitOperatorRenameTitle('Hãy đổi tên lộ trình này thành "SQL Core". Giữ nguyên các Skill.')).toBe('SQL Core');
+    expect(explicitOperatorRenameTitle('Đặt lại tên đề xuất thành “Python Backend”')).toBe('Python Backend');
+    expect(explicitOperatorRenameTitle('Please rename my plan to "SQL Core". Keep the current skills.')).toBe('SQL Core');
+    expect(explicitOperatorRenameTitle('Đổi tên thành "SQL Core" và thêm Docker.')).toBeUndefined();
+    expect(explicitOperatorRenameTitle('Đổi tiêu đề lộ trình thành "NexEdu V1 — Báo cáo bán hàng" và giữ nguyên các kỹ năng.')).toBe('NexEdu V1 — Báo cáo bán hàng');
+    expect(explicitOperatorRenameTitle('Đổi tiêu đề lộ trình thành "NexEdu V1 — Báo cáo bán hàng" và giữ nguyên kỹ năng SQL.', ['SQL'])).toBe('NexEdu V1 — Báo cáo bán hàng');
+    expect(explicitOperatorRenameTitle('Đổi tên thành "SQL Core" và giữ nguyên kỹ năng Docker.', ['SQL'])).toBeUndefined();
+    expect(operatorFeedbackNeedsCatalogSearch('Đổi tiêu đề lộ trình thành "NexEdu V1 — Báo cáo bán hàng" và giữ nguyên kỹ năng SQL.', ['SQL'])).toBe(false);
+    expect(operatorFeedbackNeedsCatalogSearch('Đổi tên thành "SQL Core" và thêm Docker.', ['SQL'])).toBe(true);
+  });
+  it.each([false, true, 'handoff', 'explicit-rename'] as const)('revalidates Catalog candidates without depending on new search (%s)', async (scenario) => {
+    const explicitRename = scenario === 'explicit-rename';
+    const renameOnly = scenario === true || explicitRename;
+    const handoff = scenario === 'handoff';
     const taskId = '11111111-1111-4111-8111-111111111111';
     const ownerId = 'learner-1';
     const roadmapId = 'roadmap.javascript';
@@ -382,36 +535,46 @@ describe('AI Operator task helpers', () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const operationId = stableOwnerOperationId(taskId, 2);
     const commandId = stableOwnerCommandId(taskId, 2);
-    const changedGoal = 'Change the goal to JavaScript';
+    const newTitle = 'Python — NexEdu S18 A';
+    const changedGoal = explicitRename ? `Đổi tên lộ trình thành “${newTitle}”. Chỉ đổi tên, giữ nguyên nội dung và Skill đang chọn.`
+      : renameOnly ? 'Rename this roadmap to API practice' : 'Change the goal to JavaScript';
+    const reviewedGoal = renameOnly ? changedGoal : 'Learn JavaScript';
     const clarification = 'Beginner';
     const task: Record<string, any> = { id: taskId, ownerId, taskRevision: 2, writerGeneration: 1, backgroundRevision: 2,
       kind: 'GOAL_TO_SKILLS', status: 'RUNNING', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000),
       acceptedAt: new Date(), metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: null,
-      controls: { ownerControlEpoch: 2, traceId: 'trace-changed-goal' }, payload: { goal: 'Learn Java', messages: [
+      controls: { ownerControlEpoch: 2, traceId: 'trace-changed-goal' }, payload: { goal: 'Learn Java',
+        ...(handoff ? { selectedSkillRoadmapIds: [roadmapId] } : {}), messages: [
         { id: '33333333-3333-4333-8333-333333333333', role: 'user', text: changedGoal },
-        { id: '44444444-4444-4444-8444-444444444444', role: 'user', text: clarification },
-      ] }, checkpoint: { context: { observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} },
-        observations: [], currentProposal: { title: 'Java', skillRoadmapIds: ['roadmap.java'] }, reviewedGoal: 'Learn JavaScript',
+        ...(!explicitRename ? [{ id: '44444444-4444-4444-8444-444444444444', role: 'user', text: clarification }] : []),
+      ] }, checkpoint: { context: { observedRefs: [], observedSkills: {}, observedItems: [],
+          readSkills: renameOnly ? [roadmapId] : [], candidates: {} },
+        observations: renameOnly ? [{ name: 'read_skill', args: { roadmapId },
+          observation: { status: 'data', data: { roadmapId }, sourceRefs: [`ROADMAP:${roadmapId}`] } }] : [],
+        currentProposal: handoff ? undefined : renameOnly
+          ? { title: 'JavaScript roadmap', skillRoadmapIds: [roadmapId], skillLabels: ['JavaScript'],
+            ...(explicitRename ? { sourceFingerprints: { [roadmapId]: 'snapshot-v1' } } : {}) }
+          : { title: 'Java', skillRoadmapIds: ['roadmap.java'], skillLabels: ['Java'] }, reviewedGoal,
         consumedMessageId: '33333333-3333-4333-8333-333333333333',
         conversation: [{ question: 'Would you like to keep this proposal or change it?', answer: changedGoal }],
-        question: 'What experience level?', workflowSelectionAttempted: false, workflowClarificationUsed: true },
-      decisionCount: 2, toolCount: 5, activeUsedMs: 0, leaseToken: 2, workerSlot: 1,
+        question: explicitRename ? undefined : 'What experience level?', workflowSelectionAttempted: false, workflowClarificationUsed: true },
+      decisionCount: 2, toolCount: renameOnly ? 6 : 5, activeUsedMs: 0, leaseToken: 2, workerSlot: 1,
       leaseUntil: new Date(Date.now() + 60_000), segmentStartedAt: null,
       policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1' };
     const lease = { taskId, ownerId, leaseToken: 2, workerSlot: 1, writerGeneration: 1, executionMode: 'OPERATOR', traceId: 'trace-changed-goal' };
     const prepared = { operationId, proposalRevision: 2, controlEpoch: 2, commandId,
-      recipe: { mode: 'SKILLS' as const, commandId, title: 'JavaScript roadmap', skills: [
+      recipe: { mode: 'SKILLS' as const, commandId, title: explicitRename ? newTitle : 'JavaScript roadmap', skills: [
         { id: 'skill.javascript', label: 'JavaScript', priority: 'UNSPECIFIED' as const,
           catalogRef: { kind: 'ROADMAP' as const, id: roadmapId } },
       ], sourceFingerprint: 'a'.repeat(64) }, recipeHash: 'b'.repeat(64), effectiveHash: 'c'.repeat(64),
       sourceFingerprint: 'a'.repeat(64), documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64),
-      projection: { title: 'JavaScript roadmap', document: { title: 'JavaScript roadmap' } },
+      projection: { title: explicitRename ? newTitle : 'JavaScript roadmap', document: { title: explicitRename ? newTitle : 'JavaScript roadmap' } },
       publicSources: { roadmapIds: [roadmapId], itemIds: [itemId] }, gaps: [] };
     const tx = { $queryRaw: vi.fn(async () => []), learningOperatorTask: {
       findUnique: vi.fn(async () => task), update: vi.fn(async ({ data }: any) => { Object.assign(task, data); return task; }),
     }, learningOperatorOperation: { create: vi.fn(async ({ data }: any) => ({ id: data.id, ...data })) } };
     const tasks = { policy: { enabled: true, allowApply: false, providerEnabled: true, version: 'policy-v1',
-      manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', allowedActors: [], maxCalls: 8, maxTools: 12,
+      manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', allowedActors: [], maxCalls: 8, maxTools: renameOnly ? 8 : 12,
       maxActiveMs: 120_000, maxSlots: 1, provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
       get: vi.fn(async () => task), updateLease: vi.fn(async (_lease: unknown, patch: Record<string, any>) => {
         for (const [key, value] of Object.entries(patch)) {
@@ -422,9 +585,16 @@ describe('AI Operator task helpers', () => {
       prisma: { learningOperatorOperation: { count: vi.fn(async () => 1) }, learningOperatorUsageAttempt: { count: vi.fn(async () => 1) },
         $transaction: vi.fn(async (work: (value: unknown) => unknown) => work(tx as never)) } };
     const provider = { decide: vi.fn(async () => ({ decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: [roadmapId] } } })) };
-    const tools = { execute: vi.fn(async (context: any, decision: any, persistOwnerPrepare: (pending: any) => Promise<void>) => {
+    const tools: any = { revalidateSelectedSkills: vi.fn(async (context: any, ids: string[]) => {
+      const id = ids[0]!;
+      const label = id === 'roadmap.javascript' ? 'JavaScript' : 'Java';
+      context.observedSkills[`skill.${id}`] = { id: `skill.${id}`, label, catalogRef: { kind: 'ROADMAP', id } };
+      context.observedRefs.push(`ROADMAP:${id}`);
+      context.observedSkillSnapshots = { [id]: 'snapshot-v1' };
+      return { status: 'data', data: { results: [{ roadmapId: id }], staleIds: [] }, sourceRefs: [`ROADMAP:${id}`], truncated: false };
+    }), execute: vi.fn(async (context: any, decision: any, persistOwnerPrepare: (pending: any) => Promise<void>) => {
       if (decision.name === 'search_skills') {
-        if (!/javascript/iu.test(decision.args.query)) {
+        if (handoff || renameOnly || !/javascript/iu.test(decision.args.query)) {
           return { status: 'data', data: { results: [] }, sourceRefs: [], truncated: false };
         }
         context.observedSkills['skill.javascript'] = { id: 'skill.javascript', label: 'JavaScript', catalogRef: { kind: 'ROADMAP', id: roadmapId } };
@@ -448,22 +618,168 @@ describe('AI Operator task helpers', () => {
       context.candidates[candidateId] = prepared;
       return { status: 'data', candidateId, sourceRefs: [`ROADMAP:${roadmapId}`], truncated: false };
     }) };
+    tools.searchAndRevalidateSelectedSkills = vi.fn(async (context: any, decision: any, ids: string[], fingerprints: any) => ({
+      search: await tools.execute(context, decision),
+      revalidation: await tools.revalidateSelectedSkills(context, ids, fingerprints),
+    }));
+    tools.prepareSkills = vi.fn(async (context, roadmapIds, title, persistOwnerPrepare) => {
+      context.observedSkillSnapshots = { [roadmapId]: 'snapshot-v1' };
+      await persistOwnerPrepare({ request: { taskId, operationId, proposalRevision: 2, expectedControlEpoch: 2,
+        recipe: prepared.recipe }, requestHash: 'request-hash', args: { roadmapIds, title }, origin: 'EXPLICIT_RENAME' });
+      context.candidates[candidateId] = prepared;
+      return { status: 'data', candidateId, sourceRefs: [`ROADMAP:${roadmapId}`], truncated: false };
+    });
     const boundary = { renewWriter: vi.fn().mockResolvedValue(undefined), revokeWriter: vi.fn().mockResolvedValue(undefined) };
     const runner = new OperatorRunnerService(tasks as never, tools as never, provider as never, boundary as never, {} as never,
       async () => undefined);
 
     await runner.runClaimed(lease as never, new AbortController().signal);
 
+    if (explicitRename) {
+      expect(provider.decide).not.toHaveBeenCalled();
+      expect(tools.execute).not.toHaveBeenCalled();
+      expect(tools.prepareSkills).toHaveBeenCalledWith(expect.anything(), [roadmapId], newTitle, expect.any(Function),
+        { [roadmapId]: 'snapshot-v1' });
+      expect(task.toolCount).toBe(7);
+      expect(task.status).toBe('WAITING_CONFIRMATION');
+      expect(tx.learningOperatorOperation.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ payload: expect.objectContaining({ title: newTitle, skills: [expect.objectContaining({
+          catalogRef: { kind: 'ROADMAP', id: roadmapId },
+        })] }) }),
+      }));
+      return;
+    }
     expect(tasks.updateLease).toHaveBeenCalledWith(lease,
       expect.objectContaining({ decisionCount: { increment: 1 } }), false, 15_000);
-    expect(provider.decide.mock.calls[0]?.[0]).toMatchObject({ reviewedGoal: 'Learn JavaScript' });
-    expect(tools.execute.mock.calls.map(([, decision]) => decision.name)).toEqual(['search_skills', 'read_skill', 'preview_skills']);
-    expect(tools.execute.mock.calls[0]?.[1].args.query).toBe('Learn JavaScript Beginner');
+    expect(provider.decide.mock.calls[0]?.[0]).toMatchObject({ reviewedGoal: 'Learn Java',
+      checkpoint: { requirements: { originalGoal: 'Learn Java', userInputs: expect.arrayContaining([
+        expect.objectContaining({ id: '33333333-3333-4333-8333-333333333333', text: changedGoal }),
+        expect.objectContaining({ id: '44444444-4444-4444-8444-444444444444', text: clarification }),
+      ]) } } });
+    expect(tools.execute.mock.calls.map(([, decision]) => decision.name)).toEqual(renameOnly
+      ? ['search_skills', 'preview_skills'] : ['search_skills', 'read_skill', 'preview_skills']);
+    expect(tools.execute.mock.calls[0]?.[1].args.query).toBe(`${reviewedGoal} Beginner`);
+    if (renameOnly) {
+      expect(tools.revalidateSelectedSkills).toHaveBeenCalledWith(expect.anything(), [roadmapId], undefined);
+      expect(tools.searchAndRevalidateSelectedSkills).toHaveBeenCalledTimes(1);
+      expect(task.toolCount).toBe(8);
+      expect(provider.decide.mock.calls[0]?.[0]).toMatchObject({
+        checkpoint: { currentProposal: { title: 'JavaScript roadmap', skillRoadmapIds: [roadmapId] } },
+      });
+    }
+    if (handoff) {
+      expect(tools.revalidateSelectedSkills).toHaveBeenCalledWith(expect.anything(), [roadmapId], undefined);
+      expect(provider.decide.mock.calls[0]?.[0]).toMatchObject({ checkpoint: { selectedSkillRoadmapIds: [roadmapId] } });
+    }
     expect(tx.learningOperatorOperation.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ payload: expect.objectContaining({ skills: [expect.objectContaining({
         catalogRef: { kind: 'ROADMAP', id: roadmapId },
       })] }) }),
     }));
+  });
+
+  it('skips redundant search_skills and read_skill during conversational refinement without Skill change (headroom <= 7/8)', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const ownerId = 'learner-1';
+    const roadmapId = 'roadmap.sql';
+    const itemId = 'item.sql.select';
+    const candidateId = '22222222-2222-4222-8222-222222222222';
+    const operationId = stableOwnerOperationId(taskId, 3);
+    const commandId = stableOwnerCommandId(taskId, 3);
+    const feedback = 'Giữ nguyên Skill SQL, đặt tiêu đề ngắn gọn hơn cho người mới.';
+    const task: Record<string, any> = {
+      id: taskId, ownerId, taskRevision: 3, writerGeneration: 1, backgroundRevision: 3,
+      kind: 'GOAL_TO_SKILLS', status: 'RUNNING', executionMode: 'OPERATOR',
+      expiresAt: new Date(Date.now() + 60_000), acceptedAt: new Date(), metadataExpiresAt: new Date(Date.now() + 60_000),
+      currentOperationId: null, controls: { ownerControlEpoch: 3, traceId: 'trace-t5-refine' },
+      payload: {
+        goal: 'Học SQL từ đầu',
+        messages: [
+          { id: '33333333-3333-4333-8333-333333333333', role: 'user', text: 'Tập trung cơ bản' },
+          { id: '44444444-4444-4444-8444-444444444444', role: 'user', text: feedback },
+        ],
+      },
+      checkpoint: {
+        context: { observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {},
+          observedSkillSnapshots: {}, observedSkillItems: {} },
+        observations: [],
+        currentProposal: {
+          title: 'Lộ trình SQL', proposalRevision: 2,
+          skillRoadmapIds: [roadmapId], skillLabels: ['SQL'],
+          sourceFingerprints: { [roadmapId]: 'snapshot-v1' },
+        },
+        reviewedGoal: feedback,
+        consumedMessageId: '44444444-4444-4444-8444-444444444444',
+        workflowSelectionAttempted: false, workflowClarificationUsed: false,
+      },
+      decisionCount: 2, toolCount: 5, activeUsedMs: 0, leaseToken: 3, workerSlot: 1,
+      leaseUntil: new Date(Date.now() + 60_000), segmentStartedAt: null,
+      policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1',
+    };
+    const lease = { taskId, ownerId, leaseToken: 3, workerSlot: 1, writerGeneration: 1, executionMode: 'OPERATOR', traceId: 'trace-t5-refine' };
+    const prepared = {
+      operationId, proposalRevision: 3, controlEpoch: 3, commandId,
+      recipe: { mode: 'SKILLS' as const, commandId, title: 'SQL Cơ Bản', skills: [
+        { id: 'skill.sql', label: 'SQL', priority: 'UNSPECIFIED' as const, catalogRef: { kind: 'ROADMAP' as const, id: roadmapId } },
+      ], sourceFingerprint: 'a'.repeat(64) },
+      recipeHash: 'b'.repeat(64), effectiveHash: 'c'.repeat(64), sourceFingerprint: 'a'.repeat(64),
+      documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64),
+      projection: { title: 'SQL Cơ Bản', document: { title: 'SQL Cơ Bản' } },
+      publicSources: { roadmapIds: [roadmapId], itemIds: [itemId] }, gaps: [],
+    };
+    const tx = {
+      $queryRaw: vi.fn(async () => []),
+      learningOperatorTask: { findUnique: vi.fn(async () => task), update: vi.fn(async ({ data }: any) => { Object.assign(task, data); return task; }) },
+      learningOperatorOperation: { create: vi.fn(async ({ data }: any) => ({ id: data.id, ...data })) },
+    };
+    const tasks = {
+      policy: {
+        enabled: true, allowApply: false, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1',
+        allowedActors: [], maxCalls: 6, maxTools: 8, maxActiveMs: 120_000, maxSlots: 1,
+        provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' },
+      },
+      get: vi.fn(async () => task),
+      updateLease: vi.fn(async (_lease: unknown, patch: Record<string, any>) => {
+        for (const [key, value] of Object.entries(patch)) {
+          if (value && typeof value === 'object' && 'increment' in value) task[key] += value.increment;
+          else task[key] = value;
+        }
+      }),
+      recordCapabilityRequest: vi.fn(async () => undefined),
+      prisma: { learningOperatorOperation: { count: vi.fn(async () => 1) }, learningOperatorUsageAttempt: { count: vi.fn(async () => 1) },
+        $transaction: vi.fn(async (work: (value: unknown) => unknown) => work(tx as never)) },
+    };
+    const provider = { decide: vi.fn(async () => ({
+      decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: [roadmapId], title: 'SQL Cơ Bản' } },
+    })) };
+    const tools: any = {
+      revalidateSelectedSkills: vi.fn(async (context: any) => {
+        context.observedSkills['skill.sql'] = { id: 'skill.sql', label: 'SQL', catalogRef: { kind: 'ROADMAP', id: roadmapId } };
+        context.observedRefs.push(`ROADMAP:${roadmapId}`);
+        context.observedSkillSnapshots[roadmapId] = 'snapshot-v1';
+        context.observedSkillItems[roadmapId] = [itemId];
+        context.readSkills.push(roadmapId);
+        return { status: 'data', data: { results: [{ roadmapId }], staleIds: [] }, sourceRefs: [`ROADMAP:${roadmapId}`], truncated: false };
+      }),
+      searchAndRevalidateSelectedSkills: vi.fn(),
+      execute: vi.fn(async (context: any, decision: any, persistOwnerPrepare: (pending: any) => Promise<void>) => {
+        expect(decision.name).toBe('preview_skills');
+        await persistOwnerPrepare({ request: { taskId, operationId, proposalRevision: 3, expectedControlEpoch: 3, recipe: prepared.recipe },
+          requestHash: 'request-hash', args: decision.args });
+        context.candidates[candidateId] = prepared;
+        return { status: 'data', candidateId, sourceRefs: [`ROADMAP:${roadmapId}`], truncated: false };
+      }),
+    };
+    const boundary = { renewWriter: vi.fn().mockResolvedValue(undefined), revokeWriter: vi.fn().mockResolvedValue(undefined) };
+    const runner = new OperatorRunnerService(tasks as never, tools as never, provider as never, boundary as never, {} as never, async () => undefined);
+
+    await runner.runClaimed(lease as never, new AbortController().signal);
+
+    expect(tools.searchAndRevalidateSelectedSkills).not.toHaveBeenCalled();
+    expect(tools.revalidateSelectedSkills).toHaveBeenCalledWith(expect.anything(), [roadmapId], { [roadmapId]: 'snapshot-v1' });
+    expect(tools.execute.mock.calls.map(([, d]) => d.name)).toEqual(['preview_skills']);
+    expect(task.toolCount).toBe(7);
+    expect(task.status).toBe('WAITING_CONFIRMATION');
   });
   it('uses the shared canonical hash and keeps safe error codes stable', () => {
     expect(operatorRequestHash({ b: 2, a: 1 })).toBe('43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777');
@@ -515,6 +831,23 @@ describe('AI Operator task helpers', () => {
     expect(capacity).toHaveBeenCalledOnce();
     prior = { ...prior, requestHash: '0'.repeat(64) };
     await expect(service.assertStartAvailable(actor, input)).rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
+  });
+
+  it('passes the validated backup consent to capacity admission for a new goal task', async () => {
+    const actor = { userId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a23', userRole: 'learner', traceId: 'trace-1' };
+    const backupConsent = { accepted: true as const, profileVersion: `or-profile-v1@${'a'.repeat(32)}`, termsVersion: 'or-terms-v1' };
+    const consentProfile = { profileVersion: backupConsent.profileVersion, termsVersion: backupConsent.termsVersion,
+      disclosure: 'Approved OpenRouter disclosure.' };
+    const input = { requestId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a21', kind: 'GOAL_TO_SKILLS', goal: 'Learn TypeScript',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true }, backupConsent };
+    const capacity = vi.fn(async () => {});
+    const prisma = { learningOperatorTask: { findUnique: vi.fn(async () => null) } };
+    const service = new OperatorTaskService(prisma as never, { enabled: true, providerEnabled: true, allowedActors: [] } as never,
+      capacity, undefined, async () => consentProfile);
+
+    await expect(service.assertStartAvailable(actor, input)).resolves.toBeUndefined();
+
+    expect(capacity).toHaveBeenCalledExactlyOnceWith(backupConsent);
   });
 
   it('looks up the exact provider request for UNKNOWN without requeueing or changing its accounting', async () => {
@@ -803,7 +1136,7 @@ describe('AI Operator task helpers', () => {
       baselineBodies.push(request(baselineCheckpoint));
       return preparedBodies.length === 1
         ? { decision: { kind: 'ask', question: 'Which Skill should I prepare?' } }
-        : { decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: [roadmapId] } } };
+        : { decision: { kind: 'tool', name: 'preview_skills', args: { roadmapIds: [roadmapId], title: 'GraphQL roadmap' } } };
     }) };
     const owner = { prepare: vi.fn(async (request: any) => ({ taskId, operationId, proposalRevision: 1, controlEpoch: 3, commandId,
       recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'c'.repeat(64), sourceFingerprint: request.recipe.sourceFingerprint,
@@ -836,7 +1169,7 @@ describe('AI Operator task helpers', () => {
           privateNote: 'private-note', items: [{ id: readItemId, title: `${readRoadmapId} basics` }] },
           sourceRefs: [`ROADMAP:${readRoadmapId}`, `ITEM:${readItemId}`], truncated: false };
       }
-      expect(decision).toMatchObject({ name: 'preview_skills', args: { roadmapIds: [roadmapId] } });
+      expect(decision).toMatchObject({ name: 'preview_skills', args: { roadmapIds: [roadmapId], title: 'GraphQL roadmap' } });
       const request = { taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3, recipe: prepared.recipe };
       await persistOwnerPrepare({ request, requestHash: serviceBodyHash(request), args: decision.args });
       const ownerProposal = await owner.prepare(request, { traceId: context.traceId });
@@ -880,6 +1213,7 @@ describe('AI Operator task helpers', () => {
       for (const providerBody of [JSON.parse(countTokensBody).generateContentRequest, JSON.parse(generationBody)]) {
         const prompt = JSON.parse(providerBody.contents[0].parts[0].text);
         expect(providerBody.systemInstruction.parts[0].text).toContain('reuse answered preferences');
+        expect(prompt.checkpoint.requirements).toMatchObject({ originalGoal: 'I want to build a small web app.', userInputs: [] });
         expect(prompt.checkpoint.skills.map(({ roadmapId: id }: { roadmapId: string }) => id)).toEqual(candidateIds.slice(0, 3));
         expect(JSON.stringify(prompt.checkpoint.skills[0])).toContain('firstfact');
         for (const [index, id] of candidateIds.slice(0, 3).entries()) {
@@ -939,6 +1273,8 @@ describe('AI Operator task helpers', () => {
       JSON.parse(preparedBodies[1]!.generationBody)]) {
       const prompt = JSON.parse(providerBody.contents[0].parts[0].text);
       expect(providerBody.systemInstruction.parts[0].text).toContain('reuse answered preferences');
+      expect(prompt.checkpoint.requirements).toMatchObject({ originalGoal: 'I want to build a small web app.',
+        userInputs: [{ id: replyId, text: 'About three hours each week; contact [email]' }], latestUserInputId: replyId });
       expect(prompt.checkpoint.skills.map(({ roadmapId: id }: { roadmapId: string }) => id)).toEqual(candidateIds.slice(0, 3));
       expect(JSON.stringify(prompt.checkpoint.skills[0])).toContain('firstfact');
       expect(prompt.checkpoint.skills).toHaveLength(3);
@@ -1014,7 +1350,8 @@ describe('AI Operator task helpers', () => {
     const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 1, writerGeneration: 1,
       kind: 'GOAL_TO_SKILLS', status: 'RUNNING', executionMode: 'OPERATOR', expiresAt: new Date(Date.now() + 60_000),
       acceptedAt: new Date(), metadataExpiresAt: new Date(Date.now() + 60_000), currentOperationId: null,
-      controls: { ownerControlEpoch: 1, traceId: 'trace-no-match' }, payload: { goal: 'Learn programming' }, checkpoint: null,
+      controls: { ownerControlEpoch: 1, traceId: 'trace-no-match' },
+      payload: { goal: 'Tôi muốn học backend nhưng chưa chọn công nghệ. Hỏi tôi về nền tảng và thời gian trước khi đề xuất Skill công khai.' }, checkpoint: null,
       decisionCount: 0, toolCount: 0, activeUsedMs: 0, leaseToken: 1, workerSlot: 1,
       leaseUntil: new Date(Date.now() + 60_000), segmentStartedAt: null,
       policyVersion: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1', consentVersion: 'terms-v1' };
@@ -1554,7 +1891,7 @@ describe('AI Operator task helpers', () => {
     expect(transaction).not.toHaveBeenCalled();
   });
 
-  it('creates one runnable Task intent atomically and does not enqueue an exact idempotent return', async () => {
+  it.each([false, true])('creates one runnable Task intent atomically and handles scoped browser capacity=%s', async (scopedBrowser) => {
     vi.stubEnv('AI_QUALIFICATION_MODE', 'CHECK');
     const actor = { userId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a23', userRole: 'learner', traceId: 'trace-task-start' };
     const input = { requestId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a21', kind: 'GOAL_TO_SKILLS', goal: 'Learn TypeScript',
@@ -1563,10 +1900,18 @@ describe('AI Operator task helpers', () => {
       controlEpoch: 1, expiresAt: new Date(Date.now() + 60_000).toISOString(), replayed: false };
     let prior: Record<string, any> | null = null;
     const outbox = backgroundOutbox();
+    const startsAt = Date.now() - 1_000;
+    const browser = vi.spyOn(browserRuntime, 'browserLiveSession');
+    if (scopedBrowser) browser.mockReturnValue({ startsAt, allows: () => true } as never);
     const tx = {
-      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join(' ').includes('ai_runtime_authorities')
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => strings.join(' ').includes('ai_runtime_authorities')
         ? [{ generation: 7, state: 'ACTIVE', lane: 'DATABASE' }]
-        : [{ globalTasks: 0, globalTurns: 0, actorTasks: 0, actorTurns: 0 }]),
+        : [{ globalTasks: Number(scopedBrowser), globalTurns: 0,
+          actorTasks: Number(scopedBrowser && !values.some(value => {
+            const filter = value as { values?: unknown[]; sql?: string } | undefined;
+            return filter?.values?.some(boundary => boundary instanceof Date && boundary.getTime() === startsAt)
+              && /WAITING_CONFIRMATION.*workerSlot/s.test(filter.sql ?? '');
+          })), actorTurns: 0 }]),
       $executeRaw: vi.fn(async () => 1),
       aiAgentJobOutbox: outbox,
       learningOperatorTask: {
@@ -1583,8 +1928,10 @@ describe('AI Operator task helpers', () => {
       metadataTtlMs: 60_000, maxCalls: 8, maxTools: 12, maxActiveMs: 120_000,
     } as never);
 
-    const created = await service.start(actor, input, undefined, admission);
-    const replay = await service.start(actor, input, undefined, admission);
+    const [created, replay] = await (async () => {
+      try { return [await service.start(actor, input, undefined, admission), await service.start(actor, input, undefined, admission)]; }
+      finally { browser.mockRestore(); }
+    })();
 
     expect(created).toMatchObject({ id: admission.taskId, writerGeneration: 7, backgroundRevision: 1, status: 'QUEUED' });
     expect(replay).toBe(created);
@@ -1602,6 +1949,44 @@ describe('AI Operator task helpers', () => {
     vi.unstubAllEnvs();
   });
 
+  it.each([true, false])('uses the exact Owner expiry for confirmation (%s)', async valid => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const requestId = '33333333-3333-4333-8333-333333333333';
+    const now = Date.now();
+    const task = { id: taskId, ownerId: 'learner-1', status: 'WAITING_CONFIRMATION', taskRevision: 1, backgroundRevision: 0,
+      writerGeneration: 1, profileVersion: 'profile-v1', expiresAt: new Date(now + 60_000), currentOperationId: operationId,
+      kind: 'GOAL_TO_SKILLS', controls: { ownerControlEpoch: 1 }, payload: { goal: 'SQL' } };
+    const operation = { id: operationId, taskId, ownerId: task.ownerId, status: 'DRAFT', proposalRevision: 1,
+      recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64) };
+    const tx = { $queryRaw: vi.fn(async (parts: TemplateStringsArray) => parts.join(' ').includes('ai_runtime_authorities')
+      ? [{ generation: 1, state: 'ACTIVE', lane: 'KAFKA' }] : []), $executeRaw: vi.fn(),
+      learningOperatorTask: { findUnique: vi.fn(async () => task), update: vi.fn(async () => task) },
+      learningOperatorOperation: { findFirst: vi.fn(async () => operation), update: vi.fn() },
+      learningCompanionTurn: { findFirst: vi.fn(async () => null) }, aiAgentJobOutbox: backgroundOutbox() };
+    const service = new OperatorTaskService({ $transaction: async (work: (transaction: unknown) => unknown) => work(tx) } as never,
+      { enabled: true, allowApply: true, providerEnabled: true, version: 'policy-v1' } as never);
+    const input = { requestId, operationId, expectedTaskRevision: 1, proposalRevision: 1,
+      recipeHash: operation.recipeHash, effectiveHash: operation.effectiveHash };
+    const expiresAt = new Date(now + (valid ? 15_000 : -1_000));
+    const ack = { taskId, requestId, operationId, proposalRevision: 1, controlEpoch: 1, expiresAt: expiresAt.toISOString(), replayed: false };
+    const confirmation = service.control({ userId: task.ownerId, userRole: 'learner', traceId: 'trace-1' }, taskId, requestId, input, 'confirm', ack);
+    if (!valid) {
+      await expect(confirmation).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
+      expect(tx.learningOperatorOperation.update).not.toHaveBeenCalled();
+      return;
+    }
+    await confirmation;
+    expect(tx.learningOperatorOperation.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'CONFIRMED', grantExpiresAt: expiresAt }),
+    }));
+    expect(tx.learningOperatorTask.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      payload: expect.objectContaining({ syntheticConfirmationMessageIds: [requestId],
+        messages: expect.arrayContaining([expect.objectContaining({ id: requestId, role: 'user',
+          text: 'Xác nhận thao tác đã xem trước.' })]) }),
+    }) }));
+  });
+
   it('invalidates the old draft on proposal feedback and rejects stale confirmation after an exact replay', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const operationId = '22222222-2222-4222-8222-222222222222';
@@ -1613,10 +1998,13 @@ describe('AI Operator task helpers', () => {
         context: { observedSkills: { sql: { label: 'SQL' } }, observedRefs: ['ROADMAP:roadmap.sql'],
           observedItems: ['sql'], readSkills: ['roadmap.sql'], observedSkillSnapshots: { 'roadmap.sql': 'old' },
           observedSkillItems: { 'roadmap.sql': ['sql'] }, candidates: { old: {} } },
-        observations: [{ name: 'search_skills', args: { query: 'Learn SQL' } }], workflowSelectionAttempted: true },
+        observations: [{ name: 'search_skills', args: { query: 'Learn SQL' } }], workflowSelectionAttempted: true,
+        workflowClarificationUsed: true, currentProposal: { title: 'SQL', proposalRevision: 1 } },
       decisionCount: 1, toolCount: 1, reservedUsdMicros: 0n, actualUsdMicros: 0n };
     const operation = { id: operationId, taskId, ownerId: task.ownerId, proposalRevision: 1, status: 'DRAFT',
-      recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), payload: { title: 'SQL', skills: [] }, projection: {} };
+      recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), payload: { title: 'SQL', skills: [
+        { label: 'SQL', catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' } },
+      ] }, projection: {} };
     let persisted: Record<string, unknown> | undefined;
     const outbox = backgroundOutbox();
     const tx = {
@@ -1657,6 +2045,8 @@ describe('AI Operator task helpers', () => {
     expect(task.payload.messages).toEqual([expect.objectContaining({ id: requestId, role: 'user', text: input.text })]);
     expect(operation.status).toBe('REJECTED');
     expect(task.checkpoint).toMatchObject({ observations: [], workflowSelectionAttempted: false,
+      workflowClarificationUsed: false,
+      currentProposal: { title: 'SQL', proposalRevision: 1, skillRoadmapIds: ['roadmap.sql'], skillLabels: ['SQL'] },
       context: { observedSkills: {}, observedRefs: [], observedItems: [], readSkills: [],
         observedSkillSnapshots: {}, observedSkillItems: {}, candidates: {} } });
     expect(task.checkpoint.reviewedGoal).toBe(input.text);
@@ -1912,6 +2302,87 @@ describe('AI Operator task helpers', () => {
       where: expect.objectContaining({ status: { in: ['DRAFT', 'CONFIRMED'] } }),
       data: { status: 'REVOKED' },
     }));
+  });
+
+  it('fences a stale primary release after the fallback claim wins the task row', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const sourceRequestId = '22222222-2222-4222-8222-222222222222';
+    const backupRequestId = '33333333-3333-4333-8333-333333333333';
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 4, writerGeneration: 7, kind: 'GOAL_TO_SKILLS',
+      status: 'RUNNING', leaseToken: 3, workerSlot: 1, leaseUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 60_000),
+      segmentStartedAt: null, activeUsedMs: 0, currentOperationId: null, metadataExpiresAt: new Date(Date.now() + 60_000),
+      checkpoint: { pendingAiRequestId: backupRequestId, inferenceFallback: { version: 1, workflowAttempt: 1, switchConsumed: true,
+        activeProvider: 'openrouter', sourceRequestId, backupRootRequestId: backupRequestId, activeRequestId: backupRequestId,
+        sourceRevision: 3, claimedAt: new Date().toISOString(), reasonCode: 'PROVIDER_UNAVAILABLE', state: 'RUNNING',
+        sourceRequestIds: [sourceRequestId], backupRequestIds: [backupRequestId] } } };
+    const tx = {
+      $executeRaw: vi.fn(async () => 1),
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join(' ').includes('ai_runtime_authorities')
+        ? [{ generation: 7, state: 'ACTIVE' }] : []),
+      learningOperatorTask: {
+        findUnique: vi.fn(async () => task),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findUniqueOrThrow: vi.fn(async () => task),
+      },
+    };
+    const service = new OperatorTaskService({ $transaction: vi.fn(async work => work(tx as never)) } as never,
+      { leaseMs: 30_000, maxActiveMs: 120_000 } as never);
+    const primaryLease = { taskId, ownerId: task.ownerId, writerGeneration: 7, leaseToken: 3, workerSlot: 1 };
+
+    await expect(service.updateLease(primaryLease, { status: 'PARTIAL', outcome: { reason: 'PROVIDER_TIMEOUT' } }, true))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+
+    expect(tx.learningOperatorTask.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('fences stale primary checkpoint writes and accepts writes carrying the active fallback root', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const sourceRequestId = '22222222-2222-4222-8222-222222222222';
+    const backupRequestId = '33333333-3333-4333-8333-333333333333';
+    const checkpoint = { pendingAiRequestId: backupRequestId, inferenceFallback: { version: 1, workflowAttempt: 1, switchConsumed: true,
+      activeProvider: 'openrouter', sourceRequestId, backupRootRequestId: backupRequestId, activeRequestId: backupRequestId,
+      sourceRevision: 3, claimedAt: new Date().toISOString(), reasonCode: 'PROVIDER_UNAVAILABLE', state: 'RUNNING',
+      sourceRequestIds: [sourceRequestId], backupRequestIds: [backupRequestId] } };
+    const task: Record<string, any> = { id: taskId, ownerId: 'learner-1', taskRevision: 4, writerGeneration: 7, kind: 'GOAL_TO_SKILLS',
+      status: 'RUNNING', leaseToken: 3, workerSlot: 1, leaseUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 60_000),
+      segmentStartedAt: null, activeUsedMs: 0, currentOperationId: null, metadataExpiresAt: new Date(Date.now() + 60_000), checkpoint };
+    const tx = {
+      $executeRaw: vi.fn(async () => 1),
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join(' ').includes('ai_runtime_authorities')
+        ? [{ generation: 7, state: 'ACTIVE' }] : []),
+      learningOperatorTask: {
+        findUnique: vi.fn(async () => task),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findUniqueOrThrow: vi.fn(async () => task),
+      },
+    };
+    const service = new OperatorTaskService({ $transaction: vi.fn(async work => work(tx as never)) } as never,
+      { leaseMs: 30_000, maxActiveMs: 120_000 } as never);
+    const staleLease = { taskId, ownerId: task.ownerId, writerGeneration: 7, leaseToken: 3, workerSlot: 1 };
+
+    await expect(service.updateLease(staleLease, { checkpoint }, false)).rejects.toMatchObject({ code: 'STALE_TASK' });
+    expect(tx.learningOperatorTask.updateMany).not.toHaveBeenCalled();
+
+    const currentLease = { ...staleLease, inferenceFallbackRootRequestId: backupRequestId };
+    await service.updateLease(currentLease, { checkpoint }, false);
+    expect(tx.learningOperatorTask.updateMany).toHaveBeenCalledOnce();
+  });
+
+  it('retains only a consent-bound fallback source when lineage evidence is complete', () => {
+    const sourceRequestId = '22222222-2222-4222-8222-222222222222';
+    const backupRequestId = '33333333-3333-4333-8333-333333333333';
+    const task = { profileVersion: 'profile-v1', payload: { backupConsent: {
+      accepted: true, profileVersion: 'backup-profile-v1', termsVersion: 'backup-terms-v1',
+    } }, checkpoint: { inferenceFallback: { version: 1, workflowAttempt: 1, switchConsumed: true,
+      activeProvider: 'openrouter', sourceRequestId, backupRootRequestId: backupRequestId, activeRequestId: backupRequestId,
+      sourceRevision: 3, claimedAt: new Date().toISOString(), reasonCode: 'PROVIDER_UNAVAILABLE', state: 'RUNNING',
+      sourceRequestIds: [sourceRequestId], backupRequestIds: [backupRequestId] },
+      inferenceSourceBinding: { requestId: sourceRequestId, inputHash: 'a'.repeat(64), ownerDispatchAtSwitch: 'NOT_SENT',
+        profileVersion: 'profile-v1', backupProfileVersion: 'backup-profile-v1', backupTermsVersion: 'backup-terms-v1' } } } as never;
+
+    expect(retainedInferenceSources(task)).toEqual([sourceRequestId]);
+    expect(retainedInferenceSources({ ...task, payload: { backupConsent: { accepted: false,
+      profileVersion: 'backup-profile-v1', termsVersion: 'backup-terms-v1' } } } as never)).toEqual([]);
   });
 
   it('gives the pending-decision checkpoint write a 15 second transaction window', async () => {
@@ -2206,7 +2677,8 @@ describe('AI Operator task helpers', () => {
         updateMany: vi.fn(async () => ({ count: 0 })) },
       learningCompanionTurn: { findMany: vi.fn(async () => []) },
     };
-    const service = new OperatorTaskService({ $transaction: vi.fn(async work => work(tx as never)) } as never,
+    const service = new OperatorTaskService({ aiWorkspaceDraft: { findMany: vi.fn(async () => []), deleteMany: vi.fn(async () => ({ count: 0 })) },
+      $transaction: vi.fn(async work => work(tx as never)) } as never,
       { enabled: true, maxLiveTasks: 20, maxSlots: 2, metadataTtlMs: 60_000 } as never);
 
     await service[method]();

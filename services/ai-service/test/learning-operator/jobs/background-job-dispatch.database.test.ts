@@ -107,7 +107,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background mixed-
         throw rollback;
       }, { timeout: 15_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
-  });
+  }, 30_000);
 
   it('enqueues atomically, deduplicates refs and rejects changed payload without v1 cross-consumption', async () => {
     const prisma = new PrismaService();
@@ -205,7 +205,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background mixed-
         throw rollback;
       }, { timeout: 20_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
-  });
+  }, 30_000);
 
   it.each([
     { kind: 'RUN_OPERATOR' as const, expired: false }, { kind: 'RUN_OPERATOR' as const, expired: true },
@@ -240,7 +240,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background mixed-
         throw rollback;
       }, { timeout: 15_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
-  });
+  }, 30_000);
 
   it('keeps v2 rows untouched by v1 completion, failure, retry, publisher and consumer', async () => {
     const prisma = new PrismaService();

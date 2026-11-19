@@ -16,7 +16,9 @@ import { AI_QUALIFICATION_RUNTIME, qualificationContextMatches, type AiQualifica
 import { AI_BACKGROUND_TOPICS } from './background-job-outbox.js';
 import { deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../../learning-companion/providers/ai-companion.provider.js';
 import { deriveOperatorCapabilityRequestId } from '../providers/ai-decision.provider.js';
+import { inferenceFallbackV1Schema, type InferenceFallbackV1 } from '../../infrastructure/llm/inference-fallback.js';
 import type { QualificationCaseSummary } from '../../qualification/corpus.js';
+import { browserLiveSession } from '../../qualification/browser-live-session.js';
 
 type WorkerSource = { topic: string; partition: number; offset: string; heartbeat?: () => Promise<void>; traceId?: string };
 const EXECUTION_RETRY_MS = 30_000;
@@ -55,12 +57,13 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
   async onModuleInit(): Promise<void> {
     if (!canConsumeAiJobs(this.role)) return;
     if (!process.env.KAFKA_BROKER) throw new Error('AI_WORKER_KAFKA_REQUIRED');
-    const consumer = await this.consumerFactory('ai-background-worker-v2');
+    const browser = browserLiveSession();
+    const consumer = await this.consumerFactory(browser ? `ai-browser-live-${browser.definition.id}` : 'ai-background-worker-v2');
     this.consumer = consumer;
     try {
       for (const topic of [AI_BACKGROUND_TOPICS.jobs, AI_BACKGROUND_TOPICS.retry, AI_BACKGROUND_TOPICS.retry2,
         AI_BACKGROUND_TOPICS.dlq]) await consumer.subscribe({ topic, fromBeginning: false });
-      await consumer.run({ autoCommit: false, eachBatchAutoResolve: false, partitionsConsumedConcurrently: 2,
+      await consumer.run({ autoCommit: false, eachBatchAutoResolve: false, partitionsConsumedConcurrently: browser ? 1 : 2,
         eachBatch: async ({ batch, resolveOffset, heartbeat, isRunning, isStale }) => {
           for (const message of batch.messages) {
             if (this.stopping || !isRunning() || isStale()) break;
@@ -98,16 +101,20 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
 
   async handle(encoded: string, source: WorkerSource): Promise<'ACK'> {
     if (!this.validSource(source)) throw new Error('INVALID_BACKGROUND_SOURCE');
+    const browser = browserLiveSession();
     let envelope: AiBackgroundJobEnvelope;
     try { envelope = parseAiBackgroundJobEnvelope(encoded); }
     catch (error) {
+      if (browser) return 'ACK';
       const reason = error instanceof Error && error.message === 'AI_BACKGROUND_ENVELOPE_TOO_LARGE'
         ? 'AI_BACKGROUND_ENVELOPE_TOO_LARGE' : 'INVALID_BACKGROUND_ENVELOPE';
       return this.quarantine(encoded, source, reason);
     }
-    if (envelope.event_type !== source.topic) return this.quarantine(encoded, source, 'BACKGROUND_TOPIC_MISMATCH', envelope.trace_id);
     const job = envelope.data;
     const row = await this.prisma.aiAgentJobOutbox.findUnique({ where: { id: job.jobId } });
+    if (browser && (!row || row.createdAt.getTime() < browser.startsAt
+      || !browser.allows(browser.definition.actorId))) return 'ACK';
+    if (envelope.event_type !== source.topic) return this.quarantine(encoded, source, 'BACKGROUND_TOPIC_MISMATCH', envelope.trace_id);
     if (!row) return this.quarantine(encoded, source, 'BACKGROUND_JOB_MISSING', envelope.trace_id);
     if (!backgroundJobRefsMatch(row, job)) return this.quarantine(encoded, source, 'BACKGROUND_JOB_MISMATCH', envelope.trace_id);
     if (job.deliveryRevision > row.deliveryRevision) return this.quarantine(encoded, source, 'FUTURE_DELIVERY_REVISION', envelope.trace_id);
@@ -119,11 +126,17 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     if (!['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'].includes(row.deliveryState ?? '')) {
       return this.quarantine(encoded, source, 'BACKGROUND_STATE_INVALID', envelope.trace_id);
     }
+    if (browser) {
+      const target = job.kind === 'RUN_OPERATOR'
+        ? await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId }, select: { ownerId: true, acceptedAt: true } })
+        : await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.targetId }, select: { ownerId: true, acceptedAt: true } });
+      if (!target || target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId)) return 'ACK';
+    }
     return this.executeCurrentJob(job, row, source.heartbeat);
   }
 
-  /** Internal staged runner entry. It takes only a persisted job ref, never Kafka metadata. */
-  async executeExactQualificationJob(job: AiBackgroundJob, parentSignal?: AbortSignal): Promise<'ACK'> {
+  /** Internal staged runner entry with the same claim and execution path as the standard consumer. */
+  async executeExactQualificationJob(job: AiBackgroundJob, parentSignal?: AbortSignal, heartbeat?: WorkerSource['heartbeat']): Promise<'ACK'> {
     const runtime = this.qualificationRuntime;
     if (!runtime || runtime.mode !== 'LIVE') throw new Error('AI_QUALIFICATION_LIVE_REQUIRED');
     const manifest = runtime.manifest;
@@ -155,6 +168,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         ? await this.prisma.learningOperatorOperation.findUnique({ where: { id: previous.operationId } }) : undefined;
       const operation = manifest.ownerApply && task?.currentOperationId
         ? await this.prisma.learningOperatorOperation.findUnique({ where: { id: task.currentOperationId } }) : undefined;
+      const expectedProvider = manifest.qualificationProvider === 'OPENROUTER' ? 'openrouter' : 'gemini';
       const applying = Boolean(manifest.ownerApply && !this.qualificationApplyStarted && prepared && operation && previous && task
         && previous.status === 'WAITING_CONFIRMATION' && previous.taskId === task.id
         && task.status === 'APPLY_QUEUED' && task.currentOperationId === prepared.id
@@ -164,13 +178,13 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         && task.decisionCount === previous.decisions && task.backgroundRevision === previous.revision + 1
         && task.leaseToken > previous.leaseToken && attempts === task.decisionCount
         && checkpoint?.pendingOwnerPrepare === undefined && typeof checkpoint?.pendingAiRequestId !== 'string'
-        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1))));
+        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)), expectedProvider));
       const continued = previous && task && previous.taskId === task.id && previous.status === 'WAITING_INPUT'
         && row.causationId === manifest.operatorDialogue?.replies[previous.replyIndex]?.requestId
         && task.decisionCount === previous.decisions && task.backgroundRevision === previous.revision + 1
         && task.leaseToken > previous.leaseToken && task.decisionCount < manifest.limits.maxOperatorCalls
         && task.toolCount < manifest.limits.maxOperatorTools && attempts === task.decisionCount
-        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)));
+        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)), expectedProvider);
       const changedGoalContinued = previous && task && previous.taskId === task.id && previous.status === 'WAITING_CONFIRMATION'
         && Boolean(previous.operationId && invalidatedOperation?.id === previous.operationId && invalidatedOperation.taskId === task.id
           && invalidatedOperation.status === 'REJECTED')
@@ -178,7 +192,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         && task.decisionCount === previous.decisions && task.backgroundRevision === previous.revision + 1
         && task.leaseToken > previous.leaseToken && task.decisionCount < manifest.limits.maxOperatorCalls
         && task.toolCount < manifest.limits.maxOperatorTools && attempts === task.decisionCount
-        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)));
+        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)), expectedProvider);
       if (!task || manifest.resources?.taskId && manifest.resources.taskId !== task.id
         || task.ownerId !== manifest.actorId || task.requestId !== manifest.requestIds.operator
         || task.kind !== 'GOAL_TO_SKILLS' || !applying && (task.currentOperationId !== null
@@ -200,8 +214,9 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       const inputBound = admitted && input && typeof input.text === 'string' && input.text === maskOperatorGoal(admitted.text)
         && qualificationContextMatches(input.contextRefs, admitted.contextRefs)
         && qualificationContextMatches(input.contextSnapshot, admitted.contextSnapshot)
+        && qualificationContextMatches(input.backupConsent, admitted.backupConsent)
         && input.imageRefs === undefined && input.mode !== 'PRACTICE'
-        && Object.keys(input).every(key => ['text', 'traceId', 'contextRefs', 'contextSnapshot'].includes(key));
+        && Object.keys(input).every(key => ['text', 'traceId', 'contextRefs', 'contextSnapshot', 'backupConsent'].includes(key));
       if (!turn || !manifest.requestIds.companion.includes(turn.requestId)
         || turnIdBound && turnIdBound !== turn.id
         || turn.ownerId !== manifest.actorId || turn.status !== 'QUEUED' || turn.dispatchState !== 'NOT_SENT'
@@ -226,7 +241,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     if (!this.qualificationJobs.some(value => value.jobId === job.jobId)) this.qualificationJobs.push({ ...job });
     this.qualificationRunStarted = true;
     try {
-      const result = await this.executeCurrentJob(job, row, undefined, true, parentSignal);
+      const result = await this.executeCurrentJob(job, row, heartbeat, true, parentSignal);
       if (job.kind === 'RUN_OPERATOR'
         && (manifest.operatorDialogue || manifest.ownerApply || manifest.draftCancel || manifest.wpR4Study)) {
         const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId } });
@@ -260,6 +275,8 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     const jobs = [...this.qualificationJobs];
     const jobIds = jobs.map(job => job.jobId);
     const requestIds: string[] = [];
+    const retainedUnknownRequestIds: string[] = [];
+    let activeBackupRequestId: string | undefined;
     const outcomes: { status: string; reason?: string; operationStatus?: string }[] = [];
     let pendingOwnerOutcome = false;
     let ownerEffectObserved = false;
@@ -288,7 +305,19 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
             identityValid = false;
             continue;
           }
-          for (let index = 1; index <= task.decisionCount; index++) requestIds.push(deriveOperatorCapabilityRequestId(task.id, index));
+          const inference = inferenceFallbackV1Schema.safeParse(task.checkpoint && typeof task.checkpoint === 'object'
+            && !Array.isArray(task.checkpoint) ? task.checkpoint.inferenceFallback : undefined);
+          const faultSourceRequestId = this.qualificationFaultSourceRequestId(manifest, 'OPERATOR', task.ownerId, task.id, task.requestId);
+          if (inference.success) {
+            requestIds.push(...inference.data.sourceRequestIds, ...inference.data.backupRequestIds);
+            if (faultSourceRequestId
+              && inference.data.sourceRequestId === faultSourceRequestId
+              && await this.qualificationFallbackSettled(inference.data, faultSourceRequestId)) {
+              retainedUnknownRequestIds.push(inference.data.sourceRequestId);
+              activeBackupRequestId = inference.data.activeRequestId;
+            } else identityValid = false;
+          }
+          else for (let index = 1; index <= task.decisionCount; index++) requestIds.push(deriveOperatorCapabilityRequestId(task.id, index));
           const proposalOperationId = task.currentOperationId ?? this.qualificationPreparedOperation?.id;
           let operationStatus: string | undefined;
           if (proposalOperationId) {
@@ -309,7 +338,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
           const checkpoint = task.checkpoint && typeof task.checkpoint === 'object' && !Array.isArray(task.checkpoint)
             ? task.checkpoint as Record<string, unknown> : undefined;
           if (typeof checkpoint?.pendingAiRequestId === 'string') {
-            const expectedPending = task.decisionCount > 0
+            const expectedPending = inference.success ? inference.data.activeRequestId : task.decisionCount > 0
               ? deriveOperatorCapabilityRequestId(task.id, task.decisionCount) : undefined;
             if (checkpoint.pendingAiRequestId !== expectedPending) identityValid = false;
             unresolved = true;
@@ -333,7 +362,29 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
           }
           const journal = turn.usageJournal && typeof turn.usageJournal === 'object' && !Array.isArray(turn.usageJournal)
             ? turn.usageJournal as Record<string, unknown> : undefined;
-          if (journal?.version === 2 && Array.isArray(journal.requests)) {
+          if (journal?.version === 3 && Array.isArray(journal.requests) && Array.isArray(journal.backupRequests)) {
+            const inference = inferenceFallbackV1Schema.safeParse(journal.inferenceFallback);
+            const sourceRequests = journal.requests as Record<string, unknown>[];
+            const backupRequests = journal.backupRequests as Record<string, unknown>[];
+            const sourceIds = sourceRequests.map(request => request.requestId);
+            const backupIds = backupRequests.map(request => request.requestId);
+            const sourceMatches = inference.success
+              && serviceBodyHash([...sourceIds].sort()) === serviceBodyHash([...inference.data.sourceRequestIds].sort());
+            const backupMatches = inference.success
+              && serviceBodyHash([...backupIds].sort()) === serviceBodyHash([...inference.data.backupRequestIds].sort());
+            const faultSourceRequestId = this.qualificationFaultSourceRequestId(manifest, 'COMPANION', turn.ownerId, turn.id, turn.requestId);
+            if (!inference.success || !sourceMatches || !backupMatches
+              || inference.data.activeRequestId !== journal.requestId
+              || !faultSourceRequestId
+              || inference.data.sourceRequestId !== faultSourceRequestId
+              || !await this.qualificationFallbackSettled(inference.data, faultSourceRequestId)) {
+              identityValid = false;
+            } else {
+              requestIds.push(...inference.data.sourceRequestIds, ...inference.data.backupRequestIds);
+              retainedUnknownRequestIds.push(inference.data.sourceRequestId);
+              activeBackupRequestId = inference.data.activeRequestId;
+            }
+          } else if (journal?.version === 2 && Array.isArray(journal.requests)) {
             const phases = ['DECIDE', 'REFINE', 'SYNTHESIZE', 'INITIAL_ADVANCED'] as const;
             for (const entry of journal.requests as Record<string, unknown>[]) {
               if (!entry || !phases.includes(entry.phase as typeof phases[number])) { identityValid = false; continue; }
@@ -360,10 +411,10 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       const wpR4 = Boolean(manifest.wpR4Study);
       const requests = uniqueRequestIds.length ? await this.prisma.aiProviderRequest.findMany({
         where: { callerService: 'ai-service', requestId: { in: uniqueRequestIds } },
-        select: { requestId: true, status: true, ...(wpR4 ? { model: true, projectId: true, profileVersion: true } : {}),
+        select: { requestId: true, provider: true, status: true, ...(wpR4 ? { model: true, projectId: true, profileVersion: true } : {}),
           attempts: { select: { attemptId: true, phase: true, dispatchState: true,
             settledAt: true, observedInputTokens: true, observedOutputTokens: true, observedUsdMicros: true,
-            ...(wpR4 ? { reservedInputTokens: true, reservedOutputTokens: true, outcome: true } : {}) } } },
+            outcome: true, ...(wpR4 ? { reservedInputTokens: true, reservedOutputTokens: true } : {}) } } },
       }) : [];
       const rows = new Map<string, any>();
       for (const request of requests) {
@@ -393,8 +444,10 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         const requestAttempts = Array.isArray(request.attempts) ? request.attempts : [];
         if (request.status === 'SETTLED') {
           if (!requestAttempts.length || requestAttempts.some((attempt: any) => attempt.dispatchState !== 'SETTLED' || !attempt.settledAt)
-            || !requestAttempts.some((attempt: any) => attempt.phase === 'COUNT_TOKENS')
+            || request.provider !== 'openrouter' && !requestAttempts.some((attempt: any) => attempt.phase === 'COUNT_TOKENS')
             || !requestAttempts.some((attempt: any) => attempt.phase === 'GENERATE')) unresolved = true;
+        } else if (request.status === 'UNKNOWN' && retainedUnknownRequestIds.includes(requestId)) {
+          // The exact injected source failure is retained for billing; only the validated active backup is a functional winner.
         } else if (request.status === 'FAILED') {
           if (requestAttempts.some((attempt: any) => !terminalAttemptStates.has(String(attempt.dispatchState))
             || attempt.dispatchState === 'SETTLED' && !attempt.settledAt)) unresolved = true;
@@ -439,10 +492,13 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       const executionConcluded = targetSuccess || terminalFailure;
       if (pendingOwnerOutcome || ownerEffectObserved) unresolved = true;
       const physicalCalls = physical.length;
-      const settlement = unresolved ? 'UNRESOLVED' : physicalCalls ? 'SETTLED' : 'NOT_SENT';
+      const retainedUnknown = retainedUnknownRequestIds.length > 0;
+      const settlement = unresolved || retainedUnknown ? 'UNRESOLVED' : physicalCalls ? 'SETTLED' : 'NOT_SENT';
       const successPredicates = await Promise.all(jobs.map(job => this.qualificationResultSettled(job, manifest)));
-      const caseOutcome: QualificationCaseSummary['caseOutcome'] = settlement === 'UNRESOLVED' || !executionConcluded ? 'HARNESS_FAILURE'
-        : targetSuccess && successPredicates.every(Boolean) && settlement === 'SETTLED' ? 'SUCCESS'
+      const retainedFaultPass = retainedUnknown && !unresolved && !pendingOwnerOutcome && !ownerEffectObserved
+        && Boolean(activeBackupRequestId) && targetSuccess && successPredicates.every(Boolean);
+      const caseOutcome: QualificationCaseSummary['caseOutcome'] = (unresolved || settlement === 'UNRESOLVED' && !retainedFaultPass) || !executionConcluded ? 'HARNESS_FAILURE'
+        : targetSuccess && successPredicates.every(Boolean) && (settlement === 'SETTLED' || retainedFaultPass) ? 'SUCCESS'
           : wpR4DeterministicNoMatch && settlement === 'NOT_SENT' ? 'NOT_DISPATCHED'
             : terminalFailure && providerUnavailable ? 'PROVIDER_UNAVAILABLE'
               : terminalFailure ? 'FUNCTIONAL_FAIL' : 'HARNESS_FAILURE';
@@ -479,7 +535,9 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       }
       return { runId: manifest.runId, jobIds, requestIds: uniqueRequestIds, attemptIds, settlement, physicalCalls,
         inputTokens, outputTokens, usdMicros, usdAccountingBasis: basis, countCostUnreported,
-        pendingOwnerOutcome, ownerEffectObserved, caseOutcome, ...wpR4Fields };
+        pendingOwnerOutcome, ownerEffectObserved, caseOutcome,
+        ...(retainedUnknown ? { retainedUnknownRequestIds, ...(activeBackupRequestId ? { activeBackupRequestId } : {}) } : {}),
+        ...wpR4Fields };
     } catch {
       throw new Error('QUALIFICATION_SUMMARY_UNAVAILABLE');
     }
@@ -561,9 +619,10 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         const pendingRequestId = checkpoint?.pendingAiRequestId;
         const dialogue = Boolean(manifest.operatorDialogue);
         const priorDecisions = dialogue ? task.decisionCount - (typeof pendingRequestId === 'string' ? 1 : 0) : 0;
+        const expectedProvider = manifest.qualificationProvider === 'OPENROUTER' ? 'openrouter' : 'gemini';
         if (dialogue && (priorDecisions < 0 || task.decisionCount > manifest.limits.maxOperatorCalls
           || checkpoint?.pendingOwnerPrepare !== undefined
-          || !await this.qualificationRequestsSettled(Array.from({ length: priorDecisions }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)), tx))) return false;
+          || !await this.qualificationRequestsSettled(Array.from({ length: priorDecisions }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)), expectedProvider, tx))) return false;
         const requestId = deriveOperatorCapabilityRequestId(task.id, priorDecisions + 1);
         if (dialogue && typeof pendingRequestId === 'string' && pendingRequestId !== requestId) return false;
         const progress = this.qualificationOperatorProgress;
@@ -639,9 +698,10 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
   private async qualificationResultSettled(job: AiBackgroundJob,
     manifest: AiQualificationRuntimeConfig['manifest']): Promise<boolean> {
     let requestIds: string[];
+    let retainedSourceRequestId: string | undefined;
     if (job.kind === 'RUN_OPERATOR') {
       const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId }, select: {
-        id: true, backgroundRevision: true, ownerId: true, kind: true, status: true, decisionCount: true, toolCount: true, activeUsedMs: true,
+        id: true, backgroundRevision: true, ownerId: true, requestId: true, kind: true, status: true, decisionCount: true, toolCount: true, activeUsedMs: true,
         outcome: true, checkpoint: true, currentOperationId: true,
       } });
       const progress = this.qualificationOperatorProgress;
@@ -649,6 +709,16 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         ? task.outcome as Record<string, unknown> : undefined;
       const checkpoint = task?.checkpoint && typeof task.checkpoint === 'object' && !Array.isArray(task.checkpoint)
         ? task.checkpoint as Record<string, unknown> : undefined;
+      const inference = inferenceFallbackV1Schema.safeParse(checkpoint?.inferenceFallback);
+      if (checkpoint?.inferenceFallback !== undefined && !inference.success) return false;
+      if (inference.success) {
+        if (!task) return false;
+        const faultSourceRequestId = this.qualificationFaultSourceRequestId(manifest, 'OPERATOR', task.ownerId, task.id, task.requestId);
+        if (!faultSourceRequestId
+          || inference.data.sourceRequestId !== faultSourceRequestId
+          || !await this.qualificationFallbackSettled(inference.data, faultSourceRequestId)) return false;
+        retainedSourceRequestId = inference.data.sourceRequestId;
+      }
       const applied = manifest.ownerApply && this.qualificationApplyStarted && task?.status === 'COMPLETED'
         && task.currentOperationId === this.qualificationPreparedOperation?.id
         && task.decisionCount === this.qualificationOperatorProgress?.decisions;
@@ -684,20 +754,35 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       if (!task || task.ownerId !== manifest.actorId || task.kind !== 'GOAL_TO_SKILLS'
         || (wpR4Partial ? false : (manifest.operatorDialogue ? task.decisionCount < 1 || task.decisionCount > manifest.limits.maxOperatorCalls
           || !['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)
-            && !applied && !cancelledDraft && !wpR4ClarificationCancelled
-          : task.decisionCount !== 1))
+            && !applied && !cancelledDraft && !wpR4ClarificationCancelled && task.status !== 'COMPLETED'
+          : inference.success ? task.decisionCount < 2 || task.decisionCount > manifest.limits.maxOperatorCalls : task.decisionCount !== 1))
         || task.toolCount > manifest.limits.maxOperatorTools
         || !['COMPLETED', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status) && !localLimitPartial && !cancelledDraft
           && !wpR4ClarificationCancelled && !wpR4Partial) return false;
-      requestIds = Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(job.targetId, index + 1));
+      requestIds = inference.success ? [...inference.data.sourceRequestIds, ...inference.data.backupRequestIds]
+        : Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(job.targetId, index + 1));
     } else {
       const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.targetId }, include: { conversation: true } });
       if (!turn || turn.ownerId !== manifest.actorId || turn.conversation.ownerId !== manifest.actorId
-        || turn.status !== 'COMPLETED' || turn.dispatchState !== 'SENT') return false;
+        || turn.status !== 'COMPLETED') return false;
       const journal = turn.usageJournal && typeof turn.usageJournal === 'object' && !Array.isArray(turn.usageJournal)
         ? turn.usageJournal as Record<string, unknown> : undefined;
       if (!journal) return false;
-      if (journal.version === 2 && Array.isArray(journal.requests)) {
+      if (journal.version === 3 && Array.isArray(journal.requests) && Array.isArray(journal.backupRequests)) {
+        const inference = inferenceFallbackV1Schema.safeParse(journal.inferenceFallback);
+        const faultSourceRequestId = this.qualificationFaultSourceRequestId(manifest, 'COMPANION', turn.ownerId, turn.id, turn.requestId);
+        if (!inference.success || !faultSourceRequestId
+          || inference.data.sourceRequestId !== faultSourceRequestId
+          || inference.data.state !== 'COMPLETED' || inference.data.activeRequestId !== journal.requestId
+          || !await this.qualificationFallbackSettled(inference.data, faultSourceRequestId)) return false;
+        const sourceIds = (journal.requests as Record<string, unknown>[]).map(request => request.requestId);
+        const backupIds = (journal.backupRequests as Record<string, unknown>[]).map(request => request.requestId);
+        if (serviceBodyHash([...sourceIds].sort()) !== serviceBodyHash([...inference.data.sourceRequestIds].sort())
+          || serviceBodyHash([...backupIds].sort()) !== serviceBodyHash([...inference.data.backupRequestIds].sort())) return false;
+        requestIds = [...inference.data.sourceRequestIds, ...inference.data.backupRequestIds];
+        retainedSourceRequestId = inference.data.sourceRequestId;
+      } else if (journal.version === 2 && Array.isArray(journal.requests)) {
+        if (turn.dispatchState !== 'SENT') return false;
         const phases = ['DECIDE', 'REFINE', 'SYNTHESIZE', 'INITIAL_ADVANCED'] as const;
         const requests = journal.requests as Record<string, unknown>[];
         requestIds = [];
@@ -710,22 +795,78 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         }
         if (!requestIds.length) return false;
       } else {
+        if (turn.dispatchState !== 'SENT') return false;
         const legacyRequestId = deriveCompanionCapabilityRequestId(turn.ownerId, turn.id);
         if (journal.phase !== 'SENT' || journal.requestId !== legacyRequestId) return false;
         requestIds = [legacyRequestId];
       }
     }
-    return this.qualificationRequestsSettled(requestIds);
+    if (retainedSourceRequestId) return true;
+    return this.qualificationRequestsSettled(requestIds, manifest.qualificationProvider === 'OPENROUTER' ? 'openrouter' : 'gemini');
   }
 
-  private async qualificationRequestsSettled(requestIds: string[], store: Pick<PrismaService, 'aiProviderRequest'> = this.prisma): Promise<boolean> {
+  private qualificationFaultSourceRequestId(manifest: AiQualificationRuntimeConfig['manifest'],
+    lane: 'OPERATOR' | 'COMPANION', ownerId: string, resourceId: string, admissionRequestId: string): string | undefined {
+    const fault = manifest.qualificationFault;
+    if (!fault || fault.lane !== lane) return undefined;
+    if (fault.requestId !== admissionRequestId) return fault.requestId;
+    return lane === 'COMPANION' ? deriveCompanionCapabilityRequestId(ownerId, resourceId)
+      : deriveOperatorCapabilityRequestId(resourceId, 1);
+  }
+
+  private async qualificationFallbackSettled(claim: InferenceFallbackV1, requiredSourceRequestId: string): Promise<boolean> {
+    if (claim.state !== 'COMPLETED' || claim.activeProvider !== 'openrouter' || claim.sourceRequestId !== requiredSourceRequestId
+      || !claim.sourceRequestIds.includes(requiredSourceRequestId) || !claim.backupRequestIds.includes(claim.activeRequestId)) return false;
+    const ids = [...claim.sourceRequestIds, ...claim.backupRequestIds];
+    if (new Set(ids).size !== ids.length) return false;
+    const requests = await this.prisma.aiProviderRequest.findMany({ where: { callerService: 'ai-service', requestId: { in: ids } },
+      select: { requestId: true, provider: true, status: true,
+        attempts: { select: { phase: true, dispatchState: true, settledAt: true, outcome: true } } } });
+    const rows = new Map<string, any>();
+    for (const request of requests) {
+      if (typeof request.requestId !== 'string' || rows.has(request.requestId) || !ids.includes(request.requestId)) return false;
+      rows.set(request.requestId, request);
+    }
+    if (rows.size !== ids.length) return false;
+    for (const requestId of claim.sourceRequestIds) {
+      const request = rows.get(requestId);
+      if (requestId === requiredSourceRequestId) {
+        const countAttempts = request?.attempts.filter((attempt: any) => attempt.phase === 'COUNT_TOKENS') ?? [];
+        const generateAttempts = request?.attempts.filter((attempt: any) => attempt.phase === 'GENERATE') ?? [];
+        const failure = generateAttempts[0]?.outcome;
+        if (request?.provider !== 'gemini' || request.status !== 'UNKNOWN' || !countAttempts.length
+          || countAttempts.some((attempt: any) => attempt.dispatchState !== 'SETTLED' || !attempt.settledAt)
+          || generateAttempts.length !== 1 || generateAttempts[0].dispatchState !== 'UNKNOWN'
+          || !generateAttempts[0].settledAt || typeof failure !== 'string'
+          || !failure.startsWith('GENERATE_TRANSIENT_SERVER_ERROR_503') || !failure.includes('|ORIGIN=GEMINI|')
+          || !failure.includes('|CERTAINTY=UNKNOWN')) return false;
+      } else if (!this.isProviderRequestSettled(request, 'gemini')) return false;
+    }
+    for (const requestId of claim.backupRequestIds) {
+      if (!this.isProviderRequestSettled(rows.get(requestId), 'openrouter')) return false;
+    }
+    return true;
+  }
+
+  private isProviderRequestSettled(request: any, provider: 'gemini' | 'openrouter'): boolean {
+    if (!request || request.status !== 'SETTLED' || provider === 'openrouter' && request.provider !== 'openrouter'
+      || !Array.isArray(request.attempts) || request.attempts.length === 0
+      || request.attempts.some((attempt: any) => attempt.dispatchState !== 'SETTLED' || !attempt.settledAt)
+      || !request.attempts.some((attempt: any) => attempt.phase === 'GENERATE')) return false;
+    return provider === 'openrouter' || request.attempts.some((attempt: any) => attempt.phase === 'COUNT_TOKENS');
+  }
+
+  private async qualificationRequestsSettled(requestIds: string[], provider: 'gemini' | 'openrouter' = 'gemini',
+    store: Pick<PrismaService, 'aiProviderRequest'> = this.prisma): Promise<boolean> {
     for (const requestId of requestIds) {
-    const request = await store.aiProviderRequest.findFirst({ where: { callerService: 'ai-service', requestId },
-      select: { status: true, attempts: { select: { phase: true, dispatchState: true, settledAt: true } } } });
-    if (!(request?.status === 'SETTLED' && request.attempts.length >= 2
-      && request.attempts.every((attempt) => attempt.dispatchState === 'SETTLED' && attempt.settledAt !== null)
-      && request.attempts.some((attempt) => attempt.phase === 'COUNT_TOKENS')
-      && request.attempts.some((attempt) => attempt.phase === 'GENERATE'))) return false;
+      const request = await store.aiProviderRequest.findFirst({ where: { callerService: 'ai-service', requestId },
+        select: { provider: true, status: true, attempts: { select: { phase: true, dispatchState: true, settledAt: true } } } });
+      if (provider === 'openrouter') {
+        if (!this.isProviderRequestSettled(request, provider)) return false;
+      } else if (!request || request.provider === 'openrouter' || request.status !== 'SETTLED'
+        || request.attempts.length < 2 || !request.attempts.every(attempt => attempt.dispatchState === 'SETTLED' && attempt.settledAt !== null)
+        || !request.attempts.some(attempt => attempt.phase === 'COUNT_TOKENS')
+        || !request.attempts.some(attempt => attempt.phase === 'GENERATE')) return false;
     }
     return true;
   }
@@ -737,8 +878,8 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     if (row.deliveryState === 'RETRY_WAIT' && row.nextAttemptAt > new Date()) return 'ACK';
     parentSignal?.throwIfAborted();
 
-    const lease = job.kind === 'RUN_OPERATOR' ? await this.tasks.claim(job.targetId, job)
-      : await this.companion.claim(job.targetId, job);
+    const lease = job.kind === 'RUN_OPERATOR' ? await this.tasks.claim(job.targetId, job, qualification)
+      : await this.companion.claim(job.targetId, job, qualification);
     if (!lease) {
       if (qualification) throw new Error('QUALIFICATION_CLAIM_NOT_AVAILABLE');
       if (await this.hasLiveBinding(job)) return 'ACK';
@@ -752,7 +893,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     const permit: BackgroundWorkerPermit = { ownerId: lease.ownerId, targetId: job.targetId,
       leaseToken: lease.leaseToken, writerGeneration: lease.writerGeneration };
     const leaseMs = job.kind === 'RUN_OPERATOR' ? this.tasks.policy.leaseMs : this.companion.config.leaseMs;
-    const maxSlots = Math.min(2, this.tasks.policy.maxSlots, this.companion.config.maxSlots);
+    const maxSlots = Math.min(browserLiveSession() ? 1 : 2, this.tasks.policy.maxSlots, this.companion.config.maxSlots);
     let reserved = false;
     try { reserved = await this.permits.reserve(permit, maxSlots, leaseMs); }
     catch {

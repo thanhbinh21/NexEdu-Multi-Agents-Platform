@@ -100,7 +100,8 @@ async function bootstrap(): Promise<void> {
     logger.warn('CACHE_REDIS_URL chưa set - bỏ qua cache layer');
   }
 
-  await app.listen(PORT);
+  if (process.env.NEXEDU_DEV_LOOPBACK_ONLY === 'true') await app.listen(PORT, '127.0.0.1');
+  else await app.listen(PORT);
   logger.info(`[COURSE-SERVICE] Đã khởi động trên port ${PORT}`);
   logger.info(`Môi trường: ${process.env.NODE_ENV}`);
 

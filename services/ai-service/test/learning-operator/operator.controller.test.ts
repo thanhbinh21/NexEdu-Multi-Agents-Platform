@@ -104,8 +104,8 @@ describe('OperatorController (AI Service)', () => {
 
   const controller = new OperatorController(dummyPrisma, dummyTasks, dummyBoundary);
 
-  it('returns operator capabilities', () => {
-    const res = controller.capabilities({ headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any);
+  it('returns operator capabilities', async () => {
+    const res = await controller.capabilities({ headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any);
     expect(res).toMatchObject({
       success: true,
       code: 200,
@@ -115,6 +115,34 @@ describe('OperatorController (AI Service)', () => {
       trace_id: 'trace-1',
     });
     expect(JSON.stringify(res.data)).not.toContain('must-not-be-exposed');
+  });
+
+  it('discovers owned tasks through the active query shape even when inference is off', async () => {
+    const taskList = { items: [{ taskId: '11111111-1111-4111-8111-111111111111', kind: 'GOAL_TO_SKILLS', status: 'UNKNOWN',
+      revision: 3, acceptedAt: '2026-11-18T10:00:00.000Z', updatedAt: '2026-11-18T10:00:00.000Z', expiresAt: '2026-11-19T10:00:00.000Z' }] };
+    const listActive = vi.fn(async () => taskList);
+    const tasks = { ...dummyTasks, policy: { ...dummyTasks.policy, providerEnabled: false }, listActive };
+    const internalController = new OperatorController(dummyPrisma, tasks as any, dummyBoundary);
+    const req = { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any;
+
+    await expect(internalController.getTasks(req, { active: 'true', cursor: 'opaque' })).resolves.toMatchObject({
+      success: true, code: 200, data: taskList, trace_id: 'trace-1',
+    });
+    expect(listActive).toHaveBeenCalledWith(expect.objectContaining({ userId: 'learner-1' }), 'opaque');
+    await expect(internalController.getTasks(req, { requestId: 'request-1', active: 'true' })).rejects.toMatchObject({ status: 400 });
+    await expect(internalController.getTasks(req, { active: 'true', ownerId: 'learner-2' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('preserves the existing requestId task lookup query contract', async () => {
+    const requestId = '22222222-2222-4222-8222-222222222222';
+    const getByRequestId = vi.fn(async () => ({ id: '11111111-1111-4111-8111-111111111111' }));
+    const tasks = { ...dummyTasks, getByRequestId };
+    const internalController = new OperatorController(dummyPrisma, tasks as any, dummyBoundary);
+    vi.spyOn(internalController as any, 'project').mockResolvedValue({ taskId: '11111111-1111-4111-8111-111111111111' });
+    const response = await internalController.getTasks({ headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any,
+      { requestId });
+    expect(response).toMatchObject({ success: true, data: { taskId: '11111111-1111-4111-8111-111111111111' }, trace_id: 'trace-1' });
+    expect(getByRequestId).toHaveBeenCalledWith(expect.objectContaining({ userId: 'learner-1' }), requestId);
   });
 
   it('returns only the current task revision and owner proposal fence to its facade', async () => {

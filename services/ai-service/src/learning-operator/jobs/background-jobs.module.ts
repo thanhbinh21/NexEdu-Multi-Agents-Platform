@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { InternalGuard, ServiceTokenGuard } from '@lms/nestjs-common';
 import { PrismaModule } from '../../infrastructure/prisma/prisma.module.js';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
@@ -44,4 +44,22 @@ import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../
     },
   ],
 })
-export class BackgroundJobsModule {}
+export class BackgroundJobsModule implements OnModuleInit, OnModuleDestroy {
+  private readonly unsubscribes: Array<() => void> = [];
+
+  constructor(
+    private readonly dispatcher: BackgroundJobDispatcherService,
+    @Optional() private readonly tasks?: OperatorTaskService,
+    @Optional() private readonly companion?: CompanionService,
+  ) {}
+
+  onModuleInit(): void {
+    const notify = () => this.dispatcher.notifyDue();
+    if (this.tasks?.onJobEnqueued) this.unsubscribes.push(this.tasks.onJobEnqueued(notify));
+    if (this.companion?.onJobEnqueued) this.unsubscribes.push(this.companion.onJobEnqueued(notify));
+  }
+
+  onModuleDestroy(): void {
+    while (this.unsubscribes.length) this.unsubscribes.pop()?.();
+  }
+}

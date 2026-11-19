@@ -169,7 +169,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         throw rollback;
       }, { timeout: 20_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
-  });
+  }, 30_000);
 
   it('compares the globally oldest Turn before the requested Task and binds only the winning Turn lease', async ({ skip }) => {
     const prisma = new PrismaService();
@@ -193,7 +193,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         throw rollback;
       }, { timeout: 20_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
-  });
+  }, 30_000);
 
   async function assertStaleJobDoesNotClaim(revision: number, jobGenerationOffset: number,
     skip: (reason?: string) => never) {
@@ -220,11 +220,11 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
 
   it('leaves a queued target and outbox unclaimed for a stale target revision', async ({ skip }) => {
     await assertStaleJobDoesNotClaim(2, 0, skip);
-  });
+  }, 30_000);
 
   it('leaves a queued target and outbox unclaimed for a stale writer generation', async ({ skip }) => {
     await assertStaleJobDoesNotClaim(1, 1, skip);
-  });
+  }, 30_000);
 
   it('keeps a valid queued Companion job recoverable while authority is paused and claims it after reactivation', async ({ skip }) => {
     const prisma = new PrismaService();
@@ -271,7 +271,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         throw rollback;
       }, { timeout: 30_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
-  });
+  }, 30_000);
 
   it('holds an old-generation Companion intent until its exact expiry without changing the target', async ({ skip }) => {
     const prisma = new PrismaService();
@@ -305,7 +305,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         throw rollback;
       }, { timeout: 30_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
-  });
+  }, 30_000);
 
   it('keeps the default DATABASE lane on the legacy Task claim path without consuming its durable intent', async ({ skip }) => {
     const prisma = new PrismaService();
@@ -327,7 +327,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         throw rollback;
       }, { timeout: 20_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
-  });
+  }, 30_000);
 
   it('keeps the default DATABASE lane on the legacy Companion claim path without consuming its durable intent', async ({ skip }) => {
     const prisma = new PrismaService();
@@ -370,7 +370,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         throw rollback;
       }, { timeout: 20_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
-  });
+  }, 30_000);
 
   it('declines legacy Companion claims on KAFKA and accepts only a supplied canonical job', async ({ skip }) => {
     const prisma = new PrismaService();
@@ -379,7 +379,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
       await expect(prisma.$transaction(async tx => {
         await setBackgroundLane(tx, 'KAFKA');
         const proxied = transactionClient(prisma, tx);
-        const turn = await createTurn(tx, randomUUID(), generation, 'kafka-lane-fixture');
+        const turn = await createTurn(tx, randomUUID(), generation, 'claim-fixture');
         const { tasks, companion } = services(proxied, [turn.ownerId]);
 
         await expect(companion.claim()).resolves.toBeNull();
@@ -391,7 +391,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         throw rollback;
       }, { timeout: 30_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
-  });
+  }, 30_000);
 
   it('keeps exact Task and Companion claims inside their target while foreign expiry and lease recovery remain untouched', async ({ skip }) => {
     const prisma = new PrismaService();

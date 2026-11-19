@@ -101,4 +101,34 @@ export const assertAgentLearningActor = (actor: { userId: string; userRole: stri
 @Injectable()
 export class AgentAccountGuard extends ActiveAccountGuard {
   protected override readonly requireVerifiedLearner = true;
+
+  override async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.switchToHttp().getRequest<Request>();
+    const actor = request.user;
+    const authorization = readHeaderValue(request.headers.authorization);
+    const traceId = readHeaderValue(request.headers['x-trace-id']);
+    const invalidSession = () => authorizationError(HttpStatus.UNAUTHORIZED, 'Session is invalid or expired', traceId);
+    const unavailable = () => authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization is unavailable', traceId);
+    if (!actor?.userId || !actor.userRole || !/^Bearer [^\s,]+$/u.test(authorization)) throw invalidSession();
+
+    // Confirm the bearer against Auth before trusting gateway actor headers.
+    try {
+      const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/session`, {
+        redirect: 'error',
+        headers: { authorization, 'x-user-id': actor.userId, 'x-user-role': actor.userRole, 'x-trace-id': traceId },
+      }, AUTH_TIMEOUT_MS);
+      if (response.status === HttpStatus.UNAUTHORIZED || response.status === HttpStatus.FORBIDDEN) throw invalidSession();
+      if (!response.ok) throw unavailable();
+      const envelope: unknown = await response.json();
+      if (!isRecord(envelope) || envelope.success !== true || envelope.code !== HttpStatus.OK
+        || !isRecord(envelope.data) || !isRecord(envelope.data.user)) throw unavailable();
+      const verifiedActor = envelope.data.user;
+      if (verifiedActor.id !== actor.userId || typeof verifiedActor.role !== 'string'
+        || canonicalRole(verifiedActor.role) !== canonicalRole(actor.userRole)) throw invalidSession();
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw unavailable();
+    }
+    return super.canActivate(context);
+  }
 }

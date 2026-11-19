@@ -93,7 +93,7 @@ export async function runQualificationStageProtocol(lines: AsyncIterable<string>
       emit({ mode: 'LIVE', runId, stage, ...safeResult });
       if (result.status !== 'ADMISSION_REQUIRED') next++;
       if (next >= stages.length) return 0;
-    } catch {
+    } catch (error) {
       emit({ mode: 'LIVE', runId, stage, status: 'DENIED',
         code: signal?.aborted ? 'QUALIFICATION_RUN_STOPPED' : 'QUALIFICATION_STAGE_FAILED' });
       return 1;

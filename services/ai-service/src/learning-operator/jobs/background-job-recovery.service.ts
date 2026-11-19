@@ -9,7 +9,7 @@ import type { AiCapabilityService } from '../../capabilities/ai-capability.servi
 import type { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
 import type { CompanionLease, CompanionService } from '../../learning-companion/companion.service.js';
 import type { OperatorTaskService } from '../operator-task.service.js';
-import { operatorAdmissionLock } from '../operator-task.service.js';
+import { operatorAdmissionLock, retainedInferenceSources } from '../operator-task.service.js';
 import { classifyBackgroundRecovery, type BackgroundDispatchProof } from './background-recovery.js';
 import { lockBackgroundJob } from './background-job-claim.js';
 
@@ -187,27 +187,32 @@ export class BackgroundJobRecoveryService {
     }, { timeout: 15_000 });
   }
 
-  async sweepStaleBindings(now = new Date(), limit = 100): Promise<{ requeued: number; deadLettered: number; held: number; completed: number }> {
+  async sweepStaleBindings(now = new Date(), limit = 100, terminalCompanionJobIds?: readonly string[]):
+    Promise<{ requeued: number; deadLettered: number; held: number; completed: number }> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('INVALID_BACKGROUND_BATCH_LIMIT');
+    if (terminalCompanionJobIds && (terminalCompanionJobIds.length < 1 || terminalCompanionJobIds.length > limit
+      || !terminalCompanionJobIds.every(isUuid))) throw new Error('INVALID_BACKGROUND_CLOSURE_SCOPE');
     const eligible: Prisma.AiAgentJobOutboxWhereInput = { schemaVersion: 2, status: 'V2', OR: [
       { deliveryState: 'CLAIMED', boundLeaseToken: { not: null } },
       { deliveryState: 'RETRY_WAIT', lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', nextAttemptAt: { lte: now } },
     ] };
-    const cursor = this.recoveryCursor;
+    const cursor = terminalCompanionJobIds ? undefined : this.recoveryCursor;
     let rows = await this.prisma.aiAgentJobOutbox.findMany({ where: {
-      ...eligible, ...(cursor ? { id: { gt: cursor } } : {}),
+      ...eligible, ...(terminalCompanionJobIds ? { id: { in: [...terminalCompanionJobIds] }, deliveryState: 'CLAIMED' }
+        : cursor ? { id: { gt: cursor } } : {}),
     }, orderBy: [{ id: 'asc' }], take: limit });
     if (cursor && rows.length < limit) {
       rows = [...rows, ...await this.prisma.aiAgentJobOutbox.findMany({ where: {
         ...eligible, id: { lte: cursor },
       }, orderBy: [{ id: 'asc' }], take: limit - rows.length })];
     }
-    if (rows.length) this.recoveryCursor = rows[rows.length - 1]!.id;
+    if (rows.length && !terminalCompanionJobIds) this.recoveryCursor = rows[rows.length - 1]!.id;
     const counts = { requeued: 0, deadLettered: 0, held: 0, completed: 0 };
     for (const row of rows) {
       const parsed = aiBackgroundJobSchema.safeParse(row.job);
       if (!parsed.success || parsed.data.jobId !== row.id || row.deliveryRevision < 1) continue;
       const job = { ...parsed.data, deliveryRevision: row.deliveryRevision };
+      if (terminalCompanionJobIds && job.kind !== 'RUN_COMPANION') continue;
       let inspection: RecoveryInspection;
       try { inspection = await this.inspect(job, this.prisma as any, row, now); }
       catch { continue; }
@@ -220,13 +225,17 @@ export class BackgroundJobRecoveryService {
         && inspectedTarget?.conversationId === inspectedTarget?.conversation?.id
         && inspectedTarget?.conversation?.profileVersion === job.profileVersion;
       if (job.kind === 'RUN_COMPANION' && !companionBindingCurrent) { counts.held++; continue; }
-      if (inspection.action === 'HOLD_UNRESOLVED' && !alreadyUnknown && !committedReadback) { counts.held++; continue; }
+      const settledCompanion = job.kind === 'RUN_COMPANION' && inspectedTarget?.status === 'COMPLETED';
+      if (terminalCompanionJobIds && !settledCompanion && inspectedTarget?.status !== 'UNKNOWN') continue;
+      if (inspection.action === 'HOLD_UNRESOLVED' && !alreadyUnknown && !committedReadback && !settledCompanion) {
+        counts.held++;
+        continue;
+      }
       const result = await this.prisma.$transaction(async tx => {
         await operatorAdmissionLock(tx);
-        await tx.$queryRaw`SELECT id FROM ai_agent_job_outbox WHERE id = ${row.id} FOR UPDATE`;
-        const current = await tx.aiAgentJobOutbox.findUnique({ where: { id: row.id } });
-        if (!current || current.schemaVersion !== 2 || current.status !== 'V2' || current.deliveryRevision !== row.deliveryRevision
-          || current.deliveryState !== row.deliveryState || current.boundLeaseToken !== row.boundLeaseToken) return 'NONE' as const;
+        const current = await lockBackgroundJob(tx, job);
+        if (!current || current.deliveryState !== row.deliveryState || current.boundLeaseToken !== row.boundLeaseToken
+          || current.boundWriterGeneration !== row.boundWriterGeneration) return 'NONE' as const;
         const target = job.kind === 'RUN_OPERATOR'
           ? await tx.learningOperatorTask.findUnique({ where: { id: job.targetId } })
           : await tx.learningCompanionTurn.findUnique({ where: { id: job.targetId }, include: { conversation: true } });
@@ -235,12 +244,27 @@ export class BackgroundJobRecoveryService {
         const releasedLease = current.deliveryState === 'CLAIMED'
           && current.boundLeaseToken !== null && current.boundWriterGeneration === companionTarget.writerGeneration
           && companionTarget.leaseToken === current.boundLeaseToken + 1 && companionTarget.workerSlot == null && companionTarget.leaseUntil === null;
+        const releasedCompanionTerminal = releasedLease && job.kind === 'RUN_COMPANION'
+          && companionTarget.ownerId === companionTarget.conversation?.ownerId
+          && companionTarget.conversationId === companionTarget.conversation?.id
+          && companionTarget.conversation?.profileVersion === job.profileVersion
+          && (companionTarget.status === 'COMPLETED' && companionTarget.dispatchState === 'SENT'
+            || companionTarget.status === 'UNKNOWN' && companionTarget.reason === 'UNKNOWN_OUTCOME'
+              && ['SENT', 'UNKNOWN'].includes(companionTarget.dispatchState));
+        if (releasedCompanionTerminal && (!current.lockedUntil || current.lockedUntil <= now)) {
+          if (!await this.matchesInspectionSnapshot(tx, job, target, inspection.snapshotHash)) return 'NONE' as const;
+          // The target released this exact lease. Close delivery while preserving its outcome and journal.
+          await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: { deliveryState: 'COMPLETE', claimToken: null,
+            lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null,
+            lastErrorCode: companionTarget.status === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : null } });
+          return 'COMPLETED' as const;
+        }
+        if (terminalCompanionJobIds || settledCompanion || releasedCompanionTerminal) return 'NONE' as const;
         const sharedClaimRelease = releasedLease && job.kind === 'RUN_COMPANION'
           && companionTarget.ownerId === companionTarget.conversation?.ownerId
           && companionTarget.conversationId === companionTarget.conversation?.id
           && companionTarget.conversation?.profileVersion === job.profileVersion
           && (companionTarget.status === 'QUEUED' && companionTarget.dispatchState === 'NOT_SENT'
-            || companionTarget.status === 'UNKNOWN' && companionTarget.reason === 'UNKNOWN_OUTCOME' && companionTarget.dispatchState === 'UNKNOWN'
             || companionTarget.status === 'CANCELLED' && companionTarget.reason === 'EXPIRED' && companionTarget.dispatchState === 'NOT_SENT');
         const sharedOperatorClaimRelease = releasedLease && job.kind === 'RUN_OPERATOR'
           && typeof companionTarget.ownerId === 'string' && companionTarget.profileVersion === job.profileVersion
@@ -264,12 +288,31 @@ export class BackgroundJobRecoveryService {
         }
         if (sharedOperatorClaimRelease && companionTarget.status === 'VERIFYING' && companionTarget.currentOperationId) {
           const operation = await tx.learningOperatorOperation.findUnique({ where: { id: companionTarget.currentOperationId } });
-          if (operation?.status === 'COMMITTED') {
+          if (inspection.generationMatches && operation?.status === 'COMMITTED' && operation.taskId === companionTarget.id
+            && operation.ownerId === companionTarget.ownerId) {
             await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: { deliveryState: 'RETRY_WAIT',
               deliveryRevision: { increment: 1 }, nextAttemptAt: new Date(now.getTime() + RETRY_DELAY_MS), claimToken: null,
               lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'OWNER_COMMITTED_REQUIRES_READBACK' } });
             return 'REQUEUED' as const;
           }
+        }
+        const activeCommittedReadback = job.kind === 'RUN_OPERATOR' && inspection.generationMatches
+          && current.deliveryState === 'CLAIMED' && stale
+          && current.boundLeaseToken === companionTarget.leaseToken
+          && current.boundWriterGeneration === companionTarget.writerGeneration
+          && companionTarget.status === 'VERIFYING' && companionTarget.outcome?.status === 'APPLIED_UNVERIFIED'
+          && companionTarget.profileVersion === job.profileVersion && typeof companionTarget.currentOperationId === 'string';
+        if (activeCommittedReadback) {
+          const operation = await tx.learningOperatorOperation.findUnique({ where: { id: companionTarget.currentOperationId } });
+          if (operation?.status === 'COMMITTED' && operation.taskId === companionTarget.id
+            && operation.ownerId === companionTarget.ownerId
+            && await this.releaseStaleTarget(tx, job, target, 'VERIFYING', now)) {
+            await tx.aiAgentJobOutbox.update({ where: { id: current.id }, data: { deliveryState: 'RETRY_WAIT',
+              deliveryRevision: { increment: 1 }, nextAttemptAt: new Date(now.getTime() + RETRY_DELAY_MS), claimToken: null,
+              lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'OWNER_COMMITTED_REQUIRES_READBACK' } });
+            return 'REQUEUED' as const;
+          }
+          return 'NONE' as const;
         }
         if (inspection.action === 'HOLD_GENERATION') {
           if (stale && !sharedClaimRelease && !sharedOperatorClaimRelease
@@ -330,19 +373,24 @@ export class BackgroundJobRecoveryService {
         select: { requestId: true, status: true, outcome: true }, orderBy: { attemptNumber: 'asc' } });
       const checkpoint = record(target.checkpoint) ? target.checkpoint : undefined;
       const pendingRequestId = typeof checkpoint?.pendingAiRequestId === 'string' ? checkpoint.pendingAiRequestId : undefined;
-      const requestIds = [...new Set([...attempts.filter((attempt: any) => ['PENDING', 'UNKNOWN'].includes(attempt.status))
-        .map((attempt: any) => attempt.requestId), ...(pendingRequestId ? [pendingRequestId] : [])])];
+      const retainedSources = new Set(retainedInferenceSources(target));
+      const activeAttempts = attempts.filter((attempt: any) => !retainedSources.has(attempt.requestId));
+      const requestIds = [...new Set([...activeAttempts.filter((attempt: any) => ['PENDING', 'UNKNOWN'].includes(attempt.status))
+        .map((attempt: any) => attempt.requestId), ...(pendingRequestId && !retainedSources.has(pendingRequestId) ? [pendingRequestId] : [])])];
       const dispatchStates: BackgroundDispatchProof[] = [];
       for (const requestId of requestIds) {
         try {
           const projection = await this.capabilities.getUsageProjection('ai-service', requestId);
           dispatchStates.push(projection.dispatchCertainty ?? projection.generateDispatchState ?? 'UNKNOWN');
-          if (attempts.some((attempt: any) => attempt.requestId === requestId && attempt.status === 'SETTLED')) dispatchStates.push('SENT');
+          if (activeAttempts.some((attempt: any) => attempt.requestId === requestId && attempt.status === 'SETTLED')) dispatchStates.push('SENT');
         } catch { dispatchStates.push('UNAVAILABLE'); }
       }
       const providerState = mergeDispatchProofs(dispatchStates);
       const ownerState: BackgroundDispatchProof = target.currentOperationId ? 'UNKNOWN' : 'NOT_SENT';
-      const checkpointSafe = !!checkpoint && checkpoint.pendingOwnerPrepare === undefined && target.currentOperationId === null;
+      const untouchedInitialTask = target.checkpoint == null && !(target.decisionCount > 0)
+        && !(target.toolCount > 0) && !(target.activeUsedMs > 0) && !attempts.length && !target.outcome && target.currentOperationId === null;
+      const checkpointSafe = untouchedInitialTask
+        || (!!checkpoint && checkpoint.pendingOwnerPrepare === undefined && target.currentOperationId === null);
       const targetExpired = Math.min(target.expiresAt?.getTime?.() ?? 0, target.workingExpiresAt?.getTime?.() ?? 0,
         Date.parse(job.expiresAt)) <= now.getTime();
       const taskSnapshot = { id: target.id, ownerId: target.ownerId, status: target.status, outcome: target.outcome, currentOperationId: target.currentOperationId,
@@ -354,7 +402,7 @@ export class BackgroundJobRecoveryService {
         providerDispatchState: providerState, ownerDispatchState: ownerState, targetExpired, generationMatches }).action;
       return { action, snapshotHash: serviceBodyHash(taskSnapshot), target, checkpointSafe,
         providerDispatchState: providerState, ownerDispatchState: ownerState, targetExpired, generationMatches,
-        notSentAttemptIds: providerState === 'NOT_SENT' ? attempts.filter((attempt: any) => ['PENDING', 'UNKNOWN'].includes(attempt.status))
+        notSentAttemptIds: providerState === 'NOT_SENT' ? activeAttempts.filter((attempt: any) => ['PENDING', 'UNKNOWN'].includes(attempt.status))
           .map((attempt: any) => attempt.requestId) : [] };
     }
 

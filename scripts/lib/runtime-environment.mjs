@@ -10,6 +10,7 @@ const providerOwners = [
   [/^(GOOGLE_CLIENT_(ID|SECRET)|GOOGLE_REDIRECT_URL)$/, ['auth']],
   [/^NEXEDU_OPERATOR_(?:ENABLED|ALLOW_APPLY|APPROVED_POLICY)$/, ['learning', 'ai']],
   [/^(GEMINI_|NEXEDU_GEMINI_|NEXEDU_COMPANION_)/, ['ai']],
+  [/^(OPENROUTER_API_KEY|NEXEDU_OPENROUTER_|NEXEDU_INFERENCE_FALLBACK_)/, ['ai']],
   [/^NEXEDU_OPERATOR_(?!(?:ENABLED|ALLOW_APPLY|APPROVED_POLICY)$)/, ['ai']],
   [/^CAREER_AI_/, ['learning', 'ai']],
   [/^AI_SERVICE_AUTH_SECRET_/, ['ai']],

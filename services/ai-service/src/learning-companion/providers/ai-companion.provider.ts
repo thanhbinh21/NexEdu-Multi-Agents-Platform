@@ -14,18 +14,22 @@ import {
   companionReadDecisionV1Schema,
   hasValidCompanionAnswerReferences,
   type AiCapabilityRequest,
+  type BackupConsentProfile,
   type CompanionDraftAnswer,
   type CompanionGenerationInput,
   type CompanionGenerationResult,
   type CompanionReadDecisionInputV1,
   type CompanionReadDecisionV1,
   type CompanionActionDecision,
+  type CreateCompanionTurnRequest,
 } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCapabilityError, AiCapabilityService } from '../../capabilities/ai-capability.service.js';
 import { AI_POLICY, deriveAgentRoutingRequirements, loadAgentRoutingQualification, resolveAgentRouting } from '../../agent-core/policies/ai-policy.js';
 import { unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
 import { OperatorProviderError } from '../../agent-core/tools/operator-provider-protocol.js';
+import { cleanCompanionAnswerText } from '../../infrastructure/llm/provider-registry.js';
+import { deriveFallbackCapabilityRequestId } from '../../infrastructure/llm/inference-fallback.js';
 
 export type CompanionCapabilityContext = {
   actorId: string;
@@ -36,6 +40,9 @@ export type CompanionCapabilityContext = {
   traceId?: string;
   deadlineAt?: string;
   phase?: 'INITIAL' | 'INITIAL_ADVANCED';
+  provider?: 'openrouter';
+  backupConsent?: { accepted: true; profileVersion: string; termsVersion: string };
+  qualificationOnly?: true;
 };
 
 export type CompanionReadCapabilityContext = CompanionCapabilityContext & {
@@ -45,13 +52,6 @@ export type CompanionReadCapabilityContext = CompanionCapabilityContext & {
 
 function asRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function cleanCompanionAnswerText(value: unknown): unknown {
-  if (!asRecord(value) || !Array.isArray(value.blocks)) return value;
-  return { ...value, blocks: value.blocks.map((block) => asRecord(block) && typeof block.text === 'string'
-    ? { ...block, text: block.text.replace(/"\}\],\s*groundingStatus\s*:\s*$/u, '').trimEnd() }
-    : block) };
 }
 
 function safeUsage(value: unknown): { inputTokens: number; outputTokens: number } | undefined {
@@ -87,17 +87,76 @@ export const companionAdvancedRequestSchema = z.object({
   kind: z.literal('REQUEST_ADVANCED'), reason: z.literal('MULTI_CONSTRAINT_REASONING'),
   usage: z.object({ inputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.inputTokens),
     outputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.answerTokens) }).strict(),
-  dispatch: z.object({ provider: z.literal('gemini'), model: z.string().trim().min(1).max(120), state: z.literal('SENT') }).strict(),
+  dispatch: z.object({ provider: z.enum(['gemini', 'openrouter']), model: z.string().trim().min(1).max(120), state: z.literal('SENT') }).strict(),
 }).strict();
 export type CompanionAdvancedRequest = z.infer<typeof companionAdvancedRequestSchema>;
 export type CompanionProviderResult = CompanionGenerationResult | CompanionAdvancedRequest;
+export type CompanionReadDecisionResult = { decision: CompanionReadDecisionV1; usage: { inputTokens: number; outputTokens: number };
+  dispatch: CompanionGenerationResult['dispatch'] };
 
 export class AiCompanionProvider {
   constructor(private readonly capabilities: AiCapabilityService) {}
 
-  async assertAvailableForNewWork(capability: 'companion-text' | 'operator-decision'): Promise<void> {
+  getBackupConsentProfile(): Promise<BackupConsentProfile | undefined> {
+    return this.capabilities.getBackupConsentProfile('companion-text', ['ai:companion:use']);
+  }
+
+  async assertBackupRequestAbsent(requestId: string): Promise<boolean> {
+    try {
+      await this.capabilities.getCapabilityRequest('ai-service', 'companion-text', requestId, ['ai:companion:use']);
+      return false;
+    } catch (error) {
+      if (error instanceof AiCapabilityError && error.code === 'NOT_FOUND') return true;
+      throw error;
+    }
+  }
+
+  async lookupBackupRequest(requestId: string): Promise<
+    | { state: 'ABSENT' }
+    | { state: 'EXISTS' }
+    | { state: 'FAILED'; dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN' }
+    | { state: 'SETTLED'; result: CompanionGenerationResult }
+  > {
+    try {
+      const view = await this.capabilities.getCapabilityRequest('ai-service', 'companion-text', requestId, ['ai:companion:use']);
+      const result = companionGenerationResultSchema.safeParse(view.result);
+      if (view.status === 'SETTLED' && result.success) return { state: 'SETTLED', result: result.data };
+      if (view.status === 'FAILED') return { state: 'FAILED',
+        dispatchState: view.harness?.dispatchCertainty ?? 'UNKNOWN' };
+      return { state: 'EXISTS' };
+    } catch (error) {
+      if (error instanceof AiCapabilityError && error.code === 'NOT_FOUND') return { state: 'ABSENT' };
+      throw error;
+    }
+  }
+
+  async lookupBackupReadRequest(requestId: string): Promise<
+    | { state: 'ABSENT' }
+    | { state: 'EXISTS' }
+    | { state: 'FAILED'; dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN' }
+    | { state: 'SETTLED'; result: CompanionReadDecisionResult }
+  > {
+    try {
+      const view = await this.capabilities.getCapabilityRequest('ai-service', 'companion-text', requestId, ['ai:companion:use']);
+      const raw = asRecord(view.result) ? view.result : undefined;
+      const decision = companionReadDecisionV1Schema.safeParse(raw?.decision);
+      const usage = safeUsage(view.usage ?? raw?.usage);
+      if (view.status === 'SETTLED' && decision.success && usage && raw) return { state: 'SETTLED', result: {
+        decision: decision.data, usage,
+        dispatch: { provider: 'openrouter', model: typeof raw.model === 'string' ? raw.model : '', state: 'SENT' },
+      } };
+      if (view.status === 'FAILED') return { state: 'FAILED', dispatchState: view.harness?.dispatchCertainty ?? 'UNKNOWN' };
+      return { state: 'EXISTS' };
+    } catch (error) {
+      if (error instanceof AiCapabilityError && error.code === 'NOT_FOUND') return { state: 'ABSENT' };
+      throw error;
+    }
+  }
+
+  async assertAvailableForNewWork(capability: 'companion-text' | 'operator-decision',
+    backupConsent?: NonNullable<CreateCompanionTurnRequest['backupConsent']>): Promise<void> {
     const scope = capability === 'companion-text' ? 'ai:companion:use' : 'ai:operator:use';
-    try { await this.capabilities.assertCapabilityAvailable(capability, [scope]); }
+    try { await this.capabilities.assertCapabilityAvailable(capability, [scope], backupConsent); }
     catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'QUOTA_EXCEEDED') {
         throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, 429, undefined, undefined, true);
@@ -111,9 +170,14 @@ export class AiCompanionProvider {
     const parsed = companionGenerationInputSchema.safeParse(input);
     if (!parsed.success || !context || imagePart
       || context.phase !== undefined && context.phase !== 'INITIAL' && context.phase !== 'INITIAL_ADVANCED'
-      || context.requestId !== (context.phase === 'INITIAL_ADVANCED'
-        ? deriveCompanionReadRequestId(context.actorId, context.turnId, 'INITIAL_ADVANCED')
-        : deriveCompanionCapabilityRequestId(context.actorId, context.turnId))) {
+      || context.requestId !== (context.provider === 'openrouter' && context.qualificationOnly === true
+        ? context.phase === 'INITIAL_ADVANCED' ? deriveCompanionReadRequestId(context.actorId, context.turnId, 'INITIAL_ADVANCED')
+          : deriveCompanionCapabilityRequestId(context.actorId, context.turnId)
+        : context.provider === 'openrouter'
+          ? deriveFallbackCapabilityRequestId('COMPANION', context.turnId, context.phase ?? 'INITIAL', 1)
+        : context.phase === 'INITIAL_ADVANCED'
+          ? deriveCompanionReadRequestId(context.actorId, context.turnId, 'INITIAL_ADVANCED')
+          : deriveCompanionCapabilityRequestId(context.actorId, context.turnId))) {
       throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
     }
     if (signal.aborted) throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, true);
@@ -122,9 +186,15 @@ export class AiCompanionProvider {
     if (!profile.termsVersion || profile.profileVersion !== parsed.data.approvedProfile.version) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
+    const backupProfile = context.provider === 'openrouter' ? await this.getBackupConsentProfile() : undefined;
+    if (context.provider === 'openrouter' && (!backupProfile || !context.backupConsent?.accepted
+      || context.backupConsent.profileVersion !== backupProfile.profileVersion
+      || context.backupConsent.termsVersion !== backupProfile.termsVersion)) {
+      throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
+    }
     const qualification = profile.agentRoutingEnabled ? loadAgentRoutingQualification() : undefined;
     const actorQualification = qualification?.allowedActors.includes(context.actorId) ? qualification : undefined;
-    if (!profile.enabled) {
+    if (!profile.enabled && context.provider !== 'openrouter') {
       let priorExists = false;
       try {
         await this.capabilities.getCapabilityRequest('ai-service', 'companion-text', context.requestId, ['ai:companion:use']);
@@ -165,7 +235,9 @@ export class AiCompanionProvider {
       inputHash: serviceBodyHash(safeInput),
       inputSchema: 'companion.generation.v1',
       dataPolicy: 'GENERAL',
-      consent: { termsVersion: profile.termsVersion, profileVersion: profile.profileVersion, accepted: true },
+      consent: { termsVersion: backupProfile?.termsVersion ?? profile.termsVersion,
+        profileVersion: backupProfile?.profileVersion ?? profile.profileVersion, accepted: true },
+      ...(context.provider === 'openrouter' ? { backupConsent: context.backupConsent } : {}),
       ...(routingRequirements ? { routingRequirements } : {}),
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
@@ -180,7 +252,9 @@ export class AiCompanionProvider {
     if (!context) throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
     const { request, profile, safeInput, routingRequirements } = await this.buildCapabilityRequest(input, signal, imagePart, context);
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
-    try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }
+    try { view = context.provider === 'openrouter'
+      ? await this.capabilities.submitOpenRouterCapability('ai-service', request, ['ai:companion:use'], signal)
+      : await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }
     catch (error) {
       if (error instanceof AiCapabilityError && error.code === 'QUOTA_EXCEEDED') {
         throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, 429, undefined, undefined, true);
@@ -204,7 +278,8 @@ export class AiCompanionProvider {
         throw new OperatorProviderError('PROVIDER_TIMEOUT', usage, undefined, undefined, undefined, notDispatched);
       }
       const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED'
-        : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH' : 'UNAVAILABLE';
+        : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH'
+          : view.reason === 'PROVIDER_RESPONSE_INVALID' ? 'PROVIDER_RESPONSE_INVALID' : 'UNAVAILABLE';
       throw new OperatorProviderError(code, usage, undefined, undefined, undefined, notDispatched);
     }
 
@@ -221,7 +296,7 @@ export class AiCompanionProvider {
         throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
       }
       return companionAdvancedRequestSchema.parse({ kind: 'REQUEST_ADVANCED', ...requestDecision.data, usage,
-        dispatch: { provider: 'gemini', model: typeof result.model === 'string' ? result.model : profile.model ?? 'gemini', state: 'SENT' } });
+        dispatch: { provider: context.provider ?? 'gemini', model: typeof result.model === 'string' ? result.model : profile.model ?? 'gemini', state: 'SENT' } });
     }
     let actionDecision: CompanionActionDecision;
     let answer: CompanionDraftAnswer;
@@ -340,14 +415,18 @@ export class AiCompanionProvider {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
     }
     return companionGenerationResultSchema.parse({ answer, actionDecision, ...(result.truncated === true ? { truncated: true } : {}), usage,
-      dispatch: { provider: 'gemini', model: typeof result.model === 'string' ? result.model : profile.model ?? 'gemini', state: 'SENT' } });
+      dispatch: { provider: context.provider ?? 'gemini', model: typeof result.model === 'string' ? result.model
+        : context.provider === 'openrouter' ? '' : profile.model ?? 'gemini', state: 'SENT' } });
   }
 
   async generateReadDecision(input: CompanionReadDecisionInputV1, signal: AbortSignal,
-    context: CompanionReadCapabilityContext): Promise<{ decision: CompanionReadDecisionV1; usage: { inputTokens: number; outputTokens: number };
-      dispatch: CompanionGenerationResult['dispatch'] }> {
+    context: CompanionReadCapabilityContext): Promise<CompanionReadDecisionResult> {
     const parsed = companionReadDecisionInputV1Schema.safeParse(input);
-    if (!parsed.success || !context || context.requestId !== deriveCompanionReadRequestId(context.actorId, context.turnId, parsed.data.phase)
+    if (!parsed.success || !context || context.requestId !== (context.provider === 'openrouter' && context.qualificationOnly === true
+      ? deriveCompanionReadRequestId(context.actorId, context.turnId, parsed.data.phase)
+      : context.provider === 'openrouter'
+        ? deriveFallbackCapabilityRequestId('COMPANION', context.turnId, parsed.data.phase, context.generation)
+      : deriveCompanionReadRequestId(context.actorId, context.turnId, parsed.data.phase))
       || context.generation !== ({ DECIDE: 1, REFINE: 2, SYNTHESIZE: 3 } as const)[parsed.data.phase]
       || parsed.data.phase === 'SYNTHESIZE' && parsed.data.allowedTools.length > 0) {
       throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
@@ -367,9 +446,15 @@ export class AiCompanionProvider {
     if (!profile.termsVersion || profile.profileVersion !== parsed.data.generation.approvedProfile.version) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
+    const backupProfile = context.provider === 'openrouter' ? await this.getBackupConsentProfile() : undefined;
+    if (context.provider === 'openrouter' && (!backupProfile || context.dataPolicy !== 'GENERAL' || ownerPages.length > 0 || ownerReadView
+      || !context.backupConsent?.accepted || context.backupConsent.profileVersion !== backupProfile.profileVersion
+      || context.backupConsent.termsVersion !== backupProfile.termsVersion)) {
+      throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
+    }
     const qualification = profile.agentRoutingEnabled ? loadAgentRoutingQualification() : undefined;
     const actorQualification = qualification?.allowedActors.includes(context.actorId) ? qualification : undefined;
-    if (!profile.enabled) {
+    if (!profile.enabled && context.provider !== 'openrouter') {
       let priorExists = false;
       try {
         await this.capabilities.getCapabilityRequest('ai-service', 'companion-text', context.requestId, ['ai:companion:use']);
@@ -402,7 +487,9 @@ export class AiCompanionProvider {
       inputHash: serviceBodyHash(safeInput),
       inputSchema: 'companion.read.v1',
       dataPolicy: context.dataPolicy,
-      consent: { termsVersion: profile.termsVersion, profileVersion: profile.profileVersion, accepted: true },
+      consent: { termsVersion: backupProfile?.termsVersion ?? profile.termsVersion,
+        profileVersion: backupProfile?.profileVersion ?? profile.profileVersion, accepted: true },
+      ...(context.provider === 'openrouter' ? { backupConsent: context.backupConsent } : {}),
       ...(routingRequirements ? { routingRequirements } : {}),
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
@@ -410,7 +497,9 @@ export class AiCompanionProvider {
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
-    try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }
+    try { view = context.provider === 'openrouter'
+      ? await this.capabilities.submitOpenRouterCapability('ai-service', request, ['ai:companion:use'], signal)
+      : await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }
     catch (error) {
       if (error instanceof AiCapabilityError && error.code === 'QUOTA_EXCEEDED') {
         throw new OperatorProviderError('LOCAL_QUOTA_DENIED', undefined, 429, undefined, undefined, true);
@@ -434,7 +523,8 @@ export class AiCompanionProvider {
         throw new OperatorProviderError('PROVIDER_TIMEOUT', usage, undefined, undefined, undefined, notDispatched);
       }
       const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED'
-        : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH' : 'UNAVAILABLE';
+        : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH'
+          : view.reason === 'PROVIDER_RESPONSE_INVALID' ? 'PROVIDER_RESPONSE_INVALID' : 'UNAVAILABLE';
       throw new OperatorProviderError(code, usage, undefined, undefined, undefined, notDispatched);
     }
 
@@ -454,7 +544,8 @@ export class AiCompanionProvider {
       })) {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
     }
-    return { decision: decision.data, usage, dispatch: { provider: 'gemini', model: typeof result.model === 'string' ? result.model : profile.model ?? 'gemini', state: 'SENT' } };
+    return { decision: decision.data, usage, dispatch: { provider: context.provider ?? 'gemini', model: typeof result.model === 'string' ? result.model
+      : context.provider === 'openrouter' ? '' : profile.model ?? 'gemini', state: 'SENT' } };
   }
 
   async getUsageProjection(requestId: string) {

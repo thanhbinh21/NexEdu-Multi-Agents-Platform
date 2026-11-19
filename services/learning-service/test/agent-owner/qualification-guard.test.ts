@@ -131,6 +131,25 @@ describe('Learning qualification policy derivation', () => {
     expect(policy.requestIds).toEqual(['88888888-8888-4888-8888-888888888888']);
     expect(policy.routes.some(route => route.path.includes('learning-companion'))).toBe(false);
   });
+  it('binds the exact Operator admission including its backup consent profile', () => {
+    const base = JSON.parse(qualificationManifest);
+    const task = deriveAgentTaskId(base.actorId, base.requestIds.operator);
+    const admission = { requestId: base.requestIds.operator, kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+      consent: { accepted: true, termsVersion: 'gemini-terms-v1', profileVersion: 'gemini-profile-v1' },
+      backupConsent: { accepted: true, termsVersion: 'openrouter-terms-v1', profileVersion: 'openrouter-profile-v1' } };
+    const manifest = { ...base, scope: 'OPERATOR_ONLY', operatorDialogue: { replies: [] },
+      resources: { taskId: task }, admissions: { operator: admission },
+      openRouterRoute: { profileVersion: 'openrouter-profile-v1', endpointTag: 'antdigital/fp8' } };
+    const policy = deriveLearningQualificationPolicy(JSON.stringify(manifest));
+    expect(policy.operatorAdmission).toEqual(admission);
+    const qualified = new AgentQualificationGuard(policy, new CompanionQualificationBindings(policy));
+    const path = '/api/learning-operator/tasks';
+    expect(qualified.canActivate(context({ method: 'POST', path, actor: base.actorId, requestedRun: manifestRunId, body: admission }))).toBe(true);
+    expect(() => qualified.canActivate(context({ method: 'POST', path, actor: base.actorId, requestedRun: manifestRunId,
+      body: { ...admission, backupConsent: { ...admission.backupConsent, profileVersion: 'unapproved-profile' } } }))).toThrow();
+    expect(() => qualified.canActivate(context({ method: 'POST', path, actor: base.actorId, requestedRun: manifestRunId,
+      body: { ...admission, goal: 'Different task' } }))).toThrow();
+  });
   it('derives only the original companion and operator admissions and their exact read routes', () => {
     const policy = deriveLearningQualificationPolicy(qualificationManifest);
 
@@ -210,6 +229,27 @@ describe('AgentQualificationGuard', () => {
     expect(() => qualified.canActivate(context({ method: 'GET', path: '/api/learning-operator/tasks', body: null,
       query: { requestId: '55555555-5555-4555-8555-555555555555' } }))).toThrow();
     expect(() => qualified.canActivate(context({ method: 'GET', path: `/api/learning-operator/tasks/11111111-1111-4111-8111-111111111111`, body: undefined }))).toThrow();
+  });
+  it('allows the exact owner-filtered active task index as a read-only scoped route', () => {
+    const qualified = guard({ routes: [{ method: 'GET', path: admissionPath }] });
+    expect(qualified.canActivate(context({ method: 'GET', path: admissionPath, body: undefined, query: { active: 'true' } }))).toBe(true);
+    expect(() => qualified.canActivate(context({ method: 'GET', path: admissionPath, body: null,
+      query: { active: 'true', ownerId: actorId } }))).toThrow();
+  });
+  it('allows only exact, mode-bound workspace draft routes in a scoped session', () => {
+    const route = '/api/agent-workspace/drafts/operator';
+    const qualified = guard({ routes: ['GET', 'POST', 'DELETE'].map(method => ({ method, path: route })) });
+    expect(qualified.canActivate(context({ method: 'GET', path: route, body: null, query: {} }))).toBe(true);
+    const save = { expectedDraftId: null, expectedRevision: 0, requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      content: { mode: 'OPERATOR', text: 'Learn SQL' } };
+    expect(qualified.canActivate(context({ method: 'POST', path: route, body: save }))).toBe(true);
+    expect(qualified.canActivate(context({ method: 'DELETE', path: route, body: {
+      expectedDraftId: null, expectedRevision: 0, requestId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    } }))).toBe(true);
+    expect(() => qualified.canActivate(context({ method: 'POST', path: route,
+      body: { ...save, content: { mode: 'COMPANION', text: 'wrong mode' } } }))).toThrow();
+    expect(() => qualified.canActivate(context({ method: 'GET', path: route, actor: 'other-actor', body: null, query: {} }))).toThrow();
+    expect(() => qualified.canActivate(context({ method: 'GET', path: '/api/agent-workspace/drafts/companion', body: null, query: {} }))).toThrow();
   });
 
   it('checks the derived task tuple on GET-by-requestId', () => {
