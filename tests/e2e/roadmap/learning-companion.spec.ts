@@ -10,6 +10,37 @@ const live = process.env.E2E_COMPANION_LIVE === 'true';
 const origin = process.env.E2E_BASE_URL || 'http://localhost:3000';
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
+test('opens the authorized browser LIVE composers without spending inference allowance', async ({ page }) => {
+  test.skip(process.env.E2E_AGENT_BROWSER_LIVE_PREFLIGHT !== 'true', 'Requires an active browser LIVE session.');
+  await login(page);
+  const existing = process.env.E2E_AGENT_BROWSER_LIVE_READBACK_CONVERSATION;
+  let mutations = 0;
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/api\/(?:learning-companion\/conversations(?:\/[^/]+\/turns)?|learning-operator\/tasks)$/u
+      .test(new URL(request.url()).pathname)) mutations++;
+  });
+  if (existing) {
+    await page.goto(`${origin}/my-roadmaps/operator?conversation=${encodeURIComponent(existing)}`);
+    await expect(page.getByText('Dựa trên lộ trình đó, nên học JOIN ở phần nào và vì sao?', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('Dựa trên lộ trình đó, nên học JOIN ở phần nào và vì sao?', { exact: true })).toBeVisible();
+  }
+  await page.goto(`${origin}/my-roadmaps/operator`);
+  const capabilities = await page.request.get('/api/learning-companion/capabilities');
+  expect(capabilities.status()).toBe(200);
+  expect(companionCapabilitiesSchema.parse((await capabilities.json()).data)).toMatchObject({ enabled: true, features: { actions: false } });
+  await page.getByRole('textbox', { name: 'Câu hỏi về công nghệ' }).fill('INNER JOIN khác LEFT JOIN thế nào?');
+  await expect(page.getByRole('button', { name: 'Gửi', exact: true })).toBeEnabled();
+  await page.goto(`${origin}/my-roadmaps/operator?view=tasks`);
+  const operator = await page.request.get('/api/learning-operator/capabilities');
+  expect(operator.status()).toBe(200);
+  expect((await operator.json()).data).toMatchObject({ enabled: true, allowApply: false, supportedKinds: ['GOAL_TO_SKILLS'] });
+  await page.locator('#operator-composer').fill('Tôi muốn học SQL để phân tích dữ liệu bán hàng.');
+  await page.getByRole('checkbox').check();
+  await expect(page.getByRole('button', { name: 'Gửi tin nhắn', exact: true })).toBeEnabled();
+  expect(mutations).toBe(0);
+});
+
 test('qualification CHECK admits and reads back one exact Companion turn through the authenticated UI session', async ({ page }) => {
   test.skip(process.env.E2E_QUALIFICATION_CHECK !== 'true', 'Explicit bounded CHECK manifest; provider dispatch is disabled.');
   test.setTimeout(90_000);
@@ -76,6 +107,7 @@ test('mixed context history distinguishes export eligibility from actual AI disp
   await login(page);
   const conversationId = randomUUID();
   const unexpectedWrites: string[] = [];
+  let contextRestoreReads = 0;
   const capabilities = { enabled: true, mode: 'READ_ONLY', reason: 'READY', developmentPreview: false,
     termsVersion: 'synthetic', profileVersion: 'synthetic',
     features: { history: true, actions: false, context: true, practice: false, images: false, memory: false }, bounds: COMPANION_BOUNDS };
@@ -85,19 +117,38 @@ test('mixed context history distinguishes export eligibility from actual AI disp
       { ref: { kind: 'MY_ROADMAP', id: randomUUID() }, title: 'Private fixture', providerDisposition: 'LOCAL_ONLY' },
       { ref: { kind: 'SKILL_ROADMAP', id: 'skill.sql' }, title: 'SQL fixture', providerDisposition: 'ELIGIBLE' },
     ] };
+  const backupTurn = { ...turn, turnId: randomUUID(), sequence: 2, answerOrigin: 'OPENROUTER',
+    contextSummary: [turn.contextSummary[1]],
+    harness: { version: 1, runId: randomUUID(), phase: 'CHAT', state: 'COMPLETED', availability: 'AVAILABLE',
+      dispatchCertainty: 'UNKNOWN', resultStatus: 'ANSWER', inferenceRecovery: { mode: 'BACKUP', state: 'COMPLETED' } } };
   await page.route('**/api/learning-companion/**', async route => {
     const request = route.request();
-    if (request.method() !== 'GET') { unexpectedWrites.push(request.method()); return route.abort(); }
     const path = new URL(request.url()).pathname;
+    // Context restoration is an authorized read over POST, not an inference or Owner mutation.
+    if (request.method() === 'POST' && path.endsWith('/contexts/resolve')) {
+      contextRestoreReads++;
+      const refs = request.postDataJSON().refs;
+      expect(refs).toEqual([{ kind: 'SKILL_ROADMAP', id: 'skill.sql' }]);
+      return route.fulfill({ json: { success: true, code: 200, message: 'Synthetic context read',
+        data: { contexts: [{ ref: refs[0], title: 'SQL fixture', scope: 'Published SQL metadata',
+          freshness: { contentHash: 'a'.repeat(64) }, readable: true, providerDisposition: 'ELIGIBLE',
+          omittedFields: [], sourceSummary: [] }], rejected: [] }, trace_id: 'mixed-context' } });
+    }
+    if (request.method() !== 'GET') { unexpectedWrites.push(`${request.method()} ${path}`); return route.abort(); }
     const data = path.endsWith('/capabilities') ? capabilities : path.endsWith('/conversations')
-      ? { items: [], nextCursor: null } : { conversationId, revision: 1, status: 'ACTIVE', turns: [turn], nextCursor: null };
+      ? { items: [], nextCursor: null } : { conversationId, revision: 1, status: 'ACTIVE', turns: [turn, backupTurn], nextCursor: null };
     return route.fulfill({ json: { success: true, code: 200, message: 'Synthetic UI projection', data, trace_id: 'mixed-context' } });
   });
   await page.goto(`/my-roadmaps/operator?conversation=${conversationId}`);
   await expect(page.getByText('Private fixture (Chỉ dùng trong NexEdu) · SQL fixture (Có thể dùng với AI)', { exact: true })).toBeVisible();
   await expect(page.getByText('Đã kết nối AI', { exact: false })).toHaveCount(0);
+  await expect(page.locator('article').nth(0).getByText('NexEdu · Ngữ cảnh cục bộ', { exact: true })).toBeVisible();
+  await expect(page.locator('article').nth(1).getByText('NexEdu AI', { exact: true })).toBeVisible();
+  await expect(page.getByText('Nội dung AI được tạo bằng dịch vụ dự phòng.', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByText('SQL fixture (Có thể dùng với AI)', { exact: false })).toBeVisible();
+  await expect(page.locator('article').nth(1).getByText('SQL fixture (Có thể dùng với AI)', { exact: true })).toBeVisible();
+  await expect(page.getByText('Nội dung AI được tạo bằng dịch vụ dự phòng.', { exact: true })).toBeVisible();
+  await expect.poll(() => contextRestoreReads).toBeGreaterThanOrEqual(2);
   expect(unexpectedWrites).toEqual([]);
 });
 
@@ -1762,7 +1813,7 @@ test('Companion safe-off keeps manual learning available and sends no turn', asy
   let mutations = 0;
   page.on('request', request => { if (request.url().includes('/api/learning-companion/conversations') && request.method() !== 'GET') mutations++; });
   await login(page);
-  await expect(page.getByText('AI hiện chưa được mở cho tài khoản này.')).toBeVisible();
+  await expect(page.getByText('Trợ lý AI hiện chưa thể trả lời. Bạn vẫn có thể khám phá nguồn học NexEdu bên dưới.')).toBeVisible();
   await page.getByRole('button', { name: 'Java là gì?', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Câu hỏi về công nghệ' })).toHaveValue('Java là gì?');
   await expect(page.getByRole('button', { name: 'Gửi', exact: true })).toBeDisabled();
@@ -2003,7 +2054,11 @@ test('approved Gemini development answers technology questions with real sources
     { id: 'NO_SOURCE', text: 'Giải thích CRDT LSEQ cho collaborative text editing. Nếu NexEdu chưa có nguồn hỗ trợ thì nói rõ và giải thích bằng kiến thức chung.', matches: /CRDT|LSEQ/i },
     { id: 'CODE', text: 'Giải thích code Java này và kết quả dự kiến, không chạy code: int x = 2; System.out.println(x++ + ++x);', matches: /\b6\b/ },
   ];
-  const cases = process.env.E2E_COMPANION_LIVE_REMAINING === 'true'
+  const agentV1 = process.env.E2E_AGENT_V1_COMPANION === 'true';
+  const followUpConversation = agentV1 ? process.env.E2E_AGENT_V1_FOLLOWUP_CONVERSATION : undefined;
+  const cases = followUpConversation ? allCases.filter(scenario => scenario.id === 'FOLLOW_UP')
+    : agentV1 ? allCases.filter(scenario => ['SQL', 'FOLLOW_UP'].includes(scenario.id))
+    : process.env.E2E_COMPANION_LIVE_REMAINING === 'true'
     ? allCases.filter(scenario => ['SQL', 'FOLLOW_UP', 'NO_SOURCE', 'CODE'].includes(scenario.id)) : allCases;
   let needsConsent = true;
   try {
@@ -2011,6 +2066,11 @@ test('approved Gemini development answers technology questions with real sources
     const capabilityResponse = await page.request.get('/api/learning-companion/capabilities');
     const capability = (await capabilityResponse.json()).data;
     expect(capability).toMatchObject({ enabled: true, mode: 'READ_ONLY', developmentPreview: false });
+    if (followUpConversation) {
+      expect(followUpConversation).toMatch(/^[0-9a-f-]{36}$/iu);
+      await page.goto(`/my-roadmaps/operator?conversation=${encodeURIComponent(followUpConversation)}`);
+      await expect(page.locator('article').first()).toContainText('UNION');
+    }
     await expect(page.getByText('Bản minh họa development:', { exact: false })).toHaveCount(0);
     const composer = page.getByRole('textbox', { name: 'Câu hỏi về công nghệ' });
     for (const [index, scenario] of cases.entries()) {
@@ -2027,6 +2087,7 @@ test('approved Gemini development answers technology questions with real sources
       expect(ack.status(), `${scenario.id}: admission must succeed without changing quota`).toBe(202);
       const accepted = (await ack.json()).data;
       conversationId = accepted.conversationId;
+      if (followUpConversation) expect(conversationId).toBe(followUpConversation);
       let turn: ReturnType<typeof companionTurnViewSchema.parse> | undefined;
       const started = Date.now();
       await expect.poll(async () => {
@@ -2034,12 +2095,11 @@ test('approved Gemini development answers technology questions with real sources
         expect(response.status()).toBe(200);
         turn = companionTurnViewSchema.parse((await response.json()).data);
         return ['QUEUED', 'RUNNING'].includes(turn.status) ? 'PENDING' : turn.status;
-      }, { timeout: 22_000, intervals: [300, 600, 1000] }).not.toBe('PENDING');
+      }, { timeout: 90_000, intervals: [500, 1000, 2000] }).not.toBe('PENDING');
       console.log(JSON.stringify({ scenario: scenario.id, turnId: accepted.turnId, status: turn?.status, reason: turn?.reason,
         origin: turn?.answerOrigin, grounding: turn?.result?.groundingStatus, supporting: turn?.result?.supportingSources.length,
         related: turn?.result?.relatedResources.length, observedMs: Date.now() - started }));
-      expect.soft(turn?.status, `${scenario.id}: terminal failures are recorded, never automatically resent`).toBe('COMPLETED');
-      if (turn?.status !== 'COMPLETED') continue;
+      expect(turn?.status, `${scenario.id}: terminal failures are recorded, never automatically resent`).toBe('COMPLETED');
       expect(turn?.answerOrigin).toBe('GEMINI');
       const answer = turn!.result!;
       const answerText = answer.blocks.map(block => block.text).join('\n');
@@ -2057,7 +2117,7 @@ test('approved Gemini development answers technology questions with real sources
         expect(answer.relatedResources.length).toBeGreaterThan(0);
       }
       if (scenario.id === 'NO_SOURCE') expect(answer.supportingSources).toEqual([]);
-      await expect(page.locator('article').nth(index).getByText('NexEdu · Gemini', { exact: true })).toBeVisible();
+      await expect(page.locator('article').last().getByText('NexEdu AI', { exact: true })).toBeVisible();
       if (index === 0 && answer.relatedResources.length) {
         const source = answer.relatedResources[0]!;
         const learningPage = await context.newPage();
@@ -2082,10 +2142,11 @@ test('approved Gemini development answers technology questions with real sources
     }
   } finally {
     conversationId ??= new URL(page.url()).searchParams.get('conversation') ?? undefined;
-    if (conversationId) {
+    if (conversationId && !agentV1) {
       const response = await page.request.delete(`/api/learning-companion/conversations/${conversationId}`, { headers: { Origin: origin } }).catch(() => undefined);
       console.log(JSON.stringify({ cleanupConversation: conversationId, deleted: response?.ok() ?? false }));
     }
+    if (conversationId && agentV1) console.log(JSON.stringify({ agentV1Conversation: conversationId }));
   }
 });
 
@@ -2404,10 +2465,11 @@ test('A4 READ discovery and comparison select Data Engineering into a confirmed 
     await expect(discoverySources).toContainText('Kỹ sư Dữ liệu');
     await expect(discoverySources).toContainText(pythonSource?.status === 'PREVIEW' ? 'Bản xem trước' : 'Được hỗ trợ');
     await expect(discoverySources).toContainText(dataEngineerSource?.status === 'PREVIEW' ? 'Bản xem trước' : 'Được hỗ trợ');
-    const pythonRoadmapLink = discoverySources.getByRole('link', { name: 'Mở lộ trình: Python', exact: true });
-    const dataEngineerRoadmapLink = discoverySources.getByRole('link', { name: 'Mở lộ trình: Kỹ sư Dữ liệu', exact: true });
+    const pythonRoadmapLink = discoverySources.getByRole('link', { name: 'Mở lộ trình Python (tab mới)', exact: true });
+    const dataEngineerRoadmapLink = discoverySources.getByRole('link', { name: 'Mở lộ trình Kỹ sư Dữ liệu (tab mới)', exact: true });
     await expect(pythonRoadmapLink).toHaveAttribute('href', '/roadmaps/python');
     await expect(dataEngineerRoadmapLink).toHaveAttribute('href', '/roadmaps/data-engineer');
+    await expect(pythonRoadmapLink).toHaveAttribute('target', '_blank');
     if (discoveryTurn.result?.readView?.complete) await expect(discoverySources.getByRole('status')).toHaveCount(0);
     else await expect(discoverySources.getByRole('status')).toContainText('một phần danh sách');
     await capture('read', discoveryArticle);
@@ -2427,8 +2489,8 @@ test('A4 READ discovery and comparison select Data Engineering into a confirmed 
     const comparisonSources = comparisonArticle.getByRole('region', { name: 'Nguồn đã đọc' });
     await expect(comparisonSources).toContainText('Python');
     await expect(comparisonSources).toContainText('Kỹ sư Dữ liệu');
-    await expect(comparisonSources.getByRole('link', { name: 'Mở lộ trình: Python', exact: true })).toBeVisible();
-    await expect(comparisonSources.getByRole('link', { name: 'Mở lộ trình: Kỹ sư Dữ liệu', exact: true })).toBeVisible();
+    await expect(comparisonSources.getByRole('link', { name: 'Mở lộ trình Python (tab mới)', exact: true })).toBeVisible();
+    await expect(comparisonSources.getByRole('link', { name: 'Mở lộ trình Kỹ sư Dữ liệu (tab mới)', exact: true })).toBeVisible();
     expect(readTurnIds).toHaveLength(2);
     await expect(page.getByRole('button', { name: 'Sao chép lộ trình: Kỹ sư Dữ liệu', exact: true })).toBeVisible();
     await capture('compare', comparisonArticle);

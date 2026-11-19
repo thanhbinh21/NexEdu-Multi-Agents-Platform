@@ -10,6 +10,23 @@ import { claimCloneProposalLookup, hasActiveCompanionClone, markCloneLookupOnly 
 import { cloneDecisionTurnIds, companionCompositionProgressSummary, companionPendingTurnMessage, companionComposedCloneCandidates, companionComposedCloneSelectionRequest, companionComposedActionSelectionRequest, companionComposedCloneSelection, companionEditHandoffHref, companionSettledModelNarrative, companionSettledReadProjection, companionSettledResult, LearningCompanionPanel, parseCompanionClonePreview } from './learning-companion-panel';
 import { LearningOperatorPanel } from './learning-operator-panel';
 import { formatContextScope } from './companion-context-picker';
+import { InferenceRecoveryStatus } from './inference-recovery-status';
+
+describe('durable inference recovery feedback', () => {
+  it('renders safe backup progress after reload without claiming a native write', () => {
+    expect(renderToStaticMarkup(<InferenceRecoveryStatus />)).toBe('');
+    const running = renderToStaticMarkup(<InferenceRecoveryStatus recovery={{ mode: 'BACKUP', state: 'RUNNING' }} />);
+    expect(running).toContain('role="status"');
+    expect(running).toContain('Đang sử dụng dịch vụ dự phòng');
+    const completed = renderToStaticMarkup(<InferenceRecoveryStatus recovery={{ mode: 'BACKUP', state: 'COMPLETED' }} />);
+    expect(completed).toContain('Nội dung AI được tạo bằng dịch vụ dự phòng.');
+    const failed = renderToStaticMarkup(<InferenceRecoveryStatus recovery={{ mode: 'BACKUP', state: 'FAILED' }} />);
+    expect(failed).toContain('Chưa thể hoàn tất yêu cầu.');
+    for (const html of [running, completed, failed]) {
+      expect(html).not.toMatch(/Gemini|OpenRouter|HTTP|đã lưu/u);
+    }
+  });
+});
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -54,6 +71,7 @@ describe('Learning Companion initial render continuity', () => {
     expect(unauthenticatedMarkup).toContain('role="status"');
     expect(unauthenticatedMarkup).toContain('Đang kiểm tra phiên đăng nhập');
     expect(unauthenticatedMarkup).not.toContain('href="/login"');
+    expect(unauthenticatedMarkup).not.toContain('Chưa có hội thoại nào được lưu.');
   });
 
   it('keeps the pending public-roadmap fallback title readable in Vietnamese', () => {

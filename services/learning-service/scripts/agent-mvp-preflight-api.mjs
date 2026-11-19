@@ -88,7 +88,7 @@ app.use(helmet());
 app.enableCors({ origin: process.env.CORS_ORIGIN || 'http://localhost:3000', credentials: true });
 app.useGlobalFilters(new LearningExceptionFilter(app.get(HttpAdapterHost)));
 app.useGlobalInterceptors(new ResponseStatusInterceptor(app.get(HttpAdapterHost)));
-await app.listen(3006, '0.0.0.0');
+await app.listen(3006, process.env.NEXEDU_DEV_LOOPBACK_ONLY === 'true' ? '127.0.0.1' : '0.0.0.0');
 process.stdout.write(JSON.stringify({ event: 'MVP_PREFLIGHT_LEARNING_READY', port: 3006,
   mode: 'INFERENCE_ONLY', ownerPolicyApply: process.env.NEXEDU_OPERATOR_ALLOW_APPLY === 'true', messagingStarted: false }) + '\n');
 const stopInput = createInterface({ input: process.stdin, crlfDelay: Infinity });

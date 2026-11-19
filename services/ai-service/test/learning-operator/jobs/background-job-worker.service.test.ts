@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { BackgroundJobWorkerService } from '../../../src/learning-operator/jobs/background-job-worker.service.js';
 import { QualificationCallBudget } from '../../../src/capabilities/qualification-call-budget.js';
 import { deriveOperatorCapabilityRequestId } from '../../../src/learning-operator/providers/ai-decision.provider.js';
+import { deriveCompanionCapabilityRequestId } from '../../../src/learning-companion/providers/ai-companion.provider.js';
+import { deriveFallbackCapabilityRequestId, type InferenceFallbackV1 } from '../../../src/infrastructure/llm/inference-fallback.js';
 
 const job = { schemaVersion: 2, jobId: '11111111-1111-4111-8111-111111111111', kind: 'RUN_OPERATOR',
   targetId: '22222222-2222-4222-8222-222222222222', targetRevision: 3, deliveryRevision: 1,
@@ -209,6 +211,113 @@ describe('AI background job worker', () => {
     fixture.tx.aiProviderRequest.findFirst.mockResolvedValueOnce(settled as any).mockResolvedValueOnce({ status: 'UNKNOWN', attempts: [] } as any);
     await expect((fixture.worker as any).qualificationResultSettled(job, runtime.manifest)).resolves.toBe(false);
   });
+  it('accepts the fault-case backup result while retaining the original Gemini request as unknown', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.qualificationFault = { caseId: 'GEMINI_503_SENT_UNKNOWN', lane: 'OPERATOR', stage: 'operator',
+      requestId: deriveOperatorCapabilityRequestId(job.targetId, 1) };
+    runtime.manifest.limits.maxOperatorCalls = 4;
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const sourceRequestId = runtime.manifest.qualificationFault.requestId;
+    const activeRequestId = deriveFallbackCapabilityRequestId('OPERATOR', job.targetId, 'DECIDE', 2);
+    const claim: InferenceFallbackV1 = { version: 1, workflowAttempt: 1, switchConsumed: true, activeProvider: 'openrouter',
+      sourceRequestId, backupRootRequestId: activeRequestId, activeRequestId, sourceRevision: 1,
+      claimedAt: new Date().toISOString(), reasonCode: 'PROVIDER_UNAVAILABLE', state: 'COMPLETED',
+      sourceRequestIds: [sourceRequestId], backupRequestIds: [activeRequestId] };
+    const task = { id: job.targetId, ownerId: lease.ownerId, kind: 'GOAL_TO_SKILLS', status: 'COMPLETED', decisionCount: 2,
+      toolCount: 2, activeUsedMs: 10, outcome: { kind: 'COMPLETE' }, checkpoint: { inferenceFallback: claim }, currentOperationId: null };
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue(task as any);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([
+      { requestId: sourceRequestId, provider: 'gemini', status: 'UNKNOWN', attempts: [
+        { attemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED',
+          settledAt: new Date(), outcome: 'COUNTED' },
+        { attemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2', phase: 'GENERATE', dispatchState: 'UNKNOWN',
+          settledAt: new Date(), outcome: 'GENERATE_TRANSIENT_SERVER_ERROR_503|ORIGIN=GEMINI|CERTAINTY=UNKNOWN' },
+      ] },
+      { requestId: activeRequestId, provider: 'openrouter', status: 'SETTLED', attempts: [
+        { attemptId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', phase: 'GENERATE', dispatchState: 'SETTLED',
+          settledAt: new Date(), outcome: 'SETTLED' },
+      ] },
+    ] as any);
+
+    await expect((fixture.worker as any).qualificationResultSettled(job, runtime.manifest)).resolves.toBe(true);
+    const malformed = { ...claim, sourceRequestId: '99999999-9999-4999-8999-999999999999' };
+    Object.assign(task, { checkpoint: { inferenceFallback: malformed } });
+    await expect((fixture.worker as any).qualificationResultSettled(job, runtime.manifest)).resolves.toBe(false);
+  });
+  it('accepts companion fallback settlement when qualificationFault.requestId binds the admission requestId', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'COMPANION_ONLY';
+    const turnId = '44444444-4444-4444-8444-444444444444';
+    const admissionRequestId = runtime.manifest.requestIds.companion[0];
+    runtime.manifest.qualificationFault = { caseId: 'GEMINI_503_SENT_UNKNOWN', lane: 'COMPANION', stage: 'companion:0',
+      requestId: admissionRequestId };
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const companionJob: any = { ...job, kind: 'RUN_COMPANION', targetId: turnId };
+    const sourceRequestId = deriveCompanionCapabilityRequestId(lease.ownerId, turnId);
+    const activeRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'DECIDE', 1);
+    const claim: InferenceFallbackV1 = { version: 1, workflowAttempt: 1, switchConsumed: true, activeProvider: 'openrouter',
+      sourceRequestId, backupRootRequestId: activeRequestId, activeRequestId, sourceRevision: 2,
+      claimedAt: new Date().toISOString(), reasonCode: 'PROVIDER_UNAVAILABLE', state: 'COMPLETED',
+      sourceRequestIds: [sourceRequestId], backupRequestIds: [activeRequestId] };
+    fixture.tx.learningCompanionTurn.findUnique.mockResolvedValue({ id: turnId, ownerId: lease.ownerId, requestId: admissionRequestId, status: 'COMPLETED',
+      conversation: { ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.conversationCreate },
+      usageJournal: { version: 3, requestId: activeRequestId, inferenceFallback: claim,
+        requests: [{ phase: 'DECIDE', requestId: sourceRequestId }], backupRequests: [{ phase: 'DECIDE', requestId: activeRequestId }] } } as any);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([
+      { requestId: sourceRequestId, provider: 'gemini', status: 'UNKNOWN', attempts: [
+        { attemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED',
+          settledAt: new Date(), outcome: 'COUNTED' },
+        { attemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2', phase: 'GENERATE', dispatchState: 'UNKNOWN',
+          settledAt: new Date(), outcome: 'GENERATE_TRANSIENT_SERVER_ERROR_503|ORIGIN=GEMINI|CERTAINTY=UNKNOWN' },
+      ] },
+      { requestId: activeRequestId, provider: 'openrouter', status: 'SETTLED', attempts: [
+        { attemptId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', phase: 'GENERATE', dispatchState: 'SETTLED',
+          settledAt: new Date(), outcome: 'SETTLED' },
+      ] },
+    ] as any);
+    await expect((fixture.worker as any).qualificationResultSettled(companionJob, runtime.manifest)).resolves.toBe(true);
+  });
+  it('reports a retained Gemini source as unknown while recording the settled backup as the functional winner', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.qualificationFault = { caseId: 'GEMINI_503_SENT_UNKNOWN', lane: 'OPERATOR', stage: 'operator',
+      requestId: deriveOperatorCapabilityRequestId(job.targetId, 1) };
+    runtime.manifest.limits.maxPhysicalCalls = 4;
+    runtime.manifest.limits.maxOperatorCalls = 4;
+    runtime.manifest.allowance.maxPhysicalCalls = 4;
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const sourceRequestId = runtime.manifest.qualificationFault.requestId;
+    const activeRequestId = deriveFallbackCapabilityRequestId('OPERATOR', job.targetId, 'DECIDE', 2);
+    const claim: InferenceFallbackV1 = { version: 1, workflowAttempt: 1, switchConsumed: true, activeProvider: 'openrouter',
+      sourceRequestId, backupRootRequestId: activeRequestId, activeRequestId, sourceRevision: 1,
+      claimedAt: new Date().toISOString(), reasonCode: 'PROVIDER_UNAVAILABLE', state: 'COMPLETED',
+      sourceRequestIds: [sourceRequestId], backupRequestIds: [activeRequestId] };
+    const task = { id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator,
+      kind: 'GOAL_TO_SKILLS', status: 'COMPLETED', currentOperationId: null, decisionCount: 2, toolCount: 2,
+      activeUsedMs: 10, outcome: { kind: 'COMPLETE' }, checkpoint: { inferenceFallback: claim } };
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue(task as any);
+    const attempts = [
+      { attemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', phase: 'COUNT_TOKENS', dispatchState: 'SETTLED',
+        settledAt: new Date(), observedInputTokens: 80, observedOutputTokens: 0, observedUsdMicros: 0, outcome: 'COUNTED' },
+      { attemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2', phase: 'GENERATE', dispatchState: 'UNKNOWN',
+        settledAt: new Date(), observedInputTokens: null, observedOutputTokens: null, observedUsdMicros: null,
+        outcome: 'GENERATE_TRANSIENT_SERVER_ERROR_503|ORIGIN=GEMINI|CERTAINTY=UNKNOWN' },
+      { attemptId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', phase: 'GENERATE', dispatchState: 'SETTLED',
+        settledAt: new Date(), observedInputTokens: 80, observedOutputTokens: 20, observedUsdMicros: 0, outcome: 'SETTLED' },
+    ];
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([
+      { requestId: sourceRequestId, provider: 'gemini', status: 'UNKNOWN', attempts: attempts.slice(0, 2) },
+      { requestId: activeRequestId, provider: 'openrouter', status: 'SETTLED', attempts: attempts.slice(2) },
+    ] as any);
+    (fixture.worker as any).qualificationJobs = [{ ...job, kind: 'RUN_OPERATOR' }];
+
+    await expect(fixture.worker.readQualificationCaseSummary()).resolves.toMatchObject({
+      requestIds: [sourceRequestId, activeRequestId], attemptIds: attempts.map(attempt => attempt.attemptId),
+      settlement: 'UNRESOLVED', physicalCalls: 3, inputTokens: null, outputTokens: null, usdMicros: null,
+      retainedUnknownRequestIds: [sourceRequestId], activeBackupRequestId: activeRequestId, caseOutcome: 'SUCCESS',
+    });
+  });
   it('denies Companion execution before reading jobs in an Operator-only run', async () => {
     const runtime: any = liveCompanionRuntime();
     runtime.manifest.scope = 'OPERATOR_ONLY';
@@ -284,7 +393,7 @@ describe('AI background job worker', () => {
     fixture.permits.reserve.mockResolvedValue(true);
     await expect(fixture.worker.executeExactQualificationJob(job as never)).resolves.toBe('ACK');
     if (scope) expect(fixture.tx.learningCompanionTurn.findMany).not.toHaveBeenCalled();
-    expect(fixture.tasks.claim).toHaveBeenCalledWith(job.targetId, expect.objectContaining(job));
+    expect(fixture.tasks.claim).toHaveBeenCalledWith(job.targetId, expect.objectContaining(job), true);
     expect(fixture.tasks.startBackgroundExecution).toHaveBeenCalledOnce();
     expect(fixture.operatorRunner.runClaimed).toHaveBeenCalledOnce();
     expect(recovery.afterRun).not.toHaveBeenCalled();
@@ -378,8 +487,8 @@ describe('AI background job worker', () => {
       pendingOwnerOutcome: false, ownerEffectObserved: false, caseOutcome: 'HARNESS_FAILURE',
     });
     expect(fixture.tx.aiProviderRequest.findMany).toHaveBeenCalledWith({ where: { callerService: 'ai-service', requestId: { in: [requestId] } },
-      select: { requestId: true, status: true, attempts: { select: { attemptId: true, phase: true, dispatchState: true,
-        settledAt: true, observedInputTokens: true, observedOutputTokens: true, observedUsdMicros: true } } } });
+      select: { requestId: true, provider: true, status: true, attempts: { select: { attemptId: true, phase: true, dispatchState: true,
+        settledAt: true, observedInputTokens: true, observedOutputTokens: true, observedUsdMicros: true, outcome: true } } } });
   });
   it.each([
     { phaseState: 'NOT_SENT', settlement: 'SETTLED', outcome: 'FUNCTIONAL_FAIL', physicalCalls: 1 },
@@ -745,7 +854,7 @@ describe('AI background job worker', () => {
     const fixture = workerFixture();
     await expect(fixture.worker.handle(JSON.stringify(envelope), { topic: envelope.event_type, partition: 0, offset: '12' }))
       .resolves.toBe('ACK');
-    expect(fixture.tasks.claim).toHaveBeenCalledWith(job.targetId, expect.objectContaining(job));
+    expect(fixture.tasks.claim).toHaveBeenCalledWith(job.targetId, expect.objectContaining(job), false);
     expect(fixture.permits.reserve).toHaveBeenCalledOnce();
     expect(fixture.tasks.deferBackgroundClaim).toHaveBeenCalledWith(lease, expect.objectContaining(job), 'WORKER_CAPACITY_BUSY');
     expect(fixture.tasks.startBackgroundExecution).not.toHaveBeenCalled();

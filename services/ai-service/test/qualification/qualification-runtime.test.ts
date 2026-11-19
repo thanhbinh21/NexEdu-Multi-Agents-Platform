@@ -126,6 +126,101 @@ describe('qualification runtime manifest', () => {
     expect(() => parseQualificationManifest(JSON.stringify({ ...manifest, extra: true }))).toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
   });
 
+  it('admits direct OpenRouter qualification only for exact LIVE scoped admission with backup consent', () => {
+    const now = Date.now();
+    const route = { model: 'inclusionai/ling-3.2-flash:free', profileVersion: 'ling-free-v1',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'ling-free',
+      quotaWindow: { id: 'qualification-local-window', basis: 'LOCAL_ALLOWANCE', startAt: new Date(now - 1).toISOString(),
+        endAt: new Date(now + 20 * 60_000).toISOString(), snapshotAt: new Date(now - 1).toISOString(),
+        requestsUsed: 0, requestsRemaining: 36, limit: 36 },
+      providerCallLimits: { geminiCountTokensCalls: 6, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 } };
+    const operator = { ...manifest, mode: 'LIVE', scope: 'OPERATOR_ONLY', authorizationRef: 'mp3-approved',
+      qualificationProvider: 'OPENROUTER', openRouterRoute: route, pinnedRoute: { model: 'gemini-3.5-flash-lite',
+      projectId: 'dev-project', profileVersion: 'gemini-profile-v1' }, maxCountTokensCalls: 6, maxGenerateCalls: 42,
+      maxDecisionInputTokens: 24_000, maxDecisionOutputTokens: 3_000,
+      operatorDialogue: { replies: [{ requestId: '11111111-1111-4111-8111-111111111112', answer: 'My goal is to become a database analyst.' }] },
+      resources: { taskId: deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator) },
+      allowance: { id: 'mp3-finite', maxPhysicalCalls: 48, maxInputTokens: 1_008_000, maxOutputTokens: 126_000 }, limits: { maxPhysicalCalls: 48, maxOperatorCalls: 1,
+        maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+      admissions: { operator: { requestId: manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+        consent: { accepted: true, termsVersion: 'gemini-terms-v1', profileVersion: 'gemini-profile-v1' },
+        backupConsent: { accepted: true, termsVersion: 'or-terms-v1', profileVersion: 'or-profile-v1' } } } };
+    expect(parseQualificationManifest(JSON.stringify({ ...operator, limits: { ...operator.limits, maxOperatorCalls: 3 } }))
+      .qualificationProvider).toBe('OPENROUTER');
+    expect(() => parseQualificationManifest(JSON.stringify({ ...operator, admissions: { operator: { ...operator.admissions.operator,
+      backupConsent: undefined } } }))).toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+    expect(() => parseQualificationManifest(JSON.stringify({ ...operator, ownerApply: true }))).toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+    for (const quotaWindow of [
+      { ...route.quotaWindow, requestsUsed: 1, requestsRemaining: 35 },
+      { ...route.quotaWindow, requestsRemaining: 37, limit: 37 },
+      { ...route.quotaWindow, snapshotAt: new Date(now).toISOString() },
+    ]) expect(() => parseQualificationManifest(JSON.stringify({ ...operator, openRouterRoute: { ...route, quotaWindow } })))
+      .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+    expect(() => parseQualificationManifest(JSON.stringify({ ...operator, operatorDialogue: { replies: [], changedGoal: {
+      requestId: '11111111-1111-4111-8111-111111111113', text: 'Change the goal' } },
+      limits: { ...operator.limits, maxOperatorCalls: 3 } }))).toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+  });
+
+  it('admits direct OpenRouter Companion qualification only for the two exact admitted turns', () => {
+    const now = Date.now();
+    const route = { model: 'inclusionai/ling-3.2-flash:free', profileVersion: 'ling-free-v1',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'ling-free',
+      quotaWindow: { id: 'qualification-local-window-companion', basis: 'LOCAL_ALLOWANCE', startAt: new Date(now - 1).toISOString(),
+        endAt: new Date(now + 20 * 60_000).toISOString(), snapshotAt: new Date(now - 1).toISOString(),
+        requestsUsed: 0, requestsRemaining: 36, limit: 36 },
+      providerCallLimits: { geminiCountTokensCalls: 6, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 } };
+    const grant = { accepted: true, termsVersion: 'or-terms-v1', profileVersion: 'or-profile-v1' };
+    const companion = { ...manifest, mode: 'LIVE', scope: 'COMPANION_ONLY', authorizationRef: 'mp3-approved',
+      qualificationProvider: 'OPENROUTER', openRouterRoute: route,
+      resources: { conversationId: '2d6f8346-8d67-4195-9d2f-592875449f8f',
+        turnIds: ['4a6f25df-aa9a-432c-9ea8-84b9eec13956', 'e75e2c02-8624-4827-966a-0534354b6dd2'] },
+      maxCountTokensCalls: 6, maxGenerateCalls: 42, maxDecisionInputTokens: 24_000, maxDecisionOutputTokens: 3_000,
+      allowance: { id: 'mp3-companion-finite', maxPhysicalCalls: 48, maxInputTokens: 1_008_000, maxOutputTokens: 126_000 },
+      limits: { maxPhysicalCalls: 48, maxOperatorCalls: 1, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 3 },
+      admissions: { conversation: { requestId: manifest.requestIds.conversationCreate,
+        consent: { accepted: true, termsVersion: 'gemini-terms-v1', profileVersion: 'gemini-profile-v1' } },
+        companion: manifest.requestIds.companion.map((requestId, index) => ({ requestId, expectedRevision: index + 1,
+          text: index ? 'Explain that part' : 'Learn SQL', backupConsent: grant })) } };
+
+    expect(parseQualificationManifest(JSON.stringify(companion)).qualificationProvider).toBe('OPENROUTER');
+    expect(() => parseQualificationManifest(JSON.stringify({ ...companion, admissions: { ...companion.admissions,
+      companion: [{ ...companion.admissions.companion[0], backupConsent: undefined }, companion.admissions.companion[1]] } })))
+      .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+    expect(() => parseQualificationManifest(JSON.stringify({ ...companion, resources: { ...companion.resources,
+      turnIds: [companion.resources.turnIds[0]] } }))).toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+  });
+
+  it('binds the typed Gemini fault to one original request and exact lane stage', () => {
+    const now = Date.now();
+    const route = { model: 'inclusionai/ling-3.2-flash:free', profileVersion: 'ling-free-v1',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'ling-free',
+      quotaWindow: { id: 'quota-window', startAt: new Date(now - 60_000).toISOString(), endAt: new Date(now + 20 * 60_000).toISOString(),
+        snapshotAt: new Date(now).toISOString(), requestsUsed: 1, requestsRemaining: 49, limit: 50 },
+      providerCallLimits: { geminiCountTokensCalls: 6, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 } };
+    const fault = { caseId: 'GEMINI_503_SENT_UNKNOWN', lane: 'OPERATOR', stage: 'operator',
+      requestId: manifest.requestIds.operator };
+    const operator = { ...manifest, mode: 'LIVE', scope: 'OPERATOR_ONLY', authorizationRef: 'mp3-approved',
+      qualificationFault: fault, openRouterRoute: route, pinnedRoute: { model: 'gemini-3.5-flash-lite',
+      projectId: 'dev-project', profileVersion: 'gemini-profile-v1' }, maxCountTokensCalls: 6, maxGenerateCalls: 42,
+      maxDecisionInputTokens: 24_000, maxDecisionOutputTokens: 3_000,
+      operatorDialogue: { replies: [{ requestId: '11111111-1111-4111-8111-111111111112', answer: 'My goal is to become a database analyst.' }] },
+      resources: { taskId: deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator) },
+      allowance: { id: 'mp3-finite', maxPhysicalCalls: 48, maxInputTokens: 1_008_000, maxOutputTokens: 126_000 }, limits: { maxPhysicalCalls: 48, maxOperatorCalls: 2,
+        maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+      admissions: { operator: { requestId: manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+        consent: { accepted: true, termsVersion: 'gemini-terms-v1', profileVersion: 'gemini-profile-v1' },
+        backupConsent: { accepted: true, termsVersion: 'or-terms-v1', profileVersion: 'or-profile-v1' } } } };
+    expect(parseQualificationManifest(JSON.stringify({ ...operator, limits: { ...operator.limits, maxOperatorCalls: 4 } }))
+      .qualificationFault).toEqual(fault);
+    expect(() => parseQualificationManifest(JSON.stringify({ ...operator, qualificationProvider: 'OPENROUTER' })))
+      .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+    expect(() => parseQualificationManifest(JSON.stringify({ ...operator, qualificationFault: { ...fault, stage: 'companion:0' } })))
+      .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+    expect(() => parseQualificationManifest(JSON.stringify({ ...operator, qualificationFault: { ...fault,
+      requestId: '44444444-4444-4444-8444-444444444444' } })))
+      .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+  });
+
   it('requires explicit bounded allowance for live mode', () => {
     expect(() => parseQualificationManifest(JSON.stringify({ ...manifest, mode: 'LIVE', resources: liveResources })))
       .toThrow('AI_QUALIFICATION_LIVE_ALLOWANCE_REQUIRED');
@@ -254,7 +349,31 @@ describe('qualification runtime manifest', () => {
     expect(() => carried?.budget.reserve({ requestId: 'prior-req', purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: 'task-x' } } as any, 'COUNT_TOKENS'))
       .toThrow('QUALIFICATION_CALL_LIMIT');
 
-    // Rejects snapshot outside wpR4Study or malformed snapshot JSON.
+    // Ordinary Gemini-only corpus cases also continue the shared budget, while unscoped CHECK remains rejected.
+    const geminiCorpusManifest = { ...manifest, mode: 'LIVE', scope: 'OPERATOR_ONLY', authorizationRef: 'mp-hotfix-corpus',
+      usdAccountingBasis: 'ALL_PHASES', freeTierOnly: true, noRetry: true,
+      pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'gemini-profile-v1' },
+      expiresAt: new Date(Date.now() + 40 * 60_000).toISOString(),
+      maxCountTokensCalls: 6, maxGenerateCalls: 42, maxDecisionInputTokens: 5_000, maxDecisionOutputTokens: 1_000,
+      operatorDialogue: { replies: [] }, resources: { taskId: deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator) },
+      limits: { ...manifest.limits, maxPhysicalCalls: 12, maxOperatorCalls: 6, maxCompanionGenerationsPerTurn: 1 },
+      allowance: { id: 'mp-hotfix-case', maxPhysicalCalls: 12, maxInputTokens: 24_000, maxOutputTokens: 3_000, maxUsdMicros: 750 },
+      admissions: { operator: { requestId: manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+        consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } } },
+    };
+    const carriedGemini = resolveAiQualificationRuntime({
+      NODE_ENV: 'development',
+      AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(geminiCorpusManifest),
+      NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON: JSON.stringify({
+        calls: 3, countTokensCalls: 1, generateCalls: 2, inputTokens: 300, outputTokens: 80, usdMicros: 12,
+        reserved: { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, seenRequestPhases: ['prior:COUNT_TOKENS', 'prior:GENERATE'],
+        providerPhaseCalls: { geminiCountTokensCalls: 1, geminiGenerateCalls: 2, openRouterGenerateCalls: 0 }, openRouterCostAnomaly: false,
+      }),
+    });
+    expect(carriedGemini?.budget.snapshot()).toMatchObject({ calls: 3, generateCalls: 2, inputTokens: 300 });
+
+    // Rejects snapshot outside a bounded LIVE corpus/study or malformed snapshot JSON.
     expect(() => resolveAiQualificationRuntime({
       NODE_ENV: 'development',
       AI_QUALIFICATION_MODE: 'CHECK',
@@ -282,6 +401,52 @@ describe('qualification runtime manifest', () => {
     });
     expect(windowExpiredRuntime?.budget.limits.expiresAtMs).toBe(pastWindowMs);
     expect(windowExpiredRuntime?.budget.providerDispatchAllowed).toBe(false);
+  });
+
+  it('binds both-provider phase caps and carries their reservations through qualification snapshots', () => {
+    const now = Date.now();
+    const requestIds = { conversationCreate: manifest.requestIds.conversationCreate, companion: manifest.requestIds.companion,
+      operator: manifest.requestIds.operator };
+    const openRouter = { ...manifest, mode: 'LIVE' as const, scope: 'OPERATOR_ONLY' as const,
+      actorId: 'learner-or-test', authorizationRef: 'approved-test-envelope', freeTierOnly: true, noRetry: true,
+      usdAccountingBasis: 'ALL_PHASES' as const, maxCountTokensCalls: 6, maxGenerateCalls: 42,
+      maxDecisionInputTokens: 24_000, maxDecisionOutputTokens: 3_000, maxWindowMs: 45 * 60_000,
+      expiresAt: new Date(now + 40 * 60_000).toISOString(),
+      openRouterRoute: { model: 'inclusionai/ling-3.2-flash:free', profileVersion: 'or-profile-v1',
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'or-test-account',
+        quotaWindow: { id: 'bind-test-window', startAt: new Date(now - 1_000).toISOString(), endAt: new Date(now + 44 * 60_000).toISOString(),
+          snapshotAt: new Date(now - 500).toISOString(), requestsUsed: 0, requestsRemaining: 50, limit: 50 },
+        providerCallLimits: { geminiCountTokensCalls: 6, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 } },
+      operatorDialogue: { replies: [] }, resources: { taskId: deriveAgentTaskId('learner-or-test', requestIds.operator) },
+      admissions: { operator: { requestId: requestIds.operator, kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+        consent: { accepted: true, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1' } } },
+      limits: { maxPhysicalCalls: 48, maxOperatorCalls: 6, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+      allowance: { id: 'or-finite-allowance', maxPhysicalCalls: 48, maxInputTokens: 1_008_000,
+        maxOutputTokens: 126_000, maxUsdMicros: 1_000_000 } };
+    const raw = JSON.stringify(openRouter);
+    const runtime = resolveAiQualificationRuntime({ NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: raw } as NodeJS.ProcessEnv)!;
+    expect(runtime.budget.limits).toMatchObject({ maxPhysicalCalls: 48, maxGenerateCalls: 42, maxCountTokensCalls: 6,
+      maxGeminiCountTokensCalls: 6, maxGeminiGenerateCalls: 6, maxOpenRouterGenerateCalls: 36 });
+    const requestLike = (requestId: string) => ({ requestId, purpose: 'operator-decision', resource: { id: requestId } } as any);
+    for (let i = 0; i < 2; i++) {
+      runtime.budget.reserve(requestLike(`or-${i}`), 'GENERATE', undefined, now, 'openrouter');
+      runtime.budget.settle(requestLike(`or-${i}`), 'GENERATE', { inputTokens: 2, outputTokens: 1, usdMicros: 0 }, 'openrouter');
+    }
+    runtime.budget.markOpenRouterCostAnomaly();
+    const carried = resolveAiQualificationRuntime({ NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: raw,
+      NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON: JSON.stringify(runtime.budget.snapshot()) } as NodeJS.ProcessEnv)!;
+    expect(carried.budget.snapshot()).toMatchObject({
+      providerPhaseCalls: { geminiCountTokensCalls: 0, geminiGenerateCalls: 0, openRouterGenerateCalls: 2 }, openRouterCostAnomaly: true,
+    });
+    expect(() => carried.budget.reserve(requestLike('or-36'), 'GENERATE', undefined, now, 'openrouter')).toThrow('QUALIFICATION_CALL_LIMIT');
+    for (const wrongLimits of [
+      { geminiCountTokensCalls: 7, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 },
+      { geminiCountTokensCalls: 6, geminiGenerateCalls: 7, openRouterGenerateCalls: 36 },
+      { geminiCountTokensCalls: 6, geminiGenerateCalls: 6, openRouterGenerateCalls: 37 },
+    ]) expect(() => parseQualificationManifest(JSON.stringify({ ...openRouter,
+      openRouterRoute: { ...openRouter.openRouterRoute, providerCallLimits: wrongLimits } }))).toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
   });
 
   it('validates finite non-study Companion and Operator LIVE manifests without wpR4Study or qualificationArm', () => {
@@ -381,5 +546,63 @@ describe('qualification runtime manifest', () => {
       }),
     });
     expect(missingUsdCapAllPhases?.budget.providerDispatchAllowed).toBe(false);
+  });
+
+  it('binds the injected Gemini 503 fault to the original admitted turn request identity', () => {
+    const requestId = manifest.requestIds.companion[0];
+    const boundAt = new Date().toISOString();
+    const expiresAt = new Date(Date.parse(boundAt) + 30 * 60_000).toISOString();
+    const consent = { accepted: true as const, profileVersion: 'backup-profile-v1', termsVersion: 'backup-terms-v1' };
+    const input = { ...manifest, mode: 'LIVE' as const, scope: 'COMPANION_ONLY' as const,
+      authorizationRef: 'fault-injection-approved', usdAccountingBasis: 'ALL_PHASES' as const,
+      freeTierOnly: true, noRetry: true, maxCountTokensCalls: 6, maxGenerateCalls: 42,
+      maxDecisionInputTokens: 24_000, maxDecisionOutputTokens: 3_000, maxWindowMs: 45 * 60_000, expiresAt,
+      pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'companion-gemini-v1' },
+      openRouterRoute: { model: 'inclusionai/ling-3.2-flash:free', profileVersion: 'backup-profile-v1',
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'approved-test-account',
+        quotaWindow: { id: 'fault-window', basis: 'LOCAL_ALLOWANCE', startAt: boundAt,
+          endAt: expiresAt, snapshotAt: boundAt,
+          requestsUsed: 0, requestsRemaining: 36, limit: 36 },
+        providerCallLimits: { geminiCountTokensCalls: 6, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 } },
+      qualificationFault: { caseId: 'GEMINI_503_SENT_UNKNOWN' as const, lane: 'COMPANION' as const, stage: 'companion:0' as const, requestId },
+      resources: { conversationId: liveResources.conversationId, turnIds: liveResources.turnIds },
+      admissions: { conversation: { requestId: manifest.requestIds.conversationCreate,
+        consent: { accepted: true as const, profileVersion: 'companion-profile-v1', termsVersion: 'companion-terms-v1' } },
+        companion: [
+          { requestId, expectedRevision: 1, text: 'Explain public SQL roadmap', backupConsent: consent },
+          { requestId: manifest.requestIds.companion[1], expectedRevision: 2, text: 'Continue', backupConsent: consent },
+        ] },
+      limits: { maxPhysicalCalls: 6, maxOperatorCalls: 1, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+      allowance: { id: 'fault-injection-finite', maxPhysicalCalls: 6, maxInputTokens: 24_000, maxOutputTokens: 3_000, maxUsdMicros: 750 } };
+    expect(parseQualificationManifest(JSON.stringify(input)).qualificationFault?.requestId).toBe(requestId);
+    expect(() => parseQualificationManifest(JSON.stringify({ ...input,
+      qualificationFault: { ...input.qualificationFault, requestId: 'cba984bf-2877-4c41-9820-7ce33e878aa9' },
+    }))).toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+  });
+
+  it('allows direct OpenRouter Companion resources to bind to server-generated IDs after admission', () => {
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString();
+    const consent = { accepted: true as const, profileVersion: 'backup-profile-v1', termsVersion: 'backup-terms-v1' };
+    const input = { ...manifest, mode: 'LIVE' as const, scope: 'COMPANION_ONLY' as const, authorizationRef: 'direct-openrouter-companion',
+      usdAccountingBasis: 'ALL_PHASES' as const, qualificationProvider: 'OPENROUTER' as const, freeTierOnly: true, noRetry: true,
+      maxCountTokensCalls: 6, maxGenerateCalls: 42, maxDecisionInputTokens: 24_000, maxDecisionOutputTokens: 3_000,
+      maxWindowMs: 45 * 60_000, expiresAt,
+      openRouterRoute: { model: 'inclusionai/ling-3.2-flash:free', profileVersion: 'backup-profile-v1',
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'approved-test-account',
+        quotaWindow: { id: 'direct-companion-window', basis: 'LOCAL_ALLOWANCE', startAt: now, endAt: expiresAt, snapshotAt: now,
+          requestsUsed: 0, requestsRemaining: 36, limit: 36 },
+        providerCallLimits: { geminiCountTokensCalls: 6, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 } },
+      admissions: { conversation: { requestId: manifest.requestIds.conversationCreate,
+        consent: { accepted: true as const, profileVersion: 'companion-profile-v1', termsVersion: 'companion-terms-v1' } },
+        companion: [
+          { requestId: manifest.requestIds.companion[0], expectedRevision: 1, text: 'Read public SQL', backupConsent: consent },
+          { requestId: manifest.requestIds.companion[1], expectedRevision: 2, text: 'Continue', backupConsent: consent },
+        ] },
+      limits: { maxPhysicalCalls: 4, maxOperatorCalls: 1, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 },
+      allowance: { id: 'direct-companion-finite', maxPhysicalCalls: 4, maxInputTokens: 24_000, maxOutputTokens: 3_000, maxUsdMicros: 750 },
+    };
+    expect(input.resources).toBeUndefined();
+    expect(() => parseQualificationManifest(JSON.stringify(input))).not.toThrow();
   });
 });

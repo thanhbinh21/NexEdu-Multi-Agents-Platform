@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { aiHarnessProjectionSchema, aiHarnessStateSchema, aiPendingActionV1Schema } from './ai-harness.js';
+import { aiHarnessProjectionSchema, aiHarnessStateSchema, aiPendingActionV1Schema, backupConsentProfileSchema } from './ai-harness.js';
 import { companionReadCallsV1Schema } from './companion-read-contract.js';
 
 export const COMPANION_BOUNDS = {
@@ -58,6 +58,7 @@ export type CreateCompanionConversationRequest = z.infer<typeof createCompanionC
 
 export const createCompanionTurnRequestSchema = requestBody(z.object({
   requestId: uuid,
+  backupConsent: consentSchema.optional(),
   expectedRevision: positiveRevision,
   text: boundedText,
   mode: z.enum(['CHAT', 'PRACTICE']).optional(),
@@ -830,7 +831,7 @@ export const companionTurnViewSchema = z.object({
   inputText: boundedText.optional(),
   result: companionAnswerSchema.optional(),
   actionDecision: companionActionDecisionSchema.optional(),
-  answerOrigin: z.enum(['GEMINI', 'SCRIPTED']).optional(),
+  answerOrigin: z.enum(['GEMINI', 'OPENROUTER', 'SCRIPTED']).optional(),
   answerPurpose: z.enum(['CATALOG_LOOKUP', 'PERSONAL_ROADMAP_READ']).optional(),
   reason: boundedNonblank(120).optional(),
   truncated: z.boolean().optional(),
@@ -969,6 +970,7 @@ export const companionCapabilitiesSchema = z.object({
   developmentPreview: z.boolean().optional(),
   termsVersion: z.string().trim().min(1).max(100).nullable(),
   profileVersion: z.string().trim().min(1).max(100).nullable(),
+  backupConsentProfile: backupConsentProfileSchema.optional(),
   features: z.object({
     history: z.boolean(),
     actions: z.boolean(),

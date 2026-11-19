@@ -35,6 +35,8 @@ Bắt buộc áp dụng [policy disclosure](AGENT-POLICY.md#global-user-facing-e
 ## Testing Environment & Evidence Policy
 
 Trước test/verification, đọc [testing/evidence policy](AGENT-POLICY.md#testing-environment--evidence-policy).
+Khi kiểm thử Agent, áp dụng [Development Live-First Testing Policy](AGENT-POLICY.md#development-live-first-testing-policy).
+Khi nghiệm thu Agent, áp dụng [Real-Execution Parity & Usability Policy](AGENT-POLICY.md#real-execution-parity--usability-policy).
 
 ## Kiến trúc
 

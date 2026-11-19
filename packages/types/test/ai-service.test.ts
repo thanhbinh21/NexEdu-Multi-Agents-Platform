@@ -16,6 +16,19 @@ const request = {
 };
 
 describe('AI service contracts', () => {
+  it('persists a safe backup inference status without exposing provider diagnostics', () => {
+    const projection = { version: 1, runId: request.resource.id, phase: 'CHAT', state: 'RUNNING',
+      availability: 'AVAILABLE', dispatchCertainty: 'UNKNOWN', resultStatus: 'NONE' };
+    for (const state of ['RUNNING', 'COMPLETED', 'FAILED']) {
+      const recovered = { ...projection, inferenceRecovery: { mode: 'BACKUP', state } };
+      expect(aiHarnessProjectionSchema.safeParse(recovered).success).toBe(true);
+      expect(aiHarnessProjectionSchema.safeParse({ ...recovered,
+        inferenceRecovery: { ...recovered.inferenceRecovery, provider: 'private-provider' } }).success).toBe(false);
+    }
+    expect(aiHarnessProjectionSchema.safeParse({ ...projection,
+      inferenceRecovery: { mode: 'BACKUP', state: 'ACKNOWLEDGED' } }).success).toBe(false);
+  });
+
   it('accepts bounded opaque Auth IDs in actor context', () => {
     expect(aiActorContextSchema.safeParse({ actorId: 'nexedu-canonical-student-free', actorRole: 'learner',
       callerService: 'learning-service', scopes: ['ai:companion:use'], traceId: 'trace-1' }).success).toBe(true);

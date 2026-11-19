@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import type { AiCapabilityRequest } from '@lms/types';
@@ -147,6 +148,57 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       .rejects.toMatchObject({ code: 'REQUEST_MISMATCH', statusCode: 409 });
   });
 
+  it('claims one independent inference in a real transaction and retains the original synthetic UNKNOWN accounting', async () => {
+    const taskId = randomUUID(), sourceRequestId = randomUUID(), ownerId = `fallback-${randomUUID()}`;
+    const rollback = new Error('ROLLBACK_INDEPENDENT_INFERENCE_PROBE');
+    const backup = { accepted: true, profileVersion: 'backup-route-v1', termsVersion: 'backup-terms' };
+    const previousFlag = process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED;
+    process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED = 'true';
+    try {
+      await expect(prisma!.$transaction(async tx => {
+        const authority = await tx.aiRuntimeAuthority.findUniqueOrThrow({ where: { id: 'ai' } });
+        expect(authority.state).toBe('ACTIVE');
+        expect(await tx.learningOperatorTask.count({ where: { workerSlot: 1 } })).toBe(0);
+        const expires = new Date(Date.now() + 60_000);
+        await tx.learningOperatorTask.create({ data: { id: taskId, ownerId, requestId: randomUUID(), requestHash: 'a'.repeat(64),
+          kind: 'GOAL_TO_SKILLS', status: 'RUNNING', writerGeneration: authority.generation,
+          leaseToken: 1, workerSlot: 1, leaseUntil: expires, expiresAt: expires, workingExpiresAt: expires, metadataExpiresAt: expires,
+          decisionCount: 1, toolCount: 2, consentVersion: 'primary-terms', profileVersion: 'primary-v1',
+          manifestVersion: 'fixture', policyVersion: 'fixture', payload: { goal: 'Learn SQL', backupConsent: backup },
+          checkpoint: { pendingAiRequestId: sourceRequestId, context: {}, observations: [] } } });
+        const source = await tx.aiProviderRequest.create({ data: { callerService: 'ai-service', requestId: sourceRequestId,
+          inputHash: 'a'.repeat(64), provider: 'gemini', capability: 'operator-decision', purpose: 'operator-decision',
+          profileVersion: 'primary-v1', policyVersion: 'fixture', status: 'UNKNOWN', deadlineAt: expires,
+          dispatchGeneration: authority.generation,
+          ownerResourceRef: `OPERATOR_TASK:${createHash('sha256').update(taskId).digest('hex')}:1` } });
+        await tx.aiProviderAttempt.create({ data: { requestRowId: source.id, attemptNumber: 1, attemptId: randomUUID(),
+          phase: 'GENERATE', dispatchState: 'UNKNOWN', policyVersion: 'fixture', reservedUsdMicros: 4n, deadlineAt: expires,
+          outcome: 'SYNTHETIC_NOT_DISPATCHED_TRANSACTION_PROBE' } });
+        await tx.learningOperatorUsageAttempt.create({ data: { taskId, requestId: sourceRequestId, attemptNumber: 1,
+          profileVersion: 'primary-v1', pricingVersion: 'fixture', dispatchDay: new Date(),
+          reservedUsdMicros: 4n, status: 'UNKNOWN', deadlineAt: expires } });
+        const service = new OperatorTaskService({ $transaction: (work: any) => work(tx) } as any,
+          { maxCalls: 8, maxTools: 12, maxActiveMs: 120_000 } as any, async () => {}, async () => ({
+            attemptIds: [], reservedUsdMicros: '4', actualUsdMicros: '0', dispatchCertainty: 'UNKNOWN', generateDispatchState: 'UNKNOWN',
+            providerFailure: { provider: 'gemini', phase: 'GENERATE', category: 'TRANSIENT_SERVER_ERROR', errorOrigin: 'PROVIDER', providerStatus: 503 },
+          }));
+        const lease = { taskId, ownerId, writerGeneration: authority.generation, leaseToken: 1, workerSlot: 1 };
+        const first = await service.claimInferenceFallback(lease, sourceRequestId, backup);
+        expect(first?.switchConsumed).toBe(true);
+        expect(await service.claimInferenceFallback(lease, sourceRequestId, backup)).toBeUndefined();
+        expect(await tx.aiProviderAttempt.findFirst({ where: { requestRowId: source.id } }))
+          .toMatchObject({ dispatchState: 'UNKNOWN', reservedUsdMicros: 4n, observedUsdMicros: null });
+        expect(await tx.learningOperatorTask.findUnique({ where: { id: taskId } })).toMatchObject({ decisionCount: 2, toolCount: 2 });
+        throw rollback;
+      }, { timeout: 30_000 })).rejects.toBe(rollback);
+      expect(await prisma!.learningOperatorTask.findUnique({ where: { id: taskId } })).toBeNull();
+      expect(await prisma!.aiProviderRequest.findUnique({ where: { callerService_requestId: { callerService: 'ai-service', requestId: sourceRequestId } } })).toBeNull();
+    } finally {
+      if (previousFlag === undefined) delete process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED;
+      else process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED = previousFlag;
+    }
+  }, 35_000);
+
   it('persists provider HTTP status and SENT certainty while keeping a failed request non-replayable', async () => {
     const profile = { capability: 'creator-metadata', enabled: true, configured: true, provider: 'gemini',
       model: 'gemini-3.5-flash-lite', projectId: 'wp05-synthetic-project', apiKey: 'fixture-only', routeVersion: 'fixture-v1',
@@ -159,13 +211,16 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       prepare: vi.fn(() => ({ generationBody: '{}', countTokensBody: '{}', maxOutputTokens: 64 })), extract: vi.fn() };
     const quota = { inspectCapacity: vi.fn(async () => ({ available: true })), reserveCall: vi.fn(async () => ({ reserved: true })),
       recordCooldown: vi.fn(async () => {}) };
-    const transport = { countTokens: vi.fn(async () => { throw new GeminiProviderError('COUNT_TOKENS', 503, undefined, 'TRANSIENT_SERVER_ERROR', undefined, [], undefined, undefined, 'SENT'); }),
+    const transport = { countTokens: vi.fn(async (_profile, _body, _deadline, _signal, beforeFetch) => {
+      await beforeFetch();
+      throw new GeminiProviderError('COUNT_TOKENS', 503, undefined, 'TRANSIENT_SERVER_ERROR', undefined, [], undefined, undefined, 'SENT'); }),
       generate: vi.fn() };
     const responseService = new AiCapabilityService(databasePort, registry as any, quota as any, transport as any);
     const scopes = ['ai:metadata:generate'];
 
-    const first = await responseService.submitCapability(caller, responseRequest, scopes);
-    const replay = await responseService.submitCapability(caller, responseRequest, scopes);
+    const liveResponseRequest: AiCapabilityRequest = { ...responseRequest, deadlineAt: new Date(Date.now() + 30_000).toISOString() };
+    const first = await responseService.submitCapability(caller, liveResponseRequest, scopes);
+    const replay = await responseService.submitCapability(caller, liveResponseRequest, scopes);
     const row = await prisma!.aiProviderRequest.findUnique({ where: { callerService_requestId: { callerService: caller,
       requestId: responseRequestId } }, include: { attempts: true } });
     const count = row!.attempts.find(attempt => attempt.phase === 'COUNT_TOKENS')!;
@@ -180,5 +235,5 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       providerFailure: { phase: 'COUNT_TOKENS', category: 'TRANSIENT_SERVER_ERROR', providerStatus: 503 } });
     expect(transport.countTokens).toHaveBeenCalledOnce();
     expect(transport.generate).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 });

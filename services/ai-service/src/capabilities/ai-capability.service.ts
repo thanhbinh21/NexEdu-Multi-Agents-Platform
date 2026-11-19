@@ -1,11 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { z } from 'zod';
 import {
-  AI_REQUEST_MAX_BYTES, aiCapabilityRequestSchema, aiCapabilitySchema, aiRequestViewSchema,
+  AI_REQUEST_MAX_BYTES, aiCapabilityRequestSchema, aiCapabilitySchema, aiRequestReasonSchema, aiRequestViewSchema,
   companionGenerationInputSchema, companionReadDecisionInputV1Schema,
-  type AiCapability, type AiCapabilityRequest, type AiRequestReason, type AiRequestView,
+  backupConsentProfileSchema, type AiCapability, type AiCapabilityRequest, type AiRequestReason, type AiRequestView,
+  type BackupConsentProfile,
 } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
+import { getCacheClient } from '@lms/cache';
 import { Prisma as PrismaRuntime } from '../generated/prisma/index.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
@@ -14,9 +17,13 @@ import { AiProviderInputError, AiProviderRegistry, sanitizeCapabilityProfile, ty
 import { geminiQuotaPoolKey, geminiQuotaWindow, GeminiQuotaStoreUnavailableError, RedisGeminiQuotaStore,
   type GeminiQuotaCapacityResult, type GeminiQuotaRecovery } from '../infrastructure/llm/gemini-quota.store.js';
 import { GeminiProviderError, GeminiProviderTransport, type GeminiErrorCategory } from '../infrastructure/llm/gemini-transport.js';
+import { OpenRouterProviderAdapter, OpenRouterProviderError, OpenRouterProviderTransport } from '../infrastructure/llm/openrouter-provider.js';
+import { RedisOpenRouterQuotaStore, OpenRouterQuotaStoreUnavailableError } from '../infrastructure/llm/openrouter-quota.store.js';
+import { classifyInferenceFallback, inferenceFallbackV1Schema } from '../infrastructure/llm/inference-fallback.js';
 import { QualificationCallBudget, QualificationCallLimitError, QUALIFICATION_CALL_BUDGET } from './qualification-call-budget.js';
 import { operatorSystemPromptForArm, type QualificationArm } from '../agent-core/tools/operator-provider-protocol.js';
 import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
+import { browserLiveSession, recordBrowserLiveBinding } from '../qualification/browser-live-session.js';
 
 const RESULT_TTL_MS = 60 * 60_000;
 const PROVIDER_SETTLEMENT_RESERVE_MS = 2_000;
@@ -42,7 +49,8 @@ export class AiCapabilityError extends Error {
   }
 }
 
-export type AiProviderFailureDiagnostic = { phase: 'COUNT_TOKENS' | 'GENERATE'; category: GeminiErrorCategory; providerStatus?: number };
+export type AiProviderFailureDiagnostic = { provider: 'gemini' | 'openrouter'; phase: 'COUNT_TOKENS' | 'GENERATE'; category: string;
+  errorOrigin: 'PROVIDER' | 'LOCAL_RUNTIME' | 'NETWORK' | 'ACCOUNTING' | 'AUTHORIZATION' | 'VALIDATION' | 'UNKNOWN'; providerStatus?: number };
 export type AiCapabilityPreparation =
   | { status: 'PREPARED'; dispatchCertainty: 'NOT_SENT'; requestId: string; purpose: AiCapability; resource: AiCapabilityRequest['resource'];
       profileVersion: string; model: string; requestBytes: { countTokens: number; generation: number };
@@ -59,8 +67,27 @@ const GEMINI_ERROR_CATEGORIES: readonly GeminiErrorCategory[] = [
   'OWNER_WRITER_RENEWAL_FAILED', 'TRANSPORT_FAILURE', 'MALFORMED_RESPONSE', 'REQUEST_LIMIT_EXCEEDED', 'UNKNOWN',
 ];
 
-function providerFailureDiagnostic(phase: unknown, outcome: unknown): AiProviderFailureDiagnostic | undefined {
+function providerFailureDiagnostic(phase: unknown, outcome: unknown, provider: unknown): AiProviderFailureDiagnostic | undefined {
   if ((phase !== 'COUNT_TOKENS' && phase !== 'GENERATE') || typeof outcome !== 'string') return undefined;
+  if (provider === 'gemini' && phase === 'GENERATE' && ['GEMINI_PRE_DISPATCH_PROVIDER_HOLD', 'GEMINI_PRE_DISPATCH_DAILY_QUOTA_EXCEEDED'].includes(outcome)) {
+    return { provider, phase, errorOrigin: 'PROVIDER', category: outcome.slice('GEMINI_PRE_DISPATCH_'.length) };
+  }
+  if (provider === 'openrouter') {
+    if (phase !== 'GENERATE') return undefined;
+    const match = /^GENERATE_OPENROUTER_([A-Z_]+)_HTTP_(NONE|\d{3})/u.exec(outcome);
+    const originValue = /(?:^|\|)ORIGIN=(PROVIDER|LOCAL_RUNTIME|NETWORK|ACCOUNTING|AUTHORIZATION|VALIDATION|UNKNOWN)(?:\||$)/u.exec(outcome)?.[1];
+    const errorOrigin: AiProviderFailureDiagnostic['errorOrigin'] | undefined = originValue &&
+      ['PROVIDER', 'LOCAL_RUNTIME', 'NETWORK', 'ACCOUNTING', 'AUTHORIZATION', 'VALIDATION', 'UNKNOWN'].includes(originValue)
+      ? originValue as AiProviderFailureDiagnostic['errorOrigin'] : undefined;
+    const allowed = ['BAD_REQUEST', 'PRECONDITION_FAILED', 'AUTH_FAILED', 'RATE_LIMIT_EXCEEDED', 'TRANSIENT_SERVER_ERROR',
+      'RESPONSE_TOO_LARGE', 'LOCAL_DEADLINE_EXCEEDED', 'CALLER_ABORTED', 'TRANSPORT_FAILURE', 'MALFORMED_RESPONSE',
+      'REQUEST_LIMIT_EXCEEDED', 'UNKNOWN'];
+    if (!match || !allowed.includes(match[1]!) || !errorOrigin) return undefined;
+    const status = match[2];
+    return { provider, phase, category: match[1]!, errorOrigin,
+      ...(status !== 'NONE' && Number(status) >= 100 && Number(status) <= 599 ? { providerStatus: Number(status) } : {}) };
+  }
+  if (provider !== 'gemini') return undefined;
   const prefix = `${phase}_`;
   if (!outcome.startsWith(prefix)) return undefined;
   const detail = outcome.slice(prefix.length).split('|', 1)[0]!;
@@ -69,18 +96,22 @@ function providerFailureDiagnostic(phase: unknown, outcome: unknown): AiProvider
   const category = detail.slice(0, separator) as GeminiErrorCategory;
   if (!GEMINI_ERROR_CATEGORIES.includes(category)) return undefined;
   const status = detail.slice(separator + 1);
-  if (status === 'UNKNOWN') return { phase, category };
-  if (!/^\d{3}$/u.test(status) || Number(status) < 100 || Number(status) > 599) return undefined;
-  return { phase, category, providerStatus: Number(status) };
+  const origin = /(?:^|\|)ORIGIN=(GEMINI|LOCAL_RUNTIME|NETWORK|ACCOUNTING|AUTHORIZATION|VALIDATION|AI_SERVICE)(?:\||$)/u.exec(outcome)?.[1];
+  const errorOrigin = origin === 'GEMINI' ? 'PROVIDER' : origin === 'LOCAL_RUNTIME' ? 'LOCAL_RUNTIME'
+    : origin === 'NETWORK' ? 'NETWORK' : origin === 'ACCOUNTING' ? 'ACCOUNTING'
+      : origin === 'AUTHORIZATION' ? 'AUTHORIZATION' : origin === 'VALIDATION' ? 'VALIDATION' : 'UNKNOWN';
+  if (status === 'UNKNOWN') return { provider, phase, category, errorOrigin };
+  if (!/^\d{3}$/u.test(status) || Number(status) < 100 || Number(status) > 599 || !origin) return undefined;
+  return { provider, phase, category, errorOrigin, providerStatus: Number(status) };
 }
 
 type Authority = { generation: number; state: 'ACTIVE' | 'DRAINING' | 'FROZEN' };
 type PersistedCapabilityOwner = { ownerId: string; requestId: string; revision: number; conversationRequestId?: string;
-  decisionCount?: number; checkpoint?: unknown };
+  decisionCount?: number; checkpoint?: unknown; input?: unknown; usageJournal?: unknown; acceptedAt?: Date; conversationCreatedAt?: Date };
 type AttemptPhase = 'COUNT_TOKENS' | 'GENERATE';
 type ScopeLimit = { scopeKey: string; limit: bigint };
 type BudgetReservation = { day: Date; amount: bigint; scopes: ScopeLimit[] };
-type CapacityState = 'AVAILABLE' | 'PROJECT_QUOTA_EXCEEDED' | 'PROJECT_UNAVAILABLE' | 'GLOBAL_SPEND_SAFETY' | 'COMMON_UNAVAILABLE';
+type CapacityState = 'AVAILABLE' | 'PROJECT_QUOTA_EXCEEDED' | 'PROJECT_PROVIDER_HOLD' | 'PROJECT_UNAVAILABLE' | 'GLOBAL_SPEND_SAFETY' | 'COMMON_UNAVAILABLE';
 type SafeStoredResult = { payload?: Record<string, unknown>; reason?: AiRequestReason; usage?: { inputTokens: number; outputTokens: number } };
 type QuotaCheckpointEntry = { pacificDay: string; minuteWindow: number; dayRequests: number; minuteRequests: number;
   minuteTokens: number; source: 'CUTOVER' | 'FRESH_DAY' | 'HOLD' | 'JOURNAL'; generation: number; capturedAt: string;
@@ -166,7 +197,8 @@ function requestPayloadHash(request: AiCapabilityRequest, routingPolicyVersion?:
   delete provenance.traceId;
   const payload = { purpose: request.purpose, resource: request.resource ?? null, provenance,
     inputHash: request.inputHash, inputSchema: request.inputSchema, dataPolicy: request.dataPolicy,
-    consent: request.consent, input: request.input, options: request.options };
+    consent: request.consent, input: request.input, options: request.options,
+    ...(request.backupConsent ? { backupConsent: request.backupConsent } : {}) };
   // Historical requests retain their original hash when routing metadata is absent.
   return serviceBodyHash(request.routingRequirements ? { ...payload, routingRequirements: request.routingRequirements,
     ...(request.routingQualificationV1 ? { routingQualificationV1: request.routingQualificationV1 } : {}),
@@ -201,9 +233,8 @@ function actualMicros(profile: ProviderProfile, usage: { inputTokens: number; ou
     + ceilMicros(usage.outputTokens, profile.pricing.outputMicrosPerMillion);
 }
 function safeReason(reason: unknown): AiRequestReason | undefined {
-  return typeof reason === 'string' && ['INVALID_INPUT', 'FORBIDDEN', 'CONSENT_STALE', 'POLICY_DENIED', 'QUOTA_EXCEEDED',
-    'EXPIRED', 'UNAVAILABLE', 'SOURCE_UNAVAILABLE', 'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE'].includes(reason)
-    ? reason as AiRequestReason : undefined;
+  const parsed = aiRequestReasonSchema.safeParse(reason);
+  return parsed.success ? parsed.data : undefined;
 }
 function parseQuotaCheckpoint(value: unknown): { version: 1; pools: Record<string, QuotaCheckpointEntry> } {
   if (!isRecord(value) || value.version !== 1 || !isRecord(value.pools)) return { version: 1, pools: {} };
@@ -228,6 +259,17 @@ function parseStoredResult(value: unknown): SafeStoredResult {
 }
 function errorReason(error: unknown): AiRequestReason {
   if (error instanceof AiProviderInputError && error.code === 'POLICY_DENIED') return 'POLICY_DENIED';
+  if (error instanceof OpenRouterProviderError) {
+    if (error.category === 'RATE_LIMIT_EXCEEDED') return 'QUOTA_EXCEEDED';
+    if (error.category === 'BAD_REQUEST') return 'INVALID_INPUT';
+    if (error.category === 'PRECONDITION_FAILED') return 'POLICY_DENIED';
+    if (error.category === 'AUTH_FAILED') return 'FORBIDDEN';
+    if (error.category === 'TRANSIENT_SERVER_ERROR') return 'UNAVAILABLE';
+    if (error.category === 'MALFORMED_RESPONSE' && error.dispatchCertainty === 'SENT') {
+      return 'PROVIDER_RESPONSE_INVALID';
+    }
+    return error.phase === 'GENERATE' && error.dispatchCertainty !== 'NOT_SENT' ? 'UNKNOWN_OUTCOME' : 'UNAVAILABLE';
+  }
   if (error instanceof GeminiProviderError) {
     if (error.category === 'QUOTA_EXCEEDED' || error.category === 'RATE_LIMIT_EXCEEDED' || error.category === 'DAILY_QUOTA_EXCEEDED') {
       return 'QUOTA_EXCEEDED';
@@ -257,6 +299,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     @Optional() @Inject(AI_CLOCK) private readonly now: () => number = Date.now,
     @Optional() @Inject(QUALIFICATION_CALL_BUDGET) readonly qualificationBudget?: QualificationCallBudget,
     @Optional() @Inject(AI_QUALIFICATION_RUNTIME) readonly qualificationRuntime?: AiQualificationRuntimeConfig,
+    @Optional() private readonly openRouterAdapter: OpenRouterProviderAdapter = new OpenRouterProviderAdapter(registry),
+    @Optional() private readonly openRouterTransport: OpenRouterProviderTransport = new OpenRouterProviderTransport(),
+    @Optional() private readonly openRouterQuota: RedisOpenRouterQuotaStore = new RedisOpenRouterQuotaStore(),
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -265,7 +310,18 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (process.env.CACHE_REDIS_URL?.trim()) {
       try { await this.quota.initialize(); } catch { /* Provider admission fails closed; status reads remain available. */ }
     }
-    if (!this.qualificationRuntime) {
+    const browser = browserLiveSession();
+    if (browser) {
+      const cache = getCacheClient();
+      if (!cache || this.now() < browser.startsAt || this.now() >= browser.expiresAt) throw new Error('BROWSER_LIVE_SESSION_UNAVAILABLE');
+      await browser.bind(async () => {
+        if (await cache.set(`nexedu:ai:browser-live:${browser.definition.id}`, 'claimed',
+          { NX: true, PXAT: browser.expiresAt }) !== 'OK') return false;
+        await recordBrowserLiveBinding(browser);
+        return true;
+      });
+    }
+    if (!this.qualificationRuntime && !browser) {
       void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
       this.resultCleanupTimer = setInterval(() => {
         void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
@@ -404,7 +460,21 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     return sanitizeCapabilityProfile({ ...resolution.profile, enabled: resolution.state === 'AVAILABLE' });
   }
 
-  async assertCapabilityAvailable(capabilityValue: string, scopes?: readonly string[]): Promise<void> {
+  async getBackupConsentProfile(capabilityValue: 'companion-text' | 'operator-decision', scopes: readonly string[]): Promise<BackupConsentProfile | undefined> {
+    if (!scopes.includes(capabilityScope(capabilityValue))) throw new AiCapabilityError('FORBIDDEN');
+    const authority = await this.authority();
+    if (authority?.state !== 'ACTIVE') return undefined;
+    const profile = this.registry.getOpenRouterProfile(capabilityValue, true, true);
+    if (!profile.configured || profile.provider !== 'openrouter' || !profile.model || !profile.routeVersion
+      || !profile.termsVersion || !profile.disclosure) return undefined;
+    return backupConsentProfileSchema.parse({ profileVersion: `${profile.profileVersion}@${profile.routeVersion.slice(0, 32)}`,
+      termsVersion: profile.termsVersion, disclosure: profile.disclosure });
+  }
+
+  async assertCapabilityAvailable(capabilityValue: string, scopes?: readonly string[], backupConsent?: {
+    accepted: true; profileVersion: string; termsVersion: string;
+  }): Promise<void> {
+    if (process.env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON !== undefined) throw new AiCapabilityError('UNAVAILABLE');
     const parsed = aiCapabilitySchema.safeParse(capabilityValue);
     if (!parsed.success) throw new AiCapabilityError('INVALID_INPUT');
     if (scopes && !scopes.includes(capabilityScope(parsed.data))) throw new AiCapabilityError('FORBIDDEN');
@@ -412,6 +482,48 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (!authority || authority.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
     const resolution = await this.resolveCapabilityProfile(parsed.data, true);
     if (resolution.state === 'AVAILABLE') return;
+    if (backupConsent && z.object({ accepted: z.literal(true), profileVersion: z.string().min(1).max(100),
+      termsVersion: z.string().min(1).max(100) }).strict().safeParse(backupConsent).success
+      && scopes?.includes(capabilityScope(parsed.data))
+      && ['operator-decision', 'companion-text'].includes(parsed.data)
+      && ['PROJECT_PROVIDER_HOLD', 'PROJECT_QUOTA_EXCEEDED'].includes(resolution.state)
+      && process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED === 'true') {
+      const candidates = this.registry.getCapabilityCandidates(parsed.data, true).filter(candidate => candidate.enabled);
+      const projectStates = resolution.candidates;
+      const projectProof = candidates.length > 0 && projectStates.length === candidates.length
+        && candidates.every(candidate => candidate.provider === 'gemini' && candidate.configured && candidate.projectId
+          && candidate.model && candidate.limits)
+        && projectStates.every(candidate => ['PROJECT_PROVIDER_HOLD', 'PROJECT_QUOTA_EXCEEDED'].includes(candidate.state));
+      const manifest = this.qualificationRuntime?.mode === 'LIVE' ? this.qualificationRuntime.manifest : undefined;
+      const qualificationRoute = manifest?.openRouterRoute;
+      const openRouter = this.registry.getOpenRouterProfile(parsed.data, true, qualificationRoute !== undefined);
+      const window = openRouter.openRouterLimits?.dailyWindow;
+      const qualificationRouteMatches = manifest?.freeTierOnly === true && manifest.noRetry === true
+        && manifest.scope === (parsed.data === 'operator-decision' ? 'OPERATOR_ONLY' : 'COMPANION_ONLY')
+        && manifest.authorizationRef !== undefined && manifest.expiresAt !== undefined
+        && qualificationRoute !== undefined && qualificationRoute.model === openRouter.model
+        && qualificationRoute.profileVersion === openRouter.profileVersion && qualificationRoute.endpoint === openRouter.endpoint
+        && qualificationRoute.endpointTag === openRouter.endpointTag && qualificationRoute.accountAlias === openRouter.accountAlias
+        && window !== undefined && qualificationRoute.quotaWindow.id === window.id
+        && Date.parse(qualificationRoute.quotaWindow.startAt) === window.startMs
+        && Date.parse(qualificationRoute.quotaWindow.endAt) === window.endMs
+        && Date.parse(qualificationRoute.quotaWindow.snapshotAt) === window.snapshotAtMs
+        && qualificationRoute.quotaWindow.requestsUsed === window.baselineRequests
+        && qualificationRoute.quotaWindow.requestsRemaining === window.remainingRequests
+        && qualificationRoute.quotaWindow.limit === window.limit
+        && (qualificationRoute.quotaWindow.basis ?? 'PROVIDER_SNAPSHOT') === (window.basis ?? 'PROVIDER_SNAPSHOT')
+        && Date.parse(manifest.expiresAt) <= window.endMs;
+      const openRouterEnabled = openRouter.configured && openRouter.enabled && openRouter.provider === 'openrouter'
+        && Boolean(openRouter.model && openRouter.routeVersion && openRouter.termsVersion)
+        && (openRouter.eligibilityState === 'ENABLED' && (!qualificationRoute || qualificationRouteMatches)
+          || openRouter.eligibilityState === 'QUALIFICATION_ONLY' && qualificationRouteMatches);
+      const expectedProfileVersion = openRouter.routeVersion
+        ? `${openRouter.profileVersion}@${openRouter.routeVersion.slice(0, 32)}` : undefined;
+      let quotaStoreAvailable = false;
+      try { quotaStoreAvailable = await this.quota.isAvailable(); } catch { /* Admission fails closed. */ }
+      if (projectProof && openRouterEnabled && expectedProfileVersion === backupConsent.profileVersion
+        && openRouter.termsVersion === backupConsent.termsVersion && quotaStoreAvailable) return;
+    }
     if (resolution.state === 'PROJECT_QUOTA_EXCEEDED' || resolution.state === 'GLOBAL_SPEND_SAFETY') {
       throw new AiCapabilityError('QUOTA_EXCEEDED');
     }
@@ -452,14 +564,36 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   async submitCapability(callerService: string, rawRequest: unknown, scopes: readonly string[], signal?: AbortSignal): Promise<AiRequestView> {
-    if (this.qualificationRuntime?.mode === 'CHECK') throw new AiCapabilityError('FORBIDDEN');
-    const capability = await this.prepareCapabilityPipeline(callerService, rawRequest, scopes, true);
-    const { request, payloadHash, authority, profile, providerRequest, actorHash, qualificationExpiresAt, skippedCandidates, prior } = capability;
+    return this.submitWithProvider(callerService, rawRequest, scopes, signal, 'default');
+  }
+
+  /** Internal-only provider pin. Callers must already have server-side route, terms, and export authorization. */
+  async submitOpenRouterCapability(callerService: string, rawRequest: unknown, scopes: readonly string[], signal?: AbortSignal): Promise<AiRequestView> {
+    return this.submitWithProvider(callerService, rawRequest, scopes, signal, 'openrouter');
+  }
+
+  private async submitWithProvider(callerService: string, rawRequest: unknown, scopes: readonly string[], signal: AbortSignal | undefined,
+    provider: 'default' | 'openrouter'): Promise<AiRequestView> {
+    if (this.qualificationRuntime?.mode === 'CHECK' || process.env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON !== undefined) {
+      throw new AiCapabilityError('FORBIDDEN');
+    }
+    const browser = browserLiveSession();
+    const capability = await this.prepareCapabilityPipeline(callerService, rawRequest, scopes, true, undefined, provider).catch(error => {
+      if (error instanceof AiCapabilityError && [429, 503].includes(error.statusCode)) browser?.stop();
+      throw error;
+    });
+    const { request, payloadHash, authority, profile, providerRequest, actorHash, qualificationExpiresAt, skippedCandidates, prior, capacityFailure } = capability;
     if (prior) return this.replay(prior, payloadHash);
     if (!authority || !profile) throw new AiCapabilityError('UNAVAILABLE');
     const now = new Date(this.now());
-    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash, skippedCandidates);
+    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash, skippedCandidates, capacityFailure);
     if (!row.created) return this.replay(row.request, payloadHash);
+    if (capacityFailure) {
+      await this.createAttempt(row.request, profile, authority, 'GENERATE', new Date(request.deadlineAt), {
+        outcome: `GEMINI_PRE_DISPATCH_${capacityFailure}`, settledAt: now,
+      });
+      return this.finishWithoutDispatch(row.request, 'FAILED', capacityFailure === 'DAILY_QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
+    }
     if (Date.parse(request.deadlineAt) <= now.getTime()) return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
     if (!profile.enabled || !providerRequest) {
       const reason: AiRequestReason = request.purpose === 'draft-assistance' || request.dataPolicy !== 'GENERAL' ? 'POLICY_DENIED'
@@ -469,18 +603,28 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const deadlineAt = Math.min(Date.parse(request.deadlineAt), now.getTime() + profile.timeoutMs,
       qualificationExpiresAt ?? Number.MAX_SAFE_INTEGER);
     if (deadlineAt <= this.now()) return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
-    return this.dispatch(row.request, request, profile, providerRequest, authority, deadlineAt, signal);
+    try {
+      const result = await this.dispatch(row.request, request, profile, providerRequest, authority, deadlineAt, signal);
+      if (result.status !== 'SETTLED') browser?.stop();
+      return result;
+    } catch (error) { browser?.stop(); throw error; }
   }
 
   private async prepareCapabilityPipeline(callerService: string, rawRequest: unknown, scopes: readonly string[], forDispatch: boolean,
-    scope?: { runId: string; actorId: string; resource: { kind: string; id: string; revision?: number }; requestId: string; mode: 'CHECK' | 'LIVE' }): Promise<{
+    scope?: { runId: string; actorId: string; resource: { kind: string; id: string; revision?: number }; requestId: string; mode: 'CHECK' | 'LIVE' },
+    provider: 'default' | 'openrouter' = 'default'): Promise<{
       request: AiCapabilityRequest; payloadHash: string; authority?: Authority; profile?: ProviderProfile; providerRequest?: PreparedProviderRequest;
       actorHash?: string; qualificationExpiresAt?: number; skippedCandidates: Array<{ alias: string; state: CapacityState }>;
-      prior?: any;
+      prior?: any; capacityFailure?: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED';
     }> {
     const parsed = aiCapabilityRequestSchema.safeParse(rawRequest);
     if (!parsed.success) throw new AiCapabilityError('INVALID_INPUT');
     const request = parsed.data;
+    const browser = browserLiveSession();
+    if (browser && (provider !== 'default' || callerService !== 'ai-service' || request.dataPolicy !== 'GENERAL'
+      || request.backupConsent || !['companion-text', 'operator-decision'].includes(request.purpose))) {
+      throw new AiCapabilityError('FORBIDDEN');
+    }
     this.assertCaller(callerService, request, scopes);
     if (!inputHashMatches(request.input, request.inputHash)) throw new AiCapabilityError('INVALID_INPUT');
     const prior = await this.findRequest(callerService, request.requestId);
@@ -490,8 +634,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (prior) {
       if (!forDispatch) return { request, payloadHash, prior, skippedCandidates: [] };
       if (prior.inputHash !== payloadHash) throw new AiCapabilityError('REQUEST_MISMATCH');
-      if (this.qualificationRuntime || scope) {
+      if (this.qualificationRuntime || scope || browser) {
         const owner = await this.persistedCapabilityOwner(request);
+        if (browser && owner?.ownerId !== browser.definition.actorId) throw new AiCapabilityError('FORBIDDEN');
         await this.assertQualificationManifest(request, scope, forDispatch, owner, owner?.ownerId);
       }
       return { request, payloadHash, prior, skippedCandidates: [] };
@@ -532,6 +677,26 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (!qualificationActorId) throw new AiCapabilityError('FORBIDDEN');
     }
     await this.assertQualificationManifest(request, scope, forDispatch, persistedOwner, qualificationActorId);
+    if (browser) {
+      if (!persistedOwner || !browser.allows(persistedOwner.ownerId, this.now())
+        || (persistedOwner.acceptedAt?.getTime() ?? 0) < browser.startsAt
+        || request.purpose === 'companion-text' && (persistedOwner.conversationCreatedAt?.getTime() ?? 0) < browser.startsAt) {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+      if (request.purpose === 'companion-text') {
+        const read = request.inputSchema === 'companion.read.v1' ? companionReadDecisionInputV1Schema.parse(request.input) : undefined;
+        const generation = read?.generation ?? companionGenerationInputSchema.parse(request.input);
+        const allowed = (ref: { kind: string; id?: string }) => ref.kind === 'SKILL_ROADMAP'
+          && ref.id !== undefined && browser.definition.publicRoadmapIds.includes(ref.id);
+        if (generation.actionOptions || generation.passages.some(passage => passage.target.kind !== 'CONTEXT' || !allowed(passage.target.ref))
+          || generation.readView?.candidates.some(candidate => !browser.definition.publicRoadmapIds.includes(candidate.id))
+          || read?.displayedRefs.some(ref => !allowed(ref)) || read?.observations.some(({ page }) =>
+            page.status === 'OK' && (page.provenance.exportDisposition !== 'GENERAL'
+              || page.provenance.entityRefs.filter(ref => ref.kind !== 'ITEM').some(ref => !allowed(ref))))) {
+          throw new AiCapabilityError('FORBIDDEN');
+        }
+      }
+    }
     const routing = request.routingRequirements ? { decision: resolveAgentRouting(request.routingRequirements),
       agentCapability: request.purpose === 'operator-decision' ? 'OPERATOR' as const
         : request.inputSchema === 'companion.read.v1' ? 'COMPANION_READ' as const : 'COMPANION_INITIAL' as const,
@@ -570,16 +735,59 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const runtimeManifest = this.qualificationRuntime?.manifest;
     const filterPinned = (pool: ProviderProfile[]): ProviderProfile[] => {
       const dialoguePool = pool.filter(inDialogue);
-      if (!runtimeManifest?.pinnedRoute || dialoguePool.length === 0) return dialoguePool;
-      const pinned = runtimeManifest.pinnedRoute;
+      const pinned = runtimeManifest?.pinnedRoute ?? (browser
+        ? request.purpose === 'companion-text' ? browser.definition.companion : browser.definition.operator : undefined);
+      if (!pinned || dialoguePool.length === 0) return dialoguePool;
       const matched = dialoguePool.filter(candidate =>
         candidate.model === pinned.model
         && candidate.projectId === pinned.projectId
-        && candidate.profileVersion === pinned.profileVersion);
+        && candidate.profileVersion === pinned.profileVersion
+        && (!browser || 'termsVersion' in pinned && candidate.termsVersion === pinned.termsVersion && candidate.freeTier));
       if (matched.length === 0) throw new AiCapabilityError('FORBIDDEN');
       return matched;
     };
-    let candidates = filterPinned(this.registry.getCapabilityCandidates(request.purpose, true, routing));
+    const qualificationOpenRouterRoute = this.qualificationRuntime?.manifest.openRouterRoute;
+    let candidates = provider === 'openrouter'
+      ? [this.registry.getOpenRouterProfile(request.purpose, true, Boolean(this.qualificationRuntime?.mode === 'LIVE' && qualificationOpenRouterRoute))]
+      : filterPinned(this.registry.getCapabilityCandidates(request.purpose, true, routing));
+    if (provider === 'openrouter') {
+      const profile = candidates[0]!;
+      const route = qualificationOpenRouterRoute;
+      const manifest = this.qualificationRuntime?.manifest;
+      const finiteQualification = Boolean(this.qualificationRuntime?.mode === 'LIVE' && route && manifest
+        && manifest.freeTierOnly === true && manifest.noRetry === true && manifest.authorizationRef && manifest.expiresAt
+        && manifest.allowance?.maxPhysicalCalls !== undefined && manifest.allowance.maxPhysicalCalls <= 48
+        && manifest.allowance.maxInputTokens !== undefined && manifest.allowance.maxInputTokens <= 1_008_000
+        && manifest.allowance.maxOutputTokens !== undefined && manifest.allowance.maxOutputTokens <= 126_000
+        && manifest.allowance.maxUsdMicros !== undefined && manifest.maxGenerateCalls !== undefined && manifest.maxGenerateCalls <= 42
+        && (manifest.maxCountTokensCalls ?? 0) <= 6 && manifest.maxDecisionInputTokens !== undefined
+        && manifest.maxDecisionInputTokens <= 24_000 && manifest.maxDecisionOutputTokens !== undefined
+        && manifest.maxDecisionOutputTokens <= 3_000 && profile.model === route.model
+        && profile.profileVersion === route.profileVersion && profile.endpoint === route.endpoint
+        && profile.endpointTag === route.endpointTag && profile.accountAlias === route.accountAlias
+        && profile.openRouterLimits?.dailyWindow.id === route.quotaWindow.id
+        && profile.openRouterLimits.dailyWindow.startMs === Date.parse(route.quotaWindow.startAt)
+        && profile.openRouterLimits.dailyWindow.endMs === Date.parse(route.quotaWindow.endAt)
+        && profile.openRouterLimits.dailyWindow.snapshotAtMs === Date.parse(route.quotaWindow.snapshotAt)
+        && profile.openRouterLimits.dailyWindow.baselineRequests === route.quotaWindow.requestsUsed
+        && profile.openRouterLimits.dailyWindow.remainingRequests === route.quotaWindow.requestsRemaining
+        && profile.openRouterLimits.dailyWindow.limit === route.quotaWindow.limit
+        && (profile.openRouterLimits.dailyWindow.basis ?? 'PROVIDER_SNAPSHOT') === (route.quotaWindow.basis ?? 'PROVIDER_SNAPSHOT')
+        && Date.parse(manifest.expiresAt!) <= profile.openRouterLimits.dailyWindow.endMs
+        && callerService === 'ai-service' && request.dataPolicy === 'GENERAL');
+      if (profile.eligibilityState === 'QUALIFICATION_ONLY' && !finiteQualification) profile.enabled = false;
+      if (request.backupConsent) {
+        if (!profile.configured || !profile.routeVersion || !profile.termsVersion) throw new AiCapabilityError('CONSENT_STALE');
+        const expectedProfileVersion = `${profile.profileVersion}@${profile.routeVersion.slice(0, 32)}`;
+        const backupConsent = request.backupConsent;
+        if (backupConsent.accepted !== true || backupConsent.profileVersion !== expectedProfileVersion
+          || backupConsent.termsVersion !== profile.termsVersion || request.consent.profileVersion !== expectedProfileVersion
+          || request.consent.termsVersion !== profile.termsVersion) throw new AiCapabilityError('CONSENT_STALE');
+        candidates[0] = { ...profile, profileVersion: expectedProfileVersion };
+      } else if (!finiteQualification) {
+        throw new AiCapabilityError('CONSENT_STALE');
+      }
+    }
     if (!routing && (request.purpose === 'companion-text' || request.purpose === 'operator-decision')
       && candidates.some(candidate => candidate.agentRoutingEnabled)) throw new AiCapabilityError('INVALID_INPUT');
     const initialProfile = candidates[0];
@@ -595,18 +803,29 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     let startIndex = 0;
     const routeProfile = candidates.find((candidate) => candidate.enabled && candidate.routeVersion);
     const projectCount = routing ? new Set(candidates.filter(candidate => candidate.enabled).map(candidate => candidate.projectId)).size : candidates.length;
-    if (forDispatch && routeProfile && projectCount > 1) {
+    if (provider === 'default' && forDispatch && routeProfile && projectCount > 1) {
       try { startIndex = await this.quota.selectProjectIndex(routeProfile.routeVersion!, callerService, request.requestId, projectCount); }
       catch { throw new AiCapabilityError('UNAVAILABLE'); }
     }
-    if (routing) {
+    if (routing && provider === 'default') {
       candidates = filterPinned(this.registry.getCapabilityCandidates(request.purpose, true, { ...routing, projectStartIndex: startIndex }));
       startIndex = 0;
     }
-    const resolution = await this.resolveCapabilityProfile(request.purpose, true, candidates, startIndex);
+    const resolution = provider === 'openrouter'
+      ? { profile: candidates[0]!, state: candidates[0]!.enabled ? 'AVAILABLE' as const : 'COMMON_UNAVAILABLE' as const, candidates: [] }
+      : await this.resolveCapabilityProfile(request.purpose, true, candidates, startIndex);
+    let capacityFailure: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED' | undefined;
     if (candidates.some((candidate) => candidate.enabled) && resolution.state !== 'AVAILABLE') {
       if (forDispatch) this.recordCapacityFailure(request.purpose, request.requestId, resolution);
-      throw new AiCapabilityError(resolution.state === 'PROJECT_QUOTA_EXCEEDED' || resolution.state === 'GLOBAL_SPEND_SAFETY'
+      const localProviderFailure = provider === 'default' && forDispatch && callerService === 'ai-service'
+        && process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED === 'true'
+        && ['companion-text', 'operator-decision'].includes(request.purpose)
+        && ['PROJECT_QUOTA_EXCEEDED', 'PROJECT_PROVIDER_HOLD'].includes(resolution.state)
+        && candidates.filter(candidate => candidate.enabled).every(candidate => candidate.provider === 'gemini'
+          && candidate.configured && candidate.projectId && candidate.model && candidate.limits)
+        && await this.quota.isAvailable();
+      if (localProviderFailure) capacityFailure = resolution.state === 'PROJECT_QUOTA_EXCEEDED' ? 'DAILY_QUOTA_EXCEEDED' : 'PROVIDER_HOLD';
+      else throw new AiCapabilityError(resolution.state === 'PROJECT_QUOTA_EXCEEDED' || resolution.state === 'GLOBAL_SPEND_SAFETY'
         ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
     }
     const profile = resolution.profile;
@@ -632,13 +851,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         || profile.pricing.outputMicrosPerMillion > maxFreeOutputMicros)) {
         throw new AiCapabilityError('FORBIDDEN');
       }
-      if (runtimeManifest.pinnedRoute && (profile.model !== runtimeManifest.pinnedRoute.model
+      if (provider === 'default' && runtimeManifest.pinnedRoute && (profile.model !== runtimeManifest.pinnedRoute.model
         || profile.projectId !== runtimeManifest.pinnedRoute.projectId
         || profile.profileVersion !== runtimeManifest.pinnedRoute.profileVersion)) {
         throw new AiCapabilityError('FORBIDDEN');
       }
     }
-    if (routing && (!profile.enabled || !profile.routingGroup || !profile.routingReason
+    if (routing && provider === 'default' && (!profile.enabled || !profile.routingGroup || !profile.routingReason
       || profile.routingPolicyVersion !== routing.decision.policyVersion || profile.routingGroup !== routing.decision.group
       || !profile.quotaBucketId || !profile.qualificationVersion)) {
       throw new AiCapabilityError('UNAVAILABLE');
@@ -654,7 +873,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         ? { ...(arm !== undefined ? { qualificationArm: arm } : {}),
             ...(maxDecisionOutputTokens !== undefined ? { maxOutputTokens: maxDecisionOutputTokens } : {}) }
         : undefined;
-      try { prepared = qualificationOptions ? this.registry.prepare(request, profile, qualificationOptions) : this.registry.prepare(request, profile); }
+      try { prepared = profile.provider === 'openrouter'
+        ? this.openRouterAdapter.prepare(request, profile, qualificationOptions)
+        : qualificationOptions ? this.registry.prepare(request, profile, qualificationOptions) : this.registry.prepare(request, profile); }
       catch (error) {
         if (error instanceof AiProviderInputError) throw new AiCapabilityError(error.code === 'POLICY_DENIED' ? 'FORBIDDEN' : 'INVALID_INPUT');
         throw new AiCapabilityError('INVALID_INPUT');
@@ -663,6 +884,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const effectiveQualExpiresAt = Math.min(
       qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER,
       runtimeDeadlineMs ?? Number.MAX_SAFE_INTEGER,
+      browser?.expiresAt ?? Number.MAX_SAFE_INTEGER,
     );
     if (prepared && !forDispatch) {
       const prepareDeadline = Math.min(Date.parse(request.deadlineAt), this.now() + profile.timeoutMs,
@@ -673,6 +895,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       } catch { throw new AiCapabilityError('UNAVAILABLE'); }
     }
     return { request, payloadHash, authority, profile, ...(prepared ? { providerRequest: prepared } : {}), actorHash,
+      ...(capacityFailure ? { capacityFailure } : {}),
       qualificationExpiresAt: effectiveQualExpiresAt !== Number.MAX_SAFE_INTEGER ? effectiveQualExpiresAt : undefined,
       skippedCandidates: resolution.candidates.filter(candidate => candidate.state !== 'AVAILABLE').slice(0, 4) };
   }
@@ -704,9 +927,57 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const input = isRecord(request.input) ? request.input : {};
       const phase = request.inputSchema === 'companion.read.v1' && ['DECIDE', 'REFINE', 'SYNTHESIZE', 'INITIAL_ADVANCED'].includes(String(input.phase))
         ? String(input.phase) : undefined;
-      expectedRequestId = phase
-        ? capabilityRequestId(`nexedu.companion-read.v1\0${manifest.actorId}\0${request.resource!.id}\0${phase}`)
-        : capabilityRequestId(`nexedu.companion-capability.v1\0${manifest.actorId}\0${request.resource!.id}`);
+      if (request.backupConsent) {
+        const storedInput = isRecord(owner.input) ? owner.input : undefined;
+        const storedGrant = isRecord(storedInput?.backupConsent) ? storedInput.backupConsent : undefined;
+        const journal = isRecord(owner.usageJournal) ? owner.usageJournal : undefined;
+        const claim = inferenceFallbackV1Schema.safeParse(journal?.inferenceFallback);
+        const currentProfile = await this.getBackupConsentProfile('companion-text', ['ai:companion:use']);
+        const canonicalId = phase
+          ? capabilityRequestId(`nexedu.companion-read.v1\0${manifest.actorId}\0${request.resource!.id}\0${phase}`)
+          : capabilityRequestId(`nexedu.companion-capability.v1\0${manifest.actorId}\0${request.resource!.id}`);
+        const directQualification = mode === 'LIVE' && manifest.openRouterRoute !== undefined
+          && request.requestId === canonicalId && request.dataPolicy === 'GENERAL' && Boolean(currentProfile)
+          && storedGrant?.accepted === true && storedGrant.profileVersion === currentProfile?.profileVersion
+          && storedGrant.termsVersion === currentProfile?.termsVersion
+          && request.backupConsent.accepted === true && request.backupConsent.profileVersion === currentProfile?.profileVersion
+          && request.backupConsent.termsVersion === currentProfile?.termsVersion;
+        if (directQualification) {
+          expectedRequestId = canonicalId;
+        } else {
+        const sourceRow = claim.success ? await this.findRequest('ai-service', claim.data.sourceRequestId) : undefined;
+        let sourceProjection: AiUsageProjection | undefined;
+        if (claim.success && sourceRow) {
+          try { sourceProjection = await this.getUsageProjection('ai-service', claim.data.sourceRequestId); }
+          catch { sourceProjection = undefined; }
+        }
+        const failure = sourceProjection?.providerFailure;
+        const failureOrigin = failure?.errorOrigin === 'NETWORK' && failure.category === 'TRANSPORT_FAILURE'
+          ? 'PROVIDER' : failure?.errorOrigin;
+        const sourceHasResult = Boolean(sourceRow?.status === 'SETTLED'
+          || sourceRow?.result && isRecord(sourceRow.result) && isRecord(sourceRow.result.payload));
+        const eligibleSource = classifyInferenceFallback({ switchConsumed: false, restartSafe: true,
+          routeAuthorized: Boolean(currentProfile && storedGrant?.accepted === true
+            && storedGrant.profileVersion === currentProfile.profileVersion && storedGrant.termsVersion === currentProfile.termsVersion
+            && request.backupConsent.accepted === true && request.backupConsent.profileVersion === currentProfile.profileVersion
+            && request.backupConsent.termsVersion === currentProfile.termsVersion), budgetReady: true, sourceHasResult,
+          failure: failure ? { provider: failure.provider, origin: failureOrigin ?? 'UNKNOWN', category: failure.category,
+            httpStatus: failure.providerStatus } : undefined }) === 'ELIGIBLE';
+        if (!claim.success || !eligibleSource || !sourceRow || sourceRow.provider !== 'gemini'
+          || claim.data.state !== 'RUNNING' || claim.data.sourceRevision > owner.revision
+          || claim.data.activeRequestId !== request.requestId || !claim.data.backupRequestIds.includes(request.requestId)
+          || !storedGrant || storedGrant.accepted !== true || storedGrant.profileVersion !== request.backupConsent.profileVersion
+          || storedGrant.termsVersion !== request.backupConsent.termsVersion
+          || journal?.version !== 3 || request.inputSchema !== 'companion.generation.v1' || phase !== undefined) {
+          throw new AiCapabilityError('FORBIDDEN');
+        }
+        expectedRequestId = claim.data.activeRequestId;
+        }
+      } else {
+        expectedRequestId = phase
+          ? capabilityRequestId(`nexedu.companion-read.v1\0${manifest.actorId}\0${request.resource!.id}\0${phase}`)
+          : capabilityRequestId(`nexedu.companion-capability.v1\0${manifest.actorId}\0${request.resource!.id}`);
+      }
     }
     if (!expectedRequestId || request.requestId !== expectedRequestId) throw new AiCapabilityError('FORBIDDEN');
     if (scope && (scope.runId !== manifest.runId || scope.actorId !== manifest.actorId || scope.mode !== mode
@@ -726,21 +997,22 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     ) {
       if (request.provenance.turnId !== request.resource.id) throw new AiCapabilityError('FORBIDDEN');
       const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: request.resource.id },
-        select: { ownerId: true, requestId: true, revision: true, conversationId: true,
-          conversation: { select: { ownerId: true, requestId: true } } } });
+        select: { ownerId: true, requestId: true, revision: true, conversationId: true, input: true, usageJournal: true, acceptedAt: true,
+          conversation: { select: { ownerId: true, requestId: true, acceptedAt: true } } } });
       if (turn?.ownerId && turn.ownerId === turn.conversation?.ownerId && turn.conversationId === request.provenance.conversationId
         && (!request.provenance.actorId || request.provenance.actorId === turn.ownerId)) return { ownerId: turn.ownerId, requestId: turn.requestId,
           revision: turn.revision,
-          conversationRequestId: turn.conversation.requestId };
+          conversationRequestId: turn.conversation.requestId, input: turn.input, usageJournal: turn.usageJournal,
+          acceptedAt: turn.acceptedAt, conversationCreatedAt: turn.conversation.acceptedAt };
       throw new AiCapabilityError('FORBIDDEN');
     }
     if (request.purpose === 'operator-decision' && request.resource?.kind === 'OPERATOR_TASK'
     ) {
       if (request.provenance.taskId !== request.resource.id) throw new AiCapabilityError('FORBIDDEN');
       const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: request.resource.id },
-        select: { ownerId: true, requestId: true, taskRevision: true, decisionCount: true, checkpoint: true } });
+        select: { ownerId: true, requestId: true, taskRevision: true, decisionCount: true, checkpoint: true, acceptedAt: true } });
       if (task?.ownerId && (!request.provenance.actorId || request.provenance.actorId === task.ownerId)) return { ownerId: task.ownerId,
-        requestId: task.requestId, revision: task.taskRevision, decisionCount: task.decisionCount, checkpoint: task.checkpoint };
+        requestId: task.requestId, revision: task.taskRevision, decisionCount: task.decisionCount, checkpoint: task.checkpoint, acceptedAt: task.acceptedAt };
       throw new AiCapabilityError('FORBIDDEN');
     }
     return undefined;
@@ -768,8 +1040,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const generateAttempts = attempts.filter((attempt) => attempt.phase === 'GENERATE');
     const generateDispatchState = aggregateDispatchCertainty(generateAttempts);
     const dispatchCertainty = aggregateDispatchCertainty(attempts);
-    const providerFailure = attempts.filter((attempt) => attempt.dispatchState === 'UNKNOWN')
-      .map((attempt) => providerFailureDiagnostic(attempt.phase, attempt.outcome)).filter((failure) => failure !== undefined).at(-1);
+    const providerFailure = attempts.filter((attempt) => attempt.dispatchState === 'UNKNOWN'
+      || attempt.dispatchState === 'NOT_SENT' && typeof attempt.outcome === 'string' && attempt.outcome.startsWith('GEMINI_PRE_DISPATCH_'))
+      .map((attempt) => providerFailureDiagnostic(attempt.phase, attempt.outcome, row.provider)).filter((failure) => failure !== undefined).at(-1);
     for (const attempt of attempts) {
       if (attempt.phase === 'GENERATE' && ['RESERVED', 'DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) reserved += attempt.reservedUsdMicros;
       if (attempt.phase === 'GENERATE' && attempt.dispatchState === 'SETTLED' && attempt.observedUsdMicros !== null) actual += attempt.observedUsdMicros;
@@ -870,27 +1143,37 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async createRequest(callerService: string, request: AiCapabilityRequest, payloadHash: string, profile: ProviderProfile,
-    authority: Authority, now: Date, actorHash?: string, skippedCandidates: Array<{ alias: string; state: CapacityState }> = []): Promise<{ created: true; request: any } | { created: false; request: any }> {
+    authority: Authority, now: Date, actorHash?: string, skippedCandidates: Array<{ alias: string; state: CapacityState }> = [],
+    capacityFailure?: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED'): Promise<{ created: true; request: any } | { created: false; request: any }> {
     try {
       const created = await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
         const current = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true, quotaCheckpoint: true } });
         if (!current || current.generation !== authority.generation || current.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
-        const bucket = request.routingRequirements && profile.projectId && profile.quotaBucketId
+        const bucket = request.routingRequirements && profile.provider === 'gemini' && profile.projectId && profile.quotaBucketId
           ? parseQuotaCheckpoint(current.quotaCheckpoint).pools[geminiQuotaPoolKey(profile.projectId, profile.quotaBucketId)] : undefined;
-        if (request.routingRequirements && (!bucket || bucket.pacificDay !== geminiQuotaWindow(now.getTime()).pacificDay
-          || bucket.source === 'HOLD')) throw new AiCapabilityError('UNAVAILABLE');
+        if (request.routingRequirements && profile.provider === 'gemini' && (!bucket || bucket.pacificDay !== geminiQuotaWindow(now.getTime()).pacificDay
+          || bucket.source === 'HOLD' && capacityFailure !== 'PROVIDER_HOLD')) throw new AiCapabilityError('UNAVAILABLE');
+        const openRouterWindow = profile.openRouterLimits?.dailyWindow;
+        const routingSnapshot = profile.provider === 'openrouter' && openRouterWindow ? {
+          version: 1, provider: 'openrouter', endpoint: profile.endpoint, endpointTag: profile.endpointTag,
+          accountAlias: profile.accountAlias, model: profile.model, profileVersion: profile.profileVersion,
+          termsVersion: profile.termsVersion, quotaWindowVersion: profile.openRouterLimits!.windowVersion,
+          quotaWindow: { id: openRouterWindow.id, basis: openRouterWindow.basis ?? 'PROVIDER_SNAPSHOT', startAt: new Date(openRouterWindow.startMs).toISOString(),
+            endAt: new Date(openRouterWindow.endMs).toISOString(), snapshotAt: new Date(openRouterWindow.snapshotAtMs).toISOString(),
+            requestsUsed: openRouterWindow.baselineRequests, requestsRemaining: openRouterWindow.remainingRequests, limit: openRouterWindow.limit },
+        } : request.routingRequirements ? { version: 1, group: profile.routingGroup,
+          reason: profile.routingReason, policyVersion: profile.routingPolicyVersion, profileVersion: profile.profileVersion,
+          qualificationVersion: profile.qualificationVersion, bucketId: profile.quotaBucketId,
+          bucketGeneration: bucket!.generation, skippedCandidates,
+          ...(request.routingQualificationV1 ? { qualificationRunId: request.routingQualificationV1.runId } : {}) } : undefined;
         return tx.aiProviderRequest.create({ data: {
           callerService, requestId: request.requestId, inputHash: payloadHash, capability: request.purpose, purpose: request.purpose,
           profileVersion: request.consent.profileVersion, ownerResourceRef: safeResourceRef(request.resource, actorHash), policyVersion: profile.policyVersion,
           provider: profile.enabled ? profile.provider : null, projectId: profile.enabled ? profile.projectId : null,
           model: profile.enabled ? profile.model : null, deadlineAt: new Date(request.deadlineAt), status: 'ADMITTED',
           dispatchGeneration: authority.generation, createdAt: now,
-          ...(request.routingRequirements ? { routingSnapshot: { version: 1, group: profile.routingGroup,
-            reason: profile.routingReason, policyVersion: profile.routingPolicyVersion, profileVersion: profile.profileVersion,
-            qualificationVersion: profile.qualificationVersion, bucketId: profile.quotaBucketId,
-            bucketGeneration: bucket!.generation, skippedCandidates,
-            ...(request.routingQualificationV1 ? { qualificationRunId: request.routingQualificationV1.runId } : {}) } } : {}),
+          ...(routingSnapshot ? { routingSnapshot } : {}),
         } });
       });
       return { created: true, request: created };
@@ -915,6 +1198,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
   private async dispatch(row: any, request: AiCapabilityRequest, profile: ProviderProfile, prepared: PreparedProviderRequest,
     authority: Authority, deadlineAt: number, signal?: AbortSignal): Promise<AiRequestView> {
+    if (profile.provider === 'openrouter') return this.dispatchOpenRouter(row, request, profile, prepared, authority, deadlineAt, signal);
     const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
     if (providerDeadlineAt <= this.now()) return this.finishWithoutDispatch(row, 'FAILED', 'EXPIRED');
     try { this.qualificationBudget?.reserve(request, 'COUNT_TOKENS', undefined, this.now()); }
@@ -1040,7 +1324,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       extracted = this.registry.extract(request, profile, prepared, generated.body);
       const encoded = JSON.stringify(extracted.result);
       if (!encoded || Buffer.byteLength(encoded, 'utf8') > AI_REQUEST_MAX_BYTES) throw new AiProviderInputError();
-      const actual = actualMicros(profile, extracted.usage);
+      const actual = extracted.actualUsdMicros ?? actualMicros(profile, extracted.usage);
       if (actual > budget.amount) {
         const safeTrace = safeTraceId(request.provenance.traceId);
         const elapsed = Math.min(3_600_000, Math.max(0, Math.floor(this.now() - generationStartedAt)));
@@ -1085,6 +1369,185 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const rejected = error instanceof GeminiProviderError && error.providerStatus !== undefined
         && error.providerStatus >= 400 && error.providerStatus < 500 && ![408, 499].includes(error.providerStatus);
       return this.finishWithoutDispatch(row, rejected ? 'FAILED' : 'UNKNOWN', errorReason(error));
+    }
+  }
+
+  private async assertOpenRouterAccountHealthy(accountAlias: string): Promise<void> {
+    let anomaly;
+    try {
+      anomaly = await this.prisma.aiProviderAttempt.findFirst({ where: {
+        quotaPool: createHash('sha256').update(accountAlias.toLowerCase()).digest('hex'), request: { provider: 'openrouter' },
+        OR: [{ observedUsdMicros: { gt: 0n } }, { outcome: 'OPENROUTER_COST_MALFORMED_UNRECONCILED' },
+          { dispatchState: { in: ['DISPATCHING', 'UNKNOWN'] } }],
+      }, select: { id: true } });
+    } catch { throw new AiCapabilityError('UNAVAILABLE'); }
+    if (anomaly) throw new AiCapabilityError('FORBIDDEN');
+  }
+
+  private async dispatchOpenRouter(row: any, request: AiCapabilityRequest, profile: ProviderProfile, prepared: PreparedProviderRequest,
+    authority: Authority, deadlineAt: number, signal?: AbortSignal): Promise<AiRequestView> {
+    const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
+    const limits = profile.openRouterLimits;
+    const inputEstimate = prepared.inputEstimateTokens;
+    const maxDecisionInput = this.qualificationRuntime?.manifest.maxDecisionInputTokens ?? this.qualificationBudget?.limits.maxDecisionInputTokens;
+    if (!limits || !inputEstimate || inputEstimate > profile.maxInputTokens || inputEstimate > (maxDecisionInput ?? Number.MAX_SAFE_INTEGER)
+      || prepared.maxOutputTokens > profile.maxOutputTokens || providerDeadlineAt <= this.now()) {
+      return this.finishWithoutDispatch(row, 'FAILED', providerDeadlineAt <= this.now() ? 'EXPIRED' : 'POLICY_DENIED');
+    }
+    try { await this.assertOpenRouterAccountHealthy(profile.accountAlias!); }
+    catch (error) { return this.finishWithoutDispatch(row, 'FAILED', error instanceof AiCapabilityError && error.code === 'FORBIDDEN' ? 'POLICY_DENIED' : 'UNAVAILABLE'); }
+    try { this.qualificationBudget?.reserve(request, 'GENERATE', { inputTokens: inputEstimate,
+      outputTokens: prepared.maxOutputTokens, usdMicros: 0 }, this.now(), 'openrouter'); }
+    catch (error) {
+      if (error instanceof QualificationCallLimitError) return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
+      throw error;
+    }
+    let attempt: any;
+    try { attempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), {
+      reservedInputTokens: inputEstimate, reservedOutputTokens: prepared.maxOutputTokens,
+    }); } catch (error) {
+      this.qualificationBudget?.release(request, 'GENERATE', 'openrouter');
+      throw error;
+    }
+    let budget: BudgetReservation;
+    try { budget = await this.reserveBudget(row, attempt, profile, request, authority.generation, inputEstimate, prepared.maxOutputTokens); }
+    catch (error) {
+      this.qualificationBudget?.release(request, 'GENERATE', 'openrouter');
+      await this.updateAttempt(row, attempt, authority.generation, 'NOT_SENT', { outcome: 'BUDGET_UNAVAILABLE' }, false);
+      return this.finishWithoutDispatch(row, 'FAILED', error instanceof BudgetLimitError ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
+    }
+    const accountPool = createHash('sha256').update(profile.accountAlias!.toLowerCase()).digest('hex');
+    const now = this.now();
+    const minuteWindow = Math.floor(now / 60_000);
+    let quota;
+    try {
+      quota = await this.openRouterQuota.reserveCall({ attemptId: attempt.attemptId, accountAlias: profile.accountAlias!,
+        rpm: limits.rpm, rpd: limits.dailyWindow.limit, nowMs: now, window: limits.dailyWindow, recover: async () => {
+          if (now < limits.dailyWindow.startMs || now >= limits.dailyWindow.endMs) return null;
+          const rows = await this.prisma.aiProviderAttempt.findMany({ where: { quotaPool: accountPool, phase: 'GENERATE',
+            dispatchState: { in: ['RESERVED', 'DISPATCHING', 'UNKNOWN', 'SETTLED'] },
+            createdAt: { gte: new Date(limits.dailyWindow.startMs), lt: new Date(now) }, request: { provider: 'openrouter' } },
+            select: { attemptId: true, quotaMinuteWindow: true } });
+          return { minuteRequests: rows.filter(item => item.quotaMinuteWindow === BigInt(minuteWindow)).length,
+            dayRequests: limits.dailyWindow.baselineRequests + rows.length, attemptIds: rows.map(item => item.attemptId) };
+        } });
+    } catch { quota = { reserved: false as const, reason: 'UNAVAILABLE' as const }; }
+    if (!quota.reserved) {
+      this.qualificationBudget?.release(request, 'GENERATE', 'openrouter');
+      await this.releaseBudget(row, attempt, authority.generation, budget);
+      await this.updateAttempt(row, attempt, authority.generation, 'NOT_SENT', { reservedUsdMicros: 0n,
+        reservationId: null, outcome: quota.reason === 'UNAVAILABLE' ? 'OPENROUTER_QUOTA_UNKNOWN' : quota.reason }, false);
+      return this.finishWithoutDispatch(row, 'FAILED', quota.reason === 'RPD_EXCEEDED' || quota.reason === 'RPM_EXCEEDED'
+        ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
+    }
+    try {
+      await this.updateAttempt(row, attempt, authority.generation, 'RESERVED', { reservationId: attempt.attemptId,
+        quotaPool: accountPool, quotaMinuteWindow: BigInt(quota.minuteWindow), outcome: `OPENROUTER_WINDOW=${quota.windowId}` }, false);
+    } catch {
+      this.qualificationBudget?.release(request, 'GENERATE', 'openrouter');
+      await this.releaseBudget(row, attempt, authority.generation, budget);
+      return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
+    }
+    let generated: { body: unknown; responseHash: string } | undefined;
+    let started = false;
+    let responseReceived = false;
+    const startedAt = this.now();
+    try {
+      generated = await this.openRouterTransport.generate(profile, prepared.generationBody, providerDeadlineAt, signal, async () => {
+        this.qualificationBudget?.assertReserved(request, 'GENERATE', 'openrouter');
+        await this.assertOpenRouterAccountHealthy(profile.accountAlias!);
+        await this.markDispatched(row, attempt, authority.generation);
+        started = true;
+      });
+      responseReceived = true;
+      const extracted = this.openRouterAdapter.extract(request, profile, prepared, generated.body);
+      const costStatus = extracted.reportedCostStatus ?? (extracted.actualUsdMicros === undefined ? 'MISSING' : 'REPORTED');
+      const actual = extracted.actualUsdMicros ?? 0n;
+      const costAnomaly = costStatus === 'MALFORMED' || actual > 0n;
+      if (costAnomaly) this.qualificationBudget?.markOpenRouterCostAnomaly();
+      const overEstimate = extracted.usage.inputTokens > inputEstimate;
+      await this.settleBudget(row, attempt, authority.generation, budget, actual,
+        { ...extracted, reportedCostStatus: costStatus }, generated.responseHash);
+      this.qualificationBudget?.settle(request, 'GENERATE', { ...extracted.usage, usdMicros: Number(actual) }, 'openrouter');
+      if (costAnomaly) return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
+      if (overEstimate) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
+      const expiresAt = new Date(this.now() + RESULT_TTL_MS);
+      await this.writeRequestResult(row.id, authority.generation, 'SETTLED', { payload: extracted.result, usage: extracted.usage }, expiresAt);
+      const fresh = await this.findRequest(row.callerService, row.requestId);
+      return this.toView(fresh ?? { ...row, status: 'UNKNOWN', result: { reason: 'UNKNOWN_OUTCOME' }, attempts: [] });
+    } catch (error) {
+      const providerError = error instanceof OpenRouterProviderError ? error : undefined;
+      const knownUsage = providerError?.usage;
+      if (started && generated && responseReceived && providerError && knownUsage) {
+        if (providerError.malformedDetail) {
+          console.warn('[AiCapabilityService] OpenRouter malformed response', {
+            requestId: row.requestId, detail: providerError.malformedDetail,
+          });
+        }
+        const costStatus = providerError.reportedCostStatus;
+        const actual = providerError.actualUsdMicros ?? 0n;
+        const costAnomaly = costStatus === 'MALFORMED' || actual > 0n;
+        if (costAnomaly) this.qualificationBudget?.markOpenRouterCostAnomaly();
+        const extracted = { result: {}, usage: knownUsage, responseHash: generated.responseHash,
+          actualUsdMicros: actual, reportedCostStatus: costStatus };
+        await this.settleBudget(row, attempt, authority.generation, budget, actual, extracted, generated.responseHash);
+        this.qualificationBudget?.settle(request, 'GENERATE', { ...knownUsage, usdMicros: Number(actual) }, 'openrouter');
+        return this.finishWithoutDispatch(row, 'FAILED', errorReason(error));
+      }
+      const explicitHttpFailure = started && providerError !== undefined && providerError.category !== 'RESPONSE_TOO_LARGE'
+        && (providerError.providerStatus !== undefined || responseReceived && providerError.category === 'MALFORMED_RESPONSE');
+      if (explicitHttpFailure) {
+        if (providerError.malformedDetail) {
+          console.warn('[AiCapabilityService] OpenRouter malformed response', {
+            requestId: row.requestId, detail: providerError.malformedDetail,
+          });
+        }
+        const actual = providerError.actualUsdMicros ?? 0n;
+        const costAnomaly = providerError.reportedCostStatus === 'MALFORMED' || actual > 0n;
+        if (costAnomaly) {
+          this.qualificationBudget?.markOpenRouterCostAnomaly();
+          try {
+            await this.settleBudget(row, attempt, authority.generation, budget, actual, {
+              result: {}, usage: { inputTokens: 0, outputTokens: 0 }, responseHash: generated?.responseHash ?? '',
+              actualUsdMicros: actual, reportedCostStatus: providerError.reportedCostStatus,
+              providerRequestId: providerError.providerRequestId,
+            }, generated?.responseHash ?? '');
+            this.qualificationBudget?.settle(request, 'GENERATE', { inputTokens: 0, outputTokens: 0, usdMicros: Number(actual) }, 'openrouter');
+            return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
+          } catch { /* Fall through to UNKNOWN when settlement fails. */ }
+        } else {
+          try {
+            await this.releaseBudget(row, attempt, authority.generation, budget);
+            await this.updateAttempt(row, attempt, authority.generation, 'SETTLED', {
+              observedInputTokens: 0,
+              observedOutputTokens: 0,
+              observedUsdMicros: 0n,
+              settledAt: new Date(this.now()),
+              ...(generated?.responseHash ? { responseHash: generated.responseHash } : {}),
+              ...(providerError.providerRequestId ? { providerRequestId: providerError.providerRequestId } : {}),
+              outcome: `GENERATE_OPENROUTER_${providerError.category}_HTTP_${providerError.providerStatus ?? 'NONE'}`
+                + `|ORIGIN=${providerError.errorOrigin}|CERTAINTY=${providerError.dispatchCertainty}`,
+            }, false);
+            this.qualificationBudget?.settle(request, 'GENERATE', { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, 'openrouter');
+            return this.finishWithoutDispatch(row, 'FAILED', errorReason(error));
+          } catch { /* Fall through to UNKNOWN when release or attempt settlement fails. */ }
+        }
+      }
+      const failedBeforeDispatch = !started || error instanceof OpenRouterProviderError && error.dispatchCertainty === 'NOT_SENT';
+      if (failedBeforeDispatch) {
+        this.qualificationBudget?.release(request, 'GENERATE', 'openrouter');
+        await this.releaseBudget(row, attempt, authority.generation, budget);
+        await this.updateAttempt(row, attempt, authority.generation, 'NOT_SENT', { reservationId: null, reservedUsdMicros: 0n,
+          outcome: error instanceof OpenRouterProviderError ? `OPENROUTER_${error.category}_NOT_SENT` : 'OPENROUTER_LOCAL_FAILURE' }, false);
+        return this.finishWithoutDispatch(row, 'FAILED', errorReason(error));
+      }
+      const certainty = error instanceof OpenRouterProviderError ? error.dispatchCertainty : 'UNKNOWN';
+      await this.updateAttempt(row, attempt, authority.generation, certainty === 'SENT' ? 'UNKNOWN' : 'UNKNOWN', {
+        outcome: `GENERATE_OPENROUTER_${error instanceof OpenRouterProviderError ? error.category : 'UNKNOWN'}_HTTP_${error instanceof OpenRouterProviderError ? error.providerStatus ?? 'NONE' : 'NONE'}`
+          + `|ORIGIN=${error instanceof OpenRouterProviderError ? error.errorOrigin : 'UNKNOWN'}|CERTAINTY=${certainty}`,
+        ...(error instanceof OpenRouterProviderError && error.providerRequestId ? { providerRequestId: error.providerRequestId } : {}),
+      }, false);
+      return this.finishWithoutDispatch(row, 'UNKNOWN', errorReason(error));
     }
   }
 
@@ -1169,7 +1632,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       }
     }
     const state: CapacityState = checked.length && checked.every((candidate) => candidate.state === 'PROJECT_QUOTA_EXCEEDED')
-      ? 'PROJECT_QUOTA_EXCEEDED' : 'PROJECT_UNAVAILABLE';
+      ? 'PROJECT_QUOTA_EXCEEDED' : checked.length && checked.every(candidate => ['PROJECT_PROVIDER_HOLD', 'PROJECT_QUOTA_EXCEEDED'].includes(candidate.state))
+        ? 'PROJECT_PROVIDER_HOLD' : 'PROJECT_UNAVAILABLE';
     return { profile: first, state, candidates: checked };
   }
 
@@ -1203,10 +1667,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       }
       const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
       const entry = checkpoint.pools[pool];
-      if (profile.routingGroup && (!entry || entry.pacificDay !== window.pacificDay || entry.source === 'HOLD')) {
+      if (profile.routingGroup && (!entry || entry.pacificDay !== window.pacificDay)) {
         return 'PROJECT_UNAVAILABLE';
       }
-      if (entry?.pacificDay === window.pacificDay && entry.source === 'HOLD') return 'PROJECT_UNAVAILABLE';
+      if (entry?.pacificDay === window.pacificDay && entry.source === 'HOLD') return 'PROJECT_PROVIDER_HOLD';
 
       const quota: GeminiQuotaCapacityResult = await this.quota.inspectCapacity({ projectId: profile.projectId,
         quotaBucketId: profile.quotaBucketId,
@@ -1490,7 +1954,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const updated = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'DISPATCHING' }, data: {
         dispatchState: 'SETTLED', observedInputTokens: extracted.usage.inputTokens, observedOutputTokens: extracted.usage.outputTokens,
         observedUsdMicros: actual, responseHash, providerRequestId: extracted.providerRequestId ?? null,
-        outcome: 'SETTLED', settledAt: new Date(this.now()),
+        outcome: extracted.reportedCostStatus === 'MISSING' && row.provider === 'openrouter'
+          ? 'OPENROUTER_COST_MISSING_FREE_ZERO_UNRECONCILED'
+          : extracted.reportedCostStatus === 'MALFORMED' && row.provider === 'openrouter'
+            ? 'OPENROUTER_COST_MALFORMED_UNRECONCILED'
+            : extracted.reportedCostStatus === 'REPORTED' && row.provider === 'openrouter' && actual > 0n
+              ? 'OPENROUTER_COST_POSITIVE_FREE_ONLY_VIOLATION' : 'SETTLED', settledAt: new Date(this.now()),
       } });
       if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
     });

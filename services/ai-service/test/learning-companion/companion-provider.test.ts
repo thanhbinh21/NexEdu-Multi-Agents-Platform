@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COMPANION_BOUNDS, companionGenerationResultSchema, companionReadDecisionInputV1Schema, type AiCapabilityRequest } from '@lms/types';
 import { AiCapabilityError } from '../../src/capabilities/ai-capability.service.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
+import { deriveFallbackCapabilityRequestId } from '../../src/infrastructure/llm/inference-fallback.js';
 import { AiCompanionProvider, companionAdvancedRequestArgsSchema, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
 import { deriveAgentRoutingRequirements, resolveAgentRouting } from '../../src/agent-core/policies/ai-policy.js';
 import { normalizeCompanionReadProviderAnswer } from '../../src/agent-core/tools/capability-definitions.js';
@@ -50,6 +51,46 @@ describe('Companion Gemini tool routing', () => {
       resource: { id: turnId }, provenance: { source: 'SYSTEM', turnId, conversationId: turnId } });
     expect(built.request.provenance.actorId).toBeUndefined();
     expect(submitCapability).not.toHaveBeenCalled();
+  });
+
+  it('binds an OpenRouter Companion request to the exact persisted backup grant and independent branch ID', async () => {
+    const backupConsentProfile = { profileVersion: `openrouter-dev@${'c'.repeat(32)}`,
+      termsVersion: 'or-terms-v1', disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' };
+    const provider = new AiCompanionProvider({
+      getCapabilityProfile: async () => ({ enabled: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }),
+      getBackupConsentProfile: async () => backupConsentProfile,
+    } as any);
+    const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
+    const requestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
+    const context = { actorId: 'learner-1', conversationId: turnId, turnId, requestId, turnRevision: 2,
+      provider: 'openrouter' as const, backupConsent: { accepted: true as const,
+        profileVersion: backupConsentProfile.profileVersion, termsVersion: backupConsentProfile.termsVersion } };
+
+    const built = await provider.buildCapabilityRequest(request.input as any, new AbortController().signal, undefined, context);
+
+    expect(built.request).toMatchObject({ requestId, dataPolicy: 'GENERAL',
+      consent: { profileVersion: backupConsentProfile.profileVersion, termsVersion: backupConsentProfile.termsVersion, accepted: true },
+      backupConsent: context.backupConsent, resource: { id: turnId, revision: 2 } });
+  });
+
+  it('keeps the manifest-canonical ID for explicitly marked qualification-only OpenRouter requests', async () => {
+    const backupConsentProfile = { profileVersion: `openrouter-dev@${'e'.repeat(32)}`,
+      termsVersion: 'or-terms-v1', disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' };
+    const provider = new AiCompanionProvider({
+      getCapabilityProfile: async () => ({ enabled: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }),
+      getBackupConsentProfile: async () => backupConsentProfile,
+    } as any);
+    const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
+    const context = { actorId: 'learner-1', conversationId: turnId, turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 2,
+      provider: 'openrouter' as const, qualificationOnly: true as const,
+      backupConsent: { accepted: true as const, profileVersion: backupConsentProfile.profileVersion,
+        termsVersion: backupConsentProfile.termsVersion } };
+
+    const built = await provider.buildCapabilityRequest(request.input as any, new AbortController().signal, undefined, context);
+
+    expect(built.request.requestId).toBe(context.requestId);
+    expect(built.request.backupConsent).toEqual(context.backupConsent);
   });
   it('attaches only the server run id for an allowlisted verified actor', async () => {
     vi.stubEnv('NODE_ENV', 'development');
@@ -337,7 +378,7 @@ describe('Companion Gemini tool routing', () => {
     await provider.assertAvailableForNewWork('operator-decision');
 
     expect(capabilities.assertCapabilityAvailable.mock.calls).toEqual([
-      ['companion-text', ['ai:companion:use']], ['operator-decision', ['ai:operator:use']],
+      ['companion-text', ['ai:companion:use'], undefined], ['operator-decision', ['ai:operator:use'], undefined],
     ]);
   });
 
@@ -542,6 +583,19 @@ describe('Companion Gemini tool routing', () => {
     expect(result.actionDecision).toEqual({ kind: 'READ', calls });
     expect(companionGenerationResultSchema.safeParse(result).success).toBe(true);
     expect(capabilities.submitCapability).toHaveBeenCalledOnce();
+  });
+
+  it('reads a settled backup read decision by its original request ID', async () => {
+    const requestId = '11111111-1111-4111-8111-111111111111';
+    const decision = { kind: 'STOP', reason: 'INSUFFICIENT_EVIDENCE' };
+    const capabilities = { getCapabilityRequest: vi.fn(async () => ({ status: 'SETTLED',
+      usage: { inputTokens: 12, outputTokens: 6 }, result: { decision, model: 'fixture-openrouter' } })) };
+
+    const result = await new AiCompanionProvider(capabilities as any).lookupBackupReadRequest(requestId);
+
+    expect(capabilities.getCapabilityRequest).toHaveBeenCalledWith('ai-service', 'companion-text', requestId, ['ai:companion:use']);
+    expect(result).toEqual({ state: 'SETTLED', result: { decision, usage: { inputTokens: 12, outputTokens: 6 },
+      dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' } } });
   });
 
   it('records bounded routing requirements and returns REQUEST_ADVANCED as a strict control result', async () => {
@@ -871,6 +925,7 @@ describe('Companion Gemini tool routing', () => {
 
     expect(sysText).toContain('When passages are empty');
     expect(sysText).toContain('follow-ups that reference prior turns in messages');
+    expect(sysText).toContain('ordinal, demonstrative, or continuation follow-ups');
     expect(sysText).toContain('groundingStatus "GENERAL"');
     expect(sysText).toContain('do not invent Skills or Roadmaps');
   });

@@ -10,6 +10,7 @@ import { serviceBodyHash } from '@lms/nestjs-common';
 import { personalCommandHash, personalFingerprint, PersonalRoadmapError } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-command.js';
 import { prepareSkillsCreate } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.js';
 import { fixtureCatalog, syntheticConsent, technicalPolicy } from '../learning-operator/fixtures.js';
+import { loadAgentOwnerPolicy } from '../../src/modules/agent-owner/policies/agent-owner.policy.js';
 
 const actorId = 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a23';
 const traceId = 'trace-owner-context';
@@ -21,6 +22,15 @@ const context: ResolvedCompanionContext = {
 };
 
 describe('Owner composed-child cancellation', () => {
+  it('fails startup when the explicit CREATE grant has an unbounded window', () => {
+    const grant = { actorId, taskId: '11111111-1111-4111-8111-111111111111',
+      operationId: '22222222-2222-4222-8222-222222222222', commandId: '33333333-3333-4333-8333-333333333333',
+      proposalRevision: 1, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64),
+      startsAt: '2026-11-18T06:00:00.000Z', expiresAt: '2026-11-19T06:00:00.000Z' };
+    expect(() => loadAgentOwnerPolicy({ NODE_ENV: 'development', NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON: JSON.stringify(grant) }))
+      .toThrow('INVALID_AGENT_OWNER_CREATE_GRANT');
+  });
+
   it('reads only the exact actor-owned hashed cancellation receipt without incrementing its epoch', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const requestId = '44444444-4444-4444-8444-444444444444';
@@ -180,7 +190,8 @@ describe('Learning Operator MVP admission', () => {
 });
 
 describe('AgentOwnerService synthetic lifecycle', () => {
-  it.each([true, false])('prepares safely and gates native confirmation/execution on Apply (%s)', async allowApply => {
+  it.each(['enabled', 'disabled', 'exact CREATE grant'] as const)('prepares safely and gates native confirmation/execution (%s)', async mode => {
+    const allowApply = mode !== 'disabled';
     const taskId = '11111111-1111-4111-8111-111111111111';
     const admissionRequestId = '22222222-2222-4222-8222-222222222222';
     const proposalOperationId = '33333333-3333-4333-8333-333333333333';
@@ -231,6 +242,7 @@ describe('AgentOwnerService synthetic lifecycle', () => {
     const planId = '55555555-5555-4555-8555-555555555555';
     const owner = {
       prepareSkillsCreate: vi.fn(async () => draft),
+      assertUniqueActiveTitle: vi.fn(async () => undefined),
       createSkillsWithBoundary: vi.fn(async (actor: string, recipe: any, boundary: any) => {
         await boundary.authorize(tx, draft);
         state.effects++;
@@ -246,7 +258,8 @@ describe('AgentOwnerService synthetic lifecycle', () => {
         status: state.plan.status, planRevision: state.plan.revision, sourceRoadmapId: state.plan.sourceRoadmapId,
         document: state.plan.document, learningState: state.plan.learningState, progressRevision: 0 })),
     };
-    const service = new AgentOwnerService(prisma, owner as never, { ...technicalPolicy([ownerId]), allowApply },
+    const policy: ConstructorParameters<typeof AgentOwnerService>[2] = { ...technicalPolicy([ownerId]), allowApply };
+    const service = new AgentOwnerService(prisma, owner as never, policy,
       vi.fn(async () => undefined), undefined, async () => profile as any);
     const intent = (requestId: string, purpose: string, path: string, body: any) => ({ actorId: ownerId, taskId, requestId,
       purpose, method: 'POST', path, body, bodyHash: serviceBodyHash(body) } as any);
@@ -290,7 +303,19 @@ describe('AgentOwnerService synthetic lifecycle', () => {
       expect(state.permits).toHaveLength(0); expect(state.effects).toBe(0);
       return;
     }
-    await service.confirm(confirmIntent, confirmation);
+    if (mode === 'exact CREATE grant') {
+      policy.createGrant = { actorId: ownerId, taskId, operationId: proposal.operationId, commandId,
+        proposalRevision: 1, recipeHash: proposal.recipeHash, effectiveHash: 'f'.repeat(64),
+        startsAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 120_000).toISOString() };
+      await expect(service.confirm(confirmIntent, confirmation)).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+      expect(state.commands[0].state).toBe('PREPARED');
+      policy.createGrant.effectiveHash = proposal.effectiveHash;
+      owner.assertUniqueActiveTitle.mockRejectedValueOnce(new PersonalRoadmapError('TITLE_CONFLICT', 409, 'Tên đã được dùng.'));
+      await expect(service.confirm(confirmIntent, confirmation)).rejects.toMatchObject({ code: 'TITLE_CONFLICT' });
+      expect(state.commands[0].state).toBe('PREPARED');
+    }
+    const confirmed = await service.confirm(confirmIntent, confirmation);
+    if (policy.createGrant) expect(confirmed.expiresAt).toBe(policy.createGrant.expiresAt);
     await expect(service.confirm(confirmIntent, confirmation)).resolves.toMatchObject({ replayed: true });
 
     const writerPermit = await service.activateWriter({ traceId }, permitRequest);
@@ -305,6 +330,13 @@ describe('AgentOwnerService synthetic lifecycle', () => {
 
     const executeRequest = { ...command, writerPermit: { taskId, writerGeneration: writerPermit.writerGeneration,
       leaseToken: writerPermit.leaseToken, permitId: writerPermit.permitId, expiresAt: writerPermit.expiresAt } };
+    if (policy.createGrant) {
+      const originalExpiry = policy.createGrant.expiresAt;
+      policy.createGrant.expiresAt = new Date(Date.now() - 1).toISOString();
+      await expect(service.execute({ traceId }, executeRequest)).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+      expect(state.effects).toBe(0);
+      policy.createGrant.expiresAt = originalExpiry;
+    }
     const first = await service.execute({ traceId }, executeRequest);
     const replay = await service.execute({ traceId }, executeRequest);
 

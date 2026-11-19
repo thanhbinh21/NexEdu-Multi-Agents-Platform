@@ -32,7 +32,7 @@ export class AgentJobOutboxService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    if (isAiQualificationRuntime()) return;
+    if (isAiQualificationRuntime() || process.env.NEXEDU_AGENT_BROWSER_LIVE_JSON !== undefined) return;
     const role = resolveAiProcessRole();
     if (!canDispatchAiJobs(role) && !canConsumeAiJobs(role)) return;
     if (!process.env.KAFKA_BROKER) throw new Error('AI_AGENT_OUTBOX_KAFKA_REQUIRED');

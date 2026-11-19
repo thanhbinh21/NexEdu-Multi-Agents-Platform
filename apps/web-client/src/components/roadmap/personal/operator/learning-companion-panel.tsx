@@ -4,10 +4,12 @@ import { CompanionContextPicker, formatContextScope } from './companion-context-
 import { CompanionMarkdown } from './companion-markdown';
 import type { CompanionActionDecision, CompanionContextRef, CompanionContextResolution, PersonalRoadmapView, PersonalRoadmapPreview, PersonalRoadmapListResult, ResolvedCompanionContext, RoadmapCatalogSnapshot, StartOperatorTaskInput } from '@lms/types';
 import { CompanionPracticeCard } from './companion-practice-card';
+import { InferenceRecoveryStatus } from './inference-recovery-status';
+import { agentBackupConsent, agentConsentVersion } from './learning-operator-state';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -35,6 +37,7 @@ import {
   companionAttachmentViewSchema,
   initCompanionAttachmentResponseSchema,
   companionTurnViewSchema,
+  operatorTaskListSchema,
   type CompanionCapabilities,
   type CompanionConversationList,
   type CompanionConversationSummary,
@@ -63,7 +66,10 @@ import { isRetryableImageTurnResponse, ownsActiveImageSend, shouldRevokeLateAllo
 import { clearPendingImageTurn, readCompanionSessionHint, serializeCompanionSessionHint, type PendingImageTurn } from './companion-session-hint';
 import { canClearClonePreviewMarker, canRestoreCloneProposalCommand, claimCloneProposalLookup, classifyCloneFailure, classifyCloneProposalLookup, cloneFlowFromPendingAction, cloneProposalResolution, cloneReadbackMatches, companionClonePersistenceMessage, conversationAfterCloneCancellation, hasActiveCompanionClone, isCompanionAssent, isSafeCloneProposalAbsence, markCloneLookupOnly, parseCloneProposalView, readCompanionCloneFlows, restoreCloneProposalPreview, serializeCompanionCloneFlows, shouldIgnoreCloneProposalView, type CloneProposalLookup, type CompanionCloneFlow, type CompanionClonePending } from './companion-clone-state';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from '../personal-client';
-import { canRebindExistingRoadmapAction, operatorConfirmationBody, canConfirmOperatorTask, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandRejectionMessage, type OperatorCapabilities, isOperatorTaskId, isOperatorAuthContextChanged } from './learning-operator-state';
+import { canRebindExistingRoadmapAction, findOperatorTaskHandoff, operatorConfirmationBody, canConfirmOperatorTask, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandRejectionMessage, type OperatorCapabilities, isOperatorTaskId, isOperatorAuthContextChanged } from './learning-operator-state';
+import { useAgentWorkspaceDraft, type WorkspaceDraftContent } from './use-agent-workspace-draft';
+import { AgentWorkspaceDraftStatus } from './agent-workspace-draft-status';
+import { AgentWorkspaceNavigation } from './agent-workspace-navigation';
 
 const base = '/api/learning-companion';
 const cloneCopy = {
@@ -92,6 +98,97 @@ const cloneCopy = {
   resultUnknown: 'Ch\u01b0a x\u00e1c minh \u0111\u01b0\u1ee3c k\u1ebft qu\u1ea3 sao ch\u00e9p. H\u00e3y ki\u1ec3m tra l\u1ea1i c\u00f9ng y\u00eau c\u1ea7u; h\u1ec7 th\u1ed1ng gi\u1eef nguy\u00ean m\u00e3 l\u1ec7nh.',
   publicRoadmap: 'L\u1ed9 tr\u00ecnh c\u00f4ng khai',
 };
+
+function CompanionRoadmapHandoff({ actorId, catalog, flushCompanion }: { actorId: string | null; catalog?: RoadmapCatalogSnapshot | null;
+  flushCompanion: () => Promise<boolean> }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [goal, setGoal] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [replaceExisting, setReplaceExisting] = useState(false);
+  const [error, setError] = useState('');
+  const [taskIndex, setTaskIndex] = useState<{ activeTaskId?: string; recoveryTaskId?: string; failed?: boolean } | null>(null);
+  const handoffDraft = useAgentWorkspaceDraft('OPERATOR', actorId, () => undefined);
+  const sources = (catalog?.dataset.roadmaps ?? []).filter(roadmap => roadmap.kind === 'SKILL_BASED'
+    && (roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED'));
+  const existing = handoffDraft.view?.content?.mode === 'OPERATOR' ? handoffDraft.view.content : null;
+  const hasExisting = !!existing && !!(existing.text.trim() || existing.selectedSkillRoadmapIds?.length || existing.proposalEdit);
+  const taskPending = Boolean(existing?.pendingSubmit || taskIndex?.activeTaskId);
+  const recoveryTaskId = taskIndex?.activeTaskId ?? taskIndex?.recoveryTaskId ?? existing?.taskId;
+
+  useEffect(() => {
+    if (!open || !actorId) return;
+    const controller = new AbortController();
+    void findOperatorTaskHandoff(async cursor => {
+      const query = cursor ? `?active=true&cursor=${encodeURIComponent(cursor)}` : '?active=true';
+      const result = await personalApi<unknown>(`/api/learning-operator/tasks${query}`, { signal: controller.signal }, actorId);
+      const parsed = result.success ? operatorTaskListSchema.safeParse(result.data) : null;
+      if (!parsed?.success) throw new Error('Unable to verify active tasks');
+      return parsed.data;
+    }).then(task => {
+      if (!controller.signal.aborted) setTaskIndex(task);
+    }).catch(() => {
+      if (!controller.signal.aborted) setTaskIndex({ failed: true });
+    });
+    return () => controller.abort();
+  }, [actorId, open]);
+
+  async function handoff() {
+    if (!goal.trim() || !actorId || !handoffDraft.loaded || !taskIndex || taskIndex.failed || taskPending || hasExisting && !replaceExisting) return;
+    if (!await flushCompanion()) return;
+    const content: Extract<WorkspaceDraftContent, { mode: 'OPERATOR' }> = {
+      mode: 'OPERATOR', text: goal.trim(), ...(selectedIds.length ? { selectedSkillRoadmapIds: selectedIds } : {}),
+    };
+    const saved = await handoffDraft.save(content);
+    if (!saved) { setError(handoffDraft.status === 'conflict'
+      ? 'Bản nháp Lập lộ trình đã thay đổi ở cửa sổ khác. Tải lại rồi kiểm tra trước khi chuyển.'
+      : 'Chưa lưu được bản nháp chuyển chế độ. Hãy thử lại.'); return; }
+    setError(''); setOpen(false);
+    router.push('/my-roadmaps/operator?mode=OPERATOR');
+  }
+
+  return <div className="flex justify-end px-3 pb-2 sm:px-4">
+    <Button type="button" variant="outline" size="sm" disabled={!actorId || !catalog} onClick={() => { setTaskIndex(null); setOpen(true); }}>
+      Chuyển mục tiêu sang Lập lộ trình
+    </Button>
+    <Dialog open={open} onOpenChange={setOpen} aria-labelledby="agent-handoff-title" aria-describedby="agent-handoff-description">
+      <DialogContent className="max-h-[85dvh] max-w-xl overflow-y-auto">
+        <DialogTitle id="agent-handoff-title">Kiểm tra thông tin chuyển sang Lập lộ trình</DialogTitle>
+        <DialogDescription id="agent-handoff-description">Chỉ mục tiêu và Skill công khai bạn chọn sẽ được chuyển. Hội thoại và ngữ cảnh hiện tại không được sao chép.</DialogDescription>
+        <label htmlFor="agent-handoff-goal" className="mt-3 grid gap-2 text-sm font-medium">Mục tiêu học tập
+          <Textarea id="agent-handoff-goal" value={goal} maxLength={4000} onChange={event => setGoal(event.target.value)} rows={4} />
+        </label>
+        <fieldset className="grid gap-2 rounded-xl border p-3">
+          <legend className="px-1 text-sm font-medium">Skill công khai muốn tham khảo (tùy chọn, tối đa 3)</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {sources.map(source => <label key={source.id} className="flex min-w-0 items-start gap-2 rounded-lg border p-2 text-sm">
+              <input type="checkbox" checked={selectedIds.includes(source.id)} disabled={!selectedIds.includes(source.id) && selectedIds.length >= 3}
+                onChange={event => setSelectedIds(current => event.target.checked ? [...current, source.id] : current.filter(id => id !== source.id))} />
+              <span className="min-w-0"><span className="block font-medium">{source.title}</span><span className="block truncate text-xs text-muted-foreground">{source.id}</span></span>
+            </label>)}
+          </div>
+        </fieldset>
+        {!handoffDraft.loaded && <p role="status">Đang kiểm tra bản nháp Lập lộ trình…</p>}
+        {taskPending && <p role="alert" className="text-sm text-destructive">Đang có yêu cầu cần tiếp tục hoặc đối soát. Hãy mở Lập lộ trình để xem yêu cầu đó trước khi chuyển nội dung mới.</p>}
+        {!taskIndex && <p role="status">Đang kiểm tra yêu cầu đang có…</p>}
+        {taskIndex?.failed && <p role="alert">Chưa kiểm tra được yêu cầu đang có. Đóng rồi mở lại để thử lại.</p>}
+        {(taskPending || recoveryTaskId) && <Link className="text-sm text-primary underline" target="_blank" rel="noopener noreferrer"
+          href={`/my-roadmaps/operator?view=tasks${recoveryTaskId ? `&task=${encodeURIComponent(recoveryTaskId)}` : ''}`}>
+          {taskPending ? 'Tiếp tục yêu cầu đang có' : 'Mở yêu cầu trước để kiểm tra trạng thái'}</Link>}
+        {hasExisting && !taskPending && <label className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+          <input type="checkbox" checked={replaceExisting} onChange={event => setReplaceExisting(event.target.checked)} />
+          <span>Thay thế bản nháp Lập lộ trình hiện có bằng nội dung vừa kiểm tra.</span>
+        </label>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => setOpen(false)}>Quay lại hội thoại</Button>
+          <Button type="button" disabled={!goal.trim() || !handoffDraft.loaded || !taskIndex || taskIndex.failed || taskPending || hasExisting && !replaceExisting || handoffDraft.status === 'saving'}
+            loading={handoffDraft.status === 'saving'} onClick={() => void handoff()}>Lưu bản nháp và chuyển</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </div>;
+}
 const pendingStatus = (status: string) => status === 'QUEUED' || status === 'RUNNING';
 const visibleTurnStatus = (turn: CompanionTurnView) => turn.harness?.state ?? turn.status;
 const turnReasons: Record<string, string> = {
@@ -964,7 +1061,7 @@ function CompanionTurnArticle({
                   ? 'Kết quả tra cứu NexEdu'
                   : turn.contextSummary?.some(context => context.providerDisposition === 'LOCAL_ONLY')
                     ? 'NexEdu · Ngữ cảnh cục bộ'
-                  : turn.answerOrigin === 'GEMINI' ? 'NexEdu AI · Gemini' : turn.answerOrigin === 'SCRIPTED' ? 'NexEdu · Hướng dẫn' : 'NexEdu · Lịch sử'}
+                  : turn.answerOrigin === 'GEMINI' || turn.answerOrigin === 'OPENROUTER' ? 'NexEdu AI' : turn.answerOrigin === 'SCRIPTED' ? 'NexEdu · Hướng dẫn' : 'NexEdu · Lịch sử'}
               </h2>
             </div>
           </div>
@@ -1049,6 +1146,8 @@ function CompanionTurnArticle({
                   <Link
                     key={resource.roadmapId}
                     href={resource.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="group flex items-start justify-between gap-2 rounded-xl border border-border/60 bg-background/50 p-3 text-xs hover:bg-secondary/70 hover:border-primary/30 focus-visible:outline-2 focus-visible:outline-ring transition-all"
                   >
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -1089,7 +1188,7 @@ function CompanionTurnArticle({
                     ? companionClonePersistenceMessage(cloneFlows[turn.turnId])
                     : turn.contextSummary?.some(context => context.providerDisposition === 'LOCAL_ONLY')
                       ? 'Câu hỏi được xử lý trong NexEdu; nội dung nguồn đã chọn chưa được gửi cho AI.'
-                      : turn.answerOrigin === 'SCRIPTED' ? 'Hướng dẫn thao tác từ NexEdu; các thẻ học thêm không phải nguồn trích dẫn.' : turn.answerOrigin !== 'GEMINI' ? 'Chưa xác minh nguồn tạo của nội dung lịch sử này.' : safeResult.groundingStatus === 'GENERAL' ? 'Giải thích từ kiến thức chung của AI; chưa có nguồn NexEdu hỗ trợ trực tiếp.' : 'Chưa đủ nguồn NexEdu để xác minh nội dung này.'}
+                      : turn.answerOrigin === 'SCRIPTED' ? 'Hướng dẫn thao tác từ NexEdu; các thẻ học thêm không phải nguồn trích dẫn.' : turn.answerOrigin !== 'GEMINI' && turn.answerOrigin !== 'OPENROUTER' ? 'Chưa xác minh nguồn tạo của nội dung lịch sử này.' : safeResult.groundingStatus === 'GENERAL' ? 'Giải thích từ kiến thức chung của AI; chưa có nguồn NexEdu hỗ trợ trực tiếp.' : 'Chưa đủ nguồn NexEdu để xác minh nội dung này.'}
             </p>
           )}
         </div>
@@ -1117,7 +1216,7 @@ function CompanionTurnArticle({
                         <h3 className="break-words text-sm font-medium text-foreground">{candidate.title}</h3>
                         <p className="mt-0.5 text-xs text-muted-foreground">{label} · {state}</p>
                       </div>
-                      {source && <Link href={`/roadmaps/${encodeURIComponent(source.slug)}`} aria-label={`Mở lộ trình: ${candidate.title}`} className="shrink-0 text-xs font-medium text-primary underline underline-offset-2">Mở lộ trình</Link>}
+                      {source && <Link href={`/roadmaps/${encodeURIComponent(source.slug)}`} target="_blank" rel="noopener noreferrer" aria-label={`Mở lộ trình ${candidate.title} (tab mới)`} className="shrink-0 text-xs font-medium text-primary underline underline-offset-2">Mở lộ trình</Link>}
                     </div>
                     {candidate.matchedItems.length > 0 && (
                       <ul className="mt-2 grid gap-1 border-t border-border/40 pt-2" aria-label={`Mục được khớp trong ${candidate.title}`}>
@@ -1187,6 +1286,8 @@ function CompanionTurnArticle({
           </section>
         )}
 
+      <InferenceRecoveryStatus recovery={turn.harness?.inferenceRecovery} />
+
       {pendingStatus(runStatus) && (
         <div role="status" className="mr-auto flex items-center gap-2.5 rounded-2xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground shadow-2xs backdrop-blur-md">
           <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none text-primary" />
@@ -1218,6 +1319,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const [conversationId, setConversationId] = useState(initialConversationId ?? '');
   const [draft, setDraft] = useState('');
   const [selectedContext, setSelectedContext] = useState<ResolvedCompanionContext | null>(null);
+  const [restoringWorkspaceContext, setRestoringWorkspaceContext] = useState(false);
   const [contextEpoch, setContextEpoch] = useState(0);
   const contextSelectionVersion = useRef(0);
   const contextRestoreAttempts = useRef(new Set<string>());
@@ -1270,6 +1372,8 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const [historyList, setHistoryList] = useState<CompanionConversationSummary[]>([]);
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
   const [turnCursor, setTurnCursor] = useState<string | null>(null);
   const [turnsLoading, setTurnsLoading] = useState(false);
   const turnPaginationConversation = useRef('');
@@ -1366,7 +1470,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     replaceCloneFlows(Object.fromEntries(Object.entries(flows).map(([turnId, flow]) => [turnId,
       flow.kind === 'PENDING' ? { ...flow, status: 'UNKNOWN' } : flow])));
   }, [cloneStorageKey, replaceCloneFlows]);
-  const versions = capabilities ? `${capabilities.termsVersion}:${capabilities.profileVersion}` : '';
+  const versions = agentConsentVersion(capabilities);
   const imagePolicy = capabilities?.imagePolicy?.enabled ? capabilities.imagePolicy : null;
   const imagePolicyVersion = imagePolicy ? `${imagePolicy.termsVersion}:${imagePolicy.profileVersion}` : '';
   const imageConsentAccepted = !!imagePolicyVersion && imageConsentVersion === imagePolicyVersion;
@@ -1598,6 +1702,65 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     } finally { requests.current.delete(controller); }
   }, [actorId, replaceCloneFlows, storageKey]);
 
+  const restoreWorkspaceDraft = useCallback((content: Extract<WorkspaceDraftContent, { mode: 'COMPANION' }> | null) => {
+    if (initialConversationId && content?.conversationId && content.conversationId !== initialConversationId) {
+      setRestoringWorkspaceContext(false);
+      return;
+    }
+    setDraft(content?.text ?? '');
+    setRestoringWorkspaceContext(!!content?.contextRefs?.length);
+    if (content?.conversationId && !initialConversationId && !currentConversationId.current) {
+      currentConversationId.current = content.conversationId;
+      setConversationId(content.conversationId);
+    }
+    setHasPending(Boolean(content?.pendingSubmit?.requestId));
+  }, [initialConversationId]);
+  const workspaceDraft = useAgentWorkspaceDraft('COMPANION', actorId, restoreWorkspaceDraft);
+  const { save: saveWorkspaceDraft, clear: clearWorkspaceDraft, editVersion: draftEditVersion, status: workspaceDraftStatus } = workspaceDraft;
+  const workspaceContextRef = selectedContext && ['PUBLIC_ROADMAP', 'SKILL_ROADMAP'].includes(selectedContext.ref.kind)
+    ? selectedContext.ref : restoringWorkspaceContext && workspaceDraft.view?.content?.mode === 'COMPANION'
+      ? workspaceDraft.view.content.contextRefs?.[0] : undefined;
+  const pendingWorkspaceSubmit = workspaceDraft.view?.content?.mode === 'COMPANION' ? workspaceDraft.view.content.pendingSubmit : undefined;
+  const workspaceContent = useMemo<Extract<WorkspaceDraftContent, { mode: 'COMPANION' }>>(() => ({ mode: 'COMPANION', text: draft,
+    ...(conversationId ? { conversationId } : {}), ...(workspaceContextRef ? { contextRefs: [workspaceContextRef] } : {}),
+    ...(pendingWorkspaceSubmit ? { pendingSubmit: pendingWorkspaceSubmit } : {}) }),
+  [draft, conversationId, workspaceContextRef, pendingWorkspaceSubmit]);
+  const workspaceContentChanged = !!workspaceDraft.loaded && JSON.stringify(workspaceContent) !== JSON.stringify(workspaceDraft.view?.content ?? null)
+    && (!!workspaceContent.text || !!workspaceContent.conversationId || !!workspaceContent.contextRefs?.length);
+  const beforeWorkspaceSwitch = useCallback(async () => {
+    if (!workspaceContentChanged) return true;
+    const saved = await saveWorkspaceDraft(workspaceContent);
+    if (!saved) setError('Chưa lưu được bản nháp. Hãy giải quyết trạng thái lưu trước khi chuyển chế độ.');
+    return saved;
+  }, [workspaceContentChanged, workspaceContent, saveWorkspaceDraft]);
+  useEffect(() => {
+    if (!workspaceContentChanged || ['conflict', 'saving', 'error'].includes(workspaceDraftStatus)) return;
+    const timer = setTimeout(() => { void saveWorkspaceDraft(workspaceContent); }, 500);
+    return () => clearTimeout(timer);
+  }, [workspaceContentChanged, workspaceContent, workspaceDraftStatus, saveWorkspaceDraft]);
+  useEffect(() => {
+    const refs = workspaceDraft.view?.content?.mode === 'COMPANION' ? workspaceDraft.view.content.contextRefs : undefined;
+    if (!restoringWorkspaceContext || !refs?.length || selectedContext) return;
+    const selectionVersion = contextSelectionVersion.current;
+    void api<CompanionContextResolution>('/contexts/resolve', { method: 'POST', body: JSON.stringify({ refs }) }).then(result => {
+      if (!alive.current || contextSelectionVersion.current !== selectionVersion) return;
+      const parsed = result.success ? companionContextResolutionSchema.safeParse(result.data) : null;
+      if (parsed?.success && parsed.data.contexts.length === refs.length && !parsed.data.rejected.length) {
+        setSelectedContext(parsed.data.contexts[0]!);
+      } else {
+        setError('Ngữ cảnh đã lưu không còn khả dụng. Hãy chọn lại nguồn công khai nếu cần.');
+        void saveWorkspaceDraft({ mode: 'COMPANION', text: workspaceContent.text,
+          ...(workspaceContent.conversationId ? { conversationId: workspaceContent.conversationId } : {}) });
+      }
+      setRestoringWorkspaceContext(false);
+    }).catch(() => {
+      if (alive.current && contextSelectionVersion.current === selectionVersion) {
+        setRestoringWorkspaceContext(false);
+        setError('Chưa xác minh được ngữ cảnh đã lưu. Hãy chọn lại nguồn công khai trước khi gửi.');
+      }
+    });
+  }, [api, restoringWorkspaceContext, selectedContext, workspaceDraft.view, saveWorkspaceDraft, workspaceContent]);
+
   const restoreContextFromConversation = useCallback(async (view: CompanionConversationView) => {
     if (!actorId || preselect) return;
     const latest = view.turns[view.turns.length - 1];
@@ -1687,6 +1850,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
 
   const loadHistory = useCallback(async (cursor?: string) => {
     if (!actorId) return;
+    if (!cursor) setHistoryLoaded(false);
     setHistoryLoading(true);
     try {
       const query = cursor ? `?cursor=${encodeURIComponent(cursor)}&limit=20` : '?limit=20';
@@ -1694,13 +1858,19 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       if (!alive.current) return;
       const data = res.data;
       if (res.success && data) {
+        setHistoryLoaded(true);
+        setHistoryError(false);
         if (cursor) {
           setHistoryList(prev => [...prev, ...data.items]);
         } else {
           setHistoryList(data.items);
         }
         setHistoryCursor(data.nextCursor);
+      } else {
+        setHistoryError(true);
       }
+    } catch {
+      if (alive.current) setHistoryError(true);
     } finally {
       if (alive.current) setHistoryLoading(false);
     }
@@ -1905,6 +2075,27 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
     void poll();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [actorId, activeTurnId, acceptedTurnId, conversationId, refresh, refreshActiveTurn, rememberAcceptedTurn, retry, loadHistory]);
+
+  useEffect(() => {
+    if (!actorId || !conversationId || !pendingWorkspaceSubmit || busy) return;
+    const controller = new AbortController();
+    const editAtLookup = draftEditVersion;
+    void api<CompanionTurnAccepted>(`/conversations/${conversationId}/turns?requestId=${encodeURIComponent(pendingWorkspaceSubmit.requestId)}`,
+      { signal: controller.signal }).then(async result => {
+      if (controller.signal.aborted || !alive.current) return;
+      const accepted = companionTurnAcceptedSchema.safeParse(result.data);
+      if (result.success && accepted.success && accepted.data.conversationId === conversationId) {
+        rememberAcceptedTurn(accepted.data.turnId);
+        pending.current = null;
+        setHasPending(false);
+        await clearWorkspaceDraft(editAtLookup, pendingWorkspaceSubmit.requestId);
+        return;
+      }
+      setError(result.code === 404 ? 'Chưa tìm thấy câu hỏi đã gửi. Kiểm tra lại trước khi gửi hoặc xóa bản nháp.'
+        : 'Chưa kiểm tra được câu hỏi đã gửi. Chọn Kiểm tra câu hỏi đã gửi để thử lại.');
+    });
+    return () => controller.abort();
+  }, [actorId, api, busy, conversationId, pendingWorkspaceSubmit, rememberAcceptedTurn, retry, clearWorkspaceDraft, draftEditVersion]);
 
   const remember = (id: string, resetTarget = true) => {
     const turnId = currentConversationId.current === id ? acceptedTurnId : null;
@@ -2622,11 +2813,17 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
   const send = async (accepted = false) => {
     if (actionPending) return;
     if (!actorId || !draft.trim() || !capabilities?.enabled || commandLock.current || activeTurnPending) return;
+    if (pendingWorkspaceSubmit && !pending.current) {
+      setRetry(value => value + 1);
+      return;
+    }
 
     if (selectedImage && (!imagePolicy || !capabilities.features.images || !imageConsentAccepted || feedbackTask)) {
       setError(feedbackTask ? 'Góp ý lộ trình không hỗ trợ gửi ảnh.' : 'Vui lòng đọc và đồng ý riêng với thông tin xử lý ảnh trước khi gửi.');
       return;
     }
+    const inputDraftSaved = await workspaceDraft.save({ ...workspaceContent, text: draft.trim() });
+    if (!inputDraftSaved) { setError('Chưa lưu được bản nháp. Hãy thử lưu lại trước khi gửi.'); return; }
 
     // Feedback routing to operator task
     if (feedbackTask) {
@@ -2648,6 +2845,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
           pendingFeedback.current = null; setHasPendingFeedback(false);
           setFeedbackTask(null); setActionRead(value => value + 1);
           setDraft('');
+          await workspaceDraft.clear();
         } else if (result.code >= 400 && result.code < 500) {
           pendingFeedback.current = null; setHasPendingFeedback(false);
           setError(result.message || 'Yêu cầu góp ý bị từ chối. Hãy kiểm tra trạng thái đề xuất.');
@@ -2664,6 +2862,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
           if (latest.success && latest.data?.messages?.some(message => message.id === command.body.requestId)
             && pendingFeedback.current?.body.requestId === command.body.requestId) {
             pendingFeedback.current = null; setHasPendingFeedback(false); setFeedbackTask(null); setDraft(''); setError('');
+            await workspaceDraft.clear();
           }
         } catch { /* Keep the exact command available for an explicit retry. */ }
         setActionRead(value => value + 1);
@@ -2786,6 +2985,8 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
           expectedRevision: current.revision,
           text: draft.trim(),
           mode: 'CHAT',
+          ...(!readyAttachmentId && capabilities && agentBackupConsent(capabilities, accepted ? versions : consentVersion)
+            ? { backupConsent: agentBackupConsent(capabilities, accepted ? versions : consentVersion) } : {}),
           ...(readyAttachmentId
             ? {
                 imageRefs: [{ attachmentId: readyAttachmentId }],
@@ -2818,12 +3019,18 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
         } catch { /* Keep the in-memory idempotency key; the API remains authoritative. */ }
       }
       setImageTurnDispatching(Boolean(readyAttachmentId));
+      const pendingTurnId = pending.current.requestId;
+      const pendingDraftSaved = await workspaceDraft.save({ ...workspaceContent, text: draft.trim(), conversationId: current.conversationId,
+        pendingSubmit: { requestId: pendingTurnId } });
+      if (!pendingDraftSaved) { setError('Chưa lưu được trạng thái khôi phục. Hãy thử lại trước khi gửi câu hỏi.'); return; }
       const result = await api<CompanionTurnAccepted>(`/conversations/${current.conversationId}/turns`, { method: 'POST', body: JSON.stringify(pending.current) });
       if (!alive.current) return;
       const acceptedTurn = companionTurnAcceptedSchema.safeParse(result.data);
       if (result.success && acceptedTurn.success) {
         rememberAcceptedTurn(acceptedTurn.data.turnId);
-        pending.current = null; setDraft(''); clearSelectedImage(false);
+        const submittedText = workspaceContent.text;
+        pending.current = null; setDraft(currentText => currentText === submittedText ? '' : currentText); clearSelectedImage(false);
+        await workspaceDraft.clear(workspaceDraft.editVersion, pendingTurnId);
         await refresh(current.conversationId); setRetry(value => value + 1);
         void loadHistory();
       } else {
@@ -2888,6 +3095,8 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
       className="h-dvh max-h-dvh overflow-hidden flex flex-col"
       mainClassName="w-full max-w-full px-2 py-2 sm:px-3 sm:py-3 flex-1 min-h-0 flex flex-col overflow-hidden"
     >
+      <AgentWorkspaceNavigation mode="COMPANION" onBeforeSwitch={beforeWorkspaceSwitch} />
+      <CompanionRoadmapHandoff actorId={actorId} catalog={catalog} flushCompanion={beforeWorkspaceSwitch} />
       <div className="relative flex flex-1 w-full rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-lg overflow-hidden h-full min-h-0">
         {/* Mobile Backdrop for Left Sidebar */}
         {sidebarOpen && (
@@ -2957,7 +3166,14 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
               {historyLoading && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
             </div>
             <div className="flex-1 overflow-y-auto space-y-1 py-1 pr-1 text-xs">
-              {!historyList.length && !historyLoading ? (
+              {historyError && (
+                <div role="alert" className="px-2 py-2 text-center text-muted-foreground">
+                  <p>Không tải được lịch sử trò chuyện. Hãy thử tải lại.</p>
+                  <Button type="button" variant="link" size="sm" disabled={historyLoading}
+                    onClick={() => void loadHistory()}>Tải lại lịch sử</Button>
+                </div>
+              )}
+              {!historyList.length && historyLoaded && !historyLoading ? (
                 <p className="px-2 py-4 text-xs text-muted-foreground text-center">
                   Chưa có hội thoại nào được lưu.
                 </p>
@@ -3373,8 +3589,8 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                   placeholder={feedbackTask ? 'Nhập yêu cầu điều chỉnh lộ trình (ví dụ: bổ sung Docker, tập trung vào REST API)...' : 'Hỏi về công nghệ hoặc tìm Skill công khai trong NexEdu…'}
                   value={draft}
                   maxLength={4000}
-                  disabled={busy || hasPending || hasPendingFeedback || !actorId}
-                  onChange={event => setDraft(event.target.value)}
+                  disabled={busy || hasPending || hasPendingFeedback || !actorId || !workspaceDraft.loaded}
+                  onChange={event => { workspaceDraft.markEdited(); setDraft(event.target.value); }}
                   onKeyDown={event => {
                     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                       event.preventDefault();
@@ -3383,6 +3599,12 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
                   }}
                   className="min-h-[48px] max-h-36 resize-none border-0 bg-transparent px-1 py-1 text-sm shadow-none focus-visible:ring-0 placeholder:text-muted-foreground/60"
                 />
+                <AgentWorkspaceDraftStatus content={workspaceContent} status={workspaceContentChanged && workspaceDraft.status === 'saved' ? 'unsaved' : workspaceDraft.status}
+                  remoteView={workspaceDraft.remoteView} onRetry={() => void workspaceDraft.retrySave(workspaceContent)}
+                  onUseRemote={workspaceDraft.useRemote} onOverwrite={workspaceDraft.overwriteRemote} onClear={() => void workspaceDraft.clear()} />
+                {pendingWorkspaceSubmit && <Button type="button" variant="link" size="sm" onClick={() => setRetry(value => value + 1)}>
+                  Kiểm tra câu hỏi đã gửi
+                </Button>}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-2.5">
                   <div className="flex items-center gap-1.5">
@@ -3714,6 +3936,7 @@ function CompanionForActor({ actorId, authReady, initialConversationId, preselec
             <p>
               Câu hỏi bạn gửi sẽ được xử lý bằng Google Gemini. AI có thể đưa ra thông tin chưa chính xác nên bạn cần kiểm tra những nội dung quan trọng.
             </p>
+            {capabilities?.backupConsentProfile && <p>{capabilities.backupConsentProfile.disclosure}</p>}
             <p>
               Thông tin học tập riêng tư không được tự động gửi tới AI.
             </p>

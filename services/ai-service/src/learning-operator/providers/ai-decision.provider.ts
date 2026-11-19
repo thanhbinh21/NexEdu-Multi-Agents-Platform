@@ -6,6 +6,7 @@ import { AI_POLICY, deriveAgentRoutingRequirements, loadAgentRoutingQualificatio
 import { OperatorProviderError } from '../../agent-core/tools/operator-provider-protocol.js';
 
 type DecisionInput = {
+  backupConsent?: { accepted: true; profileVersion: string; termsVersion: string };
   actorId?: string;
   reviewedGoal: string;
   checkpoint: unknown;
@@ -35,6 +36,30 @@ export class AiDecisionProvider {
 
   getUsageProjection(requestId: string) {
     return this.capabilities.getUsageProjection('ai-service', requestId);
+  }
+
+  getBackupConsentProfile() {
+    return this.capabilities.getBackupConsentProfile('operator-decision', ['ai:operator:use']);
+  }
+
+  private async buildBackupRequest(input: DecisionInput): Promise<AiCapabilityRequest> {
+    const profile = await this.getBackupConsentProfile();
+    if (!profile || !input.backupConsent?.accepted || input.backupConsent.profileVersion !== profile.profileVersion
+      || input.backupConsent.termsVersion !== profile.termsVersion
+      || input.sourceRefs.some(ref => !ref.startsWith('ROADMAP:') && !ref.startsWith('ITEM:') && !ref.startsWith('SOURCE:'))) {
+      throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
+    }
+    const payload = { reviewedGoal: input.reviewedGoal, checkpoint: input.checkpoint, toolSchemas: input.toolSchemas,
+      sourceRefs: input.sourceRefs, policyVersion: input.policyVersion };
+    const deadline = input.deadlineAt === undefined ? Date.now() + AI_POLICY.geminiFunctionTimeoutMs : Date.parse(input.deadlineAt);
+    if (!Number.isFinite(deadline) || deadline <= Date.now()) throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, true);
+    return { requestId: input.requestId, purpose: 'operator-decision',
+      resource: { kind: 'OPERATOR_TASK', id: input.taskId, revision: input.taskRevision },
+      provenance: { source: 'SYSTEM', actorId: input.actorId, requestId: input.requestId, taskId: input.taskId,
+        ...(input.traceId ? { traceId: input.traceId } : {}) },
+      inputHash: serviceBodyHash(payload), inputSchema: 'operator.decision.v1', dataPolicy: 'GENERAL',
+      consent: input.backupConsent, backupConsent: input.backupConsent, input: payload, options: { maxOutputTokens: AI_POLICY.operator.provider.maxOutputTokens },
+      deadlineAt: new Date(deadline).toISOString() };
   }
 
   async buildCapabilityRequest(input: DecisionInput): Promise<AiCapabilityRequest> {
@@ -77,9 +102,11 @@ export class AiDecisionProvider {
   }
 
   async decide(input: DecisionInput, signal?: AbortSignal): Promise<ProviderDecisionResult> {
-    const request = await this.buildCapabilityRequest(input);
+    const request = input.backupConsent ? await this.buildBackupRequest(input) : await this.buildCapabilityRequest(input);
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
-    try { view = await this.capabilities.submitCapability('ai-service', request, ['ai:operator:use'], signal); }
+    try { view = input.backupConsent
+      ? await this.capabilities.submitOpenRouterCapability('ai-service', request, ['ai:operator:use'], signal)
+      : await this.capabilities.submitCapability('ai-service', request, ['ai:operator:use'], signal); }
     catch (error) {
       if (!(error instanceof AiCapabilityError) || !['QUOTA_EXCEEDED', 'UNAVAILABLE'].includes(error.code)) throw error;
       let notDispatched = false;
@@ -118,7 +145,8 @@ export class AiDecisionProvider {
         const generateNotDispatched = (view.reason === 'POLICY_DENIED' && projection?.generateDispatchState === 'NOT_SENT') || notDispatched;
         throw new OperatorProviderError('POLICY_MISMATCH', view.usage, undefined, undefined, undefined, generateNotDispatched);
       }
-      const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED' : 'UNAVAILABLE';
+      const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED'
+        : view.reason === 'PROVIDER_RESPONSE_INVALID' ? 'PROVIDER_RESPONSE_INVALID' : 'UNAVAILABLE';
       throw new OperatorProviderError(notDispatched && ['QUOTA_EXCEEDED', 'UNAVAILABLE'].includes(String(view.reason))
         ? 'CAPACITY_UNAVAILABLE' : code, view.usage, undefined, undefined, undefined, notDispatched);
     }

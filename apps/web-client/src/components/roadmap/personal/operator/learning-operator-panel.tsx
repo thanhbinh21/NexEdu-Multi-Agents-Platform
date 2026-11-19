@@ -1,11 +1,16 @@
 'use client';
 
+import { InferenceRecoveryStatus } from './inference-recovery-status';
+import { agentBackupConsent, agentConsentVersion, moveOperatorSkill, readOperatorProposalDraft } from './learning-operator-state';
+
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   Bot,
   CheckCircle2,
   Layers,
@@ -16,6 +21,7 @@ import {
 import type { ApiResponse, OperatorTaskView, OwnerEditOperationV1, PersonalRoadmapEditPreviewV1,
   PersonalRoadmapListEntry, PersonalRoadmapListResult, PersonalRoadmapResolutions, PersonalRoadmapView, RoadmapDataset,
   StartOperatorTaskInput } from '@lms/types';
+import { operatorTaskListSchema } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -30,6 +36,9 @@ import { PersonalRoadmapGraph } from '../learning/personal-roadmap-graph';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from '../personal-client';
 import { canComposeOperatorGoal, canConfirmOperatorTask, canEditOwnedRoadmap, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, operatorAutoPollDelay, operatorCommandErrorMessage, operatorCommandHasTask, operatorCommandRejectionMessage, operatorStorageKey, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, type OperatorCapabilities, type OperatorPendingCommand } from './learning-operator-state';
 import { searchCareerCatalog } from '../catalog/personal-career-catalog-search';
+import { useAgentWorkspaceDraft, type WorkspaceDraftContent } from './use-agent-workspace-draft';
+import { AgentWorkspaceDraftStatus } from './agent-workspace-draft-status';
+import { AgentWorkspaceNavigation } from './agent-workspace-navigation';
 
 const statusLabels: Record<OperatorTaskView['status'] | 'UNKNOWN', string> = {
   QUEUED: 'Đang xếp hàng', RUNNING: 'Đang xử lý', WAITING_INPUT: 'Cần bạn bổ sung thông tin',
@@ -48,7 +57,7 @@ const outcomeMessages: Record<string, string> = {
   TIMEOUT: 'Yêu cầu hết thời gian xử lý. Chưa có lộ trình nào được xác minh là đã lưu.',
   BUDGET_EXHAUSTED: 'Yêu cầu chạm giới hạn xử lý. Không có lộ trình nào được lưu.',
   INVALID_INPUT: 'Yêu cầu không hợp lệ. Hãy chỉnh mục tiêu rồi thử lại.',
-  BUSY: 'Hệ thống đang bận. Bạn có thể gửi yêu cầu mới sau.',
+  BUSY: 'Đang có yêu cầu xử lý. Mở mục Yêu cầu lộ trình đang có để tiếp tục.',
   QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý cho phép. Hãy kiểm tra trạng thái trước khi tiếp tục.',
   UNAVAILABLE: 'AI đang tạm thời chưa khả dụng. Chưa có xác nhận hoàn tất; bạn có thể quay lại sau để tiếp tục yêu cầu này.',
   CAPACITY_UNAVAILABLE: 'AI đang tạm thời chưa khả dụng. Chưa có xác nhận hoàn tất; bạn có thể quay lại sau để tiếp tục yêu cầu này.',
@@ -60,6 +69,53 @@ const outcomeMessages: Record<string, string> = {
   UNKNOWN_OUTCOME: 'Chưa xác định được kết quả thao tác. Hãy kiểm tra trạng thái trước khi thử lại.',
   INTEGRITY_FAILURE: 'Không thể xác minh tính toàn vẹn của kết quả. Hãy kiểm tra trạng thái trước khi tiếp tục.',
 };
+
+type ActiveOperatorTask = { taskId: string; kind: string; status: string; revision: number; acceptedAt: string; updatedAt: string; expiresAt: string };
+
+function ActiveOperatorTasks({ actorId, currentTaskId }: { actorId: string | null; currentTaskId: string }) {
+  const [items, setItems] = useState<ActiveOperatorTask[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(actorId));
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!actorId) return;
+    const request = new AbortController();
+    void personalApi<{ items: ActiveOperatorTask[]; nextCursor?: string }>(
+      `/api/learning-operator/tasks?active=true${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      { signal: request.signal }, actorId,
+    ).then(result => {
+      if (request.signal.aborted) return;
+      const parsed = result.success ? operatorTaskListSchema.safeParse(result.data) : null;
+      if (!parsed?.success) { setError('Chưa tải được các yêu cầu đang xử lý.'); return; }
+      setItems(previous => cursor ? [...previous, ...parsed.data.items.filter(item => !previous.some(row => row.taskId === item.taskId))] : parsed.data.items);
+      setNextCursor(parsed.data.nextCursor ?? null);
+      setError('');
+    }).catch(() => { if (!request.signal.aborted) setError('Chưa tải được các yêu cầu đang xử lý.'); })
+      .finally(() => { if (!request.signal.aborted) setLoading(false); });
+    return () => request.abort();
+  }, [actorId, cursor]);
+
+  if (!actorId) return null;
+  return <Card aria-labelledby="active-operator-tasks-title" className="border-primary/15">
+    <CardHeader className="pb-2"><CardTitle id="active-operator-tasks-title" className="text-base">Yêu cầu lộ trình đang có</CardTitle></CardHeader>
+    <CardContent className="grid gap-3">
+      {loading && <p role="status" className="text-sm text-muted-foreground">Đang tải yêu cầu…</p>}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {!loading && !error && !items.length && <p className="text-sm text-muted-foreground">Bạn chưa có yêu cầu cần tiếp tục.</p>}
+      {items.map(item => <div key={item.taskId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
+        <div><p className="text-sm font-medium">{item.kind === 'GOAL_TO_SKILLS' ? 'Lập lộ trình học' : 'Yêu cầu trợ lý'}</p>
+          <p className="text-xs text-muted-foreground">{statusLabels[item.status as keyof typeof statusLabels] ?? 'Cần kiểm tra trạng thái'}</p></div>
+        <Button asChild size="sm" variant="outline" disabled={currentTaskId === item.taskId}>
+          <Link href={`/my-roadmaps/operator?view=tasks&task=${encodeURIComponent(item.taskId)}`}>{currentTaskId === item.taskId ? 'Đang mở' : 'Tiếp tục yêu cầu'}</Link>
+        </Button>
+      </div>)}
+      {nextCursor && <Button type="button" variant="ghost" size="sm" className="justify-self-start" disabled={loading}
+        onClick={() => { setLoading(true); setCursor(nextCursor); }}>Tải yêu cầu cũ hơn</Button>}
+    </CardContent>
+  </Card>;
+}
 
 const SAMPLE_GOALS = [
   { label: 'Học SQL cơ bản đến nâng cao', goal: 'Tôi muốn học SQL từ cơ bản đến nâng cao để quản lý và truy vấn cơ sở dữ liệu quan hệ.' },
@@ -133,8 +189,10 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   const [skillQuery, setSkillQuery] = useState('');
   const [title, setTitle] = useState('');
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
-  const [consent, setConsent] = useState(false);
-  const [editFormOpen, setEditFormOpen] = useState(false);
+  const [selectedSkillRoadmapIds, setSelectedSkillRoadmapIds] = useState<string[]>([]);
+  const [acceptedConsentVersion, setAcceptedConsentVersion] = useState('');
+  const consent = !!acceptedConsentVersion && acceptedConsentVersion === agentConsentVersion(capabilities);
+  const [editFormManualOpen, setEditFormOpen] = useState<boolean | null>(null);
   const [ownedEditPlans, setOwnedEditPlans] = useState<PersonalRoadmapListEntry[]>([]);
   const [ownedEditPlansLoaded, setOwnedEditPlansLoaded] = useState(false);
   const [ownedEditPlanPage, setOwnedEditPlanPage] = useState(1);
@@ -142,8 +200,8 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   const [ownedEditPlan, setOwnedEditPlan] = useState<PersonalRoadmapView | null>(null);
   const [ownedEditPlanId, setOwnedEditPlanId] = useState('');
   const [ownedEditPlanLoading, setOwnedEditPlanLoading] = useState(false);
-  const [ownedEditMode, setOwnedEditMode] = useState<OwnerEditOperationV1 | null>(null);
-  const [ownedEditAssisted, setOwnedEditAssisted] = useState(false);
+  const [ownedEditModeManual, setOwnedEditMode] = useState<OwnerEditOperationV1 | null | undefined>(undefined);
+  const [ownedEditAssistedManual, setOwnedEditAssisted] = useState<boolean | undefined>(undefined);
   const [ownedEditGoal, setOwnedEditGoal] = useState('');
   const [ownedEditPlacementIds, setOwnedEditPlacementIds] = useState<string[]>([]);
   const [ownedEditTitle, setOwnedEditTitle] = useState('');
@@ -164,20 +222,68 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   const [taskLookupTerminal, setTaskLookupTerminal] = useState(false);
   const [recoveryExhausted, setRecoveryExhausted] = useState(false);
   const [sessionChanged, setSessionChanged] = useState(false);
+  const [activeIndexRevision, refreshActiveIndex] = useState(0);
+  const taskIdRef = useRef(initialTaskId ?? '');
+  const initialTaskIdRef = useRef(initialTaskId);
+  const restoredProposalEdit = useRef<Extract<WorkspaceDraftContent, { mode: 'OPERATOR' }>['proposalEdit']>(undefined);
+  const restoreWorkspaceDraft = useCallback((content: Extract<WorkspaceDraftContent, { mode: 'OPERATOR' }> | null) => {
+    if (initialTaskIdRef.current && content?.taskId && content.taskId !== initialTaskIdRef.current) return;
+    setComposer(content?.text ?? '');
+    setSelectedSkillRoadmapIds(content?.selectedSkillRoadmapIds ?? []);
+    restoredProposalEdit.current = content?.proposalEdit;
+    const current = task;
+    if (current?.proposal) {
+      const edit = readOperatorProposalDraft(JSON.stringify(content?.proposalEdit ?? null), current);
+      setTitle(edit?.title ?? current.proposal.title ?? '');
+      setSelectedSkills(edit?.skillRoadmapIds ?? current.proposal.skillRoadmapIds);
+    }
+    if (content?.taskId && !initialTaskIdRef.current && !taskIdRef.current) {
+      taskIdRef.current = content.taskId;
+      setTaskId(content.taskId);
+      router.replace(`/my-roadmaps/operator?view=tasks&task=${encodeURIComponent(content.taskId)}`);
+    }
+    if (content?.pendingSubmit?.requestId) setRequestRecoveryId(content.pendingSubmit.requestId);
+  }, [router, task]);
+  const workspaceDraft = useAgentWorkspaceDraft('OPERATOR', actorId, restoreWorkspaceDraft);
+  const { save: saveWorkspaceDraft, status: workspaceDraftStatus } = workspaceDraft;
+  const proposalEdit = useMemo(() => task?.status === 'WAITING_CONFIRMATION' && task.proposal && title.trim() && selectedSkills.length
+    && (title !== task.proposal.title || selectedSkills.join('|') !== task.proposal.skillRoadmapIds.join('|'))
+    ? { taskId: task.taskId, taskRevision: task.revision, operationId: task.proposal.operationId,
+      proposalRevision: task.proposal.revision, title: title.trim(), skillRoadmapIds: selectedSkills } : undefined, [task, title, selectedSkills]);
+  const workspaceProposalEdit = proposalEdit ?? (!task && workspaceDraft.view?.content?.mode === 'OPERATOR'
+    ? workspaceDraft.view.content.proposalEdit : undefined);
+  const workspaceContent = useMemo<Extract<WorkspaceDraftContent, { mode: 'OPERATOR' }>>(() => ({ mode: 'OPERATOR', text: composer,
+    ...(selectedSkillRoadmapIds.length ? { selectedSkillRoadmapIds } : {}),
+    ...(taskId ? { taskId } : {}),
+    ...(workspaceProposalEdit ? { proposalEdit: workspaceProposalEdit } : {}),
+    ...(requestRecoveryId && workspaceDraft.view?.content?.mode === 'OPERATOR' && workspaceDraft.view.content.pendingSubmit?.requestId === requestRecoveryId
+      ? { pendingSubmit: workspaceDraft.view.content.pendingSubmit } : {}) }), [composer, selectedSkillRoadmapIds, taskId, requestRecoveryId, workspaceDraft.view, workspaceProposalEdit]);
+  const workspaceContentChanged = !!workspaceDraft.loaded && JSON.stringify(workspaceContent) !== JSON.stringify(workspaceDraft.view?.content ?? null)
+    && (!!workspaceContent.text || !!workspaceContent.taskId || !!workspaceContent.selectedSkillRoadmapIds?.length || !!workspaceContent.pendingSubmit);
+  const beforeWorkspaceSwitch = useCallback(async () => {
+    if (!workspaceContentChanged) return true;
+    const saved = await saveWorkspaceDraft(workspaceContent);
+    if (!saved) setCommandError('Chưa lưu được bản nháp. Hãy giải quyết trạng thái lưu trước khi chuyển chế độ.');
+    return saved;
+  }, [workspaceContentChanged, workspaceContent, saveWorkspaceDraft]);
   const generation = useRef(0);
   const actorRef = useRef(actorId);
   const sessionInvalidated = useRef(false);
   const notifiedReceipts = useRef(new Set<string>());
   const requests = useRef(new Set<AbortController>());
   const taskRef = useRef<OperatorTaskView | null>(null);
-  const taskIdRef = useRef(initialTaskId ?? '');
-  const initialTaskIdRef = useRef(initialTaskId);
   const proposalRevisionRef = useRef('');
   const commandInFlight = useRef<string | null>(null);
   const pendingCommandRef = useRef<OperatorPendingCommand | null>(null);
   const recoveryPollRef = useRef({ taskId: '', attempts: 0 });
   const refreshInFlight = useRef(false);
   const editHandoffReadStarted = useRef(false);
+
+  useEffect(() => {
+    if (!workspaceContentChanged || ['conflict', 'saving', 'error'].includes(workspaceDraftStatus)) return;
+    const timer = setTimeout(() => { void saveWorkspaceDraft(workspaceContent); }, 500);
+    return () => clearTimeout(timer);
+  }, [workspaceContentChanged, workspaceContent, workspaceDraftStatus, saveWorkspaceDraft]);
 
   const rememberTask = useCallback((id: string) => {
     setRequestRecoveryId(''); setRecoveryNotFound(false); setTaskLookupTerminal(false);
@@ -196,12 +302,12 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     requests.current.clear();
     taskRef.current = null; taskIdRef.current = ''; pendingCommandRef.current = null;
     commandInFlight.current = null; proposalRevisionRef.current = '';
-    setCapabilities(null); setTask(null); setTaskId(''); setComposer(''); setSkillQuery('');
-    setTitle(''); setSelectedSkills([]); setPending(null); setConsent(false); setBusy(false);
+    setCapabilities(null); setTask(null); setTaskId(''); setComposer(''); setSelectedSkillRoadmapIds([]); setSkillQuery('');
+    setTitle(''); setSelectedSkills([]); setPending(null); setAcceptedConsentVersion(''); setBusy(false);
     setError(''); setCommandError(''); setRequestRecoveryId(''); setRecoveryNotFound(false);
     setEditFormOpen(false); setOwnedEditPlans([]); setOwnedEditPlansLoaded(false); setOwnedEditPlansTotal(0);
     setOwnedEditPlan(null); setOwnedEditPlanId(''); setOwnedEditPlacementIds([]); setOwnedEditTitle('');
-    setOwnedEditGroupId(''); setOwnedEditOrder([]); setOwnedEditConsent(false); setOwnedEditMode(null);
+    setOwnedEditGroupId(''); setOwnedEditOrder([]); setOwnedEditConsent(false); setOwnedEditMode(undefined); setOwnedEditAssisted(undefined);
     setOwnedEditError(''); setOwnedEditLoading(false); setOwnedEditPlanLoading(false);
     setTaskLookupTerminal(false); setRecoveryExhausted(false); setLoading(false); setSessionChanged(true);
     router.replace('/my-roadmaps/operator?view=tasks');
@@ -225,7 +331,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
       proposalRevisionRef.current = '';
       pendingCommandRef.current = null;
       commandInFlight.current = null;
-      setTask(null); setPending(null); setCommandError(''); setError(''); setComposer(''); setTitle(''); setSelectedSkills([]); setSkillQuery(''); setTaskLookupTerminal(false); setRequestRecoveryId(''); setRecoveryNotFound(false);
+      setTask(null); setPending(null); setCommandError(''); setError(''); setComposer(''); setSelectedSkillRoadmapIds([]); setTitle(''); setSelectedSkills([]); setSkillQuery(''); setTaskLookupTerminal(false); setRequestRecoveryId(''); setRecoveryNotFound(false);
       setRecoveryExhausted(false); recoveryPollRef.current = { taskId: nextTaskId, attempts: 0 };
       setTaskId(nextTaskId); setLoading(!!nextTaskId);
     }
@@ -272,11 +378,14 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     if (current?.taskId === view.taskId && view.revision < current.revision) return;
     taskRef.current = view;
     setTask(view);
-    const proposalKey = view.proposal ? `${view.proposal.operationId}:${view.proposal.revision}` : '';
+    const proposalKey = view.proposal ? `${view.revision}:${view.proposal.operationId}:${view.proposal.revision}` : '';
     if (proposalKey !== proposalRevisionRef.current) {
       proposalRevisionRef.current = proposalKey;
-      setTitle(view.proposal?.title ?? '');
-      setSelectedSkills(view.proposal?.skillRoadmapIds ?? []);
+      const edit = restoredProposalEdit.current;
+      const draft = edit?.taskId === view.taskId ? readOperatorProposalDraft(JSON.stringify(edit), view) : null;
+      restoredProposalEdit.current = undefined;
+      setTitle(draft?.title ?? view.proposal?.title ?? '');
+      setSelectedSkills(draft?.skillRoadmapIds ?? view.proposal?.skillRoadmapIds ?? []);
     }
     const expectedRevision = pendingCommandRef.current?.body.expectedTaskRevision;
     if (typeof expectedRevision === 'number' && view.revision > expectedRevision) {
@@ -423,7 +532,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     pendingCommandRef.current = null;
     proposalRevisionRef.current = '';
     setTaskId(''); setTask(null); setPending(null); setError(''); setCommandError(''); setRequestRecoveryId(''); setRecoveryNotFound(false); setTaskLookupTerminal(false); setRecoveryExhausted(false);
-    setComposer(''); setTitle(''); setSelectedSkills([]); setSkillQuery(''); setConsent(false);
+    setComposer(''); setTitle(''); setSelectedSkills([]); setSelectedSkillRoadmapIds([]); setSkillQuery(''); setAcceptedConsentVersion('');
     router.replace('/my-roadmaps/operator?view=tasks');
   }
 
@@ -433,7 +542,11 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     if (pendingCommandRef.current && pendingCommandRef.current !== command && !command.path.endsWith('/cancel')) return;
     const requestId = typeof command.body.requestId === 'string' ? command.body.requestId : '';
     const clearAcceptedDraft = () => {
-      if (command.submittedDraft !== undefined) setComposer(current => current === command.submittedDraft ? '' : current);
+      if (command.submittedDraft !== undefined) setComposer(current => {
+        if (current !== command.submittedDraft) return current;
+        if (command.path === '/api/learning-operator/tasks') setSelectedSkillRoadmapIds([]);
+        return '';
+      });
     };
     commandInFlight.current = requestId || 'command';
     pendingCommandRef.current = command;
@@ -447,6 +560,9 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     if (isOperatorAuthContextChanged(result)) { invalidateSession(); return; }
     setBusy(false);
     if (!result.success || !result.data) {
+      if (result.data && typeof result.data === 'object' && 'reason' in result.data && result.data.reason === 'BUSY') {
+        refreshActiveIndex(count => count + 1);
+      }
       const rejection = operatorCommandRejectionMessage(result.code, result.data);
       if (!rejection) { setCommandError(operatorCommandErrorMessage(result.code, result.data)); return; }
       pendingCommandRef.current = null; setPending(null); setCommandError(rejection);
@@ -461,6 +577,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     }
     pendingCommandRef.current = null; setPending(null);
     const data = result.data;
+    if (command.path === '/api/learning-operator/tasks' && requestId) void workspaceDraft.clear(workspaceDraft.editVersion, requestId);
     if (command.path.endsWith('/messages') || command.path === '/api/learning-operator/tasks') clearAcceptedDraft();
     if (!operatorCommandHasTask(data)) {
       if (command.path.endsWith('/messages')) {
@@ -483,12 +600,18 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   }
 
   async function startGoal() {
-    if (sessionInvalidated.current || !actorId || !capabilities || !composer.trim()) return;
+    if (sessionInvalidated.current || !actorId || !capabilities || !composer.trim() || !consent) return;
     if (!capabilities.termsVersion) { setCommandError('Chưa có phiên bản đồng ý hợp lệ cho cấu hình hiện tại.'); return; }
+    const requestId = newPersonalCommandId();
     const body: StartOperatorTaskInput = {
-      requestId: newPersonalCommandId(), kind: 'GOAL_TO_SKILLS', goal: composer.trim(),
+      requestId, kind: 'GOAL_TO_SKILLS', goal: composer.trim(),
+      ...(selectedSkillRoadmapIds.length ? { selectedSkillRoadmapIds } : {}),
       consent: { accepted: true, profileVersion: capabilities.profileVersion, termsVersion: capabilities.termsVersion },
+      ...(agentBackupConsent(capabilities, acceptedConsentVersion)
+        ? { backupConsent: agentBackupConsent(capabilities, acceptedConsentVersion) } : {}),
     };
+    const draftSaved = await workspaceDraft.save({ ...workspaceContent, text: composer.trim(), pendingSubmit: { requestId } });
+    if (!draftSaved) { setCommandError('Chưa lưu được mã khôi phục yêu cầu. Hãy thử lưu bản nháp rồi gửi lại.'); return; }
     try { window.sessionStorage.setItem(operatorStorageKey(actorId), JSON.stringify({ requestId: body.requestId })); } catch { /* The requestId remains in memory and can be retried while this tab stays open. */ }
     await send({ path: '/api/learning-operator/tasks', body: body as unknown as Record<string, unknown>, submittedDraft: composer }, actorId, generation.current);
   }
@@ -530,15 +653,16 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     && canEditOwnedRoadmap(capabilities);
   const assistedEditRequested = searchParams.get('assisted') === '1';
   const requestedEditMode = searchParams.get('operation');
+  const requestedValidEditMode: OwnerEditOperationV1 | null = editRequested && !initialTaskId
+    && (requestedEditMode === 'REMOVE_PLACEMENTS' || requestedEditMode === 'RENAME_TITLE' || requestedEditMode === 'REORDER_PLACEMENTS')
+    ? requestedEditMode : null;
+  const editFormOpen = editFormManualOpen ?? (editRequested && !initialTaskId);
+  const ownedEditMode = ownedEditModeManual !== undefined ? ownedEditModeManual : requestedValidEditMode;
+  const ownedEditAssisted = ownedEditAssistedManual ?? (editRequested && !initialTaskId && assistedEditRequested);
   useEffect(() => {
     if (!editRequested || initialTaskId) return;
-    setEditFormOpen(true);
-    if (assistedEditRequested) setOwnedEditAssisted(true);
-    if (requestedEditMode === 'REMOVE_PLACEMENTS' || requestedEditMode === 'RENAME_TITLE' || requestedEditMode === 'REORDER_PLACEMENTS') {
-      setOwnedEditMode(requestedEditMode);
-    }
     if (actorId && !editHandoffReadStarted.current) void loadOwnedEditPlans();
-  }, [actorId, assistedEditRequested, editRequested, initialTaskId, loadOwnedEditPlans, requestedEditMode]);
+  }, [actorId, editRequested, initialTaskId, loadOwnedEditPlans]);
 
   async function loadOwnedEditPlan(planId: string) {
     if (!actorId || !planId || sessionInvalidated.current) { setOwnedEditPlan(null); return; }
@@ -619,17 +743,18 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
   }
 
   function moveOwnedEditPlacement(index: number, direction: -1 | 1) {
-    setOwnedEditOrder(current => {
-      const nextIndex = index + direction;
-      if (nextIndex < 0 || nextIndex >= current.length) return current;
-      const next = [...current];
-      [next[index], next[nextIndex]] = [next[nextIndex]!, next[index]!];
-      return next;
-    });
+    setOwnedEditOrder(current => moveOperatorSkill(current, index, direction));
+  }
+
+  function editProposal(nextTitle: string, skillRoadmapIds: string[]) {
+    if (!actorId || !task?.proposal || actorRef.current !== actorId || sessionInvalidated.current) return;
+    setTitle(nextTitle);
+    setSelectedSkills(skillRoadmapIds);
+    workspaceDraft.markEdited();
   }
 
   function sendMessage() {
-    if (!actorId || !task || !composer.trim() || !canSendOperatorFeedback(task)) return;
+    if (!actorId || !task || !composer.trim() || !canSendOperatorFeedback(task) || proposalEdited) return;
     command(`/api/learning-operator/tasks/${encodeURIComponent(task.taskId)}/messages`, {
       requestId: newPersonalCommandId(), expectedTaskRevision: task.revision, text: composer.trim(),
     }, composer);
@@ -654,8 +779,9 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     ? outcome.kind : outcome && 'reason' in outcome && typeof outcome.reason === 'string' ? outcome.reason : '';
   const outcomeMessage = outcomeMessages[outcomeLabel.toUpperCase()] ?? (outcomeLabel ? 'Yêu cầu đã kết thúc mà chưa có lộ trình nào được xác minh là đã lưu.' : 'Kiểm tra trạng thái trước khi tiếp tục.');
   const documentData = task?.proposal?.document;
-  const proposalEdited = !!task?.proposal && (title.trim() !== task.proposal.title
+  const proposalEdited = !!task?.proposal && (title.trim() !== (task.proposal.title ?? '')
     || selectedSkills.join('|') !== task.proposal.skillRoadmapIds.join('|'));
+  const canEditProposal = task?.status === 'WAITING_CONFIRMATION' && capabilities?.enabled && !busy && !pending && !taskLookupTerminal;
   const skillResults = useMemo(() => dataset && capabilities
     ? searchCareerCatalog(dataset, skillQuery, 8, { includeItems: false }) : [],
   [dataset, capabilities, skillQuery]);
@@ -680,9 +806,9 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
     const roadmap = (dataset?.roadmaps ?? []).find((candidate) => task?.proposal?.skillRoadmapIds.includes(candidate.id)
       && candidate.placements.some((item) => item.itemId === ref.itemId))
       ?? (dataset?.roadmaps ?? []).find((candidate) => candidate.placements.some((item) => item.itemId === ref.itemId));
-    router.push(roadmap
+    window.open(roadmap
       ? `/roadmaps/${encodeURIComponent(roadmap.slug)}/items/${encodeURIComponent(ref.itemId)}`
-      : '/roadmaps');
+      : '/roadmaps', '_blank', 'noopener,noreferrer');
   }
 
   useEffect(() => {
@@ -717,6 +843,8 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
           </div>
         }
       />
+      <AgentWorkspaceNavigation mode="OPERATOR" onBeforeSwitch={beforeWorkspaceSwitch} />
+      <ActiveOperatorTasks key={activeIndexRevision} actorId={actorId} currentTaskId={taskId} />
       {loading && !capabilities && !taskId && !requestRecoveryId ? (
         <PublicState variant="loading" title="Đang kiểm tra quyền sử dụng" />
       ) : !actorId ? (
@@ -740,15 +868,18 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
           action={<Button variant="outline" onClick={retryCapabilities}>Tải lại</Button>}
         />
       ) : !capabilities?.enabled && !taskId && !requestRecoveryId ? (
-        <PublicState
-          title="Tính năng hiện chưa khả dụng"
-          description="Bạn vẫn có thể tạo lộ trình theo cách thủ công."
-          action={
-            <Button asChild variant="outline">
-              <Link href="/my-roadmaps/new">Tạo lộ trình thủ công</Link>
-            </Button>
-          }
-        />
+        <Card>
+          <CardHeader><CardTitle>Trợ lý chưa thể lập lộ trình</CardTitle></CardHeader>
+          <CardContent className="grid gap-3">
+            <label htmlFor="operator-composer">Mục tiêu học tập</label>
+            <Textarea id="operator-composer" maxLength={4000} value={composer} disabled={!workspaceDraft.loaded}
+              onChange={event => { workspaceDraft.markEdited(); setComposer(event.target.value); }} />
+            <AgentWorkspaceDraftStatus content={workspaceContent} status={workspaceDraftStatus}
+              remoteView={workspaceDraft.remoteView} onRetry={() => void workspaceDraft.retrySave(workspaceContent)}
+              onUseRemote={workspaceDraft.useRemote} onOverwrite={workspaceDraft.overwriteRemote} onClear={() => void workspaceDraft.clear()} />
+            <Button asChild variant="outline" className="justify-self-start"><Link href="/my-roadmaps/new">Tạo lộ trình thủ công</Link></Button>
+          </CardContent>
+        </Card>
       ) : (
         <>
           {requestRecoveryId && (
@@ -763,11 +894,6 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                 <Button variant="outline" size="sm" onClick={() => { setError(''); setLoading(true); setRecoveryNotFound(false); setRecoveryRetry((count) => count + 1); }}>
                   Tra lại yêu cầu
                 </Button>
-                {recoveryNotFound && capabilities?.enabled && (
-                  <Button variant="outline" size="sm" onClick={startAnotherTask}>
-                    Tạo yêu cầu mới dù trạng thái cũ chưa rõ
-                  </Button>
-                )}
               </div>
             </Alert>
           )}
@@ -811,9 +937,10 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
 
                 <label className="flex items-start gap-3 text-sm cursor-pointer">
                   <input type="checkbox" className="mt-1 size-4 accent-primary rounded cursor-pointer" checked={consent}
-                    disabled={busy || !!pending} onChange={(event) => setConsent(event.target.checked)} />
+                    disabled={busy || !!pending} onChange={(event) => setAcceptedConsentVersion(event.target.checked ? agentConsentVersion(capabilities) : '')} />
                   <span className="text-muted-foreground">Tôi đồng ý gửi nội dung cuộc trò chuyện, gồm các tin nhắn tiếp theo trong tác vụ, cho Trợ lý AI để tìm Skill công khai và chuẩn bị đề xuất. Tôi sẽ xem lại và xác nhận riêng trước khi tạo My Roadmap.</span>
                 </label>
+                {capabilities.backupConsentProfile && <p className="text-xs text-muted-foreground">{capabilities.backupConsentProfile.disclosure}</p>}
 
                 <form className="sticky bottom-0 -mx-6 grid gap-3 border-t border-border/60 bg-background/95 px-6 py-4 backdrop-blur" onSubmit={(event) => { event.preventDefault(); void startGoal(); }}>
                   <label htmlFor="operator-composer" className="sr-only">Tin nhắn cho Trợ lý học tập AI</label>
@@ -823,11 +950,31 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                     maxLength={4000}
                     rows={3}
                     value={composer}
-                    onChange={(event) => setComposer(event.target.value)}
+                    onChange={(event) => { workspaceDraft.markEdited(); setComposer(event.target.value); }}
                     autoComplete="off"
                     placeholder="Nhắn tin cho Trợ lý AI… Ví dụ: Tôi muốn học Java từ con số 0."
                     className="min-h-20 resize-y rounded-xl"
                   />
+                  {!!dataset?.roadmaps.some(roadmap => roadmap.kind === 'SKILL_BASED' && roadmap.status === 'SUPPORTED') && (
+                    <fieldset className="grid gap-2 rounded-xl border border-border/60 p-3">
+                      <legend className="px-1 text-xs font-semibold">Skill công khai muốn tham khảo (tùy chọn, tối đa 3)</legend>
+                      <p className="text-xs text-muted-foreground">Bạn chọn nguồn để trợ lý kiểm tra khi gửi mục tiêu. Quyền đọc lại nguồn được xác minh ở máy chủ.</p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {dataset.roadmaps.filter(roadmap => roadmap.kind === 'SKILL_BASED' && roadmap.status === 'SUPPORTED').map(roadmap => {
+                          const checked = selectedSkillRoadmapIds.includes(roadmap.id);
+                          return <label key={roadmap.id} className="flex min-w-0 items-start gap-2 rounded-lg border border-border/50 p-2 text-sm">
+                            <input type="checkbox" checked={checked} disabled={busy || !!pending || !checked && selectedSkillRoadmapIds.length >= 3}
+                              onChange={event => setSelectedSkillRoadmapIds(current => event.target.checked
+                                ? [...current, roadmap.id] : current.filter(id => id !== roadmap.id))} />
+                            <span className="min-w-0"><span className="block font-medium">{roadmap.title}</span><span className="block truncate text-xs text-muted-foreground">{roadmap.id}</span></span>
+                          </label>;
+                        })}
+                      </div>
+                    </fieldset>
+                  )}
+                  <AgentWorkspaceDraftStatus content={workspaceContent} status={workspaceContentChanged && workspaceDraft.status === 'saved' ? 'unsaved' : workspaceDraft.status}
+                    remoteView={workspaceDraft.remoteView} onRetry={() => void workspaceDraft.retrySave(workspaceContent)}
+                    onUseRemote={workspaceDraft.useRemote} onOverwrite={workspaceDraft.overwriteRemote} onClear={() => void workspaceDraft.clear()} />
                 {(commandError || error) && (
                   <p role="alert" className="text-sm text-destructive rounded-lg bg-destructive/10 p-3">
                     {commandError || error}
@@ -1065,6 +1212,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                       <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
                       {statusLabels[operatorVisibleStatus(task)]}
                     </p>
+                    <InferenceRecoveryStatus recovery={task.harness?.inferenceRecovery} />
                     {(task.status === 'WAITING_INPUT' || task.status === 'WAITING_CONFIRMATION') && (
                       <Button className="w-fit" variant="outline" size="sm" disabled={loading || busy} loading={loading} onClick={() => void refreshTask()}>
                         <RefreshCw className="size-3.5 mr-1.5" />
@@ -1165,8 +1313,8 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                                 id="operator-title"
                                 maxLength={200}
                                 value={title}
-                                onChange={(event) => setTitle(event.target.value)}
-                                disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending || taskLookupTerminal}
+                                onChange={(event) => editProposal(event.target.value, selectedSkills)}
+                                disabled={!canEditProposal}
                                 className="rounded-xl h-10"
                               />
                             </label>
@@ -1175,26 +1323,31 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                               <legend id="operator-skills-heading" className="text-sm font-medium">
                                 Skill được chọn (tối đa {capabilities?.bounds.skills ?? 3})
                               </legend>
-                              <ul className="grid gap-2">
-                                {selectedSkills.map((id) => (
-                                  <li key={id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 shadow-2xs">
-                                    <span className="min-w-0">
-                                      <span className="block break-words text-sm font-medium">{selectedSkillLabels.get(id) ?? id}</span>
-                                      <span className="block break-all text-xs text-muted-foreground">{id}</span>
-                                    </span>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      className="rounded-lg shrink-0"
-                                      disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending}
-                                      onClick={() => setSelectedSkills((current) => current.filter((item) => item !== id))}
-                                    >
-                                      Bỏ chọn<span className="sr-only"> {selectedSkillLabels.get(id) ?? id}</span>
-                                    </Button>
+                              <ol className="grid list-decimal gap-2 pl-5">
+                                {selectedSkills.map((id, index) => (
+                                  <li key={id} className="min-w-0 rounded-xl border border-border bg-card p-3 shadow-2xs">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="min-w-0 break-words text-sm font-medium">{selectedSkillLabels.get(id) ?? id}</span>
+                                      <div className="flex flex-wrap gap-1">
+                                        <Button type="button" size="icon" variant="ghost" disabled={!canEditProposal || index === 0}
+                                          aria-label={`Học ${selectedSkillLabels.get(id) ?? id} sớm hơn`}
+                                          onClick={() => editProposal(title, moveOperatorSkill(selectedSkills, index, -1))}>
+                                          <ArrowUp aria-hidden="true" />
+                                        </Button>
+                                        <Button type="button" size="icon" variant="ghost" disabled={!canEditProposal || index === selectedSkills.length - 1}
+                                          aria-label={`Học ${selectedSkillLabels.get(id) ?? id} muộn hơn`}
+                                          onClick={() => editProposal(title, moveOperatorSkill(selectedSkills, index, 1))}>
+                                          <ArrowDown aria-hidden="true" />
+                                        </Button>
+                                        <Button type="button" size="sm" variant="outline" disabled={!canEditProposal}
+                                          onClick={() => editProposal(title, selectedSkills.filter((item) => item !== id))}>
+                                          Bỏ chọn<span className="sr-only"> {selectedSkillLabels.get(id) ?? id}</span>
+                                        </Button>
+                                      </div>
+                                    </div>
                                   </li>
                                 ))}
-                              </ul>
+                              </ol>
                               {!dataset && (
                                 <p role="alert" className="text-sm text-destructive">
                                   Chưa tải được catalog công khai; không thể thêm hoặc thay thế Skill.
@@ -1209,7 +1362,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                                   onChange={(event) => setSkillQuery(event.target.value)}
                                   autoComplete="off"
                                   maxLength={100}
-                                  disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending || !dataset}
+                                  disabled={!canEditProposal || !dataset}
                                   placeholder="Ví dụ: SQL, Docker"
                                   className="rounded-xl h-10"
                                 />
@@ -1219,16 +1372,17 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                                   {skillResults.map((result) => {
                                     const selected = selectedSkills.includes(result.id);
                                     const unavailableAtLimit = !selected && selectedSkills.length >= (capabilities?.bounds.skills ?? 3);
+                                    const source = dataset?.roadmaps.find((roadmap) => roadmap.id === result.id);
                                     return (
-                                      <li key={result.id}>
-                                        <label className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 text-left text-sm hover:border-primary/40 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 transition-colors">
+                                      <li key={result.id} className="flex flex-wrap items-center gap-x-3 rounded-xl border border-border bg-card px-3">
+                                        <label className="flex min-h-11 flex-1 cursor-pointer items-center justify-between gap-3 py-2 text-left text-sm has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
                                           <span className="flex min-w-0 items-start gap-3">
                                             <input
                                               type="checkbox"
                                               aria-label={result.label}
                                               checked={selected}
-                                              disabled={task.status !== 'WAITING_CONFIRMATION' || !capabilities?.enabled || !!pending || unavailableAtLimit}
-                                              onChange={() => setSelectedSkills((current) => selected ? current.filter((id) => id !== result.id) : [...current, result.id])}
+                                              disabled={!canEditProposal || unavailableAtLimit}
+                                              onChange={() => editProposal(title, selected ? selectedSkills.filter((id) => id !== result.id) : [...selectedSkills, result.id])}
                                               className="mt-1 size-4 shrink-0 accent-primary"
                                             />
                                             <span className="min-w-0">
@@ -1238,6 +1392,9 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                                           </span>
                                           <span aria-hidden="true" className="text-xs font-semibold text-primary">{selected ? 'Đã chọn' : 'Chọn'}</span>
                                         </label>
+                                        {source && <Link href={`/roadmaps/${encodeURIComponent(source.slug)}`} target="_blank" rel="noopener noreferrer"
+                                          className="inline-flex min-h-11 items-center text-xs font-medium text-primary underline underline-offset-2"
+                                          aria-label={`Mở ${result.label} (tab mới)`}>Xem chi tiết</Link>}
                                       </li>
                                     );
                                   })}
@@ -1248,10 +1405,17 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                               )}
                               <p className="text-xs text-muted-foreground">Các roadmap kỹ năng đã xuất bản trong Catalog hiện tại sẽ xuất hiện. Mọi thay đổi cần được máy chủ xem trước lại.</p>
                             </fieldset>
-                                <Button type="button" variant="outline" className="w-fit rounded-xl" disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !title.trim() || selectedSkills.length === 0 || !proposalEdited}
-                                  loading={busy} onClick={reviseProposal}>Cập nhật bản xem trước</Button>
+                                <div className="flex flex-wrap gap-2">
+                                  <Button type="button" variant="outline" disabled={!canEditProposal || !title.trim() || selectedSkills.length === 0 || !proposalEdited}
+                                    loading={busy} onClick={reviseProposal}>Cập nhật bản xem trước</Button>
+                                  {proposalEdited && <Button type="button" variant="ghost" disabled={!canEditProposal}
+                                    onClick={() => editProposal(task.proposal!.title ?? '', task.proposal!.skillRoadmapIds)}>Bỏ thay đổi</Button>}
+                                </div>
                               </div>
                             </details>
+                            {proposalEdited && <p role="status" className="text-sm text-muted-foreground">
+                              Cập nhật bản xem trước hoặc bỏ thay đổi trước khi nhắn tiếp hay xác nhận.
+                            </p>}
 
                             {!previewCatalogComplete && (
                               <Alert variant="warning">
@@ -1265,7 +1429,7 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                             {dataset && (
                               <section aria-label="Phạm vi Skill từ catalog công khai" className="grid gap-3 rounded-2xl border border-border/80 bg-muted/10 p-4">
                                 <h3 className="font-semibold text-sm">Phạm vi Skill và nội dung cần lưu ý</h3>
-                                {selectedSkills.map((id) => {
+                                {task.proposal.skillRoadmapIds.map((id) => {
                                   const roadmap = dataset.roadmaps.find((item) => item.id === id);
                                   if (!roadmap) return <p key={id} className="text-sm text-destructive">Không tìm thấy Skill {id} trong catalog công khai.</p>;
                                   const gaps = roadmap.coverageManifest.requirements.filter((requirement) => requirement.status === 'MISSING' || requirement.status === 'PARTIAL');
@@ -1273,7 +1437,8 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                                     <article key={id} className="grid gap-2 border-t border-border/60 pt-3 text-sm">
                                       <div className="flex flex-wrap items-center justify-between gap-2">
                                         <h4 className="font-medium text-foreground">{roadmap.title}</h4>
-                                        <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-muted-foreground">Trạng thái: {roadmap.status}</span>
+                                        <Link href={`/roadmaps/${encodeURIComponent(roadmap.slug)}`} target="_blank" rel="noopener noreferrer"
+                                          className="text-xs font-medium text-primary underline underline-offset-2">Mở {roadmap.title}<span className="sr-only"> (tab mới)</span></Link>
                                       </div>
                                       <p className="text-xs text-muted-foreground"><strong className="text-foreground">Đối tượng:</strong> {roadmap.scope.audience}</p>
                                       <p className="text-xs text-muted-foreground"><strong className="text-foreground">Trong phạm vi:</strong> {roadmap.scope.inScope.join(' · ') || 'Chưa mô tả'}</p>
@@ -1501,14 +1666,14 @@ function LearningOperatorPanelForActor({ actorId, initialTaskId, dataset }: { ac
                       <form className="sticky bottom-0 -mx-6 grid gap-3 border-t border-border/60 bg-background/95 px-6 py-4 backdrop-blur"
                         aria-label="Gửi tin nhắn cho Trợ lý AI" onSubmit={(event) => { event.preventDefault(); sendMessage(); }}>
                         <label htmlFor="operator-message" className="sr-only">Tin nhắn cho Trợ lý AI</label>
-                        <Textarea id="operator-message" name="message" maxLength={4000} rows={2} value={composer} onChange={(event) => setComposer(event.target.value)} autoComplete="off"
+                        <Textarea id="operator-message" name="message" maxLength={4000} rows={2} value={composer} onChange={(event) => { workspaceDraft.markEdited(); setComposer(event.target.value); }} autoComplete="off"
                           onKeyDown={(event) => {
                             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); sendMessage(); }
                           }}
                           disabled={!capabilities?.enabled || taskLookupTerminal}
                           placeholder={!canSendOperatorFeedback(task) ? 'Bạn có thể soạn tin nhắn trong lúc chờ…' : task.status === 'WAITING_CONFIRMATION' ? 'Nhắn điều bạn muốn thay đổi, hoặc hỏi về đề xuất…' : 'Trả lời Trợ lý AI…'}
                           className="min-h-16 resize-y rounded-xl" />
-                        <Button type="submit" className="justify-self-end rounded-xl" disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !canSendOperatorFeedback(task) || !composer.trim()} loading={busy}>
+                        <Button type="submit" className="justify-self-end rounded-xl" disabled={busy || !!pending || !capabilities?.enabled || taskLookupTerminal || !canSendOperatorFeedback(task) || !composer.trim() || proposalEdited} loading={busy}>
                           Gửi tin nhắn
                         </Button>
                       </form>

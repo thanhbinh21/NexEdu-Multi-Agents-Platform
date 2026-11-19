@@ -146,6 +146,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       requestId: '11111111-1111-4111-8111-111111111111',
       kind: 'GOAL_TO_SKILLS',
       goal: 'Learn Docker',
+      selectedSkillRoadmapIds: ['skill.sql', 'skill.python'],
       consent: {
         termsVersion: 'operator-gemini-development-v1',
         profileVersion: 'part2-gemini-free-v1',
@@ -158,14 +159,30 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     expect(preflight).toBeGreaterThanOrEqual(0);
     expect(dummyAi.request.mock.invocationCallOrder[preflight]).toBeLessThan(admission);
     expect(dummyOwners.admit).toHaveBeenCalledOnce();
+    expect(dummyOwners.admit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      selectedSkillRoadmapIds: ['skill.sql', 'skill.python'],
+    }));
     expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
       path: '/internal/learning-operator/tasks',
       method: 'POST',
       body: expect.objectContaining({
+        input: expect.objectContaining({ selectedSkillRoadmapIds: ['skill.sql', 'skill.python'] }),
         rawAdmission: expect.objectContaining({ status: 'QUEUED' }),
       }),
     }));
     expect(res.status).toHaveBeenCalledWith(202);
+  });
+
+  it('loads a bounded active task index from AI independently of inference capability', async () => {
+    const list = { items: [{ taskId: '11111111-1111-4111-8111-111111111111', kind: 'GOAL_TO_SKILLS', status: 'UNKNOWN',
+      revision: 2, acceptedAt: '2026-11-18T10:00:00.000Z', updatedAt: '2026-11-18T10:00:00.000Z', expiresAt: '2026-11-19T10:00:00.000Z' }] };
+    dummyAi.request.mockResolvedValueOnce(list);
+    const res = mockRes();
+    await operatorController.getTasks({ headers: actorHeaders } as any, res, { active: 'true', cursor: 'cursor' });
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({ method: 'GET',
+      path: '/internal/learning-operator/tasks?active=true&cursor=cursor', purpose: 'ai:operator:use', scope: 'ai:operator:use' }));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: list, trace_id: 'trace-1' }));
+    await expect(operatorController.getTasks({ headers: actorHeaders } as any, mockRes(), { active: 'true', requestId: 'foreign' })).rejects.toMatchObject({ status: 400 });
   });
 
   it('does not create an Owner admission when AI preflight rejects new work', async () => {

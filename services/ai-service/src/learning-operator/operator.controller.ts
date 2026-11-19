@@ -33,6 +33,7 @@ import {
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { readCompanionRecoveryLocator } from '../learning-companion/companion-read-journal.js';
 import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
+import { browserLiveSession } from '../qualification/browser-live-session.js';
 import {
   operatorError,
   OperatorTaskService,
@@ -161,7 +162,7 @@ export class OperatorController {
   @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('ai:operator:use' as InternalScope)
   @ServicePurpose('ai:operator:use')
-  capabilities(@Req() req: OperatorRequest) {
+  async capabilities(@Req() req: OperatorRequest) {
     const actor = actorFrom(req);
     const policy = this.tasks.policy as typeof this.tasks.policy & {
       profileVersion: string;
@@ -172,12 +173,15 @@ export class OperatorController {
     const evaluation = policy.evaluationProfile;
     const evaluationAllowed = !evaluation || evaluation.allowedActors.includes(actor.userId);
     const modeReady = evaluation?.mode === 'DETERMINISTIC' || policy.providerEnabled !== false;
+    const backupConsentProfile = policy.enabled && agentActorAllowed(policy, actor.userId)
+      ? await this.tasks.getBackupConsentProfile?.() : undefined;
     return {
       success: true,
       code: HttpStatus.OK,
       message: 'Operator capabilities loaded',
       data: {
-        enabled: policy.enabled && agentActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady,
+        enabled: policy.enabled && agentActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady
+          && (browserLiveSession()?.allows(actor.userId) ?? true),
         supportedKinds: ['GOAL_TO_SKILLS'],
         allowApply: policy.allowApply,
         providerEnabled: policy.providerEnabled ?? false,
@@ -192,6 +196,7 @@ export class OperatorController {
         fallback: policy.fallback ?? { automatic: false, candidate: 'gemini', activation: 'EXPLICIT_PROFILE_AND_CONSENT_REQUIRED' },
         executionMode: evaluation?.mode ?? 'OPERATOR', ...(evaluation && evaluationAllowed ? { evalBatchId: evaluation.batchId } : {}),
         bounds: { skills: 3, calls: policy.maxCalls, tools: policy.maxTools, activeMs: policy.maxActiveMs },
+        ...(backupConsentProfile ? { backupConsentProfile } : {}),
       },
       trace_id: actor.traceId,
     };
@@ -247,21 +252,27 @@ export class OperatorController {
   @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('ai:operator:use' as InternalScope)
   @ServicePurpose('ai:operator:use')
-  async getTasks(@Req() req: OperatorRequest, @Query('requestId') requestId?: string) {
+  async getTasks(@Req() req: OperatorRequest, @Query() query: Record<string, unknown>) {
     const actor = actorFrom(req);
     try {
-      if (!requestId) {
-        throw operatorError('INVALID_INPUT', 400);
+      const keys = Object.keys(query);
+      if (keys.length === 1 && typeof query.requestId === 'string' && query.requestId) {
+        const task = await this.tasks.getByRequestId(actor, query.requestId);
+        const data = await this.project(actor, task);
+        return {
+          success: true,
+          code: HttpStatus.OK,
+          message: 'Operator task loaded',
+          data,
+          trace_id: actor.traceId,
+        };
       }
-      const task = await this.tasks.getByRequestId(actor, requestId);
-      const data = await this.project(actor, task);
-      return {
-        success: true,
-        code: HttpStatus.OK,
-        message: 'Operator task loaded',
-        data,
-        trace_id: actor.traceId,
-      };
+      if (keys.every(key => ['active', 'cursor'].includes(key)) && query.active === 'true'
+        && (query.cursor === undefined || typeof query.cursor === 'string')) {
+        const data = await this.tasks.listActive(actor, query.cursor as string | undefined);
+        return { success: true, code: HttpStatus.OK, message: 'Operator tasks loaded', data, trace_id: actor.traceId };
+      }
+      throw operatorError('INVALID_INPUT', 400);
     } catch (error) {
       return mapError(error, actor.traceId);
     }
@@ -298,6 +309,10 @@ export class OperatorController {
     try {
       const id = z.string().uuid().parse(taskId);
       const task = await this.tasks.get(actor, id);
+      const browser = browserLiveSession();
+      if (browser && (!browser.allows(actor.userId) || task.acceptedAt.getTime() < browser.startsAt)) {
+        throw operatorError('OUTSIDE_SCOPE', 403);
+      }
       const controls = record(task.controls) ? task.controls : {};
       const ownerControlEpoch = controls.ownerControlEpoch;
       if (!Number.isSafeInteger(ownerControlEpoch) || Number(ownerControlEpoch) < 1) throw operatorError('INTEGRITY_FAILURE', 500);
