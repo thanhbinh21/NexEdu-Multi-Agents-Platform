@@ -80,7 +80,10 @@ export type ProviderProfile = {
   capability: AiCapability;
   enabled: boolean;
   configured: boolean;
-  provider: 'gemini' | 'disabled';
+  provider: 'gemini' | 'openrouter' | 'disabled';
+  endpoint?: string;
+  endpointTag?: string;
+  accountAlias?: string;
   model: string | null;
   projectId: string | null;
   apiKey: string | null;
@@ -95,6 +98,10 @@ export type ProviderProfile = {
   maxInputTokens: number;
   maxOutputTokens: number;
   limits: GeminiModelLimits | null;
+  openRouterLimits?: { rpm: number; rpd: number; windowVersion: 'qualification-bind-window-v1'; dailyWindow: {
+    id: string; startMs: number; endMs: number; baselineRequests: number; remainingRequests: number; limit: number; snapshotAtMs: number;
+    basis?: 'LOCAL_ALLOWANCE' | 'PROVIDER_SNAPSHOT';
+  } };
   routingGroup?: 'LIGHTWEIGHT' | 'ADVANCED';
   routingReason?: AgentRoutingDecisionV1['reason'];
   routingPolicyVersion?: string;
@@ -208,6 +215,12 @@ const runtimeKeys = new Set([
   'NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED', 'NEXEDU_COMPANION_ALLOWED_ACTORS',
   'NEXEDU_COMPANION_GEMINI_PROJECT_ID', 'NEXEDU_COMPANION_SCRIPTED_MODE_APPROVED',
   'NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED',
+  'NEXEDU_OPENROUTER_PROFILE_APPROVED', 'NEXEDU_OPENROUTER_TERMS_APPROVED', 'NEXEDU_OPENROUTER_DATA_EXPORT_APPROVED',
+  'NEXEDU_OPENROUTER_ZERO_PRICE_APPROVED', 'NEXEDU_OPENROUTER_ZDR_APPROVED', 'NEXEDU_OPENROUTER_QUALIFIED', 'NEXEDU_OPENROUTER_MODEL',
+  'NEXEDU_OPENROUTER_ENDPOINT', 'NEXEDU_OPENROUTER_ENDPOINT_TAG', 'NEXEDU_OPENROUTER_ACCOUNT_ALIAS',
+  'NEXEDU_OPENROUTER_PROFILE_VERSION', 'NEXEDU_OPENROUTER_TERMS_VERSION', 'NEXEDU_OPENROUTER_RPM', 'NEXEDU_OPENROUTER_RPD',
+  'NEXEDU_OPENROUTER_QUOTA_BASELINE_JSON',
+  'OPENROUTER_API_KEY',
 ]);
 
 export function invalidAiEnvironmentKeys(env: Env): string[] {
@@ -218,6 +231,18 @@ export function invalidAiEnvironmentKeys(env: Env): string[] {
   for (const key of runtimeKeys) {
     const value = env[key]?.trim();
     if (value && /(?:_ENABLED|_APPROVED|_ALLOW_APPLY)$/.test(key) && !['true', 'false'].includes(value)) invalid.push(key);
+  }
+  for (const key of ['NEXEDU_OPENROUTER_RPM', 'NEXEDU_OPENROUTER_RPD'] as const) {
+    const value = env[key]?.trim();
+    if (value && (!/^\d+$/u.test(value) || Number(value) < 1 || Number(value) > (key.endsWith('_RPM') ? 20 : 50))) invalid.push(key);
+  }
+  if (env.NEXEDU_OPENROUTER_ENDPOINT?.trim()
+    && env.NEXEDU_OPENROUTER_ENDPOINT !== 'https://openrouter.ai/api/v1/chat/completions') invalid.push('NEXEDU_OPENROUTER_ENDPOINT');
+  if (env.NEXEDU_OPENROUTER_MODEL?.trim() && !/^[a-z0-9][a-z0-9._-]{0,100}\/[a-z0-9][a-z0-9._:-]{0,120}$/iu.test(env.NEXEDU_OPENROUTER_MODEL.trim())) invalid.push('NEXEDU_OPENROUTER_MODEL');
+  if (env.NEXEDU_OPENROUTER_ENDPOINT_TAG?.trim() && !/^[a-z0-9][a-z0-9-]{0,48}(?:\/[a-z0-9][a-z0-9-]{0,48})?$/iu.test(env.NEXEDU_OPENROUTER_ENDPOINT_TAG.trim())) invalid.push('NEXEDU_OPENROUTER_ENDPOINT_TAG');
+  if (env.NEXEDU_OPENROUTER_ACCOUNT_ALIAS?.trim() && !/^[a-z0-9][a-z0-9._:-]{0,63}$/iu.test(env.NEXEDU_OPENROUTER_ACCOUNT_ALIAS.trim())) invalid.push('NEXEDU_OPENROUTER_ACCOUNT_ALIAS');
+  for (const key of ['NEXEDU_OPENROUTER_PROFILE_VERSION', 'NEXEDU_OPENROUTER_TERMS_VERSION'] as const) {
+    if (env[key]?.trim() && !/^[a-z0-9][a-z0-9._:-]{0,119}$/u.test(env[key]!.trim())) invalid.push(key);
   }
   const operatorApproval = env.NEXEDU_OPERATOR_APPROVED_POLICY?.trim();
   const allowedOperatorApprovals: readonly string[] = [AI_POLICY.operator.approvalVersion, AI_POLICY.operator.publicGoalCatalog.approvalVersion];
@@ -235,6 +260,71 @@ export function invalidAiEnvironmentKeys(env: Env): string[] {
     } catch { invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES'); }
   }
   return [...new Set(invalid)].sort();
+}
+
+export function loadOpenRouterCapabilityProfile(capability: AiCapability, env: Env = process.env,
+  authorityActive = false, allowQualificationOnly = false): ProviderProfile {
+  const key = env.OPENROUTER_API_KEY?.trim() ?? '';
+  const model = env.NEXEDU_OPENROUTER_MODEL?.trim() ?? '';
+  const endpointTag = env.NEXEDU_OPENROUTER_ENDPOINT_TAG?.trim() ?? '';
+  const accountAlias = env.NEXEDU_OPENROUTER_ACCOUNT_ALIAS?.trim() ?? '';
+  const profileVersion = env.NEXEDU_OPENROUTER_PROFILE_VERSION?.trim() ?? '';
+  const termsVersion = env.NEXEDU_OPENROUTER_TERMS_VERSION?.trim() ?? '';
+  const rpm = Number(env.NEXEDU_OPENROUTER_RPM);
+  const rpd = Number(env.NEXEDU_OPENROUTER_RPD);
+  let dailyWindow: NonNullable<ProviderProfile['openRouterLimits']>['dailyWindow'] | undefined;
+  try {
+    const raw: unknown = JSON.parse(env.NEXEDU_OPENROUTER_QUOTA_BASELINE_JSON ?? '');
+    if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+      const row = raw as Record<string, unknown>;
+      const startMs = typeof row.startAt === 'string' ? Date.parse(row.startAt) : Number.NaN;
+      const endMs = typeof row.endAt === 'string' ? Date.parse(row.endAt) : Number.NaN;
+      const snapshotAtMs = typeof row.snapshotAt === 'string' ? Date.parse(row.snapshotAt) : Number.NaN;
+      const localAllowance = row.basis === 'LOCAL_ALLOWANCE';
+      const basisValid = row.basis === undefined || row.basis === 'PROVIDER_SNAPSHOT' || localAllowance;
+      const baselineValid = localAllowance ? snapshotAtMs === startMs && row.requestsUsed === 0
+        && (row.limit as number) <= 36 && row.requestsRemaining === row.limit : Date.now() - snapshotAtMs <= 10 * 60_000;
+      if (row.version === 1 && row.accountAlias === accountAlias && typeof row.windowId === 'string'
+        && /^[a-zA-Z0-9._:-]{1,120}$/u.test(row.windowId) && Number.isFinite(startMs) && Number.isFinite(endMs)
+        && Number.isFinite(snapshotAtMs) && startMs <= snapshotAtMs && snapshotAtMs <= Date.now()
+        && basisValid && baselineValid && Date.now() < endMs && endMs > startMs
+        && endMs - startMs <= 45 * 60_000 && Number.isSafeInteger(row.requestsUsed) && (row.requestsUsed as number) >= 0
+        && Number.isSafeInteger(row.requestsRemaining) && (row.requestsRemaining as number) >= 0
+        && Number.isSafeInteger(row.limit) && (row.limit as number) >= 1 && (row.limit as number) <= 50
+        && (row.requestsUsed as number) + (row.requestsRemaining as number) === row.limit) {
+        dailyWindow = { id: row.windowId, startMs, endMs, baselineRequests: row.requestsUsed as number,
+          remainingRequests: row.requestsRemaining as number, limit: row.limit as number, snapshotAtMs,
+          basis: localAllowance ? 'LOCAL_ALLOWANCE' : 'PROVIDER_SNAPSHOT' };
+      }
+    }
+  } catch { /* Missing or stale account snapshot keeps the profile disabled. */ }
+  const capabilityAllowed = capability === 'operator-decision' || capability === 'companion-text';
+  const configured = env.NODE_ENV === 'development' && (env.AI_PROVIDER_DISPATCH_ENABLED === 'true'
+    || env.AI_PROVIDER_DISPATCH_ENABLED === undefined)
+    && authorityActive && capabilityAllowed;
+  const scope = capability === 'operator-decision' ? 'ai:operator:use' : capability === 'companion-text' ? 'ai:companion:use' : 'ai:draft-assistance:generate';
+  const disabled = { ...disabledProfile, capability, requiredScope: scope };
+  const qualified = env.NEXEDU_OPENROUTER_QUALIFIED === 'true';
+  const routeConfigured = configured && Boolean(key && model && endpointTag && accountAlias && profileVersion && termsVersion && dailyWindow
+    && dailyWindow.limit === rpd
+    && env.CACHE_REDIS_URL?.trim() && env.NEXEDU_OPENROUTER_ENDPOINT === 'https://openrouter.ai/api/v1/chat/completions'
+    && env.NEXEDU_OPENROUTER_PROFILE_APPROVED === 'true' && env.NEXEDU_OPENROUTER_TERMS_APPROVED === 'true'
+    && env.NEXEDU_OPENROUTER_DATA_EXPORT_APPROVED === 'true' && env.NEXEDU_OPENROUTER_ZERO_PRICE_APPROVED === 'true'
+    && env.NEXEDU_OPENROUTER_ZDR_APPROVED === 'true' && Number.isSafeInteger(rpm) && rpm > 0 && rpm <= 20
+    && Number.isSafeInteger(rpd) && rpd > 0 && rpd <= 50
+    && !invalidAiEnvironmentKeys(env).some(keyName => keyName.startsWith('NEXEDU_OPENROUTER_')));
+  if (!routeConfigured || !qualified && !allowQualificationOnly) return { ...disabled, ...(model ? { model } : {}) };
+  const routeVersion = createHash('sha256').update(JSON.stringify({ model, endpointTag, accountAlias, profileVersion, termsVersion,
+    key: createHash('sha256').update(key).digest('hex') })).digest('hex');
+  return { ...disabled, enabled: qualified || allowQualificationOnly, configured: true, provider: 'openrouter', model, projectId: null, apiKey: key,
+    endpoint: env.NEXEDU_OPENROUTER_ENDPOINT, endpointTag, accountAlias, routeVersion, profileVersion, termsVersion,
+    policyVersion: capability === 'operator-decision' ? AI_POLICY.operator.version : profileVersion, timeoutMs: AI_POLICY.geminiFunctionTimeoutMs, maxPromptBytes: 48_000,
+    maxSchemaBytes: AI_POLICY.generation.maxSchemaBytes, maxInputTokens: 24_000, maxOutputTokens: 3_000, limits: null,
+    openRouterLimits: { rpm, rpd, windowVersion: 'qualification-bind-window-v1', dailyWindow: dailyWindow! }, freeTier: true,
+    eligibilityState: qualified ? 'ENABLED' : 'QUALIFICATION_ONLY',
+    pricing: { version: 'openrouter-zero-price-v1', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n,
+      requestMicros: 0n, actorDailyUsdMicros: 0n, projectDailyUsdMicros: 0n, globalDailyUsdMicros: 0n },
+    disclosure: 'Nội dung công khai đã được phép sẽ được gửi tới OpenRouter theo hồ sơ và điều khoản đã được phê duyệt.' };
 }
 
 function positiveLimits(value: unknown): value is GeminiModelLimits {

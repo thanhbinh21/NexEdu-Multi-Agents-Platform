@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -10,12 +11,13 @@ import { NestFactory } from '@nestjs/core';
 import { aiBackgroundJobSchema, companionGenerationInputSchema } from '@lms/types';
 import { AppModule } from '../app.module.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
+import { GeminiProviderTransport } from '../infrastructure/llm/gemini-transport.js';
 import { AI_QUALIFICATION_RUNTIME, QUALIFICATION_CALL_BUDGET, parseQualificationManifest,
   qualificationContextMatches, resolveAiQualificationRuntime, resolveQualificationCommand } from './qualification-runtime.js';
 import { configureAiRuntimeEnvironment, loadLocalEnv } from '../runtime-bootstrap.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../learning-operator/providers/ai-decision.provider.js';
-import { AiCompanionProvider, deriveCompanionCapabilityRequestId } from '../learning-companion/providers/ai-companion.provider.js';
+import { AiCompanionProvider, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../learning-companion/providers/ai-companion.provider.js';
 import { CompanionGrounding } from '../learning-companion/companion-grounding.js';
 import { projectOperatorProviderDeclarations } from '../agent-core/tools/capability-definitions.js';
 import { maskOperatorGoal, OperatorTaskService, projectOperatorCheckpointSkills, type TaskActor } from '../learning-operator/operator-task.service.js';
@@ -25,11 +27,15 @@ import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
 import { createAiHttpRuntime } from '../http-runtime.js';
 import { onQualificationParentDisconnect, runQualificationStageProtocol, type QualificationStage } from './stage-protocol.js';
 import { createQualificationAdmission } from './admission.js';
+import { withQualificationGeminiFault } from './fault-injection.js';
+import { deliverBoundBackgroundJob } from './kafka-delivery.js';
+import { BackgroundJobDispatcherService } from '../learning-operator/jobs/background-job-dispatcher.service.js';
 import { runOperatorDialogue } from './operator-dialogue.js';
 import { assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarget, parseQualificationCorpus,
   qualificationCaseExitCode, requireQualificationCorpusApprovalBinding, runQualificationChildProcess,
   runQualificationCorpus } from './corpus.js';
 import type { QualificationCaseSummary } from './corpus.js';
+import type { QualificationBudgetUsageSnapshot } from '../capabilities/qualification-call-budget.js';
 import { parseWpR4StudySchedule, requireWpR4ApprovalBinding, resolveWpR4AccessToken, runWpR4QualificationStudy, wpR4MinutePacingWaitMs } from './wp-r4-study.js';
 import type { DevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 
@@ -129,6 +135,7 @@ async function prepareCompanion(app: Awaited<ReturnType<typeof NestFactory.creat
     || !admittedTurn || typeof turnInput.text !== 'string' || turnInput.text !== maskOperatorGoal(admittedTurn.text)
     || !qualificationContextMatches(turnInput.contextRefs, admittedTurn.contextRefs)
     || !qualificationContextMatches(turnInput.contextSnapshot, admittedTurn.contextSnapshot)
+    || !qualificationContextMatches(turnInput.backupConsent, admittedTurn.backupConsent)
     || turnInput.imageRefs !== undefined
     || turnInput.mode === 'PRACTICE' || turnInput.kind !== undefined) return { status: 'DENIED', code: 'RESOURCE_SCOPE_DENIED' };
   const abort = new AbortController();
@@ -183,6 +190,142 @@ async function runCheck(app: Awaited<ReturnType<typeof NestFactory.createApplica
 
 type QualificationApp = Awaited<ReturnType<typeof NestFactory.createApplicationContext>>;
 
+function replaceQualificationMethod(target: object, key: string, replacement: (...args: any[]) => Promise<unknown>): () => void {
+  const descriptor = Object.getOwnPropertyDescriptor(target, key);
+  Object.defineProperty(target, key, { configurable: true, writable: true, value: replacement });
+  return () => descriptor ? Object.defineProperty(target, key, descriptor) : Reflect.deleteProperty(target, key);
+}
+
+type BackupConsentGrant = { accepted: true; profileVersion: string; termsVersion: string };
+function backupGrantFromManifest(manifest: ReturnType<typeof parseQualificationManifest>, turnIndex?: number): BackupConsentGrant {
+  const admission = turnIndex === undefined ? manifest.admissions?.operator : manifest.admissions?.companion?.[turnIndex];
+  const grant = admission && 'backupConsent' in admission ? admission.backupConsent : undefined;
+  if (!grant || grant.accepted !== true) throw new TypeError('QUALIFICATION_BACKUP_CONSENT_REQUIRED');
+  return { accepted: true, profileVersion: grant.profileVersion, termsVersion: grant.termsVersion };
+}
+
+async function withDirectOpenRouterQualification<T>(app: QualificationApp, manifest: ReturnType<typeof parseQualificationManifest>,
+  kind: 'RUN_COMPANION' | 'RUN_OPERATOR', targetId: string, run: () => Promise<T>): Promise<T> {
+  if (manifest.qualificationProvider !== 'OPENROUTER') return run();
+  if (kind === 'RUN_OPERATOR') {
+    if (manifest.scope !== 'OPERATOR_ONLY' || targetId !== manifest.resources?.taskId) throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
+    const grant = backupGrantFromManifest(manifest);
+    const provider = app.get(AiDecisionProvider, { strict: false });
+    const task = await app.get(PrismaService, { strict: false }).learningOperatorTask.findUnique({ where: { id: targetId },
+      select: { id: true, ownerId: true, decisionCount: true, status: true } });
+    if (!task || task.id !== targetId || task.ownerId !== manifest.actorId || !Number.isSafeInteger(task.decisionCount)
+      || !['QUEUED', 'RUNNING', 'WAITING_INPUT'].includes(task.status)) throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
+    const original = provider.decide.bind(provider);
+    const context = new AsyncLocalStorage<{ nextDecision: number }>();
+    const state = { nextDecision: task.decisionCount + 1 };
+    const restore = replaceQualificationMethod(provider, 'decide', async (input: Record<string, any>, signal?: AbortSignal) => {
+      if (!context.getStore()) return original(input as never, signal);
+      if (input.actorId !== manifest.actorId || input.taskId !== targetId
+        || input.requestId !== deriveOperatorCapabilityRequestId(targetId, state.nextDecision)
+        || state.nextDecision > manifest.limits.maxOperatorCalls
+        || input.backupConsent && (input.backupConsent.accepted !== grant.accepted
+          || input.backupConsent.profileVersion !== grant.profileVersion || input.backupConsent.termsVersion !== grant.termsVersion)) {
+        throw new TypeError('QUALIFICATION_OPENROUTER_SCOPE_MISMATCH');
+      }
+      state.nextDecision += 1;
+      return original({ ...input, backupConsent: grant } as never, signal);
+    });
+    try {
+      const result = await context.run(state, run);
+      if (state.nextDecision === 1) throw new TypeError('QUALIFICATION_OPENROUTER_NOT_USED');
+      return result;
+    } finally { restore(); }
+  }
+
+  if (manifest.scope !== 'COMPANION_ONLY') {
+    throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
+  }
+  const turnIndex = manifest.resources?.turnIds?.indexOf(targetId) ?? -1;
+  if (turnIndex < 0 || turnIndex > 1 || targetId !== manifest.resources?.turnIds?.[turnIndex]) {
+    throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
+  }
+  const grant = backupGrantFromManifest(manifest, turnIndex);
+  const provider = app.get(AiCompanionProvider, { strict: false });
+  const originalGenerate = provider.generateCompanionAnswer.bind(provider);
+  const originalRead = provider.generateReadDecision.bind(provider);
+  const context = new AsyncLocalStorage<Set<string>>();
+  const requestIds = new Set<string>();
+  const assertTurnContext = (capability: Record<string, any>, requestId: string) => {
+    if (capability.actorId !== manifest.actorId || capability.turnId !== targetId
+      || capability.conversationId !== manifest.resources?.conversationId || capability.requestId !== requestId
+      || capability.backupConsent && (capability.backupConsent.accepted !== grant.accepted
+        || capability.backupConsent.profileVersion !== grant.profileVersion || capability.backupConsent.termsVersion !== grant.termsVersion)
+      || requestIds.has(requestId)) throw new TypeError('QUALIFICATION_OPENROUTER_SCOPE_MISMATCH');
+    requestIds.add(requestId);
+  };
+  const restoreGenerate = replaceQualificationMethod(provider, 'generateCompanionAnswer', async (input: unknown, signal: AbortSignal,
+    imagePart: unknown, rawContext: Record<string, any>) => {
+    const active = context.getStore();
+    if (!active) return originalGenerate(input as never, signal, imagePart as never, rawContext as never);
+    const requestId = rawContext?.phase === 'INITIAL_ADVANCED'
+      ? deriveCompanionReadRequestId(manifest.actorId, targetId, 'INITIAL_ADVANCED')
+      : deriveCompanionCapabilityRequestId(manifest.actorId, targetId);
+    assertTurnContext(rawContext, requestId);
+    return originalGenerate(input as never, signal, imagePart as never, { ...rawContext, provider: 'openrouter',
+      backupConsent: grant, qualificationOnly: true } as never);
+  });
+  const restoreRead = replaceQualificationMethod(provider, 'generateReadDecision', async (input: Record<string, any>, signal: AbortSignal,
+    rawContext: Record<string, any>) => {
+    const active = context.getStore();
+    if (!active) return originalRead(input as never, signal, rawContext as never);
+    const phases = { DECIDE: 'DECIDE', REFINE: 'REFINE', SYNTHESIZE: 'SYNTHESIZE' } as const;
+    const phase = phases[input?.phase as keyof typeof phases];
+    if (!phase) throw new TypeError('QUALIFICATION_OPENROUTER_SCOPE_MISMATCH');
+    const requestId = deriveCompanionReadRequestId(manifest.actorId, targetId, phase);
+    assertTurnContext(rawContext, requestId);
+    return originalRead(input as never, signal, { ...rawContext, provider: 'openrouter', backupConsent: grant,
+      qualificationOnly: true } as never);
+  });
+  try {
+    const result = await context.run(requestIds, run);
+    if (requestIds.size === 0) throw new TypeError('QUALIFICATION_OPENROUTER_NOT_USED');
+    return result;
+  } finally { restoreRead(); restoreGenerate(); }
+}
+
+async function executeQualificationWorker(app: QualificationApp, manifest: ReturnType<typeof parseQualificationManifest>, stage: string,
+  kind: 'RUN_COMPANION' | 'RUN_OPERATOR', targetId: string, job: ReturnType<typeof aiBackgroundJobSchema.parse>,
+  faultState: { consumed: boolean }, signal?: AbortSignal): Promise<void> {
+  const worker = app.get((await import('../learning-operator/jobs/background-job-worker.service.js')).BackgroundJobWorkerService,
+    { strict: false });
+  const dispatcher = app.get(BackgroundJobDispatcherService, { strict: false });
+  const timeout = AbortSignal.timeout(180_000);
+  const deliverySignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const run = () => deliverBoundBackgroundJob(dispatcher, job, manifest.runId,
+    async (boundJob, source, abort) => { await worker.executeExactQualificationJob(boundJob, abort, source.heartbeat); },
+    deliverySignal);
+  if (manifest.qualificationProvider === 'OPENROUTER') {
+    await withDirectOpenRouterQualification(app, manifest, kind, targetId, run);
+    return;
+  }
+  const fault = manifest.qualificationFault;
+  if (!faultState.consumed && fault && (fault.lane === (kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION')) && fault.stage === stage) {
+    if (!manifest.pinnedRoute) throw new TypeError('QUALIFICATION_GEMINI_ROUTE_REQUIRED');
+    let providerRequestId: string;
+    if (fault.lane === 'COMPANION') providerRequestId = deriveCompanionCapabilityRequestId(manifest.actorId, targetId);
+    else {
+      const prisma = app.get(PrismaService, { strict: false });
+      const task = await prisma.learningOperatorTask.findFirst({ where: { id: targetId, ownerId: manifest.actorId },
+        select: { id: true, decisionCount: true } });
+      if (!task) throw new TypeError('QUALIFICATION_FAULT_SCOPE_MISMATCH');
+      const attempts = await prisma.learningOperatorUsageAttempt.count({ where: { taskId: task.id } });
+      providerRequestId = deriveOperatorCapabilityRequestId(task.id, Math.max(task.decisionCount + 1, attempts + 1));
+    }
+    await withQualificationGeminiFault(app.get(AiCapabilityService, { strict: false }),
+      app.get(GeminiProviderTransport, { strict: false }), { lane: fault.lane, actorId: manifest.actorId,
+        resourceId: targetId, admissionRequestId: fault.requestId, providerRequestId, geminiRoute: manifest.pinnedRoute,
+        caseId: fault.caseId }, run);
+    faultState.consumed = true;
+    return;
+  }
+  await run();
+}
+
 async function assertPrismaAiTarget(app: QualificationApp, aiTarget: DevelopmentTarget): Promise<void> {
   const prisma = app.get(PrismaService, { strict: false });
   const [actual] = await prisma.$queryRaw<Array<{ database: string; schema: string }>>`
@@ -194,7 +337,7 @@ async function assertPrismaAiTarget(app: QualificationApp, aiTarget: Development
 type LiveBindings = { conversationId?: string; turnIds: [string?, string?]; taskId?: string; operationId?: string };
 
 async function liveJob(app: QualificationApp, manifest: ReturnType<typeof parseQualificationManifest>, stage: string,
-  bound: LiveBindings, signal?: AbortSignal) {
+  bound: LiveBindings, faultState: { consumed: boolean }, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const prisma = app.get(PrismaService, { strict: false });
   const conversation = manifest.scope === 'OPERATOR_ONLY' ? undefined : await prisma.learningCompanionConversation.findFirst({ where: { ownerId: manifest.actorId,
@@ -212,13 +355,20 @@ async function liveJob(app: QualificationApp, manifest: ReturnType<typeof parseQ
       ownerId: manifest.actorId, requestId: manifest.requestIds.companion[index],
     } } });
     if (!turn) return { status: 'ADMISSION_REQUIRED', code: 'TURN_ADMISSION_REQUIRED' } as const;
-    if (turn.conversationId !== conversation!.id || manifest.resources?.conversationId && manifest.resources.conversationId !== conversation!.id
-      || manifest.resources?.turnIds?.[index] && manifest.resources.turnIds[index] !== turn.id
+    if (turn.conversationId !== conversation!.id
+      || manifest.scope !== 'COMPANION_ONLY' && manifest.resources?.conversationId && manifest.resources.conversationId !== conversation!.id
+      || manifest.scope !== 'COMPANION_ONLY' && manifest.resources?.turnIds?.[index] && manifest.resources.turnIds[index] !== turn.id
       || bound.turnIds[index] && bound.turnIds[index] !== turn.id) {
       throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
     }
     if (index === 0 && bound.turnIds[1]) throw new TypeError('QUALIFICATION_STAGE_ORDER_INVALID');
     if (index === 1 && !bound.turnIds[0]) throw new TypeError('QUALIFICATION_STAGE_ORDER_INVALID');
+    const turnIds = [...(manifest.resources?.turnIds ?? [])];
+    turnIds[index] = turn.id;
+    manifest.resources = { ...manifest.resources, conversationId: conversation!.id, turnIds };
+    const runtimeManifest = app.get(AI_QUALIFICATION_RUNTIME, { strict: false })?.manifest;
+    if (!runtimeManifest || runtimeManifest.runId !== manifest.runId) throw new TypeError('QUALIFICATION_RUNTIME_MANIFEST_MISMATCH');
+    runtimeManifest.resources = manifest.resources;
     kind = 'RUN_COMPANION'; targetId = turn.id;
   } else if (stage === 'operator') {
     const task = await prisma.learningOperatorTask.findFirst({ where: { ownerId: manifest.actorId, requestId: manifest.requestIds.operator } });
@@ -236,8 +386,7 @@ async function liveJob(app: QualificationApp, manifest: ReturnType<typeof parseQ
   const outbox = await prisma.aiAgentJobOutbox.findUnique({ where: { dedupeKey, schemaVersion: 2 } });
   const parsed = aiBackgroundJobSchema.safeParse(outbox?.job);
   if (!outbox || !parsed.success || parsed.data.jobId !== outbox.id) throw new TypeError('QUALIFICATION_JOB_NOT_FOUND');
-  await app.get((await import('../learning-operator/jobs/background-job-worker.service.js')).BackgroundJobWorkerService,
-    { strict: false }).executeExactQualificationJob(parsed.data, signal);
+  await executeQualificationWorker(app, manifest, stage, kind, targetId, parsed.data, faultState, signal);
   if (kind === 'RUN_OPERATOR') {
     const task = await prisma.learningOperatorTask.findUnique({ where: { id: targetId }, select: { status: true } });
     if (!task) throw new TypeError('QUALIFICATION_RESOURCE_NOT_FOUND');
@@ -266,6 +415,7 @@ async function assertLiveAppReady(app: QualificationApp, manifest: ReturnType<ty
 async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof parseQualificationManifest>,
   admit: ReturnType<typeof createQualificationAdmission>): Promise<0 | 1> {
   const bound: LiveBindings = { turnIds: [] };
+  const faultState = { consumed: false };
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const controller = new AbortController();
   let closing = false;
@@ -308,7 +458,7 @@ async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof 
         if (companionActive || !bound.taskId) throw new TypeError('QUALIFICATION_STAGE_ORDER_INVALID');
         const taskId = bound.taskId;
         const view = await runOperatorDialogue(manifest, taskId, admit, async () => {
-          const outcome = await liveJob(app, manifest, 'operator', bound, controller.signal);
+          const outcome = await liveJob(app, manifest, 'operator', bound, faultState, controller.signal);
           if (outcome.resourceId !== taskId) throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
         }, emit, controller.signal);
         if (manifest.wpR4Study && !view.proposal && (view.status === 'PARTIAL' || view.status === 'WAITING_INPUT')) {
@@ -329,7 +479,7 @@ async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof 
         if (before.status !== 'APPLY_QUEUED' || before.proposal?.operationId !== bound.operationId
           || before.proposal.operationStatus !== 'CONFIRMED') throw new TypeError('QUALIFICATION_EXACT_CONFIRMATION_REQUIRED');
         const calls = app.get(QUALIFICATION_CALL_BUDGET, { strict: false }).physicalCalls;
-        await liveJob(app, manifest, 'operator', bound, controller.signal);
+        await liveJob(app, manifest, 'operator', bound, faultState, controller.signal);
         const after = await admit.readTask(bound.taskId, controller.signal);
         if (after.status !== 'COMPLETED' || after.outcome?.kind !== 'COMPLETE'
           || app.get(QUALIFICATION_CALL_BUDGET, { strict: false }).physicalCalls !== calls) throw new TypeError('QUALIFICATION_APPLY_NOT_VERIFIED');
@@ -375,9 +525,12 @@ async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof 
         return { status: 'EXECUTED' as const, resourceId: bound.conversationId };
       }
       await admit(stage, bound.conversationId, companionActive, controller.signal);
-      const outcome = await liveJob(app, manifest, stage, bound, controller.signal);
+      const outcome = await liveJob(app, manifest, stage, bound, faultState, controller.signal);
       if (outcome.status !== 'ADMISSION_REQUIRED') {
-        if (stage === 'conversation') bound.conversationId = outcome.resourceId;
+        if (stage === 'conversation') {
+          bound.conversationId = outcome.resourceId;
+          manifest.resources = { ...manifest.resources, conversationId: outcome.resourceId };
+        }
         else if (stage === 'companion:0') bound.turnIds[0] = outcome.resourceId;
         else if (stage === 'companion:1') bound.turnIds[1] = outcome.resourceId;
         else if (stage === 'operator') bound.taskId = outcome.resourceId;
@@ -399,7 +552,7 @@ function waitForProcessClose(child: ChildProcess): Promise<void> {
   return new Promise(resolve => child.once('close', () => resolve()));
 }
 
-async function stopLearningSupervisor(child: ChildProcess): Promise<void> {
+export async function stopLearningSupervisor(child: ChildProcess): Promise<void> {
   const supervisor = child as ChildProcess & { qualificationStopProof?: boolean; qualificationExitProof?: boolean;
     qualificationClosed?: boolean };
   if (supervisor.qualificationClosed) {
@@ -416,7 +569,7 @@ async function stopLearningSupervisor(child: ChildProcess): Promise<void> {
     || supervisor.qualificationExitProof !== true) throw new Error('LEARNING_QUALIFICATION_STOP_UNCONFIRMED');
 }
 
-async function startLearningSupervisor(manifest: ReturnType<typeof parseQualificationManifest>,
+export async function startLearningSupervisor(manifest: ReturnType<typeof parseQualificationManifest>,
   target: DevelopmentTarget, baseEnvironment: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<ChildProcess> {
   signal?.throwIfAborted();
   const { targetEnvironment } = await import('../../../../scripts/lib/development-targets.mjs');
@@ -512,8 +665,9 @@ async function startLearningSupervisor(manifest: ReturnType<typeof parseQualific
   });
 }
 
-async function runCorpusChild(manifest: ReturnType<typeof parseQualificationManifest>, childRunner: string,
-  learningTarget: DevelopmentTarget, baseEnvironment: NodeJS.ProcessEnv, aiEnvironment: NodeJS.ProcessEnv, signal?: AbortSignal) {
+export async function runCorpusChild(manifest: ReturnType<typeof parseQualificationManifest>, childRunner: string,
+  learningTarget: DevelopmentTarget, baseEnvironment: NodeJS.ProcessEnv, aiEnvironment: NodeJS.ProcessEnv, signal?: AbortSignal,
+  budgetSnapshot?: QualificationBudgetUsageSnapshot) {
   const learning = await startLearningSupervisor(manifest, learningTarget, baseEnvironment, signal);
   const childController = new AbortController();
   const abortChild = () => childController.abort(signal?.reason);
@@ -528,7 +682,10 @@ async function runCorpusChild(manifest: ReturnType<typeof parseQualificationMani
   if (signal?.aborted) abortChild();
   try {
     if (learning.exitCode !== null || learning.signalCode !== null) return { exitCode: null };
-    return await runQualificationChildProcess(process.execPath, [childRunner, '--live'], manifest, childController.signal, aiEnvironment);
+    const childEnvironment = { ...aiEnvironment };
+    delete childEnvironment.NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON;
+    if (budgetSnapshot) childEnvironment.NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON = JSON.stringify(budgetSnapshot);
+    return await runQualificationChildProcess(process.execPath, [childRunner, '--live'], manifest, childController.signal, childEnvironment);
   } finally {
     signal?.removeEventListener('abort', abortChild);
     learning.off('message', onLearningExit);
@@ -588,8 +745,9 @@ async function runCorpusSupervisor(corpusPath: string, baseEnvironment: NodeJS.P
   if (process.argv.slice(2).length !== 2 || !corpusPath.trim()) throw new TypeError('INVALID_AI_QUALIFICATION_CORPUS_COMMAND');
   const corpus = parseQualificationCorpus(await readFile(corpusPath, 'utf8'));
   const result = await withQualificationSupervisorContext(baseEnvironment, ({ childRunner, learningTarget, aiEnvironment, signal }) =>
-    runQualificationCorpus(corpus, (manifest, childSignal) => runCorpusChild(
-      manifest, childRunner, learningTarget, baseEnvironment, aiEnvironment, childSignal), signal));
+    runQualificationCorpus(corpus, (manifest, childSignal, budgetSnapshot) => runCorpusChild(
+      manifest, childRunner, learningTarget, baseEnvironment, aiEnvironment, childSignal, budgetSnapshot), signal),
+    () => { requireQualificationCorpusApprovalBinding(corpus, baseEnvironment.NEXEDU_AI_QUALIFICATION_CORPUS_APPROVAL_RECORD_JSON); });
   process.stdout.write(`${JSON.stringify({ event: 'CORPUS_SUMMARY', ...result })}\n`);
   if (result.status === 'STOPPED') process.exitCode = 1;
 }
@@ -634,7 +792,8 @@ async function runWpR4Supervisor(schedulePath: string, baseEnvironment: NodeJS.P
         NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON: JSON.stringify(budgetSnapshot),
       };
       delete cellAiEnv.NEXEDU_AI_QUALIFICATION_ACCESS_TOKEN_FILE;
-      const outcome = await runCorpusChild(cell.manifest, childRunner, learningTarget, baseEnvironment, cellAiEnv, effectiveSignal) as Awaited<
+      const outcome = await runCorpusChild(cell.manifest, childRunner, learningTarget, baseEnvironment, cellAiEnv, effectiveSignal,
+        budgetSnapshot) as Awaited<
         ReturnType<Parameters<typeof runWpR4QualificationStudy>[1]>
       >;
       const settledMinute = Math.floor(Date.now() / 60_000);
@@ -681,6 +840,7 @@ async function main(): Promise<void> {
   const httpRuntime = command.mode === 'LIVE' ? await createAiHttpRuntime(config, false) : undefined;
   const app = httpRuntime?.app ?? await NestFactory.createApplicationContext(AppModule, { logger: false });
   let caseSummary: QualificationCaseSummary | undefined;
+  let budgetSnapshot: QualificationBudgetUsageSnapshot | undefined;
   let liveStageResult: 0 | 1 = 1;
   let liveStagesStarted = false;
   try {
@@ -710,19 +870,23 @@ async function main(): Promise<void> {
             { strict: false });
           await worker.stopQualificationRun();
           caseSummary = await worker.readQualificationCaseSummary();
+          budgetSnapshot = app.get(QUALIFICATION_CALL_BUDGET, { strict: false }).snapshot();
         }
       } finally { await httpRuntime.close(); }
     } else await app.close();
   }
   if (caseSummary) {
     process.stdout.write(`${JSON.stringify({ event: 'CASE_SUMMARY', ...caseSummary })}\n`);
+    if (budgetSnapshot) process.stdout.write(`${JSON.stringify({ event: 'BUDGET_SNAPSHOT', snapshot: budgetSnapshot })}\n`);
     if (qualificationCaseExitCode(liveStageResult, caseSummary, Boolean(manifest.wpR4Study)) !== 0) process.exitCode = 1;
   }
 }
 
-void main().catch((error: unknown) => {
-  const code = error instanceof TypeError && error.message === 'G_L_APPROVAL_BINDING_REQUIRED'
-    ? 'G_L_APPROVAL_BINDING_REQUIRED' : 'AI_QUALIFICATION_CHECK_FAILED';
-  process.stderr.write(`[ai-service] Qualification check failed (${code}).\n`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  void main().catch((error: unknown) => {
+    const code = error instanceof TypeError && error.message === 'G_L_APPROVAL_BINDING_REQUIRED'
+      ? 'G_L_APPROVAL_BINDING_REQUIRED' : 'AI_QUALIFICATION_CHECK_FAILED';
+    process.stderr.write(`[ai-service] Qualification check failed (${code}).\n`);
+    process.exitCode = 1;
+  });
+}

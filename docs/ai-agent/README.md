@@ -1,9 +1,11 @@
 # NexEdu AI Agent — documentation entry
 
-> **Current Agent 1 closure entry - 2026-11-16:** use [Final Closure Implementation Plan §16](AGENT-1-STABILIZATION-IMPLEMENTATION-PLAN.md#16-final-closure-execution-fc-w1--fc-w2--development-verified-ready-for-po-acceptance--2026-11-16) and [Unified checkpoint §20](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#20-final-closure-source-audit-and-implementation-planning---2026-11-16). FC-W1 & FC-W2 are **DEVELOPMENT VERIFIED (READY FOR PO ACCEPTANCE OF BOUNDED HANDOFF)**; SSRC remains submitted/frozen. No production/R8/R9 phase or credential/billing change is opened.
+> **Agent 1 v1 · 2026-11-18 · PO APPROVED — DEVELOPMENT V1 FROZEN:** [Final Closure Report](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#agent-1-v1-final-closure-report). Handoff ghi quyết định đóng v1 của PO. Các checkpoint dưới đây giữ vai trò provenance. Architecture Standards quy định contracts và safety, Development Master Plan giữ bản đồ A0–A7.
+
+> **Historical Agent 1 closure entry - 2026-11-16:** use [Final Closure Implementation Plan §16](AGENT-1-STABILIZATION-IMPLEMENTATION-PLAN.md#16-final-closure-execution-fc-w1--fc-w2--development-verified-ready-for-po-acceptance--2026-11-16) and [Unified checkpoint §20](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#20-final-closure-source-audit-and-implementation-planning---2026-11-16). FC-W1 & FC-W2 are **DEVELOPMENT VERIFIED (READY FOR PO ACCEPTANCE OF BOUNDED HANDOFF)**; SSRC remains submitted/frozen. No production/R8/R9 phase or credential/billing change is opened.
 
 
-> **Agent v1 finalization status — 2026-11-05:** PO froze new Agent v1 implementation at A5 and authorized finalization. The [Agent v1 Final Acceptance & Handoff](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#bounded-a4-read-attempt-2026-11-05) is the current status/evidence entry. The latest bounded A4 READ ended terminal UNKNOWN after SYNTHESIZE GENERATE HTTP 503 / safe UNAVAILABLE; no comparison, selection, or Owner effect occurred, so overall A4 remains LIVE ACCEPTANCE PARTIAL. Exact-turn usage is 3 COUNT_TOKENS / 3 GENERATE; 45/46 of 48/64 is conditional arithmetic only, and aggregate Redis/current capacity is NOT VERIFIED. A0 remains development-closed / technical PARTIAL; A1/A2/A3/A4 remain TECHNICAL PARTIAL; A5 W5.0–W5.3 is scoped Development TECHNICAL PASS. Administrative A0–A7 closure remains proposed pending PO acceptance of limitations. Security and human validation remain pending. No A6/A7/A8 or follow-on Agent package; no further provider call is planned.
+> **Historical Agent v1 finalization status — 2026-11-05:** PO froze new Agent v1 implementation at A5 and authorized finalization. The [Agent v1 Final Acceptance & Handoff](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#bounded-a4-read-attempt-2026-11-05) was the status/evidence entry for that checkpoint. The latest bounded A4 READ ended terminal UNKNOWN after SYNTHESIZE GENERATE HTTP 503 / safe UNAVAILABLE; no comparison, selection, or Owner effect occurred, so overall A4 remains LIVE ACCEPTANCE PARTIAL. Exact-turn usage is 3 COUNT_TOKENS / 3 GENERATE; 45/46 of 48/64 is conditional arithmetic only, and aggregate Redis/current capacity is NOT VERIFIED. A0 remains development-closed / technical PARTIAL; A1/A2/A3/A4 remain TECHNICAL PARTIAL; A5 W5.0–W5.3 is scoped Development TECHNICAL PASS. Administrative A0–A7 closure remains proposed pending PO acceptance of limitations. Security and human validation remain pending. No A6/A7/A8 or follow-on Agent package; no further provider call is planned.
 
 > **Historical Agent status as of 2026-11-03 — superseded for current finalization planning:** A0 **DEVELOPMENT CLOSED BY PO / technical PARTIAL, NOT TECHNICAL PASS** theo [§9.16](implementation/A0-IMPLEMENTATION-PLAN.md#916-po-development-closure--2026-11-03). Tiếp theo là [A1/A2 unified implementation plan](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md) cho **PO review, planning only**; A2 phụ thuộc A1. [Standards §10](NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md#10-quyết-định-po-multi-project-capacity--2026-11-03) chốt Multi-Project Capacity/no Learner usage quota. Không tự tiếp tục A0 hoặc triển khai A1–A7; G1 PARTIAL. Paragraphs 02/11 bên dưới là consolidation history. Evidence và decisions của mốc này được giữ nguyên, không quyết định final scope closure.
 
@@ -14,7 +16,7 @@ Consolidated 2026-11-02. **Hai Agent Architecture Authority** dưới đây là 
 1. Xác nhận scope được giao và authority map trong [Master Product Plan](../roadmap/MASTER-PRODUCT-PLAN.md). Product direction, system phases và ADR không bị hai tài liệu Agent thay thế.
 2. Đọc [Architecture Standards](NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md): chuẩn dài hạn, ownership, contracts, context, safety và recovery.
 3. Đọc [Audit & Development Master Plan](NEXEDU-AGENT-AUDIT-AND-DEVELOPMENT-MASTER-PLAN.md): AS-IS/evidence, TO-BE và dependencies/acceptance A0–A7.
-4. Đọc [final handoff](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md) cho trạng thái hiện tại; [A0 PO closure §9.16](implementation/A0-IMPLEMENTATION-PLAN.md#916-po-development-closure--2026-11-03), [A1/A2 ledger](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md) và A3–A5 là evidence theo thời điểm. A0 technical PARTIAL, A1/A2 live acceptance PARTIAL, A5 bounded Development PASS; không tự mở implementation/phase từ checklist lịch sử.
+4. Đọc [Final Closure Report](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#agent-1-v1-final-closure-report) cho quyết định v1 hiện hành. [A0 PO closure §9.16](implementation/A0-IMPLEMENTATION-PLAN.md#916-po-development-closure--2026-11-03), [A1/A2 ledger](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md) và A3–A5 là evidence theo thời điểm.
 
 Không cần đọc toàn archive để bắt đầu. Hai authority đã giữ invariants/open gaps; chỉ mở hồ sơ gốc khi cần kiểm decision/evidence cụ thể. Source/config/runtime quyết định behavior hiện tại; consolidation không tạo fresh runtime PASS.
 
@@ -43,13 +45,15 @@ Không tạo thêm plan Agent implementation song song hoặc A8; tồn đọng 
 
 ## Disposition từng hồ sơ
 
-MERGE nghĩa là invariants/gaps cần dùng đã vào hai authority, hồ sơ gốc vẫn ở archive. ARCHIVE chỉ tra lịch sử. CURRENT chỉ áp dụng README và hai authority. Không xóa file dưới nhãn REDUNDANT khi còn evidence độc lập; các đoạn kiến trúc trùng lặp mất vai trò hiện hành nhờ banner superseded.
+MERGE nghĩa là invariants/gaps cần dùng đã vào các tài liệu authority, hồ sơ gốc vẫn ở archive. ARCHIVE chỉ tra lịch sử. CURRENT chỉ vai trò hiện hành ghi trong bảng. Giữ hồ sơ có evidence độc lập.
 
 | Hồ sơ sau consolidation | Phân loại | Nội dung bảo tồn / lý do |
 |---|---|---|
 | [Architecture Standards](NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md) | CURRENT | Agent architecture authority dài hạn |
 | [Development Master Plan](NEXEDU-AGENT-AUDIT-AND-DEVELOPMENT-MASTER-PLAN.md) | CURRENT | Agent AS-IS/TO-BE và A0–A7 |
 | README này | CURRENT | Navigation/disposition, không quyết định kiến trúc |
+| [Final Closure Report](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#agent-1-v1-final-closure-report) | CURRENT | Kết luận và feature freeze v1 để PO phê duyệt |
+| [Final Closure Implementation Plan](AGENT-1-STABILIZATION-IMPLEMENTATION-PLAN.md) và [Unified MVP Stabilization Plan](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md) | PROVENANCE | FC/RS evidence đã chạy, Multi-Provider optional SAFE-OFF và các checklist theo thời điểm |
 | [Final Blueprint](archive/agent-1/AGENT-1-FINAL-BLUEPRINT.md) | MERGE → ARCHIVE | Eligibility, U/W/S/R, safe-off, native recovery và historical UAT |
 | [Technical Architecture](archive/agent-1/TECHNICAL-ARCHITECTURE.md) | MERGE → ARCHIVE | API/state/provider/retention; Learning-owned AI/fallback/15s là dated |
 | [Agent 1 plan](archive/agent-1/IMPLEMENTATION-PLAN-AGENT-1.md) | MERGE → ARCHIVE | WP findings/acceptance/stop boundaries, không backlog A0 |
@@ -80,4 +84,4 @@ MERGE nghĩa là invariants/gaps cần dùng đã vào hai authority, hồ sơ g
 
 G1 current ledger vẫn trong G1 Master Plan; WP00 là chronological provenance. Bounded READ/CHAT/APPEND/CLONE không chứng minh CREATE goal task/recovery/full browser reliability hoặc human effectiveness. “Ready 100%”, “fully passed”, “all gates closed” trong archive chỉ thuộc scope/ngày cũ. **HUMAN VALIDATION PENDING** cho tiêu chí thực sự cần người thật.
 
-Còn mở: historical CREATE INVALID_INPUT attribution vẫn UNKNOWN, không replay và không blocker cho fresh CREATE; fresh CREATE đang HOLD; R06 receipt continuity, R09 fencing, confirmed CLONE uncertainty và final qualification còn thiếu. R07 có bounded real process evidence. Xem §9 A0 thay vì dùng historical findings làm hiện trạng. ADR-005 chưa tìm thấy; không tự mở MCP. Consolidation không quyết định lại kiến trúc; A1–A7, quyền write mở rộng và technology adoption vẫn cần approval theo Master Plan.
+Checkpoint A0 lịch sử ghi CREATE INVALID_INPUT attribution UNKNOWN, fresh CREATE HOLD, và các khoảng trống R06 receipt continuity, R09 fencing, confirmed CLONE uncertainty và qualification. R07 có bounded real process evidence. Xem §9 A0 để truy provenance và Final Closure Report để quyết định v1 trên evidence mới hơn.

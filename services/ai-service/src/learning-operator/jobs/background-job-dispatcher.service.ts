@@ -6,8 +6,11 @@ import { aiBackgroundJobSchema, parseAiBackgroundJobEnvelope, type AiBackgroundJ
 import type { AiAgentJobOutbox } from '../../generated/prisma/index.js';
 import type { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
 import { AI_BACKGROUND_TOPICS } from './background-job-outbox.js';
+import { backgroundJobMatches } from './background-job-claim.js';
 import type { BackgroundJobRecoveryService } from './background-job-recovery.service.js';
 import { canDispatchAiJobs, resolveAiProcessRole, type AiProcessRole } from '../../process-role.js';
+import { developmentSession } from '../../agent-core/policies/development-session.js';
+import { browserLiveSession } from '../../qualification/browser-live-session.js';
 
 type DispatchStore = Pick<PrismaService, '$transaction' | 'aiAgentJobOutbox' | 'aiJobQuarantine' | 'aiRuntimeAuthority' | 'learningOperatorTask' | 'learningCompanionTurn'>;
 type Publisher = (envelope: AiBackgroundJobEnvelope, key: string) => Promise<void>;
@@ -25,6 +28,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
   private producer?: Producer;
   private running?: Promise<void>;
   private cycle?: Promise<void>;
+  private dueAgain = false;
   private timer?: NodeJS.Timeout;
   private stopping = false;
 
@@ -49,24 +53,67 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     return this.running;
   }
 
+  async publishBoundJob(job: AiBackgroundJob, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    if (this.stopping || !await this.kafkaLaneActive()) throw new Error('QUALIFICATION_KAFKA_LANE_UNAVAILABLE');
+    const row = await this.prisma.aiAgentJobOutbox.findUnique({ where: { id: job.jobId } });
+    if (!row || !backgroundJobMatches(row, job) || row.deliveryState !== 'PENDING'
+      || row.executionAttempts !== 0 || row.publishAttempts !== 0 || row.retryCount !== 0
+      || row.nextAttemptAt > new Date() || row.lockedUntil && row.lockedUntil > new Date()) {
+      throw new Error('QUALIFICATION_KAFKA_JOB_NOT_FRESH');
+    }
+    signal.throwIfAborted();
+    await this.publishOne(row, signal);
+  }
+
+  notifyDue(): void {
+    if (this.stopping || !canDispatchAiJobs(this.role)) return;
+    if (this.cycle) {
+      this.dueAgain = true;
+      return;
+    }
+    void this.runCycle();
+  }
+
+  isReady(): boolean {
+    return !this.stopping && (!canDispatchAiJobs(this.role) || Boolean(this.producer || this.publisher));
+  }
+
   async onModuleDestroy(): Promise<void> {
     this.stopping = true;
     if (this.timer) clearInterval(this.timer);
-    try { await Promise.all([this.running, this.cycle]); } finally { await this.producer?.disconnect(); }
+    const producer = this.producer;
+    this.producer = undefined;
+    try { await Promise.all([this.running, this.cycle]); } finally { await producer?.disconnect(); }
   }
 
   private async runCycle(): Promise<void> {
     if (this.stopping || this.cycle) return;
-    this.cycle = (async () => {
-      if (!await this.kafkaLaneActive()) return;
-      const now = new Date();
-      if (await this.kafkaLaneActive()) await this.recovery?.sweepStaleBindings(now, 100);
-      await this.dispatchDue(now, 100);
-      await this.dispatchQuarantineDue(now, 100);
-    })().catch(() => {
-      console.warn(JSON.stringify({ event: 'ai.background_dispatcher.retry', reason: 'DISPATCH_CYCLE_FAILED' }));
-    }).finally(() => { this.cycle = undefined; });
-    return this.cycle;
+    let active: Promise<void>;
+    active = (async () => {
+      do {
+        this.dueAgain = false;
+        try {
+          if (!await this.kafkaLaneActive()) return;
+          const now = new Date();
+          if (browserLiveSession() || developmentSession()) {
+            await this.dispatchDue(now, 100);
+          } else {
+            if (await this.kafkaLaneActive()) await this.recovery?.sweepStaleBindings(now, 100);
+            await this.dispatchDue(now, 100);
+            await this.dispatchQuarantineDue(now, 100);
+          }
+        } catch {
+          console.warn(JSON.stringify({ event: 'ai.background_dispatcher.retry', reason: 'DISPATCH_CYCLE_FAILED' }));
+        }
+      } while (this.dueAgain && !this.stopping);
+    })();
+    this.cycle = active;
+    try {
+      await active;
+    } finally {
+      if (this.cycle === active) this.cycle = undefined;
+    }
   }
 
   private async kafkaLaneActive(): Promise<boolean> {
@@ -124,8 +171,14 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
 
   private async dispatchBatch(now: Date, limit: number): Promise<void> {
     if (!await this.kafkaLaneActive()) return;
+    const browser = browserLiveSession();
+    const devSession = developmentSession();
+    if (browser && !browser.allows(browser.definition.actorId)) return;
+    if (devSession && (devSession.isStopped() || !devSession.withinWindow(now.getTime()))) return;
+    const scopeStartsAt = browser?.startsAt ?? devSession?.startsAt;
     const rows = await this.prisma.aiAgentJobOutbox.findMany({
       where: { schemaVersion: 2, status: 'V2', nextAttemptAt: { lte: now },
+        ...(scopeStartsAt !== undefined ? { createdAt: { gte: new Date(scopeStartsAt) } } : {}),
         AND: [{ OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
           { OR: [{ deliveryState: { in: ['PENDING', 'RETRY_WAIT', 'DELIVERED'] } },
             { deliveryState: 'DEAD_LETTER', deadLetteredAt: null }] }] },
@@ -133,6 +186,18 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     });
     for (const row of rows) {
       if (this.stopping) break;
+      if (browser || devSession) {
+        const job = aiBackgroundJobSchema.safeParse(row.job);
+        if (!job.success) continue;
+        if (browser && !browser.allows(browser.definition.actorId)) continue;
+        const target = job.data.kind === 'RUN_OPERATOR'
+          ? await this.prisma.learningOperatorTask.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, acceptedAt: true } })
+          : await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, acceptedAt: true } });
+        if (!target) continue;
+        if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId))) continue;
+        if (devSession && (target.acceptedAt.getTime() < devSession.startsAt
+          || !devSession.allows(target.ownerId, now.getTime(), job.data.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION'))) continue;
+      }
       await this.publishOne(row);
     }
   }
@@ -159,7 +224,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     return turn.conversation.status === 'ACTIVE' && ['QUEUED', 'RUNNING'].includes(turn.status) ? null : 'TARGET_NOT_RUNNABLE';
   }
 
-  private async publishOne(row: AiAgentJobOutbox): Promise<void> {
+  private async publishOne(row: AiAgentJobOutbox, signal?: AbortSignal): Promise<void> {
     const now = new Date(Date.now());
     const claimToken = randomUUID();
     const binding = { schemaVersion: 2, status: 'V2', id: row.id, deliveryRevision: row.deliveryRevision, claimToken };
@@ -196,8 +261,9 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
       event_type: topic, schema_version: 1, timestamp: now.toISOString(), trace_id: row.traceId || row.id,
       correlation_id: job.targetId, ...(row.causationId ? { causation_id: row.causationId } : {}), data: job }));
     try {
+      const producerAlreadyReady = Boolean(this.publisher || this.producer);
       if (!this.publisher) this.producer ??= await createProducer({ allowAutoTopicCreation: false });
-      if (row.deliveryState !== 'DEAD_LETTER') {
+      if (!producerAlreadyReady && row.deliveryState !== 'DEAD_LETTER') {
         const reason = await this.targetDisposition(job);
         if (reason) {
           await this.prisma.aiAgentJobOutbox.updateMany({ where: { ...binding, deliveryState: row.deliveryState }, data: {
@@ -211,7 +277,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
       });
       if (!sending.count) return;
       const remainingLeaseMs = now.getTime() + PUBLISH_LEASE_MS - Date.now();
-      if (remainingLeaseMs <= 0 || this.stopping) {
+      if (remainingLeaseMs <= 0 || this.stopping || signal?.aborted) {
         await this.prisma.aiAgentJobOutbox.updateMany({ where: { ...binding, deliveryState: row.deliveryState }, data: {
           claimToken: null, lockedUntil: null, publishAttempts: { decrement: 1 } } });
         return;
@@ -229,14 +295,16 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
       return;
     }
     const deliveredAt = new Date(Date.now());
-    await this.prisma.aiAgentJobOutbox.updateMany({
+    const delivered = await this.prisma.aiAgentJobOutbox.updateMany({
       where: { ...binding, deliveryState: row.deliveryState },
       data: { ...(row.deliveryState === 'DEAD_LETTER' ? { deadLetteredAt: deliveredAt } : {
         deliveryState: 'DELIVERED', nextAttemptAt: new Date(deliveredAt.getTime() + DELIVERY_REPAIR_MS) }),
         publishedAt: deliveredAt, lastDeliveredAt: deliveredAt, claimToken: null, lockedUntil: null, lastErrorCode: null },
     });
-    // A consumer may bind/finish before broker ACK; record send metadata without regressing its state.
-    await this.prisma.aiAgentJobOutbox.updateMany({ where: binding, data: {
-      publishedAt: deliveredAt, lastDeliveredAt: deliveredAt, claimToken: null, lockedUntil: null } });
+    if (!delivered.count) {
+      // A consumer may bind/finish before broker ACK; record send metadata without regressing its state.
+      await this.prisma.aiAgentJobOutbox.updateMany({ where: binding, data: {
+        publishedAt: deliveredAt, lastDeliveredAt: deliveredAt, claimToken: null, lockedUntil: null } });
+    }
   }
 }

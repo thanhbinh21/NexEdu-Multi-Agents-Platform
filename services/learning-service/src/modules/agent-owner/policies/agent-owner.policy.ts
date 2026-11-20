@@ -1,6 +1,33 @@
+import { z } from 'zod';
 import { AI_POLICY } from './ai-policy.js';
 
 const fixed = AI_POLICY.operator;
+const hash = z.string().regex(/^[a-f0-9]{64}$/u);
+const createGrantSchema = z.object({
+  actorId: z.string().trim().min(1).max(160),
+  taskId: z.string().uuid(),
+  operationId: z.string().uuid(),
+  commandId: z.string().uuid(),
+  proposalRevision: z.number().int().positive(),
+  recipeHash: hash,
+  effectiveHash: hash,
+  startsAt: z.string().datetime(),
+  expiresAt: z.string().datetime(),
+}).strict();
+
+export type AgentOwnerCreateGrant = z.infer<typeof createGrantSchema>;
+
+const developmentCreateGrantSchema = z.object({
+  version: z.literal(1),
+  id: z.string().uuid(),
+  allowedActors: z.array(z.string().trim().min(1).max(160)).min(1).max(100)
+    .refine(actors => new Set(actors).size === actors.length),
+  startsAt: z.string().datetime({ offset: true }),
+  expiresAt: z.string().datetime({ offset: true }),
+  maxCreateEffects: z.number().int().min(1).max(20),
+}).strict();
+
+export type LearningDevelopmentCreateGrant = z.infer<typeof developmentCreateGrantSchema>;
 
 /** Owner-side admission and native-write policy; deliberately contains no provider route or key lookup. */
 export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
@@ -11,6 +38,24 @@ export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
     && env.NEXEDU_OPERATOR_ENABLED?.trim() === 'true' && isApproved;
   const selectedProfile = env.NEXEDU_OPERATOR_APPROVED_POLICY === fixed.publicGoalCatalog.approvalVersion
     ? fixed.publicGoalCatalog.profileVersion : fixed.profileVersion;
+  let createGrant: AgentOwnerCreateGrant | undefined;
+  if (env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON !== undefined) {
+    try {
+      createGrant = createGrantSchema.parse(JSON.parse(env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON));
+      const windowMs = Date.parse(createGrant.expiresAt) - Date.parse(createGrant.startsAt);
+      if (!enabled || env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() !== 'true'
+        || windowMs <= 0 || windowMs > 30 * 60_000) throw new Error();
+    } catch { throw new Error('INVALID_AGENT_OWNER_CREATE_GRANT'); }
+  }
+  let developmentCreateGrant: LearningDevelopmentCreateGrant | undefined;
+  if (env.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON !== undefined) {
+    try {
+      developmentCreateGrant = developmentCreateGrantSchema.parse(JSON.parse(env.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON));
+      const windowMs = Date.parse(developmentCreateGrant.expiresAt) - Date.parse(developmentCreateGrant.startsAt);
+      if (!enabled || env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() !== 'true'
+        || createGrant !== undefined || windowMs <= 0) throw new Error();
+    } catch { throw new Error('INVALID_LEARNING_DEVELOPMENT_CREATE_GRANT'); }
+  }
   return {
     enabled,
     allowApply: enabled && env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() === 'true',
@@ -18,5 +63,7 @@ export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
     manifestVersion: fixed.manifestVersion,
     profileVersion: selectedProfile,
     taskTtlMs: fixed.taskTtlMs,
+    ...(createGrant ? { createGrant } : {}),
+    ...(developmentCreateGrant ? { developmentCreateGrant } : {}),
   };
 }

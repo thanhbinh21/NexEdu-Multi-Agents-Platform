@@ -3,6 +3,40 @@
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 
+const PROSE_UUID_CITATION_PATTERN = / ?\[([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\s*,\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})*)\](?!\()/giu;
+
+function formatProseCitations(
+  prose: string,
+  options?: { citationRefs?: readonly string[]; supportingSources?: ReadonlyArray<{ citationRefs: readonly string[] }> },
+): string {
+  const formatted = prose.replace(PROSE_UUID_CITATION_PATTERN, (_full, inner: string) => {
+    const uuids = inner.split(',').map((id) => id.trim()).filter(Boolean);
+    const badges: string[] = [];
+    for (const uuid of uuids) {
+      if (options?.citationRefs?.includes(uuid)) continue;
+      const sourceIndex = options?.supportingSources?.findIndex((source) => source.citationRefs.includes(uuid)) ?? -1;
+      if (sourceIndex >= 0) {
+        const badge = `[${sourceIndex + 1}]`;
+        if (!badges.includes(badge)) badges.push(badge);
+      }
+    }
+    return badges.length > 0 ? ` ${badges.join(' ')}` : '';
+  });
+  return formatted.replace(/ +([.,;:!?])/gu, '$1').replace(/ {2,}/gu, ' ');
+}
+
+export function formatCompanionDisplayText(
+  text: string,
+  options?: { citationRefs?: readonly string[]; supportingSources?: ReadonlyArray<{ citationRefs: readonly string[] }> },
+): string {
+  return text.split(/(```[\s\S]*?```)/g).map((chunk) => {
+    if (chunk.startsWith('```') && chunk.endsWith('```') && chunk.length >= 6) return chunk;
+    return chunk.split(/(`[^`]+`)/g).map((part) => (
+      part.startsWith('`') && part.endsWith('`') ? part : formatProseCitations(part, options)
+    )).join('');
+  }).join('');
+}
+
 // Parse inline markdown: code, bold, italic, links
 export function formatInlineText(text: string): React.ReactNode {
   // Pattern to match inline code, bold-italic, bold, italic, links

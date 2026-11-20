@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { aiHarnessProjectionSchema, aiHarnessStateSchema, aiPendingActionV1Schema } from './ai-harness.js';
+import { agentAvailabilityStateSchema, aiHarnessProjectionSchema, aiHarnessStateSchema, aiPendingActionV1Schema, backupConsentProfileSchema } from './ai-harness.js';
 import { companionReadCallsV1Schema } from './companion-read-contract.js';
 
 export const COMPANION_BOUNDS = {
@@ -58,6 +58,7 @@ export type CreateCompanionConversationRequest = z.infer<typeof createCompanionC
 
 export const createCompanionTurnRequestSchema = requestBody(z.object({
   requestId: uuid,
+  backupConsent: consentSchema.optional(),
   expectedRevision: positiveRevision,
   text: boundedText,
   mode: z.enum(['CHAT', 'PRACTICE']).optional(),
@@ -396,16 +397,20 @@ export const companionConversationListQuerySchema = z.object({
 }).strict();
 export type CompanionConversationListQuery = z.infer<typeof companionConversationListQuerySchema>;
 
+const safeSkillCatalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
+
 export const createCompanionRoadmapActionRequestSchema = requestBody(z.object({
   requestId: uuid,
   expectedRevision: positiveRevision,
   goal: boundedText,
+  selectedSkillRoadmapIds: z.array(safeSkillCatalogId).min(1).max(3).refine((ids) => new Set(ids).size === ids.length).optional(),
   append: z.object({ planId: uuid, expectedRevision: positiveRevision, skillRoadmapId: catalogId }).strict().optional(),
   operatorConsent: z.object({
     termsVersion: z.string().trim().min(1).max(100),
     profileVersion: z.string().trim().min(1).max(100),
     accepted: z.literal(true),
   }).strict(),
+  backupConsent: consentSchema.optional(),
 }).strict());
 export type CreateCompanionRoadmapActionRequest = z.infer<typeof createCompanionRoadmapActionRequestSchema>;
 
@@ -830,7 +835,7 @@ export const companionTurnViewSchema = z.object({
   inputText: boundedText.optional(),
   result: companionAnswerSchema.optional(),
   actionDecision: companionActionDecisionSchema.optional(),
-  answerOrigin: z.enum(['GEMINI', 'SCRIPTED']).optional(),
+  answerOrigin: z.enum(['GEMINI', 'OPENROUTER', 'SCRIPTED']).optional(),
   answerPurpose: z.enum(['CATALOG_LOOKUP', 'PERSONAL_ROADMAP_READ']).optional(),
   reason: boundedNonblank(120).optional(),
   truncated: z.boolean().optional(),
@@ -966,9 +971,13 @@ export const companionCapabilitiesSchema = z.object({
   enabled: z.boolean(),
   mode: z.enum(['OFF', 'READ_ONLY']),
   reason: z.enum(['OFF', 'POLICY_NOT_APPROVED', 'CONFIG_MISSING', 'DEPENDENCY_UNAVAILABLE', 'READY']),
+  availabilityState: agentAvailabilityStateSchema.optional(),
+  availabilityReason: z.string().trim().min(1).max(120).optional(),
+  createAuthorized: z.boolean().optional(),
   developmentPreview: z.boolean().optional(),
   termsVersion: z.string().trim().min(1).max(100).nullable(),
   profileVersion: z.string().trim().min(1).max(100).nullable(),
+  backupConsentProfile: backupConsentProfileSchema.optional(),
   features: z.object({
     history: z.boolean(),
     actions: z.boolean(),

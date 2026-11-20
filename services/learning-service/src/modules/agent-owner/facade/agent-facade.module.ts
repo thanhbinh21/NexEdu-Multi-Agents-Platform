@@ -8,6 +8,7 @@ import {
   LearningCompanionFacadeController,
   LearningOperatorFacadeController,
 } from './agent-facade.controller.js';
+import { AgentWorkspaceDraftFacadeController } from './agent-workspace-draft.controller.js';
 import { AGENT_QUALIFICATION_POLICY, AgentQualificationGuard, CompanionQualificationBindings, parseAgentQualificationPolicy } from './qualification-guard.js';
 
 @Module({
@@ -16,6 +17,7 @@ import { AGENT_QUALIFICATION_POLICY, AgentQualificationGuard, CompanionQualifica
     LearningOperatorFacadeController,
     LearningCompanionFacadeController,
     CompanionAttachmentAuthorizationController,
+    AgentWorkspaceDraftFacadeController,
   ],
   providers: [
     AuthGuard,

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { deriveAgentTaskId } from '@lms/nestjs-common';
 import { assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarget, parseQualificationCaseSummary,
   parseQualificationCorpus, qualificationCaseExitCode,
-  requireQualificationCorpusApprovalBinding,
+  requireQualificationCorpusApprovalBinding, type QualificationCorpus,
   runQualificationChildProcess, runQualificationCorpus } from '../../src/qualification/corpus.js';
 import {
   WP_R4_CASE_IDS,
@@ -92,6 +92,48 @@ describe('qualification corpus', () => {
     expect(requireQualificationCorpusApprovalBinding).toThrow('G_L_APPROVAL_BINDING_REQUIRED');
   });
 
+  it('binds a complete corpus only to its exact finite MP-hotfix approval record', () => {
+    const now = Date.now();
+    const corpus = createCorpus({ usdAccountingBasis: 'ALL_PHASES', expiresAt: new Date(now + 45 * 60_000).toISOString(),
+      maxPhysicalCalls: 48, maxInputTokens: 1_008_000, maxOutputTokens: 126_000, maxUsdMicros: 750 });
+    const boundAt = new Date(now).toISOString();
+    const route = { model: 'inclusionai/ling-3.2-flash:free', profileVersion: 'ling-zdr-v1',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'approved-account',
+      quotaWindow: { id: 'mp-hotfix-window', basis: 'LOCAL_ALLOWANCE', startAt: boundAt, endAt: corpus.expiresAt,
+        snapshotAt: boundAt, requestsUsed: 0, requestsRemaining: 36, limit: 36 },
+      providerCallLimits: { geminiCountTokensCalls: 6, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 } };
+    const boundCorpus = { ...corpus, cases: corpus.cases.map((entry, index) => ({ ...entry, manifest: { ...entry.manifest,
+      openRouterRoute: route, expiresAt: corpus.expiresAt,
+      ...(index === 0 ? { qualificationProvider: 'GEMINI' as const,
+        pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'approved-project', profileVersion: 'gemini-profile-v1' } } : {}),
+      ...(index === 1 ? { qualificationProvider: 'OPENROUTER' as const } : {}),
+    } })) } as unknown as QualificationCorpus;
+    const record = { version: 1, kind: 'MULTI_PROVIDER_HOTFIX_PO_APPROVAL', status: 'APPROVED', approvedBy: 'PO',
+      authorizationRef: boundCorpus.authorizationRef, campaignId: boundCorpus.campaignId, actorId: boundCorpus.actorId,
+      environment: 'development', ownerApply: false, model: 'inclusionai/ling-3.2-flash:free', endpointTag: 'antdigital/fp8',
+      accountAlias: 'approved-account', profileVersion: 'ling-zdr-v1', dataCollection: 'deny', zeroDataRetention: true,
+      approvedAt: new Date(now - 1000).toISOString(), boundAt, expiresAt: boundCorpus.expiresAt,
+      corpusSha256: createHash('sha256').update(JSON.stringify(boundCorpus), 'utf8').digest('hex'),
+      limits: { maxPhysicalCalls: 48, maxInputTokens: 1_008_000, maxOutputTokens: 126_000, maxGeminiUsdMicros: 750,
+        maxOpenRouterUsdMicros: 0, maxGeminiCountTokensCalls: 6, maxGeminiGenerateCalls: 6, maxOpenRouterGenerateCalls: 36,
+        maxDecisionInputTokens: 24_000, maxDecisionOutputTokens: 3_000, maxWindowMs: 45 * 60_000, concurrency: 1 },
+    };
+    expect(requireQualificationCorpusApprovalBinding(boundCorpus, JSON.stringify(record), now)).toMatchObject(record);
+    expect(() => requireQualificationCorpusApprovalBinding(boundCorpus, JSON.stringify({ ...record, corpusSha256: '0'.repeat(64) }), now))
+      .toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+    expect(() => requireQualificationCorpusApprovalBinding(boundCorpus, JSON.stringify({ ...record,
+      limits: { ...record.limits, maxOpenRouterGenerateCalls: 37 } }), now)).toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+    expect(() => requireQualificationCorpusApprovalBinding(boundCorpus, JSON.stringify(record), Date.parse(boundCorpus.expiresAt)))
+      .toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+    expect(() => requireQualificationCorpusApprovalBinding(corpus, JSON.stringify(record), now))
+      .toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+    const routeLessCorpus = { ...boundCorpus, cases: boundCorpus.cases.map((entry, index) => index === 9
+      ? { ...entry, manifest: { ...entry.manifest, openRouterRoute: undefined } } : entry) } as unknown as QualificationCorpus;
+    expect(() => requireQualificationCorpusApprovalBinding(routeLessCorpus, JSON.stringify({ ...record,
+      corpusSha256: createHash('sha256').update(JSON.stringify(routeLessCorpus), 'utf8').digest('hex') }), now))
+      .toThrow('G_L_APPROVAL_BINDING_REQUIRED');
+  });
+
   it('returns exit zero for conclusively settled functional failures without relabeling them successful', () => {
     const manifest = createCorpus().cases[0].manifest;
     const functionalFailure = summaryFor(manifest, 'FUNCTIONAL_FAIL');
@@ -101,6 +143,23 @@ describe('qualification corpus', () => {
     expect(qualificationCaseExitCode(1, { ...functionalFailure, pendingOwnerOutcome: true })).toBe(1);
     expect(qualificationCaseExitCode(1, { ...functionalFailure, usdMicros: null })).toBe(1);
     expect(qualificationCaseExitCode(1, summaryFor(manifest, 'SUCCESS'))).toBe(1);
+  });
+
+  it('keeps a successful backup result functional while leaving retained source accounting unresolved', () => {
+    const manifest = createCorpus().cases[0].manifest;
+    const sourceRequestId = randomUUID();
+    const activeBackupRequestId = randomUUID();
+    const summary = { ...summaryFor(manifest, 'SUCCESS', 'UNRESOLVED', 3),
+      requestIds: [sourceRequestId, activeBackupRequestId], inputTokens: null, outputTokens: null, usdMicros: null,
+      countCostUnreported: true, retainedUnknownRequestIds: [sourceRequestId], activeBackupRequestId };
+
+    expect(parseQualificationCaseSummary(summary)).toMatchObject({ caseOutcome: 'SUCCESS', settlement: 'UNRESOLVED',
+      retainedUnknownRequestIds: [sourceRequestId], activeBackupRequestId });
+    expect(qualificationCaseExitCode(0, summary)).toBe(1);
+    expect(() => parseQualificationCaseSummary({ ...summary, retainedUnknownRequestIds: [randomUUID()] }))
+      .toThrow('INVALID_AI_QUALIFICATION_CASE_SUMMARY');
+    expect(() => parseQualificationCaseSummary({ ...summary, activeBackupRequestId: sourceRequestId }))
+      .toThrow('INVALID_AI_QUALIFICATION_CASE_SUMMARY');
   });
 
   it('validates the frozen five Companion pairs and ten Operator dialogues before execution', () => {
@@ -144,9 +203,60 @@ describe('qualification corpus', () => {
       return { exitCode: 0, summary: summaryFor(manifest) };
     });
     expect(launched).toHaveLength(15);
-    expect(result.status).toBe('COMPLETED');
+    expect(result).toMatchObject({ status: 'COMPLETED' });
     expect(result).toMatchObject({ physicalCalls: 30, inputTokens: 150, outputTokens: 30, usdMicros: 45 });
     expect(result.cases[0]).toMatchObject({ caseIds: ['C1', 'C2'], status: 'SUCCESS' });
+  });
+
+  it('carries each child shared-budget snapshot into the next case without resetting provider usage', async () => {
+    const corpus = createCorpus({ usdAccountingBasis: 'ALL_PHASES' });
+    const first = { calls: 2, countTokensCalls: 1, generateCalls: 1, inputTokens: 10, outputTokens: 2, usdMicros: 3,
+      reserved: { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, seenRequestPhases: ['first:COUNT_TOKENS', 'first:GENERATE'],
+      windowDeadlineMs: Date.parse(corpus.expiresAt),
+      providerPhaseCalls: { geminiCountTokensCalls: 1, geminiGenerateCalls: 1, openRouterGenerateCalls: 0 }, openRouterCostAnomaly: false };
+    const second = { ...first, calls: 4, countTokensCalls: 2, generateCalls: 2, inputTokens: 20, outputTokens: 4, usdMicros: 6,
+      seenRequestPhases: [...first.seenRequestPhases, 'second:COUNT_TOKENS', 'second:GENERATE'],
+      providerPhaseCalls: { geminiCountTokensCalls: 2, geminiGenerateCalls: 2, openRouterGenerateCalls: 0 } };
+    const observed: unknown[] = [];
+    const result = await runQualificationCorpus(corpus, async (_manifest, _signal, previousSnapshot) => {
+      observed.push(previousSnapshot);
+      const snapshot = observed.length === 1 ? first : second;
+      return { exitCode: 0, summary: { ...summaryFor(_manifest), countCostUnreported: false }, budgetSnapshot: snapshot };
+    });
+    expect(result, JSON.stringify(result)).toMatchObject({ status: 'COMPLETED' });
+    expect(observed[0]).toBeUndefined();
+    expect(observed).toHaveLength(15);
+    expect(observed[1]).toEqual(first);
+  });
+
+  it('keeps later child absolute limits above cumulative usage while enforcing the corpus ceiling', async () => {
+    const corpus = createCorpus({ usdAccountingBasis: 'ALL_PHASES', maxPhysicalCalls: 48 });
+    let calls = 0;
+    let phaseCount = 0;
+    let phaseGenerate = 0;
+    let cumulativeInput = 0;
+    let cumulativeOutput = 0;
+    let cumulativeUsd = 0;
+    const seenRequestPhases: string[] = [];
+    const childLimits: number[] = [];
+    const result = await runQualificationCorpus(corpus, async manifest => {
+      childLimits.push(manifest.allowance!.maxPhysicalCalls);
+      calls += 4;
+      phaseCount += 2;
+      phaseGenerate += 2;
+      cumulativeInput += 10;
+      cumulativeOutput += 2;
+      cumulativeUsd += 3;
+      seenRequestPhases.push(`r${calls}:COUNT_TOKENS`, `r${calls}:GENERATE`);
+      return { exitCode: 0, summary: { ...summaryFor(manifest, 'SUCCESS', 'SETTLED', 4), countCostUnreported: false },
+        budgetSnapshot: { calls, countTokensCalls: phaseCount, generateCalls: phaseGenerate, inputTokens: cumulativeInput,
+          outputTokens: cumulativeOutput, usdMicros: cumulativeUsd, reserved: { inputTokens: 0, outputTokens: 0, usdMicros: 0 },
+          seenRequestPhases: [...seenRequestPhases], providerPhaseCalls: { geminiCountTokensCalls: phaseCount,
+            geminiGenerateCalls: phaseGenerate, openRouterGenerateCalls: 0 }, openRouterCostAnomaly: false } };
+    });
+    expect(childLimits[0]).toBe(12);
+    expect(childLimits[9]).toBe(48);
+    expect(result).toMatchObject({ status: 'STOPPED', stopReason: 'CAMPAIGN_CAP_INSUFFICIENT', physicalCalls: 48 });
   });
 
   it('continues only an explicitly allowed settled functional failure and reports it separately', async () => {
@@ -273,6 +383,23 @@ describe('qualification corpus', () => {
     expect(result).toMatchObject({ status: 'STOPPED', stopReason: 'PARENT_ABORTED' });
     expect(result.cases[0]).toMatchObject({ caseIds: ['C1', 'C2'], status: 'SUCCESS', summary: { runId: corpus.cases[0].manifest.runId } });
     expect(result.cases.filter(entry => entry.caseIds.join(',') === 'C1,C2')).toHaveLength(1);
+  });
+
+  it('parses a typed shared budget snapshot emitted after the case summary', async () => {
+    const manifest: any = createCorpus().cases[0].manifest;
+    manifest.openRouterRoute = {};
+    const summary = summaryFor(manifest);
+    const budgetSnapshot = { calls: 2, countTokensCalls: 1, generateCalls: 1, inputTokens: 25, outputTokens: 5, usdMicros: 0,
+      reserved: { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, seenRequestPhases: ['req:GENERATE'],
+      windowDeadlineMs: Date.now() + 60_000,
+      providerPhaseCalls: { geminiCountTokensCalls: 1, geminiGenerateCalls: 1, openRouterGenerateCalls: 0 },
+      openRouterCostAnomaly: false };
+    const events = [JSON.stringify({ event: 'CASE_SUMMARY', ...summary }),
+      JSON.stringify({ event: 'BUDGET_SNAPSHOT', snapshot: budgetSnapshot })].join('\n');
+    const script = `process.stdout.write(${JSON.stringify(`${events}\n`)})`;
+
+    await expect(runQualificationChildProcess(process.execPath, ['-e', script], manifest))
+      .resolves.toMatchObject({ summary, budgetSnapshot });
   });
 
   it('does not append an already summarized case twice when expiry occurs before the next launch', async () => {

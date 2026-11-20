@@ -1,0 +1,939 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
+import {
+  ArrowDown,
+  ArrowRight,
+  Compass,
+  ExternalLink,
+  Loader2,
+  Paperclip,
+  Route,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  CompanionActionDecision,
+  CompanionConversationView,
+  CompanionTurnView,
+  OperatorCapabilities,
+  OperatorTaskView,
+  RoadmapCatalogSnapshot,
+} from '@lms/types';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { personalApi, newPersonalCommandId, notifyPersonalRoadmapMutation } from '../personal-client';
+import { verifyWorkflowLinkage, canRecoverRoadmapAction } from './agent-workspace-state';
+import { companionClonePersistenceMessage, cloneFlowFromPendingAction, type CompanionCloneFlow, type CompanionClonePending } from './companion-clone-state';
+import { CompanionMarkdown, formatCompanionDisplayText } from './companion-markdown';
+import { CompanionPracticeCard } from './companion-practice-card';
+import { isTaintedCompanionTurn } from './companion-turn-privacy';
+import {
+  companionApiBase,
+  companionCloneCopy,
+  companionComposedCloneCandidates,
+  companionComposedCloneSelection,
+  companionCompositionProgressSummary,
+  companionEditHandoffHref,
+  companionPendingTurnMessage,
+  companionRoadmapDecisionForTurn,
+  companionSettledModelNarrative,
+  companionSettledReadProjection,
+  companionSettledResult,
+  companionTurnReasons,
+  pendingCompanionTurnStatus,
+  visibleCompanionTurnStatus,
+} from './companion-workspace-helpers';
+import { InferenceRecoveryStatus } from './inference-recovery-status';
+import {
+  operatorAutoPollDelay,
+  operatorCommandRejectionMessage,
+  operatorConfirmationBody,
+} from './learning-operator-state';
+
+function parseOperatorTaskView(data: unknown): OperatorTaskView | null {
+  if (!data || typeof data !== 'object') return null;
+  const candidate = data as Partial<OperatorTaskView>;
+  return typeof candidate.taskId === 'string' && typeof candidate.status === 'string' ? (candidate as OperatorTaskView) : null;
+}
+import { RoadmapWorkflowCard } from './roadmap-workflow-card';
+
+function InlineTurnWorkflowLoader({
+  taskId,
+  actorId,
+  catalog,
+  capabilities,
+  actionRead,
+  onSelectFeedback,
+  sharedOperatorTask,
+  sharedOperatorHandlers,
+}: {
+  taskId: string;
+  actorId: string | null;
+  catalog?: RoadmapCatalogSnapshot | null;
+  capabilities: OperatorCapabilities | null;
+  actionRead: number;
+  onSelectFeedback?: (task: OperatorTaskView) => void;
+  sharedOperatorTask?: OperatorTaskView | null;
+  sharedOperatorHandlers?: {
+    busy: boolean;
+    pending: boolean;
+    proposalTitle: string;
+    selectedSkills: string[];
+    proposalEdited: boolean;
+    previewLabels: Record<string, string>;
+    previewResolutions: React.ComponentProps<typeof RoadmapWorkflowCard>['previewResolutions'];
+    previewCatalogComplete: boolean;
+    outcomeMessage: string;
+    onEditProposal: (title: string, skills: string[]) => void;
+    onReviseProposal: () => void;
+    onConfirm: () => void;
+    onCancel: () => void;
+    onRecover: () => void;
+    onRefresh: () => void;
+    onArchive: (id: string) => void;
+  };
+}) {
+  const [localTask, setLocalTask] = useState<OperatorTaskView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [localReadRevision, setLocalReadRevision] = useState(0);
+  const pendingCmd = useRef<{ action: 'cancel' | 'confirm'; body: Record<string, unknown>; expectedRevision: number } | null>(null);
+
+  const usingShared = Boolean(sharedOperatorTask && sharedOperatorTask.taskId === taskId && sharedOperatorHandlers);
+  const task = usingShared ? sharedOperatorTask! : localTask;
+
+  useEffect(() => {
+    if (usingShared || !actorId || !taskId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+
+    const poll = async () => {
+      try {
+        const res = await personalApi<unknown>(`/api/learning-operator/tasks/${encodeURIComponent(taskId)}`, undefined, actorId);
+        if (!active) return;
+        const parsed = res.success ? parseOperatorTaskView(res.data) : null;
+        if (parsed && verifyWorkflowLinkage({
+          requestedConversationId: '',
+          requestedWorkflowTaskId: taskId,
+          loadedConversationTurns: [{ actionRef: { kind: 'ROADMAP', taskId: parsed.taskId } }],
+          loadedTaskOrigin: null,
+        }).linked) {
+          setLocalTask(parsed);
+          if (pendingCmd.current && parsed.revision > pendingCmd.current.expectedRevision) {
+            pendingCmd.current = null;
+            setError('Trạng thái đã thay đổi. Hãy kiểm tra đề xuất mới.');
+          } else if (!pendingCmd.current) {
+            setError('');
+          }
+          const delay = operatorAutoPollDelay(parsed, attempts);
+          if (delay !== null && attempts++ < 20) timer = setTimeout(poll, delay);
+        } else {
+          setError(operatorCommandRejectionMessage(res.code, res.data) ?? 'Không thể tải trạng thái lộ trình.');
+        }
+      } catch {
+        if (active) setError('Lỗi kết nối khi tải trạng thái lộ trình.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [actionRead, actorId, localReadRevision, taskId, usingShared]);
+
+  const runLocalAction = async (action: 'cancel' | 'confirm') => {
+    if (!actorId || actionBusy || !localTask) return;
+    let command = pendingCmd.current;
+    if (command && command.action !== action) return;
+    if (!command) {
+      const requestId = newPersonalCommandId();
+      command = {
+        action,
+        expectedRevision: localTask.revision,
+        body: action === 'cancel'
+          ? { requestId, expectedTaskRevision: localTask.revision }
+          : operatorConfirmationBody(localTask, requestId),
+      };
+      pendingCmd.current = command;
+    }
+    setActionBusy(true); setError('');
+    try {
+      const res = await personalApi(`/api/learning-operator/tasks/${encodeURIComponent(taskId)}/${action}`, {
+        method: 'POST', body: JSON.stringify(command.body),
+      }, actorId);
+      if (res.success || (res.code >= 400 && res.code < 500)) {
+        pendingCmd.current = null;
+        if (!res.success) setError(operatorCommandRejectionMessage(res.code, res.data) ?? 'Yêu cầu bị từ chối.');
+      } else {
+        setError('Chưa xác định kết quả. Thử lại sẽ dùng cùng mã yêu cầu.');
+      }
+      const updated = await personalApi<unknown>(`/api/learning-operator/tasks/${encodeURIComponent(taskId)}`, undefined, actorId);
+      const parsed = updated.success ? parseOperatorTaskView(updated.data) : null;
+      if (parsed) {
+        setLocalTask(parsed);
+        const planId = parsed.outcome && 'planId' in parsed.outcome ? parsed.outcome.planId : undefined;
+        if (action === 'confirm' && typeof planId === 'string') notifyPersonalRoadmapMutation(actorId, { kind: 'lifecycle', planId });
+      }
+    } finally {
+      setActionBusy(false);
+      setLocalReadRevision(v => v + 1);
+    }
+  };
+
+  if (!usingShared && loading && !localTask) {
+    return (
+      <div className="flex items-center gap-2 rounded-2xl border border-border bg-card/80 p-4 text-xs text-muted-foreground shadow-2xs">
+        <Loader2 className="size-4 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
+        Đang tải đề xuất My Roadmap...
+      </div>
+    );
+  }
+  if (!task) {
+    return error ? <div role="alert" className="rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-xs text-destructive">{error}</div> : null;
+  }
+
+  return (
+    <div className="grid gap-2">
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <RoadmapWorkflowCard
+        embedded
+        task={task}
+        capabilities={capabilities}
+        catalog={catalog ?? null}
+        busy={usingShared ? sharedOperatorHandlers!.busy : actionBusy}
+        pending={usingShared ? sharedOperatorHandlers!.pending : Boolean(pendingCmd.current)}
+        proposalTitle={usingShared ? sharedOperatorHandlers!.proposalTitle : task.proposal?.title}
+        selectedSkills={usingShared ? sharedOperatorHandlers!.selectedSkills : task.proposal?.skillRoadmapIds}
+        proposalEdited={usingShared ? sharedOperatorHandlers!.proposalEdited : false}
+        previewLabels={usingShared ? sharedOperatorHandlers!.previewLabels : undefined}
+        previewResolutions={usingShared ? sharedOperatorHandlers!.previewResolutions : undefined}
+        previewCatalogComplete={usingShared ? sharedOperatorHandlers!.previewCatalogComplete : true}
+        outcomeMessage={usingShared ? sharedOperatorHandlers!.outcomeMessage : undefined}
+        onEditProposal={usingShared ? sharedOperatorHandlers!.onEditProposal : undefined}
+        onReviseProposal={usingShared ? sharedOperatorHandlers!.onReviseProposal : () => undefined}
+        onConfirm={usingShared ? sharedOperatorHandlers!.onConfirm : () => void runLocalAction('confirm')}
+        onCancel={usingShared ? sharedOperatorHandlers!.onCancel : () => void runLocalAction('cancel')}
+        onRecover={usingShared ? sharedOperatorHandlers!.onRecover : () => setLocalReadRevision(v => v + 1)}
+        onRefresh={usingShared ? sharedOperatorHandlers!.onRefresh : () => setLocalReadRevision(v => v + 1)}
+        onArchive={usingShared ? sharedOperatorHandlers!.onArchive : undefined}
+      />
+      {!usingShared && ['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status) && onSelectFeedback && (
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="ghost" className="text-xs" onClick={() => onSelectFeedback(task)}>
+            {task.status === 'WAITING_INPUT' ? 'Trả lời yêu cầu qua khung chat' : 'Nhắn điều chỉnh qua khung chat'}
+          </Button>
+          <Button asChild type="button" size="sm" variant="link" className="text-xs">
+            <Link href={`/my-roadmaps/operator?task=${encodeURIComponent(taskId)}`}>Mở bộ công cụ chỉnh sửa đầy đủ</Link>
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface AgentChatTimelineProps {
+  actorId: string | null;
+  authReady: boolean;
+  loading: boolean;
+  conversation: CompanionConversationView | null;
+  conversationId: string;
+  catalog?: RoadmapCatalogSnapshot | null;
+  companionEnabled?: boolean;
+  companionActionsEnabled: boolean;
+  developmentPreview?: boolean;
+  operatorCapabilities: OperatorCapabilities | null;
+  cloneFlows: Record<string, CompanionCloneFlow>;
+  busy: boolean;
+  actionPending: boolean;
+  activeTurnPending: boolean;
+  hasPending: boolean;
+  hasPendingFeedback: boolean;
+  unavailableImages: Set<string>;
+  turnCursor?: string;
+  turnsLoading: boolean;
+  actionRead: number;
+  error: string;
+  operatorTask: OperatorTaskView | null;
+  operatorWorkflowHandlers: React.ComponentProps<typeof InlineTurnWorkflowLoader>['sharedOperatorHandlers'];
+  operatorCommandError: string;
+  operatorRecoveryNotFound: boolean;
+  requestRecoveryId?: string;
+  onRetryRecoveryLookup: () => void;
+  onRetryCapabilities: () => void;
+  onLoadOlderTurns: () => void;
+  onQuickPrompt: (text: string, createMode?: boolean) => void;
+  onSetUnavailableImage: (attachmentId: string, add: boolean) => void;
+  onSaveCloneFlow: (conversationId: string, turnId: string, flow: CompanionCloneFlow) => void;
+  onConfirmClone: (conversationId: string, turnId: string, flow: CompanionClonePending) => void;
+  onCancelClone: (conversationId: string, turnId: string, flow: CompanionClonePending) => void;
+  onCheckClone: (conversationId: string, turnId: string, flow: CompanionClonePending) => void;
+  onPrepareClone: (conversationId: string, turnId: string, sourceRoadmapId: string, defaultTitle: string) => void;
+  onSelectComposedClone: (turn: CompanionTurnView, candidateId: string) => void;
+  onOpenComposedOperatorSelection: (turn: CompanionTurnView, candidateId: string, operation: 'CREATE' | 'APPEND') => void;
+  onPrepareRoadmapRecovery: (recovery: { conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']> }, requiresForm: boolean) => void;
+  onOpenRoadmapDecision: (turn: CompanionTurnView, decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }>, cloneTitle: string | null) => void;
+  onSelectFeedbackTask: (task: OperatorTaskView) => void;
+  onPracticeReveal: (turnId: string, questionId: string, stage: string) => void;
+}
+
+export function AgentChatTimeline(props: AgentChatTimelineProps) {
+  const {
+    actorId,
+    loading,
+    conversation,
+    conversationId,
+    catalog,
+    companionEnabled,
+    companionActionsEnabled,
+    developmentPreview,
+    operatorCapabilities,
+    cloneFlows,
+    busy,
+    actionPending,
+    activeTurnPending,
+    hasPending,
+    hasPendingFeedback,
+    unavailableImages,
+    turnCursor,
+    turnsLoading,
+    actionRead,
+    error,
+    operatorTask,
+    operatorWorkflowHandlers,
+    operatorCommandError,
+    operatorRecoveryNotFound,
+    requestRecoveryId,
+    onRetryRecoveryLookup,
+    onRetryCapabilities,
+    onLoadOlderTurns,
+    onQuickPrompt,
+    onSetUnavailableImage,
+    onSaveCloneFlow,
+    onConfirmClone,
+    onCancelClone,
+    onCheckClone,
+    onPrepareClone,
+    onSelectComposedClone,
+    onOpenComposedOperatorSelection,
+    onPrepareRoadmapRecovery,
+    onOpenRoadmapDecision,
+    onSelectFeedbackTask,
+    onPracticeReveal,
+  } = props;
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const isAtBottomRef = useRef(true);
+  const [isAtBottom, setIsAtBottom] = useState(true);
+
+  const handleScroll = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 120;
+    isAtBottomRef.current = atBottom;
+    setIsAtBottom(atBottom);
+  }, []);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    const el = containerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    isAtBottomRef.current = true;
+    setIsAtBottom(true);
+  }, []);
+
+  useEffect(() => {
+    if (isAtBottomRef.current && (conversation?.turns.length || activeTurnPending || operatorTask)) {
+      scrollToBottom('smooth');
+    }
+  }, [conversation?.turns.length, activeTurnPending, operatorTask, scrollToBottom]);
+
+  useEffect(() => {
+    isAtBottomRef.current = true;
+    const timer = setTimeout(() => scrollToBottom('auto'), 40);
+    return () => clearTimeout(timer);
+  }, [conversationId, operatorTask?.taskId, scrollToBottom]);
+
+  // Check if operatorTask is already linked inside conversation turns
+  const operatorTaskLinkedInConversation = Boolean(
+    operatorTask && conversation?.turns.some(
+      (turn) => !isTaintedCompanionTurn(turn) && turn.actionRef?.kind === 'ROADMAP' && turn.actionRef.taskId === operatorTask.taskId,
+    ),
+  );
+
+  const isEmpty = !conversation?.turns.length && !operatorTask && !requestRecoveryId;
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={containerRef}
+        onScroll={handleScroll}
+        className="min-h-0 flex-1 overflow-y-auto px-3.5 py-4 sm:px-6"
+      >
+        <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col gap-4">
+          {loading && (
+            <p role="status" className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+              <Loader2 className="size-4 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
+              Đang kiểm tra trạng thái trợ lý...
+            </p>
+          )}
+
+          {developmentPreview && (
+            <Alert>
+              <AlertDescription className="text-xs">
+                Một số phản hồi minh họa đang dùng dữ liệu kiểm thử cục bộ; nguồn học liên kết được lấy từ catalog NexEdu.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {requestRecoveryId && !operatorTask && (
+            <Alert variant="warning">
+              <AlertTitle>{operatorRecoveryNotFound ? 'Chưa tìm thấy yêu cầu đã gửi' : 'Đang khôi phục yêu cầu đã gửi'}</AlertTitle>
+              <AlertDescription className="text-xs">
+                {operatorRecoveryNotFound
+                  ? 'Máy chủ chưa ghi nhận tác vụ cho mã này. Có thể kiểm tra lại trước khi gửi yêu cầu mới.'
+                  : 'Đang tra cứu trạng thái theo đúng mã yêu cầu đã gửi.'}
+                <div className="mt-2">
+                  <Button type="button" size="sm" variant="outline" onClick={onRetryRecoveryLookup}>
+                    Tra lại yêu cầu
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {(error || operatorCommandError) && (
+            <Alert variant="destructive">
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span>{operatorCommandError || error}</span>
+                <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onRetryCapabilities}>
+                  Tải lại trạng thái
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {isEmpty && (
+            <div className="my-auto flex flex-col items-center justify-center px-2 py-6 text-center sm:py-12">
+              <div className="mb-4 flex size-14 items-center justify-center rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/20 to-primary/5 text-primary shadow-sm">
+                <Sparkles className="size-7" aria-hidden="true" />
+              </div>
+              <h2 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+                Hôm nay bạn muốn học hay lập lộ trình nào?
+              </h2>
+              <p className="mt-2 max-w-lg text-sm leading-relaxed text-muted-foreground">
+                Hỏi trực tiếp về kiến thức công nghệ, tra cứu Skill trong catalog NexEdu, hoặc gõ <code className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">/create-roadmap</code> để tạo My Roadmap ngay trong hội thoại.
+              </p>
+              <div className="mt-6 flex max-w-2xl flex-wrap justify-center gap-2">
+                {['Java khác JavaScript thế nào?', 'Giải thích JOIN trong SQL'].map((text) => (
+                  <button
+                    key={text}
+                    type="button"
+                    onClick={() => onQuickPrompt(text, false)}
+                    className="inline-flex min-h-9 items-center rounded-full border border-border/80 bg-card/80 px-3.5 py-1.5 text-xs font-medium text-foreground/85 shadow-2xs transition-colors hover:border-primary/40 hover:bg-secondary hover:text-foreground"
+                  >
+                    {text}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => onQuickPrompt('/create-roadmap Học SQL từ con số 0', true)}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3.5 py-1.5 text-xs font-semibold text-primary shadow-2xs transition-colors hover:bg-primary/15"
+                >
+                  <Route className="size-3.5" aria-hidden="true" />
+                  Lập lộ trình học SQL
+                </button>
+              </div>
+            </div>
+          )}
+
+          {turnCursor && (
+            <div className="flex justify-center">
+              <Button type="button" variant="outline" size="sm" disabled={turnsLoading} loading={turnsLoading} onClick={onLoadOlderTurns}>
+                {turnsLoading ? 'Đang tải tin nhắn...' : 'Tải thêm tin nhắn cũ'}
+              </Button>
+            </div>
+          )}
+
+          {/* Conversation turns */}
+          {conversation?.turns.map((turn) => {
+            const decision = companionRoadmapDecisionForTurn(turn);
+            const runStatus = visibleCompanionTurnStatus(turn);
+            const runReason = turn.harness?.reason ?? turn.reason;
+            const nativeCloneAction = !isTaintedCompanionTurn(turn)
+              ? cloneFlowFromPendingAction(turn.pendingAction, conversationId, turn.turnId) : null;
+            const selectedComposedClone = companionComposedCloneSelection(turn, conversationId);
+            const composedCloneCandidates = companionComposedCloneCandidates(turn, conversationId);
+            const append = decision?.destination.kind === 'APPEND' ? decision.destination : null;
+            const clone = decision?.destination.kind === 'CLONE' ? decision.destination
+              : nativeCloneAction ? { kind: 'CLONE' as const, sourceRoadmapId: nativeCloneAction.sourceRoadmapId! }
+                : selectedComposedClone ? { kind: 'CLONE' as const, sourceRoadmapId: selectedComposedClone.sourceRoadmapId } : null;
+            const createGoal = decision && 'goal' in decision ? decision.goal : '';
+            const safeResult = companionSettledResult(turn);
+            const modelNarrative = companionSettledModelNarrative(turn);
+            const readProjection = companionSettledReadProjection(turn, conversation, conversationId);
+            const skillTitle = append
+              ? catalog?.dataset.roadmaps.find((roadmap) => roadmap.id === append.skillRoadmapId)?.title ?? 'Skill công khai'
+              : null;
+            const cloneTitle = clone
+              ? catalog?.dataset.roadmaps.find((roadmap) => roadmap.id === clone.sourceRoadmapId)?.title ?? selectedComposedClone?.sourceTitle ?? companionCloneCopy.publicRoadmap
+              : null;
+            const cloneFlow = clone ? cloneFlows[turn.turnId] ?? nativeCloneAction : undefined;
+            const compositionProgress = companionCompositionProgressSummary(turn, cloneFlow);
+            const ownedEditHandoffHref = companionEditHandoffHref(turn);
+
+            return (
+              <article key={turn.turnId} className="flex min-w-0 flex-col gap-3.5">
+                {compositionProgress && !isTaintedCompanionTurn(turn) && (
+                  <section aria-label="Tiến độ tác vụ đã chọn" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/25 bg-primary/5 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="text-sm font-semibold text-foreground">Đang theo dõi yêu cầu của bạn</h3>
+                      <span role="status" className="rounded-full bg-background px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                        {compositionProgress.statusLabel}
+                      </span>
+                    </div>
+                    {compositionProgress.operationLabel && (
+                      <p className="mt-1.5 text-xs font-medium text-primary">
+                        {compositionProgress.operationLabel}{compositionProgress.sourceTitle ? `: ${compositionProgress.sourceTitle}` : ''}
+                      </p>
+                    )}
+                    <ol className="mt-2.5 grid gap-1.5" aria-label="Các bước xử lý">
+                      {compositionProgress.steps.map((step) => (
+                        <li key={step.key} className="flex items-center justify-between gap-3 rounded-lg bg-background/80 px-3 py-1.5 text-xs">
+                          <span className="text-foreground">{step.label}</span>
+                          <span className="shrink-0 text-muted-foreground">{step.statusLabel}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                )}
+
+                {turn.reason === 'ATTACHMENT_UNAVAILABLE' && (
+                  <p role="status" className="rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground">
+                    Ảnh đã hết hạn hoặc bị thu hồi. Hãy gửi câu hỏi mới nếu bạn cần phân tích tiếp.
+                  </p>
+                )}
+
+                {(turn.inputText || turn.imageRefs?.length) && (
+                  <div className="ml-auto max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-xs bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground shadow-xs sm:max-w-[78%]">
+                    {turn.imageRefs && turn.imageRefs.length > 0 && (
+                      <div className="mb-2 flex flex-col gap-1.5">
+                        {!unavailableImages.has(turn.imageRefs[0]!.attachmentId) ? (
+                          <Image
+                            src={`${companionApiBase}/conversations/${conversationId}/attachments/${turn.imageRefs[0]!.attachmentId}/content`}
+                            alt={turn.imageRefs[0]?.filename || 'Ảnh đính kèm'}
+                            width={512}
+                            height={384}
+                            unoptimized
+                            className="max-h-48 max-w-full rounded-lg object-contain"
+                            onError={() => onSetUnavailableImage(turn.imageRefs![0]!.attachmentId, true)}
+                          />
+                        ) : (
+                          <div className="flex items-center gap-2 text-xs">
+                            <span>Ảnh không tải được hoặc đã hết hạn.</span>
+                            <button type="button" className="underline" onClick={() => onSetUnavailableImage(turn.imageRefs![0]!.attachmentId, false)}>
+                              Thử lại
+                            </button>
+                          </div>
+                        )}
+                        <span className="flex items-center gap-1.5 rounded-lg bg-primary-foreground/15 px-2.5 py-1 text-xs font-medium">
+                          <Paperclip className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{turn.imageRefs[0]?.filename || 'Hình ảnh đính kèm'}</span>
+                        </span>
+                      </div>
+                    )}
+                    {turn.inputText || (!turn.imageRefs?.length ? '' : 'Nội dung câu hỏi không còn khả dụng.')}
+                  </div>
+                )}
+
+                {turn.actionRef && turn.actionRef.kind === 'ROADMAP' && !isTaintedCompanionTurn(turn) && (
+                  <InlineTurnWorkflowLoader
+                    key={`${turn.actionRef.taskId}:${actionRead}`}
+                    taskId={turn.actionRef.taskId}
+                    actorId={actorId}
+                    catalog={catalog}
+                    capabilities={operatorCapabilities}
+                    actionRead={actionRead}
+                    onSelectFeedback={onSelectFeedbackTask}
+                    sharedOperatorTask={operatorTask}
+                    sharedOperatorHandlers={operatorWorkflowHandlers}
+                  />
+                )}
+
+                {((turn.status === 'COMPLETED' && (Boolean(decision) || Boolean(selectedComposedClone))) || Boolean(nativeCloneAction)) && (decision || nativeCloneAction || selectedComposedClone) && (
+                  cloneFlow?.kind === 'RECEIPT' ? (
+                    <section aria-label={companionCloneCopy.receipt} className="mr-auto w-full max-w-lg rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 shadow-2xs">
+                      <div className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-400">
+                        <Sparkles className="size-4 shrink-0" aria-hidden="true" />
+                        <span>{companionCloneCopy.receipt}</span>
+                      </div>
+                      <p className="mt-1 text-sm font-medium text-foreground">{cloneFlow.title}</p>
+                      <div className="mt-3">
+                        <Link
+                          href={`/my-roadmaps/${encodeURIComponent(cloneFlow.planId)}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                        >
+                          {companionCloneCopy.openRoadmap}
+                          <ExternalLink className="size-3.5" aria-hidden="true" />
+                        </Link>
+                      </div>
+                    </section>
+                  ) : clone && cloneFlow?.kind === 'PENDING' ? (
+                    <section aria-label={companionCloneCopy.preview} className="mr-auto w-full max-w-lg rounded-2xl border border-primary/40 bg-primary/10 p-4 shadow-sm">
+                      <div className="flex items-center gap-2 font-semibold text-primary">
+                        <Sparkles className="size-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          {cloneFlow.status === 'CANCELLED' ? companionCloneCopy.cancelled
+                            : cloneFlow.status === 'EXPIRED' ? companionCloneCopy.expired
+                              : cloneFlow.status === 'UNKNOWN' ? companionCloneCopy.checking
+                                : `${companionCloneCopy.preview}: ${cloneFlow.sourceTitle ?? cloneTitle ?? companionCloneCopy.publicRoadmap}`}
+                        </span>
+                      </div>
+                      {cloneFlow.itemCount !== undefined && cloneFlow.groupCount !== undefined && (
+                        <p className="mt-1.5 text-xs text-foreground/90">
+                          {companionCloneCopy.structurePrefix} <strong>{cloneFlow.groupCount}</strong> {companionCloneCopy.structureMiddle}{' '}
+                          <strong>{cloneFlow.itemCount}</strong> {companionCloneCopy.structureSuffix}
+                        </p>
+                      )}
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {cloneFlow.status === 'UNKNOWN' ? companionCloneCopy.unknown
+                          : cloneFlow.status === 'CANCELLED' ? companionCloneCopy.cancelledDescription
+                            : cloneFlow.status === 'EXPIRED' ? companionCloneCopy.expiredDescription
+                              : companionCloneCopy.notSaved}
+                      </p>
+                      {cloneFlow.command && (
+                        <label className="mt-3 grid gap-1.5 text-xs font-medium text-foreground" htmlFor={`clone-title-${turn.turnId}`}>
+                          {companionCloneCopy.title}
+                          <input
+                            id={`clone-title-${turn.turnId}`}
+                            value={cloneFlow.command.title}
+                            maxLength={200}
+                            disabled={busy || cloneFlow.status !== 'READY'}
+                            onChange={(event) => onSaveCloneFlow(conversation.conversationId, turn.turnId, {
+                              ...cloneFlow,
+                              titleConflict: false,
+                              command: { ...cloneFlow.command!, title: event.target.value },
+                            })}
+                            className="min-h-10 rounded-lg border border-input bg-background px-3 text-sm font-normal"
+                          />
+                        </label>
+                      )}
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        {cloneFlow.status === 'READY' && cloneFlow.command && (
+                          <>
+                            <Button
+                              type="button" size="sm"
+                              disabled={busy || !cloneFlow.command.title.trim() || cloneFlow.lookupOnly}
+                              loading={busy}
+                              onClick={() => onConfirmClone(conversation.conversationId, turn.turnId, cloneFlow)}
+                            >
+                              {companionCloneCopy.confirm}
+                            </Button>
+                            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => onCancelClone(conversation.conversationId, turn.turnId, cloneFlow)}>
+                              {companionCloneCopy.cancel}
+                            </Button>
+                          </>
+                        )}
+                        {cloneFlow.status === 'UNKNOWN' && (
+                          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => onCheckClone(conversation.conversationId, turn.turnId, cloneFlow)}>
+                            {companionCloneCopy.check}
+                          </Button>
+                        )}
+                      </div>
+                    </section>
+                  ) : selectedComposedClone ? (
+                    <section aria-label="Tiếp tục bản sao đã chọn" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4">
+                      <p className="text-sm font-medium text-foreground">Đã chọn lộ trình {selectedComposedClone.sourceTitle}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">Mở lại bản xem trước cho đúng yêu cầu này.</p>
+                      {companionActionsEnabled && (
+                        <Button
+                          type="button" size="sm" className="mt-3"
+                          disabled={busy || actionPending || activeTurnPending || hasPending}
+                          onClick={() => onPrepareClone(conversationId, turn.turnId, selectedComposedClone.sourceRoadmapId, selectedComposedClone.sourceTitle)}
+                        >
+                          Tiếp tục xem trước
+                        </Button>
+                      )}
+                    </section>
+                  ) : decision && companionActionsEnabled ? (
+                    <section aria-label="Đề xuất My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4">
+                      <p className="text-sm font-medium text-foreground">
+                        {append
+                          ? `Xem trước việc thêm ${skillTitle} vào My Roadmap`
+                          : clone
+                            ? `Xem trước việc sao chép ${cloneTitle} vào My Roadmap`
+                            : `Xem trước My Roadmap về ${createGoal || 'mục tiêu đã chọn'}`}
+                      </p>
+                      <Button
+                        type="button" size="sm" className="mt-3"
+                        disabled={busy || actionPending || activeTurnPending || hasPending || (!clone && !operatorCapabilities?.enabled)}
+                        onClick={() => onOpenRoadmapDecision(turn, decision, cloneTitle)}
+                      >
+                        <Sparkles className="mr-1.5 size-4" aria-hidden="true" />
+                        Chuẩn bị bản xem trước
+                      </Button>
+                    </section>
+                  ) : null
+                )}
+
+                {turn.actionRecovery && turn.actionRecovery.phase === 'PREPARED' && !isTaintedCompanionTurn(turn) && (
+                  <div className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4 text-xs">
+                    <p className="font-semibold text-primary">Đang chờ hoàn tất chuẩn bị lộ trình</p>
+                    <p className="mt-1 text-muted-foreground">Mục tiêu: {turn.actionRecovery.reviewedGoal}</p>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      {canRecoverRoadmapAction(turn.actionRecovery, Boolean(operatorCapabilities?.enabled)) ? (
+                        <Button
+                          type="button" size="sm" disabled={busy}
+                          onClick={() => onPrepareRoadmapRecovery(
+                            { conversationId: conversation.conversationId, recovery: turn.actionRecovery! },
+                            Boolean(turn.actionRecovery!.expectedRevision !== undefined && turn.actionRecovery!.operatorConsent),
+                          )}
+                        >
+                          {turn.actionRecovery.expectedRevision !== undefined && turn.actionRecovery.operatorConsent
+                            ? 'Tiếp tục chuẩn bị'
+                            : 'Kết nối yêu cầu đã có'}
+                        </Button>
+                      ) : (
+                        <p className="text-muted-foreground">Yêu cầu cũ thiếu dữ liệu khôi phục an toàn.</p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {turn.practice && (
+                  <CompanionPracticeCard
+                    practice={turn.practice}
+                    busy={busy}
+                    interactive={false}
+                    onReveal={(questionId, stage) => onPracticeReveal(turn.turnId, questionId, stage)}
+                  />
+                )}
+
+                {safeResult && (
+                  <div className="mr-auto w-full rounded-2xl border border-border/70 bg-card/85 p-4 shadow-xs backdrop-blur-md sm:p-5">
+                    <div className="mb-3 flex items-center gap-2 border-b border-border/40 pb-2.5">
+                      <div className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <Sparkles className="size-3.5" aria-hidden="true" />
+                      </div>
+                      <h2 className="text-xs font-semibold text-foreground">
+                        {turn.answerPurpose === 'CATALOG_LOOKUP'
+                          ? 'Kết quả tra cứu NexEdu'
+                          : turn.contextSummary?.some((c) => c.providerDisposition === 'LOCAL_ONLY')
+                            ? 'NexEdu · Ngữ cảnh cục bộ'
+                            : 'NexEdu AI'}
+                      </h2>
+                    </div>
+
+                    <div className="flex flex-col gap-3 text-sm leading-relaxed">
+                      {safeResult.blocks.map((block, index) => (
+                        <div key={index}>
+                          <CompanionMarkdown text={formatCompanionDisplayText(block.text, { citationRefs: block.citationRefs, supportingSources: safeResult.supportingSources })} />
+                          {block.citationRefs.map((citationId) => {
+                            const sourceIndex = safeResult.supportingSources.findIndex((source) => source.citationRefs.includes(citationId));
+                            return sourceIndex >= 0 ? (
+                              <a key={citationId} href={`#source-${turn.turnId}-${sourceIndex}`} className="ml-1 text-xs text-primary underline" aria-label={`Nguồn hỗ trợ ${sourceIndex + 1}`}>
+                                [{sourceIndex + 1}]
+                              </a>
+                            ) : null;
+                          })}
+                        </div>
+                      ))}
+                    </div>
+
+                    {modelNarrative && (
+                      <section aria-label="Phần AI tổng hợp từ nguồn đã đọc" className="mt-4 border-t border-border/40 pt-3">
+                        <h3 className="mb-2 text-xs font-semibold text-muted-foreground">AI tổng hợp từ các nguồn đã đọc</h3>
+                        <div className="flex flex-col gap-2.5 text-sm">
+                          {modelNarrative.blocks.map((block, index) => (
+                            <CompanionMarkdown key={index} text={formatCompanionDisplayText(block.text, { citationRefs: block.citationRefs, supportingSources: safeResult.supportingSources })} />
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {safeResult.supportingSources.length > 0 && (
+                      <div className="mt-4 border-t border-border/40 pt-3">
+                        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Nguồn hỗ trợ</h3>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {safeResult.supportingSources.map((source, index) => (
+                            <Link
+                              id={`source-${turn.turnId}-${index}`}
+                              key={'itemId' in source ? `ITEM:${source.itemId}` : `${source.kind}:${source.sourceId}`}
+                              href={source.href}
+                              className="truncate rounded-xl border border-border/60 bg-background/60 p-2.5 text-xs transition-colors hover:bg-secondary"
+                            >
+                              <span className="font-semibold text-primary">[{index + 1}]</span> {source.title}
+                            </Link>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {safeResult.relatedLearning?.length ? (
+                      <div className="mt-4 border-t border-border/40 pt-3">
+                        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Học thêm trên NexEdu</h3>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {safeResult.relatedLearning.map((resource) => (
+                            <Link
+                              key={resource.roadmapId}
+                              href={resource.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="group flex items-start justify-between gap-2 rounded-xl border border-border/60 bg-background/60 p-3 text-xs transition-colors hover:border-primary/30 hover:bg-secondary/70"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <span className="font-semibold text-foreground group-hover:text-primary">{resource.title}</span>
+                                <p className="mt-0.5 line-clamp-1 text-muted-foreground">{resource.reason}</p>
+                              </div>
+                              <ArrowRight className="mt-0.5 size-3.5 shrink-0 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+                            </Link>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {safeResult.groundingStatus !== 'GROUNDED' && (
+                      <p className="mt-3 text-[11px] text-muted-foreground">
+                        {turn.actionDecision && ['PREPARE_ROADMAP', 'PREPARE_CREATE', 'PREPARE_CLONE', 'PREPARE_APPEND'].includes(turn.actionDecision.kind)
+                          ? companionClonePersistenceMessage(cloneFlow)
+                          : safeResult.groundingStatus === 'GENERAL'
+                            ? 'Giải thích từ kiến thức chung của AI; hãy kiểm chứng nội dung quan trọng.'
+                            : 'Chưa đủ nguồn NexEdu để xác minh nội dung này.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {readProjection && (
+                  <section aria-label="Nguồn đã đọc" className="mr-auto w-full max-w-lg rounded-2xl border border-border/70 bg-card/80 p-4 text-xs">
+                    <h3 className="text-sm font-semibold text-foreground">Nguồn đã đọc</h3>
+                    {readProjection.candidates.length > 0 ? (
+                      <ul className="mt-2.5 grid gap-2">
+                        {readProjection.candidates.map((candidate, index) => (
+                          <li key={index} className="rounded-lg border border-border/60 bg-background/80 px-3 py-2">
+                            <p className="font-medium text-foreground">{candidate.title}</p>
+                            {candidate.matchedItems.length > 0 && (
+                              <p className="mt-1 text-muted-foreground">{candidate.matchedItems.join(' · ')}</p>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-2 text-muted-foreground">Chưa tìm thấy lộ trình phù hợp.</p>
+                    )}
+                  </section>
+                )}
+
+                {composedCloneCandidates.length > 0 && (
+                  <section aria-label="Chọn lộ trình để sao chép" className="mr-auto w-full max-w-lg rounded-2xl border border-border/70 bg-card/80 p-4">
+                    <h3 className="text-sm font-semibold text-foreground">Chọn lộ trình công khai</h3>
+                    <ul className="mt-2.5 grid gap-2">
+                      {composedCloneCandidates.map((candidate) => (
+                        <li key={candidate.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/80 px-3 py-2">
+                          <span className="text-sm font-medium">{candidate.title}</span>
+                          {companionActionsEnabled && (
+                            <div className="flex flex-wrap gap-1.5">
+                              <Button
+                                type="button" size="sm"
+                                disabled={busy || actionPending || activeTurnPending || hasPending || hasPendingFeedback}
+                                onClick={() => onSelectComposedClone(turn, candidate.id)}
+                              >
+                                Sao chép
+                              </Button>
+                              {operatorCapabilities?.enabled && (
+                                <Button
+                                  type="button" size="sm" variant="outline"
+                                  disabled={busy || actionPending || activeTurnPending || hasPending}
+                                  onClick={() => onOpenComposedOperatorSelection(turn, candidate.id, candidate.kind === 'SKILL_BASED' ? 'APPEND' : 'CREATE')}
+                                >
+                                  {candidate.kind === 'SKILL_BASED' ? 'Thêm vào My Roadmap' : 'Tạo My Roadmap'}
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
+                {ownedEditHandoffHref && (
+                  <section aria-label="Chỉnh sửa My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/25 bg-primary/5 p-4 text-xs">
+                    <p className="text-sm font-medium text-foreground">Bạn có thể chọn chính xác My Roadmap và mục cần chỉnh sửa.</p>
+                    <Button asChild size="sm" className="mt-2.5">
+                      <Link href={ownedEditHandoffHref}>Chọn mục cần chỉnh sửa</Link>
+                    </Button>
+                  </section>
+                )}
+
+                <InferenceRecoveryStatus recovery={turn.harness?.inferenceRecovery} />
+
+                {pendingCompanionTurnStatus(runStatus) && (
+                  <div role="status" className="mr-auto flex items-center gap-2 rounded-2xl border border-border/60 bg-card/70 px-4 py-2.5 text-xs text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
+                    <span>{companionPendingTurnMessage(runStatus)}</span>
+                  </div>
+                )}
+
+                {['FAILED', 'UNKNOWN', 'CANCELLED'].includes(runStatus) && (
+                  <div role="status" className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-2.5 text-xs text-destructive">
+                    {runStatus === 'CANCELLED' ? 'Đã dừng lượt trả lời.' : companionTurnReasons[runReason ?? ''] ?? 'Lượt trả lời chưa hoàn tất.'}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+
+          {/* Standalone / Deep-linked Operator Task (not already embedded in conversation turn) */}
+          {operatorTask && !operatorTaskLinkedInConversation && (
+            <div className="flex flex-col gap-3">
+              {operatorTask.kind === 'GOAL_TO_SKILLS' && operatorTask.messages?.map((message) => (
+                <div
+                  key={message.id}
+                  className={cn(
+                    'max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 text-sm leading-relaxed',
+                    message.role === 'user'
+                      ? 'ml-auto rounded-tr-xs bg-primary text-primary-foreground'
+                      : 'mr-auto rounded-tl-xs border border-border/70 bg-card/85 text-foreground',
+                  )}
+                >
+                  {message.text}
+                </div>
+              ))}
+              {operatorWorkflowHandlers && (
+                <RoadmapWorkflowCard
+                  task={operatorTask}
+                  capabilities={operatorCapabilities}
+                  catalog={catalog ?? null}
+                  {...operatorWorkflowHandlers}
+                  onChooseSuggestion={(goal) => onQuickPrompt(`/create-roadmap ${goal}`, true)}
+                />
+              )}
+            </div>
+          )}
+
+          <div ref={bottomRef} />
+        </div>
+      </div>
+
+      {/* Scroll to latest */}
+      {!isAtBottom && (conversation?.turns.length || activeTurnPending || operatorTask) && (
+        <div className="pointer-events-none absolute right-5 bottom-4 z-20">
+          <button
+            type="button"
+            onClick={() => scrollToBottom('smooth')}
+            aria-label="Cuộn xuống tin nhắn mới nhất"
+            className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-md hover:bg-primary/90"
+          >
+            <ArrowDown className="size-3.5" aria-hidden="true" />
+            <span>Xuống mới nhất</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

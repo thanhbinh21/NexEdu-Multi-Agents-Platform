@@ -2,9 +2,16 @@ import { z } from 'zod';
 
 const uuid = z.string().uuid();
 
+export const backupConsentProfileSchema = z.object({
+  profileVersion: z.string().min(34).max(120).regex(/^[a-z0-9][a-z0-9._:-]*@[a-f0-9]{32}$/u),
+  termsVersion: z.string().min(1).max(120).regex(/^[a-z0-9][a-z0-9._:-]*$/u),
+  disclosure: z.string().trim().min(1).max(600),
+}).strict();
+export type BackupConsentProfile = z.infer<typeof backupConsentProfileSchema>;
+
 export const aiHarnessReasonSchema = z.enum([
   'INVALID_INPUT', 'FORBIDDEN', 'CONSENT_STALE', 'POLICY_DENIED', 'QUOTA_EXCEEDED', 'EXPIRED', 'UNAVAILABLE',
-  'SOURCE_UNAVAILABLE', 'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE',
+  'SOURCE_UNAVAILABLE', 'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE', 'PROVIDER_RESPONSE_INVALID', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE',
   'OUTSIDE_SCOPE', 'BUSY', 'STALE_TASK', 'STALE_PROPOSAL', 'ALREADY_PRESENT',
 ]);
 export type AiHarnessReason = z.infer<typeof aiHarnessReasonSchema>;
@@ -12,6 +19,15 @@ export type AiHarnessReason = z.infer<typeof aiHarnessReasonSchema>;
 export const aiHarnessStateSchema = z.enum(['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'EXECUTING', 'VERIFYING',
   'COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED', 'UNKNOWN']);
 export type AiHarnessState = z.infer<typeof aiHarnessStateSchema>;
+
+export const agentAvailabilityStateSchema = z.enum([
+  'SAFE_OFF',
+  'INFERENCE_READY',
+  'CREATE_READY',
+  'DEGRADED_CAPACITY',
+  'SESSION_EXPIRED',
+]);
+export type AgentAvailabilityState = z.infer<typeof agentAvailabilityStateSchema>;
 
 export const aiHarnessObservationSchema = z.object({
   status: z.enum(['data', 'empty', 'needs-input', 'unsupported', 'unavailable', 'retryable', 'conflict', 'denied']),
@@ -28,6 +44,10 @@ export const aiHarnessProjectionSchema = z.object({
   state: aiHarnessStateSchema,
   availability: z.enum(['AVAILABLE', 'UNAVAILABLE', 'QUOTA_EXCEEDED', 'UNKNOWN']),
   dispatchCertainty: z.enum(['NOT_SENT', 'SENT', 'UNKNOWN']),
+  inferenceRecovery: z.object({
+    mode: z.literal('BACKUP'),
+    state: z.enum(['RUNNING', 'COMPLETED', 'FAILED']),
+  }).strict().optional(),
   reason: aiHarnessReasonSchema.optional(),
   observation: aiHarnessObservationSchema.optional(),
   resultStatus: z.enum(['NONE', 'ANSWER', 'PREVIEW', 'OWNER_VERIFIED', 'OWNER_UNVERIFIED', 'UNKNOWN', 'FAILED']),
