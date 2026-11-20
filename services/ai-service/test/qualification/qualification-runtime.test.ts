@@ -219,6 +219,33 @@ describe('qualification runtime manifest', () => {
     expect(() => parseQualificationManifest(JSON.stringify({ ...operator, qualificationFault: { ...fault,
       requestId: '44444444-4444-4444-8444-444444444444' } })))
       .toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+
+    const companion429 = {
+      ...manifest,
+      mode: 'LIVE',
+      scope: 'COMPANION_ONLY',
+      authorizationRef: 'mp3-approved-429',
+      qualificationFault: { caseId: 'GEMINI_429_SENT_UNKNOWN', lane: 'COMPANION', stage: 'companion:1', requestId: manifest.requestIds.companion[1] },
+      openRouterRoute: route,
+      pinnedRoute: { model: 'gemini-3.5-flash-lite', projectId: 'dev-project', profileVersion: 'gemini-profile-v1' },
+      maxCountTokensCalls: 4,
+      maxGenerateCalls: 4,
+      maxDecisionInputTokens: 24_000,
+      maxDecisionOutputTokens: 3_000,
+      resources: { conversationId: '2d6f8346-8d67-4195-9d2f-592875449f8f',
+        turnIds: ['4a6f25df-aa9a-432c-9ea8-84b9eec13956', 'e75e2c02-8624-4827-966a-0534354b6dd2'] },
+      allowance: { id: 'mp3-429-finite', maxPhysicalCalls: 8, maxInputTokens: 48_000, maxOutputTokens: 12_000, maxUsdMicros: 100 },
+      limits: { maxPhysicalCalls: 8, maxOperatorCalls: 1, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 2 },
+      admissions: {
+        conversation: { requestId: manifest.requestIds.conversationCreate,
+          consent: { accepted: true, termsVersion: 'gemini-terms-v1', profileVersion: 'gemini-profile-v1' } },
+        companion: manifest.requestIds.companion.map((requestId, index) => ({
+          requestId, expectedRevision: index + 1, text: index ? 'Explain that part' : 'Learn SQL',
+          backupConsent: { accepted: true, termsVersion: 'or-terms-v1', profileVersion: 'or-profile-v1' },
+        })),
+      },
+    };
+    expect(parseQualificationManifest(JSON.stringify(companion429)).qualificationFault?.caseId).toBe('GEMINI_429_SENT_UNKNOWN');
   });
 
   it('requires explicit bounded allowance for live mode', () => {

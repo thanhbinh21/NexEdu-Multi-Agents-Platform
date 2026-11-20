@@ -229,8 +229,12 @@ export function canConfirmOperatorTask(task: OperatorTaskView | null, allowApply
     && !!task.proposal.recipeHash && !!task.proposal.effectiveHash;
 }
 
+export function canSubmitOperatorInput(task: OperatorTaskView | null) {
+  return !!task && task.executionMode === 'OPERATOR' && task.status === 'WAITING_INPUT';
+}
+
 export function canSendOperatorFeedback(task: OperatorTaskView | null) {
-  return !!task && task.executionMode === 'OPERATOR' && ['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status);
+  return !!task && task.executionMode === 'OPERATOR' && task.status === 'WAITING_CONFIRMATION';
 }
 
 export function canResumeOperatorTask(task: OperatorTaskView | null) {
@@ -261,4 +265,23 @@ export function canEditOwnedRoadmap<T extends Pick<OperatorCapabilities, 'enable
   capabilities: T | null | undefined,
 ): capabilities is T {
   return !!capabilities?.enabled && capabilities.supportedKinds?.includes('EDIT_OWNED_ROADMAP') === true;
+}
+
+export function formatOperatorSourceRefs(
+  sourceRefs: readonly string[],
+  dataset?: { roadmaps: ReadonlyArray<{ id: string; title: string }>; items: ReadonlyArray<{ id: string; title: string }> } | null,
+): string[] {
+  const labels = sourceRefs.map((ref) => {
+    if (ref.startsWith('ROADMAP:')) {
+      const id = ref.slice('ROADMAP:'.length);
+      return dataset?.roadmaps.find((roadmap) => roadmap.id === id)?.title ?? 'Skill công khai';
+    }
+    if (ref.startsWith('ITEM:')) {
+      const id = ref.slice('ITEM:'.length);
+      return dataset?.items.find((item) => item.id === id)?.title ?? 'Mục kiến thức';
+    }
+    if (ref.startsWith('SOURCE:')) return 'Tài liệu công khai';
+    return 'Nguồn công khai NexEdu';
+  });
+  return [...new Set(labels)];
 }

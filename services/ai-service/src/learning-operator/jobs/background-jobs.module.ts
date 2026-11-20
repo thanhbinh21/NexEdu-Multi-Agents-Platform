@@ -15,7 +15,7 @@ import { BackgroundJobRecoveryService } from './background-job-recovery.service.
 import { BackgroundJobDispatcherService } from './background-job-dispatcher.service.js';
 import { BackgroundJobWorkerService } from './background-job-worker.service.js';
 import { OperatorRunnerService } from '../operator-runner.service.js';
-import { resolveAiProcessRole } from '../../process-role.js';
+import { resolveAiProcessRole, canDispatchAiJobs, canConsumeAiJobs } from '../../process-role.js';
 import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../../qualification/qualification-runtime.js';
 
 @Module({
@@ -51,12 +51,22 @@ export class BackgroundJobsModule implements OnModuleInit, OnModuleDestroy {
     private readonly dispatcher: BackgroundJobDispatcherService,
     @Optional() private readonly tasks?: OperatorTaskService,
     @Optional() private readonly companion?: CompanionService,
+    @Optional() private readonly worker?: BackgroundJobWorkerService,
+    @Optional() private readonly capabilityService?: AiCapabilityService,
   ) {}
 
   onModuleInit(): void {
     const notify = () => this.dispatcher.notifyDue();
     if (this.tasks?.onJobEnqueued) this.unsubscribes.push(this.tasks.onJobEnqueued(notify));
     if (this.companion?.onJobEnqueued) this.unsubscribes.push(this.companion.onJobEnqueued(notify));
+    if (this.capabilityService?.registerBackgroundReadinessProbe) {
+      const role = resolveAiProcessRole();
+      this.unsubscribes.push(this.capabilityService.registerBackgroundReadinessProbe(() => {
+        if (canDispatchAiJobs(role) && !this.dispatcher.isReady()) return false;
+        if (canConsumeAiJobs(role) && !this.worker?.isReady()) return false;
+        return true;
+      }));
+    }
   }
 
   onModuleDestroy(): void {

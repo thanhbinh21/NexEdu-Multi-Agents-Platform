@@ -1,20 +1,41 @@
 #!/usr/bin/env node
 
 import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import pg from 'pg';
+import { AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment, loadAgentDevProfileFromFile } from '../lib/agent-dev-profile.mjs';
+import { resolveDevelopmentTarget } from '../lib/development-targets.mjs';
 import { ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment } from '../lib/runtime-environment.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 const cliArgs = new Set(process.argv.slice(2));
+const agentProfileArgIndex = process.argv.findIndex((arg) => arg === '--agent-profile' || arg.startsWith('--agent-profile='));
+const agentProfilePath = agentProfileArgIndex >= 0
+  ? (process.argv[agentProfileArgIndex].includes('=')
+    ? process.argv[agentProfileArgIndex].split('=')[1]
+    : process.argv[agentProfileArgIndex + 1])
+  : undefined;
+function loadAgentDevProfileSafely(filePath, rootDir) {
+  try {
+    return loadAgentDevProfileFromFile(filePath, rootDir);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`[dev:services] Agent dev profile unavailable (${reason}); falling back to SAFE_OFF. Run: pnpm dev:agent:profile --mode INFERENCE_READY --actors learner@nexedu.test --hours 4 --max-calls 30`);
+    return { mode: 'SAFE_OFF' };
+  }
+}
+
+const agentProfile = agentProfilePath ? loadAgentDevProfileSafely(agentProfilePath, root) : undefined;
 const bootstrap = cliArgs.has('--bootstrap') || cliArgs.has('--setup');
 const withWeb = cliArgs.has('--with-web');
 const withoutAi = cliArgs.has('--without-ai');
 const withObservability = cliArgs.has('--with-observability');
 const useBuilt = cliArgs.has('--built');
 const aiRoleArgs = process.argv.filter((arg) => arg.startsWith('--ai-role='));
-const aiRoles = aiRoleArgs.length ? aiRoleArgs.map((arg) => arg.slice('--ai-role='.length)) : ['api'];
+const aiRoles = agentProfile ? ['combined'] : (aiRoleArgs.length ? aiRoleArgs.map((arg) => arg.slice('--ai-role='.length)) : ['api']);
 const roleCounts = new Map();
 for (const role of aiRoles) roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
 if (aiRoles.length > 4 || aiRoles.some((role) => !['api', 'dispatcher', 'worker', 'combined'].includes(role))
@@ -46,12 +67,40 @@ function run(command, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-run(process.execPath, ['scripts/assert-development-env.mjs']);
-run(process.execPath, ['scripts/development/prepare-dev.mjs', '--scope', withWeb ? 'all' : 'services']);
+if (agentProfile) {
+  run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'auth', '--connect']);
+  run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'course', '--connect']);
+  run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'learning', '--connect']);
+  run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'ai', '--connect']);
+  if (agentProfile.mode !== 'SAFE_OFF') {
+    const aiDbUrl = process.env.DATABASE_URL_AI || resolveDevelopmentTarget('ai').connectionString;
+    if (!aiDbUrl) {
+      console.error('[dev:agent] Missing AI database URL for authority verification');
+      process.exit(1);
+    }
+    const client = new pg.Client({ connectionString: aiDbUrl });
+    await client.connect();
+    try {
+      const { rows } = await client.query("SELECT state, background_transport_lane FROM ai_runtime_authorities WHERE id = 'ai'");
+      const authority = rows[0];
+      if (!authority || authority.state !== 'ACTIVE' || authority.background_transport_lane !== 'KAFKA') {
+        console.error(`[dev:agent] AI runtime authority is ${authority?.state ?? 'MISSING'} / ${authority?.background_transport_lane ?? 'NONE'}. Run: pnpm --filter @lms/ai-service run ai:background:activate`);
+        process.exit(1);
+      }
+    } finally {
+      await client.end();
+    }
+  }
+} else {
+  run(process.execPath, ['scripts/assert-development-env.mjs']);
+}
+run(process.execPath, ['scripts/development/prepare-dev.mjs', '--scope', agentProfile ? (withWeb ? 'all' : 'services') : (withWeb ? 'all' : 'services')]);
 
 // Reuse the repository's existing infrastructure, database and migration flow.
 run(pnpm, [withObservability ? 'docker:up:observability' : 'docker:up']);
-run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
+if (!agentProfile) {
+  run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
+}
 if (bootstrap) {
   console.log('[dev:services] bootstrap: warmup, migrations, Prisma clients and shared packages');
   run(pnpm, ['warmup:db']);
@@ -63,19 +112,23 @@ if (bootstrap) {
 } else {
   console.log('[dev:services] daily mode: skipped warmup, migrations, Prisma generate and shared build; use --bootstrap after schema or dependency changes');
 }
-const services = [
-  '@lms/auth-service',
-  ...aiRoles.map(() => '@lms/ai-service'),
-  '@lms/catalog-service',
-  '@lms/learning-service',
-  '@lms/media-service',
-  '@lms/notification-service',
-  '@lms/payment-service',
-];
+const baseServices = agentProfile
+  ? [...AGENT_SUBSET_SERVICES]
+  : [
+      '@lms/auth-service',
+      ...aiRoles.map(() => '@lms/ai-service'),
+      '@lms/catalog-service',
+      '@lms/learning-service',
+      '@lms/media-service',
+      '@lms/notification-service',
+      '@lms/payment-service',
+    ];
+const services = baseServices;
 if (withWeb) services.push('web-client');
 const selectedServices = withoutAi ? services.filter(filter => filter !== '@lms/ai-service') : services;
 
-const serviceEnv = serviceOrchestrationEnvironment();
+const rawServiceEnv = serviceOrchestrationEnvironment();
+const serviceEnv = agentProfile ? deriveAgentProfileEnvironment(agentProfile, rawServiceEnv) : rawServiceEnv;
 if (withObservability) {
   serviceEnv.NODE_ENV = 'development';
   serviceEnv.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318';
@@ -95,6 +148,7 @@ for (const filter of selectedServices.slice(0, concurrency())) {
   const currentAiRole = owner === 'ai' ? aiRoles[nextAiRole++] : undefined;
   const childEnv = owner === 'web-client' ? webRuntimeEnvironment(serviceEnv) : ownerCommandEnvironment(owner, {
     ...serviceEnv,
+    ...(agentProfile && owner === 'learning' ? { NODE_ENV: 'development' } : {}),
     ...(withObservability ? { OTEL_SERVICE_NAME: filter.replace(/^@lms\//, ''), NEXEDU_PROCESS_ROLE: currentAiRole ?? 'api' } : {}),
     ...(currentAiRole ? { AI_PROCESS_ROLE: currentAiRole, ...(currentAiRole === 'combined' ? { NODE_ENV: 'development' } : {}) } : {}),
   });

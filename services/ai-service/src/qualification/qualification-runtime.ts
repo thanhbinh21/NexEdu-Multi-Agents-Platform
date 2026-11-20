@@ -52,7 +52,7 @@ const manifestSchema = z.object({
   wpR4Study: z.literal(true).optional(),
   qualificationArm: qualificationArmSchema.optional(),
   qualificationProvider: z.enum(['GEMINI', 'OPENROUTER']).optional(),
-  qualificationFault: z.object({ caseId: z.literal('GEMINI_503_SENT_UNKNOWN'), lane: z.enum(['COMPANION', 'OPERATOR']),
+  qualificationFault: z.object({ caseId: z.enum(['GEMINI_503_SENT_UNKNOWN', 'GEMINI_429_SENT_UNKNOWN']), lane: z.enum(['COMPANION', 'OPERATOR']),
     stage: z.enum(['companion:0', 'companion:1', 'operator']), requestId: uuid }).strict().optional(),
   freeTierOnly: z.boolean().optional(),
   noRetry: z.boolean().optional(),

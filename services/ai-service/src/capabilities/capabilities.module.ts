@@ -10,6 +10,7 @@ import { AI_QUALIFICATION_RUNTIME, QUALIFICATION_CALL_BUDGET, resolveAiQualifica
   type AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
 import { CreatorPathThumbnailController } from './creator-path-thumbnail.controller.js';
 import { CreatorPathThumbnailService } from './creator-path-thumbnail.service.js';
+import { developmentSession } from '../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../qualification/browser-live-session.js';
 
 @Module({
@@ -27,7 +28,7 @@ import { browserLiveSession } from '../qualification/browser-live-session.js';
     { provide: AI_QUALIFICATION_RUNTIME, useFactory: () => resolveAiQualificationRuntime() },
     // The validated runtime creates one shared process-only meter; ordinary serving remains uncapped.
     { provide: QUALIFICATION_CALL_BUDGET, inject: [AI_QUALIFICATION_RUNTIME],
-      useFactory: (runtime: AiQualificationRuntimeConfig | undefined) => runtime?.budget ?? browserLiveSession()?.budget },
+      useFactory: (runtime: AiQualificationRuntimeConfig | undefined) => runtime?.budget ?? browserLiveSession()?.budget ?? developmentSession()?.budget },
   ],
   exports: [AiCapabilityService, AiProviderRegistry, RedisGeminiQuotaStore, GeminiProviderTransport, OpenRouterProviderAdapter,
     OpenRouterProviderTransport, RedisOpenRouterQuotaStore, QUALIFICATION_CALL_BUDGET, AI_QUALIFICATION_RUNTIME],

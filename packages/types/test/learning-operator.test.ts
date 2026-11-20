@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { operatorDecisionSchema, recoverOperatorTaskInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from '../src/learning-operator.js';
+import { operatorCapabilitiesSchema, operatorDecisionSchema, recoverOperatorTaskInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from '../src/learning-operator.js';
 
 describe('learning operator contracts', () => {
   it('keeps old tasks Gemini-only and accepts only a bounded backup destination consent snapshot', () => {
@@ -80,5 +80,36 @@ describe('learning operator contracts', () => {
     expect(startOperatorTaskInputSchema.safeParse({ ...intent, recipe: edit.recipe }).success).toBe(false);
     expect(startOperatorTaskInputSchema.safeParse({ ...intent, goal: '  ' }).success).toBe(false);
     expect(startOperatorTaskInputSchema.safeParse({ ...intent, target: { ...intent.target, expectedRevision: 0 } }).success).toBe(false);
+  });
+
+  it('projects availabilityState and createAuthorized strictly on operatorCapabilitiesSchema', () => {
+    const base = {
+      enabled: true,
+      allowApply: false,
+      providerEnabled: true,
+      provider: 'gemini',
+      model: 'gemini-3.5-flash-lite',
+      profileVersion: 'p1',
+      policyVersion: 'v1',
+      manifestVersion: 'm1',
+      termsVersion: 't1',
+      disclosure: 'Public goal only',
+      executionMode: 'OPERATOR',
+      bounds: { skills: 3, calls: 8, tools: 12, activeMs: 120_000 },
+    };
+    expect(operatorCapabilitiesSchema.safeParse({
+      ...base,
+      availabilityState: 'INFERENCE_READY',
+      availabilityReason: 'ALLOW_APPLY_DISABLED',
+      createAuthorized: false,
+    }).success).toBe(true);
+    expect(operatorCapabilitiesSchema.safeParse({
+      ...base,
+      availabilityState: 'MAGIC_READY',
+    }).success).toBe(false);
+    expect(operatorCapabilitiesSchema.safeParse({
+      ...base,
+      apiKey: 'secret',
+    }).success).toBe(false);
   });
 });

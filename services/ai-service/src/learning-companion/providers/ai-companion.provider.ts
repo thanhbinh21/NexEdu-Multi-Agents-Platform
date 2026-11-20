@@ -101,6 +101,13 @@ export class AiCompanionProvider {
     return this.capabilities.getBackupConsentProfile('companion-text', ['ai:companion:use']);
   }
 
+  getCompanionReadiness(): Promise<{
+    availabilityState: 'SAFE_OFF' | 'INFERENCE_READY' | 'CREATE_READY' | 'DEGRADED_CAPACITY' | 'SESSION_EXPIRED';
+    availabilityReason: string;
+  }> {
+    return this.capabilities.getAgentReadinessStatus('companion-text', ['ai:companion:use']);
+  }
+
   async assertBackupRequestAbsent(requestId: string): Promise<boolean> {
     try {
       await this.capabilities.getCapabilityRequest('ai-service', 'companion-text', requestId, ['ai:companion:use']);

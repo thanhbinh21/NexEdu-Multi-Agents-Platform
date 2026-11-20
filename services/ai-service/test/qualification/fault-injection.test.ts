@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { GeminiProviderTransport } from '../../src/infrastructure/llm/gemini-transport.js';
-import { withQualificationGemini503 } from '../../src/qualification/fault-injection.js';
+import { withQualificationGemini503, withQualificationGeminiFault } from '../../src/qualification/fault-injection.js';
 
 const binding = {
   lane: 'OPERATOR' as const,
@@ -58,6 +58,35 @@ describe('qualification Gemini fault injection', () => {
       () => capability.submitCapability('ai-service', { ...request, requestId: binding.admissionRequestId } as any,
         ['ai:operator:use']))).rejects.toThrow('QUALIFICATION_FAULT_SCOPE_MISMATCH');
     expect(original).not.toHaveBeenCalled();
+  });
+
+  it('injects one typed 429 RATE_LIMIT_EXCEEDED after the dispatch callback without calling Gemini', async () => {
+    const order: string[] = [];
+    const fetcher = vi.fn(async () => { order.push('provider-fetch'); return Response.json({}); });
+    const transport = new GeminiProviderTransport(fetcher as any);
+    const companionBinding = { ...binding, lane: 'COMPANION' as const, caseId: 'GEMINI_429_SENT_UNKNOWN' as const };
+    const companionRequest = {
+      requestId: companionBinding.providerRequestId,
+      purpose: 'companion-text',
+      resource: { kind: 'COMPANION_TURN', id: companionBinding.resourceId },
+      provenance: { actorId: companionBinding.actorId },
+    };
+    const capability = { submitCapability: async () => {
+      try {
+        await transport.generate({ provider: 'gemini', model: companionBinding.geminiRoute.model, projectId: companionBinding.geminiRoute.projectId,
+          profileVersion: companionBinding.geminiRoute.profileVersion, apiKey: 'test-only' } as any, '{}', Date.now() + 2_000, undefined,
+        async () => { order.push('journal-before-fetch'); });
+      } catch (error) { return error; }
+      return undefined;
+    } } as any;
+
+    const failure = await withQualificationGeminiFault(capability, transport, companionBinding,
+      () => capability.submitCapability('ai-service', companionRequest as any, ['ai:companion:use']));
+
+    expect(failure).toMatchObject({ name: 'GeminiProviderError', phase: 'GENERATE', providerStatus: 429,
+      category: 'RATE_LIMIT_EXCEEDED', googleStatus: 'RESOURCE_EXHAUSTED', dispatchCertainty: 'UNKNOWN' });
+    expect(order).toEqual(['journal-before-fetch']);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
 });

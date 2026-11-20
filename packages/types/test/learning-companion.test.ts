@@ -396,6 +396,31 @@ describe('Learning Companion shared contracts', () => {
     expect(companionCapabilitiesSchema.safeParse({ ...capabilities,
       contextPolicy: { maxRefs: 4, lanes: { public: false, ownedRoadmap: false, enrolledLesson: false }, policyVersion: 'context-off-v1' },
     }).success).toBe(false);
+    expect(companionCapabilitiesSchema.safeParse({ ...capabilities,
+      availabilityState: 'INFERENCE_READY', availabilityReason: 'DEVELOPMENT_SESSION_ACTIVE', createAuthorized: false,
+    }).success).toBe(true);
+    expect(companionCapabilitiesSchema.safeParse({ ...capabilities,
+      availabilityState: 'UNLIMITED',
+    }).success).toBe(false);
+    const roadmapActionBase = {
+      requestId: '11111111-1111-4111-8111-111111111111',
+      expectedRevision: 2,
+      goal: 'Học SQL phân tích dữ liệu',
+      operatorConsent: { termsVersion: 'op-terms-v1', profileVersion: 'op-profile-v1', accepted: true },
+    };
+    expect(createCompanionRoadmapActionRequestSchema.safeParse({
+      ...roadmapActionBase,
+      selectedSkillRoadmapIds: ['skill.sql', 'skill.postgres'],
+      backupConsent: { termsVersion: 'bk-terms-v1', profileVersion: 'bk-profile-v1', accepted: true },
+    }).success).toBe(true);
+    expect(createCompanionRoadmapActionRequestSchema.safeParse({
+      ...roadmapActionBase,
+      selectedSkillRoadmapIds: ['skill.sql', 'skill.sql'],
+    }).success).toBe(false);
+    expect(createCompanionRoadmapActionRequestSchema.safeParse({
+      ...roadmapActionBase,
+      selectedSkillRoadmapIds: ['s1', 's2', 's3', 's4'],
+    }).success).toBe(false);
     const turn = {
       turnId, sequence: 1, status: 'QUEUED', revision: 2, createdAt: '2026-10-24T00:00:00.000Z',
       inputText: 'SQL', truncated: false,

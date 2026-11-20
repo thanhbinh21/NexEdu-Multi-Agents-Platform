@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { canRebindExistingRoadmapAction, findOperatorTaskHandoff, operatorConfirmationBody, canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskLiveStatus, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandErrorMessage, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
+import { canRebindExistingRoadmapAction, findOperatorTaskHandoff, operatorConfirmationBody, canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, canSubmitOperatorInput, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskLiveStatus, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandErrorMessage, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
 import type { OperatorTaskView } from '@lms/types';
-import { agentBackupConsent, agentConsentVersion, moveOperatorSkill, readOperatorProposalDraft } from './learning-operator-state';
+import { agentBackupConsent, agentConsentVersion, formatOperatorSourceRefs, moveOperatorSkill, readOperatorProposalDraft } from './learning-operator-state';
 
 describe('explicit backup export consent', () => {
   it('does not widen an accepted primary-only grant when backup becomes available', () => {
@@ -34,6 +34,13 @@ describe('learning operator UI state', () => {
     expect(isOperatorTaskLiveStatus('UNKNOWN')).toBe(false);
     expect(isOperatorTaskLiveStatus('PARTIAL')).toBe(false);
     expect(isOperatorTaskLiveStatus('COMPLETED')).toBe(false);
+  });
+
+  it('distinguishes WAITING_INPUT (/input) from WAITING_CONFIRMATION (/messages)', () => {
+    expect(canSubmitOperatorInput(task({ executionMode: 'OPERATOR', status: 'WAITING_INPUT' }))).toBe(true);
+    expect(canSubmitOperatorInput(task({ executionMode: 'OPERATOR', status: 'WAITING_CONFIRMATION' }))).toBe(false);
+    expect(canSendOperatorFeedback(task({ executionMode: 'OPERATOR', status: 'WAITING_CONFIRMATION' }))).toBe(true);
+    expect(canSendOperatorFeedback(task({ executionMode: 'OPERATOR', status: 'WAITING_INPUT' }))).toBe(false);
   });
 
   it('finds a live task on later pages while keeping the newest recovery locator', async () => {
@@ -260,7 +267,8 @@ describe('learning operator UI state', () => {
     const prompted = task({ executionMode: 'OPERATOR', question: 'What would you like to change?' });
     expect(canSendOperatorFeedback(prompted)).toBe(true);
     expect(canSendOperatorFeedback(task({ ...prompted, executionMode: 'DETERMINISTIC' }))).toBe(false);
-    expect(canSendOperatorFeedback(task({ ...prompted, status: 'WAITING_INPUT' }))).toBe(true);
+    expect(canSendOperatorFeedback(task({ ...prompted, status: 'WAITING_INPUT' }))).toBe(false);
+    expect(canSubmitOperatorInput(task({ ...prompted, status: 'WAITING_INPUT' }))).toBe(true);
     expect(canSendOperatorFeedback(task({ executionMode: 'OPERATOR' }))).toBe(true);
     expect(canSendOperatorFeedback(task({ ...prompted, status: 'RUNNING' }))).toBe(false);
   });
@@ -303,10 +311,25 @@ it('gates GOAL_TO_SKILLS composer and EDIT_OWNED_ROADMAP button by their own sup
   expect(canEditOwnedRoadmap(editOnly)).toBe(true);
   expect(canEditOwnedRoadmap(disabled)).toBe(false);
 
-  const panelSource = readFileSync(new URL('./learning-operator-panel.tsx', import.meta.url), 'utf8');
-  expect(panelSource).toContain('canComposeOperatorGoal(capabilities)');
-  expect(panelSource).toContain('canEditOwnedRoadmap(capabilities)');
-  expect(panelSource).toContain("router.replace('/my-roadmaps/operator?view=tasks')");
+  const workflowSource = readFileSync(new URL('./use-operator-workflow.ts', import.meta.url), 'utf8');
+  const workspaceSource = readFileSync(new URL('./agent-workspace.tsx', import.meta.url), 'utf8');
+  const editorSource = readFileSync(new URL('./roadmap-proposal-editor.tsx', import.meta.url), 'utf8');
+  expect(workflowSource).toContain('canEditOwnedRoadmap(capabilities)');
+  expect(workspaceSource).toContain('canEditOwnedRoadmap(operatorWorkflow.capabilities)');
+  expect(workspaceSource).toContain("'/my-roadmaps/operator'");
+  expect(editorSource).not.toContain('>{roadmap.id}<');
+  expect(editorSource).not.toContain("claim.sourceRefs.join(', ')");
   expect(operatorCommandRejectionMessage(409, { reason: 'PROVIDER_RESPONSE_INVALID' }))
     .toContain('chưa hợp lệ');
+});
+
+it('formats Operator canonical sourceRefs into friendly Vietnamese titles without raw IDs', () => {
+  const dataset = {
+    roadmaps: [{ id: 'roadmap.sql', title: 'SQL' }],
+    items: [{ id: 'sql-joins', title: 'SQL Joins' }],
+  };
+  expect(formatOperatorSourceRefs(['ROADMAP:roadmap.sql', 'ITEM:sql-joins', 'SOURCE:raw-1', 'ROADMAP:roadmap.sql'], dataset))
+    .toEqual(['SQL', 'SQL Joins', 'Tài liệu công khai']);
+  expect(formatOperatorSourceRefs(['ROADMAP:unknown-id', 'ITEM:unknown-item'], null))
+    .toEqual(['Skill công khai', 'Mục kiến thức']);
 });

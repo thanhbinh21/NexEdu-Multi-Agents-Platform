@@ -75,7 +75,10 @@ type ServiceActor = { traceId: string };
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 export type AgentOwnerPolicy = Pick<import('./operator/operator-task.service.js').TaskPolicy,
   'enabled' | 'allowApply' | 'version' | 'manifestVersion' | 'profileVersion' | 'taskTtlMs'>
-  & { createGrant?: import('./policies/agent-owner.policy.js').AgentOwnerCreateGrant };
+  & {
+    createGrant?: import('./policies/agent-owner.policy.js').AgentOwnerCreateGrant;
+    developmentCreateGrant?: import('./policies/agent-owner.policy.js').LearningDevelopmentCreateGrant;
+  };
 type OwnerJournalProof = OperatorProof & { payloadHash: string; ownerEpoch: number };
 type PreparedOwnerEffect = PreparedSkillsCreate | PreparedSkillAppend | OwnerArchivePreparation | PreparedAgentEdit;
 type PreparedOwnerCommand = {
@@ -377,7 +380,12 @@ export class AgentOwnerService {
     return this.runSerializable(() => this.prisma.$transaction(async (tx) => {
       const currentFence = await this.lockFence(tx, request.taskId);
       const currentCommand = await this.lockCommand(tx, currentFence.ownerId, command.commandId);
-      const now = this.policy.createGrant ? await this.databaseNow(tx) : new Date();
+      const devGrant = this.policy.developmentCreateGrant;
+      if (devGrant) {
+        const lockKey = `dev-create-grant:${devGrant.id}`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      }
+      const now = this.policy.createGrant || devGrant ? await this.databaseNow(tx) : new Date();
       this.assertCreateGrant(currentCommand, now);
       this.assertOwner(currentFence, actor.userId);
       this.assertWritableFence(currentFence, request.controlEpoch);
@@ -391,12 +399,28 @@ export class AgentOwnerService {
         return this.grantResult(currentFence, currentCommand, true);
       }
       if (currentCommand.state !== 'PREPARED') throw operatorError('STALE_PROPOSAL');
+      if (devGrant) {
+        const usedEffects = await tx.agentOwnerCommand.count({
+          where: {
+            kind: 'SKILLS',
+            ownerId: { in: devGrant.allowedActors },
+            grantAt: { gte: new Date(devGrant.startsAt) },
+            id: { not: currentCommand.id },
+            state: { in: ['CONFIRMED', 'APPLYING', 'COMMITTED', 'UNKNOWN'] },
+          },
+        });
+        if (usedEffects >= devGrant.maxCreateEffects) throw operatorError('QUOTA_EXCEEDED', 429);
+      }
       if (currentCommand.kind === 'SKILLS') {
         const recipe = currentCommand.recipe as unknown as SkillsCreateRecipe;
         await this.owner.assertUniqueActiveTitle(tx, currentFence.ownerId, recipe.title);
       }
-      const expiresAt = new Date(Math.min(currentFence.expiresAt.getTime(), currentFence.consentExpiresAt?.getTime() ?? Number.MAX_SAFE_INTEGER,
-        this.policy.createGrant ? Date.parse(this.policy.createGrant.expiresAt) : Number.MAX_SAFE_INTEGER));
+      const expiresAt = new Date(Math.min(
+        currentFence.expiresAt.getTime(),
+        currentFence.consentExpiresAt?.getTime() ?? Number.MAX_SAFE_INTEGER,
+        this.policy.createGrant ? Date.parse(this.policy.createGrant.expiresAt) : Number.MAX_SAFE_INTEGER,
+        devGrant ? Date.parse(devGrant.expiresAt) : Number.MAX_SAFE_INTEGER,
+      ));
       if (expiresAt <= now) throw operatorError('EXPIRED');
       const updated = await tx.agentOwnerCommand.update({ where: { id: currentCommand.id }, data: {
         state: 'CONFIRMED', confirmationRequestId: request.requestId, confirmationRequestHash: confirmationHash,
@@ -980,6 +1004,17 @@ export class AgentOwnerService {
       || command.operationId !== grant.operationId || command.commandId !== grant.commandId
       || command.proposalRevision !== grant.proposalRevision || command.recipeHash !== grant.recipeHash
       || command.effectiveHash !== grant.effectiveHash)) throw operatorError('OUTSIDE_SCOPE', 403);
+    const devGrant = this.policy.developmentCreateGrant;
+    if (devGrant) {
+      if (now.getTime() >= Date.parse(devGrant.expiresAt)) throw operatorError('EXPIRED', 410);
+      if (now.getTime() < Date.parse(devGrant.startsAt) || command.kind !== 'SKILLS'
+        || !devGrant.allowedActors.includes(command.ownerId)) {
+        throw operatorError('OUTSIDE_SCOPE', 403);
+      }
+      if (command.state !== 'PREPARED' && (!command.grantAt || command.grantAt.getTime() < Date.parse(devGrant.startsAt))) {
+        throw operatorError('OUTSIDE_SCOPE', 403);
+      }
+    }
   }
 
   private assertConsent(fence: AgentOwnerTaskFence, profile?: AiCapabilityProfile, now = new Date()): void {
@@ -1075,6 +1110,26 @@ export class AgentOwnerService {
     }
     const recipe = command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>;
     return personalCommandHash(ownerId, 'ARCHIVE', recipe.planId, this.archiveInput(recipe));
+  }
+
+  async hasDevelopmentCreateAllowance(ownerId: string): Promise<boolean> {
+    if (!this.policy.allowApply) return false;
+    const devGrant = this.policy.developmentCreateGrant;
+    if (!devGrant) return true;
+    if (!devGrant.allowedActors.includes(ownerId)) return false;
+    const now = await this.databaseNow(this.prisma);
+    if (now.getTime() < Date.parse(devGrant.startsAt) || now.getTime() >= Date.parse(devGrant.expiresAt)) {
+      return false;
+    }
+    const used = await this.prisma.agentOwnerCommand.count({
+      where: {
+        kind: 'SKILLS',
+        ownerId: { in: devGrant.allowedActors },
+        grantAt: { gte: new Date(devGrant.startsAt) },
+        state: { in: ['CONFIRMED', 'APPLYING', 'COMMITTED', 'UNKNOWN'] },
+      },
+    });
+    return used < devGrant.maxCreateEffects;
   }
 
   private archiveInput(recipe: Extract<OwnerRecipe, { mode: 'ARCHIVE' }>) {

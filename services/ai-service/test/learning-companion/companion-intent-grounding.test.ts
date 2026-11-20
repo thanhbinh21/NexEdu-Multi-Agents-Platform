@@ -323,7 +323,7 @@ describe('Companion intent routing and current-context grounding', () => {
     await expect(service.prepareRoadmapAction(actor, conversationId, request)).resolves.toMatchObject({
       actorId: ownerId, conversationId, turnId, requestId: request.requestId, taskRequestHash: 'a'.repeat(64),
     });
-    expect(provider.assertAvailableForNewWork).not.toHaveBeenCalled();
+    expect(provider.assertAvailableForNewWork).toHaveBeenCalledOnce();
   });
 
   it.each([

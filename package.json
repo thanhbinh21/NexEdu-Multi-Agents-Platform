@@ -15,6 +15,8 @@
     "dev:services:bootstrap": "node scripts/development/dev-services.mjs --bootstrap",
     "dev:services:daily": "node scripts/development/dev-services.mjs",
     "dev:all": "node scripts/development/dev-services.mjs --bootstrap --with-web",
+    "dev:agent": "node scripts/development/dev-services.mjs --agent-profile .agent-dev-profile.local.json --with-web",
+    "dev:agent:profile": "node scripts/development/agent-dev-profile-cli.mjs",
     "dev:web": "node scripts/development/prepare-dev.mjs --scope web && node scripts/development/with-web-environment.mjs -- pnpm --filter web-client dev",
     "build:shared": "pnpm --filter @lms/types build && pnpm --filter @lms/logger build && pnpm --filter @lms/env-validator build && pnpm --filter @lms/db-prisma build && pnpm --filter @lms/cache build && pnpm --filter @lms/kafka-client build && pnpm --filter @lms/nestjs-common build",
     "build": "turbo run build",

@@ -18,6 +18,7 @@ import { deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from
 import { deriveOperatorCapabilityRequestId } from '../providers/ai-decision.provider.js';
 import { inferenceFallbackV1Schema, type InferenceFallbackV1 } from '../../infrastructure/llm/inference-fallback.js';
 import type { QualificationCaseSummary } from '../../qualification/corpus.js';
+import { developmentSession } from '../../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../../qualification/browser-live-session.js';
 
 type WorkerSource = { topic: string; partition: number; offset: string; heartbeat?: () => Promise<void>; traceId?: string };
@@ -39,6 +40,7 @@ const safeCount = (value: unknown): number | undefined => {
 
 export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy {
   private consumer?: Awaited<ReturnType<typeof createAiBackgroundConsumer>>;
+  private consumerHealthy = false;
   private stopping = false;
   private qualificationRunStarted = false;
   private qualificationRunStopped = false;
@@ -63,6 +65,13 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     try {
       for (const topic of [AI_BACKGROUND_TOPICS.jobs, AI_BACKGROUND_TOPICS.retry, AI_BACKGROUND_TOPICS.retry2,
         AI_BACKGROUND_TOPICS.dlq]) await consumer.subscribe({ topic, fromBeginning: false });
+      const events = (consumer as { events?: { CRASH?: string; DISCONNECT?: string; STOP?: string }; on?: (ev: string, cb: () => void) => void }).events;
+      const onEvent = (consumer as { on?: (ev: string, cb: () => void) => void }).on;
+      if (typeof onEvent === 'function' && events) {
+        if (events.CRASH) onEvent.call(consumer, events.CRASH, () => { this.consumerHealthy = false; });
+        if (events.DISCONNECT) onEvent.call(consumer, events.DISCONNECT, () => { this.consumerHealthy = false; });
+        if (events.STOP) onEvent.call(consumer, events.STOP, () => { this.consumerHealthy = false; });
+      }
       await consumer.run({ autoCommit: false, eachBatchAutoResolve: false, partitionsConsumedConcurrently: browser ? 1 : 2,
         eachBatch: async ({ batch, resolveOffset, heartbeat, isRunning, isStale }) => {
           for (const message of batch.messages) {
@@ -82,15 +91,22 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
           }
         },
       });
+      this.consumerHealthy = true;
     } catch {
+      this.consumerHealthy = false;
       this.consumer = undefined;
       await consumer.disconnect().catch(() => undefined);
       throw new Error('AI_WORKER_CONSUMER_START_FAILED');
     }
   }
 
+  isReady(): boolean {
+    return !this.stopping && (!canConsumeAiJobs(this.role) || (Boolean(this.consumer) && this.consumerHealthy));
+  }
+
   async onModuleDestroy(): Promise<void> {
     this.stopping = true;
+    this.consumerHealthy = false;
     const consumer = this.consumer;
     this.consumer = undefined;
     if (consumer) {
@@ -126,11 +142,15 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     if (!['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'].includes(row.deliveryState ?? '')) {
       return this.quarantine(encoded, source, 'BACKGROUND_STATE_INVALID', envelope.trace_id);
     }
-    if (browser) {
+    const devSession = developmentSession();
+    if (browser || devSession) {
       const target = job.kind === 'RUN_OPERATOR'
         ? await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId }, select: { ownerId: true, acceptedAt: true } })
         : await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.targetId }, select: { ownerId: true, acceptedAt: true } });
-      if (!target || target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId)) return 'ACK';
+      if (!target) return 'ACK';
+      if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId))) return 'ACK';
+      if (devSession && (target.acceptedAt.getTime() < devSession.startsAt
+        || !devSession.allows(target.ownerId, undefined, job.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION'))) return 'ACK';
     }
     return this.executeCurrentJob(job, row, source.heartbeat);
   }

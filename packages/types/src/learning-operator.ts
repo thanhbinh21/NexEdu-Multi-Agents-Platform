@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { PersonalRoadmapDocument, PersonalRoadmapEditPreviewV1 } from './personal-roadmap.js';
 import { ownerEditOperationV1Schema, ownerEditRecipeInputV1Schema } from './owner-edit.js';
-import { aiHarnessReasonSchema, backupConsentProfileSchema, type AiHarnessObservation, type AiHarnessProjection,
+import { agentAvailabilityStateSchema, aiHarnessReasonSchema, backupConsentProfileSchema, type AiHarnessObservation, type AiHarnessProjection,
   type AiPendingActionV1 } from './ai-harness.js';
 
 export const operatorReasonSchema = aiHarnessReasonSchema;
@@ -27,6 +27,9 @@ export const operatorTaskControlContextSchema = z.object({
 
 export const operatorCapabilitiesSchema = z.object({
   enabled: z.boolean(),
+  availabilityState: agentAvailabilityStateSchema.optional(),
+  availabilityReason: z.string().trim().min(1).max(120).optional(),
+  createAuthorized: z.boolean().optional(),
   supportedKinds: z.array(z.enum(['GOAL_TO_SKILLS', 'EDIT_OWNED_ROADMAP', 'ARCHIVE_CREATED_PLAN'])).optional(),
   allowApply: z.boolean(), providerEnabled: z.boolean(), provider: z.string().min(1).max(40), model: z.string().max(120).nullable(),
   profileVersion: z.string().min(1).max(120), policyVersion: z.string().min(1).max(120), manifestVersion: z.string().min(1).max(120),

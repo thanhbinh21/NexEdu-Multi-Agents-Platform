@@ -14,15 +14,20 @@ const schema = z.object({
   actorId: z.string().trim().min(1).max(160),
   startsAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
+  scope: z.enum(['COMPANION_ONLY', 'BOTH']).optional(),
   companion: routeSchema,
-  operator: routeSchema,
+  operator: routeSchema.optional(),
   publicRoadmapIds: z.array(z.string().regex(/^roadmap\.[a-z0-9-]+$/u)).min(1).max(3),
   maxCount: cap(12),
   maxGenerate: cap(12),
   maxInputTokens: cap(144_000),
   maxOutputTokens: cap(36_000),
   maxUsdMicros: cap(2_000),
-}).strict();
+}).strict().superRefine((value, ctx) => {
+  if ((value.scope ?? 'BOTH') !== 'COMPANION_ONLY' && !value.operator) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['operator'], message: 'OPERATOR_ROUTE_REQUIRED' });
+  }
+});
 
 export function parseBrowserLiveSession(raw: string) {
   try {
@@ -40,7 +45,8 @@ export function parseBrowserLiveSession(raw: string) {
     });
     return {
       definition, startsAt, expiresAt, budget,
-      allows(actorId: string, now = Date.now()) {
+      allows(actorId: string, now = Date.now(), lane?: 'COMPANION' | 'OPERATOR') {
+        if (lane === 'OPERATOR' && definition.scope === 'COMPANION_ONLY') return false;
         return state === 'ACTIVE' && actorId === definition.actorId && now >= startsAt && now < expiresAt
           && budget.countTokensCalls < definition.maxCount && budget.generateCalls < definition.maxGenerate;
       },
