@@ -149,6 +149,108 @@ test('Agent workspace drafts survive reload and explicit handoff without provide
   }
 });
 
+test('deep-link navigation preserves existing DB workspace drafts without autosave clobber', async ({ page }) => {
+  test.skip(process.env.E2E_AGENT_DEEP_LINK_DRAFT !== 'true', 'Requires provider-off Development stack and clean actor drafts.');
+  test.setTimeout(90_000);
+  const actorEmail = process.env.E2E_AGENT_DRAFT_OWNER_EMAIL || process.env.E2E_STUDENT_FREE_EMAIL!;
+  const ownedDraftIds = new Map<string, string>();
+  const unexpectedAutosaves: string[] = [];
+  const pageErrors: string[] = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
+
+  try {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${origin}/login?returnTo=${encodeURIComponent('/my-roadmaps/operator')}`);
+    await page.getByLabel('Email', { exact: true }).fill(actorEmail);
+    await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
+    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+    await page.waitForURL(url => url.pathname === '/my-roadmaps/operator', { waitUntil: 'domcontentloaded' });
+
+    const [compBefore, opBefore] = await Promise.all([
+      (await page.request.get('/api/agent-workspace/drafts/companion')).json(),
+      (await page.request.get('/api/agent-workspace/drafts/operator')).json(),
+    ]);
+    test.skip(!!compBefore.data?.content || !!opBefore.data?.content, 'Dedicated actor already has draft content.');
+
+    const compText = `Draft A companion ${randomUUID()}`;
+    const opText = `Draft A operator ${randomUUID()}`;
+    const savedComp = await page.request.post('/api/agent-workspace/drafts/companion', {
+      headers: { Origin: origin },
+      data: {
+        expectedDraftId: compBefore.data?.id ?? null,
+        expectedRevision: compBefore.data?.revision ?? 0,
+        requestId: randomUUID(),
+        content: { mode: 'COMPANION', text: compText },
+      },
+    });
+    expect(savedComp.status()).toBe(200);
+    ownedDraftIds.set('companion', (await savedComp.json()).data.id);
+
+    const savedOp = await page.request.post('/api/agent-workspace/drafts/operator', {
+      headers: { Origin: origin },
+      data: {
+        expectedDraftId: opBefore.data?.id ?? null,
+        expectedRevision: opBefore.data?.revision ?? 0,
+        requestId: randomUUID(),
+        content: { mode: 'OPERATOR', text: opText },
+      },
+    });
+    expect(savedOp.status()).toBe(200);
+    ownedDraftIds.set('operator', (await savedOp.json()).data.id);
+
+    let captureAutosaves = true;
+    page.on('request', req => {
+      if (!captureAutosaves || req.method() !== 'POST') return;
+      const pathname = new URL(req.url()).pathname;
+      if (pathname.startsWith('/api/agent-workspace/drafts/')) unexpectedAutosaves.push(pathname);
+    });
+
+    await page.goto(`/my-roadmaps/operator?conversation=${randomUUID()}`);
+    await page.waitForTimeout(900);
+    await page.goto(`/my-roadmaps/operator?view=tasks&task=${randomUUID()}`);
+    await page.waitForTimeout(900);
+    expect(unexpectedAutosaves).toEqual([]);
+
+    const [compAfterDeepLink, opAfterDeepLink] = await Promise.all([
+      (await page.request.get('/api/agent-workspace/drafts/companion')).json(),
+      (await page.request.get('/api/agent-workspace/drafts/operator')).json(),
+    ]);
+    expect(compAfterDeepLink.data?.content).toMatchObject({ mode: 'COMPANION', text: compText });
+    expect(opAfterDeepLink.data?.content).toMatchObject({ mode: 'OPERATOR', text: opText });
+
+    // Mobile deep-link navigation keeps drafts isolated and viewport overflow-free.
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/my-roadmaps/operator');
+    await page.waitForTimeout(700);
+    expect(unexpectedAutosaves).toEqual([]);
+    await expect(page.locator('#workspace-composer')).toHaveValue(compText, { timeout: 15_000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+    // Explicit edit still saves cleanly.
+    captureAutosaves = false;
+    const editedText = `Edited after deep link ${randomUUID()}`;
+    const savePromise = page.waitForResponse(res => res.request().method() === 'POST'
+      && new URL(res.url()).pathname === '/api/agent-workspace/drafts/companion' && res.status() === 200, { timeout: 12_000 });
+    await page.locator('#workspace-composer').fill(editedText);
+    await savePromise;
+    const compAfterEdit = await (await page.request.get('/api/agent-workspace/drafts/companion')).json();
+    expect(compAfterEdit.data?.content?.text).toBe(editedText);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    for (const mode of ['companion', 'operator']) {
+      const id = ownedDraftIds.get(mode);
+      if (!id) continue;
+      const latestResponse = await page.request.get(`/api/agent-workspace/drafts/${mode}`).catch(() => null);
+      if (!latestResponse?.ok()) continue;
+      const latest = (await latestResponse.json()).data;
+      if (latest?.id !== id || !latest.content) continue;
+      await page.request.delete(`/api/agent-workspace/drafts/${mode}`, { headers: { Origin: origin }, data: {
+        expectedDraftId: latest.id, expectedRevision: latest.revision, requestId: randomUUID(),
+      } });
+    }
+  }
+});
+
 async function login(page: Page) {
   await page.goto(`${origin}/login?returnTo=${encodeURIComponent('/my-roadmaps/operator')}`);
   await page.getByLabel('Email', { exact: true }).fill(process.env.E2E_STUDENT_FREE_EMAIL!);

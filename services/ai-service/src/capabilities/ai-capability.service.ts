@@ -23,7 +23,9 @@ import { classifyInferenceFallback, inferenceFallbackV1Schema } from '../infrast
 import { QualificationCallBudget, QualificationCallLimitError, QUALIFICATION_CALL_BUDGET } from './qualification-call-budget.js';
 import { operatorSystemPromptForArm, type QualificationArm } from '../agent-core/tools/operator-provider-protocol.js';
 import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
+import { developmentSession, reconcileDevelopmentSession } from '../agent-core/policies/development-session.js';
 import { browserLiveSession, recordBrowserLiveBinding } from '../qualification/browser-live-session.js';
+import { resolveAiProcessRole } from '../process-role.js';
 
 const RESULT_TTL_MS = 60 * 60_000;
 const PROVIDER_SETTLEMENT_RESERVE_MS = 2_000;
@@ -105,7 +107,7 @@ function providerFailureDiagnostic(phase: unknown, outcome: unknown, provider: u
   return { provider, phase, category, errorOrigin, providerStatus: Number(status) };
 }
 
-type Authority = { generation: number; state: 'ACTIVE' | 'DRAINING' | 'FROZEN' };
+type Authority = { generation: number; state: 'ACTIVE' | 'DRAINING' | 'FROZEN'; backgroundTransportLane?: 'IN_MEMORY' | 'KAFKA' };
 type PersistedCapabilityOwner = { ownerId: string; requestId: string; revision: number; conversationRequestId?: string;
   decisionCount?: number; checkpoint?: unknown; input?: unknown; usageJournal?: unknown; acceptedAt?: Date; conversationCreatedAt?: Date };
 type AttemptPhase = 'COUNT_TOKENS' | 'GENERATE';
@@ -268,6 +270,8 @@ function errorReason(error: unknown): AiRequestReason {
     if (error.category === 'MALFORMED_RESPONSE' && error.dispatchCertainty === 'SENT') {
       return 'PROVIDER_RESPONSE_INVALID';
     }
+    if (error.providerStatus !== undefined && error.providerStatus >= 400 && error.providerStatus < 500
+      && ![408, 499].includes(error.providerStatus)) return 'UNAVAILABLE';
     return error.phase === 'GENERATE' && error.dispatchCertainty !== 'NOT_SENT' ? 'UNKNOWN_OUTCOME' : 'UNAVAILABLE';
   }
   if (error instanceof GeminiProviderError) {
@@ -290,6 +294,12 @@ function errorReason(error: unknown): AiRequestReason {
 export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   private qualificationOperatorProfile?: string;
   private resultCleanupTimer?: ReturnType<typeof setInterval>;
+  private readonly backgroundReadinessProbes = new Set<() => boolean>();
+
+  registerBackgroundReadinessProbe(probe: () => boolean): () => void {
+    this.backgroundReadinessProbes.add(probe);
+    return () => { this.backgroundReadinessProbes.delete(probe); };
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -320,6 +330,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         await recordBrowserLiveBinding(browser);
         return true;
       });
+    }
+    const devSession = developmentSession();
+    if (devSession) {
+      if (this.qualificationRuntime || browser) throw new Error('CONFLICTING_DEVELOPMENT_SESSION_MODES');
+      const cache = process.env.CACHE_REDIS_URL?.trim() ? getCacheClient() : undefined;
+      await reconcileDevelopmentSession(this.prisma, cache, devSession, this.now());
     }
     if (!this.qualificationRuntime && !browser) {
       void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
@@ -540,6 +556,57 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       capabilities: profiles.map(sanitizeCapabilityProfile) };
   }
 
+  async getAgentReadinessStatus(
+    capability: 'companion-text' | 'operator-decision',
+    scopes: readonly string[],
+  ): Promise<{
+    availabilityState: 'SAFE_OFF' | 'INFERENCE_READY' | 'CREATE_READY' | 'DEGRADED_CAPACITY' | 'SESSION_EXPIRED';
+    availabilityReason: string;
+  }> {
+    if (!scopes.includes(capabilityScope(capability))) {
+      return { availabilityState: 'SAFE_OFF', availabilityReason: 'FORBIDDEN_SCOPE' };
+    }
+    try {
+      const devSession = developmentSession();
+      if (devSession) {
+        if (devSession.isStopped() || !devSession.withinWindow(this.now())) {
+          return { availabilityState: 'SESSION_EXPIRED', availabilityReason: 'DEV_SESSION_EXPIRED' };
+        }
+        if (!devSession.hasRemainingBudget()) {
+          return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'DEV_SESSION_CAP_REACHED' };
+        }
+      }
+      const authority = await this.authority();
+      if (!authority || authority.state !== 'ACTIVE') {
+        return { availabilityState: 'SAFE_OFF', availabilityReason: 'RUNTIME_AUTHORITY_INACTIVE' };
+      }
+      if (authority.backgroundTransportLane !== undefined && authority.backgroundTransportLane !== 'KAFKA') {
+        return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'TRANSPORT_LANE_INACTIVE' };
+      }
+      if (this.backgroundReadinessProbes.size > 0) {
+        if (![...this.backgroundReadinessProbes].every((probe) => probe())) {
+          return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'WORKER_UNAVAILABLE' };
+        }
+      } else if (devSession && resolveAiProcessRole() === 'api' && process.env.AI_EXTERNAL_WORKER_CONFIGURED !== 'true') {
+        return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'WORKER_UNAVAILABLE' };
+      }
+      const resolution = await this.resolveCapabilityProfile(capability, true);
+      if (resolution.state === 'AVAILABLE') {
+        return { availabilityState: 'INFERENCE_READY', availabilityReason: 'READY' };
+      }
+      if (
+        resolution.state === 'PROJECT_QUOTA_EXCEEDED'
+        || resolution.state === 'PROJECT_PROVIDER_HOLD'
+        || resolution.state === 'GLOBAL_SPEND_SAFETY'
+      ) {
+        return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'POOL_CAPACITY_UNAVAILABLE' };
+      }
+      return { availabilityState: 'SAFE_OFF', availabilityReason: 'DEPENDENCY_UNAVAILABLE' };
+    } catch {
+      return { availabilityState: 'SAFE_OFF', availabilityReason: 'DEPENDENCY_UNAVAILABLE' };
+    }
+  }
+
   async prepareCapability(callerService: string, rawRequest: unknown, scopes: readonly string[], scope?: {
     runId: string; actorId: string; resource: { kind: string; id: string; revision?: number }; requestId: string; mode: 'CHECK' | 'LIVE';
   }): Promise<AiCapabilityPreparation> {
@@ -622,7 +689,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const request = parsed.data;
     const browser = browserLiveSession();
     if (browser && (provider !== 'default' || callerService !== 'ai-service' || request.dataPolicy !== 'GENERAL'
-      || request.backupConsent || !['companion-text', 'operator-decision'].includes(request.purpose))) {
+      || request.backupConsent || !['companion-text', 'operator-decision'].includes(request.purpose)
+      || (browser.definition.scope === 'COMPANION_ONLY' && request.purpose === 'operator-decision'))) {
       throw new AiCapabilityError('FORBIDDEN');
     }
     this.assertCaller(callerService, request, scopes);
@@ -677,8 +745,20 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (!qualificationActorId) throw new AiCapabilityError('FORBIDDEN');
     }
     await this.assertQualificationManifest(request, scope, forDispatch, persistedOwner, qualificationActorId);
+    const devSession = developmentSession();
+    if (devSession) {
+      const lane = request.purpose === 'operator-decision' ? 'OPERATOR' as const : 'COMPANION' as const;
+      if (!persistedOwner || !devSession.allows(persistedOwner.ownerId, this.now(), lane)
+        || (persistedOwner.acceptedAt?.getTime() ?? 0) < devSession.startsAt) {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+      if (provider === 'openrouter' && request.backupConsent && process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED !== 'true') {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+    }
     if (browser) {
-      if (!persistedOwner || !browser.allows(persistedOwner.ownerId, this.now())
+      const lane = request.purpose === 'operator-decision' ? 'OPERATOR' as const : 'COMPANION' as const;
+      if (!persistedOwner || !browser.allows(persistedOwner.ownerId, this.now(), lane)
         || (persistedOwner.acceptedAt?.getTime() ?? 0) < browser.startsAt
         || request.purpose === 'companion-text' && (persistedOwner.conversationCreatedAt?.getTime() ?? 0) < browser.startsAt) {
         throw new AiCapabilityError('FORBIDDEN');
@@ -737,6 +817,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const dialoguePool = pool.filter(inDialogue);
       const pinned = runtimeManifest?.pinnedRoute ?? (browser
         ? request.purpose === 'companion-text' ? browser.definition.companion : browser.definition.operator : undefined);
+      if (browser && !pinned) throw new AiCapabilityError('FORBIDDEN');
       if (!pinned || dialoguePool.length === 0) return dialoguePool;
       const matched = dialoguePool.filter(candidate =>
         candidate.model === pinned.model
@@ -885,6 +966,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER,
       runtimeDeadlineMs ?? Number.MAX_SAFE_INTEGER,
       browser?.expiresAt ?? Number.MAX_SAFE_INTEGER,
+      devSession ? Date.parse(devSession.definition.expiresAt) : Number.MAX_SAFE_INTEGER,
     );
     if (prepared && !forDispatch) {
       const prepareDeadline = Math.min(Date.parse(request.deadlineAt), this.now() + profile.timeoutMs,
@@ -1045,7 +1127,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       .map((attempt) => providerFailureDiagnostic(attempt.phase, attempt.outcome, row.provider)).filter((failure) => failure !== undefined).at(-1);
     for (const attempt of attempts) {
       if (attempt.phase === 'GENERATE' && ['RESERVED', 'DISPATCHING', 'UNKNOWN'].includes(attempt.dispatchState)) reserved += attempt.reservedUsdMicros;
-      if (attempt.phase === 'GENERATE' && attempt.dispatchState === 'SETTLED' && attempt.observedUsdMicros !== null) actual += attempt.observedUsdMicros;
+      if (attempt.phase === 'GENERATE' && ['SETTLED', 'UNKNOWN'].includes(attempt.dispatchState) && attempt.observedUsdMicros !== null) {
+        actual += attempt.observedUsdMicros;
+      }
     }
     const physicalPhases = attempts.flatMap((attempt): NonNullable<AiUsageProjection['physicalPhases']> => {
       if (attempt.phase !== 'COUNT_TOKENS' && attempt.phase !== 'GENERATE'
@@ -1135,7 +1219,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async authority(): Promise<Authority | null> {
-    return await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } }) as Authority | null;
+    return await this.prisma.aiRuntimeAuthority.findUnique({
+      where: { id: 'ai' },
+      select: { generation: true, state: true, backgroundTransportLane: true },
+    }) as Authority | null;
   }
 
   private async findRequest(callerService: string, requestId: string): Promise<any | null> {
@@ -1242,7 +1329,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         await this.updateAttempt(row, countAttempt, authority.generation, 'NOT_SENT', { outcome: 'QUALIFICATION_CALL_LIMIT' }, false);
         return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
       }
-      const receivedProviderFailure = error instanceof GeminiProviderError && error.providerStatus !== undefined;
+      const receivedProviderFailure = error instanceof GeminiProviderError && error.providerStatus !== undefined
+        && error.dispatchCertainty !== 'UNKNOWN';
       const recorded = await this.recordUnknown(row, countAttempt, authority.generation, error, 'COUNT_TOKENS', request.requestId,
         request.provenance.traceId, providerDeadlineAt, this.now() - countStartedAt, countResponseReceived, failedBeforeDispatch);
       if (failedBeforeDispatch && !recorded) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
@@ -1366,7 +1454,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         await this.releaseBudget(row, generateAttempt, authority.generation, budget);
         return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
       }
-      const rejected = error instanceof GeminiProviderError && error.providerStatus !== undefined
+      const rejected = error instanceof GeminiProviderError && error.providerStatus !== undefined && error.dispatchCertainty !== 'UNKNOWN'
         && error.providerStatus >= 400 && error.providerStatus < 500 && ![408, 499].includes(error.providerStatus);
       return this.finishWithoutDispatch(row, rejected ? 'FAILED' : 'UNKNOWN', errorReason(error));
     }
@@ -1494,9 +1582,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         this.qualificationBudget?.settle(request, 'GENERATE', { ...knownUsage, usdMicros: Number(actual) }, 'openrouter');
         return this.finishWithoutDispatch(row, 'FAILED', errorReason(error));
       }
-      const explicitHttpFailure = started && providerError !== undefined && providerError.category !== 'RESPONSE_TOO_LARGE'
+      const sentWithoutAuthoritativeUsage = started && providerError !== undefined && providerError.dispatchCertainty !== 'NOT_SENT'
+        && providerError.category !== 'RESPONSE_TOO_LARGE'
         && (providerError.providerStatus !== undefined || responseReceived && providerError.category === 'MALFORMED_RESPONSE');
-      if (explicitHttpFailure) {
+      if (sentWithoutAuthoritativeUsage) {
         if (providerError.malformedDetail) {
           console.warn('[AiCapabilityService] OpenRouter malformed response', {
             requestId: row.requestId, detail: providerError.malformedDetail,
@@ -1504,34 +1593,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         }
         const actual = providerError.actualUsdMicros ?? 0n;
         const costAnomaly = providerError.reportedCostStatus === 'MALFORMED' || actual > 0n;
-        if (costAnomaly) {
-          this.qualificationBudget?.markOpenRouterCostAnomaly();
-          try {
-            await this.settleBudget(row, attempt, authority.generation, budget, actual, {
-              result: {}, usage: { inputTokens: 0, outputTokens: 0 }, responseHash: generated?.responseHash ?? '',
-              actualUsdMicros: actual, reportedCostStatus: providerError.reportedCostStatus,
-              providerRequestId: providerError.providerRequestId,
-            }, generated?.responseHash ?? '');
-            this.qualificationBudget?.settle(request, 'GENERATE', { inputTokens: 0, outputTokens: 0, usdMicros: Number(actual) }, 'openrouter');
-            return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
-          } catch { /* Fall through to UNKNOWN when settlement fails. */ }
-        } else {
-          try {
-            await this.releaseBudget(row, attempt, authority.generation, budget);
-            await this.updateAttempt(row, attempt, authority.generation, 'SETTLED', {
-              observedInputTokens: 0,
-              observedOutputTokens: 0,
-              observedUsdMicros: 0n,
-              settledAt: new Date(this.now()),
-              ...(generated?.responseHash ? { responseHash: generated.responseHash } : {}),
-              ...(providerError.providerRequestId ? { providerRequestId: providerError.providerRequestId } : {}),
-              outcome: `GENERATE_OPENROUTER_${providerError.category}_HTTP_${providerError.providerStatus ?? 'NONE'}`
-                + `|ORIGIN=${providerError.errorOrigin}|CERTAINTY=${providerError.dispatchCertainty}`,
-            }, false);
-            this.qualificationBudget?.settle(request, 'GENERATE', { inputTokens: 0, outputTokens: 0, usdMicros: 0 }, 'openrouter');
-            return this.finishWithoutDispatch(row, 'FAILED', errorReason(error));
-          } catch { /* Fall through to UNKNOWN when release or attempt settlement fails. */ }
-        }
+        if (costAnomaly) this.qualificationBudget?.markOpenRouterCostAnomaly();
+        await this.holdOpenRouterUsageUnknown(row, attempt, authority.generation, budget, providerError, generated?.responseHash);
+        return this.finishWithoutDispatch(row, 'UNKNOWN', costAnomaly ? 'POLICY_DENIED' : errorReason(error));
       }
       const failedBeforeDispatch = !started || error instanceof OpenRouterProviderError && error.dispatchCertainty === 'NOT_SENT';
       if (failedBeforeDispatch) {
@@ -1818,11 +1882,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       ? Math.min(300_000, Math.max(1_000, Math.floor(Number.isFinite(requestedCooldownMs) ? requestedCooldownMs! : fallbackCooldownMs))) : undefined;
     const cooldownUntil = cooldownMs ? this.now() + cooldownMs : undefined;
     const baseOutcome = failedBeforeDispatch ? `${phase}_DISPATCH_MARKER_FAILED`
-      : rateLimited && cooldownUntil !== undefined
-      ? `${phase}_429_COOLDOWN_UNTIL_${cooldownUntil}`
       : providerError
       ? `${phase}_${providerError.category}_${providerError.providerStatus ?? 'UNKNOWN'}` : `${phase}_UNKNOWN`;
-    const cooldownOutcome = transientUnavailable && cooldownUntil !== undefined ? `|COOLDOWN_UNTIL=${cooldownUntil}` : '';
+    const cooldownOutcome = rateLimited && cooldownUntil !== undefined ? `|COOLDOWN_UNTIL_${cooldownUntil}`
+      : transientUnavailable && cooldownUntil !== undefined ? `|COOLDOWN_UNTIL=${cooldownUntil}` : '';
     const safeFields = error instanceof GeminiProviderError ? error.safeFieldPaths : [];
     const safeFieldOutcome = safeFields.length ? `|FIELDS=${safeFields.join(',')}` : '';
     const diagnosticCode = error instanceof GeminiProviderError ? error.diagnosticCode : undefined;
@@ -1960,6 +2023,31 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
             ? 'OPENROUTER_COST_MALFORMED_UNRECONCILED'
             : extracted.reportedCostStatus === 'REPORTED' && row.provider === 'openrouter' && actual > 0n
               ? 'OPENROUTER_COST_POSITIVE_FREE_ONLY_VIOLATION' : 'SETTLED', settledAt: new Date(this.now()),
+      } });
+      if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
+    });
+  }
+
+  private async holdOpenRouterUsageUnknown(row: any, attempt: any, generation: number, budget: BudgetReservation,
+    error: OpenRouterProviderError, responseHash?: string): Promise<void> {
+    const actualUsdMicros = error.reportedCostStatus === 'REPORTED' ? error.actualUsdMicros : undefined;
+    await this.prisma.$transaction(async (tx) => {
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
+      const request = await tx.aiProviderRequest.findUnique({ where: { id: row.id }, select: { dispatchGeneration: true } });
+      if (!request || request.dispatchGeneration !== generation) throw new AiCapabilityError('UNAVAILABLE');
+      if (actualUsdMicros !== undefined) {
+        for (const scope of budget.scopes) await tx.aiProviderDailyUsage.update({
+          where: { scopeKey_day: { scopeKey: scope.scopeKey, day: budget.day } },
+          data: { reservedUsdMicros: { decrement: budget.amount }, actualUsdMicros: { increment: actualUsdMicros } },
+        });
+      }
+      const updated = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'DISPATCHING' }, data: {
+        dispatchState: 'UNKNOWN', observedInputTokens: null, observedOutputTokens: null,
+        ...(actualUsdMicros !== undefined ? { reservedUsdMicros: 0n, observedUsdMicros: actualUsdMicros } : {}),
+        ...(responseHash ? { responseHash } : {}), ...(error.providerRequestId ? { providerRequestId: error.providerRequestId } : {}),
+        outcome: `GENERATE_OPENROUTER_${error.category}_HTTP_${error.providerStatus ?? 'NONE'}`
+          + `|ORIGIN=${error.errorOrigin}|CERTAINTY=${error.dispatchCertainty}|USAGE=UNKNOWN|COST=${error.reportedCostStatus}`,
       } });
       if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
     });

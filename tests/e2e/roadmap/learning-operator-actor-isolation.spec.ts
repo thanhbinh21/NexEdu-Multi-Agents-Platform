@@ -116,9 +116,9 @@ test('Agent workspace draft and task reads remain actor-isolated across session 
     expect(savedView.content).toEqual({ mode: 'COMPANION', text });
     ownedDraftId = savedView.id;
 
-    await page.goto('/my-roadmaps/operator?mode=COMPANION');
+    await page.goto('/my-roadmaps/operator');
     await page.reload();
-    const composer = page.getByRole('textbox', { name: /Câu hỏi về công nghệ/u });
+    const composer = page.locator('#workspace-composer');
     await expect(composer).toHaveValue(text, { timeout: 15_000 });
     await logout(page, ownerEmail);
     currentEmail = null;
@@ -134,17 +134,17 @@ test('Agent workspace draft and task reads remain actor-isolated across session 
     expect([...foreignTaskReadback.ids].some(taskId => ownerTasks.ids.has(taskId))).toBe(false);
     const ownedTaskId = ownerTasks.ids.values().next().value;
     if (ownedTaskId) expect((await page.request.get(`/api/learning-operator/tasks/${ownedTaskId}`)).status()).toBe(404);
-    await page.goto('/my-roadmaps/operator?mode=COMPANION');
+    await page.goto('/my-roadmaps/operator');
     await page.reload();
-    await expect(page.getByRole('textbox', { name: /Câu hỏi về công nghệ/u })).not.toHaveValue(text);
+    await expect(page.locator('#workspace-composer')).not.toHaveValue(text);
     await logout(page, foreignEmail);
     currentEmail = null;
 
     await loginAs(page, ownerEmail);
     currentEmail = ownerEmail;
-    await page.goto('/my-roadmaps/operator?mode=COMPANION');
+    await page.goto('/my-roadmaps/operator');
     await page.reload();
-    await expect(page.getByRole('textbox', { name: /Câu hỏi về công nghệ/u })).toHaveValue(text, { timeout: 15_000 });
+    await expect(page.locator('#workspace-composer')).toHaveValue(text, { timeout: 15_000 });
     console.info(`Agent workspace actor isolation: owner pages=${ownerTasks.pages}, foreign pages=${foreignTasks.pages}, cursor pagination exercised=${ownerTasks.pages > 1 || foreignTasks.pages > 1}`);
   } finally {
     if (ownedDraftId) {

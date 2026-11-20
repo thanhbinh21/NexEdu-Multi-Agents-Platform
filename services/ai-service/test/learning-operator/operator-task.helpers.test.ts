@@ -1949,6 +1949,30 @@ describe('AI Operator task helpers', () => {
     vi.unstubAllEnvs();
   });
 
+  it('denies Operator admission when browserLiveSession enforces COMPANION_ONLY lane', async () => {
+    const actor = { userId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a23', userRole: 'learner', traceId: 'trace-companion-only' };
+    const input = {
+      requestId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a22',
+      kind: 'GOAL_TO_SKILLS' as const,
+      goal: 'Learn SQL',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true as const },
+    };
+    const browser = vi.spyOn(browserRuntime, 'browserLiveSession').mockReturnValue({
+      startsAt: Date.now() - 1_000,
+      allows: (_actorId: string, _now?: number, lane?: 'COMPANION' | 'OPERATOR') => lane !== 'OPERATOR',
+    } as never);
+    const service = new OperatorTaskService({ learningOperatorTask: { findUnique: vi.fn(async () => null) }, $transaction: vi.fn() } as never, {
+      enabled: true, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1',
+      allowedActors: [actor.userId], maxLiveTasks: 20, maxActorTasks: 1, taskTtlMs: 60_000, workingTtlMs: 60_000,
+      metadataTtlMs: 60_000, maxCalls: 8, maxTools: 12, maxActiveMs: 120_000,
+    } as never);
+    try {
+      await expect(service.assertStartAvailable(actor, input)).rejects.toMatchObject({ code: 'UNAVAILABLE', statusCode: 503 });
+    } finally {
+      browser.mockRestore();
+    }
+  });
+
   it.each([true, false])('uses the exact Owner expiry for confirmation (%s)', async valid => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const operationId = '22222222-2222-4222-8222-222222222222';
@@ -2934,5 +2958,145 @@ describe('AI Operator task helpers', () => {
       { role: 'assistant', text: 'Bạn muốn tập trung vào mức độ nào?' },
       { role: 'user', text: 'Cơ bản đến thực hành; contact [email]' },
     ]);
+  });
+
+  it('allows R05 pendingOwnerPrepare and PARTIAL recovery after fallback while still blocking non-retained UNKNOWN attempts', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const sourceRequestId = '22222222-2222-4222-8222-222222222222';
+    const backupRequestId = '33333333-3333-4333-8333-333333333333';
+    const policy = {
+      enabled: true, allowApply: false, providerEnabled: true, version: 'policy-v1', manifestVersion: 'manifest-v1',
+      profileVersion: 'profile-v1', allowedActors: [], maxCalls: 8, maxTools: 12, maxActiveMs: 120_000, maxLiveTasks: 20,
+      maxActorTasks: 1, maxSlots: 2, taskTtlMs: 60_000, workingTtlMs: 60_000, metadataTtlMs: 60_000, leaseMs: 30_000,
+      provider: { termsVersion: 'terms-v1', profileVersion: 'profile-v1' },
+    };
+    const basePayload = {
+      goal: 'Learn SQL',
+      backupConsent: { accepted: true, profileVersion: 'backup-v1', termsVersion: 'backup-terms-v1' },
+    };
+    const inferenceFallback = {
+      version: 1, workflowAttempt: 1, switchConsumed: true, activeProvider: 'openrouter',
+      sourceRequestId, backupRootRequestId: backupRequestId, activeRequestId: backupRequestId,
+      sourceRevision: 2, claimedAt: new Date().toISOString(), reasonCode: 'PROVIDER_QUOTA', state: 'COMPLETED',
+      sourceRequestIds: [sourceRequestId], backupRequestIds: [backupRequestId],
+    };
+    const inferenceSourceBinding = {
+      requestId: sourceRequestId, inputHash: 'a'.repeat(64), ownerDispatchAtSwitch: 'NOT_SENT',
+      profileVersion: policy.profileVersion, backupProfileVersion: 'backup-v1', backupTermsVersion: 'backup-terms-v1',
+    };
+    const actor = { userId: 'learner-1', userRole: 'learner', traceId: 'trace-r05-fallback' };
+
+    const makeHarness = (taskOverride: Record<string, any>, attempts: Array<{ id: string; requestId: string; status: string }>) => {
+      const task: Record<string, any> = {
+        id: taskId, ownerId: actor.userId, taskRevision: 4, backgroundRevision: 2, writerGeneration: 1,
+        kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', executionMode: 'OPERATOR',
+        expiresAt: new Date(Date.now() + 60_000), workingExpiresAt: new Date(Date.now() + 60_000),
+        acceptedAt: new Date(), metadataExpiresAt: new Date(Date.now() + 60_000),
+        policyVersion: policy.version, manifestVersion: policy.manifestVersion, profileVersion: policy.profileVersion,
+        consentVersion: policy.provider.termsVersion, currentOperationId: null, controls: {},
+        payload: basePayload, decisionCount: 2, toolCount: 4, activeUsedMs: 5_000,
+        ...taskOverride,
+      };
+      const outbox = backgroundOutbox();
+      const tx = {
+        $queryRaw: vi.fn(async (strings: TemplateStringsArray) => strings.join(' ').includes('ai_runtime_authorities')
+          ? [{ generation: 1, state: 'ACTIVE', lane: 'DATABASE' }] : []),
+        $executeRaw: vi.fn(async () => 1),
+        aiAgentJobOutbox: outbox,
+        learningOperatorTask: {
+          findUnique: vi.fn(async () => task),
+          update: vi.fn(async ({ data }) => {
+            Object.assign(task, data, {
+              ...(data.taskRevision?.increment ? { taskRevision: task.taskRevision + data.taskRevision.increment } : {}),
+              ...(data.backgroundRevision?.increment ? { backgroundRevision: task.backgroundRevision + data.backgroundRevision.increment } : {}),
+            });
+            return task;
+          }),
+        },
+        learningOperatorUsageAttempt: {
+          findFirst: vi.fn(async ({ where }: any) => {
+            const notIn = where.requestId?.notIn as string[] | undefined;
+            const allowedStatuses = where.status?.in ?? [where.status];
+            return attempts.find((a) => allowedStatuses.includes(a.status) && (!notIn || !notIn.includes(a.requestId))) ?? null;
+          }),
+          findUnique: vi.fn(async () => null),
+        },
+        learningOperatorOperation: { findFirst: vi.fn(async () => null) },
+        learningCompanionTurn: { findFirst: vi.fn(async () => null) },
+      };
+      const service = new OperatorTaskService({
+        learningOperatorTask: { findFirst: vi.fn(async () => task) },
+        $transaction: vi.fn(async (work) => work(tx as never)),
+      } as never, policy as never, vi.fn(async () => undefined));
+      return { service, task };
+    };
+
+    const retainedOnly = [{ id: 'attempt-src', requestId: sourceRequestId, status: 'UNKNOWN' }];
+    const withUnresolvedBackup = [
+      { id: 'attempt-src', requestId: sourceRequestId, status: 'UNKNOWN' },
+      { id: 'attempt-backup', requestId: backupRequestId, status: 'UNKNOWN' },
+    ];
+    const prepareRequest = {
+      taskId, operationId: stableOwnerOperationId(taskId, 1), proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: {
+        mode: 'SKILLS', commandId: stableOwnerCommandId(taskId, 1), title: 'SQL Plan',
+        skills: [{ id: 'skill.sql', label: 'SQL', priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' } }],
+        sourceFingerprint: 'a'.repeat(64),
+      },
+    };
+    const pendingOwnerPrepare = {
+      request: prepareRequest,
+      requestHash: serviceBodyHash(prepareRequest),
+      args: { roadmapIds: ['roadmap.sql'] },
+    };
+
+    // 1. R05 pendingOwnerPrepare recovery (true Path-1 at operator-task.service.ts:1458) succeeds when only retained Gemini source is UNKNOWN
+    const r05Task = makeHarness({
+      outcome: { reason: 'UNKNOWN_OUTCOME' },
+      controls: { ownerControlEpoch: 3 },
+      checkpoint: {
+        inferenceFallback, inferenceSourceBinding,
+        context: { taskId, ownerControlEpoch: 3, nextProposalRevision: 1 },
+        observations: [],
+        pendingOwnerPrepare,
+      },
+    }, retainedOnly);
+    const r05Result = await r05Task.service.recover(actor, taskId, { requestId: '44444444-4444-4444-8444-444444444444', expectedTaskRevision: 4 }, vi.fn());
+    expect(r05Result.action).toBe('RESUMED');
+    expect(r05Task.task.status).toBe('QUEUED');
+    expect(r05Task.task.checkpoint.pendingOwnerPrepare).toEqual(pendingOwnerPrepare);
+
+    // 2. PARTIAL (UNAVAILABLE) recovery (Path-2 at operator-task.service.ts:1627) succeeds when only retained Gemini source is UNKNOWN
+    const partialTask = makeHarness({
+      outcome: { reason: 'UNAVAILABLE' },
+      checkpoint: { inferenceFallback, inferenceSourceBinding },
+    }, retainedOnly);
+    const partialResult = await partialTask.service.recover(actor, taskId, { requestId: '55555555-5555-4555-8555-555555555555', expectedTaskRevision: 4 }, vi.fn());
+    expect(partialResult.action).toBe('RESUMED');
+    expect(partialTask.task.status).toBe('QUEUED');
+
+    // 3. Both R05 Path-1 and PARTIAL Path-2 MUST still block when a non-retained attempt (e.g., backup) is UNKNOWN
+    for (const [index, override] of [
+      {
+        outcome: { reason: 'UNKNOWN_OUTCOME' },
+        controls: { ownerControlEpoch: 3 },
+        checkpoint: {
+          inferenceFallback, inferenceSourceBinding,
+          context: { taskId, ownerControlEpoch: 3, nextProposalRevision: 1 },
+          observations: [],
+          pendingOwnerPrepare,
+        },
+      },
+      {
+        outcome: { reason: 'UNAVAILABLE' },
+        checkpoint: { inferenceFallback, inferenceSourceBinding },
+      },
+    ].entries()) {
+      const blocked = makeHarness(override, withUnresolvedBackup);
+      await expect(blocked.service.recover(actor, taskId, {
+        requestId: index === 0 ? '66666666-6666-4666-8666-666666666666' : '77777777-7777-4777-8777-777777777777',
+        expectedTaskRevision: 4,
+      }, vi.fn())).rejects.toMatchObject({ code: 'UNKNOWN_OUTCOME' });
+    }
   });
 });

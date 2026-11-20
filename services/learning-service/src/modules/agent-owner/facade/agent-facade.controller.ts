@@ -166,7 +166,7 @@ export class LearningOperatorFacadeController {
   async capabilities(@Req() req: Request, @Res() res: Response) {
     const actor = actorFrom(req);
     try {
-      const data = await this.ai.request({
+      const raw = await this.ai.request<Record<string, unknown>>({
         method: 'GET',
         path: '/internal/learning-operator/capabilities',
         requestId: randomUUID(),
@@ -174,6 +174,27 @@ export class LearningOperatorFacadeController {
         scope: 'ai:operator:use',
         actor,
       });
+      const ownerPolicyAllowApply = this.owners.policy?.allowApply === true;
+      const grantAvailable = this.owners.hasDevelopmentCreateAllowance
+        ? await this.owners.hasDevelopmentCreateAllowance(actor.userId)
+        : true;
+      const aiAllowApply = raw?.allowApply === true;
+      const allowApply = raw?.enabled === true && aiAllowApply && ownerPolicyAllowApply && grantAvailable;
+      const rawState = typeof raw?.availabilityState === 'string' ? raw.availabilityState : undefined;
+      const availabilityState = allowApply
+        ? (rawState ?? 'CREATE_READY')
+        : rawState === 'CREATE_READY'
+          ? 'INFERENCE_READY'
+          : (rawState ?? (raw?.enabled === true ? 'INFERENCE_READY' : 'SAFE_OFF'));
+      const data = {
+        ...raw,
+        allowApply,
+        createAuthorized: allowApply && raw?.enabled === true && availabilityState === 'CREATE_READY',
+        availabilityState,
+        ...(rawState === 'CREATE_READY' && !allowApply
+          ? { availabilityReason: ownerPolicyAllowApply ? 'CREATE_GRANT_EXHAUSTED_OR_UNAVAILABLE' : 'ALLOW_APPLY_DISABLED' }
+          : {}),
+      };
       return res.status(200).json({ success: true, code: 200, message: 'Operator capabilities loaded', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
@@ -782,7 +803,9 @@ export class LearningCompanionFacadeController {
       const parsedConvId = z.string().uuid().parse(conversationId);
       const input = companionRoadmapActionRequestSchema.parse(body);
       type Selection = import('@lms/types').SelectComposedActionResultV1;
-      type PreparedAction = Extract<Selection['action'], { lane: 'OPERATOR' }>['prepared'];
+      type PreparedAction = Extract<Selection['action'], { lane: 'OPERATOR' }>['prepared'] & {
+        selectedSkillRoadmapIds?: string[];
+      };
       let selectedPreparation: PreparedAction | undefined;
       let composition: unknown;
       if ('action' in input && input.action === 'SELECT_COMPOSED_ACTION') {
@@ -813,6 +836,8 @@ export class LearningCompanionFacadeController {
         return res.status(202).json({ success: true, code: 202, message: 'Đã khôi phục yêu cầu tạo lộ trình.', data: prep, trace_id: actor.traceId });
       }
 
+      const selectedSkillRoadmapIds = prep.selectedSkillRoadmapIds
+        ?? ('selectedSkillRoadmapIds' in input ? input.selectedSkillRoadmapIds : undefined);
       // Step 2: Admit task fence on Learning Owner
       const admissionPayload = {
         taskId: prep.taskId,
@@ -825,6 +850,7 @@ export class LearningCompanionFacadeController {
           profileVersion: prep.consent.profileVersion,
           accepted: true as const,
         },
+        ...(selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds } : {}),
       };
       const intent = userIntentFor(actor.userId, prep.taskId, prep.requestId, 'agent-owner:admit', '/internal/agent-owner/tasks/admit', admissionPayload);
       const admission = await this.owners.admit(intent, admissionPayload);

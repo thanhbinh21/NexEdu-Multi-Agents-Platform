@@ -102,6 +102,44 @@ export class QualificationCallBudget {
   get generateCalls(): number { return this.genCalls; }
   get usage(): GenerationUsage { return { ...this.used }; }
 
+  hasRemainingBudget(): boolean {
+    if (!this.providerDispatchAllowed || this.calls >= this.limits.maxPhysicalCalls) return false;
+    if (this.limits.maxCountTokensCalls !== undefined && this.ctCalls >= this.limits.maxCountTokensCalls) return false;
+    if (this.limits.maxGenerateCalls !== undefined && this.genCalls >= this.limits.maxGenerateCalls) return false;
+    if (this.limits.maxInputTokens !== undefined && this.used.inputTokens + this.reserved.inputTokens >= this.limits.maxInputTokens) return false;
+    if (this.limits.maxOutputTokens !== undefined && this.used.outputTokens + this.reserved.outputTokens >= this.limits.maxOutputTokens) return false;
+    if (this.limits.maxUsdMicros !== undefined && this.used.usdMicros + this.reserved.usdMicros >= this.limits.maxUsdMicros) return false;
+    return true;
+  }
+
+  applyRecoverySnapshot(initialSnapshot: Partial<QualificationBudgetUsageSnapshot>): void {
+    const counts = [initialSnapshot.calls, initialSnapshot.countTokensCalls, initialSnapshot.generateCalls,
+      initialSnapshot.inputTokens, initialSnapshot.outputTokens, initialSnapshot.usdMicros,
+      initialSnapshot.reserved?.inputTokens, initialSnapshot.reserved?.outputTokens, initialSnapshot.reserved?.usdMicros,
+      initialSnapshot.providerPhaseCalls?.geminiCountTokensCalls,
+      initialSnapshot.providerPhaseCalls?.geminiGenerateCalls, initialSnapshot.providerPhaseCalls?.openRouterGenerateCalls];
+    if (counts.some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 0))) {
+      throw new TypeError('INVALID_QUALIFICATION_CALL_BUDGET');
+    }
+    this.calls = initialSnapshot.calls ?? 0;
+    this.ctCalls = initialSnapshot.countTokensCalls ?? 0;
+    this.genCalls = initialSnapshot.generateCalls ?? 0;
+    this.used.inputTokens = initialSnapshot.inputTokens ?? 0;
+    this.used.outputTokens = initialSnapshot.outputTokens ?? 0;
+    this.used.usdMicros = initialSnapshot.usdMicros ?? 0;
+    this.reserved.inputTokens = initialSnapshot.reserved?.inputTokens ?? 0;
+    this.reserved.outputTokens = initialSnapshot.reserved?.outputTokens ?? 0;
+    this.reserved.usdMicros = initialSnapshot.reserved?.usdMicros ?? 0;
+    this.providerPhaseCalls = {
+      geminiCountTokensCalls: initialSnapshot.providerPhaseCalls?.geminiCountTokensCalls ?? 0,
+      geminiGenerateCalls: initialSnapshot.providerPhaseCalls?.geminiGenerateCalls ?? 0,
+      openRouterGenerateCalls: initialSnapshot.providerPhaseCalls?.openRouterGenerateCalls ?? 0,
+    };
+    this.openRouterCostAnomaly = initialSnapshot.openRouterCostAnomaly ?? false;
+    this.seenRequestPhases.clear();
+    for (const entry of initialSnapshot.seenRequestPhases ?? []) this.seenRequestPhases.add(entry);
+  }
+
   snapshot(): QualificationBudgetUsageSnapshot {
     return {
       calls: this.calls,

@@ -20,6 +20,15 @@ export const aiHarnessStateSchema = z.enum(['QUEUED', 'RUNNING', 'WAITING_INPUT'
   'COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED', 'UNKNOWN']);
 export type AiHarnessState = z.infer<typeof aiHarnessStateSchema>;
 
+export const agentAvailabilityStateSchema = z.enum([
+  'SAFE_OFF',
+  'INFERENCE_READY',
+  'CREATE_READY',
+  'DEGRADED_CAPACITY',
+  'SESSION_EXPIRED',
+]);
+export type AgentAvailabilityState = z.infer<typeof agentAvailabilityStateSchema>;
+
 export const aiHarnessObservationSchema = z.object({
   status: z.enum(['data', 'empty', 'needs-input', 'unsupported', 'unavailable', 'retryable', 'conflict', 'denied']),
   sourceRefs: z.array(z.string().min(1).max(200)).max(20),

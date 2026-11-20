@@ -27,7 +27,7 @@ import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
 import { createAiHttpRuntime } from '../http-runtime.js';
 import { onQualificationParentDisconnect, runQualificationStageProtocol, type QualificationStage } from './stage-protocol.js';
 import { createQualificationAdmission } from './admission.js';
-import { withQualificationGemini503 } from './fault-injection.js';
+import { withQualificationGeminiFault } from './fault-injection.js';
 import { deliverBoundBackgroundJob } from './kafka-delivery.js';
 import { BackgroundJobDispatcherService } from '../learning-operator/jobs/background-job-dispatcher.service.js';
 import { runOperatorDialogue } from './operator-dialogue.js';
@@ -316,9 +316,10 @@ async function executeQualificationWorker(app: QualificationApp, manifest: Retur
       const attempts = await prisma.learningOperatorUsageAttempt.count({ where: { taskId: task.id } });
       providerRequestId = deriveOperatorCapabilityRequestId(task.id, Math.max(task.decisionCount + 1, attempts + 1));
     }
-    await withQualificationGemini503(app.get(AiCapabilityService, { strict: false }),
+    await withQualificationGeminiFault(app.get(AiCapabilityService, { strict: false }),
       app.get(GeminiProviderTransport, { strict: false }), { lane: fault.lane, actorId: manifest.actorId,
-        resourceId: targetId, admissionRequestId: fault.requestId, providerRequestId, geminiRoute: manifest.pinnedRoute }, run);
+        resourceId: targetId, admissionRequestId: fault.requestId, providerRequestId, geminiRoute: manifest.pinnedRoute,
+        caseId: fault.caseId }, run);
     faultState.consumed = true;
     return;
   }

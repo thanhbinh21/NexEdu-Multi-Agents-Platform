@@ -12,6 +12,18 @@ export type WorkspaceDraftView = { id: string; mode: WorkspaceMode; revision: nu
 type SaveDraftInput = { expectedDraftId: string | null; expectedRevision: number; requestId: string; content: WorkspaceDraftContent };
 type DeleteDraftInput = { expectedDraftId: string | null; expectedRevision: number; requestId: string };
 
+export function isDeepLinkWorkspaceDraftDetached(params: {
+  loaded: boolean;
+  targetId: string;
+  draftTargetId?: string;
+  hasSavedDraft?: boolean;
+  hasLocalEdit: boolean;
+}): boolean {
+  if (!params.loaded || !params.targetId || params.hasLocalEdit) return false;
+  if (params.draftTargetId) return params.draftTargetId !== params.targetId;
+  return Boolean(params.hasSavedDraft);
+}
+
 export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T['mode'], actorId: string | null,
   onRestore: (content: T | null) => void) {
   const [view, setView] = useState<WorkspaceDraftView | null>(null);
@@ -25,6 +37,13 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
   const restore = useRef(onRestore);
   const retryCommand = useRef<{ body: SaveDraftInput; text: string } | null>(null);
   const deleteCommand = useRef<DeleteDraftInput | null>(null);
+  const mutationChain = useRef<Promise<boolean>>(Promise.resolve(true));
+
+  const enqueueMutation = useCallback((fn: () => Promise<boolean>) => {
+    const next = mutationChain.current.catch(() => false).then(fn);
+    mutationChain.current = next;
+    return next;
+  }, []);
 
   useEffect(() => {
     if (!actorId || status === 'saved' || status === 'loading') return;
@@ -63,7 +82,7 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
     return () => { request.abort(); generation.current += 1; };
   }, [actorId, read]);
 
-  const save = useCallback(async (content: T, retry = false) => {
+  const save = useCallback((content: T, retry = false) => enqueueMutation(async () => {
     if (!actorId) return false;
     const run = generation.current;
     const body: SaveDraftInput = retry && retryCommand.current
@@ -92,7 +111,7 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
       setStatus('conflict'); return false;
     }
     setStatus('error'); return false;
-  }, [actorId, mode, read]);
+  }), [actorId, enqueueMutation, mode, read]);
 
   const useRemote = useCallback(() => {
     if (!remoteView) return;
@@ -100,12 +119,13 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
   }, [remoteView]);
 
   const overwriteRemote = useCallback(() => {
-    latestView.current = remoteView; setView(remoteView); setRemoteView(null); setStatus('unsaved');
+    latestView.current = remoteView; setView(remoteView); setRemoteView(null);
+    latestEditVersion.current += 1; setEditVersion(latestEditVersion.current); setStatus('unsaved');
   }, [remoteView]);
 
   const retrySave = useCallback((content: T) => save(content, true), [save]);
 
-  const clear = useCallback(async (expectedEditVersion = editVersion, acceptedRequestId?: string) => {
+  const clear = useCallback((expectedEditVersion = editVersion, acceptedRequestId?: string) => enqueueMutation(async () => {
     if (!actorId) return false;
     const run = generation.current;
     if (latestEditVersion.current !== expectedEditVersion
@@ -138,7 +158,7 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
     if (latestEditVersion.current === expectedEditVersion) { restore.current(null); setStatus('saved'); }
     else setStatus('unsaved');
     return true;
-  }, [actorId, editVersion, mode, read]);
+  }), [actorId, editVersion, enqueueMutation, mode, read]);
 
   const markEdited = useCallback(() => {
     latestEditVersion.current += 1;

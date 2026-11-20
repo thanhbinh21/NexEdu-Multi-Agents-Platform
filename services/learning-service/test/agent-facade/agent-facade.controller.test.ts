@@ -103,8 +103,93 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       success: true,
-      data: { enabled: true },
+      data: expect.objectContaining({ enabled: true, createAuthorized: false }),
       trace_id: 'trace-1',
+    }));
+  });
+
+  it('intersects AI allowApply with Learning owner policy and downgrades CREATE_READY to INFERENCE_READY when create is not authorized', async () => {
+    const req = { headers: actorHeaders } as any;
+    const res = mockRes();
+    dummyAi.request.mockResolvedValueOnce({
+      enabled: true,
+      allowApply: true,
+      providerEnabled: true,
+      provider: 'gemini',
+      model: 'gemini-3.5-flash-lite',
+      profileVersion: 'p1',
+      policyVersion: 'v1',
+      manifestVersion: 'm1',
+      termsVersion: 't1',
+      disclosure: 'Public goal only',
+      executionMode: 'OPERATOR',
+      bounds: { skills: 3, calls: 8, tools: 12, activeMs: 120_000 },
+      availabilityState: 'CREATE_READY',
+      createAuthorized: true,
+    });
+    const restrictedOwners = {
+      ...dummyOwners,
+      policy: { enabled: true, allowApply: false },
+      hasDevelopmentCreateAllowance: vi.fn(async () => false),
+    };
+    const restrictedController = new LearningOperatorFacadeController(dummyAi, restrictedOwners as any);
+    await restrictedController.capabilities(req, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        allowApply: false,
+        createAuthorized: false,
+        availabilityState: 'INFERENCE_READY',
+      }),
+    }));
+
+    dummyAi.request.mockResolvedValueOnce({
+      enabled: false,
+      allowApply: true,
+      availabilityState: 'DEGRADED_CAPACITY',
+      availabilityReason: 'WORKER_UNAVAILABLE',
+    });
+    const enabledOwners = {
+      ...dummyOwners,
+      policy: { enabled: true, allowApply: true },
+      hasDevelopmentCreateAllowance: vi.fn(async () => true),
+    };
+    const degradedRes = mockRes();
+    await new LearningOperatorFacadeController(dummyAi, enabledOwners as any).capabilities(req, degradedRes);
+    expect(degradedRes.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        enabled: false,
+        allowApply: false,
+        createAuthorized: false,
+        availabilityState: 'DEGRADED_CAPACITY',
+      }),
+    }));
+  });
+
+  it('forwards selectedSkillRoadmapIds from prepared companion roadmap handoff into owner admission', async () => {
+    const req = { headers: actorHeaders } as any;
+    const res = mockRes();
+    const requestId = '33333333-3333-4333-8333-333333333333';
+    dummyAi.request.mockResolvedValueOnce({
+      actorId: actorHeaders['x-user-id'],
+      conversationId: '11111111-1111-4111-8111-111111111111',
+      turnId: '22222222-2222-4222-8222-222222222222',
+      requestId,
+      taskId: '44444444-4444-4444-8444-444444444444',
+      taskRequestHash: 'a'.repeat(64),
+      consent: { termsVersion: 'terms-v1', profileVersion: 'prof-v1', accepted: true },
+      selectedSkillRoadmapIds: ['skill.sql', 'skill.postgres'],
+    }).mockResolvedValueOnce({ conversationId: '11111111-1111-4111-8111-111111111111', turnId: '22222222-2222-4222-8222-222222222222', taskId: '44444444-4444-4444-8444-444444444444', revision: 2 });
+
+    await companionController.roadmapAction('11111111-1111-4111-8111-111111111111', req, res, {
+      requestId,
+      expectedRevision: 1,
+      goal: 'Học SQL phân tích dữ liệu',
+      selectedSkillRoadmapIds: ['skill.sql', 'skill.postgres'],
+      operatorConsent: { termsVersion: 'terms-v1', profileVersion: 'prof-v1', accepted: true },
+    });
+    expect(dummyOwners.admit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      selectedSkillRoadmapIds: ['skill.sql', 'skill.postgres'],
     }));
   });
 

@@ -47,4 +47,26 @@ describe('browser LIVE session scope', () => {
     expect(session.allows(definition.actorId, now)).toBe(false);
     expect(() => session.budget.reserve(operator, 'GENERATE', undefined, now)).toThrow();
   });
+
+  it('enforces Companion-only lane scope and denies Operator even if an operator route is present', async () => {
+    const companionOnlyWithoutOp = parseBrowserLiveSession(JSON.stringify({
+      ...definition,
+      operator: undefined,
+      scope: 'COMPANION_ONLY',
+    }));
+    const companionOnlyWithOp = parseBrowserLiveSession(JSON.stringify({
+      ...definition,
+      scope: 'COMPANION_ONLY',
+    }));
+    const now = Date.parse(startsAt) + 1000;
+    await companionOnlyWithoutOp.bind(async () => true);
+    await companionOnlyWithOp.bind(async () => true);
+
+    expect(companionOnlyWithoutOp.allows('learner-1', now, 'COMPANION')).toBe(true);
+    expect(companionOnlyWithoutOp.allows('learner-1', now, 'OPERATOR')).toBe(false);
+    expect(companionOnlyWithOp.allows('learner-1', now, 'COMPANION')).toBe(true);
+    expect(companionOnlyWithOp.allows('learner-1', now, 'OPERATOR')).toBe(false);
+    expect(() => parseBrowserLiveSession(JSON.stringify({ ...definition, operator: undefined })))
+      .toThrow('INVALID_BROWSER_LIVE_SESSION');
+  });
 });

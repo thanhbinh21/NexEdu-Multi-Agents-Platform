@@ -5,6 +5,7 @@ import {
   Header,
   HttpException,
   HttpStatus,
+  Optional,
   Param,
   Post,
   Query,
@@ -31,8 +32,10 @@ import {
   safeAgentStatusCode,
 } from '../agent-core/agent-runtime.error.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { readCompanionRecoveryLocator } from '../learning-companion/companion-read-journal.js';
 import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
+import { developmentSession } from '../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../qualification/browser-live-session.js';
 import {
   operatorError,
@@ -105,6 +108,7 @@ export class OperatorController {
     private readonly prisma: PrismaService,
     private readonly tasks: OperatorTaskService,
     private readonly boundary: RemoteOperatorWriteBoundary,
+    @Optional() private readonly capabilitiesService?: AiCapabilityService,
   ) {}
 
   private async project(actor: TaskActor, task: LearningOperatorTask) {
@@ -175,13 +179,48 @@ export class OperatorController {
     const modeReady = evaluation?.mode === 'DETERMINISTIC' || policy.providerEnabled !== false;
     const backupConsentProfile = policy.enabled && agentActorAllowed(policy, actor.userId)
       ? await this.tasks.getBackupConsentProfile?.() : undefined;
+    const browserAllowed = browserLiveSession()?.allows(actor.userId, undefined, 'OPERATOR') ?? true;
+    const dev = developmentSession();
+    const devAllowed = dev ? dev.allows(actor.userId, undefined, 'OPERATOR') : true;
+    const baseEnabled = policy.enabled && agentActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady
+      && browserAllowed && devAllowed;
+    const liveReadiness = baseEnabled && modeReady && evaluation?.mode !== 'DETERMINISTIC' && this.capabilitiesService
+      ? await this.capabilitiesService.getAgentReadinessStatus('operator-decision', ['ai:operator:use'])
+      : undefined;
+    const effectiveEnabled = baseEnabled && (!liveReadiness || liveReadiness.availabilityState === 'INFERENCE_READY' || liveReadiness.availabilityState === 'CREATE_READY');
+    const devExpired = Boolean(dev && (dev.isStopped() || !dev.withinWindow()));
+    const devExhausted = Boolean(dev && !devExpired && !dev.hasRemainingBudget());
+    const availabilityState = !policy.enabled || !agentActorAllowed(policy, actor.userId) || !evaluationAllowed || !modeReady
+      ? 'SAFE_OFF'
+      : !browserAllowed || devExpired
+        ? 'SESSION_EXPIRED'
+        : devExhausted
+          ? 'DEGRADED_CAPACITY'
+          : !devAllowed
+            ? 'SAFE_OFF'
+            : liveReadiness
+              ? (liveReadiness.availabilityState === 'INFERENCE_READY' && policy.allowApply ? 'CREATE_READY' : liveReadiness.availabilityState)
+              : (policy.allowApply ? 'CREATE_READY' : 'INFERENCE_READY');
+    const availabilityReason = !policy.enabled || !agentActorAllowed(policy, actor.userId) || !evaluationAllowed || !modeReady
+      ? 'OPERATOR_DISABLED'
+      : !browserAllowed || devExpired
+        ? 'SESSION_EXPIRED'
+        : devExhausted
+          ? 'DEV_SESSION_CAP_REACHED'
+          : !devAllowed
+            ? 'ACTOR_NOT_ALLOWED'
+            : liveReadiness && liveReadiness.availabilityState !== 'INFERENCE_READY' && liveReadiness.availabilityState !== 'CREATE_READY'
+              ? liveReadiness.availabilityReason
+              : policy.allowApply ? 'READY' : 'ALLOW_APPLY_DISABLED';
     return {
       success: true,
       code: HttpStatus.OK,
       message: 'Operator capabilities loaded',
       data: {
-        enabled: policy.enabled && agentActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady
-          && (browserLiveSession()?.allows(actor.userId) ?? true),
+        enabled: effectiveEnabled,
+        availabilityState,
+        availabilityReason,
+        createAuthorized: effectiveEnabled && policy.allowApply,
         supportedKinds: ['GOAL_TO_SKILLS'],
         allowApply: policy.allowApply,
         providerEnabled: policy.providerEnabled ?? false,
@@ -310,7 +349,7 @@ export class OperatorController {
       const id = z.string().uuid().parse(taskId);
       const task = await this.tasks.get(actor, id);
       const browser = browserLiveSession();
-      if (browser && (!browser.allows(actor.userId) || task.acceptedAt.getTime() < browser.startsAt)) {
+      if (browser && (!browser.allows(actor.userId, undefined, 'OPERATOR') || task.acceptedAt.getTime() < browser.startsAt)) {
         throw operatorError('OUTSIDE_SCOPE', 403);
       }
       const controls = record(task.controls) ? task.controls : {};

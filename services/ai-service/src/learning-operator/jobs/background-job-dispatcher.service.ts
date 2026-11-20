@@ -9,6 +9,7 @@ import { AI_BACKGROUND_TOPICS } from './background-job-outbox.js';
 import { backgroundJobMatches } from './background-job-claim.js';
 import type { BackgroundJobRecoveryService } from './background-job-recovery.service.js';
 import { canDispatchAiJobs, resolveAiProcessRole, type AiProcessRole } from '../../process-role.js';
+import { developmentSession } from '../../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../../qualification/browser-live-session.js';
 
 type DispatchStore = Pick<PrismaService, '$transaction' | 'aiAgentJobOutbox' | 'aiJobQuarantine' | 'aiRuntimeAuthority' | 'learningOperatorTask' | 'learningCompanionTurn'>;
@@ -74,10 +75,16 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     void this.runCycle();
   }
 
+  isReady(): boolean {
+    return !this.stopping && (!canDispatchAiJobs(this.role) || Boolean(this.producer || this.publisher));
+  }
+
   async onModuleDestroy(): Promise<void> {
     this.stopping = true;
     if (this.timer) clearInterval(this.timer);
-    try { await Promise.all([this.running, this.cycle]); } finally { await this.producer?.disconnect(); }
+    const producer = this.producer;
+    this.producer = undefined;
+    try { await Promise.all([this.running, this.cycle]); } finally { await producer?.disconnect(); }
   }
 
   private async runCycle(): Promise<void> {
@@ -89,7 +96,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
         try {
           if (!await this.kafkaLaneActive()) return;
           const now = new Date();
-          if (browserLiveSession()) {
+          if (browserLiveSession() || developmentSession()) {
             await this.dispatchDue(now, 100);
           } else {
             if (await this.kafkaLaneActive()) await this.recovery?.sweepStaleBindings(now, 100);
@@ -165,10 +172,13 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
   private async dispatchBatch(now: Date, limit: number): Promise<void> {
     if (!await this.kafkaLaneActive()) return;
     const browser = browserLiveSession();
+    const devSession = developmentSession();
     if (browser && !browser.allows(browser.definition.actorId)) return;
+    if (devSession && (devSession.isStopped() || !devSession.withinWindow(now.getTime()))) return;
+    const scopeStartsAt = browser?.startsAt ?? devSession?.startsAt;
     const rows = await this.prisma.aiAgentJobOutbox.findMany({
       where: { schemaVersion: 2, status: 'V2', nextAttemptAt: { lte: now },
-        ...(browser ? { createdAt: { gte: new Date(browser.startsAt) } } : {}),
+        ...(scopeStartsAt !== undefined ? { createdAt: { gte: new Date(scopeStartsAt) } } : {}),
         AND: [{ OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
           { OR: [{ deliveryState: { in: ['PENDING', 'RETRY_WAIT', 'DELIVERED'] } },
             { deliveryState: 'DEAD_LETTER', deadLetteredAt: null }] }] },
@@ -176,13 +186,17 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     });
     for (const row of rows) {
       if (this.stopping) break;
-      if (browser) {
+      if (browser || devSession) {
         const job = aiBackgroundJobSchema.safeParse(row.job);
-        if (!job.success || !browser.allows(browser.definition.actorId)) continue;
+        if (!job.success) continue;
+        if (browser && !browser.allows(browser.definition.actorId)) continue;
         const target = job.data.kind === 'RUN_OPERATOR'
           ? await this.prisma.learningOperatorTask.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, acceptedAt: true } })
           : await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, acceptedAt: true } });
-        if (!target || target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId)) continue;
+        if (!target) continue;
+        if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId))) continue;
+        if (devSession && (target.acceptedAt.getTime() < devSession.startsAt
+          || !devSession.allows(target.ownerId, now.getTime(), job.data.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION'))) continue;
       }
       await this.publishOne(row);
     }

@@ -154,3 +154,43 @@ export const aiRequestViewSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }),
 }).strict();
 export type AiRequestView = z.infer<typeof aiRequestViewSchema>;
+
+const positiveBoundedInt = (max: number) => z.number().int().min(1).max(max);
+export const agentDevelopmentSessionSchema = z.object({
+  version: z.literal(1),
+  id: uuid,
+  mode: z.enum(['SAFE_OFF', 'INFERENCE_READY', 'CREATE_AUTHORIZED']),
+  allowedActors: z.array(z.string().trim().min(1).max(160)).min(1).max(100)
+    .refine((actors) => new Set(actors).size === actors.length, 'Allowed actors must be unique'),
+  startsAt: z.string().datetime({ offset: true }),
+  expiresAt: z.string().datetime({ offset: true }),
+  allowCompanion: z.boolean(),
+  allowOperator: z.boolean(),
+  allowApply: z.boolean(),
+  caps: z.object({
+    maxPhysicalCalls: positiveBoundedInt(180),
+    maxCountTokens: positiveBoundedInt(180),
+    maxGenerate: positiveBoundedInt(180),
+    maxInputTokens: positiveBoundedInt(5_000_000),
+    maxOutputTokens: positiveBoundedInt(1_500_000),
+    maxUsdMicros: positiveBoundedInt(500_000),
+  }).strict(),
+  nativeCreate: z.object({
+    maxEffects: positiveBoundedInt(20),
+  }).strict().optional(),
+  approvalHash: hash,
+}).strict().superRefine((session, context) => {
+  const startMs = Date.parse(session.startsAt);
+  const endMs = Date.parse(session.expiresAt);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['expiresAt'], message: 'expiresAt must be after startsAt' });
+  }
+  if (session.mode === 'CREATE_AUTHORIZED') {
+    if (!session.allowApply || !session.nativeCreate) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['nativeCreate'], message: 'CREATE_AUTHORIZED requires allowApply and nativeCreate bounds' });
+    }
+  } else if (session.allowApply || session.nativeCreate) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['allowApply'], message: 'Native create scope is allowed only in CREATE_AUTHORIZED mode' });
+  }
+});
+export type AgentDevelopmentSession = z.infer<typeof agentDevelopmentSessionSchema>;

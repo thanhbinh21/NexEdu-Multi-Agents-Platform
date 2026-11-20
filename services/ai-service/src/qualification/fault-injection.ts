@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { GeminiProviderError, type GeminiProviderTransport } from '../infrastructure/llm/gemini-transport.js';
 
+export type QualificationGeminiFaultCase = 'GEMINI_503_SENT_UNKNOWN' | 'GEMINI_429_SENT_UNKNOWN';
+
 export type QualificationGemini503Binding = {
   lane: 'COMPANION' | 'OPERATOR';
   actorId: string;
@@ -9,6 +11,7 @@ export type QualificationGemini503Binding = {
   admissionRequestId: string;
   providerRequestId: string;
   geminiRoute: { model: string; projectId: string; profileVersion: string };
+  caseId?: QualificationGeminiFaultCase;
 };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -22,12 +25,13 @@ function replaceMethod<Args extends unknown[], Return>(target: object, key: stri
 }
 
 /** Qualification-runner-only fault: persist the dispatch marker, then stop before Gemini fetch. */
-export async function withQualificationGemini503<T>(
+export async function withQualificationGeminiFault<T>(
   capability: AiCapabilityService,
   transport: GeminiProviderTransport,
   binding: QualificationGemini503Binding,
   run: () => Promise<T>,
 ): Promise<T> {
+  const caseId: QualificationGeminiFaultCase = binding.caseId ?? 'GEMINI_503_SENT_UNKNOWN';
   const expectedPurpose = binding.lane === 'OPERATOR' ? 'operator-decision' : 'companion-text';
   const expectedResourceKind = binding.lane === 'OPERATOR' ? 'OPERATOR_TASK' : 'COMPANION_TURN';
   const expectedScope = binding.lane === 'OPERATOR' ? 'ai:operator:use' : 'ai:companion:use';
@@ -65,6 +69,9 @@ export async function withQualificationGemini503<T>(
     if (!beforeFetch) throw new TypeError('QUALIFICATION_FAULT_JOURNAL_CALLBACK_REQUIRED');
     await beforeFetch();
     context.consumed = true;
+    if (caseId === 'GEMINI_429_SENT_UNKNOWN') {
+      throw new GeminiProviderError('GENERATE', 429, 30_000, 'RATE_LIMIT_EXCEEDED', 'RESOURCE_EXHAUSTED', [], undefined, undefined, 'UNKNOWN', 'RESOURCE_EXHAUSTED');
+    }
     throw new GeminiProviderError('GENERATE', 503, undefined, 'TRANSIENT_SERVER_ERROR', 'INTERNAL', [], undefined, undefined, 'UNKNOWN');
   });
   try {
@@ -75,4 +82,13 @@ export async function withQualificationGemini503<T>(
     restoreGenerate();
     restoreSubmit();
   }
+}
+
+export async function withQualificationGemini503<T>(
+  capability: AiCapabilityService,
+  transport: GeminiProviderTransport,
+  binding: QualificationGemini503Binding,
+  run: () => Promise<T>,
+): Promise<T> {
+  return withQualificationGeminiFault(capability, transport, { ...binding, caseId: 'GEMINI_503_SENT_UNKNOWN' }, run);
 }

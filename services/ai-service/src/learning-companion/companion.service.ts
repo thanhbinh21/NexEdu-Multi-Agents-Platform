@@ -1,4 +1,5 @@
 import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
+import { developmentSession } from '../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../qualification/browser-live-session.js';
 import { z } from 'zod';
 import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult } from './companion-practice.js';
@@ -237,6 +238,10 @@ export interface CompanionAnswerGenerator {
   generateCompanionPractice?(input: CompanionGenerationInput & {practice: {count: number; format: 'MCQ' | 'SHORT_ANSWER'}}, signal: AbortSignal): Promise<CompanionPracticeGenerationResult>;
   assertAvailableForNewWork(capability: 'companion-text' | 'operator-decision', backupConsent?: CompanionBackupConsentGrant): Promise<void>;
   getBackupConsentProfile?(): Promise<BackupConsentProfile | undefined>;
+  getCompanionReadiness?(): Promise<{
+    availabilityState: 'SAFE_OFF' | 'INFERENCE_READY' | 'CREATE_READY' | 'DEGRADED_CAPACITY' | 'SESSION_EXPIRED';
+    availabilityReason: string;
+  }>;
   assertBackupRequestAbsent?(requestId: string): Promise<boolean>;
   lookupBackupRequest?(requestId: string): Promise<{ state: 'ABSENT' } | { state: 'EXISTS' }
     | { state: 'FAILED'; dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN' }
@@ -275,6 +280,7 @@ export type PreparedCompanionActionAdmission = {
   taskId: string;
   taskRequestHash: string;
   consent: { termsVersion: string; profileVersion: string; accepted: true };
+  selectedSkillRoadmapIds?: string[];
 };
 type ComposedSelectionContext = {
   originTurnId: string;
@@ -2548,20 +2554,63 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
   private assertAdmission(actor: TaskActor) {
     validRole(actor);
-    if (browserLiveSession()?.allows(actor.userId) === false) throw operatorError('UNAVAILABLE', 503);
+    if (browserLiveSession()?.allows(actor.userId, undefined, 'COMPANION') === false) throw operatorError('UNAVAILABLE', 503);
+    if (developmentSession()?.allows(actor.userId, undefined, 'COMPANION') === false) throw operatorError('UNAVAILABLE', 503);
     if (!this.config.enabled || this.config.mode === 'OFF' || !(this.config.mode === 'GEMINI' || this.config.allowedActors.includes(actor.userId))) throw operatorError('UNAVAILABLE', 503);
   }
 
   async capabilities(actor: TaskActor): Promise<CompanionCapabilities> {
     validRole(actor);
     const allowed = this.config.enabled && (this.config.mode === 'GEMINI' || this.config.allowedActors.includes(actor.userId));
-    const enabled = Boolean(allowed && this.config.mode !== 'OFF' && (browserLiveSession()?.allows(actor.userId) ?? true));
+    const browserAllowed = browserLiveSession()?.allows(actor.userId, undefined, 'COMPANION') ?? true;
+    const dev = developmentSession();
+    const devAllowed = dev ? dev.allows(actor.userId, undefined, 'COMPANION') : true;
+    const baseEnabled = Boolean(allowed && this.config.mode !== 'OFF' && browserAllowed && devAllowed);
+    const readiness = baseEnabled && this.config.mode === 'GEMINI'
+      ? await this.provider.getCompanionReadiness?.()
+      : undefined;
+    const enabled = Boolean(
+      baseEnabled
+      && (!readiness || readiness.availabilityState === 'INFERENCE_READY' || readiness.availabilityState === 'CREATE_READY'),
+    );
+    const devExpired = Boolean(dev && (dev.isStopped() || !dev.withinWindow()));
+    const devExhausted = Boolean(dev && !devExpired && !dev.hasRemainingBudget());
+    const availabilityState: CompanionCapabilities['availabilityState'] = !allowed || this.config.mode === 'OFF'
+      ? 'SAFE_OFF'
+      : !browserAllowed || devExpired
+        ? 'SESSION_EXPIRED'
+        : devExhausted
+          ? 'DEGRADED_CAPACITY'
+          : !devAllowed
+            ? 'SAFE_OFF'
+            : readiness
+              ? (readiness.availabilityState === 'CREATE_READY' ? 'INFERENCE_READY' : readiness.availabilityState)
+              : 'INFERENCE_READY';
+    const availabilityReason = !allowed || this.config.mode === 'OFF'
+      ? (this.config.enabled ? 'POLICY_NOT_APPROVED' : this.config.reason)
+      : !browserAllowed || devExpired
+        ? 'SESSION_EXPIRED'
+        : devExhausted
+          ? 'DEV_SESSION_CAP_REACHED'
+          : !devAllowed
+            ? 'ACTOR_NOT_ALLOWED'
+            : readiness?.availabilityReason ?? 'READY';
+    const reason: CompanionCapabilities['reason'] = enabled
+      ? 'READY'
+      : readiness || dev
+        ? 'DEPENDENCY_UNAVAILABLE'
+        : allowed
+          ? this.config.reason
+          : this.config.enabled ? 'POLICY_NOT_APPROVED' : this.config.reason;
     const actionsEnabled = false;
     const imagesEnabled = false;
     const backupConsentProfile = enabled ? await this.provider.getBackupConsentProfile?.() : undefined;
     return companionCapabilitiesSchema.parse({
       enabled, mode: enabled ? 'READ_ONLY' : 'OFF', developmentPreview: enabled && this.config.mode === 'SCRIPTED',
-      reason: enabled ? 'READY' : allowed ? this.config.reason : this.config.enabled ? 'POLICY_NOT_APPROVED' : this.config.reason,
+      reason,
+      availabilityState,
+      availabilityReason,
+      createAuthorized: false,
       termsVersion: enabled ? this.config.termsVersion : null,
       profileVersion: enabled ? this.config.profileVersion : null,
       ...(backupConsentProfile ? { backupConsentProfile } : {}),
@@ -3092,7 +3141,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     if (!parsed.success || !UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
     const request = parsed.data;
     const browser = browserLiveSession();
-    if (browser && (!browser.allows(actor.userId) || request.backupConsent || request.contextRefs?.some((ref: CompanionContextRef) =>
+    if (browser && (!browser.allows(actor.userId, undefined, 'COMPANION') || request.backupConsent || request.contextRefs?.some((ref: CompanionContextRef) =>
       ref.kind !== 'SKILL_ROADMAP' || !browser.definition.publicRoadmapIds.includes(ref.id)))) {
       throw operatorError('OUTSIDE_SCOPE', 403);
     }
@@ -3218,6 +3267,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           ...(typeof binding.taskRequestHash === 'string' ? { taskRequestHash: binding.taskRequestHash } : {}),
           ...(expectedRevision !== undefined ? { expectedRevision } : {}), ...(operatorConsent ? { operatorConsent } : {}),
           ...(replayHash ? { replayHash } : {}),
+          ...(Array.isArray(binding.selectedSkillRoadmapIds) && binding.selectedSkillRoadmapIds.length
+            ? { selectedSkillRoadmapIds: binding.selectedSkillRoadmapIds } : {}),
+          ...(record(binding.backupConsent) ? { backupConsent: binding.backupConsent } : {}),
           ...(binding.append ? { append: binding.append } : {}),
           ...(binding.compositionChild ? { compositionChild: binding.compositionChild } : {}),
           ...(binding.compositionOriginTurnId ? { compositionOriginTurnId: binding.compositionOriginTurnId } : {}),
@@ -3722,6 +3774,33 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return selectComposedActionResultV1Schema.parse({ composition: compositionProgress(selectedComposition),
       action: { lane: 'OPERATOR', prepared: this.actionAdmissionDescriptor(actor.userId, conversationId, actionTurn) } });
   }
+  private computeActionBindingFields(actorId: string, conversationId: string, request: CreateCompanionRoadmapActionRequest) {
+    const maskedGoal = maskOperatorGoal(request.goal);
+    const taskInput = {
+      requestId: request.requestId,
+      kind: 'GOAL_TO_SKILLS' as const,
+      goal: request.goal,
+      consent: request.operatorConsent,
+      ...(request.selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds: request.selectedSkillRoadmapIds } : {}),
+      ...(request.backupConsent ? { backupConsent: request.backupConsent } : {}),
+      ...(request.append ? { append: request.append } : {}),
+    };
+    const taskRequestHash = operatorRequestHash(taskInput);
+    const replayHash = personalFingerprint({
+      actorId,
+      conversationId,
+      request: {
+        requestId: request.requestId,
+        expectedRevision: request.expectedRevision,
+        goal: maskedGoal,
+        operatorConsent: request.operatorConsent,
+        ...(request.selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds: request.selectedSkillRoadmapIds } : {}),
+        ...(request.backupConsent ? { backupConsent: request.backupConsent } : {}),
+      },
+    });
+    return { maskedGoal, taskInput, taskRequestHash, replayHash };
+  }
+
   async prepareRoadmapAction(actor: TaskActor, conversationId: string, input: CreateCompanionRoadmapActionRequest,
     _internal?: { composition: ComposedSelectionContext }): Promise<PreparedCompanionActionAdmission> {
     validRole(actor);
@@ -3739,12 +3818,102 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (!record(existing.input) || existing.input.kind !== 'ACTION_HANDOFF' || !record(existing.input.actionBinding)) {
         throw operatorError('RECOVERY_UNAVAILABLE');
       }
-      // The request hash is the idempotency authority. Older exact handoffs may
-      // predate the PREPARED/BOUND phase field, so return their original owner
-      // admission descriptor without starting or changing a task here.
+      // Check idempotency BEFORE conversation.revision so lost-ACK retries succeed even after revision incremented.
       return this.actionAdmissionDescriptor(actor.userId, conversationId, existing);
     }
-    throw operatorError('UNAVAILABLE', 503);
+    if (request.append) throw operatorError('OUTSIDE_SCOPE', 403);
+    this.assertAdmission(actor);
+    await this.assertActive(actor);
+    if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
+    const operatorPolicy = this.operatorTasks.policy;
+    if (!operatorPolicy.enabled || !agentActorAllowed(operatorPolicy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
+    const expectedTermsVersion = operatorPolicy.providerEnabled ? operatorPolicy.provider?.termsVersion : operatorPolicy.version;
+    if (request.operatorConsent.profileVersion !== operatorPolicy.profileVersion
+      || request.operatorConsent.termsVersion !== expectedTermsVersion) {
+      throw operatorError('CONSENT_STALE');
+    }
+    if (request.backupConsent) {
+      const currentBackup = await (this.operatorTasks.getBackupConsentProfile?.() ?? this.provider.getBackupConsentProfile?.());
+      if (!currentBackup || request.backupConsent.profileVersion !== currentBackup.profileVersion
+        || request.backupConsent.termsVersion !== currentBackup.termsVersion) {
+        throw operatorError('CONSENT_STALE');
+      }
+    }
+    if (operatorPolicy.providerEnabled !== false && operatorPolicy.evaluationProfile?.mode !== 'DETERMINISTIC') {
+      await this.assertProviderCapacity(
+        'operator-decision',
+        process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED === 'true' ? request.backupConsent : undefined,
+      );
+    }
+    const { maskedGoal, taskInput, taskRequestHash, replayHash } = this.computeActionBindingFields(actor.userId, conversationId, request);
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const lockedPrior = await tx.learningCompanionTurn.findUnique({
+        where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+      });
+      if (lockedPrior) {
+        if (lockedPrior.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+        return this.actionAdmissionDescriptor(actor.userId, conversationId, lockedPrior);
+      }
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      const now = new Date();
+      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= now) throw operatorError('EXPIRED');
+      if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) {
+        throw operatorError('CONSENT_STALE');
+      }
+      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+      const liveTurn = await tx.learningCompanionTurn.findFirst({
+        where: { ownerId: actor.userId, status: { in: [...TURN_PAYLOAD_STATUSES] } },
+        select: { id: true },
+      });
+      if (liveTurn) throw operatorError('BUSY', 429);
+      const devSession = developmentSession();
+      const parkedBeforeMs = browserLiveSession()?.startsAt ?? devSession?.startsAt;
+      const actorCapacityScope = parkedBeforeMs !== undefined ? Prisma.sql`AND NOT ("acceptedAt" < ${new Date(parkedBeforeMs)}
+        AND status IN ('WAITING_INPUT', 'WAITING_CONFIRMATION') AND "workerSlot" IS NULL AND "leaseUntil" IS NULL)` : Prisma.empty;
+      const admitted = await this.operatorTasks!.assertAdmissionInTransaction?.(tx, actor, taskInput, actorCapacityScope, now);
+      const writerGeneration = admitted?.writerGeneration ?? await this.activeGeneration(tx);
+      const turn = await tx.learningCompanionTurn.create({
+        data: {
+          id: randomUUID(),
+          conversationId,
+          ownerId: actor.userId,
+          requestId: request.requestId,
+          requestHash,
+          sequence: conversation.nextSequence,
+          conversationRevision: conversation.revision + 1,
+          backgroundRevision: 1,
+          status: 'COMPLETED',
+          revision: 1,
+          writerGeneration,
+          dispatchState: 'NOT_SENT',
+          payloadExpiresAt: conversation.payloadExpiresAt,
+          metadataExpiresAt: conversation.metadataExpiresAt,
+          input: operatorJson({
+            kind: 'ACTION_HANDOFF',
+            goal: maskedGoal,
+            actionBinding: {
+              phase: 'PREPARED',
+              goal: maskedGoal,
+              requestHash,
+              operatorRequestId: request.requestId,
+              taskRequestHash,
+              expectedRevision: request.expectedRevision,
+              operatorConsent: request.operatorConsent,
+              replayHash,
+              ...(request.selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds: request.selectedSkillRoadmapIds } : {}),
+              ...(request.backupConsent ? { backupConsent: request.backupConsent } : {}),
+            },
+          }),
+        },
+      });
+      await tx.learningCompanionConversation.update({
+        where: { id: conversation.id },
+        data: { revision: { increment: 1 }, nextSequence: { increment: 1 } },
+      });
+      return this.actionAdmissionDescriptor(actor.userId, conversationId, turn);
+    }, { timeout: 15_000 });
   }
 
   private actionAdmissionDescriptor(actorId: string, conversationId: string, turn: LearningCompanionTurn): PreparedCompanionActionAdmission {
@@ -3757,8 +3926,20 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       || typeof binding.taskRequestHash !== 'string' || !/^[a-f0-9]{64}$/u.test(binding.taskRequestHash) || !consent) {
       throw operatorError('RECOVERY_UNAVAILABLE');
     }
-    return { actorId, conversationId, turnId: turn.id, requestId: binding.operatorRequestId,
-      taskId: deriveAgentTaskId(actorId, binding.operatorRequestId), taskRequestHash: binding.taskRequestHash, consent };
+    const selectedSkillRoadmapIds = Array.isArray(binding.selectedSkillRoadmapIds)
+      && binding.selectedSkillRoadmapIds.every((id): id is string => typeof id === 'string')
+      && binding.selectedSkillRoadmapIds.length > 0
+      ? binding.selectedSkillRoadmapIds : undefined;
+    return {
+      actorId,
+      conversationId,
+      turnId: turn.id,
+      requestId: binding.operatorRequestId,
+      taskId: deriveAgentTaskId(actorId, binding.operatorRequestId),
+      taskRequestHash: binding.taskRequestHash,
+      consent,
+      ...(selectedSkillRoadmapIds ? { selectedSkillRoadmapIds } : {}),
+    };
   }
 
   async bindAdmittedRoadmapAction(actor: TaskActor, conversationId: string, requestId: string, rawAdmission: OwnerAdmission): Promise<CompanionRoadmapActionAccepted> {
@@ -3774,12 +3955,27 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const goal = typeof actionBinding.goal === 'string' ? actionBinding.goal : '';
     if (!goal) throw operatorError('RECOVERY_UNAVAILABLE');
     const append = record(actionBinding.append) ? actionBinding.append as NonNullable<CreateCompanionRoadmapActionRequest['append']> : undefined;
+    const backupConsent = record(actionBinding.backupConsent) && actionBinding.backupConsent.accepted === true
+      && typeof actionBinding.backupConsent.termsVersion === 'string' && typeof actionBinding.backupConsent.profileVersion === 'string'
+      ? {
+          termsVersion: actionBinding.backupConsent.termsVersion,
+          profileVersion: actionBinding.backupConsent.profileVersion,
+          accepted: true as const,
+        }
+      : undefined;
     const compositionChildRaw = actionBinding.compositionChild;
     const compositionChildParsed = compositionChildBudgetSchema.safeParse(compositionChildRaw);
     if (compositionChildRaw !== undefined && !compositionChildParsed.success) throw operatorError('RECOVERY_UNAVAILABLE');
     const compositionChild: CompositionChildBudgetV1 | undefined = compositionChildParsed.success ? compositionChildParsed.data : undefined;
-    const task = await this.operatorTasks.start(actor, { requestId, kind: 'GOAL_TO_SKILLS', goal, consent: descriptor.consent,
-      ...(append ? { append } : {}) },
+    const task = await this.operatorTasks.start(actor, {
+      requestId,
+      kind: 'GOAL_TO_SKILLS',
+      goal,
+      consent: descriptor.consent,
+      ...(descriptor.selectedSkillRoadmapIds ? { selectedSkillRoadmapIds: descriptor.selectedSkillRoadmapIds } : {}),
+      ...(backupConsent ? { backupConsent } : {}),
+      ...(append ? { append } : {}),
+    },
       { conversationId, turnId: turn.id, requestHash: String(actionBinding.requestHash), ...(compositionChild ? { compositionChild } : {}) },
       admission, descriptor.taskRequestHash);
     if (actionBinding.phase === 'PREPARED') {
@@ -3817,12 +4013,29 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const operatorConsent = record(consentValue) && consentValue.accepted === true
       && typeof consentValue.termsVersion === 'string' && typeof consentValue.profileVersion === 'string'
       ? { termsVersion: consentValue.termsVersion, profileVersion: consentValue.profileVersion, accepted: true as const } : undefined;
+    const selectedSkillRoadmapIds = Array.isArray(binding.selectedSkillRoadmapIds)
+      && binding.selectedSkillRoadmapIds.every((id): id is string => typeof id === 'string')
+      && binding.selectedSkillRoadmapIds.length > 0
+      ? binding.selectedSkillRoadmapIds : undefined;
+    const backupConsent = record(binding.backupConsent) && binding.backupConsent.accepted === true
+      && typeof binding.backupConsent.termsVersion === 'string' && typeof binding.backupConsent.profileVersion === 'string'
+      ? { termsVersion: binding.backupConsent.termsVersion, profileVersion: binding.backupConsent.profileVersion, accepted: true as const } : undefined;
     const exactRecovery = expectedRevision !== undefined && operatorConsent !== undefined;
+    const lookupOnlyRequest = request.expectedRevision === undefined && request.operatorConsent === undefined;
     if (expectedRevision !== undefined && operatorConsent) {
-      if (request.expectedRevision !== expectedRevision || !request.operatorConsent
+      if (!lookupOnlyRequest && (request.expectedRevision !== expectedRevision || !request.operatorConsent
         || request.operatorConsent.termsVersion !== operatorConsent.termsVersion
-        || request.operatorConsent.profileVersion !== operatorConsent.profileVersion) throw operatorError('REQUEST_MISMATCH');
-      const replayRequest = { requestId: request.requestId, expectedRevision, goal: binding.goal, operatorConsent };
+        || request.operatorConsent.profileVersion !== operatorConsent.profileVersion)) {
+        throw operatorError('REQUEST_MISMATCH');
+      }
+      const replayRequest = {
+        requestId: request.requestId,
+        expectedRevision,
+        goal: binding.goal,
+        operatorConsent,
+        ...(selectedSkillRoadmapIds ? { selectedSkillRoadmapIds } : {}),
+        ...(backupConsent ? { backupConsent } : {}),
+      };
       const replayHash = personalFingerprint({ actorId: actor.userId, conversationId, request: replayRequest });
       if (replayHash !== binding.replayHash) throw operatorError('RECOVERY_UNAVAILABLE');
       if (binding.phase === 'PREPARED') {
@@ -3846,8 +4059,14 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     catch { throw operatorError('RECOVERY_UNAVAILABLE'); }
     const payload = record(task.payload) ? task.payload : undefined;
     const taskRequestHash = typeof binding.taskRequestHash === 'string' ? binding.taskRequestHash : binding.goal === maskOperatorGoal(binding.goal)
-      ? operatorRequestHash({ requestId: request.requestId, kind: 'GOAL_TO_SKILLS', goal: binding.goal,
-        consent: { termsVersion: expectedTermsVersion, profileVersion: policy.profileVersion, accepted: true } }) : undefined;
+      ? operatorRequestHash({
+          requestId: request.requestId,
+          kind: 'GOAL_TO_SKILLS',
+          goal: binding.goal,
+          consent: { termsVersion: expectedTermsVersion, profileVersion: policy.profileVersion, accepted: true },
+          ...(selectedSkillRoadmapIds ? { selectedSkillRoadmapIds } : {}),
+          ...(backupConsent ? { backupConsent } : {}),
+        }) : undefined;
     if (task.ownerId !== actor.userId || task.requestId !== request.requestId || task.kind !== 'GOAL_TO_SKILLS'
       || payload?.goal !== binding.goal || task.profileVersion !== policy.profileVersion
       || task.consentVersion !== expectedTermsVersion || task.policyVersion !== policy.version

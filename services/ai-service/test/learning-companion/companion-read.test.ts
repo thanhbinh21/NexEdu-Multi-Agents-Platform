@@ -706,6 +706,46 @@ describe('Companion observation-driven READ', () => {
     } });
   });
 
+  it('switches to OpenRouter backup on Gemini HTTP 429 RATE_LIMIT_EXCEEDED without replaying the Gemini request', async () => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    const test = harness('Explain event loops.');
+    const profileVersion = `openrouter-dev@${'d'.repeat(32)}`;
+    const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
+    const backupRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
+    const backupConsent = { accepted: true as const, profileVersion, termsVersion: 'or-terms-v1' };
+    test.row.input.backupConsent = backupConsent;
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...backupConsent,
+      disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
+    test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
+    test.provider.getUsageProjection = vi.fn(async (requestId: string) => requestId === sourceRequestId
+      ? { attemptIds: ['11111111-1111-4111-8111-111111111111'], reservedUsdMicros: '200', actualUsdMicros: '0',
+        dispatchCertainty: 'SENT' as const, generateDispatchState: 'SENT' as const,
+        physicalPhases: [{ attemptId: '11111111-1111-4111-8111-111111111111', phase: 'GENERATE' as const, state: 'SENT' as const }],
+        providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'RATE_LIMIT_EXCEEDED',
+          errorOrigin: 'PROVIDER' as const, providerStatus: 429 } }
+      : { attemptIds: ['22222222-2222-4222-8222-222222222222'], reservedUsdMicros: '0', actualUsdMicros: '0',
+        dispatchCertainty: 'SENT' as const, generateDispatchState: 'SENT' as const,
+        physicalPhases: [{ attemptId: '22222222-2222-4222-8222-222222222222', phase: 'GENERATE' as const, state: 'SENT' as const }] });
+    test.provider.generateCompanionAnswer.mockRejectedValueOnce(Object.assign(new Error('rate limited'), { notDispatched: false }));
+    test.provider.generateCompanionAnswer.mockResolvedValueOnce({
+      answer: { blocks: [{ text: 'Backup on 429.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
+      actionDecision: { kind: 'CHAT' }, usage: { inputTokens: 12, outputTokens: 6 },
+      dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' },
+    } as any);
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
+    expect(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]).toMatchObject({
+      requestId: backupRequestId, provider: 'openrouter', backupConsent,
+    });
+    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.usageJournal).toMatchObject({ version: 3, inferenceFallback: {
+      sourceRequestId, backupRootRequestId: backupRequestId, activeRequestId: backupRequestId,
+      reasonCode: 'PROVIDER_QUOTA', state: 'COMPLETED',
+    } });
+  });
+
   it('keeps a typed pre-send provider hold distinct when the backup is known NOT_SENT', async () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Explain event loops.');

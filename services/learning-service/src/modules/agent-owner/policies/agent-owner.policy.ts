@@ -17,6 +17,18 @@ const createGrantSchema = z.object({
 
 export type AgentOwnerCreateGrant = z.infer<typeof createGrantSchema>;
 
+const developmentCreateGrantSchema = z.object({
+  version: z.literal(1),
+  id: z.string().uuid(),
+  allowedActors: z.array(z.string().trim().min(1).max(160)).min(1).max(100)
+    .refine(actors => new Set(actors).size === actors.length),
+  startsAt: z.string().datetime({ offset: true }),
+  expiresAt: z.string().datetime({ offset: true }),
+  maxCreateEffects: z.number().int().min(1).max(20),
+}).strict();
+
+export type LearningDevelopmentCreateGrant = z.infer<typeof developmentCreateGrantSchema>;
+
 /** Owner-side admission and native-write policy; deliberately contains no provider route or key lookup. */
 export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
   const approved: readonly string[] = [fixed.approvalVersion, fixed.publicGoalCatalog.approvalVersion];
@@ -35,6 +47,15 @@ export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
         || windowMs <= 0 || windowMs > 30 * 60_000) throw new Error();
     } catch { throw new Error('INVALID_AGENT_OWNER_CREATE_GRANT'); }
   }
+  let developmentCreateGrant: LearningDevelopmentCreateGrant | undefined;
+  if (env.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON !== undefined) {
+    try {
+      developmentCreateGrant = developmentCreateGrantSchema.parse(JSON.parse(env.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON));
+      const windowMs = Date.parse(developmentCreateGrant.expiresAt) - Date.parse(developmentCreateGrant.startsAt);
+      if (!enabled || env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() !== 'true'
+        || createGrant !== undefined || windowMs <= 0) throw new Error();
+    } catch { throw new Error('INVALID_LEARNING_DEVELOPMENT_CREATE_GRANT'); }
+  }
   return {
     enabled,
     allowApply: enabled && env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() === 'true',
@@ -43,5 +64,6 @@ export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
     profileVersion: selectedProfile,
     taskTtlMs: fixed.taskTtlMs,
     ...(createGrant ? { createGrant } : {}),
+    ...(developmentCreateGrant ? { developmentCreateGrant } : {}),
   };
 }
