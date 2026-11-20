@@ -26,6 +26,8 @@ export type CourseNotificationIntentInput = {
   title: string;
   body: string;
   metadata: Record<string, unknown>;
+  recipientUserId?: string;
+  recipientRole?: 'LEARNER' | 'CREATOR' | 'ADMIN';
   sourceResourceType: string;
   sourceResourceId: string;
   traceId?: string;
@@ -39,7 +41,8 @@ export async function enqueueCourseNotificationIntent(
     where: { eventId: input.eventId },
     create: {
       eventId: input.eventId,
-      recipientRole: 'ADMIN',
+      recipientRole: input.recipientRole ?? 'ADMIN',
+      recipientUserId: input.recipientUserId ?? null,
       type: input.type,
       title: input.title,
       body: input.body,
@@ -62,9 +65,10 @@ function nextAttemptAt(attemptCount: number): Date {
   return new Date(Date.now() + delayMs);
 }
 
-async function deliverToAdmin(
+async function deliverToUser(
   event: Awaited<ReturnType<PrismaClient['notificationOutbox']['findMany']>>[number],
-  adminId: string,
+  userId: string,
+  recipientRole: string,
 ): Promise<void> {
   const response = await fetchWithTimeout(
     `${NOTIFICATION_SERVICE_URL}/internal/notifications`,
@@ -72,13 +76,13 @@ async function deliverToAdmin(
       method: 'POST',
       headers: { ...internalHeaders('course-service', event.traceId || ''), 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        userId: adminId,
-        recipientRole: 'ADMIN',
+        userId,
+        recipientRole,
         type: event.type,
         title: event.title,
         body: event.body,
         metadata: event.metadata,
-        eventId: `${event.eventId}:${adminId}`,
+        eventId: `${event.eventId}:${userId}`,
         sourceService: event.sourceService,
         sourceResourceType: event.sourceResourceType,
         sourceResourceId: event.sourceResourceId,
@@ -92,7 +96,7 @@ async function deliverToAdmin(
 
   const reason = payload?.data && typeof payload.data.reason === 'string' ? payload.data.reason : undefined;
   if (response.status === 403 && (reason === 'RECIPIENT_UNVERIFIED' || reason === 'RECIPIENT_ROLE_NOT_ALLOWED')) {
-    logger.info({ eventId: event.eventId }, 'Skipped Admin notification for an account that is no longer eligible');
+    logger.info({ eventId: event.eventId, recipientRole }, 'Skipped notification for an account that is no longer eligible');
     return;
   }
   throw new NotificationDeliveryError('NOTIFICATION_DELIVERY_REJECTED', response.status);
@@ -122,9 +126,13 @@ async function deliverBatch(prisma: PrismaClient): Promise<void> {
       if (claimed.count !== 1) continue;
 
       try {
-        const adminIds = await fetchInternalAdminIds(event.traceId || undefined);
-        if (adminIds.length === 0) throw new NotificationDeliveryError('NO_ACTIVE_ADMIN_RECIPIENTS');
-        for (const adminId of adminIds) await deliverToAdmin(event, adminId);
+        if (event.recipientUserId) {
+          await deliverToUser(event, event.recipientUserId, event.recipientRole);
+        } else {
+          const adminIds = await fetchInternalAdminIds(event.traceId || undefined);
+          if (adminIds.length === 0) throw new NotificationDeliveryError('NO_ACTIVE_ADMIN_RECIPIENTS');
+          for (const adminId of adminIds) await deliverToUser(event, adminId, 'ADMIN');
+        }
         await prisma.notificationOutbox.update({
           where: { id: event.id },
           data: { status: 'DELIVERED', deliveredAt: new Date(), lastError: null },

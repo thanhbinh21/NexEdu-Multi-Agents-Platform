@@ -190,3 +190,34 @@ export interface CreatorContentLearningAnalyticsDto {
     privateNote: string | null;
   }>;
 }
+
+export interface CreatorQaInboxQuestionDto {
+  id: string;
+  courseId: string;
+  courseVersionId: string | null;
+  lessonId: string | null;
+  courseTitle: string | null;
+  lessonTitle: string | null;
+  title: string;
+  content: string;
+  userName?: string;
+  createdAt: string;
+  isAnswered: boolean;
+  answers: Array<{
+    id: string;
+    content: string;
+    isCreator?: boolean;
+    isInstructor?: boolean;
+    userRole: string;
+    userName?: string;
+    createdAt: string;
+  }>;
+}
+
+export interface CreatorQaInboxDto {
+  courses: Array<{ id: string; title: string }>;
+  counts: { all: number; unanswered: number };
+  questions: CreatorQaInboxQuestionDto[];
+  pinnedQuestion: CreatorQaInboxQuestionDto | null;
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}

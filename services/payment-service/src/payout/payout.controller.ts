@@ -4,7 +4,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { Prisma } from '../generated/prisma/index.js';
+import { Prisma } from '../generated/prisma/index.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { checkCreatorMutationEligibility, fetchUsersByIds } from '../lib/auth-client.js';
 import { enqueueFinanceNotificationOutbox } from '../lib/outbox.js';
@@ -19,7 +19,62 @@ const listPayoutsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   status: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'PAID']).optional(),
   instructorId: z.string().trim().optional(),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+  interval: z.enum(['hour', 'day', 'month']).default('month'),
+}).superRefine((query, context) => {
+  if (Boolean(query.from) !== Boolean(query.to)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Both range boundaries are required.' });
+    return;
+  }
+  if (query.from && query.to && new Date(query.from).getTime() >= new Date(query.to).getTime()) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'The exclusive end must be after the start.' });
+  }
 });
+
+const PAYOUT_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'PAID'] as const;
+
+interface PayoutAnalyticsRow {
+  statusGrouped: number;
+  bucketGrouped: number;
+  status: string | null;
+  bucketKey: string | null;
+  requestCount: string;
+  totalAmount: string;
+  creatorCount: string;
+}
+
+function createPayoutAnalytics(rows: PayoutAnalyticsRow[]) {
+  const statusTotals = Object.fromEntries(PAYOUT_STATUSES.map((status) => [status, { count: 0, amount: 0 }])) as Record<
+    (typeof PAYOUT_STATUSES)[number],
+    { count: number; amount: number }
+  >;
+  const series: Array<{ bucketKey: string; status: (typeof PAYOUT_STATUSES)[number]; count: number; amount: number }> = [];
+  let totalRequests = 0;
+  let totalAmount = 0;
+  let uniqueCreators = 0;
+
+  for (const row of rows) {
+    const count = Number(row.requestCount);
+    const amount = Number(row.totalAmount);
+    if (row.statusGrouped === 1 && row.bucketGrouped === 1) {
+      totalRequests = count;
+      totalAmount = amount;
+      uniqueCreators = Number(row.creatorCount);
+    } else if (row.statusGrouped === 0 && row.bucketGrouped === 1 && row.status && row.status in statusTotals) {
+      statusTotals[row.status as (typeof PAYOUT_STATUSES)[number]] = { count, amount };
+    } else if (row.statusGrouped === 0 && row.bucketGrouped === 0 && row.status && row.bucketKey && row.status in statusTotals) {
+      series.push({
+        bucketKey: row.bucketKey,
+        status: row.status as (typeof PAYOUT_STATUSES)[number],
+        count,
+        amount,
+      });
+    }
+  }
+
+  return { totalRequests, uniqueCreators, totalAmount, statusTotals, series };
+}
 
 const updatePayoutSchema = z.object({
   status: z.enum(['APPROVED', 'REJECTED']),
@@ -380,12 +435,29 @@ export class PayoutController {
     }
 
     try {
-      const { page, limit, status, instructorId } = parsed.data;
-      const where: Record<string, unknown> = {};
+      const { page, limit, status, instructorId, from, to, interval } = parsed.data;
+      const where: Prisma.PayoutWhereInput = {};
       if (status) where.status = status;
       if (instructorId) where.instructorId = instructorId;
+      if (from && to) where.createdAt = { gte: new Date(from), lt: new Date(to) };
 
-      const [items, total] = await Promise.all([
+      const intervalFormats = {
+        hour: 'YYYY-MM-DD"T"HH24',
+        day: 'YYYY-MM-DD',
+        month: 'YYYY-MM',
+      } as const;
+      const sqlFilters: Prisma.Sql[] = [];
+      if (from && to) {
+        // `created_at` is a naive UTC timestamp; convert the ISO boundaries to naive UTC explicitly.
+        sqlFilters.push(Prisma.sql`p.created_at >= (${from}::timestamptz AT TIME ZONE 'UTC')`);
+        sqlFilters.push(Prisma.sql`p.created_at < (${to}::timestamptz AT TIME ZONE 'UTC')`);
+      }
+      if (status) sqlFilters.push(Prisma.sql`p.status::text = ${status}`);
+      if (instructorId) sqlFilters.push(Prisma.sql`p.instructor_id = ${instructorId}`);
+      const sqlWhere = sqlFilters.length > 0 ? Prisma.join(sqlFilters, ' AND ') : Prisma.sql`TRUE`;
+      const bucketFormat = intervalFormats[interval];
+
+      const [items, total, analyticsRows] = await Promise.all([
         this.prisma.payout.findMany({
           where,
           orderBy: { createdAt: 'desc' },
@@ -399,9 +471,38 @@ export class PayoutController {
           },
         }),
         this.prisma.payout.count({ where }),
+        this.prisma.$queryRaw<PayoutAnalyticsRow[]>(Prisma.sql`
+          WITH filtered_payouts AS (
+            SELECT
+              p.status::text AS status,
+              p.amount,
+              p.instructor_id,
+              to_char(
+                date_trunc(
+                  ${interval},
+                  timezone('Asia/Ho_Chi_Minh', p.created_at AT TIME ZONE 'UTC')
+                ),
+                ${bucketFormat}
+              ) AS bucket_key
+            FROM payouts p
+            WHERE ${sqlWhere}
+          )
+          SELECT
+            GROUPING(status)::int AS "statusGrouped",
+            GROUPING(bucket_key)::int AS "bucketGrouped",
+            status AS "status",
+            bucket_key AS "bucketKey",
+            COUNT(*)::text AS "requestCount",
+            COALESCE(SUM(amount), 0)::text AS "totalAmount",
+            COUNT(DISTINCT instructor_id)::text AS "creatorCount"
+          FROM filtered_payouts
+          GROUP BY GROUPING SETS ((status, bucket_key), (status), ())
+          ORDER BY "bucketKey" ASC NULLS FIRST, "status" ASC NULLS FIRST
+        `),
       ]);
 
       const instructorMap = await fetchUsersByIds(items.map((item) => item.instructorId), traceId);
+      const analytics = createPayoutAnalytics(analyticsRows);
 
       type PayoutListItem = Omit<(typeof items)[number], 'amount'> & {
         amount: number;
@@ -412,6 +513,7 @@ export class PayoutController {
       const response: ApiResponse<{
         items: PayoutListItem[];
         pagination: { page: number; limit: number; total: number; totalPages: number };
+        analytics: ReturnType<typeof createPayoutAnalytics>;
       }> = {
         success: true,
         code: 200,
@@ -430,6 +532,7 @@ export class PayoutController {
             };
           }),
           pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+          analytics,
         },
         trace_id: traceId,
       };

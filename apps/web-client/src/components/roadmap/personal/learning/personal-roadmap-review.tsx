@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpen, Eye, EyeOff } from 'lucide-react';
 import type { PersonalRoadmapView, RoadmapItem } from '@lms/types';
 import { Button } from '@/components/ui/button';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { PublicState } from '@/components/shared/public-page';
 import { personalItemHref, personalReviewItems, personalReviewScope, personalSelectedPlacements } from './personal-learning';
 import { orderedRoadmapGroups } from '../../roadmap-group-order';
@@ -19,6 +20,19 @@ export function PersonalRoadmapReview({ view, items, mode, initialNode, onScopeC
   const filtered = topic === 'all' ? rows : rows.filter(row => itemTopics(row.item).includes(topic));
   const currentOnRoute = personalSelectedPlacements(view).some(p => p.id === view.progress.cursorPlacementId);
   const labels = new Map(items.map(item => [item.id, item.title]));
+  const scopeOptions = [
+    { value: 'current', label: 'Từ đầu đến vị trí đã lưu' },
+    { value: 'all', label: 'Toàn bộ tuyến đã chọn' },
+    ...orderedRoadmapGroups(view.document.groups).map(group => ({ value: `stage:${group.id}`, label: group.title, group: 'Theo giai đoạn' })),
+    ...view.document.placements.map(p => ({
+      value: `node:${p.id}`,
+      label: p.ref.kind === 'CANONICAL'
+        ? labels.get(p.ref.itemId) ?? p.context
+        : view.document.privateItems.find(item => item.id === (p.ref.kind === 'PRIVATE' ? p.ref.privateItemId : ''))?.title ?? p.context,
+      group: 'Theo Node',
+    })),
+  ];
+  const topicOptions = [{ value: 'all', label: 'Tất cả chủ đề' }, ...topics.map(tag => ({ value: tag, label: tag }))];
   const questions = (() => {
     const seen = new Set<string>();
     return filtered.flatMap(row => (row.item.content.reviewQuestions ?? []).flatMap(question => {
@@ -35,12 +49,17 @@ export function PersonalRoadmapReview({ view, items, mode, initialNode, onScopeC
         <p className="mt-1 text-sm leading-6 text-muted-foreground">{mode === 'questions' ? 'Tự suy nghĩ trước khi mở đáp án. Câu hỏi giữ nguyên từ Item gốc.' : 'Đọc lại ý chính và ví dụ từ các Item đã publish.'} Tự ôn không lưu lượt tự ôn hay đánh giá năng lực; tiến độ học không tự thay đổi.</p>
       </div>
       <div className="grid gap-3.5 sm:grid-cols-2 pt-1">
-        <label className="grid gap-2 text-sm font-semibold text-foreground">Phạm vi ôn tập<select aria-label="Phạm vi ôn tập" value={scopeValue} onChange={event => { setScopeValue(event.target.value); setTopic('all'); onScopeChange?.(event.target.value); }} className="min-h-11 min-w-0 rounded-xl border border-border bg-background px-3 font-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shadow-2xs">
-          <option value="current">Từ đầu đến vị trí đã lưu</option><option value="all">Toàn bộ tuyến đã chọn</option>
-          <optgroup label="Theo giai đoạn">{orderedRoadmapGroups(view.document.groups).map(group => <option key={group.id} value={`stage:${group.id}`}>{group.title}</option>)}</optgroup>
-          <optgroup label="Theo Node">{view.document.placements.map(p => <option key={p.id} value={`node:${p.id}`}>{p.ref.kind === 'CANONICAL' ? labels.get(p.ref.itemId) ?? p.context : view.document.privateItems.find(item => item.id === (p.ref.kind === 'PRIVATE' ? p.ref.privateItemId : ''))?.title ?? p.context}</option>)}</optgroup>
-        </select></label>
-        <label className="grid gap-2 text-sm font-semibold text-foreground">Chủ đề<select aria-label="Chủ đề" value={topic} onChange={event => setTopic(event.target.value)} className="min-h-11 min-w-0 rounded-xl border border-border bg-background px-3 font-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shadow-2xs"><option value="all">Tất cả chủ đề</option>{topics.map(tag => <option key={tag} value={tag}>{tag}</option>)}</select></label>
+        <label className="grid gap-2 text-sm font-semibold text-foreground">Phạm vi ôn tập
+          <SoftSelect
+            aria-label="Phạm vi ôn tập"
+            value={scopeValue}
+            onValueChange={value => { setScopeValue(value); setTopic('all'); onScopeChange?.(value); }}
+            options={scopeOptions}
+          />
+        </label>
+        <label className="grid gap-2 text-sm font-semibold text-foreground">Chủ đề
+          <SoftSelect aria-label="Chủ đề" value={topic} onValueChange={setTopic} options={topicOptions} />
+        </label>
       </div>
       <p className="text-xs leading-5 text-muted-foreground/80">Phạm vi dùng tuyến và vị trí đã lưu, không có nghĩa mọi Node trước đó đã hoàn thành. Mục riêng và Item không còn publish được giữ trong lộ trình nhưng không đưa vào bản ôn tập chuẩn.</p>
     </div>

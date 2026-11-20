@@ -1,46 +1,92 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { CheckCircle2, ChevronLeft, ChevronRight, Clock, DollarSign, Search, Users, Wallet, XCircle } from 'lucide-react';
 import { scheduleTask } from '@/lib/schedule-task';
-import { CheckCircle2, ChevronLeft, ChevronRight, Clock, DollarSign, Search, Wallet, XCircle } from 'lucide-react';
-import { PageHeader } from '@/components/ui/page-header';
-import { MetricCard } from '@/components/ui/metric-card';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
-import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { StatusBadge } from '@/components/ui/status-badge';
-import { toast } from '@/components/ui/toast';
-import {
+  approveManualAdminPayoutAction,
   getAdminPayoutsAction,
   getAdminPayoutTransferDetailsAction,
-  approveManualAdminPayoutAction,
   updateAdminPayoutAction,
+  type AdminPayoutAnalyticsDto,
   type AdminPayoutDto,
+  type AdminPayoutStatus,
   type AdminPayoutTransferDetailsDto,
 } from '@/app/actions/admin';
+import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
+import { AdminTimeSeriesChart, type AdminTimeSeries } from '@/components/admin/AdminTimeSeriesChart';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
+import { Input } from '@/components/ui/input';
+import { MetricCard } from '@/components/ui/metric-card';
+import { PageHeader, SectionHeader } from '@/components/ui/page-header';
+import { SoftSelect } from '@/components/ui/soft-select';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { toast } from '@/components/ui/toast';
+import {
+  getDefaultAdminTimeFilter,
+  parseAdminTimeFilter,
+  resolveAdminTimeRange,
+  serializeAdminTimeFilter,
+  type AdminTimeFilterValue,
+} from '@/lib/admin-time';
 import type { PaginationDto } from '@/app/actions/admin/types';
 
 type PayoutAction = 'PAID' | 'REJECTED';
+type PayoutMeasure = 'count' | 'amount';
+
+const PAYOUT_STATUS_SERIES: Array<AdminTimeSeries & { status: AdminPayoutStatus }> = [
+  { key: 'PENDING', status: 'PENDING', label: 'Chờ duyệt', colorToken: 'warning' },
+  { key: 'APPROVED', status: 'APPROVED', label: 'Đã duyệt, chờ hoàn tất', colorToken: 'info' },
+  { key: 'REJECTED', status: 'REJECTED', label: 'Từ chối', colorToken: 'destructive' },
+  { key: 'PAID', status: 'PAID', label: 'Đã chi trả', colorToken: 'success' },
+];
+
+function formatMoney(value: number): string {
+  return `${value.toLocaleString('vi-VN')} đ`;
+}
+
+function formatChartValue(value: number, measure: PayoutMeasure): string {
+  if (measure === 'count') return value.toLocaleString('vi-VN');
+  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tỷ`;
+  if (value >= 1_000_000) return `${(value / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr`;
+  if (value >= 1_000) return `${(value / 1_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} nghìn`;
+  return `${value.toLocaleString('vi-VN')} đ`;
+}
+
+function formatCreatedAt(value: string): string {
+  return new Intl.DateTimeFormat('vi-VN', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  }).format(new Date(value));
+}
 
 export default function AdminPayoutsPage() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const searchParamsValue = searchParams.toString();
+  const timeFilter = useMemo(
+    () => parseAdminTimeFilter(new URLSearchParams(searchParamsValue)),
+    [searchParamsValue],
+  );
+  const timeRange = useMemo(() => resolveAdminTimeRange(timeFilter), [timeFilter]);
+
   const [items, setItems] = useState<AdminPayoutDto[]>([]);
   const [pagination, setPagination] = useState<PaginationDto | null>(null);
+  const [analytics, setAnalytics] = useState<AdminPayoutAnalyticsDto | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [hasError, setHasError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
   const [instructorFilter, setInstructorFilter] = useState('');
+  const [chartMeasure, setChartMeasure] = useState<PayoutMeasure>('count');
   const [rejectReason, setRejectReason] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -49,44 +95,77 @@ export default function AdminPayoutsPage() {
     nextStatus: PayoutAction | null;
   }>({ isOpen: false, payout: null, nextStatus: null });
   const [bankDetails, setBankDetails] = useState<AdminPayoutTransferDetailsDto | null>(null);
+  const loadVersion = useRef(0);
 
-  async function fetchPayouts() {
+  const updateTimeFilter = useCallback((value: AdminTimeFilterValue) => {
+    const query = serializeAdminTimeFilter(value, searchParamsValue).toString();
+    setPage(1);
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }, [pathname, router, searchParamsValue]);
+
+  const fetchPayouts = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
-    setError('');
-    const result = await getAdminPayoutsAction({
-      page,
-      limit: 10,
-      status: statusFilter || undefined,
-      instructorId: instructorFilter.trim() || undefined,
-    });
-    if (result.success && result.data) {
-      setItems(result.data.items);
-      setPagination(result.data.pagination);
-    } else {
-      setError('Không thể tải danh sách yêu cầu rút tiền. Hãy thử lại.');
+    setHasError(false);
+    try {
+      const result = await getAdminPayoutsAction({
+        page,
+        limit: 10,
+        status: statusFilter || undefined,
+        instructorId: instructorFilter.trim() || undefined,
+        from: timeRange.from,
+        to: timeRange.to,
+        interval: timeRange.interval,
+      });
+      if (version !== loadVersion.current) return;
+      if (result.success && result.data?.analytics) {
+        setItems(result.data.items);
+        setPagination(result.data.pagination);
+        setAnalytics(result.data.analytics);
+      } else {
+        setHasError(true);
+      }
+    } catch {
+      if (version === loadVersion.current) setHasError(true);
+    } finally {
+      if (version === loadVersion.current) setLoading(false);
     }
-    setLoading(false);
-  }
+  }, [page, statusFilter, instructorFilter, timeRange.from, timeRange.interval, timeRange.to]);
 
   useEffect(() => {
-    return scheduleTask(() => void fetchPayouts());
-  }, [page, statusFilter, instructorFilter]);
+    const cancel = scheduleTask(() => void fetchPayouts());
+    return () => {
+      cancel();
+      loadVersion.current += 1;
+    };
+  }, [fetchPayouts, retryCount]);
 
   useEffect(() => {
     const timer = window.setInterval(() => void fetchPayouts(), 30_000);
     return () => window.clearInterval(timer);
-  }, [page, statusFilter, instructorFilter]);
+  }, [fetchPayouts]);
 
   useEffect(() => {
     return scheduleTask(() => setPage(1));
-  }, [statusFilter, instructorFilter]);
+  }, [timeRange.from, timeRange.to]);
 
-  const summary = useMemo(() => {
-    const pending = items.filter((item) => item.status === 'PENDING').length;
-    const approved = items.filter((item) => item.status === 'APPROVED').length;
-    const amount = items.reduce((sum, item) => (item.status === 'PENDING' ? sum + item.amount : sum), 0);
-    return { pending, approved, amount };
-  }, [items]);
+  const analyticsStatusTotals = analytics?.statusTotals;
+  const chartData = useMemo(() => {
+    const valuesByBucket = new Map<string, Map<AdminPayoutStatus, number>>();
+    for (const row of analytics?.series ?? []) {
+      const values = valuesByBucket.get(row.bucketKey) ?? new Map<AdminPayoutStatus, number>();
+      values.set(row.status, chartMeasure === 'count' ? row.count : row.amount);
+      valuesByBucket.set(row.bucketKey, values);
+    }
+
+    return timeRange.buckets.map((bucket) => ({
+      bucketKey: bucket.key,
+      values: Object.fromEntries(PAYOUT_STATUS_SERIES.map((series) => [
+        series.key,
+        valuesByBucket.get(bucket.key)?.get(series.status) ?? 0,
+      ])),
+    }));
+  }, [analytics?.series, chartMeasure, timeRange.buckets]);
 
   function openUpdateConfirm(payout: AdminPayoutDto, nextStatus: PayoutAction) {
     if (nextStatus === 'REJECTED' && rejectReason.trim().length < 10) {
@@ -124,11 +203,11 @@ export default function AdminPayoutsPage() {
         return false;
       }
 
-      const successTitle =
-        confirmDialog.nextStatus === 'REJECTED'
-          ? 'Đã từ chối yêu cầu rút tiền'
-          : 'Đã hoàn tất chi trả';
-      toast('success', successTitle, 'Creator sẽ nhận được thông báo.');
+      toast(
+        'success',
+        confirmDialog.nextStatus === 'REJECTED' ? 'Đã từ chối yêu cầu rút tiền' : 'Đã hoàn tất chi trả',
+        'Creator sẽ nhận được thông báo.',
+      );
       setRejectReason('');
       await fetchPayouts();
       return true;
@@ -140,169 +219,259 @@ export default function AdminPayoutsPage() {
     }
   }
 
-  const formatMoney = (value: number) => `${value.toLocaleString('vi-VN')} đ`;
-  const dialogTitle =
-    confirmDialog.nextStatus === 'REJECTED'
-      ? 'Từ chối yêu cầu rút tiền'
-      : 'Duyệt và hoàn tất chi trả';
+  const dialogTitle = confirmDialog.nextStatus === 'REJECTED'
+    ? 'Từ chối yêu cầu rút tiền'
+    : 'Duyệt và hoàn tất chi trả';
+  const chartTitle = chartMeasure === 'count' ? 'Yêu cầu theo trạng thái' : 'Giá trị yêu cầu theo trạng thái';
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         eyebrow="Tài chính"
         title="Quản lý rút tiền"
-        description="Xem thông tin ngân hàng, chuyển khoản bên ngoài và duyệt để hoàn tất yêu cầu rút tiền."
+        description="Theo dõi yêu cầu theo ngày tạo và trạng thái hiện tại; thông tin ngân hàng chỉ hiển thị khi cần xử lý."
         variant="workspace"
+        className="py-2 md:py-3"
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard
-          label="Đang chờ duyệt"
-          value={loading ? '...' : String(summary.pending)}
-          hint="Trong trang hiện tại"
-          icon={<Clock className="size-5" />}
-          tone={summary.pending > 0 ? 'warning' : 'default'}
-        />
-        <MetricCard
-          label="Chờ hoàn tất"
-          value={loading ? '...' : String(summary.approved)}
-          hint="Yêu cầu đã duyệt trước đây"
-          icon={<CheckCircle2 className="size-5" />}
-          tone="primary"
-        />
-        <MetricCard
-          label="Số tiền chờ duyệt"
-          value={loading ? '...' : formatMoney(summary.amount)}
-          hint="Yêu cầu đang chờ xử lý trên trang hiện tại"
-          icon={<DollarSign className="size-5" />}
-          tone="default"
-        />
-        <MetricCard
-          label="Tổng kết quả"
-          value={pagination?.total ?? items.length}
-          hint="Theo bộ lọc hiện tại"
-          icon={<Wallet className="size-5" />}
-          tone="default"
-        />
-      </div>
+      <AdminTimeFilter
+        value={timeFilter}
+        onApply={updateTimeFilter}
+        onReset={() => updateTimeFilter(getDefaultAdminTimeFilter())}
+        disabled={loading}
+      />
 
-      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
-
-      <Card className="glass-panel rounded-2xl border-white/70">
-        <CardHeader className="border-b border-white/50 pb-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <CardTitle className="text-base font-bold text-foreground">Danh sách yêu cầu rút tiền</CardTitle>
-              <CardDescription className="text-xs text-muted-foreground">Xem tài khoản nhận tiền và chỉ duyệt sau khi đã chuyển khoản.</CardDescription>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input placeholder="Lọc theo mã Creator" className="h-10 rounded-xl pl-9" value={instructorFilter} onChange={(event) => setInstructorFilter(event.target.value)} />
-              </div>
-              <Select
-                aria-label="Lọc theo trạng thái"
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                options={[
-                  { label: 'Tất cả trạng thái', value: '' },
-                  { label: 'Chờ xử lý', value: 'PENDING' },
-                  { label: 'Đã duyệt', value: 'APPROVED' },
-                  { label: 'Từ chối', value: 'REJECTED' },
-                  { label: 'Đã chi trả', value: 'PAID' },
-                ]}
-              />
-              <Input placeholder="Lý do từ chối yêu cầu" className="h-10 rounded-xl" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} />
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="pt-5">
-          {loading ? (
-            <LoadingState title="Đang tải yêu cầu rút tiền..." />
-          ) : items.length === 0 ? (
-            <EmptyState
-              icon={Wallet}
-              title="Không có yêu cầu rút tiền"
-              description="Không tìm thấy yêu cầu rút tiền phù hợp với bộ lọc hiện tại."
+      {hasError ? (
+        <ErrorState
+          title="Chưa thể tải yêu cầu rút tiền"
+          description="Hãy thử tải lại. Nếu tình trạng tiếp diễn, vui lòng quay lại sau."
+          onRetry={() => setRetryCount((count) => count + 1)}
+        />
+      ) : (
+        <>
+          <section aria-label="Tóm tắt yêu cầu rút tiền" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <MetricCard
+              label="Yêu cầu trong kỳ"
+              value={(analytics?.totalRequests ?? 0).toLocaleString('vi-VN')}
+              hint="Theo ngày tạo, gồm mọi trạng thái hiện tại"
+              icon={<Wallet className="size-5" />}
+              tone="default"
+              loading={loading}
             />
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-white/70">
-              <Table>
-                <TableHeader>
-                  <TableRow className="border-b border-white/50 hover:bg-transparent">
-                    <TableHead className="font-bold text-muted-foreground">Creator</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Số tiền</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Tài khoản</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Xử lý</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Ngày tạo</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.map((payout) => (
-                    <TableRow key={payout.id} className="border-b border-white/40 hover:bg-white/50">
-                      <TableCell className="align-top">
-                        <div className="space-y-0.5">
-                          <p className="font-bold text-foreground">{payout.instructorName || payout.instructorId}</p>
-                          <p className="text-xs text-muted-foreground">{payout.instructorEmail || payout.instructorId}</p>
-                        </div>
-                      </TableCell>
-                      <TableCell className="align-top font-bold text-foreground">{formatMoney(payout.amount)}</TableCell>
-                      <TableCell className="align-top font-mono text-xs text-muted-foreground">{payout.bankAccountMasked}</TableCell>
-                      <TableCell className="align-top"><StatusBadge status={payout.status} size="sm" /></TableCell>
-                      <TableCell className="align-top">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {['PENDING', 'APPROVED'].includes(payout.status) && (
-                            <>
-                              <Button size="sm" variant="outline" className="rounded-xl text-xs font-semibold" disabled={actionLoading} onClick={() => void openBankDetails(payout)}>
-                                Xem thông tin ngân hàng
-                              </Button>
-                              <Button size="sm" className="rounded-xl gap-1 text-xs font-bold shadow-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'PAID')}>
-                                <CheckCircle2 className="size-3.5" />
-                                {payout.status === 'APPROVED' ? 'Duyệt hoàn tất' : 'Duyệt'}
-                              </Button>
-                            </>
-                          )}
-                          {payout.status === 'PENDING' && (
-                            <Button size="sm" variant="destructive" className="rounded-xl gap-1 text-xs font-bold shadow-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'REJECTED')}>
-                              <XCircle className="size-3.5" />
-                              Từ chối
-                            </Button>
-                          )}
-                          {!['PENDING', 'APPROVED'].includes(payout.status) && (
-                            <span className="text-xs text-muted-foreground">Không còn thao tác</span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="align-top whitespace-nowrap text-xs text-muted-foreground">{new Date(payout.createdAt).toLocaleString('vi-VN')}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
+            <MetricCard
+              label="Creator có yêu cầu"
+              value={(analytics?.uniqueCreators ?? 0).toLocaleString('vi-VN')}
+              hint="Sau khi áp dụng bộ lọc hiện tại"
+              icon={<Users className="size-5" />}
+              tone="info"
+              loading={loading}
+            />
+            <MetricCard
+              label="Giá trị yêu cầu"
+              value={formatMoney(analytics?.totalAmount ?? 0)}
+              hint="Số tiền yêu cầu tạo trong kỳ; không phải tiền đã chi trong kỳ"
+              icon={<DollarSign className="size-5" />}
+              tone="default"
+              loading={loading}
+            />
+            <MetricCard
+              label="Chờ duyệt"
+              value={(analyticsStatusTotals?.PENDING.count ?? 0).toLocaleString('vi-VN')}
+              hint={formatMoney(analyticsStatusTotals?.PENDING.amount ?? 0)}
+              icon={<Clock className="size-5" />}
+              tone={(analyticsStatusTotals?.PENDING.count ?? 0) > 0 ? 'warning' : 'default'}
+              loading={loading}
+            />
+            <MetricCard
+              label="Đã duyệt, chờ hoàn tất"
+              value={(analyticsStatusTotals?.APPROVED.count ?? 0).toLocaleString('vi-VN')}
+              hint={formatMoney(analyticsStatusTotals?.APPROVED.amount ?? 0)}
+              icon={<CheckCircle2 className="size-5" />}
+              tone="primary"
+              loading={loading}
+            />
+          </section>
 
-          {pagination && pagination.totalPages > 1 && (
-            <div className="mt-6 flex items-center justify-between border-t border-white/50 pt-4">
-              <p className="text-xs font-semibold text-muted-foreground">
-                Trang {pagination.page} / {pagination.totalPages} ({pagination.total} kết quả)
-              </p>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" className="rounded-xl text-xs bg-white/70 shadow-xs" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>
-                  <ChevronLeft className="size-4 mr-1" /> Trước
+          <section aria-labelledby="payout-chart-heading" className="space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <SectionHeader
+                id="payout-chart-heading"
+                title="Diễn biến yêu cầu"
+                description="Mỗi cột xếp theo trạng thái hiện tại của yêu cầu được tạo trong khoảng đã chọn. Trạng thái đã chi trả không khẳng định tiền được chuyển trong khoảng này."
+                className="pb-0"
+              />
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Đơn vị biểu đồ yêu cầu rút tiền">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={chartMeasure === 'count' ? 'default' : 'outline'}
+                  aria-pressed={chartMeasure === 'count'}
+                  onClick={() => setChartMeasure('count')}
+                >
+                  Số yêu cầu
                 </Button>
-                <Button variant="outline" size="sm" className="rounded-xl text-xs bg-white/70 shadow-xs" disabled={page >= pagination.totalPages} onClick={() => setPage((current) => current + 1)}>
-                  Sau <ChevronRight className="size-4 ml-1" />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={chartMeasure === 'amount' ? 'default' : 'outline'}
+                  aria-pressed={chartMeasure === 'amount'}
+                  onClick={() => setChartMeasure('amount')}
+                >
+                  Giá trị yêu cầu
                 </Button>
               </div>
             </div>
-          )}
-        </CardContent>
-      </Card>
+
+            {loading ? (
+              <LoadingState compact title="Đang tải biểu đồ yêu cầu rút tiền..." />
+            ) : (
+              <AdminTimeSeriesChart
+                title={chartTitle}
+                buckets={analytics?.totalRequests ? timeRange.buckets : []}
+                series={PAYOUT_STATUS_SERIES}
+                data={chartData}
+                kind="stacked-bar"
+                valueFormatter={(value) => formatChartValue(value, chartMeasure)}
+              />
+            )}
+          </section>
+
+          <Card>
+            <CardHeader className="border-b border-border px-5 py-4">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                <div>
+                  <CardTitle className="text-base font-semibold text-foreground">Danh sách yêu cầu rút tiền</CardTitle>
+                  <CardDescription>Danh sách và tổng hợp cùng bộ lọc ngày tạo, trạng thái và Creator.</CardDescription>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="relative">
+                    <Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      aria-label="Lọc theo mã Creator"
+                      placeholder="Lọc theo mã Creator"
+                      className="h-10 rounded-xl pl-9"
+                      value={instructorFilter}
+                      onChange={(event) => {
+                        setPage(1);
+                        setInstructorFilter(event.target.value);
+                      }}
+                    />
+                  </div>
+                  <SoftSelect
+                    aria-label="Lọc theo trạng thái"
+                    size="sm"
+                    value={statusFilter}
+                    onValueChange={(value) => {
+                      setPage(1);
+                      setStatusFilter(value);
+                    }}
+                    options={[
+                      { label: 'Tất cả trạng thái', value: '' },
+                      { label: 'Chờ xử lý', value: 'PENDING' },
+                      { label: 'Đã duyệt', value: 'APPROVED' },
+                      { label: 'Từ chối', value: 'REJECTED' },
+                      { label: 'Đã chi trả', value: 'PAID' },
+                    ]}
+                  />
+                  <Input
+                    aria-label="Lý do từ chối yêu cầu"
+                    placeholder="Lý do từ chối yêu cầu"
+                    className="h-10 rounded-xl"
+                    value={rejectReason}
+                    onChange={(event) => setRejectReason(event.target.value)}
+                  />
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-5">
+              {loading ? (
+                <LoadingState title="Đang tải yêu cầu rút tiền..." />
+              ) : items.length === 0 ? (
+                <EmptyState
+                  icon={Wallet}
+                  title="Không có yêu cầu rút tiền"
+                  description="Không tìm thấy yêu cầu rút tiền phù hợp với bộ lọc hiện tại."
+                />
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-b border-border hover:bg-transparent">
+                        <TableHead className="font-semibold text-muted-foreground">Creator</TableHead>
+                        <TableHead className="font-semibold text-muted-foreground">Số tiền</TableHead>
+                        <TableHead className="font-semibold text-muted-foreground">Tài khoản</TableHead>
+                        <TableHead className="font-semibold text-muted-foreground">Trạng thái</TableHead>
+                        <TableHead className="font-semibold text-muted-foreground">Xử lý</TableHead>
+                        <TableHead className="font-semibold text-muted-foreground">Ngày tạo</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {items.map((payout) => (
+                        <TableRow key={payout.id} className="border-b border-border hover:bg-muted/30">
+                          <TableCell className="align-top">
+                            <div className="space-y-0.5">
+                              <p className="font-semibold text-foreground">{payout.instructorName || payout.instructorId}</p>
+                              <p className="text-xs text-muted-foreground">{payout.instructorEmail || payout.instructorId}</p>
+                            </div>
+                          </TableCell>
+                          <TableCell className="align-top font-semibold tabular-nums text-foreground">{formatMoney(payout.amount)}</TableCell>
+                          <TableCell className="align-top font-mono text-xs text-muted-foreground">{payout.bankAccountMasked}</TableCell>
+                          <TableCell className="align-top"><StatusBadge status={payout.status} size="sm" /></TableCell>
+                          <TableCell className="align-top">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {['PENDING', 'APPROVED'].includes(payout.status) && (
+                                <>
+                                  <Button size="sm" variant="outline" className="rounded-xl text-xs font-semibold" disabled={actionLoading} onClick={() => void openBankDetails(payout)}>
+                                    Xem thông tin ngân hàng
+                                  </Button>
+                                  <Button size="sm" className="gap-1 rounded-xl text-xs font-bold" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'PAID')}>
+                                    <CheckCircle2 className="size-3.5" />
+                                    {payout.status === 'APPROVED' ? 'Duyệt hoàn tất' : 'Duyệt'}
+                                  </Button>
+                                </>
+                              )}
+                              {payout.status === 'PENDING' && (
+                                <Button size="sm" variant="destructive" className="gap-1 rounded-xl text-xs font-bold" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'REJECTED')}>
+                                  <XCircle className="size-3.5" />
+                                  Từ chối
+                                </Button>
+                              )}
+                              {!['PENDING', 'APPROVED'].includes(payout.status) && (
+                                <span className="text-xs text-muted-foreground">Không còn thao tác</span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="align-top whitespace-nowrap text-xs text-muted-foreground">{formatCreatedAt(payout.createdAt)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+
+              {pagination && pagination.totalPages > 1 && (
+                <div className="mt-6 flex items-center justify-between border-t border-border pt-4">
+                  <p className="text-xs font-semibold text-muted-foreground">
+                    Trang {pagination.page} / {pagination.totalPages} ({pagination.total.toLocaleString('vi-VN')} kết quả)
+                  </p>
+                  <div className="flex gap-2">
+                    <Button variant="outline" size="sm" className="rounded-xl text-xs" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>
+                      <ChevronLeft className="mr-1 size-4" /> Trước
+                    </Button>
+                    <Button variant="outline" size="sm" className="rounded-xl text-xs" disabled={page >= pagination.totalPages} onClick={() => setPage((current) => current + 1)}>
+                      Sau <ChevronRight className="ml-1 size-4" />
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </>
+      )}
 
       <ConfirmDialog
         isOpen={confirmDialog.isOpen}
-        onClose={() => setConfirmDialog((prev) => ({ ...prev, isOpen: false }))}
+        onClose={() => setConfirmDialog((previous) => ({ ...previous, isOpen: false }))}
         onConfirm={submitUpdate}
         title={dialogTitle}
         message={confirmDialog.nextStatus === 'REJECTED'

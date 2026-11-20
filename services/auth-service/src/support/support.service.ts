@@ -39,14 +39,57 @@ const replySchema = z.object({
   message: z.string().trim().min(2, 'Noi dung phan hoi can it nhat 2 ky tu').max(5000),
 });
 
+const SUPPORT_STATUSES = ['OPEN', 'IN_PROGRESS', 'CLOSED'] as const;
+const SUPPORT_CATEGORIES = ['PAYMENT', 'COURSE', 'ACCOUNT', 'SYSTEM', 'OTHER'] as const;
+
 const adminListSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-  status: z.enum(['OPEN', 'IN_PROGRESS', 'CLOSED']).optional(),
-  category: z.enum(['PAYMENT', 'COURSE', 'ACCOUNT', 'SYSTEM', 'OTHER']).optional(),
+  status: z.enum(SUPPORT_STATUSES).optional(),
+  category: z.enum(SUPPORT_CATEGORIES).optional(),
   role: z.enum(['LEARNER', 'CREATOR']).optional(),
   search: z.string().trim().optional(),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+  interval: z.enum(['hour', 'day', 'month']).optional(),
+}).superRefine((query, context) => {
+  const hasFrom = Boolean(query.from);
+  const hasTo = Boolean(query.to);
+  const hasInterval = Boolean(query.interval);
+
+  if (hasFrom !== hasTo || hasFrom !== hasInterval) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Khoảng thời gian cần có đủ mốc bắt đầu, kết thúc và nhịp thống kê.',
+    });
+    return;
+  }
+
+  if (query.from && query.to && Date.parse(query.from) >= Date.parse(query.to)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Mốc bắt đầu phải sớm hơn mốc kết thúc.',
+    });
+  }
 });
+
+type SupportTicketStatus = typeof SUPPORT_STATUSES[number];
+type SupportTicketCategory = typeof SUPPORT_CATEGORIES[number];
+
+interface SupportTicketAggregateRow {
+  bucketStart: Date | string;
+  status: SupportTicketStatus;
+  category: SupportTicketCategory;
+  count: number | bigint;
+}
+
+function escapeLikeValue(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+function escapeLikePattern(value: string): string {
+  return `%${escapeLikeValue(value)}%`;
+}
 
 function enrichTicket(ticket: any, userMap: Map<string, { id: string; name: string | null; email: string; role: string }>) {
   const owner = userMap.get(ticket.userId) || null;
@@ -153,10 +196,11 @@ export class SupportService {
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Query khong hop le', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    const { page, limit, status, category, role, search } = parsed.data;
+    const { page, limit, status, category, role, search, from, to, interval } = parsed.data;
     const where: Record<string, any> = {};
     if (status) where.status = status;
     if (category) where.category = category;
+    if (from && to) where.createdAt = { gte: new Date(from), lt: new Date(to) };
     if (role) {
       const requesters = await this.prisma.user.findMany({
         where: { role: role === 'LEARNER' ? { in: ['LEARNER', 'STUDENT'] } : role },
@@ -165,21 +209,101 @@ export class SupportService {
       where.userId = { in: requesters.map((requester: { id: string }) => requester.id) };
     }
     if (search) {
+      const escapedSearch = escapeLikeValue(search);
       where.OR = [
-        { subject: { contains: search, mode: 'insensitive' } },
-        { description: { contains: search, mode: 'insensitive' } },
+        { subject: { contains: escapedSearch, mode: 'insensitive' } },
+        { description: { contains: escapedSearch, mode: 'insensitive' } },
       ];
     }
-    const [tickets, total] = await Promise.all([
+    const searchPattern = search ? escapeLikePattern(search) : null;
+    const aggregatePromise = from && to && interval
+      ? this.prisma.$queryRaw<SupportTicketAggregateRow[]>`
+          SELECT
+            GREATEST(
+              date_trunc(
+                ${interval},
+                ((ticket.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Ho_Chi_Minh')
+              ) AT TIME ZONE 'Asia/Ho_Chi_Minh',
+              ${from}::timestamptz
+            ) AS "bucketStart",
+            ticket.status::text AS status,
+            ticket.category::text AS category,
+            COUNT(*)::int AS count
+          FROM support_tickets AS ticket
+          WHERE ticket.created_at >= (${from}::timestamptz AT TIME ZONE 'UTC')
+            AND ticket.created_at < (${to}::timestamptz AT TIME ZONE 'UTC')
+            AND (${status ?? null}::text IS NULL OR ticket.status::text = ${status ?? null}::text)
+            AND (${category ?? null}::text IS NULL OR ticket.category::text = ${category ?? null}::text)
+            AND (
+              ${role ?? null}::text IS NULL
+              OR EXISTS (
+                SELECT 1
+                FROM users AS requester
+                WHERE requester.id = ticket.user_id
+                  AND (
+                    (${role ?? null}::text = 'LEARNER' AND requester.role::text IN ('LEARNER', 'STUDENT'))
+                    OR (${role ?? null}::text = 'CREATOR' AND requester.role::text = 'CREATOR')
+                  )
+              )
+            )
+            AND (
+              ${searchPattern}::text IS NULL
+              OR ticket.subject ILIKE ${searchPattern} ESCAPE CHR(92)
+              OR ticket.description ILIKE ${searchPattern} ESCAPE CHR(92)
+            )
+          GROUP BY 1, 2, 3
+          ORDER BY 1, 2, 3
+        `
+      : Promise.resolve([] as SupportTicketAggregateRow[]);
+
+    const [tickets, total, aggregateRows] = await Promise.all([
       this.prisma.supportTicket.findMany({ where, skip: (page - 1) * limit, take: limit, orderBy: { createdAt: 'desc' }, select: SUPPORT_TICKET_SELECT }),
       this.prisma.supportTicket.count({ where }),
+      aggregatePromise,
     ]);
     const items = await this.enrichTickets(tickets);
+    let analytics: {
+      summary: {
+        total: number;
+        byStatus: Record<SupportTicketStatus, number>;
+        byCategory: Record<SupportTicketCategory, number>;
+      };
+      timeSeries: Array<{ bucketStart: string; status: SupportTicketStatus; count: number }>;
+    } | undefined;
+
+    if (from && to && interval) {
+      const byStatus = Object.fromEntries(SUPPORT_STATUSES.map((value) => [value, 0])) as Record<SupportTicketStatus, number>;
+      const byCategory = Object.fromEntries(SUPPORT_CATEGORIES.map((value) => [value, 0])) as Record<SupportTicketCategory, number>;
+      const seriesCounts = new Map<string, { bucketStart: string; status: SupportTicketStatus; count: number }>();
+
+      for (const row of aggregateRows) {
+        const count = Number(row.count);
+        if (!Number.isFinite(count) || count <= 0) continue;
+        if (row.status in byStatus) byStatus[row.status] += count;
+        if (row.category in byCategory) byCategory[row.category] += count;
+
+        const bucketStart = new Date(row.bucketStart).toISOString();
+        const seriesKey = `${bucketStart}:${row.status}`;
+        const current = seriesCounts.get(seriesKey);
+        if (current) current.count += count;
+        else seriesCounts.set(seriesKey, { bucketStart, status: row.status, count });
+      }
+
+      analytics = {
+        summary: { total, byStatus, byCategory },
+        timeSeries: [...seriesCounts.values()],
+      };
+    }
+
     return {
       success: true,
       code: 200,
       message: 'Support tickets fetched',
-      data: { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } },
+      data: {
+        items,
+        pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+        ...(analytics ? { analytics } : {}),
+      },
       trace_id: traceId,
     } as ApiResponse<any>;
   }

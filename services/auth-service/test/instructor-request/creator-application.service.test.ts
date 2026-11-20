@@ -15,9 +15,13 @@ vi.mock('../../src/lib/audit', () => ({ writeAuditLog: mocks.writeAuditLog }));
 function prismaMock() {
   const prisma: any = {
     user: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
-    instructorRequest: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+    instructorRequest: {
+      findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0),
+    },
     creatorCredential: { findUnique: vi.fn() },
     notificationOutbox: { upsert: vi.fn().mockResolvedValue({}) },
+    $queryRaw: vi.fn().mockResolvedValue([]),
   };
   prisma.$transaction = vi.fn(async (work: (client: typeof prisma) => unknown) => work(prisma));
   return prisma;
@@ -32,6 +36,49 @@ describe('Creator application lifecycle', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it('filters the profile list and counts all applications in the requested date range', async () => {
+    const prisma = prismaMock();
+    prisma.instructorRequest.count
+      .mockResolvedValueOnce(3)
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(1);
+    prisma.$queryRaw.mockResolvedValue([{ bucketKey: '2026-11-16', status: 'approved', count: 2 }]);
+    const service = instructorRequestService(prisma as any);
+    const range = {
+      from: '2026-11-16T17:00:00.000Z',
+      to: '2026-11-17T17:00:00.000Z',
+      interval: 'day',
+    };
+
+    const stats = await service.getStats(range, 'trace-profile-analytics');
+    const list = await service.list(range, 'trace-profile-list');
+    const dateWhere = { createdAt: { gte: new Date(range.from), lt: new Date(range.to) } };
+
+    expect(stats.data).toEqual({
+      total: 3,
+      pending: 1,
+      approved: 1,
+      rejected: 1,
+      series: [{ bucketKey: '2026-11-16', status: 'approved', count: 2 }],
+    });
+    expect(prisma.instructorRequest.count).toHaveBeenCalledWith({ where: dateWhere });
+    expect(prisma.instructorRequest.count).toHaveBeenCalledWith({ where: { ...dateWhere, status: 'pending' } });
+    expect(prisma.instructorRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: dateWhere }));
+    expect(list.data).toMatchObject({ total: 0, page: 1 });
+  });
+
+  it('rejects partial or invalid profile date ranges before querying', async () => {
+    const prisma = prismaMock();
+    const service = instructorRequestService(prisma as any);
+
+    await expect(service.list({ from: 'not-a-date' }, 'trace-invalid-profile-range'))
+      .rejects.toMatchObject({ status: 400 });
+
+    expect(prisma.instructorRequest.findMany).not.toHaveBeenCalled();
+    expect(prisma.instructorRequest.count).not.toHaveBeenCalled();
   });
 
   it('accepts a knowledge contributor application without a Course proposal', async () => {

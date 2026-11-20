@@ -1,11 +1,19 @@
-import { BadRequestException, Controller, Delete, Get, Header, HttpException, NotFoundException, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, Get, Header, HttpException, NotFoundException, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, InternalGuard, InternalScopes, RoleGuard, Roles } from '@lms/nestjs-common';
-import type { ApiResponse } from '@lms/types';
+import type {
+  ApiResponse,
+  CreatorLearningPathAdminModerationInput,
+  CreatorPathFeedbackReplyInput,
+  CreatorPathFeedbackResolveInput,
+  CreatorPathFeedbackThreadCreateInput,
+  CreatorPathFeedbackStatus,
+} from '@lms/types';
 import { CreatorLearningPathContractError, creatorPathThumbnailInputSchema } from '@lms/types';
 import { z } from 'zod';
 import { ActiveAccountGuard } from '../../../auth/active-account.guard.js';
 import type { Request, Response } from '../../../common/http.js';
 import { CreatorLearningPathService } from '../application/creator-learning-path.service.js';
+import { CreatorPathGovernanceService } from '../application/creator-path-governance.service.js';
 
 function actor(req: Request) {
   const header = req.headers['x-user-id'];
@@ -39,9 +47,40 @@ function commandInput(value: unknown) {
   return { body, commandId: requiredText(body.commandId, 'commandId'), expectedRevision: Number(body.expectedRevision) };
 }
 
+function queryText(req: Request, key: string): string | undefined {
+  const value = req.query[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new BadRequestException('Bộ lọc không hợp lệ.');
+  return value;
+}
+
+function queryInteger(req: Request, key: string): number | undefined {
+  const value = queryText(req, key);
+  if (value === undefined || value.trim() === '') return undefined;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) throw new BadRequestException('Bộ lọc trang không hợp lệ.');
+  return parsed;
+}
+
+function queryDate(req: Request, key: string, exclusiveEnd = false): Date | undefined {
+  const value = queryText(req, key);
+  if (value === undefined || value === '') return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) throw new BadRequestException('Ngày lọc không hợp lệ.');
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) throw new BadRequestException('Ngày lọc không hợp lệ.');
+  if (exclusiveEnd) date.setUTCDate(date.getUTCDate() + 1);
+  return date;
+}
+
+function feedbackStatus(value: string | undefined): CreatorPathFeedbackStatus | undefined {
+  if (value === undefined || value === '') return undefined;
+  if (['WAITING_CREATOR', 'WAITING_ADMIN', 'RESOLVED'].includes(value)) return value as CreatorPathFeedbackStatus;
+  throw new BadRequestException('Bộ lọc trạng thái góp ý không hợp lệ.');
+}
+
 @Controller()
 export class CreatorLearningPathController {
-  constructor(private readonly paths: CreatorLearningPathService) {}
+  constructor(private readonly paths: CreatorLearningPathService, private readonly governance: CreatorPathGovernanceService) {}
 
   @Post('api/creator/learning-paths')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
@@ -73,6 +112,33 @@ export class CreatorLearningPathController {
     return this.run(req, res, () => this.paths.getOwner(actor(req), pathId), 'Đã tải bản nháp lộ trình Creator');
   }
 
+  @Get('api/creator/learning-paths/:pathId/feedback-threads')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('CREATOR')
+  async listCreatorFeedbackThreads(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.governance.listCreatorFeedbackThreads(actor(req), pathId), 'Đã tải góp ý riêng cho lộ trình');
+  }
+
+  @Post('api/creator/learning-paths/:pathId/feedback-threads/:threadId/messages')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('CREATOR')
+  async replyToFeedbackThread(
+    @Param('pathId') pathId: string, @Param('threadId') threadId: string, @Req() req: Request, @Res() res: Response,
+  ): Promise<Response> {
+    const body = bodyObject(req.body);
+    if (body.reportUpdated !== undefined && typeof body.reportUpdated !== 'boolean') throw new BadRequestException('Trạng thái cập nhật báo cáo không hợp lệ.');
+    if (body.updatedPublicRevision !== undefined && (!Number.isSafeInteger(body.updatedPublicRevision) || Number(body.updatedPublicRevision) < 0)) {
+      throw new BadRequestException('Phiên bản cập nhật không hợp lệ.');
+    }
+    const input: CreatorPathFeedbackReplyInput = {
+      commandId: requiredText(body.commandId, 'commandId'),
+      message: requiredText(body.message, 'message'),
+      ...(body.reportUpdated !== undefined ? { reportUpdated: body.reportUpdated as boolean } : {}),
+      ...(body.updatedPublicRevision !== undefined ? { updatedPublicRevision: Number(body.updatedPublicRevision) } : {}),
+    };
+    return this.run(req, res, () => this.governance.replyToFeedbackThread(actor(req), pathId, threadId, input), 'Đã gửi phản hồi riêng');
+  }
+
   @Post('api/creator/learning-paths/:pathId/thumbnail-suggestion')
   @Header('Cache-Control', 'private, no-store')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
@@ -96,8 +162,8 @@ export class CreatorLearningPathController {
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR')
   async submit(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
-    const { commandId, expectedRevision } = commandInput(req.body);
-    return this.run(req, res, () => this.paths.submit(actor(req), pathId, { commandId, expectedRevision }), 'Đã gửi lộ trình để Admin xét duyệt');
+    void pathId;
+    return send(res, actor(req).traceId, 410, null, 'Lộ trình Creator hiện được xuất bản trực tiếp sau khi hoàn tất kiểm tra.');
   }
 
   @Post('api/creator/learning-paths/:pathId/publish')
@@ -107,7 +173,6 @@ export class CreatorLearningPathController {
     const { body, commandId, expectedRevision } = commandInput(req.body);
     const input = {
       commandId, expectedRevision,
-      submissionId: requiredText(body.submissionId, 'submissionId'),
       expectedFingerprint: requiredText(body.expectedFingerprint, 'expectedFingerprint'),
     };
     return this.run(req, res, () => this.paths.publish(actor(req), pathId, input), 'Đã xuất bản lộ trình Creator');
@@ -133,7 +198,52 @@ export class CreatorLearningPathController {
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async listReviewQueue(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    return this.run(req, res, () => this.paths.listReviewQueue(), 'Đã tải hàng đợi duyệt lộ trình Creator');
+    const status = queryText(req, 'status');
+    const allowedStatuses = ['DRAFT', 'SUBMITTED', 'CHANGES_REQUESTED', 'REJECTED', 'APPROVED', 'PUBLISHED', 'ARCHIVED'];
+    if (status && !allowedStatuses.includes(status)) throw new BadRequestException('Bộ lọc trạng thái lộ trình không hợp lệ.');
+    const moderationStatusValue = queryText(req, 'moderationStatus');
+    if (moderationStatusValue && !['VISIBLE', 'HIDDEN'].includes(moderationStatusValue)) throw new BadRequestException('Bộ lọc kiểm duyệt không hợp lệ.');
+    const publishedFrom = queryDate(req, 'publishedFrom');
+    const publishedToExclusive = queryDate(req, 'publishedTo', true);
+    if (publishedFrom && publishedToExclusive && publishedFrom >= publishedToExclusive) throw new BadRequestException('Khoảng ngày xuất bản không hợp lệ.');
+    return this.run(req, res, () => this.governance.listAdminPaths(actor(req), {
+      page: queryInteger(req, 'page'), limit: queryInteger(req, 'limit'), status,
+      moderationStatus: moderationStatusValue as 'VISIBLE' | 'HIDDEN' | undefined,
+      feedbackStatus: feedbackStatus(queryText(req, 'feedbackStatus')),
+      search: queryText(req, 'search'), publishedFrom, publishedToExclusive,
+    }, actor(req).traceId), 'Đã tải danh sách lộ trình Creator');
+  }
+
+  @Get('api/admin/creator-learning-paths/:pathId')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async getAdminPathDetail(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.governance.getAdminPathDetail(actor(req), pathId, actor(req).traceId), 'Đã tải thông tin lộ trình Creator');
+  }
+
+  @Patch('api/admin/creator-learning-paths/:pathId/moderation')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async moderatePath(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const body = bodyObject(req.body);
+    if (!Number.isSafeInteger(body.expectedModerationVersion) || Number(body.expectedModerationVersion) < 0) {
+      throw new BadRequestException('Phiên bản kiểm duyệt không hợp lệ.');
+    }
+    if (body.action !== 'HIDE' && body.action !== 'UNHIDE') throw new BadRequestException('Thao tác kiểm duyệt không hợp lệ.');
+    const input: CreatorLearningPathAdminModerationInput = {
+      commandId: requiredText(body.commandId, 'commandId'),
+      expectedModerationVersion: Number(body.expectedModerationVersion),
+      action: body.action,
+      reason: requiredText(body.reason, 'reason'),
+    };
+    return this.run(req, res, () => this.governance.moderatePath(actor(req), pathId, input), 'Đã cập nhật trạng thái kiểm duyệt lộ trình');
+  }
+
+  @Get('api/admin/creator-learning-paths/:pathId/moderation-history')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async getModerationHistory(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.governance.getModerationHistory(actor(req), pathId), 'Đã tải lịch sử kiểm duyệt lộ trình');
   }
 
   @Get('api/admin/creator-learning-paths/submissions/:submissionId')
@@ -143,20 +253,67 @@ export class CreatorLearningPathController {
     return this.run(req, res, () => this.paths.getReviewSubmission(submissionId), 'Đã tải bản gửi xét duyệt');
   }
 
+  @Post('api/admin/creator-learning-paths/:pathId/feedback-threads')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async createAdminFeedbackThread(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const body = bodyObject(req.body);
+    if (!Number.isSafeInteger(body.expectedPublicRevision) || Number(body.expectedPublicRevision) < 0) {
+      throw new BadRequestException('Phiên bản công khai không hợp lệ.');
+    }
+    const input: CreatorPathFeedbackThreadCreateInput = {
+      commandId: requiredText(body.commandId, 'commandId'),
+      expectedPublicRevision: Number(body.expectedPublicRevision),
+      subject: requiredText(body.subject, 'subject'),
+      message: requiredText(body.message, 'message'),
+    };
+    return this.run(req, res, () => this.governance.createFeedbackThread(actor(req), pathId, input), 'Đã gửi góp ý riêng cho Creator', 201);
+  }
+
+  @Get('api/admin/creator-path-feedback-threads')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async listAdminFeedbackThreads(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.governance.listAdminFeedbackThreads(actor(req), {
+      page: queryInteger(req, 'page'), limit: queryInteger(req, 'limit'),
+      status: feedbackStatus(queryText(req, 'status')), search: queryText(req, 'search'),
+    }), 'Đã tải danh sách trao đổi riêng');
+  }
+
+  @Get('api/admin/creator-path-feedback-threads/:threadId')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async getAdminFeedbackThread(@Param('threadId') threadId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.governance.getAdminFeedbackThread(actor(req), threadId), 'Đã tải trao đổi riêng');
+  }
+
+  @Post('api/admin/creator-path-feedback-threads/:threadId/messages')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async replyToAdminFeedbackThread(@Param('threadId') threadId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const body = bodyObject(req.body);
+    const input: CreatorPathFeedbackReplyInput = {
+      commandId: requiredText(body.commandId, 'commandId'), message: requiredText(body.message, 'message'),
+    };
+    return this.run(req, res, () => this.governance.replyToAdminFeedbackThread(actor(req), threadId, input), 'Đã gửi phản hồi trong trao đổi riêng');
+  }
+
+  @Patch('api/admin/creator-path-feedback-threads/:threadId/status')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async resolveAdminFeedbackThread(@Param('threadId') threadId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const body = bodyObject(req.body);
+    if (body.status !== 'RESOLVED') throw new BadRequestException('Trạng thái trao đổi không hợp lệ.');
+    const input: CreatorPathFeedbackResolveInput = { commandId: requiredText(body.commandId, 'commandId'), status: 'RESOLVED' };
+    return this.run(req, res, () => this.governance.resolveFeedbackThread(actor(req), threadId, input), 'Đã hoàn tất trao đổi riêng');
+  }
+
   @Post('api/admin/creator-learning-paths/:pathId/review')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async review(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
-    const { body, commandId, expectedRevision } = commandInput(req.body);
-    if (!['APPROVE', 'REQUEST_CHANGES', 'REJECT'].includes(String(body.decision))) throw new BadRequestException('decision is invalid');
-    const input = {
-      commandId, expectedRevision,
-      submissionId: requiredText(body.submissionId, 'submissionId'),
-      expectedFingerprint: requiredText(body.expectedFingerprint, 'expectedFingerprint'),
-      decision: body.decision as 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT',
-      reason: requiredText(body.reason, 'reason'),
-    };
-    return this.run(req, res, () => this.paths.review(actor(req), pathId, input), 'Đã lưu kết quả xét duyệt');
+    void pathId;
+    return send(res, actor(req).traceId, 410, null, 'Lộ trình Creator đã chuyển sang tự xuất bản; yêu cầu xét duyệt cũ chỉ được lưu để tra cứu.');
   }
 
   @Get('api/creator-learning-paths')

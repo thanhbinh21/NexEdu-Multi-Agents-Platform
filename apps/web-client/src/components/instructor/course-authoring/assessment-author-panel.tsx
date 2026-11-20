@@ -14,6 +14,7 @@ import {
   type AssessmentItemInput,
 } from '@/app/actions/assessment';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 
 const emptyItem = (index: number): AssessmentItemInput => ({
   itemKey: `Q${index + 1}`,
@@ -245,7 +246,7 @@ export function AssessmentAuthorPanel({
       </div>
       {availableDraftVersions.length > 1 && (
         <label className="block text-sm font-semibold">Bản nháp đã lưu
-          <select
+          <Select
             className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-normal"
             value={assessmentId ?? ''}
             onChange={(event) => {
@@ -254,7 +255,7 @@ export function AssessmentAuthorPanel({
             }}
           >
             {availableDraftVersions.map(({ draft, version }) => <option key={version.id} value={draft.id}>{version.title}</option>)}
-          </select>
+          </Select>
         </label>
       )}
       <label className="block text-sm font-semibold">Tên bài đánh giá

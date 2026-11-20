@@ -3,6 +3,7 @@
 import { Button } from '@/components/ui/button';
 import { useId, useState, type ReactNode } from 'react';
 import type { RoadmapDataset } from '@lms/types';
+import { Select } from '@/components/ui/select';
 
 type FieldProps = {
   name: string;
@@ -193,10 +194,10 @@ function SearchableReferenceSelect({ label, value, options, onChange, disabled =
   return <div className="grid min-w-0 gap-1.5 text-sm font-medium">
     <label htmlFor={`${id}-search`}>{label}</label>
     <input id={`${id}-search`} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={`Tìm trong ${label.toLocaleLowerCase()}…`} className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-    <select aria-label={label} disabled={disabled || options.length === 0} className="h-10 w-full rounded-lg border border-input bg-background px-3 font-normal disabled:opacity-60" value={value} onChange={event => onChange(event.target.value)}>
+    <Select aria-label={label} disabled={disabled || options.length === 0} className="h-10 w-full rounded-lg border border-input bg-background px-3 font-normal disabled:opacity-60" value={value} onChange={event => onChange(event.target.value)}>
       <option value="">Chọn {label.toLocaleLowerCase()}</option>
       {filtered.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
+    </Select>
     <span role="status" className="text-xs font-normal text-muted-foreground">{filtered.length} / {options.length} lựa chọn phù hợp.</span>
   </div>;
 }
@@ -336,7 +337,7 @@ function Field({ name, value, path, dataset, onChange, depth = 0, readOnlyId, fo
         ...(value && !(choices ?? []).some(option => option.value === value) ? [{ value, label: `${value} · ID không còn trong dataset` }] : []),
       ];
       if (name === 'sourceId' || name === 'resourceId') return <SearchableReferenceSelect label={label} value={value} options={options} onChange={onChange as (value: string) => void} />;
-      return <label className="grid gap-1.5 text-sm font-medium"><span>{label}</span><select disabled={options.length === 0} className="h-10 w-full rounded-lg border border-input bg-background px-3 font-normal disabled:opacity-60" value={value} onChange={event => onChange(event.target.value)}><option value="">Chọn {label.toLocaleLowerCase()}</option>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select><span className="text-xs font-normal text-muted-foreground">{options.length ? 'ID được giới hạn trong các lựa chọn hiện có; validator kiểm tra liên kết trước khi lưu.' : 'Chưa có bản ghi tham chiếu để chọn.'}</span></label>;
+      return <label className="grid gap-1.5 text-sm font-medium"><span>{label}</span><Select disabled={options.length === 0} className="h-10 w-full rounded-lg border border-input bg-background px-3 font-normal disabled:opacity-60" value={value} onChange={event => onChange(event.target.value)}><option value="">Chọn {label.toLocaleLowerCase()}</option>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select><span className="text-xs font-normal text-muted-foreground">{options.length ? 'ID được giới hạn trong các lựa chọn hiện có; validator kiểm tra liên kết trước khi lưu.' : 'Chưa có bản ghi tham chiếu để chọn.'}</span></label>;
     }
   }
   const longText = typeof value === 'string' && (value.length > 120 || ['description', 'explanation', 'instructions', 'supports', 'reason', 'useBasis', 'context', 'scope', 'summary', 'answer', 'prompt', 'rationale'].includes(name));

@@ -525,7 +525,7 @@ export default function AdminSystemEventsPage() {
       </Card>
 
       {payloadModal.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={() => setPayloadModal({ isOpen: false, event: null })}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/15 backdrop-blur-none" onClick={() => setPayloadModal({ isOpen: false, event: null })}>
           <div className="mx-4 max-h-[80vh] w-full max-w-2xl overflow-hidden rounded-2xl border border-white/60 bg-white shadow-xl" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between border-b px-6 py-4">
               <h3 className="text-lg font-bold">Chi tiết sự kiện</h3>

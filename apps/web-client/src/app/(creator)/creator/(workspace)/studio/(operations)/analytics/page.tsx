@@ -27,6 +27,10 @@ function formatVND(value: number) {
   return `${Math.round(value).toLocaleString('vi-VN')} đ`;
 }
 
+function formatCompactVND(value: number) {
+  return new Intl.NumberFormat('vi-VN', { notation: 'compact', maximumFractionDigits: 1 }).format(value) + ' đ';
+}
+
 function formatFeeRate(value: number) {
   return `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(value * 100)}%`;
 }
@@ -62,18 +66,19 @@ function SimpleBarChart({ data, maxValue }: { data: ChartBar[]; maxValue: number
   }
 
   return (
-    <div className="flex h-44 items-end gap-3">
+    <div className="flex min-h-56 items-end gap-2 sm:gap-3">
       {data.map((bar) => {
         const heightPct = maxValue > 0 ? Math.max((bar.value / maxValue) * 100, bar.value > 0 ? 8 : 0) : 0;
         const isHighest = bar.value === maxValue && bar.value > 0;
         return (
-          <div key={bar.label} className="group relative flex min-w-0 flex-1 flex-col items-center gap-1">
-            <div className="flex h-36 w-full items-end">
+          <div key={bar.label} role="img" aria-label={`${bar.label}: ${formatVND(bar.value)}`} className="group relative flex min-w-0 flex-1 flex-col items-center gap-1">
+            <div className="flex h-44 w-full flex-col items-center justify-end">
+              <span className="mb-1 text-center text-[10px] font-semibold tabular-nums text-muted-foreground sm:text-xs">{formatCompactVND(bar.value)}</span>
               <div
                 className={`w-full rounded-t-md transition-all ${isHighest ? 'bg-amber-400' : 'bg-primary/70 hover:bg-primary'}`}
-                style={{ height: `${heightPct}%`, minHeight: bar.value > 0 ? '4px' : '0' }}
+                style={{ height: `${heightPct}%`, minHeight: bar.value > 0 ? '4px' : '0', maxHeight: '90%' }}
               />
-              <div className="absolute -top-6 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-white opacity-0 transition-opacity group-hover:opacity-100">
+              <div className="absolute bottom-12 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-white opacity-0 transition-opacity group-hover:opacity-100">
                 {formatVND(bar.value)}
               </div>
             </div>
@@ -214,6 +219,30 @@ export default function InstructorAnalyticsPage() {
         </div>
       )}
 
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
+          <CardTitle className="text-base font-bold text-foreground">Doanh thu 6 tháng gần nhất</CardTitle>
+          <CardDescription className="text-xs text-muted-foreground">
+            {earnings === null
+              ? 'Không tải được earning. Hãy tải lại trang để thử lại.'
+              : netEarnings.length > 0
+                ? `Dựa trên ${netEarnings.length} earning sau phí. Các earning được đánh dấu hoàn tiền không tính vào biểu đồ.`
+                : earnings.length > 0
+                  ? 'Các earning hiện có đã được đánh dấu hoàn tiền nên không tính vào biểu đồ.'
+                  : 'Chưa có earning nào. Khi học viên thanh toán khóa học, dữ liệu sẽ xuất hiện tại đây.'}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-5">
+          {loading ? (
+            <LoadingState title="Đang tải biểu đồ doanh thu..." />
+          ) : earnings === null ? (
+            <p role="status" className="flex min-h-44 items-center justify-center text-center text-sm text-muted-foreground">Không tải được biểu đồ doanh thu. Hãy tải lại dữ liệu để thử lại.</p>
+          ) : (
+            <SimpleBarChart data={chartData} maxValue={maxValue} />
+          )}
+        </CardContent>
+      </Card>
+
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <MetricCard
           label="Doanh số"
@@ -326,28 +355,6 @@ export default function InstructorAnalyticsPage() {
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-[1.4fr_0.9fr]">
-        <Card className="glass-panel rounded-2xl border-white/70">
-          <CardHeader className="border-b border-white/50 pb-4">
-            <CardTitle className="text-base font-bold text-foreground">Doanh thu 6 tháng gần nhất</CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
-              {earnings === null
-                ? 'Không tải được earning. Hãy tải lại trang để thử lại.'
-                : netEarnings.length > 0
-                  ? `Dựa trên ${netEarnings.length} earning sau phí. Các earning được đánh dấu hoàn tiền không tính vào biểu đồ.`
-                  : earnings.length > 0
-                    ? 'Các earning hiện có đã được đánh dấu hoàn tiền nên không tính vào biểu đồ.'
-                    : 'Chưa có earning nào. Khi học viên thanh toán khóa học, dữ liệu sẽ xuất hiện tại đây.'}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="pt-5">
-            {loading ? (
-              <LoadingState title="Đang tải biểu đồ doanh thu..." />
-            ) : (
-              <SimpleBarChart data={chartData} maxValue={maxValue} />
-            )}
-          </CardContent>
-        </Card>
-
         <Card className="glass-panel rounded-2xl border-white/70">
           <CardHeader className="border-b border-white/50 pb-4">
               <CardTitle className="text-base font-bold text-foreground">Thu nhập theo khóa học</CardTitle>

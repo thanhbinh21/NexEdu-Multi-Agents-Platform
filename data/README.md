@@ -8,6 +8,7 @@ Tài liệu hướng dẫn cấu trúc tổ chức và lưu trữ dữ liệu n�
 |---|---|---|---|
 | **Canonical Source Data** | `data/canonical/` | Dữ liệu biên soạn cho importer/tooling (Roadmaps, Items, Relations, Resources, Sources, Coverage); runtime draft/publication vẫn do Course PostgreSQL sở hữu | Authoritative authored input |
 | **Generated Artifacts** | `data/generated/` | Một corpus biên dịch duy nhất (`CANONICAL-CORPUS.json`), không fallback sang task snapshots | Build output (Read-only) |
+| **Demo Data** | [`data/demo/`](demo/README.md) | Creator có nội dung và Creator trống, hồ sơ, Content, lộ trình, ảnh và kịch bản đơn hàng mô phỏng | Portable development demo |
 | **Test Fixtures** | `data/fixtures/`, `scripts/fixtures/` | Dữ liệu kiểm thử, synthetic benchmark corpora, checkpoint seed state | Testing & Verification |
 | **Documentation & Evidence** | `data/README.md`, `docs/evidence/` | Kiến trúc dữ liệu và bằng chứng theo ngày; không import research/evaluation JSON thành dataset | Documentation & Evidence |
 
@@ -65,6 +66,8 @@ Các shim re-export cũ tại `scripts/roadmap-centric/` đã được bỏ sau 
 ---
 
 ## 5. Lệnh kiểm chứng và vận hành
+
+Bộ dữ liệu trình diễn nằm tại [`data/demo/creator-catalog.json`](demo/creator-catalog.json). Xem [hướng dẫn và tài khoản demo](demo/README.md); chạy `pnpm seed:demo -- --dry-run` để kiểm tra hoặc `pnpm seed:demo -- --apply` để seed trên development. Mật khẩu được đọc từ `.env` local, không lưu trong JSON.
 
 ```bash
 # Kiểm chứng toàn diện bất biến dữ liệu và SHA-256 hash
