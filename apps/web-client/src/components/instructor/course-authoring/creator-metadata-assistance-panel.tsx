@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import {
   applyCreatorMetadataProposalAction,
   createCreatorMetadataProposalAction,
@@ -405,19 +407,22 @@ export function CreatorMetadataAssistancePanel({
             {proposals.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
                 <label htmlFor="creator-metadata-proposal-history" className="text-sm font-medium">Proposal đã lưu</label>
-                <select
+                <SoftSelect
                   id="creator-metadata-proposal-history"
+                  size="sm"
+                  className="h-9 min-w-48 text-sm"
                   value=""
+                  placeholder="Mở proposal cần đối chiếu…"
                   disabled={busy}
-                  onChange={(event) => {
-                    const next = proposals.find((item) => item.id === event.target.value);
+                  onValueChange={(value) => {
+                    const next = proposals.find((item) => item.id === value);
                     if (next) { setProposal(next); setApplyTargets([]); setApplyAttempt(null); setHiddenProposalId(''); }
                   }}
-                  className="h-9 min-w-48 rounded-md border border-input bg-background px-2 text-sm"
-                >
-                  <option value="">Mở proposal cần đối chiếu…</option>
-                  {proposals.map((item) => <option key={item.id} value={item.id}>{item.status} · r{item.baseDraftRevision} · {new Date(item.createdAt).toLocaleString('vi-VN')}</option>)}
-                </select>
+                  options={[
+                    { value: '', label: 'Mở proposal cần đối chiếu…' },
+                    ...proposals.map((item) => ({ value: item.id, label: `${item.status} · r${item.baseDraftRevision} · ${new Date(item.createdAt).toLocaleString('vi-VN')}` })),
+                  ]}
+                />
               </div>
             )}
 
@@ -432,7 +437,7 @@ export function CreatorMetadataAssistancePanel({
               {capability?.mode === 'gemini' && <fieldset className="grid gap-3 rounded-lg border border-border p-3 md:grid-cols-2" disabled={!generationAllowed || Boolean(createAttempt)}>
                 <legend className="px-1 text-sm font-semibold">Brief để AI viết đúng nội dung</legend>
                 <label className="flex flex-col gap-1 text-sm" htmlFor="metadata-topic">Chủ đề *<input id="metadata-topic" value={brief.topic} maxLength={200} onChange={e => setBrief(v => ({ ...v, topic: e.target.value }))} className="rounded-md border border-input bg-background p-2" /></label>
-                <label className="flex flex-col gap-1 text-sm" htmlFor="metadata-language">Ngôn ngữ đầu ra<select id="metadata-language" value={brief.language} onChange={e => setBrief(v => ({ ...v, language: e.target.value as 'vi' | 'en' }))} className="rounded-md border border-input bg-background p-2"><option value="vi">Tiếng Việt</option><option value="en">English</option></select></label>
+                <label className="flex flex-col gap-1 text-sm" htmlFor="metadata-language">Ngôn ngữ đầu ra<Select id="metadata-language" value={brief.language} onChange={e => setBrief(v => ({ ...v, language: e.target.value as 'vi' | 'en' }))} className="rounded-md border border-input bg-background p-2"><option value="vi">Tiếng Việt</option><option value="en">English</option></Select></label>
                 <label className="flex flex-col gap-1 text-sm md:col-span-2" htmlFor="metadata-audience">Ai sẽ học, đã biết những gì? *<textarea id="metadata-audience" value={brief.audience} maxLength={600} onChange={e => setBrief(v => ({ ...v, audience: e.target.value }))} className="rounded-md border border-input bg-background p-2" placeholder="Ví dụ: người mới đã biết HTML, CSS và JavaScript cơ bản." /></label>
                 <label className="flex flex-col gap-1 text-sm md:col-span-2" htmlFor="metadata-outcomes">Sau khóa học, người học làm được gì? *<textarea id="metadata-outcomes" value={brief.outcomes} maxLength={2000} onChange={e => setBrief(v => ({ ...v, outcomes: e.target.value }))} className="rounded-md border border-input bg-background p-2" placeholder="Nêu đầu ra và dự án thực hành có thật trong khóa học." /></label>
                 <label className="flex flex-col gap-1 text-sm md:col-span-2" htmlFor="metadata-instructions">Yêu cầu cách viết<textarea id="metadata-instructions" value={brief.instructions} maxLength={1000} onChange={e => setBrief(v => ({ ...v, instructions: e.target.value }))} className="rounded-md border border-input bg-background p-2" placeholder="Ví dụ: rõ ràng, ngắn gọn; không hứa hẹn việc làm." /></label>

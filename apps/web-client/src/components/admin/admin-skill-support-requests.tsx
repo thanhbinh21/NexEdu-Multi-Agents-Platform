@@ -8,6 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { personalApi } from '@/components/roadmap/personal/personal-client';
@@ -57,9 +59,14 @@ export function AdminSkillSupportRequests({ actorId, items }: { actorId: string;
     <AdminPageHeader title="Yêu cầu bổ sung kỹ năng" description="Xem xét nhu cầu từ Learner. Không có CV/JD đính kèm; trạng thái xử lý không phải cam kết thời hạn hay thao tác xuất bản." />
     <div className="flex flex-wrap items-center gap-3">
       <Label htmlFor="skill-request-filter">Trạng thái yêu cầu</Label>
-      <select id="skill-request-filter" value={filter} className="rounded-lg border border-input bg-background p-2 text-sm" onChange={event => { setFilter(event.target.value as SkillSupportRequestStatus | ''); setPageNumber(1); setLoading(true); clearSelection(); }}>
-        <option value="">Tất cả</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
+      <SoftSelect
+        id="skill-request-filter"
+        size="sm"
+        className="w-auto min-w-44"
+        value={filter}
+        onValueChange={value => { setFilter(value as SkillSupportRequestStatus | ''); setPageNumber(1); setLoading(true); clearSelection(); }}
+        options={[{ value: '', label: 'Tất cả' }, ...Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))]}
+      />
       <form className="flex flex-1 flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); setAppliedSearch(search.trim()); setPageNumber(1); setLoading(true); clearSelection(); }}>
         <Label htmlFor="skill-request-search" className="sr-only">Tìm yêu cầu</Label>
         <Input id="skill-request-search" value={search} maxLength={100} onChange={event => setSearch(event.target.value)} placeholder="Tìm tên kỹ năng, Learner hoặc mã yêu cầu" className="max-w-md" />
@@ -132,7 +139,7 @@ function TriageForm({ request, items, actorId, onSaved, onConflict }: { request:
   return <Card>
     <CardHeader><CardTitle>{request.label}</CardTitle><CardDescription>Người gửi: <span className="break-all">{request.ownerId}</span>. Ghi chú chỉ hiển thị cho Admin.</CardDescription></CardHeader>
     <CardContent><form onSubmit={save} className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2"><Label htmlFor="skill-triage-status">Trạng thái xử lý</Label><select id="skill-triage-status" disabled={busy} value={status} onChange={event => setStatus(event.target.value as SkillSupportRequestStatus)} className="rounded-lg border border-input bg-background p-2 text-sm">{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
+      <div className="flex flex-col gap-2"><Label htmlFor="skill-triage-status">Trạng thái xử lý</Label><Select id="skill-triage-status" disabled={busy} value={status} onChange={event => setStatus(event.target.value as SkillSupportRequestStatus)} className="rounded-lg border border-input bg-background p-2 text-sm">{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></div>
       {status === 'RESOLVED' && <fieldset className="flex flex-col gap-3"><legend className="mb-2 text-sm font-medium">Kiến thức công khai liên quan</legend><Label htmlFor="skill-triage-search">Tìm Item</Label><Input id="skill-triage-search" value={query} onChange={event => setQuery(event.target.value)} />
         {ids.filter(id => !items.some(item => item.id === id)).map(id => <div key={id} className="flex items-center justify-between gap-2 rounded-md bg-muted p-2 text-xs"><span>{id} · không còn công khai</span><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setIds(current => current.filter(value => value !== id))}>Gỡ Item không còn công khai</Button></div>)}
         <div className="flex max-h-64 flex-col gap-3 overflow-y-auto">{visibleItems.map(item => <Checkbox key={item.id} label={item.title} checked={ids.includes(item.id)} disabled={busy} onChange={event => setIds(current => event.target.checked ? [...current, item.id] : current.filter(id => id !== item.id))} />)}{!visibleItems.length && <p className="text-sm text-muted-foreground">Không có Item công khai phù hợp. Chưa thể liên kết nội dung.</p>}</div>

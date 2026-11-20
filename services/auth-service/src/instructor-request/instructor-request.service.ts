@@ -125,7 +125,29 @@ const listQuerySchema = z.object({
   status: z.enum(['pending', 'approved', 'rejected']).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-});
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+}).superRefine((value, context) => validateDateRange(value.from, value.to, context));
+
+const analyticsQuerySchema = z.object({
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+  interval: z.enum(['hour', 'day', 'month']).optional(),
+}).superRefine((value, context) => validateDateRange(value.from, value.to, context));
+
+function validateDateRange(
+  from: string | undefined,
+  to: string | undefined,
+  context: z.RefinementCtx,
+) {
+  if (Boolean(from) !== Boolean(to)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: 'Hãy chọn đủ thời gian bắt đầu và kết thúc.' });
+    return;
+  }
+  if (from && to && Date.parse(from) >= Date.parse(to)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: 'Thời gian kết thúc phải sau thời gian bắt đầu.' });
+  }
+}
 
 @Injectable()
 export class InstructorRequestService {
@@ -356,14 +378,41 @@ export class InstructorRequestService {
     return { success: true, code: 200, message: 'OK', data: { request, eligibility }, trace_id: traceId } as ApiResponse<any>;
   }
 
-  async getStats(traceId: string) {
+  async getStats(query: unknown = {}, traceId: string) {
+    const parsed = analyticsQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Khoảng thời gian không hợp lệ.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    const { from, to, interval } = parsed.data;
+    const dateWhere = from && to ? { createdAt: { gte: new Date(from), lt: new Date(to) } } : {};
     const [total, pending, approved, rejected] = await Promise.all([
-      this.prisma.instructorRequest.count(),
-      this.prisma.instructorRequest.count({ where: { status: 'pending' } }),
-      this.prisma.instructorRequest.count({ where: { status: 'approved' } }),
-      this.prisma.instructorRequest.count({ where: { status: 'rejected' } }),
+      this.prisma.instructorRequest.count({ where: dateWhere }),
+      this.prisma.instructorRequest.count({ where: { ...dateWhere, status: 'pending' } }),
+      this.prisma.instructorRequest.count({ where: { ...dateWhere, status: 'approved' } }),
+      this.prisma.instructorRequest.count({ where: { ...dateWhere, status: 'rejected' } }),
     ]);
-    return { success: true, code: 200, message: 'OK', data: { total, pending, approved, rejected }, trace_id: traceId } as ApiResponse<any>;
+    let series: Array<{ bucketKey: string; status: string; count: number }> = [];
+    if (from && to) {
+      const bucketInterval = interval || 'day';
+      const bucketFormat = bucketInterval === 'hour' ? 'YYYY-MM-DD"T"HH24' : bucketInterval === 'month' ? 'YYYY-MM' : 'YYYY-MM-DD';
+      const rows = await this.prisma.$queryRaw<Array<{ bucketKey: string; status: string; count: number }>>`
+        SELECT
+          to_char(
+            date_trunc(${bucketInterval}, "created_at" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh'),
+            ${bucketFormat}
+          ) AS "bucketKey",
+          status,
+          COUNT(*)::int AS count
+        FROM instructor_requests
+        WHERE "created_at" >= (${new Date(from)}::timestamptz AT TIME ZONE 'UTC')
+          AND "created_at" < (${new Date(to)}::timestamptz AT TIME ZONE 'UTC')
+          AND status IN ('pending', 'approved', 'rejected')
+        GROUP BY 1, 2
+        ORDER BY 1
+      `;
+      series = rows.map((row) => ({ ...row, status: row.status.toLowerCase(), count: Number(row.count) }));
+    }
+    return { success: true, code: 200, message: 'OK', data: { total, pending, approved, rejected, series }, trace_id: traceId } as ApiResponse<any>;
   }
 
   async list(query: any, traceId: string) {
@@ -371,8 +420,11 @@ export class InstructorRequestService {
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Query không hợp lệ', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    const { status, page, limit } = parsed.data;
-    const where = status ? { status } : {};
+    const { status, page, limit, from, to } = parsed.data;
+    const where = {
+      ...(status ? { status } : {}),
+      ...(from && to ? { createdAt: { gte: new Date(from), lt: new Date(to) } } : {}),
+    };
     const [requests, total] = await Promise.all([
       this.prisma.instructorRequest.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
       this.prisma.instructorRequest.count({ where }),

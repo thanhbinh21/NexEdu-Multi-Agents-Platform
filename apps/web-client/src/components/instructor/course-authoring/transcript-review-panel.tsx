@@ -5,6 +5,8 @@ import { createManualTranscriptAction } from '@/app/actions/instructor/transcrip
 import { createTranscriptionJob, getTranscriptionCapability, listCreatorTranscripts, mutateCreatorTranscript } from '@/app/actions/instructor/transcription';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 import { scheduleTask } from '@/lib/schedule-task';
 
@@ -134,9 +136,9 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
       {capability?.enabled && <>
         <p className="text-xs text-muted-foreground">Tối đa 30 phút/video · {capability.actorDailySeconds / 60} phút/Creator/ngày · {capability.projectDailySeconds / 60} phút/project/ngày UTC. Lượt gửi provider bị lỗi vẫn tính quota.</p>
         <label className="flex flex-col gap-1 text-sm" htmlFor={`${uid}-language`}>Ngôn ngữ audio
-          <select id={`${uid}-language`} className="rounded-lg border border-input bg-background p-2" value={language} onChange={e => setLanguage(e.target.value as 'vi' | 'en' | 'auto')} disabled={busy || active}>
+          <Select id={`${uid}-language`} className="rounded-lg border border-input bg-background p-2" value={language} onChange={e => setLanguage(e.target.value as 'vi' | 'en' | 'auto')} disabled={busy || active}>
             <option value="auto">Tự nhận diện / Việt–Anh</option><option value="vi">Tiếng Việt</option><option value="en">Tiếng Anh</option>
-          </select>
+          </Select>
         </label>
       </>}
       <Button type="button" variant="outline" size="sm" loading={busy} disabled={!capability?.enabled || active || dirty} onClick={() => void generate()}>Tạo transcript bằng AI</Button>
@@ -144,9 +146,22 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
     </div>
     {data && data.transcripts.length > 0 && <div className="flex flex-col gap-3">
       <label htmlFor={`${uid}-version`} className="flex flex-col gap-1 text-sm">Bản transcript
-        <select id={`${uid}-version`} className="w-full min-w-0 rounded-lg border border-input bg-background p-2" value={artifactId} onChange={e => choose(e.target.value)} disabled={busy || dirty}>
-          <option value="">Chọn bản để xem</option>{data.transcripts.map(row => <option key={row.id} value={row.id}>{row.sourceType} · {row.language} · {row.reviewStatus}{row.segments.length ? ' · Có timestamp' : ' · Văn bản'}{row.selected ? ' · Đang chọn' : ''}{row.stale ? ' · Nguồn cũ' : ''} · {new Date(row.createdAt).toLocaleTimeString('vi-VN')}</option>)}
-        </select>
+        <SoftSelect
+          id={`${uid}-version`}
+          size="sm"
+          className="min-w-0"
+          value={artifactId}
+          onValueChange={choose}
+          disabled={busy || dirty}
+          placeholder="Chọn bản để xem"
+          options={[
+            { value: '', label: 'Chọn bản để xem' },
+            ...data.transcripts.map(row => ({
+              value: row.id,
+              label: `${row.sourceType} · ${row.language} · ${row.reviewStatus}${row.segments.length ? ' · Có timestamp' : ' · Văn bản'}${row.selected ? ' · Đang chọn' : ''}${row.stale ? ' · Nguồn cũ' : ''} · ${new Date(row.createdAt).toLocaleTimeString('vi-VN')}`,
+            })),
+          ]}
+        />
       </label>
       {artifact && <>
         {dirty && <p className="text-xs text-muted-foreground">Có chỉnh sửa chưa lưu</p>}

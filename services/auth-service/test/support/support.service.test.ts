@@ -384,6 +384,82 @@ describe('support Nest services', () => {
     }));
   });
 
+  it('filters the support cohort with inclusive/exclusive UTC bounds and aggregates matching tickets before pagination', async () => {
+    const from = '2026-10-31T17:00:00.000Z';
+    const to = '2026-11-30T17:00:00.000Z';
+    prismaMock.user.findMany.mockResolvedValue([
+      { id: 'learner-1', name: 'Hoc vien', email: 'student@example.com', role: 'STUDENT' },
+    ]);
+    prismaMock.supportTicket.findMany.mockResolvedValue([ticket({ id: 'ticket-page-2' })]);
+    prismaMock.supportTicket.count.mockResolvedValue(3);
+    prismaMock.$queryRaw.mockResolvedValue([
+      { bucketStart: new Date('2026-10-31T17:00:00.000Z'), status: 'OPEN', category: 'PAYMENT', count: 2 },
+      { bucketStart: new Date('2026-11-01T17:00:00.000Z'), status: 'OPEN', category: 'PAYMENT', count: 1 },
+    ]);
+
+    const response = await supportService.listAdmin({
+      page: 2,
+      limit: 1,
+      status: 'OPEN',
+      category: 'PAYMENT',
+      role: 'LEARNER',
+      search: 'giao%_dich',
+      from,
+      to,
+      interval: 'day',
+    }, 'trace-support-cohort');
+
+    expect(response.data.pagination).toMatchObject({ page: 2, limit: 1, total: 3 });
+    expect(response.data.analytics).toEqual({
+      summary: {
+        total: 3,
+        byStatus: { OPEN: 3, IN_PROGRESS: 0, CLOSED: 0 },
+        byCategory: { PAYMENT: 3, COURSE: 0, ACCOUNT: 0, SYSTEM: 0, OTHER: 0 },
+      },
+      timeSeries: [
+        { bucketStart: '2026-10-31T17:00:00.000Z', status: 'OPEN', count: 2 },
+        { bucketStart: '2026-11-01T17:00:00.000Z', status: 'OPEN', count: 1 },
+      ],
+    });
+    expect(prismaMock.supportTicket.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        createdAt: { gte: new Date(from), lt: new Date(to) },
+        status: 'OPEN',
+        category: 'PAYMENT',
+        userId: { in: ['learner-1'] },
+        OR: [
+          { subject: { contains: 'giao\\%\\_dich', mode: 'insensitive' } },
+          { description: { contains: 'giao\\%\\_dich', mode: 'insensitive' } },
+        ],
+      }),
+      skip: 1,
+      take: 1,
+    }));
+    const [query, ...parameters] = prismaMock.$queryRaw.mock.calls.at(-1)!;
+    expect(query.join(' ')).toContain("AT TIME ZONE 'UTC'");
+    expect(query.join(' ')).toContain("AT TIME ZONE 'Asia/Ho_Chi_Minh'");
+    expect(query.join(' ')).toContain('GREATEST(');
+    expect(query.join(' ')).toContain('created_at >=');
+    expect(query.join(' ')).toContain('created_at <');
+    expect(query.join(' ')).toContain('ESCAPE CHR(92)');
+    expect(parameters).toContain(from);
+    expect(parameters).toContain(to);
+    expect(parameters).toContain('day');
+    expect(parameters).toContain('OPEN');
+    expect(parameters).toContain('PAYMENT');
+    expect(parameters).toContain('LEARNER');
+    expect(parameters).toContain('%giao\\%\\_dich%');
+  });
+
+  it('rejects partial support time ranges instead of silently dropping the date filter', async () => {
+    await expect(supportService.listAdmin({ from: '2026-10-31T17:00:00.000Z' }, 'trace-partial-support-range'))
+      .rejects.toSatisfy((error) => error instanceof HttpException && error.getStatus() === 400);
+
+    expect(prismaMock.supportTicket.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.supportTicket.count).not.toHaveBeenCalled();
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
+  });
+
   it('counts only active Learner and Creator accounts for announcement audiences', async () => {
     prismaMock.user.count.mockResolvedValue(4);
 

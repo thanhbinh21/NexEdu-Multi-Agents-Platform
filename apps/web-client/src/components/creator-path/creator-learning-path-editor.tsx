@@ -3,7 +3,7 @@ import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Image as ImageIcon, Plus, Save, Send, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Image as ImageIcon, Plus, Save, Sparkles, Trash2 } from 'lucide-react';
 import type {
   CreatorLearningPathDocument,
   CreatorLearningPathEntry,
@@ -18,15 +18,17 @@ import {
   publishCreatorLearningPathAction,
   generateCreatorPathThumbnailAction,
   saveCreatorLearningPathAction,
-  submitCreatorLearningPathAction,
 } from '@/app/actions/creator-learning-path';
 import { confirmMediaUploadAction, requestCreatorPathThumbnailUploadAction } from '@/app/actions/instructor/media';
 import { CreatorThumbnailPicker } from '@/components/instructor/course-authoring/creator-thumbnail-picker';
+import { CreatorLearningPathFeedback } from '@/components/creator-path/creator-learning-path-feedback';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { SoftSelect } from '@/components/ui/soft-select';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { Textarea } from '@/components/ui/textarea';
+import { Select } from '@/components/ui/select';
 
 function uploadWithPresigned(presignedUrl: string, file: File, fields?: Record<string, string>) {
   return new Promise<boolean>((resolve) => {
@@ -55,8 +57,8 @@ const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
 const COURSE_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const STATUS_LABELS: Record<string, string> = {
-  DRAFT: 'Bản nháp', SUBMITTED: 'Đang chờ Admin duyệt', CHANGES_REQUESTED: 'Cần chỉnh sửa theo phản hồi',
-  REJECTED: 'Đã từ chối', APPROVED: 'Đã duyệt, có thể xuất bản', PUBLISHED: 'Đang công khai', ARCHIVED: 'Đã ẩn khỏi danh mục',
+  DRAFT: 'Bản nháp', SUBMITTED: 'Bản nháp', CHANGES_REQUESTED: 'Bản nháp',
+  REJECTED: 'Bản nháp', APPROVED: 'Bản nháp', PUBLISHED: 'Đã xuất bản', ARCHIVED: 'Creator đã lưu trữ',
 };
 
 function moveItem<T>(items: T[], index: number, offset: number): T[] {
@@ -105,7 +107,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [canRetrySave, setCanRetrySave] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -117,7 +119,6 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   const [conflict, setConflict] = useState<CreatorLearningPathOwnerDto | null>(null);
   const [attempt, setAttempt] = useState(0);
   const pendingSave = useRef<{ commandId: string; documentJson: string } | null>(null);
-  const pendingSubmit = useRef<{ commandId: string; revision: number } | null>(null);
   const pendingPublish = useRef<{ commandId: string; key: string } | null>(null);
   const pendingArchive = useRef<{ commandId: string; key: string } | null>(null);
   const pendingThumbnailRequest = useRef<{ requestId: string; pathId: string; title: string; revision: number } | null>(null);
@@ -144,7 +145,6 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         titleRef.current = pathResult.data.document.title;
         setThumbnailUrl(pathResult.data.thumbnailUrl ?? null);
         pendingSave.current = null;
-        pendingSubmit.current = null;
         setConflict(null);
       } else {
         setError(safeCreatorActionError(pathResult.code, 'Không tải được bản nháp.'));
@@ -190,7 +190,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   }
 
   async function generateThumbnail() {
-    if (!path || thumbnailGenerating || thumbnailUploading || saving || submitting) return;
+    if (!path || thumbnailGenerating || thumbnailUploading || saving || publishing) return;
     const title = document.title.trim();
     if (title.length < 3 || title.length > 150) {
       setThumbnailError('Nhập tên lộ trình từ 3 đến 150 ký tự trước khi tạo ảnh.');
@@ -232,7 +232,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   }
 
   async function attachThumbnail(file: File): Promise<boolean> {
-    if (!path || thumbnailUploading || saving || submitting) return false;
+    if (!path || thumbnailUploading || saving || publishing) return false;
     invalidateThumbnailRequest();
     setThumbnailUploading(true);
     setThumbnailError(null);
@@ -273,13 +273,13 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     }
   }
 
-  async function saveDraft(): Promise<boolean> {
-    if (!path || saving || thumbnailUploading) return false;
+  async function saveDraft(): Promise<CreatorLearningPathOwnerDto | null> {
+    if (!path || saving || thumbnailUploading || publishing) return null;
     const invalidCourseReference = findInvalidCourseReference(document);
     if (invalidCourseReference) {
       setError(`Chặng ${invalidCourseReference.stageNumber}, mục ${invalidCourseReference.entryNumber}: hãy chọn nội dung hợp lệ hoặc xóa mục này trước khi lưu.`);
       setNotice(null);
-      return false;
+      return null;
     }
     const pending = pendingSave.current?.documentJson === documentJson
       ? pendingSave.current
@@ -302,7 +302,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
           setCanRetrySave(result.code === 503);
         }
         setError(safeCreatorActionError(result.code, 'Chưa lưu được bản nháp. Nội dung đang nhập vẫn được giữ lại.'));
-        return false;
+        return null;
       }
       if (result.data.draftRevision !== path.draftRevision) invalidateThumbnailRequest();
       setPath(result.data);
@@ -311,69 +311,60 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
       setCanRetrySave(false);
       setConflict(null);
       setNotice('Đã lưu bản nháp.');
-      return true;
+      return result.data;
     } catch {
       setCanRetrySave(true);
       setError('Không thể kết nối để lưu. Nội dung đang nhập được giữ lại; hãy thử lưu lại.');
-      return false;
+      return null;
     } finally {
       setSaving(false);
     }
   }
 
-  async function submitForReview() {
-    if (!path || submitting || thumbnailUploading || path.status === 'SUBMITTED') return;
-    setSubmitting(true);
+  async function publishCurrentDraft() {
+    if (!path || publishing || saving || thumbnailUploading) return;
     setError(null);
     setNotice(null);
     try {
-      const saved = await saveDraft();
-      if (!saved) return;
-      const currentRevision = path.draftRevision + 1;
-      const pending = pendingSubmit.current?.revision === currentRevision
-        ? pendingSubmit.current
-        : { commandId: crypto.randomUUID(), revision: currentRevision };
-      pendingSubmit.current = pending;
-      const result = await submitCreatorLearningPathAction(path.id, { commandId: pending.commandId, expectedRevision: pending.revision });
-      if (!result.success || !result.data) {
-        setError(safeCreatorActionError(result.code, 'Chưa gửi được lộ trình.'));
+      const current = documentJson === JSON.stringify(path.document) ? path : await saveDraft();
+      if (!current) return;
+      if (!current.draftFingerprint) {
+        setError('Chưa xác định được phiên bản bản nháp. Hãy tải lại lộ trình rồi thử xuất bản.');
         return;
       }
-      pendingSubmit.current = null;
-      setNotice('Đã gửi lộ trình. Bạn có thể tiếp tục theo dõi trạng thái tại đây.');
-      setLoading(true);
-      setAttempt((value) => value + 1);
-    } catch {
-      setError('Không thể kết nối để gửi xét duyệt. Hãy thử lại; mã thao tác sẽ được giữ nguyên.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function publishApproved() {
-    const submission = path?.latestSubmission;
-    if (!path || !submission || submission.status !== 'APPROVED') return;
-    setError(null);
-    const key = `${submission.id}:${submission.fingerprint}`;
-    const pending = pendingPublish.current?.key === key ? pendingPublish.current : { commandId: crypto.randomUUID(), key };
-    pendingPublish.current = pending;
-    try {
+      const key = `${current.draftRevision}:${current.draftFingerprint}`;
+      const pending = pendingPublish.current?.key === key ? pendingPublish.current : { commandId: crypto.randomUUID(), key };
+      pendingPublish.current = pending;
+      setPublishing(true);
       const result = await publishCreatorLearningPathAction(path.id, {
-        commandId: pending.commandId, expectedRevision: submission.draftRevision,
-        submissionId: submission.id, expectedFingerprint: submission.fingerprint,
+        commandId: pending.commandId,
+        expectedRevision: current.draftRevision,
+        expectedFingerprint: current.draftFingerprint,
       });
-      if (!result.success) { setError(safeCreatorActionError(result.code, 'Chưa xuất bản được lộ trình.')); return; }
+      if (!result.success || !result.data) {
+        if (result.code === 409) {
+          pendingPublish.current = null;
+          const latest = await getCreatorLearningPathAction(path.id);
+          if (latest.success && latest.data) setConflict(latest.data);
+        }
+        setError(safeCreatorActionError(result.code, 'Chưa xuất bản được lộ trình.'));
+        return;
+      }
       pendingPublish.current = null;
-      setNotice('Lộ trình đã được xuất bản.');
+      setNotice(result.data.moderationStatus === 'HIDDEN'
+        ? 'Lộ trình đã được xuất bản, nhưng vẫn bị Admin ẩn khỏi danh mục. Chỉ Admin mới có thể mở lại.'
+        : 'Lộ trình đã được xuất bản.');
       setLoading(true);
       setAttempt((value) => value + 1);
     } catch {
       setError('Không thể kết nối để xuất bản. Hãy thử lại; mã thao tác vẫn được giữ nguyên.');
+    } finally {
+      setPublishing(false);
     }
   }
 
   async function archivePath() {
-    if (!path || !window.confirm('Ẩn lộ trình này khỏi danh mục công khai?')) return;
+    if (!path || !window.confirm('Lưu trữ lộ trình này khỏi danh mục công khai?')) return;
     const key = `${path.id}:${path.draftRevision}`;
     const pending = pendingArchive.current?.key === key ? pendingArchive.current : { commandId: crypto.randomUUID(), key };
     pendingArchive.current = pending;
@@ -382,13 +373,13 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
       const result = await archiveCreatorLearningPathAction(path.id, {
         commandId: pending.commandId, expectedRevision: path.draftRevision, reason: 'Creator chủ động ẩn lộ trình',
       });
-      if (!result.success) { setError(safeCreatorActionError(result.code, 'Chưa ẩn được lộ trình.')); return; }
+      if (!result.success) { setError(safeCreatorActionError(result.code, 'Chưa lưu trữ được lộ trình.')); return; }
       pendingArchive.current = null;
-      setNotice('Lộ trình đã được ẩn khỏi danh mục công khai.');
+      setNotice('Lộ trình đã được lưu trữ. Bạn có thể xuất bản lại từ trang biên tập.');
       setLoading(true);
       setAttempt((value) => value + 1);
     } catch {
-      setError('Không thể kết nối để ẩn lộ trình. Hãy thử lại; mã thao tác vẫn được giữ nguyên.');
+      setError('Không thể kết nối để lưu trữ lộ trình. Hãy thử lại; mã thao tác vẫn được giữ nguyên.');
     }
   }
 
@@ -409,7 +400,15 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Button asChild variant="ghost" size="sm"><Link href="/creator/studio/learning-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình của tôi</Link></Button>
-          <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-semibold text-primary">{STATUS_LABELS[path.status] ?? path.status} · bản sửa {path.draftRevision}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {path.moderationStatus === 'HIDDEN' && <StatusBadge status="SUSPENDED" customLabel="Admin đã ẩn khỏi danh mục" />}
+            {path.archivedAt && <StatusBadge status="ARCHIVED" customLabel="Creator đã lưu trữ" />}
+            {path.moderationStatus !== 'HIDDEN' && !path.archivedAt && <StatusBadge
+              status={path.status === 'PUBLISHED' ? 'PUBLISHED' : path.status === 'ARCHIVED' ? 'ARCHIVED' : 'DRAFT'}
+              customLabel={STATUS_LABELS[path.status] ?? 'Bản nháp'}
+            />}
+            <span className="text-sm text-muted-foreground">Bản sửa {path.draftRevision}</span>
+          </div>
         </div>
         <header className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Creator Studio · Lộ trình</p>
@@ -421,7 +420,11 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
 
         {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
         {notice && <p role="status" aria-live="polite" className="rounded-lg border border-emerald-700/20 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</p>}
-        {path.latestSubmission?.reason && <div className="rounded-lg border border-amber-700/20 bg-amber-50 p-4"><h2 className="font-semibold text-amber-950">Phản hồi của Admin</h2><p className="mt-1 text-sm text-amber-900">{path.latestSubmission.reason}</p></div>}
+        {path.moderationStatus === 'HIDDEN' && <section role="status" aria-label="Trạng thái ẩn của Admin" className="rounded-xl border border-amber-700/25 bg-amber-50 p-4 text-sm text-amber-950">
+          <h2 className="font-semibold">Admin đã ẩn lộ trình khỏi danh mục công khai</h2>
+          <p className="mt-1 whitespace-pre-wrap">{path.moderationReason || 'Admin chưa ghi lý do.'}</p>
+          <p className="mt-2">Xuất bản bản mới không gỡ trạng thái ẩn. Chỉ Admin mới có thể mở lại lộ trình.</p>
+        </section>}
 
         {conflict && <Card className="border-amber-700/30 bg-amber-50/85"><CardHeader><CardTitle className="text-lg">Có bản mới hơn trên máy chủ</CardTitle></CardHeader><CardContent className="space-y-3">
           <p className="text-sm">Bản trên máy chủ là revision {conflict.draftRevision}. Nội dung đang nhập của bạn vẫn được giữ để so sánh.</p>
@@ -447,8 +450,8 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
               <p className="text-xs text-muted-foreground">Tải ảnh bìa lên hoặc dùng tiêu đề lộ trình để tạo ảnh bằng AI.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <CreatorThumbnailPicker aspectRatio={15 / 4} outputWidth={1200} filename="creator-path-thumbnail.webp" showUploadFailure={false} disabled={thumbnailUploading || saving || submitting} onConfirm={attachThumbnail} />
-              <Button type="button" variant="outline" disabled={thumbnailGenerating || thumbnailUploading || saving || submitting || document.title.trim().length < 3} onClick={() => void generateThumbnail()}>
+              <CreatorThumbnailPicker aspectRatio={15 / 4} outputWidth={1200} filename="creator-path-thumbnail.webp" showUploadFailure={false} disabled={thumbnailUploading || saving || publishing} onConfirm={attachThumbnail} />
+              <Button type="button" variant="outline" disabled={thumbnailGenerating || thumbnailUploading || saving || publishing || document.title.trim().length < 3} onClick={() => void generateThumbnail()}>
                 <Sparkles className="mr-2 size-4" aria-hidden="true" />{thumbnailGenerating ? 'Đang tạo ảnh…' : 'Tạo ảnh từ tiêu đề'}
               </Button>
             </div>
@@ -459,14 +462,14 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
                 <p className="text-sm font-medium">Xem trước ảnh gợi ý · chưa áp dụng vào bản nháp</p>
                 <img src={generatedThumbnail.url} alt={`Ảnh gợi ý cho lộ trình ${generatedThumbnail.title}`} className="aspect-[15/4] w-full rounded-lg object-cover" />
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" loading={thumbnailUploading} disabled={thumbnailUploading || saving || submitting} onClick={() => void attachThumbnail(generatedThumbnail.file)}><ImageIcon className="mr-2 size-4" aria-hidden="true" />Dùng ảnh này</Button>
+                  <Button type="button" loading={thumbnailUploading} disabled={thumbnailUploading || saving || publishing} onClick={() => void attachThumbnail(generatedThumbnail.file)}><ImageIcon className="mr-2 size-4" aria-hidden="true" />Dùng ảnh này</Button>
                   <Button type="button" variant="ghost" disabled={thumbnailUploading} onClick={() => setGeneratedThumbnail(null)}>Bỏ gợi ý</Button>
                 </div>
               </div>
             ) : thumbnailUrl ? (
               <div className="space-y-2 rounded-xl border border-border/70 bg-white/60 p-3">
                 <img src={thumbnailUrl} alt="Ảnh bìa hiện tại của lộ trình" className="aspect-[15/4] w-full rounded-lg object-cover" />
-                <Button type="button" size="sm" variant="ghost" disabled={thumbnailUploading || saving || submitting} onClick={() => {
+                <Button type="button" size="sm" variant="ghost" disabled={thumbnailUploading || saving || publishing} onClick={() => {
                   invalidateThumbnailRequest();
                   updateDocument((current) => { const next = { ...current }; delete next.thumbnailMediaId; return next; });
                   setThumbnailUrl(null);
@@ -491,10 +494,10 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
             <Input value={document.prerequisites.join(', ')} onChange={(event) => updateDocument((current) => ({ ...current, prerequisites: event.target.value.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 20) }))} placeholder="Phân tách bằng dấu phẩy" />
           </label>
           <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Cách học lộ trình
-            <select aria-label="Cách học lộ trình" className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm" value={document.learningMode ?? 'FREE'} onChange={(event) => updateDocument((current) => ({ ...current, learningMode: event.target.value as 'FREE' | 'SEQUENTIAL' }))}>
+            <Select aria-label="Cách học lộ trình" className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm" value={document.learningMode ?? 'FREE'} onChange={(event) => updateDocument((current) => ({ ...current, learningMode: event.target.value as 'FREE' | 'SEQUENTIAL' }))}>
               <option value="FREE">Tự do — có thể mở bất kỳ Content nào</option>
               <option value="SEQUENTIAL">Tuần tự — hoàn thành Content trước để mở Content tiếp theo</option>
-            </select>
+            </Select>
           </label>
         </CardContent></Card>
 
@@ -583,14 +586,15 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
           {document.stages.length === 0 && <div className="rounded-lg border border-dashed bg-white/40 p-6 text-sm text-muted-foreground">Chưa có chặng. Thêm chặng để sắp xếp nội dung.</div>}
         </section>
 
+        {path.publicRevision !== null && <CreatorLearningPathFeedback key={path.id} pathId={path.id} publicRevision={path.publicRevision} />}
+
         <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/70 bg-background/90 p-3 shadow-lg backdrop-blur">
           <p className="text-xs text-muted-foreground">Lưu bản nháp không làm thay đổi lộ trình đang công khai.</p>
           <div className="flex flex-wrap gap-2">
-            {path.publicFingerprint && !path.archivedAt && <Button asChild variant="ghost" size="sm"><Link href={`/creator-paths/${encodeURIComponent(path.slug)}`}><ExternalLink className="mr-2 size-4" aria-hidden="true" />Xem bản công khai</Link></Button>}
-            {path.latestSubmission?.status === 'APPROVED' && <Button onClick={publishApproved} size="sm">Xuất bản bản đã duyệt</Button>}
-            {path.status !== 'SUBMITTED' && <Button onClick={submitForReview} disabled={submitting || saving || thumbnailUploading} variant="outline" size="sm"><Send className="mr-2 size-4" aria-hidden="true" />{submitting ? 'Đang gửi…' : 'Gửi Admin duyệt'}</Button>}
-            <Button onClick={saveDraft} disabled={saving || submitting || thumbnailUploading} size="sm"><Save className="mr-2 size-4" aria-hidden="true" />{saving ? 'Đang lưu…' : canRetrySave ? 'Thử lưu lại' : 'Lưu bản nháp'}</Button>
-            {path.publicFingerprint && !path.archivedAt && <Button onClick={archivePath} variant="ghost" size="sm">Ẩn lộ trình</Button>}
+            {path.publicFingerprint && !path.archivedAt && path.moderationStatus !== 'HIDDEN' && <Button asChild variant="ghost" size="sm"><Link href={`/creator-paths/${encodeURIComponent(path.slug)}`}><ExternalLink className="mr-2 size-4" aria-hidden="true" />Xem bản công khai</Link></Button>}
+            <Button onClick={() => void publishCurrentDraft()} disabled={publishing || saving || thumbnailUploading || !path.draftFingerprint} size="sm" aria-label="Xuất bản lộ trình">{publishing ? 'Đang xuất bản…' : path.archivedAt ? 'Xuất bản lại lộ trình' : 'Xuất bản lộ trình'}</Button>
+            <Button onClick={() => void saveDraft()} disabled={saving || publishing || thumbnailUploading} variant="outline" size="sm"><Save className="mr-2 size-4" aria-hidden="true" />{saving ? 'Đang lưu…' : canRetrySave ? 'Thử lưu lại' : 'Lưu bản nháp'}</Button>
+            {path.publicFingerprint && !path.archivedAt && <Button onClick={archivePath} variant="ghost" size="sm">Lưu trữ lộ trình</Button>}
           </div>
         </div>
       </div>

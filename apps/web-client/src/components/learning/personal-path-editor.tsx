@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { buildLearningUnitHref } from '@/lib/learning/goal-journey';
 import { getMissingModuleCandidates, groupContiguousPathItems, insertCreatorPathItem, movePathItem, movePathModule, normalizeAttachedCreatorOrder, removePathModule, type PathModuleIdentity } from '@/lib/learning/personal-path-modules';
 import { withCreatorResourceReturnIntent } from '@/lib/return-intent';
+import { Select } from '@/components/ui/select';
 
 type Candidate = Extract<PersonalPathItem, { kind: 'KNOWLEDGE' }> & { title: string; sourceTitle: string; sourceModuleTitle: string };
 type ModuleCandidate = PathModuleIdentity & { title: string; sourceTitle: string; candidates: Candidate[] };
@@ -724,9 +725,9 @@ export function PersonalPathEditor({
     </label>
     <div className="flex flex-wrap items-end gap-2">
       <label className="min-w-0 flex-1 text-sm font-semibold text-slate-800">Thêm bài học
-        <select aria-label="Thêm bài học" value={candidateKey} onChange={(event) => setCandidateKey(event.target.value)} disabled={!editable || availableCandidates.length === 0 || draftItems.length >= 200} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+        <Select aria-label="Thêm bài học" value={candidateKey} onChange={(event) => setCandidateKey(event.target.value)} disabled={!editable || availableCandidates.length === 0 || draftItems.length >= 200} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
           <option value="">Chọn bài học đã phát hành</option>{availableCandidates.map((candidate) => <option key={exactKey(candidate)} value={exactKey(candidate)}>{candidate.title} · {candidate.sourceTitle}</option>)}
-        </select>
+        </Select>
       </label>
       <Button type="button" variant="outline" onClick={addSelected} disabled={!editable || !candidateKey || availableCandidates.length === 0 || draftItems.length >= 200}><Plus data-icon="inline-start" />Thêm bài học</Button>
       {loadingCandidates && <span role="status" className="text-xs text-muted-foreground">Đang tải danh sách…</span>}
@@ -735,9 +736,9 @@ export function PersonalPathEditor({
     {candidateError && <p role="status" className="text-xs text-amber-800">{candidateError} Nội dung đã lưu vẫn giữ nguyên.</p>}
     <div className="flex flex-wrap items-end gap-2">
       <label className="min-w-0 flex-1 text-sm font-semibold text-slate-800">Thêm cả khối kiến thức
-        <select aria-label="Thêm cả khối kiến thức" value={selectedModuleCandidateKey} onChange={(event) => setSelectedModuleCandidateKey(event.target.value)} disabled={!editable || loadingCandidates || availableModuleCandidates.length === 0 || draftItems.length >= 200} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+        <Select aria-label="Thêm cả khối kiến thức" value={selectedModuleCandidateKey} onChange={(event) => setSelectedModuleCandidateKey(event.target.value)} disabled={!editable || loadingCandidates || availableModuleCandidates.length === 0 || draftItems.length >= 200} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
           <option value="">Chọn khối từ lộ trình đã phát hành</option>{availableModuleCandidates.map((module) => <option key={moduleCandidateIdentityKey(module)} value={moduleCandidateIdentityKey(module)}>{module.title} · {module.sourceTitle} · {module.missing.length} bài học còn thiếu</option>)}
-        </select>
+        </Select>
       </label>
       <Button type="button" variant="outline" onClick={addModuleSelected} disabled={!editable || !selectedModuleCandidateKey || draftItems.length >= 200}>Thêm khối</Button>
     </div>
@@ -747,25 +748,25 @@ export function PersonalPathEditor({
       </label>
       <Button type="button" variant="outline" onClick={() => void searchCreatorCourses()} disabled={!editable || searchingCreatorCourses || loadingCreatorCandidate}>Tìm</Button>
       <label className="min-w-0 flex-1 text-sm font-semibold text-slate-800">Thêm Course Creator công khai
-        <select aria-label="Thêm Course Creator công khai" value={creatorCourseId} onChange={(event) => { creatorInspectToken.current += 1; setLoadingCreatorCandidate(false); setCreatorCourseId(event.target.value); setCreatorCandidate(null); setCreatorCandidateError(null); }} disabled={!editable || creatorCourses.length === 0 || searchingCreatorCourses} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+        <Select aria-label="Thêm Course Creator công khai" value={creatorCourseId} onChange={(event) => { creatorInspectToken.current += 1; setLoadingCreatorCandidate(false); setCreatorCourseId(event.target.value); setCreatorCandidate(null); setCreatorCandidateError(null); }} disabled={!editable || creatorCourses.length === 0 || searchingCreatorCourses} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
           <option value="">Chọn Course công khai</option>{creatorCourses.map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}
-        </select>
+        </Select>
       </label>
       <Button type="button" variant="outline" onClick={() => void loadCreatorCandidate()} disabled={!editable || !creatorCourseId || loadingCreatorCandidate || searchingCreatorCourses}>Kiểm tra phiên bản</Button>
       {loadingCreatorCandidate && <span role="status" className="text-xs text-muted-foreground">Đang kiểm tra…</span>}
       {creatorCandidateError && <p role="status" className="w-full text-xs text-amber-800">{creatorCandidateError}</p>}
       {creatorCandidate && <>
         <label className="min-w-0 flex-1 text-sm font-semibold text-slate-800">Nội dung cần thêm
-          <select aria-label="Nội dung cần thêm" value={creatorItemKey} onChange={(event) => setCreatorItemKey(event.target.value)} disabled={!editable || draftItems.length >= 200} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <Select aria-label="Nội dung cần thêm" value={creatorItemKey} onChange={(event) => setCreatorItemKey(event.target.value)} disabled={!editable || draftItems.length >= 200} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
             <option value="">Chọn Course hoặc tài nguyên</option>
             <option value="__course__">Toàn bộ Course · {creatorCandidate.manifest.title}</option>
             {creatorCandidate.manifest.resources.map((resource) => <option key={resource.resourceKey} value={resource.resourceKey}>{resource.title} · {resource.kind}</option>)}
-          </select>
+          </Select>
         </label>
         <label className="min-w-0 flex-1 text-sm font-semibold text-slate-800">Vị trí
-          <select aria-label="Vị trí" value={creatorAnchorItemId} onChange={(event) => setCreatorAnchorItemId(event.target.value)} disabled={!editable} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <Select aria-label="Vị trí" value={creatorAnchorItemId} onChange={(event) => setCreatorAnchorItemId(event.target.value)} disabled={!editable} className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
             <option value="">Mục độc lập</option>{draftItems.filter((item): item is Extract<DraftItem, { kind: 'KNOWLEDGE' }> => item.kind === 'KNOWLEDGE').map((item) => <option key={item.itemId} value={item.itemId}>Sau: {item.title}</option>)}
-          </select>
+          </Select>
         </label>
         <Button type="button" variant="outline" onClick={addCreatorSelected} disabled={!editable || !creatorItemKey || draftItems.length >= 200}><Plus data-icon="inline-start" />Thêm Creator</Button>
         <p className="w-full text-xs text-slate-600">{creatorCandidate.access === 'AVAILABLE' ? 'Đã có quyền với đúng phiên bản Course.' : `Mục có thể lưu khi khóa; ${personalPathReasonCopy(creatorCandidate.accessReason) || 'hãy ghi danh để mở nội dung.'}`}</p>

@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment } from '../../scripts/lib/runtime-environment.mjs';
 
 const { spawnSyncMock } = vi.hoisted(() => ({ spawnSyncMock: vi.fn() }));
 
@@ -14,6 +16,80 @@ vi.mock('node:child_process', async (importOriginal) => {
 afterEach(() => {
   vi.unstubAllEnvs();
   spawnSyncMock.mockReset();
+  vi.restoreAllMocks();
+});
+
+// Launcher lifecycle unit boundary: no service, database, or preflight command is started.
+async function loadLauncherLifecycle() {
+  const children: Array<EventEmitter & { killed: boolean; kill: ReturnType<typeof vi.fn> }> = [];
+  const handlers = new Map<string, (...args: unknown[]) => void>();
+  spawnSyncMock.mockReturnValue({ status: 0 });
+  const spawnChild = () => {
+    const child = Object.assign(new EventEmitter(), { killed: false, kill: vi.fn() });
+    children.push(child);
+    return child;
+  };
+  const originalOn = process.on;
+  const originalOnce = process.once;
+  vi.spyOn(process, 'on').mockImplementation(function (event, listener) {
+    if (event === 'exit') { handlers.set(event, listener); return process; }
+    return originalOn.call(process, event, listener);
+  });
+  vi.spyOn(process, 'once').mockImplementation(function (event, listener) {
+    if (event === 'SIGINT' || event === 'SIGTERM') { handlers.set(event, listener); return process; }
+    return originalOnce.call(process, event, listener);
+  });
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const launcherPath = path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs');
+  const source = fs.readFileSync(launcherPath, 'utf8')
+    .replace(/^\uFEFF?#![^\r\n]*/, '')
+    .replace(/^import .*;\r?\n/gm, '')
+    .replaceAll('import.meta.url', 'moduleUrl');
+  // Inject process-launch boundaries while executing the actual launcher lifecycle.
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  await new AsyncFunction('spawn', 'spawnSync', 'path', 'fileURLToPath', 'pathToFileURL',
+    'ownerCommandEnvironment', 'serviceOrchestrationEnvironment', 'webRuntimeEnvironment', 'moduleUrl', source)(
+    spawnChild, spawnSyncMock, path, fileURLToPath, pathToFileURL,
+    ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment, pathToFileURL(launcherPath).href,
+  );
+  return { children, handlers, diagnostics };
+}
+
+describe('development service failure isolation (launcher unit)', () => {
+  it.each([{ code: 7, signal: null }, { code: 0, signal: null }, { code: null, signal: 'SIGTERM' }, { code: 4294967295, signal: null }])('keeps siblings alive after an unexpected exit ($code, $signal)', async ({ code, signal }) => {
+    const { children, diagnostics, handlers } = await loadLauncherLifecycle();
+    expect(children.length).toBeGreaterThan(1);
+    children[0].emit('exit', code, signal);
+    for (const sibling of children.slice(1)) expect(sibling.kill).not.toHaveBeenCalled();
+    expect(diagnostics).toHaveBeenCalledWith('[dev:services] SERVICE_EXITED', expect.objectContaining({ service: '@lms/auth-service', code, signal }));
+    const previousExitCode = process.exitCode;
+    try {
+      handlers.get('exit')!(0);
+      expect(process.exitCode).toBe(1);
+    } finally { process.exitCode = previousExitCode; }
+    handlers.get('SIGTERM')!();
+    expect(children[0].kill).not.toHaveBeenCalled();
+    for (const sibling of children.slice(1)) expect(sibling.kill).toHaveBeenCalledOnce();
+  });
+
+  it('keeps siblings alive on spawn failure without logging raw exception details', async () => {
+    const { children, diagnostics } = await loadLauncherLifecycle();
+    children[0].emit('error', new Error('sensitive fixture diagnostic'));
+    for (const sibling of children.slice(1)) expect(sibling.kill).not.toHaveBeenCalled();
+    expect(diagnostics).toHaveBeenCalledWith('[dev:services] SERVICE_START_FAILED', expect.objectContaining({ service: '@lms/auth-service' }));
+    expect(JSON.stringify(diagnostics.mock.calls)).not.toContain('sensitive fixture diagnostic');
+  });
+
+  it.each(['SIGINT', 'SIGTERM'])('still stops the owned group on explicit %s', async (signal) => {
+    const { children, handlers, diagnostics } = await loadLauncherLifecycle();
+    handlers.get(signal)!();
+    for (const child of children) expect(child.kill).toHaveBeenCalledWith(signal);
+    const failureCount = diagnostics.mock.calls.length;
+    children[0].emit('exit', null, signal);
+    expect(diagnostics.mock.calls).toHaveLength(failureCount);
+  });
 });
 
 const servicePorts = [3001, 3002, 3003, 3004, 3005, 3006, 3007];

@@ -50,8 +50,8 @@ export async function getUsersBatch(userIds: string[]): Promise<Record<string, U
     if (!response.ok) return {};
     const body = await response.json() as { data?: { users?: Record<string, UserSummary> } };
     return body.data?.users || {};
-  } catch (error) {
-    logger.warn({ error, userIdsCount: userIds.length }, '[learning-service] getUsersBatch failed');
+  } catch {
+    logger.warn({ event: 'auth.users_batch.lookup_failed', userCount: userIds.length }, '[learning-service] getUsersBatch failed');
     return {};
   }
 }

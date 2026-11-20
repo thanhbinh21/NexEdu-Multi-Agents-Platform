@@ -4,6 +4,7 @@ import { loginSchema, registerSchema, newPasswordSchema, type LoginInput, type R
 import { callApi } from '@/lib/server/api-client';
 import { normalizeReturnIntent } from '@/lib/return-intent';
 import { mapAuthErrorReason, mapUiErrorMessage } from '@/lib/ui-notification';
+import type { ResolvedAdminTimeRange } from '@/lib/admin-time';
 import { googleOAuthPkceCookieName, type AuthSecurityHistory, type AuthSessionList, type AuthSessionRevocation } from '@lms/types';
 import {
   assertSameOriginRequest,
@@ -375,7 +376,12 @@ export type CreatorAccessRequestDto = {
   createdAt: string;
 };
 
-export async function listCreatorAccessRequestsAdminAction(query: { status?: string; search?: string; page?: number; limit?: number } = {}) {
+export async function listCreatorAccessRequestsAdminAction(query: {
+  status?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+} & Partial<Pick<ResolvedAdminTimeRange, 'from' | 'to'>> = {}) {
   try {
     const { response, result } = await protectedAuthRequest(`/admin/creator/access-requests?${new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined).map(([key, value]) => [key, String(value)]))}`, 'GET', undefined);
     const rows = result?.data?.requests;

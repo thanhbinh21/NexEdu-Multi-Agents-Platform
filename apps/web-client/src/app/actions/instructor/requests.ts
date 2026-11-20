@@ -3,11 +3,11 @@
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
+import type { ResolvedAdminTimeRange } from '@/lib/admin-time';
 import type {
   BecomeInstructorInput,
   CreatorEligibilityDto,
   InstructorRequestDto,
-  InstructorRequestStatsDto,
   CourseDto,
   ChapterDto,
   LessonDto,
@@ -27,6 +27,25 @@ import type {
   InstructorPayoutDto,
   TranscriptDto,
 } from './types';
+
+export interface CreatorApplicationAnalyticsDto {
+  total: number;
+  pending: number;
+  approved: number;
+  rejected: number;
+  series: Array<{ bucketKey: string; status: 'pending' | 'approved' | 'rejected'; count: number }>;
+}
+
+function creatorApplicationQuery(query?: Pick<ResolvedAdminTimeRange, 'from' | 'to'> & { page?: number; limit?: number }): string {
+  if (!query) return '';
+  const params = new URLSearchParams();
+  if (query.from) params.set('from', query.from);
+  if (query.to) params.set('to', query.to);
+  if (query.page !== undefined) params.set('page', String(query.page));
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const search = params.toString();
+  return search ? `?${search}` : '';
+}
 
 export async function createInstructorRequestAction(data: BecomeInstructorInput, expectedUserId?: string): Promise<{ success: boolean; message: string; code?: number; request?: InstructorRequestDto | null }> {
   const result = await callApi<InstructorRequestDto>(
@@ -96,31 +115,38 @@ export async function getMyPendingInstructorRequestAction(expectedUserId?: strin
   };
 }
 
-export async function getInstructorRequestStatsAction(): Promise<{
+export async function getInstructorRequestStatsAction(range: Pick<ResolvedAdminTimeRange, 'from' | 'to' | 'interval'>): Promise<{
   success: boolean;
   message: string;
-  stats: InstructorRequestStatsDto | null;
+  stats: CreatorApplicationAnalyticsDto | null;
 }> {
-  const result = await callApi<InstructorRequestStatsDto>(
-    '/auth/admin/creator/applications/stats',
+  const params = new URLSearchParams({ from: range.from, to: range.to, interval: range.interval });
+  const result = await callApi<CreatorApplicationAnalyticsDto>(
+    `/auth/admin/creator/applications/stats?${params.toString()}`,
     { method: 'GET' },
     true,
   );
 
+  const stats = result.success && result.data && Array.isArray(result.data.series)
+    ? result.data
+    : null;
   return {
-    success: result.success,
+    success: result.success && stats !== null,
     message: result.message,
-    stats: result.success && result.data ? result.data : null,
+    stats,
   };
 }
 
-export async function listInstructorRequestsAdminAction(): Promise<{
+export async function listInstructorRequestsAdminAction(query?: Pick<ResolvedAdminTimeRange, 'from' | 'to'> & { page?: number; limit?: number }): Promise<{
   success: boolean;
   message: string;
   requests: InstructorRequestDto[];
+  total: number;
+  page: number;
+  totalPages: number;
 }> {
-  const result = await callApi<InstructorRequestDto[] | { requests: InstructorRequestDto[] }>(
-    '/auth/admin/creator/applications',
+  const result = await callApi<InstructorRequestDto[] | { requests: InstructorRequestDto[]; total?: number; page?: number; totalPages?: number }>(
+    `/auth/admin/creator/applications${creatorApplicationQuery(query)}`,
     { method: 'GET' },
     true,
   );
@@ -130,11 +156,15 @@ export async function listInstructorRequestsAdminAction(): Promise<{
     : Array.isArray(result.data?.requests)
       ? result.data.requests
       : [];
+  const pageData = Array.isArray(result.data) ? null : result.data;
 
   return {
     success: result.success,
     message: result.message,
     requests: result.success ? requests : [],
+    total: result.success ? Number(pageData?.total) || requests.length : 0,
+    page: result.success ? Number(pageData?.page) || query?.page || 1 : query?.page || 1,
+    totalPages: result.success ? Number(pageData?.totalPages) || 1 : 1,
   };
 }
 

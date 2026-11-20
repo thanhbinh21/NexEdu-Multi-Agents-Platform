@@ -47,6 +47,10 @@ export interface NotificationListResult {
   nextCursor: string | null;
 }
 
+export interface LearningReminderPreferenceDto {
+  enabled: boolean;
+}
+
 function safeNotificationResponse<T>(response: ApiResponse<T>): ApiResponse<T> {
   if (response.success) return response;
   const message = response.code === 401
@@ -74,6 +78,26 @@ export async function getMyNotificationsAction(options?: {
   const qs = params.toString();
   const path = `${NOTIFICATION_PREFIX}/api/my${qs ? `?${qs}` : ''}`;
   return safeNotificationResponse(await callApi<NotificationListResult>(path, { method: 'GET' }, true, undefined, expectedUserId));
+}
+
+export async function getMyLearningReminderPreferenceAction(expectedUserId?: string) {
+  return safeNotificationResponse(await callApi<LearningReminderPreferenceDto>(
+    `${NOTIFICATION_PREFIX}/api/my/learning-reminder-preference`,
+    { method: 'GET' },
+    true,
+    undefined,
+    expectedUserId,
+  ));
+}
+
+export async function updateMyLearningReminderPreferenceAction(enabled: boolean, expectedUserId?: string) {
+  return safeNotificationResponse(await callApi<LearningReminderPreferenceDto>(
+    `${NOTIFICATION_PREFIX}/api/my/learning-reminder-preference`,
+    { method: 'PUT', body: JSON.stringify({ enabled }) },
+    true,
+    undefined,
+    expectedUserId,
+  ));
 }
 
 /** Danh dau 1 notification la da doc. */

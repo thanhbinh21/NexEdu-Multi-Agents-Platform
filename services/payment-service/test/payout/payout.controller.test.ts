@@ -248,6 +248,75 @@ describe('payout controller', () => {
     }));
   });
 
+  it('aggregates the filtered creation cohort across statuses and creators before paging', async () => {
+    prismaMock.payout.findMany.mockResolvedValue([{
+      id: 'payout-page-item',
+      instructorId: 'creator-1',
+      amount: decimal(50_000),
+      bankAccountMasked: '********9012',
+      status: 'PENDING',
+      adminNote: null,
+      processedAt: null,
+      settledAt: null,
+      transferStartedAt: null,
+      attemptCount: 0,
+      createdAt: new Date('2026-11-05T02:00:00.000Z'),
+      updatedAt: new Date('2026-11-05T02:00:00.000Z'),
+      attempts: [],
+    }]);
+    prismaMock.payout.count.mockResolvedValue(21);
+    prismaMock.$queryRaw.mockResolvedValue([
+      { statusGrouped: 0, bucketGrouped: 0, status: 'PENDING', bucketKey: '2026-11-05', requestCount: '2', totalAmount: '100000', creatorCount: '1' },
+      { statusGrouped: 0, bucketGrouped: 0, status: 'APPROVED', bucketKey: '2026-11-05', requestCount: '1', totalAmount: '70000', creatorCount: '1' },
+      { statusGrouped: 0, bucketGrouped: 0, status: 'PAID', bucketKey: '2026-11-04', requestCount: '3', totalAmount: '90000', creatorCount: '1' },
+      { statusGrouped: 0, bucketGrouped: 1, status: 'PENDING', bucketKey: null, requestCount: '7', totalAmount: '350000', creatorCount: '1' },
+      { statusGrouped: 0, bucketGrouped: 1, status: 'APPROVED', bucketKey: null, requestCount: '4', totalAmount: '280000', creatorCount: '1' },
+      { statusGrouped: 0, bucketGrouped: 1, status: 'REJECTED', bucketKey: null, requestCount: '1', totalAmount: '30000', creatorCount: '1' },
+      { statusGrouped: 0, bucketGrouped: 1, status: 'PAID', bucketKey: null, requestCount: '9', totalAmount: '270000', creatorCount: '1' },
+      { statusGrouped: 1, bucketGrouped: 1, status: null, bucketKey: null, requestCount: '21', totalAmount: '930000', creatorCount: '1' },
+    ]);
+
+    const res = mockResponse('admin-1', 'ADMIN');
+    await controller.listPayouts({
+      query: {
+        page: '2',
+        limit: '10',
+        instructorId: 'creator-1',
+        from: '2026-11-01T17:00:00.000Z',
+        to: '2026-12-01T17:00:00.000Z',
+        interval: 'day',
+      },
+      headers: { 'x-trace-id': 'trace-payout-analytics' },
+    } as any, res);
+
+    const body = res.json.mock.calls[0][0];
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(body.data.pagination).toEqual({ page: 2, limit: 10, total: 21, totalPages: 3 });
+    expect(body.data.items).toHaveLength(1);
+    expect(body.data.analytics).toMatchObject({
+      totalRequests: 21,
+      uniqueCreators: 1,
+      totalAmount: 930_000,
+      statusTotals: {
+        PENDING: { count: 7, amount: 350_000 },
+        APPROVED: { count: 4, amount: 280_000 },
+        REJECTED: { count: 1, amount: 30_000 },
+        PAID: { count: 9, amount: 270_000 },
+      },
+      series: expect.arrayContaining([
+        { bucketKey: '2026-11-05', status: 'PENDING', count: 2, amount: 100_000 },
+        { bucketKey: '2026-11-04', status: 'PAID', count: 3, amount: 90_000 },
+      ]),
+    });
+    expect(prismaMock.payout.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 10, take: 10 }));
+    const analyticsSql = prismaMock.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(analyticsSql.sql).toContain("timezone('Asia/Ho_Chi_Minh', p.created_at AT TIME ZONE 'UTC')");
+    expect(analyticsSql.sql).toContain('GROUP BY GROUPING SETS');
+    expect(analyticsSql.sql).toContain('p.instructor_id =');
+    expect(analyticsSql.sql).toContain("p.created_at < (");
+    expect(analyticsSql.values).toContain('creator-1');
+  });
+
   it('khong cho tao payout neu chua co payout profile', async () => {
     prismaMock.instructorPayoutProfile.findUnique.mockResolvedValue(null);
     prismaMock.payout.findFirst.mockResolvedValue(null);

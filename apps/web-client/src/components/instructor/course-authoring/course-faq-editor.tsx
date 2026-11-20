@@ -12,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { Select } from '@/components/ui/select';
 
 function splitSourceValue(value: string): { questionId: string | null; answerId: string | null } {
   const delimiter = value.indexOf(':');
@@ -190,13 +191,13 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
       {course?.publishedVersions?.length ? (
         <div className="flex flex-col gap-2 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-foreground">{course.title} · FAQ được lưu riêng theo từng CourseVersion.</p>
-          <label className="flex items-center gap-2 text-sm font-semibold text-foreground"><span>Phiên bản</span><select aria-label="CourseVersion FAQ" className="h-10 rounded-lg border border-input bg-white px-3" value={selectedVersionId} onChange={(event) => {
+          <label className="flex items-center gap-2 text-sm font-semibold text-foreground"><span>Phiên bản</span><Select aria-label="CourseVersion FAQ" className="h-10 rounded-lg border border-input bg-white px-3" value={selectedVersionId} onChange={(event) => {
             const versionId = event.target.value;
             if (versionId === selectedVersionId) return;
             if ((selectedFaq || question.trim() || answer.trim()) && !window.confirm('Chuyển CourseVersion sẽ bỏ nội dung đang có trong biểu mẫu. Tiếp tục?')) return;
             setSelectedId(null); setQuestion(''); setAnswer(''); setLessonId(''); setSourceValue(''); setDisplayOrder('0'); setIsPublished(false);
             setSelectedVersionId(versionId); void loadVersionData(versionId);
-          }}>{course.publishedVersions.map((version) => <option key={version.id} value={version.id}>v{version.versionNumber}{version.id === course.activeVersionId ? ' · đang hoạt động' : ' · lịch sử'} — {version.title}</option>)}</select></label>
+          }}>{course.publishedVersions.map((version) => <option key={version.id} value={version.id}>v{version.versionNumber}{version.id === course.activeVersionId ? ' · đang hoạt động' : ' · lịch sử'} — {version.title}</option>)}</Select></label>
         </div>
       ) : null}
       {message && <p role="status" className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">{message}</p>}
@@ -224,10 +225,10 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
               <div className="space-y-2"><label htmlFor="faq-question" className="text-sm font-semibold">Câu hỏi *</label><Input id="faq-question" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={2000} placeholder="Viết câu hỏi đã biên tập" /></div>
               <div className="space-y-2"><label htmlFor="faq-answer" className="text-sm font-semibold">Câu trả lời *</label><Textarea id="faq-answer" value={answer} onChange={(event) => setAnswer(event.target.value)} maxLength={10000} rows={7} placeholder="Tự viết câu trả lời rõ ràng, không tự sao chép nội dung thảo luận" /></div>
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2"><label htmlFor="faq-lesson" className="text-sm font-semibold">Bài học (tùy chọn)</label><select id="faq-lesson" className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm" value={lessonId} onChange={(event) => setLessonId(event.target.value)}><option value="">Toàn khóa học</option>{lessonOptions.map((lesson) => <option key={lesson.id} value={lesson.id}>{lesson.title}</option>)}</select></div>
+                <div className="space-y-2"><label htmlFor="faq-lesson" className="text-sm font-semibold">Bài học (tùy chọn)</label><Select id="faq-lesson" className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm" value={lessonId} onChange={(event) => setLessonId(event.target.value)}><option value="">Toàn khóa học</option>{lessonOptions.map((lesson) => <option key={lesson.id} value={lesson.id}>{lesson.title}</option>)}</Select></div>
                 <div className="space-y-2"><label htmlFor="faq-order" className="text-sm font-semibold">Thứ tự ghim</label><Input id="faq-order" type="number" min="0" max="100000" value={displayOrder} onChange={(event) => setDisplayOrder(event.target.value)} /></div>
               </div>
-              <div className="space-y-2"><label htmlFor="faq-source" className="text-sm font-semibold">Nguồn thảo luận (tùy chọn)</label><select id="faq-source" className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm" value={sourceValue} onChange={(event) => setSourceValue(event.target.value)}><option value="">Không gắn nguồn thảo luận</option>{threads.flatMap((thread) => thread.answers.filter((reply) => reply.isCreator ?? reply.isInstructor).map((reply) => <option key={`${thread.id}:${reply.id}`} value={`${thread.id}:${reply.id}`}>{thread.title} · {reply.content.slice(0, 90)}</option>))}</select><p className="text-xs text-muted-foreground">Nguồn chỉ kiểm tra quyền và tính hợp lệ. Trường biên tập luôn do bạn viết riêng.</p></div>
+              <div className="space-y-2"><label htmlFor="faq-source" className="text-sm font-semibold">Nguồn thảo luận (tùy chọn)</label><Select id="faq-source" className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm" value={sourceValue} onChange={(event) => setSourceValue(event.target.value)}><option value="">Không gắn nguồn thảo luận</option>{threads.flatMap((thread) => thread.answers.filter((reply) => reply.isCreator ?? reply.isInstructor).map((reply) => <option key={`${thread.id}:${reply.id}`} value={`${thread.id}:${reply.id}`}>{thread.title} · {reply.content.slice(0, 90)}</option>))}</Select><p className="text-xs text-muted-foreground">Nguồn chỉ kiểm tra quyền và tính hợp lệ. Trường biên tập luôn do bạn viết riêng.</p></div>
               {selectedFaq?.isHidden && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">FAQ đang bị ẩn bởi Admin. Admin cần xem xét lại trước khi xuất bản.</p>}
               <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm"><input type="checkbox" className="mt-1 size-4 accent-primary" checked={isPublished} disabled={Boolean(selectedFaq?.isHidden)} onChange={(event) => setIsPublished(event.target.checked)} /><span><span className="font-semibold">Ghim cho học viên</span><span className="mt-1 block text-xs text-muted-foreground">Chỉ hiển thị với enrollment đang hoạt động được pin đúng CourseVersion.</span></span></label>
               <div className="flex flex-wrap gap-2">

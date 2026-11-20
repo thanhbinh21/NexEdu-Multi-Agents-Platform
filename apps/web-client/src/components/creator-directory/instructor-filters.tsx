@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 
 interface InstructorFiltersProps {
   initialQ: string;
@@ -64,7 +65,7 @@ export function InstructorFilters({ initialQ, initialSortBy }: InstructorFilters
           <SlidersHorizontal className="size-4" />
           Sắp xếp
         </label>
-        <select
+        <Select
           id="sortBy"
           name="sortBy"
           defaultValue={initialSortBy}
@@ -74,7 +75,7 @@ export function InstructorFilters({ initialQ, initialSortBy }: InstructorFilters
           <option value="newest">Mới nhất</option>
           <option value="courses">Nhiều khóa học nhất</option>
           <option value="rating">Đánh giá cao nhất</option>
-        </select>
+        </Select>
         <Button type="submit" className="h-10 rounded-xl font-semibold">Áp dụng</Button>
       </div>
     </form>

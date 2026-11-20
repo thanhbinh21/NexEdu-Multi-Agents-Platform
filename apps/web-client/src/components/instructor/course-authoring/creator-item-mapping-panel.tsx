@@ -23,6 +23,7 @@ import {
 } from '@/app/actions/creator-course';
 import { getRoadmapCatalog } from '@/app/actions/roadmap';
 import type { RoadmapItem } from '@lms/types';
+import { Select } from '@/components/ui/select';
 
 interface CreatorItemMappingPanelProps {
   courseId: string;
@@ -243,7 +244,7 @@ export function CreatorItemMappingPanel({
 
               <div className="space-y-1.5">
                 <label className="font-medium text-foreground">Chọn nội dung trong {resourceLabel}:</label>
-                <select
+                <Select
                   aria-label={`Chọn nội dung trong ${resourceLabel}`}
                   disabled={Boolean(editingId)}
                   value={selectedResourceKey}
@@ -257,19 +258,19 @@ export function CreatorItemMappingPanel({
                       [{res.kind}] {res.title}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <div className="space-y-1.5">
                 <label htmlFor="mapping-item" className="font-medium text-foreground">Chủ đề bổ trợ:</label>
-                <select
+                <Select
                   id="mapping-item"
                   value={targetItemId}
                   disabled={Boolean(editingId)}
                   onChange={(e) => { setTargetItemId(e.target.value); setSupportingOutcomesText(''); }}
                   className="min-h-11 w-full rounded-lg border border-input bg-background px-3"
                   required
-                ><option value="">Chọn Roadmap Item</option>{catalogItems.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
+                ><option value="">Chọn Roadmap Item</option>{catalogItems.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</Select>
               </div>
 
               <div className="space-y-1.5">

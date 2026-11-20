@@ -33,7 +33,14 @@ function response(userId = 'gateway-user-1') {
 describe('OrderController SePay checkout contract', () => {
   let prismaMock: {
     $transaction: ReturnType<typeof vi.fn>;
-    order: { findUnique: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn>; count: ReturnType<typeof vi.fn> };
+    $queryRaw: ReturnType<typeof vi.fn>;
+    order: {
+      findUnique: ReturnType<typeof vi.fn>;
+      findMany: ReturnType<typeof vi.fn>;
+      count: ReturnType<typeof vi.fn>;
+      aggregate: ReturnType<typeof vi.fn>;
+      groupBy: ReturnType<typeof vi.fn>;
+    };
   };
   let transactionOrderCreateMock: ReturnType<typeof vi.fn>;
   let transactionOrderFindFirstMock: ReturnType<typeof vi.fn>;
@@ -85,10 +92,13 @@ describe('OrderController SePay checkout contract', () => {
     };
     prismaMock = {
       $transaction: vi.fn(async (callback) => callback(tx)),
+      $queryRaw: vi.fn().mockResolvedValue([]),
       order: {
         findUnique: vi.fn().mockResolvedValue(pendingOrder),
         findMany: vi.fn().mockResolvedValue([pendingOrder]),
         count: vi.fn().mockResolvedValue(1),
+        aggregate: vi.fn().mockResolvedValue({ _sum: { amount: 250_000 }, _count: { _all: 1 } }),
+        groupBy: vi.fn().mockResolvedValue([{ status: 'PENDING', _count: { _all: 1 } }]),
       },
     };
     learningClientMock.checkEnrollmentStatus.mockResolvedValue('NOT_ENROLLED');

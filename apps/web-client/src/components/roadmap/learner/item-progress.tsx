@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { LearnerRecovery } from './learner-recovery';
 import { progressLabels, RoadmapLearnerProvider, useLearnerContext, useRequiredLearner, type ItemDraft } from './roadmap-learner-provider';
+import { Select } from '@/components/ui/select';
 export function ItemProgress({roadmap,itemId,returnTo}:{roadmap:Roadmap;itemId:string;returnTo:string}){
  const parent=useLearnerContext();
  return parent?<ItemProgressContent key={parent.sessionKey+':'+itemId} roadmap={roadmap} itemId={itemId} returnTo={returnTo}/>:<RoadmapLearnerProvider roadmapId={roadmap.id}><ItemProgressScope roadmap={roadmap} itemId={itemId} returnTo={returnTo}/></RoadmapLearnerProvider>;
@@ -81,7 +82,7 @@ function ItemProgressContent({roadmap,itemId,returnTo}:{roadmap:Roadmap;itemId:s
             {placements.length > 1 && (
               <label className="flex flex-col gap-1.5 text-xs font-semibold text-foreground" htmlFor={key + '-placement'}>
                 <span>Vị trí trong roadmap</span>
-                <select
+                <Select
                   id={key + '-placement'}
                   value={placementId}
                   onChange={(e) => {
@@ -95,7 +96,7 @@ function ItemProgressContent({roadmap,itemId,returnTo}:{roadmap:Roadmap;itemId:s
                       {p.context}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
 

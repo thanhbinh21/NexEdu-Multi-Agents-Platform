@@ -14,6 +14,7 @@ vi.mock('@lms/nestjs-common', () => ({
 }));
 
 import { checkCreatorMutationEligibility } from '../../src/infrastructure/clients/auth-client.js';
+import { sendCreatorLearningReminder } from '../../src/infrastructure/clients/notification-client.js';
 
 function authResponse(status: number, body: unknown) {
   return {
@@ -192,5 +193,61 @@ describe('Learning Creator mutation eligibility client', () => {
       allowed: false,
       statusCode: 403,
     });
+  });
+});
+
+describe('Learning Notification client for Creator reminders', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const command = {
+    commandId: '7f9df98d-b065-48c5-9ddd-fc50625243f4',
+    creatorId: 'creator-1',
+    learnerId: 'learner-1',
+    courseId: 'course-1',
+    title: 'Tiếp tục học nhé',
+    body: 'Bạn có thể quay lại khi thuận tiện.',
+  };
+
+  it('sends the exact command with a stable idempotency header and validates SENT', async () => {
+    authHttpMock.fetchWithTimeout.mockResolvedValueOnce(authResponse(200, {
+      success: true, code: 200, message: 'accepted', data: { outcome: 'SENT', notificationId: 'notification-1' },
+    }));
+
+    await expect(sendCreatorLearningReminder(command, 'trace-reminder')).resolves.toEqual({ outcome: 'SENT' });
+    const [url, init] = authHttpMock.fetchWithTimeout.mock.calls[0];
+    expect(url).toContain('/internal/creator-learning-reminders');
+    expect(init).toMatchObject({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': command.commandId },
+      body: JSON.stringify(command),
+    });
+  });
+
+  it('preserves explicit opted-out and cooldown outcomes without claiming a send', async () => {
+    authHttpMock.fetchWithTimeout
+      .mockResolvedValueOnce(authResponse(200, { success: true, code: 200, data: { outcome: 'OPTED_OUT' } }))
+      .mockResolvedValueOnce(authResponse(200, { success: true, code: 200, data: { outcome: 'COOLDOWN' } }));
+
+    await expect(sendCreatorLearningReminder(command)).resolves.toEqual({ outcome: 'OPTED_OUT' });
+    await expect(sendCreatorLearningReminder(command)).resolves.toEqual({ outcome: 'COOLDOWN' });
+  });
+
+  it('keeps upstream errors private and reports an uncertain send as unavailable', async () => {
+    authHttpMock.fetchWithTimeout.mockResolvedValueOnce(authResponse(503, {
+      success: false, code: 503, message: 'provider host and stack trace', data: null,
+    }));
+    await expect(sendCreatorLearningReminder(command)).rejects.toThrow('Chưa thể xử lý lời nhắc lúc này. Vui lòng thử lại.');
+    expect(authHttpMock.fetchWithTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps payload conflicts and unavailable participants to safe responses', async () => {
+    authHttpMock.fetchWithTimeout
+      .mockResolvedValueOnce(authResponse(409, { success: false, code: 409, message: 'raw conflict', data: null }))
+      .mockResolvedValueOnce(authResponse(403, {
+        success: false, code: 403, message: 'raw participant status', data: { reason: 'REMINDER_PARTICIPANT_FORBIDDEN' },
+      }));
+
+    await expect(sendCreatorLearningReminder(command)).rejects.toThrow('Yêu cầu lời nhắc này đã được dùng với nội dung khác. Vui lòng tạo yêu cầu mới.');
+    await expect(sendCreatorLearningReminder(command)).rejects.toThrow('Không thể gửi lời nhắc cho học viên này.');
   });
 });
