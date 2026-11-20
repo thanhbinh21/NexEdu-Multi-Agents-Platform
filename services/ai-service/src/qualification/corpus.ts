@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { deriveAgentTaskId } from '@lms/nestjs-common';
-import { parseQualificationManifest, type QualificationManifest } from './qualification-runtime.js';
+import { parseQualificationBudgetUsageSnapshot, parseQualificationManifest, type QualificationManifest } from './qualification-runtime.js';
+import type { QualificationBudgetUsageSnapshot } from '../capabilities/qualification-call-budget.js';
 
 export type QualificationCaseSummary = {
   runId: string;
@@ -23,6 +25,8 @@ export type QualificationCaseSummary = {
   pinnedRoute?: { model: string; projectId: string; profileVersion: string };
   guardBreach?: boolean;
   draftCancelled?: boolean;
+  retainedUnknownRequestIds?: string[];
+  activeBackupRequestId?: string;
 };
 
 export type QualificationCorpus = {
@@ -40,7 +44,8 @@ export type QualificationCorpus = {
   cases: { caseIds: string[]; manifest: QualificationManifest }[];
 };
 
-export type QualificationChildResult = { exitCode: number | null; summary?: QualificationCaseSummary };
+export type QualificationChildResult = { exitCode: number | null; summary?: QualificationCaseSummary;
+  budgetSnapshot?: QualificationBudgetUsageSnapshot };
 export type QualificationCaseResult = { caseIds: string[]; status: QualificationCaseSummary['caseOutcome'] | 'NOT_RUN_AFTER_STOP';
   summary?: QualificationCaseSummary };
 export type QualificationCorpusResult = {
@@ -70,12 +75,21 @@ const baseSummaryFields = {
   countCostUnreported: z.boolean(),
   pendingOwnerOutcome: z.boolean(),
   ownerEffectObserved: z.boolean(),
+  retainedUnknownRequestIds: z.array(uuid).max(1).optional(),
+  activeBackupRequestId: uuid.optional(),
 };
 
 function validateCaseSummary(summary: QualificationCaseSummary, ctx: z.RefinementCtx): void {
   for (const key of ['jobIds', 'requestIds', 'attemptIds'] as const) {
     if (new Set(summary[key]).size !== summary[key].length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: 'DUPLICATE_SUMMARY_ID' });
   }
+  const retainedUnknown = summary.retainedUnknownRequestIds ?? [];
+  const hasRetainedUnknownLineage = retainedUnknown.length === 1 && Boolean(summary.activeBackupRequestId)
+    && summary.settlement === 'UNRESOLVED' && summary.caseOutcome === 'SUCCESS'
+    && retainedUnknown.every(id => summary.requestIds.includes(id))
+    && summary.requestIds.includes(summary.activeBackupRequestId!)
+    && !retainedUnknown.includes(summary.activeBackupRequestId!);
+  const hasPartialRetainedUnknownLineage = retainedUnknown.length > 0 || summary.activeBackupRequestId !== undefined;
   if (summary.physicalCalls > summary.attemptIds.length
     || summary.settlement === 'SETTLED' && (!summary.requestIds.length || !summary.attemptIds.length || !summary.physicalCalls)
     || summary.settlement === 'NOT_SENT' && (summary.physicalCalls !== 0 || summary.inputTokens !== 0
@@ -84,7 +98,8 @@ function validateCaseSummary(summary: QualificationCaseSummary, ctx: z.Refinemen
     || summary.caseOutcome !== 'HARNESS_FAILURE' && !summary.jobIds.length
     || summary.caseOutcome === 'NOT_DISPATCHED' && (summary.settlement !== 'NOT_SENT' || summary.physicalCalls !== 0
       || summary.pendingOwnerOutcome || summary.ownerEffectObserved || summary.guardBreach === true || summary.draftCancelled === true)
-    || summary.caseOutcome === 'SUCCESS' && (summary.settlement !== 'SETTLED' || !summary.jobIds.length
+    || hasPartialRetainedUnknownLineage && !hasRetainedUnknownLineage
+    || summary.caseOutcome === 'SUCCESS' && (summary.settlement !== (hasRetainedUnknownLineage ? 'UNRESOLVED' : 'SETTLED') || !summary.jobIds.length
       || !summary.requestIds.length || !summary.attemptIds.length)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'INCONSISTENT_SUMMARY' });
   }
@@ -160,8 +175,64 @@ export function assertQualificationAiDatabaseIdentity(target: { service: string;
   }
 }
 
-export function requireQualificationCorpusApprovalBinding(): never {
-  throw new TypeError('G_L_APPROVAL_BINDING_REQUIRED');
+const hotfixApprovalSchema = z.object({
+  version: z.literal(1), kind: z.literal('MULTI_PROVIDER_HOTFIX_PO_APPROVAL'), status: z.literal('APPROVED'),
+  approvedBy: z.literal('PO'), authorizationRef: z.string().trim().min(1).max(120), campaignId: z.string().uuid(),
+  actorId: z.string().trim().min(1).max(120), environment: z.literal('development'), ownerApply: z.literal(false),
+  model: z.literal('inclusionai/ling-3.2-flash:free'), endpointTag: z.literal('antdigital/fp8'),
+  accountAlias: z.string().trim().min(1).max(64), profileVersion: z.string().trim().min(1).max(120),
+  dataCollection: z.literal('deny'), zeroDataRetention: z.literal(true),
+  approvedAt: z.string().datetime(), boundAt: z.string().datetime(), expiresAt: z.string().datetime(),
+  corpusSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  limits: z.object({ maxPhysicalCalls: z.literal(48), maxInputTokens: z.literal(1_008_000), maxOutputTokens: z.literal(126_000),
+    maxGeminiUsdMicros: z.literal(750), maxOpenRouterUsdMicros: z.literal(0), maxGeminiCountTokensCalls: z.literal(6),
+    maxGeminiGenerateCalls: z.literal(6), maxOpenRouterGenerateCalls: z.literal(36),
+    maxDecisionInputTokens: z.literal(24_000), maxDecisionOutputTokens: z.literal(3_000),
+    maxWindowMs: z.literal(45 * 60_000), concurrency: z.literal(1) }).strict(),
+}).strict();
+
+export function requireQualificationCorpusApprovalBinding(
+  corpus?: QualificationCorpus,
+  rawRecordJson?: string,
+  nowMs = Date.now(),
+): z.infer<typeof hotfixApprovalSchema> {
+  if (!corpus || !rawRecordJson?.trim()) throw new TypeError('G_L_APPROVAL_BINDING_REQUIRED');
+  let raw: unknown;
+  try { raw = JSON.parse(rawRecordJson); } catch { throw new TypeError('G_L_APPROVAL_BINDING_REQUIRED'); }
+  const parsed = hotfixApprovalSchema.safeParse(raw);
+  if (!parsed.success) throw new TypeError('G_L_APPROVAL_BINDING_REQUIRED');
+  const record = parsed.data;
+  const approvedAt = Date.parse(record.approvedAt);
+  const boundAt = Date.parse(record.boundAt);
+  const expiresAt = Date.parse(record.expiresAt);
+  const corpusSha256 = createHash('sha256').update(JSON.stringify(corpus), 'utf8').digest('hex');
+  const routes = corpus.cases.map(entry => entry.manifest.openRouterRoute).filter((route): route is NonNullable<typeof route> => Boolean(route));
+  const hasGeminiQualification = corpus.cases.some(entry => entry.manifest.qualificationProvider === 'GEMINI');
+  const hasOpenRouterQualification = corpus.cases.some(entry => entry.manifest.qualificationProvider === 'OPENROUTER');
+  const routeMatches = routes.every(route => route.model === record.model && route.endpointTag === record.endpointTag
+    && route.accountAlias === record.accountAlias && route.profileVersion === record.profileVersion
+    && route.endpoint === 'https://openrouter.ai/api/v1/chat/completions'
+    && route.quotaWindow.basis === 'LOCAL_ALLOWANCE' && Date.parse(route.quotaWindow.startAt) === boundAt
+    && Date.parse(route.quotaWindow.snapshotAt) === boundAt && Date.parse(route.quotaWindow.endAt) === expiresAt
+    && route.quotaWindow.requestsUsed === 0 && route.quotaWindow.requestsRemaining === 36 && route.quotaWindow.limit === 36
+    && route.providerCallLimits.geminiCountTokensCalls === 6 && route.providerCallLimits.geminiGenerateCalls === 6
+    && route.providerCallLimits.openRouterGenerateCalls === 36);
+  if (!Number.isSafeInteger(approvedAt) || !Number.isSafeInteger(boundAt) || !Number.isSafeInteger(expiresAt)
+    || approvedAt > boundAt || boundAt > nowMs || nowMs >= expiresAt || expiresAt <= boundAt
+    || expiresAt - boundAt > record.limits.maxWindowMs
+    || corpus.expiresAt !== record.expiresAt || corpus.authorizationRef !== record.authorizationRef
+    || corpus.campaignId !== record.campaignId || corpus.actorId !== record.actorId
+    || corpus.maxPhysicalCalls > record.limits.maxPhysicalCalls || corpus.maxInputTokens > record.limits.maxInputTokens
+    || corpus.maxOutputTokens > record.limits.maxOutputTokens || corpus.maxUsdMicros > record.limits.maxGeminiUsdMicros
+    || corpus.usdAccountingBasis !== 'ALL_PHASES' || corpus.continueOnSettledFunctionalFailure
+    || corpus.continueOnProviderUnavailable || corpusSha256 !== record.corpusSha256 || routes.length !== corpus.cases.length
+    || !hasGeminiQualification || !hasOpenRouterQualification || !routeMatches
+    || corpus.cases.some(entry => entry.manifest.mode !== 'LIVE' || entry.manifest.actorId !== record.actorId
+      || entry.manifest.authorizationRef !== record.authorizationRef || entry.manifest.ownerApply === true
+      || entry.manifest.openRouterRoute && entry.manifest.expiresAt !== record.expiresAt)) {
+    throw new TypeError('G_L_APPROVAL_BINDING_REQUIRED');
+  }
+  return record;
 }
 
 export function parseQualificationCorpus(raw: string): QualificationCorpus {
@@ -199,7 +270,8 @@ export function parseQualificationCorpus(raw: string): QualificationCorpus {
 }
 
 export async function runQualificationCorpus(corpusInput: QualificationCorpus,
-  executeCase: (manifest: QualificationManifest, signal?: AbortSignal) => Promise<QualificationChildResult>,
+  executeCase: (manifest: QualificationManifest, signal?: AbortSignal,
+    budgetSnapshot?: QualificationBudgetUsageSnapshot) => Promise<QualificationChildResult>,
   signal?: AbortSignal): Promise<QualificationCorpusResult> {
   const corpus = parseQualificationCorpus(JSON.stringify(corpusInput));
   const results: QualificationCaseResult[] = [];
@@ -214,6 +286,9 @@ export async function runQualificationCorpus(corpusInput: QualificationCorpus,
   let countCostUnreported = false;
   let accountingKnown = true;
   let failedCases = 0;
+  let sharedBudgetSnapshot: QualificationBudgetUsageSnapshot | undefined;
+  const sharedSnapshotRequired = corpus.cases.some(entry => Boolean(entry.manifest.openRouterRoute));
+  const sharedProviderCaps = corpus.cases.find(entry => entry.manifest.openRouterRoute)?.manifest.openRouterRoute?.providerCallLimits;
   let stopReason: string | undefined;
   const isExpired = () => Date.parse(corpus.expiresAt) <= Date.now();
 
@@ -240,14 +315,33 @@ export async function runQualificationCorpus(corpusInput: QualificationCorpus,
       inputTokens: corpus.maxInputTokens - inputTokens, outputTokens: corpus.maxOutputTokens - outputTokens,
       usdMicros: corpus.maxUsdMicros - usdMicros };
     const minimumPhysicalCalls = source.scope === 'COMPANION_ONLY' ? 4 : 2;
-    const maxPhysicalCalls = Math.min(source.limits.maxPhysicalCalls, source.allowance!.maxPhysicalCalls, remaining.physicalCalls);
-    const maxInputTokens = Math.min(source.allowance!.maxInputTokens ?? corpus.maxInputTokens, remaining.inputTokens);
-    const maxOutputTokens = Math.min(source.allowance!.maxOutputTokens ?? corpus.maxOutputTokens, remaining.outputTokens);
-    const maxUsdMicros = Math.min(source.allowance!.maxUsdMicros ?? corpus.maxUsdMicros, remaining.usdMicros);
-    if (maxPhysicalCalls < minimumPhysicalCalls || maxInputTokens < 1 || maxOutputTokens < 1 || maxUsdMicros < 1) {
+    const casePhysicalCalls = Math.min(source.limits.maxPhysicalCalls, source.allowance!.maxPhysicalCalls);
+    const caseInputTokens = Math.min(source.allowance!.maxInputTokens ?? corpus.maxInputTokens, corpus.maxInputTokens);
+    const caseOutputTokens = Math.min(source.allowance!.maxOutputTokens ?? corpus.maxOutputTokens, corpus.maxOutputTokens);
+    const caseUsdMicros = Math.min(source.allowance!.maxUsdMicros ?? corpus.maxUsdMicros, corpus.maxUsdMicros);
+    const maxPhysicalCalls = sharedBudgetSnapshot
+      ? Math.min(corpus.maxPhysicalCalls, sharedBudgetSnapshot.calls + casePhysicalCalls)
+      : Math.min(casePhysicalCalls, remaining.physicalCalls);
+    const maxInputTokens = sharedBudgetSnapshot
+      ? Math.min(corpus.maxInputTokens, sharedBudgetSnapshot.inputTokens + caseInputTokens)
+      : Math.min(caseInputTokens, remaining.inputTokens);
+    const maxOutputTokens = sharedBudgetSnapshot
+      ? Math.min(corpus.maxOutputTokens, sharedBudgetSnapshot.outputTokens + caseOutputTokens)
+      : Math.min(caseOutputTokens, remaining.outputTokens);
+    const maxUsdMicros = sharedBudgetSnapshot
+      ? Math.min(corpus.maxUsdMicros, sharedBudgetSnapshot.usdMicros + caseUsdMicros)
+      : Math.min(caseUsdMicros, remaining.usdMicros);
+    const maxCountTokensCalls = Math.min(sharedProviderCaps?.geminiCountTokensCalls ?? corpus.maxPhysicalCalls,
+      (sharedBudgetSnapshot?.countTokensCalls ?? 0) + (source.maxCountTokensCalls ?? casePhysicalCalls));
+    const maxGenerateCalls = Math.min(sharedProviderCaps
+      ? sharedProviderCaps.geminiGenerateCalls + sharedProviderCaps.openRouterGenerateCalls : corpus.maxPhysicalCalls,
+    (sharedBudgetSnapshot?.generateCalls ?? 0) + (source.maxGenerateCalls ?? casePhysicalCalls));
+    if (remaining.physicalCalls < minimumPhysicalCalls || remaining.inputTokens < 1 || remaining.outputTokens < 1
+      || remaining.usdMicros < 1 || casePhysicalCalls < minimumPhysicalCalls) {
       return finishStopped('CAMPAIGN_CAP_INSUFFICIENT');
     }
     const manifest = parseQualificationManifest(JSON.stringify({ ...source,
+      maxCountTokensCalls, maxGenerateCalls,
       limits: { ...source.limits, maxPhysicalCalls }, allowance: { ...source.allowance, maxPhysicalCalls,
         maxInputTokens, maxOutputTokens, maxUsdMicros } }));
 
@@ -264,7 +358,7 @@ export async function runQualificationCorpus(corpusInput: QualificationCorpus,
     };
     enforceExpiry();
     const caseSignal = signal ? AbortSignal.any([signal, caseController.signal]) : caseController.signal;
-    try { child = await executeCase(manifest, caseSignal); }
+    try { child = await executeCase(manifest, caseSignal, sharedBudgetSnapshot); }
     catch {
       physicalCallsKnown = false;
       accountingKnown = false;
@@ -305,9 +399,47 @@ export async function runQualificationCorpus(corpusInput: QualificationCorpus,
     if (summary.settlement === 'UNRESOLVED') return finishStopped('ACCOUNTING_UNRESOLVED');
     if (child.exitCode !== 0) return finishStopped('CHILD_EXIT_NONZERO');
     if (summary.settlement === 'SETTLED' && !accountingKnown) return finishStopped('ACCOUNTING_SNAPSHOT_INCOMPLETE');
-    if (summary.physicalCalls > maxPhysicalCalls || physicalCalls > corpus.maxPhysicalCalls
-      || accountingKnown && (summary.inputTokens! > maxInputTokens || summary.outputTokens! > maxOutputTokens
-        || summary.usdMicros! > maxUsdMicros || inputTokens > corpus.maxInputTokens
+    if ((sharedSnapshotRequired || sharedBudgetSnapshot) && !child.budgetSnapshot) {
+      return finishStopped('SHARED_BUDGET_SNAPSHOT_MISSING', entry, 'HARNESS_FAILURE', summary);
+    }
+    if (child.budgetSnapshot) {
+      let nextSnapshot: QualificationBudgetUsageSnapshot;
+      try { nextSnapshot = parseQualificationBudgetUsageSnapshot(child.budgetSnapshot, true); }
+      catch { return finishStopped('SHARED_BUDGET_SNAPSHOT_INVALID', entry, 'HARNESS_FAILURE', summary); }
+      const previous = sharedBudgetSnapshot;
+      const previousPhases = new Set(previous?.seenRequestPhases ?? []);
+      const previousProviderCalls = previous?.providerPhaseCalls ?? {
+        geminiCountTokensCalls: 0, geminiGenerateCalls: 0, openRouterGenerateCalls: 0,
+      };
+      const currentProviderCalls = nextSnapshot.providerPhaseCalls;
+      if (!currentProviderCalls || nextSnapshot.openRouterCostAnomaly === undefined) {
+        return finishStopped('SHARED_BUDGET_SNAPSHOT_INVALID', entry, 'HARNESS_FAILURE', summary);
+      }
+      if (previous && (nextSnapshot.calls < previous.calls || nextSnapshot.countTokensCalls < previous.countTokensCalls
+        || nextSnapshot.generateCalls < previous.generateCalls || nextSnapshot.inputTokens < previous.inputTokens
+        || nextSnapshot.outputTokens < previous.outputTokens || nextSnapshot.usdMicros < previous.usdMicros
+        || nextSnapshot.windowDeadlineMs !== previous.windowDeadlineMs
+        || nextSnapshot.openRouterCostAnomaly !== previous.openRouterCostAnomaly && previous.openRouterCostAnomaly === true
+        || [...previousPhases].some(phase => !nextSnapshot.seenRequestPhases.includes(phase))
+        || currentProviderCalls.geminiCountTokensCalls < previousProviderCalls.geminiCountTokensCalls
+        || currentProviderCalls.geminiGenerateCalls < previousProviderCalls.geminiGenerateCalls
+        || currentProviderCalls.openRouterGenerateCalls < previousProviderCalls.openRouterGenerateCalls)) {
+        return finishStopped('SHARED_BUDGET_SNAPSHOT_REGRESSED', entry, 'HARNESS_FAILURE', summary);
+      }
+      const caps = sharedProviderCaps;
+      if (nextSnapshot.calls > corpus.maxPhysicalCalls || nextSnapshot.inputTokens > corpus.maxInputTokens
+        || nextSnapshot.outputTokens > corpus.maxOutputTokens || nextSnapshot.usdMicros > corpus.maxUsdMicros
+        || caps && (currentProviderCalls.geminiCountTokensCalls > caps.geminiCountTokensCalls
+          || currentProviderCalls.geminiGenerateCalls > caps.geminiGenerateCalls
+          || currentProviderCalls.openRouterGenerateCalls > caps.openRouterGenerateCalls)
+        || nextSnapshot.openRouterCostAnomaly === true) {
+        return finishStopped('SHARED_BUDGET_CAP_EXCEEDED', entry, 'HARNESS_FAILURE', summary);
+      }
+      sharedBudgetSnapshot = nextSnapshot;
+    }
+    if (summary.physicalCalls > casePhysicalCalls || physicalCalls > corpus.maxPhysicalCalls
+      || accountingKnown && (summary.inputTokens! > caseInputTokens || summary.outputTokens! > caseOutputTokens
+        || summary.usdMicros! > caseUsdMicros || inputTokens > corpus.maxInputTokens
         || outputTokens > corpus.maxOutputTokens || usdMicros > corpus.maxUsdMicros)) {
       return finishStopped('CAMPAIGN_CAP_EXCEEDED');
     }
@@ -395,18 +527,23 @@ export async function runQualificationChildProcess(command: string, args: readon
       if (overflow) return resolve({ exitCode: null });
       const lines = stdout.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
       let summary: QualificationCaseSummary | undefined;
+      let budgetSnapshot: QualificationBudgetUsageSnapshot | undefined;
       if (lines.length) {
         try {
-          const last = JSON.parse(lines.at(-1)!) as Record<string, unknown>;
-          if (last.event === 'CASE_SUMMARY' && lines.filter(line => {
-            try { return (JSON.parse(line) as Record<string, unknown>).event === 'CASE_SUMMARY'; } catch { return false; }
-          }).length === 1) {
-            const { event: _event, ...value } = last;
+          const events = lines.map(line => JSON.parse(line) as Record<string, unknown>);
+          const summaries = events.filter(event => event.event === 'CASE_SUMMARY');
+          const snapshots = events.filter(event => event.event === 'BUDGET_SNAPSHOT');
+          if (summaries.length === 1) {
+            const { event: _event, ...value } = summaries[0];
             summary = parseQualificationCaseSummary(value, Boolean(manifest.wpR4Study));
+          }
+          if (snapshots.length === 1) {
+          budgetSnapshot = parseQualificationBudgetUsageSnapshot(snapshots[0].snapshot,
+            Boolean(manifest.openRouterRoute || manifest.scope !== undefined && manifest.authorizationRef !== undefined));
           }
         } catch { /* The coordinator treats malformed or absent final proof as a stop. */ }
       }
-      resolve({ exitCode: code, ...(summary ? { summary } : {}) });
+      resolve({ exitCode: code, ...(summary ? { summary } : {}), ...(budgetSnapshot ? { budgetSnapshot } : {}) });
     });
     child.stdin!.end(stageInput(manifest));
   });

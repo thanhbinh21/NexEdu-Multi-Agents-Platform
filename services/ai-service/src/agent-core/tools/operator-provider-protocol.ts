@@ -118,8 +118,19 @@ export function compactOperatorCheckpoint(value: unknown): unknown {
   const messages = Array.isArray(checkpoint.messages) ? checkpoint.messages.filter(isRecord).slice(-16)
     .filter(row => (row.role === 'user' || row.role === 'assistant') && typeof row.text === 'string')
     .map(row => ({ role: row.role, text: (row.text as string).slice(0, row.role === 'user' ? 4000 : 1000) })) : [];
+  const requirements = isRecord(checkpoint.requirements) && typeof checkpoint.requirements.originalGoal === 'string'
+    && Array.isArray(checkpoint.requirements.userInputs) ? {
+      originalGoal: checkpoint.requirements.originalGoal,
+      userInputs: checkpoint.requirements.userInputs.filter(isRecord)
+        .filter(row => typeof row.id === 'string' && typeof row.text === 'string')
+        .map(row => ({ id: row.id, text: row.text })),
+      ...(typeof checkpoint.requirements.latestUserInputId === 'string'
+        ? { latestUserInputId: checkpoint.requirements.latestUserInputId } : {}),
+    } : undefined;
   const proposal = isRecord(checkpoint.currentProposal) ? { title: short(checkpoint.currentProposal.title, 200),
-    skillRoadmapIds: strings(checkpoint.currentProposal.skillRoadmapIds, 3, 120) } : undefined;
+    skillRoadmapIds: strings(checkpoint.currentProposal.skillRoadmapIds, 3, 120),
+    ...(Number.isSafeInteger(checkpoint.currentProposal.proposalRevision)
+      ? { proposalRevision: checkpoint.currentProposal.proposalRevision } : {}) } : undefined;
   const skills = Array.isArray(checkpoint.skills) ? checkpoint.skills.filter(isRecord).slice(0, 8).flatMap(skill => {
     const title = typeof skill.title === 'string' ? skill.title.trim() : '';
     if (!isSafeCatalogId(skill.roadmapId) || !title || typeof skill.scopeRead !== 'boolean') return [];
@@ -128,8 +139,10 @@ export function compactOperatorCheckpoint(value: unknown): unknown {
     return [{ roadmapId: skill.roadmapId, title: title.slice(0, 120), scopeRead: skill.scopeRead,
       ...(facts ? { facts } : {}), ...(fingerprint ? { fingerprint } : {}), sourceRefs: strings(skill.sourceRefs, 4, 200) }];
   }) : [];
+  const selectedSkillRoadmapIds = strings(checkpoint.selectedSkillRoadmapIds, 3, 120);
   return { observations, ...(conversation.length ? { conversation } : {}), ...(messages.length ? { messages } : {}),
-    ...(proposal ? { currentProposal: proposal } : {}), ...(skills.length ? { skills } : {}) };
+    ...(selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds } : {}),
+    ...(requirements ? { requirements } : {}), ...(proposal ? { currentProposal: proposal } : {}), ...(skills.length ? { skills } : {}) };
 }
 
 export function normalizeOptionalFields(value: unknown): unknown {

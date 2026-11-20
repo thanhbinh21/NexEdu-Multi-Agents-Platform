@@ -18,7 +18,18 @@ const wpR4BudgetSnapshotSchema = z.object({
   }).strict(),
   seenRequestPhases: z.array(z.string().min(1).max(200)).max(500),
   windowDeadlineMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  providerPhaseCalls: z.object({ geminiCountTokensCalls: z.number().int().min(0).max(180),
+    geminiGenerateCalls: z.number().int().min(0).max(180), openRouterGenerateCalls: z.number().int().min(0).max(180) }).strict().optional(),
+  openRouterCostAnomaly: z.boolean().optional(),
 }).strict();
+
+export function parseQualificationBudgetUsageSnapshot(value: unknown, requireOpenRouter = false): QualificationBudgetUsageSnapshot {
+  const parsed = wpR4BudgetSnapshotSchema.safeParse(value);
+  if (!parsed.success || requireOpenRouter && (!parsed.data?.providerPhaseCalls || parsed.data.openRouterCostAnomaly === undefined)) {
+    throw new TypeError('INVALID_QUALIFICATION_BUDGET_SNAPSHOT');
+  }
+  return parsed.data;
+}
 
 export const QUALIFICATION_ARMS = ['B0', 'P', 'Q', 'PQ'] as const;
 export const qualificationArmSchema = z.enum(QUALIFICATION_ARMS);
@@ -40,6 +51,9 @@ const manifestSchema = z.object({
   draftOnlyIntegration: z.literal(true).optional(),
   wpR4Study: z.literal(true).optional(),
   qualificationArm: qualificationArmSchema.optional(),
+  qualificationProvider: z.enum(['GEMINI', 'OPENROUTER']).optional(),
+  qualificationFault: z.object({ caseId: z.enum(['GEMINI_503_SENT_UNKNOWN', 'GEMINI_429_SENT_UNKNOWN']), lane: z.enum(['COMPANION', 'OPERATOR']),
+    stage: z.enum(['companion:0', 'companion:1', 'operator']), requestId: uuid }).strict().optional(),
   freeTierOnly: z.boolean().optional(),
   noRetry: z.boolean().optional(),
   maxDecisionInputTokens: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
@@ -52,6 +66,21 @@ const manifestSchema = z.object({
     model: z.string().trim().min(1).max(120),
     projectId: z.string().trim().min(1).max(120),
     profileVersion: z.string().trim().min(1).max(120),
+  }).strict().optional(),
+  publicRoadmapIds: z.array(z.string().min(1).max(120)).min(1).max(20).optional(),
+  openRouterRoute: z.object({
+    model: z.literal('inclusionai/ling-3.2-flash:free'),
+    profileVersion: z.string().trim().min(1).max(120),
+    endpoint: z.literal('https://openrouter.ai/api/v1/chat/completions'),
+    endpointTag: z.literal('antdigital/fp8'),
+    accountAlias: z.string().trim().min(1).max(64),
+    quotaWindow: z.object({ id: z.string().trim().min(1).max(120), basis: z.enum(['PROVIDER_SNAPSHOT', 'LOCAL_ALLOWANCE']).optional(),
+      startAt: z.string().datetime({ offset: true }),
+      endAt: z.string().datetime({ offset: true }), snapshotAt: z.string().datetime({ offset: true }),
+      requestsUsed: z.number().int().min(0).max(50), requestsRemaining: z.number().int().min(0).max(50),
+      limit: z.number().int().min(1).max(50) }).strict(),
+    providerCallLimits: z.object({ geminiCountTokensCalls: z.literal(6), geminiGenerateCalls: z.literal(6),
+      openRouterGenerateCalls: z.literal(36) }).strict(),
   }).strict().optional(),
   operatorDialogue: z.object({ replies: z.array(z.object({ requestId: uuid,
     answer: z.string().trim().min(1).max(4000) }).strict()).max(3),
@@ -80,17 +109,61 @@ const manifestSchema = z.object({
     maxOutputTokens: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
     maxUsdMicros: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional() }).strict().optional(),
 }).strict().superRefine((manifest, ctx) => {
+  if (manifest.openRouterRoute) {
+    const window = manifest.openRouterRoute.quotaWindow;
+    const start = Date.parse(window.startAt); const end = Date.parse(window.endAt); const snapshot = Date.parse(window.snapshotAt);
+    const localAllowance = window.basis === 'LOCAL_ALLOWANCE';
+    if (end <= start || end - start > 45 * 60_000 || snapshot < start || snapshot > Date.now()
+      || !localAllowance && Date.now() - snapshot > 10 * 60_000
+      || localAllowance && (window.requestsUsed !== 0 || window.requestsRemaining !== window.limit || window.limit > 36
+        || window.snapshotAt !== window.startAt)
+      || Date.now() >= end || window.requestsUsed + window.requestsRemaining !== window.limit) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['openRouterRoute', 'quotaWindow'], message: 'INVALID_OPENROUTER_QUOTA_WINDOW' });
+    }
+  }
   const inputs = manifest.admissions;
   const ids = [manifest.requestIds.conversationCreate, ...manifest.requestIds.companion, manifest.requestIds.operator,
     ...(manifest.operatorDialogue?.replies.map(reply => reply.requestId) ?? []),
     ...(manifest.operatorDialogue?.changedGoal ? [manifest.operatorDialogue.changedGoal.requestId] : []),
-    ...(manifest.draftCancel ? [manifest.draftCancel.requestId] : [])];
+    ...(manifest.draftCancel ? [manifest.draftCancel.requestId] : []),
+  ];
   const companionOnly = manifest.scope === 'COMPANION_ONLY';
   const operatorOnly = manifest.scope === 'OPERATOR_ONLY';
   const publicContextOnly = (input: z.infer<typeof createCompanionTurnRequestSchema>) =>
     !input.contextRefs?.some((ref: CompanionContextRef) => ref.kind === 'MY_ROADMAP' || ref.kind === 'LESSON');
-  const maxInputCap = companionOnly || !manifest.scope ? 12_000 : 5_000;
-  const maxOutputCap = companionOnly || !manifest.scope ? 3_000 : 1_000;
+  const backupConsentPresent = companionOnly
+    ? inputs?.companion?.every(input => input.backupConsent !== undefined) === true
+    : operatorOnly ? inputs?.operator?.kind === 'GOAL_TO_SKILLS' && inputs.operator.backupConsent !== undefined : false;
+  const directOpenRouterInvalid = manifest.qualificationProvider === 'OPENROUTER' && (
+    manifest.mode !== 'LIVE' || !manifest.openRouterRoute || !manifest.scope || !backupConsentPresent
+    || manifest.ownerApply === true || manifest.draftOnlyIntegration === true || manifest.draftCancel !== undefined
+    || manifest.operatorDialogue?.changedGoal !== undefined
+    || manifest.operatorDialogue && manifest.operatorDialogue.replies.length !== 1
+    || operatorOnly && !manifest.operatorDialogue && manifest.limits.maxOperatorCalls !== 1
+    || operatorOnly && manifest.operatorDialogue && manifest.limits.maxOperatorCalls < 3
+    || companionOnly && manifest.resources !== undefined
+      && (!manifest.resources.conversationId || manifest.resources.turnIds?.length !== 2)
+    || operatorOnly && manifest.resources?.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator)
+  );
+  const fault = manifest.qualificationFault;
+  const qualificationFaultInvalid = fault !== undefined && (
+    manifest.mode !== 'LIVE' || !manifest.openRouterRoute || !manifest.pinnedRoute
+    || fault.lane === 'OPERATOR' && fault.requestId !== manifest.requestIds.operator
+    || fault.lane === 'COMPANION' && fault.requestId !== manifest.requestIds.companion[fault.stage === 'companion:0' ? 0 : 1]
+    || manifest.qualificationProvider === 'OPENROUTER' || manifest.ownerApply === true
+    || manifest.draftOnlyIntegration === true || manifest.draftCancel !== undefined
+    || manifest.operatorDialogue?.changedGoal !== undefined
+    || manifest.operatorDialogue && manifest.operatorDialogue.replies.length !== 1
+    || fault.lane === 'OPERATOR' && (fault.stage !== 'operator' || !operatorOnly || !manifest.resources?.taskId
+      || manifest.resources.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator)
+      || !backupConsentPresent || manifest.limits.maxOperatorCalls < (manifest.operatorDialogue ? 4 : 2))
+    || fault.lane === 'COMPANION' && (fault.stage === 'operator' || !companionOnly || !manifest.resources?.conversationId
+      || manifest.resources.turnIds?.length !== 2
+      || manifest.admissions?.companion?.[fault.stage === 'companion:0' ? 0 : 1]?.backupConsent === undefined)
+  );
+  const maxInputCap = manifest.openRouterRoute ? 24_000 : companionOnly || !manifest.scope ? 12_000 : 5_000;
+  const maxOutputCap = manifest.openRouterRoute ? 3_000 : companionOnly || !manifest.scope ? 3_000 : 1_000;
+  const corpusBound = manifest.mode === 'LIVE' && manifest.scope !== undefined && manifest.authorizationRef !== undefined;
   const wpR4Invalid = manifest.wpR4Study ? (
     Boolean(manifest.ownerApply)
     || manifest.scope !== 'OPERATOR_ONLY'
@@ -108,7 +181,7 @@ const manifestSchema = z.object({
     || manifest.maxDecisionOutputTokens === undefined || manifest.maxDecisionOutputTokens > 1_000
     || manifest.maxWindowMs === undefined || manifest.maxWindowMs > 45 * 60_000
     || manifest.expiresAt === undefined || Number.isNaN(Date.parse(manifest.expiresAt))
-    || manifest.pinnedRoute === undefined
+    || manifest.pinnedRoute === undefined && manifest.openRouterRoute === undefined
     || Boolean(manifest.allowance && (
       manifest.allowance.maxPhysicalCalls > 72
       || (manifest.allowance.maxInputTokens ?? 180_001) > 180_000
@@ -121,18 +194,24 @@ const manifestSchema = z.object({
       ))
     ))
   ) : (
-    manifest.limits.maxPhysicalCalls > 12
-    || (manifest.allowance?.maxPhysicalCalls ?? 0) > 12
+    (!manifest.openRouterRoute && !corpusBound && manifest.limits.maxPhysicalCalls > 12)
+      || (manifest.openRouterRoute && (manifest.authorizationRef === undefined || manifest.scope === undefined || manifest.limits.maxPhysicalCalls > 48
+      || (manifest.allowance?.maxPhysicalCalls ?? 49) > 48 || manifest.maxGenerateCalls === undefined || manifest.maxGenerateCalls > 42
+      || manifest.maxCountTokensCalls === undefined || manifest.maxCountTokensCalls > 6 || (manifest.maxDecisionInputTokens ?? 24_001) > 24_000
+      || (manifest.maxDecisionOutputTokens ?? 3_001) > 3_000 || (manifest.allowance?.maxInputTokens ?? 1_008_001) > 1_008_000
+      || (manifest.allowance?.maxOutputTokens ?? 126_001) > 126_000))
+    || (!manifest.openRouterRoute && !corpusBound && (manifest.allowance?.maxPhysicalCalls ?? 0) > 12)
     || manifest.freeTierOnly === false
     || manifest.noRetry === false
-    || (manifest.maxCountTokensCalls !== undefined && manifest.maxCountTokensCalls > 12)
-    || (manifest.maxGenerateCalls !== undefined && manifest.maxGenerateCalls > 12)
+      || (manifest.maxCountTokensCalls !== undefined && manifest.maxCountTokensCalls > (corpusBound ? 48 : 12))
+      || (!manifest.openRouterRoute && !corpusBound && manifest.maxGenerateCalls !== undefined && manifest.maxGenerateCalls > 12)
     || (manifest.maxDecisionInputTokens !== undefined && manifest.maxDecisionInputTokens > maxInputCap)
     || (manifest.maxDecisionOutputTokens !== undefined && manifest.maxDecisionOutputTokens > maxOutputCap)
     || (manifest.maxWindowMs !== undefined && manifest.maxWindowMs > 45 * 60_000)
     || (manifest.expiresAt !== undefined && Number.isNaN(Date.parse(manifest.expiresAt)))
   );
-  if (wpR4Invalid
+  if (wpR4Invalid || directOpenRouterInvalid || qualificationFaultInvalid
+    || manifest.publicRoadmapIds && !operatorOnly
     || manifest.ownerApply && (manifest.mode !== 'LIVE' || manifest.scope !== 'OPERATOR_ONLY' || !manifest.operatorDialogue
       || manifest.resources?.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator))
     || manifest.draftCancel && (manifest.mode !== 'LIVE' && !(manifest.mode === 'CHECK' && manifest.draftOnlyIntegration)
@@ -145,7 +224,9 @@ const manifestSchema = z.object({
       || manifest.resources?.conversationId !== undefined || manifest.resources?.turnIds !== undefined)
     || companionOnly && (manifest.operatorDialogue || manifest.draftCancel || manifest.ownerApply)
     || manifest.operatorDialogue && (manifest.scope !== 'OPERATOR_ONLY' || !validUtf8(manifest.operatorDialogue))
-    || !manifest.operatorDialogue && !companionOnly && !manifest.wpR4Study && (manifest.limits.maxOperatorCalls !== 1 || manifest.limits.maxPhysicalCalls > 6 || (manifest.allowance?.maxPhysicalCalls ?? 0) > 6)
+    || !manifest.operatorDialogue && !companionOnly && !manifest.wpR4Study
+      && manifest.qualificationProvider !== 'OPENROUTER' && !manifest.qualificationFault
+      && (manifest.limits.maxOperatorCalls !== 1 || manifest.limits.maxPhysicalCalls > 6 || (manifest.allowance?.maxPhysicalCalls ?? 0) > 6)
     || manifest.limits.maxCompanionGenerationsPerTurn > 1 && !companionOnly
     || new Set(ids).size !== ids.length || inputs && (inputs.operator && inputs.operator.requestId !== manifest.requestIds.operator
     || inputs.conversation && inputs.conversation.requestId !== manifest.requestIds.conversationCreate
@@ -220,12 +301,13 @@ export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.e
   let initialBudgetSnapshot: QualificationBudgetUsageSnapshot | undefined;
   const rawSnapshot = env.NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON?.trim();
   if (rawSnapshot) {
-    if (!manifest.wpR4Study) throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
+    const corpusBound = manifest.mode === 'LIVE' && manifest.scope !== undefined && manifest.authorizationRef !== undefined;
+    if (!manifest.wpR4Study && !manifest.openRouterRoute && !corpusBound) throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
     let decoded: unknown;
     try { decoded = JSON.parse(rawSnapshot); } catch { throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME'); }
-    const parsedSnapshot = wpR4BudgetSnapshotSchema.safeParse(decoded);
-    if (!parsedSnapshot.success) throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
-    initialBudgetSnapshot = parsedSnapshot.data;
+    try { initialBudgetSnapshot = parseQualificationBudgetUsageSnapshot(decoded,
+      Boolean(!manifest.wpR4Study && (manifest.openRouterRoute || manifest.scope !== undefined && manifest.authorizationRef !== undefined))); }
+    catch { throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME'); }
   }
   const manifestExpiresAtMs = manifest.expiresAt !== undefined ? Date.parse(manifest.expiresAt) : undefined;
   const snapshotWindowMs = initialBudgetSnapshot?.windowDeadlineMs;
@@ -237,6 +319,9 @@ export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.e
     manifest.allowance?.maxPhysicalCalls ?? manifest.limits.maxPhysicalCalls),
   ...(manifest.maxCountTokensCalls !== undefined ? { maxCountTokensCalls: manifest.maxCountTokensCalls } : {}),
   ...(manifest.maxGenerateCalls !== undefined ? { maxGenerateCalls: manifest.maxGenerateCalls } : {}),
+  ...(manifest.openRouterRoute ? { maxGeminiCountTokensCalls: manifest.openRouterRoute.providerCallLimits.geminiCountTokensCalls,
+    maxGeminiGenerateCalls: manifest.openRouterRoute.providerCallLimits.geminiGenerateCalls,
+    maxOpenRouterGenerateCalls: manifest.openRouterRoute.providerCallLimits.openRouterGenerateCalls } : {}),
   ...(manifest.maxDecisionInputTokens !== undefined ? { maxDecisionInputTokens: manifest.maxDecisionInputTokens } : {}),
   ...(manifest.maxDecisionOutputTokens !== undefined ? { maxDecisionOutputTokens: manifest.maxDecisionOutputTokens } : {}),
   ...(manifest.noRetry !== undefined ? { noRetry: manifest.noRetry } : {}),
@@ -247,12 +332,12 @@ export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.e
   const finiteAllPhasesBounded = Boolean(
     manifest.freeTierOnly === true
     && manifest.noRetry === true
-    && manifest.maxCountTokensCalls !== undefined
+    && (manifest.maxCountTokensCalls !== undefined || manifest.openRouterRoute !== undefined)
     && manifest.maxGenerateCalls !== undefined
     && manifest.maxDecisionInputTokens !== undefined
     && manifest.maxDecisionOutputTokens !== undefined
     && manifest.expiresAt !== undefined
-    && manifest.pinnedRoute !== undefined
+    && (manifest.pinnedRoute !== undefined || manifest.openRouterRoute !== undefined)
     && (manifest.mode !== 'LIVE' || (
       manifest.allowance?.maxInputTokens !== undefined
       && manifest.allowance?.maxOutputTokens !== undefined

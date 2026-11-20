@@ -1,7 +1,8 @@
 import { ForbiddenException, Inject, Injectable, Optional, type CanActivate, type ExecutionContext } from '@nestjs/common';
-import { deriveAgentTaskId } from '@lms/nestjs-common';
+import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { cancelOperatorTaskInputSchema, confirmOperatorTaskInputSchema, createCompanionConversationRequestSchema,
-  createCompanionTurnRequestSchema, companionContextRefSchema, startOperatorTaskInputSchema, type CompanionContextRef } from '@lms/types';
+  createCompanionTurnRequestSchema, companionContextRefSchema, startOperatorTaskInputSchema,
+  saveAgentWorkspaceDraftInputSchema, deleteAgentWorkspaceDraftInputSchema, type CompanionContextRef } from '@lms/types';
 import { z } from 'zod';
 
 const policySchema = z.object({
@@ -17,6 +18,7 @@ const policySchema = z.object({
     turnInputs: z.array(createCompanionTurnRequestSchema).min(1).max(2).optional(),
     contextRefs: z.array(companionContextRefSchema).max(6).optional() }).strict().optional(),
   operatorReplies: z.array(z.object({ requestId: z.string().uuid(), answer: z.string().trim().min(1).max(4000) }).strict()).max(3).optional(),
+  operatorAdmission: startOperatorTaskInputSchema.refine(input => input.kind === 'GOAL_TO_SKILLS').optional(),
   routes: z.array(z.object({ method: z.enum(['GET', 'POST', 'DELETE']),
     path: z.string().max(500).refine((path) => path.startsWith('/api/') || path === '/internal/learning-companion/attachment-authorization'),
   }).strict()).min(1),
@@ -133,6 +135,7 @@ export function deriveLearningQualificationPolicy(rawManifest: string): Qualific
         ...(manifest.operatorDialogue?.changedGoal ? [manifest.operatorDialogue.changedGoal.requestId] : []),
         ...(manifest.draftCancel ? [manifest.draftCancel.requestId] : [])],
       ...(manifest.operatorDialogue ? { operatorReplies: manifest.operatorDialogue.replies } : {}),
+      ...(manifest.admissions?.operator ? { operatorAdmission: manifest.admissions.operator } : {}),
       ...(manifest.operatorDialogue?.changedGoal ? { operatorMessages: [manifest.operatorDialogue.changedGoal] } : {}),
       taskIds,
       ...(manifest.ownerApply ? { ownerApply: true as const } : {}),
@@ -144,15 +147,18 @@ export function deriveLearningQualificationPolicy(rawManifest: string): Qualific
       routes: [
         ...(!operatorOnly && !companionOnly ? [
           { method: 'GET', path: '/api/learning-companion/capabilities' },
-          { method: 'POST', path: '/api/learning-companion/conversations' } ] : []),
+          { method: 'POST', path: '/api/learning-companion/conversations' },
+          ...(['GET', 'POST', 'DELETE'] as const).map(method => ({ method, path: '/api/agent-workspace/drafts/companion' })) ] : []),
         ...(companionOnly ? [
           { method: 'GET', path: '/api/learning-companion/capabilities' },
           { method: 'POST', path: '/api/learning-companion/conversations' },
-          { method: 'GET', path: '/api/learning-companion/conversations' } ] : []),
+          { method: 'GET', path: '/api/learning-companion/conversations' },
+          ...(['GET', 'POST', 'DELETE'] as const).map(method => ({ method, path: '/api/agent-workspace/drafts/companion' })) ] : []),
         ...(!companionOnly ? [
           { method: 'GET', path: '/api/learning-operator/capabilities' },
           { method: 'POST', path: '/api/learning-operator/tasks' },
           { method: 'GET', path: '/api/learning-operator/tasks' },
+          ...(['GET', 'POST', 'DELETE'] as const).map(method => ({ method, path: '/api/agent-workspace/drafts/operator' })),
           { method: 'GET', path: `/api/learning-operator/tasks/${taskId}` },
           ...(manifest.operatorDialogue ? [{ method: 'POST', path: `/api/learning-operator/tasks/${taskId}/input` }] : []),
           ...(manifest.operatorDialogue?.changedGoal ? [{ method: 'POST', path: `/api/learning-operator/tasks/${taskId}/messages` }] : []),
@@ -204,14 +210,26 @@ export class AgentQualificationGuard implements CanActivate {
     const taskId = taskPath?.[1] ?? (pathname === '/api/learning-operator/tasks' && actorId && typeof requestId === 'string'
       ? this.derivedTaskId(actorId, requestId) : undefined);
     const exactRoute = this.policy.routes.some((route) => route.method === request.method.toUpperCase() && route.path === pathname);
-    const companionAllowed = this.companionAllowed(request.method.toUpperCase(), pathname, actorId, body);
+    const companionAllowed = this.companionAllowed(request.method.toUpperCase(), pathname, actorId, body, request.query);
     const confirmRoute = /\/confirm$/iu.test(pathname);
     const requestMatches = requestId === undefined && request.method.toUpperCase() === 'GET'
       || typeof requestId === 'string' && (this.policy.requestIds.includes(requestId) || this.policy.taskIds.includes(requestId));
     const taskScopedRoute = pathname === '/api/learning-operator/tasks'
       || pathname.startsWith('/api/learning-operator/tasks/');
+    const activeTaskIndex = request.method.toUpperCase() === 'GET' && pathname === '/api/learning-operator/tasks'
+      && request.query?.active === 'true' && Object.keys(request.query).every(key => ['active', 'cursor'].includes(key))
+      && (request.query.cursor === undefined || typeof request.query.cursor === 'string' && request.query.cursor.length <= 256);
     const taskMatches = taskScopedRoute
-      ? Boolean(taskId && this.policy.taskIds.includes(taskId)) : true;
+      ? activeTaskIndex || Boolean(taskId && this.policy.taskIds.includes(taskId)) : true;
+    const draftMode = pathname.match(/^\/api\/agent-workspace\/drafts\/(companion|operator)$/u)?.[1];
+    const workspaceDraftAllowed = Boolean(draftMode && exactRoute && (
+      request.method.toUpperCase() === 'GET' && Object.keys(request.query ?? {}).length === 0
+      || request.method.toUpperCase() === 'POST' && (() => {
+        const parsed = saveAgentWorkspaceDraftInputSchema.safeParse(body);
+        return parsed.success && parsed.data.content.mode === draftMode.toUpperCase();
+      })()
+      || request.method.toUpperCase() === 'DELETE' && deleteAgentWorkspaceDraftInputSchema.safeParse(body).success
+    ));
     const ownerMutationRoute = pathname.includes('/actions/roadmap');
     const ownerApplyConfirm = this.policy.ownerApply === true && request.method.toUpperCase() === 'POST'
       && pathname === `/api/learning-operator/tasks/${this.policy.taskIds[0]}/confirm`
@@ -226,10 +244,17 @@ export class AgentQualificationGuard implements CanActivate {
     const changedGoalMessage = this.policy.operatorMessages?.some(message => Boolean(scopedTaskId) && request.method.toUpperCase() === 'POST'
       && pathname === `/api/learning-operator/tasks/${scopedTaskId}/messages`
       && message.requestId === requestId && message.text === body?.text);
+    const operatorAdmissionMatches = !this.policy.operatorAdmission
+      || request.method.toUpperCase() !== 'POST' || pathname !== '/api/learning-operator/tasks'
+      || (() => {
+        const parsed = startOperatorTaskInputSchema.safeParse(body);
+        return parsed.success && serviceBodyHash(parsed.data) === serviceBodyHash(this.policy.operatorAdmission);
+      })();
 
     const requestRunId = this.header(request.headers['x-agent-qualification-run-id']);
     if (requestRunId !== undefined && requestRunId !== this.policy.runId
-      || actorId !== this.policy.actorId || !(companionAllowed ?? exactRoute) || (companionAllowed === undefined && !requestMatches && !ownerApplyConfirm && !ownerApplyCancel && !draftOnlyCancel && !changedGoalMessage) || !taskMatches
+      || actorId !== this.policy.actorId || !(companionAllowed ?? exactRoute) || (companionAllowed === undefined && !requestMatches && !ownerApplyConfirm && !ownerApplyCancel && !draftOnlyCancel && !changedGoalMessage && !workspaceDraftAllowed) || !taskMatches
+      || !operatorAdmissionMatches
       || confirmRoute && !ownerApplyConfirm || ownerMutationRoute
       || pathname.endsWith('/input') && this.policy.operatorReplies
         && !this.policy.operatorReplies.some(reply => reply.requestId === requestId && reply.answer === body?.answer)) {
@@ -249,7 +274,8 @@ export class AgentQualificationGuard implements CanActivate {
     this.companionBindings?.recordTurn(actorId, conversationId, requestId, turnId);
   }
 
-  private companionAllowed(method: string, pathname: string, actorId: string | undefined, body: Record<string, unknown> | undefined): boolean | undefined {
+  private companionAllowed(method: string, pathname: string, actorId: string | undefined, body: Record<string, unknown> | undefined,
+    query: Record<string, unknown> | undefined): boolean | undefined {
     if (!this.policy?.companion || !pathname.startsWith('/api/learning-companion/')) return undefined;
     if (pathname === '/api/learning-companion/capabilities') return undefined;
     if (method === 'GET' && pathname === '/api/learning-companion/conversations'
@@ -259,6 +285,11 @@ export class AgentQualificationGuard implements CanActivate {
     const conversation = pathname.match(/^\/api\/learning-companion\/conversations\/([0-9a-f-]{36})$/iu)?.[1];
     if (method === 'GET' && conversation) return Boolean(this.companionBindings?.hasConversation(actorId ?? '', conversation));
     const turnAdmission = pathname.match(/^\/api\/learning-companion\/conversations\/([0-9a-f-]{36})\/turns$/iu);
+    if (method === 'GET' && turnAdmission) {
+      return actorId === this.policy.actorId && Boolean(this.companionBindings?.hasConversation(actorId, turnAdmission[1]!))
+        && typeof query?.requestId === 'string' && Object.keys(query).length === 1
+        && this.policy.companion.turnRequestIds.includes(query.requestId);
+    }
     if (method === 'POST' && turnAdmission) {
       const parsed = createCompanionTurnRequestSchema.safeParse(body);
       const expected = this.policy.companion.turnInputs?.find(input => input.requestId === body?.requestId);

@@ -72,5 +72,5 @@ describe.skipIf(!enabled)('Operator UNKNOWN recovery against the approved AI Dev
     expect(task).toMatchObject({ status: 'UNKNOWN', taskRevision: 2, currentOperationId: operationId });
     expect(operation.status).toBe('UNKNOWN');
     expect(attempt.status).toBe('UNKNOWN');
-  });
+  }, 30_000);
 });

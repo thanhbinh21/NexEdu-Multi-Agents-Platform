@@ -142,6 +142,9 @@ describe('AI owner contracts', () => {
       taskId, requestId, requestHash: hash, kind: 'GOAL_TO_SKILLS',
       consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1',
     }).success).toBe(true);
+    expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: hash, kind: 'GOAL_TO_SKILLS',
+      consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1',
+      selectedSkillRoadmapIds: ['skill.sql', 'skill.python'] }).success).toBe(true);
     expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: 'bad', kind: 'GOAL_TO_SKILLS',
       consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1' }).success).toBe(false);
     const edit = { taskId, requestId, requestHash: hash, kind: 'EDIT_OWNED_ROADMAP',

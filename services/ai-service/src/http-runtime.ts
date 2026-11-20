@@ -18,7 +18,7 @@ export async function createAiHttpRuntime(config: AiServiceConfig, autoListen = 
   const listen = async () => {
     if (listening) return;
     try {
-      await app.listen(config.port, '0.0.0.0');
+      await app.listen(config.port, process.env.NEXEDU_DEV_LOOPBACK_ONLY === 'true' ? '127.0.0.1' : '0.0.0.0');
       listening = true;
     } catch {
       await app.close().catch(() => undefined);

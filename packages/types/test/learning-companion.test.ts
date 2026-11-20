@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aiPendingActionV1Schema } from '../src/ai-harness.js';
+import { aiPendingActionV1Schema, backupConsentProfileSchema } from '../src/ai-harness.js';
 import {
   agentCompositionV1Schema,
   companionCompositionProgressV1Schema,
@@ -45,6 +45,25 @@ const conversationId = '5748d044-4b56-41c4-b057-63e92dde44ac';
 const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
 
 describe('Learning Companion shared contracts', () => {
+  it('accepts only a safe, route-bound backup consent profile snapshot', () => {
+    const profile = { profileVersion: `openrouter-v1@${'a'.repeat(32)}`, termsVersion: 'openrouter-terms-v1',
+      disclosure: 'Nội dung công khai được gửi tới OpenRouter theo hồ sơ và điều khoản đã duyệt.' };
+    expect(backupConsentProfileSchema.safeParse(profile).success).toBe(true);
+    expect(backupConsentProfileSchema.safeParse({ ...profile, apiKey: 'never-expose' }).success).toBe(false);
+    expect(backupConsentProfileSchema.safeParse({ ...profile, profileVersion: 'openrouter-v1' }).success).toBe(false);
+  });
+
+  it('exposes the optional backup consent profile without changing primary Companion consent', () => {
+    const profile = { profileVersion: `openrouter-v1@${'a'.repeat(32)}`, termsVersion: 'openrouter-terms-v1', disclosure: 'OpenRouter consent.' };
+    const base = { enabled: true, mode: 'READ_ONLY', reason: 'READY', termsVersion: 'gemini-terms-v1', profileVersion: 'gemini-v1',
+      features: { history: true, actions: false, context: true, practice: false, images: false, memory: false },
+      bounds: { textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000, historyMessages: 16,
+        inputTokens: 12000, passages: 6, supportingCards: 3, relatedCards: 3, turnTimeoutMs: 90000, retrievalTimeoutMs: 3000,
+        turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 7, metadataRetentionDays: 30 } } as const;
+    expect(companionCapabilitiesSchema.safeParse({ ...base, backupConsentProfile: profile }).success).toBe(true);
+    expect(companionCapabilitiesSchema.safeParse(base).success).toBe(true);
+    expect(companionCapabilitiesSchema.safeParse({ ...base, backupConsentProfile: { ...profile, apiKey: 'never-expose' } }).success).toBe(false);
+  });
   it('accepts an additive, lane-bound pending action and rejects cross-lane or unverified completion', () => {
     const base = { version: 1, operation: 'CREATE', origin: { conversationId, turnId }, targetRefs: [],
       expiresAt: '2026-11-04T12:00:00.000Z', state: 'WAITING_CONFIRMATION' } as const;
@@ -74,8 +93,21 @@ describe('Learning Companion shared contracts', () => {
       usage: { inputTokens: 100, outputTokens: 20 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' }, truncated: true };
     expect(companionGenerationResultSchema.safeParse(result).success).toBe(true);
     const turn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: '2026-10-24T00:00:00.000Z', answerOrigin: 'GEMINI' };
+    expect(companionTurnViewSchema.safeParse({ ...turn, answerOrigin: 'OPENROUTER' }).success).toBe(true);
     expect(companionTurnViewSchema.safeParse(turn).success).toBe(true);
     expect(companionTurnViewSchema.safeParse({ ...turn, answerOrigin: 'invented-provider' }).success).toBe(false);
+  });
+  it('accepts explicit backup consent only with a valid destination snapshot on a new turn', () => {
+    const request = { requestId, expectedRevision: 1, text: 'Explain SQL', backupConsent: {
+      accepted: true, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1',
+    } };
+    expect(createCompanionTurnRequestSchema.safeParse(request).success).toBe(true);
+    expect(createCompanionTurnRequestSchema.safeParse({ ...request, backupConsent: {
+      accepted: true, profileVersion: '', termsVersion: 'openrouter-terms',
+    } }).success).toBe(false);
+    expect(createCompanionTurnRequestSchema.safeParse({ ...request, backupConsent: {
+      accepted: true, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1', untrusted: true,
+    } }).success).toBe(false);
   });
   it('carries a typed, bounded Companion action decision through the answer and turn contracts', () => {
     const actionDecision = { kind: 'PREPARE_ROADMAP', destination: { kind: 'APPEND', roadmapId: turnId, skillRoadmapId: 'skill.docker' } };
@@ -363,6 +395,31 @@ describe('Learning Companion shared contracts', () => {
     }).success).toBe(true);
     expect(companionCapabilitiesSchema.safeParse({ ...capabilities,
       contextPolicy: { maxRefs: 4, lanes: { public: false, ownedRoadmap: false, enrolledLesson: false }, policyVersion: 'context-off-v1' },
+    }).success).toBe(false);
+    expect(companionCapabilitiesSchema.safeParse({ ...capabilities,
+      availabilityState: 'INFERENCE_READY', availabilityReason: 'DEVELOPMENT_SESSION_ACTIVE', createAuthorized: false,
+    }).success).toBe(true);
+    expect(companionCapabilitiesSchema.safeParse({ ...capabilities,
+      availabilityState: 'UNLIMITED',
+    }).success).toBe(false);
+    const roadmapActionBase = {
+      requestId: '11111111-1111-4111-8111-111111111111',
+      expectedRevision: 2,
+      goal: 'Học SQL phân tích dữ liệu',
+      operatorConsent: { termsVersion: 'op-terms-v1', profileVersion: 'op-profile-v1', accepted: true },
+    };
+    expect(createCompanionRoadmapActionRequestSchema.safeParse({
+      ...roadmapActionBase,
+      selectedSkillRoadmapIds: ['skill.sql', 'skill.postgres'],
+      backupConsent: { termsVersion: 'bk-terms-v1', profileVersion: 'bk-profile-v1', accepted: true },
+    }).success).toBe(true);
+    expect(createCompanionRoadmapActionRequestSchema.safeParse({
+      ...roadmapActionBase,
+      selectedSkillRoadmapIds: ['skill.sql', 'skill.sql'],
+    }).success).toBe(false);
+    expect(createCompanionRoadmapActionRequestSchema.safeParse({
+      ...roadmapActionBase,
+      selectedSkillRoadmapIds: ['s1', 's2', 's3', 's4'],
     }).success).toBe(false);
     const turn = {
       turnId, sequence: 1, status: 'QUEUED', revision: 2, createdAt: '2026-10-24T00:00:00.000Z',

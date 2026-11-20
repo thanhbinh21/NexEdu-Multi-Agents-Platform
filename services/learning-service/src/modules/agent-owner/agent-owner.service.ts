@@ -74,7 +74,11 @@ import type { PreparedSkillsCreate, SkillsCreateRecipe } from '../roadmap-knowle
 type ServiceActor = { traceId: string };
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 export type AgentOwnerPolicy = Pick<import('./operator/operator-task.service.js').TaskPolicy,
-  'enabled' | 'allowApply' | 'version' | 'manifestVersion' | 'profileVersion' | 'taskTtlMs'>;
+  'enabled' | 'allowApply' | 'version' | 'manifestVersion' | 'profileVersion' | 'taskTtlMs'>
+  & {
+    createGrant?: import('./policies/agent-owner.policy.js').AgentOwnerCreateGrant;
+    developmentCreateGrant?: import('./policies/agent-owner.policy.js').LearningDevelopmentCreateGrant;
+  };
 type OwnerJournalProof = OperatorProof & { payloadHash: string; ownerEpoch: number };
 type PreparedOwnerEffect = PreparedSkillsCreate | PreparedSkillAppend | OwnerArchivePreparation | PreparedAgentEdit;
 type PreparedOwnerCommand = {
@@ -183,6 +187,7 @@ export class AgentOwnerService {
           taskId: current.taskId, ownerId: current.ownerId, operationId: current.currentOperationId,
         } });
         if (!command || command.state !== 'CONFIRMED' || !command.grantExpiresAt || command.grantExpiresAt <= now) throw operatorError('STALE_TASK');
+        this.assertCreateGrant(command, now);
         const newer = request.writerGeneration > current.writerGeneration
           || request.writerGeneration === current.writerGeneration && request.leaseToken > current.writerLeaseToken;
         if (!newer || current.writerPermitId === request.permitId) throw operatorError('STALE_TASK');
@@ -201,6 +206,7 @@ export class AgentOwnerService {
           taskId: current.taskId, ownerId: current.ownerId, operationId: current.currentOperationId,
         } });
         if (!command || command.state !== 'CONFIRMED' || !command.grantExpiresAt || command.grantExpiresAt <= now) throw operatorError('STALE_TASK');
+        this.assertCreateGrant(command, now);
         if (!('leaseExpiresAt' in request)) throw operatorError('INVALID_INPUT', 400);
         const requestedExpiry = this.writerPermitExpiry(request.leaseExpiresAt, now, current, command.grantExpiresAt);
         expiresAt = new Date(Math.max(current.writerPermitExpiresAt.getTime(), requestedExpiry.getTime()));
@@ -239,7 +245,7 @@ export class AgentOwnerService {
       fence.expiresAt.getTime(), fence.consentExpiresAt?.getTime() ?? Number.MAX_SAFE_INTEGER, grantExpiresAt.getTime()));
   }
 
-  private isCurrentWriter(current: AgentOwnerTaskFence, request: OwnerWriterPermitActivationRequest | OwnerWriterPermitRenewRequest | OwnerWriterPermitRevokeRequest): boolean {
+  private isCurrentWriter(current: AgentOwnerTaskFence, request: Pick<OwnerWriterPermit, 'writerGeneration' | 'leaseToken' | 'permitId'>): boolean {
     return current.writerGeneration === request.writerGeneration && current.writerLeaseToken === request.leaseToken
       && current.writerPermitId === request.permitId;
   }
@@ -357,6 +363,7 @@ export class AgentOwnerService {
     this.assertOwner(fence, actor.userId);
     await this.assertActive(actor);
     const command = await this.command(fence, request.operationId);
+    this.assertCreateGrant(command, new Date());
     if (this.isNoOpEdit(command)) throw operatorError('NO_CHANGES', 409);
     const confirmationHash = personalFingerprint(request);
     if (command.state === 'CONFIRMED' || command.state === 'COMMITTED') {
@@ -370,9 +377,16 @@ export class AgentOwnerService {
     await this.revalidate(command);
     await this.assertActive(actor);
 
-    return this.prisma.$transaction(async (tx) => {
+    return this.runSerializable(() => this.prisma.$transaction(async (tx) => {
       const currentFence = await this.lockFence(tx, request.taskId);
       const currentCommand = await this.lockCommand(tx, currentFence.ownerId, command.commandId);
+      const devGrant = this.policy.developmentCreateGrant;
+      if (devGrant) {
+        const lockKey = `dev-create-grant:${devGrant.id}`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      }
+      const now = this.policy.createGrant || devGrant ? await this.databaseNow(tx) : new Date();
+      this.assertCreateGrant(currentCommand, now);
       this.assertOwner(currentFence, actor.userId);
       this.assertWritableFence(currentFence, request.controlEpoch);
       this.assertCurrentPolicy(currentFence, profile);
@@ -385,15 +399,35 @@ export class AgentOwnerService {
         return this.grantResult(currentFence, currentCommand, true);
       }
       if (currentCommand.state !== 'PREPARED') throw operatorError('STALE_PROPOSAL');
-      const now = new Date();
-      const expiresAt = new Date(Math.min(currentFence.expiresAt.getTime(), currentFence.consentExpiresAt?.getTime() ?? Number.MAX_SAFE_INTEGER));
+      if (devGrant) {
+        const usedEffects = await tx.agentOwnerCommand.count({
+          where: {
+            kind: 'SKILLS',
+            ownerId: { in: devGrant.allowedActors },
+            grantAt: { gte: new Date(devGrant.startsAt) },
+            id: { not: currentCommand.id },
+            state: { in: ['CONFIRMED', 'APPLYING', 'COMMITTED', 'UNKNOWN'] },
+          },
+        });
+        if (usedEffects >= devGrant.maxCreateEffects) throw operatorError('QUOTA_EXCEEDED', 429);
+      }
+      if (currentCommand.kind === 'SKILLS') {
+        const recipe = currentCommand.recipe as unknown as SkillsCreateRecipe;
+        await this.owner.assertUniqueActiveTitle(tx, currentFence.ownerId, recipe.title);
+      }
+      const expiresAt = new Date(Math.min(
+        currentFence.expiresAt.getTime(),
+        currentFence.consentExpiresAt?.getTime() ?? Number.MAX_SAFE_INTEGER,
+        this.policy.createGrant ? Date.parse(this.policy.createGrant.expiresAt) : Number.MAX_SAFE_INTEGER,
+        devGrant ? Date.parse(devGrant.expiresAt) : Number.MAX_SAFE_INTEGER,
+      ));
       if (expiresAt <= now) throw operatorError('EXPIRED');
       const updated = await tx.agentOwnerCommand.update({ where: { id: currentCommand.id }, data: {
         state: 'CONFIRMED', confirmationRequestId: request.requestId, confirmationRequestHash: confirmationHash,
         grantAt: now, grantExpiresAt: expiresAt, grantControlEpoch: currentFence.controlEpoch,
       } });
       return this.grantResult(currentFence, updated, false);
-    }, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 30_000 }).then((result) => ownerGrantAckSchema.parse(result));
+    }, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 30_000 })).then((result) => ownerGrantAckSchema.parse(result));
   }
 
   async execute(serviceActor: ServiceActor, raw: OwnerExecuteV2Request): Promise<OwnerCommandAck> {
@@ -402,6 +436,7 @@ export class AgentOwnerService {
     const actor = this.ownerActor(fence, serviceActor);
     await this.assertActive(actor);
     const command = await this.command(fence, request.operationId);
+    this.assertCreateGrant(command, new Date());
     this.assertCommandMatches(command, request);
     if (this.isNoOpEdit(command)) throw operatorError('NO_CHANGES', 409);
     if (command.state === 'COMMITTED') {
@@ -428,6 +463,7 @@ export class AgentOwnerService {
         const currentFence = await this.lockFence(tx, request.taskId);
         const now = await this.databaseNow(tx);
         const currentCommand = await this.lockCommand(tx, actor.userId, request.commandId);
+        this.assertCreateGrant(currentCommand, now);
         this.assertOwner(currentFence, actor.userId);
         this.assertWritableFence(currentFence, request.controlEpoch, now);
         this.assertCurrentWriterPermit(currentFence, request.writerPermit, now);
@@ -508,16 +544,19 @@ export class AgentOwnerService {
     if (command.state !== 'CONFIRMED' || fence.currentOperationId !== command.operationId) return unresolved();
 
     let profile: AiCapabilityProfile | undefined;
-    try {
-      profile = fence.kind === 'GOAL_TO_SKILLS' || fence.kind === 'EDIT_OWNED_ROADMAP' ? await this.currentOperatorProfile() : undefined;
-      this.assertWritableFence(fence, request.controlEpoch);
-      this.assertCurrentPolicy(fence, profile);
-      this.assertConsent(fence, profile);
-      if (!command.grantAt || !command.grantExpiresAt || command.grantExpiresAt <= new Date()
-        || command.grantControlEpoch !== fence.controlEpoch) return unresolved();
-      await this.revalidate(command);
-    } catch {
-      return unresolved();
+    if (!command.grantAt || !command.grantExpiresAt) return unresolved();
+    const expiredGrant = command.grantExpiresAt <= new Date();
+    if (!expiredGrant) {
+      try {
+        profile = fence.kind === 'GOAL_TO_SKILLS' || fence.kind === 'EDIT_OWNED_ROADMAP' ? await this.currentOperatorProfile() : undefined;
+        this.assertWritableFence(fence, request.controlEpoch);
+        this.assertCurrentPolicy(fence, profile);
+        this.assertConsent(fence, profile);
+        if (command.grantControlEpoch !== fence.controlEpoch) return unresolved();
+        await this.revalidate(command);
+      } catch {
+        return unresolved();
+      }
     }
     await this.assertActive(actor);
 
@@ -530,16 +569,28 @@ export class AgentOwnerService {
       if (currentCommand.state !== 'CONFIRMED' || currentFence.currentOperationId !== currentCommand.operationId) return unresolved();
 
       const now = await this.databaseNow(tx);
-      try {
-        this.assertWritableFence(currentFence, request.controlEpoch, now);
-        this.assertCurrentPolicy(currentFence, profile);
-        this.assertConsent(currentFence, profile, now);
-      } catch {
-        return unresolved();
-      }
-      if (!currentCommand.grantAt || !currentCommand.grantExpiresAt || currentCommand.grantExpiresAt <= now
-        || currentCommand.grantControlEpoch !== currentFence.controlEpoch
+      if (!currentCommand.grantAt || !currentCommand.grantExpiresAt || currentCommand.grantControlEpoch !== currentFence.controlEpoch
         || currentCommand.nativeReceiptRef || currentCommand.commitProof) return unresolved();
+      const expected = request.writerPermit;
+      if (expiredGrant) {
+        if (currentCommand.grantExpiresAt > now || currentFence.controlEpoch !== request.controlEpoch
+          || !this.isCurrentWriter(currentFence, expected) || !currentFence.writerPermitExpiresAt
+          || currentFence.writerPermitExpiresAt > now) return unresolved();
+        const revocation = await tx.agentOwnerWriterPermitRequest.findFirst({ where: {
+          taskId: request.taskId, ownerId: actor.userId, action: 'REVOKE', status: 'REVOKED',
+          writerGeneration: expected.writerGeneration, leaseToken: expected.leaseToken, permitId: expected.permitId,
+        } });
+        if (!revocation) return unresolved();
+      } else {
+        try {
+          this.assertWritableFence(currentFence, request.controlEpoch, now);
+          this.assertCurrentPolicy(currentFence, profile);
+          this.assertConsent(currentFence, profile, now);
+        } catch {
+          return unresolved();
+        }
+        if (currentCommand.grantExpiresAt <= now) return unresolved();
+      }
 
       // Match execute's fence → command → native-receipt order. Serializable isolation protects absence from a concurrent insert.
       await tx.$queryRaw`SELECT command_id FROM personal_roadmap_commands WHERE owner_id = ${actor.userId} AND command_id = ${request.commandId} FOR UPDATE`;
@@ -548,18 +599,17 @@ export class AgentOwnerService {
       });
       if (nativeReceipt) return unresolved();
 
-      const expected = request.writerPermit;
       const fenceIsAtLeastExpected = currentFence.writerGeneration > expected.writerGeneration
         || currentFence.writerGeneration === expected.writerGeneration && currentFence.writerLeaseToken >= expected.leaseToken;
       const fencedThrough = fenceIsAtLeastExpected
         ? { writerGeneration: currentFence.writerGeneration, leaseToken: currentFence.writerLeaseToken }
         : { writerGeneration: expected.writerGeneration, leaseToken: expected.leaseToken };
-      if (!fenceIsAtLeastExpected) {
+      if (!expiredGrant && !fenceIsAtLeastExpected) {
         await tx.agentOwnerTaskFence.update({ where: { taskId: request.taskId }, data: {
           writerGeneration: expected.writerGeneration, writerLeaseToken: expected.leaseToken,
           writerPermitId: expected.permitId, writerPermitExpiresAt: now,
         } });
-      } else if (currentFence.writerGeneration === expected.writerGeneration
+      } else if (!expiredGrant && currentFence.writerGeneration === expected.writerGeneration
         && currentFence.writerLeaseToken === expected.leaseToken && currentFence.writerPermitId === expected.permitId) {
         await tx.agentOwnerTaskFence.update({ where: { taskId: request.taskId }, data: { writerPermitExpiresAt: now } });
       }
@@ -656,9 +706,7 @@ export class AgentOwnerService {
       this.assertCurrentPolicy(fence, profile, false);
       this.assertConsent(fence, profile);
     }
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const result = await this.prisma.$transaction(async (tx) => {
+    const result = await this.runSerializable(() => this.prisma.$transaction(async (tx) => {
       const current = await this.lockFence(tx, request.taskId);
       this.assertOwner(current, actor.userId);
       const controls = controlReceipts(current.controls);
@@ -699,8 +747,14 @@ export class AgentOwnerService {
       await tx.agentOwnerTaskFence.update({ where: { taskId: request.taskId }, data: { status, controlEpoch: nextEpoch,
         currentOperationId: currentCommand ? null : current.currentOperationId, controls: operatorJson(controlState(current.controls, controls)) } });
       return result;
-        }, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 30_000 });
-        return ownerControlAckSchema.parse(result);
+    }, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 30_000 }));
+    return ownerControlAckSchema.parse(result);
+  }
+
+  private async runSerializable<T>(work: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await work();
       } catch (error) {
         if (!transactionConflict(error) || attempt === 2) throw error;
       }
@@ -943,6 +997,26 @@ export class AgentOwnerService {
     } else if (fence.profileVersion !== this.policy.profileVersion) throw operatorError('CONSENT_STALE');
   }
 
+  private assertCreateGrant(command: AgentOwnerCommand, now: Date): void {
+    const grant = this.policy.createGrant;
+    if (grant && (now.getTime() < Date.parse(grant.startsAt) || now.getTime() >= Date.parse(grant.expiresAt)
+      || command.kind !== 'SKILLS' || command.ownerId !== grant.actorId || command.taskId !== grant.taskId
+      || command.operationId !== grant.operationId || command.commandId !== grant.commandId
+      || command.proposalRevision !== grant.proposalRevision || command.recipeHash !== grant.recipeHash
+      || command.effectiveHash !== grant.effectiveHash)) throw operatorError('OUTSIDE_SCOPE', 403);
+    const devGrant = this.policy.developmentCreateGrant;
+    if (devGrant) {
+      if (now.getTime() >= Date.parse(devGrant.expiresAt)) throw operatorError('EXPIRED', 410);
+      if (now.getTime() < Date.parse(devGrant.startsAt) || command.kind !== 'SKILLS'
+        || !devGrant.allowedActors.includes(command.ownerId)) {
+        throw operatorError('OUTSIDE_SCOPE', 403);
+      }
+      if (command.state !== 'PREPARED' && (!command.grantAt || command.grantAt.getTime() < Date.parse(devGrant.startsAt))) {
+        throw operatorError('OUTSIDE_SCOPE', 403);
+      }
+    }
+  }
+
   private assertConsent(fence: AgentOwnerTaskFence, profile?: AiCapabilityProfile, now = new Date()): void {
     if (fence.consentExpiresAt && fence.consentExpiresAt <= now) throw operatorError('CONSENT_STALE');
     if ((fence.kind === 'GOAL_TO_SKILLS' || fence.kind === 'EDIT_OWNED_ROADMAP') && (!profile || fence.consentTermsVersion !== profile.termsVersion
@@ -1036,6 +1110,26 @@ export class AgentOwnerService {
     }
     const recipe = command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>;
     return personalCommandHash(ownerId, 'ARCHIVE', recipe.planId, this.archiveInput(recipe));
+  }
+
+  async hasDevelopmentCreateAllowance(ownerId: string): Promise<boolean> {
+    if (!this.policy.allowApply) return false;
+    const devGrant = this.policy.developmentCreateGrant;
+    if (!devGrant) return true;
+    if (!devGrant.allowedActors.includes(ownerId)) return false;
+    const now = await this.databaseNow(this.prisma);
+    if (now.getTime() < Date.parse(devGrant.startsAt) || now.getTime() >= Date.parse(devGrant.expiresAt)) {
+      return false;
+    }
+    const used = await this.prisma.agentOwnerCommand.count({
+      where: {
+        kind: 'SKILLS',
+        ownerId: { in: devGrant.allowedActors },
+        grantAt: { gte: new Date(devGrant.startsAt) },
+        state: { in: ['CONFIRMED', 'APPLYING', 'COMMITTED', 'UNKNOWN'] },
+      },
+    });
+    return used < devGrant.maxCreateEffects;
   }
 
   private archiveInput(recipe: Extract<OwnerRecipe, { mode: 'ARCHIVE' }>) {

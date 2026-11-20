@@ -26,6 +26,49 @@ async function read(page: Page, id: string): Promise<PersonalRoadmapView> {
   expect(response.status()).toBe(200);
   return (await response.json()).data;
 }
+
+test('checks the exact approved SQL clone in the native My Roadmap UI', async ({ page }) => {
+  const expiresAt = Date.parse(process.env.E2E_EXACT_SQL_CLONE_EXPIRES_AT ?? '');
+  test.skip(!Number.isFinite(expiresAt), 'Requires a separate approved SQL CLONE grant.');
+  expect(expiresAt - Date.now()).toBeGreaterThan(0);
+  expect(expiresAt - Date.now()).toBeLessThanOrEqual(30 * 60_000);
+  const title = `Agent 1 M06 SQL clone ${randomUUID()}`;
+  await login(page, '/my-roadmaps/new?source=roadmap.sql');
+  const previewResponse = page.waitForResponse(response => new URL(response.url()).pathname === `${api}/preview`
+    && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Xem nội dung', exact: true }).click();
+  const preview = await previewResponse;
+  expect(preview.status()).toBe(200);
+  const { data } = await preview.json();
+  expect(data).toMatchObject({ mode: 'CLONE', sourceRoadmapId: 'roadmap.sql', proposalId: expect.any(String),
+    sourceFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+  const titleInput = page.getByLabel('Tên lộ trình của bạn', { exact: true });
+  await titleInput.fill(title);
+  let scopedBody: Record<string, unknown> | undefined;
+  await page.route('**/api/my-roadmaps', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    if (scopedBody || Date.now() >= expiresAt || body.mode !== 'CLONE' || body.sourceRoadmapId !== 'roadmap.sql'
+      || body.proposalId !== data.proposalId || body.sourceFingerprint !== data.sourceFingerprint || body.title !== title
+      || route.request().headers()['x-expected-user-id'] !== 'nexedu-canonical-student-free') {
+      return route.abort('blockedbyclient');
+    }
+    scopedBody = body;
+    await route.continue();
+  });
+  const createResponse = page.waitForResponse(response => new URL(response.url()).pathname === api
+    && response.request().method() === 'POST');
+  await page.getByRole('button', { name: /^(Tạo thêm một bản cá nhân|Theo dõi roadmap này)$/u }).click();
+  const create = await createResponse;
+  expect(create.status()).toBe(201);
+  const ack = (await create.json()).data;
+  expect(ack).toMatchObject({ planId: expect.any(String), revision: 1, replayed: false });
+  expect(await read(page, ack.planId)).toMatchObject({ id: ack.planId, title, sourceRoadmapId: 'roadmap.sql', revision: 1 });
+  const replay = await page.request.post(api, { headers: { Origin: origin, 'x-expected-user-id': 'nexedu-canonical-student-free' }, data: scopedBody });
+  expect(replay.status()).toBe(200);
+  expect((await replay.json()).data).toMatchObject({ planId: ack.planId, revision: 1, replayed: true });
+  console.log(JSON.stringify({ event: 'NATIVE_SQL_CLONE_READBACK', commandId: ack.commandId, planId: ack.planId, proposalId: data.proposalId }));
+});
 async function blank(page: Page, title = `R4 development ${randomUUID()}`) {
   const response = await page.request.post(api, { headers: { Origin: origin }, data: { mode: 'BLANK', title, commandId: randomUUID() } });
   expect(response.status()).toBe(201);

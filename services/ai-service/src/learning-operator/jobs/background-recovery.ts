@@ -15,8 +15,10 @@ export type BackgroundRecoveryAction = 'RETRY' | 'DEAD_LETTER' | 'COMPLETE_UNKNO
 /** Never infers NOT_SENT from timeouts or absent evidence. The caller must supply journal-backed proof. */
 export function classifyBackgroundRecovery(input: BackgroundRecoveryInput): { action: BackgroundRecoveryAction } {
   if (!Number.isSafeInteger(input.executionAttempts) || input.executionAttempts < 0
-    || input.providerDispatchState === 'UNAVAILABLE' || input.ownerDispatchState === 'UNAVAILABLE'
-    || !input.checkpointSafe) return { action: 'HOLD_UNRESOLVED' };
+    || input.providerDispatchState === 'UNAVAILABLE' || input.ownerDispatchState === 'UNAVAILABLE') return { action: 'HOLD_UNRESOLVED' };
+  if (input.ownerDispatchState === 'NOT_SENT'
+    && (input.providerDispatchState === 'UNKNOWN' || input.providerDispatchState === 'SENT')) return { action: 'COMPLETE_UNKNOWN' };
+  if (!input.checkpointSafe) return { action: 'HOLD_UNRESOLVED' };
   if (input.providerDispatchState === 'UNKNOWN' || input.providerDispatchState === 'SENT'
     || input.ownerDispatchState === 'UNKNOWN' || input.ownerDispatchState === 'SENT') return { action: 'COMPLETE_UNKNOWN' };
   if (input.targetExpired) return { action: 'COMPLETE_EXPIRED' };

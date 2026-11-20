@@ -117,13 +117,13 @@ export class CompanionController {
   @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('ai:companion:use' as InternalScope)
   @ServicePurpose('ai:companion:use')
-  capabilities(@Req() req: CompanionRequest) {
+  async capabilities(@Req() req: CompanionRequest) {
     const actor = actorFrom(req);
     return {
       success: true,
       code: HttpStatus.OK,
       message: 'Companion capabilities loaded',
-      data: this.companion.capabilities(actor),
+      data: await this.companion.capabilities(actor),
       trace_id: actor.traceId,
     };
   }
@@ -241,6 +241,21 @@ export class CompanionController {
         data,
         trace_id: actor.traceId,
       };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/turns')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async getTurnByRequest(@Param('conversationId') conversationId: string, @Req() req: CompanionRequest, @Query() query: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const { requestId } = z.object({ requestId: z.string().uuid() }).strict().parse(query);
+      const data = await this.companion.getTurnByRequest(actor, z.string().uuid().parse(conversationId), requestId);
+      return { success: true, code: HttpStatus.OK, message: 'Đã tìm thấy câu hỏi.', data, trace_id: actor.traceId };
     } catch (error) {
       return mapError(error, actor.traceId);
     }

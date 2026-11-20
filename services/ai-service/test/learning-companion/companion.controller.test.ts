@@ -26,6 +26,7 @@ describe('CompanionController (AI Service)', () => {
     deleteConversation: vi.fn(async () => ({ id: 'conv-1', status: 'DELETED' })),
     createTurn: vi.fn(async () => ({ id: 'turn-1', status: 'QUEUED' })),
     getTurn: vi.fn(async () => ({ id: 'turn-1', status: 'COMPLETED' })),
+    getTurnByRequest: vi.fn(async () => ({ turnId: 'turn-1', revision: 2 })),
     cancelTurn: vi.fn(async () => ({ id: 'turn-1', status: 'CANCELLED' })),
     prepareRoadmapAction: vi.fn(async () => ({ taskId: 'task-1', requestId: 'req-1' })),
     selectComposedAction: vi.fn(async () => ({ action: { lane: 'NATIVE_CLONE', sourceRoadmapId: 'data-engineering' } })),
@@ -36,6 +37,17 @@ describe('CompanionController (AI Service)', () => {
   } as any;
 
   const controller = new CompanionController(dummyCompanion);
+
+  it('looks up only the original request in the authenticated conversation', async () => {
+    const conversationId = '11111111-1111-4111-8111-111111111111';
+    const requestId = '22222222-2222-4222-8222-222222222222';
+    const req = { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } };
+    expect(await controller.getTurnByRequest(conversationId, req, { requestId })).toMatchObject({ success: true });
+    expect(dummyCompanion.getTurnByRequest).toHaveBeenCalledExactlyOnceWith(
+      { userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' }, conversationId, requestId);
+    await expect(controller.getTurnByRequest(conversationId, req, { requestId, ownerId: 'foreign' })).rejects.toBeDefined();
+    expect(dummyCompanion.getTurnByRequest).toHaveBeenCalledOnce();
+  });
 
   it('validates exact composition selection and forwards only the authenticated actor', async () => {
     const body = { action: 'SELECT_COMPOSED_ACTION', requestId: '33333333-3333-4333-8333-333333333333', expectedRevision: 2,
@@ -57,8 +69,8 @@ describe('CompanionController (AI Service)', () => {
     expect(dummyCompanion.resolveContexts).toHaveBeenCalledWith({ userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' }, body.refs);
   });
 
-  it('returns companion capabilities', () => {
-    const res = controller.capabilities({ headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any);
+  it('returns companion capabilities', async () => {
+    const res = await controller.capabilities({ headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any);
     expect(res).toMatchObject({
       success: true,
       code: 200,

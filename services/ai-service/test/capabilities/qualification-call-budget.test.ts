@@ -200,4 +200,35 @@ describe('QualificationCallBudget', () => {
     expect(budget.physicalCalls).toBe(4);
     expect(budget.usage).toEqual({ inputTokens: 5_000, outputTokens: 1_200, usdMicros: 7 });
   });
+
+  it('enforces shared per-provider phase caps, preserving settled counts across snapshots and releasing only NOT_SENT reservations', () => {
+    const limits = { maxPhysicalCalls: 48, maxOperatorCalls: 6, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1,
+      maxCountTokensCalls: 6, maxGenerateCalls: 42, maxGeminiCountTokensCalls: 6, maxGeminiGenerateCalls: 6,
+      maxOpenRouterGenerateCalls: 36, noRetry: false };
+    const budget = new QualificationCallBudget(limits);
+    for (let index = 0; index < 36; index++) {
+      const req = request(`or-${index}`, 'operator-decision', `task-or-${index}`);
+      budget.reserve(req, 'GENERATE', undefined, Date.now(), 'openrouter');
+      budget.settle(req, 'GENERATE', { inputTokens: 1, outputTokens: 1, usdMicros: 0 }, 'openrouter');
+    }
+    expect(() => budget.reserve(request('or-over'), 'GENERATE', undefined, Date.now(), 'openrouter')).toThrow('QUALIFICATION_CALL_LIMIT');
+    for (let index = 0; index < 6; index++) {
+      const req = request(`gem-${index}`);
+      budget.reserve(req, 'COUNT_TOKENS');
+      budget.reserve(req, 'GENERATE');
+    }
+    expect(budget.physicalCalls).toBe(48);
+    expect(() => budget.reserve(request('gem-7'), 'GENERATE')).toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(() => budget.reserve(request('gem-7'), 'COUNT_TOKENS')).toThrow('QUALIFICATION_CALL_LIMIT');
+
+    const carried = new QualificationCallBudget(limits, true, budget.snapshot());
+    expect(carried.snapshot().providerPhaseCalls).toEqual({ geminiCountTokensCalls: 6, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 });
+    expect(() => carried.reserve(request('or-after'), 'GENERATE', undefined, Date.now(), 'openrouter')).toThrow('QUALIFICATION_CALL_LIMIT');
+
+    const release = new QualificationCallBudget({ ...limits, maxPhysicalCalls: 2 }, true);
+    const notSent = request('or-not-sent');
+    release.reserve(notSent, 'GENERATE', undefined, Date.now(), 'openrouter');
+    release.release(notSent, 'GENERATE', 'openrouter');
+    expect(release.snapshot().providerPhaseCalls?.openRouterGenerateCalls).toBe(0);
+  });
 });

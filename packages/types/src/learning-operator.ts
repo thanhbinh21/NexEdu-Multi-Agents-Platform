@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { PersonalRoadmapDocument, PersonalRoadmapEditPreviewV1 } from './personal-roadmap.js';
 import { ownerEditOperationV1Schema, ownerEditRecipeInputV1Schema } from './owner-edit.js';
-import { aiHarnessReasonSchema, type AiHarnessObservation, type AiHarnessProjection, type AiPendingActionV1 } from './ai-harness.js';
+import { agentAvailabilityStateSchema, aiHarnessReasonSchema, backupConsentProfileSchema, type AiHarnessObservation, type AiHarnessProjection,
+  type AiPendingActionV1 } from './ai-harness.js';
 
 export const operatorReasonSchema = aiHarnessReasonSchema;
 export type OperatorReason = z.infer<typeof operatorReasonSchema>;
@@ -23,6 +24,23 @@ export const operatorTaskControlContextSchema = z.object({
   operationId: z.string().uuid().nullable(), proposalRevision: z.number().int().positive().nullable(), operationStatus: z.string().nullable(),
   compositionBinding: z.object({ parentTurnId: z.string().uuid(), conversationId: z.string().uuid() }).strict().optional(),
 }).strict();
+
+export const operatorCapabilitiesSchema = z.object({
+  enabled: z.boolean(),
+  availabilityState: agentAvailabilityStateSchema.optional(),
+  availabilityReason: z.string().trim().min(1).max(120).optional(),
+  createAuthorized: z.boolean().optional(),
+  supportedKinds: z.array(z.enum(['GOAL_TO_SKILLS', 'EDIT_OWNED_ROADMAP', 'ARCHIVE_CREATED_PLAN'])).optional(),
+  allowApply: z.boolean(), providerEnabled: z.boolean(), provider: z.string().min(1).max(40), model: z.string().max(120).nullable(),
+  profileVersion: z.string().min(1).max(120), policyVersion: z.string().min(1).max(120), manifestVersion: z.string().min(1).max(120),
+  termsVersion: z.string().max(120).nullable(), disclosure: z.string().max(600).nullable(),
+  backupConsentProfile: backupConsentProfileSchema.optional(),
+  fallback: z.object({ automatic: z.boolean(), candidate: z.string().min(1).max(40), activation: z.string().min(1).max(100) }).strict().optional(),
+  executionMode: z.string().min(1).max(40), evalBatchId: z.string().min(1).max(120).optional(),
+  bounds: z.object({ skills: z.number().int().positive(), calls: z.number().int().positive(), tools: z.number().int().positive(),
+    activeMs: z.number().int().positive() }).strict(),
+}).strict();
+export type OperatorCapabilities = z.infer<typeof operatorCapabilitiesSchema>;
 
 const uuid = z.string().uuid();
 const safeCatalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
@@ -72,6 +90,8 @@ const editOperationsSchema = z.array(ownerEditOperationV1Schema).min(1).max(3).r
 const editTargetSchema = z.object({ planId: uuid, expectedRevision: z.number().int().positive().max(2_147_483_647) }).strict();
 export const startOperatorTaskInputSchema = z.union([
   z.object({ requestId: uuid, kind: z.literal('GOAL_TO_SKILLS'), goal: z.string().trim().min(1).max(4000), consent: consentSchema,
+    selectedSkillRoadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length).optional(),
+    backupConsent: consentSchema.optional(),
     append: z.object({ planId: uuid, expectedRevision: z.number().int().positive().max(2_147_483_647), skillRoadmapId: safeCatalogId }).strict().optional() }).strict(),
   z.object({ requestId: uuid, kind: z.literal('ARCHIVE_CREATED_PLAN'), sourceTaskId: uuid }).strict(),
   z.object({ requestId: uuid, kind: z.literal('EDIT_OWNED_ROADMAP'),

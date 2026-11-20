@@ -39,7 +39,8 @@ async function bootstrap() {
   await initRedis(env.REDIS_URL);
 
   const port = process.env.PORT || 3001;
-  await app.listen(port);
+  if (process.env.NEXEDU_DEV_LOOPBACK_ONLY === 'true') await app.listen(port, '127.0.0.1');
+  else await app.listen(port);
 
   startAuthNotificationOutboxWorker(app.get(PrismaService));
   startCreatorInvitationOutboxWorker(app.get(PrismaService));
