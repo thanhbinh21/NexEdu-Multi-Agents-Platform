@@ -14,7 +14,7 @@ const schema = z.object({
   actorId: z.string().trim().min(1).max(160),
   startsAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
-  scope: z.enum(['COMPANION_ONLY', 'BOTH']).optional(),
+  scope: z.enum(['COMPANION_ONLY', 'OPERATOR_ONLY', 'BOTH']).optional(),
   companion: routeSchema,
   operator: routeSchema.optional(),
   publicRoadmapIds: z.array(z.string().regex(/^roadmap\.[a-z0-9-]+$/u)).min(1).max(3),
@@ -47,6 +47,7 @@ export function parseBrowserLiveSession(raw: string) {
       definition, startsAt, expiresAt, budget,
       allows(actorId: string, now = Date.now(), lane?: 'COMPANION' | 'OPERATOR') {
         if (lane === 'OPERATOR' && definition.scope === 'COMPANION_ONLY') return false;
+        if (lane === 'COMPANION' && definition.scope === 'OPERATOR_ONLY') return false;
         return state === 'ACTIVE' && actorId === definition.actorId && now >= startsAt && now < expiresAt
           && budget.countTokensCalls < definition.maxCount && budget.generateCalls < definition.maxGenerate;
       },

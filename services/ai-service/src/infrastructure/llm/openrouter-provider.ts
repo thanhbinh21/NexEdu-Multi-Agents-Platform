@@ -10,9 +10,19 @@ import { AiProviderInputError, AiProviderRegistry, cleanCompanionAnswerText, typ
 import { BoundedHttpError, fetchBounded } from '@lms/nestjs-common';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key';
 const MAX_RESPONSE_BYTES = AI_REQUEST_MAX_BYTES;
 type RecordValue = Record<string, unknown>;
 const isRecord = (value: unknown): value is RecordValue => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export function openRouterAccountBinding(key: string, account: RecordValue): string | undefined {
+  if (typeof account.creator_user_id !== 'string' || !account.creator_user_id
+    || !('organization_id' in account) || !('workspace_id' in account)
+    || account.organization_id !== null && typeof account.organization_id !== 'string'
+    || account.workspace_id !== null && typeof account.workspace_id !== 'string') return undefined;
+  return createHash('sha256').update(JSON.stringify([account.creator_user_id, account.organization_id,
+    account.workspace_id, createHash('sha256').update(key).digest('hex')])).digest('hex');
+}
 
 export type OpenRouterProviderErrorCategory = 'BAD_REQUEST' | 'PRECONDITION_FAILED' | 'AUTH_FAILED' | 'RATE_LIMIT_EXCEEDED'
   | 'TRANSIENT_SERVER_ERROR' | 'RESPONSE_TOO_LARGE' | 'LOCAL_DEADLINE_EXCEEDED' | 'CALLER_ABORTED'
@@ -257,6 +267,25 @@ export class OpenRouterProviderAdapter {
 
 export class OpenRouterProviderTransport {
   constructor(private readonly boundedFetch: typeof fetchBounded = fetchBounded) {}
+
+  async inspectOperationalQuota(profile: ProviderProfile, deadlineAt: number, signal?: AbortSignal): Promise<number> {
+    const key = profile.apiKey;
+    if (!key || !profile.operationalOpenRouter) throw new OpenRouterProviderError('GENERATE', 'PRECONDITION_FAILED', undefined, 'NOT_SENT');
+    const response = await this.boundedFetch(OPENROUTER_KEY_URL, {
+      method: 'GET', redirect: 'error', headers: { authorization: `Bearer ${key}` }, signal,
+    }, { deadlineAt: Math.min(deadlineAt, Date.now() + 5_000), maxRequestBytes: 0, maxResponseBytes: 16_384, now: Date.now });
+    const envelope: unknown = response.ok ? await response.json() : undefined;
+    const data = isRecord(envelope) && isRecord(envelope.data) ? envelope.data : undefined;
+    const quota = isRecord(data?.free_model_daily_requests) ? data.free_model_daily_requests : undefined;
+    if (!data || data.is_free_tier !== true || data.is_management_key !== false || data.is_provisioning_key !== false
+      || openRouterAccountBinding(key, data) !== profile.operationalOpenRouter.accountBinding
+      || !quota || typeof quota.used !== 'number' || typeof quota.limit !== 'number' || typeof quota.remaining !== 'number'
+      || ![quota.used, quota.limit, quota.remaining].every(Number.isSafeInteger)
+      || quota.limit < 1 || quota.used < 0 || quota.remaining !== Math.max(0, quota.limit - quota.used)) {
+      throw new OpenRouterProviderError('GENERATE', 'PRECONDITION_FAILED', undefined, 'NOT_SENT');
+    }
+    return quota.remaining;
+  }
 
   async generate(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal,
     beforeFetch?: () => void | Promise<void>): Promise<{ body: unknown; responseHash: string }> {

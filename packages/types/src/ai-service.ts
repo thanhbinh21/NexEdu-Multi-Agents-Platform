@@ -156,6 +156,15 @@ export const aiRequestViewSchema = z.object({
 export type AiRequestView = z.infer<typeof aiRequestViewSchema>;
 
 const positiveBoundedInt = (max: number) => z.number().int().min(1).max(max);
+export const AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL = {
+  id: 'e0518658-f919-4ee1-a961-2c8bc2771411', actorId: 'nexedu-canonical-student-free', projectId: '1070931697961',
+  companion: { profileVersion: 'companion-general-live-dev-v1@b2a7c3e2522ce9a85d0ff01cbae0a676', termsVersion: 'companion-free-general-20261024-v1' },
+  operator: { profileVersion: 'part2-gemini-free-v1@12aa9f0a8efdffdb939198d62a161c94', termsVersion: 'gemini-terms-v1' },
+} as const;
+const operationalGeminiRoute = z.object({
+  projectId: z.string().regex(/^[a-z0-9-]{6,30}$/u), model: z.literal('gemini-3.5-flash-lite'),
+  profileVersion: z.string().trim().min(1).max(120), termsVersion: z.string().trim().min(1).max(120),
+}).strict();
 export const agentDevelopmentSessionSchema = z.object({
   version: z.literal(1),
   id: uuid,
@@ -163,7 +172,8 @@ export const agentDevelopmentSessionSchema = z.object({
   allowedActors: z.array(z.string().trim().min(1).max(160)).min(1).max(100)
     .refine((actors) => new Set(actors).size === actors.length, 'Allowed actors must be unique'),
   startsAt: z.string().datetime({ offset: true }),
-  expiresAt: z.string().datetime({ offset: true }),
+  expiresAt: z.string().datetime({ offset: true }).nullable(),
+  operational: z.object({ companion: operationalGeminiRoute, operator: operationalGeminiRoute }).strict().optional(),
   allowCompanion: z.boolean(),
   allowOperator: z.boolean(),
   allowApply: z.boolean(),
@@ -174,23 +184,36 @@ export const agentDevelopmentSessionSchema = z.object({
     maxInputTokens: positiveBoundedInt(5_000_000),
     maxOutputTokens: positiveBoundedInt(1_500_000),
     maxUsdMicros: positiveBoundedInt(500_000),
-  }).strict(),
+  }).strict().optional(),
   nativeCreate: z.object({
     maxEffects: positiveBoundedInt(20),
   }).strict().optional(),
   approvalHash: hash,
 }).strict().superRefine((session, context) => {
   const startMs = Date.parse(session.startsAt);
-  const endMs = Date.parse(session.expiresAt);
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+  const endMs = session.expiresAt === null ? Infinity : Date.parse(session.expiresAt);
+  if (!Number.isFinite(startMs) || Number.isNaN(endMs) || endMs <= startMs
+    || (session.expiresAt === null) !== Boolean(session.operational) || session.operational && session.mode !== 'CREATE_AUTHORIZED') {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['expiresAt'], message: 'expiresAt must be after startsAt' });
   }
   if (session.mode === 'CREATE_AUTHORIZED') {
-    if (!session.allowApply || !session.nativeCreate) {
+    if (!session.allowApply || Boolean(session.nativeCreate) === Boolean(session.operational)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['nativeCreate'], message: 'CREATE_AUTHORIZED requires allowApply and nativeCreate bounds' });
     }
   } else if (session.allowApply || session.nativeCreate) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['allowApply'], message: 'Native create scope is allowed only in CREATE_AUTHORIZED mode' });
+  }
+  if (Boolean(session.caps) === Boolean(session.operational)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['caps'], message: 'Evaluation caps are required only for finite sessions' });
+  }
+  const approval = AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL;
+  if (session.operational && (session.id !== approval.id || session.allowedActors.length !== 1 || session.allowedActors[0] !== approval.actorId
+    || (['companion', 'operator'] as const).some(lane => {
+      const route = session.operational![lane];
+      return route.projectId !== approval.projectId || route.profileVersion !== approval[lane].profileVersion
+        || route.termsVersion !== approval[lane].termsVersion;
+    }))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['operational'], message: 'Unapproved Development operational scope' });
   }
 });
 export type AgentDevelopmentSession = z.infer<typeof agentDevelopmentSessionSchema>;

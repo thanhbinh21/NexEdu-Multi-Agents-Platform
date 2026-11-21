@@ -268,6 +268,13 @@ test('applies the exact approved CREATE proposal and reads back its roadmap', as
   await page.goto(`${origin}/my-roadmaps/operator?view=tasks&task=${scopedTaskId}`);
   const before = await getOperatorTask(page, scopedTaskId);
   if (process.env.E2E_AGENT_V1_READBACK_ONLY === 'true') expect(before.status).toBe('COMPLETED');
+  if (process.env.E2E_EXACT_AGENT_CREATE_TASK_REVISION) {
+    const grant = JSON.parse(process.env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON ?? 'null');
+    expect(grant.taskId).toBe(scopedTaskId);
+    expect(Date.now()).toBeLessThan(Date.parse(grant.expiresAt));
+    expect(before).toMatchObject({ status: 'WAITING_CONFIRMATION', revision: Number(process.env.E2E_EXACT_AGENT_CREATE_TASK_REVISION),
+      proposal: { revision: grant.proposalRevision, operationId: grant.operationId, recipeHash: grant.recipeHash, effectiveHash: grant.effectiveHash } });
+  }
   if (before.status === 'WAITING_CONFIRMATION') {
     expect(before.proposal.skillRoadmapIds.length).toBeGreaterThan(0);
     expect(before.proposal.document.placements.length).toBeGreaterThan(0);
@@ -293,7 +300,7 @@ test('applies the exact approved CREATE proposal and reads back its roadmap', as
     expect(plan.document.placements.map(({ ref }: { ref: unknown }) => ref))
       .toEqual(before.proposal.document.placements.map(({ ref }: { ref: unknown }) => ref));
   }
-  const savedRoadmap = page.getByRole('link', { name: 'Mở lộ trình', exact: true })
+  const savedRoadmap = page.getByRole('link', { name: 'Mở My Roadmap', exact: true })
     .and(page.locator(`a[href="/my-roadmaps/${planId}"]`));
   await expect(savedRoadmap).toBeVisible({ timeout: 15_000 });
   await savedRoadmap.click();

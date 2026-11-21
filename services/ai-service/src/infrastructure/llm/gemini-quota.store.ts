@@ -81,7 +81,9 @@ end
 restoreFloor(KEYS[1], minuteRequests, minuteTtl)
 restoreFloor(KEYS[2], minuteTokens, minuteTtl)
 restoreFloor(KEYS[3], dayRequests, dayTtl)
-if cooldownUntil > now then redis.call('PSETEX', KEYS[4], cooldownUntil - now, cooldownUntil) end
+if cooldownUntil > now and cooldownUntil > tonumber(redis.call('GET', KEYS[4]) or '0') then
+  redis.call('PSETEX', KEYS[4], 86400000, cooldownUntil)
+end
 for index = 5, #KEYS do
   if redis.call('EXISTS', KEYS[index]) == 0 then redis.call('PSETEX', KEYS[index], math.max(dayTtl, 86400000), '1') end
 end
@@ -94,8 +96,26 @@ local delay = tonumber(ARGV[2])
 local requestedUntil = now + delay
 local currentUntil = tonumber(redis.call('GET', KEYS[1]) or '0')
 if currentUntil >= requestedUntil then return currentUntil end
-redis.call('PSETEX', KEYS[1], delay, requestedUntil)
+redis.call('PSETEX', KEYS[1], 86400000, requestedUntil)
 return requestedUntil
+`;
+
+const claimProbeScript = `
+local untilAt = redis.call('GET', KEYS[1])
+if not untilAt then return 0 end
+if tonumber(untilAt) > tonumber(ARGV[1]) then return -1 end
+if redis.call('SET', KEYS[2], ARGV[2] .. ':' .. untilAt, 'PX', ARGV[3], 'NX') then return 1 end
+return -1
+`;
+
+const finishProbeScript = `
+local lease = redis.call('GET', KEYS[2])
+local prefix = ARGV[1] .. ':'
+if not lease or string.sub(lease, 1, string.len(prefix)) ~= prefix then return 0 end
+if ARGV[2] == '1' and redis.call('GET', KEYS[1]) == string.sub(lease, string.len(prefix) + 1) then
+  redis.call('DEL', KEYS[1])
+end
+return redis.call('DEL', KEYS[2])
 `;
 
 type RedisQuotaClient = {
@@ -317,5 +337,29 @@ export class RedisGeminiQuotaStore implements OnModuleDestroy {
       const result = await client.eval(cooldownScript, { keys: [`${keyBase(projectId, quotaBucketId ?? model)}:cooldown`], arguments: [String(nowMs), String(boundedDelay)] });
       if (!Number.isSafeInteger(Number(result)) || Number(result) < nowMs) throw new GeminiQuotaStoreUnavailableError();
     } catch { throw new GeminiQuotaStoreUnavailableError(); }
+  }
+
+  async claimRecoveryProbe(pool: string, requestId: string, nowMs: number, deadlineAt: number): Promise<'NORMAL' | 'PROBE' | 'HOLD'> {
+    const client = this.getClient();
+    if (!client || deadlineAt <= nowMs) throw new GeminiQuotaStoreUnavailableError();
+    try {
+      const result = Number(await client.eval(claimProbeScript, {
+        keys: [`${KEY_PREFIX}:{${pool}}:cooldown`, `${KEY_PREFIX}:{${pool}}:recovery-probe`],
+        arguments: [String(nowMs), requestId, String(deadlineAt - nowMs)],
+      }));
+      if (result === 0) return 'NORMAL';
+      if (result === 1) return 'PROBE';
+      if (result === -1) return 'HOLD';
+    } catch { /* Uncertain shared admission fails closed. */ }
+    throw new GeminiQuotaStoreUnavailableError();
+  }
+
+  async finishRecoveryProbe(pool: string, requestId: string, recovered: boolean): Promise<void> {
+    const client = this.getClient();
+    if (!client) throw new GeminiQuotaStoreUnavailableError();
+    await client.eval(finishProbeScript, {
+      keys: [`${KEY_PREFIX}:{${pool}}:cooldown`, `${KEY_PREFIX}:{${pool}}:recovery-probe`],
+      arguments: [requestId, recovered ? '1' : '0'],
+    });
   }
 }

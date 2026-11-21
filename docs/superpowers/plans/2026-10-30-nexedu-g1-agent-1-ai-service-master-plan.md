@@ -828,3 +828,29 @@ Independent read-only review covered the current source diff, approved plan, Mas
 ### Overall disposition
 
 WP0 PASS; WP1 PARTIAL/blocked; WP2 PARTIAL; WP3 PARTIAL; WP4 PARTIAL; WP5 source review complete, fresh relevant reruns pending. G1 remains **PARTIAL — NOT CLOSED**. No migration/reset, production operation, external credential replacement, or commit was performed. Pending owner/provider decisions and V2/V6 outage/order/restart/remaining V3 cases remain unresolved; the stale-revision test made no provider calls. V5's 3/3 runtime qualification predates the cleanup-only test harness change and was not repeated. No tests/runtime were run after the PO stop-testing instruction; the final cleanup harness edits have source-review evidence only.
+
+### Phase 2 Development evidence · 2026-11-21
+
+**G1 PARTIAL.** Fresh Kong/startup safeguards passed 37/37. Compose route inventory included Auth/Learning public and protected routes. Gateway health, Auth gateway readiness and direct Auth readiness returned HTTP 200 after scoped restart. The authenticated Companion capabilities read passed Web/BFF → Kong → Learning → AI in SAFE_OFF, with guest HTTP 401 and matching API envelope. Signed AI → Course read verified current published fingerprint. These checks cover the executed health and read boundaries. Effective deployment isolation, complete A–G evidence and owner dispositions for S1/S2 and remaining S3 evidence are still open. Prior signed-edge and receipt evidence retains its original scope. [Phase 2 Execution Report](../../roadmap/NEXEDU-PHASE-2-EXECUTION-REPORT.md)
+
+### Phase 2 final acceptance update · 2026-11-21
+
+G1 remains **PARTIAL — NOT CLOSED**. The Phase 2 worker-runtime harness rerun does not change G1 gate evidence. S1 Redis ACL/network exposure, S2 Auth/Gateway trust disposition, S3 remaining signed intent/replay/expiry/rights proof, effective deployment isolation, and complete A–G closure still require their specific evidence and owner decisions. Independent review of the Phase 2 source delta found no material source/security regression; it does not substitute for those owner gates. See the [Phase 2 final acceptance report](../../roadmap/NEXEDU-PHASE-2-EXECUTION-REPORT.md#final-acceptance-checkpoint--2026-11-21).
+
+### Phase 2 final completion cross-reference · 2026-11-21
+
+G1 status remains **PARTIAL — NOT CLOSED**. The post-publication SQL Reader/Progress/Continue test and G2 F6 workload are Catalog/G2 evidence and do not close G1 S1–S3 or effective isolation. No credential, ACL, gateway trust, network, or security setting was changed. See the [current Phase 2 disposition](../../roadmap/NEXEDU-PHASE-2-EXECUTION-REPORT.md#final-completion-checkpoint--2026-11-21).
+
+### Phase 2 Development MVP closure attempt · 2026-11-21
+
+**G1 PARTIAL.** Auth now returns verified-email status on its current-account-validated bearer session response. Learning still checks identity, current role, verified Learner eligibility and signed account lookup with older Auth. Independent source review found no material security or compatibility issue. On the Development route, AI outage returned a truthful Companion 503 while native plan create/read/UI stayed available, and the existing foreign-plan guard returned 403 through Kong. S1–S3 and effective deployment isolation remain open. [Fresh Phase 2 evidence](../../roadmap/NEXEDU-PHASE-2-EXECUTION-REPORT.md#development-mvp-closure-attempt--2026-11-21)
+
+Final incremental verification retains **G1 PARTIAL**. Auth now reads the account and requires the same user's non-revoked, unexpired signed session in one owner query when a session ID is present. Auth current-account/session suites 51/51 and the authenticated `SAFE_OFF` workload passed their executed assertions. Independent review found no material issue. Provider-backed acceptance and security owner dispositions remain outside this evidence. [Final scoped evidence](../../roadmap/NEXEDU-PHASE-2-EXECUTION-REPORT.md#final-bounded-development-mvp-verification--2026-11-21)
+
+### Phase 2 Development MVP closure · 2026-11-21
+
+**`PHASE 2 CLOSED — DEVELOPMENT MVP SCOPE`. G1 remains `PARTIAL`.** PO approved `STOP OPTIMIZATION — ACCEPT CURRENT MVP PERFORMANCE`. Closure relies on bounded Development runtime evidence and the fresh Auth, Learning, Web and source regression checks recorded in the report. Current account/role, owner isolation and bearer session checks retain their route-specific scope. S1–S3 owner dispositions, effective deployment isolation and complete G1 qualification stay in backlog until the owners can provide the required evidence on the intended topology. [Final closure and backlog](../../roadmap/NEXEDU-PHASE-2-EXECUTION-REPORT.md#final-development-mvp-closure--2026-11-21)
+
+### Phase 2 Agent 1 functional restoration · 2026-11-21
+
+**`PHASE 2 CLOSED — FUNCTIONAL DEVELOPMENT MVP`. G1 `PARTIAL`.** Guarded Gemini LIVE verified Companion SQL/PostgreSQL comparison and follow-up, with grounded citations and persisted reload. Operator clarification, SQL preview/edit/reload and exact Owner CREATE were verified on the existing Development stack. The original 503 retains `UNKNOWN / SENT` and its reservation. S1–S3 and effective deployment isolation retain their owner and evidence gates. [Functional acceptance evidence](../../roadmap/NEXEDU-PHASE-2-EXECUTION-REPORT.md#agent-1-functional-acceptance-checkpoint--2026-11-21)

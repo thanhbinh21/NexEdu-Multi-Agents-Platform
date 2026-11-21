@@ -21,7 +21,7 @@ describe('canonical Roadmap seed',()=>{
   it('builds one catalog with all six complete minimum mappings and shared Backend branch closure',()=>{
     const data=buildRoadmapCatalog();expect(validateRoadmapDataset(data)).toEqual([]);expect(data).toEqual(ROADMAP_DATASET);expect(data.roadmaps).toHaveLength(70);
     expect(data.roadmaps.filter(r=>MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(45);expect(data.roadmaps.filter(r=>!MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(25);
-    const visible=publicRoadmapDataset(data);expect(visible.roadmaps).toHaveLength(61);expect(visible.roadmaps.every(r=>r.status==='PREVIEW')).toBe(true);expect(validateRoadmapDataset(visible)).toEqual([]);
+    const visible=publicRoadmapDataset(data);expect(visible.roadmaps).toHaveLength(61);expect(visible.roadmaps.every(r=>r.status==='PREVIEW'||r.status==='SUPPORTED')).toBe(true);expect(visible.roadmaps.find(r=>r.slug==='sql')!.status).toBe('SUPPORTED');expect(validateRoadmapDataset(visible)).toEqual([]);
     expect(data.items.find(i=>i.id==='data-modeling-fundamentals')!.content.coreIdeas.find(i=>i.id==='dm.tradeoffs')!.outcomeIds).toEqual(['data-modeling-fundamentals.outcome.4']);
     expect(data.itemResourceMappings.find(m=>m.itemId==='linux-fundamentals'&&m.resourceId==='resource.src.linux-resolv')!.outcomeIds).toEqual(['linux-fundamentals.outcome.3']);
     expect(new Set(data.items.map(i=>JSON.stringify(i.content.coreIdeas.map(c=>c.explanation)))) .size).toBe(data.items.length);
@@ -72,5 +72,46 @@ describe('GraphQL learning coverage', () => {
         priority: 'MUST', negated: false, statementType: 'REQUIREMENT', intent: 'LEARN', confirmed: true }],
     });
     expect(result.mappings[0]).toMatchObject({ status: 'EXACT', itemIds: ['graphql-schema-operations'] });
+  });
+});
+
+describe('SQL learning coverage', () => {
+  it('requires the SQL foundation before schema changes and parameterized queries', () => {
+    const roadmap = buildRoadmapCatalog().roadmaps.find(roadmap => roadmap.slug === 'sql')!;
+    expect(roadmap.status).toBe('SUPPORTED');
+    const prerequisites = roadmap.relations
+      .filter(relation => relation.type === 'PREREQUISITE')
+      .map(({ fromPlacementId, toPlacementId }) => [fromPlacementId, toPlacementId]);
+
+    expect(prerequisites).toEqual(expect.arrayContaining([
+      ['sql', 'sql-schema-evolution'],
+      ['sql', 'sql-safe-queries'],
+    ]));
+  });
+
+  it('labels batch backfill bounds as illustrative parameters rather than runnable SQL syntax', () => {
+    const item = buildRoadmapCatalog().items.find(item => item.id === 'sql-schema-evolution')!;
+    const example = item.content.examples!.find(example => example.title === 'Backfill theo batch')!;
+
+    expect(example.explanation).toContain('minh họa');
+    expect(example.explanation).toContain(':last_id');
+    expect(example.explanation).toContain(':batch_end');
+    expect(example.explanation).toContain('bind');
+  });
+
+  it('labels the transaction example named parameter as illustrative and driver-specific', () => {
+    const item = buildRoadmapCatalog().items.find(item => item.id === 'sql-transactions')!;
+    const example = item.content.examples!.find(example => example.title === 'Update có điều kiện')!;
+
+    expect(example.explanation).toContain(':id');
+    expect(example.explanation).toContain('không phải cú pháp SQL portable');
+    expect(example.explanation).toContain('placeholder theo driver');
+  });
+
+  it('describes the GitLab migration source for what it supports', () => {
+    const source = buildRoadmapCatalog().sources.find(source => source.id === 'sql.gitlab.expand-contract')!;
+
+    expect(source.useBasis).toContain('migration/deployment guidance');
+    expect(source.useBasis).not.toContain('security guidance');
   });
 });

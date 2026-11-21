@@ -929,4 +929,110 @@ describe('Companion Gemini tool routing', () => {
     expect(sysText).toContain('groundingStatus "GENERAL"');
     expect(sysText).toContain('do not invent Skills or Roadmaps');
   });
+
+  it('compacts companion.read.v1 prompts with 10 scope-rich candidates and 2 passages to stay within 16KiB maxPromptBytes', () => {
+    const fingerprint = 'a'.repeat(64);
+    const heavyCandidates = Array.from({ length: 10 }, (_, idx) => ({
+      id: `roadmap.skill-${idx}`,
+      type: 'PUBLIC_ROADMAP' as const,
+      scope: 'PUBLIC' as const,
+      kind: 'SKILL_BASED' as const,
+      title: `Skill Roadmap ${idx}`,
+      status: 'PREVIEW' as const,
+      revisionOrFingerprint: fingerprint,
+      matchedItems: Array.from({ length: 6 }, (_, itemIdx) => ({
+        itemRef: { kind: 'ITEM' as const, id: `item-${idx}-${itemIdx}` },
+        title: `Matched Item Title ${idx}-${itemIdx}`,
+        matchBasis: 'TITLE' as const,
+      })),
+      roadmapScope: {
+        audience: 'Người học lập trình cần nền tảng thực hành chuẩn hóa trong hệ thống NexEdu.',
+        inScope: Array.from({ length: 5 }, (_, k) => `Phạm vi nội dung chính số ${k} cho lộ trình ${idx}`),
+        outOfScope: Array.from({ length: 4 }, (_, k) => `Ngoài phạm vi số ${k} cho lộ trình ${idx}`),
+        entryAssumptions: ['Biết sử dụng máy tính cơ bản và đọc tài liệu kỹ thuật.'],
+        outcomes: Array.from({ length: 10 }, (_, k) => `Mục tiêu đầu ra chi tiết số ${k} cho lộ trình ${idx}`),
+      },
+      links: [{ type: 'FURTHER_LEARNING' as const, targetRoadmapId: 'roadmap.postgresql', label: 'Học sâu hơn về PostgreSQL' }],
+    }));
+
+    const refineReq: AiCapabilityRequest = {
+      ...request,
+      inputSchema: 'companion.read.v1',
+      input: companionReadDecisionInputV1Schema.parse({
+        version: 1,
+        phase: 'REFINE',
+        generation: {
+          approvedProfile: { id: 'companion.default', version: 'profile-v1' },
+          query: 'So sánh lộ trình SQL và PostgreSQL',
+          messages: [],
+          passages: [],
+          retrievalReason: 'NO_MATCH',
+          readView: {
+            version: 1,
+            searchCapability: 'search_public_roadmaps',
+            queryFingerprint: fingerprint,
+            candidates: heavyCandidates,
+            complete: true,
+          },
+        },
+        displayedRefs: heavyCandidates.map(c => ({ kind: 'SKILL_ROADMAP' as const, id: c.id })),
+        observations: [],
+        allowedTools: ['read_public_roadmap'],
+      }),
+    };
+
+    const preparedRefine = new AiProviderRegistry().prepare(refineReq, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 3000, maxPromptBytes: COMPANION_BOUNDS.requestBytes, maxInputTokens: 12_000,
+    } as any);
+    expect(Buffer.byteLength(preparedRefine.generationBody, 'utf8')).toBeLessThanOrEqual(COMPANION_BOUNDS.requestBytes);
+
+    const requestedRefs = heavyCandidates.slice(0, 2).map(({ id }) => ({ kind: 'SKILL_ROADMAP' as const, id }));
+    const synthReq: AiCapabilityRequest = {
+      ...refineReq,
+      input: companionReadDecisionInputV1Schema.parse({
+        ...(refineReq.input as any),
+        phase: 'SYNTHESIZE',
+        requestedRefs,
+        allowedTools: [],
+        generation: {
+          ...(refineReq.input as any).generation,
+          retrievalReason: 'MATCH',
+          passages: [
+            {
+              refId: '11111111-1111-4111-8111-111111111111',
+              target: { kind: 'CONTEXT', ref: { kind: 'SKILL_ROADMAP', id: 'roadmap.skill-0' }, fingerprint },
+              locator: 'roadmap.read',
+              text: 'Nội dung lộ trình 1. '.repeat(180),
+              contentHash: fingerprint,
+              retrievedAt: '2026-11-21T00:00:00.000Z',
+              access: 'PUBLIC',
+              providerUseEligible: true,
+            },
+            {
+              refId: '22222222-2222-4222-8222-222222222222',
+              target: { kind: 'CONTEXT', ref: { kind: 'SKILL_ROADMAP', id: 'roadmap.skill-1' }, fingerprint },
+              locator: 'roadmap.read',
+              text: 'Nội dung lộ trình 2. '.repeat(180),
+              contentHash: fingerprint,
+              retrievedAt: '2026-11-21T00:00:00.000Z',
+              access: 'PUBLIC',
+              providerUseEligible: true,
+            },
+          ],
+        },
+      }),
+    };
+    const preparedSynth = new AiProviderRegistry().prepare(synthReq, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 3000, maxPromptBytes: COMPANION_BOUNDS.requestBytes, maxInputTokens: 12_000,
+    } as any);
+    expect(Buffer.byteLength(preparedSynth.generationBody, 'utf8')).toBeLessThanOrEqual(COMPANION_BOUNDS.requestBytes);
+    expect(Buffer.byteLength(preparedSynth.countTokensBody, 'utf8')).toBeLessThanOrEqual(COMPANION_BOUNDS.requestBytes);
+    expect(Buffer.byteLength(JSON.stringify(synthReq.input), 'utf8')).toBeGreaterThan(COMPANION_BOUNDS.requestBytes);
+    const prompt = JSON.parse(JSON.parse(preparedSynth.generationBody).contents[0].parts[0].text);
+    expect(prompt.requestedRefs).toEqual(requestedRefs);
+    expect(prompt.generation.passages).toMatchObject([
+      { refId: '11111111-1111-4111-8111-111111111111', target: { kind: 'CONTEXT', ref: requestedRefs[0] }, text: expect.any(String) },
+      { refId: '22222222-2222-4222-8222-222222222222', target: { kind: 'CONTEXT', ref: requestedRefs[1] }, text: expect.any(String) },
+    ]);
+  });
 });

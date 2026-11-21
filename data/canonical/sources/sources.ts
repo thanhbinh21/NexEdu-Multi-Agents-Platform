@@ -1107,7 +1107,7 @@ export const CANDIDATE_SOURCES:RoadmapSource[]=[
     "url": "https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/",
     "version": "Living documentation inspected 2026-10-11",
     "accessedAt": "2026-10-11",
-    "useBasis": "Direct security guidance supports independently authored Vietnamese explanations; application policy remains the resource owner responsibility.",
+    "useBasis": "Direct free migration/deployment guidance supports independently authored Vietnamese expand/contract explanations; the database platform and application still own compatibility and rollout safety.",
     "language": "en"
   },
   {

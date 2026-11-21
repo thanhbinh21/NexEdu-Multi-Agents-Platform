@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { COMPANION_BOUNDS, companionGenerationInputSchema, companionReadDecisionInputV1Schema,
+import { AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL, COMPANION_BOUNDS, companionGenerationInputSchema, companionReadDecisionInputV1Schema,
   type AgentRoutingCapability, type AgentRoutingDecisionV1,
   type AgentRoutingRequirementsV1, type AiCapability } from '@lms/types';
 
@@ -98,6 +98,7 @@ export type ProviderProfile = {
   maxInputTokens: number;
   maxOutputTokens: number;
   limits: GeminiModelLimits | null;
+  operationalOpenRouter?: { rpm: number; accountBinding: string };
   openRouterLimits?: { rpm: number; rpd: number; windowVersion: 'qualification-bind-window-v1'; dailyWindow: {
     id: string; startMs: number; endMs: number; baselineRequests: number; remainingRequests: number; limit: number; snapshotAtMs: number;
     basis?: 'LOCAL_ALLOWANCE' | 'PROVIDER_SNAPSHOT';
@@ -220,6 +221,7 @@ const runtimeKeys = new Set([
   'NEXEDU_OPENROUTER_ENDPOINT', 'NEXEDU_OPENROUTER_ENDPOINT_TAG', 'NEXEDU_OPENROUTER_ACCOUNT_ALIAS',
   'NEXEDU_OPENROUTER_PROFILE_VERSION', 'NEXEDU_OPENROUTER_TERMS_VERSION', 'NEXEDU_OPENROUTER_RPM', 'NEXEDU_OPENROUTER_RPD',
   'NEXEDU_OPENROUTER_QUOTA_BASELINE_JSON',
+  'NEXEDU_OPENROUTER_OPERATIONAL_BINDING',
   'OPENROUTER_API_KEY',
 ]);
 
@@ -263,7 +265,7 @@ export function invalidAiEnvironmentKeys(env: Env): string[] {
 }
 
 export function loadOpenRouterCapabilityProfile(capability: AiCapability, env: Env = process.env,
-  authorityActive = false, allowQualificationOnly = false): ProviderProfile {
+  authorityActive = false, allowQualificationOnly = false, operationalAuthorizationId?: string): ProviderProfile {
   const key = env.OPENROUTER_API_KEY?.trim() ?? '';
   const model = env.NEXEDU_OPENROUTER_MODEL?.trim() ?? '';
   const endpointTag = env.NEXEDU_OPENROUTER_ENDPOINT_TAG?.trim() ?? '';
@@ -305,13 +307,20 @@ export function loadOpenRouterCapabilityProfile(capability: AiCapability, env: E
   const scope = capability === 'operator-decision' ? 'ai:operator:use' : capability === 'companion-text' ? 'ai:companion:use' : 'ai:draft-assistance:generate';
   const disabled = { ...disabledProfile, capability, requiredScope: scope };
   const qualified = env.NEXEDU_OPENROUTER_QUALIFIED === 'true';
-  const routeConfigured = configured && Boolean(key && model && endpointTag && accountAlias && profileVersion && termsVersion && dailyWindow
-    && dailyWindow.limit === rpd
+  const accountBinding = env.NEXEDU_OPENROUTER_OPERATIONAL_BINDING ?? '';
+  const operationalBinding = operationalAuthorizationId === AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL.id
+    && qualified && env.NEXEDU_INFERENCE_FALLBACK_ENABLED === 'true'
+    && /^[a-f0-9]{64}$/u.test(accountBinding)
+    && accountAlias === 'nexedu-dev-openrouter' && model === 'inclusionai/ling-3.2-flash:free'
+    && endpointTag === 'antdigital/fp8' && profileVersion === 'agent-openrouter-public-dev-v1'
+    && termsVersion === 'agent-openrouter-public-zdr-20261117-v1';
+  const routeConfigured = configured && Boolean(key && model && endpointTag && accountAlias && profileVersion && termsVersion
+    && (operationalAuthorizationId !== undefined ? operationalBinding
+      : dailyWindow && dailyWindow.limit === rpd && Number.isSafeInteger(rpd) && rpd > 0 && rpd <= 50)
     && env.CACHE_REDIS_URL?.trim() && env.NEXEDU_OPENROUTER_ENDPOINT === 'https://openrouter.ai/api/v1/chat/completions'
     && env.NEXEDU_OPENROUTER_PROFILE_APPROVED === 'true' && env.NEXEDU_OPENROUTER_TERMS_APPROVED === 'true'
     && env.NEXEDU_OPENROUTER_DATA_EXPORT_APPROVED === 'true' && env.NEXEDU_OPENROUTER_ZERO_PRICE_APPROVED === 'true'
     && env.NEXEDU_OPENROUTER_ZDR_APPROVED === 'true' && Number.isSafeInteger(rpm) && rpm > 0 && rpm <= 20
-    && Number.isSafeInteger(rpd) && rpd > 0 && rpd <= 50
     && !invalidAiEnvironmentKeys(env).some(keyName => keyName.startsWith('NEXEDU_OPENROUTER_')));
   if (!routeConfigured || !qualified && !allowQualificationOnly) return { ...disabled, ...(model ? { model } : {}) };
   const routeVersion = createHash('sha256').update(JSON.stringify({ model, endpointTag, accountAlias, profileVersion, termsVersion,
@@ -320,7 +329,9 @@ export function loadOpenRouterCapabilityProfile(capability: AiCapability, env: E
     endpoint: env.NEXEDU_OPENROUTER_ENDPOINT, endpointTag, accountAlias, routeVersion, profileVersion, termsVersion,
     policyVersion: capability === 'operator-decision' ? AI_POLICY.operator.version : profileVersion, timeoutMs: AI_POLICY.geminiFunctionTimeoutMs, maxPromptBytes: 48_000,
     maxSchemaBytes: AI_POLICY.generation.maxSchemaBytes, maxInputTokens: 24_000, maxOutputTokens: 3_000, limits: null,
-    openRouterLimits: { rpm, rpd, windowVersion: 'qualification-bind-window-v1', dailyWindow: dailyWindow! }, freeTier: true,
+    ...(operationalBinding ? { operationalOpenRouter: { rpm, accountBinding } }
+      : { openRouterLimits: { rpm, rpd, windowVersion: 'qualification-bind-window-v1', dailyWindow: dailyWindow! } }),
+    freeTier: true,
     eligibilityState: qualified ? 'ENABLED' : 'QUALIFICATION_ONLY',
     pricing: { version: 'openrouter-zero-price-v1', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n,
       requestMicros: 0n, actorDailyUsdMicros: 0n, projectDailyUsdMicros: 0n, globalDailyUsdMicros: 0n },

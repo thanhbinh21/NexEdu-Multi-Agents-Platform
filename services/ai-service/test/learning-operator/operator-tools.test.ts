@@ -86,6 +86,8 @@ describe('OperatorTools owner request identity', () => {
     const paged = await tools.execute(pagedContext, { kind: 'tool', name: 'read_skill', args: { roadmapId: roadmap.id, page: 1 } });
     expect(scope.status).toBe('data');
     expect(paged.status).toBe('data');
+    expect(scope.data).toMatchObject({ status: 'SUPPORTED' });
+    expect(paged.data).toMatchObject({ status: 'SUPPORTED' });
     expect(scopeContext.observedSkillItems).toEqual(pagedContext.observedSkillItems);
     expect(scopeContext.observedSkillSnapshots).toEqual(pagedContext.observedSkillSnapshots);
     expect(scopeContext.observedItems).toEqual([]);
@@ -104,9 +106,9 @@ describe('OperatorTools owner request identity', () => {
           "disclosedPagedItems": 7,
           "disclosedScopeItems": 0,
           "nativeItems": 7,
-          "pagedBytes": 2167,
+          "pagedBytes": 2690,
           "pagedReadCalls": 1,
-          "scopeBytes": 514,
+          "scopeBytes": 1037,
           "scopeReadCalls": 1,
         }
       `);

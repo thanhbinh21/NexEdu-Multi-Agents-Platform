@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL } from '@lms/types';
 import { invalidAiEnvironmentKeys, loadOpenRouterCapabilityProfile } from '../../../src/agent-core/policies/ai-policy.js';
 
 const baselineEnv = () => {
@@ -20,6 +21,21 @@ const baselineEnv = () => {
 };
 
 describe('OpenRouter profile gate', () => {
+  it('loads the pinned operational route without reusing the evaluation limit or window', () => {
+    const env = { ...baselineEnv(), NEXEDU_OPENROUTER_ACCOUNT_ALIAS: 'nexedu-dev-openrouter',
+      NEXEDU_OPENROUTER_TERMS_VERSION: 'agent-openrouter-public-zdr-20261117-v1',
+      NEXEDU_OPENROUTER_OPERATIONAL_BINDING: 'a'.repeat(64),
+      NEXEDU_OPENROUTER_QUALIFIED: 'true', NEXEDU_INFERENCE_FALLBACK_ENABLED: 'true',
+      NEXEDU_OPENROUTER_RPD: '36', NEXEDU_OPENROUTER_QUOTA_BASELINE_JSON: '' };
+    const authorization = AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL.id;
+    expect(loadOpenRouterCapabilityProfile('companion-text', env, true, false, authorization)).toMatchObject({
+      enabled: true, provider: 'openrouter', operationalOpenRouter: { rpm: 20, accountBinding: 'a'.repeat(64) },
+    });
+    expect(loadOpenRouterCapabilityProfile('companion-text', { ...env, NEXEDU_OPENROUTER_ZDR_APPROVED: 'false' }, true, false, authorization).enabled).toBe(false);
+    expect(loadOpenRouterCapabilityProfile('operator-decision', { ...env, NEXEDU_OPENROUTER_MODEL: 'other/route:free' }, true, false, authorization).enabled).toBe(false);
+    expect(loadOpenRouterCapabilityProfile('operator-decision', env, true, false, 'unapproved').enabled).toBe(false);
+  });
+
   it('treats empty template settings as absent and never selects a default profile', () => {
     const env = { NODE_ENV: 'development', OPENROUTER_API_KEY: '', NEXEDU_OPENROUTER_MODEL: '',
       NEXEDU_OPENROUTER_ENDPOINT: '', NEXEDU_OPENROUTER_RPD: '' };

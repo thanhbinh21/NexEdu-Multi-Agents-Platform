@@ -5,7 +5,7 @@ import { ownerEditRecipeV1Schema, personalRoadmapCloneProposalViewSchema, person
 import { agentOwnedRoadmapReadQueryV1Schema, agentReadPageV1Schema, agentRoadmapDetailQueryV1Schema, agentRoadmapReadDetailRowV1Schema, agentRoadmapReadSummaryV1Schema, careerCatalogFingerprint, creatorSelectorKey, hasRoadmapSearchWholePhrase, normalizePersonalRoadmapTitle, normalizeRoadmapSearchText, normalizeSkillSupportLabel, personalPlacementId, personalRoadmapProgressSummary, personalRoadmapWarnings, resolveRoadmapSearchTargets, roadmapIdentityPhrases, suggestPersonalRoadmapTitle, validatePersonalResourceSelections, validatePersonalRoadmapDocument } from '@lms/types';
 import type { AgentOwnedRoadmapReadQueryV1, AgentReadPageV1, AgentRoadmapDetailQueryV1, AgentRoadmapReadDetailRowV1, AgentRoadmapReadSummaryV1, AdminSkillSupportRequestPage, AdminSkillSupportRequestView, OwnerEditRecipeV1, OwnerPreparedProposal, OwnerRecipe, PersonalItemRef, PersonalProgressView, PersonalRoadmapCloneProposalView, PersonalRoadmapCommandAck, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapExpectedMapping, PersonalRoadmapItemView, PersonalRoadmapLegacyPreview, PersonalRoadmapLegacySource, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, Roadmap, RoadmapCatalogSnapshot, RoadmapProgressStatus, SkillSupportRequestInput, SkillSupportRequestListQuery, SkillSupportRequestStatus, SkillSupportRequestTriageInput, SkillSupportRequestView } from '@lms/types';
 import { z } from 'zod';
-import type { Prisma } from '../../../generated/prisma/index.js';
+import type { PersonalRoadmap, Prisma } from '../../../generated/prisma/index.js';
 import type { CommandAck, PersonalCommandBoundary } from './personal-roadmap-command.js';
 import type { PreparedSkillsCreate, SkillsCreateRecipe, SkillsCreateDraftInput } from './personal-roadmap-skills.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
@@ -1328,24 +1328,37 @@ export class PersonalRoadmapService {
   }
 
   private async readSnapshot(actor: string, id: string, includeCatalog = false): Promise<{ plan: Row; stateRevision: number; rows: Row[]; planCursor: Row; catalog: Row | null }> {
-    const snapshot = await this.prisma.$transaction(async tx => {
-      const plan = await tx.personalRoadmap.findFirst({ where: { id, ownerId: actor } });
-      if (!plan) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
-      const doc = documentOf(plan); const ids: string[] = [...new Set(doc.placements.flatMap(p => p.ref.kind === 'CANONICAL' ? [p.ref.itemId] : []))];
-      const [state, rows] = await Promise.all([
-        tx.roadmapProgressState.findUnique({ where: { userId: actor } }),
-        ids.length ? tx.roadmapItemProgress.findMany({ where: { userId: actor, itemId: { in: ids } } }) : Promise.resolve([]),
-      ]);
-      return { plan, stateRevision: state?.revision ?? 0, rows };
-    }, { isolationLevel: 'RepeatableRead', maxWait: 10_000, timeout: 30_000 });
+    // One statement keeps the owner plan and progress on the same database snapshot.
+    const [row] = await this.prisma.$queryRaw<Array<PersonalRoadmap & {
+      stateRevision: number; rows: Array<{ itemId: string; status: string }>;
+    }>>`
+      SELECT plan.id, plan.owner_id AS "ownerId", plan.title, plan.status, plan.revision,
+        plan.source_roadmap_id AS "sourceRoadmapId", plan.document, plan.learning_state AS "learningState",
+        plan.created_at AS "createdAt", plan.updated_at AS "updatedAt", plan.archived_at AS "archivedAt",
+        COALESCE(state.revision, 0) AS "stateRevision",
+        COALESCE((
+          SELECT jsonb_agg(jsonb_build_object('itemId', progress.item_id, 'status', progress.status))
+          FROM roadmap_item_progress progress
+          WHERE progress.user_id = plan.owner_id AND progress.item_id IN (
+            SELECT placement->'ref'->>'itemId'
+            FROM jsonb_array_elements(plan.document->'placements') AS placement
+            WHERE placement->'ref'->>'kind' = 'CANONICAL'
+          )
+        ), '[]'::jsonb) AS rows
+      FROM personal_roadmaps plan
+      LEFT JOIN roadmap_progress_states state ON state.user_id = plan.owner_id
+      WHERE plan.id = ${id} AND plan.owner_id = ${actor}
+    `;
+    if (!row) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
+    const { stateRevision, rows, ...plan } = row;
     let catalog: Row | null = null;
-    const hasCanonical = documentOf(snapshot.plan).placements.some(placement => placement.ref.kind === 'CANONICAL');
+    const hasCanonical = documentOf(plan).placements.some(placement => placement.ref.kind === 'CANONICAL');
     if (includeCatalog && hasCanonical) {
       try { catalog = await getPublicRoadmapCatalog(); } catch { catalog = null; }
     }
-    const state = stateOf(snapshot.plan.learningState);
-    const planCursor = { cursorPlacementId: state.cursorPlacementId, choices: state.selectedChoices, context: { skippedPlacementIds: state.skippedPlacementIds, notes: state.notes }, revision: snapshot.stateRevision };
-    return { ...snapshot, planCursor, catalog };
+    const state = stateOf(plan.learningState);
+    const planCursor = { cursorPlacementId: state.cursorPlacementId, choices: state.selectedChoices, context: { skippedPlacementIds: state.skippedPlacementIds, notes: state.notes }, revision: stateRevision };
+    return { plan, stateRevision, rows, planCursor, catalog };
   }
 
   private makeView(plan: Row, stateRevision: number, rows: Row[], cursor: Row, catalog: Row | null): PersonalRoadmapView {

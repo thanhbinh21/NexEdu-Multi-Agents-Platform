@@ -3,11 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Prisma } from '../../generated/prisma/index.js';
 import type { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
-import { operatorAdmissionLock } from '../operator-task.service.js';
+import { LIVE_OPERATOR_STATUSES, operatorAdmissionLock } from '../operator-task.service.js';
 import { applyLocalEnvDefaults } from '../../process-role.js';
 
 export type BackgroundTransportActivationInput = { expectedGeneration: number; apply: boolean };
 export type BackgroundTransportPauseInput = { expectedGeneration: number; apply: boolean };
+export type BackgroundTransportRestoreInput = { expectedGeneration: number; apply: boolean };
 
 export async function pauseAiBackgroundTransport(prisma: PrismaService, input: BackgroundTransportPauseInput) {
   if (!Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration < 1) throw new Error('INVALID_ACTIVATION_GENERATION');
@@ -90,6 +91,86 @@ export async function activateAiBackgroundTransport(prisma: PrismaService, input
   }, { timeout: 15_000 });
 }
 
+export async function restoreAiBackgroundTransport(prisma: PrismaService, input: BackgroundTransportRestoreInput) {
+  if (!Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration < 1) throw new Error('INVALID_ACTIVATION_GENERATION');
+  return prisma.$transaction(async tx => {
+    if (input.apply) await operatorAdmissionLock(tx);
+    const [authority] = input.apply
+      ? await tx.$queryRaw<Array<{ state: string; generation: number; lane: string }>>`
+        SELECT state, generation, background_transport_lane AS lane
+        FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE
+      `
+      : await tx.$queryRaw<Array<{ state: string; generation: number; lane: string }>>`
+        SELECT state, generation, background_transport_lane AS lane
+        FROM ai_runtime_authorities WHERE id = 'ai'
+      `;
+    const nextGeneration = input.expectedGeneration + 1;
+    if (authority?.state !== 'FROZEN' || authority.generation !== input.expectedGeneration
+      || authority.lane !== 'KAFKA' || !Number.isSafeInteger(nextGeneration)) {
+      return { ready: false, restored: false, reason: 'AUTHORITY_NOT_READY' };
+    }
+
+    const [taskActive, turnActive, pendingOutbox, activeRequest, activeAttempt, unresolvedOperation] = await Promise.all([
+      tx.learningOperatorTask.findFirst({
+        where: { OR: [{ workerSlot: { not: null } }, { status: { in: LIVE_OPERATOR_STATUSES } }] },
+        select: { id: true },
+      }),
+      tx.learningCompanionTurn.findFirst({
+        where: { OR: [{ workerSlot: { not: null } }, { status: { in: ['QUEUED', 'RUNNING'] } }] },
+        select: { id: true },
+      }),
+      tx.aiAgentJobOutbox.findFirst({
+        where: { schemaVersion: 2, status: 'V2', deliveryState: { in: ['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'] } },
+        select: { id: true },
+      }),
+      tx.aiProviderRequest.findFirst({
+        where: { status: { in: ['ADMITTED', 'PENDING', 'RUNNING'] } },
+        select: { id: true },
+      }),
+      tx.aiProviderAttempt.findFirst({
+        where: { dispatchState: { in: ['RESERVED', 'DISPATCHING'] } },
+        select: { id: true },
+      }),
+      tx.learningOperatorOperation.findFirst({
+        where: {
+          OR: [
+            { status: { in: ['APPLYING', 'UNKNOWN'] } },
+            {
+              status: 'COMMITTED',
+              OR: [
+                { readback: { equals: Prisma.DbNull } },
+                { readback: { path: ['kind'], equals: 'UNKNOWN' } },
+                { readback: { path: ['kind'], equals: 'APPLIED_UNVERIFIED' } },
+                { readback: { path: ['kind'], equals: 'INTEGRITY_FAILURE' } },
+              ],
+            },
+          ],
+        },
+        select: { id: true },
+      }),
+    ]);
+    const blockers = [
+      taskActive && 'OPERATOR_WORK_ACTIVE',
+      turnActive && 'COMPANION_WORK_ACTIVE',
+      pendingOutbox && 'OUTBOX_WORK_ACTIVE',
+      activeRequest && 'PROVIDER_REQUEST_ACTIVE',
+      activeAttempt && 'PROVIDER_ATTEMPT_ACTIVE',
+      unresolvedOperation && 'OWNER_OPERATION_UNRESOLVED',
+    ].filter(Boolean);
+    if (blockers.length) return { ready: false, restored: false, reason: 'DRAIN_REQUIRED', blockers };
+    if (!input.apply) {
+      return { ready: true, restored: false, previousGeneration: input.expectedGeneration, generation: nextGeneration };
+    }
+
+    const changed = await tx.aiRuntimeAuthority.updateMany({
+      where: { id: 'ai', state: 'FROZEN', generation: input.expectedGeneration, backgroundTransportLane: 'KAFKA' },
+      data: { state: 'ACTIVE', generation: nextGeneration, backgroundTransportLane: 'DATABASE' },
+    });
+    if (changed.count !== 1) throw new Error('BACKGROUND_RESTORE_CAS_CONFLICT');
+    return { ready: true, restored: true, previousGeneration: input.expectedGeneration, generation: nextGeneration };
+  }, { timeout: 15_000 });
+}
+
 async function main(): Promise<void> {
   const serviceDir = path.dirname(fileURLToPath(import.meta.url));
   const envPath = [path.resolve(serviceDir, '../../../.env'), path.resolve(process.cwd(), '.env')].find(fs.existsSync);
@@ -97,6 +178,7 @@ async function main(): Promise<void> {
   let generation: number | undefined;
   let apply = false;
   let pause = false;
+  let restore = false;
   for (let index = 2; index < process.argv.length; index++) {
     const arg = process.argv[index];
     if (arg === '--generation') {
@@ -106,10 +188,12 @@ async function main(): Promise<void> {
     } else if (arg === '--apply') apply = true;
     else if (arg === '--dry-run') apply = false;
     else if (arg === '--pause') pause = true;
+    else if (arg === '--restore') restore = true;
     else generation = undefined;
   }
-  if (!Number.isSafeInteger(generation) || !generation) {
-    process.stderr.write(`Usage: pnpm ai:background:${pause ? 'pause' : 'activate'} -- --generation <active-generation> [--dry-run|--apply]\n`);
+  if (!Number.isSafeInteger(generation) || !generation || (pause && restore)) {
+    const command = pause ? 'pause' : restore ? 'restore' : 'activate';
+    process.stderr.write(`Usage: pnpm ai:background:${command} -- --generation <expected-generation> [--dry-run|--apply]\n`);
     process.exitCode = 2;
     return;
   }
@@ -117,7 +201,7 @@ async function main(): Promise<void> {
   let prisma: PrismaService | undefined;
   let cacheReady = false;
   try {
-    if (apply && !pause) {
+    if (apply && !pause && !restore) {
       const redisUrl = process.env.CACHE_REDIS_URL?.trim();
       if (!redisUrl) throw new Error('BACKGROUND_REDIS_REQUIRED');
       const { initCache, cachePing } = await import('@lms/cache');
@@ -131,7 +215,9 @@ async function main(): Promise<void> {
     prisma = new PrismaOwner();
     const result = pause
       ? await pauseAiBackgroundTransport(prisma, { expectedGeneration: generation, apply })
-      : await activateAiBackgroundTransport(prisma, { expectedGeneration: generation, apply });
+      : restore
+        ? await restoreAiBackgroundTransport(prisma, { expectedGeneration: generation, apply })
+        : await activateAiBackgroundTransport(prisma, { expectedGeneration: generation, apply });
     process.stdout.write(`${JSON.stringify(result)}\n`);
     if (!result.ready) process.exitCode = 2;
   } catch {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
+import { AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL } from '@lms/types';
 import {
   computeDevelopmentSessionApprovalHash,
   developmentSession,
@@ -41,6 +42,28 @@ function makeSignedGrant(overrides: Partial<typeof baseGrantInput> & { nativeCre
 }
 
 describe('DevelopmentSession & Zero-Migration AI Journal Recovery', () => {
+  it('restores the same non-expiring authorization without evaluation meter or cross-scope fencing', async () => {
+    const approval = AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL;
+    const route = { projectId: approval.projectId, model: 'gemini-3.5-flash-lite' as const };
+    const { caps: _evaluationCaps, ...base } = baseGrantInput;
+    const payload = { ...base, id: approval.id, allowedActors: [approval.actorId], mode: 'CREATE_AUTHORIZED' as const,
+      allowApply: true, expiresAt: null, operational: { companion: { ...route, ...approval.companion }, operator: { ...route, ...approval.operator } } };
+    const raw = JSON.stringify({ ...payload, approvalHash: computeDevelopmentSessionApprovalHash(payload) });
+    const session = parseDevelopmentSession(raw);
+    const now = Date.parse('2027-11-21T10:00:00.000Z');
+    expect(session.allows(approval.actorId, now, 'OPERATOR')).toBe(false);
+    const findMany = vi.fn().mockResolvedValue([]);
+    const cache = { get: vi.fn().mockResolvedValue(null), set: vi.fn().mockResolvedValue('OK') };
+    const prisma = { $transaction: async (run: (tx: any) => any) => run({ $queryRaw: vi.fn(), aiProviderAttempt: { findMany } }) };
+    await reconcileDevelopmentSession(prisma, cache, session, now, { persistBindingFile: false });
+    expect(cache.set).toHaveBeenCalledWith(expect.any(String), expect.any(String), { NX: true });
+    expect(findMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: expect.objectContaining({
+      request: { routingSnapshot: { path: ['developmentAuthorizationId'], equals: payload.id } },
+    }) }));
+    expect(session.budget).toBeUndefined();
+    expect(session.allows(approval.actorId, now, 'OPERATOR')).toBe(true);
+    expect(session.allows('learner-2', now, 'OPERATOR')).toBe(false);
+  });
   it('validates approvalHash and rejects tampered or expired development grants', () => {
     const valid = makeSignedGrant();
     const session = parseDevelopmentSession(JSON.stringify(valid));

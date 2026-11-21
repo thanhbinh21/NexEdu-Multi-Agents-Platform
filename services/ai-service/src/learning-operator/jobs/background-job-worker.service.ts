@@ -144,13 +144,14 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     }
     const devSession = developmentSession();
     if (browser || devSession) {
+      const lane = job.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION';
       const target = job.kind === 'RUN_OPERATOR'
         ? await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId }, select: { ownerId: true, acceptedAt: true } })
         : await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.targetId }, select: { ownerId: true, acceptedAt: true } });
       if (!target) return 'ACK';
-      if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId))) return 'ACK';
+      if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId, undefined, lane))) return 'ACK';
       if (devSession && (target.acceptedAt.getTime() < devSession.startsAt
-        || !devSession.allows(target.ownerId, undefined, job.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION'))) return 'ACK';
+        || !devSession.allows(target.ownerId, undefined, lane))) return 'ACK';
     }
     return this.executeCurrentJob(job, row, source.heartbeat);
   }

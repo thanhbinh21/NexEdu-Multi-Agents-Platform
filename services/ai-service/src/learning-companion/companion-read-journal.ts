@@ -65,7 +65,13 @@ export type CompanionReadUsageProjection = {
   actualUsdMicros: string;
   generateDispatchState: CompanionReadDispatchCertainty;
   dispatchCertainty?: CompanionReadDispatchCertainty;
+  generateOutcomeUnknown?: true;
 };
+
+export function companionReadRequestCertainty(projection: CompanionReadUsageProjection): CompanionReadDispatchCertainty {
+  // An HTTP response can prove the send while generation and its usage remain unresolved.
+  return projection.generateOutcomeUnknown ? 'UNKNOWN' : projection.dispatchCertainty ?? projection.generateDispatchState;
+}
 
 function isDispatchCertainty(value: unknown): value is CompanionReadDispatchCertainty {
   return value === 'NOT_SENT' || value === 'SENT' || value === 'UNKNOWN';
@@ -116,7 +122,7 @@ export async function reconcileCompanionReadJournal(journal: CompanionReadBudget
   const requests: CompanionReadBudgetRequestV2[] = await Promise.all(journal.requests.map(async (request): Promise<CompanionReadBudgetRequestV2> => {
     try {
       const projection = await getProjection(request.requestId);
-      const projectedCertainty = projection.dispatchCertainty ?? projection.generateDispatchState;
+      const projectedCertainty = companionReadRequestCertainty(projection);
       const dispatchCertainty = isDispatchCertainty(projectedCertainty)
         ? mergeProjectedCertainty(request.dispatchCertainty, projectedCertainty)
         : request.dispatchCertainty;

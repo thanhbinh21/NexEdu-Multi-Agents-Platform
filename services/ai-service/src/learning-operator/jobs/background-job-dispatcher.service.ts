@@ -189,14 +189,15 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
       if (browser || devSession) {
         const job = aiBackgroundJobSchema.safeParse(row.job);
         if (!job.success) continue;
-        if (browser && !browser.allows(browser.definition.actorId)) continue;
+        const lane = job.data.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION';
+        if (browser && !browser.allows(browser.definition.actorId, now.getTime(), lane)) continue;
         const target = job.data.kind === 'RUN_OPERATOR'
           ? await this.prisma.learningOperatorTask.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, acceptedAt: true } })
           : await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, acceptedAt: true } });
         if (!target) continue;
-        if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId))) continue;
+        if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId, now.getTime(), lane))) continue;
         if (devSession && (target.acceptedAt.getTime() < devSession.startsAt
-          || !devSession.allows(target.ownerId, now.getTime(), job.data.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION'))) continue;
+          || !devSession.allows(target.ownerId, now.getTime(), lane))) continue;
       }
       await this.publishOne(row);
     }

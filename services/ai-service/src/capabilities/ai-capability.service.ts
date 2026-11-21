@@ -61,6 +61,7 @@ export type AiCapabilityPreparation =
   | { status: 'NOT_SENT'; dispatchCertainty?: 'NOT_SENT'; code: AiCapabilityError['code'] };
 export type AiUsageProjection = { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
   physicalPhases?: { attemptId: string; phase: 'COUNT_TOKENS' | 'GENERATE'; state: 'SENT' | 'UNKNOWN' }[];
+  generateOutcomeUnknown?: true;
   generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; dispatchCertainty: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; providerFailure?: AiProviderFailureDiagnostic };
 
 const GEMINI_ERROR_CATEGORIES: readonly GeminiErrorCategory[] = [
@@ -107,9 +108,10 @@ function providerFailureDiagnostic(phase: unknown, outcome: unknown, provider: u
   return { provider, phase, category, errorOrigin, providerStatus: Number(status) };
 }
 
-type Authority = { generation: number; state: 'ACTIVE' | 'DRAINING' | 'FROZEN'; backgroundTransportLane?: 'IN_MEMORY' | 'KAFKA' };
+type Authority = { generation: number; state: 'ACTIVE' | 'DRAINING' | 'FROZEN'; backgroundTransportLane?: 'IN_MEMORY' | 'KAFKA'; quotaCheckpoint?: unknown };
 type PersistedCapabilityOwner = { ownerId: string; requestId: string; revision: number; conversationRequestId?: string;
-  decisionCount?: number; checkpoint?: unknown; input?: unknown; usageJournal?: unknown; acceptedAt?: Date; conversationCreatedAt?: Date };
+  decisionCount?: number; checkpoint?: unknown; input?: unknown; usageJournal?: unknown; acceptedAt?: Date; conversationCreatedAt?: Date;
+  status?: string; kind?: string; currentOperationId?: string | null };
 type AttemptPhase = 'COUNT_TOKENS' | 'GENERATE';
 type ScopeLimit = { scopeKey: string; limit: bigint };
 type BudgetReservation = { day: Date; amount: bigint; scopes: ScopeLimit[] };
@@ -294,6 +296,8 @@ function errorReason(error: unknown): AiRequestReason {
 export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   private qualificationOperatorProfile?: string;
   private resultCleanupTimer?: ReturnType<typeof setInterval>;
+  private operationalRecoveryTimer?: ReturnType<typeof setTimeout>;
+  private shuttingDown = false;
   private readonly backgroundReadinessProbes = new Set<() => boolean>();
 
   registerBackgroundReadinessProbe(probe: () => boolean): () => void {
@@ -335,7 +339,23 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (devSession) {
       if (this.qualificationRuntime || browser) throw new Error('CONFLICTING_DEVELOPMENT_SESSION_MODES');
       const cache = process.env.CACHE_REDIS_URL?.trim() ? getCacheClient() : undefined;
-      await reconcileDevelopmentSession(this.prisma, cache, devSession, this.now());
+      if (!devSession.definition.operational) {
+        await reconcileDevelopmentSession(this.prisma, cache, devSession, this.now());
+      } else {
+        const recover = async () => {
+          if (this.shuttingDown || devSession.isActive() || devSession.isStopped()) return;
+          try {
+            if (!cache || !await this.quota.isAvailable()) throw new Error('ADMISSION_UNAVAILABLE');
+            await reconcileDevelopmentSession(this.prisma, cache, devSession, this.now());
+          } catch {
+            if (!this.shuttingDown && !devSession.isStopped()) {
+              this.operationalRecoveryTimer = setTimeout(() => void recover(), 5_000);
+              this.operationalRecoveryTimer.unref();
+            }
+          }
+        };
+        void recover();
+      }
     }
     if (!this.qualificationRuntime && !browser) {
       void this.purgeExpiredResults().catch(() => console.warn('[AiCapabilityService] result cleanup failed', { code: 'RESULT_RETENTION_CLEANUP_FAILED' }));
@@ -347,6 +367,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    this.shuttingDown = true;
+    clearTimeout(this.operationalRecoveryTimer);
     clearInterval(this.resultCleanupTimer);
   }
 
@@ -467,7 +489,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (scopes && !scopes.includes(capabilityScope(parsed.data))) throw new AiCapabilityError('FORBIDDEN');
     const authority = await this.authority();
     if (parsed.data === 'operator-decision' || parsed.data === 'companion-text') {
-      const candidates = this.registry.getCapabilityCandidates(parsed.data, authority?.state === 'ACTIVE');
+      const candidates = this.operationalCandidates(parsed.data, this.registry.getCapabilityCandidates(parsed.data, authority?.state === 'ACTIVE'));
       const approved = candidates.find(profile => profile.enabled) ?? candidates[0];
       if (!approved) throw new AiCapabilityError('UNAVAILABLE');
       return sanitizeCapabilityProfile(approved);
@@ -478,11 +500,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
   async getBackupConsentProfile(capabilityValue: 'companion-text' | 'operator-decision', scopes: readonly string[]): Promise<BackupConsentProfile | undefined> {
     if (!scopes.includes(capabilityScope(capabilityValue))) throw new AiCapabilityError('FORBIDDEN');
-    const authority = await this.authority();
-    if (authority?.state !== 'ACTIVE') return undefined;
-    const profile = this.registry.getOpenRouterProfile(capabilityValue, true, true);
+    const definition = developmentSession()?.definition;
+    const profile = this.registry.getOpenRouterProfile(capabilityValue, true, !definition?.operational,
+      definition?.operational ? definition.id : undefined);
     if (!profile.configured || profile.provider !== 'openrouter' || !profile.model || !profile.routeVersion
       || !profile.termsVersion || !profile.disclosure) return undefined;
+    const authority = await this.authority();
+    if (authority?.state !== 'ACTIVE') return undefined;
     return backupConsentProfileSchema.parse({ profileVersion: `${profile.profileVersion}@${profile.routeVersion.slice(0, 32)}`,
       termsVersion: profile.termsVersion, disclosure: profile.disclosure });
   }
@@ -504,7 +528,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       && ['operator-decision', 'companion-text'].includes(parsed.data)
       && ['PROJECT_PROVIDER_HOLD', 'PROJECT_QUOTA_EXCEEDED'].includes(resolution.state)
       && process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED === 'true') {
-      const candidates = this.registry.getCapabilityCandidates(parsed.data, true).filter(candidate => candidate.enabled);
+      const candidates = this.operationalCandidates(parsed.data, this.registry.getCapabilityCandidates(parsed.data, true))
+        .filter(candidate => candidate.enabled);
       const projectStates = resolution.candidates;
       const projectProof = candidates.length > 0 && projectStates.length === candidates.length
         && candidates.every(candidate => candidate.provider === 'gemini' && candidate.configured && candidate.projectId
@@ -512,7 +537,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         && projectStates.every(candidate => ['PROJECT_PROVIDER_HOLD', 'PROJECT_QUOTA_EXCEEDED'].includes(candidate.state));
       const manifest = this.qualificationRuntime?.mode === 'LIVE' ? this.qualificationRuntime.manifest : undefined;
       const qualificationRoute = manifest?.openRouterRoute;
-      const openRouter = this.registry.getOpenRouterProfile(parsed.data, true, qualificationRoute !== undefined);
+      const definition = developmentSession()?.definition;
+      const openRouter = this.registry.getOpenRouterProfile(parsed.data, true, qualificationRoute !== undefined,
+        definition?.operational ? definition.id : undefined);
       const window = openRouter.openRouterLimits?.dailyWindow;
       const qualificationRouteMatches = manifest?.freeTierOnly === true && manifest.noRetry === true
         && manifest.scope === (parsed.data === 'operator-decision' ? 'OPERATOR_ONLY' : 'COMPANION_ONLY')
@@ -572,11 +599,15 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         if (devSession.isStopped() || !devSession.withinWindow(this.now())) {
           return { availabilityState: 'SESSION_EXPIRED', availabilityReason: 'DEV_SESSION_EXPIRED' };
         }
+        if (devSession.definition.operational && !devSession.isActive()) {
+          return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'ADMISSION_UNAVAILABLE' };
+        }
         if (!devSession.hasRemainingBudget()) {
           return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'DEV_SESSION_CAP_REACHED' };
         }
       }
-      const authority = await this.authority();
+      const authority = await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' },
+        select: { generation: true, state: true, backgroundTransportLane: true, quotaCheckpoint: true } }) as Authority | null;
       if (!authority || authority.state !== 'ACTIVE') {
         return { availabilityState: 'SAFE_OFF', availabilityReason: 'RUNTIME_AUTHORITY_INACTIVE' };
       }
@@ -590,8 +621,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       } else if (devSession && resolveAiProcessRole() === 'api' && process.env.AI_EXTERNAL_WORKER_CONFIGURED !== 'true') {
         return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'WORKER_UNAVAILABLE' };
       }
-      const resolution = await this.resolveCapabilityProfile(capability, true);
+      const resolution = await this.resolveCapabilityProfile(capability, true, undefined, 0, authority);
       if (resolution.state === 'AVAILABLE') {
+        return { availabilityState: 'INFERENCE_READY', availabilityReason: 'READY' };
+      }
+      if (devSession?.definition.operational && ['PROJECT_QUOTA_EXCEEDED', 'PROJECT_PROVIDER_HOLD'].includes(resolution.state)
+        && this.registry.getOpenRouterProfile(capability, true, false, devSession.definition.id).operationalOpenRouter
+        && await this.quota.isAvailable()) {
         return { availabilityState: 'INFERENCE_READY', availabilityReason: 'READY' };
       }
       if (
@@ -656,10 +692,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash, skippedCandidates, capacityFailure);
     if (!row.created) return this.replay(row.request, payloadHash);
     if (capacityFailure) {
-      await this.createAttempt(row.request, profile, authority, 'GENERATE', new Date(request.deadlineAt), {
-        outcome: `GEMINI_PRE_DISPATCH_${capacityFailure}`, settledAt: now,
-      });
-      return this.finishWithoutDispatch(row.request, 'FAILED', capacityFailure === 'DAILY_QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
+      return this.finishGeminiPreDispatchFailure(row.request, profile, authority, request, capacityFailure);
     }
     if (Date.parse(request.deadlineAt) <= now.getTime()) return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
     if (!profile.enabled || !providerRequest) {
@@ -670,11 +703,34 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const deadlineAt = Math.min(Date.parse(request.deadlineAt), now.getTime() + profile.timeoutMs,
       qualificationExpiresAt ?? Number.MAX_SAFE_INTEGER);
     if (deadlineAt <= this.now()) return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
+    const probePool = profile.provider === 'gemini' && developmentSession()?.definition.operational && profile.projectId && profile.model
+      ? geminiQuotaPoolKey(profile.projectId, profile.quotaBucketId ?? profile.model) : undefined;
+    let probing = false;
+    let recovered = false;
     try {
+      if (probePool) {
+        const admission = await this.quota.claimRecoveryProbe(probePool, request.requestId, this.now(), deadlineAt).catch(() => undefined);
+        if (!admission) return this.finishWithoutDispatch(row.request, 'FAILED', 'UNAVAILABLE');
+        if (admission === 'HOLD') return this.finishGeminiPreDispatchFailure(row.request, profile, authority, request, 'PROVIDER_HOLD');
+        probing = admission === 'PROBE';
+      }
       const result = await this.dispatch(row.request, request, profile, providerRequest, authority, deadlineAt, signal);
+      recovered = result.status === 'SETTLED';
       if (result.status !== 'SETTLED') browser?.stop();
       return result;
     } catch (error) { browser?.stop(); throw error; }
+    finally {
+      if (probePool && probing) await this.quota.finishRecoveryProbe(probePool, request.requestId, recovered)
+        .catch(() => { /* The shared lease expires at the existing request deadline. */ });
+    }
+  }
+
+  private async finishGeminiPreDispatchFailure(row: any, profile: ProviderProfile, authority: Authority, request: AiCapabilityRequest,
+    reason: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED'): Promise<AiRequestView> {
+    await this.createAttempt(row, profile, authority, 'GENERATE', new Date(request.deadlineAt), {
+      outcome: `GEMINI_PRE_DISPATCH_${reason}`, settledAt: new Date(this.now()),
+    });
+    return this.finishWithoutDispatch(row, 'FAILED', reason === 'DAILY_QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
   }
 
   private async prepareCapabilityPipeline(callerService: string, rawRequest: unknown, scopes: readonly string[], forDispatch: boolean,
@@ -690,6 +746,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const browser = browserLiveSession();
     if (browser && (provider !== 'default' || callerService !== 'ai-service' || request.dataPolicy !== 'GENERAL'
       || request.backupConsent || !['companion-text', 'operator-decision'].includes(request.purpose)
+      || (browser.definition.scope === 'OPERATOR_ONLY' && request.purpose === 'companion-text')
       || (browser.definition.scope === 'COMPANION_ONLY' && request.purpose === 'operator-decision'))) {
       throw new AiCapabilityError('FORBIDDEN');
     }
@@ -755,6 +812,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (provider === 'openrouter' && request.backupConsent && process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED !== 'true') {
         throw new AiCapabilityError('FORBIDDEN');
       }
+      if (devSession.definition.operational) {
+        if (request.dataPolicy !== 'GENERAL' || !['companion-text', 'operator-decision'].includes(request.purpose)) {
+          throw new AiCapabilityError('FORBIDDEN');
+        }
+        if (provider === 'openrouter') {
+          await this.assertOperationalBackup(callerService, request, persistedOwner, devSession.definition.id);
+        }
+      }
     }
     if (browser) {
       const lane = request.purpose === 'operator-decision' ? 'OPERATOR' as const : 'COMPANION' as const;
@@ -815,21 +880,23 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const runtimeManifest = this.qualificationRuntime?.manifest;
     const filterPinned = (pool: ProviderProfile[]): ProviderProfile[] => {
       const dialoguePool = pool.filter(inDialogue);
-      const pinned = runtimeManifest?.pinnedRoute ?? (browser
-        ? request.purpose === 'companion-text' ? browser.definition.companion : browser.definition.operator : undefined);
+      const pinnedScope = browser?.definition ?? devSession?.definition.operational;
+      const pinned = runtimeManifest?.pinnedRoute ?? (pinnedScope
+        ? request.purpose === 'companion-text' ? pinnedScope.companion : pinnedScope.operator : undefined);
       if (browser && !pinned) throw new AiCapabilityError('FORBIDDEN');
       if (!pinned || dialoguePool.length === 0) return dialoguePool;
       const matched = dialoguePool.filter(candidate =>
         candidate.model === pinned.model
         && candidate.projectId === pinned.projectId
         && candidate.profileVersion === pinned.profileVersion
-        && (!browser || 'termsVersion' in pinned && candidate.termsVersion === pinned.termsVersion && candidate.freeTier));
+        && (!pinnedScope || 'termsVersion' in pinned && candidate.termsVersion === pinned.termsVersion && candidate.freeTier));
       if (matched.length === 0) throw new AiCapabilityError('FORBIDDEN');
       return matched;
     };
     const qualificationOpenRouterRoute = this.qualificationRuntime?.manifest.openRouterRoute;
     let candidates = provider === 'openrouter'
-      ? [this.registry.getOpenRouterProfile(request.purpose, true, Boolean(this.qualificationRuntime?.mode === 'LIVE' && qualificationOpenRouterRoute))]
+      ? [this.registry.getOpenRouterProfile(request.purpose, true, Boolean(this.qualificationRuntime?.mode === 'LIVE' && qualificationOpenRouterRoute),
+        devSession?.definition.operational ? devSession.definition.id : undefined)]
       : filterPinned(this.registry.getCapabilityCandidates(request.purpose, true, routing));
     if (provider === 'openrouter') {
       const profile = candidates[0]!;
@@ -867,6 +934,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         candidates[0] = { ...profile, profileVersion: expectedProfileVersion };
       } else if (!finiteQualification) {
         throw new AiCapabilityError('CONSENT_STALE');
+      }
+      if (devSession?.definition.operational) {
+        if (!profile.operationalOpenRouter || !await this.quota.isAvailable()) throw new AiCapabilityError('UNAVAILABLE');
+        const primary = await this.resolveCapabilityProfile(request.purpose, true);
+        if (primary.state === 'GLOBAL_SPEND_SAFETY') throw new AiCapabilityError('QUOTA_EXCEEDED');
+        if (['COMMON_UNAVAILABLE', 'PROJECT_UNAVAILABLE'].includes(primary.state)) throw new AiCapabilityError('UNAVAILABLE');
       }
     }
     if (!routing && (request.purpose === 'companion-text' || request.purpose === 'operator-decision')
@@ -966,7 +1039,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER,
       runtimeDeadlineMs ?? Number.MAX_SAFE_INTEGER,
       browser?.expiresAt ?? Number.MAX_SAFE_INTEGER,
-      devSession ? Date.parse(devSession.definition.expiresAt) : Number.MAX_SAFE_INTEGER,
+      devSession?.definition.expiresAt ? devSession.expiresAt : Number.MAX_SAFE_INTEGER,
     );
     if (prepared && !forDispatch) {
       const prepareDeadline = Math.min(Date.parse(request.deadlineAt), this.now() + profile.timeoutMs,
@@ -980,6 +1053,40 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       ...(capacityFailure ? { capacityFailure } : {}),
       qualificationExpiresAt: effectiveQualExpiresAt !== Number.MAX_SAFE_INTEGER ? effectiveQualExpiresAt : undefined,
       skippedCandidates: resolution.candidates.filter(candidate => candidate.state !== 'AVAILABLE').slice(0, 4) };
+  }
+
+  private async assertOperationalBackup(caller: string, request: AiCapabilityRequest, owner: PersistedCapabilityOwner,
+    authorizationId: string): Promise<void> {
+    const operator = request.purpose === 'operator-decision';
+    const stored = isRecord(operator ? owner.checkpoint : owner.usageJournal)
+      ? (operator ? owner.checkpoint : owner.usageJournal) as Record<string, unknown> : undefined;
+    const grant = isRecord(owner.input) && isRecord(owner.input.backupConsent) ? owner.input.backupConsent : undefined;
+    const claim = inferenceFallbackV1Schema.safeParse(stored?.inferenceFallback);
+    if (caller !== 'ai-service' || owner.status !== 'RUNNING' || !request.backupConsent || grant?.accepted !== true
+      || grant.profileVersion !== request.backupConsent.profileVersion || grant.termsVersion !== request.backupConsent.termsVersion
+      || request.resource?.revision !== owner.revision || !claim.success || claim.data.state !== 'RUNNING'
+      || claim.data.activeRequestId !== request.requestId || claim.data.sourceRevision > owner.revision
+      || (operator ? owner.kind !== 'GOAL_TO_SKILLS' || owner.currentOperationId !== null
+        || stored?.pendingOwnerPrepare !== undefined || stored?.pendingAiRequestId !== request.requestId : stored?.version !== 3)) {
+      throw new AiCapabilityError('FORBIDDEN');
+    }
+    const source = await this.findRequest(caller, claim.data.sourceRequestId);
+    const actorHash = createHash('sha256').update(owner.ownerId).digest('hex');
+    const resourcePrefix = safeResourceRef({ ...request.resource, revision: undefined });
+    const snapshot = isRecord(source?.routingSnapshot) ? source.routingSnapshot : undefined;
+    if (source?.provider !== 'gemini' || !['FAILED', 'UNKNOWN'].includes(source.status) || source.capability !== request.purpose
+      || snapshot?.developmentAuthorizationId !== authorizationId
+      || !source.ownerResourceRef?.startsWith(`${resourcePrefix}:`) || !source.ownerResourceRef.endsWith(`:actor-${actorHash}`)) {
+      throw new AiCapabilityError('FORBIDDEN');
+    }
+    const { providerFailure } = await this.getUsageProjection(caller, claim.data.sourceRequestId);
+    if (!providerFailure || classifyInferenceFallback({ switchConsumed: false, restartSafe: true, routeAuthorized: true,
+      budgetReady: true, sourceHasResult: Boolean(parseStoredResult(source.result)?.payload), failure: {
+        provider: providerFailure.provider,
+        origin: providerFailure.errorOrigin === 'NETWORK' && providerFailure.category === 'TRANSPORT_FAILURE'
+          ? 'PROVIDER' : providerFailure.errorOrigin ?? 'UNKNOWN',
+        category: providerFailure.category, httpStatus: providerFailure.providerStatus,
+      } }) !== 'ELIGIBLE') throw new AiCapabilityError('FORBIDDEN');
   }
 
   private async assertQualificationManifest(request: AiCapabilityRequest, scope: {
@@ -1079,11 +1186,11 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     ) {
       if (request.provenance.turnId !== request.resource.id) throw new AiCapabilityError('FORBIDDEN');
       const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: request.resource.id },
-        select: { ownerId: true, requestId: true, revision: true, conversationId: true, input: true, usageJournal: true, acceptedAt: true,
+        select: { ownerId: true, requestId: true, revision: true, conversationId: true, input: true, usageJournal: true, acceptedAt: true, status: true,
           conversation: { select: { ownerId: true, requestId: true, acceptedAt: true } } } });
       if (turn?.ownerId && turn.ownerId === turn.conversation?.ownerId && turn.conversationId === request.provenance.conversationId
         && (!request.provenance.actorId || request.provenance.actorId === turn.ownerId)) return { ownerId: turn.ownerId, requestId: turn.requestId,
-          revision: turn.revision,
+          revision: turn.revision, status: turn.status,
           conversationRequestId: turn.conversation.requestId, input: turn.input, usageJournal: turn.usageJournal,
           acceptedAt: turn.acceptedAt, conversationCreatedAt: turn.conversation.acceptedAt };
       throw new AiCapabilityError('FORBIDDEN');
@@ -1092,9 +1199,11 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     ) {
       if (request.provenance.taskId !== request.resource.id) throw new AiCapabilityError('FORBIDDEN');
       const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: request.resource.id },
-        select: { ownerId: true, requestId: true, taskRevision: true, decisionCount: true, checkpoint: true, acceptedAt: true } });
+        select: { ownerId: true, requestId: true, taskRevision: true, decisionCount: true, checkpoint: true, payload: true, acceptedAt: true,
+          status: true, kind: true, currentOperationId: true } });
       if (task?.ownerId && (!request.provenance.actorId || request.provenance.actorId === task.ownerId)) return { ownerId: task.ownerId,
-        requestId: task.requestId, revision: task.taskRevision, decisionCount: task.decisionCount, checkpoint: task.checkpoint, acceptedAt: task.acceptedAt };
+        requestId: task.requestId, revision: task.taskRevision, decisionCount: task.decisionCount, checkpoint: task.checkpoint, input: task.payload,
+        acceptedAt: task.acceptedAt, status: task.status, kind: task.kind, currentOperationId: task.currentOperationId };
       throw new AiCapabilityError('FORBIDDEN');
     }
     return undefined;
@@ -1121,6 +1230,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     let actual = 0n;
     const generateAttempts = attempts.filter((attempt) => attempt.phase === 'GENERATE');
     const generateDispatchState = aggregateDispatchCertainty(generateAttempts);
+    const generateOutcomeUnknown = row.status === 'UNKNOWN' && generateAttempts.some((attempt) => attempt.dispatchState === 'UNKNOWN');
     const dispatchCertainty = aggregateDispatchCertainty(attempts);
     const providerFailure = attempts.filter((attempt) => attempt.dispatchState === 'UNKNOWN'
       || attempt.dispatchState === 'NOT_SENT' && typeof attempt.outcome === 'string' && attempt.outcome.startsWith('GEMINI_PRE_DISPATCH_'))
@@ -1138,7 +1248,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       return certainty === 'NOT_SENT' ? [] : [{ attemptId: attempt.attemptId, phase: attempt.phase, state: certainty }];
     });
     return { attemptIds: attempts.map((attempt) => attempt.attemptId), physicalPhases, reservedUsdMicros: reserved.toString(),
-      actualUsdMicros: actual.toString(), generateDispatchState, dispatchCertainty, ...(providerFailure ? { providerFailure } : {}) };
+      actualUsdMicros: actual.toString(), generateDispatchState, dispatchCertainty,
+      ...(generateOutcomeUnknown ? { generateOutcomeUnknown: true } : {}), ...(providerFailure ? { providerFailure } : {}) };
   }
 
   private assertCaller(callerService: string, request: AiCapabilityRequest, scopes: readonly string[]): void {
@@ -1242,10 +1353,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         if (request.routingRequirements && profile.provider === 'gemini' && (!bucket || bucket.pacificDay !== geminiQuotaWindow(now.getTime()).pacificDay
           || bucket.source === 'HOLD' && capacityFailure !== 'PROVIDER_HOLD')) throw new AiCapabilityError('UNAVAILABLE');
         const openRouterWindow = profile.openRouterLimits?.dailyWindow;
-        const routingSnapshot = profile.provider === 'openrouter' && openRouterWindow ? {
+        const operational = developmentSession()?.definition;
+        const openRouterRoute = {
           version: 1, provider: 'openrouter', endpoint: profile.endpoint, endpointTag: profile.endpointTag,
           accountAlias: profile.accountAlias, model: profile.model, profileVersion: profile.profileVersion,
-          termsVersion: profile.termsVersion, quotaWindowVersion: profile.openRouterLimits!.windowVersion,
+          termsVersion: profile.termsVersion,
+        };
+        const routeSnapshot = profile.operationalOpenRouter
+          ? { ...openRouterRoute, quotaWindowVersion: 'provider-account-admission-v1' }
+          : profile.provider === 'openrouter' && openRouterWindow ? {
+          ...openRouterRoute, quotaWindowVersion: profile.openRouterLimits!.windowVersion,
           quotaWindow: { id: openRouterWindow.id, basis: openRouterWindow.basis ?? 'PROVIDER_SNAPSHOT', startAt: new Date(openRouterWindow.startMs).toISOString(),
             endAt: new Date(openRouterWindow.endMs).toISOString(), snapshotAt: new Date(openRouterWindow.snapshotAtMs).toISOString(),
             requestsUsed: openRouterWindow.baselineRequests, requestsRemaining: openRouterWindow.remainingRequests, limit: openRouterWindow.limit },
@@ -1254,6 +1371,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           qualificationVersion: profile.qualificationVersion, bucketId: profile.quotaBucketId,
           bucketGeneration: bucket!.generation, skippedCandidates,
           ...(request.routingQualificationV1 ? { qualificationRunId: request.routingQualificationV1.runId } : {}) } : undefined;
+        const routingSnapshot = operational?.operational
+          ? { ...routeSnapshot, developmentAuthorizationId: operational.id } : routeSnapshot;
         return tx.aiProviderRequest.create({ data: {
           callerService, requestId: request.requestId, inputHash: payloadHash, capability: request.purpose, purpose: request.purpose,
           profileVersion: request.consent.profileVersion, ownerResourceRef: safeResourceRef(request.resource, actorHash), policyVersion: profile.policyVersion,
@@ -1460,13 +1579,19 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async assertOpenRouterAccountHealthy(accountAlias: string): Promise<void> {
+  private async assertOpenRouterAccountHealthy(accountAlias: string, tx: Prisma.TransactionClient = this.prisma,
+    quotaCheckedAt?: Date): Promise<void> {
     let anomaly;
     try {
-      anomaly = await this.prisma.aiProviderAttempt.findFirst({ where: {
+      anomaly = await tx.aiProviderAttempt.findFirst({ where: {
         quotaPool: createHash('sha256').update(accountAlias.toLowerCase()).digest('hex'), request: { provider: 'openrouter' },
         OR: [{ observedUsdMicros: { gt: 0n } }, { outcome: 'OPENROUTER_COST_MALFORMED_UNRECONCILED' },
-          { dispatchState: { in: ['DISPATCHING', 'UNKNOWN'] } }],
+          { dispatchState: 'DISPATCHING' },
+          { dispatchState: 'UNKNOWN', OR: [
+            { outcome: null }, { NOT: { outcome: { endsWith: '|OPERATIONAL_QUOTA_REJECTION' } } },
+            { settledAt: { gte: new Date(this.now() - 60_000) } },
+          ] },
+          ...(quotaCheckedAt ? [{ dispatchState: 'SETTLED' as const, settledAt: { gte: quotaCheckedAt } }] : [])],
       }, select: { id: true } });
     } catch { throw new AiCapabilityError('UNAVAILABLE'); }
     if (anomaly) throw new AiCapabilityError('FORBIDDEN');
@@ -1476,14 +1601,22 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     authority: Authority, deadlineAt: number, signal?: AbortSignal): Promise<AiRequestView> {
     const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
     const limits = profile.openRouterLimits;
+    const operational = profile.operationalOpenRouter;
     const inputEstimate = prepared.inputEstimateTokens;
     const maxDecisionInput = this.qualificationRuntime?.manifest.maxDecisionInputTokens ?? this.qualificationBudget?.limits.maxDecisionInputTokens;
-    if (!limits || !inputEstimate || inputEstimate > profile.maxInputTokens || inputEstimate > (maxDecisionInput ?? Number.MAX_SAFE_INTEGER)
+    if ((!limits && !operational) || !inputEstimate || inputEstimate > profile.maxInputTokens || inputEstimate > (maxDecisionInput ?? Number.MAX_SAFE_INTEGER)
       || prepared.maxOutputTokens > profile.maxOutputTokens || providerDeadlineAt <= this.now()) {
       return this.finishWithoutDispatch(row, 'FAILED', providerDeadlineAt <= this.now() ? 'EXPIRED' : 'POLICY_DENIED');
     }
     try { await this.assertOpenRouterAccountHealthy(profile.accountAlias!); }
     catch (error) { return this.finishWithoutDispatch(row, 'FAILED', error instanceof AiCapabilityError && error.code === 'FORBIDDEN' ? 'POLICY_DENIED' : 'UNAVAILABLE'); }
+    const quotaCheckedAt = operational ? new Date(this.now()) : undefined;
+    if (operational) {
+      let remaining: number;
+      try { remaining = await this.openRouterTransport.inspectOperationalQuota(profile, providerDeadlineAt, signal); }
+      catch { return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE'); }
+      if (remaining === 0) return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
+    }
     try { this.qualificationBudget?.reserve(request, 'GENERATE', { inputTokens: inputEstimate,
       outputTokens: prepared.maxOutputTokens, usdMicros: 0 }, this.now(), 'openrouter'); }
     catch (error) {
@@ -1507,17 +1640,24 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const accountPool = createHash('sha256').update(profile.accountAlias!.toLowerCase()).digest('hex');
     const now = this.now();
     const minuteWindow = Math.floor(now / 60_000);
+    // OpenRouter owns the account's daily quota. Redis only meters the shared minute in operational mode.
+    const quotaWindow = limits?.dailyWindow ?? {
+      id: `operational-minute:${minuteWindow}`, startMs: minuteWindow * 60_000,
+      endMs: (minuteWindow + 1) * 60_000, baselineRequests: 0,
+      remainingRequests: operational!.rpm, limit: operational!.rpm,
+    };
     let quota;
     try {
       quota = await this.openRouterQuota.reserveCall({ attemptId: attempt.attemptId, accountAlias: profile.accountAlias!,
-        rpm: limits.rpm, rpd: limits.dailyWindow.limit, nowMs: now, window: limits.dailyWindow, recover: async () => {
-          if (now < limits.dailyWindow.startMs || now >= limits.dailyWindow.endMs) return null;
+        rpm: operational?.rpm ?? limits!.rpm, rpd: quotaWindow.limit, nowMs: now, window: quotaWindow, recover: async () => {
+          if (now < quotaWindow.startMs || now >= quotaWindow.endMs) return null;
           const rows = await this.prisma.aiProviderAttempt.findMany({ where: { quotaPool: accountPool, phase: 'GENERATE',
             dispatchState: { in: ['RESERVED', 'DISPATCHING', 'UNKNOWN', 'SETTLED'] },
-            createdAt: { gte: new Date(limits.dailyWindow.startMs), lt: new Date(now) }, request: { provider: 'openrouter' } },
+            ...(operational ? { quotaMinuteWindow: BigInt(minuteWindow) }
+              : { createdAt: { gte: new Date(quotaWindow.startMs), lt: new Date(now) } }), request: { provider: 'openrouter' } },
             select: { attemptId: true, quotaMinuteWindow: true } });
           return { minuteRequests: rows.filter(item => item.quotaMinuteWindow === BigInt(minuteWindow)).length,
-            dayRequests: limits.dailyWindow.baselineRequests + rows.length, attemptIds: rows.map(item => item.attemptId) };
+            dayRequests: quotaWindow.baselineRequests + rows.length, attemptIds: rows.map(item => item.attemptId) };
         } });
     } catch { quota = { reserved: false as const, reason: 'UNAVAILABLE' as const }; }
     if (!quota.reserved) {
@@ -1543,8 +1683,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     try {
       generated = await this.openRouterTransport.generate(profile, prepared.generationBody, providerDeadlineAt, signal, async () => {
         this.qualificationBudget?.assertReserved(request, 'GENERATE', 'openrouter');
-        await this.assertOpenRouterAccountHealthy(profile.accountAlias!);
-        await this.markDispatched(row, attempt, authority.generation);
+        await this.markDispatched(row, attempt, authority.generation, profile.accountAlias!, quotaCheckedAt);
         started = true;
       });
       responseReceived = true;
@@ -1594,7 +1733,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         const actual = providerError.actualUsdMicros ?? 0n;
         const costAnomaly = providerError.reportedCostStatus === 'MALFORMED' || actual > 0n;
         if (costAnomaly) this.qualificationBudget?.markOpenRouterCostAnomaly();
-        await this.holdOpenRouterUsageUnknown(row, attempt, authority.generation, budget, providerError, generated?.responseHash);
+        const quotaRejection = Boolean(operational && !responseReceived && providerError.category === 'RATE_LIMIT_EXCEEDED'
+          && providerError.providerStatus === 429 && providerError.errorOrigin === 'PROVIDER' && !costAnomaly);
+        await this.holdOpenRouterUsageUnknown(row, attempt, authority.generation, budget, providerError, generated?.responseHash, quotaRejection);
         return this.finishWithoutDispatch(row, 'UNKNOWN', costAnomaly ? 'POLICY_DENIED' : errorReason(error));
       }
       const failedBeforeDispatch = !started || error instanceof OpenRouterProviderError && error.dispatchCertainty === 'NOT_SENT';
@@ -1657,8 +1798,11 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           quotaBucketId: profile.quotaBucketId,
           limits: profile.limits!, reservedTokens, nowMs, recover: () => this.recoverQuota(pool, window) });
         if (!result.reserved) {
+          const operational = developmentSession()?.definition.operational;
+          const outcome = operational ? `GEMINI_PRE_DISPATCH_${result.reason === 'COOLDOWN' ? 'PROVIDER_HOLD' : 'DAILY_QUOTA_EXCEEDED'}`
+            : result.reason;
           await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { reservationId: null, quotaPool: null,
-            quotaMinuteWindow: null, quotaPacificDay: null, outcome: result.reason }, false);
+            quotaMinuteWindow: null, quotaPacificDay: null, outcome }, false);
           return { ok: false, reason: result.reason === 'RPD_EXCEEDED' || result.reason === 'RPM_EXCEEDED'
             || result.reason === 'TPM_EXCEEDED' || result.reason === 'COOLDOWN' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE' };
         }
@@ -1679,7 +1823,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async resolveCapabilityProfile(capability: AiCapability, authorityActive: boolean,
-    candidates = this.registry.getCapabilityCandidates(capability, authorityActive), startIndex = 0):
+    candidates = this.operationalCandidates(capability, this.registry.getCapabilityCandidates(capability, authorityActive)), startIndex = 0,
+    authoritySnapshot?: Authority | null):
     Promise<{ profile: ProviderProfile; state: CapacityState; candidates: Array<{ alias: string; state: CapacityState }> }> {
     const first = candidates[0];
     if (!first) throw new AiCapabilityError('UNAVAILABLE');
@@ -1689,7 +1834,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const index = (startIndex + offset) % candidates.length;
       const profile = candidates[index]!;
       if (!profile.enabled) continue;
-      const state = await this.capacityAvailability(profile);
+      const state = await this.capacityAvailability(profile, authoritySnapshot);
       checked.push({ alias: String.fromCharCode(65 + index), state });
       if (state === 'AVAILABLE' || state === 'GLOBAL_SPEND_SAFETY' || state === 'COMMON_UNAVAILABLE') {
         return { profile, state, candidates: checked };
@@ -1699,6 +1844,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       ? 'PROJECT_QUOTA_EXCEEDED' : checked.length && checked.every(candidate => ['PROJECT_PROVIDER_HOLD', 'PROJECT_QUOTA_EXCEEDED'].includes(candidate.state))
         ? 'PROJECT_PROVIDER_HOLD' : 'PROJECT_UNAVAILABLE';
     return { profile: first, state, candidates: checked };
+  }
+
+  private operationalCandidates(capability: AiCapability, candidates: ProviderProfile[]): ProviderProfile[] {
+    const scope = developmentSession()?.definition.operational;
+    if (!scope) return candidates;
+    const route = capability === 'companion-text' ? scope.companion : capability === 'operator-decision' ? scope.operator : undefined;
+    if (!route) return [];
+    return candidates.filter(candidate => candidate.provider === 'gemini' && candidate.freeTier
+      && candidate.projectId === route.projectId && candidate.model === route.model
+      && candidate.profileVersion === route.profileVersion && candidate.termsVersion === route.termsVersion);
   }
 
   private recordCapacityFailure(capability: AiCapability, requestId: string,
@@ -1711,44 +1866,56 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async capacityAvailability(profile: ProviderProfile): Promise<CapacityState> {
+  private async capacityAvailability(profile: ProviderProfile, authoritySnapshot?: Authority | null): Promise<CapacityState> {
     if (!profile.enabled || !profile.projectId || !profile.model || !profile.limits) return 'PROJECT_UNAVAILABLE';
     try {
       const nowMs = this.now();
       const pool = geminiQuotaPoolKey(profile.projectId, profile.quotaBucketId ?? profile.model);
       const window = geminiQuotaWindow(nowMs);
-      const authority = await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' },
-        select: { generation: true, quotaCheckpoint: true } });
+      const authority = authoritySnapshot === undefined
+        ? await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, quotaCheckpoint: true } })
+        : authoritySnapshot;
       if (!authority) return 'COMMON_UNAVAILABLE';
+      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
+      const entry = checkpoint.pools[pool];
+      const routingMissing = Boolean(profile.routingGroup && (!entry || entry.pacificDay !== window.pacificDay));
+      const projectHold = Boolean(entry?.pacificDay === window.pacificDay && entry.source === 'HOLD');
       const day = utcDay(new Date(nowMs));
       const budgetVersion = profile.routingGroup ? AI_POLICY.operator.budget.pricingVersion : profile.pricing.version;
-      const globalUsage = await this.prisma.aiProviderDailyUsage.findUnique({
+      const globalUsagePromise = this.prisma.aiProviderDailyUsage.findUnique({
         where: { scopeKey_day: { scopeKey: `global:${budgetVersion}`, day } },
         select: { actualUsdMicros: true, reservedUsdMicros: true },
       });
+      if (routingMissing || projectHold) {
+        const globalUsage = await globalUsagePromise;
+        if (globalUsage && globalUsage.actualUsdMicros + globalUsage.reservedUsdMicros >= profile.pricing.globalDailyUsdMicros) {
+          return 'GLOBAL_SPEND_SAFETY';
+        }
+        return routingMissing ? 'PROJECT_UNAVAILABLE' : 'PROJECT_PROVIDER_HOLD';
+      }
+
+      const [globalUsage, projectUsage, quota] = await Promise.all([
+        globalUsagePromise,
+        this.prisma.aiProviderDailyUsage.findUnique({
+          where: { scopeKey_day: { scopeKey: `project:${profile.projectId}:${profile.model}:${budgetVersion}`, day } },
+          select: { actualUsdMicros: true, reservedUsdMicros: true },
+        }),
+        this.quota.inspectCapacity({
+          projectId: profile.projectId,
+          quotaBucketId: profile.quotaBucketId,
+          model: profile.model as GeminiModel,
+          limits: profile.limits,
+          nowMs,
+          recover: () => this.readQuotaRecovery(pool, window, authority),
+        }),
+      ]);
       if (globalUsage && globalUsage.actualUsdMicros + globalUsage.reservedUsdMicros >= profile.pricing.globalDailyUsdMicros) {
         return 'GLOBAL_SPEND_SAFETY';
       }
-      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
-      const entry = checkpoint.pools[pool];
-      if (profile.routingGroup && (!entry || entry.pacificDay !== window.pacificDay)) {
-        return 'PROJECT_UNAVAILABLE';
-      }
-      if (entry?.pacificDay === window.pacificDay && entry.source === 'HOLD') return 'PROJECT_PROVIDER_HOLD';
-
-      const quota: GeminiQuotaCapacityResult = await this.quota.inspectCapacity({ projectId: profile.projectId,
-        quotaBucketId: profile.quotaBucketId,
-        model: profile.model as GeminiModel, limits: profile.limits, nowMs,
-        recover: () => this.readQuotaRecovery(pool, window) });
       if (!quota.available) {
         if (quota.reason === 'UNAVAILABLE') return await this.quota.isAvailable() ? 'PROJECT_UNAVAILABLE' : 'COMMON_UNAVAILABLE';
         return 'PROJECT_QUOTA_EXCEEDED';
       }
-
-      const projectUsage = await this.prisma.aiProviderDailyUsage.findUnique({
-        where: { scopeKey_day: { scopeKey: `project:${profile.projectId}:${profile.model}:${budgetVersion}`, day } },
-        select: { actualUsdMicros: true, reservedUsdMicros: true },
-      });
       if (projectUsage && projectUsage.actualUsdMicros + projectUsage.reservedUsdMicros >= profile.pricing.projectDailyUsdMicros) {
         return 'PROJECT_QUOTA_EXCEEDED';
       }
@@ -1756,19 +1923,23 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     } catch { return 'COMMON_UNAVAILABLE'; }
   }
 
-  private async readQuotaRecovery(pool: string, window: ReturnType<typeof geminiQuotaWindow>): Promise<GeminiQuotaRecovery | null> {
-    return this.prisma.$transaction(async (tx) => {
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, quotaCheckpoint: true } });
-      if (!authority) return null;
-      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
-      let entry = checkpoint.pools[pool];
-      if (!entry) return null;
-      if (entry.pacificDay !== window.pacificDay) {
-        entry = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0, minuteRequests: 0, minuteTokens: 0,
-          source: 'FRESH_DAY', generation: 0, capturedAt: new Date(this.now()).toISOString() };
-      } else if (entry.source === 'HOLD') return null;
-      return this.quotaRecoveryFromAttempts(tx, pool, window, entry);
-    });
+  private async readQuotaRecovery(
+    pool: string,
+    window: ReturnType<typeof geminiQuotaWindow>,
+    authoritySnapshot?: Pick<Authority, 'generation' | 'quotaCheckpoint'> | null,
+  ): Promise<GeminiQuotaRecovery | null> {
+    const authority = authoritySnapshot === undefined
+      ? await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, quotaCheckpoint: true } })
+      : authoritySnapshot;
+    if (!authority) return null;
+    const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
+    let entry = checkpoint.pools[pool];
+    if (!entry) return null;
+    if (entry.pacificDay !== window.pacificDay) {
+      entry = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0, minuteRequests: 0, minuteTokens: 0,
+        source: 'FRESH_DAY', generation: 0, capturedAt: new Date(this.now()).toISOString() };
+    } else if (entry.source === 'HOLD') return null;
+    return this.quotaRecoveryFromAttempts(this.prisma, pool, window, entry);
   }
 
   private async quotaRecoveryFromAttempts(tx: Prisma.TransactionClient, pool: string, window: ReturnType<typeof geminiQuotaWindow>,
@@ -1786,7 +1957,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const minuteAttempts = counted.filter((attempt) => attempt.quotaMinuteWindow === BigInt(window.minuteWindow));
     let cooldownUntil = 0;
     for (const attempt of counted) {
-      const encoded = typeof attempt.outcome === 'string' ? /COOLDOWN_UNTIL_(\d+)/u.exec(attempt.outcome) : null;
+      const encoded = typeof attempt.outcome === 'string' ? /(?:^|\|)COOLDOWN_UNTIL[_=](\d+)(?:\||$)/u.exec(attempt.outcome) : null;
       if (encoded) cooldownUntil = Math.max(cooldownUntil, Number(encoded[1]));
     }
     const anchorDay = entry.source === 'CUTOVER' || entry.source === 'JOURNAL' ? entry.dayRequests : 0;
@@ -1823,13 +1994,15 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async markDispatched(row: any, attempt: any, generation: number): Promise<void> {
+  private async markDispatched(row: any, attempt: any, generation: number, openRouterAccount?: string,
+    quotaCheckedAt?: Date): Promise<void> {
     const changed = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
       const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
       if (!authority || authority.generation !== generation || authority.state !== 'ACTIVE') return false;
       const request = await tx.aiProviderRequest.findUnique({ where: { id: row.id }, select: { dispatchGeneration: true } });
       if (!request || request.dispatchGeneration !== generation) return false;
+      if (openRouterAccount) await this.assertOpenRouterAccountHealthy(openRouterAccount, tx, quotaCheckedAt);
       const result = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'RESERVED' }, data: { dispatchState: 'DISPATCHING' } });
       if (!result.count) return false;
       await tx.aiProviderRequest.updateMany({ where: { id: row.id, dispatchGeneration: generation }, data: { status: 'RUNNING' } });
@@ -2029,7 +2202,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async holdOpenRouterUsageUnknown(row: any, attempt: any, generation: number, budget: BudgetReservation,
-    error: OpenRouterProviderError, responseHash?: string): Promise<void> {
+    error: OpenRouterProviderError, responseHash?: string, quotaRejection = false): Promise<void> {
     const actualUsdMicros = error.reportedCostStatus === 'REPORTED' ? error.actualUsdMicros : undefined;
     await this.prisma.$transaction(async (tx) => {
       const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
@@ -2047,7 +2220,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         ...(actualUsdMicros !== undefined ? { reservedUsdMicros: 0n, observedUsdMicros: actualUsdMicros } : {}),
         ...(responseHash ? { responseHash } : {}), ...(error.providerRequestId ? { providerRequestId: error.providerRequestId } : {}),
         outcome: `GENERATE_OPENROUTER_${error.category}_HTTP_${error.providerStatus ?? 'NONE'}`
-          + `|ORIGIN=${error.errorOrigin}|CERTAINTY=${error.dispatchCertainty}|USAGE=UNKNOWN|COST=${error.reportedCostStatus}`,
+          + `|ORIGIN=${error.errorOrigin}|CERTAINTY=${error.dispatchCertainty}|USAGE=UNKNOWN|COST=${error.reportedCostStatus}`
+          + (quotaRejection ? '|OPERATIONAL_QUOTA_REJECTION' : ''),
+        ...(quotaRejection ? { settledAt: new Date(this.now()) } : {}),
       } });
       if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
     });
