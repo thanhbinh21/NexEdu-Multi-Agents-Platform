@@ -179,7 +179,8 @@ export class LearningOperatorFacadeController {
         ? await this.owners.hasDevelopmentCreateAllowance(actor.userId)
         : true;
       const aiAllowApply = raw?.allowApply === true;
-      const allowApply = raw?.enabled === true && aiAllowApply && ownerPolicyAllowApply && grantAvailable;
+      const operationalCreate = this.owners.policy?.developmentCreateGrant?.operational === true && raw?.createAuthorized === true;
+      const allowApply = (raw?.enabled === true || operationalCreate) && aiAllowApply && ownerPolicyAllowApply && grantAvailable;
       const rawState = typeof raw?.availabilityState === 'string' ? raw.availabilityState : undefined;
       const availabilityState = allowApply
         ? (rawState ?? 'CREATE_READY')
@@ -189,7 +190,7 @@ export class LearningOperatorFacadeController {
       const data = {
         ...raw,
         allowApply,
-        createAuthorized: allowApply && raw?.enabled === true && availabilityState === 'CREATE_READY',
+        createAuthorized: allowApply && (operationalCreate || raw?.enabled === true && availabilityState === 'CREATE_READY'),
         availabilityState,
         ...(rawState === 'CREATE_READY' && !allowApply
           ? { availabilityReason: ownerPolicyAllowApply ? 'CREATE_GRANT_EXHAUSTED_OR_UNAVAILABLE' : 'ALLOW_APPLY_DISABLED' }

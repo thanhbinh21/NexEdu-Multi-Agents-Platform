@@ -16285,60 +16285,68 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "kind": "SKILL_BASED",
     "title": "SQL",
     "description": "Lộ trình học SQL được ghép từ các Item NexEdu có thể tái sử dụng. Người học có thể chọn thứ tự khác; thứ tự hiển thị chỉ mang tính định hướng, không chứng minh điều kiện tiên quyết.",
-    "status": "PREVIEW",
+    "status": "SUPPORTED",
     "scope": {
-      "audience": "Người tự học SQL",
+      "audience": "Người mới bắt đầu hoặc lập trình viên ứng dụng tự học SQL quan hệ",
       "inScope": [
-        "SQL"
+        "Mô hình quan hệ và thiết kế bảng (qua Item Nền tảng Mô hình hóa Dữ liệu trong lộ trình)",
+        "Truy vấn SQL cốt lõi: lọc với NULL/ba giá trị logic, JOIN giữ đúng grain, GROUP BY và HAVING",
+        "Truy vấn nhiều bước: Subquery, CTE và Window function",
+        "Tiến hóa schema và toàn vẹn dữ liệu: DDL, constraint, migration expand/contract, transaction và isolation",
+        "Đọc query plan (EXPLAIN) và bảo vệ truy vấn bằng parameter binding (ví dụ riêng của PostgreSQL được gắn nhãn [PostgreSQL])"
       ],
       "outOfScope": [
-        "Không chứng minh mastery hoặc job readiness"
+        "Không chứng minh mastery hoặc job readiness",
+        "Quản trị database, backup/restore, MVCC/VACUUM chuyên sâu và kiến trúc phân tán (xem thêm lộ trình PostgreSQL cho phần đặc thù engine)"
       ],
-      "entryAssumptions": [],
+      "entryAssumptions": [
+        "Không yêu cầu kinh nghiệm SQL trước; Item đầu tiên dạy mô hình hóa dữ liệu quan hệ làm nền cho truy vấn.",
+        "Khái niệm dùng chung SQL chuẩn được ưu tiên; ví dụ phụ thuộc dialect được gắn nhãn [PostgreSQL]."
+      ],
       "outcomes": [
         {
           "id": "scope.relational-model",
-          "description": "relational model"
+          "description": "Mô hình hóa entity, khóa, cardinality và chuẩn hóa bảng quan hệ"
         },
         {
           "id": "scope.select-filter-null",
-          "description": "select filter null"
+          "description": "Lọc dữ liệu với WHERE, NULL và logic ba giá trị (IS NULL)"
         },
         {
           "id": "scope.joins",
-          "description": "joins"
+          "description": "Chọn khóa JOIN và kiểm soát grain đầu vào/đầu ra"
         },
         {
           "id": "scope.aggregation",
-          "description": "aggregation"
+          "description": "Tổng hợp theo nhóm với GROUP BY, WHERE và HAVING"
         },
         {
           "id": "scope.subqueries-ctes",
-          "description": "subqueries ctes"
+          "description": "Tách bước truy vấn bằng Subquery và CTE giữ đúng grain"
         },
         {
           "id": "scope.window-functions",
-          "description": "window functions"
+          "description": "Tính toán trên cửa sổ (PARTITION/ORDER/frame) giữ nguyên từng hàng"
         },
         {
           "id": "scope.dml-ddl-constraints",
-          "description": "dml ddl constraints"
+          "description": "Phân biệt DML/DDL và đặt constraint bảo vệ toàn vẹn dữ liệu"
         },
         {
           "id": "scope.transactions-isolation",
-          "description": "transactions isolation"
+          "description": "Dùng transaction (COMMIT/ROLLBACK) và hiểu giới hạn isolation"
         },
         {
           "id": "scope.indexes-plans",
-          "description": "indexes plans"
+          "description": "Đọc query plan (EXPLAIN) và cân nhắc chi phí đọc/ghi của index"
         },
         {
           "id": "scope.parameterization",
-          "description": "parameterization"
+          "description": "Chống SQL injection bằng parameter binding và allow-list identifier"
         },
         {
           "id": "scope.migrations",
-          "description": "migrations"
+          "description": "Triển khai schema migration theo thứ tự (expand, backfill, contract)"
         }
       ]
     },
@@ -16437,9 +16445,30 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "toPlacementId": "sql-query-plans",
         "type": "PREREQUISITE",
         "reason": "Đọc query trước khi đánh giá access path của nó."
+      },
+      {
+        "id": "prerequisite.sql.sql-schema-evolution",
+        "fromPlacementId": "sql",
+        "toPlacementId": "sql-schema-evolution",
+        "type": "PREREQUISITE",
+        "reason": "Nắm SELECT và cấu trúc bảng trước khi thay đổi schema hoặc backfill dữ liệu."
+      },
+      {
+        "id": "prerequisite.sql.sql-safe-queries",
+        "fromPlacementId": "sql",
+        "toPlacementId": "sql-safe-queries",
+        "type": "PREREQUISITE",
+        "reason": "Hiểu query và giá trị đầu vào trước khi tách SQL code khỏi dữ liệu."
       }
     ],
-    "links": [],
+    "links": [
+      {
+        "id": "link.sql.postgresql",
+        "kind": "FURTHER_LEARNING",
+        "targetRoadmapId": "roadmap.postgresql",
+        "reason": "Mở rộng sang tính năng đặc thù PostgreSQL (JSONB, GIN/GiST, MVCC và tối ưu EXPLAIN ANALYZE)."
+      }
+    ],
     "coverageManifest": {
       "requirements": [
         {

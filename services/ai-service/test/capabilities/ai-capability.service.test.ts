@@ -353,8 +353,8 @@ describe('central AI capability requests', () => {
     await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(findFirst).toHaveBeenCalledWith({ where: expect.objectContaining({
       quotaPool: expect.stringMatching(/^[a-f0-9]{64}$/u), request: { provider: 'openrouter' },
-      OR: [{ observedUsdMicros: { gt: 0n } }, { outcome: 'OPENROUTER_COST_MALFORMED_UNRECONCILED' },
-        { dispatchState: { in: ['DISPATCHING', 'UNKNOWN'] } }],
+      OR: expect.arrayContaining([{ observedUsdMicros: { gt: 0n } }, { outcome: 'OPENROUTER_COST_MALFORMED_UNRECONCILED' },
+        { dispatchState: 'DISPATCHING' }, expect.objectContaining({ dispatchState: 'UNKNOWN' })]),
     }), select: { id: true } });
     findFirst.mockResolvedValueOnce(null);
     await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).resolves.toBeUndefined();
@@ -1055,6 +1055,21 @@ describe('central AI capability requests', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it('recovers a transient Gemini cooldown from the retained attempt journal', async () => {
+    const { service, prisma } = setup();
+    const now = Date.now();
+    const window = geminiQuotaWindow(now);
+    prisma.aiProviderAttempt.findMany.mockResolvedValue([{ attemptId: randomUUID(), phase: 'GENERATE',
+      dispatchState: 'UNKNOWN', quotaMinuteWindow: BigInt(window.minuteWindow), reservedInputTokens: 4,
+      reservedOutputTokens: 8, outcome: `GENERATE_TRANSIENT_SERVER_ERROR_503|COOLDOWN_UNTIL=${now + 30_000}|CERTAINTY=SENT`,
+      settledAt: new Date(now), request: { dispatchGeneration: 1 } }]);
+    const recovery = await (service as any).quotaRecoveryFromAttempts(prisma, 'fixture-pool', window, {
+      source: 'JOURNAL', generation: 1, pacificDay: window.pacificDay, minuteWindow: window.minuteWindow,
+      dayRequests: 0, minuteRequests: 0, minuteTokens: 0,
+    });
+    expect(recovery.cooldownUntil).toBe(now + 30_000);
+  });
+
   it('fails closed on a same-day HOLD checkpoint before creating a provider request', async () => {
     const { service, prisma, quota, requests, transport } = setup();
     const window = geminiQuotaWindow(Date.now());
@@ -1193,7 +1208,7 @@ describe('central AI capability requests', () => {
       : new RegExp(`^GENERATE_TRANSIENT_SERVER_ERROR_503\\|COOLDOWN_UNTIL=\\d+\\|ORIGIN=${origin}\\|HOP=AI_GEMINI_TRANSPORT\\|HTTP=503\\|NETWORK=NONE\\|ABORT=NONE\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${body.requestId}\\|ATTEMPT_ID=${failedGenerate?.attemptId}\\|CERTAINTY=SENT$`, 'u');
     expect(failedGenerate?.outcome).toMatch(diagnostics);
     const projection = await service.getUsageProjection('course-service', body.requestId);
-    expect(projection).toMatchObject({ generateDispatchState: certainty, dispatchCertainty: certainty,
+    expect(projection).toMatchObject({ generateDispatchState: certainty, dispatchCertainty: certainty, generateOutcomeUnknown: true,
       providerFailure: { phase: 'GENERATE', category, ...(providerStatus ? { providerStatus } : {}) } });
     expect(usage.some(row => row.reservedUsdMicros > 0n)).toBe(true);
     expect(usage.every(row => row.actualUsdMicros === 0n)).toBe(true);
@@ -1205,6 +1220,7 @@ describe('central AI capability requests', () => {
     await service.submitCapability('course-service', body, ['ai:metadata:generate']);
     const settled = await service.getUsageProjection('course-service', body.requestId);
     expect(settled.generateDispatchState).toBe('SENT');
+    expect(settled.generateOutcomeUnknown).toBeUndefined();
     expect(settled.physicalPhases).toEqual(expect.arrayContaining([
       expect.objectContaining({ phase: 'COUNT_TOKENS', state: 'SENT' }),
       expect.objectContaining({ phase: 'GENERATE', state: 'SENT' }),
@@ -2578,7 +2594,7 @@ describe('central AI capability requests', () => {
     expect(transport.generate).toHaveBeenCalledTimes(before.generate);
   });
 
-  it('denies operator-decision pre-dispatch under a COMPANION_ONLY browser LIVE session', async () => {
+  it.each(['COMPANION_ONLY', 'OPERATOR_ONLY'] as const)('denies the other lane before request lookup in a %s browser LIVE session', async (scope) => {
     const startsAt = new Date(Date.now() - 60_000).toISOString();
     const expiresAt = new Date(Date.now() + 20 * 60_000).toISOString();
     const route = { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'profile-v1', termsVersion: 'terms-v1' };
@@ -2594,8 +2610,9 @@ describe('central AI capability requests', () => {
       actorId: 'learner-1',
       startsAt,
       expiresAt,
-      scope: 'COMPANION_ONLY',
+      scope,
       companion: route,
+      operator: route,
       publicRoadmapIds: ['roadmap.sql'],
       maxCount: 4,
       maxGenerate: 4,
@@ -2604,7 +2621,7 @@ describe('central AI capability requests', () => {
       maxUsdMicros: 100,
     }));
     try {
-      const { service, transport } = setup();
+      const { service, prisma, transport } = setup();
       const operatorReq = {
         ...operatorOwnedEditRequest(),
         dataPolicy: 'GENERAL' as const,
@@ -2617,7 +2634,14 @@ describe('central AI capability requests', () => {
         },
       };
       operatorReq.inputHash = serviceBodyHash(operatorReq.input);
-      await expect(service.submitCapability('ai-service', operatorReq, ['ai:operator:use'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      const companionInput = { approvedProfile: { id: 'companion.default', version: 'profile-v1' }, query: 'Explain SQL',
+        messages: [], passages: [], retrievalReason: 'NO_MATCH' as const };
+      const companionReq: AiCapabilityRequest = { ...companionReadRequest(), dataPolicy: 'GENERAL',
+        inputSchema: 'companion.generation.v1', input: companionInput, inputHash: serviceBodyHash(companionInput) };
+      const body = scope === 'OPERATOR_ONLY' ? companionReq : operatorReq;
+      const scopeName = scope === 'OPERATOR_ONLY' ? 'ai:companion:use' : 'ai:operator:use';
+      await expect(service.submitCapability('ai-service', body, [scopeName])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(prisma.aiProviderRequest.findUnique).not.toHaveBeenCalled();
       expect(transport.countTokens).not.toHaveBeenCalled();
       expect(transport.generate).not.toHaveBeenCalled();
     } finally {
@@ -2674,10 +2698,12 @@ describe('central AI capability requests', () => {
       unsubFalse?.();
 
       const unsubTrue = (service as any).registerBackgroundReadinessProbe?.(() => true);
+      prisma.aiRuntimeAuthority.findUnique.mockClear();
       expect(await service.getAgentReadinessStatus('companion-text', ['ai:companion:use'])).toEqual({
         availabilityState: 'INFERENCE_READY',
         availabilityReason: 'READY',
       });
+      expect(prisma.aiRuntimeAuthority.findUnique).toHaveBeenCalledTimes(1);
       unsubTrue?.();
 
       const budget = new QualificationCallBudget({
@@ -2700,5 +2726,69 @@ describe('central AI capability requests', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('skips runtime authority DB read in getBackupConsentProfile when OpenRouter is not configured', async () => {
+    const { prisma, profiles, service } = setup();
+    (profiles as any).getOpenRouterProfile = vi.fn(() => ({ configured: false, provider: 'openrouter' }));
+    prisma.aiRuntimeAuthority.findUnique.mockClear();
+    await expect(service.getBackupConsentProfile('companion-text', ['ai:companion:use'])).resolves.toBeUndefined();
+    expect(prisma.aiRuntimeAuthority.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('runs usage and quota inspection concurrently and reuses authority snapshot during read-only quota recovery', async () => {
+    const nowMs = Date.now();
+    const window = geminiQuotaWindow(nowMs);
+    const pool = geminiQuotaPoolKey('project-test', 'gemini-3.5-flash-lite');
+    const { prisma, quota, service } = setup();
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({
+      generation: 5,
+      state: 'ACTIVE',
+      backgroundTransportLane: 'KAFKA',
+      quotaCheckpoint: {
+        version: 1,
+        pools: {
+          [pool]: {
+            pacificDay: window.pacificDay,
+            minuteWindow: window.minuteWindow,
+            dayRequests: 0,
+            minuteRequests: 0,
+            minuteTokens: 0,
+            source: 'FRESH_DAY',
+            generation: 5,
+            capturedAt: new Date(nowMs).toISOString(),
+          },
+        },
+      },
+    });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const origFindUnique = prisma.aiProviderDailyUsage.findUnique;
+    prisma.aiProviderDailyUsage.findUnique = vi.fn(async (args: any) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      inFlight -= 1;
+      return origFindUnique(args);
+    });
+    quota.inspectCapacity.mockImplementation(async (input: any) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      inFlight -= 1;
+      const recovered = await input.recover();
+      expect(recovered).toMatchObject({ dayRequests: 0, minuteRequests: 0, minuteTokens: 0 });
+      return { available: true };
+    });
+
+    prisma.aiRuntimeAuthority.findUnique.mockClear();
+    prisma.$transaction.mockClear();
+    expect(await service.getAgentReadinessStatus('companion-text', ['ai:companion:use'])).toEqual({
+      availabilityState: 'INFERENCE_READY',
+      availabilityReason: 'READY',
+    });
+    expect(maxInFlight).toBeGreaterThanOrEqual(3);
+    expect(prisma.aiRuntimeAuthority.findUnique).toHaveBeenCalledTimes(1);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

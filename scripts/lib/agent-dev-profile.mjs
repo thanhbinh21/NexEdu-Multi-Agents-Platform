@@ -12,6 +12,14 @@ export const AGENT_SUBSET_SERVICES = [
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const HASH_REGEX = /^[a-f0-9]{64}$/u;
 const VALID_MODES = new Set(['SAFE_OFF', 'INFERENCE_READY', 'CREATE_AUTHORIZED']);
+const OPERATIONAL_APPROVAL = {
+  id: 'e0518658-f919-4ee1-a961-2c8bc2771411',
+  ref: 'PO-agent1-always-on-development-2026-11-21',
+  actor: 'nexedu-canonical-student-free',
+  projectId: '1070931697961',
+  companion: { profileVersion: 'companion-general-live-dev-v1@b2a7c3e2522ce9a85d0ff01cbae0a676', termsVersion: 'companion-free-general-20261024-v1' },
+  operator: { profileVersion: 'part2-gemini-free-v1@12aa9f0a8efdffdb939198d62a161c94', termsVersion: 'gemini-terms-v1' },
+};
 
 function canonicalProfilePayload(profile) {
   return {
@@ -21,14 +29,15 @@ function canonicalProfilePayload(profile) {
     allowedActors: profile.allowedActors,
     startsAt: profile.startsAt,
     expiresAt: profile.expiresAt,
-    caps: {
+    ...(profile.operational ? { operational: profile.operational } : {}),
+    ...(profile.caps ? { caps: {
       maxPhysicalCalls: profile.caps.maxPhysicalCalls,
       maxCountTokens: profile.caps.maxCountTokens,
       maxGenerate: profile.caps.maxGenerate,
       maxInputTokens: profile.caps.maxInputTokens,
       maxOutputTokens: profile.caps.maxOutputTokens,
       maxUsdMicros: profile.caps.maxUsdMicros,
-    },
+    } } : {}),
     ...(profile.nativeCreate ? { nativeCreate: { maxEffects: profile.nativeCreate.maxEffects } } : {}),
     ...(profile.openRouterFallbackAllowed !== undefined
       ? { openRouterFallbackAllowed: profile.openRouterFallbackAllowed }
@@ -65,24 +74,34 @@ export function parseAgentDevProfile(raw, nowMs = Date.now()) {
     throw new Error('INVALID_AGENT_DEV_PROFILE_ACTORS');
   }
   const startsAtMs = Date.parse(String(parsed.startsAt ?? ''));
-  const expiresAtMs = Date.parse(String(parsed.expiresAt ?? ''));
-  if (!Number.isFinite(startsAtMs) || !Number.isFinite(expiresAtMs) || expiresAtMs <= startsAtMs) {
+  const operational = parsed.operational;
+  if (operational !== undefined && (parsed.mode !== 'CREATE_AUTHORIZED' || parsed.expiresAt !== null
+    || parsed.id !== OPERATIONAL_APPROVAL.id || parsed.approvalRef !== OPERATIONAL_APPROVAL.ref
+    || parsed.allowedActors.length !== 1 || parsed.allowedActors[0] !== OPERATIONAL_APPROVAL.actor
+    || parsed.openRouterFallbackAllowed === true || !['companion', 'operator'].every(lane => {
+      const route = operational?.[lane];
+      return route?.model === 'gemini-3.5-flash-lite' && route.projectId === OPERATIONAL_APPROVAL.projectId
+        && route.profileVersion === OPERATIONAL_APPROVAL[lane].profileVersion
+        && route.termsVersion === OPERATIONAL_APPROVAL[lane].termsVersion;
+    }))) throw new Error('INVALID_AGENT_DEV_OPERATIONAL_SCOPE');
+  const expiresAtMs = operational ? Infinity : Date.parse(String(parsed.expiresAt ?? ''));
+  if (!Number.isFinite(startsAtMs) || Number.isNaN(expiresAtMs) || expiresAtMs <= startsAtMs) {
     throw new Error('INVALID_AGENT_DEV_PROFILE_WINDOW');
   }
   if (nowMs >= expiresAtMs) {
     throw new Error('EXPIRED_AGENT_DEV_PROFILE');
   }
   const caps = parsed.caps;
-  if (!caps || typeof caps !== 'object'
+  if (operational ? caps !== undefined : (!caps || typeof caps !== 'object'
     || !isPositiveInt(caps.maxPhysicalCalls, 180)
     || !isPositiveInt(caps.maxCountTokens, 180)
     || !isPositiveInt(caps.maxGenerate, 180)
     || !isPositiveInt(caps.maxInputTokens, 5_000_000)
     || !isPositiveInt(caps.maxOutputTokens, 1_500_000)
-    || !isPositiveInt(caps.maxUsdMicros, 500_000)) {
+    || !isPositiveInt(caps.maxUsdMicros, 500_000))) {
     throw new Error('INVALID_AGENT_DEV_PROFILE_CAPS');
   }
-  if (parsed.mode === 'CREATE_AUTHORIZED') {
+  if (parsed.mode === 'CREATE_AUTHORIZED' && !operational) {
     if (!parsed.nativeCreate || typeof parsed.nativeCreate !== 'object' || !isPositiveInt(parsed.nativeCreate.maxEffects, 20)) {
       throw new Error('INVALID_AGENT_DEV_PROFILE_NATIVE_CREATE');
     }
@@ -110,7 +129,7 @@ export function loadAgentDevProfileFromFile(filePath, rootDir, nowMs = Date.now(
 export function deriveAgentProfileEnvironment(profile, baseEnv = process.env) {
   const next = { ...baseEnv };
   next.NODE_ENV = 'development';
-  next.AI_PROCESS_ROLE = 'combined';
+  next.AI_PROCESS_ROLE = profile.mode === 'SAFE_OFF' ? 'api' : 'combined';
 
   if (profile.mode === 'SAFE_OFF') {
     next.AI_PROVIDER_DISPATCH_ENABLED = 'false';
@@ -119,14 +138,22 @@ export function deriveAgentProfileEnvironment(profile, baseEnv = process.env) {
     next.NEXEDU_OPENROUTER_QUALIFIED = 'false';
     delete next.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON;
     delete next.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON;
+    delete next.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON;
     return next;
   }
 
   const allowApply = profile.mode === 'CREATE_AUTHORIZED';
+  if (profile.operational) {
+    next.NEXEDU_DEV_LOOPBACK_ONLY = 'true';
+    delete next.NEXEDU_AGENT_BROWSER_LIVE_JSON;
+    delete next.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON;
+    delete next.AI_QUALIFICATION_MODE;
+    delete next.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON;
+  }
   next.AI_PROVIDER_DISPATCH_ENABLED = 'true';
   next.NEXEDU_OPERATOR_ALLOW_APPLY = allowApply ? 'true' : 'false';
   const openRouterQualified = baseEnv.NEXEDU_OPENROUTER_QUALIFIED === 'true' && profile.openRouterFallbackAllowed === true;
-  if (!openRouterQualified) {
+  if (!profile.operational && !openRouterQualified) {
     next.NEXEDU_INFERENCE_FALLBACK_ENABLED = 'false';
     next.NEXEDU_OPENROUTER_QUALIFIED = 'false';
   }
@@ -138,6 +165,7 @@ export function deriveAgentProfileEnvironment(profile, baseEnv = process.env) {
     allowedActors: profile.allowedActors,
     startsAt: profile.startsAt,
     expiresAt: profile.expiresAt,
+    ...(profile.operational ? { operational: profile.operational } : {}),
     allowCompanion: true,
     allowOperator: true,
     allowApply,
@@ -153,14 +181,15 @@ export function deriveAgentProfileEnvironment(profile, baseEnv = process.env) {
     approvalHash: sessionHash,
   });
 
-  if (allowApply && profile.nativeCreate) {
+  if (allowApply && (profile.nativeCreate || profile.operational)) {
     next.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON = JSON.stringify({
       version: 1,
       id: profile.id,
       allowedActors: profile.allowedActors,
       startsAt: profile.startsAt,
       expiresAt: profile.expiresAt,
-      maxCreateEffects: profile.nativeCreate.maxEffects,
+      ...(profile.operational ? { operational: true } : {}),
+      ...(profile.nativeCreate ? { maxCreateEffects: profile.nativeCreate.maxEffects } : {}),
     });
   } else {
     delete next.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON;

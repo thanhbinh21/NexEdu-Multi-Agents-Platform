@@ -1,7 +1,7 @@
 ﻿import { describe, expect, it } from 'vitest';
 import { AiProviderRegistry } from '../../../src/infrastructure/llm/provider-registry.js';
 import { OpenRouterProviderAdapter } from '../../../src/infrastructure/llm/openrouter-provider.js';
-import { OpenRouterProviderTransport } from '../../../src/infrastructure/llm/openrouter-provider.js';
+import { openRouterAccountBinding, OpenRouterProviderTransport } from '../../../src/infrastructure/llm/openrouter-provider.js';
 import { type fetchBounded } from '@lms/nestjs-common';
 import { vi } from 'vitest';
 import type { ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
@@ -31,6 +31,28 @@ const completion = (calls: unknown[] = [{ id: 'call-1', type: 'function', functi
 });
 
 describe('OpenRouter provider adapter', () => {
+  it('uses the real account allowance and fails closed when account binding or quota proof drifts', async () => {
+    const owner = { creator_user_id: 'fixture-user', organization_id: null, workspace_id: null };
+    const data = { ...owner, is_free_tier: true, is_management_key: false, is_provisioning_key: false,
+      free_model_daily_requests: { used: 49, limit: 50, remaining: 1 } };
+    const bound = { ...profile, operationalOpenRouter: { rpm: 20, accountBinding: openRouterAccountBinding(profile.apiKey!, owner)! } };
+    const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      expect(String(url)).toBe('https://openrouter.ai/api/v1/key');
+      expect(init?.method).toBe('GET');
+      expect(init?.body).toBeUndefined();
+      return Response.json({ data });
+    });
+    const transport = new OpenRouterProviderTransport(fetcher as unknown as typeof fetchBounded);
+    await expect(transport.inspectOperationalQuota(bound, Date.now() + 2_000)).resolves.toBe(1);
+    data.free_model_daily_requests = { used: 51, limit: 50, remaining: 0 };
+    await expect(transport.inspectOperationalQuota(bound, Date.now() + 2_000)).resolves.toBe(0);
+    data.free_model_daily_requests.remaining = 50;
+    await expect(transport.inspectOperationalQuota(bound, Date.now() + 2_000)).rejects.toMatchObject({ category: 'PRECONDITION_FAILED' });
+    data.free_model_daily_requests.remaining = 0;
+    data.creator_user_id = 'other-user';
+    await expect(transport.inspectOperationalQuota(bound, Date.now() + 2_000)).rejects.toMatchObject({ category: 'PRECONDITION_FAILED' });
+  });
+
   it('projects canonical operator prompt and tools into one zero-price, no-fallback completion request', () => {
     const body = JSON.parse(prepared.generationBody);
     expect(body.messages[0]).toMatchObject({ role: 'system' });

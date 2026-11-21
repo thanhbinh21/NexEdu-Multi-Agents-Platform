@@ -46,7 +46,7 @@ const ROADMAP_SEARCH_CONNECTOR_TOKENS = new Set([
 export function resolveRoadmapSearchTargets(
   rawQuery: string,
   roadmaps: ReadonlyArray<{ title: string; slug?: string }>,
-  items?: ReadonlyArray<{ title: string; aliases?: string[] }>,
+  items?: ReadonlyArray<{ id?: string; title: string; aliases?: string[] }>,
 ): string[] {
   const needle = normalizeRoadmapSearchText(rawQuery);
   if (!needle) return [];
@@ -58,7 +58,9 @@ export function resolveRoadmapSearchTargets(
   if (matchesSingleRoadmapIdentity) return [needle];
 
   const matchesSingleItemIdentity = (items ?? []).some((item) =>
-    [item.title, ...(item.aliases ?? [])].some((value) => normalizeRoadmapSearchText(value).includes(needle)));
+    [item.id ?? '', item.title, ...(item.aliases ?? [])].filter(Boolean).some((value) =>
+      normalizeRoadmapSearchText(value).includes(needle)
+      || (phraseNeedle.length >= 2 && normalizeRoadmapSearchPhrase(value).includes(phraseNeedle))));
   if (matchesSingleItemIdentity) return [needle];
 
   const knownPhrases = new Set<string>();
@@ -69,7 +71,7 @@ export function resolveRoadmapSearchTargets(
     }
   }
   for (const item of items ?? []) {
-    for (const raw of [item.title, ...(item.aliases ?? [])]) {
+    for (const raw of [item.id ?? '', item.title, ...(item.aliases ?? [])].filter(Boolean)) {
       const norm = normalizeRoadmapSearchPhrase(raw);
       if (norm.length >= 2) knownPhrases.add(norm);
     }

@@ -59,7 +59,7 @@ describe('ActiveAccountGuard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('allows a matching Auth session only after the existing verified Learner check', async () => {
+  it('retains the verified Learner lookup with an older Auth session response', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
       success: true, code: 200, data: { user: { id: 'learner-1', role: 'LEARNER' } },
@@ -71,6 +71,25 @@ describe('ActiveAccountGuard', () => {
     await expect(new AgentAccountGuard().canActivate(context)).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    ['LEARNER', true, 200],
+    ['LEARNER', false, 403],
+    ['CREATOR', true, 403],
+    ['LEARNER', 'true', 503],
+  ] as const)(
+    'checks current Agent eligibility in one Auth request for %s, verified=%s', async (role, emailVerified, status) => {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 200,
+        data: { user: { id: 'learner-1', role, emailVerified } },
+      })));
+      const context = makeContext({ headers: { authorization: 'Bearer session-fixture' },
+        user: { userId: 'learner-1', userRole: role } });
+      const access = new AgentAccountGuard().canActivate(context);
+      if (status === 200) await expect(access).resolves.toBe(true);
+      else await expect(access).rejects.toMatchObject({ status });
+      expect(fetchMock).toHaveBeenCalledOnce();
+    },
+  );
 
   it.each([null, undefined, 'not-a-date'])('denies Agent access without verified email (%s)', async emailVerifiedAt => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ success: true, code: 200,

@@ -23,19 +23,25 @@ function loadAgentDevProfileSafely(filePath, rootDir) {
     return loadAgentDevProfileFromFile(filePath, rootDir);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    console.warn(`[dev:services] Agent dev profile unavailable (${reason}); falling back to SAFE_OFF. Run: pnpm dev:agent:profile --mode INFERENCE_READY --actors learner@nexedu.test --hours 4 --max-calls 30`);
+    console.warn(`[dev:services] Agent dev profile unavailable (${reason}); serving readback in SAFE_OFF. New inference requires a current PO-approved Development grant.`);
     return { mode: 'SAFE_OFF' };
   }
 }
 
-const agentProfile = agentProfilePath ? loadAgentDevProfileSafely(agentProfilePath, root) : undefined;
+const defaultAgentProfilePath = '.agent-dev-profile.local.json';
+const defaultAgentProfile = !agentProfilePath && fs.existsSync(path.resolve(root, defaultAgentProfilePath))
+  ? loadAgentDevProfileSafely(defaultAgentProfilePath, root) : undefined;
+const agentProfile = agentProfilePath ? loadAgentDevProfileSafely(agentProfilePath, root)
+  : defaultAgentProfile?.operational || defaultAgentProfile?.mode === 'SAFE_OFF' ? defaultAgentProfile : undefined;
+const rawServiceEnv = serviceOrchestrationEnvironment();
+const serviceEnv = agentProfile ? deriveAgentProfileEnvironment(agentProfile, rawServiceEnv) : rawServiceEnv;
 const bootstrap = cliArgs.has('--bootstrap') || cliArgs.has('--setup');
 const withWeb = cliArgs.has('--with-web');
 const withoutAi = cliArgs.has('--without-ai');
 const withObservability = cliArgs.has('--with-observability');
 const useBuilt = cliArgs.has('--built');
 const aiRoleArgs = process.argv.filter((arg) => arg.startsWith('--ai-role='));
-const aiRoles = agentProfile ? ['combined'] : (aiRoleArgs.length ? aiRoleArgs.map((arg) => arg.slice('--ai-role='.length)) : ['api']);
+const aiRoles = agentProfile ? [serviceEnv.AI_PROCESS_ROLE] : (aiRoleArgs.length ? aiRoleArgs.map((arg) => arg.slice('--ai-role='.length)) : ['api']);
 const roleCounts = new Map();
 for (const role of aiRoles) roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
 if (aiRoles.length > 4 || aiRoles.some((role) => !['api', 'dispatcher', 'worker', 'combined'].includes(role))
@@ -67,32 +73,32 @@ function run(command, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-if (agentProfile) {
+if (agentProfilePath) {
   run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'auth', '--connect']);
   run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'course', '--connect']);
   run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'learning', '--connect']);
   run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'ai', '--connect']);
-  if (agentProfile.mode !== 'SAFE_OFF') {
-    const aiDbUrl = process.env.DATABASE_URL_AI || resolveDevelopmentTarget('ai').connectionString;
-    if (!aiDbUrl) {
-      console.error('[dev:agent] Missing AI database URL for authority verification');
-      process.exit(1);
-    }
-    const client = new pg.Client({ connectionString: aiDbUrl });
-    await client.connect();
-    try {
-      const { rows } = await client.query("SELECT state, background_transport_lane FROM ai_runtime_authorities WHERE id = 'ai'");
-      const authority = rows[0];
-      if (!authority || authority.state !== 'ACTIVE' || authority.background_transport_lane !== 'KAFKA') {
-        console.error(`[dev:agent] AI runtime authority is ${authority?.state ?? 'MISSING'} / ${authority?.background_transport_lane ?? 'NONE'}. Run: pnpm --filter @lms/ai-service run ai:background:activate`);
-        process.exit(1);
-      }
-    } finally {
-      await client.end();
-    }
-  }
 } else {
   run(process.execPath, ['scripts/assert-development-env.mjs']);
+}
+if (agentProfile && agentProfile.mode !== 'SAFE_OFF') {
+  const aiDbUrl = process.env.DATABASE_URL_AI || resolveDevelopmentTarget('ai').connectionString;
+  if (!aiDbUrl) {
+    console.error('[dev:agent] Missing AI database URL for authority verification');
+    process.exit(1);
+  }
+  const client = new pg.Client({ connectionString: aiDbUrl });
+  await client.connect();
+  try {
+    const { rows } = await client.query("SELECT state, background_transport_lane FROM ai_runtime_authorities WHERE id = 'ai'");
+    const authority = rows[0];
+    if (!authority || authority.state !== 'ACTIVE' || authority.background_transport_lane !== 'KAFKA') {
+      console.error(`[dev:agent] AI runtime authority is ${authority?.state ?? 'MISSING'} / ${authority?.background_transport_lane ?? 'NONE'}. Run: pnpm --filter @lms/ai-service run ai:background:activate`);
+      if (!agentProfile.operational) process.exit(1);
+    }
+  } finally {
+    await client.end();
+  }
 }
 run(process.execPath, ['scripts/development/prepare-dev.mjs', '--scope', agentProfile ? (withWeb ? 'all' : 'services') : (withWeb ? 'all' : 'services')]);
 
@@ -112,7 +118,7 @@ if (bootstrap) {
 } else {
   console.log('[dev:services] daily mode: skipped warmup, migrations, Prisma generate and shared build; use --bootstrap after schema or dependency changes');
 }
-const baseServices = agentProfile
+const baseServices = agentProfilePath
   ? [...AGENT_SUBSET_SERVICES]
   : [
       '@lms/auth-service',
@@ -127,8 +133,6 @@ const services = baseServices;
 if (withWeb) services.push('web-client');
 const selectedServices = withoutAi ? services.filter(filter => filter !== '@lms/ai-service') : services;
 
-const rawServiceEnv = serviceOrchestrationEnvironment();
-const serviceEnv = agentProfile ? deriveAgentProfileEnvironment(agentProfile, rawServiceEnv) : rawServiceEnv;
 if (withObservability) {
   serviceEnv.NODE_ENV = 'development';
   serviceEnv.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318';

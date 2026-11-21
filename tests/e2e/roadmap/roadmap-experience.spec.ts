@@ -10,12 +10,14 @@ const expect = baseExpect.configure({ timeout: 30000 });
 test('R2 guest graph, drawer and browser history preserve exploration', async ({ page }) => {
   test.setTimeout(90000);
   await page.goto('/roadmaps/backend');
-  await expect(page.getByRole('button', { name: 'Sơ đồ', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sơ đồ lộ trình (Graph)', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('link', { name: 'HTTP và API', exact: true }).first().click();
   const drawer = page.getByRole('dialog');
   await expect(drawer).toBeVisible();
-  await expect(drawer.getByRole('heading', { name: 'Nội dung cốt lõi', exact: true })).toBeVisible();
-  await expect(drawer.getByRole('heading', { name: 'Tài nguyên miễn phí tuyển chọn', exact: true })).toBeVisible();
+  await expect(drawer.getByRole('heading', { name: 'Kiến thức cốt lõi', exact: true })).toBeVisible();
+  const resources = drawer.getByRole('region', { name: 'Tầng 2: Tài nguyên học tập' });
+  await expect(resources.getByRole('heading', { name: 'Tài liệu đọc thêm', exact: true })).toBeVisible();
+  await expect(resources.locator('a[href^="https://"]').first()).toBeVisible();
   await expect(page).toHaveURL(/item=http-api-fundamentals/);
   await page.setViewportSize({ width: 390, height: 844 });
   const readerBounds = await page.locator('#roadmap-reader').boundingBox();
@@ -33,7 +35,7 @@ test('R2 guest graph, drawer and browser history preserve exploration', async ({
   await expect(drawer).toBeVisible();
   await page.goForward();
   await expect(drawer).toBeHidden();
-  await page.getByRole('button', { name: 'Theo phần', exact: true }).click();
+  await page.getByRole('button', { name: 'Danh sách theo phần', exact: true }).click();
   await expect(page).toHaveURL(/view=sections/);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

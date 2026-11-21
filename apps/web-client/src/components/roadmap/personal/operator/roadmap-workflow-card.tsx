@@ -333,7 +333,7 @@ export function RoadmapWorkflowCard({
                   size="sm"
                   variant={task.proposal.edit?.operation.kind === 'REMOVE_PLACEMENTS' ? 'destructive' : 'default'}
                   disabled={
-                    busy || pending || !capabilities?.enabled || taskLookupTerminal
+                    busy || pending || taskLookupTerminal
                     || !canConfirmOperatorTask(task, capabilities?.allowApply === true)
                     || (task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (!previewCatalogComplete || proposalEdited))
                   }

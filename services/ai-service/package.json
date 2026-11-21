@@ -11,6 +11,7 @@
     "test": "vitest run --exclude \"dist/**\"",
     "ai:background:activate": "node ../../scripts/with-development-database.mjs --service ai -- node dist/learning-operator/jobs/background-transport-activation.js",
     "ai:background:pause": "node ../../scripts/with-development-database.mjs --service ai -- node dist/learning-operator/jobs/background-transport-activation.js --pause",
+    "ai:background:restore": "node ../../scripts/with-development-database.mjs --service ai -- node dist/learning-operator/jobs/background-transport-activation.js --restore",
     "ai:background:backfill": "node ../../scripts/with-development-database.mjs --service ai -- node dist/learning-operator/jobs/background-transport-backfill.js",
     "ai:qualification": "node ../../scripts/with-development-database.mjs --service ai -- node dist/qualification/runner.js",
     "prisma:generate": "prisma generate",

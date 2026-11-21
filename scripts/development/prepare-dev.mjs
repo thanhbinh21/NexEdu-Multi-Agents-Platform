@@ -46,7 +46,7 @@ if (check.error) {
 if (check.status !== 0) process.exit(check.status ?? 1);
 
 if (scope === 'web' || scope === 'all') {
-  for (const name of ['cache', 'server', 'static']) {
+  for (const name of ['cache', 'server', 'static', 'types']) {
     const directory = path.join(root, 'apps', 'web-client', '.next', 'dev', name);
     if (!fs.existsSync(directory)) continue;
     fs.rmSync(directory, { recursive: true, force: true });

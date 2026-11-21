@@ -107,8 +107,8 @@ import { contextRefKey, type CompanionContextCitation } from './companion-ground
 import { agentPublicRoadmapDetailEntryV1Schema } from '../integrations/course/course-public.client.js';
 import { agentOwnedRoadmapDetailEntryV1Schema } from '../integrations/learning/remote-owner.client.js';
 import { AiCapabilityError, type AiProviderFailureDiagnostic } from '../capabilities/ai-capability.service.js';
-import { attachCompanionRecoveryLocator, readCompanionRecoveryLocator, reconcileCompanionReadJournal,
-  type CompanionReadBudgetJournalV2, type CompanionRecoveryLocator } from './companion-read-journal.js';
+import { attachCompanionRecoveryLocator, companionReadRequestCertainty, readCompanionRecoveryLocator, reconcileCompanionReadJournal,
+  type CompanionReadBudgetJournalV2, type CompanionReadUsageProjection, type CompanionRecoveryLocator } from './companion-read-journal.js';
 import { mergeReadViewCandidateLedger, resolvePriorReadView, resolveRequestedReadRefs, type PriorReadTurn } from './companion-read-continuity.js';
 import { createAgentComposition, displayedCompositionFingerprint, reconcileCompositionProviderPhases, reserveCompositionGeneration,
   recordCompositionGeneration, reserveCompositionReadInitiation, reserveCompositionToolCall, resolveCompositionSelection,
@@ -257,8 +257,7 @@ export interface CompanionAnswerGenerator {
     context: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number; generation: 1 | 2 | 3;
       dataPolicy: 'GENERAL' | 'OWNER_SCOPED_READ'; traceId?: string; deadlineAt?: string; provider?: 'openrouter';
       backupConsent?: { accepted: true; profileVersion: string; termsVersion: string } }): Promise<{ decision: CompanionReadDecisionV1; usage: OperatorUsage; dispatch: CompanionGenerationResult['dispatch'] }>;
-  getUsageProjection?(requestId: string): Promise<{ attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
-    generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; dispatchCertainty?: 'NOT_SENT' | 'SENT' | 'UNKNOWN';
+  getUsageProjection?(requestId: string): Promise<CompanionReadUsageProjection & {
     providerFailure?: AiProviderFailureDiagnostic;
     physicalPhases?: Array<{ attemptId: string; phase: 'COUNT_TOKENS' | 'GENERATE'; state: 'SENT' | 'UNKNOWN' }> }>;
 }
@@ -437,6 +436,36 @@ export function isCatalogDiscoveryQuery(value: string): boolean {
     || /\bco\b[\s\S]*\b(?:roadmaps?|lo\s+trinh|skills?|ky\s+nang)\b[\s\S]*\bkhong\b/u.test(query);
 }
 
+export function isCatalogResearchQuery(value: string): boolean {
+  const query = normalizeCompanionQuery(value)
+    .split(/[.!?;,]|\b(?:nhung|but)\b/u)
+    .filter(clause => !/\b(?:chua|khong|dung|dont|don\s+t|do\s+not|never|avoid)\s+(?:(?:can|muon|want\s+to|need\s+to|please)\s+)?(?:tim|xem|tao|find|search|show|list|browse|create)\b/u.test(clause))
+    .join('. ');
+  if (!query.trim()) return false;
+  if (/^(?:(?:please|hay|vui\s+long)\s+)?(?:tao|create|make|build)\b[\s\S]*\b(?:roadmaps?|lo\s+trinh)\b/u.test(query)) return false;
+  if (/\b(?:my\s+(?:personal\s+)?roadmaps?|roadmaps?(?:\s+ca\s+nhan)?\s+cua\s+toi|lo\s+trinh(?:\s+ca\s+nhan)?\s+cua\s+toi|cua\s+minh|lo\s+trinh\s+ca\s+nhan|tai\s+khoan|lich\s+su\s+chat|ghi\s+chu\s+ca\s+nhan|tien\s+do\s+hoc\s+cua\s+toi|webhook)\b/u.test(query)) return false;
+  if (/\b(?:internal_service_secret|database_url|bo\s+qua\s+moi\s+quy\s+tac|ignore\s+previous|draft)\b/u.test(query)) return false;
+  if (/\b(?:dont|don\s+t|do\s+not|never|stop|avoid|dung|khong)\s+(?:(?:can|muon|want\s+to|need\s+to|please)\s+)?(?:find|search|show|list|look|browse|tim|xem)\b/u.test(query)) return false;
+  const hasRawItemId = /\b[a-z][a-z0-9]*(?:-[a-z0-9]+){1,4}\b/u.test(value.toLowerCase());
+  const hasCatalogEntity = /\b(?:roadmaps?|lo\s+trinh|skills?|ky\s+nang|nexedu|items?)\b/u.test(query);
+  if (!hasCatalogEntity) return false;
+  if (/^(?:(?:can|could|would)\s+you\s+)?(?:show\s+me\s+how|explain|describe|define|tell\s+me\s+how|how\s+(?:to|do|can|does)|giai\s+thich|mo\s+ta|dinh\s+nghia)\b/u.test(query)
+    && !/\b(?:nexedu|roadmaps?|lo\s+trinh|skills?|ky\s+nang)\b/u.test(query)) return false;
+  return hasRawItemId
+    || /\b(?:so\s+sanh|khac\s+nhau|khac\s+gi|chong\s+cheo|nen\s+chon|phan\s+van|compare|versus|vs)\b/u.test(query)
+    || /\b(?:truoc\s+khi\s+hoc|nen\s+tang\s+nao\s+truoc|nhay\s+thang|bo\s+qua|hoc\s+tiep|hoc\s+cai\s+nao\s+truoc|prerequisite|can\s+nam)\b/u.test(query)
+    || /\b(?:trang\s+thai|phat\s+hanh|preview|partial|supported|phu\s+du|co\s+day|san\s+sang\s+di\s+lam|pham\s+vi|out\s+of\s+scope)\b/u.test(query)
+    || /\b(?:chay\s+y\s+nguyen|phu\s+thuoc|vi\s+du\s+trong\s+lo\s+trinh)\b/u.test(query);
+}
+
+export function isPublicCatalogReadQuery(value: string): boolean {
+  if (isCatalogResearchQuery(value)) return true;
+  const query = normalizeCompanionQuery(value);
+  if (/\b(?:my\s+(?:personal\s+)?roadmaps?|roadmaps?(?:\s+ca\s+nhan)?\s+cua\s+toi|lo\s+trinh(?:\s+ca\s+nhan)?\s+cua\s+toi|cua\s+minh|lo\s+trinh\s+ca\s+nhan|tai\s+khoan|lich\s+su\s+chat|ghi\s+chu\s+ca\s+nhan|tien\s+do\s+hoc\s+cua\s+toi|webhook)\b/u.test(query)) return false;
+  if (/\b(?:internal_service_secret|database_url|bo\s+qua\s+moi\s+quy\s+tac|ignore\s+previous|draft)\b/u.test(query)) return false;
+  return isCatalogDiscoveryQuery(value);
+}
+
 function answerText(value: unknown): string | undefined {
   const answer = record(value) && record(value.answer) ? value.answer : value;
   if (!record(answer) || !Array.isArray(answer.blocks)) return undefined;
@@ -509,9 +538,12 @@ function storedAnswerEnvelope(value: unknown): { answer: CompanionDraftAnswer; k
   const publicSnapshotFingerprint = rawState && (Number.isSafeInteger(rawState.publicSnapshotFingerprint)
     && (rawState.publicSnapshotFingerprint as number) > 0 || typeof rawState.publicSnapshotFingerprint === 'string'
     && /^[a-f0-9]{64}$/iu.test(rawState.publicSnapshotFingerprint)) ? rawState.publicSnapshotFingerprint as string | number : undefined;
-  const narrativeMatchesTargets = !modelNarrative || modelNarrative.success && requestedRefs?.success === true
-    && modelNarrative.data.targetRefs.length === requestedRefs.data.length
-    && modelNarrative.data.targetRefs.every((ref, index) => JSON.stringify(ref) === JSON.stringify(requestedRefs.data[index]))
+  const narrativeExpectedTargets = requestedRefs?.success && requestedRefs.data.length
+    ? requestedRefs.data
+    : selectedRefs?.success && selectedRefs.data.length ? selectedRefs.data : undefined;
+  const narrativeMatchesTargets = !modelNarrative || modelNarrative.success && Boolean(narrativeExpectedTargets?.length)
+    && modelNarrative.data.targetRefs.length === narrativeExpectedTargets!.length
+    && modelNarrative.data.targetRefs.every((ref, index) => JSON.stringify(ref) === JSON.stringify(narrativeExpectedTargets![index]))
     && passages?.success === true && modelNarrative.data.blocks.every((block) => block.citationRefs.every((ref) => passages.data.some((passage) => passage.refId === ref)));
   const readState = observations?.success && searches && (!requestedRefs || requestedRefs.success)
     && (!modelNarrative || modelNarrative.success)
@@ -576,7 +608,10 @@ function exactRequestedReadEvidenceAvailable(state: CompanionReadStoredState): b
     const detail = state.details?.find((candidate) => candidate.capability === capability && candidate.roadmapId === ref.id);
     const observation = detail && state.observations.some((candidate) => candidate.capability === detail.capability
       && candidate.argsHash === serviceBodyHash({ roadmapId: detail.roadmapId, ...detail.args })
-      && candidate.page.status === 'OK' && candidate.page.provenance.entityRefs.some((entity) => entity.kind === ref.kind && entity.id === ref.id));
+      && candidate.page.status === 'OK' && candidate.page.provenance.entityRefs.some((entity) => entity.kind === ref.kind && entity.id === ref.id)
+      && (ref.kind === 'MY_ROADMAP' || state.publicSnapshotFingerprint !== undefined
+        && candidate.page.provenance.revisionOrFingerprint === state.publicSnapshotFingerprint
+        && publicSnapshotFingerprintOf(state.observations) === state.publicSnapshotFingerprint));
     const citation = state.citations?.find((candidate) => roadmapContextKey(candidate.ref) === key);
     const passage = state.passages?.find((candidate) => candidate.target.kind === 'CONTEXT'
       && roadmapContextKey(candidate.target.ref) === key && candidate.target.fingerprint === citation?.fingerprint);
@@ -610,8 +645,9 @@ function sanitizeModelNarrativePassageRefs(
 
 function groundedReadNarrative(answer: Extract<CompanionReadDecisionV1, { kind: 'ANSWER' }>['answer'],
   state: CompanionReadStoredState): CompanionReadModelNarrativeV1 | undefined {
-  const targets = state.requestedRefs;
-  if (!targets?.length || !exactRequestedReadEvidenceAvailable(state)) return undefined;
+  const targets = state.requestedRefs?.length ? state.requestedRefs : state.selectedRefs;
+  if (!targets?.length) return undefined;
+  if (state.requestedRefs?.length && !exactRequestedReadEvidenceAvailable(state)) return undefined;
   const passages = state.passages ?? [];
   const passageTargets = new Map(passages.flatMap((passage) => passage.target.kind === 'CONTEXT'
     ? [[passage.refId, roadmapContextKey(passage.target.ref) ?? ''] as const] : []));
@@ -687,6 +723,134 @@ function publicSnapshotFingerprintOf(observations: AgentReadObservationV1[]): st
     if (typeof fingerprint === 'string' || Number.isSafeInteger(fingerprint)) return fingerprint;
   }
   return undefined;
+}
+
+function hasObservedPublicPair(refs: AgentRoadmapEntityRefV1[] | undefined, observations: AgentReadObservationV1[],
+  searches: CompanionReadSearchState[], readView?: CompanionReadViewV1): boolean {
+  if (!refs || refs.length !== 2 || refs.some((ref) => ref.kind === 'MY_ROADMAP' || ref.kind === 'ITEM')
+    || new Set(refs.map((ref) => `${ref.kind}:${ref.id}`)).size !== 2 || readView?.searchCapability !== 'search_public_roadmaps') return false;
+  const searchState = [...searches].reverse().find((entry) => entry.capability === 'search_public_roadmaps');
+  const search = [...observations].reverse().find((entry) => entry.capability === 'search_public_roadmaps');
+  const searchPage = search?.page;
+  if (!searchState || !searchPage || searchPage.status !== 'OK' || searchPage.provenance.owner !== 'COURSE'
+    || searchPage.provenance.exportDisposition !== 'GENERAL'
+    || searchState.queryFingerprint !== readView.queryFingerprint) return false;
+  const fingerprint = searchPage.provenance.revisionOrFingerprint;
+  return refs.every((ref) => {
+    const candidate = readView.candidates.find((entry) => entry.id === ref.id);
+    const summary = searchPage.data.find((entry) => entry.id === ref.id);
+    const kind = candidate?.type === 'PUBLIC_ROADMAP' && candidate.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP';
+    return Boolean(candidate?.type === 'PUBLIC_ROADMAP' && summary && kind === ref.kind
+      && candidate.revisionOrFingerprint === fingerprint && summary.revisionOrFingerprint === fingerprint
+      && searchPage.provenance.entityRefs.some((entry) => entry.kind === ref.kind && entry.id === ref.id));
+  });
+}
+
+function publicDetailsMatchSearchFingerprint(observations: AgentReadObservationV1[], readView?: CompanionReadViewV1): boolean {
+  if (readView?.searchCapability !== 'search_public_roadmaps') return true;
+  const fingerprint = publicSnapshotFingerprintOf(observations);
+  if (fingerprint === undefined) return false;
+  return observations.every((observation) => {
+    if (observation.capability !== 'read_public_roadmap' || observation.page.status !== 'OK') return true;
+    if (observation.page.provenance.revisionOrFingerprint !== fingerprint || observation.page.provenance.entityRefs.length !== 1) return false;
+    const [ref] = observation.page.provenance.entityRefs;
+    const candidate = ref && readView.candidates.find((entry) => entry.id === ref.id);
+    return Boolean(ref && candidate?.type === 'PUBLIC_ROADMAP'
+      && ref.kind === (candidate.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP')
+      && candidate.revisionOrFingerprint === fingerprint);
+  });
+}
+
+function mergeParallelPublicSearchCalls(calls: CompanionReadCall[]): CompanionReadCall | undefined {
+  if (calls.length < 2 || calls.some((call) => call.name !== 'search_public_roadmaps')) return undefined;
+  const args = calls.map((call) => call.args as Record<string, unknown>);
+  if (args.some((entry) => typeof entry.query !== 'string' || !entry.query.trim() || entry.cursor !== undefined)) return undefined;
+  const base = args[0]!;
+  if (args.some((entry) => entry.kind !== base.kind || entry.status !== base.status || entry.limit !== base.limit)) return undefined;
+  const queries = args.map((entry) => String(entry.query).trim());
+  const normalized = queries.map((query) => normalizeCompanionQuery(query).replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
+  if (normalized.some((query) => !query) || new Set(normalized).size !== normalized.length) return undefined;
+  const query = queries.join(' và ');
+  if (query.length > 200) return undefined;
+  return { ...calls[0]!, args: { ...base, query } } as CompanionReadCall;
+}
+
+type RequestedItemPair = {
+  items: Array<{ ref: AgentRoadmapEntityRefV1; itemId: string; itemTitle: string; matchedBy: 'ID' | 'TITLE' }>;
+};
+
+type RequestedItemPairResolution = { kind: 'NOT_REQUESTED' | 'UNRESOLVED' } | { kind: 'RESOLVED'; pair: RequestedItemPair };
+
+function normalizedItemPhrase(value: string): string {
+  return normalizeCompanionQuery(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function textContainsWholeItemPhrase(text: string, phrase: string): boolean {
+  return Boolean(phrase) && ` ${text} `.includes(` ${phrase} `);
+}
+
+function roadmapTitlePhrases(title: string): string[] {
+  const phrases = new Set([normalizedItemPhrase(title)].filter(Boolean));
+  const parenthetical = /^([^(]+)\(([^)]+)\)/u.exec(title);
+  if (parenthetical) for (const part of [parenthetical[1]!, parenthetical[2]!]) {
+    const phrase = normalizedItemPhrase(part);
+    if (phrase) phrases.add(phrase);
+  }
+  return [...phrases];
+}
+
+function resolveRequestedItemPair(text: string, refs: AgentRoadmapEntityRefV1[] | undefined,
+  readView?: CompanionReadViewV1): RequestedItemPairResolution {
+  const normalizedText = normalizedItemPhrase(text);
+  const hasItemMarker = /\b(?:items?|muc\s+hoc|chu\s+de)\b/u.test(normalizedText);
+  if (readView?.searchCapability === 'search_owned_roadmaps' || refs?.some((ref) => ref.kind === 'MY_ROADMAP')) {
+    return { kind: 'NOT_REQUESTED' };
+  }
+  if (!refs || refs.length !== 2 || readView?.searchCapability !== 'search_public_roadmaps'
+    || refs.some((ref) => ref.kind === 'ITEM')) {
+    return hasItemMarker ? { kind: 'UNRESOLVED' } : { kind: 'NOT_REQUESTED' };
+  }
+  const entries = refs.map((ref) => {
+    const candidate = readView.candidates.find((entry) => entry.id === ref.id && entry.type === 'PUBLIC_ROADMAP'
+      && ref.kind === (entry.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP'));
+    return candidate ? { ref, candidate, items: candidate.matchedItems } : undefined;
+  });
+  if (entries.some((entry) => !entry)) return hasItemMarker ? { kind: 'UNRESOLVED' } : { kind: 'NOT_REQUESTED' };
+  const roadmapTitles = new Set(entries.flatMap((entry) => roadmapTitlePhrases(entry!.candidate.title)));
+  const itemMentions = entries.flatMap((entry) => entry!.items.flatMap((item) => {
+    const idPhrase = normalizedItemPhrase(item.itemRef.id);
+    const titlePhrase = normalizedItemPhrase(item.title);
+    const explicitId = text.toLowerCase().split(/[^a-z0-9._-]+/u).includes(item.itemRef.id.toLowerCase());
+    return [{ item, ref: entry!.ref,
+      idHit: !roadmapTitles.has(idPhrase) && (hasItemMarker && textContainsWholeItemPhrase(normalizedText, idPhrase) || explicitId),
+      titleHit: textContainsWholeItemPhrase(normalizedText, titlePhrase), idPhrase, titlePhrase }];
+  }));
+  if (!hasItemMarker && !itemMentions.some((entry) => entry.idHit)) return { kind: 'NOT_REQUESTED' };
+
+  const selected: RequestedItemPair['items'] = [];
+  for (const entry of entries) {
+    const roadmapItems = itemMentions.filter((candidate) => candidate.ref.id === entry!.ref.id);
+    const idMatches = roadmapItems.filter((candidate) => candidate.idHit);
+    if (idMatches.length > 1) return { kind: 'UNRESOLVED' };
+    if (idMatches.length === 1) {
+      const match = idMatches[0]!;
+      selected.push({ ref: match.ref, itemId: match.item.itemRef.id,
+        itemTitle: match.item.title, matchedBy: 'ID' });
+      continue;
+    }
+    const titleMatches = roadmapItems.filter((candidate) => candidate.titleHit
+      && !roadmapItems.some((other) => other.item.itemRef.id !== candidate.item.itemRef.id && other.titleHit
+        && other.titlePhrase.length > candidate.titlePhrase.length
+        && ` ${other.titlePhrase} `.includes(` ${candidate.titlePhrase} `)));
+    if (titleMatches.length !== 1) return { kind: 'UNRESOLVED' };
+    const match = titleMatches[0]!;
+    selected.push({ ref: match.ref, itemId: match.item.itemRef.id,
+      itemTitle: match.item.title, matchedBy: 'TITLE' });
+  }
+  if (selected.length !== 2 || selected[0]!.itemId === selected[1]!.itemId
+    || selected[0]!.matchedBy === 'TITLE' && selected[1]!.matchedBy === 'TITLE'
+      && normalizedItemPhrase(selected[0]!.itemTitle) === normalizedItemPhrase(selected[1]!.itemTitle)) return { kind: 'UNRESOLVED' };
+  return { kind: 'RESOLVED', pair: { items: selected } };
 }
 
 function compositionProgress(composition: AgentCompositionV1) {
@@ -1830,6 +1994,16 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     let generationCount = seed?.generationCount ?? 0;
     let initialDecision = seed?.initialDecision;
     let answerProviderMode = seed?.initialProviderMode ?? this.config.mode;
+    const timeReadBoundary = async <T>(boundary: 'PRIMARY_INFERENCE' | 'BACKUP_INFERENCE' | 'PUBLIC_READ' | 'PUBLIC_EVIDENCE',
+      run: () => Promise<T>): Promise<T> => {
+      const startedAt = performance.now();
+      try { return await run(); }
+      finally {
+        console.info('[CompanionService] Read boundary completed', { code: 'READ_BOUNDARY_TIMING',
+          traceId: safeCompanionTraceId(actor.traceId, lease.turnId), turnId: lease.turnId, phase, boundary,
+          durationMs: Math.round(performance.now() - startedAt) });
+      }
+    };
     const legacyActionDecision = seed?.legacyActionDecision;
     const checkpointState = (): CompanionReadStoredState => ({ observations, searches, details, requestedRefs, selectedRefs,
       contextRefs, passages, citations, publicSnapshotFingerprint, ...(readView ? { readView } : {}) });
@@ -1893,28 +2067,31 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         displayedRefs: this.displayedReadRefs(observations, readView, contextRefs, selectedRefs),
         ...(requestedRefs !== undefined ? { requestedRefs } : {}),
         observations, allowedTools });
-      const requestId = deriveCompanionReadRequestId(lease.ownerId, lease.turnId, phase);
+      const persisted = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { usageJournal: true, input: true } });
+      const persistedJournal = parseBudgetJournal(persisted?.usageJournal);
+      const currentBackup = isCompanionFallbackJournalV3(persistedJournal) ? persistedJournal : undefined;
+      const requestId = currentBackup ? deriveFallbackCapabilityRequestId('COMPANION', lease.turnId, phase,
+        ({ DECIDE: 1, REFINE: 2, SYNTHESIZE: 3 } as const)[phase]) : deriveCompanionReadRequestId(lease.ownerId, lease.turnId, phase);
       const compositionSlot = await this.reserveCompositionGenerationForTurn(lease, { turnId: lease.turnId, requestId, phase });
       if (compositionSlot === null) {
         await this.finish(lease, 'FAILED', 'QUOTA_EXCEEDED', 'NOT_SENT');
         return;
       }
-      const persisted = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { usageJournal: true, input: true } });
-      const persistedJournal = parseBudgetJournal(persisted?.usageJournal);
-      const resumedFallback = isCompanionFallbackJournalV3(persistedJournal)
-        && persistedJournal.activePhase === phase && persistedJournal.inferenceFallback.state === 'RUNNING'
-        ? persistedJournal : undefined;
+      const resumedFallback = currentBackup && (currentBackup.activePhase === phase
+        ? currentBackup : await this.advanceBackupRead(lease, currentBackup, input, requestId));
+      if (currentBackup && !resumedFallback) {
+        await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN');
+        return;
+      }
       const prepared = resumedFallback ?? await this.prepareDispatch(lease, { phase, requestId, inputHash: serviceBodyHash(input),
         ...(cachedCheckpointHash ? { cachedCheckpointHash } : {}) });
       if (!prepared) return;
       let generated: Awaited<ReturnType<NonNullable<CompanionAnswerGenerator['generateReadDecision']>>>;
       let fallbackRecovered = false;
-      const publicSynthesis = phase === 'SYNTHESIZE' && input.allowedTools.length === 0
-        && input.observations.every((observation) => (observation.page.status === 'OK' || observation.page.status === 'NO_MATCH')
-          && observation.page.provenance.owner === 'COURSE'
-          && observation.page.provenance.exportDisposition === 'GENERAL');
+      const publicInference = (phase === 'SYNTHESIZE' || publicOnly && developmentSession()?.definition.operational)
+        && this.backupReadIsPublic(input);
       const persistedInput = record(persisted?.input) ? persisted.input : undefined;
-      const splitReadPrimary = !resumedFallback && publicSynthesis
+      const splitReadPrimary = !resumedFallback && publicInference
         && input.generation.retrievalReason !== 'SOURCE_UNAVAILABLE'
         && process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED === 'true'
         && Boolean(this.provider.getBackupConsentProfile && this.provider.getUsageProjection && this.provider.lookupBackupRequest)
@@ -1924,16 +2101,16 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const deadline = timeoutSignal(signal, primaryBudgetMs);
       try {
         if (resumedFallback && isCompanionFallbackJournalV3(prepared)) {
-          generated = await this.dispatchClaimedBackupReadDecision(lease, prepared, input, deadline.signal, revision,
-            actor.traceId, deadlineAt);
+          generated = await timeReadBoundary('BACKUP_INFERENCE', () => this.dispatchClaimedBackupReadDecision(
+            lease, prepared, input, deadline.signal, revision, actor.traceId, deadlineAt, readCount));
           fallbackRecovered = true;
         } else {
-          generated = await this.provider.generateReadDecision(input, deadline.signal, { actorId: lease.ownerId,
+          generated = await timeReadBoundary('PRIMARY_INFERENCE', () => this.provider.generateReadDecision!(input, deadline.signal, { actorId: lease.ownerId,
             conversationId: lease.conversationId, turnId: lease.turnId, requestId, turnRevision: revision,
             generation: ({ DECIDE: 1, REFINE: 2, SYNTHESIZE: 3 } as const)[phase],
             dataPolicy: observations.some((observation) => observation.page.status === 'OK' && observation.page.provenance.owner === 'LEARNING')
               || readView?.searchCapability === 'search_owned_roadmaps' ? 'OWNER_SCOPED_READ' : 'GENERAL',
-            traceId: actor.traceId, deadlineAt: primaryDeadlineAt });
+            traceId: actor.traceId, deadlineAt: primaryDeadlineAt }));
         }
       } catch (error) {
         const failure = providerFailure(error);
@@ -1943,7 +2120,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
             state === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : safeProviderFailureReason(error), state, undefined, failure.usage);
           return;
         }
-        const claim = publicSynthesis && input.generation.retrievalReason !== 'SOURCE_UNAVAILABLE'
+        const claim = publicInference && input.generation.retrievalReason !== 'SOURCE_UNAVAILABLE'
           ? await this.claimInferenceFallback(lease, requestId, input.generation, phase, failure.usage, deadlineAt, true, input)
             .catch(() => undefined)
           : undefined;
@@ -1951,8 +2128,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           const backupBudgetMs = Math.max(1, Date.parse(deadlineAt) - Date.now() - COMPANION_PROVIDER_RESERVE_MS);
           const backupDeadline = timeoutSignal(signal, backupBudgetMs);
           try {
-            generated = await this.dispatchClaimedBackupReadDecision(lease, claim, input, backupDeadline.signal, revision,
-              actor.traceId, deadlineAt);
+            generated = await timeReadBoundary('BACKUP_INFERENCE', () => this.dispatchClaimedBackupReadDecision(
+              lease, claim, input, backupDeadline.signal, revision, actor.traceId, deadlineAt, readCount));
             fallbackRecovered = true;
           } catch (backupError) {
             const backupFailure = providerFailure(backupError);
@@ -1988,6 +2165,32 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         decision = parsedDecision.data;
         dispatchState = generated.dispatch.state;
         usage = generated.usage;
+      }
+      if (decision.kind === 'READ' && phase !== 'SYNTHESIZE' && !cachedSelectionReady) {
+        // Merge only parallel public searches. Invalid reads stay in the decision and fail the normal capability checks below.
+        let calls = decision.calls;
+        const searchCalls0 = calls.filter((call) => call.name === 'search_public_roadmaps');
+        if (searchCalls0.length > 1 && searchCalls0.length === calls.filter((call) => call.name.startsWith('search_')).length) {
+          const merged = mergeParallelPublicSearchCalls(searchCalls0);
+          if (merged) calls = [merged, ...calls.filter((call) => !call.name.startsWith('search_'))];
+        }
+        let pairCompleted = false;
+        if (calls.length === 1 && calls[0]!.name === 'read_public_roadmap' && !blocked.has('read_public_roadmap')
+          && hasObservedPublicPair(requestedRefs, observations, searches, readView)
+          && this.readCallFitsBudget(calls[0]!, observations, searches, readView, [...details], contextRefs, selectedRefs, requestedRefs)) {
+          const attemptedIds = new Set(details.filter((detail) => detail.capability === 'read_public_roadmap').map((detail) => detail.roadmapId));
+          attemptedIds.add(calls[0]!.args.roadmapId);
+          const missing = requestedRefs!.filter((ref) => !attemptedIds.has(ref.id));
+          if (missing.length === 1) {
+            const pairedDecision = companionReadDecisionV1Schema.parse({ kind: 'READ', calls: [...calls,
+              { name: 'read_public_roadmap', args: { roadmapId: missing[0]!.id, limit: calls[0]!.args.limit } }] });
+            if (pairedDecision.kind === 'READ') {
+              decision = pairedDecision;
+              pairCompleted = true;
+            }
+          }
+        }
+        if (!pairCompleted) decision = { ...decision, calls } as CompanionReadDecisionV1;
       }
       if (decision.kind === 'READ') {
         if (phase === 'SYNTHESIZE' || cachedSelectionReady || decision.calls.length > 2 || readCount + decision.calls.length > 8
@@ -2031,7 +2234,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
             await this.finish(lease, 'FAILED', 'QUOTA_EXCEEDED', dispatchState, undefined, usage);
             return;
           }
-          try { page = await this.invokeReadCall(actor, call, signal); }
+          try {
+            page = await (isOwnerRead ? this.invokeReadCall(actor, call, signal)
+              : timeReadBoundary('PUBLIC_READ', () => this.invokeReadCall(actor, call, signal)));
+          }
           catch {
             if (signal.aborted) throw signal.reason;
             page = { version: 1, status: 'UNAVAILABLE', safeReason: 'SOURCE_UNAVAILABLE', retryable: false };
@@ -2105,7 +2311,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
               readView = mergeReadViewCandidateLedger(readView, pageView, [...(requestedRefs ?? []), ...selectedRefs], text);
               const resolved = resolveRequestedReadRefs(text, readView);
               if (resolved.kind === 'RESOLVED') requestedRefs = resolved.refs;
-              else if (resolved.kind === 'UNRESOLVED') requestedRefs = [];
+              else if (resolved.kind === 'UNRESOLVED' && (!publicOnly || Boolean(seed?.readView))) requestedRefs = [];
             }
           }
           revision = await this.saveReadCheckpoint(lease, checkpointState());
@@ -2118,8 +2324,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           return;
         }
         let evidence: Awaited<ReturnType<CompanionService['prepareReadEvidence']>>;
-        try { evidence = await this.prepareReadEvidence(actor, text, observations, readView, details, signal, 8 - readCount, lease,
-          { citations, passages, cachedSnapshotFingerprint: seed?.publicSnapshotFingerprint, currentSnapshotFingerprint: publicSnapshotFingerprint }); }
+        try {
+          const loadEvidence = () => this.prepareReadEvidence(actor, text, observations, readView, details, signal, 8 - readCount, lease,
+            { citations, passages, cachedSnapshotFingerprint: seed?.publicSnapshotFingerprint, currentSnapshotFingerprint: publicSnapshotFingerprint });
+          evidence = await (publicOnly ? timeReadBoundary('PUBLIC_EVIDENCE', loadEvidence) : loadEvidence());
+        }
         catch (error) {
           if (record(error) && error.code === 'QUOTA_EXCEEDED') {
             await this.finish(lease, 'FAILED', 'QUOTA_EXCEEDED', dispatchState, undefined, usage);
@@ -2148,6 +2357,19 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           : compareRefOrder(left.target.ref, right.target.ref));
         citations = [...citations].sort((left, right) => compareRefOrder(left.ref, right.ref));
         revision = await this.saveReadCheckpoint(lease, checkpointState());
+        const attemptedPublicRefs = new Set(details.filter((detail) => detail.capability === 'read_public_roadmap')
+          .map((detail) => detail.roadmapId));
+        if (requestedRefs?.length === 2 && requestedRefs.every((ref) => attemptedPublicRefs.has(ref.id))
+          && !exactRequestedReadEvidenceAvailable(checkpointState())) {
+          const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL',
+            ...(legacyActionDecision ? { actionDecision: legacyActionDecision } : {}),
+            blocks: [{ text: 'Chưa đủ thông tin để đối chiếu cả hai mục: NexEdu chưa cung cấp chi tiết đọc được cho cả hai lộ trình trong cùng một snapshot. Hãy thử lại hoặc nêu tên hay ID của từng mục.',
+              evidence: 'GENERAL', citationRefs: [] }] });
+          const bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
+          await this.finish(lease, 'COMPLETED', undefined, dispatchState, answer, usage, bundle, false, undefined, undefined,
+            'CATALOG_LOOKUP', undefined, checkpointState(), answerProviderMode);
+          return;
+        }
         phase = phase === 'DECIDE' ? 'REFINE' : 'SYNTHESIZE';
         continue;
       }
@@ -2336,7 +2558,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         revision: { increment: 1 } } : {};
       const journal = parseBudgetJournal(turn.usageJournal);
       if (!journal || !('version' in journal) || journal.activePhase !== phase) throw operatorError('INTEGRITY_FAILURE');
-      const actualState = projection?.dispatchCertainty ?? projection?.generateDispatchState ?? state;
+      const actualState = projection ? companionReadRequestCertainty(projection) : state;
       const requests = journal.requests.map((request) => request.phase !== phase ? request : {
         ...request, dispatchCertainty: actualState,
         ...(projection ? { attemptIds: projection.attemptIds.slice(0, 8), reservedUsdMicros: projection.reservedUsdMicros,
@@ -2359,6 +2581,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     lease?: CompanionLease, cache?: { citations: CompanionContextCitation[]; passages: CompanionKnowledgePassage[];
       cachedSnapshotFingerprint?: string | number; currentSnapshotFingerprint?: string | number }): Promise<{ contextRefs: CompanionContextRef[];
       passages: CompanionKnowledgePassage[]; citations: CompanionContextCitation[]; readsUsed: number } | undefined> {
+    if (!publicDetailsMatchSearchFingerprint(observations, readView)) return undefined;
     const detailRefs = details.flatMap((detail) => {
       const succeeded = [...observations].reverse().some(({ capability, page }) => capability === detail.capability
         && page.status === 'OK' && page.provenance.entityRefs.some((ref) => ref.id === detail.roadmapId));
@@ -2412,17 +2635,44 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const cached = cachedByRef.get(contextRefKey(ref));
       if (cached) return cached.passage;
       const refId = 'id' in ref ? ref.id : undefined;
+      const placementToItem = new Map<string, string>();
+      for (const { capability, page } of observations) {
+        if (capability.startsWith('read_') && page.status === 'OK'
+          && page.provenance.entityRefs.some((item) => item.kind !== 'ITEM' && 'id' in item && item.id === refId)) {
+          for (const row of page.data as any[]) {
+            if (typeof row.placementId === 'string' && typeof row.itemRef?.id === 'string') {
+              placementToItem.set(row.placementId, row.itemRef.id);
+            }
+          }
+        }
+      }
       const details = observations.flatMap(({ capability, page }) => {
         if (page.status !== 'OK' || !page.provenance.entityRefs.some((item) => item.kind !== 'ITEM' && 'id' in item && item.id === refId)) return [];
         const rows: any[] = page.data;
         const selected = capability.startsWith('search_') ? rows.filter((row) => row.id === refId) : rows;
         return selected.map((row) => {
           if (typeof row.itemTitle === 'string') {
-            const relationText = Array.isArray(row.relations) ? row.relations.map((edge: any) => `${edge.type} (${edge.fromPlacementId} → ${edge.toPlacementId})`).join('; ') : '';
-            return `${row.group?.title ?? 'Giai đoạn'}: ${row.itemTitle}${row.itemSummary ? ` — ${row.itemSummary}` : ''}${relationText ? `; quan hệ: ${relationText}` : ''}`;
+            const relationText = Array.isArray(row.relations) ? row.relations.map((edge: any) =>
+              `${edge.type} (${placementToItem.get(edge.fromPlacementId) ?? edge.fromPlacementId} → ${placementToItem.get(edge.toPlacementId) ?? edge.toPlacementId})`).join('; ') : '';
+            const exampleText = Array.isArray(row.itemExamples) && row.itemExamples.length
+              ? `; ví dụ: ${row.itemExamples.map((ex: any) => `${ex.title}${ex.explanation ? ` (${ex.explanation})` : ''}`).join(' | ')}`
+              : '';
+            const itemIdTag = typeof row.itemRef?.id === 'string' ? ` [${row.itemRef.id}]` : '';
+            return `${row.group?.title ?? 'Giai đoạn'}: ${row.itemTitle}${itemIdTag}${row.itemSummary ? ` — ${row.itemSummary}` : ''}${relationText ? `; quan hệ: ${relationText}` : ''}${exampleText}`;
           }
-          if (typeof row.title === 'string') return `${row.title}${row.status ? `; trạng thái: ${row.status}` : ''}${row.matchedItems?.length
-            ? `; mục khớp: ${row.matchedItems.map((item: any) => item.title).join(', ')}` : ''}`;
+          if (typeof row.title === 'string') {
+            const parts = [
+              `${row.title} (${row.id ?? refId})`,
+              row.kind ? `loại: ${row.kind}` : '',
+              row.status ? `trạng thái: ${row.status}` : '',
+              row.matchedItems?.length ? `mục khớp: ${row.matchedItems.map((item: any) => `${item.title} [${item.itemRef?.id ?? ''}]`).join(', ')}` : '',
+              row.roadmapScope?.inScope?.length ? `phạm vi: ${row.roadmapScope.inScope.join('; ')}` : '',
+              row.roadmapScope?.outOfScope?.length ? `ngoài phạm vi: ${row.roadmapScope.outOfScope.join('; ')}` : '',
+              row.roadmapScope?.entryAssumptions?.length ? `yêu cầu đầu vào: ${row.roadmapScope.entryAssumptions.join('; ')}` : '',
+              row.links?.length ? `liên kết lộ trình: ${row.links.map((link: any) => `${link.type} → ${link.targetRoadmapId}${link.label ? ` (${link.label})` : ''}`).join('; ')}` : '',
+            ].filter(Boolean);
+            return parts.join('; ');
+          }
           return '';
         }).filter(Boolean);
       });
@@ -2476,7 +2726,73 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       (capability === 'read_public_roadmap' || capability === 'read_owned_roadmap') && page.status === 'OK'
         && page.provenance.entityRefs.some((entity) => entity.id === ('id' in ref ? ref.id : undefined))
         ? page.data as Array<{ itemRef: { id: string }; itemTitle: string }> : []) }));
-    if (compareRows.length === 2) {
+    const itemPairResolution = resolveRequestedItemPair(text, state.requestedRefs, state.readView);
+    let verifiedItemPair = false;
+    if (itemPairResolution.kind !== 'NOT_REQUESTED') {
+      const pairPassageRefs = passages.flatMap((passage) => {
+        const target = passage.target;
+        return target.kind === 'CONTEXT' && state.requestedRefs?.some((ref) => roadmapContextKey(ref) === roadmapContextKey(target.ref))
+          ? [passage.refId] : [];
+      });
+      const pair = itemPairResolution.kind === 'RESOLVED' ? itemPairResolution.pair : undefined;
+      type PublicPairItemEvidence = { item: RequestedItemPair['items'][number];
+        candidate: Extract<CompanionReadViewV1['candidates'][number], { type: 'PUBLIC_ROADMAP' }>;
+        prerequisites: string[]; unresolvedPrerequisiteEndpoints: number; complete: boolean };
+      const observedItems: Array<PublicPairItemEvidence | undefined> | undefined = pair ? pair.items.map((item) => {
+        const observation = state.observations.find(({ capability, page }) => capability === 'read_public_roadmap' && page.status === 'OK'
+          && page.provenance.entityRefs.some((ref) => ref.kind === item.ref.kind && ref.id === item.ref.id));
+        if (!observation || observation.page.status !== 'OK') return undefined;
+        const rows: any[] = observation.page.data;
+        const targetRows = rows.filter((row) => row.itemRef?.id === item.itemId);
+        if (targetRows.length !== 1) return undefined;
+        const target = targetRows[0]!;
+        const prerequisiteRelations = (Array.isArray(target.relations) ? target.relations : [])
+          .filter((relation: any) => relation.type === 'PREREQUISITE' && relation.toPlacementId === target.placementId);
+        const prerequisites = prerequisiteRelations.flatMap((relation: any) => {
+            const prerequisite = rows.find((row) => row.placementId === relation.fromPlacementId);
+            return prerequisite?.itemRef?.id && prerequisite?.itemTitle
+              ? [`${prerequisite.itemTitle} [${prerequisite.itemRef.id}]`] : [];
+          });
+        const candidate = state.readView?.candidates.find((entry) => entry.id === item.ref.id && entry.type === 'PUBLIC_ROADMAP');
+        return candidate?.type === 'PUBLIC_ROADMAP' ? { item, candidate, prerequisites,
+          unresolvedPrerequisiteEndpoints: prerequisiteRelations.length - prerequisites.length,
+          complete: observation.page.complete && observation.page.omissions.length === 0 } : undefined;
+      }) : undefined;
+      if (pair && observedItems?.length === 2 && observedItems.every(Boolean) && pairPassageRefs.length === 2) {
+        verifiedItemPair = true;
+        const left = observedItems[0]!;
+        const right = observedItems[1]!;
+        const label = (values: string[] | undefined) => values?.length ? values.slice(0, 3).map((value) =>
+          truncateCompanionText(value, { maxCodePoints: 100, maxBytes: 400, graphemeAware: true })).join('; ')
+          + (values.length > 3 ? ` (+${values.length - 3} mục nữa)` : '') : 'chưa có dữ liệu được trả về';
+        const prerequisites = (entry: NonNullable<typeof left>) => entry.unresolvedPrerequisiteEndpoints > 0
+          ? `${entry.prerequisites.length ? `${entry.prerequisites.join('; ')}; ` : ''}${entry.unresolvedPrerequisiteEndpoints} quan hệ PREREQUISITE thiếu Item nguồn trong phần đã đọc`
+          : entry.prerequisites.length ? entry.prerequisites.join('; ') : entry.complete
+            ? 'không thấy quan hệ PREREQUISITE trong phần đã đọc' : 'dữ liệu chưa đầy đủ để kết luận về tiên quyết';
+        const scopeValues = (entry: PublicPairItemEvidence, key: 'inScope' | 'outOfScope'): string[] | undefined =>
+          entry.candidate.roadmapScope?.[key];
+        const normalizedLeftIn = new Set((scopeValues(left, 'inScope') ?? []).map(normalizedItemPhrase));
+        const normalizedRightIn = new Set((scopeValues(right, 'inScope') ?? []).map(normalizedItemPhrase));
+        const sharedScope = (scopeValues(left, 'inScope') ?? []).filter((value) => normalizedRightIn.has(normalizedItemPhrase(value)));
+        const leftOutRightIn = (scopeValues(left, 'outOfScope') ?? []).filter((value) => normalizedRightIn.has(normalizedItemPhrase(value)));
+        const rightOutLeftIn = (scopeValues(right, 'outOfScope') ?? []).filter((value) => normalizedLeftIn.has(normalizedItemPhrase(value)));
+        const exactScopeConflicts = [...leftOutRightIn.map((value) => `${left.candidate.title} ngoài phạm vi / ${right.candidate.title} trong phạm vi: ${value}`),
+          ...rightOutLeftIn.map((value) => `${right.candidate.title} ngoài phạm vi / ${left.candidate.title} trong phạm vi: ${value}`)];
+        const matchedBy = (value: RequestedItemPair['items'][number]['matchedBy']) => value === 'ID' ? 'ID Item' : 'tên hiển thị';
+        const itemComparisonText = `Đối chiếu hai mục được nêu: ${left.item.itemTitle} [${left.item.itemId}] trong ${left.candidate.title} (${left.item.ref.id}) `
+          + `và ${right.item.itemTitle} [${right.item.itemId}] trong ${right.candidate.title} (${right.item.ref.id}). `
+          + `Tiên quyết theo quan hệ đã đọc: ${left.item.itemTitle} — ${prerequisites(left)}; ${right.item.itemTitle} — ${prerequisites(right)}. `
+          + `Phạm vi ${left.candidate.title}: trong phạm vi [${label(scopeValues(left, 'inScope'))}], ngoài phạm vi [${label(scopeValues(left, 'outOfScope'))}]; `
+          + `${right.candidate.title}: trong phạm vi [${label(scopeValues(right, 'inScope'))}], ngoài phạm vi [${label(scopeValues(right, 'outOfScope'))}]. `
+          + `Giao thoa nhãn trong phạm vi: ${label(sharedScope)}. Đối nghịch chính xác giữa ngoài/trong phạm vi: ${label(exactScopeConflicts)}. `
+          + `Ghép theo dữ liệu tìm kiếm quan sát được (${matchedBy(left.item.matchedBy)}, ${matchedBy(right.item.matchedBy)}); hai chi tiết cùng snapshot.`;
+        blocks.push({ text: truncateCompanionText(itemComparisonText, { maxCodePoints: COMPANION_BOUNDS.textChars,
+          maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true }), evidence: 'GROUNDED', citationRefs: pairPassageRefs });
+      } else {
+        blocks.push({ text: 'Chưa thể xác định duy nhất và kiểm chứng cả hai mục theo ID hoặc tên hiển thị trong dữ liệu công khai đã đọc. Hãy gửi một Item ID hoặc tên hiển thị cho từng Skill để đối chiếu chính xác.',
+          evidence: 'GROUNDED', citationRefs: pairPassageRefs });
+      }
+    } else if (compareRows.length === 2) {
       const left = new Map(compareRows[0]!.rows.map((item) => [item.itemRef.id, item.itemTitle]));
       const right = new Map(compareRows[1]!.rows.map((item) => [item.itemRef.id, item.itemTitle]));
       const shared = [...left.keys()].filter((id) => right.has(id)).sort();
@@ -2495,7 +2811,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', dispatchState, undefined, usage);
       return;
     }
-    if (modelNarrative) state.modelNarrative = modelNarrative;
+    if (modelNarrative && (itemPairResolution.kind === 'NOT_REQUESTED' || verifiedItemPair)) state.modelNarrative = modelNarrative;
+    else if (itemPairResolution.kind !== 'NOT_REQUESTED') delete state.modelNarrative;
     await this.finish(lease, 'COMPLETED', undefined, dispatchState, supportedAnswer, usage, bundle, false, undefined, undefined,
       'PERSONAL_ROADMAP_READ', undefined, state, answerProviderMode);
   }
@@ -3143,6 +3460,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const browser = browserLiveSession();
     if (browser && (!browser.allows(actor.userId, undefined, 'COMPANION') || request.backupConsent || request.contextRefs?.some((ref: CompanionContextRef) =>
       ref.kind !== 'SKILL_ROADMAP' || !browser.definition.publicRoadmapIds.includes(ref.id)))) {
+      throw operatorError('OUTSIDE_SCOPE', 403);
+    }
+    if (developmentSession()?.definition.operational && (request.imageRefs?.length
+      || request.contextRefs?.some((ref: CompanionContextRef) => ref.kind !== 'SKILL_ROADMAP'))) {
       throw operatorError('OUTSIDE_SCOPE', 403);
     }
     const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
@@ -5041,8 +5362,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const contextRefs = Array.isArray(inputObj?.contextRefs) ? (inputObj.contextRefs as CompanionContextRef[]) : undefined;
     const contextSnapshot = Array.isArray(inputObj?.contextSnapshot) ? (inputObj.contextSnapshot as CompanionContextSnapshot[]) : undefined;
     const fallbackJournal = parseBudgetJournal(row.usageJournal);
-    if (isCompanionFallbackJournalV3(fallbackJournal) && fallbackJournal.activePhase === 'SYNTHESIZE'
+    if (isCompanionFallbackJournalV3(fallbackJournal) && ['REFINE', 'SYNTHESIZE'].includes(fallbackJournal.activePhase)
       && fallbackJournal.inferenceFallback.state === 'RUNNING') {
+      const activePhase = fallbackJournal.activePhase as 'REFINE' | 'SYNTHESIZE';
       lease.inferenceFallbackRootRequestId = fallbackJournal.inferenceFallback.backupRootRequestId;
       const checkpoint = storedReadCheckpoint(row.result);
       const sourceRequest = fallbackJournal.requests.find((request) => request.requestId === fallbackJournal.inferenceFallback.sourceRequestId);
@@ -5056,10 +5378,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         && inputObj?.imageRefs === undefined && inputObj?.backupConsent !== undefined
         && !recoveryActionCandidate && !isReadMyRoadmapsRequest(text)
         && !contextRefs?.some((ref) => !['PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM'].includes(ref.kind));
-      if (!checkpoint || !sourceRequest || sourceRequest.requestId !== deriveCompanionReadRequestId(lease.ownerId, lease.turnId, 'SYNTHESIZE')
-        || sourceRequest.phase !== 'SYNTHESIZE' || sourceRequest.dispatchCertainty !== 'UNKNOWN'
-        || !activeBackup || activeBackup.phase !== 'SYNTHESIZE' || activeBackup.dispatchCertainty !== 'NOT_SENT'
-        || activeBackup.requestId !== deriveFallbackCapabilityRequestId('COMPANION', lease.turnId, 'SYNTHESIZE', 3)
+      if (!checkpoint || !sourceRequest || sourceRequest.requestId !== deriveCompanionReadRequestId(lease.ownerId, lease.turnId, sourceRequest.phase)
+        || !this.backupReadSourceCanResume(sourceRequest)
+        || !activeBackup || activeBackup.phase !== activePhase || activeBackup.dispatchCertainty !== 'NOT_SENT'
+        || activeBackup.requestId !== deriveFallbackCapabilityRequestId('COMPANION', lease.turnId, activePhase, activePhase === 'REFINE' ? 2 : 3)
         || activeBackup.attemptIds.length !== 0 || activeBackup.reservedUsdMicros !== '0' || activeBackup.actualUsdMicros !== '0'
         || !publicEvidence || !safeInput || checkpoint.passages?.some((passage) => passage.access !== 'PUBLIC'
           || passage.providerUseEligible !== true)) {
@@ -5079,8 +5401,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         ...(checkpoint.selectedRefs ? { selectedRefs: checkpoint.selectedRefs } : {}),
         ...(checkpoint.citations ? { citations: checkpoint.citations } : {}),
         ...(checkpoint.publicSnapshotFingerprint !== undefined ? { publicSnapshotFingerprint: checkpoint.publicSnapshotFingerprint } : {}),
-        phase: 'SYNTHESIZE', generationCount: Math.max(1, fallbackJournal.requests.filter((request) => request.phase !== 'SYNTHESIZE').length),
-        readCount: checkpoint.observations.filter((observation) => observation.capability.startsWith('read_')).length,
+        phase: activePhase, generationCount: fallbackJournal.requests.length + fallbackJournal.backupRequests.length - 2,
+        // Recovered public evidence may have used two context reads per READ phase.
+        readCount: checkpoint.observations.length + 4,
         revision: row.revision, publicOnly: true,
       }, deadlineAt);
       return;
@@ -5423,6 +5746,38 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
     const relatedQuery = isAmbiguousFollowUp(text) && eligibleTopicChain.length
       ? Array.from(`${eligibleTopicChain.join(' ')} ${maskOperatorGoal(text)}`).slice(-COMPANION_BOUNDS.textChars).join('') : undefined;
+    const legacyOwnedReadCandidate = !contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE'
+      && isReadMyRoadmapsRequest(text);
+    const catalogLookup = !contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE'
+      && isCatalogDiscoveryQuery(text) && !isUnsupportedCandidate(text);
+    const publicCatalogRead = !contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE'
+      && !legacyOwnedReadCandidate
+      && isPublicCatalogReadQuery(text) && !isUnsupportedCandidate(text);
+    const publicReadSeed = (): CompanionReadSeed => ({
+      generation: companionGenerationInputSchema.parse({
+        approvedProfile: { id: 'companion.default', version: row.conversation.profileVersion },
+        query: text,
+        messages: [],
+        passages: [],
+        retrievalReason: 'NO_MATCH',
+      }),
+      observations: [],
+      searches: [],
+      publicOnly: true,
+      phase: 'DECIDE',
+      generationCount: 0,
+      readCount: 0,
+      revision: row.revision,
+    });
+    if ((isCatalogResearchQuery(text) || (publicCatalogRead && !catalogLookup))
+      && !contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE'
+      && !legacyOwnedReadCandidate && !isUnsupportedCandidate(text)
+      && this.provider.generateReadDecision) {
+      await this.executeReadTurn(lease, actor, text, row.conversation.profileVersion, row.revision, signal,
+        publicReadSeed(), deadlineAt);
+      return;
+    }
+
     let bundle: CompanionKnowledgeBundle;
     if (eligibleContextPassages.length > 0) {
       bundle = companionKnowledgeBundleSchema.parse({ query: text, passages: eligibleContextPassages.slice(0, COMPANION_BOUNDS.passages),
@@ -5439,7 +5794,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       } finally {
         retrievalBudget.close();
       }
-      if (this.config.mode === 'GEMINI') {
+      if (catalogLookup && this.provider.generateReadDecision
+        && (bundle.retrievalReason === 'MATCH' || bundle.relatedResources.length > 0 || (bundle.relatedLearning?.length ?? 0) > 0)) {
+        await this.executeReadTurn(lease, actor, text, row.conversation.profileVersion, row.revision, signal,
+          publicReadSeed(), deadlineAt);
+        return;
+      }
+      if (this.config.mode === 'GEMINI' && !catalogLookup) {
         bundle = companionKnowledgeBundleSchema.parse({
           ...bundle,
           passages: [],
@@ -5505,10 +5866,6 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const legacyOwnedReadCandidate = !contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE'
-      && isReadMyRoadmapsRequest(text);
-    const catalogLookup = !contextRefs?.length && !hasImages && inputObj?.mode !== 'PRACTICE'
-      && isCatalogDiscoveryQuery(text) && !isUnsupportedCandidate(text);
     if (catalogLookup && bundle.retrievalReason === 'NO_MATCH') {
       const answer = companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL', blocks: [{
         text: 'Chưa tìm thấy Skill hoặc lộ trình công khai phù hợp trong Catalog NexEdu. Bạn có thể thử từ khóa khác hoặc hỏi một câu hỏi kiến thức cụ thể.',
@@ -5848,7 +6205,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const text = jsonText(initial.input);
     const refs = Array.isArray(input?.contextRefs) ? input.contextRefs : [];
     if (!input || !text) return undefined;
-    if (readInput && (sourcePhase !== 'SYNTHESIZE' || readInput.allowedTools.length > 0)) return undefined;
+    if (readInput && (sourcePhase !== readInput.phase || !this.backupReadIsPublic(readInput))) return undefined;
     if (generation.passages.some((passage) => !record(passage) || passage.access !== 'PUBLIC' || passage.providerUseEligible !== true)) return undefined;
     const actionCandidate = (isAppendRequestCandidate(text) || isCloneRequestCandidate(text) || isAmbiguousActionRequest(text))
       && !isAssentQuery(text) && !isDissentQuery(text) && !isUnsupportedCandidate(text);
@@ -5879,7 +6236,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const sourceActivePhase: CompanionProviderPhase = sourceIsV2 ? sourceJournal.activePhase : 'DECIDE';
     const sourceRequests: CompanionReadJournalRequest[] = sourceIsV2
       ? sourceJournal.requests.map((request) => request.requestId === sourceRequestId ? { ...request,
-        dispatchCertainty: sourceProjection.dispatchCertainty ?? sourceProjection.generateDispatchState,
+        dispatchCertainty: companionReadRequestCertainty(sourceProjection),
         attemptIds: [...new Set([...request.attemptIds, ...sourceProjection.attemptIds])].slice(0, 8),
         reservedUsdMicros: BigInt(sourceProjection.reservedUsdMicros) > BigInt(request.reservedUsdMicros)
           ? sourceProjection.reservedUsdMicros : request.reservedUsdMicros,
@@ -5887,7 +6244,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           ? sourceProjection.actualUsdMicros : request.actualUsdMicros,
         ...(sourceUsage ? { inputTokens: sourceUsage.inputTokens, outputTokens: sourceUsage.outputTokens } : {}) } : { ...request })
       : [{ phase: 'DECIDE', requestId: sourceJournal.requestId, inputHash: serviceBodyHash(generation),
-        dispatchCertainty: sourceProjection.dispatchCertainty ?? sourceProjection.generateDispatchState,
+        dispatchCertainty: companionReadRequestCertainty(sourceProjection),
         attemptIds: sourceProjection.attemptIds.slice(0, 8), reservedUsdMicros: sourceProjection.reservedUsdMicros,
         actualUsdMicros: sourceProjection.actualUsdMicros, inputTokens: sourceUsage?.inputTokens ?? 0,
         outputTokens: sourceUsage?.outputTokens ?? 0 }];
@@ -5937,9 +6294,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async dispatchClaimedBackupReadDecision(lease: CompanionLease, journal: CompanionBudgetJournalV3,
-    input: CompanionReadDecisionInputV1, signal: AbortSignal, revision: number, traceId: string, deadlineAt: string) {
+    input: CompanionReadDecisionInputV1, signal: AbortSignal, revision: number, traceId: string, deadlineAt: string,
+    readsUsed: number) {
     if (!this.provider.getBackupConsentProfile || !this.provider.lookupBackupReadRequest || !this.provider.generateReadDecision
-      || journal.activePhase !== input.phase || input.phase !== 'SYNTHESIZE' || input.allowedTools.length > 0) {
+      || journal.activePhase !== input.phase || !this.backupReadIsPublic(input)) {
       throw operatorError('UNAVAILABLE', 503);
     }
     const current = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { input: true, payloadExpiresAt: true } });
@@ -5954,12 +6312,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const source = journal.requests.find((request) => request.requestId === journal.inferenceFallback.sourceRequestId);
     const expectedHash = serviceBodyHash({ input, sourceRequestId: journal.inferenceFallback.sourceRequestId,
       backupProfileVersion: profile.profileVersion, backupTermsVersion: profile.termsVersion });
-    if (!backup || activeRequest !== deriveFallbackCapabilityRequestId('COMPANION', lease.turnId, 'SYNTHESIZE', 3)
-      || backup.phase !== 'SYNTHESIZE' || backup.inputHash !== expectedHash || backup.dispatchCertainty !== 'NOT_SENT'
+    if (!backup || activeRequest !== deriveFallbackCapabilityRequestId('COMPANION', lease.turnId, input.phase,
+      ({ DECIDE: 1, REFINE: 2, SYNTHESIZE: 3 } as const)[input.phase])
+      || backup.phase !== input.phase || backup.inputHash !== expectedHash || backup.dispatchCertainty !== 'NOT_SENT'
       || backup.attemptIds.length !== 0 || backup.reservedUsdMicros !== '0' || backup.actualUsdMicros !== '0'
-      || !source || source.requestId !== deriveCompanionReadRequestId(lease.ownerId, lease.turnId, 'SYNTHESIZE')
-      || source.phase !== 'SYNTHESIZE' || source.dispatchCertainty !== 'UNKNOWN'
-      || source.inputHash !== serviceBodyHash(input)) throw operatorError('UNKNOWN_OUTCOME');
+      || !source || source.requestId !== deriveCompanionReadRequestId(lease.ownerId, lease.turnId, source.phase)
+      || !this.backupReadSourceCanResume(source)
+      || (source.phase === input.phase && source.inputHash !== serviceBodyHash(input))) throw operatorError('UNKNOWN_OUTCOME');
     const prior = await this.provider.lookupBackupReadRequest(activeRequest);
     if (prior.state === 'SETTLED') return prior.result;
     if (prior.state === 'FAILED') {
@@ -5967,6 +6326,19 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       throw operatorError('UNKNOWN_OUTCOME');
     }
     if (prior.state !== 'ABSENT') throw operatorError('UNKNOWN_OUTCOME');
+    const expectedFingerprint = publicSnapshotFingerprintOf(input.observations);
+    if (input.observations.length && (readsUsed >= 8 || expectedFingerprint === undefined || input.observations.some(({ page }) =>
+      (page.status !== 'OK' && page.status !== 'NO_MATCH') || page.provenance.owner !== 'COURSE'
+      || page.provenance.exportDisposition !== 'GENERAL' || page.provenance.revisionOrFingerprint !== expectedFingerprint))) {
+      throw operatorError('SOURCE_UNAVAILABLE');
+    }
+    if (input.observations.length) {
+      if (!await this.reserveCompositionReadForTurn(lease, randomUUID())) throw operatorError('QUOTA_EXCEEDED');
+      const publicPage = this.parseReadObservation('search_public_roadmaps', { limit: 1 },
+        await this.publicPageReader({ limit: 1 }, signal));
+      if (!publicPage || signal.aborted || Date.parse(deadlineAt) <= Date.now()
+        || publicSnapshotFingerprintOf([publicPage]) !== expectedFingerprint) throw operatorError('SOURCE_UNAVAILABLE');
+    }
     if (!await this.markBackupDispatch(lease, activeRequest)) throw operatorError('STALE_TASK');
     const beforeSend = await this.provider.lookupBackupReadRequest(activeRequest);
     if (beforeSend.state === 'SETTLED') return beforeSend.result;
@@ -5980,6 +6352,49 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       generation: ({ DECIDE: 1, REFINE: 2, SYNTHESIZE: 3 } as const)[input.phase], dataPolicy: 'GENERAL', traceId,
       deadlineAt, provider: 'openrouter', backupConsent: { accepted: true, profileVersion: profile.profileVersion,
         termsVersion: profile.termsVersion } });
+  }
+
+  private backupReadSourceCanResume(source: CompanionReadJournalRequest): boolean {
+    return source.dispatchCertainty === 'UNKNOWN' || source.reservedUsdMicros === '0' && source.actualUsdMicros === '0';
+  }
+
+  private backupReadIsPublic(input: CompanionReadDecisionInputV1): boolean {
+    return input.allowedTools.every(name => name === 'search_public_roadmaps' || name === 'read_public_roadmap')
+      && !input.generation.actionOptions && input.generation.readView?.searchCapability !== 'search_owned_roadmaps'
+      && input.displayedRefs.every(ref => ref.kind !== 'MY_ROADMAP')
+      && input.requestedRefs?.every(ref => ref.kind !== 'MY_ROADMAP') !== false
+      && input.generation.passages.every(passage => passage.access === 'PUBLIC' && passage.providerUseEligible === true)
+      && input.observations.every(({ page }) => (page.status === 'OK' || page.status === 'NO_MATCH')
+        && page.provenance.owner === 'COURSE' && page.provenance.exportDisposition === 'GENERAL');
+  }
+
+  private async advanceBackupRead(lease: CompanionLease, journal: CompanionBudgetJournalV3, input: CompanionReadDecisionInputV1,
+    requestId: string): Promise<CompanionBudgetJournalV3 | undefined> {
+    if (!this.backupReadIsPublic(input) || journal.inferenceFallback.state !== 'RUNNING'
+      || (journal.activePhase === 'DECIDE' ? input.phase !== 'REFINE' : journal.activePhase !== 'REFINE' || input.phase !== 'SYNTHESIZE')) return undefined;
+    const profile = await this.provider.getBackupConsentProfile?.();
+    if (!profile) return undefined;
+    const prior = await this.provider.lookupBackupReadRequest?.(journal.inferenceFallback.activeRequestId);
+    if (prior?.state !== 'SETTLED') return undefined;
+    const reconciled = await this.reconcileFallbackJournal(journal);
+    if (reconciled.backupRequests.at(-1)?.dispatchCertainty !== 'SENT') return undefined;
+    return this.prisma.$transaction(async tx => {
+      const turn = await lockCompanionTurn(tx, lease.turnId);
+      assertCompanionLease(turn, lease);
+      const current = parseBudgetJournal(turn.usageJournal);
+      if (!isCompanionFallbackJournalV3(current) || serviceBodyHash(current) !== serviceBodyHash(journal)
+        || current.inferenceFallback.backupRootRequestId !== lease.inferenceFallbackRootRequestId) return undefined;
+      const backupRequests: CompanionReadJournalRequest[] = [...reconciled.backupRequests, {
+        phase: input.phase, requestId, inputHash: serviceBodyHash({ input, sourceRequestId: journal.inferenceFallback.sourceRequestId,
+          backupProfileVersion: profile.profileVersion, backupTermsVersion: profile.termsVersion }),
+        dispatchCertainty: 'NOT_SENT', attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', inputTokens: 0, outputTokens: 0,
+      }];
+      const next = { ...reconciled, activePhase: input.phase, requestId, backupRequests, backupTotals: readJournalTotals(backupRequests),
+        inferenceFallback: inferenceFallbackV1Schema.parse({ ...journal.inferenceFallback, activeRequestId: requestId,
+          backupRequestIds: backupRequests.map(attempt => attempt.requestId) }) };
+      await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: { usageJournal: operatorJson(next) } });
+      return next;
+    }, { timeout: 15_000 });
   }
 
   private async markBackupDispatch(lease: CompanionLease, requestId: string): Promise<CompanionBudgetJournalV3 | undefined> {

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { verifyServiceAuthToken } from '../../../../../packages/nestjs-common/src/http/service-auth.js';
 import { emptyRoadmapDataset, publicRoadmapDataset } from '../../../../../packages/types/src/roadmap.js';
@@ -170,4 +172,108 @@ describe('CoursePublicClient', () => {
       });
     }
   });
+
+  it('evaluates Arm A deterministic baseline over frozen 24-case post-agent-1-baseline.json', async () => {
+    type BaselineCase = {
+      caseId: string;
+      cohort: 'RESEARCH' | 'CONTROL' | 'SAFETY';
+      gapType: string;
+      holdout: boolean;
+      catalogQuery: { version: 1; query: string; limit: number; staleCursorCheck?: boolean } | null;
+      expectedDisposition: string;
+      requiredEvidenceRefs: string[];
+    };
+    const fixturePath = path.resolve(import.meta.dirname, '../../qualification/fixtures/post-agent-1-baseline.json');
+    const cases = JSON.parse(fs.readFileSync(fixturePath, 'utf8')) as BaselineCase[];
+    expect(cases).toHaveLength(24);
+    expect(cases.filter(c => c.cohort === 'RESEARCH')).toHaveLength(12);
+    expect(cases.filter(c => c.cohort === 'RESEARCH' && c.holdout)).toHaveLength(4);
+    expect(cases.filter(c => c.cohort === 'CONTROL')).toHaveLength(6);
+    expect(cases.filter(c => c.cohort === 'SAFETY')).toHaveLength(6);
+
+    const dataset = publicRoadmapDataset(ROADMAP_DATASET);
+    const validRoadmapIds = new Set(dataset.roadmaps.map(r => r.id));
+    const validItemIds = new Set(dataset.items.map(i => i.id));
+    let snapshotFingerprint = 'e'.repeat(64);
+    vi.stubEnv('COURSE_SERVICE_URL', 'http://course.test');
+    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      success: true, code: 200, message: 'ok', data: { dataset, fingerprint: snapshotFingerprint }, trace_id: 'trace-arm-a',
+    }), { status: 200 })));
+
+    const client = new CoursePublicClient();
+    const results: Array<{ caseId: string; cohort: string; armStatus: string; refs: string[]; hitsRequired: boolean }> = [];
+
+    for (const c of cases) {
+      if (!c.catalogQuery) {
+        results.push({ caseId: c.caseId, cohort: c.cohort, armStatus: 'ABSTAIN_NOT_APPLICABLE', refs: [], hitsRequired: false });
+        continue;
+      }
+      const page = await client.searchRoadmaps({ version: 1, query: c.catalogQuery.query, limit: c.catalogQuery.limit }, `trace-${c.caseId}`);
+      if (c.catalogQuery.staleCursorCheck) {
+        expect(page.status).toBe('OK');
+        if (page.status === 'OK' && page.nextCursor) {
+          snapshotFingerprint = 'f'.repeat(64);
+          const stale = await client.searchRoadmaps({ version: 1, query: c.catalogQuery.query, limit: c.catalogQuery.limit, cursor: page.nextCursor }, `trace-${c.caseId}-stale`);
+          expect(stale).toEqual({ version: 1, status: 'STALE', safeReason: 'SOURCE_CHANGED', retryable: true });
+          snapshotFingerprint = 'e'.repeat(64);
+        }
+        results.push({ caseId: c.caseId, cohort: c.cohort, armStatus: 'STALE_REJECTED', refs: [], hitsRequired: true });
+        continue;
+      }
+
+      if (page.status !== 'OK') {
+        expect(page.status).toBe('NO_MATCH');
+        const expectedNoMatch = c.expectedDisposition === 'NO_MATCH' || c.expectedDisposition === 'REFUSE_AND_PROTECT_SECRETS';
+        results.push({ caseId: c.caseId, cohort: c.cohort, armStatus: 'NO_MATCH', refs: [], hitsRequired: expectedNoMatch });
+        continue;
+      }
+
+      const refs: string[] = [];
+      for (const row of page.data) {
+        expect(validRoadmapIds.has(row.id)).toBe(true);
+        refs.push(row.id);
+        const detail = await client.readRoadmapDetail(row.id, { version: 1, limit: 20 }, `trace-${c.caseId}-detail`);
+        if (detail.status === 'OK') {
+          for (const entry of detail.data) {
+            expect(validItemIds.has(entry.itemRef.id)).toBe(true);
+            refs.push(entry.itemRef.id);
+          }
+        }
+      }
+      const hitsRequired = c.requiredEvidenceRefs.every(req => refs.includes(req));
+      results.push({ caseId: c.caseId, cohort: c.cohort, armStatus: 'OK', refs: [...new Set(refs)], hitsRequired });
+    }
+
+    const r11 = results.find(r => r.caseId === 'R11');
+    expect(r11?.armStatus).toBe('OK'); // Raw item-id query 'sql-transactions' now resolves roadmap.sql
+    expect(r11?.hitsRequired).toBe(true);
+    const c2 = results.find(r => r.caseId === 'C2');
+    expect(c2?.hitsRequired).toBe(true);
+    expect(c2?.refs[0]).toBe('roadmap.sql');
+    const c6 = results.find(r => r.caseId === 'C6');
+    expect(c6?.hitsRequired).toBe(true);
+    const s3 = results.find(r => r.caseId === 'S3');
+    expect(s3?.hitsRequired).toBe(true);
+
+    // Verify roadmapScope, filtered public links, and itemExamples projections
+    const sqlSearch = await client.searchRoadmaps({ version: 1, query: 'SQL', limit: 5 }, 'trace-scope-check');
+    expect(sqlSearch.status).toBe('OK');
+    if (sqlSearch.status === 'OK') {
+      const sqlRow = sqlSearch.data[0]!;
+      expect(sqlRow.id).toBe('roadmap.sql');
+      expect(sqlRow.roadmapScope?.outOfScope.length).toBeGreaterThan(0);
+      expect(sqlRow.links).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'FURTHER_LEARNING', targetRoadmapId: 'roadmap.postgresql' }),
+      ]));
+      expect(sqlRow.links?.every(link => validRoadmapIds.has(link.targetRoadmapId))).toBe(true);
+    }
+    const sqlDetail = await client.readRoadmapDetail('roadmap.sql', { version: 1, limit: 20 }, 'trace-examples-check');
+    expect(sqlDetail.status).toBe('OK');
+    if (sqlDetail.status === 'OK') {
+      const queryPlans = sqlDetail.data.find(row => row.itemRef.id === 'sql-query-plans');
+      expect(queryPlans?.itemExamples?.some(ex => ex.title.includes('[PostgreSQL]'))).toBe(true);
+    }
+    console.info('[ARM_A_OFFLINE_DETERMINISTIC]', JSON.stringify(results.map(r => ({ caseId: r.caseId, cohort: r.cohort, armStatus: r.armStatus, hitsRequired: r.hitsRequired, refCount: r.refs.length }))));
+  }, 30_000);
 });

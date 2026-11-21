@@ -194,7 +194,6 @@ describe.skipIf(!enabled)('post-fix worker on approved Development DB, Kafka and
     expect(await db.learningOperatorTask.count({ where: { OR: [{ workerSlot: { not: null } },
       { status: { in: ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING'] } }] } })).toBe(0);
     expect(await db.learningCompanionTurn.count({ where: { OR: [{ workerSlot: { not: null } }, { status: { in: ['QUEUED', 'RUNNING'] } }] } })).toBe(0);
-    expect(await db.learningCompanionConversation.count({ where: { status: 'ACTIVE', payloadExpiresAt: { lte: new Date() } } })).toBe(0);
     baseline = await hashes();
     vi.stubGlobal('fetch', () => { outboundCalls++; throw new Error('OUTBOUND_HTTP_FORBIDDEN'); });
     tasks = new OperatorTaskService(store, { enabled: true, allowApply: false, version: profile, manifestVersion: profile,

@@ -463,7 +463,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
           {conversation?.turns.map((turn) => {
             const decision = companionRoadmapDecisionForTurn(turn);
             const runStatus = visibleCompanionTurnStatus(turn);
-            const runReason = turn.harness?.reason ?? turn.reason;
+            const runReason = runStatus === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : turn.harness?.reason ?? turn.reason;
             const nativeCloneAction = !isTaintedCompanionTurn(turn)
               ? cloneFlowFromPendingAction(turn.pendingAction, conversationId, turn.turnId) : null;
             const selectedComposedClone = companionComposedCloneSelection(turn, conversationId);
@@ -882,6 +882,11 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                 {['FAILED', 'UNKNOWN', 'CANCELLED'].includes(runStatus) && (
                   <div role="status" className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-2.5 text-xs text-destructive">
                     {runStatus === 'CANCELLED' ? 'Đã dừng lượt trả lời.' : companionTurnReasons[runReason ?? ''] ?? 'Lượt trả lời chưa hoàn tất.'}
+                    {(runStatus === 'UNKNOWN' || runStatus === 'FAILED' && runReason === 'UNAVAILABLE') && (
+                      <Button asChild variant="link" size="sm" className="mt-1 flex w-fit px-0">
+                        <Link href="/roadmaps">Khám phá Roadmap</Link>
+                      </Button>
+                    )}
                   </div>
                 )}
               </article>

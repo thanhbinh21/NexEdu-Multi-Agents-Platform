@@ -112,6 +112,18 @@ const companionRoadmapMatchV1Schema = z.object({
   title: boundedNonblank(200),
   matchBasis: z.enum(['TITLE', 'SUMMARY']),
 }).strict();
+const companionRoadmapScopeSummaryV1Schema = z.object({
+  audience: z.string().max(400),
+  inScope: z.array(z.string().max(300)).max(12),
+  outOfScope: z.array(z.string().max(300)).max(12),
+  entryAssumptions: z.array(z.string().max(300)).max(10),
+  outcomes: z.array(z.string().max(300)).max(20),
+}).strict();
+const companionRoadmapLinkSummaryV1Schema = z.object({
+  type: z.enum(['PREREQUISITE', 'FURTHER_LEARNING', 'RELATED']),
+  targetRoadmapId: catalogId,
+  label: z.string().max(200).optional(),
+}).strict();
 export const companionPublicRoadmapReadSummaryV1Schema = z.object({
   id: catalogId,
   type: z.literal('PUBLIC_ROADMAP'),
@@ -121,6 +133,8 @@ export const companionPublicRoadmapReadSummaryV1Schema = z.object({
   status: z.enum(['PREVIEW', 'SUPPORTED']),
   revisionOrFingerprint: z.union([positiveRevision, contentHash]),
   matchedItems: z.array(companionRoadmapMatchV1Schema).max(20),
+  roadmapScope: companionRoadmapScopeSummaryV1Schema.optional(),
+  links: z.array(companionRoadmapLinkSummaryV1Schema).max(20).optional(),
 }).strict();
 export const companionOwnedRoadmapReadSummaryV1Schema = z.object({
   id: uuid,
