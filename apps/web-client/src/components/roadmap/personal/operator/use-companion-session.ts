@@ -1035,7 +1035,7 @@ export function useCompanionSession(params: {
         || ['CONSENT_STALE', 'PROVIDER_POLICY_REQUIRED', 'PROVIDER_DISABLED', 'POLICY_NOT_APPROVED', 'STALE_TASK'].includes(reason);
       const clearPending = pending.current?.imageRefs?.length
         ? !retryableImage && terminalImage
-        : [400, 403, 429].includes(result.code) || ['STALE_TASK', 'BUSY', 'QUOTA_EXCEEDED'].includes(reason);
+        : [400, 403, 409, 429].includes(result.code) || ['STALE_TASK', 'BUSY', 'QUOTA_EXCEEDED'].includes(reason);
       if (clearPending) {
         if (pending.current?.imageRefs?.length) clearPendingImageHint(current.conversationId);
         pending.current = null;
@@ -1818,6 +1818,8 @@ export function useCompanionSession(params: {
     retryPendingRoadmapAction,
     loadHistory,
     loadOlderTurns,
+    refreshConversation: (force = true) =>
+      currentConversationId.current ? refresh(currentConversationId.current, force) : Promise.resolve(null),
     selectConversation,
     resetConversation,
     deleteConversation,

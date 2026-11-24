@@ -127,7 +127,7 @@ async function transcribeGeminiWithMode(input: GeminiTimedInput | GeminiCaptionI
     if (!uploadUrl || new URL(uploadUrl).origin !== API) throw new TranscriptionProviderError('INVALID_UPLOAD_TARGET');
     const uploaded = await fetch(uploadUrl, { method: 'POST', headers: {
       'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize', 'Content-Type': 'audio/flac',
-    }, body: input.audio, signal: input.signal });
+    }, body: new Uint8Array(input.audio), signal: input.signal });
     if (!uploaded.ok) { await uploaded.body?.cancel(); throw new TranscriptionProviderError(`PROVIDER_HTTP_${uploaded.status}`); }
     const payload = await uploaded.json() as { file?: { name?: string; uri?: string } };
     name = payload.file?.name;

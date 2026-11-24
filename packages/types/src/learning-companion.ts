@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { agentAvailabilityStateSchema, aiHarnessProjectionSchema, aiHarnessStateSchema, aiPendingActionV1Schema, backupConsentProfileSchema } from './ai-harness.js';
 import { companionReadCallsV1Schema } from './companion-read-contract.js';
+import { researchUseSelectionV1Schema, researchUseV1Schema } from './learning-research.js';
 
 export const COMPANION_BOUNDS = {
   textChars: 4_000,
@@ -878,6 +879,7 @@ export const companionTurnViewSchema = z.object({
   }).strict().optional(),
   composition: companionCompositionProgressV1Schema.optional(),
   compositionRef: companionCompositionRefV1Schema.optional(),
+  researchUse: z.array(researchUseV1Schema).max(3).optional(),
   imageRefs: z.array(z.object({
     attachmentId: uuid,
     filename: boundedNonblank(120).optional(),
@@ -1039,6 +1041,22 @@ export const companionCapabilitiesSchema = z.object({
 });
 export type CompanionCapabilities = z.infer<typeof companionCapabilitiesSchema>;
 
+export const companionResearchContextItemSchema = z.object({
+  childTaskId: uuid,
+  resultHash: contentHash,
+  workflowEpoch: positiveRevision,
+  disposition: z.enum(['ANSWER', 'CLARIFY', 'PARTIAL']),
+  summary: boundedNonblank(1_500),
+  findings: z.array(z.object({
+    findingId: boundedNonblank(120),
+    claim: boundedNonblank(600),
+    status: z.enum(['SUPPORTED', 'CONFLICTING']),
+    scopeOrVersion: boundedNonblank(200),
+  }).strict()).max(8),
+  blueprintSummary: boundedNonblank(1_500).optional(),
+}).strict();
+export type CompanionResearchContextItem = z.infer<typeof companionResearchContextItemSchema>;
+
 export const companionGenerationInputSchema = z.object({
   approvedProfile: z.object({ id: catalogId, version: z.string().trim().min(1).max(100) }).strict(),
   query: boundedText,
@@ -1047,6 +1065,7 @@ export const companionGenerationInputSchema = z.object({
   retrievalReason: companionRetrievalReasonSchema,
   actionOptions: companionActionOptionsSchema.optional(),
   readView: companionReadViewV1Schema.optional(),
+  researchContext: z.array(companionResearchContextItemSchema).max(3).optional(),
 }).strict().superRefine((input, context) => {
   if (input.retrievalReason === 'MATCH' && input.passages.length === 0) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['retrievalReason'], message: 'MATCH requires eligible passages' });
@@ -1060,6 +1079,7 @@ export type CompanionGenerationInput = z.infer<typeof companionGenerationInputSc
 export const companionGenerationResultSchema = z.object({
   answer: companionDraftAnswerSchema,
   actionDecision: companionActionDecisionSchema.default({ kind: 'CHAT' }),
+  researchUseSelection: researchUseSelectionV1Schema.optional(),
   truncated: z.boolean().optional(),
   usage: z.object({
     inputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.inputTokens),

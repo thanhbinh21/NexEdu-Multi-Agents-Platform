@@ -212,6 +212,31 @@ Lựa chọn Advanced Main 3.8 và Lightweight Secondary 3.1 là định hướn
 
 Các mục trên là yêu cầu thiết kế và kiểm chứng cho A3, không phải kết quả đã PASS hoặc lệnh chạy kiểm thử ở lần cập nhật tài liệu này. A3 Plan phải nêu rõ điểm chưa đủ dữ liệu, acceptance boundary và quyền thực hiện cần thiết; không sửa lịch sử để khớp kiến trúc được chọn.
 
+## 11. Model Inventory và Research Advisor Batch 2 · 2026-11-23
+
+### Routing Development đã đối chiếu
+
+| Lane | Provider và binding | Model policy | Trạng thái |
+|---|---|---|---|
+| Agent 1 Companion và Operator | Gemini · operational profile pin `1070931697961` → `GEMINI_API_KEY` | `gemini-3.5-flash-lite` ở cả hai pin. `gemini-3.8-flash` là ứng viên `ADVANCED` của strategy v1. | `loadAiPolicy` xác nhận cả hai mặc định là 3.5 Flash-Lite khi strategy tắt trong AI `.env`. Chưa có readback từ AI process đang phục vụ trong lượt này. |
+| Research Advisor `research-text` | Gemini · manifest `1070931697961` → `GEMINI_API_KEY`, `415316540602` → `GEMINI_API_KEY_2`. LIVE lịch sử dùng `1070931697961`. | Primary `gemini-3.5-flash-lite`, profile `research-gemini-free-v1`. Chưa có Gemini Secondary qualified. `gemini-4-hydrogen` là ứng viên cho Research, chưa có trong policy NexEdu. | CPM resolve theo capability. Hai project có cờ eligible trong manifest; cần đối chiếu entitlement thực tế cho từng project trước LIVE. |
+| Agent 1 Backup | OpenRouter · `nexedu-dev-openrouter` → `OPENROUTER_API_KEY` | `inclusionai/ling-3.2-flash:free` · `antdigital/fp8`. | Route được pin trong quyền vận hành hiện hành với ZDR và $0. Account eligibility chưa được chứng minh mới; giữ các gate và cấu hình vận hành. |
+| Research Advisor Backup | OpenRouter · cùng profile được pin, consent riêng cho `research-text` | `inclusionai/ling-3.2-flash:free` · `antdigital/fp8` | `HOLD`. Backup LIVE tiếp tục tắt. |
+
+AI Studio profile A hiển thị Free Tier và các số liệu sau trong bảng Rate Limit. Hai lần truyền project number qua URL đều chuyển về lựa chọn khác, nên bảng chỉ là quan sát của project đang hiển thị. Chưa đối chiếu được bảng với project number, key ownership, Cloud Billing hoặc quota riêng cho từng project. Hai key cùng project dùng chung quota. CPM pin project theo request và giữ reservation/`SENT/UNKNOWN` sau dispatch. [Google rate limits](https://aistudio.google.com/docs/rate-limits) · [Agent Architecture Standards §10](../NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md#10-quyết-định-po-multi-project-capacity--2026-11-03)
+
+| Model hiển thị | RPM | TPM | RPD |
+|---|---:|---:|---:|
+| Gemini 3.5 Flash Lite | 5 / 15 | 6.69K / 250K | 91 / 500 |
+| Gemini 3.8 Flash | 3 / 5 | 2.75K / 250K | 5 / 20 |
+| Gemini 4 Hydrogen | 3 / 5 | 5.9K / 250K | 5 / 20 |
+
+### Sàng lọc Backup và trạng thái benchmark
+
+- OpenRouter public endpoint metadata ghi giá input/output bằng 0 và khai báo structured outputs/tools cho `particle-ai/particle-1:free` (`particle-ai/us`) và `inclusionai/ling-3.2-flash:free` (`antdigital/fp8`). Cả hai cặp model ID + endpoint vắng trong catalog ZDR công khai ở thời điểm kiểm tra. Particle-1 non-free xuất hiện trong ZDR với giá dương. Query ZDR không tìm thấy endpoint `:free` giá 0 khai báo đồng thời `tools` và `structured_outputs`. Số liệu công khai không xác nhận policy của account/key cụ thể. [Particle-1 endpoints](https://openrouter.ai/api/v1/models/particle-ai/particle-1:free/endpoints) · [Ling endpoints](https://openrouter.ai/api/v1/models/inclusionai/ling-3.2-flash:free/endpoints) · [ZDR catalog](https://openrouter.ai/api/v1/endpoints/zdr) · [OpenRouter Free Tier](https://openrouter.ai/collections/free-models)
+- GroqCloud là ứng viên để đánh giá tiếp. Groq công bố ZDR cho inference sau khi được bật trong Data Controls. Khi chưa opt out, retention vì reliability/abuse có thể đến 30 ngày. Groq công bố strict JSON Schema trên các model như `openai/gpt-oss-20b` và `openai/gpt-oss-120b`. Kết hợp tool use hoặc streaming với Structured Outputs hiện không được endpoint hỗ trợ. Cần chứng minh account ZDR, free eligibility, tương thích từng bước và kết quả benchmark trước khi đề xuất route. [Groq data controls](https://console.groq.com/docs/your-data) · [Groq structured outputs](https://console.groq.com/docs/structured-outputs) · [Groq rate limits](https://console.groq.com/docs/rate-limits)
+- **Batch 2 `HOLD`.** Lượt này có 0 inference, 0 `COUNT_TOKENS`, 0 physical calls do benchmark và 0 USD phát sinh từ benchmark. Latency, thinking/output tokens, provider error rate và model ranking chưa đo. Chưa chọn model OpenRouter hoặc GroqCloud. Cần case matrix gốc, project/route entitlement và finite PO grant với case, actor, data-export rights, thời gian, call/token/USD caps, concurrency, stop conditions và accounting source. `ResearchDemoGrant` chỉ bind một Research request và một follow-up cùng project Gemini 3.5 Flash-Lite, đồng thời từ chối Backup consent. Batch 2 nhiều model và qualification Backup cần enforcement có scope tương ứng. Formal §7 vẫn cần standalone `R03`/`R10`/`R12`, semantic citation review và `n≥20` mẫu matched cho p95. [Phase 3 Execution Report](../../roadmap/NEXEDU-PHASE-3-EXECUTION-REPORT.md)
+
 ## Phụ lục: Kết quả từng request vòng hiệu chỉnh
 
 ```json
@@ -952,3 +977,14 @@ Các mục trên là yêu cầu thiết kế và kiểm chứng cho A3, không p
   }
 ]
 ```
+
+## Cập nhật Kiểm chứng LIVE & Compatibility Gemini 4 Hydrogen / Gemini 3.5 Flash-Lite / OpenRouter HOLD (2026-11-24)
+
+- **Gemini 4 Hydrogen (`gemini-4-hydrogen`):**
+  - Không hỗ trợ `thinkingLevel: 'MINIMAL'` (trả HTTP 400 `MODEL_THINKING_UNSUPPORTED`); đã chuẩn hóa sang `thinkingLevel: 'LOW'` tại `provider-registry.ts` cho `COMPANION`, `PLAN`, `DECIDE`, `SYNTH`.
+  - `usageMetadata.promptTokenCount` khi dùng structured function/schema cao hơn `countTokens` (~881 tokens); đã bổ sung `geminiStructuredInputHeadroom` trong `ai-capability.service.ts` để tránh `OVER_RESERVATION`.
+  - Free Tier RPD (`20 RPD` trên `projects/1070931697961`) khi chạm ngưỡng sẽ tự động pre-dispatch failover sang `gemini-3.5-flash-lite` (`500 RPD`) không tốn lượt gọi mạng.
+- **Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`):**
+  - Chạy ổn định cả `research-text` (`PLAN`, `DECIDE`, `SYNTH`) lẫn `companion-text` (`answer_learning` kèm `researchUseSelection` sau khi bỏ `additionalProperties: false` trong Gemini `functionDeclarations` và chuẩn hóa `citationRefs: []` khi `passages` rỗng).
+  - HTTP 503 từ upstream Google là lỗi tạm thời bên thứ ba; NexEdu xử lý failover/terminalization an toàn (`SYNTHESIS_FALLBACK` / `FAILED`), không retry mù quáng khi `UNKNOWN`.
+- **OpenRouter Backup (`particle-ai/particle-1:free`):** Tiếp tục giữ **HOLD (fail-closed)** do ZDR chưa bật trên tài khoản OpenRouter (`NEXEDU_OPENROUTER_ZDR_APPROVED=false`).

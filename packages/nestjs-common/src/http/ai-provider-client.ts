@@ -51,6 +51,7 @@ const capabilityScopes: Record<AiCapability, string> = {
   'draft-assistance': 'ai:draft-assistance:generate',
   'companion-text': 'ai:companion:use',
   'operator-decision': 'ai:operator:use',
+  'research-text': 'ai:research:use',
 };
 
 function baseUrl(): string {

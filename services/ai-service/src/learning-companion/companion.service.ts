@@ -1,4 +1,5 @@
 import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
+import { OperatorProviderError } from '../agent-core/tools/operator-provider-protocol.js';
 import { developmentSession } from '../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../qualification/browser-live-session.js';
 import { z } from 'zod';
@@ -65,8 +66,15 @@ import {
   selectComposedActionV1Schema,
   selectComposedActionResultV1Schema,
   personalRoadmapCloneProposalViewSchema,
+  researchHandoffV1Schema,
+  researchEvidenceV1Schema,
+  researchResultV1Schema,
+  researchUseSelectionV1Schema,
+  researchUseV1Schema,
   hasValidCompanionAnswerReferences,
 } from '@lms/types';
+import { isResearchEvidenceProviderExportable } from '../learning-research/publisher-manifest.js';
+import { extractResearchSemanticTokens } from '../learning-research/research-validator.js';
 import type {
   CancelCompanionTurnRequest,
   CompanionAnswer,
@@ -85,9 +93,14 @@ import type {
   CompanionRoadmapActionAccepted,
   CompanionTurnAccepted,
   CompanionTurnView,
+  CompanionResearchContextItem,
   CreateCompanionConversationRequest,
   CreateCompanionRoadmapActionRequest,
   AgentCompositionV1,
+  ResearchHandoffV1,
+  ResearchEvidenceV1,
+  ResearchUseV1,
+  ResearchUseSelectionV1,
   SelectComposedActionV1,
   SelectComposedActionResultV1,
   RecoverCompanionRoadmapActionRequest,
@@ -252,6 +265,7 @@ export interface CompanionAnswerGenerator {
   generateCompanionAnswer(input: CompanionGenerationInput, signal: AbortSignal, imagePart?: { mimeType: string; dataBase64: string },
     context?: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number;
       traceId?: string; deadlineAt?: string; phase?: 'INITIAL' | 'INITIAL_ADVANCED'; provider?: 'openrouter';
+      preferredModel?: string;
       backupConsent?: { accepted: true; profileVersion: string; termsVersion: string } }): Promise<CompanionProviderResult>;
   generateReadDecision?(input: CompanionReadDecisionInputV1, signal: AbortSignal,
     context: { actorId: string; conversationId: string; turnId: string; requestId: string; turnRevision: number; generation: 1 | 2 | 3;
@@ -482,6 +496,13 @@ function generalHistoryText(value: unknown): string | undefined {
   return answerText(envelope.answer);
 }
 
+function isResearchHandoffTurn(turn: LearningCompanionTurn): boolean {
+  return Boolean(
+    record(turn.input) && typeof turn.input.researchTaskId === 'string' ||
+    record(turn.result) && record(turn.result.researchHandoff),
+  );
+}
+
 function isAmbiguousFollowUp(value: string): boolean {
   const query = normalizeCompanionQuery(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   return /^(?:(?:and\s+)?(?:what|how)\s+about\s+(?:that|it|this|those|them)|(?:why|how)\s+(?:is|does|do)\s+(?:that|it|this)|(?:con\s+)?(?:no|cai\s+do|dieu\s+do|phan\s+nay|vay|the)|(?:vi\s+sao|tai\s+sao)\s+(?:no|cai\s+do|dieu\s+do))$/u.test(query)
@@ -489,8 +510,15 @@ function isAmbiguousFollowUp(value: string): boolean {
     || /^(?:(?:cho\s+)?(?:them\s+)?(?:mot\s+)?(?:vi\s+du|examples?)|(?:give|show|provide)\s+(?:me\s+)?(?:more|another|one\s+more)\s+(?:vi\s+du|examples?)|(?:more|another|additional)\s+(?:examples?|detail|details))$/iu.test(query);
 }
 
+function isExplicitResearchFollowup(value: string): boolean {
+  const query = normalizeCompanionQuery(value);
+  const mentionsResearch = /\b(?:research|nghien cuu|research result|ket qua nghien cuu|finding|findings|phat hien)\b/u.test(query);
+  const refersBack = /\b(?:above|previous|prior|earlier|before|last|from|based on|according to|theo|tu|dua tren|trong|tren|truoc|vua roi|nay)\b/u.test(query);
+  return mentionsResearch && refersBack;
+}
+
 function isEligibleTopicHistoryTurn(turn: LearningCompanionTurn): boolean {
-  if (!record(turn.input) || record(turn.result) && (turn.result.lineage || turn.result.contextSnapshot || turn.result.contextSummary)
+  if (isResearchHandoffTurn(turn) || !record(turn.input) || record(turn.result) && (turn.result.lineage || turn.result.contextSnapshot || turn.result.contextSummary)
     || turn.input.kind === 'ACTION_HANDOFF' || turn.input.mode === 'PRACTICE' || turn.input.contextRefs
     || turn.input.contextSnapshot || turn.input.lineage || turn.input.imageRefs || !jsonText(turn.input)) return false;
   return record(turn.result) && turn.result.answerPurpose === 'CATALOG_LOOKUP' || Boolean(generalHistoryText(turn.result));
@@ -3182,6 +3210,12 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const answerPurpose = storedResult && record(turn.result)
       && (turn.result.answerPurpose === 'CATALOG_LOOKUP' || turn.result.answerPurpose === 'PERSONAL_ROADMAP_READ')
       ? turn.result.answerPurpose : undefined;
+    const researchUse = payloadAvailable && status === 'COMPLETED' && record(turn.result)
+      ? (() => {
+          const parsedUse = z.array(researchUseV1Schema).max(3).safeParse(turn.result.researchUse);
+          return parsedUse.success && parsedUse.data.length > 0 ? parsedUse.data : undefined;
+        })()
+      : undefined;
     const contextSummary = !privateSummaryUnavailable && record(turn.result) && Array.isArray(turn.result.contextSummary)
       ? (turn.result.contextSummary as CompanionTurnView['contextSummary'])
       : undefined;
@@ -3230,6 +3264,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ...(composition && composition.origin.turnId === turn.id && composition.origin.conversationId === turn.conversationId
         ? { composition: compositionProgress(composition) } : {}),
       ...(compositionRef?.success ? { compositionRef: compositionRef.data } : {}),
+      ...(researchUse ? { researchUse } : {}),
       harness,
       ...(actionRecovery ? { actionRecovery } : {}),
       ...(imageRefs ? { imageRefs } : {})
@@ -5693,6 +5728,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const messages: Array<{ role: 'user' | 'assistant'; text: string }> = [];
     try {
       const projectedTurns = await Promise.all(historyTurns.map(async (turn) => {
+        if (isResearchHandoffTurn(turn)) return undefined;
         if (record(turn.result) && turn.result.lineage) return undefined;
         const privateContextHistory = record(turn.input) && Array.isArray(turn.input.contextRefs)
           && turn.input.contextRefs.some((ref) => record(ref) && ref.kind === 'MY_ROADMAP')
@@ -5740,6 +5776,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     } finally { historyProjection.close(); }
     const eligibleTopicChain: string[] = [];
     for (const turn of [...historyTurns].reverse()) {
+      if (isResearchHandoffTurn(turn)) break;
       if (!isEligibleTopicHistoryTurn(turn)) break;
       const priorQuery = jsonText(turn.input);
       if (priorQuery) eligibleTopicChain.unshift(maskOperatorGoal(priorQuery));
@@ -5808,12 +5845,18 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         });
       }
     }
+    const explicitResearchFollowup = !hasImages && inputObj?.mode !== 'PRACTICE' && !catalogLookup
+      && isExplicitResearchFollowup(text);
+    const resolvedResearch = !hasImages && inputObj?.mode !== 'PRACTICE' && !catalogLookup
+      ? await this.resolvePriorJoinedResearch(actor, lease.conversationId, previous, explicitResearchFollowup, signal)
+      : { contextItems: [], unavailableIgnored: [] };
     if (signal.aborted) throw signal.reason ?? operatorError('STALE_TASK');
     const boundedMessages = messages.slice(-COMPANION_BOUNDS.historyMessages);
     const input = companionGenerationInputSchema.parse({
       approvedProfile: { id: 'companion.default', version: row.conversation.profileVersion }, query: text,
       messages: boundedMessages, passages: bundle.passages, retrievalReason: bundle.retrievalReason,
       ...(actionOptions ? { actionOptions } : {}),
+      ...(resolvedResearch.contextItems.length > 0 ? { researchContext: resolvedResearch.contextItems } : {}),
     });
 
     if (record(row.input) && row.input.mode === 'PRACTICE') {
@@ -5978,6 +6021,41 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         if (claim) {
           await this.processTurn(lease, signal, deadlineAt);
           return;
+        }
+        const retryableModelError =
+          error instanceof OperatorProviderError &&
+          (error.code === 'UNAVAILABLE' || error.code === 'LOCAL_QUOTA_DENIED' || (error.code === 'PROVIDER_TIMEOUT' && failure.definitelyNotSent));
+        const fallbackRemainingMs = Date.parse(deadlineAt) - Date.now() - COMPANION_PROVIDER_RESERVE_MS;
+        let modelFallbackSafe = !resumingAdvanced && retryableModelError && (restartSafe || failure.definitelyNotSent) && fallbackRemainingMs > 2_000;
+        if (modelFallbackSafe && !failure.definitelyNotSent && this.provider.getUsageProjection) {
+          const projection = await this.provider.getUsageProjection(dispatchJournal.requestId).catch(() => undefined);
+          if (projection?.dispatchCertainty === 'UNKNOWN') {
+            modelFallbackSafe = false;
+          }
+        }
+        if (modelFallbackSafe) {
+          const modelFallbackRequestId = deriveFallbackCapabilityRequestId('COMPANION', lease.turnId, 'INITIAL_MODEL_FALLBACK', 1);
+          const fallbackSignal = timeoutSignal(signal, fallbackRemainingMs);
+          try {
+            rawGenerated = await this.provider.generateCompanionAnswer(input, fallbackSignal.signal, imagePart, {
+              actorId: lease.ownerId, conversationId: lease.conversationId, turnId: lease.turnId,
+              requestId: modelFallbackRequestId, turnRevision: row.revision,
+              traceId: actor.traceId, deadlineAt, preferredModel: 'gemini-4-hydrogen',
+            });
+          } catch (fallbackError) {
+            const fallbackFailure = providerFailure(fallbackError);
+            if (fallbackFailure.definitelyNotSent) {
+              await this.finish(lease, 'FAILED', safeProviderFailureReason(fallbackError), 'NOT_SENT', undefined, fallbackFailure.usage ?? failure.usage);
+            } else if (fallbackFailure.usage) {
+              await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'SENT', undefined, fallbackFailure.usage);
+            } else {
+              await this.finish(lease, 'UNKNOWN', record(fallbackError) && fallbackError.code === 'PROVIDER_TIMEOUT'
+                ? 'PROVIDER_TIMEOUT_UNKNOWN' : 'UNKNOWN_OUTCOME', 'UNKNOWN', undefined, fallbackFailure.usage ?? failure.usage);
+            }
+            return;
+          } finally {
+            fallbackSignal.close();
+          }
         } else {
           if (failure.definitelyNotSent) await this.finish(lease, 'FAILED', safeProviderFailureReason(error), 'NOT_SENT', undefined, failure.usage);
           else if (failure.usage) await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'SENT', undefined, failure.usage);
@@ -6083,10 +6161,17 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         text: 'Trong phiên bản hiện tại, Companion hỗ trợ hỏi đáp và tra cứu Skill công khai. Để lập hoặc thay đổi My Roadmap, hãy dùng Agent Operator.',
         evidence: 'GENERAL', citationRefs: [],
       }] });
+      const fallbackUse = this.evaluateResearchUseForAnswer(resolvedResearch, undefined, '', 'ACTION_NOT_CHAT');
       await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, answer, generated.usage, bundle, historyTruncated,
-        undefined, undefined, catalogLookup ? 'CATALOG_LOOKUP' : undefined, undefined, undefined, answerProviderMode);
+        undefined, undefined, catalogLookup ? 'CATALOG_LOOKUP' : undefined, undefined, undefined, answerProviderMode, fallbackUse);
       return;
     }
+    const researchUse = this.evaluateResearchUseForAnswer(
+      resolvedResearch,
+      generated.truncated ? undefined : generated.researchUseSelection,
+      generated.answer.blocks.map((block) => block.text).join('\n'),
+      generated.truncated ? 'PROVIDER_CONTEXT_TRUNCATED' : undefined,
+    );
     const actionDecision = parsedActionDecision.data;
     if (this.config.mode === 'GEMINI' && hasGroundedContent(generated.answer) && bundle.passages.length === 0) {
       await this.finish(lease, 'FAILED', 'PROVIDER_RESPONSE_INVALID', 'SENT', undefined, generated.usage);
@@ -6103,7 +6188,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (hasGroundedContent(generated.answer) && projected.groundingStatus === 'SOURCE_UNAVAILABLE') throw operatorError('SOURCE_UNAVAILABLE', 503);
       const answer = companionDraftAnswerSchema.parse({ ...generated.answer, actionDecision });
       await this.finish(lease, 'COMPLETED', undefined, generated.dispatch.state, answer, generated.usage, bundle,
-        historyTruncated || generated.truncated === true, undefined, finalContextSummary, undefined, undefined, undefined, answerProviderMode);
+        historyTruncated || generated.truncated === true, undefined, finalContextSummary, undefined, undefined, undefined, answerProviderMode, researchUse);
     } catch {
       await this.finish(lease, 'FAILED', 'SOURCE_UNAVAILABLE', generated.dispatch.state, undefined, generated.usage);
     } finally {
@@ -6453,12 +6538,248 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  private async resolvePriorJoinedResearch(
+    actor: TaskActor,
+    conversationId: string,
+    previousTurns: readonly LearningCompanionTurn[],
+    includeContext: boolean,
+    signal: AbortSignal,
+  ): Promise<{ contextItems: CompanionResearchContextItem[]; unavailableIgnored: ResearchUseV1[] }> {
+    const handoffs: ResearchHandoffV1[] = [];
+    const seenChildIds = new Set<string>();
+    for (const turn of previousTurns) {
+      if (!record(turn.result) || !record(turn.result.researchHandoff)) continue;
+      const parsed = researchHandoffV1Schema.safeParse(turn.result.researchHandoff);
+      if (!parsed.success || !record(turn.input) || turn.input.researchTaskId !== parsed.data.childTaskId
+        || turn.requestId !== parsed.data.parentRequestId || seenChildIds.has(parsed.data.childTaskId)) continue;
+      seenChildIds.add(parsed.data.childTaskId);
+      handoffs.push(parsed.data);
+      if (handoffs.length >= 3) break;
+    }
+    if (handoffs.length === 0) {
+      return { contextItems: [], unavailableIgnored: [] };
+    }
+    if (!includeContext) {
+      return {
+        contextItems: [],
+        unavailableIgnored: handoffs.map((handoff) => researchUseV1Schema.parse({
+          version: 1,
+          childTaskId: handoff.childTaskId,
+          resultHash: handoff.resultHash,
+          workflowEpoch: handoff.workflowEpoch,
+          disposition: 'IGNORED',
+          usedFindingIds: [],
+          decisionEffect: 'NONE',
+          ignoredReason: 'NOT_EXPLICITLY_REQUESTED',
+        })),
+      };
+    }
+    const researchModel = this.prisma.researchTask;
+    const rows = typeof researchModel?.findMany === 'function'
+      ? await researchModel.findMany({
+          where: {
+            id: { in: handoffs.map((h) => h.childTaskId) },
+            ownerId: actor.userId,
+            conversationId,
+            handoffStatus: 'JOINED',
+            status: { in: ['COMPLETED', 'PARTIAL'] },
+            workingExpiresAt: { gt: new Date() },
+          },
+          select: {
+            id: true,
+            ownerId: true,
+            conversationId: true,
+            status: true,
+            handoffStatus: true,
+            workflowEpoch: true,
+            resultHash: true,
+            evidence: true,
+            result: true,
+            workingExpiresAt: true,
+          },
+        })
+      : [];
+    const rowById = new Map(rows.map((r) => [r.id, r]));
+    const contextItems: CompanionResearchContextItem[] = [];
+    const unavailableIgnored: ResearchUseV1[] = [];
+    const now = new Date();
+
+    for (const handoff of handoffs) {
+      const task = rowById.get(handoff.childTaskId);
+      const parsedRes = task ? researchResultV1Schema.safeParse(task.result) : { success: false as const };
+      const parsedEvidence = task && Array.isArray(task.evidence)
+        ? z.array(researchEvidenceV1Schema).safeParse(task.evidence)
+        : { success: false as const };
+      const computedHash = task && parsedRes.success ? serviceBodyHash(task.result) : undefined;
+      const valid =
+        Boolean(task) &&
+        task!.ownerId === actor.userId &&
+        task!.conversationId === conversationId &&
+        task!.handoffStatus === 'JOINED' &&
+        (task!.status === 'COMPLETED' || task!.status === 'PARTIAL') &&
+        task!.workingExpiresAt instanceof Date &&
+        task!.workingExpiresAt > now &&
+        task!.workflowEpoch === handoff.workflowEpoch &&
+        task!.resultHash === handoff.resultHash &&
+        computedHash === handoff.resultHash &&
+        parsedRes.success &&
+        parsedEvidence.success;
+
+      if (!valid || !parsedRes.success || !parsedEvidence.success) {
+        unavailableIgnored.push(
+          researchUseV1Schema.parse({
+            version: 1,
+            childTaskId: handoff.childTaskId,
+            resultHash: handoff.resultHash,
+            workflowEpoch: handoff.workflowEpoch,
+            disposition: 'IGNORED',
+            usedFindingIds: [],
+            decisionEffect: 'NONE',
+            ignoredReason: 'RESEARCH_UNAVAILABLE_OR_STALE',
+          }),
+        );
+        continue;
+      }
+
+      const allowedFindingIds = new Set(handoff.usedFindingIds);
+      const sourcesById = new Map(parsedRes.data.sources.map((source) => [source.evidenceId, source]));
+      const evidenceById = new Map(parsedEvidence.data.map((item) => [item.evidenceId, item]));
+      const acceptedEvidenceIds = new Set(handoff.acceptedEvidenceIds);
+      const canonicalSourcesMatch = handoff.acceptedEvidenceIds.length === sourcesById.size
+        && handoff.acceptedEvidenceIds.every((evidenceId) => {
+          const source = sourcesById.get(evidenceId);
+          const evidence = evidenceById.get(evidenceId);
+          return Boolean(source && evidence && source.publisherKey === evidence.publisherKey && source.title === evidence.title
+            && source.url === evidence.normalizedUrl && source.entityId === evidence.entityId && source.rightsRef === evidence.rightsRef
+            && isResearchEvidenceProviderExportable(evidence));
+        });
+      let currentCatalog: RoadmapCatalogSnapshot | undefined;
+      if (canonicalSourcesMatch && [...acceptedEvidenceIds].some((evidenceId) => evidenceById.get(evidenceId)?.sourceKind === 'NEXEDU_PUBLIC')) {
+        try {
+          currentCatalog = await getPublicRoadmapCatalog(signal, { fresh: true });
+        } catch {
+          currentCatalog = undefined;
+        }
+      }
+      const catalogOwnershipMatches = [...acceptedEvidenceIds].every((evidenceId) => {
+        const item = evidenceById.get(evidenceId);
+        if (item?.sourceKind !== 'NEXEDU_PUBLIC') return true;
+        const slug = item.normalizedUrl?.match(/^\/roadmaps\/([a-z0-9]+(?:-[a-z0-9]+)*)$/iu)?.[1];
+        const roadmap = currentCatalog?.dataset.roadmaps.find((candidate) => candidate.id === item.entityId);
+        return Boolean(slug && roadmap && roadmap.slug === slug
+          && (roadmap.status === 'SUPPORTED' || roadmap.status === 'PREVIEW'));
+      });
+      if (!canonicalSourcesMatch || !catalogOwnershipMatches || acceptedEvidenceIds.size === 0) {
+        unavailableIgnored.push(researchUseV1Schema.parse({
+          version: 1,
+          childTaskId: handoff.childTaskId,
+          resultHash: handoff.resultHash,
+          workflowEpoch: handoff.workflowEpoch,
+          disposition: 'IGNORED',
+          usedFindingIds: [],
+          decisionEffect: 'NONE',
+          ignoredReason: 'RESEARCH_SOURCE_NOT_EXPORTABLE',
+        }));
+        continue;
+      }
+
+      const findings = parsedRes.data.findings
+        .filter((f) => (f.status === 'SUPPORTED' || f.status === 'CONFLICTING') && allowedFindingIds.has(f.findingId)
+          && f.evidenceIds.length > 0 && f.evidenceIds.every((evidenceId) => acceptedEvidenceIds.has(evidenceId)))
+        .slice(0, 8)
+        .map((f) => ({
+          findingId: f.findingId,
+          claim: f.claim.slice(0, 600),
+          status: f.status as 'SUPPORTED' | 'CONFLICTING',
+          scopeOrVersion: f.scopeOrVersion.slice(0, 200),
+        }));
+      const bp = parsedRes.data.blueprint;
+      const supportedStack = bp?.stackRecommendations.filter((item) => item.evidenceIds.length > 0
+        && item.evidenceIds.every((evidenceId) => acceptedEvidenceIds.has(evidenceId))) ?? [];
+      const blueprintSummary = bp
+        ? [
+            `Pattern: ${bp.architectureOverview.patternName}`,
+            ...supportedStack.slice(0, 3).map((s) => `${s.layer}: ${s.recommendedChoice} (${s.tradeoffs})`),
+            ...(bp.mvpRoadmap?.inScopeMvp.length ? [`MVP: ${bp.mvpRoadmap.inScopeMvp.slice(0, 4).join('; ')}`] : []),
+            ...(bp.mvpRoadmap?.deferredPostMvp.length ? [`Deferred: ${bp.mvpRoadmap.deferredPostMvp.slice(0, 4).join('; ')}`] : []),
+          ]
+            .join(' | ')
+            .slice(0, 1_500)
+        : undefined;
+
+      contextItems.push({
+        childTaskId: handoff.childTaskId,
+        resultHash: handoff.resultHash,
+        workflowEpoch: handoff.workflowEpoch,
+        disposition: handoff.disposition,
+        summary: parsedRes.data.summary.slice(0, 1_500),
+        findings,
+        ...(blueprintSummary ? { blueprintSummary } : {}),
+      });
+    }
+
+    return { contextItems, unavailableIgnored };
+  }
+
+  private evaluateResearchUseForAnswer(
+    resolved: { contextItems: CompanionResearchContextItem[]; unavailableIgnored: ResearchUseV1[] },
+    selection?: ResearchUseSelectionV1,
+    answerText = '',
+    forcedIgnoredReason?: string,
+  ): ResearchUseV1[] | undefined {
+    if (resolved.contextItems.length === 0 && resolved.unavailableIgnored.length === 0) {
+      return undefined;
+    }
+    const out: ResearchUseV1[] = [];
+    for (const item of resolved.contextItems) {
+      const parsedSelection = forcedIgnoredReason ? { success: false as const }
+        : researchUseSelectionV1Schema.safeParse(selection);
+      const selectionMatches = parsedSelection.success
+        && parsedSelection.data.childTaskId === item.childTaskId
+        && parsedSelection.data.resultHash === item.resultHash;
+      const allowedFindingIds = new Set(item.findings.map((finding) => finding.findingId));
+      const answerTokens = extractResearchSemanticTokens(answerText);
+      const usedFindingIds = selectionMatches
+        ? [...new Set(parsedSelection.data.usedFindingIds.filter((findingId) => {
+            if (!allowedFindingIds.has(findingId)) return false;
+            const finding = item.findings.find((candidate) => candidate.findingId === findingId);
+            if (!finding) return false;
+            const findingTokens = extractResearchSemanticTokens(`${finding.claim} ${finding.scopeOrVersion}`);
+            const overlap = [...findingTokens].filter((token) => answerTokens.has(token)).length;
+            return findingTokens.size > 0 && overlap >= Math.min(2, findingTokens.size);
+          }))].slice(0, 8)
+        : [];
+      const decisionEffect = usedFindingIds.length > 0 && selectionMatches ? parsedSelection.data.decisionEffect : 'NONE';
+      out.push(
+        researchUseV1Schema.parse({
+          version: 1,
+          childTaskId: item.childTaskId,
+          resultHash: item.resultHash,
+          workflowEpoch: item.workflowEpoch,
+          disposition: usedFindingIds.length > 0 ? 'USED' : 'IGNORED',
+          usedFindingIds,
+          decisionEffect,
+          ...(usedFindingIds.length === 0
+            ? { ignoredReason: forcedIgnoredReason ?? (selectionMatches && parsedSelection.data.usedFindingIds.length > 0
+              ? 'ANSWER_NOT_SUPPORTED_BY_FINDING'
+              : 'NOT_SELECTED_BY_AGENT') }
+            : {}),
+        }),
+      );
+    }
+    for (const ignored of resolved.unavailableIgnored) {
+      if (out.length < 3) out.push(ignored);
+    }
+    return out;
+  }
+
   private async finish(lease: CompanionLease, status: CompanionTurnView['status'], reason: string | undefined,
     dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN', answer?: CompanionDraftAnswer, usage?: OperatorUsage,
     knowledgeBundle?: CompanionKnowledgeBundle, truncated = false, practice?: CompanionPracticeResult,
     contextSummary?: Array<{ ref: CompanionContextRef; title: string; providerDisposition: CompanionProviderDisposition }>,
     answerPurpose?: CompanionTurnView['answerPurpose'],
-    pendingIntent?: CompanionPendingIntent, readState?: CompanionReadStoredState, answerProviderMode?: string) {
+    pendingIntent?: CompanionPendingIntent, readState?: CompanionReadStoredState, answerProviderMode?: string,
+    researchUse?: ResearchUseV1[]) {
     const current = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { usageJournal: true, result: true } });
     let journal = parseBudgetJournal(current?.usageJournal);
     let projection: Awaited<ReturnType<NonNullable<CompanionAnswerGenerator['getUsageProjection']>>> | undefined;
@@ -6607,7 +6928,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
             ...(readState?.readView ? { readView: readState.readView } : {}), ...(readState ? { readState } : {}),
             ...(readState?.modelNarrative ? { modelNarrative: readState.modelNarrative } : {}),
             ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}),
-            ...(pendingIntent ? { pendingIntent } : {}), ...(composition ? { composition } : {}) })
+            ...(pendingIntent ? { pendingIntent } : {}), ...(composition ? { composition } : {}),
+            ...(researchUse?.length ? { researchUse } : {}) })
             : composition ? operatorJson({ composition }) : Prisma.DbNull
         : preserveReadCheckpoint
         ? (readCheckpoint ? operatorJson({ readCheckpoint }) : Prisma.DbNull)
@@ -6616,7 +6938,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
             ...(readState?.readView ? { readView: readState.readView } : {}), ...(readState ? { readState } : {}),
             ...(readState?.modelNarrative ? { modelNarrative: readState.modelNarrative } : {}),
             ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}),
-            ...(pendingIntent ? { pendingIntent } : {}), ...(composition ? { composition } : {}) })
+            ...(pendingIntent ? { pendingIntent } : {}), ...(composition ? { composition } : {}),
+            ...(researchUse?.length ? { researchUse } : {}) })
             : composition ? operatorJson({ composition }) : Prisma.DbNull;
       const updated = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: lease.writerGeneration,
         leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {

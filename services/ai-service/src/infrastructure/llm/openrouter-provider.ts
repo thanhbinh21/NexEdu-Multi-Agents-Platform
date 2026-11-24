@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { AI_REQUEST_MAX_BYTES, companionDraftAnswerSchema, companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, type AiCapabilityRequest } from '@lms/types';
+import { AI_REQUEST_MAX_BYTES, companionDraftAnswerSchema, companionGenerationInputSchema, companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, researchDecisionV1Schema, researchPlanV1Schema, researchPlanV2Schema, researchResultV1Schema, researchUseSelectionV1Schema, type AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import type { ProviderProfile } from '../../agent-core/policies/ai-policy.js';
 import { normalizeCompanionReadProviderAnswer, parseOperatorProviderCall,
   projectCompanionReadProviderDeclarations, projectOperatorProviderDeclarations, unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
 import { normalizeOptionalFields } from '../../agent-core/tools/operator-provider-protocol.js';
-import { AiProviderInputError, AiProviderRegistry, cleanCompanionAnswerText, type ExtractedProviderResult, type PreparedProviderRequest } from './provider-registry.js';
+import { AiProviderInputError, AiProviderRegistry, cleanCompanionAnswerText, normalizeResearchDecisionProviderOutput,
+  normalizeResearchPlanV2ProviderOutput, normalizeResearchSynthesisProviderOutput, type ExtractedProviderResult,
+  type PreparedProviderRequest } from './provider-registry.js';
 import { BoundedHttpError, fetchBounded } from '@lms/nestjs-common';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -94,6 +96,46 @@ function declarationsFrom(payload: RecordValue): RecordValue[] {
   return tools.flatMap((tool) => isRecord(tool) && Array.isArray(tool.functionDeclarations)
     ? tool.functionDeclarations.filter(isRecord) : []);
 }
+function toOpenRouterStrictJsonSchema(node: unknown): unknown {
+  if (!isRecord(node)) return node;
+  const rawType = typeof node.type === 'string' ? node.type.toLowerCase() : undefined;
+  const out: RecordValue = { ...node };
+  if (Array.isArray(node.anyOf)) out.anyOf = node.anyOf.map(toOpenRouterStrictJsonSchema);
+  if (rawType) out.type = rawType;
+  if (rawType === 'array' && node.items !== undefined) {
+    out.items = toOpenRouterStrictJsonSchema(node.items);
+  }
+  if (rawType === 'object' && isRecord(node.properties)) {
+    const reqSet = new Set(Array.isArray(node.required) ? node.required.filter((r): r is string => typeof r === 'string') : []);
+    const nextProps: RecordValue = {};
+    const allKeys: string[] = [];
+    for (const [k, v] of Object.entries(node.properties)) {
+      allKeys.push(k);
+      const converted = toOpenRouterStrictJsonSchema(v);
+      if (!reqSet.has(k) && isRecord(converted) && typeof converted.type === 'string') {
+        nextProps[k] = { ...converted, type: [converted.type, 'null'] };
+      } else {
+        nextProps[k] = converted;
+      }
+    }
+    out.properties = nextProps;
+    out.required = allKeys;
+    out.additionalProperties = false;
+  }
+  return out;
+}
+
+function stripNullFields(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripNullFields);
+  if (!isRecord(value)) return value;
+  const out: RecordValue = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v === null) continue;
+    out[k] = stripNullFields(v);
+  }
+  return out;
+}
+
 function toOpenRouterRequest(payload: RecordValue, profile: ProviderProfile, maxOutputTokens: number): RecordValue {
   const system = isRecord(payload.systemInstruction) && Array.isArray(payload.systemInstruction.parts)
     ? payload.systemInstruction.parts.flatMap((part) => isRecord(part) && typeof part.text === 'string' ? [part.text] : []).join('') : '';
@@ -116,7 +158,7 @@ function toOpenRouterRequest(payload: RecordValue, profile: ProviderProfile, max
   if (isRecord(generationConfig.responseFormat) && isRecord(generationConfig.responseFormat.text)
     && isRecord(generationConfig.responseFormat.text.schema)) {
     body.response_format = { type: 'json_schema', json_schema: { name: 'nexedu_response', strict: true,
-      schema: generationConfig.responseFormat.text.schema } };
+      schema: toOpenRouterStrictJsonSchema(generationConfig.responseFormat.text.schema) } };
   }
   if (!profile.endpointTag || profile.endpoint !== OPENROUTER_URL || !profile.model || !profile.apiKey
     || !profile.accountAlias || Buffer.byteLength(json(body), 'utf8') > AI_REQUEST_MAX_BYTES) throw new AiProviderInputError('POLICY_DENIED');
@@ -182,9 +224,45 @@ export class OpenRouterProviderAdapter {
     if (!message) throw malformed('INVALID_ENVELOPE');
     if (choice.finish_reason === 'length') throw malformed('FINISH_LENGTH');
     if (message.refusal) throw malformed('REFUSAL');
-    if (prepared.kind === 'TEXT') {
+    if (
+      prepared.kind === 'TEXT' ||
+      prepared.kind === 'RESEARCH_PLAN' ||
+      prepared.kind === 'RESEARCH_PLAN_V2' ||
+      prepared.kind === 'RESEARCH_DECIDE' ||
+      prepared.kind === 'RESEARCH_SYNTH'
+    ) {
       if (typeof message.content !== 'string' || !message.content.trim() || Array.isArray(message.tool_calls)) {
         throw malformed('INVALID_TEXT_RESPONSE');
+      }
+      if (prepared.kind === 'RESEARCH_PLAN') {
+        let parsedJson: unknown;
+        try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch { throw malformed('RESEARCH_PLAN_JSON_INVALID'); }
+        const plan = researchPlanV1Schema.safeParse(parsedJson);
+        if (!plan.success) throw malformed('RESEARCH_PLAN_SCHEMA_INVALID');
+        return { result: { plan: plan.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
+      }
+      if (prepared.kind === 'RESEARCH_PLAN_V2') {
+        let parsedJson: unknown;
+        try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch { throw malformed('RESEARCH_PLAN_V2_JSON_INVALID'); }
+        const plan = researchPlanV2Schema.safeParse(normalizeResearchPlanV2ProviderOutput(parsedJson));
+        if (!plan.success) throw malformed('RESEARCH_PLAN_V2_SCHEMA_INVALID');
+        return { result: { plan: plan.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
+      }
+      if (prepared.kind === 'RESEARCH_DECIDE') {
+        let parsedJson: unknown;
+        try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch { throw malformed('RESEARCH_DECIDE_JSON_INVALID'); }
+        const decision = researchDecisionV1Schema.safeParse(normalizeResearchDecisionProviderOutput(parsedJson));
+        if (!decision.success) throw malformed('RESEARCH_DECIDE_SCHEMA_INVALID');
+        return { result: { decision: decision.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
+      }
+      if (prepared.kind === 'RESEARCH_SYNTH') {
+        let parsedJson: unknown;
+        try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch { throw malformed('RESEARCH_SYNTH_JSON_INVALID'); }
+        const evidencePacket = isRecord(request.input) && Array.isArray(request.input.evidencePacket)
+          ? request.input.evidencePacket : [];
+        const synth = researchResultV1Schema.safeParse(normalizeResearchSynthesisProviderOutput(parsedJson, evidencePacket));
+        if (!synth.success) throw malformed('RESEARCH_SYNTH_SCHEMA_INVALID');
+        return { result: { result: synth.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
       }
       return { result: { text: message.content, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
     }
@@ -238,27 +316,66 @@ export class OpenRouterProviderAdapter {
         ...(responseId ? { providerRequestId: responseId } : {}) }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
     }
     if (prepared.kind === 'COMPANION') {
-      if (fn.name !== 'answer_learning' || Object.keys(args).some((key) => !['blocks', 'groundingStatus'].includes(key))) {
+      if (fn.name !== 'answer_learning' || Object.keys(args).some((key) => !['blocks', 'groundingStatus', 'researchUseSelection'].includes(key))) {
         throw malformed('UNEXPECTED_TOOL_OR_KEYS');
       }
-      const cleanedArgs = cleanCompanionAnswerText(args) as Record<string, unknown>;
+      const companionInput = companionGenerationInputSchema.safeParse(request.input);
+      if (!companionInput.success) throw new AiProviderInputError('POLICY_DENIED');
+      const proposedSelection = researchUseSelectionV1Schema.safeParse(args.researchUseSelection);
+      const cleanedArgs = { ...(cleanCompanionAnswerText(args) as Record<string, unknown>) };
+      delete cleanedArgs.researchUseSelection;
+      const validPassageRefs = new Set(companionInput.data.passages.map((p) => p.refId));
+      const researchFindingIds = new Set(
+        companionInput.data.researchContext?.flatMap((item) => item.findings.map((finding) => finding.findingId)) ?? [],
+      );
+      const rawBlocks = Array.isArray(cleanedArgs.blocks) ? cleanedArgs.blocks.filter(isRecord) : [];
+      const rawGroundedBlocks = rawBlocks.filter((block): block is Record<string, unknown> => block.evidence === 'GROUNDED');
+      const canGround = rawGroundedBlocks.length > 0 && companionInput.data.passages.length > 0;
+      const leakedResearchFindingIds = !canGround && rawGroundedBlocks.length > 0 && rawGroundedBlocks.every((block) =>
+        Array.isArray(block.citationRefs) && block.citationRefs.length > 0
+          && block.citationRefs.every((ref: unknown) => typeof ref === 'string' && researchFindingIds.has(ref)));
+      const effectiveGroundingStatus = leakedResearchFindingIds && cleanedArgs.groundingStatus === 'GROUNDED'
+        ? 'GENERAL'
+        : cleanedArgs.groundingStatus;
       const normalizedBlocks = Array.isArray(cleanedArgs.blocks)
-        ? cleanedArgs.blocks.map((block) => isRecord(block)
-          ? {
-              ...block,
-              citationRefs: block.evidence === 'GENERAL'
-                ? []
-                : Array.isArray(block.citationRefs) ? block.citationRefs : [],
+        ? cleanedArgs.blocks.map((block) => {
+            if (!isRecord(block)) return block;
+            if (block.evidence === 'GROUNDED' && canGround) {
+              const citations = Array.isArray(block.citationRefs)
+                ? block.citationRefs.filter((ref): ref is string => typeof ref === 'string' && validPassageRefs.has(ref))
+                : [];
+              if (citations.length > 0) return { ...block, citationRefs: citations };
+              return { ...block, evidence: 'GENERAL', citationRefs: [] };
             }
-          : block)
+            if (leakedResearchFindingIds || block.evidence === 'GENERAL') {
+              return { ...block, evidence: 'GENERAL', citationRefs: [] };
+            }
+            return {
+              ...block,
+              citationRefs: Array.isArray(block.citationRefs) ? block.citationRefs : [],
+            };
+          })
         : cleanedArgs.blocks;
-      const parsedCompanion = companionDraftAnswerSchema.safeParse({ ...cleanedArgs, blocks: normalizedBlocks });
+      const hasActualGroundedBlock = Array.isArray(normalizedBlocks) && normalizedBlocks.some((b) => isRecord(b) && b.evidence === 'GROUNDED');
+      const finalGroundingStatus = hasActualGroundedBlock
+        ? 'GROUNDED'
+        : (effectiveGroundingStatus === 'GROUNDED' ? 'GENERAL' : effectiveGroundingStatus);
+      const parsedCompanion = companionDraftAnswerSchema.safeParse({
+        ...cleanedArgs,
+        groundingStatus: finalGroundingStatus,
+        blocks: normalizedBlocks,
+      });
       if (!parsedCompanion.success) {
         const issueSummary = parsedCompanion.error.issues.slice(0, 3)
           .map((issue) => `${issue.path.join('.') || 'root'}:${issue.code}`).join(',');
         throw malformed(`COMPANION_SCHEMA_INVALID(${issueSummary})`);
       }
-      return { result: { functionCall: { name: fn.name, args: parsedCompanion.data }, usage, model: profile.model,
+      const researchUseSelection = companionInput.data.researchContext?.length && proposedSelection.success
+        ? proposedSelection.data : undefined;
+      return { result: { functionCall: { name: fn.name, args: {
+        ...parsedCompanion.data,
+        ...(researchUseSelection ? { researchUseSelection } : {}),
+      } }, usage, model: profile.model,
         rawResponseHash: responseHash, ...(prepared.truncated ? { truncated: true } : {}) }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
     }
     throw new AiProviderInputError();

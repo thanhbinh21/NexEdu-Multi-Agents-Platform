@@ -233,4 +233,77 @@ describe('OpenRouter provider adapter', () => {
       }]));
     expect((generalWithRef.result as any).functionCall.args.blocks[0].citationRefs).toEqual([]);
   });
+
+  it('preserves a structured ResearchUse proposal only for a supplied researchContext', () => {
+    const childTaskId = '44444444-4444-4444-8444-444444444444';
+    const resultHash = 'c'.repeat(64);
+    const selection = { childTaskId, resultHash, usedFindingIds: ['f-pg16'], decisionEffect: 'DECISION' };
+    const companionReq: any = {
+      ...request,
+      purpose: 'companion-text',
+      inputSchema: 'companion.generation.v1',
+      dataPolicy: 'GENERAL',
+      input: {
+        approvedProfile: { id: 'companion.default', version: 'profile-v1' }, query: 'Use the prior research result',
+        messages: [], passages: [], retrievalReason: 'NO_MATCH',
+        researchContext: [{ childTaskId, resultHash, workflowEpoch: 1, disposition: 'ANSWER',
+          summary: 'PostgreSQL WAL replication result.',
+          findings: [{ findingId: 'f-pg16', claim: 'wal_level=logical supports PostgreSQL 16 replication.',
+            status: 'SUPPORTED', scopeOrVersion: 'PostgreSQL 16' }] }],
+      },
+    };
+    const preparedCompanion = adapter.prepare(companionReq, { ...profile, capability: 'companion-text', requiredScope: 'ai:companion:use' });
+    const extracted = adapter.extract(companionReq, { ...profile, capability: 'companion-text', requiredScope: 'ai:companion:use' },
+      preparedCompanion, completion([{
+        id: 'call-1', type: 'function', function: { name: 'answer_learning', arguments: JSON.stringify({
+          groundingStatus: 'GENERAL', blocks: [{ text: 'Use wal_level=logical.', evidence: 'GENERAL', citationRefs: [] }],
+          researchUseSelection: selection,
+        }) },
+      }]));
+    expect((extracted.result as any).functionCall.args.researchUseSelection).toEqual(selection);
+
+    const withoutContext = { ...companionReq, input: { ...companionReq.input, researchContext: undefined } };
+    const preparedWithoutContext = adapter.prepare(withoutContext, { ...profile, capability: 'companion-text', requiredScope: 'ai:companion:use' });
+    const ignored = adapter.extract(withoutContext, { ...profile, capability: 'companion-text', requiredScope: 'ai:companion:use' },
+      preparedWithoutContext, completion([{
+        id: 'call-1', type: 'function', function: { name: 'answer_learning', arguments: JSON.stringify({
+          groundingStatus: 'GENERAL', blocks: [{ text: 'Use wal_level=logical.', evidence: 'GENERAL', citationRefs: [] }],
+          researchUseSelection: selection,
+        }) },
+      }]));
+    expect((ignored.result as any).functionCall.args).not.toHaveProperty('researchUseSelection');
+  });
+
+  it('safely demotes leakedResearchFindingIds in OpenRouter COMPANION extraction to GENERAL without failing', () => {
+    const childTaskId = '44444444-4444-4444-8444-444444444444';
+    const resultHash = 'c'.repeat(64);
+    const selection = { childTaskId, resultHash, usedFindingIds: ['f-pg16'], decisionEffect: 'DECISION' };
+    const companionReq: any = {
+      ...request,
+      purpose: 'companion-text',
+      inputSchema: 'companion.generation.v1',
+      dataPolicy: 'GENERAL',
+      input: {
+        approvedProfile: { id: 'companion.default', version: 'profile-v1' }, query: 'Use the prior research result',
+        messages: [], passages: [], retrievalReason: 'NO_MATCH',
+        researchContext: [{ childTaskId, resultHash, workflowEpoch: 1, disposition: 'ANSWER',
+          summary: 'PostgreSQL WAL replication result.',
+          findings: [{ findingId: 'f-pg16', claim: 'wal_level=logical supports PostgreSQL 16 replication.',
+            status: 'SUPPORTED', scopeOrVersion: 'PostgreSQL 16' }] }],
+      },
+    };
+    const preparedCompanion = adapter.prepare(companionReq, { ...profile, capability: 'companion-text', requiredScope: 'ai:companion:use' });
+    const extracted = adapter.extract(companionReq, { ...profile, capability: 'companion-text', requiredScope: 'ai:companion:use' },
+      preparedCompanion, completion([{
+        id: 'call-1', type: 'function', function: { name: 'answer_learning', arguments: JSON.stringify({
+          groundingStatus: 'GROUNDED',
+          blocks: [{ text: 'Use wal_level=logical.', evidence: 'GROUNDED', citationRefs: ['f-pg16'] }],
+          researchUseSelection: selection,
+        }) },
+      }]));
+    const args = (extracted.result as any).functionCall.args;
+    expect(args.groundingStatus).toBe('GENERAL');
+    expect(args.blocks[0]).toEqual({ text: 'Use wal_level=logical.', evidence: 'GENERAL', citationRefs: [] });
+    expect(args.researchUseSelection).toEqual(selection);
+  });
 });

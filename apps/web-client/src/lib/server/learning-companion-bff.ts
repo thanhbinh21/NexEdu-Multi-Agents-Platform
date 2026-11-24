@@ -8,8 +8,15 @@ import {
   companionRoadmapActionRequestSchema,
   initCompanionAttachmentRequestSchema,
   completeCompanionAttachmentRequestSchema,
+  startResearchInputV1Schema,
+  researchCancelInputV1Schema,
 } from '@lms/types';
-import { callApi, fetchAuthenticatedCompanionAttachment, uploadAuthenticatedCompanionAttachment } from '@/lib/server/api-client';
+import {
+  callApi,
+  fetchAuthenticatedCompanionAttachment,
+  fetchAuthenticatedResearchReportPdf,
+  uploadAuthenticatedCompanionAttachment,
+} from '@/lib/server/api-client';
 import { parseOperatorBody } from './learning-operator-bff';
 
 const headers = { 'Cache-Control': 'no-store, private', Vary: 'Cookie, Origin' };
@@ -73,6 +80,61 @@ export async function companionRevealPractice(request: NextRequest, conversation
   const parsed = await parseOperatorBody(request, revealCompanionPracticeRequestSchema);
   if ('response' in parsed) return parsed.response;
   return proxy(request, `${prefix}/conversations/${conversationId}/practice/${turnId}/reveal`, 'POST', parsed.data);
+}
+
+export async function companionResearchCapabilities(request: NextRequest) {
+  if (Array.from(request.nextUrl.searchParams.keys()).length > 0) return invalid();
+  return proxy(request, `${prefix}/research/capabilities`, 'GET');
+}
+
+export async function companionResearchList(request: NextRequest, conversationId: string) {
+  if (!uuid.safeParse(conversationId).success) return invalid();
+  const cursor = request.nextUrl.searchParams.get('cursor');
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return proxy(request, `${prefix}/conversations/${conversationId}/research${query}`, 'GET');
+}
+
+export async function companionResearchStart(request: NextRequest, conversationId: string) {
+  if (!uuid.safeParse(conversationId).success) return invalid();
+  const parsed = await parseOperatorBody(request, startResearchInputV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/conversations/${conversationId}/research`, 'POST', parsed.data);
+}
+
+export async function companionResearchDetail(request: NextRequest, conversationId: string, researchTaskId: string) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(researchTaskId).success) return invalid();
+  return proxy(request, `${prefix}/conversations/${conversationId}/research/${researchTaskId}`, 'GET');
+}
+
+export async function companionResearchCancel(request: NextRequest, conversationId: string, researchTaskId: string) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(researchTaskId).success) return invalid();
+  const parsed = await parseOperatorBody(request, researchCancelInputV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/conversations/${conversationId}/research/${researchTaskId}/cancel`, 'POST', parsed.data);
+}
+
+export async function companionResearchReportPdf(request: NextRequest, conversationId: string, researchTaskId: string) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(researchTaskId).success) return invalid();
+  const response = await fetchAuthenticatedResearchReportPdf(
+    conversationId,
+    researchTaskId,
+    request.signal,
+    request.headers.get('x-expected-user-id') ?? undefined,
+  );
+  const responseHeaders = new Headers({
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    Vary: 'Cookie, Origin',
+  });
+  const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+  if (contentType && ['application/pdf', 'application/json'].includes(contentType)) {
+    responseHeaders.set('Content-Type', contentType);
+  }
+  const disposition = response.headers.get('content-disposition');
+  if (disposition && contentType === 'application/pdf') {
+    responseHeaders.set('Content-Disposition', disposition);
+  }
+  return new Response(response.body, { status: response.status, headers: responseHeaders });
 }
 
 export async function companionAttachment(

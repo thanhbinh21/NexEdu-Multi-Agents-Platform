@@ -1,0 +1,283 @@
+import { validatePublicHttpsUrl } from '@lms/nestjs-common';
+import type { ResearchEvidenceV1 } from '@lms/types';
+
+export const PUBLISHER_INDEX_POLICY_VERSION = 'publisher-index-v1';
+
+export type ApprovedPublisher = {
+  publisherKey: string;
+  label: string;
+  host: string;
+  allowedPathPrefixes: readonly string[];
+  allowedQueryKeys: readonly string[];
+  indexUrls: readonly string[];
+  rightsRef: string;
+  allowProviderExport: boolean;
+  defaultFreshnessTtlMs: number;
+};
+
+export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
+  {
+    publisherKey: 'postgresql-docs',
+    label: 'PostgreSQL Official Documentation',
+    host: 'www.postgresql.org',
+    allowedPathPrefixes: ['/docs/16/', '/docs/17/', '/docs/18/', '/docs/release/', '/docs/manuals/', '/about/licence/'],
+    allowedQueryKeys: [],
+    indexUrls: [
+      'https://www.postgresql.org/docs/16/index.html',
+      'https://www.postgresql.org/docs/17/index.html',
+      'https://www.postgresql.org/docs/18/index.html',
+      'https://www.postgresql.org/docs/manuals/',
+      'https://www.postgresql.org/docs/release/',
+    ],
+    rightsRef: 'POSTGRESQL_DOC_LICENSE',
+    allowProviderExport: true,
+    defaultFreshnessTtlMs: 24 * 60 * 60 * 1000,
+  },
+  {
+    publisherKey: 'w3c-standards',
+    label: 'W3C Technical Reports & Accessibility Guidelines',
+    host: 'www.w3.org',
+    allowedPathPrefixes: ['/TR/', '/WAI/WCAG22/', '/copyright/document-license-2023/'],
+    allowedQueryKeys: [],
+    indexUrls: ['https://www.w3.org/TR/WCAG22/', 'https://www.w3.org/TR/'],
+    rightsRef: 'W3C_DOC_LICENSE_2023',
+    allowProviderExport: true,
+    defaultFreshnessTtlMs: 24 * 60 * 60 * 1000,
+  },
+  {
+    publisherKey: 'nodejs-docs',
+    label: 'Node.js Official Documentation',
+    host: 'nodejs.org',
+    allowedPathPrefixes: ['/api/', '/docs/latest/api/', '/learn', '/en/learn/', '/dist/latest-v22.x/docs/api/'],
+    allowedQueryKeys: [],
+    indexUrls: ['https://nodejs.org/api/', 'https://nodejs.org/learn'],
+    rightsRef: 'NODEJS_MIT_DOC_LICENSE',
+    allowProviderExport: true,
+    defaultFreshnessTtlMs: 24 * 60 * 60 * 1000,
+  },
+  {
+    publisherKey: 'react-docs',
+    label: 'React Official Documentation',
+    host: 'react.dev',
+    allowedPathPrefixes: ['/learn', '/reference/'],
+    allowedQueryKeys: [],
+    indexUrls: ['https://react.dev/learn', 'https://react.dev/reference/react'],
+    rightsRef: 'REACT_CC_BY_4_0',
+    allowProviderExport: true,
+    defaultFreshnessTtlMs: 24 * 60 * 60 * 1000,
+  },
+  {
+    publisherKey: 'owasp-cheatsheets',
+    label: 'OWASP Cheat Sheet Series',
+    host: 'cheatsheetseries.owasp.org',
+    allowedPathPrefixes: ['/cheatsheets/', '/index.html'],
+    allowedQueryKeys: [],
+    indexUrls: ['https://cheatsheetseries.owasp.org/index.html'],
+    rightsRef: 'OWASP_CC_BY_SA_4_0',
+    allowProviderExport: true,
+    defaultFreshnessTtlMs: 24 * 60 * 60 * 1000,
+  },
+  {
+    publisherKey: 'ietf-rfc',
+    label: 'IETF RFC Official Specifications',
+    host: 'www.rfc-editor.org',
+    allowedPathPrefixes: ['/rfc/', '/info/'],
+    allowedQueryKeys: [],
+    indexUrls: [
+      'https://www.rfc-editor.org/rfc/rfc9110.html',
+      'https://www.rfc-editor.org/rfc/rfc9457.html',
+      'https://www.rfc-editor.org/rfc/rfc6749.html',
+      'https://www.rfc-editor.org/rfc/rfc8725.html',
+      'https://www.rfc-editor.org/rfc/rfc7519.html',
+    ],
+    rightsRef: 'IETF_TRUST_LEGAL_PROVISIONS',
+    allowProviderExport: true,
+    defaultFreshnessTtlMs: 24 * 60 * 60 * 1000,
+  },
+] as const;
+
+const SIGNED_QUERY_KEYS = new Set([
+  'x-amz-signature',
+  'x-amz-credential',
+  'x-amz-security-token',
+  'signature',
+  'sig',
+  'token',
+  'auth',
+  'key',
+  'apikey',
+  'api_key',
+]);
+
+export type MatchedPublisherUrl = {
+  publisherKey: string;
+  normalizedUrl: string;
+  rightsRef: string;
+  allowProviderExport: boolean;
+  freshnessTtlMs: number;
+};
+
+/**
+ * Validates and normalizes an external URL against the deny-by-default publisher manifest.
+ * Rejects non-HTTPS, credentials, private IPs, signed queries, and unapproved hosts/paths.
+ */
+export function matchApprovedPublisherUrl(rawUrl: string): MatchedPublisherUrl | null {
+  let url: URL;
+  try {
+    url = validatePublicHttpsUrl(rawUrl);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase();
+  const publisher = APPROVED_PUBLISHERS.find((entry) => entry.host === host);
+  if (!publisher) return null;
+
+  const pathMatch = publisher.allowedPathPrefixes.some((prefix) => url.pathname.startsWith(prefix));
+  if (!pathMatch) return null;
+
+  for (const key of url.searchParams.keys()) {
+    const lower = key.toLowerCase();
+    if (SIGNED_QUERY_KEYS.has(lower) || !publisher.allowedQueryKeys.includes(key)) {
+      return null;
+    }
+  }
+
+  url.hash = '';
+  return {
+    publisherKey: publisher.publisherKey,
+    normalizedUrl: url.href,
+    rightsRef: publisher.rightsRef,
+    allowProviderExport: publisher.allowProviderExport,
+    freshnessTtlMs: publisher.defaultFreshnessTtlMs,
+  };
+}
+
+export type ResearchEvidenceProviderExportFields = Pick<
+  ResearchEvidenceV1,
+  'sourceKind' | 'publisherKey' | 'normalizedUrl' | 'entityId' | 'rightsRef' | 'rightsExpiry'
+>;
+
+/**
+ * Rechecks the current manifest and evidence rights before research evidence is sent to a provider.
+ * `stale` is freshness metadata and is intentionally not treated as a rights/export denial here.
+ */
+export function isResearchEvidenceProviderExportable(
+  evidence: ResearchEvidenceProviderExportFields,
+  now = Date.now(),
+): boolean {
+  if (evidence.rightsExpiry) {
+    const expiry = Date.parse(evidence.rightsExpiry);
+    if (!Number.isFinite(expiry) || expiry <= now) return false;
+  }
+
+  if (evidence.sourceKind === 'EXTERNAL') {
+    if (!evidence.normalizedUrl) return false;
+    const matched = matchApprovedPublisherUrl(evidence.normalizedUrl);
+    return Boolean(
+      matched?.allowProviderExport &&
+      matched.publisherKey === evidence.publisherKey &&
+      matched.rightsRef === evidence.rightsRef &&
+      matched.normalizedUrl === evidence.normalizedUrl,
+    );
+  }
+
+  return (
+    evidence.sourceKind === 'NEXEDU_PUBLIC' &&
+    evidence.publisherKey === 'nexedu-public-catalog' &&
+    evidence.rightsRef === 'NEXEDU_PUBLIC_CATALOG' &&
+    Boolean(evidence.entityId?.trim()) &&
+    typeof evidence.normalizedUrl === 'string' &&
+    /^\/roadmaps\/[a-z0-9]+(?:-[a-z0-9]+)*$/iu.test(evidence.normalizedUrl)
+  );
+}
+
+export function getApprovedPublishersForFamilies(families: readonly string[]): ApprovedPublisher[] {
+  if (!families.length) return [...APPROVED_PUBLISHERS];
+  const matched = APPROVED_PUBLISHERS.filter((p) => families.includes(p.publisherKey));
+  return matched.length ? matched : [...APPROVED_PUBLISHERS];
+}
+
+export type StagedPublisher = {
+  publisherKey: string;
+  label: string;
+  host: string;
+  allowedPathPrefixes: readonly string[];
+  rightsRef: string;
+  approved: false;
+  approvalStatus: 'HOLD_SOURCE_RIGHTS';
+  allowProviderExport: false;
+};
+
+/**
+ * Staged P1/P2 candidate publishers for non-Node/React and hosting/pricing comparisons.
+ * Strictly unapproved and NEVER fetched unless separate PO source-rights approval moves
+ * a vetted entry into APPROVED_PUBLISHERS.
+ */
+export const STAGED_P1_PUBLISHERS: readonly StagedPublisher[] = [
+  {
+    publisherKey: 'fastapi-docs',
+    label: 'FastAPI Official Documentation',
+    host: 'fastapi.tiangolo.com',
+    allowedPathPrefixes: ['/tutorial/', '/advanced/', '/reference/'],
+    rightsRef: 'PENDING_PO_APPROVAL_FASTAPI_MIT',
+    approved: false,
+    approvalStatus: 'HOLD_SOURCE_RIGHTS',
+    allowProviderExport: false,
+  },
+  {
+    publisherKey: 'cloudflare-workers-docs',
+    label: 'Cloudflare Workers Platform & Pricing Docs',
+    host: 'developers.cloudflare.com',
+    allowedPathPrefixes: ['/workers/', '/pages/', '/d1/'],
+    rightsRef: 'PENDING_PO_APPROVAL_CLOUDFLARE_DOCS',
+    approved: false,
+    approvalStatus: 'HOLD_SOURCE_RIGHTS',
+    allowProviderExport: false,
+  },
+  {
+    publisherKey: 'sqlite-docs',
+    label: 'SQLite Official Documentation',
+    host: 'sqlite.org',
+    allowedPathPrefixes: ['/whentouse.html', '/wal.html', '/docs.html'],
+    rightsRef: 'PENDING_PO_APPROVAL_SQLITE_PUBLIC_DOMAIN',
+    approved: false,
+    approvalStatus: 'HOLD_SOURCE_RIGHTS',
+    allowProviderExport: false,
+  },
+  {
+    publisherKey: 'nestjs-docs',
+    label: 'NestJS Official Documentation',
+    host: 'docs.nestjs.com',
+    allowedPathPrefixes: ['/'],
+    rightsRef: 'PENDING_PO_APPROVAL_NESTJS_MIT',
+    approved: false,
+    approvalStatus: 'HOLD_SOURCE_RIGHTS',
+    allowProviderExport: false,
+  },
+] as const;
+
+export function isExtendedPublishersEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NEXEDU_RESEARCH_EXTENDED_PUBLISHERS_ENABLED === 'true';
+}
+
+export function getCandidatePublisherInventory() {
+  return [
+    ...APPROVED_PUBLISHERS.map((p) => ({
+      publisherKey: p.publisherKey,
+      label: p.label,
+      host: p.host,
+      rightsRef: p.rightsRef,
+      approved: true as const,
+      allowProviderExport: p.allowProviderExport,
+    })),
+    ...STAGED_P1_PUBLISHERS.map((s) => ({
+      publisherKey: s.publisherKey,
+      label: s.label,
+      host: s.host,
+      rightsRef: s.rightsRef,
+      approved: false as const,
+      approvalStatus: s.approvalStatus,
+      allowProviderExport: s.allowProviderExport,
+    })),
+  ];
+}

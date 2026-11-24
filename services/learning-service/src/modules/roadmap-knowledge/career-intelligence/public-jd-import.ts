@@ -1,10 +1,13 @@
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
-import { isIP } from 'node:net';
-import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import type { IncomingMessage } from 'node:http';
-import type { Readable } from 'node:stream';
-import ipaddr from 'ipaddr.js';
+import {
+  PinnedHttpError,
+  fetchPinnedHttps,
+  isPublicIpAddress,
+  readBoundedResponseBody,
+  validatePublicHttpsUrl,
+} from '@lms/nestjs-common';
 import { load } from 'cheerio';
 
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -15,91 +18,56 @@ export class JdImportError extends Error {
 }
 
 export function isPublicJdAddress(address: string): boolean {
-  try {
-    const parsed = ipaddr.parse(address);
-    return !address.includes('%') && parsed.range() === 'unicast';
-  } catch { return false; }
+  return isPublicIpAddress(address);
+}
+
+function mapPinnedError(error: unknown, fallbackMessage: string): JdImportError {
+  if (error instanceof JdImportError) return error;
+  if (error instanceof PinnedHttpError) {
+    if (error.code === 'INVALID_URL') return new JdImportError('Chỉ hỗ trợ URL HTTPS công khai, không có thông tin đăng nhập.');
+    if (error.code === 'NON_PUBLIC_ADDRESS') return new JdImportError('Địa chỉ trang tuyển dụng không thuộc mạng công khai.');
+    if (error.code === 'TOO_LARGE') return new JdImportError('Trang vượt giới hạn 2 MiB. Hãy dán phần text JD.');
+    if (error.code === 'UNSUPPORTED_ENCODING') return new JdImportError('Định dạng nén của trang không được hỗ trợ.');
+    if (error.code === 'ABORTED' || error.code === 'TIMEOUT') return new JdImportError('Trang tuyển dụng phản hồi quá chậm. Hãy dán text JD.');
+  }
+  return new JdImportError(fallbackMessage);
 }
 
 function publicUrl(value: string): URL {
-  let url: URL;
-  try { url = new URL(value); } catch { throw new JdImportError('URL không hợp lệ.'); }
-  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (value.length > 2048 || url.protocol !== 'https:' || url.username || url.password
-    || (url.port && url.port !== '443') || host === 'localhost' || host.endsWith('.localhost')
-    || host.endsWith('.local') || !host.includes('.') && !isIP(host)
-    || isIP(host) && !isPublicJdAddress(host)) {
-    throw new JdImportError('Chỉ hỗ trợ URL HTTPS công khai, không có thông tin đăng nhập.');
+  try {
+    return validatePublicHttpsUrl(value);
+  } catch (error) {
+    throw mapPinnedError(error, 'URL không hợp lệ.');
   }
-  url.hash = '';
-  return url;
-}
-
-function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(new JdImportError('Trang tuyển dụng phản hồi quá chậm. Hãy dán text JD.'));
-    if (signal.aborted) { abort(); return; }
-    signal.addEventListener('abort', abort, { once: true });
-    operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-  });
 }
 
 async function fetchHop(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
-  const hostname = url.hostname.replace(/^\[|\]$/g, '');
-  const answers = isIP(hostname)
-    ? [{ address: hostname, family: isIP(hostname) }]
-    : await abortable(lookup(hostname, { all: true, verbatim: true }), signal);
-  if (!answers.length || answers.some(answer => !isPublicJdAddress(answer.address))) {
-    throw new JdImportError('Địa chỉ trang tuyển dụng không thuộc mạng công khai.');
-  }
-  const selected = answers[0]!;
-  return new Promise((resolve, reject) => {
-    // Pin the validated address; HTTPS still verifies the original hostname certificate.
-    const req = request(url, {
-      method: 'GET', signal, agent: false, family: selected.family,
-      lookup: (_hostname, options, callback) => {
-        if (typeof options === 'object' && options.all) callback(null, [selected] as never);
-        else callback(null, selected.address, selected.family);
+  try {
+    return await fetchPinnedHttps(url, {
+      signal,
+      lookupFn: lookup,
+      requestFn: request,
+      headers: {
+        accept: 'text/html, text/plain;q=0.9',
+        'accept-encoding': 'gzip, deflate, br',
+        'user-agent': 'NexEdu-JD-Importer/1.0',
       },
-      headers: { accept: 'text/html, text/plain;q=0.9', 'accept-encoding': 'gzip, deflate, br', 'user-agent': 'NexEdu-JD-Importer/1.0' },
       maxHeaderSize: 16 * 1024,
-    }, resolve);
-    req.once('error', () => reject(new JdImportError('Không thể đọc trang tuyển dụng. Hãy dán text JD.')));
-    req.end();
-  });
+    });
+  } catch (error) {
+    throw mapPinnedError(error, 'Không thể đọc trang tuyển dụng. Hãy dán text JD.');
+  }
 }
 
 async function readBody(response: IncomingMessage, signal: AbortSignal): Promise<string> {
-  if (Number(response.headers['content-length']) > MAX_BYTES) {
-    response.destroy();
-    throw new JdImportError('Trang vượt giới hạn 2 MiB. Hãy dán phần text JD.');
-  }
-  const encoding = response.headers['content-encoding']?.toLowerCase();
-  let stream: Readable = response;
-  if (encoding && encoding !== 'identity') {
-    const decoder = encoding === 'gzip' ? createGunzip() : encoding === 'br' ? createBrotliDecompress() : encoding === 'deflate' ? createInflate() : null;
-    if (!decoder) { response.destroy(); throw new JdImportError('Định dạng nén của trang không được hỗ trợ.'); }
-    response.once('error', error => decoder.destroy(error));
-    stream = response.pipe(decoder);
-  }
-  let wireBytes = 0;
-  const abort = () => { response.destroy(); stream.destroy(new JdImportError('Trang phản hồi quá chậm.')); };
-  response.on('data', (chunk: Buffer) => { wireBytes += chunk.length; if (wireBytes > MAX_BYTES) abort(); });
-  signal.addEventListener('abort', abort, { once: true });
   try {
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    for await (const chunk of stream) {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      bytes += buffer.length;
-      if (signal.aborted || bytes > MAX_BYTES) throw new JdImportError('Trang vượt giới hạn thời gian hoặc 2 MiB sau giải nén.');
-      chunks.push(buffer);
-    }
-    return Buffer.concat(chunks).toString('utf8');
-  } finally {
-    signal.removeEventListener('abort', abort);
-    stream.destroy();
-    response.destroy();
+    return await readBoundedResponseBody(response, {
+      signal,
+      maxWireBytes: MAX_BYTES,
+      maxDecodedBytes: MAX_BYTES,
+    });
+  } catch (error) {
+    throw mapPinnedError(error, 'Phản hồi quá chậm hoặc vượt giới hạn.');
   }
 }
 

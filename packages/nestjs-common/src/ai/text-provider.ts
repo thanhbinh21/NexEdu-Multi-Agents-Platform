@@ -259,6 +259,9 @@ function validateCandidates(value: readonly ProviderCandidate[]): void {
 
 function validateSchemaNode(value: unknown): boolean {
   if (!isRecord(value)) return false;
+  if (Array.isArray(value.anyOf)) {
+    return value.anyOf.length > 0 && value.anyOf.every(validateSchemaNode);
+  }
   const type = typeof value.type === 'string' ? value.type.toLowerCase() : '';
 
   if (type === 'object') {

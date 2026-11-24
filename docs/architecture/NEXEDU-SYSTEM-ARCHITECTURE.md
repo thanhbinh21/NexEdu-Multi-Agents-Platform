@@ -416,11 +416,13 @@ Các ràng buộc dưới đây áp dụng chung. [G1 Master Implementation Plan
 
 ### 6.7. Agent 2 và Multi-Agent orchestration — G4/G5, không Agent 3
 
-**CURRENT:** Agent 1 gồm Companion/Operator, có native tools/handoff/durable tasks, chưa có Agent 2 Knowledge Research hoặc coordinated tree trong source đã trace. G1 hoàn thiện Text/Core/tách service, G3 đưa Agent 1 lên Kafka; không xây Agent 2 trong hai nhóm đó.
+**LANGGRAPH SELECTED · PLANNING ONLY.** [Agent 2 LangGraph Implementation Master Plan](../superpowers/plans/2026-11-22-nexedu-agent-2-langgraph-implementation-master-plan.md) thiết kế vòng nghiên cứu thích ứng trong worker NestJS hiện có. G3/PostgreSQL/Redis, Central Provider Manager và D3 read-only handoff giữ các ranh giới dưới đây. Implementation, provider LIVE và Phase 3 closure tiếp tục theo các cổng riêng.
 
-**G4 — IMPLEMENTATION CHOICE:** Agent 2 chuyên nghiên cứu/tìm kiến thức NexEdu, tool scope public owner search/read/compare, typed evidence output gồm source refs/fingerprint/limitations. Không sở hữu canonical knowledge, không grading/mastery/owner writes; private context/provider-serving giữ gate riêng. Agent 2 là role/module/worker trong AI Service, không bắt service/model/key riêng.
+**PHASE 3 AUTHORIZED (2026-11-22) & APP & TECHNOLOGY ADVISOR SPECIALIZATION:** PO duyệt triển khai Agent 2 = Deep Research Agent (`research-text`, `PUBLISHER_INDEX` external read + `NEXEDU_PUBLIC` catalog read-only) và tích hợp G5 Multi-Agent Agent 1 ↔ Agent 2 trên nền tảng AI Service, G3 Kafka/outbox v2/v3, Central Provider Manager và Redis (xem [Phase 3 Execution Report (`HOLD`)](../roadmap/NEXEDU-PHASE-3-EXECUTION-REPORT.md)). PO chốt chuyên biệt hóa Agent 2 thành **NexEdu App & Technology Research Advisor** (**App Technology Blueprint**, **Technology Decision Report**, **Project-to-Skill Blueprint**) theo [Agent 2 App & Technology Advisor Plan](../superpowers/plans/2026-11-22-nexedu-agent-2-app-technology-advisor-plan.md). Phase 3 giữ D3 **read-only evidence handoff**: Agent 2 trả `ResearchResultV1` (kèm `AppTechBlueprintV1` thích ứng) có citations và limitations; `JOIN_RESEARCH` bàn giao `ResearchHandoffV1` cho Agent 1 trả lời/hỗ trợ quyết định Learner, **zero native effects** từ Research. Native CREATE của Agent 1 giữ nguyên exact confirmation, receipt/readback, idempotency và fencing.
 
-**G5 — RECOMMENDED:** Agent 1 làm user-facing coordinator/proposal assembler, giao bounded knowledge-research child cho Agent 2, nhận evidence rồi gọi native owner prepare. Workflow ví dụ: tìm Docker phù hợp mục tiêu DevOps → Agent 2 search/read/đối chiếu sources → Agent 1 trình bày lựa chọn và limitations → preview → exact confirm → Learning owner effect. Deterministic validators/owner checks thực hiện validation; **không thêm Agent 3 review**.
+**G4 — IMPLEMENTATION CHOICE:** Agent 2 chuyên nghiên cứu sâu theo `PUBLISHER_INDEX` đã duyệt và tham chiếu Catalog công khai đúng quyền, tool scope bounded HTTP GET/read/verify, typed evidence output gồm server-issued `evidenceId`, source refs/fingerprint/retrievedAt/rightsRef và limitations. Không sở hữu canonical knowledge, không grading/mastery/owner writes; Agent 2 là role/module/worker trong AI Service, không tạo service/model/key/queue/accounting riêng.
+
+**G5 — RECOMMENDED:** Agent 1 làm user-facing coordinator, giao bounded research child cho Agent 2 qua `ResearchTask` + G3 `RUN_RESEARCH`, nhận `JOIN_RESEARCH` + `ResearchHandoffV1` rồi sử dụng findings đã kiểm chứng để trả lời hoặc đề xuất bước tiếp theo cho Learner. Deterministic validators/owner checks thực hiện validation; **không thêm Agent 3 review**.
 
 | Coordination contract G5 | Guarantee |
 |---|---|
@@ -431,7 +433,7 @@ Các ràng buộc dưới đây áp dụng chung. [G1 Master Implementation Plan
 | Confirmation | Chỉ Agent 1/native owner executor dùng exact proposal/command; Agent 2 không tạo grant hoặc apply |
 | Recovery | Resume checkpoint, skip committed child, reject late/stale/fenced outputs; parent UNKNOWN write không cho replacement; cancel không undo committed effect |
 
-Mẫu supervisor/delegated-worker tham khảo [AWS workflow orchestration](https://docs.aws.amazon.com/prescriptive-guidance/latest/agentic-ai-patterns/workflow-orchestration-agents.html); [AutoGen composition example](https://microsoft.github.io/autogen/stable/user-guide/core-user-guide/design-patterns/mixture-of-agents.html) chỉ tham khảo typed composition, không yêu cầu framework/all-to-all agents. Native Node/Nest + PostgreSQL/Kafka/Redis là lựa chọn đầu, benchmark tính hữu ích/cost so Agent 1 baseline.
+Mẫu supervisor/delegated-worker tham khảo [AWS workflow orchestration](https://docs.aws.amazon.com/prescriptive-guidance/latest/agentic-ai-patterns/workflow-orchestration-agents.html) và [AutoGen composition](https://microsoft.github.io/autogen/stable/user-guide/core-user-guide/design-patterns/mixture-of-agents.html) cho typed coordination. Baseline Node/Nest + PostgreSQL/Kafka/Redis tiếp tục phục vụ. Target LangGraph dùng cùng hạ tầng và có benchmark tính hữu ích/cost so Agent 1 baseline.
 
 #### D3. Agent 1 → Agent 2 → Preview → Owner Effect — TARGET G5
 

@@ -38,7 +38,7 @@ export async function deliverBoundBackgroundJob(
       try {
         const encoded = message.value?.toString('utf8') ?? '';
         const envelope = parseAiBackgroundJobEnvelope(encoded);
-        if (envelope.event_type !== topic || serviceBodyHash(envelope.data) !== expectedHash) {
+        if (envelope.event_type !== topic || envelope.data.schemaVersion !== 2 || serviceBodyHash(envelope.data) !== expectedHash) {
           throw new Error('QUALIFICATION_KAFKA_JOB_MISMATCH');
         }
         await execute(envelope.data, { encoded, topic, partition, offset: message.offset, heartbeat }, signal);
