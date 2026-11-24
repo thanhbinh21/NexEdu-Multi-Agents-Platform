@@ -70,22 +70,12 @@ export default async function RoadmapPage({ params }: { params: Promise<{ slug: 
                 )}
               </Badge>
 
-              <Badge
-                variant="outline"
-                className={
-                  roadmap.status === 'SUPPORTED'
-                    ? 'border-emerald-600/30 bg-emerald-50 text-emerald-900 text-xs font-semibold py-1 px-2.5'
-                    : 'border-amber-600/30 bg-amber-50 text-amber-900 text-xs font-semibold py-1 px-2.5'
-                }
-              >
-                <span
-                  className={`mr-1.5 size-1.5 rounded-full ${
-                    roadmap.status === 'SUPPORTED' ? 'bg-emerald-600' : 'bg-amber-600'
-                  }`}
-                  aria-hidden="true"
-                />
-                {roadmap.status === 'SUPPORTED' ? 'Đã hỗ trợ đầy đủ' : 'Bản xem trước'}
-              </Badge>
+              {roadmap.status === 'SUPPORTED' && (
+                <Badge variant="outline" className="border-emerald-600/30 bg-emerald-50 text-emerald-900 text-xs font-semibold py-1 px-2.5">
+                  <span className="mr-1.5 size-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
+                  Đã hỗ trợ đầy đủ
+                </Badge>
+              )}
 
               <span className="rounded-xl border border-border/60 bg-background/80 px-3 py-1 font-mono text-xs font-semibold text-foreground/85 shadow-2xs">
                 {roadmap.placements.length} chủ đề học

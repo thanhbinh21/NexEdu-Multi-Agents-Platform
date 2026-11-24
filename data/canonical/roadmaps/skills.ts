@@ -13,9 +13,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Angular"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -293,9 +291,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Ansible"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -555,9 +551,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Apache Kafka"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -860,24 +854,22 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.apache-spark",
     "slug": "apache-spark",
     "title": "Apache Spark",
-    "description": "[CANDIDATE] Lộ trình tính toán dữ liệu lớn phân tán với Apache Spark: RDDs, DataFrames, Catalyst Optimizer, Shuffling và tối ưu hóa bộ nhớ.",
+    "description": "Lộ trình tính toán dữ liệu lớn phân tán với Apache Spark: RDDs, DataFrames, Catalyst Optimizer, Shuffling và tối ưu hóa bộ nhớ.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
         "Apache Spark"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
       "outcomes": [
         {
           "id": "scope.apache-spark",
-          "description": "[CANDIDATE] Lộ trình tính toán dữ liệu lớn phân tán với Apache Spark: RDDs, DataFrames, Catalyst Optimizer, Shuffling và tối ưu hóa bộ nhớ."
+          "description": "Lộ trình tính toán dữ liệu lớn phân tán với Apache Spark: RDDs, DataFrames, Catalyst Optimizer, Shuffling và tối ưu hóa bộ nhớ."
         }
       ]
     },
@@ -1481,9 +1473,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "ASP.NET Core"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -1805,9 +1795,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Amazon Web Services (AWS)"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -2086,9 +2074,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Bash Scripting"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -2348,9 +2334,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "CI/CD Pipelines"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -2831,9 +2815,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "C++"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -2959,8 +2941,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
                     "cpp.raii"
                   ],
                   "resourceIds": [
-                    "resource.src.official.cpp"
-                  ]
+                                   "resource.src.official.cpp",
+                                   "resource.src.cpp-core-guidelines"
+                                 ]
                 }
               ]
             },
@@ -2979,8 +2962,10 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
                     "cpp.smart-pointers"
                   ],
                   "resourceIds": [
-                    "resource.src.official.cpp"
-                  ]
+                                   "resource.src.official.cpp",
+                                   "resource.src.cpp-core-guidelines",
+                                   "resource.src.cpp-wg21-working-draft"
+                                 ]
                 }
               ]
             }
@@ -3007,8 +2992,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
                     "cpp.move-semantics"
                   ],
                   "resourceIds": [
-                    "resource.src.official.cpp"
-                  ]
+                                   "resource.src.official.cpp",
+                                   "resource.src.cpp-wg21-working-draft"
+                                 ]
                 }
               ]
             },
@@ -3024,10 +3010,31 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
                   "itemId": "cpp-modern-features",
                   "outcomeId": "cpp-modern.outcome.stl",
                   "coreIdeaIds": [
+                                   "cpp-modern-features.idea.containers-lambdas"
+                                 ],
+                  "resourceIds": [
+                                   "resource.src.official.cpp",
+                                   "resource.src.cpp-wg21-working-draft"
+                                 ]
+                }
+              ]
+            },
+            {
+              "id": "cpp-modern.outcome.special-members",
+              "description": "Đánh giá copy, move và destructor khi class trực tiếp sở hữu tài nguyên; ưu tiên Rule of Zero nếu thành viên RAII quản lý được vòng đời.",
+              "scopeOutcomeIds": [
+                "scope.cpp"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "cpp-modern-features",
+                  "outcomeId": "cpp-modern.outcome.special-members",
+                  "coreIdeaIds": [
                     "cpp.rule-of-five"
                   ],
                   "resourceIds": [
-                    "resource.src.official.cpp"
+                    "resource.src.cpp-core-guidelines"
                   ]
                 }
               ]
@@ -3226,9 +3233,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "C#"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -3513,9 +3518,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "CSS"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -4195,9 +4198,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Kho Dữ liệu (Data Warehousing)"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -4448,24 +4449,22 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.deep-learning-pytorch",
     "slug": "deep-learning-pytorch",
     "title": "Học sâu với PyTorch (Deep Learning)",
-    "description": "[CANDIDATE] Lộ trình Học sâu mạng nơ-ron với PyTorch: Tensors, Autograd, Backpropagation, CNNs cho thị giác, Kiến trúc Transformer và Tối ưu hóa GPU.",
+    "description": "Lộ trình Học sâu mạng nơ-ron với PyTorch: Tensors, Autograd, Backpropagation, CNNs cho thị giác, Kiến trúc Transformer và Tối ưu hóa GPU.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
         "Học sâu với PyTorch (Deep Learning)"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
       "outcomes": [
         {
           "id": "scope.deep-learning-pytorch",
-          "description": "[CANDIDATE] Lộ trình Học sâu mạng nơ-ron với PyTorch: Tensors, Autograd, Backpropagation, CNNs cho thị giác, Kiến trúc Transformer và Tối ưu hóa GPU."
+          "description": "Lộ trình Học sâu mạng nơ-ron với PyTorch: Tensors, Autograd, Backpropagation, CNNs cho thị giác, Kiến trúc Transformer và Tối ưu hóa GPU."
         }
       ]
     },
@@ -4583,7 +4582,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
             },
             {
               "id": "machine-learning-fundamentals.outcome.3",
-              "description": "Chọn metric theo chi phí lỗi và cân bằng dữ liệu",
+              "description": "Chọn và diễn giải metric theo chi phí lỗi; so sánh với baseline và đặc điểm dữ liệu.",
               "scopeOutcomeIds": [
                 "scope.deep-learning-pytorch"
               ],
@@ -4593,11 +4592,12 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
                   "itemId": "machine-learning-fundamentals",
                   "outcomeId": "machine-learning-fundamentals.outcome.3",
                   "coreIdeaIds": [
-                    "ml.generalize"
-                  ],
+                                   "ml.metrics"
+                                 ],
                   "resourceIds": [
-                    "resource.src.ml"
-                  ]
+                                   "resource.src.learn.ml-metrics",
+                                   "resource.src.learn.ml-metrics-vi"
+                                 ]
                 }
               ]
             },
@@ -4609,17 +4609,34 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
+                            {
+                              "itemId": "machine-learning-fundamentals",
+                              "outcomeId": "machine-learning-fundamentals.outcome.4",
+                              "coreIdeaIds": [
+                                "ml.shift"
+                              ],
+                              "resourceIds": [
+                                "resource.src.learn.ml-production"
+                              ]
+                            }
+                          ]
+            },
+            {
+              "id": "machine-learning-fundamentals.outcome.5",
+              "description": "Đánh giá generalization trên dữ liệu chưa dùng để huấn luyện, giữ validation cho lựa chọn và test cho đánh giá cuối.",
+              "scopeOutcomeIds": [
+                "scope.deep-learning-pytorch"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
                 {
                   "itemId": "machine-learning-fundamentals",
-                  "outcomeId": "machine-learning-fundamentals.outcome.4",
+                  "outcomeId": "machine-learning-fundamentals.outcome.5",
                   "coreIdeaIds": [
-                    "ml.metrics",
-                    "ml.shift"
+                    "ml.generalize"
                   ],
                   "resourceIds": [
-                    "resource.src.learn.ml-metrics",
-                    "resource.src.learn.ml-metrics-vi",
-                    "resource.src.learn.ml-production"
+                    "resource.src.ml"
                   ]
                 }
               ]
@@ -4674,7 +4691,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
             },
             {
               "id": "deep-learning-fundamentals.outcome.3",
-              "description": "Nhận biết dấu hiệu learning rate không phù hợp và overfitting",
+              "description": "Nhận biết dấu hiệu learning rate không phù hợp trong quá trình tối ưu hóa.",
               "scopeOutcomeIds": [
                 "scope.deep-learning-pytorch"
               ],
@@ -4694,25 +4711,23 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
             },
             {
               "id": "deep-learning-fundamentals.outcome.4",
-              "description": "Giữ đánh giá tách khỏi quyết định huấn luyện",
+              "description": "Dùng validation để nhận biết overfitting và giữ test độc lập khỏi quyết định huấn luyện.",
               "scopeOutcomeIds": [
                 "scope.deep-learning-pytorch"
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "deep-learning-fundamentals",
-                  "outcomeId": "deep-learning-fundamentals.outcome.4",
-                  "coreIdeaIds": [
-                    "dl.generalize",
-                    "dl.compute"
-                  ],
-                  "resourceIds": [
-                    "resource.src.pytorch",
-                    "resource.src.learn.dl-generalization"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "deep-learning-fundamentals",
+                              "outcomeId": "deep-learning-fundamentals.outcome.4",
+                              "coreIdeaIds": [
+                                "dl.generalize"
+                              ],
+                              "resourceIds": [
+                                "resource.src.learn.dl-generalization"
+                              ]
+                            }
+                          ]
             }
           ]
         },
@@ -4999,9 +5014,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Django"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -5330,9 +5343,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Docker"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -5875,9 +5886,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "FastAPI"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -6197,7 +6206,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "kind": "SKILL_BASED",
     "title": "Git và GitHub",
     "description": "Lộ trình học Git và GitHub được ghép từ các Item NexEdu có thể tái sử dụng. Người học có thể chọn thứ tự khác; thứ tự hiển thị chỉ mang tính định hướng, không chứng minh điều kiện tiên quyết.",
-    "status": "PREVIEW",
+    "status": "SUPPORTED",
     "scope": {
       "audience": "Người tự học Git và GitHub",
       "inScope": [
@@ -6612,7 +6621,26 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
           ]
         }
       ],
-      "benchmarks": []
+      "benchmarks": [
+                      {
+                        "category": "ROADMAP_SH",
+                        "title": "Learn Git and GitHub",
+                        "publisher": "roadmap.sh",
+                        "url": "https://roadmap.sh/git-github",
+                        "version": "Live public roadmap landing content observed 2026-11-24",
+                        "accessedAt": "2026-11-24",
+                        "useBasis": "Breadth benchmark only; treat topics as candidates, not normative curriculum or proof of coverage."
+                      },
+                      {
+                        "category": "CURRICULUM",
+                        "title": "Pro Git, second edition",
+                        "publisher": "Scott Chacon and Ben Straub; hosted by Git project",
+                        "url": "https://git-scm.com/book/en/v2",
+                        "version": "Second edition (2014), inspected 2026-11-24",
+                        "accessedAt": "2026-11-24",
+                        "useBasis": "Free curriculum benchmark for Git concepts and workflows; pair with GitHub Docs for current platform-specific behavior."
+                      }
+                    ]
     }
   },
   {
@@ -6627,9 +6655,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Go (Golang)"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -7569,9 +7595,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "HTML5"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -7716,18 +7740,17 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "web-accessibility-responsive",
-                  "outcomeId": "web-accessibility-responsive.outcome.2",
-                  "coreIdeaIds": [
-                    "web-accessibility-responsive.keyboard"
-                  ],
-                  "resourceIds": [
-                    "resource.src.html-standard",
-                    "resource.src.wcag"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "web-accessibility-responsive",
+                              "outcomeId": "web-accessibility-responsive.outcome.2",
+                              "coreIdeaIds": [
+                                "web-accessibility-responsive.keyboard"
+                              ],
+                              "resourceIds": [
+                                "resource.src.wcag"
+                              ]
+                            }
+                          ]
             },
             {
               "id": "web-accessibility-responsive.outcome.3",
@@ -7737,18 +7760,17 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "web-accessibility-responsive",
-                  "outcomeId": "web-accessibility-responsive.outcome.3",
-                  "coreIdeaIds": [
-                    "web-accessibility-responsive.reflow"
-                  ],
-                  "resourceIds": [
-                    "resource.src.html-standard",
-                    "resource.src.wcag"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "web-accessibility-responsive",
+                              "outcomeId": "web-accessibility-responsive.outcome.3",
+                              "coreIdeaIds": [
+                                "web-accessibility-responsive.reflow"
+                              ],
+                              "resourceIds": [
+                                "resource.src.wcag"
+                              ]
+                            }
+                          ]
             }
           ]
         }
@@ -7762,7 +7784,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "kind": "SKILL_BASED",
     "title": "Java",
     "description": "Lộ trình học Java được ghép từ các Item NexEdu có thể tái sử dụng. Người học có thể chọn thứ tự khác; thứ tự hiển thị chỉ mang tính định hướng, không chứng minh điều kiện tiên quyết.",
-    "status": "PREVIEW",
+    "status": "SUPPORTED",
     "scope": {
       "audience": "Người tự học Java",
       "inScope": [
@@ -8273,6 +8295,15 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
           "version": "live roadmap data; metadata updated 2026-01-27; observed 2026-10-10",
           "accessedAt": "2026-10-10",
           "useBasis": "Depth benchmark for Java minimum outcomes and source for development bootstrap topic candidates."
+        },
+        {
+          "category": "OFFICIAL",
+          "title": "Java Language Specification 21",
+          "publisher": "Oracle",
+          "url": "https://docs.oracle.com/javase/specs/jls/se21/html/",
+          "version": "Java SE 21 edition (2023); inspected 2026-11-24",
+          "accessedAt": "2026-11-24",
+          "useBasis": "Normative language-semantics benchmark for this Java scope; platform APIs use their own versioned references."
         }
       ]
     }
@@ -8289,9 +8320,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "JavaScript"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -8555,9 +8584,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Kubernetes"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -8978,9 +9005,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Linux"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -9232,24 +9257,22 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.machine-learning",
     "slug": "machine-learning",
     "title": "Học máy (Machine Learning)",
-    "description": "[CANDIDATE] Lộ trình Học máy cổ điển: Học có giám sát, Không giám sát, Kỹ nghệ đặc trưng, Đánh giá mô hình Precision/Recall/ROC-AUC và Scikit-Learn.",
+    "description": "Lộ trình Học máy cổ điển: Học có giám sát, Không giám sát, Kỹ nghệ đặc trưng, Đánh giá mô hình Precision/Recall/ROC-AUC và Scikit-Learn.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
         "Học máy (Machine Learning)"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
       "outcomes": [
         {
           "id": "scope.machine-learning",
-          "description": "[CANDIDATE] Lộ trình Học máy cổ điển: Học có giám sát, Không giám sát, Kỹ nghệ đặc trưng, Đánh giá mô hình Precision/Recall/ROC-AUC và Scikit-Learn."
+          "description": "Lộ trình Học máy cổ điển: Học có giám sát, Không giám sát, Kỹ nghệ đặc trưng, Đánh giá mô hình Precision/Recall/ROC-AUC và Scikit-Learn."
         }
       ]
     },
@@ -9544,7 +9567,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
             },
             {
               "id": "machine-learning-fundamentals.outcome.3",
-              "description": "Chọn metric theo chi phí lỗi và cân bằng dữ liệu",
+              "description": "Chọn và diễn giải metric theo chi phí lỗi; so sánh với baseline và đặc điểm dữ liệu.",
               "scopeOutcomeIds": [
                 "scope.machine-learning"
               ],
@@ -9554,11 +9577,12 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
                   "itemId": "machine-learning-fundamentals",
                   "outcomeId": "machine-learning-fundamentals.outcome.3",
                   "coreIdeaIds": [
-                    "ml.generalize"
-                  ],
+                                   "ml.metrics"
+                                 ],
                   "resourceIds": [
-                    "resource.src.ml"
-                  ]
+                                   "resource.src.learn.ml-metrics",
+                                   "resource.src.learn.ml-metrics-vi"
+                                 ]
                 }
               ]
             },
@@ -9570,17 +9594,34 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
+                            {
+                              "itemId": "machine-learning-fundamentals",
+                              "outcomeId": "machine-learning-fundamentals.outcome.4",
+                              "coreIdeaIds": [
+                                "ml.shift"
+                              ],
+                              "resourceIds": [
+                                "resource.src.learn.ml-production"
+                              ]
+                            }
+                          ]
+            },
+            {
+              "id": "machine-learning-fundamentals.outcome.5",
+              "description": "Đánh giá generalization trên dữ liệu chưa dùng để huấn luyện, giữ validation cho lựa chọn và test cho đánh giá cuối.",
+              "scopeOutcomeIds": [
+                "scope.machine-learning"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
                 {
                   "itemId": "machine-learning-fundamentals",
-                  "outcomeId": "machine-learning-fundamentals.outcome.4",
+                  "outcomeId": "machine-learning-fundamentals.outcome.5",
                   "coreIdeaIds": [
-                    "ml.metrics",
-                    "ml.shift"
+                    "ml.generalize"
                   ],
                   "resourceIds": [
-                    "resource.src.learn.ml-metrics",
-                    "resource.src.learn.ml-metrics-vi",
-                    "resource.src.learn.ml-production"
+                    "resource.src.ml"
                   ]
                 }
               ]
@@ -9651,9 +9692,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Kiến trúc Microservices"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -10218,9 +10257,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "MongoDB"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -10500,9 +10537,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "MySQL"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -10761,9 +10796,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "NestJS"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -11339,7 +11372,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "kind": "SKILL_BASED",
     "title": "Mạng máy tính",
     "description": "Lộ trình học Mạng máy tính được ghép từ các Item NexEdu có thể tái sử dụng. Người học có thể chọn thứ tự khác; thứ tự hiển thị chỉ mang tính định hướng, không chứng minh điều kiện tiên quyết.",
-    "status": "PREVIEW",
+    "status": "SUPPORTED",
     "scope": {
       "audience": "Người tự học Mạng máy tính",
       "inScope": [
@@ -11607,6 +11640,29 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
                   ]
                 }
               ]
+            },
+            {
+              "id": "networking-fundamentals.outcome.ports",
+              "description": "Phân biệt IP đích với TCP/UDP port và nhận biết route, socket listener, transport và ứng dụng là các ranh giới lỗi khác nhau.",
+              "scopeOutcomeIds": [
+                "scope.ports-tcp-udp"
+              ],
+              "status": "ACCEPTED",
+              "mappings": [
+                {
+                  "itemId": "networking-fundamentals",
+                  "outcomeId": "networking-fundamentals.outcome.ports",
+                  "coreIdeaIds": [
+                    "network.transport-endpoints"
+                  ],
+                  "resourceIds": [
+                    "resource.network.rfc9293",
+                    "resource.network.book.tcp",
+                    "resource.network.book.udp",
+                    "resource.network.rfc768"
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -11679,7 +11735,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
                   ]
                 }
               ]
-            }
+            },
           ]
         },
         {
@@ -11877,6 +11933,31 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
                   ]
                 }
               ]
+            },
+            {
+              "id": "networking-fundamentals.outcome.request-trace",
+              "description": "Phân loại dấu hiệu của DNS, route/connect, TLS và HTTP theo thứ tự request, đồng thời ghi lại thời điểm và endpoint đã kiểm tra.",
+              "scopeOutcomeIds": [
+                "scope.connection-diagnostics"
+              ],
+              "status": "ACCEPTED",
+              "mappings": [
+                {
+                  "itemId": "networking-fundamentals",
+                  "outcomeId": "networking-fundamentals.outcome.request-trace",
+                  "coreIdeaIds": [
+                    "network.request-trace",
+                    "network.request-diagnosis"
+                  ],
+                  "resourceIds": [
+                    "resource.network.book.overview",
+                    "resource.network.book.ipv4-companions",
+                    "resource.network.sre.troubleshooting",
+                    "resource.network.rfc9293",
+                    "resource.network.mdnoverview.current"
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -11930,7 +12011,26 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
           ]
         }
       ],
-      "benchmarks": []
+      "benchmarks": [
+                      {
+                        "category": "ROADMAP_SH",
+                        "title": "Network Engineer",
+                        "publisher": "roadmap.sh",
+                        "url": "https://roadmap.sh/network-engineer",
+                        "version": "Live public roadmap landing content observed 2026-11-24",
+                        "accessedAt": "2026-11-24",
+                        "useBasis": "Breadth benchmark only; treat topics as candidates, not normative curriculum or proof of coverage."
+                      },
+                      {
+                        "category": "OFFICIAL",
+                        "title": "RFC 1122: Requirements for Internet Hosts — Communication Layers",
+                        "publisher": "RFC Editor / IETF",
+                        "url": "https://www.rfc-editor.org/rfc/rfc1122.html",
+                        "version": "RFC 1122 (1989), official host requirements; reviewed with RFC 9293 on 2026-11-24",
+                        "accessedAt": "2026-11-24",
+                        "useBasis": "Primary host-networking reference across link, IP and transport layers, including IP, ICMP, UDP and TCP; RFC 1123 is its application-layer companion."
+                      }
+                    ]
     }
   },
   {
@@ -11945,9 +12045,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Next.js"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -12308,9 +12406,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Node.js"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -13067,9 +13163,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "PostgreSQL"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -13550,9 +13644,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Python"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -14068,24 +14160,22 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.rag-systems",
     "slug": "rag-systems",
     "title": "Hệ thống RAG (Retrieval-Augmented Generation)",
-    "description": "[CANDIDATE] Lộ trình Xây dựng hệ thống RAG: Phân đoạn văn bản (Chunking), Vector Embeddings, Cơ sở dữ liệu Véc-tơ, Tìm kiếm lai Hybrid Search và Reranking.",
+    "description": "Lộ trình Xây dựng hệ thống RAG: Phân đoạn văn bản (Chunking), Vector Embeddings, Cơ sở dữ liệu Véc-tơ, Tìm kiếm lai Hybrid Search và Reranking.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
         "Hệ thống RAG (Retrieval-Augmented Generation)"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
       "outcomes": [
         {
           "id": "scope.rag-systems",
-          "description": "[CANDIDATE] Lộ trình Xây dựng hệ thống RAG: Phân đoạn văn bản (Chunking), Vector Embeddings, Cơ sở dữ liệu Véc-tơ, Tìm kiếm lai Hybrid Search và Reranking."
+          "description": "Lộ trình Xây dựng hệ thống RAG: Phân đoạn văn bản (Chunking), Vector Embeddings, Cơ sở dữ liệu Véc-tơ, Tìm kiếm lai Hybrid Search và Reranking."
         }
       ]
     },
@@ -14169,18 +14259,17 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "llm-applications",
-                  "outcomeId": "llm-applications.outcome.1",
-                  "coreIdeaIds": [
-                    "llm.task"
-                  ],
-                  "resourceIds": [
-                    "resource.src.openai",
-                    "resource.src.learn.llm-evals"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "llm-applications",
+                              "outcomeId": "llm-applications.outcome.1",
+                              "coreIdeaIds": [
+                                "llm.task"
+                              ],
+                              "resourceIds": [
+                                "resource.src.learn.llm-evals"
+                              ]
+                            }
+                          ]
             },
             {
               "id": "llm-applications.outcome.2",
@@ -14231,21 +14320,20 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "llm-applications",
-                  "outcomeId": "llm-applications.outcome.4",
-                  "coreIdeaIds": [
-                    "llm.evaluation",
-                    "llm.risk"
-                  ],
-                  "resourceIds": [
-                    "resource.src.openai",
-                    "resource.src.learn.llm-evals",
-                    "resource.src.learn.llm-rag-eval",
-                    "resource.src.learn.llm-security"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "llm-applications",
+                              "outcomeId": "llm-applications.outcome.4",
+                              "coreIdeaIds": [
+                                "llm.evaluation",
+                                "llm.risk"
+                              ],
+                              "resourceIds": [
+                                "resource.src.learn.llm-evals",
+                                "resource.src.learn.llm-rag-eval",
+                                "resource.src.learn.llm-security"
+                              ]
+                            }
+                          ]
             }
           ]
         },
@@ -14263,17 +14351,17 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "rag-architecture-embeddings",
-                  "outcomeId": "rag.outcome.pipeline",
-                  "coreIdeaIds": [
-                    "rag.grounded-context"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.owasp-top10"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "rag-architecture-embeddings",
+                              "outcomeId": "rag.outcome.pipeline",
+                              "coreIdeaIds": [
+                                "rag.grounded-context"
+                              ],
+                              "resourceIds": [
+                                "resource.enrich.p3.azure.rag"
+                              ]
+                            }
+                          ]
             },
             {
               "id": "rag.outcome.chunking",
@@ -14283,17 +14371,17 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "rag-architecture-embeddings",
-                  "outcomeId": "rag.outcome.chunking",
-                  "coreIdeaIds": [
-                    "rag.embedding-semantics"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.owasp-top10"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "rag-architecture-embeddings",
+                              "outcomeId": "rag.outcome.chunking",
+                              "coreIdeaIds": [
+                                "rag.chunking-strategy"
+                              ],
+                              "resourceIds": [
+                                "resource.enrich.p3.rag.chunking"
+                              ]
+                            }
+                          ]
             }
           ]
         },
@@ -14311,17 +14399,17 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "rag-hybrid-search-reranking",
-                  "outcomeId": "rag-hybrid-search-reranking.out.1",
-                  "coreIdeaIds": [
-                    "rag-hybrid-search-reranking.idea.hybrid"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.langchain"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "rag-hybrid-search-reranking",
+                              "outcomeId": "rag-hybrid-search-reranking.out.1",
+                              "coreIdeaIds": [
+                                "rag-hybrid-search-reranking.idea.hybrid"
+                              ],
+                              "resourceIds": [
+                                "resource.enrich.p3.azure.hybrid-search"
+                              ]
+                            }
+                          ]
             },
             {
               "id": "rag-hybrid-search-reranking.out.2",
@@ -14331,17 +14419,17 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "rag-hybrid-search-reranking",
-                  "outcomeId": "rag-hybrid-search-reranking.out.2",
-                  "coreIdeaIds": [
-                    "rag-hybrid-search-reranking.idea.reranking"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.langchain"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "rag-hybrid-search-reranking",
+                              "outcomeId": "rag-hybrid-search-reranking.out.2",
+                              "coreIdeaIds": [
+                                "rag-hybrid-search-reranking.idea.reranking"
+                              ],
+                              "resourceIds": [
+                                "resource.enrich.p3.cohere.rerank"
+                              ]
+                            }
+                          ]
             }
           ]
         }
@@ -14361,9 +14449,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "React"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -15028,9 +15114,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Redis"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -15247,9 +15331,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Rust"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -15829,7 +15911,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "kind": "SKILL_BASED",
     "title": "Spring Boot",
     "description": "Lộ trình học Spring Boot được ghép từ các Item NexEdu có thể tái sử dụng. Người học có thể chọn thứ tự khác; thứ tự hiển thị chỉ mang tính định hướng, không chứng minh điều kiện tiên quyết.",
-    "status": "PREVIEW",
+    "status": "SUPPORTED",
     "scope": {
       "audience": "Người tự học Spring Boot",
       "inScope": [
@@ -16276,7 +16358,26 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
           ]
         }
       ],
-      "benchmarks": []
+      "benchmarks": [
+                      {
+                        "category": "ROADMAP_SH",
+                        "title": "Spring Boot Developer Roadmap",
+                        "publisher": "roadmap.sh",
+                        "url": "https://roadmap.sh/spring-boot",
+                        "version": "Live public roadmap landing content observed 2026-11-24",
+                        "accessedAt": "2026-11-24",
+                        "useBasis": "Breadth benchmark only; treat topics as candidates, not normative curriculum or proof of coverage."
+                      },
+                      {
+                        "category": "OFFICIAL",
+                        "title": "Spring Boot Reference 4.2.0",
+                        "publisher": "Spring",
+                        "url": "https://docs.spring.io/spring-boot/reference/",
+                        "version": "Spring Boot 4.2.0 stable; observed 2026-11-24",
+                        "accessedAt": "2026-11-24",
+                        "useBasis": "Current official framework reference; prior versioned 4.1.1 source records remain for their existing lesson mappings."
+                      }
+                    ]
     }
   },
   {
@@ -16898,6 +16999,15 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
           "version": "live roadmap data; metadata updated 2026-09-03; observed 2026-10-10",
           "accessedAt": "2026-10-10",
           "useBasis": "Depth benchmark; combine with PostgreSQL 18 docs for the selected hands-on dialect."
+        },
+        {
+          "category": "OFFICIAL",
+          "title": "PostgreSQL 19 Documentation",
+          "publisher": "PostgreSQL Global Development Group",
+          "url": "https://www.postgresql.org/docs/19/",
+          "version": "PostgreSQL 19.1 documentation; current version observed 2026-11-24",
+          "accessedAt": "2026-11-24",
+          "useBasis": "Current official SQL-dialect benchmark; PostgreSQL 18 remains supported and existing source mappings stay unchanged."
         }
       ]
     }
@@ -16914,9 +17024,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Thiết kế Hệ thống (System Design)"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -17199,9 +17307,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Tailwind CSS"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -17367,24 +17473,22 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.terraform",
     "slug": "terraform",
     "title": "Terraform",
-    "description": "[CANDIDATE] Lộ trình Hạ tầng dưới dạng mã (IaC) với Terraform: Cú pháp HCL, State Management, Modules tái sử dụng, Khóa Remote State và Plan/Apply an toàn.",
+    "description": "Lộ trình Hạ tầng dưới dạng mã (IaC) với Terraform: Cú pháp HCL, State Management, Modules tái sử dụng, Khóa Remote State và Plan/Apply an toàn.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
         "Terraform"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
       "outcomes": [
         {
           "id": "scope.terraform",
-          "description": "[CANDIDATE] Lộ trình Hạ tầng dưới dạng mã (IaC) với Terraform: Cú pháp HCL, State Management, Modules tái sử dụng, Khóa Remote State và Plan/Apply an toàn."
+          "description": "Lộ trình Hạ tầng dưới dạng mã (IaC) với Terraform: Cú pháp HCL, State Management, Modules tái sử dụng, Khóa Remote State và Plan/Apply an toàn."
         }
       ]
     },
@@ -17893,9 +17997,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "TypeScript"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -18136,9 +18238,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Vue.js"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],

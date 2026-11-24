@@ -7,7 +7,7 @@ import {CANDIDATE_ITEMS} from '../../data/canonical/items/index.js';
 describe('canonical Roadmap seed',()=>{
   it('rejects ambiguous public routes and invalid optional learning evidence',()=>{
     const data=buildRoadmapCatalog();
-    const supported=structuredClone(data);supported.roadmaps.find(r=>r.slug==='backend')!.status='SUPPORTED';expect(validateRoadmapDataset(supported)).toContain('Supported roadmap offers unsupported branch: roadmap.backend/backend.java');
+    const supported=structuredClone(data);supported.roadmaps.find(r=>r.slug==='backend')!.status='SUPPORTED';supported.roadmaps.find(r=>r.slug==='backend')!.branches[0].status='PREVIEW';expect(validateRoadmapDataset(supported)).toContain('Supported roadmap offers unsupported branch: roadmap.backend/backend.java');
     supported.roadmaps.find(r=>r.slug==='backend')!.branches[0].status='SUPPORTED';expect(validateRoadmapDataset(supported)).toEqual([]);
     supported.roadmaps.find(r=>r.slug==='backend')!.placements.push({id:'extra.required',itemId:'rust-traits-error-handling',groupId:'foundation',order:100,importance:'REQUIRED',context:'Uncovered extension'});expect(validateRoadmapDataset(supported).some(e=>e.startsWith('Supported route has unready Item outcome:'))).toBe(true);
     const obsolete=structuredClone(data);Object.assign(obsolete.roadmaps[0],{contentRevision:1});expect(validateRoadmapDataset(obsolete)).toContain('Obsolete Roadmap field: contentRevision');
@@ -21,13 +21,16 @@ describe('canonical Roadmap seed',()=>{
   it('builds one catalog with all six complete minimum mappings and shared Backend branch closure',()=>{
     const data=buildRoadmapCatalog();expect(validateRoadmapDataset(data)).toEqual([]);expect(data).toEqual(ROADMAP_DATASET);expect(data.roadmaps).toHaveLength(70);
     expect(data.roadmaps.filter(r=>MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(45);expect(data.roadmaps.filter(r=>!MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(25);
-    const visible=publicRoadmapDataset(data);expect(visible.roadmaps).toHaveLength(61);expect(visible.roadmaps.every(r=>r.status==='PREVIEW'||r.status==='SUPPORTED')).toBe(true);expect(visible.roadmaps.find(r=>r.slug==='sql')!.status).toBe('SUPPORTED');expect(validateRoadmapDataset(visible)).toEqual([]);
+    const visible=publicRoadmapDataset(data);expect(visible.roadmaps).toHaveLength(66);expect(visible.roadmaps.every(r=>r.status==='PREVIEW'||r.status==='SUPPORTED')).toBe(true);expect(visible.roadmaps.find(r=>r.slug==='sql')!.status).toBe('SUPPORTED');expect(validateRoadmapDataset(visible)).toEqual([]);
+    expect(data.roadmaps.filter(r=>r.status==='SUPPORTED').map(r=>r.slug).sort()).toEqual(['backend','git-github','java','networking','spring-boot','sql']);
+    expect(data.roadmaps.filter(r=>r.status==='PREVIEW')).toHaveLength(60);expect(data.roadmaps.filter(r=>r.status==='DRAFT').map(r=>r.slug).sort()).toEqual(['ai-red-teaming','blockchain-developer','embedded-systems','game-developer']);
     expect(data.items.find(i=>i.id==='data-modeling-fundamentals')!.content.coreIdeas.find(i=>i.id==='dm.tradeoffs')!.outcomeIds).toEqual(['data-modeling-fundamentals.outcome.4']);
     expect(data.itemResourceMappings.find(m=>m.itemId==='linux-fundamentals'&&m.resourceId==='resource.src.linux-resolv')!.outcomeIds).toEqual(['linux-fundamentals.outcome.3']);
     expect(new Set(data.items.map(i=>JSON.stringify(i.content.coreIdeas.map(c=>c.explanation)))) .size).toBe(data.items.length);
     for(const candidate of CANDIDATE_ITEMS.filter(i=>i.content.examples||i.content.reviewQuestions)){const item=data.items.find(i=>i.id===candidate.id)!;expect(item.content).toEqual(candidate.content);}
     for(const slug of WAVE_A_SLUGS){const roadmap=data.roadmaps.find(r=>r.slug===slug)!;for(const r of roadmap.coverageManifest.requirements)for(const o of r.outcomes){expect(o.mappings.length).toBeGreaterThan(0);for(const m of o.mappings)expect(data.items.find(i=>i.id===m.itemId)!.content.coreIdeas.filter(i=>m.coreIdeaIds.includes(i.id)).every(i=>i.outcomeIds.includes(m.outcomeId))).toBe(true);}}
     const backend=data.roadmaps.find(r=>r.slug==='backend')!;
+    expect(backend.title).toContain('Java, Spring Boot, PostgreSQL');expect(backend.status).toBe('SUPPORTED');expect(backend.branches[0].status).toBe('SUPPORTED');
     expect(backend.branches[0].coverageManifest.requirements.some(r=>r.id==='spring.mvc-validation')).toBe(true);
     expect(backend.placements.some(p=>p.itemId==='spring-boot-web'&&p.branchId==='backend.java')).toBe(true);
     expect(backend.placements.some(p=>p.itemId==='sql-transactions'&&p.branchId==='backend.java')).toBe(true);
@@ -38,6 +41,8 @@ describe('canonical Roadmap seed',()=>{
     expect(roadmapNextItem(backend,{}, {'backend.implementation-track':'backend.java'},'spring-boot-web')).toBe('spring-boot-web');
     expect(data.items.find(i=>i.id==='cicd-pipeline-design')!.content.coreIdeas.find(i=>i.id==='cicd.dependency-cache')!.outcomeIds).toContain('cicd.outcome.caching');
     expect(data.items.find(i=>i.id==='networking-fundamentals')!.content.coreIdeas.find(i=>i.id==='network.request-diagnosis')!.outcomeIds).toEqual(['networking-fundamentals.outcome.request-trace']);
+    const networking=data.roadmaps.find(r=>r.slug==='networking')!;
+    for(const outcomeId of ['networking-fundamentals.outcome.request-trace','networking-fundamentals.outcome.ports'])expect(networking.coverageManifest.requirements.flatMap(r=>r.outcomes).some(o=>o.status==='ACCEPTED'&&o.mappings.some(m=>m.outcomeId===outcomeId))).toBe(true);
     const noResource=structuredClone(data);noResource.resources.find(r=>r.id===java.coverageManifest.requirements[0].outcomes[0].mappings[0].resourceIds[0])!.reviewStatus='PENDING';expect(validateRoadmapDataset(noResource)).not.toEqual([]);
     const noCandidate=structuredClone(data);noCandidate.roadmaps.find(r=>r.slug==='backend')!.choiceSets[0].candidates.push({id:'missing.choice',kind:'ITEM',itemId:'java-io-streams'});expect(validateRoadmapDataset(noCandidate)).not.toEqual([]);
   });

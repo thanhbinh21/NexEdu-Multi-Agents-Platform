@@ -1,5 +1,17 @@
 # Canonical Roadmap & Item Knowledge Enrichment
 
+## Kết quả thực thi Development — 2026-11-24
+
+Phần dưới là **proposal/baseline lịch sử ngày 2026-10-14**, không còn mô tả trạng thái hiện tại. Sau đợt enrich và publication ngày 2026-11-24, canonical corpus có 70 Roadmaps (25 Role, 45 Skill), 142 Items, 440 Core Ideas, 216 Examples, 756 Review Questions, 491 Sources, 232 Resources và 306 Item-resource mappings. Hash content-only là `28a91a89238ccefc7f0753a0b5e1ae82e372f0e8c8a2c388f580a57d01bc4469`.
+
+Development Owner API trước Apply (revision 53) có 70/142/486/221/296 (Roadmaps/Items/Sources/Resources/mappings), trạng thái 1 SUPPORTED / 60 PREVIEW / 9 DRAFT. Sau Apply qua draft CAS → independent review → publish, revision 54 PUBLISHED có 70/142/491/232/306 và 6 SUPPORTED / 60 PREVIEW / 4 DRAFT; public catalog có 66 roadmap. Draft hash và public projection đã được kiểm bằng workflow importer. Target PO 21/45–49/<5 chưa đạt; giữ gate SUPPORTED, không promotion giả. SQL tiếp tục SUPPORTED.
+
+Tập SUPPORTED và coverage đã được independent review: `backend` 12/12 requirements, 63/63 outcomes; offered branch `backend.java` 41/41, 104/104; `git-github` 9/9, 11/11; `java` 11/11, 13/13; `networking` 9/9, 20/20; `spring-boot` 7/7, 12/12; `sql` 11/11, 16/16. Các 60 PREVIEW đã publish công khai; 4 DRAFT đang biên soạn thật: `ai-red-teaming`, `blockchain-developer`, `embedded-systems`, `game-developer`.
+
+Enrichment sửa giải thích tiếng Việt, outcomes, câu hỏi/đáp án và item-resource/coverage links sau review. So với canonical corpus tại Git `HEAD`, **12 Item records đổi nội dung**; số Items giữ 142, Core Ideas **439 → 440**, Examples **215 → 216**, Review Questions **750 → 756**. Các thay đổi có việc tách/bổ sung outcome cho ML generalization và C++ special members, cùng câu hỏi ôn tập C++ mới. Đây là delta của corpus nguồn so với Git HEAD, không suy diễn thành snapshot row-level của revision 53. IDs, graph, source URLs và provenance hiện có được giữ; source evidence mới được bổ sung có access date/basis. Validator `pnpm data:verify`, importer validation, focused catalog/contracts tests và public Owner/readback checks đều PASS. Resource destination check: 231/232 reachable; legacy `src.official.cpp` vẫn HTTP 403, được giữ nguyên/PENDING, với Core Guidelines và caveated WG21 working draft resources truy cập được.
+
+Public browser readback xác nhận catalog 66, SQL SUPPORTED, 7 Items và Item Reader có questions/resources. [Publication inventory đầy đủ](../evidence/roadmap-data-publication-2026-11-24/publication-inventory.md) ghi danh sách routes, coverage, receipts/readback limits và blockers. Screenshots: [catalog](../evidence/roadmap-data-publication-2026-11-24/catalog.png), [SQL roadmap](../evidence/roadmap-data-publication-2026-11-24/sql-roadmap.png), [SQL Item Reader](../evidence/roadmap-data-publication-2026-11-24/sql-item-reader.png). Không có public status badge “Bản xem trước”; Admin giữ trạng thái PREVIEW. Không thay đổi quyền, learner data, schema, APIs hay production.
+
 Ngày: 2026-10-14. Phạm vi development theo yêu cầu người dùng; không mở R8/R9, production rollout hoặc human study. Master Product Plan là authority; source/runtime quyết định behavior. Proposal dưới đây **chưa được thực hiện** và không tự authorize graph changes hoặc coverage promotion.
 
 ## Rà soát cấu trúc

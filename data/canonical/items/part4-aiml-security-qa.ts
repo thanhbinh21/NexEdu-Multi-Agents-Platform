@@ -5345,7 +5345,6 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "title": "Thao tác bàn phím và focus",
           "explanation": "Mọi hành động tương tác đều cần thao tác được bằng bàn phím, với focus luôn nhìn thấy và dễ dự đoán. Khi hộp thoại mở, focus chuyển vào hộp thoại rồi trở về điều khiển đã mở nó khi đóng lại. Xóa outline mà không có dấu hiệu thay thế sẽ khiến vị trí đang hoạt động bị ẩn.",
           "sourceIds": [
-            "src.html-standard",
             "src.wcag"
           ],
           "outcomeIds": [
@@ -5357,7 +5356,6 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "title": "Tái bố cục thích ứng và nội dung dễ đọc",
           "explanation": "Bố cục thích ứng với không gian có sẵn mà không che thông tin thiết yếu hay buộc người dùng cuộn hai chiều khi không cần thiết. Phóng to chữ, nhãn dài và bản địa hóa có thể làm lộ giả định về kích thước cố định. Hãy đặt ràng buộc theo nội dung và thử ở khung nhìn hẹp nhất được hỗ trợ.",
           "sourceIds": [
-            "src.html-standard",
             "src.wcag"
           ],
           "outcomeIds": [
@@ -5374,11 +5372,9 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "learningReferences": [
         {
           "sourceId": "src.html-standard",
-          "supports": "Cấu trúc ngữ nghĩa và tên điều khiển; Thao tác bàn phím và focus; Tái bố cục thích ứng và nội dung dễ đọc",
+          "supports": "Ngữ nghĩa HTML và tên điều khiển trong form",
           "coreIdeaIds": [
-            "web-accessibility-responsive.semantics",
-            "web-accessibility-responsive.keyboard",
-            "web-accessibility-responsive.reflow"
+            "web-accessibility-responsive.semantics"
           ]
         },
         {

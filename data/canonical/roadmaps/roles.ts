@@ -14,9 +14,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Kỹ sư AI/ML"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -380,7 +378,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
             },
             {
               "id": "machine-learning-fundamentals.outcome.3",
-              "description": "Chọn metric theo chi phí lỗi và cân bằng dữ liệu",
+              "description": "Chọn và diễn giải metric theo chi phí lỗi; so sánh với baseline và đặc điểm dữ liệu.",
               "scopeOutcomeIds": [
                 "scope.ai-ml-engineer"
               ],
@@ -390,11 +388,12 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
                   "itemId": "machine-learning-fundamentals",
                   "outcomeId": "machine-learning-fundamentals.outcome.3",
                   "coreIdeaIds": [
-                    "ml.generalize"
-                  ],
+                                   "ml.metrics"
+                                 ],
                   "resourceIds": [
-                    "resource.src.ml"
-                  ]
+                                   "resource.src.learn.ml-metrics",
+                                   "resource.src.learn.ml-metrics-vi"
+                                 ]
                 }
               ]
             },
@@ -406,17 +405,34 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
+                            {
+                              "itemId": "machine-learning-fundamentals",
+                              "outcomeId": "machine-learning-fundamentals.outcome.4",
+                              "coreIdeaIds": [
+                                "ml.shift"
+                              ],
+                              "resourceIds": [
+                                "resource.src.learn.ml-production"
+                              ]
+                            }
+                          ]
+            },
+            {
+              "id": "machine-learning-fundamentals.outcome.5",
+              "description": "Đánh giá generalization trên dữ liệu chưa dùng để huấn luyện, giữ validation cho lựa chọn và test cho đánh giá cuối.",
+              "scopeOutcomeIds": [
+                "scope.ai-ml-engineer"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
                 {
                   "itemId": "machine-learning-fundamentals",
-                  "outcomeId": "machine-learning-fundamentals.outcome.4",
+                  "outcomeId": "machine-learning-fundamentals.outcome.5",
                   "coreIdeaIds": [
-                    "ml.metrics",
-                    "ml.shift"
+                    "ml.generalize"
                   ],
                   "resourceIds": [
-                    "resource.src.learn.ml-metrics",
-                    "resource.src.learn.ml-metrics-vi",
-                    "resource.src.learn.ml-production"
+                    "resource.src.ml"
                   ]
                 }
               ]
@@ -519,7 +535,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
             },
             {
               "id": "deep-learning-fundamentals.outcome.3",
-              "description": "Nhận biết dấu hiệu learning rate không phù hợp và overfitting",
+              "description": "Nhận biết dấu hiệu learning rate không phù hợp trong quá trình tối ưu hóa.",
               "scopeOutcomeIds": [
                 "scope.ai-ml-engineer"
               ],
@@ -539,25 +555,23 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
             },
             {
               "id": "deep-learning-fundamentals.outcome.4",
-              "description": "Giữ đánh giá tách khỏi quyết định huấn luyện",
+              "description": "Dùng validation để nhận biết overfitting và giữ test độc lập khỏi quyết định huấn luyện.",
               "scopeOutcomeIds": [
                 "scope.ai-ml-engineer"
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "deep-learning-fundamentals",
-                  "outcomeId": "deep-learning-fundamentals.outcome.4",
-                  "coreIdeaIds": [
-                    "dl.generalize",
-                    "dl.compute"
-                  ],
-                  "resourceIds": [
-                    "resource.src.pytorch",
-                    "resource.src.learn.dl-generalization"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "deep-learning-fundamentals",
+                              "outcomeId": "deep-learning-fundamentals.outcome.4",
+                              "coreIdeaIds": [
+                                "dl.generalize"
+                              ],
+                              "resourceIds": [
+                                "resource.src.learn.dl-generalization"
+                              ]
+                            }
+                          ]
             }
           ]
         },
@@ -623,18 +637,17 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "llm-applications",
-                  "outcomeId": "llm-applications.outcome.1",
-                  "coreIdeaIds": [
-                    "llm.task"
-                  ],
-                  "resourceIds": [
-                    "resource.src.openai",
-                    "resource.src.learn.llm-evals"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "llm-applications",
+                              "outcomeId": "llm-applications.outcome.1",
+                              "coreIdeaIds": [
+                                "llm.task"
+                              ],
+                              "resourceIds": [
+                                "resource.src.learn.llm-evals"
+                              ]
+                            }
+                          ]
             },
             {
               "id": "llm-applications.outcome.2",
@@ -685,21 +698,20 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "llm-applications",
-                  "outcomeId": "llm-applications.outcome.4",
-                  "coreIdeaIds": [
-                    "llm.evaluation",
-                    "llm.risk"
-                  ],
-                  "resourceIds": [
-                    "resource.src.openai",
-                    "resource.src.learn.llm-evals",
-                    "resource.src.learn.llm-rag-eval",
-                    "resource.src.learn.llm-security"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "llm-applications",
+                              "outcomeId": "llm-applications.outcome.4",
+                              "coreIdeaIds": [
+                                "llm.evaluation",
+                                "llm.risk"
+                              ],
+                              "resourceIds": [
+                                "resource.src.learn.llm-evals",
+                                "resource.src.learn.llm-rag-eval",
+                                "resource.src.learn.llm-security"
+                              ]
+                            }
+                          ]
             }
           ]
         },
@@ -717,17 +729,17 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "rag-architecture-embeddings",
-                  "outcomeId": "rag.outcome.pipeline",
-                  "coreIdeaIds": [
-                    "rag.grounded-context"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.owasp-top10"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "rag-architecture-embeddings",
+                              "outcomeId": "rag.outcome.pipeline",
+                              "coreIdeaIds": [
+                                "rag.grounded-context"
+                              ],
+                              "resourceIds": [
+                                "resource.enrich.p3.azure.rag"
+                              ]
+                            }
+                          ]
             },
             {
               "id": "rag.outcome.chunking",
@@ -737,17 +749,17 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "rag-architecture-embeddings",
-                  "outcomeId": "rag.outcome.chunking",
-                  "coreIdeaIds": [
-                    "rag.embedding-semantics"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.owasp-top10"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "rag-architecture-embeddings",
+                              "outcomeId": "rag.outcome.chunking",
+                              "coreIdeaIds": [
+                                "rag.chunking-strategy"
+                              ],
+                              "resourceIds": [
+                                "resource.enrich.p3.rag.chunking"
+                              ]
+                            }
+                          ]
             }
           ]
         },
@@ -807,16 +819,16 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
     "id": "roadmap.backend",
     "slug": "backend",
     "kind": "ROLE_BASED",
-    "title": "Lập trình viên Backend",
-    "description": "Lộ trình học Lập trình viên Backend được ghép từ các Item NexEdu có thể tái sử dụng. Người học có thể chọn thứ tự khác; thứ tự hiển thị chỉ mang tính định hướng, không chứng minh điều kiện tiên quyết.",
-    "status": "PREVIEW",
+    "title": "Lập trình viên Backend — Java, Spring Boot, PostgreSQL",
+    "description": "Lộ trình xây dựng API backend với stack Java, Spring Boot và PostgreSQL. Phạm vi kiến thức chung kết hợp với nhánh triển khai này; lộ trình không chứng minh mastery hoặc job readiness.",
+    "status": "SUPPORTED",
     "scope": {
-      "audience": "Người tự học Lập trình viên Backend",
+      "audience": "Người tự học muốn xây dựng API backend với Java, Spring Boot và PostgreSQL",
       "inScope": [
-        "Lập trình viên Backend"
+        "Backend API với Java, Spring Boot và PostgreSQL"
       ],
       "outOfScope": [
-        "Không chứng minh mastery hoặc job readiness"
+        "Không bao gồm các stack Node.js/Python; không chứng minh mastery hoặc job readiness"
       ],
       "entryAssumptions": [],
       "outcomes": [
@@ -896,14 +908,14 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
         "id": "backend.java",
         "title": "Java / Spring Boot / PostgreSQL",
         "choiceSetId": "backend.implementation-track",
-        "status": "PREVIEW",
+        "status": "SUPPORTED",
         "scope": {
-          "audience": "Người tự học Lập trình viên Backend",
+          "audience": "Người tự học muốn xây dựng API backend với Java, Spring Boot và PostgreSQL",
           "inScope": [
-            "Lập trình viên Backend"
+            "Backend API với Java, Spring Boot và PostgreSQL"
           ],
           "outOfScope": [
-            "Không chứng minh mastery hoặc job readiness"
+            "Không bao gồm các stack Node.js/Python; không chứng minh mastery hoặc job readiness"
           ],
           "entryAssumptions": [],
           "outcomes": [
@@ -3584,7 +3596,44 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ]
             }
           ],
-          "benchmarks": []
+          "benchmarks": [
+                          {
+                            "category": "ROADMAP_SH",
+                            "title": "Backend Developer Roadmap",
+                            "publisher": "roadmap.sh",
+                            "url": "https://roadmap.sh/backend",
+                            "version": "Live public roadmap landing content observed 2026-11-24",
+                            "accessedAt": "2026-11-24",
+                            "useBasis": "Breadth benchmark only; treat topics as candidates, not normative curriculum or proof of coverage."
+                          },
+                          {
+                            "category": "OFFICIAL",
+                            "title": "Java Language Specification 21",
+                            "publisher": "Oracle",
+                            "url": "https://docs.oracle.com/javase/specs/jls/se21/html/",
+                            "version": "Java SE 21 edition; inspected 2026-11-24",
+                            "accessedAt": "2026-11-24",
+                            "useBasis": "Language semantics for the offered Java branch; platform APIs and Spring behavior use their own official references."
+                          },
+                          {
+                            "category": "OFFICIAL",
+                            "title": "Spring Boot Reference 4.2.0",
+                            "publisher": "Spring",
+                            "url": "https://docs.spring.io/spring-boot/reference/",
+                            "version": "Spring Boot 4.2.0 stable; observed 2026-11-24",
+                            "accessedAt": "2026-11-24",
+                            "useBasis": "Official framework reference for the offered Spring branch; use only documented framework scope."
+                          },
+                          {
+                            "category": "OFFICIAL",
+                            "title": "PostgreSQL 19 Documentation",
+                            "publisher": "PostgreSQL Global Development Group",
+                            "url": "https://www.postgresql.org/docs/19/",
+                            "version": "PostgreSQL 19.1 documentation; current version observed 2026-11-24",
+                            "accessedAt": "2026-11-24",
+                            "useBasis": "Database reference for the offered PostgreSQL branch; existing PostgreSQL 18 lesson resources remain supported and unchanged."
+                          }
+                        ]
         }
       }
     ],
@@ -5544,6 +5593,15 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
           "version": "live roadmap data; metadata updated 2026-02-07; observed 2026-10-10",
           "accessedAt": "2026-10-10",
           "useBasis": "Breadth benchmark for the offered Java/Spring Boot/PostgreSQL backend branch; use topics and labels as candidates, not normative curriculum."
+        },
+        {
+          "category": "OFFICIAL",
+          "title": "Spring Boot Reference 4.2.0",
+          "publisher": "Spring",
+          "url": "https://docs.spring.io/spring-boot/reference/",
+          "version": "Spring Boot 4.2.0 stable; observed 2026-11-24",
+          "accessedAt": "2026-11-24",
+          "useBasis": "Official reference for the offered Java/Spring backend branch; scope remains Java + Spring Boot + PostgreSQL."
         }
       ]
     }
@@ -5560,9 +5618,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Kỹ sư Điện toán đám mây"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -6899,9 +6955,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Kỹ sư Dữ liệu"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -7197,18 +7251,17 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "data-pipeline-quality",
-                  "outcomeId": "data-pipeline-quality.outcome.1",
-                  "coreIdeaIds": [
-                    "data-pipeline-quality.contract"
-                  ],
-                  "resourceIds": [
-                    "resource.src.airflow",
-                    "resource.postgresql.18.constraints"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "data-pipeline-quality",
+                              "outcomeId": "data-pipeline-quality.outcome.1",
+                              "coreIdeaIds": [
+                                "data-pipeline-quality.contract"
+                              ],
+                              "resourceIds": [
+                                "resource.postgresql.18.constraints"
+                              ]
+                            }
+                          ]
             },
             {
               "id": "data-pipeline-quality.outcome.2",
@@ -7218,18 +7271,17 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "data-pipeline-quality",
-                  "outcomeId": "data-pipeline-quality.outcome.2",
-                  "coreIdeaIds": [
-                    "data-pipeline-quality.quality"
-                  ],
-                  "resourceIds": [
-                    "resource.src.airflow",
-                    "resource.postgresql.18.constraints"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "data-pipeline-quality",
+                              "outcomeId": "data-pipeline-quality.outcome.2",
+                              "coreIdeaIds": [
+                                "data-pipeline-quality.quality"
+                              ],
+                              "resourceIds": [
+                                "resource.src.learn.de-quality"
+                              ]
+                            }
+                          ]
             },
             {
               "id": "data-pipeline-quality.outcome.3",
@@ -7239,18 +7291,17 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "data-pipeline-quality",
-                  "outcomeId": "data-pipeline-quality.outcome.3",
-                  "coreIdeaIds": [
-                    "data-pipeline-quality.replay"
-                  ],
-                  "resourceIds": [
-                    "resource.src.airflow",
-                    "resource.postgresql.18.constraints"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "data-pipeline-quality",
+                              "outcomeId": "data-pipeline-quality.outcome.3",
+                              "coreIdeaIds": [
+                                "data-pipeline-quality.replay"
+                              ],
+                              "resourceIds": [
+                                "resource.src.airflow"
+                              ]
+                            }
+                          ]
             }
           ]
         },
@@ -7414,9 +7465,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Kỹ sư DevOps"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -8320,9 +8369,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Lập trình viên Frontend"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -10487,9 +10534,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Lập trình viên Full Stack"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -11456,9 +11501,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Lập trình viên Di động"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -11969,9 +12012,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Kỹ sư QA & Kiểm thử tự động"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -12560,9 +12601,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Kỹ sư Bảo mật"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],
@@ -12689,17 +12728,17 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
-                {
-                  "itemId": "cybersecurity-core",
-                  "outcomeId": "sec-core.outcome.stride",
-                  "coreIdeaIds": [
-                    "sec.defense-in-depth"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.nist-cybersecurity"
-                  ]
-                }
-              ]
+                            {
+                              "itemId": "cybersecurity-core",
+                              "outcomeId": "sec-core.outcome.stride",
+                              "coreIdeaIds": [
+                                "sec.stride-framework"
+                              ],
+                              "resourceIds": [
+                                "resource.enrich.p1.security.stride"
+                              ]
+                            }
+                          ]
             },
             {
               "id": "sec-core.outcome.zero-trust",
@@ -12709,14 +12748,74 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
               ],
               "status": "PARTIAL",
               "mappings": [
+                            {
+                              "itemId": "cybersecurity-core",
+                              "outcomeId": "sec-core.outcome.zero-trust",
+                              "coreIdeaIds": [
+                                "cybersecurity-core.idea.cia-zero-trust"
+                              ],
+                              "resourceIds": [
+                                "resource.enrich.p1.security.zerotrust"
+                              ]
+                            }
+                          ]
+            },
+            {
+              "id": "sec-core.outcome.cia",
+              "description": "Giải thích ba mục tiêu CIA và một tác động trade-off.",
+              "scopeOutcomeIds": [
+                "scope.security-engineer"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
                 {
                   "itemId": "cybersecurity-core",
-                  "outcomeId": "sec-core.outcome.zero-trust",
+                  "outcomeId": "sec-core.outcome.cia",
                   "coreIdeaIds": [
-                    "sec.stride-framework"
+                    "cybersecurity-core.idea.cia-zero-trust"
                   ],
                   "resourceIds": [
-                    "resource.src.official.nist-cybersecurity"
+                    "resource.src.official.nist-security-glossary"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "sec-core.outcome.attack-surface",
+              "description": "Lập bản đồ interface ứng dụng và rà soát lại khi thay đổi.",
+              "scopeOutcomeIds": [
+                "scope.security-engineer"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "cybersecurity-core",
+                  "outcomeId": "sec-core.outcome.attack-surface",
+                  "coreIdeaIds": [
+                    "cybersecurity-core.idea.cia-zero-trust"
+                  ],
+                  "resourceIds": [
+                    "resource.src.official.owasp-attack-surface"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "sec-core.outcome.defense-in-depth",
+              "description": "Giải thích defense-in-depth và kiểm tra lỗi phụ thuộc chung.",
+              "scopeOutcomeIds": [
+                "scope.security-engineer"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "cybersecurity-core",
+                  "outcomeId": "sec-core.outcome.defense-in-depth",
+                  "coreIdeaIds": [
+                    "sec.defense-in-depth"
+                  ],
+                  "resourceIds": [
+                    "resource.src.official.nist-defense-in-depth"
                   ]
                 }
               ]
@@ -12736,18 +12835,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
                 "scope.security-engineer"
               ],
               "status": "PARTIAL",
-              "mappings": [
-                {
-                  "itemId": "cryptography-foundations",
-                  "outcomeId": "crypto.outcome.passwords",
-                  "coreIdeaIds": [
-                    "crypto.never-roll-your-own"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.nist-cybersecurity"
-                  ]
-                }
-              ]
+              "mappings": []
             },
             {
               "id": "crypto.outcome.asymmetric",
@@ -12756,18 +12844,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
                 "scope.security-engineer"
               ],
               "status": "PARTIAL",
-              "mappings": [
-                {
-                  "itemId": "cryptography-foundations",
-                  "outcomeId": "crypto.outcome.asymmetric",
-                  "coreIdeaIds": [
-                    "crypto.hash-vs-encrypt"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.nist-cybersecurity"
-                  ]
-                }
-              ]
+              "mappings": []
             }
           ]
         },
@@ -12832,18 +12909,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
                 "scope.security-engineer"
               ],
               "status": "PARTIAL",
-              "mappings": [
-                {
-                  "itemId": "appsec-owasp-top10",
-                  "outcomeId": "owasp.outcome.idor",
-                  "coreIdeaIds": [
-                    "owasp.access-control-first"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.owasp-top10"
-                  ]
-                }
-              ]
+              "mappings": []
             },
             {
               "id": "owasp.outcome.injection",
@@ -12852,12 +12918,21 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
                 "scope.security-engineer"
               ],
               "status": "PARTIAL",
+              "mappings": []
+            },
+            {
+              "id": "owasp.outcome.risk-categories",
+              "description": "Nhận diện nhóm rủi ro OWASP Top 10:2025 để ưu tiên rà soát.",
+              "scopeOutcomeIds": [
+                "scope.security-engineer"
+              ],
+              "status": "PARTIAL",
               "mappings": [
                 {
                   "itemId": "appsec-owasp-top10",
-                  "outcomeId": "owasp.outcome.injection",
+                  "outcomeId": "owasp.outcome.risk-categories",
                   "coreIdeaIds": [
-                    "owasp.input-never-trusted"
+                    "owasp.risk-categories"
                   ],
                   "resourceIds": [
                     "resource.src.official.owasp-top10"
@@ -12971,18 +13046,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
                 "scope.security-engineer"
               ],
               "status": "PARTIAL",
-              "mappings": [
-                {
-                  "itemId": "devsecops-pipeline",
-                  "outcomeId": "devsecops.outcome.sca",
-                  "coreIdeaIds": [
-                    "devsecops.shift-left"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.owasp-top10"
-                  ]
-                }
-              ]
+              "mappings": []
             },
             {
               "id": "devsecops.outcome.secret-leak",
@@ -12991,18 +13055,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
                 "scope.security-engineer"
               ],
               "status": "PARTIAL",
-              "mappings": [
-                {
-                  "itemId": "devsecops-pipeline",
-                  "outcomeId": "devsecops.outcome.secret-leak",
-                  "coreIdeaIds": [
-                    "devsecops.dependency-vulnerabilities"
-                  ],
-                  "resourceIds": [
-                    "resource.src.official.owasp-top10"
-                  ]
-                }
-              ]
+              "mappings": []
             }
           ]
         }
@@ -13022,9 +13075,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "inScope": [
         "Kiến trúc sư phần mềm"
       ],
-      "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-      ],
+      "outOfScope": [],
       "entryAssumptions": [
         "Đọc scope và prerequisite trước khi chọn nhánh."
       ],

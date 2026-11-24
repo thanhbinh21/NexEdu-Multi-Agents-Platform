@@ -771,8 +771,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
   },
   {
     "id": "appsec-owasp-top10",
-    "title": "Bảo mật Ứng dụng Web theo tiêu chuẩn OWASP Top 10",
-    "summary": "Phòng ngừa và khắc phục 10 lỗ hổng bảo mật ứng dụng web phổ biến nhất: Injection, Broken Authentication, Broken Access Control, SSRF, XSS và Misconfiguration.",
+    "title": "OWASP Top 10:2025 — Nhận diện và ưu tiên rủi ro ứng dụng",
+    "summary": "OWASP Top 10:2025 phân loại các vùng rủi ro ứng dụng để hỗ trợ nhận diện và ưu tiên rà soát; tài liệu awareness không thay hướng dẫn triển khai hay kiểm thử kiểm soát.",
     "content": {
       "scope": "OWASP Top 10, SQL Injection, Cross-Site Scripting (XSS), Broken Object Level Authorization (BOLA/IDOR), Server-Side Request Forgery (SSRF), Security Misconfiguration.",
       "inScope": [
@@ -792,6 +792,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "owasp.outcome.injection",
           "description": "Giảm injection và SSRF bằng query tham số hóa, allowlist identifier, output encoding đúng ngữ cảnh, tránh shell input không tin cậy và giới hạn đích mạng do server truy cập."
+        },
+        {
+          "id": "owasp.outcome.risk-categories",
+          "description": "Nhận diện và phân loại các nhóm rủi ro OWASP Top 10:2025, đồng thời phân biệt tài liệu awareness với hướng dẫn triển khai kiểm soát."
         }
       ],
       "coreIdeas": [
@@ -830,6 +834,17 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "outcomeIds": [
             "owasp.outcome.injection"
           ]
+        },
+        {
+          "id": "owasp.risk-categories",
+          "title": "OWASP Top 10 phân loại rủi ro để ưu tiên đánh giá",
+          "explanation": "OWASP Top 10:2025 nhóm các rủi ro ứng dụng, gồm Authentication Failures, Broken Access Control, Injection và các nhóm khác. Dùng taxonomy để nhận diện vùng cần rà soát; bản thân danh sách không chứng minh rằng một kiểm soát đã triển khai hoặc hoạt động.",
+          "sourceIds": [
+            "src.official.owasp-top10"
+          ],
+          "outcomeIds": [
+            "owasp.outcome.risk-categories"
+          ]
         }
       ],
       "sourceIds": [
@@ -842,7 +857,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "learningReferences": [
         {
           "sourceId": "src.official.owasp-top10",
-          "supports": "Kiểm tra quyền tại ranh giới actor, object và hành động; Dữ liệu người dùng gửi lên luôn là nguồn nguy cơ tiềm ẩn",
+          "supports": "Phân loại Broken Access Control và Injection thành nhóm rủi ro; đây không phải hướng dẫn triển khai biện pháp xử lý.",
           "coreIdeaIds": [
             "owasp.access-control-first",
             "owasp.input-never-trusted"
@@ -874,6 +889,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "supports": "SSRF và cấu hình sai mở ranh giới ngoài ý muốn",
           "coreIdeaIds": [
             "appsec-owasp-top10.idea.ssrf-config"
+          ]
+        },
+        {
+          "sourceId": "src.official.owasp-top10",
+          "supports": "OWASP Top 10:2025 classifies application risk categories; this reference supports risk identification only, not control implementation.",
+          "coreIdeaIds": [
+            "owasp.risk-categories"
           ]
         }
       ],
@@ -946,6 +968,15 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "explanation": "Cùng dữ liệu đi qua nhiều sink cần biện pháp riêng ở từng nơi sử dụng.",
           "coreIdeaIds": [
             "owasp.input-never-trusted"
+          ]
+        },
+        {
+          "id": "appsec-owasp-top10.review.taxonomy",
+          "prompt": "OWASP Top 10 giúp ích điều gì và không chứng minh điều gì?",
+          "answer": "Giúp nhận diện, phân loại và ưu tiên vùng rủi ro; không chứng minh biện pháp phòng vệ đã triển khai hoặc hoạt động.",
+          "explanation": "Phân biệt taxonomy awareness với hướng dẫn và bằng chứng kiểm thử kiểm soát.",
+          "coreIdeaIds": [
+            "owasp.risk-categories"
           ]
         }
       ]
@@ -3330,8 +3361,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "RAII gắn liền việc thu hồi tài nguyên với thời điểm hủy đối tượng",
           "explanation": "Trong C++, destructor được gọi tự động khi biến stack ra khỏi phạm vi kể cả khi ném exception. Khởi tạo tài nguyên trong constructor và giải phóng trong destructor giúp code chống rò rỉ an toàn. Trade-off: RAII diễn đạt ownership/cleanup tốt, còn shared ownership thêm refcount cost và có thể tạo cycles.",
           "sourceIds": [
-            "src.official.cpp"
-          ],
+                         "src.official.cpp",
+                         "src.cpp.core-guidelines"
+                       ],
           "outcomeIds": [
             "cpp-memory.outcome.raii"
           ]
@@ -3341,16 +3373,20 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "Smart pointers biểu đạt ownership và vòng đời tài nguyên",
           "explanation": "`unique_ptr` biểu thị ownership duy nhất; `shared_ptr` giữ lifetime chia sẻ qua control block/reference count và `weak_ptr` biểu thị quan sát không sở hữu. Không hứa shared_ptr “zero overhead”; nó có allocation/counting cost và có thể tạo cycle. Ví dụ: tree parent owns children, back-reference yếu. Trade-off: ownership tự động nhưng model sai vẫn gây retention/dangling through raw refs.",
           "sourceIds": [
-            "src.official.cpp"
-          ],
+                         "src.official.cpp",
+                         "src.cpp.core-guidelines",
+                         "src.cpp.wg21-working-draft"
+                       ],
           "outcomeIds": [
             "cpp-memory.outcome.smart-pointers"
           ]
         }
       ],
       "sourceIds": [
-        "src.official.cpp"
-      ],
+                     "src.official.cpp",
+                     "src.cpp.core-guidelines",
+                     "src.cpp.wg21-working-draft"
+                   ],
       "examples": [
         {
           "title": "Tình huống áp dụng",
@@ -3405,25 +3441,42 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "learningReferences": [
-        {
-          "sourceId": "src.official.cpp",
-          "supports": "RAII gắn liền việc thu hồi tài nguyên với thời điểm hủy đối tượng; Smart pointers biểu đạt ownership và vòng đời tài nguyên",
-          "coreIdeaIds": [
-            "cpp.raii",
-            "cpp.smart-pointers"
-          ]
-        }
-      ],
+                              {
+                                "sourceId": "src.official.cpp",
+                                "supports": "RAII gắn liền việc thu hồi tài nguyên với thời điểm hủy đối tượng; Smart pointers biểu đạt ownership và vòng đời tài nguyên.",
+                                "coreIdeaIds": [
+                                  "cpp.raii",
+                                  "cpp.smart-pointers"
+                                ]
+                              },
+                              {
+                                "sourceId": "src.cpp.core-guidelines",
+                                "supports": "C++ Core Guidelines R.1 and R.20–R.21 recommend RAII resource handles and smart-pointer ownership; this is design guidance, not normative language definition.",
+                                "coreIdeaIds": [
+                                  "cpp.raii",
+                                  "cpp.smart-pointers"
+                                ]
+                              },
+                              {
+                                "sourceId": "src.cpp.wg21-working-draft",
+                                "supports": "WG21 draft specifies unique_ptr/shared_ptr/weak_ptr library behavior; it does not name or teach RAII as a design heuristic.",
+                                "coreIdeaIds": [
+                                  "cpp.smart-pointers"
+                                ]
+                              }
+                            ],
       "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể."
     },
     "provenance": {
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Quản lý bộ nhớ và RAII trong C++",
       "sourceIds": [
-        "src.official.cpp"
-      ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+                     "src.official.cpp",
+                     "src.cpp.core-guidelines",
+                     "src.cpp.wg21-working-draft"
+                   ],
+      "accessedAt": "2026-11-24",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references Additional C++ guideline and WG21 draft sources reviewed 2026-11-24; existing provenance retained.",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -3450,6 +3503,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "cpp-modern.outcome.stl",
           "description": "Chọn đúng cấu trúc dữ liệu STL (vector, map, unordered_map) theo độ phức tạp thuật toán."
+        },
+        {
+          "id": "cpp-modern.outcome.special-members",
+          "description": "Đánh giá copy, move và destructor khi class trực tiếp sở hữu tài nguyên; ưu tiên Rule of Zero nếu thành viên RAII quản lý được vòng đời."
         }
       ],
       "coreIdeas": [
@@ -3458,9 +3515,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "Move semantics cho phép type chuyển giao resource khi phù hợp",
           "explanation": "std::move chuyển biểu thức sang rvalue reference để overload phù hợp có thể nhận ownership; bản thân nó không di chuyển byte hoặc tài nguyên. Với unique_ptr/vector, move thường chuyển quyền sở hữu buffer; type vẫn có thể copy nếu không có move constructor phù hợp. Đối tượng moved-from của thư viện chuẩn còn hợp lệ nhưng thường có trạng thái không xác định cụ thể; không giả định giá trị cũ vẫn còn. Tránh std::move vào biến local trong return khi có thể ngăn copy elision; thiết kế Rule of Zero bằng các thành viên tự quản lý tài nguyên trước khi viết Rule of Five.",
           "sourceIds": [
-            "src.official.cpp",
-            "enrich.p1.cpp.move"
-          ],
+                         "src.official.cpp",
+                         "enrich.p1.cpp.move",
+                         "src.cpp.wg21-working-draft"
+                       ],
           "outcomeIds": [
             "cpp-modern.outcome.move"
           ]
@@ -3470,46 +3528,65 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "Quy tắc số 5 định hình hành vi sao chép và di chuyển của class",
           "explanation": "Khi class trực tiếp sở hữu resource và tự định nghĩa một special member (destructor/copy/move constructor hoặc assignment), cần xét tất cả hành vi copy/move còn lại; khai báo destructor có thể ngăn compiler sinh move mặc định. Không nhất thiết phải viết thủ công đủ năm nếu members đã quản lý resource đúng. Rule of Zero ưu tiên vector/string/unique_ptr để compiler sinh lifecycle phù hợp. Nếu copy là vô nghĩa, delete copy; move phải chuyển ownership và để nguồn ở trạng thái có thể hủy an toàn. Đảm bảo exception safety khi cấp phát rồi cập nhật state.",
           "sourceIds": [
-            "src.official.cpp"
-          ],
+                         "src.official.cpp",
+                         "src.cpp.core-guidelines"
+                       ],
           "outcomeIds": [
-            "cpp-modern.outcome.stl"
-          ]
+                          "cpp-modern.outcome.special-members"
+                        ]
         },
         {
           "id": "cpp-modern-features.idea.containers-lambdas",
           "title": "Container và lambda cần lựa chọn theo access pattern và lifetime",
           "explanation": "vector giữ phần tử liên tiếp, tra index O(1), thêm cuối amortized O(1), chèn giữa O(n); reallocation có thể vô hiệu pointer/reference/iterator. map có key theo thứ tự và lookup O(log n); unordered_map lookup trung bình O(1) nhưng worst-case O(n), đổi lại không có thứ tự ổn định và rehash ảnh hưởng iterator. Lambda capture by value giữ bản sao, by reference phụ thuộc vòng đời biến bên ngoài; callback lưu lâu có thể dangling. Dùng algorithm như find_if/sort để diễn đạt ý định; parallel execution policy chỉ phù hợp khi side effect và iterator đáp ứng contract.",
           "sourceIds": [
-            "src.official.cpp"
-          ],
+                         "src.official.cpp",
+                         "src.cpp.wg21-working-draft"
+                       ],
           "outcomeIds": [
             "cpp-modern.outcome.stl"
           ]
         }
       ],
       "sourceIds": [
-        "src.official.cpp",
-        "enrich.p1.cpp.move"
-      ],
+                     "src.official.cpp",
+                     "enrich.p1.cpp.move",
+                     "src.cpp.core-guidelines",
+                     "src.cpp.wg21-working-draft"
+                   ],
       "learningReferences": [
-        {
-          "sourceId": "src.official.cpp",
-          "supports": "Move semantics cho phép type chuyển giao resource khi phù hợp; Quy tắc số 5 định hình hành vi sao chép và di chuyển của class; Container và lambda cần lựa chọn theo access pattern và lifetime",
-          "coreIdeaIds": [
-            "cpp.move-semantics",
-            "cpp.rule-of-five",
-            "cpp-modern-features.idea.containers-lambdas"
-          ]
-        },
-        {
-          "sourceId": "enrich.p1.cpp.move",
-          "supports": "Move semantics cho phép type chuyển giao resource khi phù hợp",
-          "coreIdeaIds": [
-            "cpp.move-semantics"
-          ]
-        }
-      ],
+                              {
+                                "sourceId": "src.official.cpp",
+                                "supports": "Move semantics cho phép type chuyển giao resource khi phù hợp; Quy tắc số 5 định hình hành vi sao chép và di chuyển của class; Container và lambda cần lựa chọn theo access pattern và lifetime",
+                                "coreIdeaIds": [
+                                  "cpp.move-semantics",
+                                  "cpp.rule-of-five",
+                                  "cpp-modern-features.idea.containers-lambdas"
+                                ]
+                              },
+                              {
+                                "sourceId": "enrich.p1.cpp.move",
+                                "supports": "Move semantics cho phép type chuyển giao resource khi phù hợp",
+                                "coreIdeaIds": [
+                                  "cpp.move-semantics"
+                                ]
+                              },
+                              {
+                                "sourceId": "src.cpp.core-guidelines",
+                                "supports": "C++ Core Guidelines C.20–C.22 và R.1 đề xuất Rule of Zero và xử lý special members nhất quán; đây là hướng dẫn thiết kế.",
+                                "coreIdeaIds": [
+                                  "cpp.rule-of-five"
+                                ]
+                              },
+                              {
+                                "sourceId": "src.cpp.wg21-working-draft",
+                                "supports": "Working draft quy định semantics của copy/move special members, lambda và standard containers; không thay thế design guidance.",
+                                "coreIdeaIds": [
+                                  "cpp.move-semantics",
+                                  "cpp-modern-features.idea.containers-lambdas"
+                                ]
+                              }
+                            ],
       "examples": [
         {
           "title": "Tình huống áp dụng",
@@ -3562,6 +3639,15 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "coreIdeaIds": [
             "cpp-modern-features.idea.containers-lambdas"
           ]
+        },
+        {
+          "id": "cpp-modern-features.review.special-members",
+          "prompt": "Class trực tiếp sở hữu tài nguyên và tự định nghĩa destructor. Cần rà soát những hành vi nào?",
+          "answer": "Xem xét cả copy/move constructor và assignment; nếu có thể, chuyển ownership cho member RAII để theo Rule of Zero.",
+          "explanation": "C++ Core Guidelines khuyến nghị xem xét nhóm special member và tránh quản lý resource thủ công khi có kiểu sở hữu phù hợp.",
+          "coreIdeaIds": [
+            "cpp.rule-of-five"
+          ]
         }
       ]
     },
@@ -3569,11 +3655,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Tính năng C++ hiện đại: Move Semantics, Lambda và STL",
       "sourceIds": [
-        "src.official.cpp",
-        "enrich.p1.cpp.move"
-      ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+                     "src.official.cpp",
+                     "enrich.p1.cpp.move",
+                     "src.cpp.core-guidelines",
+                     "src.cpp.wg21-working-draft"
+                   ],
+      "accessedAt": "2026-11-24",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references Additional C++ guideline and WG21 draft sources reviewed 2026-11-24; existing provenance retained.",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -3608,8 +3696,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "Dùng primitive và protocol mật mã chuẩn qua thư viện được duy trì",
           "explanation": "Mật mã bảo vệ confidentiality, integrity hoặc authenticity theo primitive/protocol và cách quản lý khóa. Dùng thư viện được duy trì và protocol chuẩn; không tự ghép thuật toán vì từng primitive đúng vẫn có thể tạo hệ thống sai. Encryption không tự đảm bảo integrity: ưu tiên authenticated encryption như AES-GCM với nonce không lặp cho cùng khóa, tạo nonce/key bằng CSPRNG và hiểu giới hạn thư viện. Key phải tách khỏi ciphertext, hạn chế quyền, có rotation và recovery; mất key có thể khiến dữ liệu không đọc lại được.",
           "sourceIds": [
-            "enrich.p1.owasp.crypto",
-            "src.official.nist-cybersecurity"
+            "enrich.p1.owasp.crypto"
           ],
           "outcomeIds": [
             "crypto.outcome.passwords"
@@ -3620,8 +3707,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "Hash và encryption phục vụ mục tiêu khác nhau",
           "explanation": "Hash tạo digest một chiều, encryption có thể giải mã với key. Hash thường như SHA-256 nhanh và không phù hợp lưu password trực tiếp; dùng password KDF như Argon2id, salt riêng và work factor đo được. Salt không phải secret, giúp cùng password không cho cùng hash và giảm precomputed attack; pepper là secret riêng nếu dùng. HMAC thêm key vào cơ chế xác thực thông điệp, khác hash không key; không dùng nối key + message rồi hash như một thay thế tự chế.",
           "sourceIds": [
-            "enrich.p1.owasp.passwords",
-            "src.official.nist-cybersecurity"
+            "enrich.p1.owasp.passwords"
           ],
           "outcomeIds": [
             "crypto.outcome.asymmetric"
@@ -3644,8 +3730,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "enrich.p1.owasp.crypto",
         "enrich.p1.owasp.passwords",
         "enrich.p1.crypto.signatures",
-        "enrich.p1.crypto.certificates",
-        "src.official.nist-cybersecurity"
+        "enrich.p1.crypto.certificates"
       ],
       "learningReferences": [
         {
@@ -3674,14 +3759,6 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "supports": "Khóa đối xứng, bất đối xứng, chữ ký và PKI",
           "coreIdeaIds": [
             "cryptography-foundations.idea.keys"
-          ]
-        },
-        {
-          "sourceId": "src.official.nist-cybersecurity",
-          "supports": "Bối cảnh quản trị rủi ro bảo mật và kiểm soát vòng đời; không phải đặc tả thuật toán mật mã",
-          "coreIdeaIds": [
-            "crypto.never-roll-your-own",
-            "crypto.hash-vs-encrypt"
           ]
         }
       ],
@@ -4449,80 +4526,110 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "Kỹ thuật bẻ khóa phần cứng vật lý."
       ],
       "outcomes": [
-        {
-          "id": "sec-core.outcome.stride",
-          "description": "Áp dụng mô hình STRIDE vào sơ đồ kiến trúc để nhận diện nguy cơ giả mạo danh tính, sửa đổi dữ liệu hay rò rỉ thông tin."
-        },
-        {
-          "id": "sec-core.outcome.zero-trust",
-          "description": "Thiết kế hệ thống theo triết lý Zero Trust: luôn xác thực, không bao giờ tin tưởng ngầm kể cả mạng nội bộ."
-        }
-      ],
+                    {
+                      "id": "sec-core.outcome.stride",
+                      "description": "Áp dụng STRIDE để nhận diện threat tại trust boundary và đề xuất các lớp kiểm soát phù hợp; kiểm tra từng biện pháp theo threat model."
+                    },
+                    {
+                      "id": "sec-core.outcome.zero-trust",
+                      "description": "Thiết kế hệ thống theo triết lý Zero Trust: luôn xác thực, không bao giờ tin tưởng ngầm kể cả mạng nội bộ."
+                    },
+                    {
+                      "id": "sec-core.outcome.cia",
+                      "description": "Giải thích ba mục tiêu bảo mật CIA và nêu một trade-off khi lựa chọn kiểm soát."
+                    },
+                    {
+                      "id": "sec-core.outcome.attack-surface",
+                      "description": "Lập bản đồ entry/exit path và interface ứng dụng, xem lại khi hệ thống đổi, rồi loại bỏ bề mặt không cần thiết."
+                    },
+                    {
+                      "id": "sec-core.outcome.defense-in-depth",
+                      "description": "Giải thích defense-in-depth và nhận diện một lỗi chung có thể làm nhiều lớp kiểm soát cùng mất tác dụng."
+                    }
+                  ],
       "coreIdeas": [
         {
           "id": "sec.defense-in-depth",
           "title": "Defense in depth phối hợp lớp kiểm soát độc lập",
           "explanation": "Defense in depth phối hợp các lớp ngăn chặn, phát hiện và giới hạn thiệt hại: hardening host, authentication, object authorization, phân đoạn mạng, mã hóa và backup. Các lớp không nên cùng phụ thuộc một credential hoặc một cấu hình sai duy nhất. Mã hóa at rest không ngăn attacker dùng ứng dụng đã chiếm quyền để đọc plaintext. Kiểm tra đường bypass và khả năng phục hồi; số lượng lớp hoặc công cụ không tự chứng minh mức bảo vệ.",
           "sourceIds": [
-            "src.official.nist-cybersecurity"
+            "src.official.nist-defense-in-depth"
           ],
           "outcomeIds": [
-            "sec-core.outcome.stride"
-          ]
+                          "sec-core.outcome.defense-in-depth"
+                        ]
         },
         {
           "id": "sec.stride-framework",
           "title": "STRIDE cung cấp sáu nhóm câu hỏi tìm threat",
           "explanation": "STRIDE gợi ý sáu nhóm threat: Spoofing (giả mạo), Tampering (sửa đổi), Repudiation (chối bỏ), Information Disclosure (lộ dữ liệu), Denial of Service (cạn tài nguyên) và Elevation of Privilege (leo quyền). Vẽ actor, data flow, asset và trust boundary rồi hỏi threat ở từng chỗ; ví dụ webhook cần xác thực sender, chống sửa payload và duplicate/replay. Framework giúp không bỏ sót góc nhìn, không thay đánh giá likelihood/impact và kiểm chứng control.",
           "sourceIds": [
-            "src.official.nist-cybersecurity",
             "enrich.p1.security.stride"
           ],
           "outcomeIds": [
-            "sec-core.outcome.zero-trust"
+            "sec-core.outcome.stride"
           ]
         },
         {
           "id": "cybersecurity-core.idea.cia-zero-trust",
-          "title": "CIA, attack surface và Zero Trust định hướng quyết định",
-          "explanation": "CIA gồm confidentiality (người không có quyền không đọc được), integrity (không thay đổi trái phép) và availability (dịch vụ sẵn dùng theo nhu cầu). Các mục tiêu có trade-off, như kiểm tra chặt nhưng làm tăng latency. Attack surface gồm endpoint, credential, dependency và đường vận hành có thể bị tác động; giảm phần không cần thiết trước khi thêm công cụ. Zero Trust không tin chỉ vì request ở LAN: policy đánh giá identity, thiết bị và resource, cấp quyền nhỏ và có thời hạn. Không đồng nghĩa hỏi mật khẩu mỗi packet hoặc mua một sản phẩm duy nhất.",
+          "title": "CIA, Attack Surface và Zero Trust định hướng quyết định",
+          "explanation": "CIA tách ba mục tiêu: confidentiality hạn chế disclosure trái phép, integrity bảo vệ khỏi thay đổi trái phép, availability bảo đảm truy cập đúng lúc; kiểm tra chặt có thể tăng latency. Attack-surface analysis lập bản đồ entry/exit path, data flow, vai trò và bảo vệ ở giao diện ứng dụng; xem lại khi hệ thống đổi và loại bỏ tính năng/interface không cần. Phạm vi OWASP tập trung vào tấn công ứng dụng từ bên ngoài, ít xét insider. Zero Trust không tin cậy chỉ vì request ở LAN: đánh giá identity, device và resource trước khi cấp quyền tối thiểu. Điều này không có nghĩa xác thực lại mỗi packet hoặc mua một sản phẩm.",
           "sourceIds": [
-            "enrich.p1.security.zerotrust"
-          ],
+                         "src.official.nist-security-glossary",
+                         "src.official.owasp-attack-surface",
+                         "enrich.p1.security.zerotrust"
+                       ],
           "outcomeIds": [
-            "sec-core.outcome.zero-trust"
-          ]
+                          "sec-core.outcome.cia",
+                          "sec-core.outcome.attack-surface",
+                          "sec-core.outcome.zero-trust"
+                        ]
         }
       ],
       "sourceIds": [
-        "src.official.nist-cybersecurity",
-        "enrich.p1.security.stride",
-        "enrich.p1.security.zerotrust"
-      ],
+                     "enrich.p1.security.stride",
+                     "enrich.p1.security.zerotrust",
+                     "src.official.nist-defense-in-depth",
+                     "src.official.nist-security-glossary",
+                     "src.official.owasp-attack-surface"
+                   ],
       "learningReferences": [
-        {
-          "sourceId": "src.official.nist-cybersecurity",
-          "supports": "Defense in depth phối hợp lớp kiểm soát độc lập; STRIDE cung cấp sáu nhóm câu hỏi tìm threat",
-          "coreIdeaIds": [
-            "sec.defense-in-depth",
-            "sec.stride-framework"
-          ]
-        },
-        {
-          "sourceId": "enrich.p1.security.stride",
-          "supports": "STRIDE cung cấp sáu nhóm câu hỏi tìm threat",
-          "coreIdeaIds": [
-            "sec.stride-framework"
-          ]
-        },
-        {
-          "sourceId": "enrich.p1.security.zerotrust",
-          "supports": "CIA, attack surface và Zero Trust định hướng quyết định",
-          "coreIdeaIds": [
-            "cybersecurity-core.idea.cia-zero-trust"
-          ]
-        }
-      ],
+                              {
+                                "sourceId": "enrich.p1.security.stride",
+                                "supports": "STRIDE cung cấp sáu nhóm câu hỏi tìm threat",
+                                "coreIdeaIds": [
+                                  "sec.stride-framework"
+                                ]
+                              },
+                              {
+                                "sourceId": "enrich.p1.security.zerotrust",
+                                "supports": "Zero Trust does not infer trust from network location; policy evaluates identity, device and resource before access.",
+                                "coreIdeaIds": [
+                                  "cybersecurity-core.idea.cia-zero-trust"
+                                ]
+                              },
+                              {
+                                "sourceId": "src.official.nist-defense-in-depth",
+                                "supports": "NIST định nghĩa defense-in-depth là các rào cản đa dạng qua nhiều lớp; định nghĩa không chỉ định sản phẩm hay bảo đảm hiệu quả của một cấu hình cụ thể.",
+                                "coreIdeaIds": [
+                                  "sec.defense-in-depth"
+                                ]
+                              },
+                              {
+                                "sourceId": "src.official.nist-security-glossary",
+                                "supports": "NIST glossary defines confidentiality, integrity and availability properties; supports a high-level CIA summary, not implementation guidance.",
+                                "coreIdeaIds": [
+                                  "cybersecurity-core.idea.cia-zero-trust"
+                                ]
+                              },
+                              {
+                                "sourceId": "src.official.owasp-attack-surface",
+                                "supports": "OWASP guidance maps application entry/exit paths, roles, data and protections, reviews changes, and removes unused interfaces; it focuses on external application attacks.",
+                                "coreIdeaIds": [
+                                  "cybersecurity-core.idea.cia-zero-trust"
+                                ]
+                              }
+                            ],
       "examples": [
         {
           "title": "Tình huống áp dụng",
@@ -4584,6 +4691,33 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "coreIdeaIds": [
             "cybersecurity-core.idea.cia-zero-trust"
           ]
+        },
+        {
+          "id": "cybersecurity-core.review.enrichment.cia",
+          "prompt": "Tam giác CIA gồm những mục tiêu nào, và vì sao một biện pháp có thể tạo trade-off?",
+          "answer": "Confidentiality hạn chế disclosure trái phép, integrity bảo vệ khỏi sửa đổi trái phép, availability hướng tới truy cập đúng lúc. Kiểm tra chặt có thể tăng latency.",
+          "explanation": "Phân biệt ba mục tiêu rồi xét tác động của kiểm soát lên dịch vụ.",
+          "coreIdeaIds": [
+            "cybersecurity-core.idea.cia-zero-trust"
+          ]
+        },
+        {
+          "id": "cybersecurity-core.review.attack-surface",
+          "prompt": "Khi rà soát attack surface của một ứng dụng, cần lập bản đồ gì và xem lại khi nào?",
+          "answer": "Lập bản đồ các entry/exit path, data flow, vai trò, interface và bảo vệ; xem lại sau thay đổi và loại bỏ phần không cần.",
+          "explanation": "Phạm vi nguồn OWASP tập trung vào tấn công ứng dụng từ bên ngoài.",
+          "coreIdeaIds": [
+            "cybersecurity-core.idea.cia-zero-trust"
+          ]
+        },
+        {
+          "id": "cybersecurity-core.review.defense-in-depth",
+          "prompt": "Defense-in-depth là gì, và cần kiểm tra điều gì để các lớp không cùng thất bại?",
+          "answer": "Đó là các rào cản đa dạng qua nhiều lớp; kiểm tra liệu nhiều lớp có cùng phụ thuộc một credential hoặc cấu hình sai hay không.",
+          "explanation": "NIST glossary hỗ trợ định nghĩa theo lớp; ví dụ kiểm tra phụ thuộc chung là phần áp dụng do NexEdu biên soạn.",
+          "coreIdeaIds": [
+            "sec.defense-in-depth"
+          ]
         }
       ]
     },
@@ -4591,12 +4725,15 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Nguyên lý An toàn Thông tin: Tam giác CIA, Mô hình Đe dọa và Phòng thủ Chiều sâu",
       "sourceIds": [
-        "src.official.nist-cybersecurity",
-        "enrich.p1.security.stride",
-        "enrich.p1.security.zerotrust"
-      ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+                     "src.official.nist-cybersecurity",
+                     "enrich.p1.security.stride",
+                     "enrich.p1.security.zerotrust",
+                     "src.official.nist-defense-in-depth",
+                     "src.official.nist-security-glossary",
+                     "src.official.owasp-attack-surface"
+                   ],
+      "accessedAt": "2026-11-24",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment; NIST and OWASP references were independently reviewed on 2026-11-24 with source-specific scopes.",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -5206,24 +5343,23 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "data-pipeline-quality.outcome.1",
-          "description": "Gắn phiên bản cho thay đổi không tương thích và thông báo cho consumer."
+          "description": "Mô tả schema, ý nghĩa, miền giá trị và freshness trong hợp đồng dữ liệu; chọn ràng buộc cơ sở dữ liệu cho bất biến tại ranh giới ghi."
         },
         {
           "id": "data-pipeline-quality.outcome.2",
-          "description": "Chuyển vi phạm nghiêm trọng đến người phụ trách kèm phương án khôi phục."
+          "description": "Thiết kế data test với mức warn/error phù hợp và kiểm tra các hàng thất bại để quyết định cách xử lý."
         },
         {
           "id": "data-pipeline-quality.outcome.3",
-          "description": "Ghi lại phiên bản phép biến đổi đã tạo ra từng kết quả phát hành."
+          "description": "Dùng DagRun/backfill để chọn phạm vi chạy lại có giới hạn, rồi xác minh riêng tính idempotent và semantics thay thế output."
         }
       ],
       "coreIdeas": [
         {
           "id": "data-pipeline-quality.contract",
           "title": "Hợp đồng dữ liệu",
-          "explanation": "Hợp đồng dataset nêu schema, ý nghĩa, đơn vị, khoảng giá trị hợp lệ, khóa và kỳ vọng về độ mới. Consumer dựa vào ý nghĩa không kém tên cột, vì vậy thay đổi ngữ nghĩa cần kế hoạch tương thích. Hãy xác thực tại ranh giới producer trước khi phát hành dữ liệu cho bước sau.",
+          "explanation": "Hợp đồng dataset nêu schema, ý nghĩa, đơn vị, miền giá trị, khóa và kỳ vọng độ mới. Consumer dựa vào nghĩa chứ không chỉ tên cột, nên đổi ngữ nghĩa cần kế hoạch tương thích. Ràng buộc PostgreSQL như CHECK, UNIQUE và khóa ngoại có thể thi hành một số bất biến tại ranh giới ghi, nhưng không thay thế hợp đồng producer-consumer hay kiểm tra freshness.",
           "sourceIds": [
-            "src.airflow",
             "postgresql.18.constraints"
           ],
           "outcomeIds": [
@@ -5232,11 +5368,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "data-pipeline-quality.quality",
-          "title": "Kiểm tra chất lượng như tín hiệu vận hành",
-          "explanation": "Kiểm tra chất lượng biến giả định thành cảnh báo hoặc lỗi có thể quan sát. Tính đầy đủ, hợp lệ, duy nhất, toàn vẹn tham chiếu và độ mới trả lời các câu hỏi khác nhau, nên cần xét tác động lên consumer. Một kiểm tra đạt chỉ bao phủ bất biến mà nó thực sự xác minh.",
+          "title": "Data test biến giả định chất lượng thành kết quả có thể kiểm tra",
+          "explanation": "Data test là assertion về dữ liệu: dbt cung cấp kiểm tra như unique, not_null, accepted_values và relationships. Test đạt chỉ chứng minh predicate đó đúng trên dữ liệu đã kiểm, không chứng minh toàn bộ dataset đúng hoặc còn mới. Chọn warn/error theo mức ảnh hưởng và xem các hàng thất bại trước khi xử lý dữ liệu.",
           "sourceIds": [
-            "src.airflow",
-            "postgresql.18.constraints"
+            "src.learn.de-quality"
           ],
           "outcomeIds": [
             "data-pipeline-quality.outcome.2"
@@ -5245,10 +5380,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "data-pipeline-quality.replay",
           "title": "Retry idempotent và nạp bù có giới hạn",
-          "explanation": "Retry an toàn khi xử lý lặp không tạo đầu ra trùng hoặc mâu thuẫn. Khóa ổn định, phép biến đổi xác định và thay thế theo partition hỗ trợ thuộc tính này. Mỗi lần nạp bù cần nêu khoảng ngày, phiên bản logic, số lần ghi dự kiến và phương án hoàn tác hoặc chỉnh sửa.",
+          "explanation": "Retry an toàn khi xử lý lặp không tạo đầu ra trùng hoặc mâu thuẫn. Khóa ổn định, phép biến đổi xác định và thay thế theo partition hỗ trợ tính idempotent. Mỗi lần nạp bù cần nêu khoảng ngày, phiên bản logic, số lần ghi dự kiến và phương án hoàn tác hoặc chỉnh sửa. Airflow DagRun/backfill giúp xác định những lần chạy cần tạo lại, nhưng không tự bảo đảm phép biến đổi idempotent.",
           "sourceIds": [
-            "src.airflow",
-            "postgresql.18.constraints"
+            "src.airflow"
           ],
           "outcomeIds": [
             "data-pipeline-quality.outcome.3"
@@ -5257,27 +5391,31 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "sourceIds": [
         "src.airflow",
-        "postgresql.18.constraints"
+        "postgresql.18.constraints",
+        "src.learn.de-quality"
       ],
       "granularityRationale": "Đây là năng lực có thể tái sử dụng, gồm các quyết định và dạng lỗi liên quan; lệnh, API và ví dụ riêng lẻ được giữ làm nội dung giảng dạy.",
       "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.airflow",
-          "supports": "Hợp đồng dữ liệu; Kiểm tra chất lượng như tín hiệu vận hành; Retry idempotent và nạp bù có giới hạn",
+          "supports": "Danh tính và lịch sử DagRun, cùng cơ chế backfill tạo lại các lần chạy trong một khoảng thời gian; chúng không tự bảo đảm phép biến đổi idempotent.",
           "coreIdeaIds": [
-            "data-pipeline-quality.contract",
-            "data-pipeline-quality.quality",
             "data-pipeline-quality.replay"
           ]
         },
         {
           "sourceId": "postgresql.18.constraints",
-          "supports": "Hợp đồng dữ liệu; Kiểm tra chất lượng như tín hiệu vận hành; Retry idempotent và nạp bù có giới hạn",
+          "supports": "CHECK, UNIQUE và khóa ngoại thi hành một số bất biến dữ liệu tại ranh giới ghi; chúng không thay thế hợp đồng dữ liệu hay giám sát chất lượng.",
           "coreIdeaIds": [
-            "data-pipeline-quality.contract",
-            "data-pipeline-quality.quality",
-            "data-pipeline-quality.replay"
+            "data-pipeline-quality.contract"
+          ]
+        },
+        {
+          "sourceId": "src.learn.de-quality",
+          "supports": "dbt mô tả data test như assertion, gồm unique, not_null, accepted_values, relationships, mức warn/error và lưu các hàng lỗi để kiểm tra.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.quality"
           ]
         }
       ],
@@ -5285,6 +5423,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "title": "Tình huống áp dụng",
           "explanation": "Một freshness rule kiểm tra partition ngày D trước deadline; rule riêng kiểm schema, uniqueness và tham chiếu để tránh đánh đồng chất lượng với độ mới."
+        },
+        {
+          "title": "Chặn khóa đơn hàng trùng",
+          "explanation": "Đặt unique test cho order_id; dùng error nếu trùng lặp vi phạm hợp đồng downstream, hoặc warn nếu chỉ cần tín hiệu sớm. Khi test lỗi, xem các hàng thất bại và xử lý nguyên nhân trước khi chạy lại."
         }
       ],
       "reviewQuestions": [
@@ -5332,6 +5474,15 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "coreIdeaIds": [
             "data-pipeline-quality.quality"
           ]
+        },
+        {
+          "id": "data-pipeline-quality.review.6",
+          "prompt": "Data test unique phát hiện order_id trùng. Khi nào chọn warn và khi nào chọn error?",
+          "answer": "Chọn error khi bản ghi trùng phải chặn downstream; chọn warn khi policy cho phép tiếp tục nhưng cần cảnh báo và theo dõi.",
+          "explanation": "Mức severity quyết định hành vi pipeline; nó không tự sửa dữ liệu hoặc thông báo đúng owner.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.quality"
+          ]
         }
       ]
     },
@@ -5340,7 +5491,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "topic": "Chất lượng và khôi phục pipeline dữ liệu",
       "sourceIds": [
         "src.airflow",
-        "postgresql.18.constraints"
+        "postgresql.18.constraints",
+        "src.learn.de-quality"
       ],
       "accessedAt": "2026-10-14",
       "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
@@ -5559,11 +5711,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "deep-learning-fundamentals.outcome.3",
-          "description": "Nhận biết dấu hiệu learning rate không phù hợp và overfitting"
+          "description": "Nhận biết dấu hiệu learning rate không phù hợp trong quá trình tối ưu hóa."
         },
         {
           "id": "deep-learning-fundamentals.outcome.4",
-          "description": "Giữ đánh giá tách khỏi quyết định huấn luyện"
+          "description": "Dùng validation để nhận biết overfitting và giữ test độc lập khỏi quyết định huấn luyện."
         }
       ],
       "coreIdeas": [
@@ -5619,7 +5771,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "src.pytorch"
           ],
           "outcomeIds": [
-            "deep-learning-fundamentals.outcome.4"
+            "deep-learning-fundamentals.outcome.3"
           ]
         }
       ],

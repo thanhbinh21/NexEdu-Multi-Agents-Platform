@@ -49,12 +49,12 @@ data/canonical/
 
 ## 3. Các bất biến dữ liệu bắt buộc (Data Invariants)
 
-- **Dataset Content SHA-256 Hash**: `5d0c6af5b3ee01ccfbb6fd1693c12c7a80def36ed59c88b1735f30d274ebf438`
+- **Dataset Content SHA-256 Hash**: `28a91a89238ccefc7f0753a0b5e1ae82e372f0e8c8a2c388f580a57d01bc4469`
 - **Roadmaps Total**: `70` (Role-based: `25`, Skill-based: `45`; không suy editorial acceptance từ số lượng)
 - **Canonical Items Total**: `142` (Unique stable IDs: 142)
-- **Sources Total**: `486`
-- **Resources Total**: `221`
-- **Item-Resource Mappings Total**: `296`
+- **Sources Total**: `491`
+- **Resources Total**: `232`
+- **Item-Resource Mappings Total**: `306`
 - **Historical Family Entries**: `40`
 
 ---
