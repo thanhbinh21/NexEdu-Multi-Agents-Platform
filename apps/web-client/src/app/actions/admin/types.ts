@@ -61,6 +61,8 @@ export interface AdminCourseStatsDto {
   archivedCourses: number;
   coursesByStatus: Record<string, number>;
   totalEnrollments: number;
+  /** Synced enrollment signals grouped by the course's current status. */
+  enrollmentsByCourseStatus?: Record<string, number>;
   totalReviews: number;
   flaggedReviews: number;
 }

@@ -11,11 +11,12 @@ import { Input } from '@/components/ui/input';
 import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 import { StatusBadge } from '@/components/ui/status-badge';
-import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { SupportEvidencePanel } from '@/components/admin/support-evidence-panel';
 import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
-import { AdminTimeSeriesChart, type AdminTimeSeriesDataPoint } from '@/components/admin/AdminTimeSeriesChart';
+import type { AdminTimeSeriesDataPoint } from '@/components/admin/AdminTimeSeriesChart';
+import { AdminSupportOverview } from '@/components/admin/admin-support-overview';
 import {
   getSupportTicketAction,
   getAdminSupportTicketsAction,
@@ -33,6 +34,7 @@ import {
   serializeAdminTimeFilter,
   type AdminTimeFilterValue,
   type AdminTimeInterval,
+  DEFAULT_ADMIN_TIME_ZONE,
 } from '@/lib/admin-time';
 import { resolveSupportTicketRequest } from '@/lib/support/support-ticket';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -78,7 +80,7 @@ function supportListQuery(filters: SupportListFilters): string {
 }
 
 const SUPPORT_TIME_SERIES = [
-  { key: 'OPEN', label: 'Mới', colorToken: 'warning' },
+  { key: 'OPEN', label: 'Mới', colorToken: 'primary' },
   { key: 'IN_PROGRESS', label: 'Đang xử lý', colorToken: 'info' },
   { key: 'CLOSED', label: 'Đã đóng', colorToken: 'success' },
 ] as const;
@@ -107,23 +109,28 @@ export default function AdminSupportPage() {
   const [replyCommands, setReplyCommands] = useState<Record<string, AdminReplyCommand>>({});
   const replyCommandsRef = useRef(replyCommands);
   const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
   const [analytics, setAnalytics] = useState<SupportTicketAnalyticsDto | null>(null);
-  const listFilters: SupportListFilters = {
+  const [listError, setListError] = useState('');
+  const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
+  const [linkedTicketId, setLinkedTicketId] = useState('');
+  const listFilters = useMemo<SupportListFilters>(() => ({
     statusFilter,
     categoryFilter,
     roleFilter,
-    search,
+    search: appliedSearch,
     page,
     from: timeRange.from,
     to: timeRange.to,
     interval: timeRange.interval,
-  };
+  }), [statusFilter, categoryFilter, roleFilter, appliedSearch, page, timeRange.from, timeRange.to, timeRange.interval]);
   const listQuery = supportListQuery(listFilters);
+  const viewQuery = JSON.stringify([userId, requestedTicketQuery, listQuery]);
   const currentListQuery = useRef(listQuery);
   const currentFilters = useRef<SupportListFilters>(listFilters);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -164,7 +171,7 @@ export default function AdminSupportPage() {
   useLayoutEffect(() => {
     currentListQuery.current = listQuery;
     currentFilters.current = listFilters;
-  }, [listQuery]);
+  }, [listQuery, listFilters]);
 
   const loadTickets = useCallback(async () => {
     const version = ++loadVersion.current;
@@ -177,6 +184,7 @@ export default function AdminSupportPage() {
       && currentListQuery.current === requestListQuery && currentUserId.current === requestUserId;
     setLoading(true);
     setAnalytics(null);
+    setListError('');
     try {
     const result = await getAdminSupportTicketsAction({
       page: filters.page,
@@ -196,13 +204,16 @@ export default function AdminSupportPage() {
       setAnalytics(data.analytics ?? null);
       let items = data.items;
       let ticketLookupMessage = '';
+      let linkedId = '';
       if (ticketRequestNow.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequestNow.id)) {
         const ticketResult = await getSupportTicketAction(ticketRequestNow.id, requestUserId);
         if (!isCurrent()) return;
-        if (ticketResult.success && ticketResult.data) items = [ticketResult.data, ...items];
+        if (ticketResult.success && ticketResult.data) { items = [ticketResult.data, ...items]; linkedId = ticketRequestNow.id; }
         else ticketLookupMessage = ticketResult.message || 'Không thể mở yêu cầu qua liên kết. Hãy tải lại danh sách.';
       }
       setTickets(items);
+      setLinkedTicketId(linkedId);
+      setLoadedQuery(JSON.stringify([requestUserId, requestTicketQuery, requestListQuery]));
       if (reconciliationTicketId && replyCommandsRef.current[reconciliationTicketId]?.actorId !== requestUserId
         && items.some((ticket) => ticket.id === reconciliationTicketId)) setReconciliationTicketId(null);
       setSelectedId((current) => {
@@ -219,10 +230,11 @@ export default function AdminSupportPage() {
         setMessage(null);
       }
     } else {
-      setMessage({ type: 'error', text: result.message || 'Không thể tải danh sách hỗ trợ.' });
+      setListError('Không thể tải danh sách hỗ trợ theo bộ lọc hiện tại. Hãy thử tải lại.');
+      setLoadedQuery(null);
     }
     } catch {
-      if (isCurrent()) setMessage({ type: 'error', text: 'Không thể tải case. Giữ nội dung và thử tải lại.' });
+      if (isCurrent()) { setListError('Không thể tải danh sách hỗ trợ. Nội dung phản hồi đã nhập được giữ lại; hãy thử tải lại.'); setLoadedQuery(null); }
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -231,14 +243,16 @@ export default function AdminSupportPage() {
   useEffect(() => {
     const cancel = scheduleTask(() => void loadTickets());
     return () => { loadVersion.current += 1; cancel(); };
-  }, [loadTickets, statusFilter, categoryFilter, roleFilter, page, requestedTicketQuery, timeFilterKey]);
+  }, [loadTickets, statusFilter, categoryFilter, roleFilter, appliedSearch, page, requestedTicketQuery, timeFilterKey]);
 
   function applySearch() {
     const nextFilters = { ...currentFilters.current, statusFilter, categoryFilter, roleFilter, search, page: 1 };
     currentFilters.current = nextFilters;
     currentListQuery.current = supportListQuery(nextFilters);
+    const changed = appliedSearch !== search || page !== 1;
+    setAppliedSearch(search);
     setPage(1);
-    void loadTickets();
+    if (!changed) void loadTickets();
   }
 
   function applyTimeFilter(value: AdminTimeFilterValue) {
@@ -488,99 +502,45 @@ export default function AdminSupportPage() {
     }
   }
 
+  const listDataFresh = loadedQuery === viewQuery && !listError;
+  const listPending = loading || (!listError && !listDataFresh);
+  const visibleAnalytics = listDataFresh ? analytics : null;
+
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
       <PageHeader
-        eyebrow="Vận hành"
         title="Quản lý yêu cầu hỗ trợ"
         description="Theo dõi, phân loại và phản hồi trực tiếp các thắc mắc từ học viên và Creator."
         variant="workspace"
+        className="py-2 md:py-2 [&_h1]:text-2xl [&_p]:text-sm"
       />
 
       {message && <StatusMessage type={message.type} message={message.text} />}
-      <AdminTimeFilter
+      <AdminTimeFilter compact
         value={timeFilter}
         onApply={applyTimeFilter}
         onReset={() => applyTimeFilter(getDefaultAdminTimeFilter())}
       />
-      {analytics ? (
-        <section className="space-y-3" aria-label="Thống kê yêu cầu hỗ trợ">
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">Tổng quan trong kỳ</CardTitle>
-              <CardDescription>
-                Ticket được tính theo ngày tạo và nhóm theo trạng thái hiện tại.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {[
-                  ['Tổng yêu cầu', analytics.summary.total],
-                  [STATUS_LABEL.OPEN, analytics.summary.byStatus.OPEN],
-                  [STATUS_LABEL.IN_PROGRESS, analytics.summary.byStatus.IN_PROGRESS],
-                  [STATUS_LABEL.CLOSED, analytics.summary.byStatus.CLOSED],
-                ].map(([label, value]) => (
-                  <div key={label} className="min-w-0 rounded-lg border border-border p-3">
-                    <p className="text-sm text-muted-foreground">{label}</p>
-                    <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{value}</p>
-                  </div>
-                ))}
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Theo nhóm: {Object.entries(CATEGORY_LABEL)
-                  .map(([category, label]) => `${label} ${analytics.summary.byCategory[category as SupportTicketCategory]}`)
-                  .join(' · ')}
-              </p>
-            </CardContent>
-          </Card>
-          {analytics.summary.total > 0 ? (
-            <AdminTimeSeriesChart
-              title="Yêu cầu theo thời gian"
-              buckets={timeRange.buckets}
-              series={SUPPORT_TIME_SERIES}
-              data={timeSeriesChartData}
-              kind="stacked-bar"
-            />
-          ) : (
-            <Card>
-              <CardContent className="pt-6">
-                <EmptyState
-                  icon={Headphones}
-                  title="Chưa có yêu cầu phù hợp"
-                  description="Không có yêu cầu hỗ trợ trong khoảng thời gian và bộ lọc đã chọn. Hãy thử một khoảng khác hoặc điều chỉnh bộ lọc."
-                />
-              </CardContent>
-            </Card>
-          )}
-        </section>
-      ) : loading ? (
-        <Card>
-          <CardContent className="pt-6">
-            <LoadingState title="Đang tải thống kê yêu cầu hỗ trợ..." />
-          </CardContent>
-        </Card>
-      ) : null}
-      {!caseBusy && selectedTicket && (reconciliationTicketId === selectedTicket.id || replyCommands[selectedTicket.id]?.actorId === userId) && (
+      <AdminSupportOverview
+        analytics={visibleAnalytics} buckets={timeRange.buckets} chartData={timeSeriesChartData}
+        loading={listPending} error={listError || (!listPending && !visibleAnalytics ? 'Chưa tải được thống kê yêu cầu hỗ trợ.' : '')}
+        onRetry={() => void loadTickets()}
+      />
+      {listDataFresh && !caseBusy && selectedTicket && (reconciliationTicketId === selectedTicket.id || replyCommands[selectedTicket.id]?.actorId === userId) && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
           <span>Kết quả gửi chưa được xác minh. Đối chiếu ticket này trước khi thử lại cùng yêu cầu.</span>
           <Button variant="outline" size="sm" disabled={caseBusy} onClick={() => void reloadPendingTicket(selectedTicket.id)}>Tải lại ticket</Button>
         </div>
       )}
 
-      <Card className="glass-panel rounded-2xl border-white/70">
-        <CardHeader className="border-b border-white/50 pb-4">
-          <CardTitle className="text-base font-bold text-foreground">Danh sách yêu cầu</CardTitle>
+      <Card className="min-w-0 rounded-2xl border-white/80 bg-card/85 shadow-sm">
+        <CardHeader className="border-b border-border/60 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2"><CardTitle className="text-sm font-bold text-foreground">Danh sách yêu cầu</CardTitle>{listDataFresh && !listPending && <span className="text-xs tabular-nums text-muted-foreground">{pagination.total.toLocaleString('vi-VN')} yêu cầu phù hợp</span>}</div>
           <CardDescription className="text-xs text-muted-foreground">Lọc theo trạng thái, nhóm vấn đề, vai trò người gửi hoặc từ khóa.</CardDescription>
-          <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_150px_160px_150px_auto]">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={search} onChange={(event) => {
-                const nextSearch = event.target.value;
-                const nextFilters = { ...listFilters, search: nextSearch, page: 1 };
-                currentFilters.current = nextFilters;
-                currentListQuery.current = supportListQuery(nextFilters);
-                setSearch(nextSearch);
-              }} placeholder="Tìm theo tiêu đề hoặc mô tả..." className="h-10 rounded-xl pl-9" />
+          <form onSubmit={(event) => { event.preventDefault(); applySearch(); }} className="mt-4 grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_170px_170px_170px_auto]">
+            <div className="relative min-w-0 md:col-span-2 xl:col-span-1">
+              <Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input aria-label="Tìm yêu cầu hỗ trợ theo tiêu đề hoặc mô tả" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm theo tiêu đề hoặc mô tả..." className="h-10 rounded-xl bg-muted/40 pl-9" />
             </div>
             <SoftSelect
               aria-label="Lọc theo trạng thái"
@@ -630,12 +590,15 @@ export default function AdminSupportPage() {
                 ...Object.entries(ROLE_LABEL).map(([value, label]) => ({ value, label })),
               ]}
             />
-            <Button variant="outline" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={applySearch}>Tìm kiếm</Button>
-          </div>
+            <Button type="submit" variant="outline" className="rounded-xl font-semibold">Tìm kiếm</Button>
+          </form>
+          {search !== appliedSearch && <p role="status" className="text-xs leading-relaxed text-muted-foreground">Nhấn Tìm kiếm để áp dụng từ khóa mới. Thống kê và danh sách vẫn theo từ khóa đã áp dụng.</p>}
         </CardHeader>
-        <CardContent className="pt-5">
-          {loading ? (
+        <CardContent className="min-w-0 p-5">
+          {listPending ? (
             <LoadingState title="Đang tải danh sách yêu cầu hỗ trợ..." />
+          ) : listError ? (
+            <ErrorState title="Chưa tải được yêu cầu hỗ trợ" description={listError} onRetry={() => void loadTickets()} />
           ) : tickets.length === 0 ? (
             <EmptyState
               icon={Headphones}
@@ -644,37 +607,41 @@ export default function AdminSupportPage() {
             />
           ) : (
             <>
-            <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
-              <div className="space-y-2">
+            <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+              <div className="min-w-0 space-y-2">
                 {tickets.map((ticket) => (
                   <button
                     key={ticket.id}
                     type="button"
+                    aria-pressed={selectedTicket?.id === ticket.id}
+                    title={ticket.subject}
                     onClick={() => setSelectedId(ticket.id)}
-                    className={`w-full rounded-xl border p-4 text-left text-sm transition-all duration-normal ${
+                    className={`w-full min-w-0 rounded-xl border p-4 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
                       selectedTicket?.id === ticket.id
-                        ? 'border-primary/40 bg-primary/10 shadow-xs ring-1 ring-primary/20'
-                        : 'border-white/70 bg-white/50 hover:bg-white/80'
+                        ? 'border-primary/30 bg-primary/5 ring-1 ring-primary/15'
+                        : 'border-border/70 bg-background/40 hover:bg-primary/[0.03]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <p className="line-clamp-2 font-bold text-foreground text-xs leading-snug">{ticket.subject}</p>
-                      <StatusBadge status={ticket.status} size="sm" />
+                      <StatusBadge status={ticket.status} customLabel={STATUS_LABEL[ticket.status]} size="sm" className="shrink-0 text-xs normal-case tracking-normal" />
                     </div>
-                    <p className="mt-2 text-[11px] text-muted-foreground">
+                    <p className="mt-2 break-words text-xs leading-relaxed text-muted-foreground">
                       {ROLE_LABEL[ticket.userRole as keyof typeof ROLE_LABEL] || 'Người dùng'} · {ticket.userName || ticket.userEmail || ticket.userId.slice(0, 8)} · {CATEGORY_LABEL[ticket.category]}
                     </p>
+                    <p className="mt-2 text-xs text-muted-foreground">{new Date(ticket.createdAt).toLocaleString('vi-VN', { timeZone: DEFAULT_ADMIN_TIME_ZONE })}</p>
+                    {ticket.id === linkedTicketId && <p className="mt-2 text-xs font-semibold text-primary">Mở riêng từ liên kết</p>}
                   </button>
                 ))}
               </div>
 
               {selectedTicket && (
-                <div className="space-y-5 rounded-2xl border border-white/70 bg-white/60 p-6 shadow-xs">
-                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between border-b border-white/50 pb-4">
+                <div className="min-w-0 space-y-5 rounded-2xl border border-border/70 bg-background/50 p-4 md:p-5">
+                  <div className="flex min-w-0 flex-col gap-3 border-b border-border/60 pb-4">
                     <div>
-                      <h2 className="text-base font-bold text-foreground">{selectedTicket.subject}</h2>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {ROLE_LABEL[selectedTicket.userRole as keyof typeof ROLE_LABEL] || 'Người dùng'} · {selectedTicket.userName || selectedTicket.userEmail || selectedTicket.userId} · {CATEGORY_LABEL[selectedTicket.category]} · {new Date(selectedTicket.createdAt).toLocaleString('vi-VN')}
+                      <h2 className="break-words text-base font-bold text-foreground">{selectedTicket.subject}</h2>
+                      <p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">
+                        {ROLE_LABEL[selectedTicket.userRole as keyof typeof ROLE_LABEL] || 'Người dùng'} · {selectedTicket.userName || selectedTicket.userEmail || selectedTicket.userId} · {CATEGORY_LABEL[selectedTicket.category]} · {new Date(selectedTicket.createdAt).toLocaleString('vi-VN', { timeZone: DEFAULT_ADMIN_TIME_ZONE })}
                       </p>
                     </div>
                     <div className="space-y-2">
@@ -710,12 +677,13 @@ export default function AdminSupportPage() {
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-white/70 bg-white/70 p-4 text-xs text-foreground leading-relaxed shadow-xs">
+                  {selectedTicket.id === linkedTicketId && <p role="note" className="rounded-xl border border-primary/15 bg-primary/5 p-3 text-xs leading-relaxed text-foreground">Yêu cầu này được mở riêng từ liên kết, ngoài trang kết quả hoặc bộ lọc hiện tại. Thống kê và phân trang vẫn tính theo bộ lọc, không theo số yêu cầu đang mở.</p>}
+                  <div className="whitespace-pre-wrap break-words rounded-xl border border-border/60 bg-muted/30 p-4 text-sm leading-relaxed text-foreground">
                     {selectedTicket.description}
                   </div>
 
                   {Boolean(contributionContext) && (
-                    <div className="space-y-3 text-sm">
+                    <div className="min-w-0 space-y-3 rounded-xl border border-border/70 bg-muted/25 p-4 text-sm">
                       <p>Contribution context · case version {selectedTicket.caseVersion}</p>
                       <pre className="overflow-x-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(contributionContext, null, 2)}</pre>
                       <p className="break-all text-xs">Evidence hash: {selectedTicket.contextEvidenceHash || 'Chưa xác minh'}</p>
@@ -730,28 +698,28 @@ export default function AdminSupportPage() {
                   )}
 
                   <div className="space-y-3">
-                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Lịch sử phản hồi</p>
+                    <h3 className="text-sm font-semibold text-foreground">Lịch sử phản hồi</h3>
                     {selectedTicket.replies.length === 0 ? (
                       <p className="text-xs text-muted-foreground italic">Chưa có phản hồi nào.</p>
                     ) : (
                       selectedTicket.replies.map((reply) => (
-                        <div key={reply.id} className="rounded-xl border border-white/70 bg-white/80 p-3.5 shadow-xs">
+                        <div key={reply.id} className={`min-w-0 rounded-xl border p-4 ${reply.authorRole === 'ADMIN' ? 'border-primary/15 bg-primary/5' : 'border-border/60 bg-background/70'}`}>
                           <p className="text-xs font-bold text-foreground">
                             {reply.authorRole === 'ADMIN' ? 'Admin' : reply.authorName || reply.authorEmail || 'Người dùng'}
-                            <span className="ml-2 font-normal text-muted-foreground text-[11px]">{new Date(reply.createdAt).toLocaleString('vi-VN')}</span>
+                            <span className="ml-2 font-normal text-muted-foreground text-xs">{new Date(reply.createdAt).toLocaleString('vi-VN', { timeZone: DEFAULT_ADMIN_TIME_ZONE })}</span>
                           </p>
-                          <p className="mt-1 whitespace-pre-wrap text-xs text-foreground/90 leading-relaxed">{reply.message}</p>
+                          <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">{reply.message}</p>
                         </div>
                       ))
                     )}
                   </div>
 
                   {selectedTicket.status !== 'CLOSED' && (
-                    <div className="space-y-2.5 border-t border-white/50 pt-4">
-                      <label htmlFor="admin-support-reply" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Phản hồi yêu cầu</label>
+                    <div className="space-y-2.5 border-t border-border/60 pt-4">
+                      <label htmlFor="admin-support-reply" className="text-sm font-semibold text-foreground">Phản hồi yêu cầu</label>
                       <Textarea
                         id="admin-support-reply"
-                        className="min-h-24 rounded-xl text-xs"
+                        className="min-h-28 rounded-xl bg-background/80 text-sm"
                         placeholder="Nhập nội dung phản hồi cho học viên/creator..."
                         value={replyMessage}
                         disabled={caseBusy || Boolean(pendingReply)}
@@ -786,12 +754,16 @@ export default function AdminSupportPage() {
         </CardContent>
       </Card>
 
-      <SupportEvidencePanel
-        key={selectedTicket?.id || 'no-ticket'}
-        selectedUserId={selectedTicket?.userId}
-        selectedCourseId={selectedTicket?.courseId}
-        selectedOrderId={selectedTicket?.orderId}
-      />
+      <fieldset disabled={!listDataFresh || listPending} className="min-w-0 space-y-3 border-0 p-0 [&>div]:rounded-2xl [&>div]:border-white/80 [&>div]:bg-card/85 [&>div]:shadow-sm [&>div]:backdrop-blur-none">
+        <legend className="sr-only">Đối chiếu thông tin và quyền học của yêu cầu đã chọn</legend>
+        {(!listDataFresh || listPending) && <p role="status" className="text-xs leading-relaxed text-muted-foreground">Hãy tải lại danh sách trước khi đối chiếu. Nội dung đã nhập vẫn được giữ lại.</p>}
+        <SupportEvidencePanel
+          key={selectedTicket?.id || 'no-ticket'}
+          selectedUserId={selectedTicket?.userId}
+          selectedCourseId={selectedTicket?.courseId}
+          selectedOrderId={selectedTicket?.orderId}
+        />
+      </fieldset>
     </div>
   );
 }

@@ -2,6 +2,22 @@
 
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 
+export interface AdminDashboardTrendsDto {
+  from: string;
+  to: string;
+  capturedAt: string;
+  timeZone: 'Asia/Ho_Chi_Minh';
+  interval: 'day' | 'week';
+  /** New Course enrollments and distinct accounts per local day or Monday-based week, clipped to from/to. */
+  series: Array<{ bucketKey: string; enrollments: number; activeAccounts: number }>;
+}
+
+export async function getAdminDashboardTrendsAction(range: { from: string; to: string; interval?: 'day' | 'week' }): Promise<ApiResponse<AdminDashboardTrendsDto>> {
+  const params = new URLSearchParams({ from: range.from, to: range.to });
+  if (range.interval) params.set('interval', range.interval);
+  return callApi<AdminDashboardTrendsDto>(`/learning/api/admin/dashboard-trends?${params}`, { method: 'GET' }, true);
+}
+
 export interface PilotMetricSnapshotDto {
   key: string;
   status: 'AVAILABLE' | 'NOT_AVAILABLE';

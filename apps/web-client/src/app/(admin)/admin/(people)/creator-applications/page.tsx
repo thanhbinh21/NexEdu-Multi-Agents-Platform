@@ -6,6 +6,8 @@ import { AdminInstructorRequestsPanel } from '@/components/admin/AdminInstructor
 import { AdminCreatorAccessRequestsPanel } from '@/components/admin/AdminCreatorAccessRequestsPanel';
 import { parseAdminTimeFilter, serializeAdminTimeFilter, type AdminTimeFilterValue } from '@/lib/admin-time';
 import Link from 'next/link';
+import { FileText, Mail } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
 
 function creatorApplicationsUrl(params: URLSearchParams) {
   const query = params.toString();
@@ -41,11 +43,12 @@ export default function AdminInstructorRequestsPage() {
   };
 
   return (
-    <div className="workspace-page">
-      {!requestId && <div role="tablist" aria-label="Quản lý Creator" className="mb-5 flex w-fit gap-1 rounded-xl border border-white/70 bg-white/70 p-1 shadow-xs">
-        <Link role="tab" aria-selected={!whitelistEmails} href={tabHref('profiles')} className={`rounded-lg px-3 py-2 text-sm font-semibold ${!whitelistEmails ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>Hồ sơ chuyên môn</Link>
-        <Link role="tab" aria-selected={whitelistEmails} href={tabHref('whitelist')} className={`rounded-lg px-3 py-2 text-sm font-semibold ${whitelistEmails ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>Whitelist email</Link>
-      </div>}
+    <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
+      <PageHeader title={requestId ? 'Chi tiết hồ sơ Creator' : 'Quản lý Creator'} description="Xét duyệt hồ sơ chuyên môn và theo dõi email được phép đăng ký Creator." variant="workspace" className="py-2 md:py-2 [&_h1]:text-2xl [&_p]:text-sm" />
+      {!requestId && <nav aria-label="Quản lý Creator" className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl border border-white/80 bg-card/80 p-1 shadow-sm">
+        <Link aria-current={!whitelistEmails ? 'page' : undefined} href={tabHref('profiles')} className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-semibold transition-colors ${!whitelistEmails ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-primary/5 hover:text-primary'}`}><FileText aria-hidden="true" className="size-4" />Hồ sơ chuyên môn</Link>
+        <Link aria-current={whitelistEmails ? 'page' : undefined} href={tabHref('whitelist')} className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-semibold transition-colors ${whitelistEmails ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-primary/5 hover:text-primary'}`}><Mail aria-hidden="true" className="size-4" />Whitelist email</Link>
+      </nav>}
       {whitelistEmails ? <AdminCreatorAccessRequestsPanel
         timeFilter={timeFilter}
         onApplyTimeFilter={updateTimeFilter}

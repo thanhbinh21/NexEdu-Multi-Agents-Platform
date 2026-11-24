@@ -134,6 +134,7 @@ export interface ConfirmDialogProps {
   title: string;
   message: string;
   confirmLabel?: string;
+  confirmButtonClassName?: string;
   loadingLabel?: string;
   loading?: boolean;
   variant?: 'danger' | 'default';
@@ -153,6 +154,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel = 'Xác nhận',
+  confirmButtonClassName,
   loadingLabel = 'Đang xử lý...',
   loading = false,
   variant = 'default',
@@ -219,7 +221,7 @@ export function ConfirmDialog({
           <Button
             variant={variant === 'danger' ? 'destructive' : 'default'}
             disabled={busy || Boolean(confirmationReason && confirmationReason.value.trim().length < reasonMinLength)}
-            className="rounded-xl shadow-xs"
+            className={cn('rounded-xl shadow-xs', confirmButtonClassName)}
             onClick={async () => {
               if (loading || pendingRef.current) return;
               pendingRef.current = true;

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { CalendarDays, Check, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -20,6 +21,7 @@ export interface AdminTimeFilterProps {
   onApply: (value: AdminTimeFilterValue) => void;
   onReset: () => void;
   disabled?: boolean;
+  compact?: boolean;
 }
 
 const PRESET_OPTIONS: Array<{ value: AdminTimePreset; label: string }> = [
@@ -57,7 +59,7 @@ function isSupportedCustomDate(value: string): boolean {
   return isValidDate(value) && value >= MIN_ADMIN_TIME_DATE && value <= MAX_ADMIN_TIME_DATE;
 }
 
-export function AdminTimeFilter({ value, onApply, onReset, disabled = false }: AdminTimeFilterProps) {
+export function AdminTimeFilter({ value, onApply, onReset, disabled = false, compact = false }: AdminTimeFilterProps) {
   const [draft, setDraft] = useState(value);
   const [previousValue, setPreviousValue] = useState(value);
   if (previousValue.preset !== value.preset || previousValue.startDate !== value.startDate || previousValue.endDate !== value.endDate) {
@@ -99,16 +101,27 @@ export function AdminTimeFilter({ value, onApply, onReset, disabled = false }: A
       && draft.endDate === quickRange.endDate;
   }
 
+  const actions = <div className="flex flex-wrap items-center justify-end gap-2">
+    <Button type="button" variant={compact ? 'outline' : 'ghost'} size={compact ? 'sm' : 'default'} onClick={reset} disabled={disabled}>
+      {compact && <RotateCcw aria-hidden="true" className="size-3.5" />} Tháng hiện tại
+    </Button>
+    <Button type="button" size={compact ? 'sm' : 'default'} onClick={() => onApply(draft)} disabled={disabled || rangeIsInvalid}>
+      {compact && <Check aria-hidden="true" className="size-3.5" />} Áp dụng
+    </Button>
+  </div>;
+
   return (
-    <Card>
-      <CardHeader className="pb-4">
-        <CardTitle className="text-base">Lọc theo thời gian</CardTitle>
-        <CardDescription>Thời gian được tính theo múi giờ Việt Nam.</CardDescription>
+    <Card className={compact ? 'min-w-0 rounded-2xl border-white/80 bg-card/85 shadow-sm' : undefined}>
+      <CardHeader className={compact ? 'gap-3 border-b border-border/60 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:space-y-0' : 'pb-4'}>
+        {compact ? <div className="flex flex-wrap items-center gap-2"><CalendarDays aria-hidden="true" className="size-4 text-primary" /><CardTitle className="text-sm font-bold">Lọc theo thời gian</CardTitle><span className="text-xs text-muted-foreground">Giờ Việt Nam (UTC+7)</span></div> : <><CardTitle className="text-base">Lọc theo thời gian</CardTitle><CardDescription>Thời gian được tính theo múi giờ Việt Nam.</CardDescription></>}
+        {compact && actions}
       </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="space-y-3">
-          <div className="overflow-x-auto pb-1">
-            <div className="flex w-max items-center gap-2">
+      <CardContent className={compact ? 'grid min-w-0 gap-4 p-5 xl:grid-cols-3' : 'space-y-4'}>
+        <div className={compact ? 'contents' : 'space-y-3'}>
+          <div className={compact ? 'min-w-0 space-y-2' : undefined}>
+            {compact && <p className="text-xs font-medium text-muted-foreground">Mốc nhanh</p>}
+            <div className="overflow-x-auto pb-1">
+            <div className={compact ? 'flex w-max min-w-full items-center gap-1 rounded-xl bg-muted/70 p-1' : 'flex w-max items-center gap-2'}>
               {QUICK_PRESET_OPTIONS.map((option) => {
                 const selected = isQuickPresetSelected(option.value);
                 return (
@@ -118,19 +131,20 @@ export function AdminTimeFilter({ value, onApply, onReset, disabled = false }: A
                     aria-pressed={selected}
                     disabled={disabled}
                     onClick={() => setDraft(createAdminTimeQuickFilter(option.value))}
-                    className={`h-9 shrink-0 rounded-full px-3.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${selected ? 'bg-primary text-primary-foreground' : 'bg-foreground/5 text-foreground/70 hover:bg-foreground/10 hover:text-foreground'}`}
+                    className={`${compact ? 'h-9 flex-1 rounded-lg px-3 text-xs' : 'h-9 rounded-full px-3.5 text-sm'} shrink-0 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${selected ? 'bg-primary text-primary-foreground' : compact ? 'text-muted-foreground hover:bg-primary/10 hover:text-primary' : 'bg-foreground/5 text-foreground/70 hover:bg-foreground/10 hover:text-foreground'}`}
                   >
                     {option.label}
                   </button>
                 );
               })}
             </div>
+            </div>
           </div>
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium">Khoảng thời gian</legend>
+          <fieldset className="min-w-0 space-y-2">
+            <legend className={compact ? 'text-xs font-medium text-muted-foreground' : 'text-sm font-medium'}>Khoảng thời gian</legend>
             <div className="overflow-x-auto pb-1">
-              <div className="flex w-max items-center gap-2">
+              <div className={compact ? 'flex w-max min-w-full items-center gap-1 rounded-xl bg-muted/70 p-1' : 'flex w-max items-center gap-2'}>
                 {PRESET_OPTIONS.map((option) => {
                   const selected = draft.preset === option.value;
                   return (
@@ -144,7 +158,7 @@ export function AdminTimeFilter({ value, onApply, onReset, disabled = false }: A
                         onChange={() => changePreset(option.value)}
                         className="peer sr-only"
                       />
-                      <span className={`inline-flex h-9 items-center rounded-full px-3.5 text-sm font-medium transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary ${selected ? 'bg-primary text-primary-foreground' : 'bg-foreground/5 text-foreground/70 hover:bg-foreground/10 hover:text-foreground'}`}>
+                      <span className={`${compact ? 'rounded-lg px-3 text-xs' : 'rounded-full px-3.5 text-sm'} inline-flex h-9 items-center font-medium transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary ${selected ? 'bg-primary text-primary-foreground' : compact ? 'text-muted-foreground hover:bg-primary/10 hover:text-primary' : 'bg-foreground/5 text-foreground/70 hover:bg-foreground/10 hover:text-foreground'}`}>
                         {option.label}
                       </span>
                     </label>
@@ -156,7 +170,7 @@ export function AdminTimeFilter({ value, onApply, onReset, disabled = false }: A
         </div>
 
         {draft.preset === 'day' && (
-          <div className="max-w-xs space-y-1.5">
+          <div className={compact ? 'min-w-0 space-y-2' : 'max-w-xs space-y-1.5'}>
             <label htmlFor="admin-time-day" className="text-sm font-medium">Ngày</label>
             <Input
               id="admin-time-day"
@@ -166,13 +180,13 @@ export function AdminTimeFilter({ value, onApply, onReset, disabled = false }: A
               disabled={disabled}
               min={MIN_ADMIN_TIME_DATE}
               max={MAX_ADMIN_TIME_DATE}
-              className="h-11 md:h-10"
+              className="h-11 min-w-0 md:h-10"
             />
           </div>
         )}
 
         {draft.preset === 'month' && (
-          <div className="max-w-xs space-y-1.5">
+          <div className={compact ? 'min-w-0 space-y-2' : 'max-w-xs space-y-1.5'}>
             <label htmlFor="admin-time-month" className="text-sm font-medium">Tháng</label>
             <Input
               id="admin-time-month"
@@ -182,13 +196,13 @@ export function AdminTimeFilter({ value, onApply, onReset, disabled = false }: A
               disabled={disabled}
               min={MIN_ADMIN_TIME_DATE.slice(0, 7)}
               max={MAX_ADMIN_TIME_DATE.slice(0, 7)}
-              className="h-11 md:h-10"
+              className="h-11 min-w-0 md:h-10"
             />
           </div>
         )}
 
         {draft.preset === 'year' && (
-          <div className="max-w-xs space-y-1.5">
+          <div className={compact ? 'min-w-0 space-y-2' : 'max-w-xs space-y-1.5'}>
             <label htmlFor="admin-time-year" className="text-sm font-medium">Năm</label>
             <Input
               id="admin-time-year"
@@ -199,13 +213,13 @@ export function AdminTimeFilter({ value, onApply, onReset, disabled = false }: A
               value={yearValue(draft.startDate)}
               onChange={(event) => changeYear(event.target.value)}
               disabled={disabled}
-              className="h-11 md:h-10"
+              className="h-11 min-w-0 md:h-10"
             />
           </div>
         )}
 
         {draft.preset === 'custom' && (
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className={compact ? 'grid min-w-0 gap-3 xl:grid-cols-2' : 'grid gap-3 sm:grid-cols-2'}>
             <div className="space-y-1.5">
               <label htmlFor="admin-time-start" className="text-sm font-medium">Từ ngày</label>
               <Input
@@ -217,7 +231,7 @@ export function AdminTimeFilter({ value, onApply, onReset, disabled = false }: A
                 min={MIN_ADMIN_TIME_DATE}
                 max={MAX_ADMIN_TIME_DATE}
                 aria-invalid={rangeIsInvalid}
-                className="h-11 md:h-10"
+                className="h-11 min-w-0 md:h-10"
               />
             </div>
             <div className="space-y-1.5">
@@ -231,30 +245,19 @@ export function AdminTimeFilter({ value, onApply, onReset, disabled = false }: A
                 min={MIN_ADMIN_TIME_DATE}
                 max={MAX_ADMIN_TIME_DATE}
                 aria-invalid={rangeIsInvalid}
-                className="h-11 md:h-10"
+                className="h-11 min-w-0 md:h-10"
               />
             </div>
           </div>
         )}
 
         {rangeIsInvalid && (
-          <p className="text-sm text-destructive" role="alert">
+          <p className={`text-sm text-destructive ${compact ? 'xl:col-span-3' : ''}`} role="alert">
             Hãy chọn khoảng ngày từ năm 1900 đến 2100, trong đó ngày bắt đầu không muộn hơn ngày kết thúc.
           </p>
         )}
 
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
-          <Button type="button" variant="ghost" onClick={reset} disabled={disabled}>
-            Tháng hiện tại
-          </Button>
-          <Button
-            type="button"
-            onClick={() => onApply(draft)}
-            disabled={disabled || rangeIsInvalid}
-          >
-            Áp dụng
-          </Button>
-        </div>
+        {!compact && <div className="border-t border-border pt-4">{actions}</div>}
       </CardContent>
     </Card>
   );

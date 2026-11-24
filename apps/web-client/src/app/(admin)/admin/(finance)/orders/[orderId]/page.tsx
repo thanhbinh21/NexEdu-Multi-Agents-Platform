@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { DEFAULT_ADMIN_TIME_ZONE } from '@/lib/admin-time';
 import { scheduleTask } from '@/lib/schedule-task';
 import Link from 'next/link';
 import { use } from 'react';
@@ -21,7 +23,7 @@ import {
 import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/ui/status-badge';
-import { LoadingState } from '@/components/ui/empty-state';
+import { ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { Card, CardContent } from '@/components/ui/card';
 import { getAdminOrderEventHistoryAction, type OrderEventItemDto, type OrderEventHistoryDto } from '@/app/actions/admin';
 
@@ -55,7 +57,7 @@ const EVENT_CONFIG: Record<string, { label: string; icon: React.ElementType; col
     borderColor: 'border-teal-300',
   },
   ORDER_COMPLETED: {
-    label: 'Đơn hoàn tất — học viên được enroll',
+    label: 'Đơn hàng hoàn tất',
     icon: CheckCircle2,
     color: 'text-emerald-600',
     bgColor: 'bg-emerald-100',
@@ -86,29 +88,34 @@ const EVENT_CONFIG: Record<string, { label: string; icon: React.ElementType; col
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleString('vi-VN', {
+    timeZone: DEFAULT_ADMIN_TIME_ZONE,
     day: '2-digit', month: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
   });
 }
 
-function formatVnd(v: number) {
-  return `${v.toLocaleString('vi-VN')} đ`;
+function formatMoney(value: number, currency = 'VND') {
+  return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 20 })} ${currency === 'VND' ? 'đ' : currency}`;
 }
 
 function JsonBlock({ data }: { data: unknown }) {
   const [open, setOpen] = useState(false);
+  const contentId = useId();
   const json = JSON.stringify(data, null, 2);
   return (
     <div className="mt-2">
       <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? contentId : undefined}
         onClick={() => setOpen((o) => !o)}
         className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
       >
         {open ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
-        {open ? 'Ẩn' : 'Xem'} payload
+        {open ? 'Ẩn' : 'Xem'} dữ liệu sự kiện
       </button>
       {open && (
-        <pre className="mt-1.5 overflow-x-auto rounded-xl border border-white/70 bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-100 shadow-xs">
+        <pre id={contentId} className="mt-1.5 max-w-full overflow-x-auto rounded-xl border border-white/70 bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-100 shadow-xs">
           {json}
         </pre>
       )}
@@ -136,10 +143,10 @@ function EventCard({ event, isLast }: { event: OrderEventItemDto; isLast: boolea
         <Icon className={`size-5 ${cfg.color}`} />
       </div>
 
-      <div className="flex-1 pb-8">
+      <div className="min-w-0 flex-1 pb-8">
         <div className="flex flex-wrap items-start gap-2">
           <div>
-            <p className={`text-sm font-bold ${cfg.color}`}>{cfg.label}</p>
+            <p className="text-sm font-bold text-foreground">{cfg.label}</p>
             <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">{event.type}</p>
           </div>
           <div className="ml-auto shrink-0 text-right">
@@ -149,7 +156,7 @@ function EventCard({ event, isLast }: { event: OrderEventItemDto; isLast: boolea
           </div>
         </div>
         <p className="mt-1 text-xs text-muted-foreground">{formatDate(event.occurredAt)}</p>
-        <div className="mt-2.5 rounded-xl border border-white/70 bg-white/50 p-3 shadow-xs">
+        <div className="mt-2.5 min-w-0 rounded-xl border border-border/60 bg-muted/30 p-3">
           <JsonBlock data={event.payload} />
           {event.metadata != null && (
             <div className="mt-1">
@@ -164,14 +171,14 @@ function EventCard({ event, isLast }: { event: OrderEventItemDto; isLast: boolea
 
 function CurrentStateCard({ state, totalEvents }: { state: OrderEventHistoryDto['currentState']; totalEvents: number }) {
   return (
-    <Card className="glass-panel rounded-2xl border-white/70">
+    <Card className="min-w-0 rounded-2xl border-white/80 bg-card/85 shadow-sm">
       <CardContent className="p-6">
         <div className="flex flex-wrap items-start gap-4">
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Trạng thái hiện tại</p>
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <StatusBadge status={state.status} />
-              <span className="text-base font-bold text-foreground">{formatVnd(state.amount)}</span>
+              <span className="text-base font-bold text-foreground">{formatMoney(state.amount, state.currency)}</span>
               <span className="text-xs font-semibold text-muted-foreground">{state.currency}</span>
             </div>
           </div>
@@ -231,59 +238,63 @@ interface PageProps {
 
 export default function AdminOrderEventPage({ params }: PageProps) {
   const { orderId } = use(params);
+  const searchParams = useSearchParams();
+  const backQuery = searchParams.toString();
+  const [retryCount, setRetryCount] = useState(0);
   const [data, setData] = useState<OrderEventHistoryDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    return scheduleTask(() => {
+    let active = true;
+    async function loadHistory() {
       setLoading(true);
-      getAdminOrderEventHistoryAction(orderId).then((result) => {
-        if (result.success && result.data) {
-          setData(result.data);
-          setError('');
-        } else {
-          setError(result.message || 'Không thể tải event history.');
-        }
-        setLoading(false);
-      });
-    });
-  }, [orderId]);
+      setError('');
+      setData(null);
+      try {
+        const result = await getAdminOrderEventHistoryAction(orderId);
+        if (!active) return;
+        if (result.success && result.data) setData(result.data);
+        else setError(result.message || 'Chưa thể tải lịch sử đơn hàng. Hãy thử tải lại.');
+      } catch {
+        if (active) setError('Chưa thể tải lịch sử đơn hàng. Hãy thử tải lại.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    const cancel = scheduleTask(() => void loadHistory());
+    return () => { active = false; cancel(); };
+  }, [orderId, retryCount]);
 
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
       <div className="flex items-center gap-3">
-        <Link href="/admin/orders">
-          <Button variant="ghost" size="sm" className="rounded-xl gap-1.5 text-xs font-semibold">
-            <ArrowLeft className="size-4" />
-            Quay lại danh sách đơn hàng
-          </Button>
-        </Link>
+        <Button asChild variant="ghost" size="sm" className="gap-1.5 rounded-xl text-xs font-semibold"><Link href={`/admin/orders${backQuery ? `?${backQuery}` : ''}`}><ArrowLeft aria-hidden="true" className="size-4" />Quay lại danh sách đơn hàng</Link></Button>
       </div>
 
       <PageHeader
-        eyebrow="Tài chính · Order operations"
         title="Lịch sử sự kiện đơn hàng"
         description={`Mã đơn: ${orderId}`}
         variant="workspace"
+        className="py-2 md:py-2 [&_h1]:text-2xl [&_p]:break-all [&_p]:text-sm"
       />
 
       <div className="grid gap-3 sm:grid-cols-3">
         {[
           {
-            title: '📋 Lịch sử lifecycle bất biến',
-            desc: 'Lifecycle trạng thái của từng payment order: ORDER_CREATED → COMPLETED/FAILED/EXPIRED',
+            title: 'Lịch sử đơn hàng',
+            desc: 'Các mốc tạo đơn, xác nhận thanh toán và hoàn tiền.',
             active: true,
           },
           {
-            title: '🔍 Audit Log',
-            desc: 'Ghi nhận hành động của admin/service (ai làm gì với resource nào)',
+            title: 'Lịch sử quản trị',
+            desc: 'Theo dõi người thực hiện và các thay đổi đã được ghi nhận.',
             active: false,
             href: '/admin/audit-log',
           },
           {
-            title: '⚡ Sự kiện lỗi hệ thống',
-            desc: 'Kafka event xử lý lỗi — retry hoặc resolve failed event',
+            title: 'Sự kiện cần xử lý',
+            desc: 'Tra cứu các sự kiện chưa xử lý và kiểm tra kết quả.',
             active: false,
             href: '/admin/system',
           },
@@ -293,7 +304,7 @@ export default function AdminOrderEventPage({ params }: PageProps) {
             className={`rounded-2xl border p-4 text-xs shadow-xs ${
               item.active
                 ? 'border-primary/40 bg-primary/10 text-primary font-semibold'
-                : 'glass-panel border-white/70 text-muted-foreground'
+                : 'border-white/80 bg-card/85 text-muted-foreground'
             }`}
           >
             <p className="font-bold">{item.title}</p>
@@ -312,24 +323,22 @@ export default function AdminOrderEventPage({ params }: PageProps) {
       )}
 
       {error && !loading && (
-        <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">
-          {error}
-        </div>
+        <Card className="rounded-2xl border-white/80 bg-card/85 shadow-sm"><ErrorState title="Chưa tải được lịch sử đơn hàng" description={error} onRetry={() => setRetryCount((count) => count + 1)} /></Card>
       )}
 
-      {data && !loading && (
+      {data && !loading && !error && (
         <div className="space-y-6">
           <CurrentStateCard state={data.currentState} totalEvents={data.totalEvents} />
 
           <div className="flex items-center gap-3">
             <div className="h-px flex-1 bg-border/60" />
             <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              Event Stream · {data.totalEvents} sự kiện
+              Lịch sử · {data.totalEvents} sự kiện
             </span>
             <div className="h-px flex-1 bg-border/60" />
           </div>
 
-          <Card className="glass-panel rounded-2xl border-white/70">
+          <Card className="min-w-0 rounded-2xl border-white/80 bg-card/85 shadow-sm">
             <CardContent className="p-6">
               {data.events.map((event, idx) => (
                 <EventCard
