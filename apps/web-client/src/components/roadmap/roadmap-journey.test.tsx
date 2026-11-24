@@ -45,7 +45,41 @@ describe('public roadmap choices', () => {
     expect(html).toContain('HTML cơ bản');
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Chọn theo học/);
     expect(html).toContain('Chưa chọn hướng học bắt buộc');
+    expect(html).not.toContain('Bản xem trước');
     expect(html).not.toContain('<progress');
     expect(html).not.toContain('Đã áp dụng toàn bộ lộ trình');
+  });
+
+  it('hides PREVIEW labels from public branch choices', () => {
+    useRequiredLearner.mockReturnValue({
+      progress: null,
+      phase: 'ready', busy: false, pendingEdit: null, drafts: new Map(), markDirty: vi.fn(),
+    });
+    const view = {
+      roadmap: {
+        id: 'roadmap.frontend', slug: 'frontend', title: 'Frontend', kind: 'ROLE_BASED', status: 'PREVIEW',
+        groups: [{ id: 'common', title: 'Kiến thức chung', order: 0 }],
+        branches: [
+          { id: 'frontend.react', title: 'React', status: 'PREVIEW', scope: { inScope: ['React'], entryAssumptions: [] } },
+          { id: 'frontend.vue', title: 'Vue', status: 'SUPPORTED', scope: { inScope: ['Vue'], entryAssumptions: [] } },
+        ],
+        choiceSets: [{
+          id: 'framework-track', title: 'Chọn hướng framework', required: true,
+          candidates: [
+            { id: 'frontend.react', kind: 'BRANCH', branchId: 'frontend.react' },
+            { id: 'frontend.vue', kind: 'BRANCH', branchId: 'frontend.vue' },
+          ],
+        }],
+        placements: [{ id: 'p-common', itemId: 'html-basics', groupId: 'common', order: 0, importance: 'REQUIRED', context: 'Common core' }],
+        relations: [],
+      },
+      items: [{ id: 'html-basics', title: 'HTML cơ bản', summary: 'Nội dung chung.' }],
+    } as unknown as RoadmapDetailView;
+
+    const html = renderToStaticMarkup(<RoadmapJourney view={view} />);
+
+    expect(html).not.toContain('Bản xem trước');
+    expect(html).toContain('React');
+    expect(html).toContain('Vue');
   });
 });

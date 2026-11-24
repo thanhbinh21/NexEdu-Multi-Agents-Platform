@@ -1021,7 +1021,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.aws_well",
@@ -1054,7 +1054,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.http",
@@ -1131,7 +1131,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.dl-generalization",
@@ -1142,7 +1142,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.dl-mlp",
@@ -1318,7 +1318,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.ml-metrics-vi",
@@ -1329,7 +1329,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "vi",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.ml-production",
@@ -1340,7 +1340,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.learn.node-env",
@@ -1956,7 +1956,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.pact",
@@ -2242,7 +2242,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.react",
@@ -2341,6 +2341,127 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Relational modeling principles; vendor examples follow the source",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.src.official.nist-defense-in-depth",
+    "sourceId": "src.official.nist-defense-in-depth",
+    "title": "NIST CSRC Glossary — Defense-in-Depth",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "Direct technical reference; claims follow the scope of the source.",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.enrich.p1.security.stride",
+    "sourceId": "enrich.p1.security.stride",
+    "title": "Microsoft Threat Modeling Tool threats",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "Direct technical reference; claims follow the scope of the source.",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.enrich.p1.security.zerotrust",
+    "sourceId": "enrich.p1.security.zerotrust",
+    "title": "NIST SP 800-207: Zero Trust Architecture",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "Direct technical reference; claims follow the scope of the source.",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.enrich.p3.azure.rag",
+    "sourceId": "enrich.p3.azure.rag",
+    "title": "Retrieval-augmented generation (RAG) in Azure AI Search",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "Direct technical reference; claims follow the scope of the source.",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.enrich.p3.rag.chunking",
+    "sourceId": "enrich.p3.rag.chunking",
+    "title": "Vector search: chunking documents",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "Direct technical reference; claims follow the scope of the source.",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.enrich.p3.azure.hybrid-search",
+    "sourceId": "enrich.p3.azure.hybrid-search",
+    "title": "Hybrid search ranking",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "Direct technical reference; claims follow the scope of the source.",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.enrich.p3.cohere.rerank",
+    "sourceId": "enrich.p3.cohere.rerank",
+    "title": "Rerank",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "Direct technical reference; claims follow the scope of the source.",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.src.official.nist-security-glossary",
+    "sourceId": "src.official.nist-security-glossary",
+    "title": "NIST CSRC Glossary — Security (CIA properties)",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "Direct technical reference; claims follow the scope of the source.",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.src.official.owasp-attack-surface",
+    "sourceId": "src.official.owasp-attack-surface",
+    "title": "Attack Surface Analysis Cheat Sheet",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "Direct technical reference; claims follow the scope of the source.",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.src.cpp-core-guidelines",
+    "sourceId": "src.cpp.core-guidelines",
+    "title": "C++ Core Guidelines",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "Living non-normative guidance; use the ISO C++ standard for language definition",
+    "reviewStatus": "REVIEWED"
+  },
+  {
+    "id": "resource.src.cpp-wg21-working-draft",
+    "sourceId": "src.cpp.wg21-working-draft",
+    "title": "C++ Working Draft (bản dự thảo, chưa phải tiêu chuẩn ISO)",
+    "origin": "EXTERNAL",
+    "access": "FREE",
+    "kind": "DOCUMENTATION",
+    "language": "en",
+    "level": "WG21 early working draft; the page states it is not an ISO publication and may be incomplete or incorrect",
     "reviewStatus": "REVIEWED"
   }
 ];

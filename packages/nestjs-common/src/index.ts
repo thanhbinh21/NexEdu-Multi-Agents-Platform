@@ -27,6 +27,16 @@ export {
   type GatewayUserContext,
   type HeaderValue,
 } from './http/headers';
+export {
+  PinnedHttpError,
+  fetchPinnedHttps,
+  isPublicIpAddress,
+  readBoundedResponseBody,
+  validatePublicHttpsUrl,
+  type FetchPinnedHttpsOptions,
+  type PinnedHttpErrorCode,
+  type ReadBoundedBodyOptions,
+} from './http/pinned-https';
 
 // Guards
 export { AuthGuard } from './guards/auth.guard';

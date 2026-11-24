@@ -381,7 +381,7 @@ export class AgentOwnerService {
       const currentFence = await this.lockFence(tx, request.taskId);
       const currentCommand = await this.lockCommand(tx, currentFence.ownerId, command.commandId);
       const devGrant = this.policy.developmentCreateGrant;
-      if (devGrant) {
+      if (devGrant?.maxCreateEffects !== undefined) {
         const lockKey = `dev-create-grant:${devGrant.id}`;
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
       }
@@ -399,7 +399,7 @@ export class AgentOwnerService {
         return this.grantResult(currentFence, currentCommand, true);
       }
       if (currentCommand.state !== 'PREPARED') throw operatorError('STALE_PROPOSAL');
-      if (devGrant) {
+      if (devGrant?.maxCreateEffects !== undefined) {
         const usedEffects = await tx.agentOwnerCommand.count({
           where: {
             kind: 'SKILLS',
@@ -419,7 +419,7 @@ export class AgentOwnerService {
         currentFence.expiresAt.getTime(),
         currentFence.consentExpiresAt?.getTime() ?? Number.MAX_SAFE_INTEGER,
         this.policy.createGrant ? Date.parse(this.policy.createGrant.expiresAt) : Number.MAX_SAFE_INTEGER,
-        devGrant ? Date.parse(devGrant.expiresAt) : Number.MAX_SAFE_INTEGER,
+        devGrant?.expiresAt ? Date.parse(devGrant.expiresAt) : Number.MAX_SAFE_INTEGER,
       ));
       if (expiresAt <= now) throw operatorError('EXPIRED');
       const updated = await tx.agentOwnerCommand.update({ where: { id: currentCommand.id }, data: {
@@ -1006,7 +1006,7 @@ export class AgentOwnerService {
       || command.effectiveHash !== grant.effectiveHash)) throw operatorError('OUTSIDE_SCOPE', 403);
     const devGrant = this.policy.developmentCreateGrant;
     if (devGrant) {
-      if (now.getTime() >= Date.parse(devGrant.expiresAt)) throw operatorError('EXPIRED', 410);
+      if (devGrant.expiresAt && now.getTime() >= Date.parse(devGrant.expiresAt)) throw operatorError('EXPIRED', 410);
       if (now.getTime() < Date.parse(devGrant.startsAt) || command.kind !== 'SKILLS'
         || !devGrant.allowedActors.includes(command.ownerId)) {
         throw operatorError('OUTSIDE_SCOPE', 403);
@@ -1118,9 +1118,10 @@ export class AgentOwnerService {
     if (!devGrant) return true;
     if (!devGrant.allowedActors.includes(ownerId)) return false;
     const now = await this.databaseNow(this.prisma);
-    if (now.getTime() < Date.parse(devGrant.startsAt) || now.getTime() >= Date.parse(devGrant.expiresAt)) {
+    if (now.getTime() < Date.parse(devGrant.startsAt) || devGrant.expiresAt && now.getTime() >= Date.parse(devGrant.expiresAt)) {
       return false;
     }
+    if (devGrant.maxCreateEffects === undefined) return true;
     const used = await this.prisma.agentOwnerCommand.count({
       where: {
         kind: 'SKILLS',

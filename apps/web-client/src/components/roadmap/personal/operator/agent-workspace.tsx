@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BookOpen, ChevronDown, Loader2, PanelLeft, PencilLine, Plus, Sparkles, X } from 'lucide-react';
+import { BookOpen, ChevronDown, Globe, Loader2, PanelLeft, PencilLine, Plus, Sparkles, X } from 'lucide-react';
 import type { CompanionContextRef, OwnerEditOperationV1, RoadmapCatalogSnapshot } from '@lms/types';
 import { companionContextRefSchema } from '@lms/types';
 import { AppShell } from '@/components/layout/AppShell';
@@ -30,6 +30,8 @@ import { describeWorkspaceAvailability } from './companion-workspace-helpers';
 import { canEditOwnedRoadmap } from './learning-operator-state';
 import { useCompanionSession } from './use-companion-session';
 import { useOperatorWorkflow } from './use-operator-workflow';
+import { useDeepResearch } from './use-deep-research';
+import { DeepResearchPanel } from './deep-research-panel';
 
 type WorkspaceParsedUrl = {
   taskId?: string;
@@ -79,6 +81,7 @@ function AgentWorkspaceForActor({
   const [privacyExpanded, setPrivacyExpanded] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState('');
   const [operatorConsentChecked, setOperatorConsentChecked] = useState(false);
+  const [researchOpen, setResearchOpen] = useState(false);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
@@ -120,6 +123,44 @@ function AgentWorkspaceForActor({
     onNavigateToTask: (taskId) => {
       operatorWorkflow.selectTask(taskId);
     },
+  });
+
+  const deepResearch = useDeepResearch({
+    enabled: Boolean(actorId),
+    conversationId: companion.conversationId || null,
+    ensureConversation: async () => {
+      if (companion.conversationId) return companion.conversationId;
+      let termsVersion = companion.capabilities?.termsVersion ?? null;
+      let profileVersion = companion.capabilities?.profileVersion ?? null;
+      if (!termsVersion || !profileVersion) {
+        const capRes = await fetch('/api/learning-companion/capabilities', { cache: 'no-store' });
+        const capJson = await capRes.json().catch(() => null);
+        termsVersion = capJson?.data?.termsVersion ?? termsVersion;
+        profileVersion = capJson?.data?.profileVersion ?? profileVersion;
+      }
+      if (!termsVersion || !profileVersion) return null;
+      const res = await fetch('/api/learning-companion/conversations', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(actorId ? { 'x-expected-user-id': actorId } : {}),
+        },
+        body: JSON.stringify({
+          requestId: newPersonalCommandId(),
+          consent: { termsVersion, profileVersion, accepted: true },
+        }),
+      });
+      const json = await res.json();
+      const createdId = json?.success && typeof json?.data?.conversationId === 'string' ? json.data.conversationId : null;
+      if (createdId) {
+        companion.markConversationConsentAccepted();
+        companion.selectConversation(createdId, false);
+        void companion.refreshConversation(true);
+        void companion.loadHistory();
+      }
+      return createdId;
+    },
+    onTerminalOrJoined: () => companion.refreshConversation(true),
   });
 
   useEffect(() => {
@@ -223,7 +264,7 @@ function AgentWorkspaceForActor({
     const cleanText = parsedCmd.kind === 'create-roadmap' ? parsedCmd.goal : companion.draft;
     if (!cleanText.trim()) return;
 
-    if (!companion.conversation && !companion.consentAcceptedForConversation && !consentFromSheet) {
+    if (!companion.consentAcceptedForConversation && !consentFromSheet) {
       setPendingConsentAction(effectiveCreate ? 'CREATE_ROADMAP' : 'CHAT');
       setCombinedConsentOpen(true);
       return;
@@ -411,6 +452,16 @@ function AgentWorkspaceForActor({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                variant={researchOpen || deepResearch.activeTask ? 'secondary' : 'outline'}
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => setResearchOpen((prev) => !prev)}
+              >
+                <Globe className="size-3.5 text-primary" aria-hidden="true" />
+                <span>Nghiên cứu công nghệ</span>
+              </Button>
               {returnTo && (
                 <Link href={returnTo} className="hidden text-xs font-medium text-primary underline sm:inline-flex">
                   Quay lại
@@ -449,6 +500,31 @@ function AgentWorkspaceForActor({
               )}
             </div>
           </header>
+
+          <DeepResearchPanel
+            open={researchOpen}
+            onClose={() => setResearchOpen(false)}
+            tasks={deepResearch.tasks}
+            activeTask={deepResearch.activeTask}
+            displayedTask={deepResearch.displayedTask}
+            selectedTaskId={deepResearch.selectedTaskId}
+            onSelectTask={deepResearch.setSelectedTaskId}
+            capabilities={deepResearch.capabilities}
+            capabilitiesLoading={deepResearch.capabilitiesLoading}
+            capabilitiesError={deepResearch.capabilitiesError}
+            onReloadCapabilities={deepResearch.reloadCapabilities}
+            submitting={deepResearch.submitting}
+            cancelling={deepResearch.cancelling}
+            downloadingPdf={deepResearch.downloadingPdf}
+            error={deepResearch.error}
+            onStart={deepResearch.startResearch}
+            onCancel={deepResearch.cancelResearch}
+            onDownloadPdf={deepResearch.downloadPdf}
+            onAskFollowUp={() => {
+              setResearchOpen(false);
+              setTimeout(() => composerRef.current?.focus(), 0);
+            }}
+          />
 
           {/* Timeline */}
           <AgentChatTimeline

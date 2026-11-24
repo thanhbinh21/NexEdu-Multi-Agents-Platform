@@ -1107,7 +1107,7 @@ export const CANDIDATE_SOURCES:RoadmapSource[]=[
     "url": "https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/",
     "version": "Living documentation inspected 2026-10-11",
     "accessedAt": "2026-10-11",
-    "useBasis": "Direct security guidance supports independently authored Vietnamese explanations; application policy remains the resource owner responsibility.",
+    "useBasis": "Direct free migration/deployment guidance supports independently authored Vietnamese expand/contract explanations; the database platform and application still own compatibility and rollout safety.",
     "language": "en"
   },
   {
@@ -2412,12 +2412,12 @@ export const CANDIDATE_SOURCES:RoadmapSource[]=[
   },
   {
     "id": "src.official.owasp-top10",
-    "title": "OWASP Top 10 Web Application Security Risks",
+    "title": "OWASP Top 10:2025",
     "publisher": "OWASP Foundation",
     "url": "https://owasp.org/www-project-top-ten/",
-    "version": "OWASP Top 10 Standard",
+    "version": "OWASP Top 10:2025; live official list inspected 2026-11-24",
     "accessedAt": "2026-10-11",
-    "useBasis": "Tham chiếu các rủi ro bảo mật ứng dụng web phổ biến nhất: Injection, Broken Access Control, Cryptographic Failures, SSRF.",
+    "useBasis": "Risk-category taxonomy for awareness and prioritization only; does not provide implementation guidance or prove controls operate.",
     "language": "en"
   },
   {
@@ -2838,6 +2838,56 @@ export const CANDIDATE_SOURCES:RoadmapSource[]=[
     "version": "Living documentation inspected 2026-10-11",
     "accessedAt": "2026-10-11",
     "useBasis": "Browser inspected embedding versus referencing, normalization/denormalization and hybrid models. Supports query/access tradeoffs and synchronization of duplicated data; Cosmos DB examples do not prescribe PostgreSQL storage design.",
+    "language": "en"
+  },
+  {
+    "id": "src.official.nist-defense-in-depth",
+    "title": "NIST CSRC Glossary — Defense-in-Depth",
+    "publisher": "National Institute of Standards and Technology, Computer Security Resource Center",
+    "url": "https://csrc.nist.gov/glossary/term/defense_in_depth",
+    "version": "NIST CSRC glossary; live entry inspected 2026-11-24",
+    "accessedAt": "2026-11-24",
+    "useBasis": "Definition of defense-in-depth as diverse barriers across multiple organizational layers; not a product or configuration recipe.",
+    "language": "en"
+  },
+  {
+    "id": "src.official.nist-security-glossary",
+    "title": "NIST CSRC Glossary — Security (CIA properties)",
+    "publisher": "National Institute of Standards and Technology, Computer Security Resource Center",
+    "url": "https://csrc.nist.gov/glossary/term/security",
+    "version": "NIST CSRC glossary; live entry inspected 2026-11-24",
+    "accessedAt": "2026-11-24",
+    "useBasis": "NISTIR 8074 Vol. 2 glossary entry describes confidentiality, integrity and availability properties; supports a high-level CIA summary, not implementation guidance.",
+    "language": "en"
+  },
+  {
+    "id": "src.official.owasp-attack-surface",
+    "title": "Attack Surface Analysis Cheat Sheet",
+    "publisher": "OWASP Cheat Sheet Series",
+    "url": "https://cheatsheetseries.owasp.org/cheatsheets/Attack_Surface_Analysis_Cheat_Sheet.html",
+    "version": "Living OWASP Cheat Sheet Series page; inspected 2026-11-24",
+    "accessedAt": "2026-11-24",
+    "useBasis": "Guidance for mapping application entry/exit paths, roles, data and protections; reviewing changes and reducing unused features/interfaces. Emphasizes external application attack and does not define CIA or Zero Trust.",
+    "language": "en"
+  },
+  {
+    "id": "src.cpp.core-guidelines",
+    "title": "C++ Core Guidelines",
+    "publisher": "C++ Core Guidelines / isocpp.org",
+    "url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines",
+    "version": "Living document; page dated 2026-06-14, inspected 2026-11-24",
+    "accessedAt": "2026-11-24",
+    "useBasis": "Non-normative C++ guidance by Bjarne Stroustrup and Herb Sutter; directly supports RAII, smart-pointer ownership and Rule of Zero/Five guidance. Follow ISO C++ standard for language details.",
+    "language": "en"
+  },
+  {
+    "id": "src.cpp.wg21-working-draft",
+    "title": "C++ Working Draft (WG21)",
+    "publisher": "WG21 C++ Standards Committee working draft, hosted by eel.is",
+    "url": "https://eel.is/c++draft/",
+    "version": "Working draft generated 2026-08-23; not an ISO publication; inspected 2026-11-24",
+    "accessedAt": "2026-11-24",
+    "useBasis": "Clause-level reference for language and library semantics such as move/copy operations, smart pointers, lambdas and containers. The page warns it is an incomplete and incorrect early draft; do not use it as a normative ISO publication or as a source for design heuristics.",
     "language": "en"
   }
 ];

@@ -511,4 +511,69 @@ describe('AgentFacade Controllers (Learning Service)', () => {
         status,
       });
   });
+
+  it('proxies GET /api/learning-companion/research/capabilities to AI service internal capabilities route', async () => {
+    const payload = {
+      primary: { available: true, profileVersion: 'research-gemini-free-v1', termsVersion: 'research-free-20261122-v1', disclosure: 'Gemini disclosure' },
+      backup: { available: false, profileVersion: null, termsVersion: null, disclosure: null },
+      limits: { maxGoalLength: 2000, maxSeeds: 2, maxCustomFields: 0, hardDeadlineMs: 180000 },
+      approvedPublishers: [{ publisherKey: 'postgresql-docs', label: 'PostgreSQL Official Documentation', host: 'www.postgresql.org' }],
+    };
+    dummyAi.request.mockResolvedValueOnce(payload);
+    const res = mockRes();
+    await (companionController as any).researchCapabilities({ headers: actorHeaders } as any, res);
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET',
+      path: '/internal/learning-companion/research/capabilities',
+      purpose: 'ai:companion:use',
+      scope: 'ai:companion:use',
+      actor: { userId: actorHeaders['x-user-id'], userRole: 'learner', traceId: 'trace-1' },
+    }));
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, code: 200, data: payload, trace_id: 'trace-1' }));
+  });
+
+  it('streams binary PDF from AI service with security headers and propagates 410 REPORT_EXPIRED', async () => {
+    const convId = '11111111-1111-4111-8111-111111111111';
+    const taskId = '22222222-2222-4222-8222-222222222222';
+    const pdfBuffer = Buffer.from('%PDF-1.3\n%binary-test', 'ascii');
+    dummyAi.requestBinary = vi.fn(async () => ({
+      buffer: pdfBuffer,
+      contentType: 'application/pdf',
+      contentDisposition: `attachment; filename="nexedu-research-22222222.pdf"`,
+    }));
+
+    const res: any = {
+      status: vi.fn().mockReturnThis(),
+      setHeader: vi.fn().mockReturnThis(),
+      send: vi.fn().mockReturnThis(),
+      json: vi.fn().mockReturnThis(),
+    };
+
+    await (companionController as any).getResearchPdf(convId, taskId, { headers: actorHeaders } as any, res);
+
+    expect(dummyAi.requestBinary).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET',
+      path: `/internal/learning-companion/conversations/${convId}/research/${taskId}/report.pdf`,
+      purpose: 'ai:companion:use',
+      scope: 'ai:companion:use',
+    }));
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/pdf');
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
+    expect(res.setHeader).toHaveBeenCalledWith('X-Content-Type-Options', 'nosniff');
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Disposition', 'attachment; filename="nexedu-research-22222222.pdf"');
+    expect(res.send).toHaveBeenCalledWith(pdfBuffer);
+
+    dummyAi.requestBinary.mockRejectedValueOnce(new AgentAiClientError('REPORT_EXPIRED', 410));
+    await expect(
+      (companionController as any).getResearchPdf(convId, taskId, { headers: actorHeaders } as any, res),
+    ).rejects.toMatchObject({
+      status: 410,
+      response: expect.objectContaining({
+        code: 410,
+        data: { reason: 'REPORT_EXPIRED' },
+      }),
+    });
+  });
 });

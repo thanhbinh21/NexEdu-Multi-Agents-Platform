@@ -5,6 +5,8 @@ import { CompanionService, truncateCompanionText, type CompanionLease } from '..
 import { createAgentComposition, displayedCompositionFingerprint } from '../../src/learning-companion/companion-composition.js';
 import { QualificationCallBudget } from '../../src/capabilities/qualification-call-budget.js';
 import { deriveFallbackCapabilityRequestId } from '../../src/infrastructure/llm/inference-fallback.js';
+import { OperatorProviderError } from '../../src/agent-core/tools/operator-provider-protocol.js';
+import * as development from '../../src/agent-core/policies/development-session.js';
 
 const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
 const conversationId = 'f395a798-da34-4623-801c-6eca4166183c';
@@ -656,7 +658,7 @@ describe('Companion observation-driven READ', () => {
     expect(test.tx.learningCompanionTurn.create).not.toHaveBeenCalled();
   });
 
-  it('claims one independent fallback, keeps source UNKNOWN accounting, and publishes the backup answer', async () => {
+  it.each(['SENT', 'UNKNOWN'] as const)('claims one independent fallback for an INITIAL 503 dispatched as %s and keeps source UNKNOWN', async physicalCertainty => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Explain event loops.');
     const profileVersion = `openrouter-dev@${'d'.repeat(32)}`;
@@ -669,22 +671,27 @@ describe('Companion observation-driven READ', () => {
     test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
     test.provider.getUsageProjection = vi.fn(async (requestId: string) => requestId === sourceRequestId
       ? { attemptIds: ['11111111-1111-4111-8111-111111111111'], reservedUsdMicros: '200', actualUsdMicros: '0',
-        dispatchCertainty: 'UNKNOWN' as const, generateDispatchState: 'UNKNOWN' as const,
-        physicalPhases: [{ attemptId: '11111111-1111-4111-8111-111111111111', phase: 'GENERATE' as const, state: 'UNKNOWN' as const }],
+        dispatchCertainty: physicalCertainty, generateDispatchState: physicalCertainty, generateOutcomeUnknown: true,
+        physicalPhases: [{ attemptId: '11111111-1111-4111-8111-111111111111', phase: 'GENERATE' as const, state: physicalCertainty }],
         providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'TRANSIENT_SERVER_ERROR',
           errorOrigin: 'PROVIDER' as const, providerStatus: 503 } }
       : { attemptIds: ['22222222-2222-4222-8222-222222222222'], reservedUsdMicros: '90', actualUsdMicros: '90',
         dispatchCertainty: 'SENT' as const, generateDispatchState: 'SENT' as const,
         physicalPhases: [{ attemptId: '22222222-2222-4222-8222-222222222222', phase: 'GENERATE' as const, state: 'SENT' as const }] });
     test.provider.generateCompanionAnswer.mockRejectedValueOnce(Object.assign(new Error('primary failed'), { notDispatched: false }));
-    test.provider.generateCompanionAnswer.mockResolvedValueOnce({
-      answer: { blocks: [{ text: 'A backup response.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
-      actionDecision: { kind: 'CHAT' }, usage: { inputTokens: 12, outputTokens: 6 },
-      dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' },
-    } as any);
+    let sourceCertaintyAtBackupDispatch: string | undefined;
+    test.provider.generateCompanionAnswer.mockImplementationOnce(async () => {
+      sourceCertaintyAtBackupDispatch = test.row.usageJournal.requests[0].dispatchCertainty;
+      return {
+        answer: { blocks: [{ text: 'A backup response.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
+        actionDecision: { kind: 'CHAT' }, usage: { inputTokens: 12, outputTokens: 6 },
+        dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' },
+      } as any;
+    });
 
     await test.service.processTurn(test.lease, new AbortController().signal);
 
+    expect(sourceCertaintyAtBackupDispatch).toBe('UNKNOWN');
     expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
     const primaryDeadlineMs = Date.parse(test.provider.generateCompanionAnswer.mock.calls[0]?.[3]?.deadlineAt ?? '');
     const backupDeadlineMs = Date.parse(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]?.deadlineAt ?? '');
@@ -797,6 +804,31 @@ describe('Companion observation-driven READ', () => {
     expect(test.provider.lookupBackupRequest).not.toHaveBeenCalled();
     expect(test.row.usageJournal).not.toMatchObject({ version: 3 });
     expect(test.row.status).toBe('UNKNOWN');
+  });
+
+  it('retains both failed provider attempts and never starts a third workflow', async () => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    const test = harness('Explain event loops.');
+    const grant = { accepted: true as const, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1' };
+    test.row.input.backupConsent = grant;
+    const sourceId = deriveCompanionCapabilityRequestId(ownerId, turnId);
+    const backupId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...grant, disclosure: 'OpenRouter' }));
+    test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
+    test.provider.getUsageProjection = vi.fn(async (id: string) => ({
+      attemptIds: [id === sourceId ? '11111111-1111-4111-8111-111111111111' : '22222222-2222-4222-8222-222222222222'],
+      reservedUsdMicros: id === sourceId ? '6' : '0', actualUsdMicros: '0', generateOutcomeUnknown: true as const,
+      dispatchCertainty: 'SENT' as const, generateDispatchState: 'SENT' as const,
+      providerFailure: { provider: id === sourceId ? 'gemini' as const : 'openrouter' as const, phase: 'GENERATE' as const,
+        category: 'TRANSIENT_SERVER_ERROR', errorOrigin: 'PROVIDER' as const, providerStatus: 503 },
+    }));
+    test.provider.generateCompanionAnswer.mockRejectedValue(Object.assign(new Error('provider unavailable'), { notDispatched: false }));
+    await test.service.processTurn(test.lease, new AbortController().signal);
+    expect(test.provider.generateCompanionAnswer.mock.calls.map((args: any[]) => args[3]?.requestId)).toEqual([sourceId, backupId]);
+    expect(test.row.status).toBe('UNKNOWN');
+    expect(test.row.usageJournal).toMatchObject({ inferenceFallback: { state: 'FAILED' },
+      requests: [{ requestId: sourceId, dispatchCertainty: 'UNKNOWN', reservedUsdMicros: '6' }],
+      backupRequests: [{ requestId: backupId, attemptIds: ['22222222-2222-4222-8222-222222222222'] }] });
   });
 
   it('consumes a settled backup result after a worker restart without sending the backup ID again', async () => {
@@ -912,6 +944,48 @@ describe('Companion observation-driven READ', () => {
     await test.service.processTurn(test.lease, new AbortController().signal);
     expect(test.row.status).toBe('UNKNOWN');
     expect(test.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+  });
+
+  it('uses one operational backup workflow for a public planning failure and subsequent read inference', async () => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    const scope = vi.spyOn(development, 'developmentSession').mockReturnValue({ definition: { operational: {} } } as never);
+    try {
+      const test = harness('Find the public Java Skill in NexEdu', {
+        publicPages: [readPage('OK', [publicCandidate('skill.java', 'Java Foundations', 'SKILL_BASED')])],
+      });
+      const consent = { accepted: true as const, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1' };
+      test.row.input.backupConsent = consent;
+      test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...consent, disclosure: 'OpenRouter' }));
+      test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
+      const sourceId = deriveCompanionReadRequestId(ownerId, turnId, 'DECIDE');
+      const decideId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'DECIDE', 1);
+      const refineId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'REFINE', 2);
+      const result = { decision: { kind: 'READ', calls: [{ name: 'search_public_roadmaps', args: { limit: 10, query: 'Java' } }] },
+        usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'openrouter', model: 'fixture-model', state: 'SENT' } };
+      let decided = false;
+      test.provider.lookupBackupReadRequest = vi.fn(async (id: string) => id === decideId && decided
+        ? { state: 'SETTLED' as const, result } : { state: 'ABSENT' as const });
+      test.provider.getUsageProjection = vi.fn(async (id: string) => id === sourceId
+        ? { attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', dispatchCertainty: 'NOT_SENT' as const,
+          generateDispatchState: 'NOT_SENT' as const, physicalPhases: [],
+          providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'PROVIDER_HOLD', errorOrigin: 'PROVIDER' as const } }
+        : { attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0',
+          dispatchCertainty: 'SENT' as const, generateDispatchState: 'SENT' as const });
+      test.provider.generateReadDecision
+        .mockRejectedValueOnce(Object.assign(new Error('Gemini cooldown'), { notDispatched: true }))
+        .mockImplementationOnce(async () => { decided = true; return result; })
+        .mockResolvedValueOnce({ ...result, decision: { kind: 'CLARIFY', message: 'Which Java topic?', candidateRefs: [] } });
+      await test.service.executeReadTurn(test.lease, { userId: ownerId, userRole: 'learner' }, test.row.input.text,
+        'profile-v1', test.row.revision, new AbortController().signal, {
+          publicOnly: true, generation: { approvedProfile: { id: 'companion.default', version: 'profile-v1' },
+            query: test.row.input.text, messages: [], passages: [], retrievalReason: 'NO_MATCH' },
+        });
+      expect(test.provider.generateReadDecision.mock.calls.map((args: any[]) => args[2]?.requestId))
+        .toEqual([sourceId, decideId, refineId]);
+      expect(test.row.status).toBe('COMPLETED');
+      expect(test.row.usageJournal.inferenceFallback).toMatchObject({ sourceRequestId: sourceId, backupRootRequestId: decideId,
+        activeRequestId: refineId, backupRequestIds: [decideId, refineId], state: 'COMPLETED' });
+    } finally { scope.mockRestore(); }
   });
 
   it.each([
@@ -1654,12 +1728,17 @@ describe('Companion observation-driven READ', () => {
     expect(test.provider.generateReadDecision).toHaveBeenCalledTimes(2);
   });
 
-  it('uses the one backup inference for a public-read synthesis failure after preserving the Gemini UNKNOWN', async () => {
+  it.each([
+    { physicalCertainty: 'SENT', stale: false },
+    { physicalCertainty: 'UNKNOWN', stale: false },
+    { physicalCertainty: 'SENT', stale: true },
+  ] as const)('guards a public-read 503 backup ($physicalCertainty, stale=$stale) and preserves Gemini UNKNOWN', async ({ physicalCertainty, stale }) => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Find Java Skills', {
       initialReadCalls: [{ name: 'search_public_roadmaps', args: { query: 'Java', kind: 'SKILL_BASED', limit: 10 } }],
       decisions: [readDetails('skill.java')],
-      publicPages: [readPage('OK', [publicCandidate('skill.java', 'Java Foundations', 'SKILL_BASED')])],
+      publicPages: [readPage('OK', [publicCandidate('skill.java', 'Java Foundations', 'SKILL_BASED')]),
+        ...(stale ? [readPage('NO_MATCH', [], 'COURSE', { revisionOrFingerprint: 2 })] : [])],
       publicDetailPages: [readPage('OK', [{ placementId: 'placement-java', group: { id: 'foundations', title: 'Foundations', order: 0 },
         itemRef: { kind: 'ITEM', id: 'item.java' }, itemTitle: 'Java', itemSummary: 'Language fundamentals', order: 0,
         importance: 'REQUIRED', relations: [] }], 'COURSE', { entityRefs: [{ kind: 'SKILL_ROADMAP', id: 'skill.java' }] })],
@@ -1675,8 +1754,8 @@ describe('Companion observation-driven READ', () => {
     test.provider.lookupBackupReadRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
     test.provider.getUsageProjection = vi.fn(async (requestId: string) => requestId === sourceRequestId
       ? { attemptIds: ['11111111-1111-4111-8111-111111111111'], reservedUsdMicros: '200', actualUsdMicros: '0',
-        dispatchCertainty: 'UNKNOWN' as const, generateDispatchState: 'UNKNOWN' as const,
-        physicalPhases: [{ attemptId: '11111111-1111-4111-8111-111111111111', phase: 'GENERATE' as const, state: 'UNKNOWN' as const }],
+        dispatchCertainty: physicalCertainty, generateDispatchState: physicalCertainty, generateOutcomeUnknown: true,
+        physicalPhases: [{ attemptId: '11111111-1111-4111-8111-111111111111', phase: 'GENERATE' as const, state: physicalCertainty }],
         providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'TRANSIENT_SERVER_ERROR',
           errorOrigin: 'PROVIDER' as const, providerStatus: 503 } }
       : { attemptIds: ['22222222-2222-4222-8222-222222222222'], reservedUsdMicros: '90', actualUsdMicros: '90',
@@ -1694,6 +1773,15 @@ describe('Companion observation-driven READ', () => {
       throw Object.assign(new Error('provider unavailable'), { notDispatched: false });
     });
     await test.service.processTurn(test.lease, new AbortController().signal);
+
+    if (stale) {
+      expect(test.provider.generateReadDecision).toHaveBeenCalledTimes(2);
+      expect(test.row.status).toBe('UNKNOWN');
+      expect(test.row.usageJournal.requests).toContainEqual(expect.objectContaining({
+        requestId: sourceRequestId, dispatchCertainty: 'UNKNOWN', reservedUsdMicros: '200',
+      }));
+      return;
+    }
 
     expect(test.provider.generateReadDecision).toHaveBeenCalledTimes(3);
     expect(test.provider.generateReadDecision.mock.calls[2]?.[2]).toMatchObject({ requestId: backupRequestId,
@@ -2046,5 +2134,49 @@ describe('Companion MVP safe-off', () => {
     expect(test.service.prisma.$transaction).toHaveBeenCalledOnce();
     expect(test.row.result).toEqual({ receipts: [] });
     expect(test.row.conversation.revision).toBe(1);
+  });
+
+  it('fails over in-task from Primary (gemini-3.5-flash-lite) to Secondary (gemini-4-hydrogen) on UNAVAILABLE when safe, and preserves SENT/UNKNOWN', async () => {
+    const test = harness('Explain PostgreSQL indexes.');
+    const sourceId = deriveCompanionCapabilityRequestId(ownerId, turnId);
+    const modelFallbackId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL_MODEL_FALLBACK', 1);
+    test.provider.generateCompanionAnswer
+      .mockRejectedValueOnce(new OperatorProviderError('UNAVAILABLE', undefined, 503, undefined, undefined, true))
+      .mockResolvedValueOnce({
+        answer: { blocks: [{ text: 'Indexes speed up lookups.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
+        actionDecision: { kind: 'CHAT' },
+        usage: { inputTokens: 15, outputTokens: 12 },
+        dispatch: { provider: 'gemini', model: 'gemini-4-hydrogen', state: 'SENT' },
+      });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
+    expect(test.provider.generateCompanionAnswer.mock.calls[0]?.[3]?.requestId).toBe(sourceId);
+    expect(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]?.requestId).toBe(modelFallbackId);
+    expect(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]?.preferredModel).toBe('gemini-4-hydrogen');
+    expect(test.row.status).toBe('COMPLETED');
+
+    // Must NOT failover when SENT/UNKNOWN outcome (PROVIDER_TIMEOUT with definitelyNotSent=false)
+    const unknownTest = harness('Explain PostgreSQL indexes.');
+    unknownTest.provider.generateCompanionAnswer.mockRejectedValueOnce(
+      new OperatorProviderError('PROVIDER_TIMEOUT', undefined, 504, undefined, undefined, false),
+    );
+    await unknownTest.service.processTurn(unknownTest.lease, new AbortController().signal);
+    expect(unknownTest.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+    expect(unknownTest.row.status).toBe('UNKNOWN');
+
+    // Must NOT failover when dispatchCertainty === 'UNKNOWN' even with errorOrigin === 'PROVIDER'
+    const transportUnknownTest = harness('Explain PostgreSQL indexes.');
+    transportUnknownTest.provider.generateCompanionAnswer.mockRejectedValueOnce(
+      new OperatorProviderError('UNAVAILABLE', undefined, 503, undefined, undefined, false),
+    );
+    transportUnknownTest.provider.getUsageProjection = vi.fn(async () => ({
+      dispatchCertainty: 'UNKNOWN' as const,
+      attemptIds: [],
+      providerFailure: { category: 'TRANSPORT_FAILURE', errorOrigin: 'PROVIDER' as const },
+    }));
+    await transportUnknownTest.service.processTurn(transportUnknownTest.lease, new AbortController().signal);
+    expect(transportUnknownTest.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+    expect(transportUnknownTest.row.status).toBe('UNKNOWN');
   });
 });

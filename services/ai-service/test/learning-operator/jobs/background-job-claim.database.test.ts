@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { aiBackgroundJobSchema } from '@lms/types';
+import { aiBackgroundJobSchema, aiBackgroundJobV3Schema } from '@lms/types';
+import { serviceBodyHash } from '@lms/nestjs-common';
 import { assertDevelopmentTargetUrl } from '../../../../../scripts/lib/development-targets.mjs';
 import { PrismaService } from '../../../src/infrastructure/prisma/prisma.service.js';
 import { CompanionService } from '../../../src/learning-companion/companion.service.js';
 import { enqueueBackgroundJob } from '../../../src/learning-operator/jobs/background-job-outbox.js';
 import { BackgroundJobWorkerService } from '../../../src/learning-operator/jobs/background-job-worker.service.js';
 import { OperatorTaskService, type TaskPolicy } from '../../../src/learning-operator/operator-task.service.js';
+import { ResearchTaskService } from '../../../src/learning-research/research-task.service.js';
+import { ResearchHandoffService } from '../../../src/learning-research/research-handoff.service.js';
+import { reconcileResearchRunOutbox } from '../../../src/learning-research/research-recovery.js';
 import { deriveCompanionCapabilityRequestId } from '../../../src/learning-companion/providers/ai-companion.provider.js';
 import { deriveOperatorCapabilityRequestId } from '../../../src/learning-operator/providers/ai-decision.provider.js';
 import { QualificationCallBudget } from '../../../src/capabilities/qualification-call-budget.js';
@@ -610,4 +614,501 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
       expect(await qualificationBoundaryHashes(prisma)).toEqual(hashesBefore);
     } finally { await prisma.$disconnect(); }
   }, 55_000);
+
+  it('atomically admits, expires overdue active, claims RUN_RESEARCH v3 outbox, and rejects stale epoch on Development PostgreSQL', async ({ skip }) => {
+    const prisma = new PrismaService();
+    try {
+      const generation = await generationOrSkip(prisma, skip);
+      const hashesBefore = await claimTableHashes(prisma);
+      await expect(prisma.$transaction(async tx => {
+        const proxied = transactionClient(prisma, tx);
+        const researchTasks = new ResearchTaskService(proxied);
+        const ownerId = `research-db-fixture-${randomUUID()}`;
+        const expiredId = randomUUID();
+        await tx.researchTask.create({
+          data: {
+            id: expiredId,
+            ownerId,
+            requestId: randomUUID(),
+            requestHash: 'expired-fixture-hash',
+            status: 'COLLECTING',
+            phase: 'COLLECTING',
+            writerGeneration: generation,
+            revision: 2,
+            backgroundRevision: 1,
+            workflowEpoch: 1,
+            leaseToken: 1,
+            leaseUntil: new Date(Date.now() - 10_000),
+            deadlineAt: new Date(Date.now() - 5_000),
+            workingExpiresAt: new Date(Date.now() + 3_600_000),
+            metadataExpiresAt: new Date(Date.now() + 3_600_000),
+            policyVersion: 'p1',
+            profileVersion: 'research-gemini-free-v1',
+            termsVersion: 'v1',
+            sourcePolicyVersion: 'publisher-index-v1',
+            handoffStatus: 'PENDING',
+          },
+        });
+
+        const view = await researchTasks.startResearch(
+          ownerId,
+          {
+            requestId: randomUUID(),
+            goal: 'Compare PostgreSQL 16 and 18 indexing for clinic booking',
+            seeds: [],
+            language: 'vi',
+            consent: { termsVersion: 'v1', profileVersion: 'research-gemini-free-v1', accepted: true },
+          },
+          { traceId: 'wp1-db-fixture' },
+        );
+        expect(view.status).toBe('QUEUED');
+        expect(await tx.researchTask.findUniqueOrThrow({ where: { id: expiredId } })).toMatchObject({
+          status: 'EXPIRED',
+          handoffStatus: 'REJECTED',
+        });
+
+        // Second active admission for same owner must fail with BUSY (429)
+        await expect(
+          researchTasks.startResearch(
+            ownerId,
+            {
+              requestId: randomUUID(),
+              goal: 'Second overlapping task',
+              seeds: [],
+              language: 'vi',
+              consent: { termsVersion: 'v1', profileVersion: 'research-gemini-free-v1', accepted: true },
+            },
+            { traceId: 'wp1-db-busy' },
+          ),
+        ).rejects.toMatchObject({ code: 'BUSY', statusCode: 429 });
+
+        const outbox = await tx.aiAgentJobOutbox.findFirstOrThrow({
+          where: { schemaVersion: 3, dedupeKey: { startsWith: `v3:RUN_RESEARCH:${view.id}:` } },
+        });
+        const job = aiBackgroundJobV3Schema.parse({ ...(outbox.job as Record<string, unknown>), deliveryRevision: outbox.deliveryRevision });
+
+        // Stale epoch fails cleanly with STALE_TERMINAL without binding outbox
+        const staleOutcome = await researchTasks.claim(view.id, { ...job, workflowEpoch: job.workflowEpoch + 1 });
+        expect(staleOutcome).toEqual({ kind: 'STALE_TERMINAL', reason: 'TARGET_SUPERSEDED' });
+        expect(await tx.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: outbox.id } })).toMatchObject({
+          deliveryState: 'PENDING',
+          boundLeaseToken: null,
+        });
+
+        // Fresh claim binds outbox + task lease atomically
+        const claimed = await researchTasks.claim(view.id, job);
+        expect(claimed.kind).toBe('CLAIMED');
+        if (claimed.kind !== 'CLAIMED') throw new Error('expected CLAIMED');
+        expect(claimed.lease.leaseToken).toBe(1);
+        expect(await tx.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: outbox.id } })).toMatchObject({
+          deliveryState: 'CLAIMED',
+          boundLeaseToken: 1,
+          boundWriterGeneration: generation,
+        });
+        expect(await tx.researchTask.findUniqueOrThrow({ where: { id: view.id } })).toMatchObject({
+          status: 'PLANNING',
+          leaseToken: 1,
+        });
+
+        throw rollback;
+      }, { timeout: 30_000 })).rejects.toBe(rollback);
+      expect(await claimTableHashes(prisma)).toEqual(hashesBefore);
+    } finally { await prisma.$disconnect(); }
+  }, 45_000);
+
+  it('enforces atomic JOIN_RESEARCH conversation ownership/collision guards against Development PostgreSQL', async ({ skip }) => {
+    const prisma = new PrismaService();
+    try {
+      const generation = await generationOrSkip(prisma, skip);
+      const hashesBefore = await claimTableHashes(prisma);
+      await expect(prisma.$transaction(async tx => {
+        const proxied = transactionClient(prisma, tx);
+        const handoff = new ResearchHandoffService(proxied);
+        const ownerId = `research-join-db-${randomUUID()}`;
+        const expiresAt = new Date(Date.now() + 3_600_000);
+        const validResult = {
+          version: 1,
+          status: 'COMPLETE',
+          summary: 'PostgreSQL 16 fits clinic transactional booking.',
+          findings: [
+            {
+              findingId: 'f1',
+              questionId: 'q1',
+              claim: 'Serializable booking prevents overlapping appointments.',
+              status: 'SUPPORTED',
+              evidenceIds: ['ev-1'],
+              scopeOrVersion: 'PostgreSQL 16',
+            },
+          ],
+          sources: [
+            {
+              evidenceId: 'ev-1',
+              publisherKey: 'postgresql-docs',
+              title: 'PostgreSQL 16 Docs',
+              url: 'https://www.postgresql.org/docs/16/transaction-iso.html',
+              retrievedAt: new Date().toISOString(),
+              publishedAtOrVersion: '16',
+              rightsRef: 'POSTGRESQL_DOC_LICENSE',
+            },
+          ],
+          conflicts: [],
+          limitations: [],
+          asOf: new Date().toISOString(),
+        };
+        const validInput = {
+          requestId: randomUUID(),
+          goal: 'Compare booking DB guarantees',
+          seeds: [],
+          language: 'vi',
+          consent: { termsVersion: 'v1', profileVersion: 'research-gemini-free-v1', accepted: true },
+        };
+
+        // Case 1: Inactive conversation -> REJECTED without creating turn
+        const inactiveConv = await tx.learningCompanionConversation.create({
+          data: {
+            ownerId,
+            requestId: randomUUID(),
+            requestHash: 'join-inactive-conv',
+            status: 'CANCELLED',
+            termsVersion: 'v1',
+            profileVersion: 'research-gemini-free-v1',
+            acceptedAt: fixtureAcceptedAt,
+            payloadExpiresAt: expiresAt,
+            metadataExpiresAt: expiresAt,
+          },
+        });
+        const parentReq1 = randomUUID();
+        const task1Id = randomUUID();
+        await tx.researchTask.create({
+          data: {
+            id: task1Id,
+            ownerId,
+            requestId: randomUUID(),
+            requestHash: 'a'.repeat(64),
+            conversationId: inactiveConv.id,
+            parentRequestId: parentReq1,
+            status: 'COMPLETED',
+            phase: 'TERMINAL',
+            writerGeneration: generation,
+            revision: 2,
+            workflowEpoch: 1,
+            deadlineAt: expiresAt,
+            workingExpiresAt: expiresAt,
+            metadataExpiresAt: expiresAt,
+            policyVersion: 'p1',
+            profileVersion: 'research-gemini-free-v1',
+            termsVersion: 'v1',
+            sourcePolicyVersion: 'publisher-index-v1',
+            handoffStatus: 'PENDING',
+            input: validInput,
+            result: validResult,
+            resultHash: 'b'.repeat(64),
+          },
+        });
+        const out1 = await handoff.joinResearch({
+          schemaVersion: 3,
+          jobId: randomUUID(),
+          kind: 'JOIN_RESEARCH',
+          targetId: task1Id,
+          targetRevision: 2,
+          deliveryRevision: 1,
+          writerGeneration: generation,
+          workflowEpoch: 1,
+          profileVersion: 'research-gemini-free-v1',
+          expiresAt: expiresAt.toISOString(),
+        });
+        expect(out1).toBe('REJECTED');
+        expect(await tx.researchTask.findUniqueOrThrow({ where: { id: task1Id } })).toMatchObject({ handoffStatus: 'REJECTED' });
+        expect(await tx.learningCompanionTurn.count({ where: { conversationId: inactiveConv.id } })).toBe(0);
+
+        // Case 2: Active conversation + valid PENDING task -> JOINED + 1 turn created
+        const activeConv = await tx.learningCompanionConversation.create({
+          data: {
+            ownerId,
+            requestId: randomUUID(),
+            requestHash: 'join-active-conv',
+            status: 'ACTIVE',
+            termsVersion: 'v1',
+            profileVersion: 'research-gemini-free-v1',
+            acceptedAt: fixtureAcceptedAt,
+            payloadExpiresAt: expiresAt,
+            metadataExpiresAt: expiresAt,
+          },
+        });
+        const parentReq2 = randomUUID();
+        const task2Id = randomUUID();
+        await tx.researchTask.create({
+          data: {
+            id: task2Id,
+            ownerId,
+            requestId: randomUUID(),
+            requestHash: 'c'.repeat(64),
+            conversationId: activeConv.id,
+            parentRequestId: parentReq2,
+            status: 'COMPLETED',
+            phase: 'TERMINAL',
+            writerGeneration: generation,
+            revision: 2,
+            workflowEpoch: 1,
+            deadlineAt: expiresAt,
+            workingExpiresAt: expiresAt,
+            metadataExpiresAt: expiresAt,
+            policyVersion: 'p1',
+            profileVersion: 'research-gemini-free-v1',
+            termsVersion: 'v1',
+            sourcePolicyVersion: 'publisher-index-v1',
+            handoffStatus: 'PENDING',
+            input: validInput,
+            result: validResult,
+            resultHash: serviceBodyHash(validResult),
+          },
+        });
+        const out2 = await handoff.joinResearch({
+          schemaVersion: 3,
+          jobId: randomUUID(),
+          kind: 'JOIN_RESEARCH',
+          targetId: task2Id,
+          targetRevision: 2,
+          deliveryRevision: 1,
+          writerGeneration: generation,
+          workflowEpoch: 1,
+          profileVersion: 'research-gemini-free-v1',
+          expiresAt: expiresAt.toISOString(),
+        });
+        expect(out2).toBe('JOINED');
+        expect(await tx.researchTask.findUniqueOrThrow({ where: { id: task2Id } })).toMatchObject({ handoffStatus: 'JOINED' });
+        expect(await tx.learningCompanionTurn.count({ where: { conversationId: activeConv.id } })).toBe(1);
+
+        throw rollback;
+      }, { timeout: 30_000 })).rejects.toBe(rollback);
+      expect(await claimTableHashes(prisma)).toEqual(hashesBefore);
+    } finally { await prisma.$disconnect(); }
+  }, 45_000);
+
+  it('holds UNKNOWN provider dispatch, retries NOT_SENT up to PARTIAL/DEAD_LETTER, and blocks turn collision in PostgreSQL', async ({ skip }) => {
+    const prisma = new PrismaService();
+    try {
+      const generation = await generationOrSkip(prisma, skip);
+      const hashesBefore = await claimTableHashes(prisma);
+      await expect(prisma.$transaction(async tx => {
+        const proxied = transactionClient(prisma, tx);
+        const ownerId = `research-recovery-db-${randomUUID()}`;
+        const expiresAt = new Date(Date.now() + 3_600_000);
+        const taskId = randomUUID();
+        const unknownReqId = randomUUID();
+
+        await tx.aiProviderRequest.create({
+          data: {
+            callerService: 'ai-service',
+            requestId: unknownReqId,
+            purpose: 'research-text',
+            capability: 'research-text',
+            provider: 'gemini',
+            model: 'gemini-3.5-flash-lite',
+            profileVersion: 'research-gemini-free-v1',
+            policyVersion: 'p1',
+            ownerResourceRef: 'fixture-ref',
+            inputHash: 'a'.repeat(64),
+            status: 'UNKNOWN',
+            dispatchGeneration: generation,
+            deadlineAt: expiresAt,
+          },
+        });
+
+        await tx.researchTask.create({
+          data: {
+            id: taskId,
+            ownerId,
+            requestId: randomUUID(),
+            requestHash: 'e'.repeat(64),
+            status: 'PLANNING',
+            phase: 'PLANNING',
+            writerGeneration: generation,
+            revision: 2,
+            backgroundRevision: 1,
+            workflowEpoch: 1,
+            leaseToken: 1,
+            leaseUntil: new Date(Date.now() - 5_000),
+            deadlineAt: expiresAt,
+            workingExpiresAt: expiresAt,
+            metadataExpiresAt: expiresAt,
+            policyVersion: 'p1',
+            profileVersion: 'research-gemini-free-v1',
+            termsVersion: 'v1',
+            sourcePolicyVersion: 'publisher-index-v1',
+            usageJournal: { phaseIntents: { 'PLAN:1': { requestId: unknownReqId } } },
+          },
+        });
+
+        const jobId = randomUUID();
+        const job = {
+          schemaVersion: 3 as const,
+          jobId,
+          kind: 'RUN_RESEARCH' as const,
+          targetId: taskId,
+          targetRevision: 1,
+          deliveryRevision: 1,
+          writerGeneration: generation,
+          workflowEpoch: 1,
+          profileVersion: 'research-gemini-free-v1',
+          expiresAt: expiresAt.toISOString(),
+        };
+        await tx.aiAgentJobOutbox.create({
+          data: {
+            id: jobId,
+            dedupeKey: `v3:RUN_RESEARCH:${taskId}:1:1`,
+            schemaVersion: 3,
+            status: 'V3',
+            deliveryState: 'CLAIMED',
+            deliveryRevision: 1,
+            executionAttempts: 1,
+            boundLeaseToken: 1,
+            boundWriterGeneration: generation,
+            job,
+          },
+        });
+
+        // 1. UNKNOWN provider request holds outbox cleanly
+        const holdOutcome = await reconcileResearchRunOutbox(tx, {
+          job,
+          now: new Date(),
+          mode: 'SWEEP',
+          expectedDeliveryState: 'CLAIMED',
+          expectedBoundLeaseToken: 1,
+        });
+        expect(holdOutcome).toBe('HELD');
+        expect(await tx.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: jobId } })).toMatchObject({
+          deliveryState: 'RETRY_WAIT',
+          lastErrorCode: 'HOLD_UNRESOLVED',
+        });
+
+        // 2. Temporary FROZEN pause distinguishes AUTHORITY_PAUSED (~30s retry, not job.expiresAt)
+        await tx.aiRuntimeAuthority.update({ where: { id: 'ai' }, data: { state: 'FROZEN' } });
+        const pausedOutcome = await reconcileResearchRunOutbox(tx, {
+          job,
+          now: new Date(),
+          mode: 'SWEEP',
+          expectedDeliveryState: 'RETRY_WAIT',
+          expectedBoundLeaseToken: null,
+        });
+        expect(pausedOutcome).toBe('HELD');
+        expect(await tx.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: jobId } })).toMatchObject({
+          lastErrorCode: 'AUTHORITY_PAUSED',
+        });
+        await tx.aiRuntimeAuthority.update({ where: { id: 'ai' }, data: { state: 'ACTIVE' } });
+
+        // 3. Clearing unresolved intent + setting executionAttempts=2 -> attempt 3 dead-letters + PARTIAL
+        await tx.researchTask.update({ where: { id: taskId }, data: { usageJournal: {} } });
+        await tx.aiAgentJobOutbox.update({ where: { id: jobId }, data: { executionAttempts: 2 } });
+        const deadOutcome = await reconcileResearchRunOutbox(tx, {
+          job,
+          now: new Date(),
+          mode: 'SWEEP',
+          expectedDeliveryState: 'RETRY_WAIT',
+          expectedBoundLeaseToken: null,
+        });
+        expect(deadOutcome).toBe('DEAD_LETTERED');
+        expect(await tx.researchTask.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({
+          status: 'PARTIAL',
+          reason: 'WORKER_ATTEMPTS_EXHAUSTED',
+        });
+        expect(await tx.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: jobId } })).toMatchObject({
+          deliveryState: 'DEAD_LETTER',
+          executionAttempts: 3,
+        });
+
+        // 4. Turn requestId collision on JOIN_RESEARCH rejects without overwriting existing turn
+        const handoff = new ResearchHandoffService(proxied);
+        const conv = await tx.learningCompanionConversation.create({
+          data: {
+            ownerId,
+            requestId: randomUUID(),
+            requestHash: 'join-collision-conv',
+            status: 'ACTIVE',
+            termsVersion: 'v1',
+            profileVersion: 'research-gemini-free-v1',
+            acceptedAt: fixtureAcceptedAt,
+            payloadExpiresAt: expiresAt,
+            metadataExpiresAt: expiresAt,
+          },
+        });
+        const collidingReqId = randomUUID();
+        const existingTurn = await tx.learningCompanionTurn.create({
+          data: {
+            conversationId: conv.id,
+            ownerId,
+            requestId: collidingReqId,
+            requestHash: 'f'.repeat(64),
+            sequence: 1,
+            conversationRevision: 1,
+            status: 'COMPLETED',
+            input: { researchTaskId: randomUUID() },
+            acceptedAt: fixtureAcceptedAt,
+            payloadExpiresAt: expiresAt,
+            metadataExpiresAt: expiresAt,
+          },
+        });
+        const collidingTaskId = randomUUID();
+        await tx.researchTask.create({
+          data: {
+            id: collidingTaskId,
+            ownerId,
+            requestId: randomUUID(),
+            requestHash: 'a'.repeat(64),
+            conversationId: conv.id,
+            parentRequestId: collidingReqId,
+            status: 'COMPLETED',
+            phase: 'TERMINAL',
+            writerGeneration: generation,
+            revision: 2,
+            workflowEpoch: 1,
+            deadlineAt: expiresAt,
+            workingExpiresAt: expiresAt,
+            metadataExpiresAt: expiresAt,
+            policyVersion: 'p1',
+            profileVersion: 'research-gemini-free-v1',
+            termsVersion: 'v1',
+            sourcePolicyVersion: 'publisher-index-v1',
+            handoffStatus: 'PENDING',
+            input: {
+              requestId: randomUUID(),
+              goal: 'Collision test',
+              seeds: [],
+              language: 'vi',
+              consent: { termsVersion: 'v1', profileVersion: 'research-gemini-free-v1', accepted: true },
+            },
+            result: {
+              version: 1,
+              status: 'COMPLETE',
+              summary: 'Summary',
+              findings: [],
+              sources: [],
+              conflicts: [],
+              limitations: [],
+              asOf: new Date().toISOString(),
+            },
+            resultHash: 'b'.repeat(64),
+          },
+        });
+        const joinOutcome = await handoff.joinResearch({
+          schemaVersion: 3,
+          jobId: randomUUID(),
+          kind: 'JOIN_RESEARCH',
+          targetId: collidingTaskId,
+          targetRevision: 2,
+          deliveryRevision: 1,
+          writerGeneration: generation,
+          workflowEpoch: 1,
+          profileVersion: 'research-gemini-free-v1',
+          expiresAt: expiresAt.toISOString(),
+        });
+        expect(joinOutcome).toBe('REJECTED');
+        expect(await tx.learningCompanionTurn.findUniqueOrThrow({ where: { id: existingTurn.id } }))
+          .toMatchObject({ conversationId: conv.id });
+
+        throw rollback;
+      }, { timeout: 30_000 })).rejects.toBe(rollback);
+      expect(await claimTableHashes(prisma)).toEqual(hashesBefore);
+    } finally { await prisma.$disconnect(); }
+  }, 45_000);
 });

@@ -309,6 +309,11 @@ const detailRelationV1Schema = z.object({
   id: z.string().min(1).max(160), type: z.enum(['PREREQUISITE', 'RECOMMENDED_BEFORE']),
   fromPlacementId: z.string().min(1).max(160), toPlacementId: z.string().min(1).max(160),
 }).strict();
+const detailExampleV1Schema = z.object({
+  title: z.string().trim().min(1).max(200),
+  language: z.string().trim().min(1).max(40).optional(),
+  explanation: z.string().max(600).optional(),
+}).strict();
 export const agentRoadmapReadDetailRowV1Schema = z.object({
   placementId: z.string().min(1).max(160),
   group: z.object({ id: z.string().min(1).max(160), title: z.string().trim().min(1).max(200),
@@ -319,6 +324,7 @@ export const agentRoadmapReadDetailRowV1Schema = z.object({
   branchId: z.string().min(1).max(160).optional(),
   choiceMembership: z.object({ choiceSetId: z.string().min(1).max(160), candidateId: z.string().min(1).max(160) }).strict().optional(),
   relations: z.array(detailRelationV1Schema).max(500),
+  itemExamples: z.array(detailExampleV1Schema).max(5).optional(),
 }).strict();
 export type AgentRoadmapReadDetailRowV1 = z.infer<typeof agentRoadmapReadDetailRowV1Schema>;
 

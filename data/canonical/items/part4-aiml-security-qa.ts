@@ -3258,8 +3258,8 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       ],
       "examples": [
         {
-          "title": "Cost là estimate, không phải milliseconds",
-          "explanation": "Đọc node, rows, buffers và thời gian thực trên data đại diện.",
+          "title": "[PostgreSQL] Cost là estimate, không phải milliseconds",
+          "explanation": "Cú pháp EXPLAIN (ANALYZE, BUFFERS) thuộc PostgreSQL; đọc node, rows, buffers và thời gian thực trên data đại diện.",
           "code": "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM events WHERE account_id = 7;",
           "language": "sql"
         },
@@ -3378,8 +3378,8 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       ],
       "examples": [
         {
-          "title": "Bind dữ liệu người dùng",
-          "explanation": "Driver truyền value riêng với query structure.",
+          "title": "[PostgreSQL] Bind dữ liệu người dùng",
+          "explanation": "Driver truyền value riêng với query structure (PostgreSQL dùng $1; MySQL/SQLite thường dùng ?).",
           "code": "SELECT * FROM users WHERE email = $1;",
           "language": "sql"
         },
@@ -3531,14 +3531,14 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       ],
       "examples": [
         {
-          "title": "Expand, migrate, contract",
-          "explanation": "Deploy schema còn tương thích trước, backfill, chuyển consumer rồi mới drop cột cũ.",
+          "title": "[PostgreSQL] Expand, migrate, contract",
+          "explanation": "Deploy schema còn tương thích trước, backfill, chuyển consumer rồi mới drop cột cũ (timestamptz là kiểu PostgreSQL cho TIMESTAMP WITH TIME ZONE).",
           "code": "ALTER TABLE courses ADD COLUMN published_at timestamptz;",
           "language": "sql"
         },
         {
           "title": "Backfill theo batch",
-          "explanation": "Theo dõi tiến độ và lock khi chuyển tập dữ liệu lớn.",
+          "explanation": "Khung minh họa; :last_id và :batch_end là tên tham số giả lập, không phải cú pháp chạy trực tiếp. Khi triển khai, bind giá trị an toàn bằng placeholder của driver/database.",
           "code": "UPDATE courses SET published_at = created_at\nWHERE published_at IS NULL\n  AND id > :last_id AND id <= :batch_end;",
           "language": "sql"
         }
@@ -3676,7 +3676,7 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "examples": [
         {
           "title": "Update có điều kiện",
-          "explanation": "Kiểm tra và thay đổi số dư trong một statement nguyên tử, rồi xử lý row count.",
+          "explanation": ":id là named-bind placeholder minh họa, không phải cú pháp SQL portable; dùng placeholder theo driver (ví dụ PostgreSQL $1), không nối chuỗi. Kiểm tra row count để xử lý kết quả statement nguyên tử.",
           "code": "UPDATE accounts SET balance = balance - 80\nWHERE id = :id AND balance >= 80;",
           "language": "sql"
         },
@@ -5345,7 +5345,6 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "title": "Thao tác bàn phím và focus",
           "explanation": "Mọi hành động tương tác đều cần thao tác được bằng bàn phím, với focus luôn nhìn thấy và dễ dự đoán. Khi hộp thoại mở, focus chuyển vào hộp thoại rồi trở về điều khiển đã mở nó khi đóng lại. Xóa outline mà không có dấu hiệu thay thế sẽ khiến vị trí đang hoạt động bị ẩn.",
           "sourceIds": [
-            "src.html-standard",
             "src.wcag"
           ],
           "outcomeIds": [
@@ -5357,7 +5356,6 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "title": "Tái bố cục thích ứng và nội dung dễ đọc",
           "explanation": "Bố cục thích ứng với không gian có sẵn mà không che thông tin thiết yếu hay buộc người dùng cuộn hai chiều khi không cần thiết. Phóng to chữ, nhãn dài và bản địa hóa có thể làm lộ giả định về kích thước cố định. Hãy đặt ràng buộc theo nội dung và thử ở khung nhìn hẹp nhất được hỗ trợ.",
           "sourceIds": [
-            "src.html-standard",
             "src.wcag"
           ],
           "outcomeIds": [
@@ -5374,11 +5372,9 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "learningReferences": [
         {
           "sourceId": "src.html-standard",
-          "supports": "Cấu trúc ngữ nghĩa và tên điều khiển; Thao tác bàn phím và focus; Tái bố cục thích ứng và nội dung dễ đọc",
+          "supports": "Ngữ nghĩa HTML và tên điều khiển trong form",
           "coreIdeaIds": [
-            "web-accessibility-responsive.semantics",
-            "web-accessibility-responsive.keyboard",
-            "web-accessibility-responsive.reflow"
+            "web-accessibility-responsive.semantics"
           ]
         },
         {

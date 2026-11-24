@@ -433,3 +433,50 @@ model AiJobQuarantine {
   @@index([publishedAt, nextAttemptAt])
   @@map("ai_job_quarantines")
 }
+
+model ResearchTask {
+  id                 String    @id @default(uuid())
+  ownerId            String    @map("owner_id")
+  requestId          String    @map("request_id")
+  requestHash        String    @map("request_hash")
+  parentRequestId    String?   @unique @map("parent_request_id")
+  conversationId     String?   @map("conversation_id")
+  status             String    @default("QUEUED")
+  phase              String    @default("QUEUED")
+  writerGeneration   Int       @default(1) @map("writer_generation")
+  revision           Int       @default(1)
+  backgroundRevision Int       @default(0) @map("background_revision")
+  workflowEpoch      Int       @default(1) @map("workflow_epoch")
+  leaseToken         Int       @default(0) @map("lease_token")
+  leaseUntil         DateTime? @map("lease_until")
+  heartbeatAt        DateTime? @map("heartbeat_at")
+  workerSlot         Int?      @unique @map("worker_slot")
+  deadlineAt         DateTime  @map("deadline_at")
+  workingExpiresAt   DateTime  @map("working_expires_at")
+  metadataExpiresAt  DateTime  @map("metadata_expires_at")
+  policyVersion      String    @map("policy_version")
+  profileVersion     String    @map("profile_version")
+  termsVersion       String    @map("terms_version")
+  sourcePolicyVersion String   @map("source_policy_version")
+  input              Json?
+  plan               Json?
+  evidence           Json?
+  result             Json?
+  resultHash         String?   @map("result_hash")
+  handoff            Json?
+  handoffStatus      String    @default("NONE") @map("handoff_status")
+  handoffRevision    Int       @default(0) @map("handoff_revision")
+  usageJournal       Json?     @map("usage_journal")
+  reason             String?
+  acceptedAt         DateTime  @default(now()) @map("accepted_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@unique([ownerId, requestId])
+  @@index([ownerId, acceptedAt(sort: Desc)])
+  @@index([conversationId, acceptedAt(sort: Desc)])
+  @@index([status, acceptedAt])
+  @@index([leaseUntil])
+  @@index([workingExpiresAt])
+  @@index([metadataExpiresAt])
+  @@map("research_tasks")
+}

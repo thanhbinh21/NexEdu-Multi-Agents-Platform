@@ -340,7 +340,7 @@ export function CompanionContextPicker({
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-foreground">{option.title}</span>
                         <span className="block text-xs text-muted-foreground">
-                          {option.kind === 'ROLE_BASED' ? 'Roadmap' : 'Skill'} · {option.status === 'PREVIEW' ? 'Bản xem trước' : 'Được hỗ trợ'} · Công khai
+                          {option.kind === 'ROLE_BASED' ? 'Roadmap' : 'Skill'}{option.status === 'SUPPORTED' ? ' · Được hỗ trợ' : ''} · Công khai
                         </span>
                       </span>
                       {isSelected ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}

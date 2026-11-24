@@ -125,10 +125,18 @@ export class AgentAccountGuard extends ActiveAccountGuard {
       const verifiedActor = envelope.data.user;
       if (verifiedActor.id !== actor.userId || typeof verifiedActor.role !== 'string'
         || canonicalRole(verifiedActor.role) !== canonicalRole(actor.userRole)) throw invalidSession();
+      if (verifiedActor.emailVerified !== undefined) {
+        if (typeof verifiedActor.emailVerified !== 'boolean') throw unavailable();
+        if (canonicalRole(verifiedActor.role) !== 'learner' || !verifiedActor.emailVerified) {
+          throw authorizationError(HttpStatus.FORBIDDEN, 'Agent access requires an ACTIVE Learner with verified email', traceId);
+        }
+        return true;
+      }
     } catch (error) {
       if (error instanceof HttpException) throw error;
       throw unavailable();
     }
+    // Older Auth versions still require the signed current-account lookup.
     return super.canActivate(context);
   }
 }

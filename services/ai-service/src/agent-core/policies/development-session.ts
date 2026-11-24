@@ -8,8 +8,9 @@ export type DevelopmentSessionRuntime = {
   definition: AgentDevelopmentSession;
   startsAt: number;
   expiresAt: number;
-  budget: QualificationCallBudget;
+  budget: QualificationCallBudget | undefined;
   withinWindow: (now?: number) => boolean;
+  isActive: () => boolean;
   isStopped: () => boolean;
   hasRemainingBudget: () => boolean;
   allows: (actorId: string, now?: number, lane?: 'COMPANION' | 'OPERATOR') => boolean;
@@ -22,7 +23,7 @@ type DevelopmentSessionBindingRecord = {
   id: string;
   approvalHash: string;
   startsAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
   status: 'ACTIVE' | 'STOPPED';
 };
 
@@ -36,17 +37,18 @@ export function computeDevelopmentSessionApprovalHash(
     allowedActors: session.allowedActors,
     startsAt: session.startsAt,
     expiresAt: session.expiresAt,
+    ...(session.operational ? { operational: session.operational } : {}),
     allowCompanion: session.allowCompanion,
     allowOperator: session.allowOperator,
     allowApply: session.allowApply,
-    caps: {
+    ...(session.caps ? { caps: {
       maxPhysicalCalls: session.caps.maxPhysicalCalls,
       maxCountTokens: session.caps.maxCountTokens,
       maxGenerate: session.caps.maxGenerate,
       maxInputTokens: session.caps.maxInputTokens,
       maxOutputTokens: session.caps.maxOutputTokens,
       maxUsdMicros: session.caps.maxUsdMicros,
-    },
+    } } : {}),
     ...(session.nativeCreate ? { nativeCreate: { maxEffects: session.nativeCreate.maxEffects } } : {}),
   };
   return createHash('sha256')
@@ -66,15 +68,15 @@ export function parseDevelopmentSession(raw: string): DevelopmentSessionRuntime 
     throw new Error('INVALID_DEVELOPMENT_SESSION');
   }
   const startsAt = Date.parse(definition.startsAt);
-  const expiresAt = Date.parse(definition.expiresAt);
-  if (!Number.isFinite(startsAt) || !Number.isFinite(expiresAt) || expiresAt <= startsAt) {
+  const expiresAt = definition.expiresAt === null ? Infinity : Date.parse(definition.expiresAt);
+  if (!Number.isFinite(startsAt) || Number.isNaN(expiresAt) || expiresAt <= startsAt) {
     throw new Error('INVALID_DEVELOPMENT_SESSION');
   }
 
   let state: 'UNBOUND' | 'ACTIVE' | 'STOPPED' = 'UNBOUND';
-  const budget = new QualificationCallBudget(
+  const budget = definition.caps ? new QualificationCallBudget(
     {
-      expiresAtMs: expiresAt,
+      expiresAtMs: definition.operational ? undefined : expiresAt,
       noRetry: true,
       maxPhysicalCalls: definition.caps.maxPhysicalCalls,
       maxCountTokensCalls: definition.caps.maxCountTokens,
@@ -89,7 +91,7 @@ export function parseDevelopmentSession(raw: string): DevelopmentSessionRuntime 
       maxCompanionGenerationsPerTurn: 3,
     },
     definition.mode !== 'SAFE_OFF',
-  );
+  ) : undefined;
 
   return {
     definition,
@@ -102,17 +104,20 @@ export function parseDevelopmentSession(raw: string): DevelopmentSessionRuntime 
     isStopped() {
       return state === 'STOPPED';
     },
+    isActive() {
+      return state === 'ACTIVE';
+    },
     hasRemainingBudget() {
-      return budget.hasRemainingBudget();
+      return budget?.hasRemainingBudget() ?? true;
     },
     allows(actorId: string, now = Date.now(), lane?: 'COMPANION' | 'OPERATOR') {
       if (state !== 'ACTIVE') return false;
       if (lane === 'COMPANION' && !definition.allowCompanion) return false;
       if (lane === 'OPERATOR' && !definition.allowOperator) return false;
-      return definition.allowedActors.includes(actorId) && now >= startsAt && now < expiresAt && budget.hasRemainingBudget();
+      return definition.allowedActors.includes(actorId) && now >= startsAt && now < expiresAt && (budget?.hasRemainingBudget() ?? true);
     },
     applyRecoverySnapshot(snapshot) {
-      budget.applyRecoverySnapshot(snapshot);
+      budget?.applyRecoverySnapshot(snapshot);
     },
     activate() {
       if (state !== 'STOPPED') state = 'ACTIVE';
@@ -139,7 +144,11 @@ export function developmentSession(): DevelopmentSessionRuntime | undefined {
     throw new Error('INVALID_DEVELOPMENT_SESSION_RUNTIME');
   }
   if (cached?.raw !== raw) {
-    cached = { raw, session: parseDevelopmentSession(raw) };
+    const session = parseDevelopmentSession(raw);
+    if (session.definition.operational && process.env.NEXEDU_DEV_LOOPBACK_ONLY !== 'true') {
+      throw new Error('INVALID_DEVELOPMENT_SESSION_RUNTIME');
+    }
+    cached = { raw, session };
   }
   return cached.session;
 }
@@ -207,17 +216,21 @@ export async function reconcileDevelopmentSession(
         throw new Error('DEVELOPMENT_SESSION_TAMPERED_OR_STOPPED');
       }
     } else {
-      await cache.set(redisKey, JSON.stringify(expectedRecord), { NX: true, PXAT: session.expiresAt });
+      await cache.set(redisKey, JSON.stringify(expectedRecord), definition.operational ? { NX: true } : { NX: true, PXAT: session.expiresAt });
     }
   }
 
   const startsAtDate = new Date(session.startsAt);
   const settledAtDate = new Date(nowMs);
+  const requestScope = definition.operational
+    ? { request: { routingSnapshot: { path: ['developmentAuthorizationId'], equals: definition.id } } }
+    : {};
   const { fencedAttempts, snapshot } = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
     const inFlight = await tx.aiProviderAttempt.findMany({
       where: {
         createdAt: { gte: startsAtDate },
+        ...requestScope,
         dispatchState: { in: ['RESERVED', 'DISPATCHING'] },
       },
       select: { id: true, requestRowId: true },
@@ -244,9 +257,10 @@ export async function reconcileDevelopmentSession(
       });
     }
 
-    const attempts = await tx.aiProviderAttempt.findMany({
+    const attempts = definition.operational ? [] : await tx.aiProviderAttempt.findMany({
       where: {
         createdAt: { gte: startsAtDate },
+        ...requestScope,
         OR: [
           { dispatchState: { in: ['RESERVED', 'DISPATCHING', 'SETTLED', 'UNKNOWN'] } },
           { reservationId: { not: null } },

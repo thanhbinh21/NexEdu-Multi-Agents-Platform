@@ -2,10 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import type { AiCapabilityRequest } from '@lms/types';
+import { RESEARCH_GRAPH_BOUNDS, type AiCapabilityRequest } from '@lms/types';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import { GeminiProviderError } from '../../src/infrastructure/llm/gemini-transport.js';
 import { PrismaService } from '../../src/infrastructure/prisma/prisma.service.js';
+import { createInitialLangGraphJournal, deriveResearchCapabilityRequestIdV2 } from '../../src/learning-research/research-task.service.js';
+import { parseResearchDemoGrant } from '../../src/qualification/browser-live-session.js';
+import { parseResearchStudyGrant, isAllowRecordActiveForGrant } from '../../src/qualification/research-study-grant.js';
 import { resolveDevelopmentTarget, verifyDevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 
 describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability request persistence in the owner database', () => {
@@ -95,7 +98,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
     }, options as never) };
     try {
       await waitForLock(ready, holder);
-      await expect((AiCapabilityService.prototype as any).markDispatched.call({ prisma: port }, { id: rowId }, { id: attemptId }, authority.generation))
+      await expect((AiCapabilityService.prototype as any).markDispatched.call({ prisma: port, now: Date.now }, { id: rowId }, { id: attemptId }, authority.generation))
         .rejects.toBe(rollback);
     } finally { clearTimeout(timer); release(); await holder; }
     expect(await prisma!.aiProviderRequest.findUnique({ where: { id: rowId } })).toBeNull();
@@ -131,6 +134,154 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
     expect(row).toMatchObject({ status: 'SETTLED', result: { payload: { functionCall: { name: 'answer_learning' } },
       usage: { inputTokens: 4, outputTokens: 2 } } });
   }, 30_000);
+
+  it('fences a reclaimed Research dispatch and charges a prior UNKNOWN reservation under the real task row lock', async () => {
+    const target = resolveDevelopmentTarget('ai');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL_AI).toBe(target.connectionString);
+    const taskId = randomUUID(), ownerId = `research-marker-${randomUUID()}`;
+    const actorHash = createHash('sha256').update(ownerId).digest('hex');
+    const resourceHash = createHash('sha256').update(taskId).digest('hex');
+    const rollback = new Error('ROLLBACK_RESEARCH_MARKER_PROBE');
+    const deadline = new Date(Date.now() + 120_000);
+    const sourcePolicyVersion = 'publisher-index-v1';
+    const planRequestId = deriveResearchCapabilityRequestIdV2(taskId, 'PLAN', 1, 1, 0, 'PRIMARY');
+    const synthRequestId = deriveResearchCapabilityRequestIdV2(taskId, 'SYNTH', 1, 1, 3, 'PRIMARY');
+    const synthInput = { goal: 'Research marker test' };
+    const synthRequest: AiCapabilityRequest = {
+      requestId: synthRequestId, purpose: 'research-text', resource: { kind: 'RESEARCH_TASK', id: taskId, revision: 2 },
+      provenance: { source: 'SYSTEM', actorId: ownerId, taskId }, inputHash: serviceBodyHash(synthInput),
+      inputSchema: 'research.synthesize.v1', dataPolicy: 'GENERAL', consent: {
+        accepted: true, termsVersion: 'fixture-v1', profileVersion: 'fixture-v1',
+      },
+      input: synthInput, options: { maxOutputTokens: RESEARCH_GRAPH_BOUNDS.synthOutputTokens },
+      deadlineAt: deadline.toISOString(),
+    };
+    const { requestId: _requestId, deadlineAt: _deadlineAt, ...hashedEnvelope } = synthRequest;
+    const intent = {
+      providerKind: 'PRIMARY', taskWorkflowEpoch: 1, inferenceWorkflowEpoch: 1, resourceRevision: 2,
+      asOf: deadline.toISOString(), effectiveDeadlineAt: deadline.toISOString(), sourcePolicyVersion,
+    };
+    await expect(prisma!.$transaction(async tx => {
+      const authority = await tx.aiRuntimeAuthority.findUniqueOrThrow({ where: { id: 'ai' } });
+      expect(authority.state).toBe('ACTIVE');
+      const generation = authority.generation;
+      await tx.researchTask.create({ data: {
+        id: taskId, ownerId, requestId: randomUUID(), requestHash: 'a'.repeat(64), writerGeneration: generation,
+        status: 'SYNTHESIZING', phase: 'SYNTHESIZING', leaseToken: 2, leaseUntil: deadline,
+        deadlineAt: deadline, workingExpiresAt: deadline, metadataExpiresAt: deadline,
+        profileVersion: 'fixture-v1', policyVersion: 'fixture-v1', termsVersion: 'fixture-v1', sourcePolicyVersion,
+        usageJournal: { ...createInitialLangGraphJournal(1), cursor: 'SYNTHESIZE', logicalStepOrdinal: 3, stepIntents: {
+          'PLAN:1:1:0:PRIMARY': { ...intent, requestId: planRequestId, phase: 'PLAN', stepOrdinal: 0, inputHash: 'b'.repeat(64) },
+          'SYNTH:1:1:3:PRIMARY': { ...intent, requestId: synthRequestId, phase: 'SYNTH', stepOrdinal: 3, inputHash: synthRequest.inputHash },
+        } },
+      } });
+      const common = {
+        callerService: 'ai-service', provider: 'gemini', capability: 'research-text', purpose: 'research-text',
+        ownerResourceRef: `RESEARCH_TASK:${resourceHash}:2:actor-${actorHash}`,
+        profileVersion: 'fixture-v1', policyVersion: 'fixture-v1', deadlineAt: deadline, dispatchGeneration: generation,
+      };
+      const plan = await tx.aiProviderRequest.create({ data: { ...common, requestId: planRequestId, inputHash: 'c'.repeat(64), status: 'UNKNOWN' } });
+      const synth = await tx.aiProviderRequest.create({ data: { ...common, requestId: synthRequestId, inputHash: serviceBodyHash(hashedEnvelope) } });
+      const planAttempt = await tx.aiProviderAttempt.create({ data: {
+        requestRowId: plan.id, attemptNumber: 1, attemptId: randomUUID(), phase: 'GENERATE',
+        dispatchState: 'UNKNOWN', reservedInputTokens: RESEARCH_GRAPH_BOUNDS.maxInputTokens,
+        reservedOutputTokens: 300, policyVersion: 'fixture-v1', deadlineAt: deadline,
+      } });
+      const synthAttempt = await tx.aiProviderAttempt.create({ data: {
+        requestRowId: synth.id, attemptNumber: 1, attemptId: randomUUID(), phase: 'GENERATE',
+        dispatchState: 'RESERVED', reservedInputTokens: 1, reservedOutputTokens: RESEARCH_GRAPH_BOUNDS.synthOutputTokens,
+        policyVersion: 'fixture-v1', deadlineAt: deadline,
+      } });
+      const markerService = new AiCapabilityService(
+        { $transaction: (run: (port: unknown) => Promise<unknown>) => run(tx) } as never,
+        {} as never, {} as never, {} as never,
+      );
+      const mark = (leaseToken: number) => (markerService as any).markDispatched(
+        synth, synthAttempt, generation, undefined, undefined,
+        { taskId, workflowEpoch: 1, leaseToken, inferenceWorkflowEpoch: 1 }, synthRequest, RESEARCH_GRAPH_BOUNDS.synthOutputTokens,
+      );
+      await expect(mark(1)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      await expect(mark(2)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      expect(await tx.aiProviderAttempt.findUniqueOrThrow({ where: { id: synthAttempt.id } })).toMatchObject({ dispatchState: 'RESERVED' });
+      await tx.aiProviderAttempt.update({ where: { id: planAttempt.id }, data: { reservedInputTokens: RESEARCH_GRAPH_BOUNDS.maxInputTokens - 1 } });
+      await mark(2);
+      expect(await tx.aiProviderAttempt.findUniqueOrThrow({ where: { id: synthAttempt.id } })).toMatchObject({ dispatchState: 'DISPATCHING' });
+      expect(await tx.aiProviderAttempt.findUniqueOrThrow({ where: { id: planAttempt.id } })).toMatchObject({ dispatchState: 'UNKNOWN' });
+      throw rollback;
+    }, { timeout: 35_000 })).rejects.toBe(rollback);
+    expect(await prisma!.researchTask.findUnique({ where: { id: taskId } })).toBeNull();
+    expect(await prisma!.aiProviderRequest.count({ where: { callerService: 'ai-service', requestId: { in: [planRequestId, synthRequestId] } } })).toBe(0);
+  }, 40_000);
+
+  it('meters Research and the exact Companion follow-up from the same durable attempts after service restart', async () => {
+    const target = resolveDevelopmentTarget('ai');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL_AI).toBe(target.connectionString);
+    const actorId = `demo-ledger-${randomUUID()}`;
+    const conversationId = randomUUID(), researchRequestId = randomUUID(), followUpRequestId = randomUUID();
+    const deadlineAt = new Date(Date.now() + 120_000);
+    const route = { projectId: 'demo-test-project', model: 'gemini-3.5-flash-lite', profileVersion: 'fixture-v1', termsVersion: 'fixture-v1' };
+    const grant = parseResearchDemoGrant(JSON.stringify({
+      id: randomUUID(), actorId, conversationId, researchRequestId, followUpRequestId, approvalRef: 'test-only',
+      freeTierEvidence: { ref: 'fixture', projectId: route.projectId, checkedAt: new Date(Date.now() - 2_000).toISOString(), billingDisabled: true },
+      sourcePolicyVersion: 'publisher-index-v1',
+      startsAt: new Date(Date.now() - 1000).toISOString(), expiresAt: deadlineAt.toISOString(),
+      researchInputHash: 'a'.repeat(64), followUpText: 'Use the research above.',
+      research: { ...route, calls: 6, inputTokens: 24_000, outputTokens: 6_000 },
+      companion: { ...route, calls: 2, inputTokens: 8_000, outputTokens: 3_000 },
+      aggregate: { calls: 3, inputTokens: 10, outputTokens: 10 }, maxUsdMicros: 0, concurrency: 1,
+    }));
+    const rollback = new Error('ROLLBACK_DEMO_LEDGER_PROBE');
+    await expect(prisma!.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+      const lifetime = { payloadExpiresAt: deadlineAt, metadataExpiresAt: deadlineAt };
+      const versions = { profileVersion: route.profileVersion, termsVersion: route.termsVersion };
+      await tx.learningCompanionConversation.create({ data: { id: conversationId, ownerId: actorId,
+        requestId: randomUUID(), requestHash: 'a'.repeat(64), ...versions, ...lifetime } });
+      const task = await tx.researchTask.create({ data: { ownerId: actorId, conversationId, requestId: researchRequestId,
+        requestHash: 'a'.repeat(64), ...versions, policyVersion: 'fixture-v1', sourcePolicyVersion: grant.definition.sourcePolicyVersion,
+        deadlineAt, workingExpiresAt: deadlineAt, metadataExpiresAt: deadlineAt } });
+      const turn = await tx.learningCompanionTurn.create({ data: { ownerId: actorId, conversationId,
+        requestId: followUpRequestId, requestHash: 'b'.repeat(64), sequence: 1, conversationRevision: 1, ...lifetime } });
+      const makeRow = (kind: string, id: string, purpose: string, status: string) => tx.aiProviderRequest.create({ data: {
+        callerService: 'ai-service', requestId: randomUUID(), inputHash: 'c'.repeat(64), purpose, capability: purpose, status,
+        ownerResourceRef: `${kind}:${createHash('sha256').update(id).digest('hex')}:1`,
+        provider: 'gemini', profileVersion: 'fixture-v1', policyVersion: 'fixture-v1', deadlineAt,
+        routingSnapshot: { researchDemoGrantHash: serviceBodyHash(grant.definition) },
+      } });
+      const prior = await makeRow('RESEARCH_TASK', task.id, 'research-text', 'SETTLED');
+      const follow = await makeRow('COMPANION_TURN', turn.id, 'companion-text', 'RUNNING');
+      const makeAttempt = (requestRowId: string, attemptNumber: number, phase: 'COUNT_TOKENS' | 'GENERATE',
+        dispatchState: 'RESERVED' | 'SETTLED') => tx.aiProviderAttempt.create({ data: {
+        requestRowId, attemptNumber, attemptId: randomUUID(), phase, dispatchState, policyVersion: 'fixture-v1', deadlineAt,
+        ...(phase === 'GENERATE' ? { reservedInputTokens: 5, reservedOutputTokens: 3 } : {}),
+      } });
+      const settled = await makeAttempt(prior.id, 1, 'GENERATE', 'SETTLED');
+      const count = await makeAttempt(follow.id, 1, 'COUNT_TOKENS', 'SETTLED');
+      const generate = await makeAttempt(follow.id, 2, 'GENERATE', 'RESERVED');
+      const gate = () => {
+        const freshProcess = new AiCapabilityService({} as never, {} as never, {} as never, {} as never);
+        return (freshProcess as any).assertDemoDispatchBudget(tx, grant, follow, generate.id,
+          { kind: 'COMPANION_TURN', id: turn.id, revision: 1 });
+      };
+      await gate();
+      await tx.aiProviderAttempt.update({ where: { id: generate.id }, data: { reservedInputTokens: 6 } });
+      await expect(gate()).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      await tx.aiProviderAttempt.update({ where: { id: generate.id }, data: { reservedInputTokens: 5 } });
+      await tx.aiProviderAttempt.update({ where: { id: count.id }, data: { phase: 'GENERATE' } });
+      await expect(gate()).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      await tx.aiProviderAttempt.update({ where: { id: count.id }, data: { phase: 'COUNT_TOKENS' } });
+      await tx.aiProviderAttempt.update({ where: { id: count.id }, data: { dispatchState: 'DISPATCHING' } });
+      await expect(gate()).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      await tx.aiProviderAttempt.update({ where: { id: count.id }, data: { dispatchState: 'SETTLED' } });
+      await tx.aiProviderAttempt.update({ where: { id: settled.id }, data: { dispatchState: 'UNKNOWN' } });
+      await expect(gate()).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      expect(await tx.aiProviderAttempt.findUniqueOrThrow({ where: { id: settled.id } }))
+        .toMatchObject({ dispatchState: 'UNKNOWN', reservedInputTokens: 5, reservedOutputTokens: 3 });
+      throw rollback;
+    }, { timeout: 35_000 })).rejects.toBe(rollback);
+  }, 40_000);
 
   it('persists one caller/request row across concurrent submits and rejects a changed payload', async () => {
     const scopes = ['ai:metadata:generate'];
@@ -235,5 +386,120 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       providerFailure: { phase: 'COUNT_TOKENS', category: 'TRANSIENT_SERVER_ERROR', providerStatus: 503 } });
     expect(transport.countTokens).toHaveBeenCalledOnce();
     expect(transport.generate).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('meters TECH_DECISION_SSRC across 2 tasks, enforces per-case/aggregate caps, retains UNKNOWN, and blocks after stop/revocation across restart', async () => {
+    const target = resolveDevelopmentTarget('ai');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL_AI).toBe(target.connectionString);
+    const actorId = `study-db-actor-${randomUUID()}`;
+    const conv1 = randomUUID(), conv2 = randomUUID(), req1 = randomUUID(), req2 = randomUUID();
+    const deadlineAt = new Date(Date.now() + 120_000);
+    const route = { projectId: 'study-db-proj', model: 'gemini-3.5-flash-lite' as const, profileVersion: 'fixture-v1', termsVersion: 'fixture-v1' };
+    const cases = [
+      {
+        caseId: 'db-case-1', familyId: 'db-fam-1', variant: 'NATIVE' as const, cohort: 'CONTROLLED' as const,
+        researchRequestId: req1, conversationId: conv1, researchInputHash: 'a'.repeat(64),
+        asOf: new Date().toISOString(), sourcePolicyVersion: 'publisher-index-v1' as const,
+        options: [{ optionId: 'o1', label: 'O1' }, { optionId: 'o2', label: 'O2' }],
+        criteria: [{ criterionId: 'c1', statement: 'S1', inputAnchor: 'A1', role: 'MANDATORY' as const }],
+      },
+      {
+        caseId: 'db-case-2', familyId: 'db-fam-1', variant: 'ASSESS' as const, cohort: 'CONTROLLED' as const,
+        researchRequestId: req2, conversationId: conv2, researchInputHash: 'b'.repeat(64),
+        asOf: new Date().toISOString(), sourcePolicyVersion: 'publisher-index-v1' as const,
+        options: [{ optionId: 'o1', label: 'O1' }, { optionId: 'o2', label: 'O2' }],
+        criteria: [{ criterionId: 'c1', statement: 'S1', inputAnchor: 'A1', role: 'MANDATORY' as const }],
+      },
+    ];
+    const grant = parseResearchStudyGrant(JSON.stringify({
+      grantId: randomUUID(), kind: 'TECH_DECISION_SSRC', approvalRef: 'PO-DB-STUDY-TEST',
+      freeTierEvidence: { ref: 'free', projectId: route.projectId, checkedAt: new Date(Date.now() - 2_000).toISOString(), billingDisabled: true },
+      actorId, startsAt: new Date(Date.now() - 1_000).toISOString(), expiresAt: deadlineAt.toISOString(),
+      sourcePolicyVersion: 'publisher-index-v1', mode: 'TECH_DECISION', phaseAllowlist: ['PLAN', 'DECIDE', 'SYNTH'],
+      route, concurrency: 1, maxUsdMicros: 0,
+      capture: {
+        rightsRef: 'DB-FIXTURE-CAPTURE-RIGHTS',
+        expiresAt: deadlineAt.toISOString(),
+        sources: [{ publisherKey: 'postgresql-docs', rightsRef: 'POSTGRESQL_DOC_LICENSE' }],
+      },
+      perCaseCaps: { calls: 4, inputTokens: 100, outputTokens: 100 },
+      aggregateCaps: { calls: 4, inputTokens: 10, outputTokens: 10 },
+      cases,
+    }));
+    const rollback = new Error('ROLLBACK_STUDY_LEDGER_PROBE');
+    await expect(prisma!.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+      const lifetime = { payloadExpiresAt: deadlineAt, metadataExpiresAt: deadlineAt };
+      const versions = { profileVersion: route.profileVersion, termsVersion: route.termsVersion };
+      await tx.learningCompanionConversation.create({ data: { id: conv1, ownerId: actorId, requestId: randomUUID(), requestHash: 'a'.repeat(64), ...versions, ...lifetime } });
+      await tx.learningCompanionConversation.create({ data: { id: conv2, ownerId: actorId, requestId: randomUUID(), requestHash: 'b'.repeat(64), ...versions, ...lifetime } });
+      const t1 = await tx.researchTask.create({ data: { ownerId: actorId, conversationId: conv1, requestId: req1, requestHash: 'a'.repeat(64), ...versions, policyVersion: 'fixture-v1', sourcePolicyVersion: 'publisher-index-v1', deadlineAt, workingExpiresAt: deadlineAt, metadataExpiresAt: deadlineAt } });
+      const t2 = await tx.researchTask.create({ data: { ownerId: actorId, conversationId: conv2, requestId: req2, requestHash: 'b'.repeat(64), ...versions, policyVersion: 'fixture-v1', sourcePolicyVersion: 'publisher-index-v1', deadlineAt, workingExpiresAt: deadlineAt, metadataExpiresAt: deadlineAt } });
+
+      const r1 = await tx.aiProviderRequest.create({ data: {
+        callerService: 'ai-service', requestId: randomUUID(), inputHash: 'c'.repeat(64), purpose: 'research-text', capability: 'research-text', status: 'SETTLED',
+        ownerResourceRef: `RESEARCH_TASK:${createHash('sha256').update(t1.id).digest('hex')}:1`,
+        provider: 'gemini', profileVersion: 'fixture-v1', policyVersion: 'fixture-v1', deadlineAt,
+        routingSnapshot: { researchStudyGrantHash: grant.grantHash, researchStudyCaseId: 'db-case-1' },
+      } });
+      const r2 = await tx.aiProviderRequest.create({ data: {
+        callerService: 'ai-service', requestId: randomUUID(), inputHash: 'd'.repeat(64), purpose: 'research-text', capability: 'research-text', status: 'RUNNING',
+        ownerResourceRef: `RESEARCH_TASK:${createHash('sha256').update(t2.id).digest('hex')}:1`,
+        provider: 'gemini', profileVersion: 'fixture-v1', policyVersion: 'fixture-v1', deadlineAt,
+        routingSnapshot: { researchStudyGrantHash: grant.grantHash, researchStudyCaseId: 'db-case-2' },
+      } });
+      const a1 = await tx.aiProviderAttempt.create({ data: { requestRowId: r1.id, attemptNumber: 1, attemptId: randomUUID(), phase: 'GENERATE', dispatchState: 'SETTLED', policyVersion: 'fixture-v1', deadlineAt, reservedInputTokens: 5, reservedOutputTokens: 3 } });
+      const a2Count = await tx.aiProviderAttempt.create({ data: { requestRowId: r2.id, attemptNumber: 1, attemptId: randomUUID(), phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', policyVersion: 'fixture-v1', deadlineAt } });
+      const a2Gen = await tx.aiProviderAttempt.create({ data: { requestRowId: r2.id, attemptNumber: 2, attemptId: randomUUID(), phase: 'GENERATE', dispatchState: 'RESERVED', policyVersion: 'fixture-v1', deadlineAt, reservedInputTokens: 5, reservedOutputTokens: 3 } });
+
+      const gate = () => {
+        const freshProcess = new AiCapabilityService({} as never, {} as never, {} as never, {} as never);
+        return (freshProcess as any).assertStudyDispatchBudget(tx, grant, grant.grantHash, cases[1]!, r2, a2Gen.id, { kind: 'RESEARCH_TASK', id: t2.id, revision: 1 }, 3);
+      };
+      await gate();
+      await tx.aiProviderAttempt.update({ where: { id: a2Gen.id }, data: { reservedInputTokens: 6 } });
+      await expect(gate()).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      await tx.aiProviderAttempt.update({ where: { id: a2Gen.id }, data: { reservedInputTokens: 5 } });
+      await tx.aiProviderAttempt.update({ where: { id: a1.id }, data: { dispatchState: 'UNKNOWN' } });
+      await expect(gate()).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      expect(await tx.aiProviderAttempt.findUniqueOrThrow({ where: { id: a1.id } })).toMatchObject({ dispatchState: 'UNKNOWN', reservedInputTokens: 5, reservedOutputTokens: 3 });
+      await tx.aiProviderAttempt.update({ where: { id: a1.id }, data: { dispatchState: 'SETTLED' } });
+      await tx.aiProviderRequest.update({ where: { id: r1.id }, data: { status: 'FAILED' } });
+      await expect(gate()).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      expect(a2Count.phase).toBe('COUNT_TOKENS');
+      expect(isAllowRecordActiveForGrant(grant, { approvalRef: grant.definition.approvalRef, manifestHash: grant.grantHash, expiresAt: grant.definition.expiresAt, revokedAt: new Date().toISOString() }, Date.now())).toBe(false);
+      throw rollback;
+    }, { timeout: 35_000 })).rejects.toBe(rollback);
+  }, 40_000);
+
+  it('serializes concurrent study budget checks via PostgreSQL pg_advisory_xact_lock on grantHash', async () => {
+    const target = resolveDevelopmentTarget('ai');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL_AI).toBe(target.connectionString);
+    const grantHash = createHash('sha256').update(`lock-${randomUUID()}`).digest('hex');
+    let acquiredFirst!: () => void;
+    const firstReady = new Promise<void>(resolve => { acquiredFirst = resolve; });
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>(resolve => { releaseFirst = resolve; });
+    let secondEntered = false;
+
+    const tx1 = prisma!.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${grantHash}))`;
+      acquiredFirst();
+      await firstHeld;
+    }, { timeout: 15_000 });
+
+    await firstReady;
+    const tx2 = prisma!.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${grantHash}))`;
+      secondEntered = true;
+    }, { timeout: 15_000 });
+
+    await new Promise(resolve => setTimeout(resolve, 250));
+    expect(secondEntered).toBe(false);
+    releaseFirst();
+    await Promise.all([tx1, tx2]);
+    expect(secondEntered).toBe(true);
   }, 30_000);
 });

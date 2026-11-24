@@ -16,6 +16,10 @@ Bắt buộc áp dụng [policy disclosure](AGENT-POLICY.md#global-user-facing-e
 
 Áp dụng [problem-solving policy](AGENT-POLICY.md#problem-solving-first--evidence-second).
 
+Áp dụng [quy tắc bảo toàn chức năng đã hoạt động](AGENT-POLICY.md#bảo-toàn-chức-năng-đã-hoạt-động) khi đổi scope, availability hoặc nghiệm thu milestone.
+
+Agent 1 mặc định phục vụ Development theo [Always-On Development Functionality Policy](AGENT-POLICY.md#always-on-development-functionality-policy). Evaluation Grant kết thúc không thu hồi quyền vận hành. Khi có lỗi, giữ các năng lực độc lập còn an toàn và khôi phục lane bị ảnh hưởng khi đủ điều kiện.
+
 ## Repository Organization & Test Hygiene — Mandatory Agent Rules
 
 Áp dụng [repository/test hygiene](AGENT-POLICY.md#repository-organization--test-hygiene--mandatory-agent-rules).

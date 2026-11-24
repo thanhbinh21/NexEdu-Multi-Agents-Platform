@@ -20,15 +20,15 @@ afterEach(() => {
 });
 
 // Launcher lifecycle unit boundary: no service, database, or preflight command is started.
-async function loadLauncherLifecycle() {
+async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired') {
   const children: Array<EventEmitter & { killed: boolean; kill: ReturnType<typeof vi.fn> }> = [];
   const handlers = new Map<string, (...args: unknown[]) => void>();
   spawnSyncMock.mockReturnValue({ status: 0 });
-  const spawnChild = () => {
+  const spawnChild = vi.fn((_command: string, _args: string[], _options: { env: NodeJS.ProcessEnv }) => {
     const child = Object.assign(new EventEmitter(), { killed: false, kill: vi.fn() });
     children.push(child);
     return child;
-  };
+  });
   const originalOn = process.on;
   const originalOnce = process.once;
   vi.spyOn(process, 'on').mockImplementation(function (event, listener) {
@@ -43,6 +43,14 @@ async function loadLauncherLifecycle() {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {});
   const launcherPath = path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs');
+  const { AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment } = await import('../../scripts/lib/agent-dev-profile.mjs');
+  const launcherProcess = profile ? Object.create(process, {
+    argv: { value: ['node', launcherPath, '--agent-profile', 'fixture.json'] },
+  }) : process;
+  const loadAgentDevProfileFromFile = () => {
+    if (profile === 'expired') throw new Error('EXPIRED_AGENT_DEV_PROFILE');
+    return { mode: 'SAFE_OFF' };
+  };
   const source = fs.readFileSync(launcherPath, 'utf8')
     .replace(/^\uFEFF?#![^\r\n]*/, '')
     .replace(/^import .*;\r?\n/gm, '')
@@ -50,11 +58,13 @@ async function loadLauncherLifecycle() {
   // Inject process-launch boundaries while executing the actual launcher lifecycle.
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   await new AsyncFunction('spawn', 'spawnSync', 'path', 'fileURLToPath', 'pathToFileURL',
-    'ownerCommandEnvironment', 'serviceOrchestrationEnvironment', 'webRuntimeEnvironment', 'moduleUrl', source)(
+    'ownerCommandEnvironment', 'serviceOrchestrationEnvironment', 'webRuntimeEnvironment', 'moduleUrl', 'process',
+    'AGENT_SUBSET_SERVICES', 'deriveAgentProfileEnvironment', 'loadAgentDevProfileFromFile', source)(
     spawnChild, spawnSyncMock, path, fileURLToPath, pathToFileURL,
-    ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment, pathToFileURL(launcherPath).href,
+    ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment, pathToFileURL(launcherPath).href, launcherProcess,
+    AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment, loadAgentDevProfileFromFile,
   );
-  return { children, handlers, diagnostics };
+  return { children, handlers, diagnostics, spawnChild };
 }
 
 describe('development service failure isolation (launcher unit)', () => {
@@ -262,6 +272,18 @@ describe('E2E global setup fixture safety', () => {
 });
 
 describe('Agent Development Always-Ready profile (--agent-profile)', () => {
+  it.each(['SAFE_OFF', 'expired'] as const)('serves reads without starting Kafka dispatch or consumption for %s', async profile => {
+    vi.stubEnv('NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON', 'inherited-owner-grant');
+    const { spawnChild } = await loadLauncherLifecycle(profile);
+    const ai = spawnChild.mock.calls.find(([, args]) => args.includes('@lms/ai-service'));
+    expect(ai?.[2].env).toMatchObject({
+      AI_PROCESS_ROLE: 'api',
+      AI_PROVIDER_DISPATCH_ENABLED: 'false',
+      NEXEDU_OPERATOR_ALLOW_APPLY: 'false',
+    });
+    expect(spawnChild.mock.calls.every(([, , { env }]) => env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON === undefined)).toBe(true);
+  });
+
   it('routes pnpm dev:agent to dev-services with --agent-profile and isolates core Agent subset services', () => {
     expect(packageManifest.scripts['dev:agent']).toBe(
       'node scripts/development/dev-services.mjs --agent-profile .agent-dev-profile.local.json --with-web',
@@ -347,6 +369,25 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
     expect(webChild.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON).toBeUndefined();
     expect(webChild.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON).toBeUndefined();
     expect(webChild.GEMINI_API_KEY_1).toBeUndefined();
+
+    const operational = { ...createUnsigned, id: 'e0518658-f919-4ee1-a961-2c8bc2771411',
+      approvalRef: 'PO-agent1-always-on-development-2026-11-21', allowedActors: ['nexedu-canonical-student-free'],
+      caps: undefined, nativeCreate: undefined, expiresAt: null, operational: {
+      companion: { projectId: '1070931697961', model: 'gemini-3.5-flash-lite', profileVersion: 'companion-general-live-dev-v1@b2a7c3e2522ce9a85d0ff01cbae0a676', termsVersion: 'companion-free-general-20261024-v1' },
+      operator: { projectId: '1070931697961', model: 'gemini-3.5-flash-lite', profileVersion: 'part2-gemini-free-v1@12aa9f0a8efdffdb939198d62a161c94', termsVersion: 'gemini-terms-v1' },
+    } };
+    const operationalProfile = parseAgentDevProfile(JSON.stringify({ ...operational,
+      approvalHash: computeAgentDevProfileHash(operational) }), Date.parse('2027-11-20T10:00:00.000Z'));
+    const operationalEnv = deriveAgentProfileEnvironment(operationalProfile, { ...baseEnv,
+      NEXEDU_AGENT_BROWSER_LIVE_JSON: 'expired-evaluation', NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON: 'expired-owner-evaluation' });
+    expect(operationalEnv.NEXEDU_AGENT_BROWSER_LIVE_JSON).toBeUndefined();
+    expect(operationalEnv.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON).toBeUndefined();
+    expect(operationalEnv.NEXEDU_DEV_LOOPBACK_ONLY).toBe('true');
+    expect(JSON.parse(operationalEnv.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON!)).toMatchObject({ expiresAt: null, operational: operational.operational });
+    expect(JSON.parse(operationalEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON!)).toMatchObject({ expiresAt: null, operational: true });
+    const unapproved = { ...operational, allowedActors: ['another-learner'] };
+    expect(() => parseAgentDevProfile(JSON.stringify({ ...unapproved, approvalHash: computeAgentDevProfileHash(unapproved) })))
+      .toThrow('INVALID_AGENT_DEV_OPERATIONAL_SCOPE');
 
     // Rejects email addresses in allowedActors (must be canonical user IDs)
     const emailUnsigned = { ...unsigned, allowedActors: ['student.free@nexedu.test'] };

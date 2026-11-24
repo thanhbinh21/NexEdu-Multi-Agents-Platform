@@ -16,8 +16,9 @@ async function read(page: Page, id: string): Promise<PersonalRoadmapView> {
   expect(response.status()).toBe(200);
   return (await response.json()).data;
 }
-async function saveStatus(page: Page, status: string) {
-  await page.getByRole('combobox', { name: 'Trạng thái', exact: true }).selectOption(status);
+async function saveStatus(page: Page, status: 'LEARNING' | 'COMPLETED') {
+  await page.getByRole('combobox', { name: 'Trạng thái', exact: true }).click();
+  await page.getByRole('option', { name: status === 'LEARNING' ? 'Đang học' : 'Đã hoàn thành', exact: true }).click();
   const saved = page.waitForResponse(r => r.url().endsWith('/progress') && r.request().method() === 'PUT');
   await page.getByRole('button', { name: 'Lưu tiến độ', exact: true }).click();
   expect((await saved).status()).toBe(200);
@@ -42,7 +43,7 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(async () => {
   if (!actorId) return;
   const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href);
-  const targets = await resolveAndVerifyDevelopmentTargets(['learning', 'auth']);
+  const targets = await resolveAndVerifyDevelopmentTargets(['learning', 'auth'], { includeGenericOverrides: false });
   for (const service of ['learning', 'auth']) {
     const db = new pg.Client({ connectionString: targets.find((t: { service: string }) => t.service === service).connectionString });
     await db.connect();
@@ -85,7 +86,7 @@ test('A Follow canonical → learn → review → resume → complete survives r
   await page.goto(`/my-roadmaps/${id}/items/${encodeURIComponent(first.id)}`);
   await saveStatus(page, 'LEARNING');
   await page.reload();
-  await expect(page.getByRole('combobox', { name: 'Trạng thái', exact: true })).toHaveValue('LEARNING');
+  await expect(page.getByRole('combobox', { name: 'Trạng thái', exact: true })).toHaveText('Đang học');
   await page.getByRole('link', { name: 'Ôn câu hỏi Node này', exact: true }).click();
   await page.getByRole('button', { name: 'Mở đáp án', exact: true }).click();
   await expect(page.locator('#review-answer')).toBeVisible();

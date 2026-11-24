@@ -388,31 +388,34 @@ describe('AuthService containment policy', () => {
     expect(authMocks.setSession).not.toHaveBeenCalled();
   });
 
-  it('verifies access token type and current account before returning a session projection', async () => {
+  it.each([false, true])('reports email verification (%s) on a valid current session', async emailVerified => {
     authMocks.verifyToken.mockReturnValue({ userId: 'user-1', email: 'learner@example.test', role: 'LEARNER', type: 'access' });
     prisma.user.findUnique.mockResolvedValue({
       id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner', avatar: null, role: 'LEARNER', status: 'ACTIVE',
+      emailVerifiedAt: emailVerified ? new Date('2026-10-27T00:00:00.000Z') : null,
     });
 
     const result = await (service as any).getSession({
       headers: { authorization: 'Bearer access-token', 'x-user-id': 'user-1' },
     }, 'trace-session');
 
-    expect(result.data.user).toMatchObject({ id: 'user-1', role: 'LEARNER' });
+    expect(result.data.user).toMatchObject({ id: 'user-1', role: 'LEARNER', emailVerified });
     expect(result.data.sessionRevision).toMatch(/^[a-f0-9]{64}$/);
   });
 
   it('rejects a revoked signed session before returning the session projection', async () => {
     authMocks.verifyToken.mockReturnValue({ userId: 'user-1', type: 'access', sid: 'revoked-session' });
-    prisma.user.findUnique.mockResolvedValue({
-      id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner', avatar: null, role: 'LEARNER', status: 'ACTIVE',
-    });
+    prisma.user.findUnique.mockResolvedValue(null);
     prisma.authSession.findFirst.mockResolvedValue(null);
 
     await expect((service as any).getSession({
       headers: { authorization: 'Bearer access-token', 'x-user-id': 'user-1' },
     }, 'trace-session-revoked'))
       .rejects.toMatchObject({ status: 401, response: { data: { reason: 'SESSION_INVALID' } } });
+    expect(prisma.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'user-1',
+      authSessions: { some: { id: 'revoked-session', revokedAt: null, expiresAt: { gt: expect.any(Date) } } },
+    } }));
+    expect(prisma.authSession.findFirst).not.toHaveBeenCalled();
   });
 
   it('does not project a refresh token as a current browser session', async () => {
