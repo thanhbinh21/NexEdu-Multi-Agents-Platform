@@ -157,6 +157,11 @@ function hasVersionMismatch(
   return null;
 }
 
+export function hasResearchEvidenceVersionMismatch(versionConstraint: string, citedEvidence: ResearchEvidenceV1[]): boolean {
+  const parsed = parseVersionConstraintNumbers(versionConstraint);
+  return Boolean(parsed && hasVersionMismatch(parsed, '', citedEvidence));
+}
+
 export type ResearchValidationOutcome = {
   valid: boolean;
   errors: string[];

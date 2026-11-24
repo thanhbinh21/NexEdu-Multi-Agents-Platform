@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
+import { createHash } from 'node:crypto';
 import {
   RESEARCH_BOUNDS,
   researchResultV1Schema,
@@ -256,7 +257,8 @@ describe('Research Foundation (WP1)', () => {
           policyVersion: PUBLISHER_INDEX_POLICY_VERSION,
           maxWireBytes: 512 * 1024,
           maxDecodedBytes: 2 * 1024 * 1024,
-          maxChars: 24_000,
+          maxChars: 512,
+          hashCompleteSnapshot: true,
           queryTokens: ['logical', 'replication', 'standby', '16'],
         },
         new AbortController().signal,
@@ -265,6 +267,7 @@ describe('Research Foundation (WP1)', () => {
 
       expect(ev.excerpt).toContain('wal_level is set to logical');
       expect(ev.locator.toLowerCase()).toContain('logical replication from standby');
+      expect(ev.contentHash).toBe(createHash('sha256').update(html, 'utf8').digest('hex'));
     });
 
     it('prioritizes relevant sub-chapter child links over tail boilerplate candidates within maxSourceGets', async () => {

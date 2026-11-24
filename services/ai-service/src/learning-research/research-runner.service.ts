@@ -8,6 +8,7 @@ import {
   researchPlanV1Schema,
   researchPlanV2Schema,
   researchDecisionV1Schema,
+  researchResultV1Schema,
   type ProjectConstraintsV1,
   type ResearchCandidateRef,
   type ResearchEvidenceV1,
@@ -26,6 +27,8 @@ import { APPROVED_PUBLISHERS, isResearchEvidenceProviderExportable, matchApprove
 import { collectCatalogResearchEvidence } from './research-catalog-reader.js';
 import { collectResearchEvidence, partitionResearchSeeds, searchPublisherIndex, tokenizeResearchTerms, type ResearchCandidateRef as ExternalSearchCandidate } from './research-source-reader.js';
 import { ResearchGraphService, normalizeActionFingerprint, type ResearchGraphStateValue } from './research-graph.js';
+import { resolveResearchStudyCase, type ResolvedResearchStudyBinding } from '../qualification/research-study-grant.js';
+import { studyCaptureAllowsSnapshots, studyCaptureAllowsSources, writeResearchStudyTerminalRecord } from '../qualification/research-study-capture.js';
 import {
   RESEARCH_ACTIVE_STATUSES,
   ResearchTaskService,
@@ -672,6 +675,8 @@ export class ResearchRunnerService {
     evidence: ResearchEvidenceV1[],
     traceId: string,
     journal?: Pick<ResearchExecutionJournalV1, 'evidenceRefs' | 'adaptationUsed'> | null,
+    studyBinding?: ResolvedResearchStudyBinding,
+    inferenceWorkflowEpoch?: number,
   ): Promise<'COMPLETED' | 'FENCED' | 'EXPIRED'> {
     const withSeedLimitation = withRejectedSeedLimitation(
       result,
@@ -771,7 +776,42 @@ export class ResearchRunnerService {
     if (outcome.enqueuedJoin) {
       this.researchTasks?.notifyJobEnqueued();
     }
+    if (studyBinding && outcome.disposition === 'COMPLETED') {
+      await this.recordStudyTerminal(lease, studyBinding, inferenceWorkflowEpoch, status, reason, committedResult);
+    }
     return outcome.disposition;
+  }
+
+  private async recordStudyTerminal(
+    lease: ResearchLease,
+    binding: ResolvedResearchStudyBinding,
+    inferenceWorkflowEpoch: number | undefined,
+    status: 'COMPLETED' | 'PARTIAL' | 'FAILED',
+    reason?: string,
+    result?: ResearchResultV1,
+  ): Promise<void> {
+    const safeReport = result ? researchResultV1Schema.safeParse(result) : undefined;
+    await writeResearchStudyTerminalRecord({
+      version: 1,
+      caseId: binding.studyCase.caseId,
+      runId: lease.taskId,
+      requestId: lease.requestId,
+      taskWorkflowEpoch: lease.workflowEpoch,
+      inferenceWorkflowEpoch,
+      grantHash: binding.grantHash,
+      captureExpiresAt: binding.grant.definition.capture.expiresAt,
+      terminalStatus: status,
+      terminalReason: reason,
+      ...(safeReport?.success ? {
+        normalizedFinalHash: serviceBodyHash(result),
+        ...(studyCaptureAllowsSources(binding.grant.definition.capture.sources, safeReport.data.sources)
+          && safeReport.data.sources.every(source => !binding.grant.definition.capture.snapshots
+            || binding.grant.definition.capture.snapshots.some(snapshot => snapshot.normalizedUrl === source.url))
+          ? { normalizedFinal: result } : {}),
+      } : {}),
+      publicResultHasNoStudyFields: !result || safeReport?.success === true,
+      recordedAt: new Date().toISOString(),
+    }).catch(() => undefined);
   }
 
   private async commitTerminalFailed(
@@ -866,6 +906,19 @@ export class ResearchRunnerService {
     const collectExternalFn = deps.collectExternal ?? collectResearchEvidence;
     const collectCatalogFn = deps.collectCatalog ?? collectCatalogResearchEvidence;
     const effectiveMode = lease.input.researchMode ?? 'GENERAL_RESEARCH';
+    const studyBinding = resolveResearchStudyCase(
+      {
+        ownerId: lease.ownerId,
+        conversationId: lease.conversationId ?? null,
+        requestId: lease.requestId,
+        input: lease.input,
+        sourcePolicyVersion: lease.sourcePolicyVersion,
+      },
+      { researchMode: effectiveMode },
+    );
+    const requestedAsOf = Date.parse(lease.input.asOf ?? '');
+    const pinnedAsOf = studyBinding?.studyCase.asOf
+      ?? (Number.isFinite(requestedAsOf) ? new Date(requestedAsOf).toISOString() : undefined);
 
     const parsedJournal = researchExecutionJournalV1Schema.safeParse(rawJournal);
     if (!parsedJournal.success || parsedJournal.data.taskWorkflowEpoch !== lease.workflowEpoch
@@ -873,6 +926,10 @@ export class ResearchRunnerService {
       return 'UNCERTAIN';
     }
     let currentJournal = parsedJournal.data;
+    const priorStudyGrant = currentJournal.researchStudyGrantHash;
+    if (priorStudyGrant && priorStudyGrant !== studyBinding?.grantHash) return 'UNCERTAIN';
+    if (studyBinding && !priorStudyGrant && (currentJournal.cursor !== 'PLAN'
+      || currentJournal.plan || currentJournal.readDebits.length || Object.keys(currentJournal.stepIntents).length)) return 'UNCERTAIN';
 
     const usedIndexGets = currentJournal.readDebits.reduce((sum, d) => sum + d.indexGetsUsed, 0);
     const usedSourceGets = currentJournal.readDebits.reduce((sum, d) => sum + d.sourceGetsUsed, 0);
@@ -939,6 +996,10 @@ export class ResearchRunnerService {
       }
     };
 
+    if (studyBinding && !priorStudyGrant && !(await persistJournal({
+      ...currentJournal, researchStudyGrantHash: studyBinding.grantHash,
+    }))) return isExpired() ? 'EXPIRED' : 'FENCED';
+
     const ensureStepIntent = async (
       phase: 'PLAN' | 'DECIDE' | 'SYNTH',
       stepOrdinal: number,
@@ -970,7 +1031,7 @@ export class ResearchRunnerService {
         inferenceWorkflowEpoch: inferenceEpoch,
         stepOrdinal,
         resourceRevision: lease.revision,
-        asOf: explicitAsOf ?? lease.input.asOf ?? new Date().toISOString(),
+        asOf: explicitAsOf ?? pinnedAsOf ?? new Date().toISOString(),
         effectiveDeadlineAt: new Date(Math.min(lease.deadlineAt.getTime(), Date.now() + stageTimeoutMs)).toISOString(),
         inputHash: serviceBodyHash(input),
         sourcePolicyVersion: lease.sourcePolicyVersion,
@@ -1175,10 +1236,12 @@ export class ResearchRunnerService {
       } = extractAttemptUsage(projection);
 
       // Task-level Backup check: fail-closed HOLD by default unless authorized, consented, eligible, and single switch!
-      const backupPolicyAllowed =
+      // Study mode disables backup failover to preserve single-route comparability.
+      const backupPolicyAllowed = !studyBinding && (
         deps.allowResearchTextBackup !== undefined
           ? Boolean(deps.allowResearchTextBackup)
-          : isResearchBackupEnabled();
+          : isResearchBackupEnabled()
+      );
       const consentAccepted = Boolean(lease.input.backupConsent?.accepted);
       const switchNotConsumed = currentJournal.activeInferenceEpoch === 1 && Object.keys(currentJournal.backupClaims).length === 0;
       if (initialKind === 'PRIMARY' && backupPolicyAllowed && consentAccepted && switchNotConsumed) {
@@ -1344,6 +1407,7 @@ export class ResearchRunnerService {
       let totalInputTokens = primaryInputTokens;
       let totalOutputTokens = primaryOutputTokens;
       if (
+        !studyBinding &&
         initialKind === 'PRIMARY' &&
         !uncertainSideEffect &&
         retryableUpstreamFailure &&
@@ -1441,7 +1505,13 @@ export class ResearchRunnerService {
       };
     };
 
-    const allowedPublishers = APPROVED_PUBLISHERS.map((p) => p.publisherKey);
+    const studySources = studyBinding?.grant.definition.capture.sources;
+    const studySnapshots = studyBinding?.grant.definition.capture.snapshots;
+    const allowedPublishers = (studySources ?? APPROVED_PUBLISHERS).map((publisher) => publisher.publisherKey);
+    const snapshotUrlAllowed = (url?: string) => !studySnapshots
+      || studySnapshots.some(snapshot => snapshot.normalizedUrl === url);
+    const snapshotEvidence = (evidence: ResearchEvidenceV1[]) => studySnapshots
+      ? evidence.filter(item => studyCaptureAllowsSnapshots(studySnapshots, [item])) : evidence;
     const runStartMs = Date.now();
     let graphOut: ResearchGraphStateValue;
     try {
@@ -1523,6 +1593,10 @@ export class ResearchRunnerService {
           return { ok: true, plan: parsedPlan.data, callsUsed: res.callsUsed, inputTokens: res.inputTokens, outputTokens: res.outputTokens, ...(res.inferenceWorkflowEpoch !== undefined ? { inferenceWorkflowEpoch: res.inferenceWorkflowEpoch } : {}) };
         },
         executeToolAction: async (action, state, stepOrdinal) => {
+          if (studySources && (action.kind === 'READ_CATALOG'
+            || action.kind === 'SEARCH_INDEX' && action.publisherFamilies.some((family) => !allowedPublishers.includes(family)))) {
+            return { status: 'DENIED', evidence: [], candidates: [], indexGetsUsed: 0, sourceGetsUsed: 0, catalogCallsUsed: 0, reason: 'STUDY_SOURCE_OUTSIDE_SCOPE' };
+          }
           const collectSignal = AbortSignal.any([
             signal,
             AbortSignal.timeout(Math.max(4_000, Math.min(RESEARCH_GRAPH_BOUNDS.readTimeoutMs * 3, lease.deadlineAt.getTime() - Date.now() - 5_000))),
@@ -1551,15 +1625,17 @@ export class ResearchRunnerService {
               : Math.min(state.budgetProjection.remainingIndexGets,
                 Math.max(0, RESEARCH_GRAPH_BOUNDS.initialExternalIndexReserve
                   - currentJournal.readDebits.reduce((sum, debit) => sum + debit.indexGetsUsed, 0)));
+            const publisherFamilies = studySources
+              ? action.publisherFamilies.filter(publisher => allowedPublishers.includes(publisher)) : action.publisherFamilies;
             const planForSearch: ResearchPlanV1 = {
               version: 1,
               researchMode: state.researchMode,
               subQuestions: state.researchPlan?.subQuestions ?? [{ questionId: 'q1', question: state.goal.slice(0, 350), desiredEvidenceKind: 'MANUAL' }],
               queries: [action.query],
-              publisherFamilies: action.publisherFamilies,
+              publisherFamilies,
               clarificationNeeded: false,
             };
-            const maxIdx = Math.min(action.publisherFamilies.length, indexBudget);
+            const maxIdx = Math.min(publisherFamilies.length, indexBudget);
             if (maxIdx <= 0) {
               return { status: 'DENIED', evidence: [], candidates: [], indexGetsUsed: 0, sourceGetsUsed: 0, catalogCallsUsed: 0, reason: 'INDEX_BUDGET_EXHAUSTED' };
             }
@@ -1573,10 +1649,15 @@ export class ResearchRunnerService {
                   policyVersion: PUBLISHER_INDEX_POLICY_VERSION,
                   maxIndexGets: maxIdx,
                   ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
-                  seeds: lease.input.seeds,
+                  seeds: studySources ? lease.input.seeds.filter((url) => {
+                    const publisher = matchApprovedPublisherUrl(url);
+                    return publisher && allowedPublishers.includes(publisher.publisherKey) && snapshotUrlAllowed(publisher.normalizedUrl);
+                  }) : lease.input.seeds,
                 },
                 collectSignal,
               );
+              if (studySources) candidates = candidates.filter(candidate => studyCaptureAllowsSources(studySources, [candidate])
+                && snapshotUrlAllowed(candidate.normalizedUrl));
             } catch {
               indexErrored = true;
             }
@@ -1595,6 +1676,7 @@ export class ResearchRunnerService {
                     maxDecodedBytes: 2 * 1024 * 1024,
                     maxChars: 24_000,
                     maxSourceGets: readCap,
+                    ...(studySnapshots ? { hashCompleteSnapshot: true } : {}),
                     queryTokens: tokenizeResearchTerms(action.query),
                     ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
                   },
@@ -1615,7 +1697,7 @@ export class ResearchRunnerService {
             if (indexErrored || readErrored) {
               return {
                 status: 'UNAVAILABLE',
-                evidence: collected.evidence,
+                evidence: snapshotEvidence(collected.evidence),
                 candidates: candRefs,
                 indexGetsUsed: maxIdx,
                 sourceGetsUsed: readCap,
@@ -1623,9 +1705,10 @@ export class ResearchRunnerService {
                 reason: indexErrored ? 'INDEX_UNAVAILABLE' : 'SOURCE_UNAVAILABLE',
               };
             }
+            const evidence = snapshotEvidence(collected.evidence);
             return {
-              status: collected.evidence.length > 0 || candRefs.length > 0 ? 'FOUND' : 'NO_MATCH',
-              evidence: collected.evidence,
+              status: evidence.length > 0 || candRefs.length > 0 ? 'FOUND' : 'NO_MATCH',
+              evidence,
               candidates: candRefs,
               indexGetsUsed: maxIdx,
               sourceGetsUsed: readCap,
@@ -1634,7 +1717,8 @@ export class ResearchRunnerService {
           }
 
           if (action.kind === 'READ_SOURCE') {
-            const byId = new Map(state.candidateRefs.filter((c) => c.epoch === state.workflowEpoch).map((c) => [c.candidateId, c]));
+            const byId = new Map(state.candidateRefs.filter((c) => c.epoch === state.workflowEpoch
+              && (!studySources || allowedPublishers.includes(c.publisherKey)) && snapshotUrlAllowed(c.normalizedUrl)).map((c) => [c.candidateId, c]));
             const targets: ExternalSearchCandidate[] = action.candidateIds
               .map((cid) => byId.get(cid))
               .filter((c): c is ResearchCandidateRef => Boolean(c))
@@ -1663,6 +1747,7 @@ export class ResearchRunnerService {
                   maxDecodedBytes: 2 * 1024 * 1024,
                   maxChars: 24_000,
                   maxSourceGets: maxReads,
+                  ...(studySnapshots ? { hashCompleteSnapshot: true } : {}),
                   queryTokens: state.researchPlan ? state.researchPlan.queries.flatMap(tokenizeResearchTerms) : tokenizeResearchTerms(state.goal),
                   ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
                 },
@@ -1683,9 +1768,10 @@ export class ResearchRunnerService {
                 reason: 'SOURCE_UNAVAILABLE',
               };
             }
+            const evidence = snapshotEvidence(collected.evidence);
             return {
-              status: collected.evidence.length > 0 ? 'FOUND' : 'NO_MATCH',
-              evidence: collected.evidence,
+              status: evidence.length > 0 ? 'FOUND' : 'NO_MATCH',
+              evidence,
               candidates: [],
               indexGetsUsed: 0,
               sourceGetsUsed: maxReads,
@@ -1729,13 +1815,20 @@ export class ResearchRunnerService {
             allowedPublishers: state.researchPlan?.publisherFamilies ?? allowedPublishers,
           };
           const candidateIds = new Set(observation.availableCandidateIds);
+          const exportableEvidence = snapshotEvidence(state.evidenceRefs).filter(item => isResearchEvidenceProviderExportable(item)
+            && (!studySources || studyCaptureAllowsSources(studySources, [item])));
           const candidates = state.candidateRefs.flatMap(ref => {
             if (ref.epoch !== state.workflowEpoch || !candidateIds.has(ref.candidateId)) return [];
             const source = matchApprovedPublisherUrl(ref.normalizedUrl);
-            if (!source?.allowProviderExport || source.publisherKey !== ref.publisherKey) return [];
-            return [{ candidateId: ref.candidateId, publisherKey: ref.publisherKey, title: ref.title, path: new URL(source.normalizedUrl).pathname }];
+            if (!source?.allowProviderExport || source.publisherKey !== ref.publisherKey
+              || (studySources && !allowedPublishers.includes(ref.publisherKey)) || !snapshotUrlAllowed(ref.normalizedUrl)) return [];
+            const path = new URL(source.normalizedUrl).pathname;
+            const title = studySnapshots
+              ? exportableEvidence.find(item => item.normalizedUrl === source.normalizedUrl)?.title ?? path.slice(0, 300)
+              : ref.title;
+            return [{ candidateId: ref.candidateId, publisherKey: ref.publisherKey, title, path }];
           }).slice(0, 12);
-          const evidence = state.evidenceRefs.filter(item => isResearchEvidenceProviderExportable(item)).map(item => ({
+          const evidence = exportableEvidence.map(item => ({
             evidenceId: item.evidenceId,
             title: item.title,
             ...(item.publishedAtOrVersion ? { version: item.publishedAtOrVersion } : {}),
@@ -1774,8 +1867,16 @@ export class ResearchRunnerService {
             Object.values(currentJournal.stepIntents).find(
               (intent) => intent.phase === 'SYNTH' && intent.taskWorkflowEpoch === lease.workflowEpoch,
             );
-          const asOf = lease.input.asOf ?? existingSynthIntent?.asOf ?? new Date().toISOString();
+          const asOf = pinnedAsOf ?? existingSynthIntent?.asOf ?? new Date().toISOString();
           const effectiveConstraints = constraints ?? lease.input.constraints;
+          const criterionStudy = studyBinding?.studyCase.variant === 'ASSESS'
+            ? {
+              caseId: studyBinding.studyCase.caseId,
+              inputHash: studyBinding.studyCase.researchInputHash,
+              options: studyBinding.studyCase.options,
+              criteria: studyBinding.studyCase.criteria,
+            }
+            : undefined;
           const res = await invokeGraphModel(
             'SYNTH',
             ord,
@@ -1789,6 +1890,7 @@ export class ResearchRunnerService {
               subQuestions: plan.subQuestions,
               evidencePacket: evidence,
               ...(observation ? { observation } : {}),
+              ...(criterionStudy ? { criterionStudy } : {}),
             },
             RESEARCH_GRAPH_BOUNDS.synthOutputTokens,
             RESEARCH_GRAPH_BOUNDS.synthTimeoutMs,
@@ -1864,14 +1966,22 @@ export class ResearchRunnerService {
           graphOut.evidenceRefs,
           traceId,
           currentJournal,
+          studyBinding,
+          currentJournal.activeInferenceEpoch,
         );
       }
+      const failedReason = graphOut.stopReason === 'PROVIDER_QUOTA' ? 'PROVIDER_QUOTA_EXHAUSTED' : 'PROVIDER_TEMPORARILY_UNAVAILABLE';
       return this.commitTerminalFailed(
         lease,
-        graphOut.stopReason === 'PROVIDER_QUOTA' ? 'PROVIDER_QUOTA_EXHAUSTED' : 'PROVIDER_TEMPORARILY_UNAVAILABLE',
+        failedReason,
         graphOut.evidenceRefs,
         { ...currentJournal, budget: graphOut.budgetProjection },
-      );
+      ).then(async (status) => {
+        if (studyBinding && status === 'COMPLETED') {
+          await this.recordStudyTerminal(lease, studyBinding, currentJournal.activeInferenceEpoch, 'FAILED', failedReason);
+        }
+        return status;
+      });
     }
     if (graphOut.terminalStatus === 'EXPIRED') {
       return 'EXPIRED';
@@ -1887,6 +1997,7 @@ export class ResearchRunnerService {
     const reason =
       graphOut.stopReason ??
       (finalResult.status === 'INSUFFICIENT_EVIDENCE' ? 'INSUFFICIENT_EVIDENCE' : undefined);
-    return this.commitTerminal(lease, terminalStatus, reason, finalResult, graphOut.evidenceRefs, traceId, currentJournal);
+    return this.commitTerminal(lease, terminalStatus, reason, finalResult, graphOut.evidenceRefs,
+      traceId, currentJournal, studyBinding, currentJournal.activeInferenceEpoch);
   }
 }

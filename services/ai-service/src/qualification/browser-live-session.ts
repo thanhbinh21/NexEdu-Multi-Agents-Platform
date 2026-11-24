@@ -89,6 +89,7 @@ export function browserLiveSession() {
   if (process.env.NODE_ENV !== 'development' || process.env.AI_PROCESS_ROLE !== 'combined'
     || process.env.NEXEDU_DEV_LOOPBACK_ONLY !== 'true' || process.env.AI_QUALIFICATION_MODE !== undefined
     || process.env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON !== undefined
+    || process.env.NEXEDU_AGENT_RESEARCH_STUDY_GRANT_JSON !== undefined
     || process.env.AI_PROVIDER_DISPATCH_ENABLED !== 'true' || process.env.NEXEDU_OPERATOR_ALLOW_APPLY !== 'false'
     || process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED !== 'false' || process.env.NEXEDU_OPENROUTER_QUALIFIED !== 'false') {
     throw new Error('INVALID_BROWSER_LIVE_RUNTIME');
@@ -144,7 +145,8 @@ export function researchDemoGrant(env = process.env): ResearchDemoGrant | undefi
   const raw = env.NEXEDU_AGENT_RESEARCH_DEMO_GRANT_JSON;
   if (raw === undefined) return undefined;
   if (env.NODE_ENV !== 'development' || env.NEXEDU_DEV_LOOPBACK_ONLY !== 'true'
-    || env.NEXEDU_AGENT_BROWSER_LIVE_JSON !== undefined || env.AI_QUALIFICATION_MODE !== undefined) {
+    || env.NEXEDU_AGENT_BROWSER_LIVE_JSON !== undefined || env.AI_QUALIFICATION_MODE !== undefined
+    || env.NEXEDU_AGENT_RESEARCH_STUDY_GRANT_JSON !== undefined) {
     return undefined;
   }
   try { return parseResearchDemoGrant(raw); }

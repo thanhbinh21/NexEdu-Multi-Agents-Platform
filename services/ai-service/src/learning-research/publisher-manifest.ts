@@ -1,4 +1,4 @@
-import { validatePublicHttpsUrl } from '@lms/nestjs-common';
+import { validatePublicHttpsUrl } from '@lms/nestjs-common/pinned-https';
 import type { ResearchEvidenceV1 } from '@lms/types';
 
 export const PUBLISHER_INDEX_POLICY_VERSION = 'publisher-index-v1';
@@ -50,7 +50,7 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     host: 'nodejs.org',
     allowedPathPrefixes: ['/api/', '/docs/latest/api/', '/learn', '/en/learn/', '/dist/latest-v22.x/docs/api/'],
     allowedQueryKeys: [],
-    indexUrls: ['https://nodejs.org/api/', 'https://nodejs.org/learn'],
+    indexUrls: ['https://nodejs.org/api/', 'https://nodejs.org/learn', 'https://nodejs.org/dist/latest-v22.x/docs/api/index.html'],
     rightsRef: 'NODEJS_MIT_DOC_LICENSE',
     allowProviderExport: true,
     defaultFreshnessTtlMs: 24 * 60 * 60 * 1000,
@@ -89,6 +89,8 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
       'https://www.rfc-editor.org/rfc/rfc6749.html',
       'https://www.rfc-editor.org/rfc/rfc8725.html',
       'https://www.rfc-editor.org/rfc/rfc7519.html',
+      'https://www.rfc-editor.org/rfc/rfc9700.html',
+      'https://www.rfc-editor.org/rfc/rfc7662.html',
     ],
     rightsRef: 'IETF_TRUST_LEGAL_PROVISIONS',
     allowProviderExport: true,
