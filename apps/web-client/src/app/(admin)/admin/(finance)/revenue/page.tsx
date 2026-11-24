@@ -7,7 +7,8 @@ import { getAdminRevenueAnalyticsAction, type AdminRevenueAnalyticsDto } from '@
 import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
 import { AdminTimeSeriesChart, type AdminTimeSeries } from '@/components/admin/AdminTimeSeriesChart';
 import { ErrorState, LoadingState } from '@/components/ui/empty-state';
-import { MetricCard } from '@/components/ui/metric-card';
+import { AdminFinanceMetric } from '@/components/admin/admin-finance-widgets';
+import { scheduleTask } from '@/lib/schedule-task';
 import { PageHeader, SectionHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
@@ -39,22 +40,22 @@ const REVENUE_METRICS: Array<{
   colorToken: AdminTimeSeries['colorToken'];
 }> = [
   { key: 'grossRevenue', label: 'GMV', colorToken: 'primary' },
-  { key: 'platformFeeRevenue', label: 'Phí nền tảng', colorToken: 'primary' },
-  { key: 'creatorAccruedRevenue', label: 'Phần ghi nhận Creator', colorToken: 'primary' },
+  { key: 'platformFeeRevenue', label: 'Phí nền tảng', colorToken: 'info' },
+  { key: 'creatorAccruedRevenue', label: 'Phần ghi nhận Creator', colorToken: 'success' },
 ];
 
 function formatVnd(value: number): string {
-  return `${value.toLocaleString('vi-VN')} đ`;
+  return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 20 })} đ`;
 }
 
 function RevenueRankingCard({ title, description, items }: RevenueRankingCardProps) {
   const maximumRevenue = Math.max(0, ...items.map((item) => item.grossRevenue));
 
   return (
-    <Card className="overflow-hidden">
-      <CardHeader className="border-b border-border px-5 py-4">
-        <h3 className="text-base font-semibold text-foreground">{title}</h3>
-        <CardDescription>{description}</CardDescription>
+    <Card className="min-w-0 overflow-hidden rounded-2xl border-white/80 bg-card/85 shadow-sm">
+      <CardHeader className="border-b border-border/60 px-5 py-4">
+        <h3 className="text-sm font-bold text-foreground">{title}</h3>
+        <CardDescription className="text-xs leading-relaxed">{description}</CardDescription>
       </CardHeader>
       <CardContent className="p-0">
         {items.length === 0 ? (
@@ -145,9 +146,10 @@ export default function AdminRevenuePage() {
       }
     }
 
-    void loadRevenue();
+    const cancel = scheduleTask(() => void loadRevenue());
     return () => {
       current = false;
+      cancel();
     };
   }, [retryCount, timeRange.from, timeRange.interval, timeRange.to]);
 
@@ -176,16 +178,15 @@ export default function AdminRevenuePage() {
   }));
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
       <PageHeader
-        eyebrow="Tài chính"
         title="Báo cáo doanh thu"
         description="Theo dõi GMV, phí nền tảng và phần ghi nhận của Creator theo thời gian."
         variant="workspace"
-        className="py-2 md:py-3"
+        className="py-2 md:py-2 [&_h1]:text-2xl [&_p]:text-sm"
       />
 
-      <AdminTimeFilter
+      <AdminTimeFilter compact
         value={filter}
         onApply={updateFilter}
         onReset={() => updateFilter(getDefaultAdminTimeFilter())}
@@ -201,36 +202,32 @@ export default function AdminRevenuePage() {
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <MetricCard
+            <AdminFinanceMetric
               label="GMV"
-              value={formatVnd(data?.grossRevenue ?? 0)}
-              hint="Từ các đơn đã thanh toán"
+              value={data ? formatVnd(data.grossRevenue) : undefined}
+              hint="Đơn hoàn tất, theo ngày thanh toán"
               icon={<DollarSign className="size-5" />}
-              tone="default"
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Phí nền tảng"
-              value={formatVnd(data?.platformFeeRevenue ?? 0)}
-              hint="Tính từ các khoản phí đã ghi nhận"
+              value={data ? formatVnd(data.platformFeeRevenue) : undefined}
+              hint="Phí ghi nhận thực tế của các đơn hoàn tất"
               icon={<Percent className="size-5" />}
-              tone="success"
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Phần ghi nhận Creator"
-              value={formatVnd(data?.creatorAccruedRevenue ?? 0)}
+              value={data ? formatVnd(data.creatorAccruedRevenue) : undefined}
               hint="Khoản đã ghi nhận, chưa đồng nghĩa đã chi trả"
               icon={<TrendingUp className="size-5" />}
-              tone="primary"
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Đơn hoàn tất"
-              value={(data?.totalCompletedOrders ?? 0).toLocaleString('vi-VN')}
-              hint="Giao dịch trong khoảng đã chọn"
+              value={data?.totalCompletedOrders}
+              hint="Đơn hoàn tất có ngày thanh toán trong kỳ"
               icon={<ShoppingCart className="size-5" />}
-              tone="default"
               loading={loading}
             />
           </div>
@@ -262,14 +259,20 @@ export default function AdminRevenuePage() {
             {loading ? (
               <LoadingState compact title="Đang tải biểu đồ doanh thu..." />
             ) : (
+              <div className="[&>div]:rounded-2xl [&>div]:border-white/80 [&>div]:bg-card/85 [&>div]:shadow-sm">
               <AdminTimeSeriesChart
                 title={`Xu hướng ${selectedMetricInfo.label.toLocaleLowerCase('vi-VN')}`}
                 buckets={chartBuckets}
                 series={chartSeries}
                 data={chartData}
                 kind="line"
+                presentation="area"
+                description="Theo ngày thanh toán của đơn hoàn tất; phí và phần Creator lấy từ khoản ghi nhận thực tế."
                 valueFormatter={formatVnd}
+                axisValueFormatter={(value) => new Intl.NumberFormat('vi-VN', { notation: 'compact', maximumFractionDigits: 1 }).format(value) + ' đ'}
               />
+              <p className="mt-2 text-xs text-muted-foreground md:hidden">Cuộn ngang để xem đầy đủ biểu đồ.</p>
+              </div>
             )}
           </section>
 
@@ -283,12 +286,12 @@ export default function AdminRevenuePage() {
             ) : (
               <div className="grid gap-4 lg:grid-cols-2">
                 <RevenueRankingCard
-                  title="Khóa học"
-                  description="Xếp theo GMV từ đơn hoàn tất."
+                  title="Khóa học theo GMV"
+                  description="GMV đơn khóa học hoàn tất; không gồm lộ trình Creator."
                   items={topCourses}
                 />
                 <RevenueRankingCard
-                  title="Creator"
+                  title="Creator theo GMV"
                   description="Xếp theo GMV từ đơn hoàn tất."
                   items={topCreators}
                 />

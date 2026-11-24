@@ -2,6 +2,7 @@
 
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AdminInstructorRequestsPanel } from '@/components/admin/AdminInstructorRequestsPanel';
+import { PageHeader } from '@/components/ui/page-header';
 import { parseAdminTimeFilter, serializeAdminTimeFilter, type AdminTimeFilterValue } from '@/lib/admin-time';
 
 function creatorApplicationsUrl(params: URLSearchParams) {
@@ -30,7 +31,8 @@ export default function AdminInstructorRequestDetailPage() {
   };
 
   return (
-    <div className="workspace-page">
+    <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
+      <PageHeader title="Chi tiết hồ sơ Creator" description="Xem hồ sơ chuyên môn, minh chứng và quyết định xử lý." variant="workspace" className="py-2 md:py-2 [&_h1]:text-2xl [&_p]:text-sm" />
       <AdminInstructorRequestsPanel
         requestId={id}
         onOpenDetail={(requestId) => router.push(`/admin/creator-applications/${encodeURIComponent(requestId)}${searchParamsString ? `?${searchParamsString}` : ''}`)}

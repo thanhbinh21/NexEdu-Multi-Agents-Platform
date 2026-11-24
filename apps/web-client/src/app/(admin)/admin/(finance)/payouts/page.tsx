@@ -21,7 +21,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
-import { MetricCard } from '@/components/ui/metric-card';
+import { AdminFinanceMetric } from '@/components/admin/admin-finance-widgets';
 import { PageHeader, SectionHeader } from '@/components/ui/page-header';
 import { SoftSelect } from '@/components/ui/soft-select';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -47,15 +47,15 @@ const PAYOUT_STATUS_SERIES: Array<AdminTimeSeries & { status: AdminPayoutStatus 
 ];
 
 function formatMoney(value: number): string {
-  return `${value.toLocaleString('vi-VN')} đ`;
+  return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 20 })} đ`;
 }
 
 function formatChartValue(value: number, measure: PayoutMeasure): string {
   if (measure === 'count') return value.toLocaleString('vi-VN');
-  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tỷ`;
-  if (value >= 1_000_000) return `${(value / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr`;
-  if (value >= 1_000) return `${(value / 1_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} nghìn`;
-  return `${value.toLocaleString('vi-VN')} đ`;
+  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tỷ đ`;
+  if (value >= 1_000_000) return `${(value / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr đ`;
+  if (value >= 1_000) return `${(value / 1_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} nghìn đ`;
+  return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 20 })} đ`;
 }
 
 function formatCreatedAt(value: string): string {
@@ -225,16 +225,15 @@ export default function AdminPayoutsPage() {
   const chartTitle = chartMeasure === 'count' ? 'Yêu cầu theo trạng thái' : 'Giá trị yêu cầu theo trạng thái';
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
       <PageHeader
-        eyebrow="Tài chính"
         title="Quản lý rút tiền"
         description="Theo dõi yêu cầu theo ngày tạo và trạng thái hiện tại; thông tin ngân hàng chỉ hiển thị khi cần xử lý."
         variant="workspace"
-        className="py-2 md:py-3"
+        className="py-2 md:py-2 [&_h1]:text-2xl [&_p]:text-sm"
       />
 
-      <AdminTimeFilter
+      <AdminTimeFilter compact
         value={timeFilter}
         onApply={updateTimeFilter}
         onReset={() => updateTimeFilter(getDefaultAdminTimeFilter())}
@@ -250,44 +249,39 @@ export default function AdminPayoutsPage() {
       ) : (
         <>
           <section aria-label="Tóm tắt yêu cầu rút tiền" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-            <MetricCard
+            <AdminFinanceMetric
               label="Yêu cầu trong kỳ"
-              value={(analytics?.totalRequests ?? 0).toLocaleString('vi-VN')}
-              hint="Theo ngày tạo, gồm mọi trạng thái hiện tại"
+              value={analytics?.totalRequests}
+              hint="Theo ngày tạo và bộ lọc trạng thái hiện tại"
               icon={<Wallet className="size-5" />}
-              tone="default"
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Creator có yêu cầu"
-              value={(analytics?.uniqueCreators ?? 0).toLocaleString('vi-VN')}
+              value={analytics?.uniqueCreators}
               hint="Sau khi áp dụng bộ lọc hiện tại"
               icon={<Users className="size-5" />}
-              tone="info"
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Giá trị yêu cầu"
-              value={formatMoney(analytics?.totalAmount ?? 0)}
+              value={analytics ? formatMoney(analytics.totalAmount) : undefined}
               hint="Số tiền yêu cầu tạo trong kỳ; không phải tiền đã chi trong kỳ"
               icon={<DollarSign className="size-5" />}
-              tone="default"
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Chờ duyệt"
-              value={(analyticsStatusTotals?.PENDING.count ?? 0).toLocaleString('vi-VN')}
-              hint={formatMoney(analyticsStatusTotals?.PENDING.amount ?? 0)}
+              value={analyticsStatusTotals?.PENDING.count}
+              hint={analyticsStatusTotals ? formatMoney(analyticsStatusTotals.PENDING.amount) : 'Chưa có dữ liệu'}
               icon={<Clock className="size-5" />}
-              tone={(analyticsStatusTotals?.PENDING.count ?? 0) > 0 ? 'warning' : 'default'}
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Đã duyệt, chờ hoàn tất"
-              value={(analyticsStatusTotals?.APPROVED.count ?? 0).toLocaleString('vi-VN')}
-              hint={formatMoney(analyticsStatusTotals?.APPROVED.amount ?? 0)}
+              value={analyticsStatusTotals?.APPROVED.count}
+              hint={analyticsStatusTotals ? formatMoney(analyticsStatusTotals.APPROVED.amount) : 'Chưa có dữ liệu'}
               icon={<CheckCircle2 className="size-5" />}
-              tone="primary"
               loading={loading}
             />
           </section>
@@ -297,7 +291,7 @@ export default function AdminPayoutsPage() {
               <SectionHeader
                 id="payout-chart-heading"
                 title="Diễn biến yêu cầu"
-                description="Mỗi cột xếp theo trạng thái hiện tại của yêu cầu được tạo trong khoảng đã chọn. Trạng thái đã chi trả không khẳng định tiền được chuyển trong khoảng này."
+                description="Theo ngày tạo và trạng thái hiện tại. Trạng thái đã chi trả không khẳng định tiền được chuyển trong khoảng này."
                 className="pb-0"
               />
               <div className="flex flex-wrap gap-2" role="group" aria-label="Đơn vị biểu đồ yêu cầu rút tiền">
@@ -325,31 +319,36 @@ export default function AdminPayoutsPage() {
             {loading ? (
               <LoadingState compact title="Đang tải biểu đồ yêu cầu rút tiền..." />
             ) : (
+              <div className="[&>div]:rounded-2xl [&>div]:border-white/80 [&>div]:bg-card/85 [&>div]:shadow-sm">
               <AdminTimeSeriesChart
                 title={chartTitle}
                 buckets={analytics?.totalRequests ? timeRange.buckets : []}
                 series={PAYOUT_STATUS_SERIES}
                 data={chartData}
-                kind="stacked-bar"
-                valueFormatter={(value) => formatChartValue(value, chartMeasure)}
+                kind="line"
+                presentation="area"
+                valueFormatter={chartMeasure === 'amount' ? formatMoney : (value) => value.toLocaleString('vi-VN', { maximumFractionDigits: 20 })}
+                axisValueFormatter={(value) => formatChartValue(value, chartMeasure)}
               />
+              <p className="mt-2 text-xs text-muted-foreground md:hidden">Cuộn ngang để xem đầy đủ biểu đồ.</p>
+              </div>
             )}
           </section>
 
-          <Card>
-            <CardHeader className="border-b border-border px-5 py-4">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <Card className="min-w-0 rounded-2xl border-white/80 bg-card/85 shadow-sm">
+            <CardHeader className="border-b border-border/60 p-5">
+              <div className="min-w-0 space-y-4">
                 <div>
-                  <CardTitle className="text-base font-semibold text-foreground">Danh sách yêu cầu rút tiền</CardTitle>
-                  <CardDescription>Danh sách và tổng hợp cùng bộ lọc ngày tạo, trạng thái và Creator.</CardDescription>
+                  <CardTitle className="text-sm font-bold text-foreground">Danh sách yêu cầu rút tiền</CardTitle>
+                  <CardDescription className="text-xs leading-relaxed">Danh sách và tổng hợp cùng bộ lọc ngày tạo, trạng thái và Creator.</CardDescription>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid min-w-0 gap-3 lg:grid-cols-3">
                   <div className="relative">
                     <Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                     <Input
                       aria-label="Lọc theo mã Creator"
                       placeholder="Lọc theo mã Creator"
-                      className="h-10 rounded-xl pl-9"
+                      className="h-10 min-w-0 rounded-xl bg-muted/40 pl-9"
                       value={instructorFilter}
                       onChange={(event) => {
                         setPage(1);
@@ -377,13 +376,14 @@ export default function AdminPayoutsPage() {
                     aria-label="Lý do từ chối yêu cầu"
                     placeholder="Lý do từ chối yêu cầu"
                     className="h-10 rounded-xl"
+                    disabled={actionLoading}
                     value={rejectReason}
                     onChange={(event) => setRejectReason(event.target.value)}
                   />
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="pt-5">
+            <CardContent className="min-w-0 p-5">
               {loading ? (
                 <LoadingState title="Đang tải yêu cầu rút tiền..." />
               ) : items.length === 0 ? (
@@ -393,31 +393,31 @@ export default function AdminPayoutsPage() {
                   description="Không tìm thấy yêu cầu rút tiền phù hợp với bộ lọc hiện tại."
                 />
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-border">
-                  <Table>
+                <div className="min-w-0 [&>div]:rounded-xl [&>div]:border-border/70 [&>div]:bg-transparent [&>div]:shadow-none [&>div]:backdrop-blur-none">
+                  <Table tabIndex={0} className="min-w-[900px] focus-visible:outline-2 focus-visible:outline-primary" aria-label="Danh sách yêu cầu rút tiền theo bộ lọc hiện tại">
                     <TableHeader>
                       <TableRow className="border-b border-border hover:bg-transparent">
-                        <TableHead className="font-semibold text-muted-foreground">Creator</TableHead>
-                        <TableHead className="font-semibold text-muted-foreground">Số tiền</TableHead>
-                        <TableHead className="font-semibold text-muted-foreground">Tài khoản</TableHead>
-                        <TableHead className="font-semibold text-muted-foreground">Trạng thái</TableHead>
-                        <TableHead className="font-semibold text-muted-foreground">Xử lý</TableHead>
-                        <TableHead className="font-semibold text-muted-foreground">Ngày tạo</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal text-muted-foreground">Creator</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal text-muted-foreground">Số tiền</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal text-muted-foreground">Tài khoản</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal text-muted-foreground">Trạng thái</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal text-muted-foreground">Xử lý</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal text-muted-foreground">Ngày tạo</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {items.map((payout) => (
                         <TableRow key={payout.id} className="border-b border-border hover:bg-muted/30">
-                          <TableCell className="align-top">
-                            <div className="space-y-0.5">
-                              <p className="font-semibold text-foreground">{payout.instructorName || payout.instructorId}</p>
-                              <p className="text-xs text-muted-foreground">{payout.instructorEmail || payout.instructorId}</p>
+                          <TableCell className="py-3 align-top">
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="max-w-52 break-words text-xs font-semibold text-foreground">{payout.instructorName || payout.instructorId}</p>
+                              <p className="max-w-60 break-all text-xs text-muted-foreground">{payout.instructorEmail || payout.instructorId}</p>
                             </div>
                           </TableCell>
-                          <TableCell className="align-top font-semibold tabular-nums text-foreground">{formatMoney(payout.amount)}</TableCell>
+                          <TableCell className="whitespace-nowrap py-3 align-top text-xs font-semibold tabular-nums text-foreground">{formatMoney(payout.amount)}</TableCell>
                           <TableCell className="align-top font-mono text-xs text-muted-foreground">{payout.bankAccountMasked}</TableCell>
-                          <TableCell className="align-top"><StatusBadge status={payout.status} size="sm" /></TableCell>
-                          <TableCell className="align-top">
+                          <TableCell className="py-3 align-top"><StatusBadge status={payout.status} size="sm" className="whitespace-nowrap text-xs normal-case tracking-normal" /></TableCell>
+                          <TableCell className="py-3 align-top">
                             <div className="flex flex-wrap items-center gap-2">
                               {['PENDING', 'APPROVED'].includes(payout.status) && (
                                 <>
@@ -426,12 +426,12 @@ export default function AdminPayoutsPage() {
                                   </Button>
                                   <Button size="sm" className="gap-1 rounded-xl text-xs font-bold" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'PAID')}>
                                     <CheckCircle2 className="size-3.5" />
-                                    {payout.status === 'APPROVED' ? 'Duyệt hoàn tất' : 'Duyệt'}
+                                    Xác nhận chi trả
                                   </Button>
                                 </>
                               )}
                               {payout.status === 'PENDING' && (
-                                <Button size="sm" variant="destructive" className="gap-1 rounded-xl text-xs font-bold" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'REJECTED')}>
+                                <Button size="sm" variant="destructive" className="gap-1 rounded-xl text-xs font-bold bg-[color-mix(in_srgb,hsl(var(--destructive))_85%,black)] hover:bg-[color-mix(in_srgb,hsl(var(--destructive))_75%,black)]" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'REJECTED')}>
                                   <XCircle className="size-3.5" />
                                   Từ chối
                                 </Button>
@@ -449,8 +449,8 @@ export default function AdminPayoutsPage() {
                 </div>
               )}
 
-              {pagination && pagination.totalPages > 1 && (
-                <div className="mt-6 flex items-center justify-between border-t border-border pt-4">
+              {!loading && pagination && pagination.totalPages > 1 && (
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
                   <p className="text-xs font-semibold text-muted-foreground">
                     Trang {pagination.page} / {pagination.totalPages} ({pagination.total.toLocaleString('vi-VN')} kết quả)
                   </p>
@@ -474,10 +474,11 @@ export default function AdminPayoutsPage() {
         onClose={() => setConfirmDialog((previous) => ({ ...previous, isOpen: false }))}
         onConfirm={submitUpdate}
         title={dialogTitle}
-        message={confirmDialog.nextStatus === 'REJECTED'
-          ? 'Creator sẽ nhận được lý do từ chối và số tiền giữ cho yêu cầu này sẽ được hoàn lại vào số dư.'
-          : `Chỉ duyệt nếu bạn đã chuyển đúng ${formatMoney(confirmDialog.payout?.amount ?? 0)} đến tài khoản đã lưu. Creator sẽ được thông báo khi yêu cầu hoàn tất.`}
+        message={confirmDialog.payout ? `Creator: ${confirmDialog.payout.instructorName || confirmDialog.payout.instructorId} (${confirmDialog.payout.instructorId}). Yêu cầu: ${confirmDialog.payout.id}. Số tiền: ${formatMoney(confirmDialog.payout.amount)}. Tài khoản: ${confirmDialog.payout.bankAccountMasked}. ${confirmDialog.nextStatus === 'REJECTED'
+          ? `Lý do: ${rejectReason.trim()}. Creator sẽ nhận được lý do từ chối và số tiền giữ cho yêu cầu này được hoàn lại vào số dư.`
+          : `Chỉ duyệt nếu bạn đã chuyển đúng ${formatMoney(confirmDialog.payout.amount)} đến tài khoản đã lưu. Thao tác này xác nhận hoàn tất; Creator sẽ được thông báo.`}` : ''}
         variant={confirmDialog.nextStatus === 'REJECTED' ? 'danger' : 'default'}
+        confirmButtonClassName={confirmDialog.nextStatus === 'REJECTED' ? 'bg-[color-mix(in_srgb,hsl(var(--destructive))_85%,black)] hover:bg-[color-mix(in_srgb,hsl(var(--destructive))_75%,black)]' : undefined}
         confirmLabel={confirmDialog.nextStatus === 'REJECTED' ? 'Từ chối' : 'Duyệt và hoàn tất'}
         loading={actionLoading}
       />
@@ -493,9 +494,9 @@ export default function AdminPayoutsPage() {
             </DialogHeader>
             <div className="grid gap-3 rounded-xl border border-border/70 bg-muted/30 p-4 text-sm sm:grid-cols-2">
               <p><span className="text-muted-foreground">Số tiền:</span> <strong>{formatMoney(bankDetails.amount)}</strong></p>
-              <p><span className="text-muted-foreground">Ngân hàng:</span> <strong>{bankDetails.bankName}</strong></p>
-              <p><span className="text-muted-foreground">Số tài khoản:</span> <strong className="font-mono">{bankDetails.bankAccount}</strong></p>
-              <p><span className="text-muted-foreground">Chủ tài khoản:</span> <strong>{bankDetails.accountHolder}</strong></p>
+              <p><span className="text-muted-foreground">Ngân hàng:</span> <strong className="break-words">{bankDetails.bankName}</strong></p>
+              <p><span className="text-muted-foreground">Số tài khoản:</span> <strong className="break-all font-mono">{bankDetails.bankAccount}</strong></p>
+              <p><span className="text-muted-foreground">Chủ tài khoản:</span> <strong className="break-words">{bankDetails.accountHolder}</strong></p>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setBankDetails(null)}>Đóng</Button>

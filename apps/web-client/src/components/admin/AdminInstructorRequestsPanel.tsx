@@ -13,26 +13,16 @@ import {
   type ProfessionalEvidenceKind,
 } from '@/app/actions/instructor';
 import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
-import { AdminTimeSeriesChart } from '@/components/admin/AdminTimeSeriesChart';
+import { AdminCreatorProfileOverview } from '@/components/admin/admin-creator-profile-overview';
+import { AdminCreatorProfileList } from '@/components/admin/admin-creator-profile-list';
 import { Button } from '@/components/ui/button';
-import { PageHeader } from '@/components/ui/page-header';
-import { MetricCard } from '@/components/ui/metric-card';
 import { StatusBadge } from '@/components/ui/status-badge';
-import { EmptyState, LoadingState } from '@/components/ui/empty-state';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { LoadingState } from '@/components/ui/empty-state';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusMessage } from '@/components/ui/status-message';
-import { Pagination } from '@/components/ui/pagination';
 import { toast } from '@/components/ui/toast';
-import { ArrowLeft, CheckCircle, CheckCircle2, ChevronLeft, ChevronRight, Clock, Eye, FileText, UserCheck, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle, XCircle } from 'lucide-react';
 import { DEFAULT_ADMIN_TIME_ZONE, getDefaultAdminTimeFilter, resolveAdminTimeRange, type AdminTimeFilterValue } from '@/lib/admin-time';
 
 type AdminInstructorRequestsPanelProps = {
@@ -53,9 +43,9 @@ function normalizeStatus(status?: string | null) {
 function Field({ label, value }: { label: string; value?: string | number | null }) {
   if (value === undefined || value === null || value === '') return null;
   return (
-    <div className="space-y-1">
+    <div className="min-w-0 space-y-1">
       <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{label}</p>
-      <p className="whitespace-pre-wrap rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-xs text-foreground leading-relaxed shadow-xs">{value}</p>
+      <p className="whitespace-pre-wrap break-words rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-xs text-foreground leading-relaxed shadow-xs">{value}</p>
     </div>
   );
 }
@@ -94,7 +84,7 @@ function EvidenceFileField({ label, mediaId }: { label: string; mediaId?: string
     <div className="space-y-1">
       <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{label}</p>
       <div className="rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-xs leading-relaxed shadow-xs">
-        <p className="text-muted-foreground">Tệp riêng tư được lưu trong Media Service. Chỉ Creator sở hữu hồ sơ và Admin đã đăng nhập mới xem được.</p>
+        <p className="text-muted-foreground">Tệp được lưu riêng tư. Chỉ người sở hữu hồ sơ và Admin đã đăng nhập mới xem được.</p>
         <a
           href={`/api/media/${encodeURIComponent(mediaId)}/content`}
           target="_blank"
@@ -139,6 +129,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
   const [localTimeFilter, setLocalTimeFilter] = useState(getDefaultAdminTimeFilter);
   const appliedTimeFilter = timeFilter ?? localTimeFilter;
   const [stats, setStats] = useState<CreatorApplicationAnalyticsDto | null>(null);
+  const [statsError, setStatsError] = useState('');
   const range = useMemo(
     () => resolveAdminTimeRange(appliedTimeFilter),
     [appliedTimeFilter],
@@ -156,6 +147,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
     const version = ++listVersion.current;
     setLoadingList(true);
     setError('');
+    setStatsError('');
     try {
       const [statsRes, listRes] = await Promise.all([
         getInstructorRequestStatsAction(range),
@@ -164,17 +156,14 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
 
       if (version !== listVersion.current) return;
       if (!statsRes.success || !statsRes.stats) {
-        setError('Không tải được thống kê hồ sơ Creator. Hãy thử tải lại.');
+        setStatsError('Không tải được thống kê hồ sơ Creator. Hãy thử tải lại.');
         setStats(null);
       } else {
         setStats(statsRes.stats);
       }
 
       if (!listRes.success) {
-        setError((prev) => {
-          const listError = 'Không tải được danh sách hồ sơ Creator. Hãy thử tải lại.';
-          return prev ? `${prev} ${listError}` : listError;
-        });
+        setError('Không tải được danh sách hồ sơ Creator. Hãy thử tải lại.');
         setRequests([]);
         setListTotal(0);
         setListTotalPages(1);
@@ -186,6 +175,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
     } catch {
       if (version !== listVersion.current) return;
       setError('Chưa thể tải hồ sơ Creator. Hãy thử lại sau.');
+      setStatsError('Chưa thể tải thống kê hồ sơ Creator. Hãy thử lại sau.');
       setRequests([]);
       setListTotal(0);
       setListTotalPages(1);
@@ -247,19 +237,6 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
       && detail.email.trim().toLowerCase() !== detail.applicantEmail.trim().toLowerCase(),
   );
   const canApprove = canReview && (!isLearnerApplicant || hasAlternateLearnerEmail);
-
-  const chartData = useMemo(() => {
-    const statusCounts = new Map<string, Record<string, number>>();
-    for (const bucket of stats?.series ?? []) {
-      const values = statusCounts.get(bucket.bucketKey) ?? { pending: 0, approved: 0, rejected: 0 };
-      if (bucket.status in values) values[bucket.status] += bucket.count;
-      statusCounts.set(bucket.bucketKey, values);
-    }
-    return range.buckets.map((bucket) => ({
-      bucketKey: bucket.key,
-      values: statusCounts.get(bucket.key) ?? { pending: 0, approved: 0, rejected: 0 },
-    }));
-  }, [range.buckets, stats?.series]);
 
   const handleApprove = async () => {
     if (!requestId || !detail || !canApprove) return false;
@@ -335,7 +312,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
 
   if (requestId) {
     return (
-      <div className="space-y-8">
+      <div className="min-w-0 space-y-5">
         <Button type="button" variant="ghost" className="w-fit gap-2 rounded-xl text-xs font-semibold text-muted-foreground hover:text-foreground" onClick={onBackToList}>
           <ArrowLeft className="size-4" />
           Quay lại danh sách đơn
@@ -357,7 +334,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <h2 className="text-xl font-bold tracking-tight text-foreground md:text-2xl">{detail.fullName}</h2>
-                <p className="mt-1 text-xs text-muted-foreground">
+                <p className="mt-1 break-all text-xs text-muted-foreground">
                   Mã đơn: <span className="font-mono text-foreground font-semibold">{detail.id}</span> · User ID:{' '}
                   <span className="font-mono text-foreground font-semibold">{detail.userId}</span>
                 </p>
@@ -375,6 +352,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                     <textarea
                       id="reject-reason"
                       rows={3}
+                      disabled={actionLoading}
                       value={rejectReason}
                       onChange={(event) => setRejectReason(event.target.value)}
                       placeholder="Nhập lý do để Creator bổ sung hồ sơ..."
@@ -387,7 +365,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                       <CheckCircle className="size-3.5" />
                       Duyệt
                     </Button>
-                    <Button type="button" variant="destructive" disabled={actionLoading} className="gap-1.5 rounded-xl font-bold text-xs shadow-xs" onClick={openRejectConfirm}>
+                    <Button type="button" variant="destructive" disabled={actionLoading} className="gap-1.5 rounded-xl font-bold text-xs shadow-xs bg-[color-mix(in_srgb,hsl(var(--destructive))_85%,black)] hover:bg-[color-mix(in_srgb,hsl(var(--destructive))_75%,black)]" onClick={openRejectConfirm}>
                       <XCircle className="size-3.5" />
                       Từ chối
                     </Button>
@@ -396,7 +374,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
               )}
             </div>
 
-            <Card className="glass-panel rounded-2xl border-white/70">
+            <Card className="min-w-0 rounded-2xl border-white/80 bg-card/85 shadow-sm">
               <CardHeader className="border-b border-white/50 pb-4">
               <CardTitle className="text-base font-bold text-foreground">{detail.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật hồ sơ Creator' : 'Hồ sơ Creator'}</CardTitle>
                 <CardDescription className="text-xs text-muted-foreground">
@@ -448,6 +426,9 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                 ? detail.requestType === 'EVIDENCE_UPDATE' ? 'Từ chối cập nhật hồ sơ' : 'Từ chối hồ sơ Creator'
                 : detail.requestType === 'EVIDENCE_UPDATE' ? 'Duyệt cập nhật hồ sơ' : 'Duyệt hồ sơ Creator'}
               message={
+                `${detail.fullName} (${detail.email}). `
+                + (confirmDialog.mode === 'reject' ? `Lý do từ chối: ${rejectReason.trim()}. ` : '')
+                + (
                 confirmDialog.mode === 'reject'
                   ? detail.requestType === 'EVIDENCE_UPDATE'
                     ? 'Bạn có chắc muốn từ chối yêu cầu cập nhật này? Lý do sẽ được gửi cho Creator; quyền publish đã có vẫn được giữ.'
@@ -457,8 +438,10 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                     : isLearnerApplicant
                       ? `Duyệt sẽ hoàn tất xét hồ sơ một lần, cho phép ${detail.email} tạo tài khoản và gửi lời mời Creator riêng. Tài khoản Learner cùng lịch sử học của ${detail.fullName} không thay đổi.`
                     : 'Duyệt hồ sơ này sẽ cấp quyền publish nội dung cho Creator. Tài khoản vẫn giữ loại Creator; nội dung vẫn cần đáp ứng policy riêng.'
+                )
               }
               variant={confirmDialog.mode === 'reject' ? 'danger' : 'default'}
+              confirmButtonClassName={confirmDialog.mode === 'reject' ? 'bg-[color-mix(in_srgb,hsl(var(--destructive))_85%,black)] hover:bg-[color-mix(in_srgb,hsl(var(--destructive))_75%,black)]' : undefined}
               confirmLabel={confirmDialog.mode === 'reject' ? 'Từ chối' : detail.requestType === 'EVIDENCE_UPDATE' ? 'Duyệt cập nhật' : 'Duyệt hồ sơ'}
               loading={actionLoading}
             />
@@ -469,136 +452,20 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
   }
 
   return (
-    <div className="space-y-8">
-      <PageHeader
-        eyebrow="Người dùng"
-        title="Quản lý đơn đăng ký Creator"
-        description="Xem hồ sơ và quyết định một lần. Với Learner, email Creator được cho phép đăng ký và nhận lời mời riêng; tài khoản cùng lịch sử học hiện tại được giữ nguyên. Lọc theo ngày gửi; thống kê dùng trạng thái hiện tại."
-        variant="workspace"
-      />
-
-      <AdminTimeFilter
+    <div className="min-w-0 space-y-5">
+      <AdminTimeFilter compact
         value={appliedTimeFilter}
         onApply={(value) => { setListPage(1); (onApplyTimeFilter ?? setLocalTimeFilter)(value); }}
         onReset={() => { setListPage(1); if (onResetTimeFilter) onResetTimeFilter(); else setLocalTimeFilter(getDefaultAdminTimeFilter()); }}
         disabled={loadingList}
       />
-
-      {error && <StatusMessage type="error" message={error} />}
-
-      {loadingList ? (
-        <LoadingState title="Đang tải dữ liệu đơn đăng ký Creator..." />
-      ) : error ? (
-        <Card className="glass-panel rounded-2xl border-white/70">
-          <CardContent className="py-12 text-center">
-            <p className="text-sm font-bold text-destructive">Không thể tải danh sách đơn</p>
-            <p className="mt-1 text-xs text-muted-foreground">Vui lòng thử lại sau.</p>
-            <Button className="mt-4 rounded-xl font-bold shadow-xs text-xs" onClick={() => void loadList()}>Thử tải lại</Button>
-          </CardContent>
-        </Card>
-      ) : (
-        <>
-          {stats && (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <MetricCard label="Tổng hồ sơ" value={stats.total} hint="Trong khoảng thời gian đã chọn" icon={<FileText className="size-5" />} tone="default" />
-              <MetricCard label="Chờ xem xét" value={stats.pending} hint="Cần thẩm định" icon={<Clock className="size-5" />} tone="warning" />
-              <MetricCard label="Đã duyệt" value={stats.approved} hint="Hồ sơ hoặc cập nhật đã xử lý" icon={<CheckCircle2 className="size-5" />} tone="success" />
-              <MetricCard label="Đã từ chối" value={stats.rejected} hint="Không đủ điều kiện" icon={<XCircle className="size-5" />} tone={stats.rejected > 0 ? 'danger' : 'default'} />
-            </div>
-          )}
-
-          {stats && (
-            <AdminTimeSeriesChart
-              title="Hồ sơ gửi theo thời gian"
-              buckets={range.buckets}
-              series={[
-                { key: 'pending', label: 'Chờ xem xét', colorToken: 'warning' },
-                { key: 'approved', label: 'Đã duyệt', colorToken: 'success' },
-                { key: 'rejected', label: 'Đã từ chối', colorToken: 'destructive' },
-              ]}
-              data={chartData}
-              kind="stacked-bar"
-            />
-          )}
-
-          <Card className="glass-panel rounded-2xl border-white/70">
-            <CardHeader className="border-b border-white/50 pb-4">
-              <CardTitle className="text-base font-bold text-foreground">Danh sách hồ sơ</CardTitle>
-              <CardDescription className="text-xs text-muted-foreground">Sắp xếp theo thời gian gửi mới nhất.</CardDescription>
-            </CardHeader>
-            <CardContent className="pt-5">
-              {requests.length === 0 ? (
-                <EmptyState
-                  icon={UserCheck}
-                  title="Chưa có hồ sơ trong khoảng thời gian này"
-                  description="Hãy chọn khoảng thời gian khác để xem hồ sơ Creator đã gửi."
-                />
-              ) : (
-                <div className="overflow-x-auto rounded-xl border border-white/70">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="border-b border-white/50 hover:bg-transparent">
-                        <TableHead className="font-bold text-muted-foreground">Họ tên</TableHead>
-                        <TableHead className="font-bold text-muted-foreground">Loại hồ sơ</TableHead>
-                        <TableHead className="font-bold text-muted-foreground">Email</TableHead>
-                        <TableHead className="font-bold text-muted-foreground">Chuyên môn</TableHead>
-                        <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
-                        <TableHead className="font-bold text-muted-foreground">Gửi lúc</TableHead>
-                        <TableHead className="font-bold text-muted-foreground text-right">Thao tác</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {requests.map((request) => (
-                        <TableRow key={request.id} className="border-b border-white/40 hover:bg-white/50">
-                          <TableCell className="font-bold text-foreground">{request.fullName}</TableCell>
-                          <TableCell className="text-xs font-medium text-foreground">{request.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật bằng chứng' : 'Đăng ký'}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground">{request.email}</TableCell>
-                          <TableCell className="text-xs font-medium text-foreground">{request.expertise}</TableCell>
-                          <TableCell><StatusBadge status={request.status} size="sm" /></TableCell>
-                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{new Date(request.createdAt).toLocaleString('vi-VN', { timeZone: DEFAULT_ADMIN_TIME_ZONE })}</TableCell>
-                          <TableCell className="text-right">
-                            <Button type="button" size="sm" variant="outline" className="rounded-xl text-xs font-semibold bg-white/70 shadow-xs gap-1" onClick={() => onOpenDetail(request.id)}>
-                              <Eye className="size-3.5" />
-                              Chi tiết
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-              {requests.length > 0 && (
-                <div className="flex flex-col gap-3 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
-                  <p aria-live="polite" className="text-sm tabular-nums text-muted-foreground">
-                    <span className="hidden sm:inline">Hiển thị {(listPage - 1) * PROFILE_PAGE_SIZE + 1}–{Math.min(listPage * PROFILE_PAGE_SIZE, listTotal)} trong </span>
-                    {listTotal.toLocaleString('vi-VN')} hồ sơ
-                  </p>
-                  {listTotalPages > 1 && (
-                    <>
-                      <div className="flex items-center gap-2 sm:hidden" aria-label="Phân trang hồ sơ Creator">
-                        <Button type="button" size="icon" variant="outline" aria-label="Trang trước" disabled={listPage <= 1 || loadingList} onClick={() => setListPage((page) => Math.max(1, page - 1))} className="size-11">
-                          <ChevronLeft className="size-4" aria-hidden="true" />
-                        </Button>
-                        <span className="text-sm tabular-nums text-muted-foreground">Trang {listPage} / {listTotalPages}</span>
-                        <Button type="button" size="icon" variant="outline" aria-label="Trang sau" disabled={listPage >= listTotalPages || loadingList} onClick={() => setListPage((page) => Math.min(listTotalPages, page + 1))} className="size-11">
-                          <ChevronRight className="size-4" aria-hidden="true" />
-                        </Button>
-                      </div>
-                      <Pagination
-                        page={listPage}
-                        totalPages={listTotalPages}
-                        onPageChange={setListPage}
-                        className="hidden shrink-0 pt-0 sm:flex"
-                      />
-                    </>
-                  )}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </>
-      )}
+      <p className="text-xs leading-relaxed text-muted-foreground">Hồ sơ chuyên môn và email đăng ký được xét duyệt một lần. Với Learner, tài khoản và lịch sử học hiện tại được giữ nguyên.</p>
+      <AdminCreatorProfileOverview stats={stats} range={range} loading={loadingList} error={statsError} onRetry={() => void loadList()} />
+      <AdminCreatorProfileList
+        requests={requests} total={listTotal} totalPages={listTotalPages} page={listPage} limit={PROFILE_PAGE_SIZE}
+        loading={loadingList} error={error} onRetry={() => void loadList()}
+        onPage={(page) => { setLoadingList(true); setListPage(page); }} onDetail={onOpenDetail}
+      />
     </div>
   );
 }

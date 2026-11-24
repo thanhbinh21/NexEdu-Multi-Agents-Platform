@@ -1,8 +1,9 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { AdminTimeBucket } from '@/lib/admin-time';
+import { monotoneChartPath } from '@/lib/monotone-chart-path';
 
 export type AdminTimeChartKind = 'line' | 'bar' | 'stacked-bar';
 export type AdminTimeSeriesColorToken = 'primary' | 'success' | 'warning' | 'info' | 'destructive';
@@ -24,7 +25,10 @@ export interface AdminTimeSeriesChartProps {
   series: readonly AdminTimeSeries[];
   data: readonly AdminTimeSeriesDataPoint[];
   kind?: AdminTimeChartKind;
+  presentation?: 'line' | 'area';
+  description?: string;
   valueFormatter?: (value: number) => string;
+  axisValueFormatter?: (value: number) => string;
 }
 
 const CHART_COLORS: Record<AdminTimeSeriesColorToken, { value: string; swatchClass: string }> = {
@@ -73,13 +77,35 @@ export function AdminTimeSeriesChart({
   series,
   data,
   kind = 'line',
+  presentation = 'line',
+  description,
   valueFormatter = defaultValueFormatter,
+  axisValueFormatter = valueFormatter,
 }: AdminTimeSeriesChartProps) {
   const titleId = useId();
+  const gradientId = `${titleId.replace(/:/g, '')}-gradient`;
+  const plotRef = useRef<HTMLDivElement>(null);
+  const [measuredWidth, setMeasuredWidth] = useState(WIDTH);
+  const area = presentation === 'area' && kind === 'line';
+  const hasPlot = buckets.length > 0 && series.length > 0;
+  useEffect(() => {
+    const element = plotRef.current;
+    if (!area || !hasPlot || !element) return;
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const update = () => setMeasuredWidth(desktop.matches ? Math.max(240, element.clientWidth) : 640);
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    desktop.addEventListener('change', update);
+    return () => { observer.disconnect(); desktop.removeEventListener('change', update); };
+  }, [area, hasPlot]);
+  const width = area ? measuredWidth : WIDTH;
   const [activePoint, setActivePoint] = useState('');
-  const plotWidth = WIDTH - MARGIN.left - MARGIN.right;
+  const axisLabelWidth = area ? Math.max(70, ...buckets.map((bucket) => bucket.label.length * 7 + 12)) : 70;
+  const longAxisLabels = area && axisLabelWidth > 70;
+  const leftMargin = longAxisLabels ? Math.max(MARGIN.left, axisLabelWidth / 2) : MARGIN.left;
+  const rightMargin = longAxisLabels ? Math.max(MARGIN.right, axisLabelWidth / 2) : MARGIN.right;
+  const plotWidth = width - leftMargin - rightMargin;
   const plotHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
-  const plotBottom = MARGIN.top + plotHeight;
   const bucketWidth = buckets.length > 0 ? plotWidth / buckets.length : plotWidth;
   const dataByKey = new Map(data.map((point) => [point.bucketKey, point.values]));
 
@@ -106,11 +132,22 @@ export function AdminTimeSeriesChart({
   if (yMax <= highestValue) yMax += tickStep;
   const yForValue = (value: number) => MARGIN.top + ((yMax - value) / (yMax - yMin)) * plotHeight;
   const zeroY = yForValue(0);
-  const xForIndex = (index: number) => MARGIN.left + index * bucketWidth + bucketWidth / 2;
-  const labelStep = Math.max(1, Math.ceil(buckets.length / 7));
+  const xForIndex = (index: number) => area && buckets.length > 1
+    ? leftMargin + index * plotWidth / (buckets.length - 1)
+    : leftMargin + index * bucketWidth + bucketWidth / 2;
+  const labelCount = area ? Math.max(2, Math.floor(plotWidth / axisLabelWidth)) : 7;
+  const labelStep = Math.max(1, Math.ceil(buckets.length / labelCount));
   const visibleLabelIndexes = new Set<number>();
   for (let index = 0; index < buckets.length; index += labelStep) visibleLabelIndexes.add(index);
+  if (longAxisLabels) {
+    const previousLabel = [...visibleLabelIndexes].at(-1);
+    const lastIndex = buckets.length - 1;
+    if (previousLabel !== undefined && previousLabel !== lastIndex && xForIndex(lastIndex) - xForIndex(previousLabel) < axisLabelWidth) {
+      visibleLabelIndexes.delete(previousLabel);
+    }
+  }
   if (buckets.length > 0) visibleLabelIndexes.add(buckets.length - 1);
+  const areaPaths = area ? series.map((item) => monotoneChartPath(rows.map((row, index) => ({ x: xForIndex(index), y: yForValue(row.values[item.key]) })))) : [];
 
   function pointLabel(bucketIndex: number, item: AdminTimeSeries): string {
     const row = rows[bucketIndex];
@@ -119,10 +156,13 @@ export function AdminTimeSeriesChart({
 
   return (
     <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">{title}</CardTitle>
+      <CardHeader className={area ? 'gap-3 pb-5 sm:flex-row sm:items-start sm:justify-between sm:space-y-0' : 'pb-3'}>
+        <div className="min-w-0">
+          <CardTitle className={area ? 'text-sm font-bold' : 'text-base'}>{title}</CardTitle>
+          {description && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>}
+        </div>
         {series.length > 0 && (
-          <ul className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-muted-foreground" aria-label="Chú giải">
+          <ul className={area ? 'flex shrink-0 flex-wrap gap-x-3 gap-y-2 text-xs text-muted-foreground sm:max-w-[55%] sm:justify-end' : 'flex flex-wrap gap-x-4 gap-y-2 text-sm text-muted-foreground'} aria-label="Chú giải">
             {series.map((item, index) => (
               <li key={item.key} className="flex items-center gap-2">
                 <span aria-hidden="true" style={{ opacity: seriesOpacity(index, series) }} className={`size-2.5 rounded-full ${CHART_COLORS[item.colorToken].swatchClass}`} />
@@ -137,31 +177,36 @@ export function AdminTimeSeriesChart({
           <p className="py-12 text-center text-sm text-muted-foreground">Chưa có số liệu cho khoảng thời gian này.</p>
         ) : (
           <>
-            <div className="overflow-x-auto" role="group" aria-label={`Biểu đồ ${title}`}>
+            <div ref={plotRef} className="overflow-x-auto" role="group" aria-label={`Biểu đồ ${title}`}>
               <svg
-                className="h-[260px] w-full min-w-[640px]"
-                viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+                className={area ? 'h-[300px] max-w-none' : 'h-[260px] w-full min-w-[640px]'}
+                style={area ? { width } : undefined}
+                viewBox={`0 0 ${width} ${HEIGHT}`}
                 role="img"
                 aria-labelledby={titleId}
               >
                 <title id={titleId}>{title}</title>
+                {area && <>
+                  <defs>{series.map((item, index) => <linearGradient key={item.key} id={`${gradientId}-${index}`} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={CHART_COLORS[item.colorToken].value} stopOpacity="0.24" /><stop offset="100%" stopColor={CHART_COLORS[item.colorToken].value} stopOpacity="0" /></linearGradient>)}</defs>
+                  {series.map((item, index) => <path key={item.key} d={`${areaPaths[index]} L ${xForIndex(rows.length - 1)} ${zeroY} L ${xForIndex(0)} ${zeroY} Z`} fill={`url(#${gradientId}-${index})`} aria-hidden="true" />)}
+                </>}
 
                 {Array.from({ length: Math.round((yMax - yMin) / tickStep) + 1 }, (_, index) => {
                   const value = yMax - tickStep * index;
                   const y = yForValue(value);
                   return (
                     <g key={`grid-${index}`}>
-                      <line x1={MARGIN.left} x2={WIDTH - MARGIN.right} y1={y} y2={y} stroke="hsl(var(--border))" strokeWidth="1" />
-                      <text x={MARGIN.left - 8} y={y + 4} textAnchor="end" className="fill-muted-foreground text-[11px]">
-                        {valueFormatter(value)}
+                      <line x1={leftMargin} x2={width - rightMargin} y1={y} y2={y} stroke="hsl(var(--border))" strokeWidth="1" />
+                      <text x={leftMargin - 8} y={y + 4} textAnchor="end" className="fill-muted-foreground text-[11px]">
+                      {axisValueFormatter(value)}
                       </text>
                     </g>
                   );
                 })}
 
                 <line
-                  x1={MARGIN.left}
-                  x2={WIDTH - MARGIN.right}
+                  x1={leftMargin}
+                  x2={width - rightMargin}
                   y1={zeroY}
                   y2={zeroY}
                   stroke="hsl(var(--border-strong, var(--border)))"
@@ -171,7 +216,7 @@ export function AdminTimeSeriesChart({
                 {kind === 'line' && series.map((item, seriesIndex) => {
                   const color = CHART_COLORS[item.colorToken].value;
                   const opacity = seriesOpacity(seriesIndex, series);
-                  const path = rows.map((row, index) => {
+                  const path = area ? areaPaths[seriesIndex] : rows.map((row, index) => {
                     const command = index === 0 ? 'M' : 'L';
                     return `${command} ${xForIndex(index)} ${yForValue(row.values[item.key])}`;
                   }).join(' ');
@@ -188,7 +233,7 @@ export function AdminTimeSeriesChart({
                             r="3.5"
                             fill={color}
                             fillOpacity={opacity}
-                            stroke="hsl(var(--background))"
+                            stroke={area ? 'hsl(var(--card))' : 'hsl(var(--background))'}
                             strokeWidth="2"
                             tabIndex={0}
                             aria-label={label}

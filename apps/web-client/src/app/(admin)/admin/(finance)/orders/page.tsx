@@ -17,7 +17,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
-import { MetricCard } from '@/components/ui/metric-card';
+import { AdminFinanceMetric } from '@/components/admin/admin-finance-widgets';
+import { scheduleTask } from '@/lib/schedule-task';
 import { PageHeader, SectionHeader } from '@/components/ui/page-header';
 import { StatusBadge } from '@/components/ui/status-badge';
 import {
@@ -55,8 +56,8 @@ const ORDER_STATUS_SERIES: AdminTimeSeries[] = [
   { key: 'refunded', label: 'Hoàn tiền', colorToken: 'primary' },
 ];
 
-function formatVnd(value: number) {
-  return `${value.toLocaleString('vi-VN')} đ`;
+function formatMoney(value: number, currency = 'VND') {
+  return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 20 })} ${currency === 'VND' ? 'đ' : currency}`;
 }
 
 function formatDate(iso: string) {
@@ -140,8 +141,8 @@ export default function AdminOrdersPage() {
       }
     }
 
-    void loadOrders();
-    return () => { active = false; };
+    const cancel = scheduleTask(() => void loadOrders());
+    return () => { active = false; cancel(); };
   }, [page, retryCount, search, statusFilter, timeRange.from, timeRange.interval, timeRange.to]);
 
   const updateFilter = (value: AdminTimeFilterValue) => {
@@ -175,23 +176,22 @@ export default function AdminOrdersPage() {
   const totalPages = Math.max(1, pagination.totalPages);
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
       <PageHeader
-        eyebrow="Tài chính"
         title="Quản lý đơn thanh toán"
         description="Theo dõi đơn thanh toán theo ngày tạo và trạng thái hiện tại."
         variant="workspace"
-        className="py-2 md:py-3"
+        className="py-2 md:py-2 [&_h1]:text-2xl [&_p]:text-sm"
       />
 
-      <AdminTimeFilter
+      <AdminTimeFilter compact
         value={filter}
         onApply={updateFilter}
         onReset={() => updateFilter(getDefaultAdminTimeFilter())}
         disabled={loading}
       />
 
-      <section aria-label="Lọc đơn hàng" className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <section aria-label="Lọc đơn hàng" className="flex min-w-0 flex-col gap-4 rounded-2xl border border-white/80 bg-card/85 p-5 shadow-sm 2xl:flex-row 2xl:items-center 2xl:justify-between">
         <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc theo trạng thái">
           {STATUS_FILTERS.map((item) => (
             <button
@@ -208,13 +208,13 @@ export default function AdminOrdersPage() {
             </button>
           ))}
         </div>
-        <form onSubmit={handleSearch} className="flex w-full gap-2 sm:w-auto">
+        <form onSubmit={handleSearch} className="flex w-full min-w-0 flex-wrap gap-2 sm:w-auto">
           <Input
             aria-label="Tìm theo mã người mua"
             placeholder="Tìm theo mã người mua..."
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
-            className="h-10 min-w-0 rounded-xl text-sm sm:w-56"
+            className="h-10 min-w-0 flex-1 rounded-xl bg-muted/40 text-sm sm:w-64"
           />
           <Button type="submit" size="sm" variant="outline" className="h-10 gap-1.5 rounded-xl" disabled={loading}>
             <Search className="size-4" />
@@ -244,44 +244,39 @@ export default function AdminOrdersPage() {
       ) : (
         <>
           <section aria-label="Tóm tắt đơn hàng" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-            <MetricCard
+            <AdminFinanceMetric
               label="Tổng đơn"
-              value={(summary?.totalOrders ?? 0).toLocaleString('vi-VN')}
+              value={summary?.totalOrders}
               hint="Khớp bộ lọc hiện tại"
               icon={<ShoppingCart className="size-5" />}
-              tone="default"
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Tổng giá trị đơn"
-              value={formatVnd(summary?.totalAmount ?? 0)}
+              value={summary ? formatMoney(summary.totalAmount) : undefined}
               hint="Không đồng nghĩa doanh thu đã thu"
               icon={<CircleDollarSign className="size-5" />}
-              tone="primary"
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Hoàn tất"
-              value={(statusCounts?.COMPLETED ?? 0).toLocaleString('vi-VN')}
+              value={statusCounts?.COMPLETED}
               hint="Trạng thái đơn hiện tại"
               icon={<BadgeCheck className="size-5" />}
-              tone="success"
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Chờ thanh toán"
-              value={(statusCounts?.PENDING ?? 0).toLocaleString('vi-VN')}
+              value={statusCounts?.PENDING}
               hint="Trạng thái đơn hiện tại"
               icon={<Clock3 className="size-5" />}
-              tone="warning"
               loading={loading}
             />
-            <MetricCard
+            <AdminFinanceMetric
               label="Đã hoàn tiền"
-              value={(statusCounts?.REFUNDED ?? 0).toLocaleString('vi-VN')}
+              value={statusCounts?.REFUNDED}
               hint="Trạng thái đơn hiện tại"
               icon={<RefreshCw className="size-5" />}
-              tone="info"
               loading={loading}
             />
           </section>
@@ -289,30 +284,34 @@ export default function AdminOrdersPage() {
           <section aria-labelledby="orders-status-heading" className="space-y-3">
             <SectionHeader
               id="orders-status-heading"
-              title="Diễn biến trạng thái đơn"
-              description="Số đơn theo ngày tạo, áp dụng cùng bộ lọc thời gian, trạng thái và mã người mua."
+              title="Đơn được tạo theo thời gian"
+              description="Theo ngày tạo và trạng thái hiện tại, cùng bộ lọc với danh sách; không phải số chuyển trạng thái trong ngày."
               className="pb-0"
             />
             {loading ? (
               <LoadingState title="Đang tổng hợp trạng thái đơn hàng..." />
             ) : (
+              <div className="[&>div]:rounded-2xl [&>div]:border-white/80 [&>div]:bg-card/85 [&>div]:shadow-sm">
               <AdminTimeSeriesChart
                 title="Đơn hàng theo trạng thái"
                 buckets={summary?.totalOrders ? timeRange.buckets : []}
                 series={ORDER_STATUS_SERIES}
                 data={chartData}
-                kind="stacked-bar"
-                valueFormatter={(value) => Math.round(value).toLocaleString('vi-VN')}
+                kind="line"
+                presentation="area"
+                valueFormatter={(value) => value.toLocaleString('vi-VN', { maximumFractionDigits: 20 })}
               />
+              <p className="mt-2 text-xs text-muted-foreground md:hidden">Cuộn ngang để xem đầy đủ biểu đồ.</p>
+              </div>
             )}
           </section>
 
-          <Card>
-            <CardHeader className="border-b border-border pb-4">
+          <Card className="min-w-0 rounded-2xl border-white/80 bg-card/85 shadow-sm">
+            <CardHeader className="border-b border-border/60 p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <CardTitle className="text-base font-semibold text-foreground">Danh sách đơn hàng</CardTitle>
-                  <p className="mt-1 text-sm text-muted-foreground">Tối đa 20 đơn mỗi trang, sắp xếp theo thời điểm tạo mới nhất.</p>
+                  <CardTitle className="text-sm font-bold text-foreground">Danh sách đơn hàng</CardTitle>
+                  <p className="mt-1 text-xs text-muted-foreground">Tối đa 20 đơn mỗi trang, sắp xếp theo thời điểm tạo mới nhất.</p>
                 </div>
                 <Button size="sm" variant="outline" className="h-9 gap-1.5 rounded-xl" onClick={() => setRetryCount((count) => count + 1)} disabled={loading}>
                   <RotateCcw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
@@ -320,7 +319,7 @@ export default function AdminOrdersPage() {
                 </Button>
               </div>
             </CardHeader>
-            <CardContent className="pt-5">
+            <CardContent className="min-w-0 p-5">
               {loading ? (
                 <LoadingState title="Đang tải danh sách đơn hàng..." />
               ) : orders.length === 0 ? (
@@ -331,43 +330,38 @@ export default function AdminOrdersPage() {
                   compact
                 />
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-border">
-                  <Table>
+                <div className="min-w-0 [&>div]:rounded-xl [&>div]:border-border/70 [&>div]:bg-transparent [&>div]:shadow-none [&>div]:backdrop-blur-none">
+                  <Table className="min-w-[820px]" aria-label="Đơn hàng theo bộ lọc hiện tại">
                     <TableHeader>
                       <TableRow>
-                        <TableHead className="font-semibold">Mã đơn</TableHead>
-                        <TableHead className="font-semibold">Nội dung mua</TableHead>
-                        <TableHead className="font-semibold">Số tiền</TableHead>
-                        <TableHead className="font-semibold">Trạng thái</TableHead>
-                        <TableHead className="font-semibold">Ngày tạo</TableHead>
-                        <TableHead className="text-right font-semibold">Chi tiết</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal">Mã đơn</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal">Nội dung mua</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal">Số tiền</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal">Trạng thái</TableHead>
+                        <TableHead className="text-xs font-semibold normal-case tracking-normal">Ngày tạo</TableHead>
+                        <TableHead className="text-right text-xs font-semibold normal-case tracking-normal">Chi tiết</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {orders.map((order) => (
                         <TableRow key={order.id}>
-                          <TableCell className="font-mono text-xs">
+                          <TableCell className="py-3 font-mono text-xs">
                             <p className="font-semibold text-foreground">{order.id.slice(0, 8)}…</p>
-                            <p className="text-[11px] text-muted-foreground">Mã thanh toán: {order.paymentCode}</p>
+                            <p className="text-xs text-muted-foreground">Mã thanh toán: {order.paymentCode}</p>
                           </TableCell>
-                          <TableCell className="max-w-64 truncate">
+                          <TableCell className="max-w-64 break-words py-3">
                             <p className="text-xs font-semibold text-foreground">{getOrderTitle(order)}</p>
-                            <p className="font-mono text-[11px] text-muted-foreground">Mã người mua: {order.userId.slice(0, 8)}…</p>
+                            <p className="break-all font-mono text-xs text-muted-foreground">Mã người mua: {order.userId.slice(0, 8)}…</p>
                           </TableCell>
                           <TableCell className="text-xs font-semibold text-foreground">
-                            <p>{formatVnd(order.amount)}</p>
-                            <p className="font-normal text-[11px] text-muted-foreground">{order.currency}</p>
+                            <p>{formatMoney(order.amount, order.currency)}</p>
+                            <p className="font-normal text-xs text-muted-foreground">{order.currency}</p>
                           </TableCell>
-                          <TableCell><StatusBadge status={order.status} size="sm" /></TableCell>
+                          <TableCell><StatusBadge status={order.status} size="sm" className="whitespace-nowrap text-xs normal-case tracking-normal" /></TableCell>
                           <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{formatDate(order.createdAt)}</TableCell>
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-2">
-                              <Link href={`/admin/orders/${order.id}`}>
-                                <Button variant="outline" size="sm" className="rounded-lg text-xs">
-                                  Lịch sử
-                                  <ChevronRight className="ml-1 size-3.5" />
-                                </Button>
-                              </Link>
+                              <Button asChild variant="outline" size="sm" className="rounded-lg text-xs"><Link href={`/admin/orders/${order.id}${searchParamsValue ? `?${searchParamsValue}` : ''}`}>Lịch sử<ChevronRight aria-hidden="true" className="ml-1 size-3.5" /></Link></Button>
                               {order.status === 'COMPLETED' && <RefundOrderButton orderId={order.id} onDone={() => setRetryCount((count) => count + 1)} />}
                             </div>
                           </TableCell>
@@ -406,10 +400,10 @@ export default function AdminOrdersPage() {
             </CardContent>
           </Card>
 
-          <div className="flex items-start gap-3 rounded-xl border border-info/30 bg-info/5 p-4 text-info-foreground">
+          <div className="flex items-start gap-3 rounded-xl border border-info/30 bg-info/5 p-4 text-foreground">
             <Info className="mt-0.5 size-5 shrink-0 text-info" />
             <div className="text-xs leading-relaxed">
-              <p className="font-semibold">Lịch sử xử lý đơn hàng</p>
+              <p className="text-xs font-semibold normal-case tracking-normal">Lịch sử xử lý đơn hàng</p>
               <p className="mt-1">Mở chi tiết đơn để xem các mốc tiếp nhận, xác nhận thanh toán, hoàn tất và hoàn tiền (nếu có).</p>
             </div>
           </div>

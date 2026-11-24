@@ -88,6 +88,7 @@ export async function getAdminCourseStats(): Promise<ApiResponse<AdminCourseStat
       archivedCourses: coursesByStatus.ARCHIVED ?? 0,
       coursesByStatus,
       totalEnrollments: res.data.totalEnrollments ?? 0,
+      enrollmentsByCourseStatus: res.data.enrollmentsByCourseStatus,
       totalReviews: res.data.totalReviews ?? 0,
       flaggedReviews: res.data.flaggedReviews ?? 0,
     },

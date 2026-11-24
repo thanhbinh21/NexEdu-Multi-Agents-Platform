@@ -493,13 +493,18 @@ export class AdminController {
       const [
         totalCourses,
         coursesByStatus,
-        totalEnrollments,
+        enrollmentDistribution,
         totalReviews,
         flaggedReviews,
       ] = await Promise.all([
         this.prisma.course.count(),
         this.prisma.course.groupBy({ by: ['status'], _count: { id: true } }),
-        this.prisma.enrollmentSignal.count(),
+        this.prisma.$queryRaw<Array<{ status: string; count: bigint }>>`
+          SELECT c.status::text AS status, COUNT(*)::bigint AS count
+          FROM enrollment_signals AS e
+          JOIN courses AS c ON c.id = e.course_id
+          GROUP BY c.status
+        `,
         this.prisma.review.count(),
         this.prisma.review.count({ where: { moderationStatus: 'HIDDEN' } }),
       ]);
@@ -508,6 +513,11 @@ export class AdminController {
       for (const group of coursesByStatus) {
         statusMap[group.status] = group._count.id;
       }
+      const enrollmentsByCourseStatus: Record<string, number> = { PUBLISHED: 0, DRAFT: 0, ARCHIVED: 0 };
+      for (const group of enrollmentDistribution) {
+        enrollmentsByCourseStatus[group.status] = Number(group.count);
+      }
+      const totalEnrollments = Object.values(enrollmentsByCourseStatus).reduce((sum, count) => sum + count, 0);
 
       const response: ApiResponse<unknown> = {
         success: true,
@@ -517,6 +527,7 @@ export class AdminController {
           totalCourses,
           coursesByStatus: statusMap,
           totalEnrollments,
+          enrollmentsByCourseStatus,
           totalReviews,
           flaggedReviews,
         },
