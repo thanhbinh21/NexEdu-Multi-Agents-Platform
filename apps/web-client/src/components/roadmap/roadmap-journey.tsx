@@ -301,9 +301,11 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
 
                     {branch && (
                       <div className="mt-3 pt-2.5 border-t border-border/50 flex flex-col gap-1.5 text-xs">
-                        <Badge variant="outline" className="w-fit text-[10px] py-0 px-1.5">
-                          {branch.status === 'SUPPORTED' ? 'Đã hỗ trợ đầy đủ' : 'Bản xem trước'}
-                        </Badge>
+                        {branch.status === 'SUPPORTED' && (
+                          <Badge variant="outline" className="w-fit text-[10px] py-0 px-1.5">
+                            Đã hỗ trợ đầy đủ
+                          </Badge>
+                        )}
                         {branch.scope.inScope.length > 0 && (
                           <p className="text-muted-foreground line-clamp-2 text-[11px]">
                             {branch.scope.inScope.join(', ')}

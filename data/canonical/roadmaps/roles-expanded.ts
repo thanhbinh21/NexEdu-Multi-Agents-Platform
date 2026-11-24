@@ -11,7 +11,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư DevSecOps'],
-      outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
+      outOfScope: [],
       entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
       outcomes: [
         {
@@ -75,7 +75,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Chuyên viên Phân tích Dữ liệu'],
-      outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
+      outOfScope: [],
       entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
       outcomes: [
         {
@@ -136,7 +136,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư MLOps'],
-      outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
+      outOfScope: [],
       entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
       outcomes: [
         {
@@ -199,7 +199,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư Mạng và Hạ tầng'],
-      outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
+      outOfScope: [],
       entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
       outcomes: [
         {
@@ -265,7 +265,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư SRE'],
-      outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
+      outOfScope: [],
       entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
       outcomes: [
         {
@@ -328,7 +328,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Quản trị viên Cơ sở Dữ liệu (DBA)'],
-      outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
+      outOfScope: [],
       entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
       outcomes: [
         {
@@ -392,7 +392,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư Thiết kế và Phát triển API'],
-      outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
+      outOfScope: [],
       entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
       outcomes: [
         {
@@ -453,7 +453,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Lập trình viên Android'],
-      outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
+      outOfScope: [],
       entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
       outcomes: [
         {
@@ -515,7 +515,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Lập trình viên iOS'],
-      outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
+      outOfScope: [],
       entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
       outcomes: [
         {
@@ -569,9 +569,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.blockchain-developer',
     slug: 'blockchain-developer',
     title: 'Lập trình viên Blockchain',
-    description: '[CANDIDATE] Lộ trình phát triển ứng dụng phi tập trung (Web3/Blockchain): mật mã học nền tảng (hashing, chữ ký khóa công khai), hệ thống phân tán chịu lỗi, bảo mật ứng dụng và lập trình client-side tích hợp.',
+    description: 'Lộ trình phát triển ứng dụng phi tập trung (Web3/Blockchain): mật mã học nền tảng (hashing, chữ ký khóa công khai), hệ thống phân tán chịu lỗi, bảo mật ứng dụng và lập trình client-side tích hợp.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: "DRAFT",
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Lập trình viên Blockchain'],
@@ -629,9 +629,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.embedded-systems',
     slug: 'embedded-systems',
     title: 'Kỹ sư Hệ thống Nhúng và IoT',
-    description: '[CANDIDATE] Lộ trình phát triển hệ thống nhúng và thiết bị IoT: lập trình C++ hiện đại, quản lý cấp phát bộ nhớ thủ công và con trỏ, hệ điều hành Linux nhúng và các giao thức mạng giao tiếp phần cứng.',
+    description: 'Lộ trình phát triển hệ thống nhúng và thiết bị IoT: lập trình C++ hiện đại, quản lý cấp phát bộ nhớ thủ công và con trỏ, hệ điều hành Linux nhúng và các giao thức mạng giao tiếp phần cứng.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: "DRAFT",
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư Hệ thống Nhúng và IoT'],
@@ -687,9 +687,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.game-developer',
     slug: 'game-developer',
     title: 'Lập trình viên Trò chơi Điện tử',
-    description: '[CANDIDATE] Lộ trình phát triển trò chơi điện tử: lập trình hướng đối tượng với C#/C++, quản lý bộ nhớ và tối ưu hiệu năng render thời gian thực, lập trình đa luồng bất đồng bộ và kiểm thử vòng đời trò chơi.',
+    description: 'Lộ trình phát triển trò chơi điện tử: lập trình hướng đối tượng với C#/C++, quản lý bộ nhớ và tối ưu hiệu năng render thời gian thực, lập trình đa luồng bất đồng bộ và kiểm thử vòng đời trò chơi.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: "DRAFT",
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Lập trình viên Trò chơi Điện tử'],
@@ -753,7 +753,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Chuyên viên Phân tích BI'],
-      outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
+      outOfScope: [],
       entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
       outcomes: [
         {
@@ -807,9 +807,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.ai-red-teaming',
     slug: 'ai-red-teaming',
     title: 'Kỹ sư AI Red Teaming',
-    description: '[CANDIDATE] Lộ trình kiểm thử bảo mật và an toàn cho mô hình Trí tuệ Nhân tạo: phân tích lỗ hổng mô hình ngôn ngữ lớn (LLM), tấn công Prompt Injection, kỹ thuật Jailbreaking, đánh giá rủi ro hệ thống RAG và thiết lập hàng rào bảo vệ (Guardrails).',
+    description: 'Lộ trình kiểm thử bảo mật và an toàn cho mô hình Trí tuệ Nhân tạo: phân tích lỗ hổng mô hình ngôn ngữ lớn (LLM), tấn công Prompt Injection, kỹ thuật Jailbreaking, đánh giá rủi ro hệ thống RAG và thiết lập hàng rào bảo vệ (Guardrails).',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: "DRAFT",
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư AI Red Teaming'],

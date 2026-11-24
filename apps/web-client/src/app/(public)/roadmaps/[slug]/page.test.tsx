@@ -1,0 +1,46 @@
+import { describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { ReactNode } from 'react';
+import type { Roadmap } from '@lms/types';
+
+const { getRoadmap, getRoadmapCatalog } = vi.hoisted(() => ({ getRoadmap: vi.fn(), getRoadmapCatalog: vi.fn() }));
+vi.mock('@/app/actions/roadmap', () => ({ getRoadmap, getRoadmapCatalog }));
+vi.mock('@/components/roadmap/roadmap-journey', () => ({ RoadmapJourney: () => null }));
+vi.mock('@/components/roadmap/roadmap-scope', () => ({ RoadmapScopeNotice: () => null }));
+vi.mock('@/components/shared/public-page', () => ({
+  PublicPageShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+  PublicState: () => null,
+}));
+
+import RoadmapPage from './page';
+
+function roadmap(status: 'PREVIEW' | 'SUPPORTED') {
+  return {
+    id: `roadmap.${status.toLowerCase()}`,
+    slug: 'sql',
+    kind: 'SKILL_BASED',
+    title: 'SQL',
+    description: 'SQL roadmap',
+    status,
+    placements: [],
+    branches: [],
+    links: [],
+  } as unknown as Roadmap;
+}
+
+describe('public roadmap detail status', () => {
+  it('hides PREVIEW status text and keeps SUPPORTED status text', async () => {
+    getRoadmap.mockResolvedValue({ success: true, data: { roadmap: roadmap('PREVIEW'), items: [] } });
+    getRoadmapCatalog.mockResolvedValue({ success: true, data: { dataset: { roadmaps: [] } } });
+
+    const element = await RoadmapPage({ params: Promise.resolve({ slug: 'sql' }) });
+    const html = renderToStaticMarkup(element);
+
+    expect(html).not.toContain('Bản xem trước');
+
+    getRoadmap.mockResolvedValue({ success: true, data: { roadmap: roadmap('SUPPORTED'), items: [] } });
+    const supportedElement = await RoadmapPage({ params: Promise.resolve({ slug: 'sql' }) });
+
+    expect(renderToStaticMarkup(supportedElement)).toContain('Đã hỗ trợ đầy đủ');
+  });
+});

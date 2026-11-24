@@ -53,12 +53,11 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "appsec-owasp-top10",
     "resourceId": "resource.src.official.owasp-top10",
-    "supports": "Lỗi kiểm soát truy cập (Broken Access Control) là lỗ hổng nguy hiểm và phổ biến nhất; Dữ liệu người dùng gửi lên luôn là nguồn nguy cơ tiềm ẩn",
+    "supports": "OWASP Top 10:2025 classifies application risk categories for awareness and prioritization; not implementation guidance.",
     "outcomeIds": [
-      "owasp.outcome.idor",
-      "owasp.outcome.injection"
-    ],
-    "status": "PENDING"
+                    "owasp.outcome.risk-categories"
+                  ],
+    "status": "REVIEWED"
   },
   {
     "itemId": "aspnet-core-architecture",
@@ -395,16 +394,6 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "status": "PENDING"
   },
   {
-    "itemId": "cryptography-foundations",
-    "resourceId": "resource.src.official.nist-cybersecurity",
-    "supports": "Tuyệt đối không bao giờ tự chế thuật toán mã hóa của riêng bạn; Hàm băm là đường một chiều không thể đảo ngược; Mã hóa là hai chiều có thể giải mã được",
-    "outcomeIds": [
-      "crypto.outcome.passwords",
-      "crypto.outcome.asymmetric"
-    ],
-    "status": "PENDING"
-  },
-  {
     "itemId": "csharp-async-threading",
     "resourceId": "resource.src.official.csharp",
     "supports": "Trình biên dịch C# biên dịch phương thức async thành một state machine; CancellationToken cung cấp cơ chế hủy tác vụ hợp tác (cooperative cancellation)",
@@ -441,16 +430,6 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "css-responsive.outcome.mobile-first",
       "css-responsive.outcome.variables"
-    ],
-    "status": "PENDING"
-  },
-  {
-    "itemId": "cybersecurity-core",
-    "resourceId": "resource.src.official.nist-cybersecurity",
-    "supports": "Phòng thủ theo chiều sâu không bao giờ đặt cược sự an toàn vào một lớp bảo vệ duy nhất; STRIDE phân loại mọi cuộc tấn công vào 6 nhóm nguy cơ kinh điển",
-    "outcomeIds": [
-      "sec-core.outcome.stride",
-      "sec-core.outcome.zero-trust"
     ],
     "status": "PENDING"
   },
@@ -520,25 +499,12 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   },
   {
     "itemId": "data-pipeline-quality",
-    "resourceId": "resource.src.airflow",
-    "supports": "Hợp đồng dữ liệu; Kiểm tra chất lượng như tín hiệu vận hành; Retry idempotent và nạp bù có giới hạn",
+    "resourceId": "resource.src.learn.de-quality",
+    "supports": "dbt data tests: assertion, generic tests, warn/error severity and stored failure rows.",
     "outcomeIds": [
-      "data-pipeline-quality.outcome.1",
-      "data-pipeline-quality.outcome.2",
-      "data-pipeline-quality.outcome.3"
-    ],
-    "status": "PENDING"
-  },
-  {
-    "itemId": "data-pipeline-quality",
-    "resourceId": "resource.postgresql.18.constraints",
-    "supports": "Hợp đồng dữ liệu; Kiểm tra chất lượng như tín hiệu vận hành; Retry idempotent và nạp bù có giới hạn",
-    "outcomeIds": [
-      "data-pipeline-quality.outcome.1",
-      "data-pipeline-quality.outcome.2",
-      "data-pipeline-quality.outcome.3"
-    ],
-    "status": "PENDING"
+                    "data-pipeline-quality.outcome.2"
+                  ],
+    "status": "REVIEWED"
   },
   {
     "itemId": "data-warehousing-modeling",
@@ -562,13 +528,12 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "deep-learning-fundamentals",
     "resourceId": "resource.src.pytorch",
-    "supports": "Loss và mục tiêu; Gradient và vòng tối ưu; Batch, learning rate và compute",
+    "supports": "Official PyTorch tutorial supports loss, backpropagation, batch optimization and learning-rate behavior.",
     "outcomeIds": [
       "deep-learning-fundamentals.outcome.2",
-      "deep-learning-fundamentals.outcome.3",
-      "deep-learning-fundamentals.outcome.4"
+      "deep-learning-fundamentals.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "deep-learning-fundamentals",
@@ -577,7 +542,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "outcomeIds": [
       "deep-learning-fundamentals.outcome.4"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "devsecops-pipeline",
@@ -1305,10 +1270,9 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "llm-applications",
     "resourceId": "resource.src.openai",
-    "supports": "Xác định tác vụ và bất định của model; An toàn, quyền riêng tư và vận hành",
+    "supports": "Xác định tác vụ và mức bất định của model",
     "outcomeIds": [
-      "llm-applications.outcome.1",
-      "llm-applications.outcome.4"
+      "llm-applications.outcome.1"
     ],
     "status": "PENDING"
   },
@@ -1372,12 +1336,12 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "machine-learning-fundamentals",
     "resourceId": "resource.src.ml",
-    "supports": "Bài toán, feature và target; Data split và leakage; Generalization và overfitting",
+    "supports": "Bài toán, feature và target; data split, leakage, kiểm định và generalization.",
     "outcomeIds": [
-      "machine-learning-fundamentals.outcome.1",
-      "machine-learning-fundamentals.outcome.2",
-      "machine-learning-fundamentals.outcome.3"
-    ],
+                    "machine-learning-fundamentals.outcome.1",
+                    "machine-learning-fundamentals.outcome.2",
+                    "machine-learning-fundamentals.outcome.5"
+                  ],
     "status": "PENDING"
   },
   {
@@ -1385,18 +1349,18 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "resourceId": "resource.src.learn.ml-metrics",
     "supports": "Metric và chi phí lỗi",
     "outcomeIds": [
-      "machine-learning-fundamentals.outcome.4"
+      "machine-learning-fundamentals.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "machine-learning-fundamentals",
     "resourceId": "resource.src.learn.ml-metrics-vi",
     "supports": "Metric và chi phí lỗi",
     "outcomeIds": [
-      "machine-learning-fundamentals.outcome.4"
+      "machine-learning-fundamentals.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "machine-learning-fundamentals",
@@ -2001,26 +1965,6 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "status": "PENDING"
   },
   {
-    "itemId": "rag-architecture-embeddings",
-    "resourceId": "resource.src.official.owasp-top10",
-    "supports": "RAG biến mô hình AI từ một \"người nhớ vẹt\" thành một \"người đọc sách mở\"; Vector Embeddings đặt các đoạn văn có ý nghĩa tương tự nhau vào gần nhau trong không gian đa chiều",
-    "outcomeIds": [
-      "rag.outcome.pipeline",
-      "rag.outcome.chunking"
-    ],
-    "status": "PENDING"
-  },
-  {
-    "itemId": "rag-hybrid-search-reranking",
-    "resourceId": "resource.src.official.langchain",
-    "supports": "Tìm kiếm lai Hybrid Search; Tái xếp hạng với Cross-Encoder",
-    "outcomeIds": [
-      "rag-hybrid-search-reranking.out.1",
-      "rag-hybrid-search-reranking.out.2"
-    ],
-    "status": "PENDING"
-  },
-  {
     "itemId": "react-fundamentals",
     "resourceId": "resource.src.react",
     "supports": "Component, props và composition; State và render; Identity trong danh sách và state component; Event và effect; State điều khiển tương tác",
@@ -2619,11 +2563,9 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "web-accessibility-responsive",
     "resourceId": "resource.src.html-standard",
-    "supports": "Cấu trúc ngữ nghĩa và tên điều khiển; Thao tác bàn phím và focus; Tái bố cục thích ứng và nội dung dễ đọc",
+    "supports": "Ngữ nghĩa HTML và tên điều khiển trong form",
     "outcomeIds": [
-      "web-accessibility-responsive.outcome.1",
-      "web-accessibility-responsive.outcome.2",
-      "web-accessibility-responsive.outcome.3"
+      "web-accessibility-responsive.outcome.1"
     ],
     "status": "PENDING"
   },
@@ -2756,6 +2698,143 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
     "supports": "Mạng máy chủ và phân giải tên",
     "outcomeIds": [
       "linux-fundamentals.outcome.3"
+    ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "cybersecurity-core",
+    "resourceId": "resource.src.official.nist-defense-in-depth",
+    "supports": "NIST defines defense-in-depth as diverse barriers across multiple organizational layers.",
+    "outcomeIds": [
+                    "sec-core.outcome.defense-in-depth"
+                  ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "cybersecurity-core",
+    "resourceId": "resource.enrich.p1.security.stride",
+    "supports": "STRIDE threat categories and example threat questions.",
+    "outcomeIds": [
+                    "sec-core.outcome.stride"
+                  ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "cybersecurity-core",
+    "resourceId": "resource.enrich.p1.security.zerotrust",
+    "supports": "Zero Trust does not infer trust from network location; policy evaluates identity, device and resource before access.",
+    "outcomeIds": [
+                    "sec-core.outcome.zero-trust"
+                  ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "rag-architecture-embeddings",
+    "resourceId": "resource.enrich.p3.azure.rag",
+    "supports": "RAG pipeline retrieval, grounding, citations/provenance and access controls; this source does not establish hallucination or prompt-injection prevention.",
+    "outcomeIds": [
+                    "rag.outcome.pipeline"
+                  ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "rag-architecture-embeddings",
+    "resourceId": "resource.enrich.p3.rag.chunking",
+    "supports": "Chunk boundaries, overlap, context preservation and token-size trade-offs; does not establish retrieval-quality measurement.",
+    "outcomeIds": [
+                    "rag.outcome.chunking"
+                  ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "rag-hybrid-search-reranking",
+    "resourceId": "resource.enrich.p3.azure.hybrid-search",
+    "supports": "Azure documents lexical/BM25 and vector result lists combined through reciprocal-rank fusion.",
+    "outcomeIds": [
+                    "rag-hybrid-search-reranking.out.1"
+                  ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "rag-hybrid-search-reranking",
+    "resourceId": "resource.enrich.p3.cohere.rerank",
+    "supports": "Cohere reranks supplied query/document candidates by relevance; workload settings affect relevance and latency.",
+    "outcomeIds": [
+                    "rag-hybrid-search-reranking.out.2"
+                  ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "cybersecurity-core",
+    "resourceId": "resource.src.official.nist-security-glossary",
+    "supports": "NIST glossary definitions for confidentiality, integrity and availability properties.",
+    "outcomeIds": [
+      "sec-core.outcome.cia"
+    ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "cybersecurity-core",
+    "resourceId": "resource.src.official.owasp-attack-surface",
+    "supports": "OWASP maps application entry/exit paths, roles, data and protections, reviews changes, and reduces unused interfaces.",
+    "outcomeIds": [
+      "sec-core.outcome.attack-surface"
+    ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "data-pipeline-quality",
+    "resourceId": "resource.postgresql.18.constraints",
+    "supports": "PostgreSQL CHECK, UNIQUE and foreign-key constraints enforce selected invariants at the write boundary.",
+    "outcomeIds": [
+      "data-pipeline-quality.outcome.1"
+    ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "data-pipeline-quality",
+    "resourceId": "resource.src.airflow",
+    "supports": "Airflow DagRun history and backfill select runs to recreate for a bounded date interval; they do not guarantee idempotent transformations.",
+    "outcomeIds": [
+      "data-pipeline-quality.outcome.3"
+    ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "cpp-memory-management",
+    "resourceId": "resource.src.cpp-core-guidelines",
+    "supports": "C++ Core Guidelines R.1 and R.20–R.21 recommend RAII resource handles and smart pointer ownership.",
+    "outcomeIds": [
+      "cpp-memory.outcome.raii",
+      "cpp-memory.outcome.smart-pointers"
+    ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "cpp-memory-management",
+    "resourceId": "resource.src.cpp-wg21-working-draft",
+    "supports": "WG21 working draft specifies unique_ptr/shared_ptr/weak_ptr behavior; no RAII design heuristic.",
+    "outcomeIds": [
+      "cpp-memory.outcome.smart-pointers"
+    ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "cpp-modern-features",
+    "resourceId": "resource.src.cpp-core-guidelines",
+    "supports": "C++ Core Guidelines C.20–C.22 recommend Rule of Zero and consistent treatment of copy/move/destructor special members.",
+    "outcomeIds": [
+      "cpp-modern.outcome.special-members"
+    ],
+    "status": "REVIEWED"
+  },
+  {
+    "itemId": "cpp-modern-features",
+    "resourceId": "resource.src.cpp-wg21-working-draft",
+    "supports": "WG21 draft clauses define move/copy special-member semantics, lambda behavior and standard container requirements; not design guidance.",
+    "outcomeIds": [
+      "cpp-modern.outcome.move",
+      "cpp-modern.outcome.stl"
     ],
     "status": "REVIEWED"
   }
