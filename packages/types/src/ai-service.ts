@@ -79,6 +79,7 @@ export const aiCapabilityRequestSchema = z.object({
   inputSchema: safeName,
   dataPolicy: z.enum(['GENERAL', 'LOCAL_ONLY', 'OWNER_SCOPED_READ']),
   consent: z.object({ termsVersion: safeVersion, profileVersion: safeVersion, accepted: z.literal(true) }).strict(),
+  backupConsent: z.object({ termsVersion: safeVersion, profileVersion: safeVersion, accepted: z.literal(true) }).strict().optional(),
   routingRequirements: agentRoutingRequirementsV1Schema.optional(),
   routingQualificationV1: agentRoutingQualificationV1Schema.optional(),
   input: boundedJsonObject,
@@ -99,13 +100,13 @@ export const aiRequestStatusSchema = z.enum(['NOT_SENT', 'PENDING', 'RUNNING', '
 export type AiRequestStatus = z.infer<typeof aiRequestStatusSchema>;
 export const aiRequestReasonSchema = z.enum([
   'INVALID_INPUT', 'FORBIDDEN', 'CONSENT_STALE', 'POLICY_DENIED', 'QUOTA_EXCEEDED', 'EXPIRED', 'UNAVAILABLE',
-  'SOURCE_UNAVAILABLE', 'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE',
+  'SOURCE_UNAVAILABLE', 'NO_MATCHING_SKILL', 'UNSUPPORTED_COVERAGE', 'PROVIDER_RESPONSE_INVALID', 'UNKNOWN_OUTCOME', 'INTEGRITY_FAILURE',
 ]);
 export type AiRequestReason = z.infer<typeof aiRequestReasonSchema>;
 
 export const agentRuntimeErrorReasonSchema = z.enum([
   'INVALID_INPUT', 'UNAUTHENTICATED', 'OUTSIDE_SCOPE', 'FORBIDDEN', 'PROVIDER_POLICY_REQUIRED', 'NOT_FOUND',
-  'CONFLICT', 'STALE_TASK', 'STALE_PROPOSAL', 'REQUEST_MISMATCH', 'CONSENT_STALE', 'NO_CHANGES', 'EXPIRED', 'BUSY',
+  'CONFLICT', 'TITLE_CONFLICT', 'STALE_TASK', 'STALE_PROPOSAL', 'REQUEST_MISMATCH', 'CONSENT_STALE', 'NO_CHANGES', 'EXPIRED', 'BUSY',
   'QUOTA_EXCEEDED', 'PROVIDER_RATE_LIMITED', 'LOCAL_QUOTA_DENIED', 'SOURCE_UNAVAILABLE', 'OWNER_UNAVAILABLE',
   'CAPACITY_UNAVAILABLE', 'RECOVERY_UNAVAILABLE', 'UNAVAILABLE', 'CANCELLED', 'INTEGRITY_FAILURE', 'UNKNOWN_OUTCOME',
 ]);
@@ -122,6 +123,7 @@ export const AGENT_RUNTIME_ERROR_MESSAGES: Record<AgentRuntimeErrorReason, { sta
   PROVIDER_POLICY_REQUIRED: { statusCode: 403, message: 'Dịch vụ chưa được cấp quyền cho yêu cầu này.' },
   NOT_FOUND: { statusCode: 404, message: 'Không tìm thấy thông tin được yêu cầu.' },
   CONFLICT: { statusCode: 409, message: 'Dữ liệu đã thay đổi hoặc có xung đột. Vui lòng tải lại trước khi tiếp tục.' },
+  TITLE_CONFLICT: { statusCode: 409, message: 'Tên này đã được dùng cho một lộ trình đang theo học. Hãy chọn tên khác.' },
   STALE_TASK: { statusCode: 409, message: 'Dữ liệu đã thay đổi hoặc có xung đột. Vui lòng tải lại trước khi tiếp tục.' },
   STALE_PROPOSAL: { statusCode: 409, message: 'Đề xuất lộ trình đã thay đổi. Vui lòng tải lại trước khi tiếp tục.' },
   REQUEST_MISMATCH: { statusCode: 409, message: 'Mã yêu cầu đã được dùng cho nội dung khác.' },
@@ -152,3 +154,43 @@ export const aiRequestViewSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }),
 }).strict();
 export type AiRequestView = z.infer<typeof aiRequestViewSchema>;
+
+const positiveBoundedInt = (max: number) => z.number().int().min(1).max(max);
+export const agentDevelopmentSessionSchema = z.object({
+  version: z.literal(1),
+  id: uuid,
+  mode: z.enum(['SAFE_OFF', 'INFERENCE_READY', 'CREATE_AUTHORIZED']),
+  allowedActors: z.array(z.string().trim().min(1).max(160)).min(1).max(100)
+    .refine((actors) => new Set(actors).size === actors.length, 'Allowed actors must be unique'),
+  startsAt: z.string().datetime({ offset: true }),
+  expiresAt: z.string().datetime({ offset: true }),
+  allowCompanion: z.boolean(),
+  allowOperator: z.boolean(),
+  allowApply: z.boolean(),
+  caps: z.object({
+    maxPhysicalCalls: positiveBoundedInt(180),
+    maxCountTokens: positiveBoundedInt(180),
+    maxGenerate: positiveBoundedInt(180),
+    maxInputTokens: positiveBoundedInt(5_000_000),
+    maxOutputTokens: positiveBoundedInt(1_500_000),
+    maxUsdMicros: positiveBoundedInt(500_000),
+  }).strict(),
+  nativeCreate: z.object({
+    maxEffects: positiveBoundedInt(20),
+  }).strict().optional(),
+  approvalHash: hash,
+}).strict().superRefine((session, context) => {
+  const startMs = Date.parse(session.startsAt);
+  const endMs = Date.parse(session.expiresAt);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['expiresAt'], message: 'expiresAt must be after startsAt' });
+  }
+  if (session.mode === 'CREATE_AUTHORIZED') {
+    if (!session.allowApply || !session.nativeCreate) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['nativeCreate'], message: 'CREATE_AUTHORIZED requires allowApply and nativeCreate bounds' });
+    }
+  } else if (session.allowApply || session.nativeCreate) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['allowApply'], message: 'Native create scope is allowed only in CREATE_AUTHORIZED mode' });
+  }
+});
+export type AgentDevelopmentSession = z.infer<typeof agentDevelopmentSessionSchema>;

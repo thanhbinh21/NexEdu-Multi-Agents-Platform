@@ -48,7 +48,8 @@ async function loadLauncherLifecycle() {
     .replace(/^import .*;\r?\n/gm, '')
     .replaceAll('import.meta.url', 'moduleUrl');
   // Inject process-launch boundaries while executing the actual launcher lifecycle.
-  new Function('spawn', 'spawnSync', 'path', 'fileURLToPath', 'pathToFileURL',
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  await new AsyncFunction('spawn', 'spawnSync', 'path', 'fileURLToPath', 'pathToFileURL',
     'ownerCommandEnvironment', 'serviceOrchestrationEnvironment', 'webRuntimeEnvironment', 'moduleUrl', source)(
     spawnChild, spawnSyncMock, path, fileURLToPath, pathToFileURL,
     ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment, pathToFileURL(launcherPath).href,
@@ -257,5 +258,115 @@ describe('E2E global setup fixture safety', () => {
     expect(() => globalSetup()).not.toThrow();
     expect(spawnSyncMock).toHaveBeenCalledOnce();
     expect(spawnSyncMock.mock.calls[0]?.[1]).toEqual(['scripts/assert-development-env.mjs', '--connect']);
+  });
+});
+
+describe('Agent Development Always-Ready profile (--agent-profile)', () => {
+  it('routes pnpm dev:agent to dev-services with --agent-profile and isolates core Agent subset services', () => {
+    expect(packageManifest.scripts['dev:agent']).toBe(
+      'node scripts/development/dev-services.mjs --agent-profile .agent-dev-profile.local.json --with-web',
+    );
+    const devServicesSource = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
+    expect(devServicesSource).toContain('--agent-profile');
+  });
+
+  it('derives SAFE_OFF, INFERENCE_READY, and CREATE_AUTHORIZED child environments safely and isolates grants/secrets', async () => {
+    const {
+      AGENT_SUBSET_SERVICES,
+      computeAgentDevProfileHash,
+      deriveAgentProfileEnvironment,
+      parseAgentDevProfile,
+    } = await import('../../scripts/lib/agent-dev-profile.mjs');
+    const { ownerCommandEnvironment, webRuntimeEnvironment } = await import('../../scripts/lib/runtime-environment.mjs');
+
+    expect(AGENT_SUBSET_SERVICES).toEqual([
+      '@lms/auth-service',
+      '@lms/ai-service',
+      '@lms/catalog-service',
+      '@lms/learning-service',
+    ]);
+
+    const unsigned = {
+      version: 1,
+      id: '11111111-1111-4111-8111-111111111111',
+      mode: 'INFERENCE_READY',
+      allowedActors: ['learner-1'],
+      startsAt: '2026-11-20T08:00:00.000Z',
+      expiresAt: '2026-11-20T16:00:00.000Z',
+      caps: {
+        maxPhysicalCalls: 40,
+        maxCountTokens: 20,
+        maxGenerate: 20,
+        maxInputTokens: 240_000,
+        maxOutputTokens: 60_000,
+        maxUsdMicros: 5_000,
+      },
+      openRouterFallbackAllowed: false,
+    };
+    const signed = { ...unsigned, approvalHash: computeAgentDevProfileHash(unsigned) };
+    const parsed = parseAgentDevProfile(JSON.stringify(signed), Date.parse('2026-11-20T10:00:00.000Z'));
+    expect(parsed.mode).toBe('INFERENCE_READY');
+
+    // Rejects tampered or expired profile
+    expect(() => parseAgentDevProfile(JSON.stringify({ ...signed, caps: { ...signed.caps, maxGenerate: 99 } }),
+      Date.parse('2026-11-20T10:00:00.000Z'))).toThrow();
+    expect(() => parseAgentDevProfile(JSON.stringify(signed), Date.parse('2026-11-20T17:00:00.000Z'))).toThrow();
+
+    // INFERENCE_READY keeps Gemini Primary ON, ALLOW_APPLY=false, and OpenRouter HOLD isolated
+    const baseEnv = {
+      GEMINI_API_KEY_1: 'fake-gemini-key',
+      NEXEDU_OPENROUTER_QUALIFIED: 'false',
+      NEXT_PUBLIC_LEARNING_PREFIX: '/api',
+    };
+    const inferenceEnv = deriveAgentProfileEnvironment(parsed, baseEnv);
+    expect(inferenceEnv.NODE_ENV).toBe('development');
+    expect(inferenceEnv.AI_PROCESS_ROLE).toBe('combined');
+    expect(inferenceEnv.AI_PROVIDER_DISPATCH_ENABLED).toBe('true');
+    expect(inferenceEnv.NEXEDU_OPERATOR_ALLOW_APPLY).toBe('false');
+    expect(inferenceEnv.NEXEDU_INFERENCE_FALLBACK_ENABLED).toBe('false');
+    expect(inferenceEnv.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON).toBeDefined();
+    expect(inferenceEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON).toBeUndefined();
+
+    // CREATE_AUTHORIZED issues LEARNING_DEVELOPMENT_CREATE_GRANT_JSON scoped ONLY to learning
+    const createUnsigned = { ...unsigned, mode: 'CREATE_AUTHORIZED', nativeCreate: { maxEffects: 2 } };
+    const createProfile = parseAgentDevProfile(
+      JSON.stringify({ ...createUnsigned, approvalHash: computeAgentDevProfileHash(createUnsigned) }),
+      Date.parse('2026-11-20T10:00:00.000Z'),
+    );
+    const createEnv = deriveAgentProfileEnvironment(createProfile, baseEnv);
+    expect(createEnv.NEXEDU_OPERATOR_ALLOW_APPLY).toBe('true');
+    expect(createEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON).toBeDefined();
+
+    const aiChild = ownerCommandEnvironment('ai', createEnv);
+    const learningChild = ownerCommandEnvironment('learning', createEnv);
+    const webChild = webRuntimeEnvironment(createEnv);
+    expect(aiChild.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON).toBeDefined();
+    expect(aiChild.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON).toBeUndefined();
+    expect(learningChild.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON).toBeDefined();
+    expect(learningChild.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON).toBeUndefined();
+    expect(webChild.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON).toBeUndefined();
+    expect(webChild.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON).toBeUndefined();
+    expect(webChild.GEMINI_API_KEY_1).toBeUndefined();
+
+    // Rejects email addresses in allowedActors (must be canonical user IDs)
+    const emailUnsigned = { ...unsigned, allowedActors: ['student.free@nexedu.test'] };
+    expect(() => parseAgentDevProfile(
+      JSON.stringify({ ...emailUnsigned, approvalHash: computeAgentDevProfileHash(emailUnsigned) }),
+      Date.parse('2026-11-20T10:00:00.000Z'),
+    )).toThrow('INVALID_AGENT_DEV_PROFILE_ACTORS');
+
+    // Forces NEXEDU_OPENROUTER_QUALIFIED='false' when OpenRouter fallback is not explicitly allowed
+    const leakyBaseEnv = {
+      ...baseEnv,
+      NEXEDU_OPENROUTER_QUALIFIED: 'true',
+      NEXEDU_INFERENCE_FALLBACK_ENABLED: 'true',
+    };
+    const isolatedEnv = deriveAgentProfileEnvironment(parsed, leakyBaseEnv);
+    expect(isolatedEnv.NEXEDU_INFERENCE_FALLBACK_ENABLED).toBe('false');
+    expect(isolatedEnv.NEXEDU_OPENROUTER_QUALIFIED).toBe('false');
+
+    // dev-services.mjs falls back to SAFE_OFF cleanly instead of crashing on invalid/expired profile
+    const devServicesSource = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
+    expect(devServicesSource).toContain('loadAgentDevProfileSafely');
   });
 });

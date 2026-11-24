@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CompanionTurnView } from '@lms/types';
-import { companionRoadmapDecisionForTurn, latestAcceptedContextRefForRestore } from './learning-companion-panel';
+import { companionRoadmapDecisionForTurn, latestAcceptedContextRefForRestore } from './companion-workspace-helpers';
 
 const turn = (overrides: Record<string, unknown> = {}) => ({
   turnId: '108f448a-ea65-4952-8904-5fc21b29393c', status: 'COMPLETED', revision: 1, createdAt: '2026-10-31T00:00:00Z',

@@ -7,13 +7,32 @@ import { setUser } from '@/lib/redux/authSlice';
 import { makeStore } from '@/lib/redux/store';
 import type { CompanionConversationView, CompanionTurnView } from '@lms/types';
 import { claimCloneProposalLookup, hasActiveCompanionClone, markCloneLookupOnly } from './companion-clone-state';
-import { cloneDecisionTurnIds, companionCompositionProgressSummary, companionPendingTurnMessage, companionComposedCloneCandidates, companionComposedCloneSelectionRequest, companionComposedActionSelectionRequest, companionComposedCloneSelection, companionEditHandoffHref, companionSettledModelNarrative, companionSettledReadProjection, companionSettledResult, LearningCompanionPanel, parseCompanionClonePreview } from './learning-companion-panel';
-import { LearningOperatorPanel } from './learning-operator-panel';
+import { cloneDecisionTurnIds, companionCompositionProgressSummary, companionPendingTurnMessage, companionComposedCloneCandidates, companionComposedCloneSelectionRequest, companionComposedActionSelectionRequest, companionComposedCloneSelection, companionEditHandoffHref, companionSettledModelNarrative, companionSettledReadProjection, companionSettledResult, parseCompanionClonePreview } from './companion-workspace-helpers';
+import { AgentWorkspace } from './agent-workspace';
 import { formatContextScope } from './companion-context-picker';
+import { formatCompanionDisplayText } from './companion-markdown';
+import { InferenceRecoveryStatus } from './inference-recovery-status';
+
+describe('durable inference recovery feedback', () => {
+  it('renders safe backup progress after reload without claiming a native write', () => {
+    expect(renderToStaticMarkup(<InferenceRecoveryStatus />)).toBe('');
+    const running = renderToStaticMarkup(<InferenceRecoveryStatus recovery={{ mode: 'BACKUP', state: 'RUNNING' }} />);
+    expect(running).toContain('role="status"');
+    expect(running).toContain('Đang sử dụng dịch vụ dự phòng');
+    const completed = renderToStaticMarkup(<InferenceRecoveryStatus recovery={{ mode: 'BACKUP', state: 'COMPLETED' }} />);
+    expect(completed).toContain('Nội dung AI được tạo bằng dịch vụ dự phòng.');
+    const failed = renderToStaticMarkup(<InferenceRecoveryStatus recovery={{ mode: 'BACKUP', state: 'FAILED' }} />);
+    expect(failed).toContain('Chưa thể hoàn tất yêu cầu.');
+    for (const html of [running, completed, failed]) {
+      expect(html).not.toMatch(/Gemini|OpenRouter|HTTP|đã lưu/u);
+    }
+  });
+});
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
+  usePathname: () => '/my-roadmaps/operator',
 }));
 
 vi.mock('@/components/shared/public-page', () => ({
@@ -31,18 +50,11 @@ function renderPanel(authenticated: boolean) {
     }));
   }
 
-  return renderToStaticMarkup(<Provider store={store}><LearningCompanionPanel /></Provider>);
+  return renderToStaticMarkup(<Provider store={store}><AgentWorkspace catalog={null} /></Provider>);
 }
 
 function renderOperatorPanel(authenticated: boolean) {
-  const store = makeStore();
-  if (authenticated) {
-    store.dispatch(setUser({
-      user: { id: 'learner-1', email: 'learner@example.test', name: 'Learner', username: null, role: 'LEARNER' },
-      sessionRevision: 'test-revision',
-    }));
-  }
-  return renderToStaticMarkup(<Provider store={store}><LearningOperatorPanel initialTaskId="task-id" dataset={null} /></Provider>);
+  return renderPanel(authenticated);
 }
 
 describe('Learning Companion initial render continuity', () => {
@@ -54,12 +66,13 @@ describe('Learning Companion initial render continuity', () => {
     expect(unauthenticatedMarkup).toContain('role="status"');
     expect(unauthenticatedMarkup).toContain('Đang kiểm tra phiên đăng nhập');
     expect(unauthenticatedMarkup).not.toContain('href="/login"');
+    expect(unauthenticatedMarkup).not.toContain('Chưa có hội thoại nào được lưu.');
   });
 
   it('keeps the pending public-roadmap fallback title readable in Vietnamese', () => {
-    const source = readFileSync(new URL('./learning-companion-panel.tsx', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('./companion-workspace-helpers.ts', import.meta.url), 'utf8');
 
-    expect(source).toContain("?? 'Lộ trình công khai'");
+    expect(source).toContain("publicRoadmap: 'Lộ trình công khai'");
     expect(source).not.toContain('Lá»™ trÃ¬nh cÃ´ng khai');
   });
 
@@ -352,5 +365,31 @@ describe('Operator and Companion panel regressions', () => {
     expect(formatContextScope('MY_ROADMAP', 'Personal roadmap with 7 canonical placements; private content is omitted.'))
       .toBe('Lộ trình cá nhân gồm 7 môn học; thông tin riêng tư được bảo vệ.');
     expect(formatContextScope('PUBLIC_ROADMAP', 'internal provider scope')).toBe('Thông tin đã được kiểm tra.');
+  });
+
+  it('hides raw inline citation UUIDs in Companion prose while preserving code blocks and supporting source links', () => {
+    const refId = 'd993a3a7-8a04-4ccd-8ccb-bd13e5b78c84';
+    const sources = [{ kind: 'SKILL' as const, sourceId: 'roadmap.python', title: 'Python', href: '/roadmaps/python', citationRefs: [refId] }];
+
+    const cleaned = formatCompanionDisplayText(
+      `Đoạn trước cho biết if/else ở giai đoạn "Cú pháp" [${refId}].\n\`\`\`python\n# [${refId}]\nprint(1)\n\`\`\``,
+      { citationRefs: [refId], supportingSources: sources },
+    );
+    expect(cleaned).toContain('ở giai đoạn "Cú pháp".');
+    expect(cleaned).not.toContain(`"Cú pháp" [${refId}]`);
+    expect(cleaned).toContain(`# [${refId}]`);
+
+    const mapped = formatCompanionDisplayText(
+      `Xem hướng dẫn [${refId}].`,
+      { citationRefs: [], supportingSources: sources },
+    );
+    expect(mapped).toBe('Xem hướng dẫn [1].');
+
+    const timelineSource = readFileSync(new URL('./agent-chat-timeline.tsx', import.meta.url), 'utf8');
+    const helpersSource = readFileSync(new URL('./companion-workspace-helpers.ts', import.meta.url), 'utf8');
+    expect(timelineSource).toContain('formatCompanionDisplayText');
+    expect(timelineSource).not.toContain('>{source.id}<');
+    expect(timelineSource).not.toContain('>{skillId}<');
+    expect(helpersSource).toContain("UNKNOWN: 'Chưa xác định được kết quả'");
   });
 });

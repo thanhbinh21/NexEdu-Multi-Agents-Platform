@@ -5,10 +5,47 @@ import type { AgentPublicRoadmapReadArgsV1, AgentRoadmapDetailArgsV1, AgentReadP
 import { CoursePublicClient } from '../integrations/course/course-public.client.js';
 
 const course = new CoursePublicClient();
+const CATALOG_CACHE_TTL_MS = 1_500;
+let cachedCatalog: { snapshot: RoadmapCatalogSnapshot; expiresAt: number } | undefined;
+let inflightCatalog: Promise<RoadmapCatalogSnapshot> | undefined;
 
-export async function getPublicRoadmapCatalog(signal?: AbortSignal): Promise<RoadmapCatalogSnapshot> {
-  const snapshot = await course.getAgentSnapshot(randomUUID(), 'ai-companion', signal);
-  return { dataset: snapshot.dataset };
+export function clearPublicRoadmapCatalogCache(): void {
+  cachedCatalog = undefined;
+  inflightCatalog = undefined;
+}
+
+function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error('Aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
+export async function getPublicRoadmapCatalog(signal?: AbortSignal, options?: { fresh?: boolean }): Promise<RoadmapCatalogSnapshot> {
+  if (signal?.aborted) throw signal.reason ?? new Error('Aborted');
+  const now = Date.now();
+  if (!options?.fresh && cachedCatalog && cachedCatalog.expiresAt > now) {
+    return cachedCatalog.snapshot;
+  }
+  if (!inflightCatalog || options?.fresh) {
+    const current: Promise<RoadmapCatalogSnapshot> = course.getAgentSnapshot(randomUUID(), 'ai-companion')
+      .then((snapshot) => {
+        const result: RoadmapCatalogSnapshot = { dataset: snapshot.dataset };
+        cachedCatalog = { snapshot: result, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS };
+        return result;
+      })
+      .finally(() => {
+        if (inflightCatalog === current) inflightCatalog = undefined;
+      });
+    inflightCatalog = current;
+  }
+  return awaitWithSignal(inflightCatalog, signal);
 }
 
 export async function getPublicRoadmapPage(query: AgentPublicRoadmapReadArgsV1, signal?: AbortSignal): Promise<AgentReadPageV1<AgentRoadmapReadSummaryV1>> {

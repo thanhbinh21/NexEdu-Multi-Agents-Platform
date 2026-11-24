@@ -1,6 +1,24 @@
-import { describe, expect, it } from 'vitest';
-import { canRebindExistingRoadmapAction, operatorConfirmationBody, canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandErrorMessage, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
+import { describe, expect, it, vi } from 'vitest';
+import { canRebindExistingRoadmapAction, findOperatorTaskHandoff, operatorConfirmationBody, canConfirmOperatorTask, canResumeOperatorTask, canSendOperatorFeedback, canSubmitOperatorInput, isOperatorAuthContextChanged, isOperatorTaskActive, isOperatorTaskLiveStatus, isOperatorTaskId, operatorAutoPollDelay, operatorCommandHasTask, operatorCommandErrorMessage, operatorCommandRejectionMessage, operatorTaskNeedsRecovery, operatorTraceSummary, operatorVisibleStatus, readOperatorRecovery, readOperatorTaskId } from './learning-operator-state';
 import type { OperatorTaskView } from '@lms/types';
+import { agentBackupConsent, agentConsentVersion, formatOperatorSourceRefs, moveOperatorSkill, readOperatorProposalDraft } from './learning-operator-state';
+
+describe('explicit backup export consent', () => {
+  it('does not widen an accepted primary-only grant when backup becomes available', () => {
+    const primary = { profileVersion: 'primary', termsVersion: 'primary-terms' };
+    const withBackup = { ...primary, backupConsentProfile: { profileVersion: 'backup-route-hash', termsVersion: 'backup-terms', disclosure: 'Approved backup export' } };
+    expect(agentBackupConsent(withBackup, agentConsentVersion(primary))).toBeUndefined();
+    const acceptedVersion = agentConsentVersion(withBackup);
+    expect(agentBackupConsent(withBackup, acceptedVersion)).toEqual({ accepted: true,
+      profileVersion: 'backup-route-hash', termsVersion: 'backup-terms' });
+    expect(agentBackupConsent({ ...withBackup, backupConsentProfile: { ...withBackup.backupConsentProfile,
+      profileVersion: 'different-route' } }, acceptedVersion)).toBeUndefined();
+    expect(agentBackupConsent({ ...withBackup, backupConsentProfile: { ...withBackup.backupConsentProfile,
+      termsVersion: 'new-terms' } }, acceptedVersion)).toBeUndefined();
+    expect(agentBackupConsent({ ...withBackup, termsVersion: 'new-primary-terms' }, acceptedVersion)).toBeUndefined();
+    expect(agentBackupConsent(primary, agentConsentVersion(primary))).toBeUndefined();
+  });
+});
 
 const task = (overrides: Partial<OperatorTaskView> = {}): OperatorTaskView => ({
   taskId: 'ce75d596-89df-4ad2-a3ee-8f6b7bab9b5f', revision: 1, kind: 'GOAL_TO_SKILLS', status: 'WAITING_CONFIRMATION',
@@ -10,6 +28,57 @@ const task = (overrides: Partial<OperatorTaskView> = {}): OperatorTaskView => ({
 });
 
 describe('learning operator UI state', () => {
+  it('gates new handoffs for live tasks without turning historical uncertainty labels into a permanent lock', () => {
+    expect(isOperatorTaskLiveStatus('RUNNING')).toBe(true);
+    expect(isOperatorTaskLiveStatus('WAITING_CONFIRMATION')).toBe(true);
+    expect(isOperatorTaskLiveStatus('UNKNOWN')).toBe(false);
+    expect(isOperatorTaskLiveStatus('PARTIAL')).toBe(false);
+    expect(isOperatorTaskLiveStatus('COMPLETED')).toBe(false);
+  });
+
+  it('distinguishes WAITING_INPUT (/input) from WAITING_CONFIRMATION (/messages)', () => {
+    expect(canSubmitOperatorInput(task({ executionMode: 'OPERATOR', status: 'WAITING_INPUT' }))).toBe(true);
+    expect(canSubmitOperatorInput(task({ executionMode: 'OPERATOR', status: 'WAITING_CONFIRMATION' }))).toBe(false);
+    expect(canSendOperatorFeedback(task({ executionMode: 'OPERATOR', status: 'WAITING_CONFIRMATION' }))).toBe(true);
+    expect(canSendOperatorFeedback(task({ executionMode: 'OPERATOR', status: 'WAITING_INPUT' }))).toBe(false);
+  });
+
+  it('finds a live task on later pages while keeping the newest recovery locator', async () => {
+    const now = Date.parse('2026-11-18T12:00:00.000Z');
+    const loadPage = vi.fn(async (cursor?: string) => cursor === 'cursor-2'
+      ? { items: [
+        { taskId: 'older-partial', status: 'PARTIAL', expiresAt: '2026-11-18T13:00:00.000Z' },
+        { taskId: 'older-live', status: 'RUNNING', expiresAt: '2026-11-18T13:00:00.000Z' },
+      ] }
+      : { items: [{ taskId: 'newest-unknown', status: 'UNKNOWN', expiresAt: '2026-11-18T10:00:00.000Z' }], nextCursor: 'cursor-2' });
+
+    await expect(findOperatorTaskHandoff(loadPage, now)).resolves.toEqual({ activeTaskId: 'older-live', recoveryTaskId: 'newest-unknown' });
+    expect(loadPage).toHaveBeenNthCalledWith(1, undefined);
+    expect(loadPage).toHaveBeenNthCalledWith(2, 'cursor-2');
+
+    await expect(findOperatorTaskHandoff(async () => ({ items: [], nextCursor: 'same-cursor' }), now))
+      .rejects.toThrow('Repeated active-task cursor');
+  });
+
+  it('restores ordered Skill edits only for the exact current CREATE preview', () => {
+    const current = task();
+    const order = ['roadmap.python', 'roadmap.sql'];
+    const reordered = moveOperatorSkill(order, 1, -1);
+    expect(reordered).toEqual(['roadmap.sql', 'roadmap.python']);
+    expect(order).toEqual(['roadmap.python', 'roadmap.sql']);
+    expect(moveOperatorSkill(order, 0, -1)).toBe(order);
+    const draft = { taskRevision: current.revision, operationId: current.proposal!.operationId,
+      proposalRevision: current.proposal!.revision, title: 'Dữ liệu', skillRoadmapIds: reordered };
+    const raw = JSON.stringify(draft);
+    expect(readOperatorProposalDraft(raw, current)).toEqual({ title: 'Dữ liệu', skillRoadmapIds: reordered });
+    expect(readOperatorProposalDraft(raw, { ...current, revision: 2 })).toBeNull();
+    expect(readOperatorProposalDraft(raw, { ...current, status: 'COMPLETED' })).toBeNull();
+    expect(readOperatorProposalDraft(raw, { ...current, kind: 'EDIT_OWNED_ROADMAP' })).toBeNull();
+    expect(readOperatorProposalDraft(raw, { ...current, proposal: { ...current.proposal!, revision: 2 } })).toBeNull();
+    expect(readOperatorProposalDraft(JSON.stringify({ ...draft, skillRoadmapIds: ['roadmap.sql', 'roadmap.sql'] }), current)).toBeNull();
+    expect(readOperatorProposalDraft(JSON.stringify({ ...draft, title: '', skillRoadmapIds: [] }), current)).toEqual({ title: '', skillRoadmapIds: [] });
+  });
+
   it('confirms only the exact edit target and refuses no-op or missing edit previews', () => {
     const current = task({ kind: 'EDIT_OWNED_ROADMAP', proposal: { ...task().proposal!, edit: {
       kind: 'EDIT_OWNED_ROADMAP', planId: '55555555-5555-4555-8555-555555555555', title: 'Java', status: 'ACTIVE', revision: 3,
@@ -156,6 +225,7 @@ describe('learning operator UI state', () => {
     expect(operatorCommandRejectionMessage(400, { reason: 'OUTSIDE_SCOPE' })).toContain('phạm vi đã chọn');
     expect(operatorCommandRejectionMessage(400, { reason: 'UNSUPPORTED_COVERAGE' })).toContain('phạm vi hẹp hơn');
     expect(operatorCommandRejectionMessage(409, { reason: 'ALREADY_PRESENT' })).toContain('đã có trong My Roadmap');
+    expect(operatorCommandRejectionMessage(409, { reason: 'TITLE_CONFLICT' })).toContain('chọn tên khác');
     expect(operatorCommandRejectionMessage(400, { reason: 'UNAVAILABLE' })).not.toContain('Dịch vụ');
     expect(operatorCommandRejectionMessage(409, { reason: 'CONSENT_STALE' })).not.toContain('cấu hình');
     expect(operatorCommandRejectionMessage(503, null)).toBeNull();
@@ -197,7 +267,8 @@ describe('learning operator UI state', () => {
     const prompted = task({ executionMode: 'OPERATOR', question: 'What would you like to change?' });
     expect(canSendOperatorFeedback(prompted)).toBe(true);
     expect(canSendOperatorFeedback(task({ ...prompted, executionMode: 'DETERMINISTIC' }))).toBe(false);
-    expect(canSendOperatorFeedback(task({ ...prompted, status: 'WAITING_INPUT' }))).toBe(true);
+    expect(canSendOperatorFeedback(task({ ...prompted, status: 'WAITING_INPUT' }))).toBe(false);
+    expect(canSubmitOperatorInput(task({ ...prompted, status: 'WAITING_INPUT' }))).toBe(true);
     expect(canSendOperatorFeedback(task({ executionMode: 'OPERATOR' }))).toBe(true);
     expect(canSendOperatorFeedback(task({ ...prompted, status: 'RUNNING' }))).toBe(false);
   });
@@ -240,8 +311,25 @@ it('gates GOAL_TO_SKILLS composer and EDIT_OWNED_ROADMAP button by their own sup
   expect(canEditOwnedRoadmap(editOnly)).toBe(true);
   expect(canEditOwnedRoadmap(disabled)).toBe(false);
 
-  const panelSource = readFileSync(new URL('./learning-operator-panel.tsx', import.meta.url), 'utf8');
-  expect(panelSource).toContain('canComposeOperatorGoal(capabilities)');
-  expect(panelSource).toContain('canEditOwnedRoadmap(capabilities)');
-  expect(panelSource).toContain("router.replace('/my-roadmaps/operator?view=tasks')");
+  const workflowSource = readFileSync(new URL('./use-operator-workflow.ts', import.meta.url), 'utf8');
+  const workspaceSource = readFileSync(new URL('./agent-workspace.tsx', import.meta.url), 'utf8');
+  const editorSource = readFileSync(new URL('./roadmap-proposal-editor.tsx', import.meta.url), 'utf8');
+  expect(workflowSource).toContain('canEditOwnedRoadmap(capabilities)');
+  expect(workspaceSource).toContain('canEditOwnedRoadmap(operatorWorkflow.capabilities)');
+  expect(workspaceSource).toContain("'/my-roadmaps/operator'");
+  expect(editorSource).not.toContain('>{roadmap.id}<');
+  expect(editorSource).not.toContain("claim.sourceRefs.join(', ')");
+  expect(operatorCommandRejectionMessage(409, { reason: 'PROVIDER_RESPONSE_INVALID' }))
+    .toContain('chưa hợp lệ');
+});
+
+it('formats Operator canonical sourceRefs into friendly Vietnamese titles without raw IDs', () => {
+  const dataset = {
+    roadmaps: [{ id: 'roadmap.sql', title: 'SQL' }],
+    items: [{ id: 'sql-joins', title: 'SQL Joins' }],
+  };
+  expect(formatOperatorSourceRefs(['ROADMAP:roadmap.sql', 'ITEM:sql-joins', 'SOURCE:raw-1', 'ROADMAP:roadmap.sql'], dataset))
+    .toEqual(['SQL', 'SQL Joins', 'Tài liệu công khai']);
+  expect(formatOperatorSourceRefs(['ROADMAP:unknown-id', 'ITEM:unknown-item'], null))
+    .toEqual(['Skill công khai', 'Mục kiến thức']);
 });

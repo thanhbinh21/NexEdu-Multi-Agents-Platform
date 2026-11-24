@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aiActorContextSchema, aiCapabilityRequestSchema, aiHarnessProjectionSchema, aiRequestViewSchema } from '../src/ai-service.js';
+import { agentDevelopmentSessionSchema, aiActorContextSchema, aiCapabilityRequestSchema, aiHarnessProjectionSchema, aiRequestViewSchema } from '../src/ai-service.js';
 
 const request = {
   requestId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a21',
@@ -16,6 +16,19 @@ const request = {
 };
 
 describe('AI service contracts', () => {
+  it('persists a safe backup inference status without exposing provider diagnostics', () => {
+    const projection = { version: 1, runId: request.resource.id, phase: 'CHAT', state: 'RUNNING',
+      availability: 'AVAILABLE', dispatchCertainty: 'UNKNOWN', resultStatus: 'NONE' };
+    for (const state of ['RUNNING', 'COMPLETED', 'FAILED']) {
+      const recovered = { ...projection, inferenceRecovery: { mode: 'BACKUP', state } };
+      expect(aiHarnessProjectionSchema.safeParse(recovered).success).toBe(true);
+      expect(aiHarnessProjectionSchema.safeParse({ ...recovered,
+        inferenceRecovery: { ...recovered.inferenceRecovery, provider: 'private-provider' } }).success).toBe(false);
+    }
+    expect(aiHarnessProjectionSchema.safeParse({ ...projection,
+      inferenceRecovery: { mode: 'BACKUP', state: 'ACKNOWLEDGED' } }).success).toBe(false);
+  });
+
   it('accepts bounded opaque Auth IDs in actor context', () => {
     expect(aiActorContextSchema.safeParse({ actorId: 'nexedu-canonical-student-free', actorRole: 'learner',
       callerService: 'learning-service', scopes: ['ai:companion:use'], traceId: 'trace-1' }).success).toBe(true);
@@ -76,5 +89,48 @@ describe('AI service contracts', () => {
     expect(aiHarnessProjectionSchema.safeParse({ ...projection, resultStatus: 'OWNER_VERIFIED' }).success).toBe(false);
     expect(aiRequestViewSchema.safeParse(view).success).toBe(true);
     expect(aiRequestViewSchema.safeParse({ ...view, harness: projection }).success).toBe(true);
+  });
+
+  it('validates finite bounds and CREATE_AUTHORIZED scope on agentDevelopmentSessionSchema', () => {
+    const validInference = {
+      version: 1,
+      id: 'b3a09166-ae65-4ea3-9278-768e0ca091e4',
+      mode: 'INFERENCE_READY',
+      allowedActors: ['learner-1'],
+      startsAt: '2026-11-20T08:00:00.000Z',
+      expiresAt: '2026-11-20T16:00:00.000Z',
+      allowCompanion: true,
+      allowOperator: true,
+      allowApply: false,
+      caps: {
+        maxPhysicalCalls: 40,
+        maxCountTokens: 20,
+        maxGenerate: 20,
+        maxInputTokens: 240_000,
+        maxOutputTokens: 60_000,
+        maxUsdMicros: 5_000,
+      },
+      approvalHash: 'a'.repeat(64),
+    };
+    expect(agentDevelopmentSessionSchema.safeParse(validInference).success).toBe(true);
+    expect(agentDevelopmentSessionSchema.safeParse({
+      ...validInference,
+      mode: 'CREATE_AUTHORIZED',
+      allowApply: true,
+      nativeCreate: { maxEffects: 3 },
+    }).success).toBe(true);
+    expect(agentDevelopmentSessionSchema.safeParse({
+      ...validInference,
+      mode: 'CREATE_AUTHORIZED',
+      allowApply: true,
+    }).success).toBe(false);
+    expect(agentDevelopmentSessionSchema.safeParse({
+      ...validInference,
+      nativeCreate: { maxEffects: 3 },
+    }).success).toBe(false);
+    expect(agentDevelopmentSessionSchema.safeParse({
+      ...validInference,
+      expiresAt: '2026-11-20T07:00:00.000Z',
+    }).success).toBe(false);
   });
 });

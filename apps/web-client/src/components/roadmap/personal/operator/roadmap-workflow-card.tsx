@@ -1,0 +1,434 @@
+'use client';
+
+import Link from 'next/link';
+import { ArrowRight, CheckCircle2, Layers, Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import type {
+  OperatorCapabilities,
+  OperatorTaskView,
+  PersonalRoadmapEditPreviewV1,
+  PersonalRoadmapResolutions,
+  RoadmapDataset,
+} from '@lms/types';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { InferenceRecoveryStatus } from './inference-recovery-status';
+import {
+  canConfirmOperatorTask,
+  isOperatorTaskActive,
+  operatorTaskNeedsRecovery,
+  operatorTraceSummary,
+  operatorVisibleStatus,
+} from './learning-operator-state';
+import { operatorWorkflowStatusLabels } from './companion-workspace-helpers';
+import { RoadmapProposalEditor } from './roadmap-proposal-editor';
+
+const editConfirmationLabels = {
+  REMOVE_PLACEMENTS: 'Xác nhận xóa mục khỏi My Roadmap',
+  RENAME_TITLE: 'Xác nhận đổi tên My Roadmap',
+  REORDER_PLACEMENTS: 'Xác nhận sắp xếp lại mục',
+} as const;
+
+function EditPreviewBlock({
+  edit,
+  dataset,
+  labels,
+}: {
+  edit: PersonalRoadmapEditPreviewV1;
+  dataset: RoadmapDataset | null;
+  labels: Record<string, string>;
+}) {
+  const op = edit.operation;
+  const removedLabels = op.kind === 'REMOVE_PLACEMENTS'
+    ? Object.fromEntries(op.removedPlacements.map((row) => [
+        row.placementId,
+        dataset?.items.find((item) => item.id === row.itemId)?.title ?? 'Mục kiến thức',
+      ]))
+    : {};
+  const label = (id: string) => labels[id] ?? removedLabels[id] ?? 'Mục học đã chọn';
+
+  return (
+    <Alert variant={op.kind === 'REMOVE_PLACEMENTS' ? 'warning' : 'info'}>
+      <AlertTitle>{edit.title} · phiên bản {edit.revision}</AlertTitle>
+      <AlertDescription className="flex flex-col gap-3">
+        {op.kind === 'RENAME_TITLE' && (
+          <p>
+            Tên hiện tại: <strong>{op.beforeTitle}</strong>
+            <br />
+            Tên mới: <strong>{op.afterTitle}</strong>
+          </p>
+        )}
+        {op.kind === 'REORDER_PLACEMENTS' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <caption className="text-left text-xs text-muted-foreground">
+                Chỉ đổi thứ tự trong nhóm đã chọn; không chuyển nhóm hoặc thay điều kiện học.
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Mục học</th>
+                  <th scope="col">Trước</th>
+                  <th scope="col">Sau</th>
+                </tr>
+              </thead>
+              <tbody>
+                {op.after.map((row) => (
+                  <tr key={row.placementId}>
+                    <th scope="row" className="font-medium">{label(row.placementId)}</th>
+                    <td>{(op.before.find((b) => b.placementId === row.placementId)?.order ?? row.order) + 1}</td>
+                    <td>{row.order + 1}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {op.kind === 'REMOVE_PLACEMENTS' && (
+          <>
+            <p>Chỉ xóa {op.removedPlacements.length} mục dưới đây khỏi lộ trình này. Không có thao tác hoàn tác tự động.</p>
+            <ul aria-label="Các mục sẽ bị xóa" className="flex flex-col gap-1">
+              {op.removedPlacements.map((row) => (
+                <li key={row.placementId}>{label(row.placementId)} · vị trí {row.order + 1}</li>
+              ))}
+            </ul>
+            <p className="text-xs">Giữ nguyên tiến độ học, ghi chú cá nhân và lịch sử tài nguyên.</p>
+          </>
+        )}
+        {op.noOp && <p role="status">Nội dung đã giống đề xuất. Không cần lưu thay đổi.</p>}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+export interface RoadmapWorkflowCardProps {
+  task: OperatorTaskView;
+  capabilities: OperatorCapabilities | null;
+  catalog: { dataset: RoadmapDataset } | null;
+  busy: boolean;
+  pending: boolean;
+  taskLookupTerminal?: boolean;
+  recoveryExhausted?: boolean;
+  proposalTitle?: string;
+  selectedSkills?: string[];
+  proposalEdited?: boolean;
+  previewLabels?: Record<string, string>;
+  previewResolutions?: PersonalRoadmapResolutions[];
+  previewCatalogComplete?: boolean;
+  outcomeMessage?: string;
+  onEditProposal?: (nextTitle: string, nextSkillIds: string[]) => void;
+  onReviseProposal: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+  onRecover: () => void;
+  onRefresh: () => void;
+  onArchive?: (sourceTaskId: string) => void;
+  onOpenPreviewItem?: (placementId: string) => void;
+  onChooseSuggestion?: (goal: string) => void;
+  embedded?: boolean;
+}
+
+export function RoadmapWorkflowCard({
+  task,
+  capabilities,
+  catalog,
+  busy,
+  pending,
+  taskLookupTerminal = false,
+  recoveryExhausted = false,
+  proposalTitle,
+  selectedSkills,
+  proposalEdited = false,
+  previewLabels = {},
+  previewResolutions = [],
+  previewCatalogComplete = true,
+  outcomeMessage,
+  onEditProposal,
+  onReviseProposal,
+  onConfirm,
+  onCancel,
+  onRecover,
+  onRefresh,
+  onArchive,
+  onOpenPreviewItem,
+  onChooseSuggestion,
+  embedded = false,
+}: RoadmapWorkflowCardProps) {
+  const dataset = catalog?.dataset ?? null;
+  const visibleStatus = operatorVisibleStatus(task);
+  const statusLabel = operatorWorkflowStatusLabels[visibleStatus] ?? 'Đang xử lý';
+  const activeSkills = selectedSkills ?? task.proposal?.skillRoadmapIds ?? [];
+  const activeTitle = proposalTitle ?? task.proposal?.title ?? '';
+  const isWaitingInput = task.status === 'WAITING_INPUT';
+  const isWaitingConfirm = task.status === 'WAITING_CONFIRMATION';
+  const isExecuting = ['QUEUED', 'RUNNING', 'APPLY_QUEUED', 'VERIFYING'].includes(task.status);
+  const outcome = task.outcome;
+  const outcomeKind = outcome && 'kind' in outcome && typeof outcome.kind === 'string' ? outcome.kind : '';
+  const completeReadback = outcomeKind === 'COMPLETE';
+  const verifiedApplied = ['COMPLETE', 'APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'].includes(outcomeKind);
+  const planId = (outcome && 'planId' in outcome && typeof outcome.planId === 'string' ? outcome.planId : undefined)
+    ?? task.proposal?.archive?.planId;
+  const isOutsideScope = outcomeKind.toUpperCase() === 'OUTSIDE_SCOPE';
+  const needsRecovery = operatorTaskNeedsRecovery(task);
+  const canEditProposal = isWaitingConfirm && Boolean(capabilities?.enabled) && !busy && !pending && !taskLookupTerminal;
+
+  return (
+    <section
+      aria-label="Tiến trình lập lộ trình"
+      className={cn(
+        'flex w-full flex-col gap-4 rounded-2xl border border-primary/20 bg-card/90 p-4 sm:p-5 shadow-sm backdrop-blur-md',
+        embedded && 'max-w-3xl',
+      )}
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <Sparkles className="size-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-foreground">
+              {task.proposal?.title
+                || (task.kind === 'ARCHIVE_CREATED_PLAN'
+                  ? 'Lưu trữ lộ trình đã tạo'
+                  : task.kind === 'EDIT_OWNED_ROADMAP'
+                    ? 'Chỉnh sửa My Roadmap'
+                    : 'Đề xuất My Roadmap')}
+            </h3>
+            {task.reviewedGoal && (
+              <p className="truncate text-xs text-muted-foreground">Mục tiêu: {task.reviewedGoal}</p>
+            )}
+          </div>
+        </div>
+        <span
+          role="status"
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold',
+            isWaitingConfirm && 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+            isExecuting && 'bg-blue-500/10 text-blue-700 dark:text-blue-300',
+            completeReadback && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+            !isWaitingConfirm && !isExecuting && !completeReadback && 'bg-secondary text-secondary-foreground',
+          )}
+        >
+          {isExecuting && <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+          {statusLabel}
+        </span>
+      </div>
+
+      <InferenceRecoveryStatus recovery={task.harness?.inferenceRecovery} />
+
+      {/* Clarification & inline message history inside task */}
+      {isWaitingInput && (
+        <div role="status" className="rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-xs text-foreground">
+          Trợ lý cần thêm thông tin để chọn đúng Skill công khai. Hãy trả lời ngay trong khung chat bên dưới.
+        </div>
+      )}
+
+      {task.executionMode === 'OPERATOR' && task.toolTrace.length > 0 && (
+        <details className="rounded-xl border border-border/60 bg-muted/15 px-3.5 py-2.5 text-xs">
+          <summary className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
+            <Layers className="size-3.5 text-primary" aria-hidden="true" />
+            <span>Các bước đã kiểm tra ({task.toolTrace.length})</span>
+          </summary>
+          <ol className="mt-2.5 grid gap-1.5 border-t border-border/40 pt-2.5 text-muted-foreground">
+            {task.toolTrace.map((trace, index) => (
+              <li key={`${index}-${trace.name}`}>{operatorTraceSummary(trace)}</li>
+            ))}
+          </ol>
+        </details>
+      )}
+
+      {/* Executing progress */}
+      {isExecuting && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>
+            {task.status === 'APPLY_QUEUED' || task.status === 'VERIFYING'
+              ? 'Đang tạo My Roadmap và kiểm tra dữ liệu thực tế...'
+              : 'AI đang đối chiếu catalog công khai và chuẩn bị bản xem trước...'}
+          </span>
+          {isOperatorTaskActive(task) && (
+            <Button type="button" size="sm" variant="outline" disabled={busy || pending} onClick={onCancel}>
+              Dừng yêu cầu
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* Proposal section */}
+      {task.proposal && (
+        <div className="grid gap-3.5">
+          {task.proposal.append && (
+            <Alert>
+              <AlertTitle>{task.proposal.append.title} · phiên bản {task.proposal.append.revision}</AlertTitle>
+              <AlertDescription className="grid gap-2 text-xs">
+                <p>Skill công khai: <strong>{task.proposal.append.skillTitle}</strong></p>
+                <p>
+                  Sẽ thêm {task.proposal.append.addedItems.length} mục.
+                  {task.proposal.append.skippedExistingCount > 0
+                    ? ` ${task.proposal.append.skippedExistingCount} mục đã có sẵn được giữ nguyên.`
+                    : ' Không có mục trùng.'}
+                </p>
+                <ul className="grid gap-1 border-t border-border/40 pt-2">
+                  {task.proposal.append.addedItems.map((item) => (
+                    <li key={item.itemId}><strong>{item.title}</strong> · {item.groupTitle}</li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {task.proposal.edit && <EditPreviewBlock edit={task.proposal.edit} dataset={dataset} labels={previewLabels} />}
+
+          {task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (
+            <RoadmapProposalEditor
+              title={activeTitle}
+              selectedSkills={activeSkills}
+              proposalTitle={task.proposal.title}
+              proposalSkillIds={task.proposal.skillRoadmapIds}
+              skillLimit={capabilities?.bounds.skills ?? 3}
+              canEdit={canEditProposal && Boolean(onEditProposal)}
+              busy={busy}
+              dataset={dataset}
+              documentData={task.proposal.document}
+              previewLabels={previewLabels}
+              previewResolutions={previewResolutions}
+              previewCatalogComplete={previewCatalogComplete}
+              reasonClaims={task.proposal.reasonClaims}
+              onEdit={onEditProposal ?? (() => undefined)}
+              onSaveProposal={onReviseProposal}
+              onOpenPreviewItem={onOpenPreviewItem ?? (() => undefined)}
+            />
+          )}
+
+          {task.proposal.archive && (
+            <Alert variant="warning">
+              <AlertTitle>Xác nhận lưu trữ lộ trình đã tạo</AlertTitle>
+              <AlertDescription className="text-xs">
+                <p>{task.proposal.archive.title} · phiên bản {task.proposal.archive.revision}</p>
+                <p className="mt-1">Lộ trình có thể được khôi phục bất kỳ lúc nào từ danh sách đã lưu trữ.</p>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {isWaitingConfirm && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-3">
+              {capabilities && !capabilities.allowApply ? (
+                <p role="status" className="w-full text-xs text-muted-foreground">
+                  {task.kind === 'ARCHIVE_CREATED_PLAN'
+                    ? 'Chính sách hiện tại chưa cấp phép lưu trữ tự động.'
+                    : 'Bản xem trước đã sẵn sàng; thao tác lưu vào My Roadmap hiện cần được cấp phép ở môi trường này.'}
+                </p>
+              ) : (
+                <span className="text-xs text-muted-foreground">Chưa có thay đổi nào được lưu trước khi bạn xác nhận.</span>
+              )}
+              <div className="flex flex-wrap items-center gap-2 ml-auto">
+                <Button type="button" variant="outline" size="sm" disabled={busy || pending} onClick={onCancel}>
+                  Hủy đề xuất
+                </Button>
+                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onRefresh}>
+                  <RefreshCw className="mr-1.5 size-3.5" aria-hidden="true" />
+                  Làm mới
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={task.proposal.edit?.operation.kind === 'REMOVE_PLACEMENTS' ? 'destructive' : 'default'}
+                  disabled={
+                    busy || pending || !capabilities?.enabled || taskLookupTerminal
+                    || !canConfirmOperatorTask(task, capabilities?.allowApply === true)
+                    || (task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (!previewCatalogComplete || proposalEdited))
+                  }
+                  loading={busy}
+                  onClick={onConfirm}
+                >
+                  <CheckCircle2 className="mr-1.5 size-4" aria-hidden="true" />
+                  {task.proposal.edit
+                    ? editConfirmationLabels[task.proposal.edit.operation.kind]
+                    : task.proposal.append
+                      ? 'Xác nhận thêm Skill'
+                      : task.kind === 'ARCHIVE_CREATED_PLAN'
+                        ? 'Xác nhận lưu trữ'
+                        : 'Xác nhận và lưu lộ trình'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Completed */}
+      {completeReadback && planId && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3.5 text-sm text-emerald-800 dark:text-emerald-200">
+          <div className="flex items-center gap-2 font-medium">
+            <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+            <span>
+              {task.kind === 'ARCHIVE_CREATED_PLAN'
+                ? 'Đã lưu trữ lộ trình an toàn.'
+                : task.kind === 'EDIT_OWNED_ROADMAP'
+                  ? 'Đã cập nhật My Roadmap.'
+                  : 'Đã lưu và xác minh My Roadmap mới.'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {task.kind !== 'ARCHIVE_CREATED_PLAN' && (
+              <Button asChild size="sm" className="rounded-xl">
+                <Link href={`/my-roadmaps/${encodeURIComponent(planId)}`}>
+                  Mở My Roadmap <ArrowRight className="ml-1.5 size-3.5" aria-hidden="true" />
+                </Link>
+              </Button>
+            )}
+            {task.kind === 'GOAL_TO_SKILLS' && onArchive && capabilities?.supportedKinds?.includes('ARCHIVE_CREATED_PLAN') && (
+              <Button type="button" size="sm" variant="outline" disabled={busy || taskLookupTerminal} onClick={() => onArchive(task.taskId)}>
+                Lưu trữ lộ trình đã tạo
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Warning / Recovery / Terminal states */}
+      {((outcome && !completeReadback) || needsRecovery) && (
+        <Alert variant="warning">
+          <AlertTitle>
+            {verifiedApplied
+              ? 'Đã áp dụng nhưng dữ liệu đã thay đổi sau đó'
+              : needsRecovery
+                ? 'Chưa xác minh đầy đủ kết quả'
+                : isOutsideScope
+                  ? 'Mục tiêu ngoài phạm vi catalog công khai'
+                  : 'Yêu cầu chưa lưu lộ trình'}
+          </AlertTitle>
+          <AlertDescription className="space-y-2.5 text-xs">
+            <p>{outcomeMessage ?? 'Hãy kiểm tra trạng thái yêu cầu trước khi tiếp tục.'}</p>
+            {verifiedApplied && planId && (
+              <Button asChild size="sm" variant="outline">
+                <Link href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở lộ trình đã lưu</Link>
+              </Button>
+            )}
+            {isOutsideScope && onChooseSuggestion && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {['Tôi muốn học SQL cơ bản', 'Tôi muốn học Python phân tích dữ liệu'].map((sample) => (
+                  <Button key={sample} type="button" size="sm" variant="outline" onClick={() => onChooseSuggestion(sample)}>
+                    {sample}
+                  </Button>
+                ))}
+              </div>
+            )}
+            {needsRecovery && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-muted-foreground">
+                  {recoveryExhausted ? 'Đã tạm dừng tự kiểm tra; bạn có thể tra cứu lại thủ công.' : 'Đang kiểm tra kết quả để xác minh an toàn.'}
+                </span>
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onRefresh}>
+                  Kiểm tra trạng thái lại
+                </Button>
+                <Button type="button" size="sm" variant="outline" disabled={busy || pending || taskLookupTerminal} onClick={onRecover}>
+                  Tiếp tục kiểm tra an toàn
+                </Button>
+              </div>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+    </section>
+  );
+}

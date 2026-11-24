@@ -1304,7 +1304,7 @@ export class PersonalRoadmapService {
     } : undefined, boundary);
   }
 
-  private async assertUniqueActiveTitle(tx: Prisma.TransactionClient, actor: string, title: string, excludePlanId?: string): Promise<void> {
+  async assertUniqueActiveTitle(tx: Prisma.TransactionClient, actor: string, title: string, excludePlanId?: string): Promise<void> {
     if (typeof (tx as any).$executeRaw === 'function') {
       try {
         await (tx as any).$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`personal-roadmap-title:${actor}`}))`;

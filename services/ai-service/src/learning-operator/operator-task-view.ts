@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { inferenceFallbackV1Schema } from '../infrastructure/llm/inference-fallback.js';
 import {
   operatorDecisionSchema,
   operatorExecutionModeSchema,
@@ -167,8 +168,10 @@ export function operatorTaskView(
     })() : {}),
   } : undefined;
   const outcome = safeOutcome(readback ?? task.outcome);
+  const inferenceFallback = inferenceFallbackV1Schema.safeParse(checkpoint?.inferenceFallback);
+  const backupAnswered = inferenceFallback.success && inferenceFallback.data.state === 'COMPLETED';
   const state: AiHarnessProjection['state'] = op?.status === 'UNKNOWN' || outcome?.kind === 'UNKNOWN'
-    || dispatch.certainty === 'UNKNOWN' && ['COMPLETED', 'PARTIAL', 'FAILED'].includes(status)
+    || dispatch.certainty === 'UNKNOWN' && !backupAnswered && ['COMPLETED', 'PARTIAL', 'FAILED'].includes(status)
     || status === 'PARTIAL' && outcome?.reason === 'UNKNOWN_OUTCOME' ? 'UNKNOWN'
     : status === 'APPLY_QUEUED' ? 'EXECUTING' : status;
   const rawReason = record(outcome) ? outcome.reason : undefined;
@@ -202,6 +205,9 @@ export function operatorTaskView(
     state,
     availability,
     dispatchCertainty: dispatch.certainty,
+    ...(inferenceFallback.success ? { inferenceRecovery: { mode: 'BACKUP',
+      state: ['FAILED', 'PARTIAL', 'UNKNOWN', 'CANCELLED', 'EXPIRED'].includes(status) ? 'FAILED'
+        : inferenceFallback.data.state } } : {}),
     ...(reason.success ? { reason: reason.data } : {}), ...(observation ? { observation } : {}),
     resultStatus: state === 'UNKNOWN' ? 'UNKNOWN' : ownerVerified ? 'OWNER_VERIFIED' : ownerUnverified ? 'OWNER_UNVERIFIED'
       : proposal ? 'PREVIEW' : status === 'COMPLETED' ? 'ANSWER' : status === 'FAILED' ? 'FAILED' : 'NONE',

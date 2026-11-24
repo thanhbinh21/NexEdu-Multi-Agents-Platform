@@ -3,7 +3,7 @@ import { GUARDS_METADATA, MODULE_METADATA } from '@nestjs/common/constants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard, AuthGuard, RoleGuard } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
-import { ActiveAccountGuard, assertActiveLearningActor } from '../../src/common/auth/active-account.guard.js';
+import { ActiveAccountGuard, AgentAccountGuard, assertActiveLearningActor } from '../../src/common/auth/active-account.guard.js';
 import { AssessmentAttemptController, AssessmentAuthoringController, AssessmentQuizController, AdminAssessmentSupportController } from '../../src/modules/assessment/assessment.controller.js';
 import { PracticeCoachController } from '../../src/modules/learning/practice-coach.controller.js';
 import { FoundationController } from '../../src/modules/roadmap-knowledge/foundation/foundation.controller.js';
@@ -38,6 +38,38 @@ describe('ActiveAccountGuard', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it.each(['development', 'production'])('requires proof of an Agent session in %s before checking learner eligibility', async environment => {
+    vi.stubEnv('NODE_ENV', environment);
+    const user = { userId: 'learner-1', userRole: 'LEARNER' };
+    const context = makeContext({ headers: {}, user });
+    await expect(new AgentAccountGuard().canActivate(context)).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a Development Agent session when Auth returns a different actor', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, data: { user: { id: 'learner-2', role: 'LEARNER' } },
+    })));
+    const context = makeContext({ headers: { authorization: 'Bearer session-fixture' },
+      user: { userId: 'learner-1', userRole: 'LEARNER' } });
+    await expect(new AgentAccountGuard().canActivate(context)).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a matching Auth session only after the existing verified Learner check', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      success: true, code: 200, data: { user: { id: 'learner-1', role: 'LEARNER' } },
+    }))).mockResolvedValueOnce(new Response(JSON.stringify({
+      success: true, code: 200, data: { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE', emailVerifiedAt: '2026-10-27T00:00:00.000Z' },
+    })));
+    const context = makeContext({ headers: { authorization: 'Bearer session-fixture' },
+      user: { userId: 'learner-1', userRole: 'LEARNER' } });
+    await expect(new AgentAccountGuard().canActivate(context)).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it.each([null, undefined, 'not-a-date'])('denies Agent access without verified email (%s)', async emailVerifiedAt => {

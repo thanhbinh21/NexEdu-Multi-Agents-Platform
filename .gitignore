@@ -98,6 +98,7 @@ docker-compose.override.yml
 /kong.production.yml
 /kong.local.yml
 /development-targets.local.json
+/.agent-dev-profile.local.json
 
 # Misc
 .cache
