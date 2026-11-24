@@ -14,6 +14,7 @@ export interface AppShellProps {
   pageHeader?: React.ReactNode;
   bottomActions?: React.ReactNode;
   withFooter?: boolean;
+  constrainedViewport?: boolean;
   className?: string;
   mainClassName?: string;
 }
@@ -27,6 +28,7 @@ export function AppShell({
   pageHeader,
   bottomActions,
   withFooter = true,
+  constrainedViewport = false,
   className,
   mainClassName,
 }: AppShellProps) {
@@ -50,15 +52,29 @@ export function AppShell({
   }
 
   return (
-    <div className={cn('glass-page flex min-h-dvh flex-col overflow-x-clip text-foreground', className)}>
+    <div
+      className={cn(
+        'glass-page flex flex-col overflow-x-clip text-foreground',
+        constrainedViewport ? 'h-dvh max-h-dvh overflow-hidden' : 'min-h-dvh',
+        className,
+      )}
+    >
       <SharedNavbar />
-      <main className={cn('relative z-10 mx-auto w-full max-w-7xl flex-1 px-4 py-8 md:px-8', mainClassName)}>
+      <main
+        className={cn(
+          'relative z-10 mx-auto w-full flex-1',
+          constrainedViewport
+            ? 'flex min-h-0 max-w-full flex-col overflow-hidden px-2 py-2 sm:px-3 sm:py-3'
+            : 'max-w-7xl px-4 py-8 md:px-8',
+          mainClassName,
+        )}
+      >
         {breadcrumb && <div className="mb-4">{breadcrumb}</div>}
         {pageHeader && <div className="mb-6">{pageHeader}</div>}
         {children}
-        {bottomActions && <div className="mt-8 border-t border-white/50 pt-4">{bottomActions}</div>}
+        {bottomActions && !constrainedViewport && <div className="mt-8 border-t border-white/50 pt-4">{bottomActions}</div>}
       </main>
-      {withFooter ? <SharedFooter /> : null}
+      {withFooter && !constrainedViewport ? <SharedFooter /> : null}
     </div>
   );
 }

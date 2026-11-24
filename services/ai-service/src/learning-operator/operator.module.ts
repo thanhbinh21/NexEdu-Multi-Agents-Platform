@@ -18,6 +18,7 @@ import { RemoteOperatorWriteBoundary } from './remote-operator-write.boundary.js
 import { OperatorRunnerService } from './operator-runner.service.js';
 import { OperatorController } from './operator.controller.js';
 import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
+import { browserLiveSession } from '../qualification/browser-live-session.js';
 
 @Module({
   imports: [PrismaModule, CapabilitiesModule, IntegrationsModule],
@@ -39,25 +40,26 @@ import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
     },
     {
       provide: OperatorTools,
-      inject: [RemoteOwnerClient, CoursePublicClient],
-      useFactory: (owner: RemoteOwnerClient, course: CoursePublicClient) =>
+      inject: [RemoteOwnerClient, CoursePublicClient, AI_QUALIFICATION_RUNTIME],
+      useFactory: (owner: RemoteOwnerClient, course: CoursePublicClient, qualification?: AiQualificationRuntimeConfig) =>
         new OperatorTools(owner, {
           getPublicRoadmapSnapshot: (requestId: string, traceId: string) =>
             course.getAgentSnapshot(requestId, traceId),
-        }),
+        }, qualification?.manifest.publicRoadmapIds ?? browserLiveSession()?.definition.publicRoadmapIds),
     },
     {
       provide: OperatorTaskService,
       inject: [PrismaService, AiCapabilityService],
       useFactory: (prisma: PrismaService, capabilities: AiCapabilityService) => {
         const policy = loadAiPolicy(process.env).operator;
-        return new OperatorTaskService(prisma, policy, async () => {
-          try { await capabilities.assertCapabilityAvailable('operator-decision', ['ai:operator:use']); }
+        return new OperatorTaskService(prisma, policy, async backupConsent => {
+          try { await capabilities.assertCapabilityAvailable('operator-decision', ['ai:operator:use'], backupConsent); }
           catch (error) {
             throw operatorError(error instanceof AiCapabilityError && error.code === 'QUOTA_EXCEEDED' ? 'CAPACITY_UNAVAILABLE' : 'UNAVAILABLE',
               error instanceof AiCapabilityError ? error.statusCode : 503);
           }
-        }, requestId => capabilities.getUsageProjection('ai-service', requestId));
+        }, requestId => capabilities.getUsageProjection('ai-service', requestId),
+        () => capabilities.getBackupConsentProfile('operator-decision', ['ai:operator:use']));
       },
     },
     {

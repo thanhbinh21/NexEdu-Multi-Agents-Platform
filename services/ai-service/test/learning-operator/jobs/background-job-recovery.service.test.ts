@@ -435,6 +435,85 @@ describe('BackgroundJobRecoveryService replay', () => {
       currentOperationId: operationId, leaseToken: 10, workerSlot: null });
   });
 
+  it('does not requeue a released committed lease when its operation owner is foreign', async () => {
+    const f = fixture();
+    const operationId = '88888888-8888-4888-8888-888888888888';
+    Object.assign(f.row, { deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5, executionAttempts: 3 });
+    Object.assign(f.task, { status: 'VERIFYING', outcome: { status: 'APPLIED_UNVERIFIED' }, currentOperationId: operationId,
+      workerSlot: null, leaseToken: 10, leaseUntil: null, segmentStartedAt: null });
+    f.tx.learningOperatorOperation.findUnique.mockResolvedValue({ id: operationId, taskId: f.task.id, ownerId: actorId + '-foreign',
+      status: 'COMMITTED', receiptKey: 'receipt-1' } as never);
+
+    await expect(f.service.sweepStaleBindings(new Date(), 1)).resolves.toMatchObject({ requeued: 0, completed: 0 });
+
+    expect(f.row).toMatchObject({ deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5 });
+    expect(f.task).toMatchObject({ status: 'VERIFYING', currentOperationId: operationId, leaseToken: 10, workerSlot: null });
+  });
+
+  it('does not requeue a released committed lease under a different authority generation', async () => {
+    const f = fixture();
+    const operationId = '88888888-8888-4888-8888-888888888888';
+    Object.assign(f.row, { deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5 });
+    Object.assign(f.task, { status: 'VERIFYING', outcome: { status: 'APPLIED_UNVERIFIED' }, currentOperationId: operationId,
+      workerSlot: null, leaseToken: 10, leaseUntil: null, segmentStartedAt: null });
+    f.tx.learningOperatorOperation.findUnique.mockResolvedValue({ id: operationId, taskId: f.task.id, ownerId: f.task.ownerId,
+      status: 'COMMITTED', receiptKey: 'receipt-1' } as never);
+    f.tx.aiRuntimeAuthority.findUnique.mockResolvedValue({ state: 'ACTIVE', generation: 6 } as never);
+
+    await expect(f.service.sweepStaleBindings(new Date(), 1)).resolves.toMatchObject({ requeued: 0, completed: 0 });
+
+    expect(f.row).toMatchObject({ deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5 });
+    expect(f.task).toMatchObject({ status: 'VERIFYING', currentOperationId: operationId, leaseToken: 10, workerSlot: null });
+  });
+
+  it('releases an expired committed Operator lease and requeues only for its existing readback', async () => {
+    const f = fixture();
+    const operationId = '88888888-8888-4888-8888-888888888888';
+    Object.assign(f.row, { deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5, executionAttempts: 3 });
+    Object.assign(f.task, { status: 'VERIFYING', outcome: { status: 'APPLIED_UNVERIFIED' }, currentOperationId: operationId,
+      workerSlot: 1, leaseToken: 9, leaseUntil: new Date(Date.now() - 100), segmentStartedAt: new Date(Date.now() - 1_000) });
+    f.tx.learningOperatorOperation.findUnique.mockResolvedValue({ id: operationId, taskId: f.task.id, ownerId: f.task.ownerId,
+      status: 'COMMITTED', receiptKey: 'receipt-1' } as never);
+
+    await expect(f.service.sweepStaleBindings(new Date(), 1)).resolves.toMatchObject({ requeued: 1 });
+
+    expect(f.row).toMatchObject({ deliveryState: 'RETRY_WAIT', deliveryRevision: 4, executionAttempts: 3,
+      lastErrorCode: 'OWNER_COMMITTED_REQUIRES_READBACK', boundLeaseToken: null });
+    expect(f.task).toMatchObject({ status: 'VERIFYING', outcome: { status: 'APPLIED_UNVERIFIED' },
+      currentOperationId: operationId, leaseToken: 10, workerSlot: null, leaseUntil: null });
+  });
+
+  it('does not requeue an active committed readback under a different authority generation', async () => {
+    const f = fixture();
+    const operationId = '88888888-8888-4888-8888-888888888888';
+    Object.assign(f.row, { deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5 });
+    Object.assign(f.task, { status: 'VERIFYING', outcome: { status: 'APPLIED_UNVERIFIED' }, currentOperationId: operationId,
+      workerSlot: 1, leaseToken: 9, leaseUntil: new Date(Date.now() - 100) });
+    f.tx.learningOperatorOperation.findUnique.mockResolvedValue({ id: operationId, taskId: f.task.id, ownerId: f.task.ownerId,
+      status: 'COMMITTED', receiptKey: 'receipt-1' } as never);
+    f.tx.aiRuntimeAuthority.findUnique.mockResolvedValue({ state: 'ACTIVE', generation: 6 } as never);
+
+    await expect(f.service.sweepStaleBindings(new Date(), 1)).resolves.toMatchObject({ requeued: 0, completed: 0 });
+
+    expect(f.row).toMatchObject({ deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5 });
+    expect(f.task).toMatchObject({ status: 'VERIFYING', currentOperationId: operationId, leaseToken: 9, workerSlot: 1 });
+  });
+
+  it('does not release an active committed lease for an operation owned by another task actor', async () => {
+    const f = fixture();
+    const operationId = '88888888-8888-4888-8888-888888888888';
+    Object.assign(f.row, { deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5 });
+    Object.assign(f.task, { status: 'VERIFYING', outcome: { status: 'APPLIED_UNVERIFIED' }, currentOperationId: operationId,
+      workerSlot: 1, leaseToken: 9, leaseUntil: new Date(Date.now() - 100) });
+    f.tx.learningOperatorOperation.findUnique.mockResolvedValue({ id: operationId, taskId: f.task.id, ownerId: actorId + '-foreign',
+      status: 'COMMITTED', receiptKey: 'receipt-1' } as never);
+
+    await expect(f.service.sweepStaleBindings(new Date(), 1)).resolves.toMatchObject({ requeued: 0, completed: 0 });
+
+    expect(f.row).toMatchObject({ deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5 });
+    expect(f.task).toMatchObject({ status: 'VERIFYING', currentOperationId: operationId, leaseToken: 9, workerSlot: 1 });
+  });
+
   it('continues to later pages when the first recovery page is unresolved', async () => {
     const f = fixture();
     const now = new Date();
@@ -532,6 +611,36 @@ describe('BackgroundJobRecoveryService post-run handoff', () => {
     expect(completed.row.deliveryState).toBe('CLAIMED');
   });
 
+  it('uses only the active fallback request for recovery proof while retaining the source UNKNOWN', async () => {
+    const f = failedOperatorFixture();
+    const sourceRequestId = '44444444-4444-4444-8444-444444444444';
+    const backupRequestId = '55555555-5555-4555-8555-555555555555';
+    Object.assign(f.task, { status: 'RUNNING', outcome: null, workerSlot: 1, leaseToken: 10,
+      leaseUntil: new Date(Date.now() - 100),
+      payload: { backupConsent: { accepted: true, profileVersion: 'backup-profile-v1', termsVersion: 'backup-terms-v1' } },
+      checkpoint: { pendingAiRequestId: backupRequestId,
+        inferenceFallback: { version: 1, workflowAttempt: 1, switchConsumed: true, activeProvider: 'openrouter',
+          sourceRequestId, backupRootRequestId: backupRequestId, activeRequestId: backupRequestId, sourceRevision: 3,
+          claimedAt: new Date().toISOString(), reasonCode: 'PROVIDER_UNAVAILABLE', state: 'RUNNING',
+          sourceRequestIds: [sourceRequestId], backupRequestIds: [backupRequestId] },
+        inferenceSourceBinding: { requestId: sourceRequestId, inputHash: 'a'.repeat(64), ownerDispatchAtSwitch: 'NOT_SENT',
+          profileVersion: 'profile-v1', backupProfileVersion: 'backup-profile-v1', backupTermsVersion: 'backup-terms-v1' } } });
+    f.tx.learningOperatorUsageAttempt.findMany.mockResolvedValue([
+      { requestId: sourceRequestId, status: 'UNKNOWN', outcome: 'CENTRAL_OUTCOME_UNKNOWN' },
+      { requestId: backupRequestId, status: 'UNKNOWN', outcome: 'CENTRAL_OUTCOME_UNKNOWN' },
+    ] as never);
+    f.capabilities.getUsageProjection.mockImplementation(async (_service: string, requestId: string) => ({
+      dispatchCertainty: requestId === backupRequestId ? 'NOT_SENT' : 'UNKNOWN',
+    }) as never);
+
+    const inspection = await (f.service as any).inspect(f.row.job, f.prisma, f.row, new Date());
+
+    expect(inspection).toMatchObject({ action: 'RETRY', providerDispatchState: 'NOT_SENT', notSentAttemptIds: [backupRequestId] });
+    expect(f.capabilities.getUsageProjection).toHaveBeenCalledOnce();
+    expect(f.capabilities.getUsageProjection).toHaveBeenCalledWith('ai-service', backupRequestId);
+    expect(f.tx.learningOperatorUsageAttempt.findMany).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ['pending Owner prepare', { pendingOwnerPrepare: { request: { operationId: '55555555-5555-4555-8555-555555555555' } } }, null],
     ['uncertain Owner operation', { observations: [] }, '66666666-6666-4666-8666-666666666666'],
@@ -557,6 +666,38 @@ describe('BackgroundJobRecoveryService post-run handoff', () => {
       .resolves.toBe('NOOP');
     expect(f.row.deliveryState).toBe('CLAIMED');
     expect(f.turn).toMatchObject({ status: 'COMPLETED', dispatchState: 'SENT' });
+  });
+
+  it.each(['COMPLETED', 'UNKNOWN'] as const)(
+    'closes a released Companion delivery after a worker crash while preserving its %s turn', async status => {
+      const f = failedCompanionFixture(1, 'FAILED', 'CLAIMED');
+      Object.assign(f.turn, { status, reason: status === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : null,
+        dispatchState: 'SENT', leaseToken: lease.leaseToken + 1, usageJournal: { entries: [{ status }] } });
+      f.companion.getBackgroundDispatchProof.mockImplementation(async () => ({
+        snapshotHash: serviceBodyHash(f.turn.usageJournal), dispatchState: 'SENT',
+      }));
+      const originalTurn = structuredClone(f.turn);
+
+      await expect(f.service.sweepStaleBindings(new Date(), 1)).resolves.toEqual({
+        requeued: 0, deadLettered: 0, held: 0, completed: 1,
+      });
+      expect(f.row).toMatchObject({ deliveryState: 'COMPLETE', deliveryRevision: 3, executionAttempts: 1,
+        lastErrorCode: status === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : null, boundLeaseToken: null, boundWriterGeneration: null });
+      expect(f.turn).toEqual(originalTurn);
+      expect(f.tx.learningCompanionTurn.updateMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it('limits explicit Companion closure to the selected IDs and never recovers a runnable target', async () => {
+    const f = failedCompanionFixture(1, 'RUNNING', 'CLAIMED');
+    await expect(f.service.sweepStaleBindings(new Date(), 1, [jobId])).resolves.toMatchObject({
+      requeued: 0, deadLettered: 0, completed: 0,
+    });
+    expect(f.tx.aiAgentJobOutbox.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: { in: [jobId] } }),
+    }));
+    expect(f.row.deliveryState).toBe('CLAIMED');
+    expect(f.tx.learningCompanionTurn.updateMany).not.toHaveBeenCalled();
   });
 
   it('lets a completed original Operator readback reach outbox completion without recovery redispatch', async () => {
@@ -661,5 +802,20 @@ describe('Companion background execution exhaustion', () => {
     expect(tx.aiAgentJobOutbox.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
       deliveryState: 'COMPLETE', lastErrorCode: 'UNKNOWN_OUTCOME',
     }) }));
+  });
+
+  it('retries a stale claimed Operator task that crashed before writing any checkpoint, while holding missing checkpoints after work started', async () => {
+    const now = new Date();
+    const fresh = failedOperatorFixture(1);
+    Object.assign(fresh.row, { deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5 });
+    Object.assign(fresh.task, { status: 'RUNNING', outcome: null, checkpoint: null, decisionCount: 0, toolCount: 0,
+      workerSlot: 1, leaseToken: 9, leaseUntil: new Date(now.getTime() - 10_000) });
+    expect(await (fresh.service as any).inspect(fresh.row.job, fresh.prisma, fresh.row, now)).toMatchObject({ action: 'RETRY', checkpointSafe: true });
+
+    const partial = failedOperatorFixture(1);
+    Object.assign(partial.row, { deliveryState: 'CLAIMED', boundLeaseToken: 9, boundWriterGeneration: 5 });
+    Object.assign(partial.task, { status: 'RUNNING', outcome: null, checkpoint: null, decisionCount: 1, toolCount: 0,
+      workerSlot: 1, leaseToken: 9, leaseUntil: new Date(now.getTime() - 10_000) });
+    expect(await (partial.service as any).inspect(partial.row.job, partial.prisma, partial.row, now)).toMatchObject({ action: 'HOLD_UNRESOLVED', checkpointSafe: false });
   });
 });

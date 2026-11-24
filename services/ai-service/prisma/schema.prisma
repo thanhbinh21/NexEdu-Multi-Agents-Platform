@@ -114,6 +114,22 @@ model LearningOperatorTask {
   @@map("learning_operator_tasks")
 }
 
+model AiWorkspaceDraft {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId        String
+  mode           String
+  revision       Int      @default(1)
+  content        Json?
+  lastRequestId  String
+  lastRequestHash String
+  updatedAt      DateTime @updatedAt
+  expiresAt      DateTime
+
+  @@unique([ownerId, mode])
+  @@index([expiresAt])
+  @@map("ai_workspace_drafts")
+}
+
 model LearningOperatorOperation {
   id                String   @id @default(uuid())
   taskId            String

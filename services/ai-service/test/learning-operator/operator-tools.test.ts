@@ -2,9 +2,76 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { ownerPrepareRequestSchema } from '@lms/types';
-import { stableOwnerCommandId, stableOwnerOperationId, OperatorTools } from '../../src/learning-operator/operator-tools.js';
+import { stableOwnerCommandId, stableOwnerOperationId, OperatorTools, type PendingOwnerPrepare } from '../../src/learning-operator/operator-tools.js';
 
 describe('OperatorTools owner request identity', () => {
+  it('keeps Skills outside the run export scope out of search and read results', async () => {
+    const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
+    const context = { actorId: 'learner-1', taskId: '11111111-1111-4111-8111-111111111111', traceId: 'scope-test',
+      observedRefs: [], observedSkills: { python: { id: 'python', label: 'Python',
+        priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id: 'roadmap.python' } } },
+      observedItems: [], readSkills: [], candidates: {}, ownerControlEpoch: 1, nextProposalRevision: 1 } as const;
+    const sources = { getPublicRoadmapSnapshot: async () => ({ dataset }) } as never;
+    const unrestricted = new OperatorTools({} as never, sources);
+    const scoped = new OperatorTools({} as never, sources, ['roadmap.sql']);
+    const search = { kind: 'tool', name: 'search_skills', args: { query: 'Python', page: 1, limit: 8 } };
+    expect((await unrestricted.execute(structuredClone(context) as any, search)).sourceRefs).toContain('ROADMAP:roadmap.python');
+    const result = await scoped.execute(structuredClone(context) as any, search);
+    expect(result).toMatchObject({ status: 'empty', sourceRefs: [] });
+    const hidden = await scoped.execute(structuredClone(context) as any, {
+      kind: 'tool', name: 'read_skill', args: { roadmapId: 'roadmap.python', page: 1 },
+    });
+    expect(hidden.status).not.toBe('data');
+    expect(hidden.data).toBeUndefined();
+    expect((await scoped.execute(structuredClone(context) as any, { ...search, args: { ...search.args, query: 'SQL' } })).sourceRefs)
+      .toEqual(['ROADMAP:roadmap.sql']);
+  });
+
+  it('revalidates retained canonical Skill IDs independently of search and rejects changed source versions', async () => {
+    const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
+    const ctx: any = { actorId: 'learner-1', taskId: '11111111-1111-4111-8111-111111111111', traceId: 'retained-skill',
+      observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {}, ownerControlEpoch: 1,
+      nextProposalRevision: 1 };
+    const tools = new OperatorTools({} as never, { getPublicRoadmapSnapshot: async () => ({ dataset }) } as never, ['roadmap.sql']);
+
+    const validated = await tools.revalidateSelectedSkills(ctx, ['roadmap.sql']);
+    expect(validated).toMatchObject({ status: 'data', data: { results: [{ roadmapId: 'roadmap.sql' }] },
+      sourceRefs: ['ROADMAP:roadmap.sql'] });
+    const fingerprint = ctx.observedSkillSnapshots['roadmap.sql'];
+    const unchanged = await tools.revalidateSelectedSkills(ctx, ['roadmap.sql'], { 'roadmap.sql': fingerprint });
+    expect(unchanged.status).toBe('data');
+    expect(ctx.readSkills).toContain('roadmap.sql');
+    expect(ctx.observedSkillItems['roadmap.sql']?.length).toBeGreaterThan(0);
+    const stale = await tools.revalidateSelectedSkills(ctx, ['roadmap.sql'], { 'roadmap.sql': '0'.repeat(64) });
+    expect(stale).toMatchObject({ status: 'needs-input', reason: 'STALE_PROPOSAL', data: { staleIds: ['roadmap.sql'] } });
+    const persist = vi.fn();
+    await expect(tools.prepareSkills(ctx, ['roadmap.sql'], 'New title', persist, { 'roadmap.sql': '0'.repeat(64) }))
+      .resolves.toMatchObject({ status: 'needs-input', reason: 'STALE_PROPOSAL' });
+    await expect(tools.prepareSkills(ctx, ['roadmap.sql'], 'New title', persist, {}))
+      .resolves.toMatchObject({ status: 'needs-input', reason: 'STALE_PROPOSAL' });
+    await expect(tools.revalidateSelectedSkills(ctx, ['roadmap.sql', 'roadmap.removed']))
+      .resolves.toMatchObject({ status: 'needs-input', reason: 'STALE_PROPOSAL', data: { staleIds: ['roadmap.removed'] } });
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it('searches and revalidates retained Skills against one current Catalog snapshot', async () => {
+    const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
+    const getPublicRoadmapSnapshot = vi.fn(async () => ({ dataset }));
+    const ctx: any = { actorId: 'learner-1', taskId: '11111111-1111-4111-8111-111111111111', traceId: 'combined-catalog-read',
+      observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {}, ownerControlEpoch: 1,
+      nextProposalRevision: 1 };
+    const tools = new OperatorTools({} as never, { getPublicRoadmapSnapshot } as never, ['roadmap.sql', 'roadmap.python']);
+
+    const result = await tools.searchAndRevalidateSelectedSkills(ctx,
+      { kind: 'tool', name: 'search_skills', args: { query: 'Python', page: 1, limit: 8 } },
+      ['roadmap.sql'], { 'roadmap.sql': '0'.repeat(64) });
+
+    expect(getPublicRoadmapSnapshot).toHaveBeenCalledTimes(1);
+    expect(result.search).toMatchObject({ status: 'data', sourceRefs: ['ROADMAP:roadmap.python'] });
+    expect(result.revalidation).toMatchObject({ status: 'needs-input', reason: 'STALE_PROPOSAL',
+      data: { staleIds: ['roadmap.sql'] } });
+  });
+
   it('compares scope-only evidence with paged evidence without confusing native validation with disclosure', async () => {
     const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
     const roadmap = dataset.roadmaps.find((row: any) => row.id === 'roadmap.sql');
@@ -52,9 +119,15 @@ describe('OperatorTools owner request identity', () => {
     const owner = { prepare: vi.fn(async () => { throw new Error('stop after capture'); }) };
     const tools = new OperatorTools(owner as never, { getPublicRoadmapSnapshot: async () => ({ dataset }) } as never);
 
-    await expect(tools.prepareSkills(ctx, ['roadmap.sql'])).rejects.toThrow('stop after capture');
+    const persist = vi.fn(async () => {
+      expect(owner.prepare).not.toHaveBeenCalled();
+    });
+    await expect(tools.prepareSkills(ctx, ['roadmap.sql'], undefined, persist)).rejects.toThrow('stop after capture');
 
     expect(owner.prepare.mock.calls[0]?.[0].recipe.title).toBe('Lộ trình SQL');
+    const request = owner.prepare.mock.calls[0]?.[0];
+    expect(persist).toHaveBeenCalledWith({ request, requestHash: serviceBodyHash(request),
+      args: { roadmapIds: ['roadmap.sql'] }, origin: 'MANUAL' });
   });
 
   it('keeps provider-visible catalog text within Unicode and UTF-8 budgets', async () => {
@@ -105,7 +178,8 @@ describe('OperatorTools owner request identity', () => {
     const owner = { prepare: vi.fn(async () => { throw new Error('stop after capture'); }) };
     const tools = new OperatorTools(owner as never, { getPublicRoadmapSnapshot: async () => ({ dataset }) } as never);
 
-    await expect(tools.prepareSkills(ctx, [roadmap.id])).rejects.toThrow('stop after capture');
+    const persist = async () => {};
+    await expect(tools.prepareSkills(ctx, [roadmap.id], undefined, persist)).rejects.toThrow('stop after capture');
 
     const title = owner.prepare.mock.calls[0]?.[0].recipe.title as string;
     expect(Array.from(title)).toHaveLength(200);
@@ -114,7 +188,7 @@ describe('OperatorTools owner request identity', () => {
     expect(ownerPrepareRequestSchema.parse(owner.prepare.mock.calls[0]?.[0]).recipe.title).toBe(title);
 
     roadmap.title = '🙂'.repeat(100);
-    await expect(tools.prepareSkills(ctx, [roadmap.id])).rejects.toThrow('stop after capture');
+    await expect(tools.prepareSkills(ctx, [roadmap.id], undefined, persist)).rejects.toThrow('stop after capture');
     const astralTitle = owner.prepare.mock.calls[1]?.[0].recipe.title as string;
     expect(astralTitle.length).toBeLessThanOrEqual(200);
     expect(Array.from(astralTitle).length).toBeLessThanOrEqual(200);
@@ -127,6 +201,60 @@ describe('OperatorTools owner request identity', () => {
     expect(first).toBe(stableOwnerOperationId(taskId, 2));
     expect(first).not.toBe(stableOwnerOperationId(taskId, 3));
     expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+  });
+
+  it.each(['before owner call', 'after owner commit'])('resumes the original manual preview after interruption %s', async window => {
+    const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const ids = ['roadmap.sql', 'roadmap.python'];
+    const itemIds = ids.map(id => dataset.roadmaps.find((roadmap: any) => roadmap.id === id).placements[0].itemId);
+    const ctx: any = { taskId, traceId: 'manual-recovery', nextProposalRevision: 2, ownerControlEpoch: 2, candidates: {} };
+    const snapshot = vi.fn(async () => ({ dataset }));
+    const records = new Map<string, { request: PendingOwnerPrepare['request']; proposal: unknown }>();
+    let interrupted = window === 'after owner commit';
+    const owner = { prepare: vi.fn(async (request: PendingOwnerPrepare['request']) => {
+      const prior = records.get(request.recipe.commandId);
+      if (prior) {
+        expect(request).toEqual(prior.request);
+        return prior.proposal;
+      }
+      const proposal = { taskId, operationId: request.operationId, proposalRevision: 2, controlEpoch: 2,
+        commandId: request.recipe.commandId, recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'c'.repeat(64),
+        sourceFingerprint: request.recipe.mode === 'SKILLS' && request.recipe.sourceFingerprint,
+        documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), preview: { kind: 'SKILLS', title: request.recipe.title,
+          document: {}, publicSources: { roadmapIds: [...ids].sort(), itemIds }, gaps: [] } };
+      records.set(request.recipe.commandId, { request, proposal });
+      if (interrupted) {
+        interrupted = false;
+        throw new Error('fixture interrupted');
+      }
+      return proposal;
+    }) };
+    const tools = new OperatorTools(owner as never, { getPublicRoadmapSnapshot: snapshot } as never);
+    let checkpoint: { context: typeof ctx; pending: PendingOwnerPrepare } | undefined;
+
+    await expect(tools.prepareSkills(ctx, ids, 'Exact manual edit', async pending => {
+      checkpoint = JSON.parse(JSON.stringify({ context: ctx, pending }));
+      if (window === 'before owner call') throw new Error('fixture interrupted');
+    })).rejects.toThrow('fixture interrupted');
+    expect(checkpoint?.pending.origin).toBe('MANUAL');
+    expect(Object.keys(checkpoint?.context.observedSkillSnapshots ?? {})).toEqual(ids);
+    expect(records.size).toBe(window === 'before owner call' ? 0 : 1);
+
+    const { context, pending } = checkpoint!;
+    const resumed = new OperatorTools(owner as never, { getPublicRoadmapSnapshot: snapshot } as never);
+    const observation = await resumed.reconcilePendingPrepare(context, pending);
+    expect(observation).toMatchObject({ status: 'data', data: { title: 'Exact manual edit', skillRoadmapIds: ids } });
+    expect(records.size).toBe(1);
+    expect(owner.prepare).toHaveBeenLastCalledWith(pending.request, { traceId: 'manual-recovery' });
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    const changed = structuredClone(dataset);
+    changed.items.find((item: any) => item.id === itemIds[0]).summary = 'Changed since manual preparation';
+    snapshot.mockResolvedValueOnce({ dataset: changed });
+    owner.prepare.mockClear();
+    await expect(resumed.reconcilePendingPrepare(context, pending)).rejects.toThrow('STALE_PROPOSAL');
+    expect(owner.prepare).not.toHaveBeenCalled();
+    expect(records.size).toBe(1);
   });
 
   it('checkpoints the exact Owner prepare request before dispatch and preserves uncertainty on failure', async () => {
@@ -291,6 +419,31 @@ describe('OperatorTools owner request identity', () => {
       args: { planId, expectedRevision: 3, title: 'New title' } }, async () => undefined, async () => undefined);
 
     expect(rename.status).toBe('data');
+    expect(owner.prepare).toHaveBeenCalledOnce();
+  });
+
+  it('shares one snapshot across read-only search_skills and read_skill while reading fresh on preview_skills', async () => {
+    const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
+    const skill = dataset.roadmaps.find((row: any) => row.id === 'roadmap.sql');
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const ctx: any = { actorId: 'learner-1', taskId, traceId: 'trace-1', ownerControlEpoch: 1, nextProposalRevision: 1,
+      observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} };
+    const getPublicRoadmapSnapshot = vi.fn(async () => ({ dataset }));
+    const owner = { prepare: vi.fn(async (request: any) => ({
+      taskId, operationId: request.operationId, proposalRevision: request.proposalRevision, controlEpoch: request.expectedControlEpoch,
+      commandId: request.recipe.commandId, recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'c'.repeat(64),
+      sourceFingerprint: request.recipe.sourceFingerprint, documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64),
+      preview: { kind: 'SKILLS', title: request.recipe.title, document: {}, publicSources: { roadmapIds: [skill.id], itemIds: [] }, impacts: [], gaps: [] },
+    })) };
+    const tools = new OperatorTools(owner as never, { getPublicRoadmapSnapshot } as never);
+
+    await (tools as any).withReadSnapshotCache(async () => {
+      await tools.execute(ctx, { kind: 'tool', name: 'search_skills', args: { query: 'SQL', page: 1, limit: 8 } });
+      await tools.execute(ctx, { kind: 'tool', name: 'read_skill', args: { roadmapId: skill.id } });
+      await tools.execute(ctx, { kind: 'tool', name: 'preview_skills', args: { roadmapIds: [skill.id] } }, async () => undefined);
+    });
+
+    expect(getPublicRoadmapSnapshot).toHaveBeenCalledTimes(2);
     expect(owner.prepare).toHaveBeenCalledOnce();
   });
 });

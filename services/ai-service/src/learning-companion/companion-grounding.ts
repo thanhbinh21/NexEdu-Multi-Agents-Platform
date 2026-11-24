@@ -560,7 +560,7 @@ export async function projectCompanionAnswer(
   let catalogUnavailable = false;
   if (itemIds.length || bundle.relatedLearning?.length) {
     try {
-      catalog = (await waitForAbort(() => getPublicRoadmapCatalog(signal), signal)).dataset;
+      catalog = (await waitForAbort(() => getPublicRoadmapCatalog(signal, { fresh: true }), signal)).dataset;
     } catch (error) {
       if (signal.aborted) throw error;
       catalogUnavailable = true;

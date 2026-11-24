@@ -1,4 +1,4 @@
-import type { OperatorTaskView } from '@lms/types';
+import { previewSkillsArgsSchema, type OperatorTaskView } from '@lms/types';
 
 export type OperatorCapabilities = {
   enabled: boolean;
@@ -11,11 +11,26 @@ export type OperatorCapabilities = {
   policyVersion: string;
   termsVersion: string | null;
   disclosure: string | null;
+  backupConsentProfile?: { profileVersion: string; termsVersion: string; disclosure: string };
   executionMode: string;
   bounds: { skills: number; calls: number; tools: number; activeMs: number };
 };
 
 export type OperatorPendingCommand = { path: string; body: Record<string, unknown>; submittedDraft?: string };
+
+type AgentConsentProfile = { profileVersion: string | null; termsVersion: string | null;
+  backupConsentProfile?: { profileVersion: string; termsVersion: string; disclosure: string } };
+
+export function agentConsentVersion(profile: AgentConsentProfile | null | undefined): string {
+  return profile?.termsVersion ? JSON.stringify([profile.profileVersion, profile.termsVersion,
+    profile.backupConsentProfile?.profileVersion ?? null, profile.backupConsentProfile?.termsVersion ?? null]) : '';
+}
+
+export function agentBackupConsent(profile: AgentConsentProfile, acceptedVersion: string) {
+  const backup = profile.backupConsentProfile;
+  return backup && acceptedVersion && acceptedVersion === agentConsentVersion(profile)
+    ? { accepted: true as const, profileVersion: backup.profileVersion, termsVersion: backup.termsVersion } : undefined;
+}
 
 export function canRebindExistingRoadmapAction(recovery: {
   phase: string;
@@ -34,6 +49,31 @@ export function isOperatorAuthContextChanged(response: { code: number; data: unk
 
 export function operatorStorageKey(actorId: string) {
   return `nexedu-learning-operator:${actorId}`;
+}
+
+export function operatorProposalDraftKey(actorId: string, taskId: string) {
+  return `${operatorStorageKey(actorId)}:proposal:${taskId}`;
+}
+
+export function readOperatorProposalDraft(raw: string | null, task: OperatorTaskView) {
+  const proposal = task.proposal;
+  if (!raw || task.kind !== 'GOAL_TO_SKILLS' || task.status !== 'WAITING_CONFIRMATION' || !proposal || proposal.append) return null;
+  try {
+    const value = JSON.parse(raw);
+    if (value?.taskRevision !== task.revision || value.operationId !== proposal.operationId || value.proposalRevision !== proposal.revision
+      || typeof value.title !== 'string' || value.title.length > 200 || !Array.isArray(value.skillRoadmapIds)) return null;
+    const ids = value.skillRoadmapIds.length ? previewSkillsArgsSchema.shape.roadmapIds.safeParse(value.skillRoadmapIds) : null;
+    if (ids && !ids.success) return null;
+    return { title: value.title as string, skillRoadmapIds: ids?.data ?? [] };
+  } catch { return null; }
+}
+
+export function moveOperatorSkill(ids: string[], index: number, direction: -1 | 1) {
+  const nextIndex = index + direction;
+  if (index < 0 || index >= ids.length || nextIndex < 0 || nextIndex >= ids.length) return ids;
+  const next = [...ids];
+  [next[index], next[nextIndex]] = [next[nextIndex]!, next[index]!];
+  return next;
 }
 
 export function isOperatorTaskId(value: unknown): value is string {
@@ -57,6 +97,30 @@ export function readOperatorRecovery(raw: string | null): { taskId?: string; req
 
 export function isOperatorTaskActive(task: OperatorTaskView) {
   return !['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(task.status);
+}
+
+export function isOperatorTaskLiveStatus(status: string) {
+  return ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING'].includes(status);
+}
+
+export async function findOperatorTaskHandoff(loadPage: (cursor?: string) => Promise<{
+  items: Array<{ taskId: string; status: string; expiresAt: string }>;
+  nextCursor?: string;
+}>, now = Date.now()) {
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  let recoveryTaskId: string | undefined;
+
+  while (true) {
+    const page = await loadPage(cursor);
+    recoveryTaskId ??= page.items.find(task => task.status === 'UNKNOWN' || task.status === 'PARTIAL')?.taskId;
+    const active = page.items.find(task => isOperatorTaskLiveStatus(task.status) && Date.parse(task.expiresAt) > now);
+    if (active) return { activeTaskId: active.taskId, recoveryTaskId };
+    if (!page.nextCursor) return { recoveryTaskId };
+    if (seenCursors.has(page.nextCursor)) throw new Error('Repeated active-task cursor');
+    seenCursors.add(page.nextCursor);
+    cursor = page.nextCursor;
+  }
 }
 
 function operatorPendingActionMatchesTask(task: OperatorTaskView) {
@@ -110,12 +174,14 @@ export function operatorCommandRejectionMessage(code: number, data: unknown): st
     NO_MATCHING_SKILL: 'Chưa tìm thấy Skill công khai phù hợp. Hãy diễn đạt mục tiêu cụ thể hơn hoặc thử một chủ đề công nghệ khác.',
     UNSUPPORTED_COVERAGE: 'Chưa thể chuẩn bị bản xem trước cho nội dung này. Hãy chọn phạm vi hẹp hơn hoặc tiếp tục quản lý My Roadmap thủ công.',
     ALREADY_PRESENT: 'Skill này đã có trong My Roadmap nên không có thay đổi nào được lưu. Bạn có thể chọn Skill khác.',
+    TITLE_CONFLICT: 'Tên này đã được dùng cho một lộ trình đang theo học. Vui lòng chọn tên khác và cập nhật bản xem trước.',
     INVALID_INPUT: 'Thông tin gửi lên chưa hợp lệ. Hãy chỉnh mục tiêu hoặc đề xuất rồi thử lại.',
     QUOTA_EXCEEDED: 'Yêu cầu đã chạm giới hạn xử lý. Chưa có xác nhận thành công; hãy kiểm tra trạng thái trước khi tiếp tục.',
     CAPACITY_UNAVAILABLE: 'AI đang tạm thời chưa khả dụng. Bạn có thể quay lại sau để tiếp tục yêu cầu này.',
     PROVIDER_RATE_LIMITED: 'Yêu cầu đang tạm giới hạn. Hãy kiểm tra trạng thái rồi thử lại sau.',
     BUSY: 'Hệ thống đang bận và chưa nhận thao tác này. Hãy kiểm tra trạng thái rồi thử lại sau.',
     UNAVAILABLE: 'NexEdu chưa thể hoàn tất yêu cầu và chưa xác nhận thao tác. Hãy kiểm tra trạng thái rồi thử lại sau.',
+    PROVIDER_RESPONSE_INVALID: 'Phản hồi từ AI chưa hợp lệ nên chưa có thay đổi nào được lưu. Bạn có thể thử lại hoặc bắt đầu yêu cầu mới.',
     CONSENT_STALE: 'Thông tin đồng ý đã thay đổi. Hãy bắt đầu yêu cầu mới và xem lại nội dung trước khi tiếp tục.',
     EXPIRED: 'Yêu cầu đã hết hạn. Hãy kiểm tra trạng thái rồi bắt đầu yêu cầu mới nếu cần.',
   };
@@ -163,8 +229,12 @@ export function canConfirmOperatorTask(task: OperatorTaskView | null, allowApply
     && !!task.proposal.recipeHash && !!task.proposal.effectiveHash;
 }
 
+export function canSubmitOperatorInput(task: OperatorTaskView | null) {
+  return !!task && task.executionMode === 'OPERATOR' && task.status === 'WAITING_INPUT';
+}
+
 export function canSendOperatorFeedback(task: OperatorTaskView | null) {
-  return !!task && task.executionMode === 'OPERATOR' && ['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status);
+  return !!task && task.executionMode === 'OPERATOR' && task.status === 'WAITING_CONFIRMATION';
 }
 
 export function canResumeOperatorTask(task: OperatorTaskView | null) {
@@ -195,4 +265,23 @@ export function canEditOwnedRoadmap<T extends Pick<OperatorCapabilities, 'enable
   capabilities: T | null | undefined,
 ): capabilities is T {
   return !!capabilities?.enabled && capabilities.supportedKinds?.includes('EDIT_OWNED_ROADMAP') === true;
+}
+
+export function formatOperatorSourceRefs(
+  sourceRefs: readonly string[],
+  dataset?: { roadmaps: ReadonlyArray<{ id: string; title: string }>; items: ReadonlyArray<{ id: string; title: string }> } | null,
+): string[] {
+  const labels = sourceRefs.map((ref) => {
+    if (ref.startsWith('ROADMAP:')) {
+      const id = ref.slice('ROADMAP:'.length);
+      return dataset?.roadmaps.find((roadmap) => roadmap.id === id)?.title ?? 'Skill công khai';
+    }
+    if (ref.startsWith('ITEM:')) {
+      const id = ref.slice('ITEM:'.length);
+      return dataset?.items.find((item) => item.id === id)?.title ?? 'Mục kiến thức';
+    }
+    if (ref.startsWith('SOURCE:')) return 'Tài liệu công khai';
+    return 'Nguồn công khai NexEdu';
+  });
+  return [...new Set(labels)];
 }

@@ -9,6 +9,8 @@ import { GeminiQuotaStoreUnavailableError, geminiQuotaPoolKey, geminiQuotaWindow
 import { GeminiProviderError, GeminiProviderTransport } from '../../src/infrastructure/llm/gemini-transport.js';
 import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
 import { QualificationCallBudget } from '../../src/capabilities/qualification-call-budget.js';
+import { OpenRouterProviderError } from '../../src/infrastructure/llm/openrouter-provider.js';
+import { classifyInferenceFallback } from '../../src/infrastructure/llm/inference-fallback.js';
 import { deriveCompanionCapabilityRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
 import type { AiQualificationRuntimeConfig } from '../../src/qualification/qualification-runtime.js';
 
@@ -233,6 +235,43 @@ function setup(overrides: { countTokens?: () => Promise<number>; generate?: () =
 }
 
 describe('central AI capability requests', () => {
+  it('returns only a scope-checked OpenRouter consent snapshot bound to the current route fingerprint', async () => {
+    const { service, profiles } = setup();
+    const routeVersion = 'b'.repeat(64);
+    (profiles as any).getOpenRouterProfile = vi.fn(() => ({ capability: 'operator-decision', configured: true, enabled: false,
+      provider: 'openrouter', model: 'candidate-model', apiKey: 'must-not-be-returned', profileVersion: 'or-profile-v1',
+      termsVersion: 'or-terms-v1', routeVersion, disclosure: 'OpenRouter disclosure.' }));
+
+    await expect((service as any).getBackupConsentProfile('operator-decision', ['ai:operator:use'])).resolves.toEqual({
+      profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'or-terms-v1', disclosure: 'OpenRouter disclosure.',
+    });
+    await expect((service as any).getBackupConsentProfile('operator-decision', ['ai:companion:use']))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('rejects OpenRouter admission without the exact route-bound backup consent before persistence', async () => {
+    const { service, profiles, prisma } = setup();
+    const routeVersion = 'c'.repeat(64);
+    (profiles as any).getOpenRouterProfile = vi.fn(() => ({ ...profile('unused'), capability: 'operator-decision',
+      provider: 'openrouter', enabled: true, configured: true, model: 'candidate-model', apiKey: 'fixture-key',
+      routeVersion, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1', disclosure: 'OpenRouter disclosure.',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'approved-endpoint', accountAlias: 'approved-account' }));
+    const taskId = randomUUID(); const base = request();
+    const input = { reviewedGoal: 'Explain SELECT', checkpoint: { observations: [] },
+      toolSchemas: [{ name: 'reply_to_user' }], sourceRefs: [], policyVersion: 'policy-v1' };
+    const body = { ...base, purpose: 'operator-decision' as const, resource: { kind: 'OPERATOR_TASK' as const, id: taskId, revision: 1 },
+      provenance: { source: 'SYSTEM' as const, requestId: base.requestId, taskId, actorId: 'operator-owner-1' },
+      inputHash: serviceBodyHash(input), inputSchema: 'operator.decision.v1', input,
+      consent: { accepted: true as const, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1' } } as any;
+
+    await expect(service.submitOpenRouterCapability('ai-service', body, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'CONSENT_STALE' });
+    await expect(service.submitOpenRouterCapability('ai-service', { ...body, backupConsent: {
+      accepted: true, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'stale-terms',
+    } }, ['ai:operator:use'])).rejects.toMatchObject({ code: 'CONSENT_STALE' });
+    expect(prisma.aiProviderRequest.create).not.toHaveBeenCalled();
+  });
+
   it('gives the settled provider-result write a 15-second transaction window', async () => {
     const tx = { aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
       aiProviderRequest: { updateMany: vi.fn(async () => ({ count: 1 })) } };
@@ -245,6 +284,18 @@ describe('central AI capability requests', () => {
 
     expect(transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 15_000 });
     expect(tx.aiProviderRequest.updateMany).toHaveBeenCalledOnce();
+  });
+
+  it('denies new Agent inference during a CREATE-only grant before journaling or calling the provider', async () => {
+    const { service, requests } = setup();
+    vi.stubEnv('NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON', '{}');
+    try {
+      await expect(service.assertCapabilityAvailable('operator-decision', ['ai:operator:use']))
+        .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      await expect(service.submitCapability('ai-service', request(randomUUID()), ['ai:operator:use']))
+        .rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(requests).toHaveLength(0);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('keeps all dialogue decisions on the first dispatched project/model/key without changing normal pool rotation', async () => {
@@ -294,6 +345,229 @@ describe('central AI capability requests', () => {
     expect(transport.countTokens).not.toHaveBeenCalled();
     expect(transport.generate).not.toHaveBeenCalled();
     expect(usage).toHaveLength(0);
+  });
+
+  it('holds a free OpenRouter account across workers after a journaled cost anomaly', async () => {
+    const findFirst = vi.fn(async () => ({ id: 'durable-anomaly' }) as any);
+    const service = new AiCapabilityService({ aiProviderAttempt: { findFirst } } as never, {} as never, {} as never, {} as never);
+    await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(findFirst).toHaveBeenCalledWith({ where: expect.objectContaining({
+      quotaPool: expect.stringMatching(/^[a-f0-9]{64}$/u), request: { provider: 'openrouter' },
+      OR: [{ observedUsdMicros: { gt: 0n } }, { outcome: 'OPENROUTER_COST_MALFORMED_UNRECONCILED' },
+        { dispatchState: { in: ['DISPATCHING', 'UNKNOWN'] } }],
+    }), select: { id: true } });
+    findFirst.mockResolvedValueOnce(null);
+    await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).resolves.toBeUndefined();
+    findFirst.mockRejectedValueOnce(new Error('db unavailable'));
+    await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it.each([
+    { scenario: 'reported positive cost', actual: 25n, costStatus: 'REPORTED' as const, expected: 'FAILED', anomaly: true,
+      outcome: 'OPENROUTER_COST_POSITIVE_FREE_ONLY_VIOLATION' },
+    { scenario: 'malformed cost metadata', actual: 0n, costStatus: 'MALFORMED' as const, expected: 'FAILED', anomaly: true,
+      outcome: 'OPENROUTER_COST_MALFORMED_UNRECONCILED' },
+    { scenario: 'HTTP200 error envelope with usage and cost', actual: 25n, costStatus: 'REPORTED' as const, expected: 'FAILED', anomaly: true,
+      outcome: 'OPENROUTER_COST_POSITIVE_FREE_ONLY_VIOLATION', errorEnvelope: true },
+    { scenario: 'invalid semantic output with malformed cost', actual: 0n, costStatus: 'MALFORMED' as const, expected: 'FAILED', anomaly: true,
+      outcome: 'OPENROUTER_COST_MALFORMED_UNRECONCILED', semanticFailure: true },
+    { scenario: 'invalid semantic output with missing free cost', actual: 0n, costStatus: 'MISSING' as const, expected: 'FAILED', anomaly: false,
+      outcome: 'OPENROUTER_COST_MISSING_FREE_ZERO_UNRECONCILED', semanticFailure: true },
+    { scenario: 'omitted cost metadata', actual: 0n, costStatus: 'MISSING' as const, expected: 'SETTLED', anomaly: false,
+      outcome: 'OPENROUTER_COST_MISSING_FREE_ZERO_UNRECONCILED' },
+    { scenario: 'cost settlement database failure', actual: 25n, costStatus: 'REPORTED' as const, expected: 'UNKNOWN', anomaly: true,
+      outcome: 'GENERATE_OPENROUTER_UNKNOWN_HTTP_NONE|ORIGIN=UNKNOWN|CERTAINTY=UNKNOWN', failedSettlement: true },
+  ])('settles $scenario without claiming provider billing reconciliation', async ({ actual, costStatus, errorEnvelope, semanticFailure, expected, anomaly, outcome, failedSettlement }) => {
+    const qualificationBudget = new QualificationCallBudget({ maxPhysicalCalls: 48, maxOperatorCalls: 6, maxOperatorTools: 8,
+      maxCompanionGenerationsPerTurn: 1, maxGenerateCalls: 42, maxCountTokensCalls: 6, maxOpenRouterGenerateCalls: 36 });
+    const { service, profiles, transport, prisma, attempts, usage } = setup({}, qualificationBudget);
+    const now = Date.now();
+    const routeVersion = 'd'.repeat(64);
+    const openRouterProfile: any = { ...profile('unused'), capability: 'operator-decision', provider: 'openrouter',
+      enabled: true, configured: true, model: 'inclusionai/ling-3.2-flash:free', projectId: null,
+      apiKey: 'not-a-real-key', endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8',
+      accountAlias: 'approved-alias', routeVersion, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1',
+      policyVersion: 'or-policy-v1', requiredScope: 'ai:operator:use', maxInputTokens: 24_000, maxOutputTokens: 3_000,
+      freeTier: true, limits: null, openRouterLimits: { rpm: 20, rpd: 50, windowVersion: 'qualification-bind-window-v1',
+        dailyWindow: { id: 'bind-window-1', startMs: now - 60_000, endMs: now + 44 * 60_000, snapshotAtMs: now - 1_000,
+          baselineRequests: 2, remainingRequests: 48, limit: 50 } },
+      pricing: { version: 'or-zero', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n, requestMicros: 0n,
+        actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n, globalDailyUsdMicros: 1_000_000n } };
+    (profiles as any).getOpenRouterProfile = vi.fn(() => openRouterProfile);
+    prisma.aiProviderAttempt.findFirst = vi.fn(async () => attempts.find(item => ['DISPATCHING', 'UNKNOWN'].includes(item.dispatchState)
+      || item.observedUsdMicros > 0n || item.outcome === 'OPENROUTER_COST_MALFORMED_UNRECONCILED') ?? null) as any;
+    if (failedSettlement) vi.spyOn(service as any, 'settleBudget').mockRejectedValueOnce(new Error('settlement unavailable'));
+    (service as any).openRouterAdapter = {
+      prepare: vi.fn(() => ({ kind: 'OPERATOR', countTokensBody: '{}', generationBody: '{}', maxOutputTokens: 128, inputEstimateTokens: 16 })),
+      extract: vi.fn(() => {
+        if (errorEnvelope || semanticFailure) throw new OpenRouterProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT',
+          { inputTokens: 10, outputTokens: 5 }, 'gen-1', actual > 0n ? actual : undefined, undefined, costStatus);
+        return { result: { decision: { kind: 'reply', text: 'Done' } }, usage: { inputTokens: 10, outputTokens: 5 },
+          responseHash: 'b'.repeat(64), providerRequestId: 'gen-1', ...(costStatus === 'REPORTED' ? { actualUsdMicros: actual } : {}),
+          reportedCostStatus: costStatus };
+      }),
+    };
+    const generate = vi.fn(async (_profile: unknown, _body: string, _deadline: number, _signal: unknown, beforeFetch?: () => Promise<void>) => {
+      await beforeFetch?.();
+      return { body: errorEnvelope ? { id: 'gen-1', error: { message: 'private detail' } } : { id: 'gen-1' }, responseHash: 'b'.repeat(64) };
+    });
+    (service as any).openRouterTransport = { generate };
+    (service as any).openRouterQuota = { reserveCall: vi.fn(async () => ({ reserved: true as const, minuteWindow: Math.floor(now / 60_000), windowId: 'bind-window-1' })) };
+    const requestId = randomUUID(); const taskId = randomUUID();
+    const input = { reviewedGoal: 'Explain SELECT 1', checkpoint: { observations: [] },
+      toolSchemas: [{ name: 'reply_to_user' }, { name: 'ask_user' }, { name: 'stop_operator' }], sourceRefs: [], policyVersion: 'or-policy-v1' };
+    const body = { ...request(requestId), purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 },
+      provenance: { source: 'SYSTEM', requestId, taskId, actorId: 'operator-owner-1' }, inputHash: serviceBodyHash(input),
+      inputSchema: 'operator.decision.v1', dataPolicy: 'GENERAL', input,
+      consent: { accepted: true, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'or-terms-v1' },
+      backupConsent: { accepted: true, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'or-terms-v1' } } as any;
+
+    const result = await service.submitOpenRouterCapability('ai-service', body, ['ai:operator:use']);
+
+    expect(result.status).toBe(expected);
+    if ((errorEnvelope || semanticFailure) && expected === 'FAILED' && costStatus !== 'REPORTED' && costStatus !== 'MALFORMED') {
+      expect(result.reason).toBe('PROVIDER_RESPONSE_INVALID');
+    }
+    if (expected === 'FAILED' && (errorEnvelope || semanticFailure)) {
+      expect(attempts[0]?.dispatchState).toBe('SETTLED');
+    }
+    expect(usage.some(row => row.actualUsdMicros === (failedSettlement ? 0n : actual) && row.reservedUsdMicros === 0n)).toBe(true);
+    expect(qualificationBudget.snapshot().openRouterCostAnomaly).toBe(anomaly);
+    expect(attempts[0]?.outcome).toBe(outcome);
+    if (failedSettlement) {
+      const nextWorker = new AiCapabilityService(prisma as never, {} as never, {} as never, {} as never);
+      await expect((nextWorker as any).assertOpenRouterAccountHealthy('approved-alias')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(attempts[0]?.dispatchState).toBe('UNKNOWN');
+    }
+    if (anomaly) expect(() => qualificationBudget.reserve({ ...body, requestId: randomUUID() }, 'GENERATE', undefined, Date.now(), 'openrouter'))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(transport.countTokens).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
+    expect(generate).toHaveBeenCalledOnce();
+    expect(attempts.map(({ phase }) => phase)).toEqual(['GENERATE']);
+    expect(prisma.aiProviderRequest.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      provider: 'openrouter', model: 'inclusionai/ling-3.2-flash:free', projectId: null,
+    }) }));
+  });
+
+  it.each([
+    { scenario: 'HTTP 429 rate limit', error: () => new OpenRouterProviderError('GENERATE', 'RATE_LIMIT_EXCEEDED', 429, 'SENT'),
+      expectedReason: 'QUOTA_EXCEEDED', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'RATE_LIMIT_EXCEEDED', expectedStatus: 429 },
+    { scenario: 'HTTP 404 endpoint unavailable', error: () => new OpenRouterProviderError('GENERATE', 'UNKNOWN', 404, 'SENT'),
+      expectedReason: 'UNAVAILABLE', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'UNKNOWN', expectedStatus: 404 },
+    { scenario: 'HTTP 408 request timeout', error: () => new OpenRouterProviderError('GENERATE', 'UNKNOWN', 408, 'SENT'),
+      expectedReason: 'UNKNOWN_OUTCOME', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'UNKNOWN', expectedStatus: 408 },
+    { scenario: 'HTTP 499 client closed', error: () => new OpenRouterProviderError('GENERATE', 'UNKNOWN', 499, 'SENT'),
+      expectedReason: 'UNKNOWN_OUTCOME', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'UNKNOWN', expectedStatus: 499 },
+    { scenario: 'HTTP 503 transient error', error: () => new OpenRouterProviderError('GENERATE', 'TRANSIENT_SERVER_ERROR', 503, 'SENT'),
+      expectedReason: 'UNAVAILABLE', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'TRANSIENT_SERVER_ERROR', expectedStatus: 503 },
+    { scenario: 'HTTP 504 gateway timeout', error: () => new OpenRouterProviderError('GENERATE', 'TRANSIENT_SERVER_ERROR', 504, 'SENT'),
+      expectedReason: 'UNAVAILABLE', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'TRANSIENT_SERVER_ERROR', expectedStatus: 504 },
+    { scenario: 'mid-stream timeout after HTTP 200 headers', error: () => new OpenRouterProviderError('GENERATE', 'LOCAL_DEADLINE_EXCEEDED', 200, 'UNKNOWN'),
+      expectedReason: 'UNKNOWN_OUTCOME', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'LOCAL_DEADLINE_EXCEEDED', expectedStatus: 200 },
+    { scenario: 'mid-stream abort after HTTP 200 headers', error: () => new OpenRouterProviderError('GENERATE', 'CALLER_ABORTED', 200, 'UNKNOWN'),
+      expectedReason: 'UNKNOWN_OUTCOME', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'CALLER_ABORTED', expectedStatus: 200 },
+    { scenario: 'HTTP 200 MISSING_USAGE', error: () => new OpenRouterProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT', undefined,
+      'gen-missing-usage', undefined, undefined, 'MISSING', 'MISSING_USAGE'), expectedReason: 'PROVIDER_RESPONSE_INVALID',
+      expected: 'UNKNOWN' as const, costAnomaly: false, providerRequestId: 'gen-missing-usage', responseHash: 'c'.repeat(64),
+      expectedCategory: 'MALFORMED_RESPONSE' },
+    { scenario: 'HTTP 200 missing usage with positive cost', error: () => new OpenRouterProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined,
+      'SENT', undefined, 'gen-positive-cost', 25n, 'VALIDATION', 'REPORTED'), expectedReason: 'POLICY_DENIED', expected: 'UNKNOWN' as const,
+      costAnomaly: true, observedUsdMicros: 25n, providerRequestId: 'gen-positive-cost', responseHash: 'c'.repeat(64),
+      expectedCategory: 'MALFORMED_RESPONSE' },
+    { scenario: 'HTTP 200 missing usage with malformed cost', error: () => new OpenRouterProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined,
+      'SENT', undefined, 'gen-malformed-cost', undefined, 'VALIDATION', 'MALFORMED', 'COST_MALFORMED'), expectedReason: 'POLICY_DENIED',
+      expected: 'UNKNOWN' as const, costAnomaly: true, providerRequestId: 'gen-malformed-cost', responseHash: 'c'.repeat(64),
+      expectedCategory: 'MALFORMED_RESPONSE' },
+    { scenario: 'pre-dispatch NOT_SENT', error: () => new OpenRouterProviderError('GENERATE', 'TRANSPORT_FAILURE', undefined, 'NOT_SENT'),
+      expectedReason: 'UNAVAILABLE', expected: 'FAILED' as const, costAnomaly: false, starts: false },
+  ])('preserves OpenRouter $scenario usage certainty and reservation', async ({ error, expectedReason, expected, costAnomaly, observedUsdMicros,
+    providerRequestId, responseHash, expectedCategory, expectedStatus, starts = true }) => {
+    const expiresAtMs = Date.now() + 60_000;
+    const budgetLimits = { maxPhysicalCalls: 48, maxOperatorCalls: 6, maxOperatorTools: 8,
+      maxCompanionGenerationsPerTurn: 1, maxGenerateCalls: 42, maxCountTokensCalls: 6, maxOpenRouterGenerateCalls: 36,
+      maxInputTokens: 16, maxOutputTokens: 128, expiresAtMs };
+    const qualificationBudget = new QualificationCallBudget(budgetLimits);
+    const { service, profiles, prisma, attempts, usage } = setup({}, qualificationBudget);
+    const now = Date.now();
+    const routeVersion = 'd'.repeat(64);
+    (profiles as any).getOpenRouterProfile = vi.fn(() => ({ ...profile('unused'), capability: 'operator-decision', provider: 'openrouter',
+      enabled: true, configured: true, model: 'inclusionai/ling-3.2-flash:free', apiKey: 'not-a-real-key',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'approved-alias',
+      routeVersion, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1', disclosure: 'Free public endpoint only.',
+      freeTier: true, limits: null, openRouterLimits: { rpm: 20, rpd: 50, windowVersion: 'qualification-bind-window-v1',
+        dailyWindow: { id: 'bind-window-1', startMs: now - 60_000, endMs: now + 44 * 60_000, snapshotAtMs: now - 1_000,
+          baselineRequests: 2, remainingRequests: 48, limit: 50 } },
+      pricing: { version: 'or-zero', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n, requestMicros: 0n,
+        actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n, globalDailyUsdMicros: 1_000_000n } }));
+    prisma.aiProviderAttempt.findFirst = vi.fn(async () => attempts.find(item => ['DISPATCHING', 'UNKNOWN'].includes(item.dispatchState)
+      || item.observedUsdMicros > 0n || item.outcome === 'OPENROUTER_COST_MALFORMED_UNRECONCILED') ?? null) as any;
+    (service as any).openRouterAdapter = {
+      prepare: vi.fn(() => ({ kind: 'OPERATOR', countTokensBody: '{}', generationBody: '{}', maxOutputTokens: 128, inputEstimateTokens: 16 })),
+      extract: vi.fn(() => { throw error(); }),
+    };
+    const generate = vi.fn(async (_profile: unknown, _body: string, _deadline: number, _signal: unknown, beforeFetch?: () => Promise<void>) => {
+      if (starts) await beforeFetch?.();
+      const err = error();
+      if (err.providerStatus || !starts) throw err;
+      return { body: { id: 'gen-missing-usage' }, responseHash: 'c'.repeat(64) };
+    });
+    (service as any).openRouterTransport = {
+      generate,
+    };
+    (service as any).openRouterQuota = { reserveCall: vi.fn(async () => ({ reserved: true as const, minuteWindow: Math.floor(now / 60_000), windowId: 'bind-window-1' })) };
+    const requestId = randomUUID(); const taskId = randomUUID();
+    const input = { reviewedGoal: 'Explain SELECT 1', checkpoint: { observations: [] }, toolSchemas: [{ name: 'reply_to_user' }], sourceRefs: [], policyVersion: 'or-policy-v1' };
+    const body = { ...request(requestId), purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 },
+      provenance: { source: 'SYSTEM', requestId, taskId, actorId: 'operator-owner-1' }, inputHash: serviceBodyHash(input),
+      inputSchema: 'operator.decision.v1', dataPolicy: 'GENERAL', input,
+      consent: { accepted: true, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'or-terms-v1' },
+      backupConsent: { accepted: true, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'or-terms-v1' } } as any;
+
+    const result = await service.submitOpenRouterCapability('ai-service', body, ['ai:operator:use']);
+
+    expect(result.status).toBe(expected);
+    expect(result.reason).toBe(expectedReason);
+    expect(attempts[0]?.dispatchState).toBe(expected === 'UNKNOWN' ? 'UNKNOWN' : 'NOT_SENT');
+    expect(attempts[0]?.observedInputTokens).toBeNull();
+    expect(attempts[0]?.observedOutputTokens).toBeNull();
+    expect(attempts[0]?.observedUsdMicros ?? null).toBe(observedUsdMicros ?? null);
+    expect(attempts[0]?.providerRequestId ?? null).toBe(providerRequestId ?? null);
+    expect(attempts[0]?.responseHash ?? null).toBe(responseHash ?? null);
+    if (observedUsdMicros !== undefined) expect(usage.every(row => row.actualUsdMicros === observedUsdMicros && row.reservedUsdMicros === 0n)).toBe(true);
+    if (expected === 'UNKNOWN') {
+      await expect(service.getUsageProjection('ai-service', requestId)).resolves.toMatchObject({
+        providerFailure: {
+          provider: 'openrouter',
+          phase: 'GENERATE',
+          category: expectedCategory,
+          ...(expectedStatus !== undefined ? { providerStatus: expectedStatus } : {}),
+        },
+      });
+    }
+    if (expected === 'UNKNOWN' && observedUsdMicros !== undefined) {
+      await expect(service.getUsageProjection('ai-service', requestId)).resolves.toMatchObject({ dispatchCertainty: 'SENT',
+        actualUsdMicros: observedUsdMicros.toString(), reservedUsdMicros: '0' });
+    }
+    expect(qualificationBudget.snapshot().openRouterCostAnomaly).toBe(costAnomaly);
+    if (expected === 'UNKNOWN') {
+      const snapshot = qualificationBudget.snapshot();
+      expect(snapshot).toMatchObject({ calls: 1, generateCalls: 1, providerPhaseCalls: { openRouterGenerateCalls: 1 },
+        reserved: { inputTokens: 16, outputTokens: 128 }, windowDeadlineMs: expiresAtMs });
+      const carried = new QualificationCallBudget(budgetLimits, true, snapshot);
+      expect(carried.snapshot()).toMatchObject({ calls: 1, generateCalls: 1, providerPhaseCalls: { openRouterGenerateCalls: 1 },
+        reserved: { inputTokens: 16, outputTokens: 128 }, windowDeadlineMs: expiresAtMs });
+      expect(() => carried.reserve({ ...body, requestId: randomUUID(), resource: { kind: 'OPERATOR_TASK', id: randomUUID(), revision: 1 } },
+        'GENERATE', { inputTokens: 1, outputTokens: 1, usdMicros: 0 }, Date.now(), 'openrouter')).toThrow('QUALIFICATION_CALL_LIMIT');
+      await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(service.submitOpenRouterCapability('ai-service', body, ['ai:operator:use'])).resolves.toMatchObject({ status: 'UNKNOWN' });
+      expect(generate).toHaveBeenCalledOnce();
+    } else {
+      expect(qualificationBudget.snapshot()).toMatchObject({ calls: 0, generateCalls: 0, providerPhaseCalls: { openRouterGenerateCalls: 0 },
+        reserved: { inputTokens: 0, outputTokens: 0 } });
+      await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).resolves.toBeUndefined();
+    }
+    expect(generate).toHaveBeenCalledOnce();
   });
 
   it('returns a safe NOT_SENT diagnostic for invalid capability input without persistence', async () => {
@@ -653,6 +927,38 @@ describe('central AI capability requests', () => {
       .rejects.toMatchObject({ code: 'UNAVAILABLE' });
   });
 
+  it('allows an explicitly consented new Operator admission on a proven project-local HOLD only', async () => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    try {
+      const { service, quota, prisma, profiles } = setup();
+      const now = Date.now();
+      const project = { ...profile('project-test'), capability: 'operator-decision', requiredScope: 'ai:operator:use' };
+      const quotaWindow = geminiQuotaWindow(now);
+      const pool = geminiQuotaPoolKey('project-test', 'gemini-3.5-flash-lite');
+      prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: { version: 1,
+        pools: { [pool]: { ...quotaWindow, dayRequests: 0, minuteRequests: 0, minuteTokens: 0, source: 'HOLD', generation: 1,
+          capturedAt: new Date(now).toISOString() } } } });
+      profiles.getCapabilityCandidates.mockReturnValue([project] as any);
+      const routeVersion = 'd'.repeat(64);
+      const currentGrant = { accepted: true as const, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`,
+        termsVersion: 'or-terms-v1' };
+      (profiles as any).getOpenRouterProfile = vi.fn(() => ({ capability: 'operator-decision', configured: true, enabled: true,
+        eligibilityState: 'ENABLED', provider: 'openrouter', model: 'inclusionai/ling-3.2-flash:free',
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'approved-account',
+        profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1', routeVersion }));
+
+      await expect((service.assertCapabilityAvailable as any)('operator-decision', ['ai:operator:use'], currentGrant))
+        .resolves.toBeUndefined();
+      await expect((service.assertCapabilityAvailable as any)('operator-decision', ['ai:operator:use']))
+        .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      await expect((service.assertCapabilityAvailable as any)('operator-decision', ['ai:operator:use'], {
+        ...currentGrant, profileVersion: `stale-profile@${routeVersion.slice(0, 32)}`,
+      })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      expect(quota.isAvailable).toHaveBeenCalled();
+      expect(quota.inspectCapacity).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('shares the existing global spend ceiling across both routed pricing groups', async () => {
     const { service, usage } = setup();
     const base = profile('project-a');
@@ -705,6 +1011,50 @@ describe('central AI capability requests', () => {
     expect(transport.generate).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['QUOTA', 'HOLD'] as const)('journals an authorized project-local pre-dispatch %s as Gemini provider proof', async (failure) => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    try {
+      const { service, quota, transport, attempts, prisma } = setup();
+      quota.inspectCapacity.mockResolvedValue({ available: false, reason: 'RPD_EXCEEDED' });
+      if (failure === 'HOLD') {
+        const window = geminiQuotaWindow(Date.now());
+        const pool = geminiQuotaPoolKey('project-test', 'gemini-3.5-flash-lite');
+        prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: { version: 1,
+          pools: { [pool]: { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0,
+            minuteRequests: 0, minuteTokens: 0, source: 'HOLD', generation: 1, capturedAt: new Date().toISOString() } } } });
+      }
+      const id = randomUUID(); const taskId = randomUUID();
+      const body = { ...request(id), purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 },
+        provenance: { source: 'SYSTEM', requestId: id, taskId, actorId: 'operator-owner-1' },
+        backupConsent: { accepted: true, profileVersion: 'approved-backup', termsVersion: 'approved-terms' } };
+      await expect(service.submitCapability('ai-service', body, ['ai:operator:use'])).resolves.toMatchObject({ status: 'FAILED' });
+      await expect(service.getUsageProjection('ai-service', id)).resolves.toMatchObject({ dispatchCertainty: 'NOT_SENT',
+        reservedUsdMicros: '0', actualUsdMicros: '0', physicalPhases: [], providerFailure: {
+          provider: 'gemini', errorOrigin: 'PROVIDER', category: failure === 'QUOTA' ? 'DAILY_QUOTA_EXCEEDED' : 'PROVIDER_HOLD', phase: 'GENERATE',
+        } });
+      expect(attempts).toHaveLength(1);
+      expect(transport.generate).not.toHaveBeenCalled();
+      expect(transport.countTokens).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it.each(['COMMON_UNAVAILABLE', 'GLOBAL_SPEND_SAFETY', 'REDIS_UNAVAILABLE', 'PROJECT_UNAVAILABLE'] as const)('never labels %s as provider outage', async (state) => {
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
+    try {
+      const { service, quota, requests, attempts } = setup();
+      vi.spyOn(service as any, 'capacityAvailability').mockResolvedValue(state === 'REDIS_UNAVAILABLE' ? 'PROJECT_UNAVAILABLE' : state);
+      if (state === 'REDIS_UNAVAILABLE') quota.isAvailable.mockResolvedValue(false);
+      const id = randomUUID(); const taskId = randomUUID();
+      await expect(service.submitCapability('ai-service', { ...request(id), purpose: 'operator-decision',
+        resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 },
+        provenance: { source: 'SYSTEM', requestId: id, taskId, actorId: 'operator-owner-1' } }, ['ai:operator:use'])).rejects.toMatchObject({
+          code: state === 'GLOBAL_SPEND_SAFETY' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE',
+        });
+      expect(requests).toEqual([]);
+      expect(attempts).toEqual([]);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('fails closed on a same-day HOLD checkpoint before creating a provider request', async () => {
     const { service, prisma, quota, requests, transport } = setup();
     const window = geminiQuotaWindow(Date.now());
@@ -721,6 +1071,26 @@ describe('central AI capability requests', () => {
     expect(requests).toHaveLength(0);
     expect(transport.countTokens).not.toHaveBeenCalled();
     expect(transport.generate).not.toHaveBeenCalled();
+  });
+
+  it('records routed HOLD proof without permitting ordinary admission or missing bucket evidence', async () => {
+    const { service, prisma, requests } = setup();
+    const window = geminiQuotaWindow(Date.now());
+    const candidate = { ...profile('project-test'), routingGroup: 'LIGHTWEIGHT', quotaBucketId: 'held-bucket' };
+    const pool = geminiQuotaPoolKey('project-test', 'held-bucket');
+    const authority = { generation: 1, state: 'ACTIVE' };
+    const checkpoint = { version: 1, pools: { [pool]: { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow,
+      dayRequests: 0, minuteRequests: 0, minuteTokens: 0, source: 'HOLD', generation: 1, capturedAt: new Date().toISOString() } } };
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ ...authority, quotaCheckpoint: checkpoint });
+    const body = { ...request(), routingRequirements: { version: 1 } };
+    await expect((service as any).createRequest('ai-service', body, 'hash', candidate, authority, new Date(), undefined, []))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect((service as any).createRequest('ai-service', body, 'hash', candidate, authority, new Date(), undefined, [], 'PROVIDER_HOLD'))
+      .resolves.toMatchObject({ created: true });
+    expect(requests).toHaveLength(1);
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue(authority);
+    await expect((service as any).createRequest('ai-service', { ...body, requestId: randomUUID() }, 'hash', candidate, authority,
+      new Date(), undefined, [], 'PROVIDER_HOLD')).rejects.toMatchObject({ code: 'UNAVAILABLE' });
   });
 
   it('skips a project-local HOLD and pins the new request and both provider phases to the next project', async () => {
@@ -1357,7 +1727,7 @@ describe('central AI capability requests', () => {
     expect(transport.countTokens).toHaveBeenCalledTimes(1);
     expect(transport.generate).not.toHaveBeenCalled();
     expect(attempts.map(({ phase, dispatchState }) => [phase, dispatchState])).toEqual([['COUNT_TOKENS', 'UNKNOWN'], ['GENERATE', 'NOT_SENT']]);
-    expect(attempts[0]).toMatchObject({ outcome: expect.stringMatching(/^COUNT_TOKENS_429_COOLDOWN_UNTIL_\d+\|ORIGIN=GEMINI\|/u), reservationId: attempts[0].attemptId });
+    expect(attempts[0]).toMatchObject({ outcome: expect.stringMatching(/^COUNT_TOKENS_DAILY_QUOTA_EXCEEDED_429\|COOLDOWN_UNTIL_\d+\|ORIGIN=GEMINI\|/u), reservationId: attempts[0].attemptId });
     expect(quota.recordCooldown).toHaveBeenCalledTimes(1);
     expect(requests[0]).toMatchObject({ status: 'FAILED', result: { reason: 'QUOTA_EXCEEDED' } });
   });
@@ -2144,5 +2514,191 @@ describe('central AI capability requests', () => {
     expect(multi.budget.physicalCalls).toBe(2);
     expect(multi.budget.countTokensCalls).toBe(1);
     expect(multi.budget.generateCalls).toBe(1);
+  });
+
+  it.each([
+    { phase: 'COUNT_TOKENS' as const, category: 'DAILY_QUOTA_EXCEEDED' as const },
+    { phase: 'GENERATE' as const, category: 'RATE_LIMIT_EXCEEDED' as const },
+  ])('projects Gemini HTTP 429 ($phase / $category) for cooldown and OpenRouter fallback eligibility', async ({ phase, category }) => {
+    const { service, attempts, quota } = setup({
+      ...(phase === 'COUNT_TOKENS'
+        ? { countTokens: async () => { throw new GeminiProviderError('COUNT_TOKENS', 429, 30_000, category, 'RESOURCE_EXHAUSTED'); } }
+        : { generate: async () => { throw new GeminiProviderError('GENERATE', 429, 30_000, category, 'RESOURCE_EXHAUSTED'); } }),
+    });
+    const body = request();
+
+    const result = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+
+    expect(result).toMatchObject({ status: 'FAILED', reason: 'QUOTA_EXCEEDED' });
+    const attempt = attempts.find((entry) => entry.phase === phase)!;
+    expect(attempt.dispatchState).toBe('UNKNOWN');
+    expect(attempt.outcome).toMatch(new RegExp(`^${phase}_${category}_429\\|COOLDOWN_UNTIL_\\d+\\|ORIGIN=GEMINI\\|`, 'u'));
+    expect(quota.recordCooldown).toHaveBeenCalledOnce();
+
+    const projection = await service.getUsageProjection('course-service', body.requestId);
+    expect(projection.providerFailure).toEqual({
+      provider: 'gemini',
+      phase,
+      errorOrigin: 'PROVIDER',
+      category,
+      providerStatus: 429,
+    });
+    expect(classifyInferenceFallback({
+      switchConsumed: false,
+      restartSafe: true,
+      routeAuthorized: true,
+      budgetReady: true,
+      sourceHasResult: false,
+      failure: {
+        provider: projection.providerFailure!.provider,
+        origin: projection.providerFailure!.errorOrigin,
+        category: projection.providerFailure!.category,
+        httpStatus: projection.providerFailure!.providerStatus,
+      },
+    })).toBe('ELIGIBLE');
+  });
+
+  it.each(['COUNT_TOKENS', 'GENERATE'] as const)('preserves explicit UNKNOWN on Gemini 429 during %s without replay', async (phase) => {
+    const failure = async () => { throw new GeminiProviderError(phase, 429, 30_000, 'RATE_LIMIT_EXCEEDED',
+      'RESOURCE_EXHAUSTED', [], undefined, undefined, 'UNKNOWN', 'RESOURCE_EXHAUSTED'); };
+    const { service, requests, attempts, transport, quota } = setup(phase === 'COUNT_TOKENS'
+      ? { countTokens: failure } : { generate: failure });
+    const body = request();
+    const result = await service.submitCapability('course-service', body, ['ai:metadata:generate']);
+    expect(result).toMatchObject({ status: 'UNKNOWN', reason: 'QUOTA_EXCEEDED' });
+    expect(requests[0].status).toBe('UNKNOWN');
+    const attempt = attempts.find(row => row.phase === phase)!;
+    expect(attempt).toMatchObject({ dispatchState: 'UNKNOWN', observedInputTokens: null,
+      observedOutputTokens: null, reservationId: attempt.attemptId });
+    expect(attempt.outcome).toMatch(/COOLDOWN_UNTIL_\d+.*CERTAINTY=UNKNOWN/u);
+    expect(quota.recordCooldown).toHaveBeenCalledOnce();
+    const before = { count: transport.countTokens.mock.calls.length, generate: transport.generate.mock.calls.length };
+    await expect(service.submitCapability('course-service', body, ['ai:metadata:generate'])).resolves.toMatchObject({ status: 'UNKNOWN' });
+    expect(transport.countTokens).toHaveBeenCalledTimes(before.count);
+    expect(transport.generate).toHaveBeenCalledTimes(before.generate);
+  });
+
+  it('denies operator-decision pre-dispatch under a COMPANION_ONLY browser LIVE session', async () => {
+    const startsAt = new Date(Date.now() - 60_000).toISOString();
+    const expiresAt = new Date(Date.now() + 20 * 60_000).toISOString();
+    const route = { model: 'gemini-3.5-flash-lite', projectId: 'project-test', profileVersion: 'profile-v1', termsVersion: 'terms-v1' };
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('AI_PROCESS_ROLE', 'combined');
+    vi.stubEnv('NEXEDU_DEV_LOOPBACK_ONLY', 'true');
+    vi.stubEnv('AI_PROVIDER_DISPATCH_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_OPERATOR_ALLOW_APPLY', 'false');
+    vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'false');
+    vi.stubEnv('NEXEDU_OPENROUTER_QUALIFIED', 'false');
+    vi.stubEnv('NEXEDU_AGENT_BROWSER_LIVE_JSON', JSON.stringify({
+      id: randomUUID(),
+      actorId: 'learner-1',
+      startsAt,
+      expiresAt,
+      scope: 'COMPANION_ONLY',
+      companion: route,
+      publicRoadmapIds: ['roadmap.sql'],
+      maxCount: 4,
+      maxGenerate: 4,
+      maxInputTokens: 48_000,
+      maxOutputTokens: 12_000,
+      maxUsdMicros: 100,
+    }));
+    try {
+      const { service, transport } = setup();
+      const operatorReq = {
+        ...operatorOwnedEditRequest(),
+        dataPolicy: 'GENERAL' as const,
+        input: {
+          reviewedGoal: 'Learn SQL',
+          policyVersion: 'policy-v1',
+          sourceRefs: [],
+          toolSchemas: [{ name: 'search_skills' }, { name: 'ask_user' }, { name: 'reply_to_user' }, { name: 'stop_operator' }],
+          checkpoint: { skills: [], observations: [] },
+        },
+      };
+      operatorReq.inputHash = serviceBodyHash(operatorReq.input);
+      await expect(service.submitCapability('ai-service', operatorReq, ['ai:operator:use'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(transport.countTokens).not.toHaveBeenCalled();
+      expect(transport.generate).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('requires active KAFKA lane, ready dispatcher/worker probe, and full token/count budget for INFERENCE_READY', async () => {
+    const startsAt = new Date(Date.now() - 60_000).toISOString();
+    const expiresAt = new Date(Date.now() + 20 * 60_000).toISOString();
+    const devSession = {
+      version: 1 as const,
+      id: randomUUID(),
+      mode: 'INFERENCE_READY' as const,
+      allowedActors: ['learner-1'],
+      startsAt,
+      expiresAt,
+      allowCompanion: true,
+      allowOperator: true,
+      allowApply: false,
+      caps: {
+        maxPhysicalCalls: 10,
+        maxCountTokens: 1,
+        maxGenerate: 5,
+        maxInputTokens: 100,
+        maxOutputTokens: 100,
+        maxUsdMicros: 5_000,
+      },
+    };
+    const { serviceBodyHash: hashFn } = await import('@lms/nestjs-common');
+    const approvalHash = createHash('sha256')
+      .update(`nexedu.agent-development-session.v1\0${JSON.stringify(devSession)}`)
+      .digest('hex');
+
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('AI_PROCESS_ROLE', 'combined');
+    vi.stubEnv('AI_PROVIDER_DISPATCH_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON', JSON.stringify({ ...devSession, approvalHash }));
+
+    try {
+      const { prisma, service } = setup();
+      prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', backgroundTransportLane: 'IN_MEMORY' });
+      expect(await service.getAgentReadinessStatus('companion-text', ['ai:companion:use'])).toEqual({
+        availabilityState: 'DEGRADED_CAPACITY',
+        availabilityReason: 'TRANSPORT_LANE_INACTIVE',
+      });
+
+      prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', backgroundTransportLane: 'KAFKA' });
+      const unsubFalse = (service as any).registerBackgroundReadinessProbe?.(() => false);
+      expect(await service.getAgentReadinessStatus('companion-text', ['ai:companion:use'])).toEqual({
+        availabilityState: 'DEGRADED_CAPACITY',
+        availabilityReason: 'WORKER_UNAVAILABLE',
+      });
+      unsubFalse?.();
+
+      const unsubTrue = (service as any).registerBackgroundReadinessProbe?.(() => true);
+      expect(await service.getAgentReadinessStatus('companion-text', ['ai:companion:use'])).toEqual({
+        availabilityState: 'INFERENCE_READY',
+        availabilityReason: 'READY',
+      });
+      unsubTrue?.();
+
+      const budget = new QualificationCallBudget({
+        maxPhysicalCalls: 10,
+        maxOperatorCalls: 6,
+        maxOperatorTools: 8,
+        maxCompanionGenerationsPerTurn: 3,
+        maxCountTokensCalls: 1,
+        maxGenerateCalls: 5,
+        maxInputTokens: 100,
+        maxOutputTokens: 100,
+        maxUsdMicros: 5_000,
+        expiresAtMs: Date.parse(expiresAt),
+      }, true);
+      budget.reserve({ ...request(), purpose: 'companion-text' }, 'COUNT_TOKENS', { inputTokens: 10, outputTokens: 0, usdMicros: 0 });
+      expect(budget.hasRemainingBudget()).toBe(false);
+
+      const { canRunAiInlinePumps } = await import('../../src/process-role.js');
+      expect(canRunAiInlinePumps('combined')).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

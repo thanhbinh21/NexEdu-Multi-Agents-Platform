@@ -47,6 +47,7 @@ import {
   ownerInvalidateRequestSchema,
   agentRuntimeErrorReasonSchema,
   aiPendingActionV1Schema,
+  operatorTaskListSchema,
   companionConversationViewSchema,
   companionTurnViewSchema,
   personalRoadmapCloneProposalViewSchema,
@@ -75,7 +76,7 @@ function cancellationMessage(data: unknown): string {
     : status === 'CANCELLED' ? 'Đã hủy tác vụ Operator.' : 'Yêu cầu dừng đã được ghi nhận. Hãy kiểm tra kết quả thao tác.';
 }
 
-function handleFacadeError(error: unknown, traceId: string): never {
+export function handleFacadeError(error: unknown, traceId: string): never {
   if (error instanceof HttpException) throw error;
   if (error instanceof AgentAiClientError) {
     const parsedReason = agentRuntimeErrorReasonSchema.safeParse(error.code);
@@ -165,7 +166,7 @@ export class LearningOperatorFacadeController {
   async capabilities(@Req() req: Request, @Res() res: Response) {
     const actor = actorFrom(req);
     try {
-      const data = await this.ai.request({
+      const raw = await this.ai.request<Record<string, unknown>>({
         method: 'GET',
         path: '/internal/learning-operator/capabilities',
         requestId: randomUUID(),
@@ -173,6 +174,27 @@ export class LearningOperatorFacadeController {
         scope: 'ai:operator:use',
         actor,
       });
+      const ownerPolicyAllowApply = this.owners.policy?.allowApply === true;
+      const grantAvailable = this.owners.hasDevelopmentCreateAllowance
+        ? await this.owners.hasDevelopmentCreateAllowance(actor.userId)
+        : true;
+      const aiAllowApply = raw?.allowApply === true;
+      const allowApply = raw?.enabled === true && aiAllowApply && ownerPolicyAllowApply && grantAvailable;
+      const rawState = typeof raw?.availabilityState === 'string' ? raw.availabilityState : undefined;
+      const availabilityState = allowApply
+        ? (rawState ?? 'CREATE_READY')
+        : rawState === 'CREATE_READY'
+          ? 'INFERENCE_READY'
+          : (rawState ?? (raw?.enabled === true ? 'INFERENCE_READY' : 'SAFE_OFF'));
+      const data = {
+        ...raw,
+        allowApply,
+        createAuthorized: allowApply && raw?.enabled === true && availabilityState === 'CREATE_READY',
+        availabilityState,
+        ...(rawState === 'CREATE_READY' && !allowApply
+          ? { availabilityReason: ownerPolicyAllowApply ? 'CREATE_GRANT_EXHAUSTED_OR_UNAVAILABLE' : 'ALLOW_APPLY_DISABLED' }
+          : {}),
+      };
       return res.status(200).json({ success: true, code: 200, message: 'Operator capabilities loaded', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
@@ -200,6 +222,7 @@ export class LearningOperatorFacadeController {
             kind: 'GOAL_TO_SKILLS' as const,
             profileVersion: input.consent.profileVersion,
             consent: input.consent,
+            ...(input.selectedSkillRoadmapIds ? { selectedSkillRoadmapIds: input.selectedSkillRoadmapIds } : {}),
           }
         : {
             taskId,
@@ -238,19 +261,30 @@ export class LearningOperatorFacadeController {
 
   @Get('tasks')
   @Header('Cache-Control', 'private, no-store')
-  async getTasks(@Req() req: Request, @Res() res: Response, @Query('requestId') requestId?: string) {
+  async getTasks(@Req() req: Request, @Res() res: Response, @Query() query: Record<string, unknown>) {
     const actor = actorFrom(req);
     try {
-      if (!requestId) throw new z.ZodError([]);
+      const keys = Object.keys(query);
+      if (keys.length === 1 && typeof query.requestId === 'string' && query.requestId) {
       const data = await this.ai.request({
         method: 'GET',
-        path: `/internal/learning-operator/tasks?requestId=${encodeURIComponent(requestId)}`,
-        requestId,
+        path: `/internal/learning-operator/tasks?requestId=${encodeURIComponent(query.requestId)}`,
+        requestId: query.requestId,
         purpose: 'ai:operator:use',
         scope: 'ai:operator:use',
         actor,
       });
       return res.status(200).json({ success: true, code: 200, message: 'Operator task loaded', data, trace_id: actor.traceId });
+      }
+      if (keys.every(key => ['active', 'cursor'].includes(key)) && query.active === 'true'
+        && (query.cursor === undefined || typeof query.cursor === 'string')) {
+        const cursor = query.cursor;
+        const path = `/internal/learning-operator/tasks?active=true${typeof cursor === 'string' ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+        const raw = await this.ai.request({ method: 'GET', path, requestId: randomUUID(), purpose: 'ai:operator:use', scope: 'ai:operator:use', actor });
+        const data = operatorTaskListSchema.parse(raw);
+        return res.status(200).json({ success: true, code: 200, message: 'Operator tasks loaded', data, trace_id: actor.traceId });
+      }
+      throw new z.ZodError([]);
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -682,6 +716,23 @@ export class LearningCompanionFacadeController {
     }
   }
 
+  @Get('conversations/:conversationId/turns')
+  @Header('Cache-Control', 'private, no-store')
+  async getTurnByRequest(@Param('conversationId') conversationId: string, @Req() req: Request, @Res() res: Response, @Query() query: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const id = z.string().uuid().parse(conversationId);
+      const { requestId } = z.object({ requestId: z.string().uuid() }).strict().parse(query);
+      const data = await this.ai.request({ method: 'GET', path: `/internal/learning-companion/conversations/${id}/turns?requestId=${requestId}`,
+        requestId, purpose: 'ai:companion:use', scope: 'ai:companion:use', actor });
+      const turnId = typeof data === 'object' && data !== null && 'turnId' in data ? data.turnId : undefined;
+      if (typeof turnId === 'string') this.qualification?.recordTurn(actor.userId, id, requestId, turnId);
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tìm thấy câu hỏi.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
   @Get('conversations/:conversationId/turns/:turnId')
   @Header('Cache-Control', 'private, no-store')
   async getTurn(
@@ -752,7 +803,9 @@ export class LearningCompanionFacadeController {
       const parsedConvId = z.string().uuid().parse(conversationId);
       const input = companionRoadmapActionRequestSchema.parse(body);
       type Selection = import('@lms/types').SelectComposedActionResultV1;
-      type PreparedAction = Extract<Selection['action'], { lane: 'OPERATOR' }>['prepared'];
+      type PreparedAction = Extract<Selection['action'], { lane: 'OPERATOR' }>['prepared'] & {
+        selectedSkillRoadmapIds?: string[];
+      };
       let selectedPreparation: PreparedAction | undefined;
       let composition: unknown;
       if ('action' in input && input.action === 'SELECT_COMPOSED_ACTION') {
@@ -783,6 +836,8 @@ export class LearningCompanionFacadeController {
         return res.status(202).json({ success: true, code: 202, message: 'Đã khôi phục yêu cầu tạo lộ trình.', data: prep, trace_id: actor.traceId });
       }
 
+      const selectedSkillRoadmapIds = prep.selectedSkillRoadmapIds
+        ?? ('selectedSkillRoadmapIds' in input ? input.selectedSkillRoadmapIds : undefined);
       // Step 2: Admit task fence on Learning Owner
       const admissionPayload = {
         taskId: prep.taskId,
@@ -795,6 +850,7 @@ export class LearningCompanionFacadeController {
           profileVersion: prep.consent.profileVersion,
           accepted: true as const,
         },
+        ...(selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds } : {}),
       };
       const intent = userIntentFor(actor.userId, prep.taskId, prep.requestId, 'agent-owner:admit', '/internal/agent-owner/tasks/admit', admissionPayload);
       const admission = await this.owners.admit(intent, admissionPayload);

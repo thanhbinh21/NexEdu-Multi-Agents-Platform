@@ -37,6 +37,12 @@ export async function companionRead(request: NextRequest, conversationId?: strin
   const path = conversationId ? `/conversations/${conversationId}${turnId ? `/turns/${turnId}` : request.nextUrl.search}` : '/capabilities';
   return proxy(request, prefix + path, 'GET');
 }
+export async function companionLookupTurn(request: NextRequest, conversationId: string) {
+  const params = [...request.nextUrl.searchParams.entries()];
+  if (!uuid.safeParse(conversationId).success || params.length !== 1 || params[0]?.[0] !== 'requestId'
+    || !uuid.safeParse(params[0][1]).success) return invalid();
+  return proxy(request, `${prefix}/conversations/${conversationId}/turns?requestId=${params[0][1]}`, 'GET');
+}
 export async function companionCommand(request: NextRequest, kind: 'create' | 'turn' | 'cancel', conversationId?: string, turnId?: string) {
   if (kind !== 'create' && !uuid.safeParse(conversationId).success || kind === 'cancel' && !uuid.safeParse(turnId).success) return invalid();
   const schema = kind === 'create' ? createCompanionConversationRequestSchema : kind === 'turn' ? createCompanionTurnRequestSchema : cancelCompanionTurnRequestSchema;

@@ -61,7 +61,8 @@ async function bootstrap(): Promise<void> {
   // Prisma connects lazily on requests so a slow Neon handshake cannot hide the service.
 
   startupPhase = 'listen_http';
-  await app.listen(PORT);
+  if (process.env.NEXEDU_DEV_LOOPBACK_ONLY === 'true') await app.listen(PORT, '127.0.0.1');
+  else await app.listen(PORT);
   logger.info({ port: PORT }, '[learning-service] Server started');
 
   // Keep health and API routes available even when database/Kafka background

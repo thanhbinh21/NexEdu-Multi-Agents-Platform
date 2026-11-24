@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID, createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { aiHarnessReasonSchema, buildCareerSkillComposition, searchCareerCatalog, operatorDecisionSchema, ownerEditRecipeInputV1Schema,
@@ -31,7 +32,7 @@ export type RemotePreparedSkills = {
   gaps: { skillId: string; label: string; priority: 'MUST' | 'NICE' | 'UNSPECIFIED'; status: 'FULL_ROADMAP' | 'ITEM_ONLY' | 'UNSUPPORTED' | 'AMBIGUOUS'; itemIds: string[]; reason: string; roadmapId?: string }[];
 };
 
-export type PendingOwnerPrepare = { request: OwnerPrepareRequest; requestHash: string; args: Record<string, unknown> };
+export type PendingOwnerPrepare = { request: OwnerPrepareRequest; requestHash: string; args: Record<string, unknown>; origin?: 'MANUAL' | 'EXPLICIT_RENAME' };
 
 export type RemotePreparedEdit = {
   operationId: string;
@@ -208,10 +209,93 @@ function invalidateSkillRead(ctx: OperatorToolContext, snapshot: RoadmapCatalogS
 
 @Injectable()
 export class OperatorTools {
-  constructor(private readonly owner: Owner, private readonly sources: PublicSources) {}
+  private readonly readSnapshotStore = new AsyncLocalStorage<{ promise?: Promise<AgentPublicRoadmapSnapshot> }>();
+
+  constructor(private readonly owner: Owner, private readonly sources: PublicSources,
+    private readonly publicRoadmapIds?: readonly string[]) {}
+
+  async withReadSnapshotCache<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.readSnapshotStore.getStore()) return fn();
+    return this.readSnapshotStore.run({}, fn);
+  }
+
+  private allowsRoadmap(id: string): boolean {
+    return !this.publicRoadmapIds || this.publicRoadmapIds.includes(id);
+  }
 
   private async snapshot(ctx: OperatorToolContext): Promise<AgentPublicRoadmapSnapshot> {
     return this.sources.getPublicRoadmapSnapshot(ctx.taskId, ctx.traceId);
+  }
+
+  private readSnapshot(ctx: OperatorToolContext): Promise<AgentPublicRoadmapSnapshot> {
+    const store = this.readSnapshotStore.getStore();
+    if (!store) return this.snapshot(ctx);
+    if (!store.promise) {
+      store.promise = this.snapshot(ctx).catch((error) => {
+        store.promise = undefined;
+        throw error;
+      });
+    }
+    return store.promise;
+  }
+
+  async revalidateSelectedSkills(ctx: OperatorToolContext, roadmapIds: readonly string[],
+    expectedFingerprints: Record<string, string> = {}): Promise<OperatorObservation> {
+    let snapshot: RoadmapCatalogSnapshot;
+    try { snapshot = await this.readSnapshot(ctx); }
+    catch { return observation('unavailable', undefined, [], { reason: 'UNAVAILABLE' }); }
+    return this.revalidateSelectedSkillsSnapshot(ctx, roadmapIds, expectedFingerprints, snapshot);
+  }
+
+  async searchAndRevalidateSelectedSkills(ctx: OperatorToolContext, rawCall: unknown, roadmapIds: readonly string[],
+    expectedFingerprints: Record<string, string> = {}) {
+    const call = parseOperatorToolCall(rawCall);
+    if (!call || call.name !== 'search_skills') {
+      const denied = observation('denied', undefined, [], { reason: 'INVALID_INPUT' });
+      return { search: denied, revalidation: denied };
+    }
+    let snapshot: RoadmapCatalogSnapshot;
+    try { snapshot = await this.readSnapshot(ctx); }
+    catch {
+      const unavailable = observation('unavailable', undefined, [], { reason: 'UNAVAILABLE' });
+      return { search: unavailable, revalidation: unavailable };
+    }
+    return { search: this.searchSnapshot(ctx, call, snapshot),
+      revalidation: this.revalidateSelectedSkillsSnapshot(ctx, roadmapIds, expectedFingerprints, snapshot) };
+  }
+
+  private revalidateSelectedSkillsSnapshot(ctx: OperatorToolContext, roadmapIds: readonly string[],
+    expectedFingerprints: Record<string, string>, snapshot: RoadmapCatalogSnapshot): OperatorObservation {
+    const results = [];
+    const staleIds: string[] = [];
+    for (const roadmapId of [...new Set(roadmapIds)].slice(0, 3)) {
+      const roadmap = this.allowsRoadmap(roadmapId) ? publicSkill(snapshot, roadmapId) : undefined;
+      if (!roadmap) {
+        staleIds.push(roadmapId);
+        continue;
+      }
+      const fingerprint = skillSnapshotFingerprint(snapshot, roadmap);
+      if (expectedFingerprints[roadmapId] && expectedFingerprints[roadmapId] !== fingerprint) {
+        staleIds.push(roadmapId);
+        continue;
+      }
+      const selected: CareerSkillSelection = { id: safeSelectionId(roadmap.id), label: roadmap.title,
+        priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id: roadmap.id } };
+      ctx.observedSkills[selected.id] = selected;
+      ctx.observedSkillSnapshots ??= {};
+      ctx.observedSkillSnapshots[roadmapId] = fingerprint;
+      if (expectedFingerprints[roadmapId]) {
+        add(ctx.readSkills, roadmapId);
+        ctx.observedSkillItems ??= {};
+        ctx.observedSkillItems[roadmapId] = unique(roadmap.placements.map(row => row.itemId)
+          .filter(id => snapshot.dataset.items.some(item => item.id === id)));
+      }
+      add(ctx.observedRefs, sourceRef('ROADMAP', roadmapId));
+      results.push({ roadmapId, title: text(roadmap.title, 120) });
+    }
+    return observation(staleIds.length ? 'needs-input' : results.length ? 'data' : 'empty',
+      { results, staleIds }, results.map(row => sourceRef('ROADMAP', row.roadmapId)),
+      { ...(staleIds.length ? { reason: 'STALE_PROPOSAL' } : results.length ? {} : { reason: 'NO_MATCHING_SKILL' }) });
   }
 
   async execute(ctx: OperatorToolContext, rawCall: unknown,
@@ -424,20 +508,39 @@ export class OperatorTools {
       || request.recipe.commandId !== stableOwnerCommandId(ctx.taskId, request.proposalRevision)
       || request.proposalRevision !== ctx.nextProposalRevision || request.expectedControlEpoch !== ctx.ownerControlEpoch
       || call.args.roadmapIds.length !== roadmapIds.length
-      || call.args.roadmapIds.some((id, index) => id !== roadmapIds[index])
+      || call.args.roadmapIds.some((id, index) => id !== roadmapIds[index] || !this.allowsRoadmap(id))
       || call.args.title !== undefined && call.args.title !== request.recipe.title) throw new Error('UNKNOWN_OUTCOME');
 
+    if (pending.origin === 'MANUAL' || pending.origin === 'EXPLICIT_RENAME') {
+      const snapshot = await this.snapshot(ctx);
+      if (call.args.roadmapIds.some(id => !publicSkill(snapshot, id))
+        || (await buildCareerSkillComposition(snapshot.dataset, request.recipe.skills)).fingerprint !== request.recipe.sourceFingerprint) {
+        throw new Error('STALE_PROPOSAL');
+      }
+    }
     const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
     return this.projectPrepared(ctx, request, call.args.roadmapIds, proposal);
   }
 
-  async prepareSkills(ctx: OperatorToolContext, roadmapIds: string[], title?: string): Promise<RemotePreparedSkills> {
+  async prepareSkills(ctx: OperatorToolContext, roadmapIds: string[], title: string | undefined,
+    persistOwnerPrepare: (pending: PendingOwnerPrepare) => Promise<void>,
+    expectedFingerprints?: Record<string, string>): Promise<OperatorObservation> {
     if (!Array.isArray(roadmapIds) || roadmapIds.length < 1 || roadmapIds.length > 3
       || new Set(roadmapIds).size !== roadmapIds.length) throw new Error('INVALID_INPUT');
+    if (!roadmapIds.every(id => this.allowsRoadmap(id))) throw new Error('OUTSIDE_SCOPE');
     const snapshot = await this.snapshot(ctx);
+    if (expectedFingerprints && roadmapIds.some(id => {
+      const roadmap = publicSkill(snapshot, id);
+      return !roadmap || expectedFingerprints[id] !== skillSnapshotFingerprint(snapshot, roadmap);
+    })) return observation('needs-input', undefined, [], { reason: 'STALE_PROPOSAL' });
+    const observedItems = ctx.observedSkillItems ??= {};
+    const observedSnapshots = ctx.observedSkillSnapshots ??= {};
     const skills = roadmapIds.map((id) => {
-      const roadmap = publicSkill({ dataset: snapshot.dataset }, id);
+      const roadmap = publicSkill(snapshot, id);
       if (!roadmap) throw new Error('OUTSIDE_SCOPE');
+      observedSnapshots[id] = skillSnapshotFingerprint(snapshot, roadmap);
+      observedItems[id] = unique(roadmap.placements.map(row => row.itemId)
+        .filter(itemId => snapshot.dataset.items.some(item => item.id === itemId)));
       return { id: safeSelectionId(id), label: roadmap.title, priority: 'UNSPECIFIED' as const,
         catalogRef: { kind: 'ROADMAP' as const, id } };
     });
@@ -445,24 +548,28 @@ export class OperatorTools {
     const recipe = { commandId: stableOwnerId(ctx.taskId, ctx.nextProposalRevision, 'command'), mode: 'SKILLS' as const,
       title: title ?? text(`Lộ trình ${skills.map((skill) => skill.label).join(' · ')}`, 200), skills,
       sourceFingerprint: composition.fingerprint };
-    const proposal = await this.owner.prepare({ taskId: ctx.taskId, operationId: stableOwnerOperationId(ctx.taskId, ctx.nextProposalRevision),
-      proposalRevision: ctx.nextProposalRevision, expectedControlEpoch: ctx.ownerControlEpoch, recipe }, { traceId: ctx.traceId });
-    if (proposal.preview.kind !== 'SKILLS') throw new Error('OWNER_PROPOSAL_INVALID');
-    const prepared: RemotePreparedSkills = { operationId: proposal.operationId, proposalRevision: proposal.proposalRevision,
-      controlEpoch: proposal.controlEpoch, commandId: proposal.commandId, recipe, recipeHash: proposal.recipeHash,
-      effectiveHash: proposal.effectiveHash, sourceFingerprint: proposal.sourceFingerprint, documentHash: proposal.documentHash,
-      initStateHash: proposal.initStateHash, projection: { title: proposal.preview.title, document: proposal.preview.document },
-      publicSources: proposal.preview.publicSources, gaps: proposal.preview.gaps };
-    if (prepared.gaps.length || !prepared.publicSources.itemIds.length) throw new Error('OUTSIDE_SCOPE');
-    return prepared;
+    const request = ownerPrepareRequestSchema.parse({ taskId: ctx.taskId,
+      operationId: stableOwnerOperationId(ctx.taskId, ctx.nextProposalRevision),
+      proposalRevision: ctx.nextProposalRevision, expectedControlEpoch: ctx.ownerControlEpoch, recipe });
+    const args = { roadmapIds, ...(title === undefined ? {} : { title }) };
+    await persistOwnerPrepare({ request, requestHash: serviceBodyHash(request), args,
+      origin: expectedFingerprints ? 'EXPLICIT_RENAME' : 'MANUAL' });
+    const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
+    return this.projectPrepared(ctx, request, roadmapIds, proposal);
   }
 
   private async search(ctx: OperatorToolContext, call: Extract<ToolCall, { name: 'search_skills' }>): Promise<OperatorObservation> {
     let snapshot: RoadmapCatalogSnapshot;
-    try { snapshot = await this.snapshot(ctx); }
+    try { snapshot = await this.readSnapshot(ctx); }
     catch { return observation('unavailable', undefined, [], { reason: 'UNAVAILABLE' }); }
+    return this.searchSnapshot(ctx, call, snapshot);
+  }
+
+  private searchSnapshot(ctx: OperatorToolContext, call: Extract<ToolCall, { name: 'search_skills' }>,
+    snapshot: RoadmapCatalogSnapshot): OperatorObservation {
     const publicIds = snapshot.dataset.roadmaps
-      .filter(roadmap => roadmap.kind === 'SKILL_BASED' && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status))
+      .filter(roadmap => this.allowsRoadmap(roadmap.id) && roadmap.kind === 'SKILL_BASED'
+        && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status))
       .map(roadmap => roadmap.id);
     let publicMatches = searchCareerCatalog(snapshot.dataset, call.args.query, 200, { roadmapIds: publicIds, includeItems: false });
     if (!publicMatches.length) publicMatches = publicIds.flatMap(id => {
@@ -510,7 +617,7 @@ export class OperatorTools {
     const start = (call.args.page - 1) * call.args.limit;
     const page = results.slice(start, start + call.args.limit).flatMap(result => {
       const roadmap = publicSkill(snapshot, result.id);
-      if (!roadmap) return [];
+      if (!roadmap || !this.allowsRoadmap(roadmap.id)) return [];
       const selected: CareerSkillSelection = { id: safeSelectionId(roadmap.id), label: roadmap.title, priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id: roadmap.id } };
       ctx.observedSkillSnapshots ??= {};
       const fingerprint = skillSnapshotFingerprint(snapshot, roadmap);
@@ -532,9 +639,9 @@ export class OperatorTools {
   private async readSkill(ctx: OperatorToolContext, call: Extract<ToolCall, { name: 'read_skill' }>): Promise<OperatorObservation> {
     const roadmapId = call.args.roadmapId;
     const selection = Object.values(ctx.observedSkills).find(row => row.catalogRef?.kind === 'ROADMAP' && row.catalogRef.id === roadmapId);
-    if (!selection) return observation('denied', undefined, [], { reason: 'OUTSIDE_SCOPE' });
+    if (!selection || !this.allowsRoadmap(roadmapId)) return observation('denied', undefined, [], { reason: 'OUTSIDE_SCOPE' });
     let snapshot: RoadmapCatalogSnapshot;
-    try { snapshot = await this.snapshot(ctx); }
+    try { snapshot = await this.readSnapshot(ctx); }
     catch { return observation('unavailable', undefined, [sourceRef('ROADMAP', roadmapId)], { reason: 'UNAVAILABLE' }); }
     const roadmap = publicSkill(snapshot, roadmapId);
     if (!roadmap) {
@@ -570,7 +677,7 @@ export class OperatorTools {
     const id = call.args.itemId;
     if (!ctx.observedItems.includes(id) || !ctx.observedRefs.includes(sourceRef('ITEM', id))) return observation('denied', undefined, [], { reason: 'OUTSIDE_SCOPE' });
     let snapshot: RoadmapCatalogSnapshot;
-    try { snapshot = await this.snapshot(ctx); }
+    try { snapshot = await this.readSnapshot(ctx); }
     catch { return observation('retryable', undefined, [sourceRef('ITEM', id)], { reason: 'UNAVAILABLE' }); }
     const observedRoadmapIds = Object.entries(ctx.observedSkillItems ?? {}).filter(([, ids]) => ids.includes(id)).map(([roadmapId]) => roadmapId);
     const publicRoadmaps = snapshot.dataset.roadmaps.filter(roadmap => roadmap.kind === 'SKILL_BASED' && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status)
@@ -583,7 +690,7 @@ export class OperatorTools {
     let hasCurrentRead = false;
     for (const roadmapId of observedRoadmapIds) {
       const roadmap = publicSkill(snapshot, roadmapId);
-      if (roadmap && roadmap.placements.some(placement => placement.itemId === id)
+      if (roadmap && this.allowsRoadmap(roadmapId) && roadmap.placements.some(placement => placement.itemId === id)
         && ctx.observedSkillSnapshots?.[roadmapId] === skillSnapshotFingerprint(snapshot, roadmap)) hasCurrentRead = true;
       else staleRoadmapIds.push(roadmapId);
     }
@@ -603,7 +710,9 @@ export class OperatorTools {
   private async preview(ctx: OperatorToolContext, call: Extract<ToolCall, { name: 'preview_skills' }>,
     persistOwnerPrepare: (pending: PendingOwnerPrepare) => Promise<void>): Promise<OperatorObservation> {
     const selections = call.args.roadmapIds.map(id => Object.values(ctx.observedSkills).find(row => row.catalogRef?.kind === 'ROADMAP' && row.catalogRef.id === id));
-    if (selections.some(selection => !selection)) return observation('denied', undefined, [], { reason: 'OUTSIDE_SCOPE' });
+    if (selections.some(selection => !selection) || !call.args.roadmapIds.every(id => this.allowsRoadmap(id))) {
+      return observation('denied', undefined, [], { reason: 'OUTSIDE_SCOPE' });
+    }
     if (call.args.roadmapIds.some(id => !ctx.readSkills.includes(id))) return observation('needs-input', { reason: 'Read the public Skill scope before preview' }, [], { reason: 'INVALID_INPUT' });
     let snapshot: RoadmapCatalogSnapshot;
     try { snapshot = await this.snapshot(ctx); }
@@ -661,11 +770,15 @@ export class OperatorTools {
       return observation(prepared.gaps.length ? 'needs-input' : 'unsupported', { gaps: prepared.gaps.map(gap => ({ skillId: gap.skillId, status: gap.status })) },
         prepared.publicSources.roadmapIds.map(id => sourceRef('ROADMAP', id)), { reason: prepared.gaps.length ? 'OUTSIDE_SCOPE' : 'UNAVAILABLE' });
     }
-    if (prepared.publicSources.itemIds.some(id => !roadmapIds.some(roadmapId => ctx.observedSkillItems?.[roadmapId]?.includes(id)))) return observation('needs-input', { reason: 'Selected Skill content changed; reread the scope before preview' }, [], { reason: 'STALE_PROPOSAL' });
+    if (prepared.projection.title !== recipe.title
+      || serviceBodyHash([...prepared.publicSources.roadmapIds].sort()) !== serviceBodyHash([...roadmapIds].sort())
+      || prepared.publicSources.itemIds.some(id => !roadmapIds.some(roadmapId => ctx.observedSkillItems?.[roadmapId]?.includes(id)))) {
+      return observation('needs-input', { reason: 'Selected Skill content changed; reread the scope before preview' }, [], { reason: 'STALE_PROPOSAL' });
+    }
     const candidateId = randomUUID();
     ctx.candidates[candidateId] = prepared;
     const refs = prepared.publicSources.roadmapIds.map(id => sourceRef('ROADMAP', id));
-    return observation('data', { title: prepared.projection.title, skillRoadmapIds: prepared.publicSources.roadmapIds,
+    return observation('data', { title: prepared.projection.title, skillRoadmapIds: roadmapIds,
       itemCount: prepared.publicSources.itemIds.length, gapCount: prepared.gaps.length }, refs, { candidateId });
   }
 }

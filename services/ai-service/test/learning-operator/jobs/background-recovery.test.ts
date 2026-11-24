@@ -23,6 +23,15 @@ describe('classifyBackgroundRecovery', () => {
     expect(classifyBackgroundRecovery({ ...safe, executionAttempts: 1, ownerDispatchState: 'UNKNOWN' })).toEqual({ action: 'COMPLETE_UNKNOWN' });
   });
 
+  it('fences proven dispatch as UNKNOWN even when its checkpoint cannot be replayed', () => {
+    expect(classifyBackgroundRecovery({ ...safe, executionAttempts: 1, checkpointSafe: false,
+      providerDispatchState: 'SENT' })).toEqual({ action: 'COMPLETE_UNKNOWN' });
+    expect(classifyBackgroundRecovery({ ...safe, executionAttempts: 1, checkpointSafe: false,
+      providerDispatchState: 'UNKNOWN' })).toEqual({ action: 'COMPLETE_UNKNOWN' });
+    expect(classifyBackgroundRecovery({ ...safe, executionAttempts: 1, checkpointSafe: false,
+      ownerDispatchState: 'SENT' })).toEqual({ action: 'HOLD_UNRESOLVED' });
+  });
+
   it('holds generation mismatch until original expiry without rewriting generation', () => {
     expect(classifyBackgroundRecovery({ ...safe, executionAttempts: 1, generationMatches: false })).toEqual({ action: 'HOLD_GENERATION' });
   });

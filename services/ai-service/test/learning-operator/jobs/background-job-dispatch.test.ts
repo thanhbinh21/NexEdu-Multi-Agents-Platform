@@ -169,3 +169,81 @@ describe('AI poison quarantine publisher', () => {
     expect(rows.aiJobQuarantine.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ publishedAt: expect.any(Date) }) }));
   });
 });
+
+describe('AI background dispatcher wakeup and query coalescing', () => {
+  it('notifyDue triggers an immediate dispatch cycle on dispatcher role and coalesces concurrent signals', async () => {
+    const recovery = { sweepStaleBindings: vi.fn(async () => {}) };
+    const prisma = { aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', backgroundTransportLane: 'KAFKA' })) } };
+    const apiDispatcher = new BackgroundJobDispatcherService(prisma as never, undefined, undefined, 'api', recovery as never);
+    (apiDispatcher as any).notifyDue();
+    expect(recovery.sweepStaleBindings).not.toHaveBeenCalled();
+
+    let releaseFirst!: () => void;
+    let calls = 0;
+    recovery.sweepStaleBindings.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) await new Promise<void>(resolve => { releaseFirst = resolve; });
+    });
+    const publisher = vi.fn(async () => undefined);
+    const dispatcher = new BackgroundJobDispatcherService(prisma as never, publisher as never, vi.fn(async () => undefined) as never, 'dispatcher', recovery as never);
+    Object.assign(dispatcher, { dispatchDue: vi.fn(async () => {}), dispatchQuarantineDue: vi.fn(async () => {}) });
+
+    (dispatcher as any).notifyDue();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(calls).toBe(1);
+    (dispatcher as any).notifyDue();
+    (dispatcher as any).notifyDue();
+    releaseFirst();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(calls).toBe(2);
+  });
+
+  it('skips duplicate targetDisposition and fallback metadata updateMany when publisher is ready and DELIVERED matches', async () => {
+    const now = Date.now();
+    const id = '11111111-1111-4111-8111-111111111111';
+    const targetId = '22222222-2222-4222-8222-222222222222';
+    const expiresAt = new Date(now + 120_000);
+    const row = {
+      id, schemaVersion: 2, status: 'V2', deliveryRevision: 1, claimToken: null, deliveryState: 'PENDING',
+      nextAttemptAt: new Date(now - 1_000), lockedUntil: null, executionAttempts: 0, publishAttempts: 0,
+      traceId: 'dispatcher-unit', causationId: null,
+      job: { schemaVersion: 2, jobId: id, kind: 'RUN_OPERATOR', targetId, targetRevision: 1, deliveryRevision: 1,
+        writerGeneration: 1, profileVersion: 'profile-v1', expiresAt: expiresAt.toISOString() },
+    } as any;
+    const deliveredUpdates: any[] = [];
+    const store = {
+      aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', backgroundTransportLane: 'KAFKA' })) },
+      aiAgentJobOutbox: {
+        findMany: vi.fn(async () => [row]),
+        updateMany: vi.fn(async (args: any) => {
+          if (args.data.claimToken && args.data.lockedUntil) {
+            row.claimToken = args.data.claimToken;
+            row.lockedUntil = args.data.lockedUntil;
+            return { count: 1 };
+          }
+          if (args.data.publishAttempts?.increment) {
+            row.publishAttempts += 1;
+            return { count: 1 };
+          }
+          if (args.data.publishedAt) {
+            deliveredUpdates.push(args);
+            return { count: 1 };
+          }
+          return { count: 0 };
+        }),
+      },
+      learningOperatorTask: {
+        findUnique: vi.fn(async () => ({ backgroundRevision: 1, writerGeneration: 1, status: 'QUEUED', expiresAt, profileVersion: 'profile-v1' })),
+      },
+      learningCompanionTurn: { findUnique: vi.fn() },
+    };
+    const publisher = vi.fn(async () => undefined);
+    const dispatcher = new BackgroundJobDispatcherService(store as never, publisher as never, vi.fn(async () => undefined) as never);
+
+    await dispatcher.dispatchDue(new Date(now), 1);
+
+    expect(publisher).toHaveBeenCalledOnce();
+    expect(store.learningOperatorTask.findUnique).toHaveBeenCalledTimes(1);
+    expect(deliveredUpdates).toHaveLength(1);
+  });
+});

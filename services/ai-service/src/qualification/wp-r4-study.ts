@@ -182,7 +182,7 @@ export function evaluateWpR4CasePreDispatch(params: {
 
   if (candidateIds.length === 0) {
     if (caseSpec.allowDeterministicNoMatch) {
-      const noMatch = operatorNoMatchResponse(caseSpec.goal);
+      const noMatch = operatorNoMatchResponse(caseSpec.goal, '');
       if (!noMatch.needsClarification) {
         return { status: 'NOT_DISPATCHED', reason: 'NO_MATCHING_SKILL', decisionCount: 0 };
       }
