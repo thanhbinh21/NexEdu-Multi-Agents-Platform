@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { aiBackgroundJobSchema, type AiBackgroundJob } from '@lms/types';
+import {
+  aiBackgroundJobSchema,
+  aiBackgroundJobV3Schema,
+  type AiBackgroundJob,
+  type AiBackgroundJobV3,
+} from '@lms/types';
 import type { Prisma } from '../../generated/prisma/index.js';
 
 export const AI_BACKGROUND_TOPICS = {
@@ -12,6 +17,10 @@ export const AI_BACKGROUND_TOPICS = {
 } as const;
 
 type BackgroundJobInput = Omit<AiBackgroundJob, 'jobId' | 'schemaVersion' | 'deliveryRevision'> & {
+  traceId: string; causationId?: string;
+};
+
+type BackgroundJobV3Input = Omit<AiBackgroundJobV3, 'jobId' | 'schemaVersion' | 'deliveryRevision'> & {
   traceId: string; causationId?: string;
 };
 
@@ -32,6 +41,36 @@ export async function enqueueBackgroundJob(tx: Prisma.TransactionClient, input: 
   const row = await tx.aiAgentJobOutbox.findUnique({ where: { dedupeKey, schemaVersion: 2 } });
   if (!row) throw new Error('BACKGROUND_JOB_CONFLICT');
   const existing = aiBackgroundJobSchema.safeParse(row.job);
+  if (!existing.success || serviceBodyHash({ ...existing.data, deliveryRevision: 1 }) !== serviceBodyHash({ ...job, jobId: row.id })) {
+    throw new Error('BACKGROUND_JOB_CONFLICT');
+  }
+  return { jobId: row.id, targetId: job.targetId, backgroundRevision: job.targetRevision, deliveryRevision: row.deliveryRevision };
+}
+
+export async function enqueueBackgroundJobV3(tx: Prisma.TransactionClient, input: BackgroundJobV3Input) {
+  const { traceId, causationId, ...refs } = input;
+  if (typeof traceId !== 'string' || !traceId || traceId.length > 256
+    || causationId !== undefined && (typeof causationId !== 'string' || causationId.length > 256)) {
+    throw new Error('INVALID_BACKGROUND_METADATA');
+  }
+  const job = aiBackgroundJobV3Schema.parse({ ...refs, schemaVersion: 3, jobId: randomUUID(), deliveryRevision: 1 });
+  const dedupeKey = `v3:${job.kind}:${job.targetId}:${job.targetRevision}:${job.workflowEpoch}`;
+  await tx.aiAgentJobOutbox.createMany({
+    data: {
+      id: job.jobId,
+      dedupeKey,
+      schemaVersion: 3,
+      status: 'V3',
+      deliveryState: 'PENDING',
+      job: job as unknown as Prisma.InputJsonValue,
+      traceId,
+      causationId,
+    },
+    skipDuplicates: true,
+  });
+  const row = await tx.aiAgentJobOutbox.findUnique({ where: { dedupeKey, schemaVersion: 3 } });
+  if (!row) throw new Error('BACKGROUND_JOB_CONFLICT');
+  const existing = aiBackgroundJobV3Schema.safeParse(row.job);
   if (!existing.success || serviceBodyHash({ ...existing.data, deliveryRevision: 1 }) !== serviceBodyHash({ ...job, jobId: row.id })) {
     throw new Error('BACKGROUND_JOB_CONFLICT');
   }

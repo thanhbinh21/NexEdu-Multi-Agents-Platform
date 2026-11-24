@@ -5,6 +5,7 @@ import { CompanionService, truncateCompanionText, type CompanionLease } from '..
 import { createAgentComposition, displayedCompositionFingerprint } from '../../src/learning-companion/companion-composition.js';
 import { QualificationCallBudget } from '../../src/capabilities/qualification-call-budget.js';
 import { deriveFallbackCapabilityRequestId } from '../../src/infrastructure/llm/inference-fallback.js';
+import { OperatorProviderError } from '../../src/agent-core/tools/operator-provider-protocol.js';
 import * as development from '../../src/agent-core/policies/development-session.js';
 
 const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
@@ -2133,5 +2134,49 @@ describe('Companion MVP safe-off', () => {
     expect(test.service.prisma.$transaction).toHaveBeenCalledOnce();
     expect(test.row.result).toEqual({ receipts: [] });
     expect(test.row.conversation.revision).toBe(1);
+  });
+
+  it('fails over in-task from Primary (gemini-3.5-flash-lite) to Secondary (gemini-4-hydrogen) on UNAVAILABLE when safe, and preserves SENT/UNKNOWN', async () => {
+    const test = harness('Explain PostgreSQL indexes.');
+    const sourceId = deriveCompanionCapabilityRequestId(ownerId, turnId);
+    const modelFallbackId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL_MODEL_FALLBACK', 1);
+    test.provider.generateCompanionAnswer
+      .mockRejectedValueOnce(new OperatorProviderError('UNAVAILABLE', undefined, 503, undefined, undefined, true))
+      .mockResolvedValueOnce({
+        answer: { blocks: [{ text: 'Indexes speed up lookups.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
+        actionDecision: { kind: 'CHAT' },
+        usage: { inputTokens: 15, outputTokens: 12 },
+        dispatch: { provider: 'gemini', model: 'gemini-4-hydrogen', state: 'SENT' },
+      });
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
+    expect(test.provider.generateCompanionAnswer.mock.calls[0]?.[3]?.requestId).toBe(sourceId);
+    expect(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]?.requestId).toBe(modelFallbackId);
+    expect(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]?.preferredModel).toBe('gemini-4-hydrogen');
+    expect(test.row.status).toBe('COMPLETED');
+
+    // Must NOT failover when SENT/UNKNOWN outcome (PROVIDER_TIMEOUT with definitelyNotSent=false)
+    const unknownTest = harness('Explain PostgreSQL indexes.');
+    unknownTest.provider.generateCompanionAnswer.mockRejectedValueOnce(
+      new OperatorProviderError('PROVIDER_TIMEOUT', undefined, 504, undefined, undefined, false),
+    );
+    await unknownTest.service.processTurn(unknownTest.lease, new AbortController().signal);
+    expect(unknownTest.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+    expect(unknownTest.row.status).toBe('UNKNOWN');
+
+    // Must NOT failover when dispatchCertainty === 'UNKNOWN' even with errorOrigin === 'PROVIDER'
+    const transportUnknownTest = harness('Explain PostgreSQL indexes.');
+    transportUnknownTest.provider.generateCompanionAnswer.mockRejectedValueOnce(
+      new OperatorProviderError('UNAVAILABLE', undefined, 503, undefined, undefined, false),
+    );
+    transportUnknownTest.provider.getUsageProjection = vi.fn(async () => ({
+      dispatchCertainty: 'UNKNOWN' as const,
+      attemptIds: [],
+      providerFailure: { category: 'TRANSPORT_FAILURE', errorOrigin: 'PROVIDER' as const },
+    }));
+    await transportUnknownTest.service.processTurn(transportUnknownTest.lease, new AbortController().signal);
+    expect(transportUnknownTest.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+    expect(transportUnknownTest.row.status).toBe('UNKNOWN');
   });
 });

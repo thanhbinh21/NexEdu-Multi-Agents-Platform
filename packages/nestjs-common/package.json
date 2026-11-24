@@ -21,6 +21,7 @@
     "@lms/logger": "workspace:*",
     "@lms/types": "workspace:*",
     "@opentelemetry/api": "^1.10.0",
+    "ipaddr.js": "2.2.0",
     "zod": "^3.22.4"
   },
   "peerDependencies": {

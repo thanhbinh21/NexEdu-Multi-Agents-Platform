@@ -34,6 +34,8 @@ import {
   confirmOperatorTaskInputSchema,
   createCompanionConversationRequestSchema,
   createCompanionTurnRequestSchema,
+  researchCancelInputV1Schema,
+  startResearchInputV1Schema,
   recoverOperatorTaskInputSchema,
   respondOperatorTaskInputSchema,
   revealCompanionPracticeRequestSchema,
@@ -580,6 +582,25 @@ export class LearningCompanionFacadeController {
     }
   }
 
+  @Get('research/capabilities')
+  @Header('Cache-Control', 'private, no-store')
+  async researchCapabilities(@Req() req: Request, @Res() res: Response) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.ai.request({
+        method: 'GET',
+        path: '/internal/learning-companion/research/capabilities',
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải thông tin hỗ trợ nghiên cứu công nghệ.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
   @Get('conversations')
   @Header('Cache-Control', 'private, no-store')
   async listConversations(
@@ -786,6 +807,150 @@ export class LearningCompanionFacadeController {
         actor,
       });
       return res.status(200).json({ success: true, code: 200, message: 'Companion turn cancelled', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/research')
+  @Header('Cache-Control', 'private, no-store')
+  async startResearch(
+    @Param('conversationId') conversationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const input = startResearchInputV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/research`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã tiếp nhận yêu cầu nghiên cứu sâu.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/research')
+  @Header('Cache-Control', 'private, no-store')
+  async listResearch(
+    @Param('conversationId') conversationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query('cursor') cursor?: string,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/research${query}`,
+        requestId: parsedConvId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải danh sách nghiên cứu sâu.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/research/:researchTaskId/report.pdf')
+  async getResearchPdf(
+    @Param('conversationId') conversationId: string,
+    @Param('researchTaskId') researchTaskId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedTaskId = z.string().uuid().parse(researchTaskId);
+      const pdf = await this.ai.requestBinary({
+        method: 'GET',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/research/${encodeURIComponent(parsedTaskId)}/report.pdf`,
+        requestId: parsedTaskId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      const binaryRes = res as unknown as {
+        setHeader(name: string, value: string): unknown;
+        status(code: number): { send(body: Buffer): unknown };
+      };
+      binaryRes.setHeader('Content-Type', 'application/pdf');
+      binaryRes.setHeader('Cache-Control', 'private, no-store');
+      binaryRes.setHeader('X-Content-Type-Options', 'nosniff');
+      binaryRes.setHeader(
+        'Content-Disposition',
+        pdf.contentDisposition ?? `attachment; filename="nexedu-research-${parsedTaskId.slice(0, 8)}.pdf"`,
+      );
+      return binaryRes.status(200).send(pdf.buffer);
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/research/:researchTaskId')
+  @Header('Cache-Control', 'private, no-store')
+  async getResearch(
+    @Param('conversationId') conversationId: string,
+    @Param('researchTaskId') researchTaskId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedTaskId = z.string().uuid().parse(researchTaskId);
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/research/${encodeURIComponent(parsedTaskId)}`,
+        requestId: parsedTaskId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải kết quả nghiên cứu sâu.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/research/:researchTaskId/cancel')
+  @Header('Cache-Control', 'private, no-store')
+  async cancelResearch(
+    @Param('conversationId') conversationId: string,
+    @Param('researchTaskId') researchTaskId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedTaskId = z.string().uuid().parse(researchTaskId);
+      const input = researchCancelInputV1Schema.parse(body ?? {});
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/research/${encodeURIComponent(parsedTaskId)}/cancel`,
+        requestId: parsedTaskId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã cập nhật trạng thái dừng nghiên cứu sâu.', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }

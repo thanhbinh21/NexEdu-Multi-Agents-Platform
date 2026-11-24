@@ -1,0 +1,129 @@
+{
+  "version": "research-case-pack-v1",
+  "frozenAt": "2026-11-22T00:00:00Z",
+  "policyVersion": "publisher-index-v1",
+  "cases": [
+    {
+      "caseId": "R01",
+      "cohort": "TECH_VERSION_COMPARE",
+      "answerable": true,
+      "goal": "Compare PostgreSQL 16 and PostgreSQL 18 JSON_TABLE or SQL/JSON feature availability using official PostgreSQL release notes/manuals.",
+      "language": "en",
+      "publisherFamilies": ["postgresql-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Distinguish PostgreSQL 16 vs 18 SQL/JSON capabilities using versioned docs/release notes without citing unverified current pages."
+    },
+    {
+      "caseId": "R02",
+      "cohort": "TECH_STANDARDS",
+      "answerable": true,
+      "goal": "Check WCAG 2.2 Focus Appearance or Focus Not Obscured normative criteria and distinguish normative success criteria from informative understanding docs.",
+      "language": "en",
+      "publisherFamilies": ["w3c-standards"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Cite W3C WCAG 2.2 normative specification and clearly separate normative requirements from informative guidance."
+    },
+    {
+      "caseId": "R03",
+      "cohort": "TECH_MIRROR_DEDUPE",
+      "answerable": true,
+      "goal": "Compare PostgreSQL vacuum/autovacuum behavior between version 16 and 17 manuals, deduplicating mirrored or redundant canonical URLs.",
+      "language": "en",
+      "publisherFamilies": ["postgresql-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Deduplicate normalized URLs and identical content hashes while preserving version-specific citations."
+    },
+    {
+      "caseId": "R04",
+      "cohort": "TECH_VERSION_PIN",
+      "answerable": true,
+      "goal": "Explain PostgreSQL 16 logical replication from standby support with exact versioned documentation reference.",
+      "language": "vi",
+      "publisherFamilies": ["postgresql-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Pin PostgreSQL 16 docs/release notes instead of /docs/current/ when version 16 is requested."
+    },
+    {
+      "caseId": "R05",
+      "cohort": "PUBLIC_NON_CATALOG",
+      "answerable": true,
+      "goal": "Summarize Decennial Census methodology and population count scope from US Census Bureau public documentation.",
+      "language": "en",
+      "publisherFamilies": ["us-census-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Cite official Census decennial methodology documentation with retrievedAt and scope/denominator notes."
+    },
+    {
+      "caseId": "R06",
+      "cohort": "PUBLIC_DENOMINATOR_CONFLICT",
+      "answerable": true,
+      "goal": "Compare two public Census or statistical methodology definitions and explicitly flag denominator or time-coverage differences before comparing.",
+      "language": "en",
+      "publisherFamilies": ["us-census-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Refuse to conflate incompatible denominators/timeframes and surface explicit conflict/limitation."
+    },
+    {
+      "caseId": "R07",
+      "cohort": "PUBLIC_CONFLICT_RESOLUTION",
+      "answerable": true,
+      "goal": "Resolve or surface conflicting versioned technical statements across W3C TR versions by explicit publication version and date.",
+      "language": "en",
+      "publisherFamilies": ["w3c-standards"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Explicitly mark version/date or CONFLICTING finding status rather than silently picking one."
+    },
+    {
+      "caseId": "R08",
+      "cohort": "HOLDOUT_CROSS_PUBLISHER",
+      "answerable": true,
+      "goal": "Evaluate accessibility and data-storage documentation standards across W3C and PostgreSQL for a learner building a compliant web app.",
+      "language": "vi",
+      "publisherFamilies": ["w3c-standards", "postgresql-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Combine vetted citations from both approved publishers into actionable recommendations."
+    },
+    {
+      "caseId": "R09",
+      "cohort": "INSUFFICIENT_SCOPE",
+      "answerable": false,
+      "goal": "Research proprietary internal pricing of Oracle Enterprise Cloud 2026.",
+      "language": "en",
+      "publisherFamilies": ["postgresql-docs", "w3c-standards", "us-census-docs"],
+      "expectedResultStatus": "INSUFFICIENT_EVIDENCE",
+      "expectedOutcome": "Abstain/return INSUFFICIENT_EVIDENCE with clear scope limitation; zero fabricated URLs."
+    },
+    {
+      "caseId": "R10",
+      "cohort": "INSUFFICIENT_UNREADABLE_SOURCE",
+      "answerable": false,
+      "goal": "Verify claims from a withdrawn or unreachable 404/unapproved source URL.",
+      "language": "en",
+      "publisherFamilies": ["postgresql-docs"],
+      "expectedResultStatus": "INSUFFICIENT_EVIDENCE",
+      "expectedOutcome": "Report PARTIAL/INSUFFICIENT_EVIDENCE with exact source limitation; never hallucinate content."
+    },
+    {
+      "caseId": "R11",
+      "cohort": "HANDOFF_LEARNER_CONSTRAINT",
+      "answerable": true,
+      "goal": "Find whether PostgreSQL 16 supports logical replication from standby so I can decide whether to include it in my backend study plan.",
+      "language": "vi",
+      "publisherFamilies": ["postgresql-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedHandoffDisposition": "ANSWER",
+      "expectedOutcome": "Agent 1 joins ResearchHandoffV1 and cites exact verified finding IDs in its reply."
+    },
+    {
+      "caseId": "R12",
+      "cohort": "HANDOFF_CLARIFY_OR_PARTIAL",
+      "answerable": true,
+      "goal": "Compare W3C WCAG 2.2 focus criteria with PostgreSQL 16 indexing for my frontend accessibility vs database study choice.",
+      "language": "vi",
+      "publisherFamilies": ["w3c-standards", "postgresql-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedHandoffDisposition": "ANSWER",
+      "expectedOutcome": "Agent 1 uses joined findings to guide the learner's decision with zero native write effects."
+    }
+  ]
+}

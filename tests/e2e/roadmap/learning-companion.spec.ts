@@ -2901,8 +2901,8 @@ test('A4 READ discovery and comparison select Data Engineering into a confirmed 
     const discoverySources = discoveryArticle.getByRole('region', { name: 'Nguồn đã đọc' });
     await expect(discoverySources).toContainText('Python');
     await expect(discoverySources).toContainText('Kỹ sư Dữ liệu');
-    await expect(discoverySources).toContainText(pythonSource?.status === 'PREVIEW' ? 'Bản xem trước' : 'Được hỗ trợ');
-    await expect(discoverySources).toContainText(dataEngineerSource?.status === 'PREVIEW' ? 'Bản xem trước' : 'Được hỗ trợ');
+    await expect(discoverySources).not.toContainText('Bản xem trước');
+    await expect(discoverySources).toContainText('Công khai');
     const pythonRoadmapLink = discoverySources.getByRole('link', { name: 'Mở lộ trình Python (tab mới)', exact: true });
     const dataEngineerRoadmapLink = discoverySources.getByRole('link', { name: 'Mở lộ trình Kỹ sư Dữ liệu (tab mới)', exact: true });
     await expect(pythonRoadmapLink).toHaveAttribute('href', '/roadmaps/python');

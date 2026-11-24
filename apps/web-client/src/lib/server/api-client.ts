@@ -113,6 +113,30 @@ export async function fetchAuthenticatedCompanionAttachment(conversationId: stri
   }
 }
 
+export async function fetchAuthenticatedResearchReportPdf(
+  conversationId: string,
+  researchTaskId: string,
+  signal: AbortSignal,
+  expectedUserId?: string,
+): Promise<Response> {
+  try {
+    const token = await getAccessToken();
+    if (!token) return Response.json({ success: false, code: 401, message: 'Authentication required', data: null, trace_id: '' }, { status: 401 });
+    const identity = decodeAccessToken(token);
+    if (!identity?.userId) return Response.json({ success: false, code: 401, message: 'Authentication required', data: null, trace_id: '' }, { status: 401 });
+    if (expectedUserId && identity.userId !== expectedUserId) return Response.json(authContextChanged(), { status: 409 });
+    const path = `/learning/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/research/${encodeURIComponent(researchTaskId)}/report.pdf`;
+    return await fetch(`${GATEWAY_URL.replace(/\/$/, '')}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
+    });
+  } catch {
+    return Response.json({ success: false, code: 503, message: SERVICE_UNAVAILABLE_MESSAGE, data: null, trace_id: '' }, { status: 503 });
+  }
+}
+
 /** A streamed image body is single-use; never rotate credentials or replay it here. */
 export async function uploadAuthenticatedCompanionAttachment(conversationId: string, attachmentId: string, request: Request): Promise<Response> {
   const token = await getAccessToken();

@@ -128,6 +128,85 @@ export class AgentAiClient {
 
     return (envelope as Record<string, unknown>).data as T;
   }
+
+  async requestBinary(input: {
+    method: 'GET';
+    path: string;
+    requestId: string;
+    purpose: string;
+    scope: string;
+    actor: FacadeActor;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    maxResponseBytes?: number;
+  }): Promise<{ buffer: Buffer; contentType: string; contentDisposition?: string }> {
+    const key = this.serviceKey(input.scope, input.purpose);
+    const deadlineAt = Date.now() + (input.timeoutMs ?? 25_000);
+    const headers: Record<string, string> = {
+      ...internalHeaders('learning-service', input.actor.traceId),
+      ...createServiceAuthHeaders(key, {
+        method: input.method,
+        path: input.path,
+        requestId: input.requestId,
+        purpose: input.purpose,
+      }),
+      'x-user-id': input.actor.userId,
+      'x-user-role': input.actor.userRole,
+      'x-trace-id': input.actor.traceId,
+    };
+
+    let response: Response;
+    try {
+      response = await fetchBounded(
+        `${this.baseUrl}${input.path}`,
+        {
+          method: input.method,
+          headers,
+          signal: input.signal,
+        },
+        {
+          deadlineAt,
+          maxRequestBytes: 0,
+          maxResponseBytes: input.maxResponseBytes ?? 5 * 1024 * 1024,
+        },
+      );
+    } catch {
+      throw new AgentAiClientError('UNAVAILABLE', 503);
+    }
+
+    if (!response.ok) {
+      let envelope: unknown = null;
+      try {
+        envelope = await response.json();
+      } catch {
+        throw new AgentAiClientError('UNAVAILABLE', response.status || 503);
+      }
+      if (typeof envelope === 'object' && envelope !== null && !Array.isArray(envelope)) {
+        const data = (envelope as Record<string, unknown>).data;
+        const rawReason =
+          typeof data === 'object' && data !== null && !Array.isArray(data)
+            && typeof (data as Record<string, unknown>).reason === 'string'
+            ? (data as Record<string, string>).reason
+            : 'UNAVAILABLE';
+        const parsedReason = agentRuntimeErrorReasonSchema.safeParse(rawReason);
+        const reason = parsedReason.success ? parsedReason.data : 'UNAVAILABLE';
+        throw new AgentAiClientError(reason, response.status || 503);
+      }
+      throw new AgentAiClientError('UNAVAILABLE', response.status || 503);
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!contentType.toLowerCase().includes('application/pdf')) {
+      throw new AgentAiClientError('UNAVAILABLE', 503);
+    }
+    const contentDisposition = response.headers.get('content-disposition') ?? undefined;
+    const arrayBuffer = await response.arrayBuffer();
+    return {
+      buffer: Buffer.from(arrayBuffer),
+      contentType: 'application/pdf',
+      ...(contentDisposition ? { contentDisposition } : {}),
+    };
+  }
 }
 
 export function createOwnerUserIntent(actorId: string, taskId: string, requestId: string, purpose: string, path: string, body: unknown): VerifiedUserIntent {

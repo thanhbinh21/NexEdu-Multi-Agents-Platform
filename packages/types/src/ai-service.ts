@@ -20,7 +20,7 @@ const boundedJsonObject = z.record(z.unknown()).superRefine((value, context) => 
 });
 
 export const aiCapabilitySchema = z.enum([
-  'creator-metadata', 'creator-metadata-titles', 'career-intelligence', 'draft-assistance', 'companion-text', 'operator-decision',
+  'creator-metadata', 'creator-metadata-titles', 'career-intelligence', 'draft-assistance', 'companion-text', 'operator-decision', 'research-text',
 ]);
 export type AiCapability = z.infer<typeof aiCapabilitySchema>;
 export const aiCapabilityPurposeSchema = aiCapabilitySchema;
@@ -62,7 +62,7 @@ export const aiCapabilityRequestSchema = z.object({
   requestId: uuid,
   purpose: aiCapabilityPurposeSchema,
   resource: z.object({
-    kind: z.enum(['COURSE', 'CAREER_PROFILE', 'COMPANION_CONVERSATION', 'COMPANION_TURN', 'OPERATOR_TASK', 'DRAFT_PROPOSAL']),
+    kind: z.enum(['COURSE', 'CAREER_PROFILE', 'COMPANION_CONVERSATION', 'COMPANION_TURN', 'OPERATOR_TASK', 'DRAFT_PROPOSAL', 'RESEARCH_TASK']),
     id: z.string().trim().min(1).max(160),
     revision: z.number().int().positive().optional(),
   }).strict().optional(),
@@ -83,7 +83,10 @@ export const aiCapabilityRequestSchema = z.object({
   routingRequirements: agentRoutingRequirementsV1Schema.optional(),
   routingQualificationV1: agentRoutingQualificationV1Schema.optional(),
   input: boundedJsonObject,
-  options: z.object({ maxOutputTokens: z.number().int().min(1).max(12_000) }).strict(),
+  options: z.object({
+    maxOutputTokens: z.number().int().min(1).max(12_000),
+    preferredModel: z.string().trim().min(1).max(80).optional(),
+  }).strict(),
   deadlineAt: z.string().datetime({ offset: true }),
 }).strict().superRefine((request, context) => {
   if ((request.routingRequirements || request.routingQualificationV1)
@@ -106,7 +109,7 @@ export type AiRequestReason = z.infer<typeof aiRequestReasonSchema>;
 
 export const agentRuntimeErrorReasonSchema = z.enum([
   'INVALID_INPUT', 'UNAUTHENTICATED', 'OUTSIDE_SCOPE', 'FORBIDDEN', 'PROVIDER_POLICY_REQUIRED', 'NOT_FOUND',
-  'CONFLICT', 'TITLE_CONFLICT', 'STALE_TASK', 'STALE_PROPOSAL', 'REQUEST_MISMATCH', 'CONSENT_STALE', 'NO_CHANGES', 'EXPIRED', 'BUSY',
+  'CONFLICT', 'TITLE_CONFLICT', 'STALE_TASK', 'STALE_PROPOSAL', 'REQUEST_MISMATCH', 'CONSENT_STALE', 'NO_CHANGES', 'EXPIRED', 'REPORT_EXPIRED', 'REPORT_NOT_READY', 'BUSY',
   'QUOTA_EXCEEDED', 'PROVIDER_RATE_LIMITED', 'LOCAL_QUOTA_DENIED', 'SOURCE_UNAVAILABLE', 'OWNER_UNAVAILABLE',
   'CAPACITY_UNAVAILABLE', 'RECOVERY_UNAVAILABLE', 'UNAVAILABLE', 'CANCELLED', 'INTEGRITY_FAILURE', 'UNKNOWN_OUTCOME',
 ]);
@@ -129,6 +132,8 @@ export const AGENT_RUNTIME_ERROR_MESSAGES: Record<AgentRuntimeErrorReason, { sta
   REQUEST_MISMATCH: { statusCode: 409, message: 'Mã yêu cầu đã được dùng cho nội dung khác.' },
   CONSENT_STALE: { statusCode: 409, message: 'Thông tin đồng ý AI đã thay đổi. Vui lòng tải lại trước khi tiếp tục.' },
   EXPIRED: { statusCode: 410, message: 'Yêu cầu đã hết hạn. Vui lòng tạo yêu cầu mới.' },
+  REPORT_EXPIRED: { statusCode: 410, message: 'Báo cáo chi tiết đã hết thời hạn lưu trữ 7 ngày.' },
+  REPORT_NOT_READY: { statusCode: 409, message: 'Báo cáo chưa sẵn sàng để tải xuống.' },
   BUSY: { statusCode: 429, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
   QUOTA_EXCEEDED: { statusCode: 429, message: DEFAULT_AGENT_ERROR_MESSAGE },
   PROVIDER_RATE_LIMITED: { statusCode: 429, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
