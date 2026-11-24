@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL } from '@lms/types';
 import { invalidAiEnvironmentKeys, loadOpenRouterCapabilityProfile } from '../../../src/agent-core/policies/ai-policy.js';
 
 const baselineEnv = () => {
@@ -8,9 +9,9 @@ const baselineEnv = () => {
     OPENROUTER_API_KEY: 'not-a-real-key', NEXEDU_OPENROUTER_PROFILE_APPROVED: 'true',
     NEXEDU_OPENROUTER_TERMS_APPROVED: 'true', NEXEDU_OPENROUTER_DATA_EXPORT_APPROVED: 'true',
     NEXEDU_OPENROUTER_ZERO_PRICE_APPROVED: 'true', NEXEDU_OPENROUTER_ZDR_APPROVED: 'true',
-    NEXEDU_OPENROUTER_QUALIFIED: 'false', NEXEDU_OPENROUTER_MODEL: 'inclusionai/ling-3.2-flash:free',
+    NEXEDU_OPENROUTER_QUALIFIED: 'false', NEXEDU_OPENROUTER_MODEL: 'particle-ai/particle-1:free',
     NEXEDU_OPENROUTER_ENDPOINT: 'https://openrouter.ai/api/v1/chat/completions',
-    NEXEDU_OPENROUTER_ENDPOINT_TAG: 'antdigital/fp8', NEXEDU_OPENROUTER_ACCOUNT_ALIAS: 'approved-account',
+    NEXEDU_OPENROUTER_ENDPOINT_TAG: 'particle-ai/us', NEXEDU_OPENROUTER_ACCOUNT_ALIAS: 'approved-account',
     NEXEDU_OPENROUTER_PROFILE_VERSION: 'agent-openrouter-public-dev-v1',
     NEXEDU_OPENROUTER_TERMS_VERSION: 'agent-openrouter-public-zdr-v1', NEXEDU_OPENROUTER_RPM: '20', NEXEDU_OPENROUTER_RPD: '50',
     NEXEDU_OPENROUTER_QUOTA_BASELINE_JSON: JSON.stringify({ version: 1, accountAlias: 'approved-account', windowId: 'bind-run-1',
@@ -20,6 +21,22 @@ const baselineEnv = () => {
 };
 
 describe('OpenRouter profile gate', () => {
+  it('loads the pinned operational route without reusing the evaluation limit or window', () => {
+    const env = { ...baselineEnv(), NEXEDU_OPENROUTER_ACCOUNT_ALIAS: 'nexedu-dev-openrouter',
+      NEXEDU_OPENROUTER_TERMS_VERSION: 'agent-openrouter-public-zdr-20261117-v1',
+      NEXEDU_OPENROUTER_OPERATIONAL_BINDING: 'a'.repeat(64),
+      NEXEDU_OPENROUTER_QUALIFIED: 'true', NEXEDU_INFERENCE_FALLBACK_ENABLED: 'true',
+      NEXEDU_OPENROUTER_RPD: '36', NEXEDU_OPENROUTER_QUOTA_BASELINE_JSON: '' };
+    const authorization = AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL.id;
+    expect(loadOpenRouterCapabilityProfile('companion-text', env, true, false, authorization)).toMatchObject({
+      enabled: true, provider: 'openrouter', operationalOpenRouter: { rpm: 20, accountBinding: 'a'.repeat(64) },
+    });
+    expect(loadOpenRouterCapabilityProfile('companion-text', { ...env, NEXEDU_OPENROUTER_ZDR_APPROVED: 'false' }, true, false, authorization).enabled).toBe(false);
+    expect(loadOpenRouterCapabilityProfile('operator-decision', { ...env, NEXEDU_OPENROUTER_MODEL: 'inclusionai/ling-3.2-flash:free', NEXEDU_OPENROUTER_ENDPOINT_TAG: 'antdigital/fp8' }, true, false, authorization).enabled).toBe(false);
+    expect(loadOpenRouterCapabilityProfile('operator-decision', { ...env, NEXEDU_OPENROUTER_MODEL: 'other/route:free' }, true, false, authorization).enabled).toBe(false);
+    expect(loadOpenRouterCapabilityProfile('operator-decision', env, true, false, 'unapproved').enabled).toBe(false);
+  });
+
   it('treats empty template settings as absent and never selects a default profile', () => {
     const env = { NODE_ENV: 'development', OPENROUTER_API_KEY: '', NEXEDU_OPENROUTER_MODEL: '',
       NEXEDU_OPENROUTER_ENDPOINT: '', NEXEDU_OPENROUTER_RPD: '' };
@@ -38,7 +55,7 @@ describe('OpenRouter profile gate', () => {
     const env = baselineEnv();
     const profile = loadOpenRouterCapabilityProfile('companion-text', env, true, true);
     expect(profile).toMatchObject({ provider: 'openrouter', enabled: true, configured: true,
-      eligibilityState: 'QUALIFICATION_ONLY', model: 'inclusionai/ling-3.2-flash:free', endpointTag: 'antdigital/fp8',
+      eligibilityState: 'QUALIFICATION_ONLY', model: 'particle-ai/particle-1:free', endpointTag: 'particle-ai/us',
       openRouterLimits: { rpm: 20, rpd: 50 } });
     expect(loadOpenRouterCapabilityProfile('operator-decision', env, true, true).policyVersion).toBe('part2-development-fixture-v1');
   });

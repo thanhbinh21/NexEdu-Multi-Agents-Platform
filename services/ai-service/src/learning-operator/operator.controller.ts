@@ -188,6 +188,8 @@ export class OperatorController {
       ? await this.capabilitiesService.getAgentReadinessStatus('operator-decision', ['ai:operator:use'])
       : undefined;
     const effectiveEnabled = baseEnabled && (!liveReadiness || liveReadiness.availabilityState === 'INFERENCE_READY' || liveReadiness.availabilityState === 'CREATE_READY');
+    const createAuthorized = policy.allowApply && (effectiveEnabled || Boolean(dev?.definition.operational && baseEnabled
+      && liveReadiness?.availabilityReason === 'POOL_CAPACITY_UNAVAILABLE'));
     const devExpired = Boolean(dev && (dev.isStopped() || !dev.withinWindow()));
     const devExhausted = Boolean(dev && !devExpired && !dev.hasRemainingBudget());
     const availabilityState = !policy.enabled || !agentActorAllowed(policy, actor.userId) || !evaluationAllowed || !modeReady
@@ -220,7 +222,7 @@ export class OperatorController {
         enabled: effectiveEnabled,
         availabilityState,
         availabilityReason,
-        createAuthorized: effectiveEnabled && policy.allowApply,
+        createAuthorized,
         supportedKinds: ['GOAL_TO_SKILLS'],
         allowApply: policy.allowApply,
         providerEnabled: policy.providerEnabled ?? false,
@@ -350,6 +352,10 @@ export class OperatorController {
       const task = await this.tasks.get(actor, id);
       const browser = browserLiveSession();
       if (browser && (!browser.allows(actor.userId, undefined, 'OPERATOR') || task.acceptedAt.getTime() < browser.startsAt)) {
+        throw operatorError('OUTSIDE_SCOPE', 403);
+      }
+      const dev = developmentSession();
+      if (dev?.definition.operational && (!dev.allows(actor.userId, undefined, 'OPERATOR') || task.acceptedAt.getTime() < dev.startsAt)) {
         throw operatorError('OUTSIDE_SCOPE', 403);
       }
       const controls = record(task.controls) ? task.controls : {};

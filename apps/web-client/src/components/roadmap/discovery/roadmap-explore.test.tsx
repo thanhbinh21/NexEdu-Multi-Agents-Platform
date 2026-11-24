@@ -13,4 +13,11 @@ describe('roadmap discovery filters', () => {
     expect(clearLink).toContain('href="/roadmaps?kind=SKILL_BASED&amp;domain=backend"');
     expect(clearLink).not.toContain('q=redis');
   });
+
+  it('hides PREVIEW status text while retaining SUPPORTED status text', () => {
+    const html = renderToStaticMarkup(<RoadmapExplore dataset={ROADMAP_DATASET} />);
+
+    expect(html).not.toContain('Bản xem trước');
+    expect(html).toContain('Đã hỗ trợ đầy đủ');
+  });
 });

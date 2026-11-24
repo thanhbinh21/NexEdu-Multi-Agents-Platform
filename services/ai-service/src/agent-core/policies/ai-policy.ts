@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { COMPANION_BOUNDS, companionGenerationInputSchema, companionReadDecisionInputV1Schema,
+import { AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL, COMPANION_BOUNDS, companionGenerationInputSchema, companionReadDecisionInputV1Schema,
   type AgentRoutingCapability, type AgentRoutingDecisionV1,
   type AgentRoutingRequirementsV1, type AiCapability } from '@lms/types';
 
@@ -9,6 +9,16 @@ export const AI_POLICY = {
     companion: 'gemini-3.5-flash-lite', operator: 'gemini-3.8-flash',
     'creator-metadata': 'gemini-3.5-flash-lite', 'creator-metadata-titles': 'gemini-3.1-flash-lite',
     'career-intelligence': 'gemini-3.5-flash-lite',
+    research: 'gemini-4-hydrogen',
+  },
+  geminiTaskChains: {
+    'companion-text': ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+    'operator-decision': ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+    'research-text': ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+    'creator-metadata': ['gemini-3.5-flash-lite'],
+    'creator-metadata-titles': ['gemini-3.1-flash-lite'],
+    'career-intelligence': ['gemini-3.5-flash-lite'],
+    'draft-assistance': ['gemini-3.5-flash-lite'],
   },
   geminiModelLimits: {
     'gemini-3.5-flash-lite': { rpm: 15, tpm: 250_000, rpd: 500 },
@@ -16,6 +26,7 @@ export const AI_POLICY = {
     'gemini-3.8-flash': { rpm: 5, tpm: 250_000, rpd: 20 },
     // Conservative local ceilings only; provider quota is unverified and 3.6 remains ineligible without explicit project qualification.
     'gemini-3.6-flash': { rpm: 5, tpm: 250_000, rpd: 20 },
+    'gemini-4-hydrogen': { rpm: 5, tpm: 250_000, rpd: 20 },
   },
   agentRouting: {
     policyVersion: 'agent-model-routing-v1', profileVersion: 'agent-strategy-v1', approvalVersion: 'agent-model-routing-approved-v1',
@@ -26,7 +37,7 @@ export const AI_POLICY = {
         approvalVersion: 'agent-model-routing-approved-v1', models: ['gemini-3.8-flash', 'gemini-3.6-flash'] },
     },
     thinkingLevels: { 'gemini-3.5-flash-lite': 'MINIMAL', 'gemini-3.1-flash-lite': 'MINIMAL',
-      'gemini-3.8-flash': 'LOW', 'gemini-3.6-flash': 'MINIMAL' },
+      'gemini-3.8-flash': 'LOW', 'gemini-3.6-flash': 'MINIMAL', 'gemini-4-hydrogen': 'LOW' },
   },
   geminiFunctionTimeoutMs: 90_000,
   generation: { timeoutMs: 30_000, careerTimeoutMs: 10_000, maxPromptBytes: 24_000, maxSchemaBytes: 16_000,
@@ -56,6 +67,16 @@ export const AI_POLICY = {
   career: { profileVersion: 'career-ai-gemini-free-v1', consentTermsVersion: 'career-gemini-free-reviewed-v1',
     disclosure: 'Nội dung đã được bạn rà soát sẽ được gửi tới Google Gemini Free để phân tích. Hãy xóa thông tin cá nhân hoặc nhạy cảm không cần thiết trước khi đồng ý; dữ liệu đã gửi không thể thu hồi.',
     reservedUsdMicros: 80_000n, actorDailyUsdMicros: 1_000_000n, globalDailyUsdMicros: 20_000_000n },
+  research: {
+    policyVersion: 'research-gemini-development-v1',
+    profileVersion: 'research-gemini-free-v1',
+    termsVersion: 'research-free-20261122-v1',
+    backupEnabled: false,
+    maxInputTokens: 24_000,
+    maxOutputTokens: 6_000,
+    timeoutMs: 60_000,
+    disclosure: 'Mục tiêu nghiên cứu và nguồn công khai đã được phê duyệt sẽ được gửi tới Google Gemini Free theo giới hạn hiện hành.',
+  },
 } as const;
 
 export type GeminiModel = keyof typeof AI_POLICY.geminiModelLimits;
@@ -98,6 +119,7 @@ export type ProviderProfile = {
   maxInputTokens: number;
   maxOutputTokens: number;
   limits: GeminiModelLimits | null;
+  operationalOpenRouter?: { rpm: number; accountBinding: string };
   openRouterLimits?: { rpm: number; rpd: number; windowVersion: 'qualification-bind-window-v1'; dailyWindow: {
     id: string; startMs: number; endMs: number; baselineRequests: number; remainingRequests: number; limit: number; snapshotAtMs: number;
     basis?: 'LOCAL_ALLOWANCE' | 'PROVIDER_SNAPSHOT';
@@ -220,6 +242,7 @@ const runtimeKeys = new Set([
   'NEXEDU_OPENROUTER_ENDPOINT', 'NEXEDU_OPENROUTER_ENDPOINT_TAG', 'NEXEDU_OPENROUTER_ACCOUNT_ALIAS',
   'NEXEDU_OPENROUTER_PROFILE_VERSION', 'NEXEDU_OPENROUTER_TERMS_VERSION', 'NEXEDU_OPENROUTER_RPM', 'NEXEDU_OPENROUTER_RPD',
   'NEXEDU_OPENROUTER_QUOTA_BASELINE_JSON',
+  'NEXEDU_OPENROUTER_OPERATIONAL_BINDING',
   'OPENROUTER_API_KEY',
 ]);
 
@@ -263,7 +286,7 @@ export function invalidAiEnvironmentKeys(env: Env): string[] {
 }
 
 export function loadOpenRouterCapabilityProfile(capability: AiCapability, env: Env = process.env,
-  authorityActive = false, allowQualificationOnly = false): ProviderProfile {
+  authorityActive = false, allowQualificationOnly = false, operationalAuthorizationId?: string): ProviderProfile {
   const key = env.OPENROUTER_API_KEY?.trim() ?? '';
   const model = env.NEXEDU_OPENROUTER_MODEL?.trim() ?? '';
   const endpointTag = env.NEXEDU_OPENROUTER_ENDPOINT_TAG?.trim() ?? '';
@@ -298,20 +321,28 @@ export function loadOpenRouterCapabilityProfile(capability: AiCapability, env: E
       }
     }
   } catch { /* Missing or stale account snapshot keeps the profile disabled. */ }
-  const capabilityAllowed = capability === 'operator-decision' || capability === 'companion-text';
+  const capabilityAllowed = capability === 'operator-decision' || capability === 'companion-text' || capability === 'research-text';
   const configured = env.NODE_ENV === 'development' && (env.AI_PROVIDER_DISPATCH_ENABLED === 'true'
     || env.AI_PROVIDER_DISPATCH_ENABLED === undefined)
     && authorityActive && capabilityAllowed;
-  const scope = capability === 'operator-decision' ? 'ai:operator:use' : capability === 'companion-text' ? 'ai:companion:use' : 'ai:draft-assistance:generate';
+  const scope = capability === 'operator-decision' ? 'ai:operator:use' : capability === 'companion-text' ? 'ai:companion:use' : capability === 'research-text' ? 'ai:research:use' : 'ai:draft-assistance:generate';
   const disabled = { ...disabledProfile, capability, requiredScope: scope };
   const qualified = env.NEXEDU_OPENROUTER_QUALIFIED === 'true';
-  const routeConfigured = configured && Boolean(key && model && endpointTag && accountAlias && profileVersion && termsVersion && dailyWindow
-    && dailyWindow.limit === rpd
+  const accountBinding = env.NEXEDU_OPENROUTER_OPERATIONAL_BINDING ?? '';
+  const operationalBinding = operationalAuthorizationId === AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL.id
+    && qualified && env.NEXEDU_INFERENCE_FALLBACK_ENABLED === 'true'
+    && /^[a-f0-9]{64}$/u.test(accountBinding)
+    && accountAlias === 'nexedu-dev-openrouter' && model === 'particle-ai/particle-1:free'
+    && endpointTag === 'particle-ai/us' && profileVersion === 'agent-openrouter-public-dev-v1'
+    && termsVersion === 'agent-openrouter-public-zdr-20261117-v1';
+  const routeConfigured = configured && Boolean(key && model === 'particle-ai/particle-1:free'
+    && endpointTag === 'particle-ai/us' && accountAlias && profileVersion && termsVersion
+    && (operationalAuthorizationId !== undefined ? operationalBinding
+      : dailyWindow && dailyWindow.limit === rpd && Number.isSafeInteger(rpd) && rpd > 0 && rpd <= 50)
     && env.CACHE_REDIS_URL?.trim() && env.NEXEDU_OPENROUTER_ENDPOINT === 'https://openrouter.ai/api/v1/chat/completions'
     && env.NEXEDU_OPENROUTER_PROFILE_APPROVED === 'true' && env.NEXEDU_OPENROUTER_TERMS_APPROVED === 'true'
     && env.NEXEDU_OPENROUTER_DATA_EXPORT_APPROVED === 'true' && env.NEXEDU_OPENROUTER_ZERO_PRICE_APPROVED === 'true'
     && env.NEXEDU_OPENROUTER_ZDR_APPROVED === 'true' && Number.isSafeInteger(rpm) && rpm > 0 && rpm <= 20
-    && Number.isSafeInteger(rpd) && rpd > 0 && rpd <= 50
     && !invalidAiEnvironmentKeys(env).some(keyName => keyName.startsWith('NEXEDU_OPENROUTER_')));
   if (!routeConfigured || !qualified && !allowQualificationOnly) return { ...disabled, ...(model ? { model } : {}) };
   const routeVersion = createHash('sha256').update(JSON.stringify({ model, endpointTag, accountAlias, profileVersion, termsVersion,
@@ -320,7 +351,9 @@ export function loadOpenRouterCapabilityProfile(capability: AiCapability, env: E
     endpoint: env.NEXEDU_OPENROUTER_ENDPOINT, endpointTag, accountAlias, routeVersion, profileVersion, termsVersion,
     policyVersion: capability === 'operator-decision' ? AI_POLICY.operator.version : profileVersion, timeoutMs: AI_POLICY.geminiFunctionTimeoutMs, maxPromptBytes: 48_000,
     maxSchemaBytes: AI_POLICY.generation.maxSchemaBytes, maxInputTokens: 24_000, maxOutputTokens: 3_000, limits: null,
-    openRouterLimits: { rpm, rpd, windowVersion: 'qualification-bind-window-v1', dailyWindow: dailyWindow! }, freeTier: true,
+    ...(operationalBinding ? { operationalOpenRouter: { rpm, accountBinding } }
+      : { openRouterLimits: { rpm, rpd, windowVersion: 'qualification-bind-window-v1', dailyWindow: dailyWindow! } }),
+    freeTier: true,
     eligibilityState: qualified ? 'ENABLED' : 'QUALIFICATION_ONLY',
     pricing: { version: 'openrouter-zero-price-v1', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n,
       requestMicros: 0n, actorDailyUsdMicros: 0n, projectDailyUsdMicros: 0n, globalDailyUsdMicros: 0n },
@@ -424,14 +457,16 @@ function hasEquivalentAgentModelPair(route: GeminiRoute | undefined, model: Gemi
 function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | undefined, authorityActive: boolean,
   operatorPolicy: RuntimeOperatorPolicy, project: GeminiProject | undefined,
   routing?: { model: GeminiModel; group: AgentRoutingDecisionV1['group']; reason: AgentRoutingDecisionV1['reason'];
-    agentCapability: AgentRoutingCapability }): ProviderProfile {
+    agentCapability: AgentRoutingCapability },
+  modelOverride?: GeminiModel): ProviderProfile {
   const scope = capability === 'creator-metadata' || capability === 'creator-metadata-titles' ? 'ai:metadata:generate'
     : capability === 'career-intelligence' ? 'ai:career:generate'
-      : capability === 'operator-decision' ? 'ai:operator:use' : capability === 'companion-text' ? 'ai:companion:use' : 'ai:draft-assistance:generate';
+      : capability === 'operator-decision' ? 'ai:operator:use' : capability === 'companion-text' ? 'ai:companion:use' : capability === 'research-text' ? 'ai:research:use' : 'ai:draft-assistance:generate';
   if (capability === 'draft-assistance') return { ...disabledProfile, capability, requiredScope: scope };
-  const model = routing?.model ?? (capability === 'operator-decision' ? operatorPolicy.provider.model as GeminiModel
+  const model = routing?.model ?? modelOverride ?? (capability === 'operator-decision' ? operatorPolicy.provider.model as GeminiModel
     : capability === 'companion-text' ? AI_POLICY.geminiTasks.companion
-      : AI_POLICY.geminiTasks[capability as keyof typeof AI_POLICY.geminiTasks] as GeminiModel | undefined);
+      : capability === 'research-text' ? AI_POLICY.geminiTasks.research
+        : AI_POLICY.geminiTasks[capability as keyof typeof AI_POLICY.geminiTasks] as GeminiModel | undefined);
   const eligibility = routing && model ? project?.agentModelEligibility[model] : undefined;
   const limits = project && model ? project.modelLimits[model] ?? (!routing && !project.hasExplicitModelLimits
     ? AI_POLICY.geminiModelLimits[model] : null) : null;
@@ -445,20 +480,25 @@ function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | un
     && env.NEXEDU_COMPANION_PROVIDER?.trim().toLowerCase() === 'gemini'
     && env.NEXEDU_COMPANION_APPROVED_POLICY === AI_POLICY.companion.approvalVersion
     && env.NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED === 'true';
+  const researchApproved = env.NODE_ENV === 'development' && env.NEXEDU_RESEARCH_ENABLED !== 'false';
   const allowed = capability === 'operator-decision' ? operatorApproved : capability === 'companion-text' ? companionApproved
-    : capability === 'career-intelligence' ? env.CAREER_AI_ENABLED === 'true' : true;
+    : capability === 'research-text' ? researchApproved
+      : capability === 'career-intelligence' ? env.CAREER_AI_ENABLED === 'true' : true;
   const routingEnabled = env.NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED === 'true';
   const enabled = configured && allowed && authorityActive && (!routing || routingEnabled && eligibility?.state === 'ENABLED');
   const fixedProfile = capability === 'operator-decision' ? operatorPolicy.provider.profileVersion
     : capability === 'companion-text' ? `${AI_POLICY.companion.profileVersion}${routeVersion ? `@${routeVersion.slice(0, 32)}` : ''}`
-      : capability === 'career-intelligence' ? AI_POLICY.career.profileVersion
-        : `creator-metadata-${capability === 'creator-metadata-titles' ? 'titles-' : ''}gemini-free-v1${routeVersion ? `@${routeVersion.slice(0, 32)}` : ''}`;
+      : capability === 'research-text' ? AI_POLICY.research.profileVersion
+        : capability === 'career-intelligence' ? AI_POLICY.career.profileVersion
+          : `creator-metadata-${capability === 'creator-metadata-titles' ? 'titles-' : ''}gemini-free-v1${routeVersion ? `@${routeVersion.slice(0, 32)}` : ''}`;
   const termsVersion = capability === 'operator-decision' ? operatorPolicy.provider.termsVersion
     : capability === 'companion-text' ? AI_POLICY.companion.termsVersion
-      : capability === 'career-intelligence' ? `${AI_POLICY.career.consentTermsVersion}:${routeVersion ?? ''}`
-        : fixedProfile;
+      : capability === 'research-text' ? AI_POLICY.research.termsVersion
+        : capability === 'career-intelligence' ? `${AI_POLICY.career.consentTermsVersion}:${routeVersion ?? ''}`
+          : fixedProfile;
   const policyVersion = routing ? AGENT_ROUTING_POLICY_VERSION : capability === 'operator-decision' ? operatorPolicy.version
-    : capability === 'companion-text' ? AI_POLICY.companion.policyVersion : fixedProfile;
+    : capability === 'companion-text' ? AI_POLICY.companion.policyVersion
+      : capability === 'research-text' ? AI_POLICY.research.policyVersion : fixedProfile;
   const group = routing ? AI_POLICY.agentRouting.groups[routing.group] : undefined;
   const profile: ProviderProfile = {
     capability, enabled, configured, provider: configured ? 'gemini' : 'disabled', model: configured || routing ? model! : null,
@@ -466,12 +506,18 @@ function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | un
     profileVersion: routing ? capability === 'operator-decision' ? operatorPolicy.provider.profileVersion : routeStrategyProfileVersion(route) : fixedProfile,
     termsVersion, policyVersion, requiredScope: scope,
     timeoutMs: capability === 'operator-decision' || capability === 'companion-text' ? 90_000
-      : capability === 'career-intelligence' ? AI_POLICY.generation.careerTimeoutMs : AI_POLICY.generation.timeoutMs,
+      : capability === 'research-text' ? AI_POLICY.research.timeoutMs
+        : capability === 'career-intelligence' ? AI_POLICY.generation.careerTimeoutMs : AI_POLICY.generation.timeoutMs,
     maxPromptBytes: capability === 'operator-decision' ? AI_POLICY.operator.provider.maxProtocolBytes
-      : capability === 'companion-text' ? COMPANION_BOUNDS.requestBytes : AI_POLICY.generation.maxPromptBytes,
+      : capability === 'companion-text' ? COMPANION_BOUNDS.requestBytes
+        : capability === 'research-text' ? 96_000 : AI_POLICY.generation.maxPromptBytes,
     maxSchemaBytes: AI_POLICY.generation.maxSchemaBytes,
-    maxInputTokens: capability === 'operator-decision' ? operatorPolicy.provider.maxInputTokens : capability === 'companion-text' ? COMPANION_BOUNDS.inputTokens : 8_000,
-    maxOutputTokens: capability === 'companion-text' ? COMPANION_BOUNDS.answerTokens : capability === 'operator-decision' ? operatorPolicy.provider.maxOutputTokens : AI_POLICY.generation.maxOutputTokens,
+    maxInputTokens: capability === 'operator-decision' ? operatorPolicy.provider.maxInputTokens
+      : capability === 'companion-text' ? COMPANION_BOUNDS.inputTokens
+        : capability === 'research-text' ? AI_POLICY.research.maxInputTokens : 8_000,
+    maxOutputTokens: capability === 'companion-text' ? COMPANION_BOUNDS.answerTokens
+      : capability === 'operator-decision' ? operatorPolicy.provider.maxOutputTokens
+        : capability === 'research-text' ? AI_POLICY.research.maxOutputTokens : AI_POLICY.generation.maxOutputTokens,
     limits,
     ...(routing ? { routingGroup: routing.group, routingReason: routing.reason, routingPolicyVersion: AGENT_ROUTING_POLICY_VERSION,
       routingProfileVersion: group!.profileVersion, approvalVersion: group!.approvalVersion, agentCapability: routing.agentCapability,
@@ -550,10 +596,11 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
   const companionProviderEnabled = providerDispatchEnabled && companionMode === 'GEMINI' && Boolean(route?.projects.length
     && env.CACHE_REDIS_URL?.trim() && authorityActive);
   const capabilities = Object.keys({ 'creator-metadata': 1, 'creator-metadata-titles': 1, 'career-intelligence': 1,
-    'draft-assistance': 1, 'companion-text': 1, 'operator-decision': 1 }) as AiCapability[];
+    'draft-assistance': 1, 'companion-text': 1, 'operator-decision': 1, 'research-text': 1 }) as AiCapability[];
   const capabilityCandidates = Object.fromEntries(capabilities.map((capability) => [capability,
-    projectsFor(route).map((project) => makeProfile(capability, env, route,
-      authorityActive && providerDispatchEnabled, operatorPolicy, project))])) as Record<AiCapability, ProviderProfile[]>;
+    (AI_POLICY.geminiTaskChains[capability] as readonly GeminiModel[]).flatMap((model) =>
+      projectsFor(route).map((project) => makeProfile(capability, env, route,
+        authorityActive && providerDispatchEnabled, operatorPolicy, project, undefined, model)))])) as Record<AiCapability, ProviderProfile[]>;
   const routedProfiles = (capability: AiCapability, agentCapability: AgentRoutingCapability,
     group: AgentRoutingDecisionV1['group']) => (AI_POLICY.agentRouting.groups[group].models as readonly GeminiModel[])
       .flatMap((model) => projectsFor(route).map((project) => {
@@ -585,9 +632,38 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
   };
 }
 
+export function isResearchGraphEnabled(actorId?: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.NEXEDU_RESEARCH_ENABLED === 'false') return false;
+  if (env.NEXEDU_RESEARCH_GRAPH_ENABLED !== 'true') return false;
+  const scopedActors = (env.NEXEDU_RESEARCH_GRAPH_ACTORS ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (scopedActors.length > 0) {
+    return Boolean(actorId && scopedActors.includes(actorId));
+  }
+  return true;
+}
+
+export function isResearchBackupEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.NODE_ENV !== 'development') return false;
+  if (env.NEXEDU_RESEARCH_ENABLED === 'false') return false;
+  if (env.NEXEDU_RESEARCH_BACKUP_ENABLED !== 'true') return false;
+  if (env.NEXEDU_INFERENCE_FALLBACK_ENABLED !== 'true') return false;
+  const profile = loadOpenRouterCapabilityProfile(
+    'research-text',
+    env,
+    true,
+    false,
+    AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL.id,
+  );
+  return profile.enabled && profile.configured;
+}
+
 export function capabilityScope(capability: AiCapability): string {
   return capability === 'creator-metadata' || capability === 'creator-metadata-titles' ? 'ai:metadata:generate'
     : capability === 'career-intelligence' ? 'ai:career:generate'
       : capability === 'operator-decision' ? 'ai:operator:use'
-        : capability === 'companion-text' ? 'ai:companion:use' : 'ai:draft-assistance:generate';
+        : capability === 'companion-text' ? 'ai:companion:use'
+          : capability === 'research-text' ? 'ai:research:use' : 'ai:draft-assistance:generate';
 }

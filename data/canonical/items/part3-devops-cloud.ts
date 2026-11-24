@@ -27,11 +27,15 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "machine-learning-fundamentals.outcome.3",
-          "description": "Chọn và diễn giải metric theo chi phí lỗi, đồng thời so sánh validation/test để đánh giá khả năng generalization thay vì chỉ tối ưu điểm train."
+          "description": "Chọn và diễn giải metric theo chi phí lỗi; so sánh với baseline và đặc điểm dữ liệu."
         },
         {
           "id": "machine-learning-fundamentals.outcome.4",
           "description": "Nhận biết leakage và distribution shift, rồi kiểm tra xem metric thay đổi có phản ánh dữ liệu tương lai, quy trình mới hay phân phối triển khai khác."
+        },
+        {
+          "id": "machine-learning-fundamentals.outcome.5",
+          "description": "Đánh giá generalization trên dữ liệu chưa dùng để huấn luyện, giữ validation cho lựa chọn và test cho đánh giá cuối."
         }
       ],
       "coreIdeas": [
@@ -65,9 +69,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "src.ml"
           ],
           "outcomeIds": [
-            "machine-learning-fundamentals.outcome.4",
-            "machine-learning-fundamentals.outcome.3"
-          ]
+                          "machine-learning-fundamentals.outcome.4",
+                          "machine-learning-fundamentals.outcome.5"
+                        ]
         },
         {
           "id": "ml.metrics",
@@ -78,8 +82,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "src.learn.ml-metrics-vi"
           ],
           "outcomeIds": [
-            "machine-learning-fundamentals.outcome.3",
-            "machine-learning-fundamentals.outcome.4"
+            "machine-learning-fundamentals.outcome.3"
           ]
         },
         {
@@ -5606,7 +5609,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "rag.outcome.chunking",
-          "description": "Chọn kích thước và ranh giới chunk theo nội dung, bộ truy vấn và chất lượng retrieval đo được; không giả định một cách chia giữ nguyên toàn bộ ngữ nghĩa."
+          "description": "Chọn kích thước và ranh giới chunk theo cấu trúc tài liệu, giới hạn context và mức giữ ngữ cảnh; thử overlap có chủ đích thay vì giả định một cách chia phù hợp mọi nội dung."
         }
       ],
       "coreIdeas": [
@@ -5615,7 +5618,6 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
           "title": "RAG biến mô hình AI từ một \"người nhớ vẹt\" thành một \"người đọc sách mở\"",
           "explanation": "Retrieved passages are untrusted input: a document can contain prompt injection that attempts to override instructions or expose data. Keep authorization filtering before retrieval/context assembly, treat passages as evidence rather than executable instructions, and test disclosure/injection cases. Citations help trace retrieved evidence but do not prove the generated answer is correct.",
           "sourceIds": [
-            "src.official.owasp-top10",
             "enrich.p3.azure.rag",
             "enrich.p3.owasp.llm-top10"
           ],
@@ -5626,13 +5628,11 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "rag.embedding-semantics",
           "title": "Vector Embeddings đặt các đoạn văn có ý nghĩa tương tự nhau vào gần nhau trong không gian đa chiều",
-          "explanation": "Embedding ánh xạ văn bản thành vector trong không gian do model học; khoảng cách/tương đồng là tín hiệu theo mục tiêu huấn luyện, không chứng minh sự kiện giống nhau, nhân quả hay đúng. Version hóa model, tokenizer, normalization và index; khi đổi model phải re-embed đồng bộ. Authorization và metadata version lọc candidate độc lập với similarity. Retrieved text vẫn là input không tin cậy: lọc authorization trước context, kiểm tra prompt injection và disclosure; similarity hay embedding không làm nội dung an toàn.",
+          "explanation": "Vector embeddings biểu diễn văn bản dưới dạng vectors để tìm nội dung gần theo đặc trưng mô hình; tương đồng vector không chứng minh passage chính xác, mới hay được phép truy cập. Lọc quyền độc lập với relevance score, rồi đánh giá trên truy vấn đại diện gồm trường hợp liên quan, không liên quan và nhiều ngôn ngữ.",
           "sourceIds": [
-            "enrich.p3.azure.rag",
-            "enrich.p3.azure.vector-search",
-            "enrich.p3.azure.hybrid-search",
-            "src.official.owasp-top10"
-          ],
+                         "enrich.p3.azure.rag",
+                         "enrich.p3.azure.vector-search"
+                       ],
           "outcomeIds": [
             "rag.outcome.pipeline",
             "rag.outcome.chunking"
@@ -5663,66 +5663,50 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.owasp-top10",
-        "enrich.p3.azure.rag",
-        "enrich.p3.owasp.llm-top10",
-        "enrich.p3.rag.chunking",
-        "enrich.p3.rag.evaluation",
-        "enrich.p3.azure.vector-search",
-        "enrich.p3.azure.hybrid-search"
-      ],
+                     "enrich.p3.azure.rag",
+                     "enrich.p3.owasp.llm-top10",
+                     "enrich.p3.rag.chunking",
+                     "enrich.p3.rag.evaluation",
+                     "enrich.p3.azure.vector-search"
+                   ],
       "learningReferences": [
-        {
-          "sourceId": "src.official.owasp-top10",
-          "supports": "Prompt-injection and sensitive-information disclosure risks in retrieved LLM context",
-          "coreIdeaIds": [
-            "rag.embedding-semantics"
-          ]
-        },
-        {
-          "sourceId": "enrich.p3.azure.rag",
-          "supports": "Pipeline indexing, retrieval, context và generation trong RAG",
-          "coreIdeaIds": [
-            "rag.grounded-context",
-            "rag.embedding-semantics"
-          ]
-        },
-        {
-          "sourceId": "enrich.p3.owasp.llm-top10",
-          "supports": "Prompt-injection and sensitive-information disclosure risks in LLM applications",
-          "coreIdeaIds": [
-            "rag.grounded-context"
-          ]
-        },
-        {
-          "sourceId": "enrich.p3.rag.chunking",
-          "supports": "Document chunking and boundary/overlap trade-offs",
-          "coreIdeaIds": [
-            "rag.chunking-strategy"
-          ]
-        },
-        {
-          "sourceId": "enrich.p3.rag.evaluation",
-          "supports": "Retrieval and generation metric definitions and limitations",
-          "coreIdeaIds": [
-            "rag.retrieval-evaluation"
-          ]
-        },
-        {
-          "sourceId": "enrich.p3.azure.vector-search",
-          "supports": "Vector similarity behavior and retrieval",
-          "coreIdeaIds": [
-            "rag.embedding-semantics"
-          ]
-        },
-        {
-          "sourceId": "enrich.p3.azure.hybrid-search",
-          "supports": "Vector and lexical retrieval ranking behavior",
-          "coreIdeaIds": [
-            "rag.embedding-semantics"
-          ]
-        }
-      ],
+                            {
+                                      "sourceId": "enrich.p3.azure.rag",
+                                      "supports": "Pipeline indexing, retrieval, context và generation trong RAG",
+                                      "coreIdeaIds": [
+                                        "rag.grounded-context",
+                                        "rag.embedding-semantics"
+                                      ]
+                                    },
+                            {
+                                      "sourceId": "enrich.p3.owasp.llm-top10",
+                                      "supports": "Prompt-injection and sensitive-information disclosure risks in LLM applications",
+                                      "coreIdeaIds": [
+                                        "rag.grounded-context"
+                                      ]
+                                    },
+                            {
+                                      "sourceId": "enrich.p3.rag.chunking",
+                                      "supports": "Document chunking and boundary/overlap trade-offs",
+                                      "coreIdeaIds": [
+                                        "rag.chunking-strategy"
+                                      ]
+                                    },
+                            {
+                                      "sourceId": "enrich.p3.rag.evaluation",
+                                      "supports": "Retrieval and generation metric definitions and limitations",
+                                      "coreIdeaIds": [
+                                        "rag.retrieval-evaluation"
+                                      ]
+                                    },
+                            {
+                                      "sourceId": "enrich.p3.azure.vector-search",
+                                      "supports": "Vector similarity behavior and retrieval",
+                                      "coreIdeaIds": [
+                                        "rag.embedding-semantics"
+                                      ]
+                                    }
+                            ],
       "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
       "reviewQuestions": [
         {
@@ -5834,20 +5818,19 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "rag-hybrid-search-reranking.out.1",
-          "description": "Khắc phục điểm mù của vector embeddings khi tìm kiếm các thuật ngữ chuyên ngành, mã số hoặc tên riêng."
+          "description": "Giải thích cách gộp danh sách lexical và vector bằng reciprocal-rank fusion, không cộng trực tiếp các score khác thang đo."
         },
         {
           "id": "rag-hybrid-search-reranking.out.2",
-          "description": "Đánh giá reranking theo chất lượng câu trả lời, độ trễ và chi phí; đây không phải cơ chế loại bỏ mọi câu trả lời sai."
+          "description": "Dùng reranker để sắp lại tài liệu đã truy xuất theo độ liên quan query và cân nhắc relevance với latency."
         }
       ],
       "coreIdeas": [
         {
           "id": "rag-hybrid-search-reranking.idea.hybrid",
           "title": "Tìm kiếm lai Hybrid Search",
-          "explanation": "Lexical search (thường BM25) bắt token hiếm, mã và tên chính xác; vector retrieval tìm tương đồng ngữ nghĩa. Hybrid search gộp hai danh sách, thường bằng reciprocal-rank fusion, nên score gốc không nhất thiết cùng thang đo. Đánh giá trên tập truy vấn đại diện, nhất là đa ngôn ngữ và thuật ngữ domain; hybrid làm tăng chi phí và không tự đảm bảo recall tốt.",
+          "explanation": "Lexical search (thường BM25) xếp hạng theo query terms, còn vector retrieval dùng tương đồng ngữ nghĩa. Hybrid thường gộp hai danh sách bằng reciprocal-rank fusion; score gốc có thể khác thang đo. Đánh giá trên bộ truy vấn đại diện; kết hợp không tự đảm bảo relevance cao hơn và thêm chi phí vận hành.",
           "sourceIds": [
-            "src.official.langchain",
             "enrich.p3.azure.hybrid-search"
           ],
           "outcomeIds": [
@@ -5856,10 +5839,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "rag-hybrid-search-reranking.idea.reranking",
-          "title": "Tái xếp hạng với Cross-Encoder",
-          "explanation": "Cross-encoder chấm cặp query-document sau retrieval nên có thể sắp lại top candidates với tương tác token phong phú hơn bi-encoder, nhưng thường tốn latency/compute hơn. Nó chỉ xếp hạng ứng viên đã truy xuất, không tìm lại tài liệu bị bỏ sót; chọn top-k và đo relevance, latency, cost trên truy vấn thực tế. Authorization vẫn phải áp trước khi đưa context cho model.",
+          "title": "Tái xếp hạng tài liệu đã truy xuất theo query",
+          "explanation": "Reranker chấm mức liên quan của từng cặp query-document rồi sắp lại các ứng viên đã truy xuất. Nó không tìm lại tài liệu đã bị retrieval bỏ sót; đo mức cải thiện relevance và latency trên truy vấn đại diện trước khi bật.",
           "sourceIds": [
-            "src.official.langchain",
             "enrich.p3.cohere.rerank"
           ],
           "outcomeIds": [
@@ -5868,7 +5850,6 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.langchain",
         "enrich.p3.azure.hybrid-search",
         "enrich.p3.cohere.rerank"
       ],
@@ -5883,61 +5864,53 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "reviewQuestions": [
-        {
-          "id": "rag-hybrid-search-reranking.review.01",
-          "prompt": "Vector search bỏ sót mã lỗi chính xác. Lexical retrieval bổ sung gì?",
-          "answer": "Khớp token chính xác để bổ trợ ngữ nghĩa; kết hợp rồi đánh giá thứ hạng trên truy vấn đại diện.",
-          "explanation": "Mã hiếm thường không có quan hệ ngữ nghĩa đủ để embedding tìm chính xác.",
-          "coreIdeaIds": [
-            "rag-hybrid-search-reranking.idea.hybrid"
-          ]
-        },
-        {
-          "id": "rag-hybrid-search-reranking.review.02",
-          "prompt": "Reranking tăng độ liên quan nhưng làm p95 latency gấp đôi. Bằng chứng nào quyết định phát hành?",
-          "answer": "Mức tăng chất lượng theo nhóm truy vấn so với ngân sách trễ/chi phí và fallback.",
-          "explanation": "Cải thiện cần đủ lớn để biện minh chi phí vận hành thêm.",
-          "coreIdeaIds": [
-            "rag-hybrid-search-reranking.idea.reranking"
-          ]
-        },
-        {
-          "id": "rag-hybrid-search-reranking.review.03",
-          "prompt": "Điểm reranker cao có được phép truy cập tài liệu không?",
-          "answer": "Không; authorization phải lọc độc lập với điểm liên quan.",
-          "explanation": "Xếp hạng ngữ nghĩa không phải cơ chế phân quyền.",
-          "coreIdeaIds": [
-            "rag-hybrid-search-reranking.idea.hybrid"
-          ]
-        },
-        {
-          "id": "rag-hybrid-search-reranking.review.04",
-          "prompt": "Tăng top-k làm context lớn hơn nhưng câu trả lời kém đi. Vì sao?",
-          "answer": "Đoạn không liên quan thêm nhiễu và tốn token; chọn k theo recall và chất lượng câu trả lời đo được.",
-          "explanation": "Thêm ngữ cảnh không đảm bảo có thêm bằng chứng hữu ích.",
-          "coreIdeaIds": [
-            "rag-hybrid-search-reranking.idea.reranking"
-          ]
-        },
-        {
-          "id": "rag-hybrid-search-reranking.review.05",
-          "prompt": "Trọng số hybrid được chỉnh chỉ theo một truy vấn. Rủi ro nào còn lại?",
-          "answer": "Có thể khớp quá mức với ý định đó; đánh giá nhiều truy vấn có nhãn và ngôn ngữ.",
-          "explanation": "Một ví dụ không đại diện độ đa dạng truy vấn thực tế.",
-          "coreIdeaIds": [
-            "rag-hybrid-search-reranking.idea.hybrid"
-          ]
-        }
-      ],
+                           {
+                             "id": "rag-hybrid-search-reranking.review.01",
+                             "prompt": "Hybrid search thường kết hợp các danh sách kết quả như thế nào?",
+                             "answer": "Gộp thứ hạng lexical và vector, thường bằng reciprocal-rank fusion; không giả định raw score cùng thang.",
+                             "explanation": "RRF kết hợp rank đã chuẩn hóa theo vị trí thay vì cộng trực tiếp điểm nguồn.",
+                             "coreIdeaIds": [
+                               "rag-hybrid-search-reranking.idea.hybrid"
+                             ]
+                           },
+                           {
+                             "id": "rag-hybrid-search-reranking.review.02",
+                             "prompt": "Reranking tăng độ liên quan nhưng làm p95 latency gấp đôi. Bằng chứng nào quyết định phát hành?",
+                             "answer": "Mức tăng chất lượng theo nhóm truy vấn so với ngân sách trễ/chi phí và fallback.",
+                             "explanation": "Cải thiện cần đủ lớn để biện minh chi phí vận hành thêm.",
+                             "coreIdeaIds": [
+                               "rag-hybrid-search-reranking.idea.reranking"
+                             ]
+                           },
+                           {
+                             "id": "rag-hybrid-search-reranking.review.03",
+                             "prompt": "Điểm reranker cao có được phép truy cập tài liệu không?",
+                             "answer": "Không; authorization phải lọc độc lập với điểm liên quan.",
+                             "explanation": "Xếp hạng ngữ nghĩa không phải cơ chế phân quyền.",
+                             "coreIdeaIds": [
+                               "rag-hybrid-search-reranking.idea.hybrid"
+                             ]
+                           },
+                           {
+                             "id": "rag-hybrid-search-reranking.review.04",
+                             "prompt": "Tăng top-k làm context lớn hơn nhưng câu trả lời kém đi. Vì sao?",
+                             "answer": "Đoạn không liên quan thêm nhiễu và tốn token; chọn k theo recall và chất lượng câu trả lời đo được.",
+                             "explanation": "Thêm ngữ cảnh không đảm bảo có thêm bằng chứng hữu ích.",
+                             "coreIdeaIds": [
+                               "rag-hybrid-search-reranking.idea.reranking"
+                             ]
+                           },
+                           {
+                             "id": "rag-hybrid-search-reranking.review.05",
+                             "prompt": "Trọng số hybrid được chỉnh chỉ theo một truy vấn. Rủi ro nào còn lại?",
+                             "answer": "Có thể khớp quá mức với ý định đó; đánh giá nhiều truy vấn có nhãn và ngôn ngữ.",
+                             "explanation": "Một ví dụ không đại diện độ đa dạng truy vấn thực tế.",
+                             "coreIdeaIds": [
+                               "rag-hybrid-search-reranking.idea.hybrid"
+                             ]
+                           }
+                         ],
       "learningReferences": [
-        {
-          "sourceId": "src.official.langchain",
-          "supports": "Tìm kiếm lai Hybrid Search; Tái xếp hạng với Cross-Encoder",
-          "coreIdeaIds": [
-            "rag-hybrid-search-reranking.idea.hybrid",
-            "rag-hybrid-search-reranking.idea.reranking"
-          ]
-        },
         {
           "sourceId": "enrich.p3.azure.hybrid-search",
           "supports": "Hybrid lexical/vector ranking and reciprocal-rank fusion",

@@ -422,13 +422,11 @@ export class AuthSessionService {
     if (!payload || payload.type !== 'access' || payload.userId !== actorId) {
       throw authException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
     }
-    if (payload.sid && !await hasActiveAuthSession(this.prisma, payload.userId, payload.sid)) {
-      throw authException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
-    }
-
     const user = await this.prisma.user.findUnique({
-      where: { id: payload.userId },
-      select: { id: true, email: true, name: true, username: true, avatar: true, role: true, status: true },
+      where: { id: payload.userId, ...(payload.sid ? {
+        authSessions: { some: { id: payload.sid, revokedAt: null, expiresAt: { gt: new Date() } } },
+      } : {}) },
+      select: { id: true, email: true, name: true, username: true, avatar: true, role: true, status: true, emailVerifiedAt: true },
     });
     if (!user) throw authException(HttpStatus.UNAUTHORIZED, 'SESSION_INVALID', 'Session is invalid or expired', traceId);
     this.assertActiveAccount(user.status, traceId);
@@ -439,7 +437,8 @@ export class AuthSessionService {
       code: 200,
       message: 'Session verified',
       data: {
-        user: { id: user.id, email: user.email, name: user.name, username: user.username, avatar: user.avatar, role: user.role },
+        user: { id: user.id, email: user.email, name: user.name, username: user.username, avatar: user.avatar,
+          role: user.role, emailVerified: Boolean(user.emailVerifiedAt) },
         sessionRevision: createHash('sha256').update(token).digest('hex'),
         currentSessionId: payload.sid ?? null,
       },

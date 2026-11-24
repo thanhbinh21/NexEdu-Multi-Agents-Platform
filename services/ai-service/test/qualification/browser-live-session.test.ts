@@ -69,4 +69,15 @@ describe('browser LIVE session scope', () => {
     expect(() => parseBrowserLiveSession(JSON.stringify({ ...definition, operator: undefined })))
       .toThrow('INVALID_BROWSER_LIVE_SESSION');
   });
+
+  it('enforces an independent Operator-only grant even with a configured Companion route', async () => {
+    const session = parseBrowserLiveSession(JSON.stringify({ ...definition, scope: 'OPERATOR_ONLY' }));
+    const now = Date.parse(startsAt) + 1000;
+    await session.bind(async () => true);
+
+    expect(session.allows('learner-1', now, 'OPERATOR')).toBe(true);
+    expect(session.allows('learner-1', now, 'COMPANION')).toBe(false);
+    expect(() => parseBrowserLiveSession(JSON.stringify({ ...definition, scope: 'OPERATOR_ONLY', operator: undefined })))
+      .toThrow('INVALID_BROWSER_LIVE_SESSION');
+  });
 });

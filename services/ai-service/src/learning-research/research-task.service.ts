@@ -1,0 +1,802 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import { serviceBodyHash } from '@lms/nestjs-common';
+import {
+  RESEARCH_BOUNDS,
+  RESEARCH_GRAPH_BOUNDS,
+  researchCancelInputV1Schema,
+  researchCapabilityViewV1Schema,
+  researchExecutionJournalV1Schema,
+  researchHandoffV1Schema,
+  researchResultV1Schema,
+  researchTaskStatusSchema,
+  researchViewV1Schema,
+  startResearchInputV1Schema,
+  type AiBackgroundJobV3,
+  type ResearchCancelInputV1,
+  type ResearchCapabilityViewV1,
+  type ResearchExecutionJournalV1,
+  type ResearchInputSnapshotV1,
+  type ResearchListViewV1,
+  type ResearchViewV1,
+  type StartResearchInputV1,
+} from '@lms/types';
+import type { Prisma } from '../generated/prisma/index.js';
+import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import {
+  AI_POLICY,
+  isResearchBackupEnabled,
+  isResearchGraphEnabled,
+  loadAiPolicy,
+  loadOpenRouterCapabilityProfile,
+} from '../agent-core/policies/ai-policy.js';
+import { developmentSession } from '../agent-core/policies/development-session.js';
+import { browserLiveSession } from '../qualification/browser-live-session.js';
+import { AgentRuntimeError } from '../agent-core/agent-runtime.error.js';
+import { bindBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
+import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
+import { APPROVED_PUBLISHERS, PUBLISHER_INDEX_POLICY_VERSION } from './publisher-manifest.js';
+
+export const RESEARCH_ACTIVE_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'] as const;
+const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
+const LEASE_MS = 30_000;
+
+class RollbackResearchClaimError extends Error {
+  constructor(readonly result: ResearchClaimResult) {
+    super('ROLLBACK_RESEARCH_CLAIM');
+  }
+}
+
+export type ResearchLease = {
+  taskId: string;
+  ownerId: string;
+  requestId: string;
+  conversationId: string | null;
+  parentRequestId: string | null;
+  leaseToken: number;
+  writerGeneration: number;
+  workflowEpoch: number;
+  revision: number;
+  deadlineAt: Date;
+  input: StartResearchInputV1;
+  policyVersion: string;
+  profileVersion: string;
+  termsVersion: string;
+  sourcePolicyVersion: string;
+};
+
+export type ResearchClaimResult =
+  | { kind: 'CLAIMED'; lease: ResearchLease }
+  | { kind: 'BUSY_LEASE' }
+  | { kind: 'STALE_TERMINAL'; reason: string }
+  | { kind: 'RECOVERY_REQUIRED'; reason: 'GENERATION_RECOVERY_REQUIRED' | 'AUTHORITY_PAUSED' };
+
+export async function researchAdmissionLock(tx: Prisma.TransactionClient, ownerId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('learning-research:admission:v1'), hashtext(${ownerId}))`;
+}
+
+export function createInitialLangGraphJournal(_writerGeneration = 1): ResearchExecutionJournalV1 {
+  return researchExecutionJournalV1Schema.parse({
+    version: 1,
+    engine: 'LANGGRAPH_V1',
+    boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
+    cursor: 'PLAN',
+    logicalStepOrdinal: 0,
+    taskWorkflowEpoch: 1,
+    activeInferenceEpoch: 1,
+    adaptationUsed: false,
+    plan: null,
+    pendingActions: [],
+    actionHistory: [],
+    candidateRefs: [],
+    evidenceRefs: [],
+    observation: null,
+    lastDecision: null,
+    readDebits: [],
+    stepIntents: {},
+    backupClaims: {},
+    phaseIntents: {},
+    resultCandidate: null,
+  });
+}
+
+function toPhase(status: string, phase: string): ResearchViewV1['phase'] {
+  if (TERMINAL_STATUSES.has(status)) return 'TERMINAL';
+  if (['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'].includes(phase)) {
+    return phase as ResearchViewV1['phase'];
+  }
+  return 'QUEUED';
+}
+
+export function toResearchView(row: {
+  id: string;
+  requestId: string;
+  conversationId: string | null;
+  status: string;
+  phase: string;
+  revision: number;
+  workflowEpoch: number;
+  handoffStatus: string;
+  handoffRevision: number;
+  input: unknown;
+  result: unknown;
+  handoff: unknown;
+  reason: string | null;
+  acceptedAt: Date;
+  updatedAt: Date;
+  deadlineAt: Date;
+}): ResearchViewV1 {
+  const parsedInput = startResearchInputV1Schema.safeParse(row.input);
+  const parsedResult = researchResultV1Schema.safeParse(row.result);
+  const parsedHandoff = researchHandoffV1Schema.safeParse(row.handoff);
+  const rawStatus = researchTaskStatusSchema.safeParse(row.status).success
+    ? (row.status as ResearchViewV1['status'])
+    : 'FAILED';
+  const nowMs = Date.now();
+  const overdueActive = !TERMINAL_STATUSES.has(rawStatus) && nowMs >= row.deadlineAt.getTime();
+  const status: ResearchViewV1['status'] = overdueActive ? 'EXPIRED' : rawStatus;
+  const isTerminal = TERMINAL_STATUSES.has(status);
+  const ageMs = nowMs - row.updatedAt.getTime();
+  const stale =
+    overdueActive ||
+    (isTerminal && ageMs > RESEARCH_BOUNDS.freshnessTtlMs);
+  const reason = overdueActive ? (row.reason ?? 'EXPIRED') : row.reason;
+  const handoffStatus = overdueActive && row.handoffStatus === 'PENDING' ? 'REJECTED' : row.handoffStatus;
+
+  const view: ResearchViewV1 = {
+    id: row.id,
+    requestId: row.requestId,
+    conversationId: row.conversationId,
+    status,
+    phase: toPhase(status, row.phase),
+    revision: row.revision,
+    workflowEpoch: row.workflowEpoch,
+    handoffStatus: (['NONE', 'PENDING', 'JOINED', 'REJECTED'].includes(handoffStatus)
+      ? handoffStatus
+      : 'NONE') as ResearchViewV1['handoffStatus'],
+    handoffRevision: row.handoffRevision,
+    goal: parsedInput.success ? parsedInput.data.goal : 'Nghiên cứu tài liệu công khai',
+    language: parsedInput.success ? parsedInput.data.language : 'vi',
+    ...(parsedInput.success
+      ? {
+          inputSnapshot: {
+            ...(parsedInput.data.researchMode ? { researchMode: parsedInput.data.researchMode } : {}),
+            ...(parsedInput.data.constraints ? { constraints: parsedInput.data.constraints } : {}),
+            ...(parsedInput.data.seeds.length > 0 ? { seeds: parsedInput.data.seeds } : {}),
+            ...(parsedInput.data.versionConstraint ? { versionConstraint: parsedInput.data.versionConstraint } : {}),
+          },
+        }
+      : {}),
+    canCancel: !isTerminal,
+    stale,
+    ...(reason ? { reason } : {}),
+    limitations: parsedResult.success ? parsedResult.data.limitations : [],
+    result: parsedResult.success ? parsedResult.data : null,
+    handoff: parsedHandoff.success ? parsedHandoff.data : null,
+    acceptedAt: row.acceptedAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    deadlineAt: row.deadlineAt.toISOString(),
+  };
+
+  return researchViewV1Schema.parse(view);
+}
+
+@Injectable()
+export class ResearchTaskService {
+  readonly leaseMs = LEASE_MS;
+  private readonly jobEnqueuedListeners = new Set<() => void>();
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  onJobEnqueued(listener: () => void): () => void {
+    this.jobEnqueuedListeners.add(listener);
+    return () => { this.jobEnqueuedListeners.delete(listener); };
+  }
+
+  notifyJobEnqueued(): void {
+    for (const listener of this.jobEnqueuedListeners) {
+      listener();
+    }
+  }
+
+  private emitJobEnqueued(): void {
+    for (const listener of this.jobEnqueuedListeners) {
+      listener();
+    }
+  }
+
+  async getCapabilities(
+    actorId?: string,
+    env: NodeJS.ProcessEnv = process.env,
+  ): Promise<ResearchCapabilityViewV1> {
+    const authority = await this.prisma.aiRuntimeAuthority?.findUnique?.({
+      where: { id: 'ai' },
+      select: { state: true },
+    });
+    const authorityActive = authority ? authority.state === 'ACTIVE' : true;
+    const researchDisabled = env.NEXEDU_RESEARCH_ENABLED === 'false';
+    const browserActive = Boolean(browserLiveSession());
+    const devSession = developmentSession();
+    const devAllowed =
+      !devSession ||
+      (!devSession.isStopped() &&
+        devSession.withinWindow() &&
+        (!actorId || devSession.allows(actorId, undefined, 'COMPANION')));
+    const runtimePolicy = loadAiPolicy(env, authorityActive);
+    const primaryProfileEnabled = Boolean(
+      runtimePolicy.capabilityCandidates['research-text']?.some((profile) => profile.enabled),
+    );
+    const primaryAvailable = Boolean(
+      authorityActive && !researchDisabled && !browserActive && devAllowed && primaryProfileEnabled,
+    );
+
+    const backupEnabled = authorityActive && !researchDisabled && !browserActive && devAllowed && isResearchBackupEnabled(env);
+    const operationalAuthorizationId = devSession?.definition.operational ? devSession.definition.id : undefined;
+    const orProfile = backupEnabled
+      ? loadOpenRouterCapabilityProfile(
+          'research-text',
+          env,
+          authorityActive,
+          false,
+          operationalAuthorizationId,
+        )
+      : null;
+    const backupAvailable = Boolean(
+      backupEnabled &&
+        orProfile?.enabled &&
+        orProfile.configured &&
+        orProfile.routeVersion &&
+        orProfile.termsVersion &&
+        orProfile.disclosure,
+    );
+
+    return researchCapabilityViewV1Schema.parse({
+      primary: {
+        available: primaryAvailable,
+        profileVersion: AI_POLICY.research.profileVersion,
+        termsVersion: AI_POLICY.research.termsVersion,
+        disclosure: AI_POLICY.research.disclosure,
+      },
+      backup: backupAvailable
+        ? {
+            available: true,
+            profileVersion: `${orProfile!.profileVersion}@${orProfile!.routeVersion!.slice(0, 32)}`,
+            termsVersion: orProfile!.termsVersion,
+            disclosure: orProfile!.disclosure,
+          }
+        : {
+            available: false,
+            profileVersion: null,
+            termsVersion: null,
+            disclosure: null,
+          },
+      limits: {
+        maxGoalLength: RESEARCH_BOUNDS.maxGoalLength,
+        maxSeeds: RESEARCH_BOUNDS.maxSeeds,
+        maxCustomFields: RESEARCH_BOUNDS.maxCustomFields,
+        hardDeadlineMs: RESEARCH_BOUNDS.hardDeadlineMs,
+      },
+      approvedPublishers: APPROVED_PUBLISHERS.map((publisher) => ({
+        publisherKey: publisher.publisherKey,
+        label: publisher.label,
+        host: publisher.host,
+      })),
+    });
+  }
+
+  async startResearch(
+    ownerId: string,
+    rawInput: unknown,
+    options: { conversationId?: string; parentRequestId?: string; traceId: string },
+  ): Promise<ResearchViewV1> {
+    const parsed = startResearchInputV1Schema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new AgentRuntimeError('INVALID_INPUT', 400);
+    }
+    const input = parsed.data;
+    const conversationId = options.conversationId ?? null;
+    const parentRequestId = options.parentRequestId ?? (conversationId ? randomUUID() : null);
+
+    const requestHash = serviceBodyHash({
+      goal: input.goal,
+      seeds: input.seeds,
+      language: input.language,
+      ...(input.researchMode ? { researchMode: input.researchMode } : {}),
+      ...(input.constraints ? { constraints: input.constraints } : {}),
+      asOf: input.asOf ?? null,
+      versionConstraint: input.versionConstraint ?? null,
+      consent: input.consent,
+      backupConsent: input.backupConsent ?? null,
+      conversationId,
+    });
+
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      await researchAdmissionLock(tx, ownerId);
+
+      if (conversationId) {
+        const conv = await tx.learningCompanionConversation.findFirst({
+          where: { id: conversationId, ownerId, status: 'ACTIVE' },
+          select: { id: true },
+        });
+        if (!conv) {
+          throw new AgentRuntimeError('NOT_FOUND', 404);
+        }
+      }
+
+      const existing = await tx.researchTask.findUnique({
+        where: { ownerId_requestId: { ownerId, requestId: input.requestId } },
+      });
+      if (existing) {
+        if (existing.requestHash !== requestHash) {
+          throw new AgentRuntimeError('REQUEST_MISMATCH', 409);
+        }
+        return { created: false, view: toResearchView(existing) };
+      }
+
+      const now = new Date();
+      const active = await tx.researchTask.findFirst({
+        where: { ownerId, status: { in: [...RESEARCH_ACTIVE_STATUSES] } },
+        select: {
+          id: true,
+          deadlineAt: true,
+          leaseUntil: true,
+          revision: true,
+          handoffStatus: true,
+        },
+      });
+      if (active) {
+        const overdueUnleased =
+          active.deadlineAt.getTime() <= now.getTime() &&
+          (!active.leaseUntil || active.leaseUntil.getTime() <= now.getTime());
+        if (!overdueUnleased) {
+          throw new AgentRuntimeError('BUSY', 429);
+        }
+        await tx.researchTask.updateMany({
+          where: {
+            id: active.id,
+            ownerId,
+            revision: active.revision,
+            status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+          },
+          data: {
+            status: 'EXPIRED',
+            phase: 'TERMINAL',
+            reason: 'EXPIRED',
+            revision: { increment: 1 },
+            workflowEpoch: { increment: 1 },
+            leaseUntil: null,
+            workerSlot: null,
+            handoffStatus: active.handoffStatus === 'PENDING' ? 'REJECTED' : active.handoffStatus,
+          },
+        });
+      }
+
+      const deadlineAt = new Date(now.getTime() + RESEARCH_BOUNDS.hardDeadlineMs);
+      const workingExpiresAt = new Date(now.getTime() + RESEARCH_BOUNDS.payloadRetentionDays * 86_400_000);
+      const metadataExpiresAt = new Date(now.getTime() + RESEARCH_BOUNDS.metadataRetentionDays * 86_400_000);
+
+      const authority = await tx.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { generation: true, state: true },
+      });
+      if (authority && authority.state !== 'ACTIVE') {
+        throw new AgentRuntimeError('UNAVAILABLE', 503);
+      }
+      const writerGeneration = authority?.generation ?? 1;
+
+      const task = await tx.researchTask.create({
+        data: {
+          ownerId,
+          requestId: input.requestId,
+          requestHash,
+          parentRequestId,
+          conversationId,
+          status: 'QUEUED',
+          phase: 'QUEUED',
+          writerGeneration,
+          revision: 1,
+          backgroundRevision: 1,
+          workflowEpoch: 1,
+          deadlineAt,
+          workingExpiresAt,
+          metadataExpiresAt,
+          policyVersion: AI_POLICY.research.policyVersion,
+          profileVersion: input.consent.profileVersion,
+          termsVersion: input.consent.termsVersion,
+          sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+          input: input as unknown as Prisma.InputJsonValue,
+          ...(isResearchGraphEnabled(ownerId)
+            ? { usageJournal: createInitialLangGraphJournal(writerGeneration) as unknown as Prisma.InputJsonValue }
+            : {}),
+          handoffStatus: conversationId ? 'PENDING' : 'NONE',
+          handoffRevision: 0,
+        },
+      });
+
+      await enqueueBackgroundJobV3(tx, {
+        kind: 'RUN_RESEARCH',
+        targetId: task.id,
+        targetRevision: task.backgroundRevision,
+        writerGeneration: task.writerGeneration,
+        workflowEpoch: task.workflowEpoch,
+        profileVersion: task.profileVersion,
+        expiresAt: deadlineAt.toISOString(),
+        traceId: options.traceId,
+        causationId: input.requestId,
+      });
+
+      return { created: true, view: toResearchView(task) };
+    });
+
+    if (outcome.created) {
+      this.emitJobEnqueued();
+    }
+    return outcome.view;
+  }
+
+  async getResearchTask(
+    ownerId: string,
+    researchTaskId: string,
+    conversationId?: string,
+  ): Promise<ResearchViewV1> {
+    const row = await this.prisma.researchTask.findFirst({
+      where: {
+        id: researchTaskId,
+        ownerId,
+        ...(conversationId ? { conversationId } : {}),
+      },
+    });
+    if (!row) {
+      throw new AgentRuntimeError('NOT_FOUND', 404);
+    }
+    return toResearchView(row);
+  }
+
+  async getResearchTaskForPdf(
+    ownerId: string,
+    researchTaskId: string,
+    conversationId?: string,
+  ): Promise<{
+    id: string;
+    goal: string;
+    language: 'vi' | 'en';
+    acceptedAt: Date;
+    updatedAt: Date;
+    inputSnapshot?: ResearchInputSnapshotV1;
+    result: NonNullable<ResearchViewV1['result']>;
+  }> {
+    const row = await this.prisma.researchTask.findFirst({
+      where: {
+        id: researchTaskId,
+        ownerId,
+        ...(conversationId ? { conversationId } : {}),
+      },
+    });
+    if (!row) {
+      throw new AgentRuntimeError('NOT_FOUND', 404);
+    }
+    if (row.workingExpiresAt.getTime() <= Date.now()) {
+      throw new AgentRuntimeError('REPORT_EXPIRED', 410);
+    }
+    const parsedResult = researchResultV1Schema.safeParse(row.result);
+    if (!['COMPLETED', 'PARTIAL'].includes(row.status) || !parsedResult.success) {
+      throw new AgentRuntimeError('REPORT_NOT_READY', 409);
+    }
+
+    const rawInput =
+      typeof row.input === 'object' && row.input !== null && !Array.isArray(row.input)
+        ? (row.input as Record<string, unknown>)
+        : {};
+    const parsedInput = startResearchInputV1Schema.safeParse(row.input);
+    const goal = parsedInput.success
+      ? parsedInput.data.goal
+      : typeof rawInput.goal === 'string' && rawInput.goal.trim()
+        ? rawInput.goal.trim().slice(0, RESEARCH_BOUNDS.maxGoalLength)
+        : 'Nghiên cứu công nghệ';
+    const language = parsedInput.success
+      ? parsedInput.data.language
+      : rawInput.language === 'en'
+        ? 'en'
+        : 'vi';
+    const inputSnapshot: ResearchInputSnapshotV1 | undefined = parsedInput.success
+      ? {
+          ...(parsedInput.data.researchMode ? { researchMode: parsedInput.data.researchMode } : {}),
+          ...(parsedInput.data.constraints ? { constraints: parsedInput.data.constraints } : {}),
+          ...(parsedInput.data.seeds.length > 0 ? { seeds: parsedInput.data.seeds } : {}),
+          ...(parsedInput.data.versionConstraint ? { versionConstraint: parsedInput.data.versionConstraint } : {}),
+        }
+      : undefined;
+
+    return {
+      id: row.id,
+      goal,
+      language,
+      acceptedAt: row.acceptedAt,
+      updatedAt: row.updatedAt,
+      ...(inputSnapshot && Object.keys(inputSnapshot).length > 0 ? { inputSnapshot } : {}),
+      result: parsedResult.data,
+    };
+  }
+
+  async listResearchTasks(
+    ownerId: string,
+    conversationId?: string,
+    cursor?: string,
+  ): Promise<ResearchListViewV1> {
+    let cursorFilter: Prisma.ResearchTaskWhereInput = {};
+    if (cursor) {
+      const [ts, id] = cursor.split('|');
+      const parsedDate = ts ? new Date(ts) : null;
+      if (parsedDate && !Number.isNaN(parsedDate.getTime()) && id) {
+        cursorFilter = {
+          OR: [
+            { acceptedAt: { lt: parsedDate } },
+            { acceptedAt: parsedDate, id: { lt: id } },
+          ],
+        };
+      }
+    }
+
+    const rows = await this.prisma.researchTask.findMany({
+      where: {
+        ownerId,
+        ...(conversationId ? { conversationId } : {}),
+        ...cursorFilter,
+      },
+      orderBy: [{ acceptedAt: 'desc' }, { id: 'desc' }],
+      take: 21,
+    });
+
+    const hasMore = rows.length > 20;
+    const pageRows = rows.slice(0, 20);
+    const last = pageRows[pageRows.length - 1];
+    const nextCursor = hasMore && last ? `${last.acceptedAt.toISOString()}|${last.id}` : null;
+
+    return {
+      items: pageRows.map(toResearchView),
+      nextCursor,
+    };
+  }
+
+  async cancelResearchTask(
+    ownerId: string,
+    researchTaskId: string,
+    rawInput: unknown,
+    conversationId?: string,
+  ): Promise<ResearchViewV1> {
+    const parsed = researchCancelInputV1Schema.safeParse(rawInput ?? {});
+    if (!parsed.success) {
+      throw new AgentRuntimeError('INVALID_INPUT', 400);
+    }
+    const input: ResearchCancelInputV1 = parsed.data;
+
+    const existing = await this.prisma.researchTask.findFirst({
+      where: {
+        id: researchTaskId,
+        ownerId,
+        ...(conversationId ? { conversationId } : {}),
+      },
+    });
+    if (!existing) {
+      throw new AgentRuntimeError('NOT_FOUND', 404);
+    }
+    if (TERMINAL_STATUSES.has(existing.status)) {
+      return toResearchView(existing);
+    }
+    if (input.expectedRevision !== undefined && existing.revision !== input.expectedRevision) {
+      throw new AgentRuntimeError('CONFLICT', 409);
+    }
+
+    const updated = await this.prisma.researchTask.updateMany({
+      where: {
+        id: existing.id,
+        ownerId,
+        revision: existing.revision,
+        status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+      },
+      data: {
+        status: 'CANCELLED',
+        phase: 'TERMINAL',
+        reason: 'CANCELLED',
+        revision: { increment: 1 },
+        workflowEpoch: { increment: 1 },
+        leaseUntil: null,
+        workerSlot: null,
+        handoffStatus: existing.handoffStatus === 'PENDING' ? 'REJECTED' : existing.handoffStatus,
+      },
+    });
+
+    const latest = await this.prisma.researchTask.findUnique({ where: { id: existing.id } });
+    if (!latest) throw new AgentRuntimeError('NOT_FOUND', 404);
+    if (updated.count === 0 && !TERMINAL_STATUSES.has(latest.status)) {
+      throw new AgentRuntimeError('CONFLICT', 409);
+    }
+    return toResearchView(latest);
+  }
+
+  async claim(targetId: string, job: AiBackgroundJobV3): Promise<ResearchClaimResult> {
+    const now = new Date();
+    const leaseUntil = new Date(now.getTime() + LEASE_MS);
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = ${'ai'} FOR UPDATE`;
+        const authority = await tx.aiRuntimeAuthority.findUnique({
+          where: { id: 'ai' },
+          select: { generation: true, state: true },
+        });
+        await tx.$queryRaw`SELECT id FROM research_tasks WHERE id = ${targetId} FOR UPDATE`;
+        const task = await tx.researchTask.findUnique({ where: { id: targetId } });
+        if (!task) {
+          return { kind: 'STALE_TERMINAL', reason: 'TARGET_MISSING' };
+        }
+        if (
+          !authority ||
+          authority.generation !== job.writerGeneration ||
+          task.writerGeneration !== job.writerGeneration
+        ) {
+          return { kind: 'RECOVERY_REQUIRED', reason: 'GENERATION_RECOVERY_REQUIRED' };
+        }
+        if (authority.state !== 'ACTIVE') {
+          return { kind: 'RECOVERY_REQUIRED', reason: 'AUTHORITY_PAUSED' };
+        }
+        if (task.backgroundRevision !== job.targetRevision || task.workflowEpoch !== job.workflowEpoch) {
+          return { kind: 'STALE_TERMINAL', reason: 'TARGET_SUPERSEDED' };
+        }
+        if (!RESEARCH_ACTIVE_STATUSES.includes(task.status as (typeof RESEARCH_ACTIVE_STATUSES)[number])) {
+          return { kind: 'STALE_TERMINAL', reason: `TASK_${task.status}` };
+        }
+        if (task.deadlineAt <= now || Date.parse(job.expiresAt) <= now.getTime()) {
+          await tx.researchTask.updateMany({
+            where: { id: task.id, revision: task.revision, workflowEpoch: task.workflowEpoch },
+            data: {
+              status: 'EXPIRED',
+              phase: 'TERMINAL',
+              reason: 'EXPIRED',
+              revision: { increment: 1 },
+              workflowEpoch: { increment: 1 },
+              leaseUntil: null,
+              workerSlot: null,
+              handoffStatus: task.handoffStatus === 'PENDING' ? 'REJECTED' : task.handoffStatus,
+            },
+          });
+          return { kind: 'STALE_TERMINAL', reason: 'TARGET_EXPIRED' };
+        }
+        if (task.leaseUntil && task.leaseUntil > now) {
+          return { kind: 'BUSY_LEASE' };
+        }
+
+        const nextLeaseToken = task.leaseToken + 1;
+        const bound = await bindBackgroundJob(tx, job, nextLeaseToken);
+        if (!bound) {
+          return { kind: 'BUSY_LEASE' };
+        }
+
+        const updated = await tx.researchTask.updateMany({
+          where: {
+            id: task.id,
+            revision: task.revision,
+            workflowEpoch: task.workflowEpoch,
+            leaseToken: task.leaseToken,
+            status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+          },
+          data: {
+            leaseToken: nextLeaseToken,
+            leaseUntil,
+            heartbeatAt: now,
+            status: task.status === 'QUEUED' ? 'PLANNING' : task.status,
+            phase: task.phase === 'QUEUED' ? 'PLANNING' : task.phase,
+            revision: { increment: 1 },
+          },
+        });
+        if (updated.count !== 1) {
+          throw new RollbackResearchClaimError({ kind: 'BUSY_LEASE' });
+        }
+
+        const parsedInput = startResearchInputV1Schema.safeParse(task.input);
+        if (!parsedInput.success) {
+          throw new RollbackResearchClaimError({ kind: 'STALE_TERMINAL', reason: 'INVALID_TASK_INPUT' });
+        }
+
+        return {
+          kind: 'CLAIMED',
+          lease: {
+            taskId: task.id,
+            ownerId: task.ownerId,
+            requestId: task.requestId,
+            conversationId: task.conversationId,
+            parentRequestId: task.parentRequestId,
+            leaseToken: nextLeaseToken,
+            writerGeneration: task.writerGeneration,
+            workflowEpoch: task.workflowEpoch,
+            revision: task.revision + 1,
+            deadlineAt: task.deadlineAt,
+            input: parsedInput.data,
+            policyVersion: task.policyVersion,
+            profileVersion: task.profileVersion,
+            termsVersion: task.termsVersion,
+            sourcePolicyVersion: task.sourcePolicyVersion,
+          },
+        };
+      });
+    } catch (error) {
+      if (error instanceof RollbackResearchClaimError) {
+        return error.result;
+      }
+      throw error;
+    }
+  }
+
+  async renewLease(lease: ResearchLease, permitValidUntil: number): Promise<boolean> {
+    const now = new Date();
+    const renewalUntil = Math.min(now.getTime() + LEASE_MS, permitValidUntil, lease.deadlineAt.getTime());
+    if (!Number.isSafeInteger(renewalUntil) || renewalUntil <= now.getTime()) return false;
+    return this.prisma.$transaction(async (tx) => {
+      const authority = await tx.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { generation: true, state: true },
+      });
+      if (!authority || authority.state !== 'ACTIVE' || authority.generation !== lease.writerGeneration) {
+        return false;
+      }
+      const res = await tx.researchTask.updateMany({
+        where: {
+          id: lease.taskId,
+          leaseToken: lease.leaseToken,
+          workflowEpoch: lease.workflowEpoch,
+          writerGeneration: lease.writerGeneration,
+          status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+          leaseUntil: { gt: now },
+          deadlineAt: { gt: now },
+        },
+        data: {
+          leaseUntil: new Date(renewalUntil),
+          heartbeatAt: now,
+        },
+      });
+      return res.count === 1;
+    });
+  }
+
+  async releaseLease(lease: ResearchLease): Promise<void> {
+    await this.prisma.researchTask.updateMany({
+      where: {
+        id: lease.taskId,
+        leaseToken: lease.leaseToken,
+        workflowEpoch: lease.workflowEpoch,
+      },
+      data: {
+        leaseUntil: null,
+        workerSlot: null,
+      },
+    });
+  }
+}
+
+export function deriveResearchCapabilityRequestId(
+  taskId: string,
+  phase: 'PLAN' | 'SYNTH',
+  workflowEpoch: number,
+  providerKind: 'PRIMARY' | 'BACKUP',
+): string {
+  const hex = createHash('sha256')
+    .update(`research:${taskId}:${phase}:${workflowEpoch}:${providerKind}`)
+    .digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+export function deriveResearchCapabilityRequestIdV2(
+  taskId: string,
+  phase: 'PLAN' | 'DECIDE' | 'SYNTH',
+  taskWorkflowEpoch: number,
+  inferenceWorkflowEpoch: number,
+  ordinal: number,
+  providerKind: 'PRIMARY' | 'BACKUP',
+  fallbackAttempt = 0,
+): string {
+  const suffix = fallbackAttempt > 0 ? `:fallback:${fallbackAttempt}` : '';
+  const hex = createHash('sha256')
+    .update(`research:v2:${taskId}:${taskWorkflowEpoch}:${inferenceWorkflowEpoch}:${ordinal}:${phase}:${providerKind}${suffix}`)
+    .digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}

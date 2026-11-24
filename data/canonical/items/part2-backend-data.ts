@@ -6139,8 +6139,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "title": "An toàn, quyền riêng tư và vận hành",
           "explanation": "Prompt injection có thể xuất hiện trong input hoặc tài liệu truy xuất; nội dung đó phải được xem là dữ liệu không tin cậy. Giới hạn dữ liệu nhạy cảm, tool được phép, thời gian, token và chi phí. Theo dõi latency, lỗi provider và hành động có hậu quả. Coi prompt/tài liệu là dữ liệu không tin cậy, giảm context nhạy cảm, giới hạn tool và yêu cầu xác nhận cho hành động hệ trọng. Đặt ngân sách và telemetry an toàn.",
           "sourceIds": [
-            "src.learn.llm-security",
-            "src.openai"
+            "src.learn.llm-security"
           ],
           "outcomeIds": [
             "llm-applications.outcome.4"
@@ -6158,14 +6157,6 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "granularityRationale": "Định nghĩa tác vụ, context, kiểm tra output, đánh giá và vận hành tạo gói ứng dụng thống nhất. Mẹo prompt, endpoint và tool riêng chỉ là nội dung bên trong.",
       "reviewQuestionRationale": "Câu hỏi nhấn vào trust boundary và đánh giá; tình huống tổng hợp không chứng minh usefulness hay độ đúng trong sử dụng thật.",
       "learningReferences": [
-        {
-          "sourceId": "src.openai",
-          "supports": "Xác định tác vụ và bất định của model; An toàn, quyền riêng tư và vận hành",
-          "coreIdeaIds": [
-            "llm.task",
-            "llm.risk"
-          ]
-        },
         {
           "sourceId": "src.learn.llm-evals",
           "supports": "Xác định tác vụ và bất định của model; Đánh giá và ca hồi quy",

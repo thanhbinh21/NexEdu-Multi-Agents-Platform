@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL } from '@lms/types';
 import { AI_POLICY } from './ai-policy.js';
 
 const fixed = AI_POLICY.operator;
@@ -23,8 +24,9 @@ const developmentCreateGrantSchema = z.object({
   allowedActors: z.array(z.string().trim().min(1).max(160)).min(1).max(100)
     .refine(actors => new Set(actors).size === actors.length),
   startsAt: z.string().datetime({ offset: true }),
-  expiresAt: z.string().datetime({ offset: true }),
-  maxCreateEffects: z.number().int().min(1).max(20),
+  expiresAt: z.string().datetime({ offset: true }).nullable(),
+  operational: z.literal(true).optional(),
+  maxCreateEffects: z.number().int().min(1).max(20).optional(),
 }).strict();
 
 export type LearningDevelopmentCreateGrant = z.infer<typeof developmentCreateGrantSchema>;
@@ -51,9 +53,16 @@ export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
   if (env.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON !== undefined) {
     try {
       developmentCreateGrant = developmentCreateGrantSchema.parse(JSON.parse(env.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON));
-      const windowMs = Date.parse(developmentCreateGrant.expiresAt) - Date.parse(developmentCreateGrant.startsAt);
+      const end = developmentCreateGrant.expiresAt === null ? Infinity : Date.parse(developmentCreateGrant.expiresAt);
+      const windowMs = end - Date.parse(developmentCreateGrant.startsAt);
       if (!enabled || env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() !== 'true'
+        || (developmentCreateGrant.expiresAt === null) !== Boolean(developmentCreateGrant.operational)
+        || Boolean(developmentCreateGrant.maxCreateEffects) === Boolean(developmentCreateGrant.operational)
         || createGrant !== undefined || windowMs <= 0) throw new Error();
+      const approval = AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL;
+      if (developmentCreateGrant.operational && (env.NEXEDU_DEV_LOOPBACK_ONLY !== 'true'
+        || developmentCreateGrant.id !== approval.id || developmentCreateGrant.allowedActors.length !== 1
+        || developmentCreateGrant.allowedActors[0] !== approval.actorId)) throw new Error();
     } catch { throw new Error('INVALID_LEARNING_DEVELOPMENT_CREATE_GRANT'); }
   }
   return {

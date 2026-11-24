@@ -1,5 +1,6 @@
 import { test, expect as baseExpect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { randomUUID } from 'node:crypto';
 const expect = baseExpect.configure({timeout:30000});
 const gateway = 'http://localhost:8000';
 async function login(page:Page, path:string) {
@@ -7,9 +8,61 @@ async function login(page:Page, path:string) {
   await page.getByLabel('Email',{exact:true}).fill(process.env.E2E_STUDENT_FREE_EMAIL!);
   await page.getByLabel('Mật khẩu',{exact:true}).fill(process.env.E2E_PASSWORD!);
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();
-  await page.waitForURL(url=>url.pathname===path.split('?')[0]);
+  await page.waitForURL(url=>url.pathname===path.split('?')[0],{waitUntil:'domcontentloaded'});
   return {Authorization:'Bearer '+(await page.context().cookies()).find(c=>c.name==='accessToken')!.value};
 }
+test('R3 learner can read and cancel an owned clone preview through the BFF',async({page})=>{
+  test.setTimeout(90000);
+  await login(page,'/roadmaps/sql');
+  await page.context().setExtraHTTPHeaders({origin:'http://localhost:3000'});
+  const originatingTurnId=randomUUID();
+  let proposalId:string|undefined;
+  let proposalCancelled=false;
+  try{
+    const preview=await page.request.post('/api/my-roadmaps/preview',{data:{mode:'CLONE',sourceRoadmapId:'roadmap.sql',selectedChoices:{},originatingTurnId}});
+    const previewText=await preview.text();
+    expect(preview.status(),`BFF clone preview: ${preview.status()} ${previewText.slice(0,180)}`).toBe(200);
+    proposalId=JSON.parse(previewText).data.proposalId;
+    expect(proposalId).toBeTruthy();
+    const read=await page.request.get(`/api/my-roadmaps/proposals/${proposalId}`);
+    const readText=await read.text();
+    expect(read.status(),`BFF clone proposal read: ${read.status()} ${readText.slice(0,180)}`).toBe(200);
+    expect(JSON.parse(readText).data.status).toBe('READY');
+    const cancel=await page.request.post(`/api/my-roadmaps/proposals/${proposalId}/cancel`,{data:{requestId:randomUUID()}});
+    const cancelText=await cancel.text();
+    expect(cancel.status(),`BFF clone proposal cancel: ${cancel.status()} ${cancelText.slice(0,180)}`).toBe(200);
+    expect(JSON.parse(cancelText).data.status).toBe('CANCELLED');
+    proposalCancelled=true;
+    proposalId=undefined;
+  }finally{
+    if(!proposalCancelled){
+      let byTurn=await page.request.get(`/api/my-roadmaps/proposals/by-turn/${originatingTurnId}`);
+      if(byTurn.status()===429){
+        await page.waitForTimeout(60_000-(Date.now()%60_000)+250);
+        byTurn=await page.request.get(`/api/my-roadmaps/proposals/by-turn/${originatingTurnId}`);
+      }
+      let status:string|undefined;
+      if(byTurn.ok()){
+        const result=(await byTurn.json()).data;
+        const recoveredId=result?.proposalId;
+        expect(typeof recoveredId).toBe('string');
+        if(proposalId) expect(recoveredId).toBe(proposalId);
+        else proposalId=recoveredId;
+        status=result.status;
+        expect(['READY','CANCELLED','EXPIRED']).toContain(status);
+      }else if(!proposalId) expect(byTurn.status()).toBe(404);
+      if(proposalId&&(!byTurn.ok()||status==='READY')){
+        const cancel=await page.request.post(`/api/my-roadmaps/proposals/${proposalId}/cancel`,{data:{requestId:randomUUID()}});
+        if(!cancel.ok()){
+          const token=(await page.context().cookies()).find(cookie=>cookie.name==='accessToken')?.value;
+          expect(token).toBeTruthy();
+          const direct=await page.request.post(`${gateway}/learning/api/my-roadmaps/proposals/${proposalId}/cancel`,{headers:{Authorization:`Bearer ${token}`},data:{requestId:randomUUID()}});
+          expect(direct.status(),`owner cleanup fallback: ${direct.status()} ${(await direct.text()).slice(0,180)}`).toBe(200);
+        }
+      }
+    }
+  }
+});
 test('R3 private learner draft survives full-item route navigation and saves after return',async({page})=>{
   test.setTimeout(120000);
   const path='/roadmaps/java/items/java-fundamentals?view=sections';
@@ -124,16 +177,16 @@ test('R3 login-return keeps drawer Item and view; unavailable progress leaves co
   page.on('pageerror',error=>{if(/hydration/i.test(error.message))hydrationErrors.push(error.message.split('\n')[0]);});
   await page.goto('/roadmaps/backend?view=sections&item=http-api-fundamentals');
   const drawer=page.getByRole('dialog');
-  await drawer.getByRole('link',{name:'Đăng nhập để lưu tiến độ',exact:true}).click();
+  await drawer.getByRole('link',{name:/Đăng nhập để lưu tiến độ/}).click();
   await page.getByLabel('Email',{exact:true}).fill(process.env.E2E_STUDENT_FREE_EMAIL!);
   await page.getByLabel('Mật khẩu',{exact:true}).fill(process.env.E2E_PASSWORD!);
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();
   await expect(page).toHaveURL(/view=sections.*item=http-api-fundamentals/);
-  await expect(page.getByRole('dialog').getByRole('combobox',{name:'Tiến độ học',exact:true})).toBeVisible({timeout:30000});
+  await expect(page.getByRole('dialog').getByRole('button',{name:'Đã hoàn thành',exact:true})).toBeVisible({timeout:30000});
   expect(hydrationErrors).toEqual([]);
   await page.route('**/api/roadmap-progress/roadmap.backend',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({success:false,code:503,message:'Development outage',data:null,trace_id:'r3'})}));
   await page.reload();
-  await expect(page.getByRole('dialog').getByRole('heading',{name:'Nội dung cốt lõi',exact:true})).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('heading',{name:'Kiến thức cốt lõi',exact:true})).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('button',{name:'Tải lại tiến độ',exact:true})).toBeVisible();
 });
 test('R3 Continue uses saved cursor and required route progress remains truthful',async({page})=>{
@@ -142,7 +195,7 @@ test('R3 Continue uses saved cursor and required route progress remains truthful
   const endpoint=gateway+'/learning/api/roadmap-progress/roadmap.frontend';
   const before=(await(await page.request.get(endpoint,{headers})).json()).data;
   const catalog=(await(await page.request.get(gateway+'/course/api/public/roadmaps/frontend')).json()).data;
-  const cursorItemId='react-fundamentals';
+  const cursorItemId='javascript-fundamentals';
   const cursorPlacement=catalog.roadmap.placements.find((p:any)=>p.itemId===cursorItemId);
   expect(cursorPlacement).toBeTruthy();
   try{
@@ -157,8 +210,8 @@ test('R3 Continue uses saved cursor and required route progress remains truthful
     expect(entry.summary.unresolvedRequiredChoices.length).toBeGreaterThan(0);
     expect(entry.nextItemId).toBeTruthy();
     expect(entry.nextItemId).not.toBe(cursorItemId);
-    await page.goto('/');
-    const history=page.getByRole('region',{name:'Tiếp tục học Roadmap',exact:true});
+    await page.goto('/dashboard');
+    const history=page.getByRole('region',{name:'Tiếp tục học lộ trình Roadmap',exact:true});
     await expect(history).toBeVisible();
     const frontendEntry=history.getByRole('listitem').filter({has:page.getByRole('link',{name:/Frontend/})});
     const continueLink=frontendEntry.getByRole('link',{name:/Frontend/});
@@ -166,13 +219,84 @@ test('R3 Continue uses saved cursor and required route progress remains truthful
     await continueLink.click();
     await expect(page).toHaveURL(new RegExp(`/roadmaps/frontend.*item=${entry.nextItemId}`));
     await expect(page.getByRole('dialog')).toBeVisible();
-    await page.goto('/');
+    await page.goto('/dashboard');
     await frontendEntry.getByRole('link',{name:/Quay lại vị trí đã lưu/}).click();
-    await expect(page).toHaveURL(/\/roadmaps\/frontend.*item=react-fundamentals/);
+    await expect(page).toHaveURL(/\/roadmaps\/frontend.*item=javascript-fundamentals/);
     await expect(page.getByRole('dialog')).toBeVisible();
   }finally{ test.setTimeout(300000);
     const current=(await(await page.request.get(endpoint,{headers})).json()).data;
     expect((await page.request.put(endpoint,{headers,data:{expectedRevision:current.revision,itemId:cursorItemId,status:before.statuses[cursorItemId],cursorItemId:before.cursorItemId,choices:before.choices,placementId:cursorPlacement.id,note:before.notes?.[cursorPlacement.id]??'',skipped:before.skippedPlacementIds?.includes(cursorPlacement.id)??false}})).ok()).toBe(true);
+  }
+});
+
+test('R3 SQL reader progress saves and Continue distinguishes next Item from saved cursor',async({page})=>{
+  test.setTimeout(240000);
+  const headers=await login(page,'/roadmaps/sql/items/sql');
+  const endpoint=gateway+'/learning/api/roadmap-progress/roadmap.sql';
+  const before=(await(await page.request.get(endpoint,{headers})).json()).data;
+  const catalog=(await(await page.request.get(gateway+'/course/api/public/roadmaps/sql')).json()).data;
+  const cursorItemId='sql';
+  const cursorPlacement=catalog.roadmap.placements.find((placement:any)=>placement.itemId===cursorItemId);
+  expect(catalog.roadmap.status).toBe('SUPPORTED');
+  expect(cursorPlacement).toBeTruthy();
+  let mutationStarted=false;
+  try{
+    await expect(page.getByRole('heading',{name:'Kiến thức cốt lõi',exact:true})).toBeVisible();
+    const resources=page.getByRole('region',{name:'Tầng 2: Tài nguyên học tập',exact:true});
+    await expect(resources).toBeVisible();
+    await expect(resources.getByRole('heading',{name:'Tài liệu đọc thêm',exact:true})).toBeVisible();
+    await expect(resources.getByRole('link',{name:/PostgreSQL Tutorial: Joins Between Tables/}))
+      .toHaveAttribute('href','https://www.postgresql.org/docs/18/tutorial-join.html');
+    mutationStarted=true;
+    await page.getByRole('button',{name:'Đã hoàn thành',exact:true}).click();
+    await page.getByRole('button',{name:'Lưu tiến độ',exact:true}).click();
+    await expect(page.getByRole('status',{name:'Tiến độ Item',exact:true})).toContainText('Đã lưu tiến độ');
+
+    const saved=(await(await page.request.get(endpoint,{headers})).json()).data;
+    expect(saved.statuses[cursorItemId]).toBe('COMPLETED');
+    expect(saved.cursorItemId).toBe(cursorItemId);
+    const historyResult=(await(await page.request.get(gateway+'/learning/api/roadmap-progress',{headers})).json()).data;
+    const entry=historyResult.entries.find((row:any)=>row.roadmapId==='roadmap.sql');
+    expect(entry.cursorItemId).toBe(cursorItemId);
+    expect(entry.nextItemId).toBeTruthy();
+    expect(entry.nextItemId).not.toBe(cursorItemId);
+
+    await page.goto('/dashboard');
+    const history=page.getByRole('region',{name:'Tiếp tục học lộ trình Roadmap',exact:true});
+    await expect(history).toBeVisible();
+    const sqlEntry=history.getByRole('listitem').filter({hasText:catalog.roadmap.title});
+    const continueLink=sqlEntry.getByRole('link',{name:new RegExp(`^Tiếp tục học: ${catalog.roadmap.title}$`)});
+    await expect(continueLink).toHaveAttribute('href',new RegExp(`/roadmaps/sql\\?item=${entry.nextItemId}`));
+    await continueLink.click();
+    await expect(page).toHaveURL(new RegExp(`/roadmaps/sql.*item=${entry.nextItemId}`));
+    await expect(page.getByRole('dialog')).toBeVisible();
+
+    await page.goto('/dashboard');
+    await history.getByRole('listitem').filter({hasText:catalog.roadmap.title})
+      .getByRole('link',{name:'Quay lại vị trí đã lưu',exact:true}).click();
+    await expect(page).toHaveURL(/\/roadmaps\/sql.*item=sql/);
+    await expect(page.getByRole('dialog')).toBeVisible();
+  }finally{
+    if(mutationStarted){
+      const current=(await(await page.request.get(endpoint,{headers})).json()).data;
+      expect((await page.request.put(endpoint,{headers,data:{
+        expectedRevision:current.revision,
+        itemId:cursorItemId,
+        status:before.statuses[cursorItemId],
+        cursorItemId:before.cursorItemId,
+        choices:before.choices,
+        placementId:cursorPlacement.id,
+        note:before.notes?.[cursorPlacement.id]??'',
+        skipped:before.skippedPlacementIds?.includes(cursorPlacement.id)??false,
+      }})).ok()).toBe(true);
+      const restored=(await(await page.request.get(endpoint,{headers})).json()).data;
+      expect(restored.statuses[cursorItemId]).toBe(before.statuses[cursorItemId]);
+      expect(restored.cursorItemId).toBe(before.cursorItemId);
+      expect(restored.choices).toEqual(before.choices);
+      expect(restored.notes?.[cursorPlacement.id]??'').toBe(before.notes?.[cursorPlacement.id]??'');
+      expect(restored.skippedPlacementIds?.includes(cursorPlacement.id)??false)
+        .toBe(before.skippedPlacementIds?.includes(cursorPlacement.id)??false);
+    }
   }
 });
 
@@ -183,11 +307,11 @@ test('R3 dashboard keeps saved cursor available and hides prior actor history du
   const endpoint=gateway+'/learning/api/roadmap-progress/roadmap.frontend';
   const before=(await(await page.request.get(endpoint,{headers})).json()).data;
   try {
-    expect((await page.request.put(endpoint,{headers,data:{expectedRevision:before.revision,cursorItemId:'react-fundamentals',choices:{}}})).ok()).toBe(true);
+    expect((await page.request.put(endpoint,{headers,data:{expectedRevision:before.revision,cursorItemId:'javascript-fundamentals',choices:{}}})).ok()).toBe(true);
     await page.goto('/dashboard');
     const history=page.locator('section[aria-labelledby="roadmap-continue-learning-title"]');
     await expect(history.getByText('Lập trình viên Frontend',{exact:true})).toBeVisible();
-    await expect(history.locator('a[href*="item=react-fundamentals"]').filter({hasText:'Quay lại vị trí đã lưu'})).toBeVisible();
+    await expect(history.locator('a[href*="item=javascript-fundamentals"]').filter({hasText:'Quay lại vị trí đã lưu'})).toBeVisible();
     await expect(history).toContainText('Chưa chọn hướng');
     const actorResponse=await page.request.post(gateway+'/auth/login',{data:{email:process.env.E2E_INSTRUCTOR_EMAIL,password:process.env.E2E_PASSWORD}});
     expect(actorResponse.ok()).toBe(true);

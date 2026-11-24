@@ -81,10 +81,13 @@ export class CoursePublicClient {
       for (const placement of roadmap.placements) {
         const item = items.get(placement.itemId);
         if (!item || matchedItems.has(item.id)) continue;
-        const titleMatches = wholeWordOnly
+        const idMatches = wholeWordOnly
+          ? normalizeRoadmapSearchText(item.id) === target || hasRoadmapSearchWholePhrase(item.id, target)
+          : normalizeRoadmapSearchText(item.id).includes(target) || hasRoadmapSearchWholePhrase(item.id, target);
+        const titleMatches = idMatches || (wholeWordOnly
           ? hasRoadmapSearchWholePhrase(item.title, target) || (item.aliases ?? []).some(alias => hasRoadmapSearchWholePhrase(alias, target))
           : normalizeRoadmapSearchText(item.title).includes(target) || hasRoadmapSearchWholePhrase(item.title, target)
-            || (item.aliases ?? []).some(alias => normalizeRoadmapSearchText(alias).includes(target) || hasRoadmapSearchWholePhrase(alias, target));
+            || (item.aliases ?? []).some(alias => normalizeRoadmapSearchText(alias).includes(target) || hasRoadmapSearchWholePhrase(alias, target)));
         const summaryMatches = wholeWordOnly
           ? hasRoadmapSearchWholePhrase(item.summary, target)
           : normalizeRoadmapSearchText(item.summary).includes(target) || hasRoadmapSearchWholePhrase(item.summary, target);
@@ -129,10 +132,19 @@ export class CoursePublicClient {
         }
       }
     }
+    const matchRank = (row: { roadmap: typeof eligibleRoadmaps[number]; matchedItems: AgentRoadmapReadSummaryV1['matchedItems']; roadmapMatches: boolean }): number => {
+      const phrases = roadmapIdentityPhrases(row.roadmap);
+      const isExact = targets.length > 0
+        ? targets.some(t => phrases.includes(t))
+        : phrases.includes(needle);
+      if (isExact) return 0;
+      if (row.roadmapMatches) return 1;
+      return 2;
+    };
     const matches = [...matchesByRoadmapId.values()]
       .map(row => ({ roadmap: row.roadmap, matchedItems: [...row.matchedItems.values()], roadmapMatches: row.roadmapMatches }))
       .filter(row => row.roadmapMatches || row.matchedItems.length > 0)
-      .sort((left, right) => left.roadmap.id.localeCompare(right.roadmap.id));
+      .sort((left, right) => matchRank(left) - matchRank(right) || left.roadmap.id.localeCompare(right.roadmap.id));
     const start = cursor ? matches.findIndex(row => row.roadmap.id === cursor!.lastId) + 1 : 0;
     if (cursor && start === 0) return parsePage({ version: 1, status: 'DENIED', safeReason: 'INVALID_CURSOR', retryable: false });
     const selected = matches.slice(start, start + query.limit);
@@ -140,11 +152,30 @@ export class CoursePublicClient {
     if (!selected.length && complete) return parsePage({ version: 1, status: 'NO_MATCH', data: [],
       provenance: { owner: 'COURSE', entityRefs: [], revisionOrFingerprint: snapshot.fingerprint, fetchedAt: new Date().toISOString(), exportDisposition: 'GENERAL' },
       omissions: [], complete: true });
+    const eligibleRoadmapIds = new Set(eligibleRoadmaps.map(r => r.id));
     let omittedMatchCount = 0;
     const data = selected.map(({ roadmap, matchedItems }) => {
       omittedMatchCount = Math.min(20, omittedMatchCount + Math.max(0, matchedItems.length - 20));
+      const publicLinks = (roadmap.links ?? [])
+        .filter(link => eligibleRoadmapIds.has(link.targetRoadmapId))
+        .slice(0, 20)
+        .map(link => ({
+          type: link.kind,
+          targetRoadmapId: link.targetRoadmapId,
+          ...(link.reason ? { label: link.reason.slice(0, 200) } : {}),
+        }));
+      const roadmapScope = roadmap.scope ? {
+        audience: (roadmap.scope.audience ?? '').slice(0, 400),
+        inScope: (roadmap.scope.inScope ?? []).slice(0, 12).map(entry => entry.slice(0, 300)),
+        outOfScope: (roadmap.scope.outOfScope ?? []).slice(0, 12).map(entry => entry.slice(0, 300)),
+        entryAssumptions: (roadmap.scope.entryAssumptions ?? []).slice(0, 10).map(entry => entry.slice(0, 300)),
+        outcomes: (roadmap.scope.outcomes ?? []).slice(0, 20).map(outcome => outcome.description.slice(0, 300)),
+      } : undefined;
       return { id: roadmap.id, type: 'PUBLIC_ROADMAP' as const, scope: 'PUBLIC' as const, kind: roadmap.kind,
-        title: roadmap.title, status: roadmap.status as 'PREVIEW' | 'SUPPORTED', revisionOrFingerprint: snapshot.fingerprint, matchedItems: matchedItems.slice(0, 20) };
+        title: roadmap.title, status: roadmap.status as 'PREVIEW' | 'SUPPORTED', revisionOrFingerprint: snapshot.fingerprint,
+        matchedItems: matchedItems.slice(0, 20),
+        ...(roadmapScope ? { roadmapScope } : {}),
+        ...(publicLinks.length ? { links: publicLinks } : {}) };
     });
     const lastId = selected[selected.length - 1]!.roadmap.id;
     const nextCursor = !complete ? Buffer.from(JSON.stringify({ version: 1, queryHash, sourceHash: snapshot.fingerprint, lastId }), 'utf8').toString('base64url') : undefined;
@@ -192,6 +223,13 @@ export class CoursePublicClient {
       ...(placement.choiceMembership ? { choiceMembership: placement.choiceMembership } : {}),
       relations: roadmap.relations.filter(relation => relation.toPlacementId === placement.id && placementIds.has(relation.fromPlacementId))
         .map(({ id, type, fromPlacementId, toPlacementId }) => ({ id, type, fromPlacementId, toPlacementId })),
+      ...(item.content?.examples?.length ? {
+        itemExamples: item.content.examples.slice(0, 5).map(example => ({
+          title: example.title.slice(0, 200),
+          ...(example.language?.trim() ? { language: example.language.trim().slice(0, 40) } : {}),
+          ...(example.explanation?.trim() ? { explanation: example.explanation.trim().slice(0, 600) } : {}),
+        })),
+      } : {}),
     }));
     const unresolvedRelations = roadmap.relations.filter(relation => !placementIds.has(relation.fromPlacementId)
       || !placementIds.has(relation.toPlacementId)).length;

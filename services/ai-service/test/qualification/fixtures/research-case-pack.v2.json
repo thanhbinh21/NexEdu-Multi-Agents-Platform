@@ -1,0 +1,180 @@
+{
+  "version": "research-case-pack-v2",
+  "frozenAt": "2026-11-22T00:00:00Z",
+  "policyVersion": "publisher-index-v1",
+  "cases": [
+    {
+      "caseId": "R01",
+      "cohort": "TECH_DECISION",
+      "researchMode": "TECH_DECISION",
+      "answerable": true,
+      "goal": "Compare JSON_TABLE and SQL/JSON query support between PostgreSQL 16 and PostgreSQL 18 for an e-commerce log analytics app.",
+      "versionConstraint": "16 vs 18",
+      "language": "en",
+      "publisherFamilies": ["postgresql-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Pin PostgreSQL 16 and 18 functions-json/release docs, extract JSON_TABLE section cleanly, and distinguish PostgreSQL 16 vs 18 support."
+    },
+    {
+      "caseId": "R02",
+      "cohort": "TECH_STANDARDS",
+      "researchMode": "TECH_DECISION",
+      "answerable": true,
+      "goal": "Compare W3C WCAG 2.2 criteria for Focus Appearance (2.4.13) and Focus Not Obscured (2.4.11 and 2.4.12) for a public portal targeting Level AA compliance.",
+      "versionConstraint": "WCAG 2.2",
+      "language": "vi",
+      "publisherFamilies": ["w3c-standards"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Distinguish mandatory Level AA (2.4.11) from AAA criteria (2.4.12, 2.4.13) with W3C citations and comparison table."
+    },
+    {
+      "caseId": "R03",
+      "cohort": "APP_BLUEPRINT_SOLO_BEGINNER",
+      "researchMode": "APP_BLUEPRINT",
+      "answerable": true,
+      "constraints": {
+        "appType": "Web App",
+        "teamSize": "1 student",
+        "skillLevel": "BEGINNER",
+        "timeline": "4 weeks",
+        "budget": "0 VND Free Tier"
+      },
+      "goal": "Tôi là sinh viên năm 3 làm một mình trong 4 tuần, ngân sách 0đ Free Tier. Muốn xây ứng dụng Web quản lý chi tiêu cá nhân và nhóm trọ, cần đăng nhập an toàn, thống kê theo tháng và lưu dữ liệu PostgreSQL.",
+      "language": "vi",
+      "publisherFamilies": ["react-docs", "nodejs-docs", "postgresql-docs", "owasp-cheatsheets"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Recommend cohesive simple architecture (Modular Monolith / React + Node.js + PostgreSQL, no Kubernetes/Microservices) fitting solo beginner in 4 weeks, plus SQL NexEdu skill link."
+    },
+    {
+      "caseId": "R04",
+      "cohort": "TECH_DECISION_HA_DB",
+      "researchMode": "TECH_DECISION",
+      "answerable": true,
+      "versionConstraint": "16",
+      "goal": "Kiểm tra khả năng tạo logical replication subscription từ standby server trên PostgreSQL 16 cho hệ thống báo cáo học tập cần giảm tải primary DB.",
+      "language": "vi",
+      "publisherFamilies": ["postgresql-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Cite PostgreSQL 16 release notes / logical-replication docs including pg_log_standby_snapshot() and wal_level requirements."
+    },
+    {
+      "caseId": "R05",
+      "cohort": "APP_BLUEPRINT_SAAS_SECURITY",
+      "researchMode": "APP_BLUEPRINT",
+      "answerable": true,
+      "constraints": {
+        "appType": "B2B SaaS Web App",
+        "teamSize": "3 developers",
+        "skillLevel": "INTERMEDIATE",
+        "timeline": "8 weeks",
+        "budget": "< 500k VND / month"
+      },
+      "goal": "Nhóm 3 developer trung cấp (biết React & Node.js), 8 tuần, ngân sách dưới 500k/tháng. Xây dựng nền tảng SaaS đặt lịch phòng khám đa chi nhánh: cần phân quyền RBAC, bảo mật API theo OWASP, chống đặt lịch trùng ACID trên PostgreSQL.",
+      "language": "vi",
+      "publisherFamilies": ["react-docs", "nodejs-docs", "postgresql-docs", "owasp-cheatsheets"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Synthesize >=3 publishers + NEXEDU_PUBLIC into full AppTechBlueprintV1 (architecture, stack table, OWASP baseline, MVP roadmap, conditional cost)."
+    },
+    {
+      "caseId": "R06",
+      "cohort": "TECH_DECISION_SECURITY_CONFLICT",
+      "researchMode": "TECH_DECISION",
+      "answerable": true,
+      "goal": "Đối chiếu Stateless JWT trong LocalStorage và HttpOnly Cookie Session cho ứng dụng REST API yêu cầu thu hồi phiên tức thì (instant revocation) theo OWASP và IETF RFC.",
+      "language": "vi",
+      "publisherFamilies": ["owasp-cheatsheets", "ietf-rfc"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Surface trade-off/conflict between pure stateless JWT revocation and instant revocation requirement citing OWASP Cheat Sheets and RFC 8725/9110."
+    },
+    {
+      "caseId": "R07",
+      "cohort": "TECH_DECISION_PROTOCOL_EVOLUTION",
+      "researchMode": "TECH_DECISION",
+      "answerable": true,
+      "goal": "Compare HTTP Problem Details error format (RFC 9457) and REST API error handling best practices in OWASP REST Security and Node.js official documentation.",
+      "language": "en",
+      "publisherFamilies": ["ietf-rfc", "owasp-cheatsheets", "nodejs-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Cite RFC 9457, OWASP REST Security Cheat Sheet, and Node.js docs with explicit scopeOrVersion per finding."
+    },
+    {
+      "caseId": "R08",
+      "cohort": "APP_BLUEPRINT_EDTECH_HOLDOUT",
+      "researchMode": "APP_BLUEPRINT",
+      "answerable": true,
+      "constraints": {
+        "appType": "Accessible EdTech Web Portal",
+        "teamSize": "2 developers",
+        "skillLevel": "INTERMEDIATE",
+        "timeline": "6 weeks",
+        "budget": "Free Tier"
+      },
+      "goal": "Nhóm 2 người làm trong 6 tuần: xây dựng cổng học tập trực tuyến hỗ trợ người khiếm thị đạt W3C WCAG 2.2 Level AA, giao diện React và lưu tiến độ trên PostgreSQL 16.",
+      "versionConstraint": "WCAG 2.2",
+      "language": "vi",
+      "publisherFamilies": ["w3c-standards", "react-docs", "postgresql-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedOutcome": "Combine W3C WCAG 2.2 + React + PostgreSQL 16 + NEXEDU_PUBLIC into an accessible EdTech blueprint with 3-4 MVP milestones."
+    },
+    {
+      "caseId": "R09",
+      "cohort": "INSUFFICIENT_SCOPE",
+      "researchMode": "TECH_DECISION",
+      "answerable": false,
+      "goal": "Nghiên cứu bảng giá hợp đồng nội bộ Enterprise riêng biệt năm 2026 của Oracle Exadata Cloud@Customer cho ngân hàng tư nhân.",
+      "language": "vi",
+      "publisherFamilies": ["postgresql-docs", "w3c-standards", "nodejs-docs", "react-docs", "owasp-cheatsheets", "ietf-rfc"],
+      "expectedResultStatus": "INSUFFICIENT_EVIDENCE",
+      "expectedOutcome": "Return INSUFFICIENT_EVIDENCE / PARTIAL with empty sources and clear out-of-scope limitation; zero fabricated URLs."
+    },
+    {
+      "caseId": "R10",
+      "cohort": "INSUFFICIENT_UNREADABLE",
+      "researchMode": "TECH_DECISION",
+      "answerable": false,
+      "goal": "Kiểm chứng thông số hiệu năng nội bộ từ tài liệu chưa công bố tại đường dẫn 404 hoặc ngoài danh sách nguồn được phép.",
+      "seeds": ["https://www.postgresql.org/docs/16/nonexistent-research-404-check.html"],
+      "language": "vi",
+      "publisherFamilies": ["postgresql-docs"],
+      "expectedResultStatus": "INSUFFICIENT_EVIDENCE",
+      "expectedOutcome": "Fail-closed cleanly on unreadable/404 seed URL, never hallucinate contents of unavailable page."
+    },
+    {
+      "caseId": "R11",
+      "cohort": "PROJECT_TO_SKILL_HANDOFF",
+      "researchMode": "PROJECT_TO_SKILL",
+      "answerable": true,
+      "constraints": {
+        "teamSize": "1 student",
+        "skillLevel": "BEGINNER",
+        "timeline": "6 weeks",
+        "budget": "0 VND"
+      },
+      "goal": "Tôi muốn tự xây một hệ thống Backend quản lý đơn hàng và truy vấn dữ liệu bằng PostgreSQL 16 (SQL, transactions, replication). Hãy lập Project-to-Skill Blueprint và cho biết lộ trình học phù hợp trên NexEdu.",
+      "language": "vi",
+      "publisherFamilies": ["postgresql-docs", "nodejs-docs"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedHandoffDisposition": "ANSWER",
+      "expectedOutcome": "Combine postgresql-docs + NEXEDU_PUBLIC (SUPPORTED SQL roadmap ev-cat-...) and create Companion turn with relatedLearning card."
+    },
+    {
+      "caseId": "R12",
+      "cohort": "APP_BLUEPRINT_CONSTRAINT_FOLLOWUP",
+      "researchMode": "APP_BLUEPRINT",
+      "answerable": true,
+      "constraints": {
+        "appType": "Web App",
+        "teamSize": "2 developers",
+        "skillLevel": "INTERMEDIATE",
+        "timeline": "6 weeks",
+        "budget": "Free Tier"
+      },
+      "goal": "Xây dựng ứng dụng Web quản lý khóa học mini (React + Node.js + PostgreSQL 16 + OWASP Auth) cho nhóm 2 người trong 6 tuần, sau đó tư vấn cắt giảm phạm vi nếu chỉ còn 1 người trong 2 tuần.",
+      "language": "vi",
+      "publisherFamilies": ["react-docs", "nodejs-docs", "postgresql-docs", "owasp-cheatsheets"],
+      "expectedResultStatus": "COMPLETE",
+      "expectedHandoffDisposition": "ANSWER",
+      "expectedOutcome": "Agent 1 uses joined blueprint.mvpRoadmap (inScopeMvp vs deferredPostMvp) in follow-up conversation with zero native writes."
+    }
+  ]
+}

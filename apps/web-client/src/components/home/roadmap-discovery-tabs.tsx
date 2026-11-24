@@ -151,20 +151,12 @@ export function RoadmapDiscoveryTabs({
                       </span>
                     </div>
 
-                    <Badge
-                      variant="outline"
-                      className={
-                        isSupported
-                          ? 'border-emerald-600/30 bg-emerald-50 text-emerald-900 text-[11px] font-bold'
-                          : 'border-amber-600/30 bg-amber-50 text-amber-900 text-[11px] font-bold'
-                      }
-                    >
-                      <span
-                        className={`mr-1.5 size-1.5 rounded-full ${isSupported ? 'bg-emerald-600' : 'bg-amber-600'}`}
-                        aria-hidden="true"
-                      />
-                      {isSupported ? 'Đã hỗ trợ' : 'Bản xem trước'}
-                    </Badge>
+                    {isSupported && (
+                      <Badge variant="outline" className="border-emerald-600/30 bg-emerald-50 text-emerald-900 text-[11px] font-bold">
+                        <span className="mr-1.5 size-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
+                        Đã hỗ trợ
+                      </Badge>
+                    )}
                   </div>
 
                   <h3 className="text-lg font-bold text-foreground transition-colors group-hover:text-primary">

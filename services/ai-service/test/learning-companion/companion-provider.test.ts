@@ -443,6 +443,150 @@ describe('Companion Gemini tool routing', () => {
     expect(JSON.stringify(body)).not.toContain('prepare_roadmap');
   });
 
+  it('parses model-selected ResearchUse only when an authorized researchContext was supplied', async () => {
+    const childTaskId = '44444444-4444-4444-8444-444444444444';
+    const resultHash = 'c'.repeat(64);
+    const selection = { childTaskId, resultHash, usedFindingIds: ['f1'], decisionEffect: 'DECISION' };
+    const input = {
+      ...(request.input as any),
+      researchContext: [{ childTaskId, resultHash, workflowEpoch: 1, disposition: 'ANSWER',
+        summary: 'Use WAL logical replication for the selected capability.',
+        findings: [{ findingId: 'f1', claim: 'PostgreSQL logical replication requires wal_level=logical.',
+          status: 'SUPPORTED', scopeOrVersion: 'PostgreSQL 16' }] }],
+    };
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+        maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
+        functionCall: { name: 'answer_learning', args: { groundingStatus: 'GENERAL',
+          blocks: [{ text: 'Set wal_level=logical for PostgreSQL 16 replication.', evidence: 'GENERAL', citationRefs: [] }],
+          researchUseSelection: selection } },
+        model: 'gemini-3.5-flash-lite',
+      } })),
+    };
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const context = { actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 };
+    const provider = new AiCompanionProvider(capabilities as any);
+    const selected = await provider.generateCompanionAnswer(input, new AbortController().signal, undefined, context);
+    expect(selected.researchUseSelection).toEqual(selection);
+
+    const withoutContext = await provider.generateCompanionAnswer(request.input as any,
+      new AbortController().signal, undefined, { ...context, requestId: deriveCompanionCapabilityRequestId('learner-1', turnId) });
+    expect(withoutContext).not.toHaveProperty('researchUseSelection');
+  });
+
+  it('instructs not to leak researchContext findingIds into citationRefs and safely normalizes leaked findingIds when passages are empty', async () => {
+    const childTaskId = '44444444-4444-4444-8444-444444444444';
+    const resultHash = 'c'.repeat(64);
+    const input = {
+      ...(request.input as any),
+      passages: [],
+      retrievalReason: 'NO_MATCH',
+      researchContext: [{
+        childTaskId, resultHash, workflowEpoch: 1, disposition: 'ANSWER',
+        summary: 'Dental MVP blueprint.',
+        findings: [
+          { findingId: 'f1', claim: 'PostgreSQL 16 EXCLUDE prevents double booking.', status: 'SUPPORTED', scopeOrVersion: 'PostgreSQL 16' },
+          { findingId: 'f3', claim: 'Node.js modular monolith keeps ops at 0 VND.', status: 'SUPPORTED', scopeOrVersion: 'Node.js v22' },
+        ],
+      }],
+    };
+    const prep = new AiProviderRegistry().prepare({
+      ...request,
+      input,
+    } as any, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any);
+    const parsedGenBody = JSON.parse(prep.generationBody);
+    const promptText = parsedGenBody.systemInstruction.parts[0].text as string;
+    expect(promptText).toMatch(/findingIds.*citationRefs|never.*citationRefs/i);
+    expect(JSON.stringify(parsedGenBody.tools)).not.toContain('additionalProperties');
+
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const context = {
+      actorId: 'learner-1', conversationId: 'f395a798-da34-4623-801c-6eca4166183c', turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    };
+    const leakedCapabilities = {
+      getCapabilityProfile: async () => ({
+        enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+        maxOutputTokens: 1000, model: 'gemini-3.1-flash-lite',
+      }),
+      submitCapability: vi.fn(async () => ({
+        status: 'SETTLED',
+        usage: { inputTokens: 50, outputTokens: 20 },
+        result: {
+          functionCall: {
+            name: 'answer_learning',
+            args: {
+              groundingStatus: 'GROUNDED',
+              blocks: [{ text: 'Giữ lại PostgreSQL 16 EXCLUDE.', evidence: 'GROUNDED', citationRefs: ['f1', 'f3'] }],
+              researchUseSelection: { childTaskId, resultHash, usedFindingIds: ['f1', 'f3'], decisionEffect: 'REPLY' },
+            },
+          },
+          model: 'gemini-3.1-flash-lite',
+        },
+      })),
+    };
+    const normalized = await new AiCompanionProvider(leakedCapabilities as any)
+      .generateCompanionAnswer(input, new AbortController().signal, undefined, context);
+    expect(normalized.answer.groundingStatus).toBe('GENERAL');
+    expect(normalized.answer.blocks[0]).toEqual({
+      text: 'Giữ lại PostgreSQL 16 EXCLUDE.', evidence: 'GENERAL', citationRefs: [],
+    });
+    expect(normalized.researchUseSelection?.usedFindingIds).toEqual(['f1', 'f3']);
+
+    // Model keeps groundingStatus/evidence='GROUNDED' with citationRefs=[] when relying on researchUseSelection
+    const emptyRefsResearchCapabilities = {
+      ...leakedCapabilities,
+      submitCapability: vi.fn(async () => ({
+        status: 'SETTLED',
+        usage: { inputTokens: 50, outputTokens: 20 },
+        result: {
+          functionCall: {
+            name: 'answer_learning',
+            args: {
+              groundingStatus: 'GROUNDED',
+              blocks: [{ text: 'Thu hẹp MVP còn 1 người 2 tuần.', evidence: 'GROUNDED', citationRefs: [] }],
+              researchUseSelection: { childTaskId, resultHash, usedFindingIds: ['f1'], decisionEffect: 'REPLY' },
+            },
+          },
+          model: 'gemini-3.5-flash-lite',
+        },
+      })),
+    };
+    const emptyRefsNormalized = await new AiCompanionProvider(emptyRefsResearchCapabilities as any)
+      .generateCompanionAnswer(input, new AbortController().signal, undefined, context);
+    expect(emptyRefsNormalized.answer.groundingStatus).toBe('GENERAL');
+    expect(emptyRefsNormalized.answer.blocks[0]).toEqual({
+      text: 'Thu hẹp MVP còn 1 người 2 tuần.', evidence: 'GENERAL', citationRefs: [],
+    });
+    expect(emptyRefsNormalized.researchUseSelection?.usedFindingIds).toEqual(['f1']);
+
+    // Fabricated non-findingId ref must still fail closed with PROVIDER_RESPONSE_INVALID
+    const fakeRefCapabilities = {
+      ...leakedCapabilities,
+      submitCapability: vi.fn(async () => ({
+        status: 'SETTLED',
+        usage: { inputTokens: 50, outputTokens: 20 },
+        result: {
+          functionCall: {
+            name: 'answer_learning',
+            args: {
+              groundingStatus: 'GROUNDED',
+              blocks: [{ text: 'Fake ref.', evidence: 'GROUNDED', citationRefs: ['fake-passage-id'] }],
+            },
+          },
+          model: 'gemini-3.1-flash-lite',
+        },
+      })),
+    };
+    await expect(new AiCompanionProvider(fakeRefCapabilities as any)
+      .generateCompanionAnswer(input, new AbortController().signal, undefined, context))
+      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+  });
+
   it('normalizes only the shallow grounded answer fields and rejects extra provider fields', () => {
     const providerAnswer = { text: 'A grounded statement.', citationRefs: ['31111111-1111-4111-8111-111111111111'] };
     expect(normalizeCompanionReadProviderAnswer(providerAnswer)).toEqual({
@@ -928,5 +1072,150 @@ describe('Companion Gemini tool routing', () => {
     expect(sysText).toContain('ordinal, demonstrative, or continuation follow-ups');
     expect(sysText).toContain('groundingStatus "GENERAL"');
     expect(sysText).toContain('do not invent Skills or Roadmaps');
+  });
+
+  it('compacts companion.read.v1 prompts with 10 scope-rich candidates and 2 passages to stay within 16KiB maxPromptBytes', () => {
+    const fingerprint = 'a'.repeat(64);
+    const heavyCandidates = Array.from({ length: 10 }, (_, idx) => ({
+      id: `roadmap.skill-${idx}`,
+      type: 'PUBLIC_ROADMAP' as const,
+      scope: 'PUBLIC' as const,
+      kind: 'SKILL_BASED' as const,
+      title: `Skill Roadmap ${idx}`,
+      status: 'PREVIEW' as const,
+      revisionOrFingerprint: fingerprint,
+      matchedItems: Array.from({ length: 6 }, (_, itemIdx) => ({
+        itemRef: { kind: 'ITEM' as const, id: `item-${idx}-${itemIdx}` },
+        title: `Matched Item Title ${idx}-${itemIdx}`,
+        matchBasis: 'TITLE' as const,
+      })),
+      roadmapScope: {
+        audience: 'Người học lập trình cần nền tảng thực hành chuẩn hóa trong hệ thống NexEdu.',
+        inScope: Array.from({ length: 5 }, (_, k) => `Phạm vi nội dung chính số ${k} cho lộ trình ${idx}`),
+        outOfScope: Array.from({ length: 4 }, (_, k) => `Ngoài phạm vi số ${k} cho lộ trình ${idx}`),
+        entryAssumptions: ['Biết sử dụng máy tính cơ bản và đọc tài liệu kỹ thuật.'],
+        outcomes: Array.from({ length: 10 }, (_, k) => `Mục tiêu đầu ra chi tiết số ${k} cho lộ trình ${idx}`),
+      },
+      links: [{ type: 'FURTHER_LEARNING' as const, targetRoadmapId: 'roadmap.postgresql', label: 'Học sâu hơn về PostgreSQL' }],
+    }));
+
+    const refineReq: AiCapabilityRequest = {
+      ...request,
+      inputSchema: 'companion.read.v1',
+      input: companionReadDecisionInputV1Schema.parse({
+        version: 1,
+        phase: 'REFINE',
+        generation: {
+          approvedProfile: { id: 'companion.default', version: 'profile-v1' },
+          query: 'So sánh lộ trình SQL và PostgreSQL',
+          messages: [],
+          passages: [],
+          retrievalReason: 'NO_MATCH',
+          readView: {
+            version: 1,
+            searchCapability: 'search_public_roadmaps',
+            queryFingerprint: fingerprint,
+            candidates: heavyCandidates,
+            complete: true,
+          },
+        },
+        displayedRefs: heavyCandidates.map(c => ({ kind: 'SKILL_ROADMAP' as const, id: c.id })),
+        observations: [],
+        allowedTools: ['read_public_roadmap'],
+      }),
+    };
+
+    const preparedRefine = new AiProviderRegistry().prepare(refineReq, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 3000, maxPromptBytes: COMPANION_BOUNDS.requestBytes, maxInputTokens: 12_000,
+    } as any);
+    expect(Buffer.byteLength(preparedRefine.generationBody, 'utf8')).toBeLessThanOrEqual(COMPANION_BOUNDS.requestBytes);
+
+    const requestedRefs = heavyCandidates.slice(0, 2).map(({ id }) => ({ kind: 'SKILL_ROADMAP' as const, id }));
+    const synthReq: AiCapabilityRequest = {
+      ...refineReq,
+      input: companionReadDecisionInputV1Schema.parse({
+        ...(refineReq.input as any),
+        phase: 'SYNTHESIZE',
+        requestedRefs,
+        allowedTools: [],
+        generation: {
+          ...(refineReq.input as any).generation,
+          retrievalReason: 'MATCH',
+          passages: [
+            {
+              refId: '11111111-1111-4111-8111-111111111111',
+              target: { kind: 'CONTEXT', ref: { kind: 'SKILL_ROADMAP', id: 'roadmap.skill-0' }, fingerprint },
+              locator: 'roadmap.read',
+              text: 'Nội dung lộ trình 1. '.repeat(180),
+              contentHash: fingerprint,
+              retrievedAt: '2026-11-21T00:00:00.000Z',
+              access: 'PUBLIC',
+              providerUseEligible: true,
+            },
+            {
+              refId: '22222222-2222-4222-8222-222222222222',
+              target: { kind: 'CONTEXT', ref: { kind: 'SKILL_ROADMAP', id: 'roadmap.skill-1' }, fingerprint },
+              locator: 'roadmap.read',
+              text: 'Nội dung lộ trình 2. '.repeat(180),
+              contentHash: fingerprint,
+              retrievedAt: '2026-11-21T00:00:00.000Z',
+              access: 'PUBLIC',
+              providerUseEligible: true,
+            },
+          ],
+        },
+      }),
+    };
+    const preparedSynth = new AiProviderRegistry().prepare(synthReq, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 3000, maxPromptBytes: COMPANION_BOUNDS.requestBytes, maxInputTokens: 12_000,
+    } as any);
+    expect(Buffer.byteLength(preparedSynth.generationBody, 'utf8')).toBeLessThanOrEqual(COMPANION_BOUNDS.requestBytes);
+    expect(Buffer.byteLength(preparedSynth.countTokensBody, 'utf8')).toBeLessThanOrEqual(COMPANION_BOUNDS.requestBytes);
+    expect(Buffer.byteLength(JSON.stringify(synthReq.input), 'utf8')).toBeGreaterThan(COMPANION_BOUNDS.requestBytes);
+    const prompt = JSON.parse(JSON.parse(preparedSynth.generationBody).contents[0].parts[0].text);
+    expect(prompt.requestedRefs).toEqual(requestedRefs);
+    expect(prompt.generation.passages).toMatchObject([
+      { refId: '11111111-1111-4111-8111-111111111111', target: { kind: 'CONTEXT', ref: requestedRefs[0] }, text: expect.any(String) },
+      { refId: '22222222-2222-4222-8222-222222222222', target: { kind: 'CONTEXT', ref: requestedRefs[1] }, text: expect.any(String) },
+    ]);
+  });
+
+  it('accepts INITIAL_MODEL_FALLBACK requestId with preferredModel and forwards preferredModel in submitCapability', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const fallbackRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL_MODEL_FALLBACK', 1);
+    const capabilities = {
+      getCapabilityProfile: async () => ({
+        enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite',
+      }),
+      submitCapability: vi.fn(async () => ({
+        status: 'SETTLED',
+        usage: { inputTokens: 20, outputTokens: 10 },
+        result: {
+          functionCall: { name: 'answer_learning', args: { blocks: [{ text: 'Hydrogen answer', evidence: 'GENERAL', citationRefs: [] }] } },
+          model: 'gemini-4-hydrogen',
+          projectId: 'fixture-project',
+        },
+      })),
+    };
+
+    const result = await new AiCompanionProvider(capabilities as any).generateCompanionAnswer(
+      request.input as any,
+      new AbortController().signal,
+      undefined,
+      {
+        actorId: 'learner-1',
+        conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
+        turnId,
+        requestId: fallbackRequestId,
+        turnRevision: 1,
+        preferredModel: 'gemini-4-hydrogen',
+      },
+    );
+
+    expect(result.dispatch).toMatchObject({ provider: 'gemini', model: 'gemini-4-hydrogen', state: 'SENT' });
+    expect(capabilities.submitCapability).toHaveBeenCalledOnce();
+    const submitted = capabilities.submitCapability.mock.calls[0]?.[1] as AiCapabilityRequest;
+    expect(submitted.requestId).toBe(fallbackRequestId);
+    expect(submitted.options.preferredModel).toBe('gemini-4-hydrogen');
   });
 });

@@ -340,25 +340,14 @@ export function RoadmapExplore({
                                 </div>
                               </div>
 
-                              {/* Status Badge */}
-                              <div className="flex items-center gap-2">
-                                <Badge
-                                  variant="outline"
-                                  className={
-                                    r.status === 'SUPPORTED'
-                                      ? 'border-emerald-600/30 bg-emerald-50 text-emerald-900 text-xs font-semibold'
-                                      : 'border-amber-600/30 bg-amber-50 text-amber-900 text-xs font-semibold'
-                                  }
-                                >
-                                  <span
-                                    className={`mr-1.5 size-1.5 rounded-full ${
-                                      r.status === 'SUPPORTED' ? 'bg-emerald-600' : 'bg-amber-600'
-                                    }`}
-                                    aria-hidden="true"
-                                  />
-                                  {r.status === 'SUPPORTED' ? 'Đã hỗ trợ đầy đủ' : 'Bản xem trước'}
-                                </Badge>
-                              </div>
+                              {r.status === 'SUPPORTED' && (
+                                <div className="flex items-center gap-2">
+                                  <Badge variant="outline" className="border-emerald-600/30 bg-emerald-50 text-emerald-900 text-xs font-semibold">
+                                    <span className="mr-1.5 size-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
+                                    Đã hỗ trợ đầy đủ
+                                  </Badge>
+                                </div>
+                              )}
 
                               {/* Clean Audience Description */}
                               <p className="text-sm font-medium text-foreground/80 line-clamp-2 leading-relaxed">

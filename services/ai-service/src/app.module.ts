@@ -9,10 +9,11 @@ import { CompanionModule } from './learning-companion/companion.module.js';
 import { BackgroundJobsModule } from './learning-operator/jobs/background-jobs.module.js';
 import { TranscriptionModule } from './transcription/transcription.module.js';
 import { AgentWorkspaceModule } from './agent-core/agent-workspace.module.js';
+import { LearningResearchModule } from './learning-research/learning-research.module.js';
 
 @Module({
   imports: [DrainModule, PrismaModule, CapabilitiesModule, OperatorModule, CompanionModule, BackgroundJobsModule, TranscriptionModule,
-    AgentWorkspaceModule],
+    AgentWorkspaceModule, LearningResearchModule],
   controllers: [HealthController],
 })
 export class AppModule implements NestModule {

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Prisma } from '../../generated/prisma/index.js';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { aiBackgroundJobSchema, type AiBackgroundJob } from '@lms/types';
+import { aiBackgroundJobSchema, aiBackgroundJobV3Schema, type AiBackgroundJob, type AiBackgroundJobV3 } from '@lms/types';
 import { AgentRuntimeError } from '../../agent-core/agent-runtime.error.js';
 import { agentActorAllowed } from '../../agent-core/policies/actor-policy.js';
 import type { AdminActorClient } from '../../integrations/auth/admin-actor.client.js';
@@ -12,6 +12,7 @@ import type { OperatorTaskService } from '../operator-task.service.js';
 import { operatorAdmissionLock, retainedInferenceSources } from '../operator-task.service.js';
 import { classifyBackgroundRecovery, type BackgroundDispatchProof } from './background-recovery.js';
 import { lockBackgroundJob } from './background-job-claim.js';
+import { lockResearchTaskForUpdate, reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
 
 const replayInputSchema = z.object({
   expectedDeliveryRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -359,6 +360,96 @@ export class BackgroundJobRecoveryService {
       else if (result === 'DEAD_LETTERED') counts.deadLettered++;
       else if (result === 'HELD') counts.held++;
       else if (result === 'COMPLETED') counts.completed++;
+    }
+    return counts;
+  }
+
+  async sweepStaleResearchBindings(
+    now = new Date(),
+    limit = 100,
+  ): Promise<{ requeued: number; deadLettered: number; held: number; completed: number }> {
+    const counts = { requeued: 0, deadLettered: 0, held: 0, completed: 0 };
+    const rows = await this.prisma.aiAgentJobOutbox.findMany({
+      where: {
+        schemaVersion: 3,
+        status: 'V3',
+        OR: [
+          { deliveryState: 'CLAIMED', boundLeaseToken: { not: null } },
+          { deliveryState: 'RETRY_WAIT', lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', nextAttemptAt: { lte: now } },
+        ],
+      },
+      orderBy: [{ id: 'asc' }],
+      take: limit,
+    });
+    for (const row of rows) {
+      const parsed = aiBackgroundJobV3Schema.safeParse(row.job);
+      if (!parsed.success || parsed.data.jobId !== row.id || row.deliveryRevision < 1) continue;
+      const job: AiBackgroundJobV3 = { ...parsed.data, deliveryRevision: row.deliveryRevision };
+      const outcome = await this.prisma.$transaction(async (tx) => {
+        if (job.kind === 'RUN_RESEARCH') {
+          return reconcileResearchRunOutbox(tx, {
+            job,
+            now,
+            mode: 'SWEEP',
+            expectedDeliveryState: row.deliveryState,
+            expectedBoundLeaseToken: row.boundLeaseToken,
+          });
+        }
+        await lockResearchTaskForUpdate(tx, job.targetId);
+        const current = await lockBackgroundJob(tx, job);
+        if (!current || current.deliveryState !== row.deliveryState || current.boundLeaseToken !== row.boundLeaseToken) {
+          return 'NONE' as const;
+        }
+        const [authority, task] = await Promise.all([
+          tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { state: true, generation: true } }),
+          tx.researchTask.findUnique({ where: { id: job.targetId } }),
+        ]);
+        if (!task) {
+          await tx.aiAgentJobOutbox.update({
+            where: { id: current.id },
+            data: { deliveryState: 'COMPLETE', claimToken: null, lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'TARGET_MISSING' },
+          });
+          return 'COMPLETED' as const;
+        }
+        if (task.handoffStatus === 'JOINED' || task.handoffStatus === 'REJECTED' || task.workflowEpoch !== job.workflowEpoch) {
+          await tx.aiAgentJobOutbox.update({
+            where: { id: current.id },
+            data: { deliveryState: 'COMPLETE', claimToken: null, lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: null },
+          });
+          return 'COMPLETED' as const;
+        }
+        if (!authority || authority.generation !== job.writerGeneration || task.writerGeneration !== job.writerGeneration) {
+          await tx.aiAgentJobOutbox.update({
+            where: { id: current.id },
+            data: {
+              deliveryState: 'RETRY_WAIT',
+              nextAttemptAt: new Date(job.expiresAt),
+              claimToken: null,
+              lockedUntil: null,
+              boundLeaseToken: null,
+              boundWriterGeneration: null,
+              lastErrorCode: 'GENERATION_RECOVERY_REQUIRED',
+            },
+          });
+          return 'HELD' as const;
+        }
+        if (Date.parse(job.expiresAt) <= now.getTime()) {
+          await tx.researchTask.updateMany({
+            where: { id: task.id, handoffStatus: 'PENDING', workflowEpoch: task.workflowEpoch },
+            data: { handoffStatus: 'REJECTED', handoffRevision: { increment: 1 } },
+          });
+          await tx.aiAgentJobOutbox.update({
+            where: { id: current.id },
+            data: { deliveryState: 'COMPLETE', claimToken: null, lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'TARGET_EXPIRED' },
+          });
+          return 'COMPLETED' as const;
+        }
+        return 'NONE' as const;
+      });
+      if (outcome === 'REQUEUED') counts.requeued++;
+      else if (outcome === 'DEAD_LETTERED') counts.deadLettered++;
+      else if (outcome === 'HELD') counts.held++;
+      else if (outcome === 'COMPLETED') counts.completed++;
     }
     return counts;
   }

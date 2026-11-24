@@ -2,7 +2,14 @@ import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { createProducer, type Producer } from '@lms/kafka-client';
-import { aiBackgroundJobSchema, parseAiBackgroundJobEnvelope, type AiBackgroundJob, type AiBackgroundJobEnvelope } from '@lms/types';
+import {
+  aiBackgroundJobAnySchema,
+  aiBackgroundJobSchema,
+  parseAiBackgroundJobEnvelope,
+  type AiBackgroundJob,
+  type AiBackgroundJobAny,
+  type AiBackgroundJobEnvelope,
+} from '@lms/types';
 import type { AiAgentJobOutbox } from '../../generated/prisma/index.js';
 import type { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
 import { AI_BACKGROUND_TOPICS } from './background-job-outbox.js';
@@ -11,8 +18,9 @@ import type { BackgroundJobRecoveryService } from './background-job-recovery.ser
 import { canDispatchAiJobs, resolveAiProcessRole, type AiProcessRole } from '../../process-role.js';
 import { developmentSession } from '../../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../../qualification/browser-live-session.js';
+import { reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
 
-type DispatchStore = Pick<PrismaService, '$transaction' | 'aiAgentJobOutbox' | 'aiJobQuarantine' | 'aiRuntimeAuthority' | 'learningOperatorTask' | 'learningCompanionTurn'>;
+type DispatchStore = Pick<PrismaService, '$transaction' | 'aiAgentJobOutbox' | 'aiJobQuarantine' | 'aiRuntimeAuthority' | 'learningOperatorTask' | 'learningCompanionTurn' | 'researchTask'>;
 type Publisher = (envelope: AiBackgroundJobEnvelope, key: string) => Promise<void>;
 type QuarantineEvent = { event_id: string; event_type: 'ai.background.jobs.v2.quarantine'; schema_version: 1;
   timestamp: string; trace_id?: string; data: { source_topic: string; source_partition: number; source_offset: string;
@@ -34,7 +42,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
 
   constructor(private readonly prisma: DispatchStore, private readonly publisher?: Publisher,
     private readonly quarantinePublisher?: QuarantinePublisher, private readonly role: AiProcessRole = resolveAiProcessRole(),
-    private readonly recovery?: Pick<BackgroundJobRecoveryService, 'sweepStaleBindings'>) {}
+    private readonly recovery?: Pick<BackgroundJobRecoveryService, 'sweepStaleBindings'> & Partial<Pick<BackgroundJobRecoveryService, 'sweepStaleResearchBindings'>>) {}
 
   async onModuleInit(): Promise<void> {
     if (!canDispatchAiJobs(this.role)) return;
@@ -99,7 +107,10 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
           if (browserLiveSession() || developmentSession()) {
             await this.dispatchDue(now, 100);
           } else {
-            if (await this.kafkaLaneActive()) await this.recovery?.sweepStaleBindings(now, 100);
+            if (await this.kafkaLaneActive()) {
+              await this.recovery?.sweepStaleBindings(now, 100);
+              await this.recovery?.sweepStaleResearchBindings?.(now, 100);
+            }
             await this.dispatchDue(now, 100);
             await this.dispatchQuarantineDue(now, 100);
           }
@@ -177,7 +188,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     if (devSession && (devSession.isStopped() || !devSession.withinWindow(now.getTime()))) return;
     const scopeStartsAt = browser?.startsAt ?? devSession?.startsAt;
     const rows = await this.prisma.aiAgentJobOutbox.findMany({
-      where: { schemaVersion: 2, status: 'V2', nextAttemptAt: { lte: now },
+      where: { schemaVersion: { in: [2, 3] }, status: { in: ['V2', 'V3'] }, nextAttemptAt: { lte: now },
         ...(scopeStartsAt !== undefined ? { createdAt: { gte: new Date(scopeStartsAt) } } : {}),
         AND: [{ OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
           { OR: [{ deliveryState: { in: ['PENDING', 'RETRY_WAIT', 'DELIVERED'] } },
@@ -187,24 +198,46 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     for (const row of rows) {
       if (this.stopping) break;
       if (browser || devSession) {
-        const job = aiBackgroundJobSchema.safeParse(row.job);
+        const job = aiBackgroundJobAnySchema.safeParse(row.job);
         if (!job.success) continue;
-        if (browser && !browser.allows(browser.definition.actorId)) continue;
+        if (job.data.schemaVersion === 3) {
+          const rTask = await this.prisma.researchTask.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, acceptedAt: true } });
+          if (!rTask) continue;
+          if (browser && (rTask.acceptedAt.getTime() < browser.startsAt || !browser.allows(rTask.ownerId, now.getTime(), 'COMPANION'))) continue;
+          if (devSession && (rTask.acceptedAt.getTime() < devSession.startsAt || !devSession.allows(rTask.ownerId, now.getTime(), 'COMPANION'))) continue;
+          await this.publishOne(row);
+          continue;
+        }
+        const lane = job.data.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION';
+        if (browser && !browser.allows(browser.definition.actorId, now.getTime(), lane)) continue;
         const target = job.data.kind === 'RUN_OPERATOR'
           ? await this.prisma.learningOperatorTask.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, acceptedAt: true } })
           : await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, acceptedAt: true } });
         if (!target) continue;
-        if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId))) continue;
+        if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId, now.getTime(), lane))) continue;
         if (devSession && (target.acceptedAt.getTime() < devSession.startsAt
-          || !devSession.allows(target.ownerId, now.getTime(), job.data.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION'))) continue;
+          || !devSession.allows(target.ownerId, now.getTime(), lane))) continue;
       }
       await this.publishOne(row);
     }
   }
 
-  private async targetDisposition(job: AiBackgroundJob): Promise<string | null> {
+  private async targetDisposition(job: AiBackgroundJobAny): Promise<string | null> {
     const now = new Date(Date.now());
     if (Date.parse(job.expiresAt) <= now.getTime()) return 'TARGET_EXPIRED';
+    if (job.schemaVersion === 3) {
+      const task = await this.prisma.researchTask.findUnique({
+        where: { id: job.targetId },
+        select: { status: true, writerGeneration: true, workflowEpoch: true, deadlineAt: true, handoffStatus: true },
+      });
+      if (!task) return 'TARGET_MISSING';
+      if (task.writerGeneration !== job.writerGeneration || task.workflowEpoch !== job.workflowEpoch) return 'TARGET_SUPERSEDED';
+      if (job.kind === 'RUN_RESEARCH') {
+        if (Math.min(task.deadlineAt.getTime(), Date.parse(job.expiresAt)) <= Date.now()) return 'TARGET_EXPIRED';
+        return ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'].includes(task.status) ? null : 'TARGET_NOT_RUNNABLE';
+      }
+      return task.handoffStatus === 'PENDING' ? null : 'TARGET_NOT_RUNNABLE';
+    }
     if (job.kind === 'RUN_OPERATOR') {
       const task = await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId }, select: {
         backgroundRevision: true, writerGeneration: true, status: true, expiresAt: true, profileVersion: true } });
@@ -227,14 +260,14 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
   private async publishOne(row: AiAgentJobOutbox, signal?: AbortSignal): Promise<void> {
     const now = new Date(Date.now());
     const claimToken = randomUUID();
-    const binding = { schemaVersion: 2, status: 'V2', id: row.id, deliveryRevision: row.deliveryRevision, claimToken };
+    const binding = { schemaVersion: row.schemaVersion, status: row.status, id: row.id, deliveryRevision: row.deliveryRevision, claimToken };
     const claimed = await this.prisma.aiAgentJobOutbox.updateMany({
-      where: { ...binding, claimToken: row.claimToken, deliveryState: row.deliveryState, nextAttemptAt: row.nextAttemptAt,
+      where: { schemaVersion: row.schemaVersion, status: row.status, id: row.id, deliveryRevision: row.deliveryRevision, claimToken: row.claimToken, deliveryState: row.deliveryState, nextAttemptAt: row.nextAttemptAt,
         OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
       data: { claimToken, lockedUntil: new Date(now.getTime() + PUBLISH_LEASE_MS) },
     });
     if (!claimed.count) return;
-    const parsed = aiBackgroundJobSchema.safeParse(row.job);
+    const parsed = aiBackgroundJobAnySchema.safeParse(row.job);
     if (!parsed.success || parsed.data.jobId !== row.id) {
       await this.prisma.$transaction(async tx => {
         const terminal = await tx.aiAgentJobOutbox.updateMany({ where: { ...binding, deliveryState: row.deliveryState }, data: {
@@ -246,11 +279,27 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
       return;
     }
     const job = { ...parsed.data, deliveryRevision: row.deliveryRevision };
+    const finishTargetDisposition = async (reason: string) => {
+      if (job.schemaVersion === 3 && job.kind === 'RUN_RESEARCH' && reason === 'TARGET_EXPIRED') {
+        await this.prisma.$transaction(async tx => {
+          await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+          const outcome = await reconcileResearchRunOutbox(tx, {
+            job, now: new Date(), mode: 'SWEEP', expectedDeliveryState: row.deliveryState,
+            expectedBoundLeaseToken: row.boundLeaseToken, expectedPublisherClaimToken: claimToken,
+          });
+          if (outcome === 'NONE') await tx.aiAgentJobOutbox.updateMany({
+            where: binding, data: { claimToken: null, lockedUntil: null },
+          });
+        });
+        return;
+      }
+      await this.prisma.aiAgentJobOutbox.updateMany({ where: { ...binding, deliveryState: row.deliveryState }, data: {
+        deliveryState: 'COMPLETE', claimToken: null, lockedUntil: null, lastErrorCode: reason } });
+    };
     if (row.deliveryState !== 'DEAD_LETTER') {
       const reason = await this.targetDisposition(job);
       if (reason) {
-        await this.prisma.aiAgentJobOutbox.updateMany({ where: binding, data: {
-          deliveryState: 'COMPLETE', claimToken: null, lockedUntil: null, lastErrorCode: reason } });
+        await finishTargetDisposition(reason);
         return;
       }
     }
@@ -266,8 +315,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
       if (!producerAlreadyReady && row.deliveryState !== 'DEAD_LETTER') {
         const reason = await this.targetDisposition(job);
         if (reason) {
-          await this.prisma.aiAgentJobOutbox.updateMany({ where: { ...binding, deliveryState: row.deliveryState }, data: {
-            deliveryState: 'COMPLETE', claimToken: null, lockedUntil: null, lastErrorCode: reason } });
+          await finishTargetDisposition(reason);
           return;
         }
       }

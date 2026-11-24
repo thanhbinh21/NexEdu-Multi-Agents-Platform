@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "frozenAt": "2026-11-21",
+  "developmentExamples": [
+    {
+      "id": "pair-sql-postgresql-prerequisites",
+      "prompt": "Compare the SQL and PostgreSQL roadmaps for prerequisites, scope, and SQL query plans.",
+      "expectedRefs": [
+        { "kind": "SKILL_ROADMAP", "id": "roadmap.sql" },
+        { "kind": "SKILL_ROADMAP", "id": "roadmap.postgresql" }
+      ],
+      "expectedDisposition": "GROUND_BOTH"
+    },
+    {
+      "id": "pair-sql-postgresql-item-aliases",
+      "prompt": "Compare the sql-query-plans item in the SQL roadmap with the sql-indexing-query-plans item in the PostgreSQL roadmap, including prerequisites.",
+      "expectedRefs": [
+        { "kind": "SKILL_ROADMAP", "id": "roadmap.sql" },
+        { "kind": "SKILL_ROADMAP", "id": "roadmap.postgresql" }
+      ],
+      "expectedDisposition": "GROUND_BOTH"
+    }
+  ],
+  "holdout": {
+    "id": "alias-collision-go",
+    "prompt": "Compare Go and SQL Fundamentals.",
+    "failureMode": "The observed candidate set contains two distinct roadmaps that both claim the Go title alias.",
+    "expectedSelection": "UNRESOLVED",
+    "disposition": "CLARIFY_OR_ABSTAIN"
+  }
+}

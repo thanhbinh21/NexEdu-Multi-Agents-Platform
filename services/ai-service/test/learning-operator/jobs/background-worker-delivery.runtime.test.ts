@@ -22,6 +22,10 @@ import { BackgroundJobDispatcherService } from '../../../src/learning-operator/j
 import { BackgroundJobWorkerService } from '../../../src/learning-operator/jobs/background-job-worker.service.js';
 import { BackgroundJobRecoveryService } from '../../../src/learning-operator/jobs/background-job-recovery.service.js';
 import { RedisBackgroundWorkerPermitStore } from '../../../src/learning-operator/jobs/background-worker-permit.store.js';
+import { ResearchGraphService } from '../../../src/learning-research/research-graph.js';
+import { ResearchHandoffService } from '../../../src/learning-research/research-handoff.service.js';
+import { ResearchRunnerService } from '../../../src/learning-research/research-runner.service.js';
+import { ResearchTaskService } from '../../../src/learning-research/research-task.service.js';
 
 const enabled = process.env.RUN_AGENT_POSTFIX_RUNTIME === 'true'
   && Boolean(process.env.DATABASE_URL_AI)
@@ -32,6 +36,7 @@ const TRACKED_TABLES = [
   'learning_companion_turns',
   'learning_operator_tasks',
   'learning_operator_operations',
+  'research_tasks',
   'ai_agent_job_outbox',
   'ai_provider_requests',
 ] as const;
@@ -81,14 +86,16 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
     const conversationIds = new Set<string>();
     const turnIds = new Set<string>();
     const taskIds = new Set<string>();
+    const researchTaskIds = new Set<string>();
     const jobIds = new Set<string>();
     const tracker = {
       conversationIds,
       turnIds,
       taskIds,
+      researchTaskIds,
       jobIds,
       async trackJobForTarget(targetId: string) {
-        const rows = await prisma.aiAgentJobOutbox.findMany({ where: { schemaVersion: 2, job: { path: ['targetId'], equals: targetId } }, select: { id: true } });
+        const rows = await prisma.aiAgentJobOutbox.findMany({ where: { schemaVersion: { in: [2, 3] }, job: { path: ['targetId'], equals: targetId } }, select: { id: true } });
         for (const r of rows) jobIds.add(r.id);
         return rows.map(r => r.id);
       },
@@ -97,7 +104,11 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
         const turns = [...turnIds];
         const convs = [...conversationIds];
         const tasks = [...taskIds];
+        const researchTasks = [...researchTaskIds];
         if (jobs.length) await prisma.aiAgentJobOutbox.deleteMany({ where: { id: { in: jobs } } });
+        if (researchTasks.length) {
+          await prisma.researchTask.deleteMany({ where: { id: { in: researchTasks } } });
+        }
         if (tasks.length) {
           await prisma.learningOperatorUsageAttempt.deleteMany({ where: { taskId: { in: tasks } } });
           await prisma.learningOperatorOperation.deleteMany({ where: { taskId: { in: tasks } } });
@@ -108,6 +119,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
         jobIds.clear();
         turnIds.clear();
         taskIds.clear();
+        researchTaskIds.clear();
         conversationIds.clear();
       },
     };
@@ -158,18 +170,30 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
   function buildStack(jobIds: Iterable<string> = []) {
     let companionProviderCalls = 0;
     let operatorProviderCalls = 0;
+    let researchProviderCalls = 0;
 
     const companionProvider = {
-      generateCompanionAnswer: vi.fn(async () => {
+      generateCompanionAnswer: vi.fn(async (input?: any) => {
         companionProviderCalls += 1;
         await new Promise(resolve => setTimeout(resolve, 60));
+        const research = Array.isArray(input?.researchContext) ? input.researchContext[0] : undefined;
         const answer = {
-          blocks: [{ text: 'SQL SELECT trích xuất dữ liệu từ bảng.', evidence: 'GENERAL' as const, citationRefs: [] }],
+          blocks: [{
+            text: research
+              ? 'Theo kết quả f-pg16, PostgreSQL 16 hỗ trợ standby logical replication khi bật wal_level=logical.'
+              : 'SQL SELECT trích xuất dữ liệu từ bảng.',
+            evidence: 'GENERAL' as const,
+            citationRefs: [],
+          }],
           groundingStatus: 'GENERAL' as const,
         };
         return {
           answer,
           actionDecision: { kind: 'CHAT' as const },
+          ...(research ? { researchUseSelection: {
+            childTaskId: research.childTaskId, resultHash: research.resultHash,
+            usedFindingIds: ['f-pg16'], decisionEffect: 'DECISION' as const,
+          } } : {}),
           usage: { inputTokens: 15, outputTokens: 8 },
           dispatch: { provider: 'gemini', model: 'synthetic-delivery-test', state: 'SENT' as const },
         };
@@ -231,6 +255,110 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       ownerClient,
       async () => {},
     );
+    const researchTasks = new ResearchTaskService(prisma);
+    const researchHandoff = new ResearchHandoffService(prisma);
+    const scriptedEvidence = {
+      evidenceId: 'ev-pg16-rt',
+      sourceKind: 'EXTERNAL' as const,
+      publisherKey: 'postgresql-docs',
+      normalizedUrl: 'https://www.postgresql.org/docs/16/release-16.html',
+      title: 'PostgreSQL 16 Release Notes',
+      locator: 'section:logical-replication',
+      retrievedAt: '2026-11-22T00:00:00Z',
+      publishedAtOrVersion: '16',
+      contentHash: 'a'.repeat(64),
+      rightsRef: 'POSTGRESQL_DOC_LICENSE',
+      excerpt: 'PostgreSQL 16 allows logical replication from standby servers with wal_level=logical.',
+      stale: false,
+    };
+    const researchCapSvc = {
+      assertCapabilityAvailable: vi.fn(async () => undefined),
+      submitCapability: vi.fn(async (_caller: string, req: any) => {
+        researchProviderCalls += 1;
+        if (req.inputSchema === 'research.plan.v2') {
+          return {
+            status: 'SETTLED',
+            provider: 'gemini',
+            model: 'synthetic-research',
+            result: {
+              plan: {
+                version: 2,
+                researchMode: 'TECH_DECISION',
+                subQuestions: [{ questionId: 'q1', question: 'PostgreSQL 16 standby logical replication', desiredEvidenceKind: 'RELEASE_NOTE' }],
+                queries: ['postgresql 16 standby logical replication'],
+                publisherFamilies: ['postgresql-docs'],
+                initialActions: [{ kind: 'SEARCH_INDEX', query: 'postgresql 16 standby logical replication', questionIds: ['q1'], publisherFamilies: ['postgresql-docs'] }],
+                clarificationNeeded: false,
+              },
+            },
+            usage: { inputTokens: 80, outputTokens: 60 },
+          };
+        }
+        if (req.inputSchema === 'research.next-action.v1') {
+          return {
+            status: 'SETTLED',
+            provider: 'gemini',
+            model: 'synthetic-research',
+            result: { decision: { kind: 'FINISH', reason: 'SUFFICIENT_EVIDENCE' } },
+            usage: { inputTokens: 60, outputTokens: 20 },
+          };
+        }
+        return {
+          status: 'SETTLED',
+          provider: 'gemini',
+          model: 'synthetic-research',
+          result: {
+            result: {
+              version: 1,
+              status: 'COMPLETE',
+              summary: 'PostgreSQL 16 supports standby logical replication with wal_level=logical.',
+              findings: [
+                {
+                  findingId: 'f-pg16',
+                  questionId: 'q1',
+                  candidateId: 'pg-16',
+                  claim: 'PostgreSQL 16 allows logical replication from standby servers when wal_level=logical.',
+                  status: 'SUPPORTED',
+                  evidenceIds: ['ev-pg16-rt'],
+                  scopeOrVersion: '16',
+                },
+              ],
+              sources: [
+                {
+                  evidenceId: 'ev-pg16-rt',
+                  publisherKey: 'postgresql-docs',
+                  title: scriptedEvidence.title,
+                  url: scriptedEvidence.normalizedUrl,
+                  retrievedAt: scriptedEvidence.retrievedAt,
+                  publishedAtOrVersion: '16',
+                  rightsRef: scriptedEvidence.rightsRef,
+                },
+              ],
+              conflicts: [],
+              limitations: [],
+              asOf: '2026-11-22T00:00:00Z',
+            },
+          },
+          usage: { inputTokens: 120, outputTokens: 90 },
+        };
+      }),
+    };
+    const rawResearchRunner = new ResearchRunnerService(prisma, researchCapSvc as never, researchTasks, new ResearchGraphService());
+    const origRunClaimed = rawResearchRunner.runClaimed.bind(rawResearchRunner);
+    rawResearchRunner.runClaimed = (lease, signal, deps = {}) =>
+      origRunClaimed(lease, signal, {
+        searchIndex: async () => [{
+          evidenceId: scriptedEvidence.evidenceId,
+          publisherKey: scriptedEvidence.publisherKey,
+          normalizedUrl: scriptedEvidence.normalizedUrl,
+          title: scriptedEvidence.title,
+          locator: scriptedEvidence.locator,
+        } as any],
+        collectExternal: async () => ({ evidence: [scriptedEvidence], failedUrls: [], sourceGets: 1 }),
+        collectCatalog: async () => [],
+        ...deps,
+      });
+
     const permits = new RedisBackgroundWorkerPermitStore();
     const recovery = new BackgroundJobRecoveryService(
       scopeOutbox(jobIds),
@@ -239,15 +367,31 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       tasks,
       companion,
     );
-    const worker = new BackgroundJobWorkerService(prisma, tasks, companion, operatorRunner, permits, recovery, 'worker');
-    return {
+    const worker = new BackgroundJobWorkerService(
+      prisma,
       tasks,
       companion,
       operatorRunner,
       permits,
       recovery,
+      'worker',
+      undefined,
+      undefined,
+      researchTasks,
+      rawResearchRunner,
+      researchHandoff,
+    );
+    return {
+      tasks,
+      companion,
+      operatorRunner,
+      researchTasks,
+      researchHandoff,
+      permits,
+      recovery,
       worker,
       getCounts: () => ({ companionProviderCalls, operatorProviderCalls }),
+      getResearchCalls: () => researchProviderCalls,
     };
   }
 
@@ -734,4 +878,121 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       await tracker.cleanup();
     }
   }, 90_000);
+
+  it('D7: executes v3 RUN_RESEARCH (LangGraph) -> JOIN_RESEARCH -> rollback -> follow-up ResearchUseV1 & duplicate Kafka ACK', async () => {
+    const tracker = createFixtureTracker();
+    const actorId = `delivery-d7-${randomUUID()}`;
+    testActors.push(actorId);
+    const actor: TaskActor = { userId: actorId, userRole: 'learner', traceId: `trace-d7-${randomUUID()}` };
+    const stack = buildStack(tracker.jobIds);
+    const prevFlag = process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
+    const prevActors = process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
+    process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
+    process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = actorId;
+
+    try {
+      const conv = await stack.companion.createConversation(actor, {
+        requestId: randomUUID(),
+        consent: { termsVersion: TERMS_VERSION, profileVersion: PROFILE_VERSION, accepted: true },
+      });
+      tracker.conversationIds.add(conv.conversationId);
+
+      const researchView = await stack.researchTasks.startResearch(
+        actorId,
+        {
+          requestId: randomUUID(),
+          goal: 'Compare PostgreSQL 16 standby logical replication support',
+          seeds: [],
+          language: 'vi',
+          researchMode: 'TECH_DECISION',
+          versionConstraint: '16',
+          consent: { termsVersion: TERMS_VERSION, profileVersion: PROFILE_VERSION, accepted: true },
+        },
+        { conversationId: conv.conversationId, traceId: `trace-d7-research-${randomUUID()}` },
+      );
+      tracker.researchTaskIds.add(researchView.id);
+      const runJobIds = await tracker.trackJobForTarget(researchView.id);
+      expect(runJobIds).toHaveLength(1);
+
+      const runEnvelopes: Array<{ topic: string; envelope: Record<string, unknown> }> = [];
+      const dispatcher = new BackgroundJobDispatcherService(scopeOutbox(tracker.jobIds), async (envelope) => {
+        if (tracker.jobIds.has(envelope.data.jobId)) {
+          runEnvelopes.push({ topic: envelope.event_type, envelope: envelope as unknown as Record<string, unknown> });
+        }
+      });
+      await dispatcher.dispatchDue(new Date(Date.now() + 10_000), 100);
+      expect(runEnvelopes).toHaveLength(1);
+
+      const [runRec] = await publishToRealKafka(runEnvelopes);
+      await expect(stack.worker.handle(runRec!.encoded, { topic: runRec!.topic, partition: runRec!.partition, offset: runRec!.offset })).resolves.toBe('ACK');
+      // Duplicate Kafka delivery returns ACK idempotently with zero extra provider calls
+      const callsAfterRun = stack.getResearchCalls();
+      await expect(stack.worker.handle(runRec!.encoded, { topic: runRec!.topic, partition: runRec!.partition, offset: runRec!.offset })).resolves.toBe('ACK');
+      expect(stack.getResearchCalls()).toBe(callsAfterRun);
+
+      const doneTask = await prisma.researchTask.findUniqueOrThrow({ where: { id: researchView.id } });
+      expect(doneTask.status).toBe('COMPLETED');
+      expect((doneTask.usageJournal as any)?.engine).toBe('LANGGRAPH_V1');
+
+      const allJobsAfterRun = await tracker.trackJobForTarget(researchView.id);
+      expect(allJobsAfterRun.length).toBeGreaterThanOrEqual(2);
+      const joinEnvelopes: Array<{ topic: string; envelope: Record<string, unknown> }> = [];
+      const joinDispatcher = new BackgroundJobDispatcherService(scopeOutbox(tracker.jobIds), async (envelope) => {
+        if (envelope.data.kind === 'JOIN_RESEARCH' && envelope.data.targetId === researchView.id) {
+          joinEnvelopes.push({ topic: envelope.event_type, envelope: envelope as unknown as Record<string, unknown> });
+        }
+      });
+      await joinDispatcher.dispatchDue(new Date(Date.now() + 10_000), 100);
+      expect(joinEnvelopes).toHaveLength(1);
+
+      const [joinRec] = await publishToRealKafka(joinEnvelopes);
+      await expect(stack.worker.handle(joinRec!.encoded, { topic: joinRec!.topic, partition: joinRec!.partition, offset: joinRec!.offset })).resolves.toBe('ACK');
+      await expect(stack.worker.handle(joinRec!.encoded, { topic: joinRec!.topic, partition: joinRec!.partition, offset: joinRec!.offset })).resolves.toBe('ACK');
+
+      const joinedTask = await prisma.researchTask.findUniqueOrThrow({ where: { id: researchView.id } });
+      expect(joinedTask.handoffStatus).toBe('JOINED');
+      const convTurns = await prisma.learningCompanionTurn.findMany({
+        where: { conversationId: conv.conversationId },
+        orderBy: { sequence: 'asc' },
+      });
+      expect(convTurns).toHaveLength(1);
+      convTurns.forEach((t) => tracker.turnIds.add(t.id));
+
+      // Rollback flag OFF, then submit Companion follow-up turn verifying G5 ResearchUseV1 persistence
+      process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'false';
+      const convAfterJoin = await prisma.learningCompanionConversation.findUniqueOrThrow({ where: { id: conv.conversationId } });
+      const followUp = await stack.companion.createTurn(actor, conv.conversationId, {
+        requestId: randomUUID(),
+        expectedRevision: convAfterJoin.revision,
+        text: 'Giải thích thêm tham số PostgreSQL 16 từ kết quả nghiên cứu trước.',
+      });
+      tracker.turnIds.add(followUp.turnId);
+      await tracker.trackJobForTarget(followUp.turnId);
+
+      const followEnvelopes: Array<{ topic: string; envelope: Record<string, unknown> }> = [];
+      const followDispatcher = new BackgroundJobDispatcherService(scopeOutbox(tracker.jobIds), async (envelope) => {
+        if (envelope.data.targetId === followUp.turnId) {
+          followEnvelopes.push({ topic: envelope.event_type, envelope: envelope as unknown as Record<string, unknown> });
+        }
+      });
+      await followDispatcher.dispatchDue(new Date(Date.now() + 10_000), 100);
+      expect(followEnvelopes).toHaveLength(1);
+      const [followRec] = await publishToRealKafka(followEnvelopes);
+      await expect(stack.worker.handle(followRec!.encoded, { topic: followRec!.topic, partition: followRec!.partition, offset: followRec!.offset })).resolves.toBe('ACK');
+
+      const settledFollowUp = await prisma.learningCompanionTurn.findUniqueOrThrow({ where: { id: followUp.turnId } });
+      expect(settledFollowUp.status).toBe('COMPLETED');
+      expect((settledFollowUp.result as any)?.researchUse?.[0]).toMatchObject({
+        childTaskId: researchView.id,
+        disposition: 'USED',
+        usedFindingIds: ['f-pg16'],
+      });
+    } finally {
+      if (prevFlag === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
+      else process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = prevFlag;
+      if (prevActors === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
+      else process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = prevActors;
+      await tracker.cleanup();
+    }
+  }, 120_000);
 });

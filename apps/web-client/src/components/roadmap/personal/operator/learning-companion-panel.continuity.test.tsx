@@ -9,11 +9,24 @@ import type { CompanionConversationView, CompanionTurnView } from '@lms/types';
 import { claimCloneProposalLookup, hasActiveCompanionClone, markCloneLookupOnly } from './companion-clone-state';
 import { cloneDecisionTurnIds, companionCompositionProgressSummary, companionPendingTurnMessage, companionComposedCloneCandidates, companionComposedCloneSelectionRequest, companionComposedActionSelectionRequest, companionComposedCloneSelection, companionEditHandoffHref, companionSettledModelNarrative, companionSettledReadProjection, companionSettledResult, parseCompanionClonePreview } from './companion-workspace-helpers';
 import { AgentWorkspace } from './agent-workspace';
+import { AgentChatTimeline, type AgentChatTimelineProps } from './agent-chat-timeline';
 import { formatContextScope } from './companion-context-picker';
 import { formatCompanionDisplayText } from './companion-markdown';
 import { InferenceRecoveryStatus } from './inference-recovery-status';
 
 describe('durable inference recovery feedback', () => {
+  it('offers public roadmap navigation on a reloaded unknown turn without a retry action', () => {
+    const props = {
+      conversationId: 'conversation-1', cloneFlows: {}, unavailableImages: new Set<string>(),
+      conversation: { turns: [{ turnId: 'turn-1', status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME', mode: 'ASK',
+        harness: { state: 'FAILED', reason: 'UNAVAILABLE' } }] },
+    } as unknown as AgentChatTimelineProps;
+    const html = renderToStaticMarkup(<AgentChatTimeline {...props} />);
+    expect(html).toContain('Hệ thống không tự gửi lại lượt này.');
+    expect(html).toContain('href="/roadmaps">Khám phá Roadmap</a>');
+    expect(html).not.toMatch(/Gemini|OpenRouter|HTTP 503|Gửi lại lượt hỏi/u);
+  });
+
   it('renders safe backup progress after reload without claiming a native write', () => {
     expect(renderToStaticMarkup(<InferenceRecoveryStatus />)).toBe('');
     const running = renderToStaticMarkup(<InferenceRecoveryStatus recovery={{ mode: 'BACKUP', state: 'RUNNING' }} />);

@@ -43,7 +43,7 @@ export const companionCloneCopy = {
 } as const;
 
 export const pendingCompanionTurnStatus = (status: string) => status === 'QUEUED' || status === 'RUNNING';
-export const visibleCompanionTurnStatus = (turn: CompanionTurnView) => turn.harness?.state ?? turn.status;
+export const visibleCompanionTurnStatus = (turn: CompanionTurnView) => turn.status === 'UNKNOWN' ? turn.status : turn.harness?.state ?? turn.status;
 
 export const companionTurnReasons: Record<string, string> = {
   UNKNOWN_OUTCOME: 'Chưa xác định được kết quả từ AI. Hệ thống không tự gửi lại lượt này.',

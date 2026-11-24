@@ -68,6 +68,11 @@ function serviceWith(overrides: Record<string, any> = {}) {
     personalRoadmapCommand: command,
     personalRoadmap: tx.personalRoadmap,
     $transaction: vi.fn(async (callback: any) => callback(tx)),
+    $queryRaw: vi.fn(async (_query: TemplateStringsArray, id: string, ownerId: string) => {
+      const row = await tx.personalRoadmap.findFirst({ where: { id, ownerId } });
+      return row ? [{ ...row, stateRevision: (await tx.roadmapProgressState.findUnique()).revision,
+        rows: await tx.roadmapItemProgress.findMany() }] : [];
+    }),
     ...overrides,
   };
   return { service: new PersonalRoadmapService(prisma), prisma, tx, plan, plansList, receiptByKey, proposalRows };
@@ -646,7 +651,7 @@ describe('PersonalRoadmapService', () => {
     });
   });
 
-  it('reads plan and shared canonical status in a single RepeatableRead snapshot', async () => {
+  it('reads owner plan, revision and shared canonical status in a single database statement', async () => {
     const { service, prisma, tx, plan } = serviceWith();
     plan.document = { ...blankDoc, placements: [{ id: 'canonical.web.html', ref: { kind: 'CANONICAL', itemId: 'web.html' }, groupId: blankDoc.groups[0].id, order: 0, importance: 'REQUIRED', context: '' }] };
     tx.roadmapItemProgress.findMany.mockResolvedValue([{ userId: 'learner-a', itemId: 'web.html', status: 'COMPLETED' }]);
@@ -656,8 +661,8 @@ describe('PersonalRoadmapService', () => {
       summary: { requiredTotal: 1, requiredCompleted: 1, percent: 100 },
       resolutions: [{ itemId: 'web.html', state: 'AVAILABLE', title: 'HTML' }],
     });
-    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: 'RepeatableRead' }));
-    expect(tx.roadmapItemProgress.findMany).toHaveBeenCalledWith({ where: { userId: 'learner-a', itemId: { in: ['web.html'] } } });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw).toHaveBeenCalledExactlyOnceWith(expect.any(Array), planId, 'learner-a');
   });
 
   it('derives current prerequisite advice from the public origin without rewriting personal topology or origin history', async () => {

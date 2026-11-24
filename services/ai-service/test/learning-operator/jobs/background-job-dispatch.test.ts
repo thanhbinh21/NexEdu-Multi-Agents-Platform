@@ -91,6 +91,36 @@ function dispatcherFixture(changeClaimOnFinalRead = false, advanceClockAfterPubl
 }
 
 describe('AI background dispatcher publish fencing', () => {
+  it('expires a deferred Research task and its outbox together without republishing', async () => {
+    const now = Date.now();
+    const id = '11111111-1111-4111-8111-111111111111';
+    const taskId = '22222222-2222-4222-8222-222222222222';
+    const deadlineAt = new Date(now - 1000);
+    const row = { id, schemaVersion: 3, status: 'V3', deliveryRevision: 1, claimToken: null,
+      deliveryState: 'RETRY_WAIT', boundLeaseToken: null, nextAttemptAt: deadlineAt, lockedUntil: null,
+      job: { schemaVersion: 3, jobId: id, kind: 'RUN_RESEARCH', targetId: taskId, targetRevision: 1,
+        deliveryRevision: 1, writerGeneration: 1, workflowEpoch: 1, profileVersion: 'research-v1',
+        expiresAt: deadlineAt.toISOString() } };
+    const tx = {
+      $queryRaw: vi.fn(),
+      aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE', backgroundTransportLane: 'KAFKA' })) },
+      aiAgentJobOutbox: { findMany: vi.fn(async () => [row]), findUnique: vi.fn(async () => row),
+        updateMany: vi.fn(async ({ data }) => { Object.assign(row, data); return { count: 1 }; }),
+        update: vi.fn(async ({ data }) => { Object.assign(row, data); }) },
+      researchTask: { findUnique: vi.fn(async () => ({ id: taskId, status: 'PLANNING', backgroundRevision: 1, revision: 2,
+        writerGeneration: 1, workflowEpoch: 1, leaseToken: 1, leaseUntil: null, deadlineAt, handoffStatus: 'PENDING' })),
+        updateMany: vi.fn(async () => ({ count: 1 })) },
+    };
+    const publisher = vi.fn();
+    const dispatcher = new BackgroundJobDispatcherService({ ...tx, $transaction: (cb: Function) => cb(tx) } as never, publisher);
+    await dispatcher.dispatchDue(new Date(now), 1);
+    expect(tx.researchTask.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'EXPIRED', handoffStatus: 'REJECTED', workflowEpoch: { increment: 1 } }),
+    }));
+    expect(row).toMatchObject({ deliveryState: 'COMPLETE', claimToken: null, lastErrorCode: 'TARGET_EXPIRED' });
+    expect(publisher).not.toHaveBeenCalled();
+  });
+
   it('does not dispatch or publish while the durable transport lane remains DATABASE', async () => {
     const fixture = dispatcherFixture(false, false, 'DATABASE');
     try {

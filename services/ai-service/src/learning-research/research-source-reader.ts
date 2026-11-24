@@ -1,0 +1,778 @@
+import { createHash } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import {
+  PinnedHttpError,
+  fetchPinnedHttps,
+  readBoundedResponseBody,
+} from '@lms/nestjs-common';
+import { RESEARCH_BOUNDS, type ResearchEvidenceV1, type ResearchPlanV1 } from '@lms/types';
+import { load } from 'cheerio';
+import {
+  getApprovedPublishersForFamilies,
+  matchApprovedPublisherUrl,
+  type MatchedPublisherUrl,
+} from './publisher-manifest.js';
+
+export type ResearchCandidateRef = {
+  evidenceId: string;
+  sourceKind: 'EXTERNAL';
+  publisherKey: string;
+  normalizedUrl: string;
+  title: string;
+  rightsRef: string;
+  score: number;
+};
+
+export type ResearchSearchPolicy = {
+  policyVersion: string;
+  maxIndexGets: number;
+  versionConstraint?: string;
+  seeds?: readonly string[];
+};
+
+export type ResearchReadPolicy = {
+  policyVersion: string;
+  maxWireBytes: number;
+  maxDecodedBytes: number;
+  maxChars: number;
+  maxExcerptChars?: number;
+  hashCompleteSnapshot?: boolean;
+  maxSourceGets?: number;
+  queryTokens?: readonly string[];
+  versionConstraint?: string;
+  timeoutMs?: number;
+};
+
+export type ResearchReaderDeps = {
+  fetchUrl?: (url: URL, signal: AbortSignal) => Promise<IncomingMessage>;
+};
+
+const DEFAULT_WIRE_BYTES = 512 * 1024;
+const DEFAULT_DECODED_BYTES = 2 * 1024 * 1024;
+const DEFAULT_GET_TIMEOUT_MS = 6_000;
+const DEFAULT_EXCERPT_CHARS = 2_000;
+
+async function defaultFetchUrl(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
+  return fetchPinnedHttps(url, {
+    signal,
+    headers: {
+      accept: 'text/html, text/plain;q=0.9, application/xhtml+xml;q=0.8',
+      'accept-encoding': 'gzip, deflate, br',
+      'user-agent': 'NexEdu-ResearchAgent/1.0',
+    },
+    maxHeaderSize: 16 * 1024,
+  });
+}
+
+const RESEARCH_STOPWORDS = new Set([
+  'postgresql', 'postgres', 'w3c', 'wcag', 'census', 'bureau', 'compare', 'between',
+  'using', 'official', 'documentation', 'manuals', 'manual', 'notes', 'check',
+  'explain', 'summarize', 'what', 'does', 'with', 'from', 'that', 'this', 'the',
+  'and', 'for', 'how', 'can', 'into', 'about', 'based', 'features', 'feature',
+  'behavior', 'criteria', 'scope', 'public', 'theo', 'tai', 'lieu', 'chinh',
+  'thuc', 'kiem', 'tra', 'xem', 'co', 'khong', 'hay', 've', 'giua', 'nhu',
+  'nao', 'quy', 'dinh', 'gi', 'bang', 'cac', 'cua',
+]);
+
+export function tokenizeResearchTerms(text: string): string[] {
+  const lower = text.toLowerCase();
+  const rawTokens = lower.split(/[^a-z0-9_]+/u).filter((t) => t.length >= 2 && !RESEARCH_STOPWORDS.has(t));
+  const out = new Set<string>();
+  for (const token of rawTokens) {
+    out.add(token);
+    if (token.includes('_')) {
+      for (const part of token.split('_')) {
+        if (part.length >= 2 && !RESEARCH_STOPWORDS.has(part)) out.add(part);
+      }
+    }
+  }
+  return [...out];
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+function hasBoundaryToken(text: string, token: string): boolean {
+  const escaped = escapeRegExp(token.toLowerCase());
+  return new RegExp(`(?:^|[^a-z0-9.])${escaped}(?:[^a-z0-9]|$)`, 'u').test(text);
+}
+
+function scoreCandidate(
+  url: string,
+  title: string,
+  queryTokens: Set<string>,
+  versionConstraint?: string,
+): number {
+  const lowerUrl = url.toLowerCase();
+  const lowerTitle = title.toLowerCase();
+  const haystack = `${lowerTitle} ${lowerUrl}`;
+  let score = 0;
+  let tokenMatches = 0;
+
+  for (const token of queryTokens) {
+    if (lowerUrl.includes(token)) {
+      score += 14;
+      tokenMatches++;
+    } else if (lowerTitle.includes(token)) {
+      score += 10;
+      tokenMatches++;
+    }
+  }
+
+  // Domain hub affinity so table-of-contents entries for Functions/Release Notes rank cleanly above minor patch pages.
+  if (lowerUrl.endsWith('/functions.html') && (queryTokens.has('json') || queryTokens.has('sql') || queryTokens.has('table'))) {
+    score += 28;
+  }
+  if ((lowerUrl.endsWith('/release.html') || /\/release-\d+\.html$/u.test(lowerUrl)) && queryTokens.size > 0) {
+    score += 8;
+  }
+  if (
+    lowerUrl.includes('/intro-') ||
+    lowerUrl.includes('/glossary') ||
+    lowerUrl.includes('release-prior') ||
+    /\/release-\d+-\d+\.html$/u.test(lowerUrl)
+  ) {
+    score -= 20;
+  }
+  // Deprioritize obscure PostgreSQL internals/wire-protocol chapters unless explicitly queried.
+  if (
+    (lowerUrl.includes('/bki.html') ||
+      lowerUrl.includes('/protocol.html') ||
+      lowerUrl.includes('/protocol-') ||
+      lowerUrl.includes('system-catalog-initial') ||
+      lowerUrl.includes('/regress') ||
+      lowerUrl.includes('/nls')) &&
+    !queryTokens.has('bki') &&
+    !queryTokens.has('wire') &&
+    !queryTokens.has('catalog')
+  ) {
+    score -= 25;
+  }
+
+  if (versionConstraint) {
+    const trimmed = versionConstraint.trim().toLowerCase();
+    const majorMatch = /^\d{1,2}$/u.exec(trimmed);
+    const pgReleaseMatch = /\/docs\/release\/(\d+)\.(\d+)/u.exec(lowerUrl);
+
+    if (majorMatch && pgReleaseMatch && pgReleaseMatch[1] !== trimmed) {
+      // Penalize minor patch releases such as 10.16 or 14.16 when user asked for major version 16.
+      score -= 35;
+    } else if (tokenMatches > 0 && (
+      lowerUrl.includes(`/docs/${trimmed}/`) ||
+      (pgReleaseMatch && pgReleaseMatch[1] === trimmed) ||
+      hasBoundaryToken(haystack, trimmed)
+    )) {
+      score += 35;
+    } else if (tokenMatches > 0 && trimmed.length >= 3 && haystack.includes(trimmed.replace(/\s+/gu, ''))) {
+      score += 25;
+    }
+  }
+
+  if (tokenMatches > 0 && (/\/docs\/1[6-8]\//u.test(lowerUrl) || lowerUrl.includes('/wai/wcag22/'))) {
+    score += 12;
+  } else if (tokenMatches > 0 && (lowerUrl.includes('/tr/') || lowerUrl.includes('/release/'))) {
+    score += 3;
+  }
+  return score;
+}
+
+function selectIndexUrlsForQuery(
+  publisherKey: string,
+  indexUrls: readonly string[],
+  queryTokens: Set<string>,
+  versionConstraint?: string,
+): string[] {
+  const ver = versionConstraint?.trim().toLowerCase();
+  if (publisherKey === 'postgresql-docs') {
+    const requestedVersions = ['16', '17', '18'].filter(
+      (v) => ver === v || queryTokens.has(v),
+    );
+    const chosen: string[] = [];
+    for (const v of requestedVersions) {
+      const match = indexUrls.find((u) => u.includes(`/docs/${v}/index.html`));
+      if (match) chosen.push(match);
+    }
+    if (chosen.length === 0) {
+      const manuals = indexUrls.find((u) => u.endsWith('/docs/manuals/'));
+      if (manuals) chosen.push(manuals);
+    }
+    const release = indexUrls.find((u) => u.endsWith('/docs/release/'));
+    if (release) chosen.push(release);
+    return chosen.length > 0 ? chosen : [...indexUrls];
+  }
+
+  if (publisherKey === 'w3c-standards') {
+    const isWcag = [...queryTokens].some((t) => t.includes('wcag') || t.includes('focus') || t.includes('accessib'));
+    const sorted = [...indexUrls].sort((a, b) => {
+      const aW = a.includes('WCAG22') ? 1 : 0;
+      const bW = b.includes('WCAG22') ? 1 : 0;
+      return isWcag ? bW - aW : aW - bW;
+    });
+    return isWcag ? sorted : sorted.filter((u) => !u.includes('WCAG22'));
+  }
+
+  if (publisherKey === 'nodejs-docs') {
+    const preferV22 = versionConstraint?.trim() === '22' || queryTokens.has('22');
+    const preferLearn = [...queryTokens].some((t) => t.includes('getting') || t.includes('started') || t.includes('learn') || t.includes('architecture'));
+    return [...indexUrls].sort((a, b) => {
+      if (preferV22) {
+        const a22 = a.includes('latest-v22.x') ? 1 : 0;
+        const b22 = b.includes('latest-v22.x') ? 1 : 0;
+        if (a22 !== b22) return b22 - a22;
+      }
+      const aL = a.endsWith('/learn') ? 1 : 0;
+      const bL = b.endsWith('/learn') ? 1 : 0;
+      return preferLearn ? bL - aL : aL - bL;
+    });
+  }
+
+  if (publisherKey === 'react-docs') {
+    const preferRef = [...queryTokens].some((t) => t.includes('hook') || t.includes('component') || t.includes('server') || t.includes('reference'));
+    return [...indexUrls].sort((a, b) => {
+      const aR = a.includes('/reference/') ? 1 : 0;
+      const bR = b.includes('/reference/') ? 1 : 0;
+      return preferRef ? bR - aR : aR - bR;
+    });
+  }
+
+  if (publisherKey === 'ietf-rfc') {
+    const wantJwt = queryTokens.has('jwt') || queryTokens.has('token') || queryTokens.has('stateless');
+    const wantOAuth = queryTokens.has('oauth') || queryTokens.has('auth') || queryTokens.has('authentication')
+      || queryTokens.has('9700') || queryTokens.has('pkce') || queryTokens.has('implicit');
+    const wantIntrospection = queryTokens.has('7662') || queryTokens.has('introspection') || queryTokens.has('opaque');
+    const wantError = queryTokens.has('error') || queryTokens.has('problem') || queryTokens.has('api');
+    const scoreRfc = (u: string) =>
+      (wantOAuth && u.includes('rfc9700') ? 4 : 0) +
+      (wantIntrospection && u.includes('rfc7662') ? 4 : 0) +
+      (wantJwt && (u.includes('rfc8725') || u.includes('rfc7519')) ? 3 : 0) +
+      (wantOAuth && u.includes('rfc6749') ? 2 : 0) +
+      (wantError && u.includes('rfc9457') ? 2 : 0) +
+      (u.includes('rfc9110') ? 1 : 0);
+    return [...indexUrls].sort((a, b) => scoreRfc(b) - scoreRfc(a));
+  }
+
+  return [...indexUrls];
+}
+
+function extractVersionFromUrlOrHtml(url: string, title: string): string | undefined {
+  const pgMatch = /\/docs\/(\d{2}(?:\.\d+)?)\//u.exec(url) ?? /\/docs\/release\/(\d{2}(?:\.\d+)?)/u.exec(url);
+  if (pgMatch) return pgMatch[1];
+  const wcagMatch = /WCAG(\d{2})/iu.exec(url) ?? /WCAG\s+(\d\.\d)/iu.exec(title);
+  if (wcagMatch) return wcagMatch[1];
+  const rfcMatch = /\/rfc\/(rfc\d{4})\.html/iu.exec(url);
+  if (rfcMatch) return rfcMatch[1].toUpperCase();
+  const nodeDistMatch = /\/dist\/latest-v(\d+)\.x\//iu.exec(url);
+  if (nodeDistMatch) return nodeDistMatch[1];
+  const nodeVer = /Node\.js v(\d+(?:\.\d+\.\d+)?)/iu.exec(title);
+  if (nodeVer) return `v${nodeVer[1]}`;
+  return undefined;
+}
+
+type ExtractedSection = {
+  heading: string;
+  body: string;
+  score: number;
+};
+
+function scoreTextOverlap(text: string, queryTokens: readonly string[], hasCodeOrTable = false): number {
+  if (!queryTokens.length) return 0;
+  const lower = text.toLowerCase();
+  let score = 0;
+  let hits = 0;
+  for (const token of queryTokens) {
+    if (token.length < 2) continue;
+    const lowerToken = token.toLowerCase();
+    if (!lower.includes(lowerToken)) continue;
+    hits++;
+    // Exact compound technical identifier (e.g., json_table, wal_level) outweighs generic single words.
+    score += lowerToken.includes('_') ? 25 : 10;
+  }
+  if (hasCodeOrTable && hits > 0) {
+    score += 15;
+  }
+  return score;
+}
+
+function selectRelevantSections(
+  sections: ExtractedSection[],
+  maxExcerptChars: number,
+  fallbackText: string,
+): { excerpt: string; bestLocator?: string } {
+  const scored = sections.filter((s) => s.score > 0 && s.body.length > 0);
+  if (scored.length === 0) {
+    return { excerpt: fallbackText.slice(0, maxExcerptChars) };
+  }
+
+  const ordered = [...scored].sort((a, b) => b.score - a.score);
+  const parts: string[] = [];
+  let used = 0;
+
+  const lead = fallbackText.slice(0, Math.min(240, Math.floor(maxExcerptChars * 0.15))).trim();
+  if (lead) {
+    parts.push(lead);
+    used += lead.length;
+  }
+
+  for (const sec of ordered) {
+    const block = sec.heading ? `## ${sec.heading}\n${sec.body}` : sec.body;
+    const remaining = maxExcerptChars - used - 2;
+    if (remaining < 80) break;
+    const slice = block.slice(0, remaining).trim();
+    if (!slice) continue;
+    parts.push(slice);
+    used += slice.length + 2;
+  }
+
+  const topHeading = ordered[0]?.heading;
+  return {
+    excerpt: parts.join('\n\n').slice(0, maxExcerptChars),
+    ...(topHeading ? { bestLocator: `heading:${topHeading.slice(0, 120)}` } : {}),
+  };
+}
+
+function extractInertTextAndTitle(
+  html: string,
+  maxChars: number,
+  maxExcerptChars: number,
+  queryTokens: readonly string[] = [],
+  baseUrl?: string,
+  versionConstraint?: string,
+): { title: string; text: string; excerpt: string; locator: string; childCandidates: ResearchCandidateRef[] } {
+  const $ = load(html);
+  const rawTitle = $('head > title').first().text().trim() || $('h1').first().text().trim() || 'Untitled Source';
+  $('script,style,noscript,iframe,form,nav,header,footer,svg,canvas,template,[hidden],[aria-hidden="true"]').remove();
+  $('br').replaceWith('\n');
+
+  const rootEl = $('main,article,[role="main"]').first();
+  const hasRootEl = rootEl.length > 0;
+  const queryDom = (selector: string) => (hasRootEl ? rootEl.find(selector) : $(selector));
+
+  const childCandidates: ResearchCandidateRef[] = [];
+  if (baseUrl && queryTokens.length > 0) {
+    const tokenSet = new Set(queryTokens);
+    const seenChild = new Set<string>();
+    queryDom('a[href]').each((_i, el) => {
+      const href = $(el).attr('href');
+      if (!href) return;
+      let resolved: string;
+      try {
+        resolved = new URL(href, baseUrl).href;
+      } catch {
+        return;
+      }
+      const matched = matchApprovedPublisherUrl(resolved);
+      if (!matched || matched.normalizedUrl === baseUrl || seenChild.has(matched.normalizedUrl)) return;
+      seenChild.add(matched.normalizedUrl);
+      const linkText = $(el).text().replace(/\s+/g, ' ').trim() || matched.normalizedUrl;
+      const score = scoreCandidate(matched.normalizedUrl, linkText, tokenSet, versionConstraint);
+      if (score >= 14) {
+        childCandidates.push({
+          evidenceId: `ev-${createHash('sha256').update(matched.normalizedUrl).digest('hex').slice(0, 12)}`,
+          sourceKind: 'EXTERNAL',
+          publisherKey: matched.publisherKey,
+          normalizedUrl: matched.normalizedUrl,
+          title: linkText.slice(0, 280),
+          rightsRef: matched.rightsRef,
+          score,
+        });
+      }
+    });
+    childCandidates.sort((a, b) => b.score - a.score);
+  }
+
+  const sections: ExtractedSection[] = [];
+  let currentHeading = '';
+  let currentParts: string[] = [];
+  let currentHasCodeOrTable = false;
+  const flushSection = () => {
+    const body = currentParts.join(' ').replace(/\s+/g, ' ').trim();
+    if (body.length > 0) {
+      const headingBonus = scoreTextOverlap(currentHeading, queryTokens, false) * 2;
+      const bodyScore = scoreTextOverlap(body, queryTokens, currentHasCodeOrTable);
+      sections.push({ heading: currentHeading, body, score: headingBonus + bodyScore });
+    }
+    currentParts = [];
+    currentHasCodeOrTable = false;
+  };
+
+  queryDom('h1,h2,h3,h4,p,li,tr,pre,blockquote').each((_i, el) => {
+    const tag = ('tagName' in el ? String(el.tagName) : '').toLowerCase();
+    const clean = $(el).text().replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
+      flushSection();
+      currentHeading = clean.slice(0, 180);
+    } else {
+      if (tag === 'pre' || tag === 'tr') currentHasCodeOrTable = true;
+      currentParts.push(clean);
+    }
+  });
+  flushSection();
+
+  $('p,li,h1,h2,h3,h4,section,div,tr').append('\n');
+  const firstHeading = queryDom('h1,h2').first().text().trim() || $('h1,h2').first().text().trim();
+  let locator = firstHeading ? `heading:${firstHeading.slice(0, 120)}` : 'document:main';
+  const fullText = (hasRootEl ? rootEl.text() : $.root().text())
+    .replace(/[\t \r]+/g, ' ')
+    .replace(/\n\s*\n/g, '\n')
+    .trim();
+
+  const text = fullText.slice(0, maxChars);
+  let excerpt = text.slice(0, maxExcerptChars);
+  if (queryTokens.length > 0 && fullText.length > maxExcerptChars) {
+    const selected = selectRelevantSections(sections, maxExcerptChars, fullText);
+    excerpt = selected.excerpt;
+    if (selected.bestLocator) locator = selected.bestLocator;
+  }
+
+  return { title: rawTitle.slice(0, 280), text, excerpt, locator, childCandidates };
+}
+
+/**
+ * Validates and deduplicates user-supplied seed URLs against the approved publisher manifest.
+ * Counts rejected entries without exposing raw rejected URLs or internal addresses.
+ */
+export function partitionResearchSeeds(seeds: readonly string[]): {
+  approvedSeeds: MatchedPublisherUrl[];
+  rejectedSeedCount: number;
+} {
+  const seen = new Set<string>();
+  const approvedSeeds: MatchedPublisherUrl[] = [];
+  let rejectedSeedCount = 0;
+
+  for (const seed of seeds) {
+    const matched = matchApprovedPublisherUrl(seed);
+    if (!matched) {
+      rejectedSeedCount++;
+      continue;
+    }
+    if (!seen.has(matched.normalizedUrl)) {
+      seen.add(matched.normalizedUrl);
+      approvedSeeds.push(matched);
+    }
+  }
+
+  return { approvedSeeds, rejectedSeedCount };
+}
+
+/**
+ * Discovers, filters, deduplicates, and ranks approved publisher links from index pages and user seeds.
+ */
+export async function searchPublisherIndex(
+  plan: ResearchPlanV1,
+  policy: ResearchSearchPolicy,
+  signal: AbortSignal,
+  deps: ResearchReaderDeps = {},
+): Promise<ResearchCandidateRef[]> {
+  const fetchFn = deps.fetchUrl ?? defaultFetchUrl;
+  const publishers = getApprovedPublishersForFamilies(plan.publisherFamilies);
+  const queryTokens = new Set<string>([
+    ...plan.queries.flatMap(tokenizeResearchTerms),
+    ...plan.subQuestions.flatMap((q) => tokenizeResearchTerms(q.question)),
+  ]);
+
+  const seenUrls = new Map<string, ResearchCandidateRef>();
+  let indexGets = 0;
+
+  // Include explicit user-provided seeds (up to maxSeeds) if they pass the deny-by-default manifest.
+  const { approvedSeeds } = partitionResearchSeeds((policy.seeds ?? []).slice(0, RESEARCH_BOUNDS.maxSeeds));
+  for (const matched of approvedSeeds) {
+    if (!seenUrls.has(matched.normalizedUrl)) {
+      seenUrls.set(matched.normalizedUrl, {
+        evidenceId: `ev-${createHash('sha256').update(matched.normalizedUrl).digest('hex').slice(0, 12)}`,
+        sourceKind: 'EXTERNAL',
+        publisherKey: matched.publisherKey,
+        normalizedUrl: matched.normalizedUrl,
+        title: matched.normalizedUrl,
+        rightsRef: matched.rightsRef,
+        score: 120,
+      });
+    }
+  }
+
+  // Round-robin 1 index URL per publisher first so multi-publisher blueprints discover every family before budget runs out.
+  const perPublisherIndexes = publishers.map((publisher) => ({
+    publisher,
+    urls: selectIndexUrlsForQuery(publisher.publisherKey, publisher.indexUrls, queryTokens, policy.versionConstraint),
+  }));
+  const indexFetchQueue: Array<{ publisher: (typeof publishers)[number]; indexUrl: string }> = [];
+  let depthIdx = 0;
+  while (true) {
+    let pushedAny = false;
+    for (const entry of perPublisherIndexes) {
+      const nextUrl = entry.urls[depthIdx];
+      if (nextUrl) {
+        indexFetchQueue.push({ publisher: entry.publisher, indexUrl: nextUrl });
+        pushedAny = true;
+      }
+    }
+    if (!pushedAny) break;
+    depthIdx++;
+  }
+
+  for (const { publisher, indexUrl } of indexFetchQueue) {
+    if (indexGets >= policy.maxIndexGets || signal.aborted) break;
+    const matchedIndex = matchApprovedPublisherUrl(indexUrl);
+    if (!matchedIndex) continue;
+
+    indexGets++;
+    try {
+      const reqSignal = AbortSignal.any([signal, AbortSignal.timeout(DEFAULT_GET_TIMEOUT_MS)]);
+      const response = await fetchFn(new URL(matchedIndex.normalizedUrl), reqSignal);
+      const status = response.statusCode ?? 0;
+      const mime = response.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? '';
+      if (status !== 200 || !['text/html', 'application/xhtml+xml', 'text/plain'].includes(mime)) {
+        response.destroy();
+        continue;
+      }
+      const body = await readBoundedResponseBody(response, {
+        signal: reqSignal,
+        maxWireBytes: DEFAULT_WIRE_BYTES,
+        maxDecodedBytes: DEFAULT_DECODED_BYTES,
+      });
+      const $ = load(body);
+      if (/\/rfc\/rfc\d+\.html$/u.test(matchedIndex.normalizedUrl)) {
+        const docTitle = $('head > title').first().text().trim() || matchedIndex.normalizedUrl;
+        const docScore = scoreCandidate(matchedIndex.normalizedUrl, docTitle, queryTokens, policy.versionConstraint) + 12;
+        if (!seenUrls.has(matchedIndex.normalizedUrl)) {
+          seenUrls.set(matchedIndex.normalizedUrl, {
+            evidenceId: `ev-${createHash('sha256').update(matchedIndex.normalizedUrl).digest('hex').slice(0, 12)}`,
+            sourceKind: 'EXTERNAL',
+            publisherKey: publisher.publisherKey,
+            normalizedUrl: matchedIndex.normalizedUrl,
+            title: docTitle.slice(0, 280),
+            rightsRef: matchedIndex.rightsRef,
+            score: docScore,
+          });
+        }
+      }
+      $('a[href]').each((_i, el) => {
+        const href = $(el).attr('href');
+        if (!href) return;
+        let resolved: string;
+        try {
+          resolved = new URL(href, matchedIndex.normalizedUrl).href;
+        } catch {
+          return;
+        }
+        const matched = matchApprovedPublisherUrl(resolved);
+        if (!matched) return;
+        const linkText = $(el).text().replace(/\s+/g, ' ').trim() || matched.normalizedUrl;
+        const score = scoreCandidate(matched.normalizedUrl, linkText, queryTokens, policy.versionConstraint);
+        const existing = seenUrls.get(matched.normalizedUrl);
+        if (!existing || score > existing.score) {
+          seenUrls.set(matched.normalizedUrl, {
+            evidenceId: `ev-${createHash('sha256').update(matched.normalizedUrl).digest('hex').slice(0, 12)}`,
+            sourceKind: 'EXTERNAL',
+            publisherKey: matched.publisherKey,
+            normalizedUrl: matched.normalizedUrl,
+            title: linkText.slice(0, 280),
+            rightsRef: matched.rightsRef,
+            score,
+          });
+        }
+      });
+    } catch {
+      // Bounded index read failure does not crash discovery across remaining publishers.
+      continue;
+    }
+  }
+
+  const all = [...seenUrls.values()];
+  const positive = all.filter((c) => c.score > 0);
+  const filtered = positive.length > 0 ? positive : all;
+
+  const sorted = filtered.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.normalizedUrl.localeCompare(b.normalizedUrl);
+  });
+  return interleaveCandidatesByPublisher(sorted);
+}
+
+async function readResearchSourceInternal(
+  observedRef: Pick<ResearchCandidateRef, 'evidenceId' | 'sourceKind' | 'publisherKey' | 'normalizedUrl' | 'title' | 'rightsRef'>,
+  policy: ResearchReadPolicy,
+  signal: AbortSignal,
+  deps: ResearchReaderDeps = {},
+): Promise<{ evidence: ResearchEvidenceV1; childCandidates: ResearchCandidateRef[] }> {
+  const matched = matchApprovedPublisherUrl(observedRef.normalizedUrl);
+  if (!matched || matched.publisherKey !== observedRef.publisherKey) {
+    throw new PinnedHttpError('INVALID_URL', 'Nguồn không nằm trong danh sách được phép.');
+  }
+
+  const fetchFn = deps.fetchUrl ?? defaultFetchUrl;
+  const reqSignal = AbortSignal.any([signal, AbortSignal.timeout(policy.timeoutMs ?? DEFAULT_GET_TIMEOUT_MS)]);
+  const response = await fetchFn(new URL(matched.normalizedUrl), reqSignal);
+  const status = response.statusCode ?? 0;
+  if (status >= 300 && status < 400) {
+    response.destroy();
+    throw new PinnedHttpError('INVALID_URL', 'Không cho phép chuyển hướng tự động khi đọc nguồn.');
+  }
+  const mime = response.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (status !== 200 || !['text/html', 'application/xhtml+xml', 'text/plain'].includes(mime)) {
+    response.destroy();
+    throw new PinnedHttpError('UNSUPPORTED_MIME', 'Nguồn không trả về nội dung văn bản hợp lệ.');
+  }
+
+  const body = await readBoundedResponseBody(response, {
+    signal: reqSignal,
+    maxWireBytes: policy.maxWireBytes,
+    maxDecodedBytes: policy.maxDecodedBytes,
+  });
+
+  const maxExcerptChars = Math.min(2_200, policy.maxExcerptChars ?? DEFAULT_EXCERPT_CHARS);
+  const queryTokens = policy.queryTokens ?? [];
+
+  const extracted =
+    mime === 'text/plain'
+      ? {
+          title: observedRef.title,
+          text: body.trim().slice(0, policy.maxChars),
+          excerpt: body.trim().slice(0, maxExcerptChars),
+          locator: 'document:text',
+          childCandidates: [] as ResearchCandidateRef[],
+        }
+      : extractInertTextAndTitle(
+          body,
+          policy.maxChars,
+          maxExcerptChars,
+          queryTokens,
+          matched.normalizedUrl,
+          policy.versionConstraint,
+        );
+
+  if (extracted.text.length < 20) {
+    throw new PinnedHttpError('UNSUPPORTED_MIME', 'Nguồn không có nội dung văn bản đủ để trích xuất.');
+  }
+
+  const contentHash = createHash('sha256').update(policy.hashCompleteSnapshot ? body : extracted.text, 'utf8').digest('hex');
+  const publishedAtOrVersion = extractVersionFromUrlOrHtml(matched.normalizedUrl, extracted.title);
+
+  return {
+    evidence: {
+      evidenceId: observedRef.evidenceId,
+      sourceKind: 'EXTERNAL',
+      publisherKey: matched.publisherKey,
+      normalizedUrl: matched.normalizedUrl,
+      title: extracted.title || observedRef.title,
+      locator: extracted.locator,
+      retrievedAt: new Date().toISOString(),
+      ...(publishedAtOrVersion ? { publishedAtOrVersion } : {}),
+      contentHash,
+      rightsRef: matched.rightsRef,
+      ...(matched.allowProviderExport ? { excerpt: extracted.excerpt } : {}),
+      stale: false,
+    },
+    childCandidates: extracted.childCandidates,
+  };
+}
+
+/**
+ * Fetches and normalizes a single vetted external source with strict SSRF, redirect, MIME, and byte bounds.
+ */
+export async function readResearchSource(
+  observedRef: Pick<ResearchCandidateRef, 'evidenceId' | 'sourceKind' | 'publisherKey' | 'normalizedUrl' | 'title' | 'rightsRef'>,
+  policy: ResearchReadPolicy,
+  signal: AbortSignal,
+  deps: ResearchReaderDeps = {},
+): Promise<ResearchEvidenceV1> {
+  const { evidence } = await readResearchSourceInternal(observedRef, policy, signal, deps);
+  return evidence;
+}
+
+function interleaveCandidatesByPublisher<T extends ResearchCandidateRef>(candidates: readonly T[]): T[] {
+  const sorted = [...candidates].sort((a, b) => b.score - a.score);
+  const byPublisher = new Map<string, T[]>();
+  for (const candidate of sorted) {
+    const bucket = byPublisher.get(candidate.publisherKey) ?? [];
+    bucket.push(candidate);
+    byPublisher.set(candidate.publisherKey, bucket);
+  }
+  if (byPublisher.size <= 1) return sorted;
+
+  // Give each matched publisher fair top slots (round-robin up to 2 each) before filling by pure score.
+  const ordered: T[] = [];
+  const used = new Set<string>();
+  const publisherQueues = [...byPublisher.values()];
+  for (let round = 0; round < 2; round++) {
+    for (const queue of publisherQueues) {
+      const item = queue.shift();
+      if (item && !used.has(item.normalizedUrl)) {
+        ordered.push(item);
+        used.add(item.normalizedUrl);
+      }
+    }
+  }
+  for (const item of sorted) {
+    if (!used.has(item.normalizedUrl)) {
+      ordered.push(item);
+      used.add(item.normalizedUrl);
+    }
+  }
+  return ordered;
+}
+
+/**
+ * Reads up to maxSourceGets candidates (plus at most 1 bounded hop of high-scoring child links within the same budget)
+ * with max 2 concurrent GETs, cross-publisher diversity balancing, and content-hash deduplication.
+ */
+export async function collectResearchEvidence(
+  candidates: readonly ResearchCandidateRef[],
+  readPolicy: ResearchReadPolicy,
+  signal: AbortSignal,
+  deps: ResearchReaderDeps = {},
+): Promise<{ evidence: ResearchEvidenceV1[]; failedUrls: string[]; sourceGets: number }> {
+  const maxGets = Math.min(RESEARCH_BOUNDS.maxSourceGets, readPolicy.maxSourceGets ?? RESEARCH_BOUNDS.maxSourceGets);
+  const maxConcurrent = RESEARCH_BOUNDS.maxConcurrentReads;
+  type QueuedCandidate = ResearchCandidateRef & { depth: number; orderBoost?: number };
+  const diversified = interleaveCandidatesByPublisher(candidates);
+  const pending: QueuedCandidate[] = diversified.map((c, idx) => ({
+    ...c,
+    depth: 0,
+    orderBoost: diversified.length - idx,
+  }));
+  const seenUrls = new Set(pending.map((c) => c.normalizedUrl));
+  const evidence: ResearchEvidenceV1[] = [];
+  const seenHashes = new Set<string>();
+  const failedUrls: string[] = [];
+  let sourceGets = 0;
+
+  async function worker(): Promise<void> {
+    while (!signal.aborted) {
+      if (sourceGets >= maxGets || pending.length === 0) return;
+      const candidate = pending.shift()!;
+      sourceGets++;
+      try {
+        const { evidence: ev, childCandidates } = await readResearchSourceInternal(candidate, readPolicy, signal, deps);
+        if (!seenHashes.has(ev.contentHash)) {
+          seenHashes.add(ev.contentHash);
+          evidence.push(ev);
+        }
+        // Bounded 1-hop child discovery: high-scoring child links preempt lower-scoring tail candidates within maxGets.
+        if (candidate.depth === 0 && childCandidates.length > 0) {
+          let added = false;
+          for (const child of childCandidates.slice(0, 4)) {
+            if (!seenUrls.has(child.normalizedUrl)) {
+              seenUrls.add(child.normalizedUrl);
+              pending.push({ ...child, depth: 1 });
+              added = true;
+            }
+          }
+          if (added) {
+            pending.sort((a, b) => {
+              const aPri = a.depth === 1 ? a.score : (a.orderBoost ?? a.score);
+              const bPri = b.depth === 1 ? b.score : (b.orderBoost ?? b.score);
+              return bPri - aPri;
+            });
+          }
+        }
+      } catch {
+        failedUrls.push(candidate.normalizedUrl);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: maxConcurrent }, () => worker()));
+  return { evidence, failedUrls, sourceGets };
+}

@@ -1,0 +1,390 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { ResearchCapabilityViewV1, ResearchViewV1 } from '@lms/types';
+import {
+  buildStartResearchPayload,
+  sanitizeConstraints,
+} from '../use-deep-research';
+import { DeepResearchPanel } from '../deep-research-panel';
+import { validateResearchFormDraft } from './research-labels';
+import { buildBlueprintMarkdown, ResearchResultSummary } from './research-result-summary';
+
+const SAMPLE_CAPABILITIES: ResearchCapabilityViewV1 = {
+  primary: {
+    available: true,
+    profileVersion: 'research-gemini-free-v1',
+    termsVersion: 'research-free-20261122-v1',
+    disclosure: 'Dữ liệu nghiên cứu được xử lý qua mô hình AI chính theo chính sách NexEdu.',
+  },
+  backup: {
+    available: true,
+    profileVersion: 'openrouter-free-v1@0123456789abcdef0123456789abcdef',
+    termsVersion: 'research-backup-20261122-v1',
+    disclosure: 'Cho phép chuyển sang nhà cung cấp dự phòng miễn phí nếu mô hình chính gián đoạn.',
+  },
+  limits: {
+    maxGoalLength: 2_000,
+    maxSeeds: 5,
+    maxCustomFields: 8,
+    hardDeadlineMs: 180_000,
+  },
+  approvedPublishers: [
+    { publisherKey: 'postgresql-docs', label: 'PostgreSQL Docs', host: 'www.postgresql.org' },
+    { publisherKey: 'owasp-cheatsheets', label: 'OWASP Cheat Sheet Series', host: 'cheatsheetseries.owasp.org' },
+  ],
+};
+
+function makeSampleTask(overrides: Partial<ResearchViewV1> = {}): ResearchViewV1 {
+  return {
+    id: '11111111-1111-4111-8111-111111111111',
+    requestId: '22222222-2222-4222-8222-222222222222',
+    conversationId: '33333333-3333-4333-8333-333333333333',
+    status: 'COMPLETED',
+    phase: 'TERMINAL',
+    revision: 2,
+    workflowEpoch: 1,
+    handoffStatus: 'JOINED',
+    handoffRevision: 1,
+    goal: 'Xây dựng ứng dụng đặt lịch phòng khám bằng Next.js và PostgreSQL',
+    language: 'vi',
+    inputSnapshot: {
+      researchMode: 'APP_BLUEPRINT',
+      constraints: {
+        appType: 'Web App',
+        teamSize: '2 dev',
+        customFields: [{ label: 'Triển khai', value: 'Docker Compose' }],
+      },
+      seeds: ['https://www.postgresql.org/docs/16/'],
+    },
+    canCancel: false,
+    stale: false,
+    limitations: [],
+    result: {
+      version: 1,
+      status: 'COMPLETE',
+      summary: 'Khuyến nghị sử dụng Next.js kết hợp PostgreSQL 16 để đảm bảo tính toàn vẹn lịch hẹn.',
+      reportMeta: {
+        researchMode: 'APP_BLUEPRINT',
+        generatedAt: '2026-11-22T10:00:00.000Z',
+        customConstraintsApplied: [{ label: 'Triển khai', value: 'Docker Compose' }],
+      },
+      methodologySummary: {
+        approach: 'Tổng hợp tài liệu kỹ thuật chính thức và Catalog NexEdu.',
+        publishersQueried: ['postgresql-docs', 'owasp-cheatsheets'],
+        sourceCount: 2,
+        adaptiveFollowUpUsed: true,
+      },
+      blueprint: {
+        researchMode: 'APP_BLUEPRINT',
+        projectFrame: {
+          appGoal: 'Đặt lịch phòng khám',
+          functionalRequirements: ['Đặt lịch', 'Quản lý bác sĩ'],
+          nonFunctionalPriorities: ['Bảo mật OWASP'],
+          assumptionsAndConstraints: ['Ngân sách 0đ'],
+        },
+        architectureOverview: {
+          patternName: 'Modular Monolith',
+          patternRationale: 'Phù hợp đội ngũ nhỏ, dễ bảo trì.',
+          componentFlow: ['Web Client', 'API Gateway', 'PostgreSQL'],
+        },
+        stackRecommendations: [
+          {
+            layer: 'FRONTEND',
+            recommendedChoice: 'Next.js 16',
+            recommendedVersionOrTier: 'App Router',
+            alternativeChoice: 'Remix',
+            fitRationale: 'Hỗ trợ SSR tốt.',
+            tradeoffs: 'Cần quản lý cache cẩn thận.',
+            evidenceIds: ['ev-1'],
+          },
+        ],
+        databaseAndDataModel: {
+          storageStrategy: 'PostgreSQL 16 với ràng buộc khóa ngoại.',
+          keyEntitiesOrPatterns: ['Appointment', 'Doctor'],
+          backupAndIntegrity: 'Sao lưu hằng ngày bằng pg_dump.',
+          evidenceIds: ['ev-1'],
+        },
+        deliveryAndOps: {
+          deploymentAndScaling: 'Docker Compose trên VPS.',
+          securityAndTestingBaseline: 'Áp dụng OWASP ASVS mức 1.',
+          conditionalCostEstimate: '0đ với gói miễn phí.',
+        },
+        mvpRoadmap: {
+          inScopeMvp: ['Đặt lịch cơ bản'],
+          deferredPostMvp: ['Thanh toán trực tuyến'],
+          milestones: ['Tuần 1-2: Thiết kế DB'],
+          technicalRisks: ['Xung đột lịch hẹn đồng thời'],
+        },
+        skillLinks: [
+          {
+            skillName: 'PostgreSQL Indexing',
+            priority: 'CORE',
+            whyNeeded: 'Tối ưu truy vấn lịch hẹn.',
+            catalogStatus: 'SUPPORTED',
+            roadmapOrItemTitle: 'Lộ trình PostgreSQL',
+            evidenceId: 'ev-2',
+          },
+        ],
+      },
+      comparisonMatrix: [
+        {
+          optionName: 'PostgreSQL 16',
+          criteria: [
+            { criterion: 'Toàn vẹn dữ liệu', assessment: 'ACID đầy đủ', rating: 'STRONG' },
+          ],
+          bestFor: 'Hệ thống đặt lịch cần transaction chặt chẽ.',
+          limitations: 'Cần cấu hình connection pool.',
+          evidenceIds: ['ev-1'],
+        },
+      ],
+      findings: [
+        {
+          findingId: 'f-1',
+          questionId: 'q-1',
+          claim: 'PostgreSQL 16 hỗ trợ exclusion constraint chống trùng lịch.',
+          status: 'SUPPORTED',
+          evidenceIds: ['ev-1'],
+          scopeOrVersion: 'PostgreSQL 16',
+        },
+      ],
+      sources: [
+        {
+          evidenceId: 'ev-1',
+          publisherKey: 'postgresql-docs',
+          title: 'PostgreSQL 16 Documentation',
+          url: 'https://www.postgresql.org/docs/16/',
+          retrievedAt: '2026-11-22T10:00:00.000Z',
+          publishedAtOrVersion: '16',
+          rightsRef: 'postgresql-license-public',
+        },
+        {
+          evidenceId: 'ev-2',
+          publisherKey: 'nexedu-catalog',
+          title: 'Lộ trình PostgreSQL NexEdu',
+          url: '/roadmaps/postgresql',
+          retrievedAt: '2026-11-22T10:00:00.000Z',
+          rightsRef: 'nexedu-catalog-public',
+        },
+      ],
+      conflicts: [],
+      limitations: [],
+      nextCheck: 'Kiểm thử tải cho truy vấn đặt lịch.',
+      asOf: '2026-11-22T10:00:00.000Z',
+    },
+    handoff: null,
+    acceptedAt: '2026-11-22T09:59:00.000Z',
+    updatedAt: '2026-11-22T10:00:00.000Z',
+    deadlineAt: '2026-11-22T10:02:00.000Z',
+    ...overrides,
+  };
+}
+
+const FORBIDDEN_INTERNAL_TOKENS = [
+  'Agent 2',
+  'Agent 1',
+  'G4',
+  'G5',
+  'APP_BLUEPRINT',
+  'TECH_DECISION',
+  'PROJECT_TO_SKILL',
+  'FRONTEND',
+  'EXTERNAL_ONLY',
+  'SUPPORTED',
+  'PREVIEW',
+  'rightsRef',
+  'postgresql-license-public',
+  'nexedu-catalog-public',
+  'ev-1',
+  'ev-2',
+];
+
+describe('Research Advisor WP-F3 & WP-F4', () => {
+  it('buildBlueprintMarkdown and ResearchResultSummary omit raw enums, internal jargon, and raw evidence/rights IDs', () => {
+    const task = makeSampleTask();
+    const md = buildBlueprintMarkdown(task);
+    const html = renderToStaticMarkup(
+      <ResearchResultSummary
+        task={task}
+        capabilities={SAMPLE_CAPABILITIES}
+        copied={false}
+        onCopy={vi.fn()}
+        onAskFollowUp={vi.fn()}
+        onDownloadPdf={vi.fn()}
+      />,
+    );
+
+    for (const token of FORBIDDEN_INTERNAL_TOKENS) {
+      expect(md).not.toContain(token);
+      expect(html).not.toContain(token);
+    }
+
+    expect(md).toContain('[1]');
+    expect(md).toContain('[2]');
+    expect(md).toContain('Tài liệu PostgreSQL');
+    expect(html).toContain('Tải báo cáo PDF');
+    expect(html).toContain('Sao chép Markdown');
+    expect(html).toContain('Hỏi tiếp trong hội thoại');
+    expect(html).toContain('Cơ sở dữ liệu &amp; Mô hình dữ liệu');
+    expect(html).toContain('Ma trận so sánh công nghệ');
+  });
+
+  it('sanitizeConstraints preserves customFields and buildStartResearchPayload fails closed without capabilities', () => {
+    const cleaned = sanitizeConstraints({
+      appType: '  Web App  ',
+      teamSize: '   ',
+      customFields: [
+        { label: '  Ngôn ngữ  ', value: '  TypeScript  ' },
+        { label: '   ', value: 'ignored' },
+      ],
+    });
+    expect(cleaned).toEqual({
+      appType: 'Web App',
+      customFields: [{ label: 'Ngôn ngữ', value: 'TypeScript' }],
+    });
+
+    const missingCaps = buildStartResearchPayload({
+      requestId: '44444444-4444-4444-8444-444444444444',
+      capabilities: null,
+      params: {
+        goal: 'Xây dựng API quản lý đơn hàng',
+        seeds: [],
+        language: 'vi',
+        consentAccepted: true,
+      },
+    });
+    expect(missingCaps.ok).toBe(false);
+
+    const unavailableCaps = buildStartResearchPayload({
+      requestId: '44444444-4444-4444-8444-444444444444',
+      capabilities: {
+        ...SAMPLE_CAPABILITIES,
+        primary: { ...SAMPLE_CAPABILITIES.primary, available: false },
+      },
+      params: {
+        goal: 'Xây dựng API quản lý đơn hàng',
+        seeds: [],
+        language: 'vi',
+        consentAccepted: true,
+      },
+    });
+    expect(unavailableCaps.ok).toBe(false);
+
+    const withBackup = buildStartResearchPayload({
+      requestId: '44444444-4444-4444-8444-444444444444',
+      capabilities: SAMPLE_CAPABILITIES,
+      params: {
+        goal: 'Xây dựng API quản lý đơn hàng',
+        seeds: ['https://www.postgresql.org/docs/16/'],
+        language: 'vi',
+        researchMode: 'APP_BLUEPRINT',
+        constraints: {
+          customFields: [{ label: 'Nền tảng', value: 'Web' }],
+        },
+        consentAccepted: true,
+        backupConsentAccepted: true,
+      },
+    });
+    expect(withBackup.ok).toBe(true);
+    if (withBackup.ok) {
+      expect(withBackup.payload.consent).toEqual({
+        termsVersion: SAMPLE_CAPABILITIES.primary.termsVersion,
+        profileVersion: SAMPLE_CAPABILITIES.primary.profileVersion,
+        accepted: true,
+      });
+      expect(withBackup.payload.backupConsent).toEqual({
+        termsVersion: SAMPLE_CAPABILITIES.backup.termsVersion,
+        profileVersion: SAMPLE_CAPABILITIES.backup.profileVersion,
+        accepted: true,
+      });
+      expect(withBackup.payload.constraints?.customFields).toEqual([
+        { label: 'Nền tảng', value: 'Web' },
+      ]);
+    }
+  });
+
+  it('validateResearchFormDraft enforces 0-8 customFields, 0-5 https:// seeds, and rejects invalid inputs', () => {
+    const valid = validateResearchFormDraft({
+      goal: 'So sánh PostgreSQL 16 và 17 cho hệ thống học tập',
+      customFields: Array.from({ length: 8 }, (_, i) => ({
+        label: `Tiêu chí ${i + 1}`,
+        value: `Giá trị ${i + 1}`,
+      })),
+      seeds: Array.from({ length: 5 }, (_, i) => `https://www.postgresql.org/docs/${13 + i}/`),
+      consentAccepted: true,
+    });
+    expect(valid.valid).toBe(true);
+
+    const invalidUrl = validateResearchFormDraft({
+      goal: 'So sánh PostgreSQL 16 và 17',
+      customFields: [],
+      seeds: ['http://www.postgresql.org/docs/16/'],
+      consentAccepted: true,
+    });
+    expect(invalidUrl.valid).toBe(false);
+    expect(invalidUrl.seedErrors[0]).toBeTruthy();
+
+    const tooManySeeds = validateResearchFormDraft({
+      goal: 'So sánh PostgreSQL 16 và 17',
+      customFields: [],
+      seeds: Array.from({ length: 6 }, (_, i) => `https://www.postgresql.org/docs/${i}/`),
+      consentAccepted: true,
+    });
+    expect(tooManySeeds.valid).toBe(false);
+
+    const tooManyFields = validateResearchFormDraft({
+      goal: 'So sánh PostgreSQL 16 và 17',
+      customFields: Array.from({ length: 9 }, (_, i) => ({
+        label: `F${i}`,
+        value: `V${i}`,
+      })),
+      seeds: [],
+      consentAccepted: true,
+    });
+    expect(tooManyFields.valid).toBe(false);
+
+    const duplicateField = validateResearchFormDraft({
+      goal: 'So sánh PostgreSQL 16 và 17',
+      customFields: [
+        { label: 'Ngôn ngữ', value: 'TypeScript' },
+        { label: 'ngôn ngữ', value: 'Python' },
+      ],
+      seeds: [],
+      consentAccepted: true,
+    });
+    expect(duplicateField.valid).toBe(false);
+    expect(duplicateField.customFieldErrors[1]).toBeTruthy();
+  });
+
+  it('DeepResearchPanel renders clean product branding without internal jargon', () => {
+    const task = makeSampleTask();
+    const html = renderToStaticMarkup(
+      <DeepResearchPanel
+        open
+        onClose={vi.fn()}
+        tasks={[task]}
+        activeTask={null}
+        displayedTask={task}
+        selectedTaskId={task.id}
+        onSelectTask={vi.fn()}
+        capabilities={SAMPLE_CAPABILITIES}
+        capabilitiesLoading={false}
+        capabilitiesError={null}
+        onReloadCapabilities={vi.fn()}
+        submitting={false}
+        cancelling={false}
+        error={null}
+        onStart={vi.fn()}
+        onCancel={vi.fn()}
+        onAskFollowUp={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('Tư vấn Nghiên cứu Ứng dụng &amp; Công nghệ');
+    expect(html).toContain('Tài liệu kỹ thuật chính thức &amp; Catalog NexEdu');
+    expect(html).toContain('Đã lưu vào hội thoại');
+    expect(html).toContain('max-h-[65vh]');
+    expect(html).not.toContain('Agent 2');
+    expect(html).not.toContain('Agent 1');
+    expect(html).not.toContain('Nghiên cứu sâu');
+  });
+});

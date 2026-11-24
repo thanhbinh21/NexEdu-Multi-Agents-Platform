@@ -12,6 +12,7 @@ import {
   companionGenerationResultSchema,
   companionReadDecisionInputV1Schema,
   companionReadDecisionV1Schema,
+  researchUseSelectionV1Schema,
   hasValidCompanionAnswerReferences,
   type AiCapabilityRequest,
   type BackupConsentProfile,
@@ -41,6 +42,7 @@ export type CompanionCapabilityContext = {
   deadlineAt?: string;
   phase?: 'INITIAL' | 'INITIAL_ADVANCED';
   provider?: 'openrouter';
+  preferredModel?: string;
   backupConsent?: { accepted: true; profileVersion: string; termsVersion: string };
   qualificationOnly?: true;
 };
@@ -184,6 +186,8 @@ export class AiCompanionProvider {
           ? deriveFallbackCapabilityRequestId('COMPANION', context.turnId, context.phase ?? 'INITIAL', 1)
         : context.phase === 'INITIAL_ADVANCED'
           ? deriveCompanionReadRequestId(context.actorId, context.turnId, 'INITIAL_ADVANCED')
+        : context.preferredModel
+          ? deriveFallbackCapabilityRequestId('COMPANION', context.turnId, 'INITIAL_MODEL_FALLBACK', 1)
           : deriveCompanionCapabilityRequestId(context.actorId, context.turnId))) {
       throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
     }
@@ -248,7 +252,10 @@ export class AiCompanionProvider {
       ...(routingRequirements ? { routingRequirements } : {}),
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
-      options: { maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens) },
+      options: {
+        maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
+        ...(context.preferredModel ? { preferredModel: context.preferredModel } : {}),
+      },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
     return { request, profile, safeInput, routingRequirements };
@@ -307,6 +314,7 @@ export class AiCompanionProvider {
     }
     let actionDecision: CompanionActionDecision;
     let answer: CompanionDraftAnswer;
+    let researchUseSelection: CompanionGenerationResult['researchUseSelection'];
 
     if (call.name === 'read_roadmaps') {
       if (Object.keys(raw).length !== 1 || !Object.hasOwn(raw, 'calls')) {
@@ -366,14 +374,27 @@ export class AiCompanionProvider {
       answer = { blocks: [{ text: parsedArgs.data.message, evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' };
     } else if (call.name === 'answer_learning') {
       actionDecision = { kind: 'CHAT' };
+      const proposedSelection = safeInput.researchContext?.length
+        ? researchUseSelectionV1Schema.safeParse(raw.researchUseSelection)
+        : { success: false as const };
+      if (proposedSelection.success) researchUseSelection = proposedSelection.data;
       const hasGroundedBlock = Array.isArray(raw.blocks) && raw.blocks.some((block) => asRecord(block) && block.evidence === 'GROUNDED');
       const validPassageRefs = new Set(safeInput.passages.map((p) => p.refId));
       const canGround = hasGroundedBlock && safeInput.passages.length > 0;
       const rawBlocks = Array.isArray(raw.blocks) ? raw.blocks.filter(asRecord) : [];
       const rawGroundedBlocks = rawBlocks.filter((block): block is Record<string, unknown> => block.evidence === 'GROUNDED');
       const claimsGrounding = raw.groundingStatus === 'GROUNDED' || rawGroundedBlocks.length > 0;
+      const researchFindingIds = new Set(safeInput.researchContext?.flatMap((item) => item.findings.map((finding) => finding.findingId)) ?? []);
+      const leakedResearchFindingIds = !canGround && rawGroundedBlocks.length > 0 && rawGroundedBlocks.every((block) =>
+        Array.isArray(block.citationRefs) && block.citationRefs.length > 0
+          && block.citationRefs.every((ref: unknown) => typeof ref === 'string' && researchFindingIds.has(ref)));
+      const researchContextGrounding = !canGround && proposedSelection.success
+        && Boolean(safeInput.researchContext?.some((item) =>
+          item.childTaskId === proposedSelection.data.childTaskId && item.resultHash === proposedSelection.data.resultHash))
+        && rawGroundedBlocks.length > 0
+        && rawGroundedBlocks.every((block) => Array.isArray(block.citationRefs) && block.citationRefs.length === 0);
       if (claimsGrounding && (raw.groundingStatus !== 'GROUNDED' || rawGroundedBlocks.length === 0 || !canGround
-        || rawGroundedBlocks.some((block) => !Array.isArray(block.citationRefs)
+        && !leakedResearchFindingIds && !researchContextGrounding || canGround && rawGroundedBlocks.some((block) => !Array.isArray(block.citationRefs)
           || !block.citationRefs.some((ref: unknown) => typeof ref === 'string' && validPassageRefs.has(ref))))) {
         throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
       }
@@ -386,7 +407,9 @@ export class AiCompanionProvider {
               ? 'GROUNDED'
               : 'GENERAL';
 
-      const cleaned = cleanCompanionAnswerText(raw) as Record<string, unknown>;
+      const answerArgs = { ...raw };
+      delete answerArgs.researchUseSelection;
+      const cleaned = cleanCompanionAnswerText(answerArgs) as Record<string, unknown>;
       const normalizedBlocks = Array.isArray(cleaned.blocks)
         ? cleaned.blocks.map((block) => {
             if (!asRecord(block)) return block;
@@ -421,7 +444,9 @@ export class AiCompanionProvider {
     } else {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
     }
-    return companionGenerationResultSchema.parse({ answer, actionDecision, ...(result.truncated === true ? { truncated: true } : {}), usage,
+    return companionGenerationResultSchema.parse({ answer, actionDecision,
+      ...(researchUseSelection ? { researchUseSelection } : {}),
+      ...(result.truncated === true ? { truncated: true } : {}), usage,
       dispatch: { provider: context.provider ?? 'gemini', model: typeof result.model === 'string' ? result.model
         : context.provider === 'openrouter' ? '' : profile.model ?? 'gemini', state: 'SENT' } });
   }
@@ -500,7 +525,10 @@ export class AiCompanionProvider {
       ...(routingRequirements ? { routingRequirements } : {}),
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
-      options: { maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens) },
+      options: {
+        maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
+        ...(context.preferredModel ? { preferredModel: context.preferredModel } : {}),
+      },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;

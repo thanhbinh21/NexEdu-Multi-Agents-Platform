@@ -1,6 +1,12 @@
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { AI_BACKGROUND_MAX_ENVELOPE_BYTES, aiBackgroundJobSchema, parseAiBackgroundJobEnvelope,
-  type AiBackgroundJob, type AiBackgroundJobEnvelope } from '@lms/types';
+import {
+  AI_BACKGROUND_MAX_ENVELOPE_BYTES,
+  aiBackgroundJobSchema,
+  parseAiBackgroundJobEnvelope,
+  type AiBackgroundJob,
+  type AiBackgroundJobEnvelope,
+  type AiBackgroundJobV3,
+} from '@lms/types';
 import { createAiBackgroundConsumer } from '@lms/kafka-client';
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/index.js';
@@ -20,6 +26,10 @@ import { inferenceFallbackV1Schema, type InferenceFallbackV1 } from '../../infra
 import type { QualificationCaseSummary } from '../../qualification/corpus.js';
 import { developmentSession } from '../../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../../qualification/browser-live-session.js';
+import { RESEARCH_ACTIVE_STATUSES, type ResearchLease, type ResearchTaskService } from '../../learning-research/research-task.service.js';
+import type { ResearchRunnerService } from '../../learning-research/research-runner.service.js';
+import type { ResearchHandoffService } from '../../learning-research/research-handoff.service.js';
+import { lockResearchTaskForUpdate, reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
 
 type WorkerSource = { topic: string; partition: number; offset: string; heartbeat?: () => Promise<void>; traceId?: string };
 const EXECUTION_RETRY_MS = 30_000;
@@ -54,7 +64,10 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     private readonly recovery?: Pick<BackgroundJobRecoveryService, 'afterRun'>,
     private readonly role: AiProcessRole = resolveAiProcessRole(),
     private readonly consumerFactory: typeof createAiBackgroundConsumer = createAiBackgroundConsumer,
-    private readonly qualificationRuntime?: AiQualificationRuntimeConfig) {}
+    private readonly qualificationRuntime?: AiQualificationRuntimeConfig,
+    private readonly researchTasks?: ResearchTaskService,
+    private readonly researchRunner?: ResearchRunnerService,
+    private readonly researchHandoff?: ResearchHandoffService) {}
 
   async onModuleInit(): Promise<void> {
     if (!canConsumeAiJobs(this.role)) return;
@@ -143,16 +156,484 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       return this.quarantine(encoded, source, 'BACKGROUND_STATE_INVALID', envelope.trace_id);
     }
     const devSession = developmentSession();
+    if (job.schemaVersion === 3) {
+      if (browser || devSession) {
+        const rTask = await this.prisma.researchTask.findUnique({ where: { id: job.targetId }, select: { ownerId: true, acceptedAt: true } });
+        if (!rTask) return 'ACK';
+        if (browser && (rTask.acceptedAt.getTime() < browser.startsAt || !browser.allows(rTask.ownerId, undefined, 'COMPANION'))) return 'ACK';
+        if (devSession && (rTask.acceptedAt.getTime() < devSession.startsAt || !devSession.allows(rTask.ownerId, undefined, 'COMPANION'))) return 'ACK';
+      }
+      return this.executeResearchJob(job, row, source.heartbeat);
+    }
     if (browser || devSession) {
+      const lane = job.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION';
       const target = job.kind === 'RUN_OPERATOR'
         ? await this.prisma.learningOperatorTask.findUnique({ where: { id: job.targetId }, select: { ownerId: true, acceptedAt: true } })
         : await this.prisma.learningCompanionTurn.findUnique({ where: { id: job.targetId }, select: { ownerId: true, acceptedAt: true } });
       if (!target) return 'ACK';
-      if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId))) return 'ACK';
+      if (browser && (target.acceptedAt.getTime() < browser.startsAt || !browser.allows(target.ownerId, undefined, lane))) return 'ACK';
       if (devSession && (target.acceptedAt.getTime() < devSession.startsAt
-        || !devSession.allows(target.ownerId, undefined, job.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION'))) return 'ACK';
+        || !devSession.allows(target.ownerId, undefined, lane))) return 'ACK';
     }
     return this.executeCurrentJob(job, row, source.heartbeat);
+  }
+
+  private async executeResearchJob(
+    job: AiBackgroundJobV3,
+    row: { deliveryRevision: number; deliveryState: string | null; nextAttemptAt: Date; executionAttempts?: number },
+    heartbeat?: WorkerSource['heartbeat'],
+  ): Promise<'ACK'> {
+    if (row.deliveryState === 'RETRY_WAIT' && row.nextAttemptAt > new Date()) return 'ACK';
+    if (job.kind === 'JOIN_RESEARCH') {
+      if (!this.researchHandoff) {
+        throw new Error('RESEARCH_HANDOFF_UNAVAILABLE');
+      }
+      const disposition = await this.researchHandoff.joinResearch(job);
+      if (disposition === 'JOINED' || disposition === 'REJECTED') {
+        if (!await this.completeResearchJoin(job, disposition)) {
+          throw new Error('RESEARCH_JOIN_FINALIZE_FAILED');
+        }
+        return 'ACK';
+      }
+      if (disposition === 'HOLD_GENERATION') {
+        await this.prisma.aiAgentJobOutbox.updateMany({
+          where: {
+            id: job.jobId,
+            schemaVersion: 3,
+            status: 'V3',
+            deliveryRevision: job.deliveryRevision,
+            deliveryState: { in: ['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'] },
+          },
+          data: {
+            deliveryState: 'RETRY_WAIT',
+            nextAttemptAt: new Date(job.expiresAt),
+            claimToken: null,
+            lockedUntil: null,
+            boundLeaseToken: null,
+            boundWriterGeneration: null,
+            lastErrorCode: 'GENERATION_RECOVERY_REQUIRED',
+          },
+        });
+        return 'ACK';
+      }
+      await this.deferResearchUnclaimed(job, 'HANDOFF_TRANSIENT_CONFLICT');
+      return 'ACK';
+    }
+
+    if (!this.researchTasks || !this.researchRunner) {
+      throw new Error('RESEARCH_RUNNER_UNAVAILABLE');
+    }
+    if (row.deliveryState === 'CLAIMED' && await this.hasLiveResearchBinding(job)) {
+      return 'ACK';
+    }
+
+    const claim = await this.researchTasks.claim(job.targetId, job);
+    if (claim.kind === 'BUSY_LEASE') {
+      if (await this.hasLiveResearchBinding(job)) return 'ACK';
+      await this.deferResearchUnclaimed(job, 'CLAIM_NOT_AVAILABLE');
+      return 'ACK';
+    }
+    if (claim.kind === 'STALE_TERMINAL') {
+      await this.prisma.aiAgentJobOutbox.updateMany({
+        where: {
+          id: job.jobId,
+          schemaVersion: 3,
+          status: 'V3',
+          deliveryRevision: job.deliveryRevision,
+          deliveryState: { in: ['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'] },
+        },
+        data: {
+          deliveryState: 'COMPLETE',
+          claimToken: null,
+          lockedUntil: null,
+          boundLeaseToken: null,
+          boundWriterGeneration: null,
+          lastErrorCode: claim.reason,
+        },
+      });
+      return 'ACK';
+    }
+    if (claim.kind === 'RECOVERY_REQUIRED') {
+      const nextAttemptAt = claim.reason === 'AUTHORITY_PAUSED'
+        ? new Date(Date.now() + EXECUTION_RETRY_MS)
+        : new Date(job.expiresAt);
+      await this.prisma.aiAgentJobOutbox.updateMany({
+        where: {
+          id: job.jobId,
+          schemaVersion: 3,
+          status: 'V3',
+          deliveryRevision: job.deliveryRevision,
+          deliveryState: { in: ['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'] },
+        },
+        data: {
+          deliveryState: 'RETRY_WAIT',
+          nextAttemptAt,
+          claimToken: null,
+          lockedUntil: null,
+          boundLeaseToken: null,
+          boundWriterGeneration: null,
+          lastErrorCode: claim.reason,
+        },
+      });
+      return 'ACK';
+    }
+
+    const lease = claim.lease;
+    const permit: BackgroundWorkerPermit = {
+      ownerId: lease.ownerId,
+      targetId: job.targetId,
+      leaseToken: lease.leaseToken,
+      writerGeneration: lease.writerGeneration,
+    };
+    const leaseMs = this.researchTasks.leaseMs;
+    const maxSlots = Math.min(
+      browserLiveSession() ? 1 : 2,
+      this.tasks?.policy?.maxSlots ?? 2,
+      this.companion?.config?.maxSlots ?? 2,
+    );
+    let reserved = false;
+    try {
+      reserved = await this.permits.reserve(permit, maxSlots, leaseMs, 'RESEARCH');
+    } catch {
+      await this.permits.release(permit, 'RESEARCH').catch(() => undefined);
+      if (!await this.deferResearchClaim(lease, job, 'WORKER_PERMIT_UNAVAILABLE')) {
+        throw new Error('RESEARCH_CLAIM_DEFER_FAILED');
+      }
+      return 'ACK';
+    }
+    if (!reserved) {
+      if (!await this.deferResearchClaim(lease, job, 'WORKER_CAPACITY_BUSY')) {
+        throw new Error('RESEARCH_CLAIM_DEFER_FAILED');
+      }
+      return 'ACK';
+    }
+
+    const controller = new AbortController();
+    const finishRenewal = this.renewResearchLease(lease, permit, leaseMs, heartbeat, controller);
+    const deadlineMs = Math.max(0, lease.deadlineAt.getTime() - Date.now());
+    const deadlineTimer = setTimeout(() => {
+      controller.abort(new Error('RESEARCH_DEADLINE_EXPIRED'));
+    }, deadlineMs);
+    deadlineTimer.unref();
+
+    let disposition: 'COMPLETED' | 'FENCED' | 'EXPIRED' | 'UNCERTAIN' | undefined;
+    let threw = false;
+    try {
+      disposition = await this.researchRunner.runClaimed(lease, controller.signal);
+    } catch {
+      threw = true;
+    } finally {
+      clearTimeout(deadlineTimer);
+      await finishRenewal();
+      await this.researchTasks.releaseLease(lease).catch(() => undefined);
+      await this.permits.release(permit, 'RESEARCH').catch(() => undefined);
+    }
+
+    if (!threw && disposition === 'COMPLETED') {
+      const completed = await this.completeResearchClaim(job, lease);
+      if (completed) return 'ACK';
+    }
+    await this.recoverResearchAfterRun(job, lease);
+    return 'ACK';
+  }
+
+  private renewResearchLease(
+    lease: ResearchLease,
+    permit: BackgroundWorkerPermit,
+    leaseMs: number,
+    heartbeat: WorkerSource['heartbeat'],
+    controller: AbortController,
+  ): () => Promise<void> {
+    let renewal: Promise<void> | undefined;
+    const timer = setInterval(() => {
+      if (renewal || controller.signal.aborted) return;
+      renewal = (async () => {
+        const permitValidUntil = Date.now() + leaseMs;
+        if (!await this.permits.renew(permit, leaseMs, 'RESEARCH')
+          || !await this.researchTasks?.renewLease(lease, permitValidUntil)) {
+          throw new Error('RESEARCH_LEASE_RENEWAL_FAILED');
+        }
+        await heartbeat?.();
+      })()
+        .catch(() => controller.abort(new Error('RESEARCH_LEASE_RENEWAL_FAILED')))
+        .finally(() => { renewal = undefined; });
+    }, Math.max(1, Math.min(5_000, Math.floor(leaseMs / 3))));
+    timer.unref();
+    return async () => {
+      clearInterval(timer);
+      await renewal;
+    };
+  }
+
+  private async hasLiveResearchBinding(job: AiBackgroundJobV3): Promise<boolean> {
+    const row = await this.prisma.aiAgentJobOutbox.findUnique({ where: { id: job.jobId } });
+    if (
+      !row ||
+      row.schemaVersion !== 3 ||
+      row.deliveryState !== 'CLAIMED' ||
+      row.boundLeaseToken === null ||
+      row.boundWriterGeneration !== job.writerGeneration ||
+      !backgroundJobRefsMatch(row, job)
+    ) {
+      return false;
+    }
+    const [authority, task] = await Promise.all([
+      this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } }),
+      this.prisma.researchTask.findUnique({
+        where: { id: job.targetId },
+        select: {
+          status: true,
+          backgroundRevision: true,
+          writerGeneration: true,
+          workflowEpoch: true,
+          leaseToken: true,
+          leaseUntil: true,
+          deadlineAt: true,
+        },
+      }),
+    ]);
+    const now = new Date();
+    return Boolean(
+      authority?.state === 'ACTIVE' &&
+      authority.generation === job.writerGeneration &&
+      task &&
+      task.writerGeneration === job.writerGeneration &&
+      task.backgroundRevision === job.targetRevision &&
+      task.workflowEpoch === job.workflowEpoch &&
+      task.leaseToken === row.boundLeaseToken &&
+      task.leaseUntil &&
+      task.leaseUntil > now &&
+      task.deadlineAt > now &&
+      Date.parse(job.expiresAt) > now.getTime() &&
+      RESEARCH_ACTIVE_STATUSES.includes(task.status as (typeof RESEARCH_ACTIVE_STATUSES)[number]),
+    );
+  }
+
+  private async deferResearchClaim(lease: ResearchLease, job: AiBackgroundJobV3, reason: string): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockResearchTaskForUpdate(tx, lease.taskId);
+      const row = await lockBackgroundJob(tx, job);
+      if (!row) return false;
+      if (row.deliveryState === 'COMPLETE' || row.deliveryState === 'DEAD_LETTER') return true;
+      if (row.deliveryState !== 'CLAIMED' || row.boundLeaseToken !== lease.leaseToken
+        || row.boundWriterGeneration !== lease.writerGeneration) return false;
+      const released = await tx.researchTask.updateMany({
+        where: {
+          id: lease.taskId,
+          ownerId: lease.ownerId,
+          writerGeneration: lease.writerGeneration,
+          backgroundRevision: job.targetRevision,
+          leaseToken: lease.leaseToken,
+          workflowEpoch: lease.workflowEpoch,
+          status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+        },
+        data: { leaseUntil: null, workerSlot: null },
+      });
+      if (released.count !== 1) return false;
+      const deferred = await tx.aiAgentJobOutbox.updateMany({
+        where: {
+          id: row.id,
+          schemaVersion: 3,
+          status: 'V3',
+          deliveryRevision: job.deliveryRevision,
+          deliveryState: 'CLAIMED',
+          boundLeaseToken: lease.leaseToken,
+          boundWriterGeneration: lease.writerGeneration,
+        },
+        data: {
+          deliveryState: 'RETRY_WAIT',
+          nextAttemptAt: new Date(Date.now() + 5_000),
+          claimToken: null,
+          lockedUntil: null,
+          boundLeaseToken: null,
+          boundWriterGeneration: null,
+          lastErrorCode: reason,
+        },
+      });
+      if (deferred.count !== 1) throw new Error('RESEARCH_CLAIM_DEFER_CAS_MISSED');
+      return true;
+    });
+  }
+
+  private async completeResearchJoin(job: AiBackgroundJobV3, disposition: 'JOINED' | 'REJECTED'): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockResearchTaskForUpdate(tx, job.targetId);
+      const row = await lockBackgroundJob(tx, job);
+      if (!row) return false;
+      if (row.deliveryState === 'COMPLETE' || row.deliveryState === 'DEAD_LETTER') return true;
+      if (!['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'].includes(row.deliveryState ?? '')
+        || row.boundLeaseToken !== null || row.boundWriterGeneration !== null) return false;
+
+      const task = await tx.researchTask.findUnique({
+        where: { id: job.targetId },
+        select: { revision: true, status: true, writerGeneration: true, workflowEpoch: true,
+          handoffStatus: true, handoff: true, resultHash: true },
+      });
+      const superseded = !task || task.writerGeneration !== job.writerGeneration
+        || task.workflowEpoch !== job.workflowEpoch || task.revision !== job.targetRevision;
+      if (!superseded) {
+        if (task.handoffStatus !== disposition) return false;
+        if (disposition === 'JOINED') {
+          if (task.status !== 'COMPLETED' && task.status !== 'PARTIAL') return false;
+          const handoff = task.handoff && typeof task.handoff === 'object' && !Array.isArray(task.handoff)
+            ? task.handoff as Record<string, unknown>
+            : undefined;
+          if (handoff?.childTaskId !== job.targetId || handoff.sourceRevision !== job.targetRevision
+            || handoff.workflowEpoch !== job.workflowEpoch || typeof handoff.resultHash !== 'string'
+            || handoff.resultHash !== task.resultHash) return false;
+        }
+      } else if (!task && disposition !== 'REJECTED') {
+        return false;
+      }
+
+      const finalized = await tx.aiAgentJobOutbox.updateMany({
+        where: {
+          id: row.id,
+          schemaVersion: 3,
+          status: 'V3',
+          deliveryRevision: job.deliveryRevision,
+          deliveryState: row.deliveryState,
+          boundLeaseToken: row.boundLeaseToken,
+          boundWriterGeneration: row.boundWriterGeneration,
+        },
+        data: {
+          deliveryState: 'COMPLETE',
+          claimToken: null,
+          lockedUntil: null,
+          boundLeaseToken: null,
+          boundWriterGeneration: null,
+          lastErrorCode: !task ? 'TARGET_MISSING' : superseded ? 'TARGET_SUPERSEDED'
+            : disposition === 'REJECTED' ? 'HANDOFF_REJECTED' : null,
+        },
+      });
+      return finalized.count === 1;
+    });
+  }
+
+  private async deferResearchUnclaimed(job: AiBackgroundJobV3, reason: string): Promise<void> {
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await lockResearchTaskForUpdate(tx, job.targetId);
+      const row = await lockBackgroundJob(tx, job);
+      if (!row || row.deliveryState === 'COMPLETE' || row.deliveryState === 'DEAD_LETTER') return;
+      const attempts = (row.executionAttempts ?? 0) + 1;
+      const exhausted = attempts >= 3;
+      if (exhausted) {
+        if (job.kind === 'JOIN_RESEARCH') {
+          await tx.researchTask.updateMany({
+            where: {
+              id: job.targetId,
+              handoffStatus: 'PENDING',
+              workflowEpoch: job.workflowEpoch,
+            },
+            data: { handoffStatus: 'REJECTED', handoffRevision: { increment: 1 } },
+          });
+        } else {
+          await tx.researchTask.updateMany({
+            where: {
+              id: job.targetId,
+              workflowEpoch: job.workflowEpoch,
+              backgroundRevision: job.targetRevision,
+              status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+              OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+            },
+            data: {
+              status: 'PARTIAL',
+              phase: 'TERMINAL',
+              reason: 'WORKER_ATTEMPTS_EXHAUSTED',
+              revision: { increment: 1 },
+              workflowEpoch: { increment: 1 },
+              leaseUntil: null,
+              workerSlot: null,
+              handoffStatus: 'REJECTED',
+            },
+          });
+        }
+      }
+      await tx.aiAgentJobOutbox.update({
+        where: { id: row.id },
+        data: {
+          deliveryState: exhausted ? 'DEAD_LETTER' : 'RETRY_WAIT',
+          ...(!exhausted ? { deliveryRevision: { increment: 1 } } : {}),
+          executionAttempts: attempts,
+          nextAttemptAt: exhausted ? now : new Date(now.getTime() + EXECUTION_RETRY_MS),
+          claimToken: null,
+          lockedUntil: null,
+          boundLeaseToken: null,
+          boundWriterGeneration: null,
+          lastErrorCode: exhausted ? 'EXECUTION_ATTEMPTS_EXHAUSTED' : reason,
+        },
+      });
+    });
+  }
+
+  private async completeResearchClaim(job: AiBackgroundJobV3, lease: ResearchLease): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockResearchTaskForUpdate(tx, job.targetId);
+      const row = await lockBackgroundJob(tx, job);
+      if (
+        !row ||
+        row.deliveryState !== 'CLAIMED' ||
+        row.boundLeaseToken !== lease.leaseToken ||
+        row.boundWriterGeneration !== lease.writerGeneration
+      ) {
+        return false;
+      }
+      const [authority, task] = await Promise.all([
+        tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } }),
+        tx.researchTask.findUnique({
+          where: { id: job.targetId },
+          select: {
+            status: true,
+            writerGeneration: true,
+            backgroundRevision: true,
+            workflowEpoch: true,
+            leaseToken: true,
+            leaseUntil: true,
+            ownerId: true,
+            reason: true,
+          },
+        }),
+      ]);
+      if (
+        authority?.state !== 'ACTIVE' ||
+        authority.generation !== job.writerGeneration ||
+        !task ||
+        task.ownerId !== lease.ownerId ||
+        task.writerGeneration !== job.writerGeneration ||
+        task.backgroundRevision !== job.targetRevision ||
+        task.workflowEpoch !== job.workflowEpoch ||
+        task.leaseToken !== lease.leaseToken ||
+        task.leaseUntil !== null ||
+        !['COMPLETED', 'PARTIAL'].includes(task.status)
+      ) {
+        return false;
+      }
+      await tx.aiAgentJobOutbox.update({
+        where: { id: row.id },
+        data: {
+          deliveryState: 'COMPLETE',
+          claimToken: null,
+          lockedUntil: null,
+          boundLeaseToken: null,
+          boundWriterGeneration: null,
+          lastErrorCode: null,
+        },
+      });
+      return true;
+    });
+  }
+
+  private async recoverResearchAfterRun(job: AiBackgroundJobV3, lease: ResearchLease): Promise<void> {
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await reconcileResearchRunOutbox(tx, {
+        job,
+        now,
+        mode: 'AFTER_RUN',
+        expectedLeaseToken: lease.leaseToken,
+      });
+    });
   }
 
   /** Internal staged runner entry with the same claim and execution path as the standard consumer. */
