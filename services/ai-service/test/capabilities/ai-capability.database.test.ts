@@ -8,6 +8,7 @@ import { GeminiProviderError } from '../../src/infrastructure/llm/gemini-transpo
 import { PrismaService } from '../../src/infrastructure/prisma/prisma.service.js';
 import { createInitialLangGraphJournal, deriveResearchCapabilityRequestIdV2 } from '../../src/learning-research/research-task.service.js';
 import { parseResearchDemoGrant } from '../../src/qualification/browser-live-session.js';
+import { parseResearchStudyGrant, isAllowRecordActiveForGrant } from '../../src/qualification/research-study-grant.js';
 import { resolveDevelopmentTarget, verifyDevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 
 describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability request persistence in the owner database', () => {
@@ -385,5 +386,120 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       providerFailure: { phase: 'COUNT_TOKENS', category: 'TRANSIENT_SERVER_ERROR', providerStatus: 503 } });
     expect(transport.countTokens).toHaveBeenCalledOnce();
     expect(transport.generate).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('meters TECH_DECISION_SSRC across 2 tasks, enforces per-case/aggregate caps, retains UNKNOWN, and blocks after stop/revocation across restart', async () => {
+    const target = resolveDevelopmentTarget('ai');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL_AI).toBe(target.connectionString);
+    const actorId = `study-db-actor-${randomUUID()}`;
+    const conv1 = randomUUID(), conv2 = randomUUID(), req1 = randomUUID(), req2 = randomUUID();
+    const deadlineAt = new Date(Date.now() + 120_000);
+    const route = { projectId: 'study-db-proj', model: 'gemini-3.5-flash-lite' as const, profileVersion: 'fixture-v1', termsVersion: 'fixture-v1' };
+    const cases = [
+      {
+        caseId: 'db-case-1', familyId: 'db-fam-1', variant: 'NATIVE' as const, cohort: 'CONTROLLED' as const,
+        researchRequestId: req1, conversationId: conv1, researchInputHash: 'a'.repeat(64),
+        asOf: new Date().toISOString(), sourcePolicyVersion: 'publisher-index-v1' as const,
+        options: [{ optionId: 'o1', label: 'O1' }, { optionId: 'o2', label: 'O2' }],
+        criteria: [{ criterionId: 'c1', statement: 'S1', inputAnchor: 'A1', role: 'MANDATORY' as const }],
+      },
+      {
+        caseId: 'db-case-2', familyId: 'db-fam-1', variant: 'ASSESS' as const, cohort: 'CONTROLLED' as const,
+        researchRequestId: req2, conversationId: conv2, researchInputHash: 'b'.repeat(64),
+        asOf: new Date().toISOString(), sourcePolicyVersion: 'publisher-index-v1' as const,
+        options: [{ optionId: 'o1', label: 'O1' }, { optionId: 'o2', label: 'O2' }],
+        criteria: [{ criterionId: 'c1', statement: 'S1', inputAnchor: 'A1', role: 'MANDATORY' as const }],
+      },
+    ];
+    const grant = parseResearchStudyGrant(JSON.stringify({
+      grantId: randomUUID(), kind: 'TECH_DECISION_SSRC', approvalRef: 'PO-DB-STUDY-TEST',
+      freeTierEvidence: { ref: 'free', projectId: route.projectId, checkedAt: new Date(Date.now() - 2_000).toISOString(), billingDisabled: true },
+      actorId, startsAt: new Date(Date.now() - 1_000).toISOString(), expiresAt: deadlineAt.toISOString(),
+      sourcePolicyVersion: 'publisher-index-v1', mode: 'TECH_DECISION', phaseAllowlist: ['PLAN', 'DECIDE', 'SYNTH'],
+      route, concurrency: 1, maxUsdMicros: 0,
+      capture: {
+        rightsRef: 'DB-FIXTURE-CAPTURE-RIGHTS',
+        expiresAt: deadlineAt.toISOString(),
+        sources: [{ publisherKey: 'postgresql-docs', rightsRef: 'POSTGRESQL_DOC_LICENSE' }],
+      },
+      perCaseCaps: { calls: 4, inputTokens: 100, outputTokens: 100 },
+      aggregateCaps: { calls: 4, inputTokens: 10, outputTokens: 10 },
+      cases,
+    }));
+    const rollback = new Error('ROLLBACK_STUDY_LEDGER_PROBE');
+    await expect(prisma!.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+      const lifetime = { payloadExpiresAt: deadlineAt, metadataExpiresAt: deadlineAt };
+      const versions = { profileVersion: route.profileVersion, termsVersion: route.termsVersion };
+      await tx.learningCompanionConversation.create({ data: { id: conv1, ownerId: actorId, requestId: randomUUID(), requestHash: 'a'.repeat(64), ...versions, ...lifetime } });
+      await tx.learningCompanionConversation.create({ data: { id: conv2, ownerId: actorId, requestId: randomUUID(), requestHash: 'b'.repeat(64), ...versions, ...lifetime } });
+      const t1 = await tx.researchTask.create({ data: { ownerId: actorId, conversationId: conv1, requestId: req1, requestHash: 'a'.repeat(64), ...versions, policyVersion: 'fixture-v1', sourcePolicyVersion: 'publisher-index-v1', deadlineAt, workingExpiresAt: deadlineAt, metadataExpiresAt: deadlineAt } });
+      const t2 = await tx.researchTask.create({ data: { ownerId: actorId, conversationId: conv2, requestId: req2, requestHash: 'b'.repeat(64), ...versions, policyVersion: 'fixture-v1', sourcePolicyVersion: 'publisher-index-v1', deadlineAt, workingExpiresAt: deadlineAt, metadataExpiresAt: deadlineAt } });
+
+      const r1 = await tx.aiProviderRequest.create({ data: {
+        callerService: 'ai-service', requestId: randomUUID(), inputHash: 'c'.repeat(64), purpose: 'research-text', capability: 'research-text', status: 'SETTLED',
+        ownerResourceRef: `RESEARCH_TASK:${createHash('sha256').update(t1.id).digest('hex')}:1`,
+        provider: 'gemini', profileVersion: 'fixture-v1', policyVersion: 'fixture-v1', deadlineAt,
+        routingSnapshot: { researchStudyGrantHash: grant.grantHash, researchStudyCaseId: 'db-case-1' },
+      } });
+      const r2 = await tx.aiProviderRequest.create({ data: {
+        callerService: 'ai-service', requestId: randomUUID(), inputHash: 'd'.repeat(64), purpose: 'research-text', capability: 'research-text', status: 'RUNNING',
+        ownerResourceRef: `RESEARCH_TASK:${createHash('sha256').update(t2.id).digest('hex')}:1`,
+        provider: 'gemini', profileVersion: 'fixture-v1', policyVersion: 'fixture-v1', deadlineAt,
+        routingSnapshot: { researchStudyGrantHash: grant.grantHash, researchStudyCaseId: 'db-case-2' },
+      } });
+      const a1 = await tx.aiProviderAttempt.create({ data: { requestRowId: r1.id, attemptNumber: 1, attemptId: randomUUID(), phase: 'GENERATE', dispatchState: 'SETTLED', policyVersion: 'fixture-v1', deadlineAt, reservedInputTokens: 5, reservedOutputTokens: 3 } });
+      const a2Count = await tx.aiProviderAttempt.create({ data: { requestRowId: r2.id, attemptNumber: 1, attemptId: randomUUID(), phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', policyVersion: 'fixture-v1', deadlineAt } });
+      const a2Gen = await tx.aiProviderAttempt.create({ data: { requestRowId: r2.id, attemptNumber: 2, attemptId: randomUUID(), phase: 'GENERATE', dispatchState: 'RESERVED', policyVersion: 'fixture-v1', deadlineAt, reservedInputTokens: 5, reservedOutputTokens: 3 } });
+
+      const gate = () => {
+        const freshProcess = new AiCapabilityService({} as never, {} as never, {} as never, {} as never);
+        return (freshProcess as any).assertStudyDispatchBudget(tx, grant, grant.grantHash, cases[1]!, r2, a2Gen.id, { kind: 'RESEARCH_TASK', id: t2.id, revision: 1 }, 3);
+      };
+      await gate();
+      await tx.aiProviderAttempt.update({ where: { id: a2Gen.id }, data: { reservedInputTokens: 6 } });
+      await expect(gate()).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      await tx.aiProviderAttempt.update({ where: { id: a2Gen.id }, data: { reservedInputTokens: 5 } });
+      await tx.aiProviderAttempt.update({ where: { id: a1.id }, data: { dispatchState: 'UNKNOWN' } });
+      await expect(gate()).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      expect(await tx.aiProviderAttempt.findUniqueOrThrow({ where: { id: a1.id } })).toMatchObject({ dispatchState: 'UNKNOWN', reservedInputTokens: 5, reservedOutputTokens: 3 });
+      await tx.aiProviderAttempt.update({ where: { id: a1.id }, data: { dispatchState: 'SETTLED' } });
+      await tx.aiProviderRequest.update({ where: { id: r1.id }, data: { status: 'FAILED' } });
+      await expect(gate()).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+      expect(a2Count.phase).toBe('COUNT_TOKENS');
+      expect(isAllowRecordActiveForGrant(grant, { approvalRef: grant.definition.approvalRef, manifestHash: grant.grantHash, expiresAt: grant.definition.expiresAt, revokedAt: new Date().toISOString() }, Date.now())).toBe(false);
+      throw rollback;
+    }, { timeout: 35_000 })).rejects.toBe(rollback);
+  }, 40_000);
+
+  it('serializes concurrent study budget checks via PostgreSQL pg_advisory_xact_lock on grantHash', async () => {
+    const target = resolveDevelopmentTarget('ai');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL_AI).toBe(target.connectionString);
+    const grantHash = createHash('sha256').update(`lock-${randomUUID()}`).digest('hex');
+    let acquiredFirst!: () => void;
+    const firstReady = new Promise<void>(resolve => { acquiredFirst = resolve; });
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>(resolve => { releaseFirst = resolve; });
+    let secondEntered = false;
+
+    const tx1 = prisma!.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${grantHash}))`;
+      acquiredFirst();
+      await firstHeld;
+    }, { timeout: 15_000 });
+
+    await firstReady;
+    const tx2 = prisma!.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${grantHash}))`;
+      secondEntered = true;
+    }, { timeout: 15_000 });
+
+    await new Promise(resolve => setTimeout(resolve, 250));
+    expect(secondEntered).toBe(false);
+    releaseFirst();
+    await Promise.all([tx1, tx2]);
+    expect(secondEntered).toBe(true);
   }, 30_000);
 });

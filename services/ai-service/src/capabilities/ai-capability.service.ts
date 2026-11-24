@@ -4,7 +4,7 @@ import { z } from 'zod';
 import {
   AI_REQUEST_MAX_BYTES, aiCapabilityRequestSchema, aiCapabilitySchema, aiRequestReasonSchema, aiRequestViewSchema,
   companionGenerationInputSchema, companionReadDecisionInputV1Schema,
-  backupConsentProfileSchema, RESEARCH_GRAPH_BOUNDS, researchBackupClaimSchema, researchEvidenceV1Schema, researchExecutionJournalV1Schema,
+  backupConsentProfileSchema, RESEARCH_GRAPH_BOUNDS, researchBackupClaimSchema, researchEvidenceV1Schema, researchExecutionJournalV1Schema, researchResultV1Schema,
   type AiCapability, type AiCapabilityRequest, type AiRequestReason, type AiRequestView,
   type BackupConsentProfile,
 } from '@lms/types';
@@ -14,7 +14,8 @@ import { Prisma as PrismaRuntime } from '../generated/prisma/index.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AI_POLICY, capabilityScope, deriveAgentRoutingRequirements, loadAgentRoutingQualification, resolveAgentRouting, type GeminiModel, type ProviderProfile } from '../agent-core/policies/ai-policy.js';
-import { AiProviderInputError, AiProviderRegistry, sanitizeCapabilityProfile, type ExtractedProviderResult, type PreparedProviderRequest } from '../infrastructure/llm/provider-registry.js';
+import { AiProviderInputError, AiProviderRegistry, readGeminiUsage, sanitizeCapabilityProfile,
+  type ExtractedProviderResult, type PreparedProviderRequest, type ProviderUsage } from '../infrastructure/llm/provider-registry.js';
 import { geminiQuotaPoolKey, geminiQuotaWindow, GeminiQuotaStoreUnavailableError, RedisGeminiQuotaStore,
   type GeminiQuotaCapacityResult, type GeminiQuotaRecovery } from '../infrastructure/llm/gemini-quota.store.js';
 import { GeminiProviderError, GeminiProviderTransport, type GeminiErrorCategory } from '../infrastructure/llm/gemini-transport.js';
@@ -27,6 +28,15 @@ import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../
 import { developmentSession, reconcileDevelopmentSession } from '../agent-core/policies/development-session.js';
 import { allowsDemoDispatch, browserLiveSession, recordBrowserLiveBinding, researchDemoGrant, withinDemoBudget,
   type ResearchDemoGrant } from '../qualification/browser-live-session.js';
+import {
+  isAllowRecordActiveForGrant, readResearchStudyAllowRecord, researchStudyGrant,
+  researchStudyLogicalInputHash, type ResearchStudyGrant,
+} from '../qualification/research-study-grant.js';
+import type { ResearchStudyCase } from '../qualification/research-study.js';
+import {
+  canonicalHash, checkResearchStudyCaptureSink, computeCaptureReplayable, resolveAuthorizedCaptureDir,
+  studyCaptureAllowsSnapshots, studyCaptureAllowsSources, writeResearchStudyCapture,
+} from '../qualification/research-study-capture.js';
 import { isResearchEvidenceProviderExportable, isExtendedPublishersEnabled, matchApprovedPublisherUrl,
   PUBLISHER_INDEX_POLICY_VERSION } from '../learning-research/publisher-manifest.js';
 import { resolveAiProcessRole } from '../process-role.js';
@@ -728,11 +738,11 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (error instanceof AiCapabilityError && [429, 503].includes(error.statusCode)) browser?.stop();
       throw error;
     });
-    const { request, payloadHash, authority, profile, providerRequest, actorHash, qualificationExpiresAt, skippedCandidates, prior, capacityFailure, demo } = capability;
+    const { request, payloadHash, authority, profile, providerRequest, actorHash, qualificationExpiresAt, skippedCandidates, prior, capacityFailure, demo, study } = capability;
     if (prior) return this.replay(prior, payloadHash);
     if (!authority || !profile) throw new AiCapabilityError('UNAVAILABLE');
     const now = new Date(this.now());
-    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash, skippedCandidates, capacityFailure, demo);
+    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash, skippedCandidates, capacityFailure, demo, study);
     if (!row.created) return this.replay(row.request, payloadHash);
     if (capacityFailure) {
       return this.finishGeminiPreDispatchFailure(row.request, profile, authority, request, capacityFailure);
@@ -782,6 +792,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       request: AiCapabilityRequest; payloadHash: string; authority?: Authority; profile?: ProviderProfile; providerRequest?: PreparedProviderRequest;
       actorHash?: string; qualificationExpiresAt?: number; skippedCandidates: Array<{ alias: string; state: CapacityState }>;
       prior?: any; capacityFailure?: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED'; demo?: ResearchDemoGrant;
+      study?: { grant: ResearchStudyGrant; grantHash: string; studyCase: ResearchStudyCase };
     }> {
     const parsed = aiCapabilityRequestSchema.safeParse(rawRequest);
     if (!parsed.success) throw new AiCapabilityError('INVALID_INPUT');
@@ -849,7 +860,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       qualificationActorId = persistedOwner?.ownerId;
       if (!qualificationActorId) throw new AiCapabilityError('FORBIDDEN');
     }
-    const demo = forDispatch ? await this.authorizeResearchDemo(request, persistedOwner, callerService, provider, this.prisma) : undefined;
+    const study = forDispatch ? await this.authorizeResearchStudy(request, persistedOwner, callerService, provider, this.prisma) : undefined;
+    const demo = forDispatch && !study ? await this.authorizeResearchDemo(request, persistedOwner, callerService, provider, this.prisma) : undefined;
     await this.assertQualificationManifest(request, scope, forDispatch, persistedOwner, qualificationActorId);
     const devSession = developmentSession();
     if (devSession) {
@@ -935,7 +947,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const filterPinned = (pool: ProviderProfile[]): ProviderProfile[] => {
       const dialoguePool = pool.filter(inDialogue);
       let scopedPool: ProviderProfile[];
-      if (demo) {
+      if (study) {
+        const pin = study.grant.definition.route;
+        scopedPool = dialoguePool.filter(candidate => candidate.provider === 'gemini' && candidate.freeTier
+          && candidate.projectId === pin.projectId && candidate.model === pin.model
+          && candidate.profileVersion === pin.profileVersion && candidate.termsVersion === pin.termsVersion);
+      } else if (demo) {
         const pin = request.purpose === 'research-text' ? demo.definition.research : demo.definition.companion;
         if (preferredModel && (request.purpose === 'research-text' || request.purpose === 'companion-text')) {
           const allowedModels = AI_POLICY.geminiTaskChains[request.purpose] as readonly string[];
@@ -980,7 +997,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           }
         }
       }
-      if (preferredModel) {
+      if (preferredModel && !study) {
         const preferredPool = scopedPool.filter(candidate =>
           candidate.provider === 'gemini' && candidate.model === preferredModel);
         if (preferredPool.length === 0) throw new AiCapabilityError('FORBIDDEN');
@@ -1085,7 +1102,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
     if (qualification && (profile.eligibilityState !== 'QUALIFICATION_ONLY' || profile.qualificationVersion !== qualification.version
       || profile.projectId !== qualification.projectId || profile.model !== qualification.model)) throw new AiCapabilityError('FORBIDDEN');
-    if (demo && (!profile.freeTier || profile.provider !== 'gemini' || profile.pricing.requestMicros !== 0n
+    if ((demo || study) && (!profile.freeTier || profile.provider !== 'gemini' || profile.pricing.requestMicros !== 0n
       || profile.pricing.inputMicrosPerMillion > BigInt(AI_POLICY.operator.budget.inputMicrosPerMillion)
       || profile.pricing.outputMicrosPerMillion > BigInt(AI_POLICY.operator.budget.outputMicrosPerMillion))) {
       throw new AiCapabilityError('FORBIDDEN');
@@ -1138,6 +1155,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
     const effectiveQualExpiresAt = Math.min(
       demo?.expiresAt ?? Number.MAX_SAFE_INTEGER,
+      study?.grant.expiresAt ?? Number.MAX_SAFE_INTEGER,
       qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER,
       runtimeDeadlineMs ?? Number.MAX_SAFE_INTEGER,
       browser?.expiresAt ?? Number.MAX_SAFE_INTEGER,
@@ -1151,7 +1169,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         this.transport.assertReady?.(profile, prepared.generationBody, 'GENERATE', prepareDeadline);
       } catch { throw new AiCapabilityError('UNAVAILABLE'); }
     }
-    return { request, payloadHash, authority, profile, ...(prepared ? { providerRequest: prepared } : {}), actorHash, demo,
+    return { request, payloadHash, authority, profile, ...(prepared ? { providerRequest: prepared } : {}), actorHash, demo, study,
       ...(capacityFailure ? { capacityFailure } : {}),
       qualificationExpiresAt: effectiveQualExpiresAt !== Number.MAX_SAFE_INTEGER ? effectiveQualExpiresAt : undefined,
       skippedCandidates: resolution.candidates.filter(candidate => candidate.state !== 'AVAILABLE').slice(0, 4) };
@@ -1415,6 +1433,98 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     return grant;
   }
 
+  private async authorizeResearchStudy(
+    request: AiCapabilityRequest,
+    owner: PersistedCapabilityOwner | undefined,
+    callerService: string,
+    provider: string,
+    _db: Prisma.TransactionClient,
+  ): Promise<{ grant: ResearchStudyGrant; grantHash: string; studyCase: ResearchStudyCase } | undefined> {
+    const now = this.now();
+    const rawStudyEnv = process.env.NEXEDU_AGENT_RESEARCH_STUDY_GRANT_JSON;
+    const grant = researchStudyGrant(process.env, now);
+    const input = isRecord(request.input) ? request.input : {};
+    const hasStudySynthesis = request.inputSchema === 'research.synthesize.v1' && input.criterionStudy !== undefined;
+
+    if (rawStudyEnv === undefined) {
+      if (hasStudySynthesis) throw new AiCapabilityError('FORBIDDEN');
+      return undefined;
+    }
+    if (!grant || hasStudySynthesis && request.purpose !== 'research-text') throw new AiCapabilityError('FORBIDDEN');
+    if (request.purpose !== 'research-text' || provider !== 'default' || !owner
+      || owner.ownerId !== grant.definition.actorId) throw new AiCapabilityError('FORBIDDEN');
+
+    const inputHash = isRecord(owner.input) ? serviceBodyHash(owner.input) : undefined;
+    const studyCase = grant.definition.cases.find(
+      (c) =>
+        c.researchRequestId === owner.requestId &&
+        c.conversationId === owner.conversationId &&
+        c.researchInputHash === inputHash,
+    );
+    // A configured study process dispatches only its exact manifest cases.
+    if (!studyCase) throw new AiCapabilityError('FORBIDDEN');
+
+    const phase = request.inputSchema === 'research.plan.v2'
+      ? 'PLAN'
+      : request.inputSchema === 'research.next-action.v1'
+        ? 'DECIDE'
+        : request.inputSchema === 'research.synthesize.v1'
+          ? 'SYNTH'
+          : undefined;
+    if (
+      callerService !== 'ai-service' ||
+      provider !== 'default' ||
+      Boolean(request.backupConsent) ||
+      request.dataPolicy !== 'GENERAL' ||
+      isExtendedPublishersEnabled() ||
+      owner.sourcePolicyVersion !== grant.definition.sourcePolicyVersion ||
+      !isRecord(owner.input) ||
+      owner.input.researchMode !== 'TECH_DECISION' ||
+      owner.input.versionConstraint !== studyCase.versionConstraint ||
+      input.researchMode !== 'TECH_DECISION' ||
+      input.goal !== owner.input.goal ||
+      owner.profileVersion !== request.consent.profileVersion ||
+      owner.termsVersion !== request.consent.termsVersion ||
+      request.consent.accepted !== true ||
+      request.consent.profileVersion !== grant.definition.route.profileVersion ||
+      request.consent.termsVersion !== grant.definition.route.termsVersion ||
+      Boolean(studyCase.logicalInputHash && studyCase.logicalInputHash !== researchStudyLogicalInputHash(owner.input)) ||
+      studyCase.cohort === 'NATURAL' && (!isRecord(owner.input)
+        || owner.input.asOf !== studyCase.asOf.slice(0, 10)
+        || studyCase.logicalInputHash !== researchStudyLogicalInputHash(owner.input)) ||
+      !phase ||
+      phase === 'SYNTH' && input.asOf !== studyCase.asOf ||
+      !grant.definition.phaseAllowlist.includes(phase) ||
+      !owner.acceptedAt ||
+      owner.acceptedAt.getTime() < grant.startsAt ||
+      now >= grant.expiresAt
+    ) {
+      throw new AiCapabilityError('FORBIDDEN');
+    }
+
+    if (request.inputSchema === 'research.synthesize.v1') {
+      const evidence = z.array(researchEvidenceV1Schema).max(RESEARCH_GRAPH_BOUNDS.maxSources).safeParse(input.evidencePacket);
+      if (!evidence.success || evidence.data.some((item) => !isResearchEvidenceProviderExportable(item, now))) {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+      if (studyCase.variant === 'ASSESS') {
+        if (
+          !isRecord(input.criterionStudy) ||
+          input.criterionStudy.caseId !== studyCase.caseId ||
+          input.criterionStudy.inputHash !== studyCase.researchInputHash ||
+          serviceBodyHash(input.criterionStudy.options) !== serviceBodyHash(studyCase.options) ||
+          serviceBodyHash(input.criterionStudy.criteria) !== serviceBodyHash(studyCase.criteria)
+        ) {
+          throw new AiCapabilityError('FORBIDDEN');
+        }
+      } else if (input.criterionStudy !== undefined) {
+        throw new AiCapabilityError('FORBIDDEN');
+      }
+    }
+
+    return { grant, grantHash: grant.grantHash, studyCase };
+  }
+
   private async persistedCapabilityOwner(request: AiCapabilityRequest, db: Prisma.TransactionClient = this.prisma): Promise<PersistedCapabilityOwner | undefined> {
     if (request.purpose === 'companion-text' && request.resource?.kind === 'COMPANION_TURN'
     ) {
@@ -1615,7 +1725,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
   private async createRequest(callerService: string, request: AiCapabilityRequest, payloadHash: string, profile: ProviderProfile,
     authority: Authority, now: Date, actorHash?: string, skippedCandidates: Array<{ alias: string; state: CapacityState }> = [],
-    capacityFailure?: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED', demo?: ResearchDemoGrant): Promise<{ created: true; request: any } | { created: false; request: any }> {
+    capacityFailure?: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED', demo?: ResearchDemoGrant,
+    study?: { grant: ResearchStudyGrant; grantHash: string; studyCase: ResearchStudyCase }): Promise<{ created: true; request: any } | { created: false; request: any }> {
     try {
       const created = await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
@@ -1646,8 +1757,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           ...(request.routingQualificationV1 ? { qualificationRunId: request.routingQualificationV1.runId } : {}) } : undefined;
         const baseSnapshot = operational?.operational
           ? { ...routeSnapshot, developmentAuthorizationId: operational.id } : routeSnapshot;
-        const routingSnapshot = demo ? { ...baseSnapshot, researchDemoGrantId: demo.definition.id,
+        const demoSnapshot = demo ? { ...baseSnapshot, researchDemoGrantId: demo.definition.id,
           researchDemoGrantHash: serviceBodyHash(demo.definition) } : baseSnapshot;
+        const routingSnapshot = study ? { ...demoSnapshot, researchStudyGrantId: study.grant.definition.grantId,
+          researchStudyGrantHash: study.grantHash, researchStudyCaseId: study.studyCase.caseId,
+          researchStudyVariant: study.studyCase.variant,
+          researchStudyCaptureExpiresAt: study.grant.definition.capture.expiresAt,
+          researchStudyResearchRequestId: study.studyCase.researchRequestId,
+          researchStudyResearchInputHash: study.studyCase.researchInputHash } : demoSnapshot;
         return tx.aiProviderRequest.create({ data: {
           callerService, requestId: request.requestId, inputHash: payloadHash, capability: request.purpose, purpose: request.purpose,
           profileVersion: request.consent.profileVersion, ownerResourceRef: safeResourceRef(request.resource, actorHash), policyVersion: profile.policyVersion,
@@ -1681,6 +1798,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     authority: Authority, deadlineAt: number, signal?: AbortSignal,
     researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number; inferenceWorkflowEpoch?: number }): Promise<AiRequestView> {
     if (profile.provider === 'openrouter') return this.dispatchOpenRouter(row, request, profile, prepared, authority, deadlineAt, signal, researchFence);
+    if (isRecord(row.routingSnapshot) && row.routingSnapshot.researchStudyGrantHash) {
+      const grant = researchStudyGrant(process.env, this.now());
+      if (!grant || grant.grantHash !== row.routingSnapshot.researchStudyGrantHash
+        || (prepared.kind === 'RESEARCH_SYNTH' && (!prepared.studyMeta
+          || !studyCaptureAllowsSources(grant.definition.capture.sources, prepared.studyMeta.packet)
+          || !studyCaptureAllowsSnapshots(grant.definition.capture.snapshots, prepared.studyMeta.packet)))
+        || !(await checkResearchStudyCaptureSink())) {
+        return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
+      }
+    }
     const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
     if (providerDeadlineAt <= this.now()) return this.finishWithoutDispatch(row, 'FAILED', 'EXPIRED');
     try { this.qualificationBudget?.reserve(request, 'COUNT_TOKENS', undefined, this.now()); }
@@ -1734,6 +1861,11 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         outcome: failedBeforeDispatch ? 'COUNT_TOKENS_NOT_SENT'
           : receivedProviderFailure ? 'COUNT_TOKENS_REJECTED' : 'COUNT_TOKENS_UNKNOWN',
       });
+      const countStatus = failedBeforeDispatch ? 'FAILED' : receivedProviderFailure ? 'FAILED' : 'UNKNOWN';
+      const countReason = failedBeforeDispatch ? 'UNAVAILABLE' : errorReason(error);
+      await this.maybeRecordStudyCapture(row, request, profile, prepared, {
+        attemptId: countAttempt.attemptId, providerPhase: 'COUNT_TOKENS', status: countStatus, terminalReason: countReason,
+      }, researchFence);
       if (failedBeforeDispatch) return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
       return this.finishWithoutDispatch(row, receivedProviderFailure ? 'FAILED' : 'UNKNOWN', errorReason(error));
     }
@@ -1800,7 +1932,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       return this.finishWithoutDispatch(row, 'FAILED', generationAdmission.reason === 'QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
     }
 
-    let generated: { body: unknown; responseHash: string };
+    let generated: { body: unknown; responseHash: string } | undefined;
     let extracted: ExtractedProviderResult;
     let generationStartedAt = this.now();
     let generationResponseReceived = false;
@@ -1819,9 +1951,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const encoded = JSON.stringify(extracted.result);
       if (!encoded || Buffer.byteLength(encoded, 'utf8') > AI_REQUEST_MAX_BYTES) throw new AiProviderInputError();
       const actual = extracted.actualUsdMicros ?? actualMicros(profile, extracted.usage);
-      const overDemoTokens = isRecord(row.routingSnapshot) && row.routingSnapshot.researchDemoGrantHash
+      const overDemoOrStudyTokens = isRecord(row.routingSnapshot)
+        && (row.routingSnapshot.researchDemoGrantHash || row.routingSnapshot.researchStudyGrantHash)
         && (extracted.usage.inputTokens > reservedInputTokens || extracted.usage.outputTokens > prepared.maxOutputTokens);
-      if (actual > budget.amount || overDemoTokens) {
+      if (actual > budget.amount || overDemoOrStudyTokens) {
         const safeTrace = safeTraceId(request.provenance.traceId);
         const elapsed = Math.min(3_600_000, Math.max(0, Math.floor(this.now() - generationStartedAt)));
         const remaining = Math.min(3_600_000, Math.max(0, Math.floor(providerDeadlineAt - this.now())));
@@ -1834,6 +1967,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         }, false);
         this.qualificationBudget?.settle(request, 'GENERATE', { inputTokens: extracted.usage.inputTokens,
           outputTokens: extracted.usage.outputTokens, usdMicros: Number(actual) });
+        await this.maybeRecordStudyCapture(row, request, profile, prepared, {
+          attemptId: generateAttempt.attemptId, providerPhase: 'GENERATE', countAttemptId: countAttempt.attemptId,
+          status: 'UNKNOWN', terminalReason: 'OVER_RESERVATION', responseHash: generated.responseHash, providerUsage: extracted.usage,
+        }, researchFence);
         return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
       }
       await this.settleBudget(row, generateAttempt, authority.generation, budget, actual, extracted, generated.responseHash);
@@ -1845,6 +1982,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       } catch {
         return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
       }
+      await this.maybeRecordStudyCapture(row, request, profile, prepared, {
+        attemptId: generateAttempt.attemptId, providerPhase: 'GENERATE', countAttemptId: countAttempt.attemptId,
+        status: 'SETTLED', responseHash: generated.responseHash, extracted,
+      }, researchFence);
       const fresh = await this.findRequest(row.callerService, row.requestId);
       return this.toView(fresh ?? { ...row, status: 'UNKNOWN', result: { reason: 'UNKNOWN_OUTCOME' }, attempts: [] });
     } catch (error) {
@@ -1855,15 +1996,31 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         await this.releaseBudget(row, generateAttempt, authority.generation, budget);
         return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
       }
+      let providerUsage: ProviderUsage | undefined;
+      if (!failedBeforeDispatch && generated && isRecord(row.routingSnapshot) && row.routingSnapshot.researchStudyGrantHash) {
+        try {
+          const usage = readGeminiUsage(generated.body);
+          if (usage.inputTokens <= 2_147_483_647 && usage.outputTokens <= 2_147_483_647) providerUsage = usage;
+        } catch { /* The durable reservation remains charged when usage is absent or malformed. */ }
+      }
       const recorded = await this.recordUnknown(row, generateAttempt, authority.generation, error, 'GENERATE', request.requestId,
-        request.provenance.traceId, providerDeadlineAt, this.now() - generationStartedAt, generationResponseReceived, failedBeforeDispatch);
+        request.provenance.traceId, providerDeadlineAt, this.now() - generationStartedAt, generationResponseReceived, failedBeforeDispatch,
+        providerUsage && generated ? { usage: providerUsage, responseHash: generated.responseHash } : undefined);
       if (failedBeforeDispatch) {
         if (!recorded) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
         await this.releaseBudget(row, generateAttempt, authority.generation, budget);
+        await this.maybeRecordStudyCapture(row, request, profile, prepared, {
+          attemptId: generateAttempt.attemptId, providerPhase: 'GENERATE', countAttemptId: countAttempt.attemptId,
+          status: 'FAILED', terminalReason: 'UNAVAILABLE',
+        }, researchFence);
         return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
       }
       const rejected = error instanceof GeminiProviderError && error.providerStatus !== undefined && error.dispatchCertainty !== 'UNKNOWN'
         && error.providerStatus >= 400 && error.providerStatus < 500 && ![408, 499].includes(error.providerStatus);
+      await this.maybeRecordStudyCapture(row, request, profile, prepared, {
+        attemptId: generateAttempt.attemptId, providerPhase: 'GENERATE', countAttemptId: countAttempt.attemptId,
+        status: rejected ? 'FAILED' : 'UNKNOWN', terminalReason: errorReason(error), responseHash: generated?.responseHash, providerUsage,
+      }, researchFence);
       return this.finishWithoutDispatch(row, rejected ? 'FAILED' : 'UNKNOWN', errorReason(error));
     }
   }
@@ -2403,6 +2560,29 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           await this.assertDemoDispatchBudget(tx, demo, request, attempt.id, resource, Boolean(preferred));
         }
       }
+      const studyBinding = isRecord(request.routingSnapshot) ? request.routingSnapshot.researchStudyGrantHash : undefined;
+      if (studyBinding || process.env.NEXEDU_AGENT_RESEARCH_STUDY_GRANT_JSON !== undefined) {
+        if (!studyBinding || !capabilityRequest?.resource) return false;
+        const resource = capabilityRequest.resource;
+        const owner = await this.persistedCapabilityOwner(capabilityRequest, tx);
+        const study = await this.authorizeResearchStudy(capabilityRequest, owner, request.callerService,
+          request.provider === 'gemini' ? 'default' : 'openrouter', tx);
+        if (studyBinding !== study?.grantHash) return false;
+        if (study) {
+          if (typeof (tx as any).$executeRaw === 'function') {
+            await (tx as any).$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${study.grantHash}))`;
+          } else if (typeof (tx as any).$queryRaw === 'function') {
+            await (tx as any).$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${study.grantHash}))::text`;
+          }
+          dispatchUntil = Math.min(dispatchUntil, study.grant.expiresAt);
+          const pin = study.grant.definition.route;
+          if (request.projectId !== pin.projectId || request.model !== pin.model || request.profileVersion !== pin.profileVersion) {
+            return false;
+          }
+          await this.assertStudyDispatchBudget(tx, study.grant, study.grantHash, study.studyCase, request, attempt.id, resource, preparedMaxOutputTokens);
+          if (!isAllowRecordActiveForGrant(study.grant, readResearchStudyAllowRecord(), this.now())) return false;
+        }
+      }
       if (openRouterAccount) await this.assertOpenRouterAccountHealthy(openRouterAccount, tx, quotaCheckedAt);
       if (dispatchUntil !== Number.MAX_SAFE_INTEGER && dispatchUntil <= this.now()) return false;
       const result = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'RESERVED' }, data: { dispatchState: 'DISPATCHING' } });
@@ -2483,6 +2663,203 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       }
     }
     if (!withinDemoBudget(grant, usage)) throw new AiCapabilityError('QUOTA_EXCEEDED');
+  }
+
+  private async maybeRecordStudyCapture(
+    row: any,
+    request: AiCapabilityRequest,
+    profile: ProviderProfile,
+    prepared: PreparedProviderRequest,
+    attempt: {
+      attemptId: string;
+      providerPhase: 'COUNT_TOKENS' | 'GENERATE';
+      countAttemptId?: string;
+      responseHash?: string;
+      providerUsage?: ProviderUsage;
+      status: 'SETTLED' | 'FAILED' | 'UNKNOWN';
+      terminalReason?: string;
+      extracted?: ExtractedProviderResult;
+    },
+    researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number; inferenceWorkflowEpoch?: number },
+  ): Promise<void> {
+    if (!prepared.studyMeta || !researchFence || !resolveAuthorizedCaptureDir()) return;
+    const snap = isRecord(row.routingSnapshot) ? row.routingSnapshot : {};
+    const grantHash = typeof snap.researchStudyGrantHash === 'string' ? snap.researchStudyGrantHash : undefined;
+    const caseId = typeof snap.researchStudyCaseId === 'string' ? snap.researchStudyCaseId : undefined;
+    const researchRequestId = typeof snap.researchStudyResearchRequestId === 'string' ? snap.researchStudyResearchRequestId : undefined;
+    const researchInputHash = typeof snap.researchStudyResearchInputHash === 'string' ? snap.researchStudyResearchInputHash : undefined;
+    const captureExpiresAt = typeof snap.researchStudyCaptureExpiresAt === 'string' ? snap.researchStudyCaptureExpiresAt : undefined;
+    if (!grantHash || !caseId || !researchRequestId || !researchInputHash || !captureExpiresAt) return;
+    const { attemptId, providerPhase, status, terminalReason, extracted } = attempt;
+    const packet = status === 'SETTLED' ? prepared.studyMeta.packet : undefined;
+    const parsedDraft = extracted && researchResultV1Schema.safeParse(extracted.result.result);
+    const rawDraft = parsedDraft?.success ? parsedDraft.data : undefined;
+    const preValidateDraftHash = rawDraft ? canonicalHash(rawDraft) : undefined;
+    const assessment = extracted?.studyAssessment;
+    const studyError = extracted?.studyAssessmentError;
+    const actorAlias = createHash('sha256').update(request.provenance.actorId ?? 'study-actor').digest('hex').slice(0, 16);
+    const projectAlias = createHash('sha256').update(profile.projectId ?? 'unknown-project').digest('hex').slice(0, 16);
+    const profileAlias = `${profile.model ?? 'unknown'}:${profile.profileVersion}`;
+    const replayable = computeCaptureReplayable({
+      status,
+      phase: 'SYNTH',
+      providerPhase,
+      armVariant: prepared.studyMeta.armVariant,
+      packet,
+      packetHash: prepared.studyMeta.packetHash,
+      preValidateDraft: rawDraft,
+      preValidateDraftHash,
+      assessment,
+      studyError,
+      attemptId,
+    });
+    try {
+      await writeResearchStudyCapture({
+        version: 1,
+        caseId,
+        runId: researchFence.taskId,
+        armVariant: prepared.studyMeta.armVariant,
+        grantHash,
+        actorAlias,
+        taskWorkflowEpoch: researchFence.workflowEpoch,
+        inferenceWorkflowEpoch: researchFence.inferenceWorkflowEpoch ?? 1,
+        requestId: request.requestId,
+        researchRequestId,
+        researchInputHash,
+        attemptId,
+        providerPhase,
+        countAttemptId: attempt.countAttemptId,
+        responseHash: attempt.responseHash,
+        providerUsage: extracted?.usage ?? attempt.providerUsage,
+        captureExpiresAt,
+        phase: 'SYNTH',
+        sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+        projectAlias,
+        profileAlias,
+        status,
+        schemaHash: prepared.studyMeta.schemaHash,
+        promptHash: prepared.studyMeta.promptHash,
+        ...(packet ? { packet, packetHash: prepared.studyMeta.packetHash } : { packetOmittedReason: 'PROVIDER_NOT_SETTLED' }),
+        countPreparedHash: prepared.studyMeta.countBodyHash,
+        countPreparedBytes: prepared.studyMeta.countBodyBytes,
+        generatePreparedHash: prepared.studyMeta.preparedBodyHash,
+        generatePreparedBytes: prepared.studyMeta.preparedBodyBytes,
+        ...(rawDraft ? { preValidateDraft: rawDraft, preValidateDraftHash } : {}),
+        ...(terminalReason ? { terminalReason } : {}),
+        ...(assessment ? { assessment, assessmentHash: canonicalHash(assessment) } : {}),
+        ...(extracted?.studyProposedOptionId ? { proposedOptionId: extracted.studyProposedOptionId } : {}),
+        ...(studyError ? { studyError } : {}),
+        replayable,
+        capturedAt: new Date(this.now()).toISOString(),
+      });
+    } catch {
+      // Sink errors never mutate provider accounting or request status.
+    }
+  }
+
+  private async assertStudyDispatchBudget(
+    tx: Prisma.TransactionClient,
+    grant: ResearchStudyGrant,
+    grantHash: string,
+    studyCase: ResearchStudyCase,
+    request: { id: string; capability: string },
+    attemptId: string,
+    resource: NonNullable<AiCapabilityRequest['resource']>,
+    preparedMaxOutputTokens?: number,
+  ): Promise<void> {
+    if (resource.kind !== 'RESEARCH_TASK') throw new AiCapabilityError('FORBIDDEN');
+    const task = await tx.researchTask.findUnique({
+      where: { ownerId_requestId: { ownerId: grant.definition.actorId, requestId: studyCase.researchRequestId } },
+      select: { id: true, status: true },
+    });
+    if (!task || task.id !== resource.id) throw new AiCapabilityError('FORBIDDEN');
+
+    const caseTasks = await tx.researchTask.findMany({
+      where: {
+        ownerId: grant.definition.actorId,
+        requestId: { in: grant.definition.cases.map(({ researchRequestId }) => researchRequestId) },
+      },
+      select: { id: true },
+    });
+    if (!Array.isArray(caseTasks)) throw new AiCapabilityError('QUOTA_EXCEEDED');
+    const caseResourceRefs = caseTasks.map(({ id }) => safeResourceRef({ kind: 'RESEARCH_TASK', id })!);
+    const rows = await tx.aiProviderRequest.findMany({
+      where: {
+        callerService: 'ai-service',
+        capability: 'research-text',
+        OR: caseResourceRefs.map((ref) => ({ ownerResourceRef: { startsWith: `${ref}:` } })),
+      },
+      select: {
+        id: true,
+        requestId: true,
+        status: true,
+        routingSnapshot: true,
+        attempts: {
+          select: {
+            id: true,
+            phase: true,
+            dispatchState: true,
+            reservedInputTokens: true,
+            reservedOutputTokens: true,
+            observedInputTokens: true,
+            observedOutputTokens: true,
+            deadlineAt: true,
+          },
+        },
+      },
+    });
+    const boundRows = rows.filter(
+      (r) => isRecord(r.routingSnapshot) && r.routingSnapshot.researchStudyGrantHash === grantHash,
+    );
+    const currentRow = boundRows.find((r) => r.id === request.id);
+    const current = currentRow?.attempts.find((a) => a.id === attemptId);
+    if (!current || current.dispatchState !== 'RESERVED' || current.deadlineAt.getTime() <= this.now() || this.now() >= grant.expiresAt) {
+      throw new AiCapabilityError('FORBIDDEN');
+    }
+
+    const aggregate = { calls: 0, inputTokens: 0, outputTokens: 0 };
+    const perCase = { calls: 0, inputTokens: 0, outputTokens: 0 };
+    for (const r of boundRows) {
+      if (r.id !== request.id && ['RUNNING', 'UNKNOWN', 'FAILED'].includes(r.status)) {
+        throw new AiCapabilityError('QUOTA_EXCEEDED');
+      }
+      const isCurrentCase = isRecord(r.routingSnapshot) && r.routingSnapshot.researchStudyCaseId === studyCase.caseId;
+      for (const a of r.attempts) {
+        if (a.dispatchState === 'DISPATCHING' || a.dispatchState === 'UNKNOWN') {
+          throw new AiCapabilityError('QUOTA_EXCEEDED');
+        }
+        if (a.id !== attemptId && a.dispatchState !== 'SETTLED') continue;
+        if (r.id === request.id && a.id !== attemptId && a.phase === current.phase) {
+          throw new AiCapabilityError('QUOTA_EXCEEDED');
+        }
+        aggregate.calls += 1;
+        if (isCurrentCase) perCase.calls += 1;
+        if (a.phase === 'GENERATE') {
+          const input = a.observedInputTokens ?? a.reservedInputTokens;
+          const output = a.observedOutputTokens ?? (a.id === attemptId ? (preparedMaxOutputTokens ?? a.reservedOutputTokens) : a.reservedOutputTokens);
+          if (input === null || output === null) throw new AiCapabilityError('QUOTA_EXCEEDED');
+          aggregate.inputTokens += input;
+          aggregate.outputTokens += output;
+          if (isCurrentCase) {
+            perCase.inputTokens += input;
+            perCase.outputTokens += output;
+          }
+        }
+      }
+    }
+
+    const pCaps = grant.definition.perCaseCaps;
+    const aCaps = grant.definition.aggregateCaps;
+    if (
+      perCase.calls > pCaps.calls ||
+      perCase.inputTokens > pCaps.inputTokens ||
+      perCase.outputTokens > pCaps.outputTokens ||
+      aggregate.calls > aCaps.calls ||
+      aggregate.inputTokens > aCaps.inputTokens ||
+      aggregate.outputTokens > aCaps.outputTokens
+    ) {
+      throw new AiCapabilityError('QUOTA_EXCEEDED');
+    }
   }
 
   private async assertResearchDispatchBudget(tx: Prisma.TransactionClient,
@@ -2674,7 +3051,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
   private async recordUnknown(row: any, attempt: any, generation: number, error: unknown, phase: 'COUNT_TOKENS' | 'GENERATE',
     requestId: string, traceId: string | undefined, deadlineAt: number, elapsedMs: number, responseReceived = false,
-    failedBeforeDispatch = false): Promise<boolean> {
+    failedBeforeDispatch = false, observed?: { usage: ProviderUsage; responseHash: string }): Promise<boolean> {
     const providerError = error instanceof GeminiProviderError ? error : undefined;
     const rateLimited = providerError?.providerStatus === 429;
     const transientUnavailable = providerError?.providerStatus === 500 || providerError?.providerStatus === 503;
@@ -2722,7 +3099,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     let recorded = false;
     try {
       await this.updateAttempt(row, attempt, generation, failedBeforeDispatch ? 'NOT_SENT' : 'UNKNOWN',
-        { outcome, settledAt: new Date(this.now()) }, !failedBeforeDispatch);
+        { outcome, settledAt: new Date(this.now()), ...(observed ? {
+          observedInputTokens: observed.usage.inputTokens, observedOutputTokens: observed.usage.outputTokens, responseHash: observed.responseHash,
+        } : {}) }, !failedBeforeDispatch);
       recorded = true;
     } catch { /* Preserve the fence when durable transport certainty cannot be recorded. */ }
     if (!failedBeforeDispatch && (rateLimited || transientUnavailable) && row.projectId && row.model) {

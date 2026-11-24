@@ -10,6 +10,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.js"
+    },
+    "./service-auth": {
+      "types": "./dist/http/service-auth.d.ts",
+      "import": "./dist/http/service-auth.js",
+      "require": "./dist/http/service-auth.js"
+    },
+    "./pinned-https": {
+      "types": "./dist/http/pinned-https.d.ts",
+      "import": "./dist/http/pinned-https.js",
+      "require": "./dist/http/pinned-https.js"
     }
   },
   "scripts": {

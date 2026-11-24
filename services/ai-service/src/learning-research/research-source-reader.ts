@@ -36,6 +36,7 @@ export type ResearchReadPolicy = {
   maxDecodedBytes: number;
   maxChars: number;
   maxExcerptChars?: number;
+  hashCompleteSnapshot?: boolean;
   maxSourceGets?: number;
   queryTokens?: readonly string[];
   versionConstraint?: string;
@@ -212,8 +213,14 @@ function selectIndexUrlsForQuery(
   }
 
   if (publisherKey === 'nodejs-docs') {
+    const preferV22 = versionConstraint?.trim() === '22' || queryTokens.has('22');
     const preferLearn = [...queryTokens].some((t) => t.includes('getting') || t.includes('started') || t.includes('learn') || t.includes('architecture'));
     return [...indexUrls].sort((a, b) => {
+      if (preferV22) {
+        const a22 = a.includes('latest-v22.x') ? 1 : 0;
+        const b22 = b.includes('latest-v22.x') ? 1 : 0;
+        if (a22 !== b22) return b22 - a22;
+      }
       const aL = a.endsWith('/learn') ? 1 : 0;
       const bL = b.endsWith('/learn') ? 1 : 0;
       return preferLearn ? bL - aL : aL - bL;
@@ -231,9 +238,13 @@ function selectIndexUrlsForQuery(
 
   if (publisherKey === 'ietf-rfc') {
     const wantJwt = queryTokens.has('jwt') || queryTokens.has('token') || queryTokens.has('stateless');
-    const wantOAuth = queryTokens.has('oauth') || queryTokens.has('auth') || queryTokens.has('authentication');
+    const wantOAuth = queryTokens.has('oauth') || queryTokens.has('auth') || queryTokens.has('authentication')
+      || queryTokens.has('9700') || queryTokens.has('pkce') || queryTokens.has('implicit');
+    const wantIntrospection = queryTokens.has('7662') || queryTokens.has('introspection') || queryTokens.has('opaque');
     const wantError = queryTokens.has('error') || queryTokens.has('problem') || queryTokens.has('api');
     const scoreRfc = (u: string) =>
+      (wantOAuth && u.includes('rfc9700') ? 4 : 0) +
+      (wantIntrospection && u.includes('rfc7662') ? 4 : 0) +
       (wantJwt && (u.includes('rfc8725') || u.includes('rfc7519')) ? 3 : 0) +
       (wantOAuth && u.includes('rfc6749') ? 2 : 0) +
       (wantError && u.includes('rfc9457') ? 2 : 0) +
@@ -251,6 +262,8 @@ function extractVersionFromUrlOrHtml(url: string, title: string): string | undef
   if (wcagMatch) return wcagMatch[1];
   const rfcMatch = /\/rfc\/(rfc\d{4})\.html/iu.exec(url);
   if (rfcMatch) return rfcMatch[1].toUpperCase();
+  const nodeDistMatch = /\/dist\/latest-v(\d+)\.x\//iu.exec(url);
+  if (nodeDistMatch) return nodeDistMatch[1];
   const nodeVer = /Node\.js v(\d+(?:\.\d+\.\d+)?)/iu.exec(title);
   if (nodeVer) return `v${nodeVer[1]}`;
   return undefined;
@@ -633,7 +646,7 @@ async function readResearchSourceInternal(
     throw new PinnedHttpError('UNSUPPORTED_MIME', 'Nguồn không có nội dung văn bản đủ để trích xuất.');
   }
 
-  const contentHash = createHash('sha256').update(extracted.text, 'utf8').digest('hex');
+  const contentHash = createHash('sha256').update(policy.hashCompleteSnapshot ? body : extracted.text, 'utf8').digest('hex');
   const publishedAtOrVersion = extractVersionFromUrlOrHtml(matched.normalizedUrl, extracted.title);
 
   return {

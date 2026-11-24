@@ -612,6 +612,7 @@ export const researchExecutionJournalV1Schema = z.object({
   version: z.literal(1),
   engine: z.enum(['FIXED_V1', 'LANGGRAPH_V1']),
   boundsVersion: z.string().trim().min(1).max(80),
+  researchStudyGrantHash: sha256.optional(),
   cursor: z.enum(RESEARCH_GRAPH_CURSORS).default('PLAN'),
   logicalStepOrdinal: z.number().int().nonnegative().default(0),
   taskWorkflowEpoch: z.number().int().positive().default(1),
