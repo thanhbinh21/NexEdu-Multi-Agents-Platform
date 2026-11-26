@@ -168,11 +168,9 @@ describe('Creator Course metadata assistance service', () => {
   it('commits one provider reservation before dispatch and never redispatches concurrent or completed retries', async () => {
     const { service, proposals, tx } = setup();
     vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
-    vi.stubEnv('COURSE_METADATA_GEMINI_API_KEY', 'fixture');
-    vi.stubEnv('COURSE_METADATA_FREE_TIER_CONFIRMED', 'true');
     let complete!: (value: unknown) => void;
     generator.generateMetadata.mockImplementation(() => new Promise((resolve) => { complete = resolve; }));
-    const input = { commandId, expectedRevision: 4, context, targets, providerConsent: true as const, brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en' as const, instructions: '' } };
+    const input = { commandId, expectedRevision: 4, context, targets, providerConsent: { accepted: true as const, termsVersion: 'metadata-terms-v1', profileVersion: 'metadata-profile-v1' }, brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en' as const, instructions: '' } };
     const first = service.create(courseId, input, actor);
     await vi.waitFor(() => expect(generator.generateMetadata).toHaveBeenCalledTimes(1));
     const proposal = [...proposals.values()][0];
@@ -187,31 +185,39 @@ describe('Creator Course metadata assistance service', () => {
     expect(tx.course.update).not.toHaveBeenCalled();
   });
 
+  it('rejects consent versions that no longer match the published profile', async () => {
+    const { service, tx } = setup();
+    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
+    const input = {
+      commandId, expectedRevision: 4, context, targets,
+      providerConsent: { accepted: true as const, termsVersion: 'old-terms', profileVersion: 'metadata-profile-v1' },
+      brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en' as const, instructions: '' },
+    };
+    await expect(service.create(courseId, input, actor)).rejects.toMatchObject({ status: 400 });
+    expect(tx.courseMetadataProposal.create).not.toHaveBeenCalled();
+    expect(generator.generateMetadata).not.toHaveBeenCalled();
+  });
+
   it('preserves a failed generation without using mock output or retrying its provider command', async () => {
     const { service, tx } = setup();
     vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
-    vi.stubEnv('COURSE_METADATA_GEMINI_API_KEY', 'fixture');
-    vi.stubEnv('COURSE_METADATA_FREE_TIER_CONFIRMED', 'true');
     generator.generateMetadata.mockRejectedValue(new Error('provider failure'));
-    const input = { commandId, expectedRevision: 4, context, targets, providerConsent: true as const, brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en' as const, instructions: '' } };
+    const input = { commandId, expectedRevision: 4, context, targets, providerConsent: { accepted: true as const, termsVersion: 'metadata-terms-v1', profileVersion: 'metadata-profile-v1' }, brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en' as const, instructions: '' } };
     expect(await service.create(courseId, input, actor)).toMatchObject({ status: 'FAILED' });
     expect(await service.create(courseId, input, actor)).toMatchObject({ status: 'FAILED', replayed: true });
     expect(generator.generateMetadata).toHaveBeenCalledTimes(1);
     expect(tx.course.update).not.toHaveBeenCalled();
   });
 
-  it('rejects the daily generation limit before dispatch or reservation creation', async () => {
+  it('does not impose the retired simulated daily generation limit on a verified capability profile', async () => {
     const { service, tx } = setup();
     vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
-    vi.stubEnv('COURSE_METADATA_GEMINI_API_KEY', 'fixture');
-    vi.stubEnv('COURSE_METADATA_FREE_TIER_CONFIRMED', 'true');
-    tx.courseMetadataProposal.count.mockResolvedValue(10);
-    await expect(service.create(courseId, {
-      commandId, expectedRevision: 4, context, targets, providerConsent: true,
+    await service.create(courseId, {
+      commandId, expectedRevision: 4, context, targets, providerConsent: { accepted: true, termsVersion: 'metadata-terms-v1', profileVersion: 'metadata-profile-v1' },
       brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en', instructions: '' },
-    }, actor)).rejects.toMatchObject({ status: 503 });
-    expect(generator.generateMetadata).not.toHaveBeenCalled();
-    expect(tx.courseMetadataProposal.create).not.toHaveBeenCalled();
+    }, actor);
+    expect(tx.courseMetadataProposal.count).not.toHaveBeenCalled();
+    expect(tx.courseMetadataProposal.create).toHaveBeenCalledTimes(1);
   });
 
   it('does not create a proposal when the feature flag is off', async () => {

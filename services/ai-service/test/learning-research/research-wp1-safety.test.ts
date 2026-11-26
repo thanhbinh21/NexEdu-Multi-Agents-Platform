@@ -865,16 +865,12 @@ describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () 
             row: { id: string; capability: string },
             attempt: { id: string },
             generation: number,
-            openRouterAccount?: string,
-            quotaCheckedAt?: Date,
             researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number },
           ) => Promise<void>;
         }).markDispatched(
           { id: rowId, capability: 'research-text' },
           { id: attemptId },
           1,
-          undefined,
-          undefined,
           { taskId, workflowEpoch: 1, leaseToken: 1 },
         ),
       ).rejects.toThrow();

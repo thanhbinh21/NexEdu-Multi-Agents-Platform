@@ -91,7 +91,7 @@ export function browserLiveSession() {
     || process.env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON !== undefined
     || process.env.NEXEDU_AGENT_RESEARCH_STUDY_GRANT_JSON !== undefined
     || process.env.AI_PROVIDER_DISPATCH_ENABLED !== 'true' || process.env.NEXEDU_OPERATOR_ALLOW_APPLY !== 'false'
-    || process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED !== 'false' || process.env.NEXEDU_OPENROUTER_QUALIFIED !== 'false') {
+    || process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED !== 'false') {
     throw new Error('INVALID_BROWSER_LIVE_RUNTIME');
   }
   if (cached?.raw !== raw) cached = { raw, session: parseBrowserLiveSession(raw) };

@@ -93,6 +93,10 @@ async function save(page: Page) {
   expect((await response).status()).toBe(200);
   await expect(page.getByRole('button', { name: 'Lưu thay đổi', exact: true })).toBeDisabled();
 }
+async function chooseSoftOption(page: Page, trigger: ReturnType<Page['locator']>, optionName: string) {
+  await trigger.click();
+  await page.getByRole('option', { name: optionName, exact: true }).click();
+}
 async function accessibility(page: Page) {
   const result = await new AxeBuilder({ page }).include('main').analyze();
   expect(result.violations.filter(v => v.impact === 'critical' || v.impact === 'serious').map(v => ({ id: v.id, nodes: v.nodes.map(n => ({ target: n.target, reason: n.failureSummary })) }))).toEqual([]);
@@ -128,7 +132,7 @@ test('R4 canonical preview does not create; lost successful follow response retr
   const source = catalog.roadmaps.find((roadmap: { slug: string }) => roadmap.slug === 'backend');
   expect(source).toBeTruthy();
   await login(page, `/my-roadmaps/new?source=${source.id}`);
-  await expect(page.getByRole('combobox', { name: 'Roadmap chuẩn', exact: true })).toHaveValue(source.id);
+  await expect(page.getByRole('combobox', { name: 'Roadmap chuẩn', exact: true })).toContainText(source.title);
   const beforePreview = (await (await page.request.get(`${api}?pageSize=50`)).json()).data;
   const preview = page.waitForResponse(r => r.url().endsWith(`${api}/preview`) && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Xem nội dung', exact: true }).click();
@@ -219,14 +223,15 @@ test('R4 editor preserves private stable IDs across keyboard reorder, Undo, read
   expect(current.document.privateItems[0].title).toBe('R4 edited private');
   await page.goto(`/my-roadmaps/${plan.id}/items/${encodeURIComponent(current.document.placements[0].id)}`);
   await page.getByRole('textbox', { name: 'Ghi chú riêng cho vị trí', exact: true }).fill('R4 development note');
-  await page.getByRole('combobox', { name: 'Trạng thái', exact: true }).selectOption('COMPLETED');
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Trạng thái', exact: true }), 'Đã hoàn thành');
   const progress = page.waitForResponse(r => r.url().endsWith('/progress') && r.request().method() === 'PUT');
   await page.getByRole('button', { name: 'Lưu tiến độ', exact: true }).click();
   expect((await progress).status()).toBe(200);
   await page.reload();
   await expect(page.getByRole('textbox', { name: 'Ghi chú riêng cho vị trí', exact: true })).toHaveValue('R4 development note');
-  await expect(page.getByRole('combobox', { name: 'Trạng thái', exact: true })).toHaveValue('COMPLETED');
+  await expect(page.getByRole('combobox', { name: 'Trạng thái', exact: true })).toContainText('Đã hoàn thành');
   await page.getByRole('link', { name: 'Về lộ trình', exact: true }).click();
+  await page.waitForURL(url => url.pathname === `/my-roadmaps/${plan.id}` && url.searchParams.get('edit') !== '1');
   await page.getByRole('link', { name: 'Tùy chỉnh lộ trình', exact: true }).click();
   await page.waitForURL(url => url.pathname === `/my-roadmaps/${plan.id}` && url.searchParams.get('edit') === '1');
   await page.getByRole('button', { name: 'Lưu trữ', exact: true }).click();
@@ -332,14 +337,14 @@ test('R4 groups, relations and branch intent survive save, conflict refresh and 
   const nodeDialog = page.getByRole('dialog');
   await expect(nodeDialog).toBeVisible();
   await expect(nodeDialog.locator('#personal-node-group')).toBeVisible();
-  await nodeDialog.locator('#personal-node-group').selectOption({ label: 'R4 secondary group' });
+  await chooseSoftOption(page, nodeDialog.locator('#personal-node-group'), 'R4 secondary group');
   await nodeDialog.getByRole('button', { name: 'Đóng', exact: true }).click();
-  await page.getByRole('combobox', { name: 'Mục cần học trước', exact: true }).selectOption(plan.document.placements[0].id);
-  await page.getByRole('combobox', { name: 'Mục tiếp theo', exact: true }).selectOption(plan.document.placements[1].id);
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Mục cần học trước', exact: true }), plan.document.placements[0].context || 'R4 private 0');
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Mục tiếp theo', exact: true }), plan.document.placements[1].context || 'R4 private 1');
   await page.getByRole('button', { name: 'Thêm quan hệ', exact: true }).click();
   await page.locator('#personal-choice-title').fill('R4 alternatives');
-  await page.getByRole('combobox', { name: 'Nhánh thứ nhất', exact: true }).selectOption(plan.document.placements[0].id);
-  await page.getByRole('combobox', { name: 'Nhánh thứ hai', exact: true }).selectOption(plan.document.placements[1].id);
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Nhánh thứ nhất', exact: true }), plan.document.placements[0].context || 'R4 private 0');
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Nhánh thứ hai', exact: true }), plan.document.placements[1].context || 'R4 private 1');
   await page.getByRole('button', { name: 'Tạo hai nhánh từ mục đã chọn', exact: true }).click();
   await save(page);
   const current = await read(page, plan.id);
@@ -354,16 +359,16 @@ test('R4 groups, relations and branch intent survive save, conflict refresh and 
   await page.route(`**/api/my-roadmaps/${plan.id}**`, route => route.request().method() === 'GET' ? route.abort() : route.continue());
   const conflicted = page.waitForResponse(r => r.url().endsWith('/progress') && r.request().method() === 'PUT');
   const selector = page.getByRole('combobox', { name: 'Chọn nhánh', exact: true });
-  await selector.selectOption(choice.candidates[1].id);
+  await chooseSoftOption(page, selector, 'Nhánh B');
   expect((await conflicted).status()).toBe(409);
-  await expect(selector).toHaveValue(choice.candidates[1].id);
+  await expect(selector).toContainText('Nhánh B');
   await page.unroute(`**/api/my-roadmaps/${plan.id}**`);
   await page.getByRole('button', { name: 'Tải tiến độ lựa chọn mới nhất', exact: true }).click();
   const reapplied = page.waitForResponse(r => r.url().endsWith('/progress') && r.request().method() === 'PUT');
   await page.getByRole('button', { name: 'Áp dụng lại lựa chọn trên tiến độ mới', exact: true }).click();
   expect((await reapplied).status()).toBe(200);
   await page.reload();
-  await expect(selector).toHaveValue(choice.candidates[1].id);
+  await expect(selector).toContainText('Nhánh B');
   await expect(page.getByRole('link', { name: 'Tiếp tục học', exact: true })).toHaveAttribute('href', `/my-roadmaps/${plan.id}/items/${encodeURIComponent(plan.document.placements[1].id)}`);
 });
 

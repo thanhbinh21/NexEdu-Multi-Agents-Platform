@@ -8,6 +8,7 @@ describe('My Roadmaps location', () => {
       searchParams: Promise.resolve({ status: 'ARCHIVED', page: '2' }),
     });
 
-    expect(page.props).toMatchObject({ initialStatus: 'ARCHIVED', initialPage: 2 });
+    const child = (page.props as { children: ReactElement }).children;
+    expect(child.props).toMatchObject({ variant: 'workspace', initialStatus: 'ARCHIVED', initialPage: 2 });
   });
 });

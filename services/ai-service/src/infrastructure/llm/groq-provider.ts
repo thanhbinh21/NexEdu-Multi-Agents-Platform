@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { getEncoding } from 'js-tiktoken';
 import { AI_REQUEST_MAX_BYTES, companionDraftAnswerSchema, companionGenerationInputSchema, companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, researchDecisionV1Schema, researchPlanV1Schema, researchPlanV2Schema, researchResultV1Schema, researchUseSelectionV1Schema, type AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import type { ProviderProfile } from '../../agent-core/policies/ai-policy.js';
+import { GROQ_COMPLETIONS_URL, GROQ_MODEL, type ProviderProfile } from '../../agent-core/policies/ai-policy.js';
 import { normalizeCompanionReadProviderAnswer, parseOperatorProviderCall,
   projectCompanionReadProviderDeclarations, projectOperatorProviderDeclarations, unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
 import { normalizeOptionalFields } from '../../agent-core/tools/operator-provider-protocol.js';
@@ -11,40 +11,30 @@ import { AiProviderInputError, AiProviderRegistry, cleanCompanionAnswerText, nor
   type PreparedProviderRequest } from './provider-registry.js';
 import { BoundedHttpError, fetchBounded } from '@lms/nestjs-common';
 
-const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key';
 const MAX_RESPONSE_BYTES = AI_REQUEST_MAX_BYTES;
+const groqTokenizer = getEncoding('o200k_base');
 type RecordValue = Record<string, unknown>;
 const isRecord = (value: unknown): value is RecordValue => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export function openRouterAccountBinding(key: string, account: RecordValue): string | undefined {
-  if (typeof account.creator_user_id !== 'string' || !account.creator_user_id
-    || !('organization_id' in account) || !('workspace_id' in account)
-    || account.organization_id !== null && typeof account.organization_id !== 'string'
-    || account.workspace_id !== null && typeof account.workspace_id !== 'string') return undefined;
-  return createHash('sha256').update(JSON.stringify([account.creator_user_id, account.organization_id,
-    account.workspace_id, createHash('sha256').update(key).digest('hex')])).digest('hex');
-}
-
-export type OpenRouterProviderErrorCategory = 'BAD_REQUEST' | 'PRECONDITION_FAILED' | 'AUTH_FAILED' | 'RATE_LIMIT_EXCEEDED'
+export type GroqProviderErrorCategory = 'BAD_REQUEST' | 'PRECONDITION_FAILED' | 'AUTH_FAILED' | 'RATE_LIMIT_EXCEEDED'
   | 'TRANSIENT_SERVER_ERROR' | 'RESPONSE_TOO_LARGE' | 'LOCAL_DEADLINE_EXCEEDED' | 'CALLER_ABORTED'
   | 'TRANSPORT_FAILURE' | 'MALFORMED_RESPONSE' | 'REQUEST_LIMIT_EXCEEDED' | 'UNKNOWN';
-export class OpenRouterProviderError extends Error {
-  constructor(readonly phase: 'GENERATE', readonly category: OpenRouterProviderErrorCategory,
+export class GroqProviderError extends Error {
+  constructor(readonly phase: 'GENERATE', readonly category: GroqProviderErrorCategory,
     readonly providerStatus?: number, readonly dispatchCertainty: 'NOT_SENT' | 'SENT' | 'UNKNOWN' = 'UNKNOWN',
     readonly usage?: { inputTokens: number; outputTokens: number }, readonly providerRequestId?: string,
     readonly actualUsdMicros?: bigint, readonly errorOrigin: 'PROVIDER' | 'VALIDATION' | 'LOCAL_RUNTIME' | 'NETWORK' =
       providerStatus !== undefined ? 'PROVIDER' : category === 'MALFORMED_RESPONSE' ? 'VALIDATION'
         : category === 'TRANSPORT_FAILURE' ? 'NETWORK' : 'LOCAL_RUNTIME',
     readonly reportedCostStatus: 'REPORTED' | 'MISSING' | 'MALFORMED' = actualUsdMicros !== undefined ? 'REPORTED' : 'MISSING',
-    readonly malformedDetail?: string) {
-    super(`OpenRouter provider request failed (${phase})`);
-    this.name = 'OpenRouterProviderError';
+    readonly malformedDetail?: string, readonly retryAfterMs?: number) {
+    super(`Groq provider request failed (${phase})`);
+    this.name = 'GroqProviderError';
   }
 }
 
 /**
- * Parses OpenRouter tool arguments strictly. Only escapes raw literal CR/LF/TAB characters
+ * Parses Groq tool arguments strictly. Only escapes raw literal CR/LF/TAB characters
  * inside JSON string literals when the initial strict parse fails — never repairs broken syntax or structure.
  */
 function parseStrictToolArguments(raw: string): unknown {
@@ -96,32 +86,92 @@ function declarationsFrom(payload: RecordValue): RecordValue[] {
   return tools.flatMap((tool) => isRecord(tool) && Array.isArray(tool.functionDeclarations)
     ? tool.functionDeclarations.filter(isRecord) : []);
 }
-function toOpenRouterStrictJsonSchema(node: unknown): unknown {
-  if (!isRecord(node)) return node;
+const UNSUPPORTED_STRICT_KEYWORDS = new Set([
+  'minLength',
+  'maxLength',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+  'pattern',
+  'format',
+]);
+
+function makeNullableStrictSchema(converted: unknown): unknown {
+  if (isRecord(converted) && Array.isArray(converted.anyOf)) {
+    const hasNull = converted.anyOf.some((branch) => isRecord(branch) && branch.type === 'null');
+    return hasNull ? converted : { ...converted, anyOf: [...converted.anyOf, { type: 'null' }] };
+  }
+  return { anyOf: [converted, { type: 'null' }] };
+}
+
+export function hasOptionalProperties(node: unknown): boolean {
+  if (!isRecord(node)) return false;
+  if (Array.isArray(node.anyOf)) return true;
   const rawType = typeof node.type === 'string' ? node.type.toLowerCase() : undefined;
-  const out: RecordValue = { ...node };
-  if (Array.isArray(node.anyOf)) out.anyOf = node.anyOf.map(toOpenRouterStrictJsonSchema);
-  if (rawType) out.type = rawType;
   if (rawType === 'array' && node.items !== undefined) {
-    out.items = toOpenRouterStrictJsonSchema(node.items);
+    return hasOptionalProperties(node.items);
   }
   if (rawType === 'object' && isRecord(node.properties)) {
     const reqSet = new Set(Array.isArray(node.required) ? node.required.filter((r): r is string => typeof r === 'string') : []);
+    for (const [k, v] of Object.entries(node.properties)) {
+      if (!reqSet.has(k) || hasOptionalProperties(v)) return true;
+    }
+  }
+  return false;
+}
+
+export function toStrictJsonSchema(node: unknown, strict = true): unknown {
+  if (!isRecord(node)) return node;
+  const description = typeof node.description === 'string' && node.description.trim() ? node.description : undefined;
+  if (Array.isArray(node.anyOf)) {
+    return {
+      anyOf: node.anyOf.map((branch) => toStrictJsonSchema(branch, strict)),
+      ...(description ? { description } : {}),
+    };
+  }
+  const rawType = typeof node.type === 'string' ? node.type.toLowerCase() : undefined;
+  if (rawType === 'array' && node.items !== undefined) {
+    return {
+      type: 'array',
+      items: toStrictJsonSchema(node.items, strict),
+      ...(description ? { description } : {}),
+    };
+  }
+  if (rawType === 'object' && isRecord(node.properties)) {
+    const reqList = Array.isArray(node.required) ? node.required.filter((r): r is string => typeof r === 'string') : [];
+    const reqSet = new Set(reqList);
     const nextProps: RecordValue = {};
     const allKeys: string[] = [];
     for (const [k, v] of Object.entries(node.properties)) {
       allKeys.push(k);
-      const converted = toOpenRouterStrictJsonSchema(v);
-      if (!reqSet.has(k) && isRecord(converted) && typeof converted.type === 'string') {
-        nextProps[k] = { ...converted, type: [converted.type, 'null'] };
-      } else {
-        nextProps[k] = converted;
-      }
+      const converted = toStrictJsonSchema(v, strict);
+      nextProps[k] = strict && !reqSet.has(k) ? makeNullableStrictSchema(converted) : converted;
     }
-    out.properties = nextProps;
-    out.required = allKeys;
-    out.additionalProperties = false;
+    return {
+      type: 'object',
+      properties: nextProps,
+      required: strict ? allKeys : reqList,
+      additionalProperties: false,
+      ...(description ? { description } : {}),
+    };
   }
+  const out: RecordValue = {};
+  for (const [key, val] of Object.entries(node)) {
+    if (UNSUPPORTED_STRICT_KEYWORDS.has(key)) continue;
+    if (key === 'type' && rawType) {
+      out.type = rawType;
+    } else if (key === 'additionalProperties') {
+      continue;
+    } else {
+      out[key] = val;
+    }
+  }
+  if (rawType) out.type = rawType;
   return out;
 }
 
@@ -136,7 +186,62 @@ function stripNullFields(value: unknown): unknown {
   return out;
 }
 
-function toOpenRouterRequest(payload: RecordValue, profile: ProviderProfile, maxOutputTokens: number): RecordValue {
+function stripEmptyOptionalStringFields(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripEmptyOptionalStringFields);
+  if (!isRecord(value)) return value;
+  const out: RecordValue = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v === null) continue;
+    if (typeof v === 'string' && v === '' && ['cursor', 'kind', 'status'].includes(k)) continue;
+    if (k === 'limit' && typeof v === 'string' && /^\d+$/u.test(v.trim())) {
+      out[k] = Number.parseInt(v.trim(), 10);
+      continue;
+    }
+    out[k] = stripEmptyOptionalStringFields(v);
+  }
+  return out;
+}
+
+function normalizeCompanionReadCallsArg(rawCalls: unknown, allowedTools: readonly string[] = []): unknown {
+  const cleaned = stripEmptyOptionalStringFields(rawCalls);
+  const rawList = Array.isArray(cleaned)
+    ? cleaned
+    : isRecord(cleaned) && Object.keys(cleaned).length >= 1
+      ? [cleaned]
+      : cleaned;
+  if (!Array.isArray(rawList)) return rawList;
+  const preparedList: unknown[] = [];
+  for (const item of rawList) {
+    if (!isRecord(item)) {
+      preparedList.push(item);
+      continue;
+    }
+    if (typeof item.name === 'string') {
+      const nestedArgs = isRecord(item.args) ? item.args : isRecord(item.arguments) ? item.arguments : undefined;
+      if (nestedArgs && Object.keys(item).every((k) => k === 'name' || k === 'args' || k === 'arguments')) {
+        preparedList.push({ name: item.name, ...nestedArgs });
+        continue;
+      }
+      preparedList.push(item);
+      continue;
+    }
+    const entries = Object.entries(item);
+    const nonEmptyEntries = entries.filter(([, v]) => !(isRecord(v) && Object.keys(v).length === 0));
+    const chosenEntries = nonEmptyEntries.length >= 1 ? nonEmptyEntries : entries;
+    const filtered = Object.fromEntries(chosenEntries);
+    const allowedEntries = Object.entries(filtered).filter(([k]) => allowedTools.length === 0 || allowedTools.includes(k));
+    if (allowedEntries.length > 1) {
+      for (const [k, v] of allowedEntries) {
+        preparedList.push({ [k]: v });
+      }
+    } else {
+      preparedList.push(filtered);
+    }
+  }
+  return unflattenCompanionReadProviderCalls(preparedList);
+}
+
+function toChatCompletionRequest(payload: RecordValue, profile: ProviderProfile, maxOutputTokens: number): RecordValue {
   const system = isRecord(payload.systemInstruction) && Array.isArray(payload.systemInstruction.parts)
     ? payload.systemInstruction.parts.flatMap((part) => isRecord(part) && typeof part.text === 'string' ? [part.text] : []).join('') : '';
   const contents = Array.isArray(payload.contents) ? payload.contents : [];
@@ -148,21 +253,29 @@ function toOpenRouterRequest(payload: RecordValue, profile: ProviderProfile, max
   }) ];
   const declarations = declarationsFrom(payload);
   const generationConfig = isRecord(payload.generationConfig) ? payload.generationConfig : {};
-  const body: RecordValue = { model: profile.model, messages, stream: false, max_tokens: maxOutputTokens,
-    reasoning: { enabled: false }, provider: { allow_fallbacks: false, only: [profile.endpointTag], require_parameters: true,
-      max_price: { prompt: 0, completion: 0, request: 0 }, data_collection: 'deny', zdr: true } };
+  const body: RecordValue = { model: profile.model, messages, stream: false, max_completion_tokens: maxOutputTokens };
   if (declarations.length) {
     body.tools = declarations.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }));
     body.tool_choice = 'required';
+    body.parallel_tool_calls = false;
   }
-  if (isRecord(generationConfig.responseFormat) && isRecord(generationConfig.responseFormat.text)
+  if (declarations.length === 0 && isRecord(generationConfig.responseFormat) && isRecord(generationConfig.responseFormat.text)
     && isRecord(generationConfig.responseFormat.text.schema)) {
-    body.response_format = { type: 'json_schema', json_schema: { name: 'nexedu_response', strict: true,
-      schema: toOpenRouterStrictJsonSchema(generationConfig.responseFormat.text.schema) } };
+    const rawSchema = generationConfig.responseFormat.text.schema;
+    const useStrict = !hasOptionalProperties(rawSchema);
+    body.response_format = { type: 'json_schema', json_schema: { name: 'nexedu_response', strict: useStrict,
+      schema: toStrictJsonSchema(rawSchema, useStrict) } };
+    body.reasoning_effort = 'low';
+  } else if (declarations.length > 0) {
+    body.reasoning_effort = 'low';
   }
-  if (!profile.endpointTag || profile.endpoint !== OPENROUTER_URL || !profile.model || !profile.apiKey
+  if (!matchesCompletionEndpoint(profile) || !profile.model || !profile.apiKey
     || !profile.accountAlias || Buffer.byteLength(json(body), 'utf8') > AI_REQUEST_MAX_BYTES) throw new AiProviderInputError('POLICY_DENIED');
   return body;
+}
+
+function matchesCompletionEndpoint(profile: ProviderProfile): boolean {
+  return profile.provider === 'groq' && profile.endpoint === GROQ_COMPLETIONS_URL && profile.model === GROQ_MODEL;
 }
 function parseUsage(value: unknown): { inputTokens: number; outputTokens: number } | undefined {
   if (!isRecord(value) || !Number.isSafeInteger(value.prompt_tokens) || (value.prompt_tokens as number) < 0
@@ -185,25 +298,53 @@ function safeId(value: unknown): string | undefined {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/u.test(value) ? value : undefined;
 }
 
-export class OpenRouterProviderAdapter {
+export class GroqProviderAdapter {
   constructor(private readonly registry: AiProviderRegistry = new AiProviderRegistry()) {}
 
   prepare(request: AiCapabilityRequest, profile: ProviderProfile,
     options?: { qualificationArm?: 'B0' | 'P' | 'Q' | 'PQ'; maxOutputTokens?: number }): PreparedProviderRequest {
-    if (!profile.enabled || !profile.configured || profile.provider !== 'openrouter' || request.dataPolicy !== 'GENERAL'
-      || !request.consent.accepted || request.purpose === 'career-intelligence') throw new AiProviderInputError('POLICY_DENIED');
-    const canonical = this.registry.prepare(request, profile, options);
+    if (!profile.enabled || !profile.configured || !matchesCompletionEndpoint(profile) || request.dataPolicy !== 'GENERAL'
+      || !request.consent.accepted) throw new AiProviderInputError('POLICY_DENIED');
+    return this.prepareCompletion(this.registry.prepare(request, profile, options), profile);
+  }
+
+  prepareGroqQualification(profile: ProviderProfile, input: { system: string; prompt: string;
+    evidence?: unknown; tools?: unknown[]; outputSchema?: RecordValue }, maxOutputTokens: number): PreparedProviderRequest {
+    if (profile.provider !== 'groq' || profile.eligibilityState !== 'QUALIFICATION_ONLY' || !profile.enabled) {
+      throw new AiProviderInputError('POLICY_DENIED');
+    }
+    const text = input.evidence === undefined ? input.prompt : `${input.prompt}\n${json(input.evidence)}`;
+    const generationBody = json({
+      systemInstruction: { parts: [{ text: input.system }] },
+      contents: [{ role: 'user', parts: [{ text }] }],
+      ...(input.tools ? { tools: [{ functionDeclarations: input.tools }] } : {}),
+      ...(input.outputSchema ? { generationConfig: { responseFormat: { text: { schema: input.outputSchema } } } } : {}),
+    });
+    return this.prepareCompletion({ kind: 'GROQ_QUALIFICATION', countTokensBody: '', generationBody, maxOutputTokens }, profile);
+  }
+
+  private prepareCompletion(canonical: PreparedProviderRequest, profile: ProviderProfile): PreparedProviderRequest {
     let geminiBody: unknown;
     try { geminiBody = JSON.parse(canonical.generationBody) as unknown; } catch { throw new AiProviderInputError(); }
     if (!isRecord(geminiBody)) throw new AiProviderInputError();
-    const body = toOpenRouterRequest(geminiBody, profile, canonical.maxOutputTokens);
+    const body = toChatCompletionRequest(geminiBody, profile, canonical.maxOutputTokens);
     const generationBody = json(body);
-    const promptBody = json({ model: body.model, messages: body.messages, tools: body.tools ?? [] });
+    const promptBody = json({ model: body.model, messages: body.messages, tools: body.tools ?? [],
+      ...(body.response_format ? { response_format: body.response_format } : {}) });
     if (Buffer.byteLength(generationBody, 'utf8') > AI_REQUEST_MAX_BYTES || Buffer.byteLength(promptBody, 'utf8') > profile.maxPromptBytes) {
       throw new AiProviderInputError();
     }
+    const messagesAndToolsTokens = groqTokenizer.encode(
+      json({ model: body.model, messages: body.messages, tools: body.tools ?? [] }),
+      [],
+      [],
+    ).length;
+    const schemaTokens = body.response_format
+      ? Math.ceil(groqTokenizer.encode(json(body.response_format), [], []).length * 0.5)
+      : 0;
+    // Covers Harmony message/tool framing and grammar overhead without over-counting raw JSON Schema syntax.
     return { ...canonical, countTokensBody: promptBody, generationBody,
-      inputEstimateTokens: Math.ceil(Buffer.byteLength(promptBody, 'utf8') / 1) + 1_024 };
+      inputEstimateTokens: Math.ceil(messagesAndToolsTokens * 1.15) + schemaTokens + 450 };
   }
 
   extract(request: AiCapabilityRequest, profile: ProviderProfile, prepared: PreparedProviderRequest, response: unknown): ExtractedProviderResult {
@@ -213,7 +354,7 @@ export class OpenRouterProviderAdapter {
     const actualUsdMicros = isRecord(response) && isRecord(response.usage) ? parseCost(response.usage.cost) : undefined;
     const reportedCostStatus = isRecord(response) && isRecord(response.usage)
       ? costStatus(response.usage.cost, actualUsdMicros) : 'MISSING';
-    const malformed = (detail: string) => new OpenRouterProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT', usage, responseId,
+    const malformed = (detail: string) => new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT', usage, responseId,
       actualUsdMicros, undefined, reportedCostStatus, detail);
     if (isRecord(response) && response.error !== undefined) throw malformed('HTTP_ERROR_ENVELOPE');
     if (!isRecord(response) || !Array.isArray(response.choices) || response.choices.length !== 1) throw malformed('INVALID_ENVELOPE');
@@ -223,7 +364,29 @@ export class OpenRouterProviderAdapter {
     const message = isRecord(choice) && isRecord(choice.message) ? choice.message : undefined;
     if (!message) throw malformed('INVALID_ENVELOPE');
     if (choice.finish_reason === 'length') throw malformed('FINISH_LENGTH');
-    if (message.refusal) throw malformed('REFUSAL');
+    if (message.refusal || choice.finish_reason === 'content_filter') throw malformed('REFUSAL');
+    if (prepared.kind === 'GROQ_QUALIFICATION') {
+      const sent = JSON.parse(prepared.generationBody) as RecordValue;
+      const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+      const expectedTools = Array.isArray(sent.tools) ? sent.tools : [];
+      let result: RecordValue;
+      if (expectedTools.length) {
+        const tool = calls.length === 1 && isRecord(calls[0]) ? calls[0] : undefined;
+        const fn = isRecord(tool?.function) ? tool.function : undefined;
+        if (tool?.type !== 'function' || !fn || typeof fn.arguments !== 'string'
+          || !expectedTools.some(candidate => isRecord(candidate.function) && candidate.function.name === fn.name)) {
+          throw malformed('INVALID_FUNCTION_SHAPE');
+        }
+        let args: unknown;
+        try { args = JSON.parse(fn.arguments); } catch { throw malformed('ARGS_JSON_INVALID'); }
+        if (!isRecord(args)) throw malformed('ARGS_NOT_RECORD');
+        result = { functionCall: { name: fn.name, args } };
+      } else {
+        if (calls.length || typeof message.content !== 'string' || !message.content.trim()) throw malformed('INVALID_TEXT_RESPONSE');
+        result = { text: message.content };
+      }
+      return { result, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
+    }
     if (
       prepared.kind === 'TEXT' ||
       prepared.kind === 'RESEARCH_PLAN' ||
@@ -264,6 +427,15 @@ export class OpenRouterProviderAdapter {
         if (!synth.success) throw malformed('RESEARCH_SYNTH_SCHEMA_INVALID');
         return { result: { result: synth.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
       }
+      if (prepared.kind === 'TEXT') {
+        try {
+          const parsedText = JSON.parse(message.content) as unknown;
+          const cleanedText = JSON.stringify(stripNullFields(parsedText));
+          return { result: { text: cleanedText, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
+        } catch {
+          return { result: { text: message.content, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
+        }
+      }
       return { result: { text: message.content, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus };
     }
     const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
@@ -286,8 +458,10 @@ export class OpenRouterProviderAdapter {
       const operatorInput = z.object({ toolSchemas: z.array(z.object({ name: z.string() })) }).safeParse(request.input);
       if (!operatorInput.success) throw new AiProviderInputError();
       const allowed = projectOperatorProviderDeclarations(operatorInput.data.toolSchemas.map(({ name }) => name)).map(({ name }) => name);
-      const normalized = normalizeOptionalFields({ kind: 'tool', name: fn.name, args });
-      const callArgs = isRecord(normalized) && isRecord(normalized.args) ? normalized.args : args;
+      const strippedArgs = stripNullFields(args);
+      const normalized = normalizeOptionalFields({ kind: 'tool', name: fn.name, args: isRecord(strippedArgs) ? strippedArgs : args });
+      const callArgs = isRecord(normalized) && isRecord(normalized.args) ? normalized.args
+        : isRecord(strippedArgs) ? strippedArgs : args;
       const decision = allowed.includes(fn.name) ? parseOperatorProviderCall(fn.name, callArgs) : undefined;
       if (!decision) throw malformed('OPERATOR_DECISION_INVALID');
       return { result: { decision, usage, providerStatus: 'OK', rawResponseHash: responseHash, model: profile.model,
@@ -298,12 +472,27 @@ export class OpenRouterProviderAdapter {
       if (!parsedInput.success) throw new AiProviderInputError();
       const allowed = projectCompanionReadProviderDeclarations(parsedInput.data.allowedTools).map(({ name }) => name);
       if (!allowed.includes(fn.name)) throw malformed('COMPANION_READ_DECISION_INVALID');
-      const decisionValue = fn.name === 'read_roadmaps' && Object.keys(args).length === 1
-        ? { kind: 'READ', calls: unflattenCompanionReadProviderCalls(args.calls) }
-        : fn.name === 'answer_read' ? { kind: 'ANSWER', answer: normalizeCompanionReadProviderAnswer(args) }
-          : fn.name === 'clarify_read' && Object.keys(args).length === 2
-            ? { kind: 'CLARIFY', message: args.message, candidateRefs: args.candidateRefs }
-            : fn.name === 'stop_read' && Object.keys(args).length === 1 ? { kind: 'STOP', reason: args.reason } : undefined;
+      const cleanedArgs = stripNullFields(args);
+      const argRecord = isRecord(cleanedArgs) ? cleanedArgs : {};
+      const hasCallsProp = Object.hasOwn(argRecord, 'calls')
+        && Object.keys(argRecord).every((k) => k === 'calls' || (isRecord(argRecord[k]) && Object.keys(argRecord[k] as RecordValue).length === 0));
+      const flatReadCandidate = fn.name === 'read_roadmaps' && !Object.hasOwn(argRecord, 'calls')
+        && Object.keys(argRecord).some((k) => (parsedInput.data.allowedTools as readonly string[]).includes(k));
+      const decisionValue = fn.name === 'read_roadmaps' && (hasCallsProp || flatReadCandidate)
+        ? { kind: 'READ', calls: normalizeCompanionReadCallsArg(flatReadCandidate ? argRecord : argRecord.calls, parsedInput.data.allowedTools) }
+        : fn.name === 'answer_read'
+          ? {
+              kind: 'ANSWER',
+              answer: normalizeCompanionReadProviderAnswer(
+                typeof argRecord.text === 'string' && !Object.hasOwn(argRecord, 'citationRefs')
+                  ? { text: argRecord.text, citationRefs: [] }
+                  : argRecord,
+              ),
+            }
+          : fn.name === 'clarify_read' && typeof argRecord.message === 'string'
+              && Object.keys(argRecord).every((k) => k === 'message' || k === 'candidateRefs')
+            ? { kind: 'CLARIFY', message: argRecord.message, candidateRefs: Array.isArray(argRecord.candidateRefs) ? argRecord.candidateRefs : [] }
+            : fn.name === 'stop_read' && Object.keys(argRecord).length === 1 ? { kind: 'STOP', reason: argRecord.reason } : undefined;
       const decision = companionReadDecisionV1Schema.safeParse(decisionValue);
       const observedRefs = [...parsedInput.data.displayedRefs, ...parsedInput.data.observations.flatMap(({ page }) =>
         page.status === 'OK' || page.status === 'NO_MATCH' ? page.provenance.entityRefs : [])];
@@ -382,62 +571,61 @@ export class OpenRouterProviderAdapter {
   }
 }
 
-export class OpenRouterProviderTransport {
+export class GroqProviderTransport {
   constructor(private readonly boundedFetch: typeof fetchBounded = fetchBounded) {}
 
-  async inspectOperationalQuota(profile: ProviderProfile, deadlineAt: number, signal?: AbortSignal): Promise<number> {
-    const key = profile.apiKey;
-    if (!key || !profile.operationalOpenRouter) throw new OpenRouterProviderError('GENERATE', 'PRECONDITION_FAILED', undefined, 'NOT_SENT');
-    const response = await this.boundedFetch(OPENROUTER_KEY_URL, {
-      method: 'GET', redirect: 'error', headers: { authorization: `Bearer ${key}` }, signal,
-    }, { deadlineAt: Math.min(deadlineAt, Date.now() + 5_000), maxRequestBytes: 0, maxResponseBytes: 16_384, now: Date.now });
-    const envelope: unknown = response.ok ? await response.json() : undefined;
-    const data = isRecord(envelope) && isRecord(envelope.data) ? envelope.data : undefined;
-    const quota = isRecord(data?.free_model_daily_requests) ? data.free_model_daily_requests : undefined;
-    if (!data || data.is_free_tier !== true || data.is_management_key !== false || data.is_provisioning_key !== false
-      || openRouterAccountBinding(key, data) !== profile.operationalOpenRouter.accountBinding
-      || !quota || typeof quota.used !== 'number' || typeof quota.limit !== 'number' || typeof quota.remaining !== 'number'
-      || ![quota.used, quota.limit, quota.remaining].every(Number.isSafeInteger)
-      || quota.limit < 1 || quota.used < 0 || quota.remaining !== Math.max(0, quota.limit - quota.used)) {
-      throw new OpenRouterProviderError('GENERATE', 'PRECONDITION_FAILED', undefined, 'NOT_SENT');
-    }
-    return quota.remaining;
-  }
-
   async generate(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal,
-    beforeFetch?: () => void | Promise<void>): Promise<{ body: unknown; responseHash: string }> {
-    if (profile.provider !== 'openrouter' || !profile.apiKey || profile.endpoint !== OPENROUTER_URL || !profile.endpointTag
+    beforeFetch?: () => void | Promise<void>): Promise<{ body: unknown; responseHash: string; rateLimit?: string }> {
+    if (!matchesCompletionEndpoint(profile) || !profile.apiKey || !profile.endpoint
       || Buffer.byteLength(body, 'utf8') > AI_REQUEST_MAX_BYTES || !Number.isSafeInteger(deadlineAt) || deadlineAt <= Date.now()
-      || signal?.aborted) throw new OpenRouterProviderError('GENERATE', 'REQUEST_LIMIT_EXCEEDED', undefined, 'NOT_SENT');
+      || signal?.aborted) throw new GroqProviderError('GENERATE', 'REQUEST_LIMIT_EXCEEDED', undefined, 'NOT_SENT');
     try { new Headers({ authorization: `Bearer ${profile.apiKey}`, 'content-type': 'application/json' }); }
-    catch { throw new OpenRouterProviderError('GENERATE', 'REQUEST_LIMIT_EXCEEDED', undefined, 'NOT_SENT'); }
+    catch { throw new GroqProviderError('GENERATE', 'REQUEST_LIMIT_EXCEEDED', undefined, 'NOT_SENT'); }
     await beforeFetch?.();
     try {
       const response = await this.boundedFetch(profile.endpoint, { method: 'POST', redirect: 'error',
         headers: { authorization: `Bearer ${profile.apiKey}`, 'content-type': 'application/json' }, body,
         ...(signal ? { signal } : {}) }, { deadlineAt, maxRequestBytes: AI_REQUEST_MAX_BYTES, maxResponseBytes: MAX_RESPONSE_BYTES, now: Date.now });
       if (!response.ok) {
-        const category: OpenRouterProviderErrorCategory = response.status === 400 ? 'BAD_REQUEST'
+        const category: GroqProviderErrorCategory = response.status === 400 ? 'BAD_REQUEST'
           : response.status === 402 ? 'PRECONDITION_FAILED' : response.status === 401 || response.status === 403 ? 'AUTH_FAILED'
             : response.status === 429 ? 'RATE_LIMIT_EXCEEDED' : response.status >= 500 ? 'TRANSIENT_SERVER_ERROR' : 'UNKNOWN';
-        throw new OpenRouterProviderError('GENERATE', category, response.status, 'SENT');
+        const rawRetryAfter = response.headers.get('retry-after');
+        const retryAfterSeconds = rawRetryAfter && /^[0-9]{1,6}$/u.test(rawRetryAfter) ? Number(rawRetryAfter) : undefined;
+        const retryAfterMs = retryAfterSeconds === undefined ? undefined : retryAfterSeconds * 1_000;
+        const payload: unknown = response.status === 400 ? await response.json().catch(() => undefined) : undefined;
+        const rawErrCode = isRecord(payload) && isRecord(payload.error) ? payload.error.code : undefined;
+        const rawErrType = isRecord(payload) && isRecord(payload.error) ? payload.error.type : undefined;
+        const detail = rawErrCode === 'json_validate_failed'
+          ? 'JSON_VALIDATION_FAILED'
+          : rawErrType === 'invalid_request_error'
+            ? 'INVALID_REQUEST_SCHEMA'
+            : undefined;
+        const requestId = safeId(response.headers.get('x-request-id'));
+        throw new GroqProviderError('GENERATE', category, response.status, 'SENT', undefined, requestId, undefined,
+          undefined, undefined, detail, retryAfterMs);
       }
       let parsed: unknown;
-      try { parsed = await response.json(); } catch { throw new OpenRouterProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT'); }
-      return { body: parsed, responseHash: serviceBodyHash(parsed) };
+      try { parsed = await response.json(); } catch { throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT'); }
+      const rateLimit = profile.provider === 'groq' ? [`HTTP_${response.status}`, ...[
+        'limit-requests', 'limit-tokens', 'remaining-requests', 'remaining-tokens', 'reset-requests', 'reset-tokens',
+      ].flatMap(name => {
+        const value = response.headers.get(`x-ratelimit-${name}`);
+        return value && /^[0-9.ghmsd]{1,32}$/u.test(value) ? [`${name}=${value}`] : [];
+      })].join('|') : undefined;
+      return { body: parsed, responseHash: serviceBodyHash(parsed), ...(rateLimit ? { rateLimit } : {}) };
     } catch (error) {
-      if (error instanceof OpenRouterProviderError) throw error;
-      const category: OpenRouterProviderErrorCategory = error instanceof BoundedHttpError
+      if (error instanceof GroqProviderError) throw error;
+      const category: GroqProviderErrorCategory = error instanceof BoundedHttpError
         ? error.code === 'DEADLINE_EXCEEDED' ? 'LOCAL_DEADLINE_EXCEEDED'
           : error.code === 'REQUEST_ABORTED' ? 'CALLER_ABORTED'
             : error.code === 'RESPONSE_TOO_LARGE' ? 'RESPONSE_TOO_LARGE' : 'REQUEST_LIMIT_EXCEEDED'
         : 'TRANSPORT_FAILURE';
       const certainty = error instanceof BoundedHttpError && error.code === 'REQUEST_TOO_LARGE' ? 'NOT_SENT'
         : error instanceof BoundedHttpError && error.code === 'RESPONSE_TOO_LARGE' ? 'SENT' : 'UNKNOWN';
-      throw new OpenRouterProviderError('GENERATE', category,
+      throw new GroqProviderError('GENERATE', category,
         error instanceof BoundedHttpError ? error.httpStatus : undefined, certainty);
     }
   }
 }
 
-export const OPENROUTER_API_URL = OPENROUTER_URL;

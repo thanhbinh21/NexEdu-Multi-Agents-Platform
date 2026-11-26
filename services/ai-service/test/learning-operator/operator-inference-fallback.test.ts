@@ -104,7 +104,7 @@ describe('Operator independent inference claim', () => {
     expect(await (runner as any).restartInference({ userId: 'learner' }, f.lease, branch, sourceId, new AbortController().signal)).toBe(false);
   });
 
-  it('claims OpenRouter backup when Gemini fails with HTTP 429 RATE_LIMIT_EXCEEDED without replaying source request', async () => {
+  it('claims Groq backup when Gemini fails with HTTP 429 RATE_LIMIT_EXCEEDED without replaying source request', async () => {
     const f = fixture();
     f.lookup.mockResolvedValueOnce({
       provider: 'gemini', attemptIds: [sourceId], reservedUsdMicros: '4', actualUsdMicros: '0',
@@ -113,7 +113,7 @@ describe('Operator independent inference claim', () => {
     });
     const claim = await f.service.claimInferenceFallback(f.lease, sourceId, profile);
     expect(claim).toMatchObject({
-      switchConsumed: true, activeProvider: 'openrouter', sourceRequestId: sourceId, reasonCode: 'PROVIDER_QUOTA',
+      switchConsumed: true, activeProvider: 'groq', sourceRequestId: sourceId, reasonCode: 'PROVIDER_QUOTA',
     });
     expect(claim?.activeRequestId).not.toBe(sourceId);
   });

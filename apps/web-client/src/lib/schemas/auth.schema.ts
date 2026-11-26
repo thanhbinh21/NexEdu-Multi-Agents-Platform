@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const loginSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Invalid email address'),
+  email: z.string().trim().toLowerCase().email('Email không hợp lệ.'),
   password: z.string().min(1, 'Nhập mật khẩu.'),
   rememberMe: z.boolean().default(false),
 });

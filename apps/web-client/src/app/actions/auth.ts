@@ -153,7 +153,7 @@ async function protectedAuthRequest(
 ): Promise<{ response: Response | undefined; result: AuthEnvelope | null; accessToken: string | undefined }> {
   if (checkOrigin) await assertSameOriginRequest();
   const accessToken = await getUsableAccessToken();
-  if (!accessToken) return { response: undefined, result: { success: false, code: 401, message: 'Session expired.' }, accessToken: undefined };
+  if (!accessToken) return { response: undefined, result: { success: false, code: 401, message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' }, accessToken: undefined };
 
   const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}${path}`, {
     method,
@@ -465,11 +465,11 @@ export async function refreshSessionIfNeededAction(): Promise<AuthResponse> {
     const expiresAt = accessToken ? decodeTokenPayload(accessToken)?.exp : undefined;
     if (!expiresAt || expiresAt * 1000 <= Date.now() + 60_000) {
       const refreshedToken = await refreshAuthSession();
-      if (!refreshedToken) return { success: false, code: 401, message: 'Session expired. Please login again.' };
+      if (!refreshedToken) return { success: false, code: 401, message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' };
     }
     return await restoreSessionAction();
   } catch {
-    return { success: false, code: 503, message: 'Authentication temporarily unavailable. Please retry.' };
+    return { success: false, code: 503, message: 'Hệ thống xác thực tạm thời gián đoạn. Vui lòng thử lại.' };
   }
 }
 

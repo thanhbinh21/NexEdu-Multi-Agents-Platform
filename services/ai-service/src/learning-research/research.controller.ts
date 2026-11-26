@@ -262,7 +262,30 @@ export class ResearchController {
     }
   }
 
-  /** Standalone qualification entry point (no conversationId / parentRequestId). */
+  /** Standalone research entry points (no conversationId / parentRequestId required). */
+  @Get('learning-research/tasks')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async listStandaloneResearch(
+    @Req() req: ResearchRequest,
+    @Query('cursor') cursor?: string,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.researchTasks.listResearchTasks(actor.userId, undefined, cursor);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Đã tải danh sách nghiên cứu công nghệ.',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
   @Post('learning-research/tasks')
   @HttpCode(HttpStatus.ACCEPTED)
   @Header('Cache-Control', 'private, no-store')
@@ -325,6 +348,31 @@ export class ResearchController {
         success: true,
         code: HttpStatus.OK,
         message: 'Đã tải trạng thái nghiên cứu công nghệ.',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('learning-research/tasks/:researchTaskId/cancel')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async cancelStandaloneResearch(
+    @Req() req: ResearchRequest,
+    @Param('researchTaskId') researchTaskId: string,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.researchTasks.cancelResearchTask(actor.userId, researchTaskId, body);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Đã cập nhật trạng thái dừng nghiên cứu công nghệ.',
         data,
         trace_id: actor.traceId,
       };

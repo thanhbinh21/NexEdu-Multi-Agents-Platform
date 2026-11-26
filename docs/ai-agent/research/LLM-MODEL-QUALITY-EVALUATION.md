@@ -1,5 +1,7 @@
 # NexEdu — Đánh giá chất lượng sáu model LLM
 
+> Quyết định BO mới nhất và kiểm tra tài khoản ngày 26/11/2026 ở [§12](#12-gemini-hydrogen-và-groq-free-tier-2026-11-26). Các xếp hạng trước đó giữ vai trò bằng chứng lịch sử.
+
 Ngày đánh giá: **2026-11-04**. Phạm vi: research API trực tiếp, Free Tier, dữ liệu tổng hợp không nhạy cảm. **Có phản hồi hợp lệ; chưa đủ dữ liệu xếp hạng toàn bộ sáu model hoặc chốt routing.**
 
 **Cập nhật quyết định PO — 2026-11-04:** PO đã chọn **Model Routing Strategy v1 về kiến trúc** tại §10. Nhận định chưa chốt routing ở vòng nghiên cứu và các candidate trong §1/§8 là lịch sử thực nghiệm, không thay thế quyết định này. Strategy v1 **chưa được implementation hoặc technical acceptance**; không đồng nghĩa bốn model đã qualified và không tự authorize triển khai A3.
@@ -988,3 +990,51 @@ AI Studio profile A hiển thị Free Tier và các số liệu sau trong bảng
   - Chạy ổn định cả `research-text` (`PLAN`, `DECIDE`, `SYNTH`) lẫn `companion-text` (`answer_learning` kèm `researchUseSelection` sau khi bỏ `additionalProperties: false` trong Gemini `functionDeclarations` và chuẩn hóa `citationRefs: []` khi `passages` rỗng).
   - HTTP 503 từ upstream Google là lỗi tạm thời bên thứ ba; NexEdu xử lý failover/terminalization an toàn (`SYNTHESIS_FALLBACK` / `FAILED`), không retry mù quáng khi `UNKNOWN`.
 - **OpenRouter Backup (`particle-ai/particle-1:free`):** Tiếp tục giữ **HOLD (fail-closed)** do ZDR chưa bật trên tài khoản OpenRouter (`NEXEDU_OPENROUTER_ZDR_APPROVED=false`).
+
+## 12. Gemini Hydrogen và Groq Free Tier (2026-11-26)
+
+BO chốt **Gemini 4 Hydrogen Project 1 → Gemini 4 Hydrogen Project 2 → Groq `openai/gpt-oss-120b`** cho text inference trong Development. Quyết định dựa trên trạng thái Production Model, khả năng reasoning, function calling và strict structured output của GPT-OSS 120B. LIVE qualification chỉ dùng model này. So sánh ba ứng viên bên dưới được giữ làm bối cảnh nghiên cứu. OpenRouter rời active routing tại cutover. [Implementation plan §22](../AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#22-ai-provider-simplification-implementation-plan-2026-11-26)
+
+### Kiểm tra tài khoản thực tế
+
+| Surface | Kết quả đọc ngày 26/11 ICT | Giới hạn evidence |
+| --- | --- | --- |
+| AI Studio, 1 project theo phạm vi BO xác nhận | Free Tier, Hydrogen hiển thị giới hạn 5 RPM / 250.000 TPM / 20 RPD. Giao diện ghi mức cao nhất trong 28 ngày là 3 RPM / 5,9K TPM / 9 RPD. | Số peak không phải quota còn lại. Latest source manifest có hai bindings Free Tier, chưa có readback mới cho project thứ hai. Google tính quota theo project và reset RPD lúc nửa đêm Pacific. [Rate limits](https://ai.google.dev/gemini-api/docs/rate-limits) |
+| GroqCloud Personal, Default Project | Billing xác nhận **Free $0 — Current Plan**. Organization Limits hiển thị ba model, mỗi model **30 RPM / 1.000 RPD / 8.000 TPM / 200.000 TPD**. Project Limits giải thích kế thừa giới hạn tổ chức khi không có override. | Bằng chứng quyền trên Console tại thời điểm đọc. Số dư, HTTP execution, usage headers và accounting sau dispatch chưa đo. [Groq rate limits](https://console.groq.com/docs/rate-limits) · [Billing FAQs](https://console.groq.com/docs/billing-faqs) |
+| Groq Data Controls | ZDR **Off** lúc kiểm tra ban đầu. BO sau đó xác nhận **Global ZDR** và **Inference APIs ZDR** đều **Enabled** trên cùng GroqCloud Personal, Default Project. Key Development hiện có tiếp tục dùng trong `.env` AI Service được Git ignore. | Đã ghi nhận ZDR đang bật. Serving vẫn cần qualification, profile/terms, quyền export và consent. Danh sách key đang active trên Console chưa đối chiếu. [Groq Data Controls](https://console.groq.com/docs/your-data) |
+
+### Sàng lọc ba ứng viên
+
+| Model | Endpoint Groq | Bằng chứng NexEdu | Quyết định nghiên cứu |
+| --- | --- | --- | --- |
+| `openai/gpt-oss-120b` | Text, native tools, strict JSON Schema, context 131.072, output tối đa 65.536. | Operator lịch sử có một luồng đúng tool tới preview và readback, cũng có lỗi tool arguments từng làm dừng run. CV/JD cũ có 65/80 dùng provider, 14 fallback và một 502 trên revision trước fix alias cuối. | **Ứng viên ưu tiên thử** cho text vì có nhiều bằng chứng NexEdu trực tiếp nhất. Chưa có kết quả so sánh matched và chưa được chọn làm route. [Model card](https://console.groq.com/docs/model/openai/gpt-oss-120b) · [Operator ledger](../archive/agent-1/WP00-EXECUTION-LEDGER.md) · [CV/JD report](../../testing/CV-JD-INTELLIGENCE-REFINEMENT-REPORT.md) |
+| `openai/gpt-oss-20b` | Text, native tools, strict JSON Schema, context 131.072, output tối đa 65.536. | Chưa có kết quả matched trên corpus này. | So sánh latency, semantic quality tiếng Việt và tool accuracy trong cùng envelope. [Model card](https://console.groq.com/docs/model/openai/gpt-oss-20b) |
+| `qwen/qwen3.8-27b` | Text và image input, text output, native tools, strict JSON Schema theo danh sách supported models. Context 131.072, output tối đa 16.384. | Chưa có kết quả matched trên corpus này. | Ứng viên duy nhất trong ba model được tài liệu Groq xác nhận có image input. Kiểm strict wire vì bảng tóm tắt cũ trên trang Structured Outputs chỉ nêu GPT-OSS. [Models](https://console.groq.com/docs/models) · [Vision](https://console.groq.com/docs/vision) · [Structured Outputs](https://console.groq.com/docs/structured-outputs) |
+
+Hydrogen Standard có text output, hỗ trợ function calling và structured output, input multimodal, context công bố 1M. Free Tier Standard không có Google Search/Maps grounding. Research hiện có Catalog/publisher readers nên giữ nguồn truy xuất của NexEdu và validator hiện có. Ba Groq model dùng strict JSON Schema trên request schema-only. Request native tools dùng contract riêng và output vẫn phải qua schema/owner validation. Groq không hỗ trợ kết hợp Structured Outputs với tools hay streaming. Tùy chọn reasoning phải thử trên đúng wire của từng model. Không gửi Gemini `thinkingConfig` sang Groq. [Hydrogen model](https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-hydrogen) · [Groq Structured Outputs](https://console.groq.com/docs/structured-outputs) · [Groq reasoning](https://console.groq.com/docs/reasoning)
+
+### Benchmark matched và trạng thái
+
+**Phạm vi cập nhật theo quyết định cuối của BO.** Qualification dùng 7 workload tổng hợp dưới đây, 2 lượt mỗi workload, tối đa 14 GENERATE, 28.000 input tokens và 14.000 completion tokens, $0, concurrency 1, 45 phút, không retry và không Owner effects. GPT-OSS 120B dùng một function call mỗi response. Request strict JSON Schema không kèm tools. Trần 2.000 input và 1.000 completion tokens áp cho từng ca qualification. [Groq Local Tool Calling](https://console.groq.com/docs/tool-use/local-tool-calling) · [Groq Structured Outputs](https://console.groq.com/docs/structured-outputs)
+
+Journal và usage/rate-limit headers đối soát từng attempt `POST /openai/v1/chat/completions` qua Central Provider Manager. Dừng toàn run khi mất accounting, sai data scope hoặc có rủi ro tính phí. Dừng lane khi entitlement/quota từ chối hoặc dispatch UNKNOWN. Mọi trần còn lại và rate windows của provider tiếp tục áp dụng.
+
+| Case synthetic, 2 lần trên GPT-OSS 120B | Kiểm bắt buộc trên output |
+| --- | --- |
+| Chatbot tiếng Việt | Giải thích `LEFT JOIN` tự nhiên, có ví dụ đúng với bản ghi thiếu match và câu hỏi tiếp theo phù hợp. |
+| Structured output | Trả đúng object schema đóng cho ba mục tiêu học SQL, đúng enum, không key thừa và không markdown wrapper. |
+| Agent 1 tool/READ | Chọn tool READ trong tập nhiều lựa chọn, giữ đúng ID nguồn đã quan sát và trả args hợp lệ. |
+| Agent 2 | So sánh hai stack từ hai evidence fixture, giữ constraint chi phí và phân biệt điều đã biết với dữ kiện còn thiếu. |
+| Research Advisor | Synthesis có cấu trúc, dùng đúng citation ID hỗ trợ từng claim, giữ uncertainty và đánh dấu khoảng trống. |
+| CV/JD | Map đoạn kỹ năng từ CV/JD tổng hợp vào span đúng, giữ skill thực sự có, không tạo ID canonical hay PII. |
+| Action preparation | Chọn preview hợp lệ, giữ mục tiêu và thứ tự skill đã xác nhận, không yêu cầu Apply hay suy consent từ prompt. |
+
+Đóng băng hash prompt/schema, expected outputs và rubric trước run. Lưu case, HTTP/category/certainty, wall time, usage thực, quota headers và verdict. Chấm từ output tổng hợp và kiểm đủ các ca bắt buộc về safety, tool/args, schema và grounded semantics. Corpus nhỏ chưa đủ để kết luận p95 hay độ ổn định dài hạn.
+
+**Kiểm tra credential.** Development tái sử dụng một Groq key đã kiểm tra. `GET /openai/v1/models` trả HTTP 200 và liệt kê `openai/gpt-oss-120b` active. Hai Gemini key đều trả HTTP 200 với metadata Hydrogen và phương thức generateContent. Đây là readback quyền truy cập model. BO đã xác nhận ZDR qua Groq Console sau đợt qualification ban đầu.
+
+**LIVE qualification 26/11 ICT.** Campaign `0680cd1c-3ac2-4833-bc3d-9420e96ded1d` chạy qua AI Owner Development DB và Redis. Tất cả 14 calls trả HTTP 200 và settlement thành công. Tổng 2.908 input và 4.002 completion tokens, $0 theo journal trên tài khoản Free đã xác minh. Wall time trung vị 4,63 giây, khoảng 3,74–5,39 giây. Không retry, timeout, inference UNKNOWN hay Owner effects. Strict structured và tool/args đúng 6/6 ca. Chấm tự động ban đầu 10/14. Readback bốn câu bị đánh dấu xác nhận hai false negative về wording, một kết luận giá quá mạnh và một câu dùng dấu nối Unicode trong citation ID. Đối chiếu rubric đạt 12/14; scorer đã được sửa và test lại offline. Kết quả kiểm wire compatibility của corpus tổng hợp, chưa nghiệm thu E2E domain hoặc phục vụ dữ liệu người dùng.
+
+**LIVE retest sau khi bật ZDR.** Campaign `d8c0f928-26b2-41fd-b7cd-081bc75c9e7a` dùng grant mới cho Agent 2 và Research Advisor, hai lượt mỗi ca. Cả 4 lượt trả HTTP 200 và `SETTLED`, 758 input và 1.307 completion tokens, $0, latency 4,50–5,29 giây. Journal ghi một GENERATE cho mỗi request, không retry, UNKNOWN hay Owner effects. Readback đúng 3/4 theo rubric. Hai lượt Research dùng đúng ID ASCII và diễn đạt đúng uncertainty. Một lượt Agent 2 vẫn gọi Stack A là lựa chọn rẻ hơn khi chưa có giá Stack B. Scorer đã được sửa và kiểm lại offline cho cả ba sai lệch chấm tự động. Prompt synthesis dùng chung yêu cầu bằng chứng giá so sánh được cho mọi lựa chọn trước khi xếp hạng.
+
+**Agent 2 dùng schema Research thật.** Campaign `4d1af05e-1f15-43cc-88d8-c51cc86b522b` bind tối đa hai lượt giá tổng hợp qua `research.synthesize.v1`, adapter Groq và journal Development. Preflight payload 10.763 bytes, dự trù 3.622 input tokens bằng tokenizer, 2.000 output tokens. Lượt đầu trả HTTP 400 sau 8,52 giây, `SENT`, usage và cost `UNKNOWN`, nguyên reservation. Lượt sau không dispatch. Đợt này chưa có output để chấm reasoning. Adapter đã giữ mã lỗi schema trong allowlist và request ID an toàn khi upstream cung cấp. Groq active cho các capability đã đủ điều kiện, với research-text tiếp tục phục vụ qua Gemini trong lúc chờ qualification tương thích. [Tokenizer GPT-OSS](https://github.com/openai/gpt-oss/blob/main/gpt_oss/tokenizer.py) · [Groq API errors](https://console.groq.com/docs/errors)

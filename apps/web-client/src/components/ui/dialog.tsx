@@ -21,12 +21,21 @@ export interface DialogProps {
 
 export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy, focusTrapOptions, contentClassName, overlayClassName, children }: DialogProps) {
   const dialogRef = React.useRef<HTMLDivElement>(null);
-  const trapOptions = React.useMemo<FocusTrapProps['focusTrapOptions']>(() => ({
-    escapeDeactivates: false,
-    returnFocusOnDeactivate: true,
-    fallbackFocus: () => dialogRef.current ?? document.body,
-    ...focusTrapOptions,
-  }), [focusTrapOptions]);
+  const trapOptions = React.useMemo<FocusTrapProps['focusTrapOptions']>(() => {
+    const userAllowOutsideClick = focusTrapOptions?.allowOutsideClick;
+    return {
+      escapeDeactivates: false,
+      returnFocusOnDeactivate: true,
+      fallbackFocus: () => dialogRef.current ?? document.body,
+      ...focusTrapOptions,
+      allowOutsideClick: (event) => {
+        const target = event.target;
+        if (target instanceof Element && target.closest('[role="listbox"]')) return true;
+        if (typeof userAllowOutsideClick === 'function') return userAllowOutsideClick(event);
+        return Boolean(userAllowOutsideClick);
+      },
+    };
+  }, [focusTrapOptions]);
 
   React.useEffect(() => {
     if (!open) return;

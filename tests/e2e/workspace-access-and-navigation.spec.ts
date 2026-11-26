@@ -7,7 +7,7 @@ test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 const actors = {
   creator: {
     email: process.env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test',
-    path: '/instructor/courses',
+    path: '/creator/studio/courses',
     sidebar: 'Điều hướng Creator Studio',
     otherSidebar: 'Điều hướng quản trị',
   },
@@ -57,7 +57,7 @@ for (const [role, actor] of Object.entries(actors)) {
     await submit.click();
     await expect(email).toHaveAttribute('aria-invalid', 'true');
     await expect(password).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByText('Invalid email address', { exact: true })).toBeVisible();
+    await expect(page.getByText('Email không hợp lệ.', { exact: true })).toBeVisible();
     await expect(page.getByText('Nhập mật khẩu.', { exact: true })).toBeVisible();
     await email.fill('invalid-address');
     await password.fill(randomUUID());
@@ -65,7 +65,7 @@ for (const [role, actor] of Object.entries(actors)) {
     expect(await email.evaluate(element => (element as HTMLInputElement).validity.typeMismatch)).toBe(true);
     await email.fill(actor.email);
     await submit.click();
-    await expect(page.getByRole('alert').filter({ hasText: 'Invalid email or password' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Tài khoản hoặc mật khẩu không chính xác.' })).toBeVisible();
     expect(new URL(page.url()).pathname).toBe('/login');
     const cookieNames = (await page.context().cookies()).map(cookie => cookie.name);
     expect(cookieNames).not.toContain('accessToken');
@@ -115,11 +115,13 @@ test('Admin settings and its legacy alias expose the same read-only Auth configu
   for (const path of ['/admin/settings', '/admin/system-config', '/admin/settings']) {
     await page.goto(path);
     await expect(page.getByRole('heading', { name: 'Trạng thái cấu hình', exact: true })).toBeVisible();
-    await expect(page.getByText('admin_ip_allowlist', { exact: true })).toBeVisible();
-    await expect(page.getByText('admin_alert_email', { exact: true })).toBeVisible();
-    await expect(page.locator('main').getByRole('textbox')).toHaveCount(0);
-    await expect(page.locator('main').getByRole('button', { name: /Lưu|Cập nhật/ })).toHaveCount(0);
+    await expect(page.getByText('Cấu hình Auth có thể chỉnh tại đây', { exact: true })).toBeVisible();
+    await expect(page.getByText('Danh sách IP admin', { exact: true })).toBeVisible();
+    await expect(page.getByText('Email nhận cảnh báo admin', { exact: true })).toBeVisible();
   }
+  await expect(page.getByText('Trạng thái AI', { exact: true })).toBeVisible();
+  await expect(page.getByText('Hệ thống thực thi AI:', { exact: false })).toBeVisible();
+  await expect(page.getByText('Dung lượng runtime', { exact: true }).first()).toBeVisible();
 });
 
 test('Creator legacy pages retain Pack retirement guidance and existing review or mapping entry points', async ({ page }) => {
@@ -138,7 +140,7 @@ test('Creator legacy pages retain Pack retirement guidance and existing review o
 });
 
 for (const alias of [
-  { path: '/instructor/certificates', destination: '/instructor/courses' },
+  { path: '/instructor/certificates', destination: '/creator/studio/courses' },
   { path: '/instructor/communities', destination: '/support?topic=community' },
 ]) {
   test(`Creator alias ${alias.path} reaches its supported destination without a client exception`, async ({ page }) => {

@@ -116,6 +116,7 @@ function ActivityForActor({ userId }: { userId: string }) {
 
   const countRoadmapsSince = (daysBack: number) => (currentSnapshot?.roadmaps?.entries ?? [])
     .filter((entry) => now >= Date.parse(entry.updatedAt) && now - Date.parse(entry.updatedAt) <= daysBack * 24 * 60 * 60 * 1000).length;
+  const summaryAvailable = Boolean(currentSnapshot?.activity && currentSnapshot?.roadmaps);
   const last7Days = (currentSnapshot?.activity?.summary.last7Days ?? 0) + countRoadmapsSince(7);
   const last30Days = (currentSnapshot?.activity?.summary.last30Days ?? 0) + countRoadmapsSince(30);
   const formatDate = (value: string) => new Date(value).toLocaleString('vi-VN', {
@@ -127,12 +128,12 @@ function ActivityForActor({ userId }: { userId: string }) {
     <section aria-label="Tóm tắt hoạt động học tập" className="grid gap-3 sm:grid-cols-2">
       <div className="rounded-xl border border-border bg-white/60 p-4">
         <p className="text-sm text-muted-foreground">Hoạt động trong 7 ngày</p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums">{currentSnapshot ? last7Days : '—'}</p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums">{summaryAvailable ? last7Days : '—'}</p>
         <p className="mt-1 text-xs text-muted-foreground">Sự kiện học tập và vị trí Roadmap đã lưu</p>
       </div>
       <div className="rounded-xl border border-border bg-white/60 p-4">
         <p className="text-sm text-muted-foreground">Hoạt động trong 30 ngày</p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums">{currentSnapshot ? last30Days : '—'}</p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums">{summaryAvailable ? last30Days : '—'}</p>
         <p className="mt-1 text-xs text-muted-foreground">Sự kiện học tập và vị trí Roadmap đã lưu</p>
       </div>
     </section>

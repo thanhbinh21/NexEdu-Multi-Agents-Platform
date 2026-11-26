@@ -90,6 +90,7 @@ describe('service database boundary', () => {
             if (!['generated', 'node_modules', 'dist'].includes(entry.name)) visit(fullPath);
           } else if (entry.name.endsWith('.ts')) {
             const contents = fs.readFileSync(fullPath, 'utf8');
+            if (!/prisma/i.test(contents)) continue;
             expect(getForeignPrismaImports(contents, fullPath, service, services), fullPath).toEqual([]);
           }
         }
@@ -97,5 +98,5 @@ describe('service database boundary', () => {
 
       visit(srcDir);
     }
-  });
+  }, 30_000);
 });

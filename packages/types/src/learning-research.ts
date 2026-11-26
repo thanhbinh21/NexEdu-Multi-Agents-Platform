@@ -601,7 +601,7 @@ export const researchBackupClaimSchema = z.object({
   toInferenceEpoch: z.number().int().positive(),
   sourceRequestId: uuid,
   backupRootRequestId: uuid,
-  provider: z.literal('openrouter'),
+  provider: z.enum(['openrouter', 'groq']),
   reasonCode: z.enum(['PROVIDER_UNAVAILABLE', 'PROVIDER_QUOTA', 'PROVIDER_TRANSPORT_UNCERTAIN']),
   state: z.enum(['CLAIMED', 'SETTLED', 'FAILED']),
   claimedAt: isoDatetime,

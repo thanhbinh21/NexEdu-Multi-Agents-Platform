@@ -14,20 +14,39 @@ export interface HomeLearningCtaProps {
 
 export function HomeLearningCta({
   guestLabel = 'Khám phá lộ trình',
-  learnerLabel = 'Tiếp tục học',
+  learnerLabel = 'Vào không gian học tập',
   className = 'rounded-xl font-bold shadow-lg shadow-primary/20 hover:shadow-primary/30',
 }: HomeLearningCtaProps) {
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
-  const role = useAppSelector((state) => state.auth.user?.role);
+  const role = (useAppSelector((state) => state.auth.user?.role) || '').toUpperCase();
   const hydrated = useHydrated();
-  const isLearner = hydrated && isAuthenticated && (role === 'LEARNER' || role === 'STUDENT');
+  const signedIn = hydrated && isAuthenticated;
+  const href = !signedIn ? '/roadmaps' : role === 'ADMIN' ? '/admin' : role === 'CREATOR' ? '/creator/studio' : '/dashboard';
+  const label = !signedIn ? guestLabel : role === 'ADMIN' ? 'Vào trang quản trị' : role === 'CREATOR' ? 'Vào Creator Studio' : learnerLabel;
 
   return (
     <Button asChild size="lg" className={className}>
-      <Link href="/roadmaps">
-        {isLearner ? learnerLabel : guestLabel}
+      <Link href={href}>
+        {label}
         <ArrowRight className="size-4 ml-2" aria-hidden="true" />
       </Link>
+    </Button>
+  );
+}
+
+export function HomeFinalSecondaryCta() {
+  const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
+  const hydrated = useHydrated();
+  if (hydrated && isAuthenticated) {
+    return (
+      <Button asChild variant="outline" size="lg" className="rounded-xl font-bold bg-white/90 hover:bg-white border-border/80 shadow-xs">
+        <Link href="/my-roadmaps">Mở lộ trình của tôi</Link>
+      </Button>
+    );
+  }
+  return (
+    <Button asChild variant="outline" size="lg" className="rounded-xl font-bold bg-white/90 hover:bg-white border-border/80 shadow-xs">
+      <Link href="/register">Tạo tài khoản miễn phí</Link>
     </Button>
   );
 }

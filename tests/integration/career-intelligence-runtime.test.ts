@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } from '../../scripts/lib/development-identities.cjs';
+import { createDevelopmentSession, loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } from '../../scripts/lib/development-identities.cjs';
 import { resolveAndVerifyDevelopmentTargets } from '../../scripts/lib/development-targets.mjs';
 
 const tokens: Record<string, string> = {};
@@ -35,6 +35,7 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
     }
   }, 90_000);
   afterAll(async () => {
+    if (process.env.E2E_PRESERVE_CAREER_FIXTURES === 'true') return;
     if (!learningConnection || (!plans.size && !requests.size)) return;
     const db = new pg.Client({ connectionString: learningConnection, connectionTimeoutMillis: 15_000 });
     await db.connect();
@@ -48,6 +49,41 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
     finally { await db.end(); }
   }, 30_000);
 
+  it.runIf(process.env.E2E_PRESERVE_CAREER_FIXTURES === 'true')('V2 atomically saves the exact owner preview, isolates other actors and replays a lost receipt', async () => {
+    const session = await createDevelopmentSession({
+      email: `career-owner-${randomUUID()}@nexedu.test`, password: `Development!${randomUUID()}`, name: 'Career owner API fixture',
+    });
+    tokens.careerOwner = session.accessToken;
+    const request = (path: string, method = 'GET', input?: unknown) => call(path, method, input, 'careerOwner');
+    const title = 'CV + JD — Career owner API fixture';
+    const recipe = { mode: 'SKILLS', title, skills: [{ id: 'skill.sql', label: 'SQL', priority: 'MUST' }, { id: 'skill.fixture', label: 'NexEdu Fixture Language', priority: 'NICE' }],
+      careerDraft: { version: 2, sourceKinds: ['CV', 'JD'] } };
+    const preview = await request('/api/my-roadmaps/preview', 'POST', recipe);
+    expect(preview.status).toBe(200);
+    expect(preview.data.document.placements.map((placement: { ref: { kind: string } }) => placement.ref.kind).sort()).toEqual(['CANONICAL', 'PRIVATE']);
+    const command = { ...recipe, commandId: randomUUID(), sourceFingerprint: preview.data.sourceFingerprint, draftFingerprint: preview.data.draftFingerprint };
+    expect((await request('/api/my-roadmaps', 'POST', { ...command, draftFingerprint: '0'.repeat(64) })).status).toBe(409);
+    const outcomes = await Promise.all([
+      request('/api/my-roadmaps', 'POST', command),
+      request('/api/my-roadmaps', 'POST', command),
+    ]);
+    expect(outcomes.map(({ status }) => status).sort()).toEqual([200, 201]);
+    const created = outcomes.find(({ status }) => status === 201)!;
+    expect(outcomes.find(({ status }) => status === 200)?.data).toMatchObject({ planId: created.data.planId, revision: 1, replayed: true });
+    const readPath = `/api/my-roadmaps/${created.data.planId}`;
+    const owned = await request(readPath);
+    expect(owned.status).toBe(200);
+    expect(owned.data.title).toBe(title);
+    expect(owned.data.revision).toBe(1);
+    expect(owned.data.document).toEqual(preview.data.document);
+    expect(owned.data.progress.notes).toEqual({});
+    expect((await call(readPath)).status).toBe(404);
+    expect((await call(readPath, 'GET', undefined, 'guest')).status).toBe(401);
+    const replay = await request('/api/my-roadmaps', 'POST', command);
+    expect(replay).toMatchObject({ status: 200, data: { planId: created.data.planId, revision: 1, replayed: true } });
+    expect((await request(readPath)).data.document).toEqual(owned.data.document);
+  }, 90_000);
+
   it('requires authentication and validates public URL/body boundaries', async () => {
     expect((await call('/api/roadmap-intelligence/analyze', 'POST', { sources: [{ kind: 'GOAL', text: 'Learn Java and SQL' }] }, 'guest')).status).toBe(401);
     expect((await call('/api/roadmap-intelligence/import-jd-url', 'POST', { url: 'https://169.254.169.254/latest/meta-data/' })).status).toBe(400);
@@ -56,6 +92,10 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
   }, 45_000);
 
   it('analyzes reviewed skills without mastery writes and recommends a real base', async () => {
+    const other = await createDevelopmentSession({
+      email: `career-clone-reader-${randomUUID()}@nexedu.test`, password: `Development!${randomUUID()}`, name: 'Career clone isolation fixture',
+    });
+    tokens.otherLearner = other.accessToken;
     const analysis = await call('/api/roadmap-intelligence/analyze', 'POST', { sources: [{ kind: 'JD', text: 'Required: Java and SQL. Nice to have: Redis.' }] });
     expect(analysis.status).toBe(200);
     expect(analysis.data.provider.used).toBe(false);
@@ -69,7 +109,8 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
     expect(base.totalWeight).toBeGreaterThan(0);
     const preview = await call('/api/my-roadmaps/preview', 'POST', { mode: 'CLONE', sourceRoadmapId: base.roadmapId, selectedChoices: base.selectedChoices });
     expect(preview.status).toBe(200);
-    const input = { commandId: randomUUID(), mode: 'CLONE', title: 'Career development integration', sourceRoadmapId: base.roadmapId, selectedChoices: base.selectedChoices, sourceFingerprint: preview.data.sourceFingerprint,
+    const input = { commandId: randomUUID(), mode: 'CLONE', title: `Career development integration ${randomUUID().slice(0, 8)}`, sourceRoadmapId: base.roadmapId,
+      selectedChoices: base.selectedChoices, sourceFingerprint: preview.data.sourceFingerprint, proposalId: preview.data.proposalId,
       ...(base.expectedMapping ? { expectedMapping: base.expectedMapping } : {}) };
     const created = await call('/api/my-roadmaps', 'POST', input);
     expect(created.status).toBe(201);
@@ -77,7 +118,7 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
     const replay = await call('/api/my-roadmaps', 'POST', input);
     expect(replay.status).toBe(200);
     expect(replay.data.planId).toBe(created.data.planId);
-    expect((await call(`/api/my-roadmaps/${created.data.planId}`, 'GET', undefined, 'instructor')).status).toBe(404);
+    expect((await call(`/api/my-roadmaps/${created.data.planId}`, 'GET', undefined, 'otherLearner')).status).toBe(404);
     const view = await call(`/api/my-roadmaps/${created.data.planId}`);
     expect(view.status).toBe(200);
     expect(view.data.document.placements.some((placement: any) => placement.ref.kind === 'CANONICAL')).toBe(true);

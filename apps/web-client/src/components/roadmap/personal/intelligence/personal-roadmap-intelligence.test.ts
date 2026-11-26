@@ -1,21 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import type { CareerRequirement } from '@lms/types';
+import { setCareerRequirementsIncluded } from '@lms/types';
 import {
   careerRoadmapDefaultTitle,
-  careerSourceTabForKey,
   installCareerSourceBeforeUnloadWarning,
   redactCareerText,
-  setCareerRequirementsIncluded,
   validateCareerSources,
 } from './personal-roadmap-intelligence';
 
 describe('career input safety and review', () => {
-  it('keeps source tabs keyboard navigable and wraps both directions', () => {
-    expect(careerSourceTabForKey('CV', 'ArrowLeft')).toBe('GOAL');
-    expect(careerSourceTabForKey('GOAL', 'ArrowRight')).toBe('CV');
-    expect(careerSourceTabForKey('JD', 'Home')).toBe('CV');
-    expect(careerSourceTabForKey('JD', 'End')).toBe('GOAL');
-    expect(careerSourceTabForKey('CV', 'Enter')).toBeNull();
+  it('incorporates an explicitly accepted role and company into the title', () => {
+    const now = new Date();
+    const today = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+    const sources = [{ kind: 'CV', text: 'SQL projects' }, { kind: 'JD', text: 'Role: Backend Developer at FPT' }] as const;
+    expect(careerRoadmapDefaultTitle([...sources])).toBe(`Roadmap — CV + JD — ${today}`);
+    expect(careerRoadmapDefaultTitle([...sources], { kind: 'JD', title: 'Backend Developer', company: 'FPT' }))
+      .toBe(`Roadmap — CV + JD — Backend Developer tại FPT — ${today}`);
+    expect(careerRoadmapDefaultTitle([sources[0]], { kind: 'JD', title: 'Backend Developer' })).toBe(`Roadmap — CV — ${today}`);
   });
 
   it('warns before leaving with source text or a manually selected skill in memory', () => {
@@ -57,11 +58,13 @@ describe('career input safety and review', () => {
   });
 
   it('names the roadmap from the sources that were actually provided', () => {
+    const now = new Date();
+    const today = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
     expect(careerRoadmapDefaultTitle([{ kind: 'CV', text: 'experience' }, { kind: 'GOAL', text: 'learn SQL' }]))
-      .toBe('Lộ trình từ CV, mục tiêu');
+      .toBe(`Roadmap — CV — ${today}`);
     expect(careerRoadmapDefaultTitle([{ kind: 'JD', text: 'role' }, { kind: 'GOAL', text: 'learn SQL' }]))
-      .toBe('Lộ trình từ JD, mục tiêu');
-    expect(careerRoadmapDefaultTitle([{ kind: 'GOAL', text: 'learn SQL' }])).toBe('Lộ trình theo mục tiêu');
+      .toBe(`Roadmap — JD — ${today}`);
+    expect(careerRoadmapDefaultTitle([{ kind: 'GOAL', text: 'learn SQL' }])).toBe(`My Roadmap cá nhân — ${today}`);
   });
 
   it('offers only include or skip and keeps negated skills excluded in bulk selection', () => {

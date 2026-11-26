@@ -12,15 +12,15 @@ import { buildBlueprintMarkdown, ResearchResultSummary } from './research-result
 const SAMPLE_CAPABILITIES: ResearchCapabilityViewV1 = {
   primary: {
     available: true,
-    profileVersion: 'research-gemini-free-v1',
-    termsVersion: 'research-free-20261122-v1',
+    profileVersion: 'research-hydrogen-primary-v1',
+    termsVersion: 'research-hydrogen-20261126-v1',
     disclosure: 'Dữ liệu nghiên cứu được xử lý qua mô hình AI chính theo chính sách NexEdu.',
   },
   backup: {
     available: true,
-    profileVersion: 'openrouter-free-v1@0123456789abcdef0123456789abcdef',
-    termsVersion: 'research-backup-20261122-v1',
-    disclosure: 'Cho phép chuyển sang nhà cung cấp dự phòng miễn phí nếu mô hình chính gián đoạn.',
+    profileVersion: 'research-groq-qualified-backup-v1',
+    termsVersion: 'research-groq-zdr-20261126-v1',
+    disclosure: 'Khi mô hình chính không khả dụng, nội dung được phép chuyển tới mô hình dự phòng Groq theo chính sách zero data retention của NexEdu.',
   },
   limits: {
     maxGoalLength: 2_000,

@@ -6,6 +6,7 @@ import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { CapabilitiesModule } from '../capabilities/capabilities.module.js';
 import { IntegrationsModule } from '../integrations/integrations.module.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
+import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
 import { QUALIFICATION_CALL_BUDGET, type QualificationCallBudget } from '../capabilities/qualification-call-budget.js';
 import { loadAiPolicy } from '../agent-core/policies/ai-policy.js';
 import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
@@ -73,6 +74,7 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         RemoteCompanionContextResolver,
         CompanionAttachmentClient,
         QUALIFICATION_CALL_BUDGET,
+        AiRequestOptimizerService,
       ],
       useFactory: (
         prisma: PrismaService,
@@ -83,6 +85,7 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         contexts: RemoteCompanionContextResolver,
         attachments: CompanionAttachmentClient,
         qualificationBudget: QualificationCallBudget | undefined,
+        optimizer: AiRequestOptimizerService,
       ) => {
         const config = loadCompanionRuntimeConfig();
         return new CompanionService(
@@ -98,6 +101,7 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
           undefined,
           undefined,
           qualificationBudget,
+          optimizer,
         );
       },
     },

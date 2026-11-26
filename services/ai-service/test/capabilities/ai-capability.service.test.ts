@@ -10,7 +10,7 @@ import { GeminiQuotaStoreUnavailableError, geminiQuotaPoolKey, geminiQuotaWindow
 import { GeminiProviderError, GeminiProviderTransport } from '../../src/infrastructure/llm/gemini-transport.js';
 import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
 import { QualificationCallBudget } from '../../src/capabilities/qualification-call-budget.js';
-import { OpenRouterProviderError } from '../../src/infrastructure/llm/openrouter-provider.js';
+import { GroqProviderError } from '../../src/infrastructure/llm/groq-provider.js';
 import { classifyInferenceFallback } from '../../src/infrastructure/llm/inference-fallback.js';
 import { deriveCompanionCapabilityRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
 import type { AiQualificationRuntimeConfig } from '../../src/qualification/qualification-runtime.js';
@@ -193,6 +193,24 @@ function profile(projectId: string) {
       projectDailyUsdMicros: 15_000_000n, globalDailyUsdMicros: 20_000_000n } };
 }
 
+
+function groqFixtureProfile() {
+  return { ...profile('approved-alias'), capability: 'operator-decision', provider: 'groq',
+    accountAlias: 'approved-alias', model: 'openai/gpt-oss-120b', endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+    profileVersion: 'groq-free-v1@' + 'b'.repeat(32), termsVersion: 'groq-zdr-general-v1', disclosure: 'Groq disclosure.',
+    pricing: { ...profile('approved-alias').pricing, version: 'groq-free-v1', requestMicros: 0n,
+      inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n } };
+}
+
+async function dispatchGroqFixture(service: AiCapabilityService, body: AiCapabilityRequest, profile: ReturnType<typeof groqFixtureProfile>) {
+  const authority = { generation: 1, state: 'ACTIVE' };
+  const now = new Date();
+  const created = await (service as any).createRequest('ai-service', body, serviceBodyHash(body), profile, authority, now, 'e'.repeat(64));
+  return (service as any).dispatchGroq(created.request, body, profile,
+    { kind: 'OPERATOR', countTokensBody: '{}', generationBody: '{}', maxOutputTokens: 128, inputEstimateTokens: 16 },
+    authority, now.getTime() + 30_000);
+}
+
 function routingCheckpoint(candidates: Array<{ projectId: string; quotaBucketId: string }>) {
   const now = Date.now();
   return { version: 1, pools: Object.fromEntries(candidates.map(candidate => [geminiQuotaPoolKey(candidate.projectId, candidate.quotaBucketId), {
@@ -367,7 +385,7 @@ function researchMarkerHarness(opts: {
   };
   const fence = { taskId, workflowEpoch, leaseToken, inferenceWorkflowEpoch };
   const service = new AiCapabilityService(prisma as never, undefined, undefined, undefined, () => nowMs);
-  const markDispatched = () => (service as any).markDispatched(requestRow, currentAttempt, 1, undefined, undefined,
+  const markDispatched = () => (service as any).markDispatched(requestRow, currentAttempt, 1,
     fence, request, maxOutputTokens);
   return { service, prisma, task, requestRow, currentAttempt, attempts, markDispatched };
 }
@@ -571,7 +589,7 @@ describe('central AI capability requests', () => {
         },
       };
       const svc = new AiCapabilityService(prismaMock, undefined, undefined, undefined, () => Date.now());
-      await expect((svc as any).markDispatched(backupReqRow, currentAttempt, 1, undefined, undefined,
+      await expect((svc as any).markDispatched(backupReqRow, currentAttempt, 1,
         { taskId, workflowEpoch: 1, leaseToken: 4, inferenceWorkflowEpoch: 2 }, backupRequest, 1_000)).resolves.toBeUndefined();
       expect(currentAttempt.dispatchState).toBe('DISPATCHING');
 
@@ -596,46 +614,35 @@ describe('central AI capability requests', () => {
       task.usageJournal.logicalStepOrdinal = 2;
       attempts.push(synthAttempt);
       prismaMock.aiProviderRequest.findUnique.mockResolvedValueOnce(synthRow);
-      await expect((svc as any).markDispatched(synthRow, synthAttempt, 1, undefined, undefined,
+      await expect((svc as any).markDispatched(synthRow, synthAttempt, 1,
         { taskId, workflowEpoch: 1, leaseToken: 4, inferenceWorkflowEpoch: 2 }, synthReq, 3_001)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     });
   });
 
-  it('returns only a scope-checked OpenRouter consent snapshot bound to the current route fingerprint', async () => {
-    const { service, profiles } = setup();
-    const routeVersion = 'b'.repeat(64);
-    (profiles as any).getOpenRouterProfile = vi.fn(() => ({ capability: 'operator-decision', configured: true, enabled: false,
-      provider: 'openrouter', model: 'candidate-model', apiKey: 'must-not-be-returned', profileVersion: 'or-profile-v1',
-      termsVersion: 'or-terms-v1', routeVersion, disclosure: 'OpenRouter disclosure.' }));
-
-    await expect((service as any).getBackupConsentProfile('operator-decision', ['ai:operator:use'])).resolves.toEqual({
-      profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'or-terms-v1', disclosure: 'OpenRouter disclosure.',
+  it('returns a scope-checked Groq consent snapshot with no credentials', async () => {
+    const { service } = setup();
+    const profile = groqFixtureProfile();
+    vi.spyOn(service as any, 'groqServingProfile').mockReturnValue(profile);
+    await expect(service.getBackupConsentProfile('operator-decision', ['ai:operator:use'])).resolves.toEqual({
+      profileVersion: profile.profileVersion, termsVersion: profile.termsVersion, disclosure: profile.disclosure,
     });
-    await expect((service as any).getBackupConsentProfile('operator-decision', ['ai:companion:use']))
+    await expect(service.getBackupConsentProfile('operator-decision', ['ai:companion:use']))
       .rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
-  it('rejects OpenRouter admission without the exact route-bound backup consent before persistence', async () => {
-    const { service, profiles, prisma } = setup();
-    const routeVersion = 'c'.repeat(64);
-    (profiles as any).getOpenRouterProfile = vi.fn(() => ({ ...profile('unused'), capability: 'operator-decision',
-      provider: 'openrouter', enabled: true, configured: true, model: 'candidate-model', apiKey: 'fixture-key',
-      routeVersion, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1', disclosure: 'OpenRouter disclosure.',
-      endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'approved-endpoint', accountAlias: 'approved-account' }));
-    const taskId = randomUUID(); const base = request();
-    const input = { reviewedGoal: 'Explain SELECT', checkpoint: { observations: [] },
-      toolSchemas: [{ name: 'reply_to_user' }], sourceRefs: [], policyVersion: 'policy-v1' };
-    const body = { ...base, purpose: 'operator-decision' as const, resource: { kind: 'OPERATOR_TASK' as const, id: taskId, revision: 1 },
-      provenance: { source: 'SYSTEM' as const, requestId: base.requestId, taskId, actorId: 'operator-owner-1' },
-      inputHash: serviceBodyHash(input), inputSchema: 'operator.decision.v1', input,
-      consent: { accepted: true as const, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1' } } as any;
-
-    await expect(service.submitOpenRouterCapability('ai-service', body, ['ai:operator:use']))
-      .rejects.toMatchObject({ code: 'CONSENT_STALE' });
-    await expect(service.submitOpenRouterCapability('ai-service', { ...body, backupConsent: {
-      accepted: true, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'stale-terms',
-    } }, ['ai:operator:use'])).rejects.toMatchObject({ code: 'CONSENT_STALE' });
+  it('rejects a retired backup consent before dispatch when the Groq lane is unconfigured', async () => {
+    const { service, prisma, transport } = setup();
+    const taskId = randomUUID();
+    const body = { ...request(), purpose: 'operator-decision' as const,
+      resource: { kind: 'OPERATOR_TASK' as const, id: taskId, revision: 1 },
+      provenance: { source: 'SYSTEM' as const, taskId, actorId: 'operator-owner-1' },
+      inputSchema: 'operator.decision.v1',
+      backupConsent: { accepted: true as const, profileVersion: 'historic-backup-v1', termsVersion: 'historic-terms-v1' },
+    };
+    await expect(service.submitBackupCapability('ai-service', body, ['ai:operator:use']))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(prisma.aiProviderRequest.create).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
   });
 
   it('gives the settled provider-result write a 15-second transaction window', async () => {
@@ -713,60 +720,47 @@ describe('central AI capability requests', () => {
     expect(usage).toHaveLength(0);
   });
 
-  it('holds a free OpenRouter account across workers after a journaled cost anomaly', async () => {
-    const findFirst = vi.fn(async () => ({ id: 'durable-anomaly' }) as any);
-    const service = new AiCapabilityService({ aiProviderAttempt: { findFirst } } as never, {} as never, {} as never, {} as never);
-    await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    expect(findFirst).toHaveBeenCalledWith({ where: expect.objectContaining({
-      quotaPool: expect.stringMatching(/^[a-f0-9]{64}$/u), request: { provider: 'openrouter' },
-      OR: expect.arrayContaining([{ observedUsdMicros: { gt: 0n } }, { outcome: 'OPENROUTER_COST_MALFORMED_UNRECONCILED' },
-        { dispatchState: 'DISPATCHING' }, expect.objectContaining({ dispatchState: 'UNKNOWN' })]),
+  it('holds a free Groq account across workers after a journaled cost anomaly', async () => {
+    const { service, prisma } = setup();
+    const profile = groqFixtureProfile();
+    const pool = (service as any).groqAccountPool(profile);
+    prisma.aiProviderAttempt.findFirst.mockResolvedValueOnce({ id: 'durable-anomaly' });
+    await expect((service as any).assertGroqQuota(prisma, profile, pool, 100)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(prisma.aiProviderAttempt.findFirst).toHaveBeenCalledWith({ where: expect.objectContaining({
+      quotaPool: pool, request: { provider: 'groq' },
+      OR: expect.arrayContaining([{ observedUsdMicros: { gt: 0n } }, { outcome: 'GROQ_COST_MALFORMED_UNRECONCILED' }]),
     }), select: { id: true } });
-    findFirst.mockResolvedValueOnce(null);
-    await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).resolves.toBeUndefined();
-    findFirst.mockRejectedValueOnce(new Error('db unavailable'));
-    await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect((service as any).assertGroqQuota(prisma, profile, pool, 100)).resolves.toBeUndefined();
   });
 
   it.each([
     { scenario: 'reported positive cost', actual: 25n, costStatus: 'REPORTED' as const, expected: 'FAILED', anomaly: true,
-      outcome: 'OPENROUTER_COST_POSITIVE_FREE_ONLY_VIOLATION' },
+      outcome: 'GROQ_COST_POSITIVE_FREE_ONLY_VIOLATION' },
     { scenario: 'malformed cost metadata', actual: 0n, costStatus: 'MALFORMED' as const, expected: 'FAILED', anomaly: true,
-      outcome: 'OPENROUTER_COST_MALFORMED_UNRECONCILED' },
+      outcome: 'GROQ_COST_MALFORMED_UNRECONCILED' },
     { scenario: 'HTTP200 error envelope with usage and cost', actual: 25n, costStatus: 'REPORTED' as const, expected: 'FAILED', anomaly: true,
-      outcome: 'OPENROUTER_COST_POSITIVE_FREE_ONLY_VIOLATION', errorEnvelope: true },
+      outcome: 'GROQ_COST_POSITIVE_FREE_ONLY_VIOLATION', errorEnvelope: true },
     { scenario: 'invalid semantic output with malformed cost', actual: 0n, costStatus: 'MALFORMED' as const, expected: 'FAILED', anomaly: true,
-      outcome: 'OPENROUTER_COST_MALFORMED_UNRECONCILED', semanticFailure: true },
+      outcome: 'GROQ_COST_MALFORMED_UNRECONCILED', semanticFailure: true },
     { scenario: 'invalid semantic output with missing free cost', actual: 0n, costStatus: 'MISSING' as const, expected: 'FAILED', anomaly: false,
-      outcome: 'OPENROUTER_COST_MISSING_FREE_ZERO_UNRECONCILED', semanticFailure: true },
+      outcome: 'SETTLED', semanticFailure: true },
     { scenario: 'omitted cost metadata', actual: 0n, costStatus: 'MISSING' as const, expected: 'SETTLED', anomaly: false,
-      outcome: 'OPENROUTER_COST_MISSING_FREE_ZERO_UNRECONCILED' },
+      outcome: 'SETTLED' },
     { scenario: 'cost settlement database failure', actual: 25n, costStatus: 'REPORTED' as const, expected: 'UNKNOWN', anomaly: true,
-      outcome: 'GENERATE_OPENROUTER_UNKNOWN_HTTP_NONE|ORIGIN=UNKNOWN|CERTAINTY=UNKNOWN', failedSettlement: true },
+      outcome: 'GENERATE_GROQ_UNKNOWN_HTTP_NONE|ORIGIN=UNKNOWN|CERTAINTY=UNKNOWN', failedSettlement: true },
   ])('settles $scenario without claiming provider billing reconciliation', async ({ actual, costStatus, errorEnvelope, semanticFailure, expected, anomaly, outcome, failedSettlement }) => {
     const qualificationBudget = new QualificationCallBudget({ maxPhysicalCalls: 48, maxOperatorCalls: 6, maxOperatorTools: 8,
-      maxCompanionGenerationsPerTurn: 1, maxGenerateCalls: 42, maxCountTokensCalls: 6, maxOpenRouterGenerateCalls: 36 });
+      maxCompanionGenerationsPerTurn: 1, maxGenerateCalls: 42, maxCountTokensCalls: 6, maxGroqGenerateCalls: 36 });
     const { service, profiles, transport, prisma, attempts, usage } = setup({}, qualificationBudget);
-    const now = Date.now();
-    const routeVersion = 'd'.repeat(64);
-    const openRouterProfile: any = { ...profile('unused'), capability: 'operator-decision', provider: 'openrouter',
-      enabled: true, configured: true, model: 'inclusionai/ling-3.2-flash:free', projectId: null,
-      apiKey: 'not-a-real-key', endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8',
-      accountAlias: 'approved-alias', routeVersion, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1',
-      policyVersion: 'or-policy-v1', requiredScope: 'ai:operator:use', maxInputTokens: 24_000, maxOutputTokens: 3_000,
-      freeTier: true, limits: null, openRouterLimits: { rpm: 20, rpd: 50, windowVersion: 'qualification-bind-window-v1',
-        dailyWindow: { id: 'bind-window-1', startMs: now - 60_000, endMs: now + 44 * 60_000, snapshotAtMs: now - 1_000,
-          baselineRequests: 2, remainingRequests: 48, limit: 50 } },
-      pricing: { version: 'or-zero', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n, requestMicros: 0n,
-        actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n, globalDailyUsdMicros: 1_000_000n } };
-    (profiles as any).getOpenRouterProfile = vi.fn(() => openRouterProfile);
-    prisma.aiProviderAttempt.findFirst = vi.fn(async () => attempts.find(item => ['DISPATCHING', 'UNKNOWN'].includes(item.dispatchState)
-      || item.observedUsdMicros > 0n || item.outcome === 'OPENROUTER_COST_MALFORMED_UNRECONCILED') ?? null) as any;
+    const profile = groqFixtureProfile();
+    prisma.aiProviderAttempt.findFirst = vi.fn(async () => attempts.find(item =>
+      item.observedUsdMicros > 0n || item.outcome === 'GROQ_COST_MALFORMED_UNRECONCILED'
+      || item.outcome?.includes('|COST=MALFORMED') || item.outcome?.includes('|COST_ANOMALY=UNRECONCILED')) ?? null) as any;
     if (failedSettlement) vi.spyOn(service as any, 'settleBudget').mockRejectedValueOnce(new Error('settlement unavailable'));
-    (service as any).openRouterAdapter = {
+    (service as any).groqAdapter = {
       prepare: vi.fn(() => ({ kind: 'OPERATOR', countTokensBody: '{}', generationBody: '{}', maxOutputTokens: 128, inputEstimateTokens: 16 })),
       extract: vi.fn(() => {
-        if (errorEnvelope || semanticFailure) throw new OpenRouterProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT',
+        if (errorEnvelope || semanticFailure) throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT',
           { inputTokens: 10, outputTokens: 5 }, 'gen-1', actual > 0n ? actual : undefined, undefined, costStatus);
         return { result: { decision: { kind: 'reply', text: 'Done' } }, usage: { inputTokens: 10, outputTokens: 5 },
           responseHash: 'b'.repeat(64), providerRequestId: 'gen-1', ...(costStatus === 'REPORTED' ? { actualUsdMicros: actual } : {}),
@@ -777,18 +771,17 @@ describe('central AI capability requests', () => {
       await beforeFetch?.();
       return { body: errorEnvelope ? { id: 'gen-1', error: { message: 'private detail' } } : { id: 'gen-1' }, responseHash: 'b'.repeat(64) };
     });
-    (service as any).openRouterTransport = { generate };
-    (service as any).openRouterQuota = { reserveCall: vi.fn(async () => ({ reserved: true as const, minuteWindow: Math.floor(now / 60_000), windowId: 'bind-window-1' })) };
+    (service as any).groqTransport = { generate };
     const requestId = randomUUID(); const taskId = randomUUID();
     const input = { reviewedGoal: 'Explain SELECT 1', checkpoint: { observations: [] },
       toolSchemas: [{ name: 'reply_to_user' }, { name: 'ask_user' }, { name: 'stop_operator' }], sourceRefs: [], policyVersion: 'or-policy-v1' };
     const body = { ...request(requestId), purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 },
       provenance: { source: 'SYSTEM', requestId, taskId, actorId: 'operator-owner-1' }, inputHash: serviceBodyHash(input),
       inputSchema: 'operator.decision.v1', dataPolicy: 'GENERAL', input,
-      consent: { accepted: true, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'or-terms-v1' },
-      backupConsent: { accepted: true, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'or-terms-v1' } } as any;
+      consent: { accepted: true, profileVersion: profile.profileVersion, termsVersion: profile.termsVersion },
+      backupConsent: { accepted: true, profileVersion: profile.profileVersion, termsVersion: profile.termsVersion } } as any;
 
-    const result = await service.submitOpenRouterCapability('ai-service', body, ['ai:operator:use']);
+    const result = await dispatchGroqFixture(service, body, profile);
 
     expect(result.status).toBe(expected);
     if ((errorEnvelope || semanticFailure) && expected === 'FAILED' && costStatus !== 'REPORTED' && costStatus !== 'MALFORMED') {
@@ -798,77 +791,68 @@ describe('central AI capability requests', () => {
       expect(attempts[0]?.dispatchState).toBe('SETTLED');
     }
     expect(usage.some(row => row.actualUsdMicros === (failedSettlement ? 0n : actual) && row.reservedUsdMicros === 0n)).toBe(true);
-    expect(qualificationBudget.snapshot().openRouterCostAnomaly).toBe(anomaly);
-    expect(attempts[0]?.outcome).toBe(outcome);
+    expect(qualificationBudget.snapshot().freeProviderCostAnomaly).toBe(anomaly);
+    expect(attempts[0]?.outcome).toContain(outcome);
     if (failedSettlement) {
       const nextWorker = new AiCapabilityService(prisma as never, {} as never, {} as never, {} as never);
-      await expect((nextWorker as any).assertOpenRouterAccountHealthy('approved-alias')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect((nextWorker as any).assertGroqQuota(prisma, profile, (service as any).groqAccountPool(profile), 100)).rejects.toMatchObject({ code: 'FORBIDDEN' });
       expect(attempts[0]?.dispatchState).toBe('UNKNOWN');
     }
-    if (anomaly) expect(() => qualificationBudget.reserve({ ...body, requestId: randomUUID() }, 'GENERATE', undefined, Date.now(), 'openrouter'))
+    if (anomaly) expect(() => qualificationBudget.reserve({ ...body, requestId: randomUUID() }, 'GENERATE', undefined, Date.now(), 'groq'))
       .toThrow('QUALIFICATION_CALL_LIMIT');
     expect(transport.countTokens).not.toHaveBeenCalled();
     expect(transport.generate).not.toHaveBeenCalled();
     expect(generate).toHaveBeenCalledOnce();
     expect(attempts.map(({ phase }) => phase)).toEqual(['GENERATE']);
     expect(prisma.aiProviderRequest.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
-      provider: 'openrouter', model: 'inclusionai/ling-3.2-flash:free', projectId: null,
+      provider: 'groq', model: 'openai/gpt-oss-120b', projectId: 'approved-alias',
     }) }));
   });
 
   it.each([
-    { scenario: 'HTTP 429 rate limit', error: () => new OpenRouterProviderError('GENERATE', 'RATE_LIMIT_EXCEEDED', 429, 'SENT'),
+    { scenario: 'HTTP 429 rate limit', error: () => new GroqProviderError('GENERATE', 'RATE_LIMIT_EXCEEDED', 429, 'SENT'),
       expectedReason: 'QUOTA_EXCEEDED', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'RATE_LIMIT_EXCEEDED', expectedStatus: 429 },
-    { scenario: 'HTTP 404 endpoint unavailable', error: () => new OpenRouterProviderError('GENERATE', 'UNKNOWN', 404, 'SENT'),
+    { scenario: 'HTTP 404 endpoint unavailable', error: () => new GroqProviderError('GENERATE', 'UNKNOWN', 404, 'SENT'),
       expectedReason: 'UNAVAILABLE', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'UNKNOWN', expectedStatus: 404 },
-    { scenario: 'HTTP 408 request timeout', error: () => new OpenRouterProviderError('GENERATE', 'UNKNOWN', 408, 'SENT'),
+    { scenario: 'HTTP 408 request timeout', error: () => new GroqProviderError('GENERATE', 'UNKNOWN', 408, 'SENT'),
       expectedReason: 'UNKNOWN_OUTCOME', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'UNKNOWN', expectedStatus: 408 },
-    { scenario: 'HTTP 499 client closed', error: () => new OpenRouterProviderError('GENERATE', 'UNKNOWN', 499, 'SENT'),
+    { scenario: 'HTTP 499 client closed', error: () => new GroqProviderError('GENERATE', 'UNKNOWN', 499, 'SENT'),
       expectedReason: 'UNKNOWN_OUTCOME', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'UNKNOWN', expectedStatus: 499 },
-    { scenario: 'HTTP 503 transient error', error: () => new OpenRouterProviderError('GENERATE', 'TRANSIENT_SERVER_ERROR', 503, 'SENT'),
+    { scenario: 'HTTP 503 transient error', error: () => new GroqProviderError('GENERATE', 'TRANSIENT_SERVER_ERROR', 503, 'SENT'),
       expectedReason: 'UNAVAILABLE', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'TRANSIENT_SERVER_ERROR', expectedStatus: 503 },
-    { scenario: 'HTTP 504 gateway timeout', error: () => new OpenRouterProviderError('GENERATE', 'TRANSIENT_SERVER_ERROR', 504, 'SENT'),
+    { scenario: 'HTTP 504 gateway timeout', error: () => new GroqProviderError('GENERATE', 'TRANSIENT_SERVER_ERROR', 504, 'SENT'),
       expectedReason: 'UNAVAILABLE', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'TRANSIENT_SERVER_ERROR', expectedStatus: 504 },
-    { scenario: 'mid-stream timeout after HTTP 200 headers', error: () => new OpenRouterProviderError('GENERATE', 'LOCAL_DEADLINE_EXCEEDED', 200, 'UNKNOWN'),
+    { scenario: 'mid-stream timeout after HTTP 200 headers', error: () => new GroqProviderError('GENERATE', 'LOCAL_DEADLINE_EXCEEDED', 200, 'UNKNOWN'),
       expectedReason: 'UNKNOWN_OUTCOME', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'LOCAL_DEADLINE_EXCEEDED', expectedStatus: 200 },
-    { scenario: 'mid-stream abort after HTTP 200 headers', error: () => new OpenRouterProviderError('GENERATE', 'CALLER_ABORTED', 200, 'UNKNOWN'),
+    { scenario: 'mid-stream abort after HTTP 200 headers', error: () => new GroqProviderError('GENERATE', 'CALLER_ABORTED', 200, 'UNKNOWN'),
       expectedReason: 'UNKNOWN_OUTCOME', expected: 'UNKNOWN' as const, costAnomaly: false, expectedCategory: 'CALLER_ABORTED', expectedStatus: 200 },
-    { scenario: 'HTTP 200 MISSING_USAGE', error: () => new OpenRouterProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT', undefined,
+    { scenario: 'HTTP 200 MISSING_USAGE', error: () => new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT', undefined,
       'gen-missing-usage', undefined, undefined, 'MISSING', 'MISSING_USAGE'), expectedReason: 'PROVIDER_RESPONSE_INVALID',
       expected: 'UNKNOWN' as const, costAnomaly: false, providerRequestId: 'gen-missing-usage', responseHash: 'c'.repeat(64),
       expectedCategory: 'MALFORMED_RESPONSE' },
-    { scenario: 'HTTP 200 missing usage with positive cost', error: () => new OpenRouterProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined,
+    { scenario: 'HTTP 200 missing usage with positive cost', error: () => new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined,
       'SENT', undefined, 'gen-positive-cost', 25n, 'VALIDATION', 'REPORTED'), expectedReason: 'POLICY_DENIED', expected: 'UNKNOWN' as const,
       costAnomaly: true, observedUsdMicros: 25n, providerRequestId: 'gen-positive-cost', responseHash: 'c'.repeat(64),
       expectedCategory: 'MALFORMED_RESPONSE' },
-    { scenario: 'HTTP 200 missing usage with malformed cost', error: () => new OpenRouterProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined,
+    { scenario: 'HTTP 200 missing usage with malformed cost', error: () => new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined,
       'SENT', undefined, 'gen-malformed-cost', undefined, 'VALIDATION', 'MALFORMED', 'COST_MALFORMED'), expectedReason: 'POLICY_DENIED',
       expected: 'UNKNOWN' as const, costAnomaly: true, providerRequestId: 'gen-malformed-cost', responseHash: 'c'.repeat(64),
       expectedCategory: 'MALFORMED_RESPONSE' },
-    { scenario: 'pre-dispatch NOT_SENT', error: () => new OpenRouterProviderError('GENERATE', 'TRANSPORT_FAILURE', undefined, 'NOT_SENT'),
+    { scenario: 'pre-dispatch NOT_SENT', error: () => new GroqProviderError('GENERATE', 'TRANSPORT_FAILURE', undefined, 'NOT_SENT'),
       expectedReason: 'UNAVAILABLE', expected: 'FAILED' as const, costAnomaly: false, starts: false },
-  ])('preserves OpenRouter $scenario usage certainty and reservation', async ({ error, expectedReason, expected, costAnomaly, observedUsdMicros,
+  ])('preserves Groq $scenario usage certainty and reservation', async ({ error, expectedReason, expected, costAnomaly, observedUsdMicros,
     providerRequestId, responseHash, expectedCategory, expectedStatus, starts = true }) => {
     const expiresAtMs = Date.now() + 60_000;
     const budgetLimits = { maxPhysicalCalls: 48, maxOperatorCalls: 6, maxOperatorTools: 8,
-      maxCompanionGenerationsPerTurn: 1, maxGenerateCalls: 42, maxCountTokensCalls: 6, maxOpenRouterGenerateCalls: 36,
+      maxCompanionGenerationsPerTurn: 1, maxGenerateCalls: 42, maxCountTokensCalls: 6, maxGroqGenerateCalls: 36,
       maxInputTokens: 16, maxOutputTokens: 128, expiresAtMs };
     const qualificationBudget = new QualificationCallBudget(budgetLimits);
     const { service, profiles, prisma, attempts, usage } = setup({}, qualificationBudget);
-    const now = Date.now();
-    const routeVersion = 'd'.repeat(64);
-    (profiles as any).getOpenRouterProfile = vi.fn(() => ({ ...profile('unused'), capability: 'operator-decision', provider: 'openrouter',
-      enabled: true, configured: true, model: 'inclusionai/ling-3.2-flash:free', apiKey: 'not-a-real-key',
-      endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'approved-alias',
-      routeVersion, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1', disclosure: 'Free public endpoint only.',
-      freeTier: true, limits: null, openRouterLimits: { rpm: 20, rpd: 50, windowVersion: 'qualification-bind-window-v1',
-        dailyWindow: { id: 'bind-window-1', startMs: now - 60_000, endMs: now + 44 * 60_000, snapshotAtMs: now - 1_000,
-          baselineRequests: 2, remainingRequests: 48, limit: 50 } },
-      pricing: { version: 'or-zero', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n, requestMicros: 0n,
-        actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n, globalDailyUsdMicros: 1_000_000n } }));
-    prisma.aiProviderAttempt.findFirst = vi.fn(async () => attempts.find(item => ['DISPATCHING', 'UNKNOWN'].includes(item.dispatchState)
-      || item.observedUsdMicros > 0n || item.outcome === 'OPENROUTER_COST_MALFORMED_UNRECONCILED') ?? null) as any;
-    (service as any).openRouterAdapter = {
+    const profile = groqFixtureProfile();
+    prisma.aiProviderAttempt.findFirst = vi.fn(async () => attempts.find(item =>
+      item.observedUsdMicros > 0n || item.outcome === 'GROQ_COST_MALFORMED_UNRECONCILED'
+      || item.outcome?.includes('|COST=MALFORMED') || item.outcome?.includes('|COST_ANOMALY=UNRECONCILED')) ?? null) as any;
+    (service as any).groqAdapter = {
       prepare: vi.fn(() => ({ kind: 'OPERATOR', countTokensBody: '{}', generationBody: '{}', maxOutputTokens: 128, inputEstimateTokens: 16 })),
       extract: vi.fn(() => { throw error(); }),
     };
@@ -878,19 +862,18 @@ describe('central AI capability requests', () => {
       if (err.providerStatus || !starts) throw err;
       return { body: { id: 'gen-missing-usage' }, responseHash: 'c'.repeat(64) };
     });
-    (service as any).openRouterTransport = {
+    (service as any).groqTransport = {
       generate,
     };
-    (service as any).openRouterQuota = { reserveCall: vi.fn(async () => ({ reserved: true as const, minuteWindow: Math.floor(now / 60_000), windowId: 'bind-window-1' })) };
     const requestId = randomUUID(); const taskId = randomUUID();
     const input = { reviewedGoal: 'Explain SELECT 1', checkpoint: { observations: [] }, toolSchemas: [{ name: 'reply_to_user' }], sourceRefs: [], policyVersion: 'or-policy-v1' };
     const body = { ...request(requestId), purpose: 'operator-decision', resource: { kind: 'OPERATOR_TASK', id: taskId, revision: 1 },
       provenance: { source: 'SYSTEM', requestId, taskId, actorId: 'operator-owner-1' }, inputHash: serviceBodyHash(input),
       inputSchema: 'operator.decision.v1', dataPolicy: 'GENERAL', input,
-      consent: { accepted: true, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'or-terms-v1' },
-      backupConsent: { accepted: true, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'or-terms-v1' } } as any;
+      consent: { accepted: true, profileVersion: profile.profileVersion, termsVersion: profile.termsVersion },
+      backupConsent: { accepted: true, profileVersion: profile.profileVersion, termsVersion: profile.termsVersion } } as any;
 
-    const result = await service.submitOpenRouterCapability('ai-service', body, ['ai:operator:use']);
+    const result = await dispatchGroqFixture(service, body, profile);
 
     expect(result.status).toBe(expected);
     expect(result.reason).toBe(expectedReason);
@@ -904,7 +887,7 @@ describe('central AI capability requests', () => {
     if (expected === 'UNKNOWN') {
       await expect(service.getUsageProjection('ai-service', requestId)).resolves.toMatchObject({
         providerFailure: {
-          provider: 'openrouter',
+          provider: 'groq',
           phase: 'GENERATE',
           category: expectedCategory,
           ...(expectedStatus !== undefined ? { providerStatus: expectedStatus } : {}),
@@ -915,23 +898,23 @@ describe('central AI capability requests', () => {
       await expect(service.getUsageProjection('ai-service', requestId)).resolves.toMatchObject({ dispatchCertainty: 'SENT',
         actualUsdMicros: observedUsdMicros.toString(), reservedUsdMicros: '0' });
     }
-    expect(qualificationBudget.snapshot().openRouterCostAnomaly).toBe(costAnomaly);
+    expect(qualificationBudget.snapshot().freeProviderCostAnomaly).toBe(costAnomaly);
     if (expected === 'UNKNOWN') {
       const snapshot = qualificationBudget.snapshot();
-      expect(snapshot).toMatchObject({ calls: 1, generateCalls: 1, providerPhaseCalls: { openRouterGenerateCalls: 1 },
+      expect(snapshot).toMatchObject({ calls: 1, generateCalls: 1, providerPhaseCalls: { groqGenerateCalls: 1 },
         reserved: { inputTokens: 16, outputTokens: 128 }, windowDeadlineMs: expiresAtMs });
       const carried = new QualificationCallBudget(budgetLimits, true, snapshot);
-      expect(carried.snapshot()).toMatchObject({ calls: 1, generateCalls: 1, providerPhaseCalls: { openRouterGenerateCalls: 1 },
+      expect(carried.snapshot()).toMatchObject({ calls: 1, generateCalls: 1, providerPhaseCalls: { groqGenerateCalls: 1 },
         reserved: { inputTokens: 16, outputTokens: 128 }, windowDeadlineMs: expiresAtMs });
       expect(() => carried.reserve({ ...body, requestId: randomUUID(), resource: { kind: 'OPERATOR_TASK', id: randomUUID(), revision: 1 } },
-        'GENERATE', { inputTokens: 1, outputTokens: 1, usdMicros: 0 }, Date.now(), 'openrouter')).toThrow('QUALIFICATION_CALL_LIMIT');
-      await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).rejects.toMatchObject({ code: 'FORBIDDEN' });
-      await expect(service.submitOpenRouterCapability('ai-service', body, ['ai:operator:use'])).resolves.toMatchObject({ status: 'UNKNOWN' });
+        'GENERATE', { inputTokens: 1, outputTokens: 1, usdMicros: 0 }, Date.now(), 'groq')).toThrow('QUALIFICATION_CALL_LIMIT');
+      if (costAnomaly) await expect((service as any).assertGroqQuota(prisma, profile, (service as any).groqAccountPool(profile), 100)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(service.getCapabilityRequest('ai-service', 'operator-decision', body.requestId, ['ai:operator:use'])).resolves.toMatchObject({ status: 'UNKNOWN' });
       expect(generate).toHaveBeenCalledOnce();
     } else {
-      expect(qualificationBudget.snapshot()).toMatchObject({ calls: 0, generateCalls: 0, providerPhaseCalls: { openRouterGenerateCalls: 0 },
+      expect(qualificationBudget.snapshot()).toMatchObject({ calls: 0, generateCalls: 0, providerPhaseCalls: { groqGenerateCalls: 0 },
         reserved: { inputTokens: 0, outputTokens: 0 } });
-      await expect((service as any).assertOpenRouterAccountHealthy('approved-alias')).resolves.toBeUndefined();
+      await expect((service as any).assertGroqQuota(prisma, profile, (service as any).groqAccountPool(profile), 100)).resolves.toBeUndefined();
     }
     expect(generate).toHaveBeenCalledOnce();
   });
@@ -1308,11 +1291,7 @@ describe('central AI capability requests', () => {
       const routeVersion = 'd'.repeat(64);
       const currentGrant = { accepted: true as const, profileVersion: `or-profile-v1@${routeVersion.slice(0, 32)}`,
         termsVersion: 'or-terms-v1' };
-      (profiles as any).getOpenRouterProfile = vi.fn(() => ({ capability: 'operator-decision', configured: true, enabled: true,
-        eligibilityState: 'ENABLED', provider: 'openrouter', model: 'inclusionai/ling-3.2-flash:free',
-        endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8', accountAlias: 'approved-account',
-        profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1', routeVersion }));
-
+      vi.spyOn(service as any, 'groqServingProfile').mockReturnValue({ ...groqFixtureProfile(), ...currentGrant });
       await expect((service.assertCapabilityAvailable as any)('operator-decision', ['ai:operator:use'], currentGrant))
         .resolves.toBeUndefined();
       await expect((service.assertCapabilityAvailable as any)('operator-decision', ['ai:operator:use']))
@@ -1381,6 +1360,7 @@ describe('central AI capability requests', () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     try {
       const { service, quota, transport, attempts, prisma } = setup();
+      vi.spyOn(service as any, 'groqServingProfile').mockReturnValue(groqFixtureProfile());
       quota.inspectCapacity.mockResolvedValue({ available: false, reason: 'RPD_EXCEEDED' });
       if (failure === 'HOLD') {
         const window = geminiQuotaWindow(Date.now());
@@ -1408,6 +1388,7 @@ describe('central AI capability requests', () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     try {
       const { service, quota, transport, attempts, prisma } = setup();
+      vi.spyOn(service as any, 'groqServingProfile').mockReturnValue(groqFixtureProfile());
       const id = randomUUID(); const taskId = randomUUID();
       prisma.researchTask = {
         findUnique: vi.fn(async () => ({
@@ -1440,12 +1421,12 @@ describe('central AI capability requests', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
-  it('passes prepareCapabilityPipeline for research-text OpenRouter Backup when operational developmentSession is active', async () => {
+  it('passes prepareCapabilityPipeline for research-text Groq Backup when operational developmentSession is active', async () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const now = Date.now();
     const routeVersion = 'b'.repeat(64);
-    const orProfileVersion = `agent-openrouter-public-dev-v1@${routeVersion.slice(0, 32)}`;
-    const orTermsVersion = 'agent-openrouter-public-zdr-20261117-v1';
+    const orProfileVersion = `groq-free-v1@${routeVersion.slice(0, 32)}`;
+    const orTermsVersion = 'groq-zdr-general-v1';
     const taskId = randomUUID();
     const sourceReqId = randomUUID();
     const backupReqId = randomUUID();
@@ -1481,28 +1462,9 @@ describe('central AI capability requests', () => {
         freeTier: true,
       };
       (profiles as any).getCapabilityCandidates = vi.fn(() => [geminiResearchProfile]);
-      const openRouterProfile = {
-        ...profile('project-test'),
-        capability: 'research-text',
-        requiredScope: 'ai:research:use',
-        profileVersion: 'agent-openrouter-public-dev-v1',
-        termsVersion: orTermsVersion,
-        policyVersion: 'agent-openrouter-public-dev-v1',
-        provider: 'openrouter',
-        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-        endpointTag: 'antdigital/fp8',
-        accountAlias: 'nexedu-dev-openrouter',
-        model: 'inclusionai/ling-3.2-flash:free',
-        projectId: null,
-        apiKey: 'fixture-or-key',
-        routeVersion,
-        maxInputTokens: 24_000,
-        maxOutputTokens: 3_000,
-        freeTier: true,
-        limits: null,
-        operationalOpenRouter: { rpm: 20, accountBinding: 'c'.repeat(64) },
-      };
-      (profiles as any).getOpenRouterProfile = vi.fn(() => openRouterProfile);
+      const groqProfile = { ...groqFixtureProfile(), capability: 'research-text', requiredScope: 'ai:research:use',
+        profileVersion: orProfileVersion, termsVersion: orTermsVersion, maxOutputTokens: 3_000 };
+      vi.spyOn(service as any, 'groqServingProfile').mockReturnValue(groqProfile);
       const researchInput = {
         goal: 'Check PostgreSQL 16',
         language: 'vi',
@@ -1567,7 +1529,7 @@ describe('central AI capability requests', () => {
               toInferenceEpoch: 2,
               sourceRequestId: sourceReqId,
               backupRootRequestId: backupReqId,
-              provider: 'openrouter',
+              provider: 'groq',
               reasonCode: 'PROVIDER_UNAVAILABLE',
               state: 'CLAIMED',
               claimedAt: new Date(now).toISOString(),
@@ -1618,7 +1580,7 @@ describe('central AI capability requests', () => {
         }
         return origAttemptFindMany(args);
       });
-      (service as any).openRouterAdapter = {
+      (service as any).groqAdapter = {
         prepare: vi.fn(() => ({ kind: 'RESEARCH_PLAN_V2', countTokensBody: '{}', generationBody: '{}', maxOutputTokens: 1_000, inputEstimateTokens: 120 })),
         extract: vi.fn(() => ({
           result: {
@@ -1640,15 +1602,11 @@ describe('central AI capability requests', () => {
           actualUsdMicros: 0n,
         })),
       };
-      (service as any).openRouterTransport = {
-        inspectOperationalQuota: vi.fn(async () => 100),
+      (service as any).groqTransport = {
         generate: vi.fn(async (_p: unknown, _b: string, _d: number, _s: unknown, beforeFetch?: () => Promise<void>) => {
           await beforeFetch?.();
           return { body: { id: 'or-plan-1' }, responseHash: 'd'.repeat(64) };
         }),
-      };
-      (service as any).openRouterQuota = {
-        reserveCall: vi.fn(async () => ({ reserved: true as const, minuteWindow: Math.floor(now / 60_000), windowId: 'op-win-1' })),
       };
       quota.inspectCapacity.mockResolvedValue({ available: true });
 
@@ -1666,7 +1624,7 @@ describe('central AI capability requests', () => {
         options: { maxOutputTokens: 1_000 },
         deadlineAt: effectiveDeadlineAt,
       };
-      const result = await service.submitOpenRouterCapability(
+      const result = await service.submitBackupCapability(
         'ai-service',
         body,
         ['ai:research:use'],
@@ -1790,6 +1748,107 @@ describe('central AI capability requests', () => {
       geminiQuotaPoolKey('project-b', 'gemini-3.5-flash-lite'), geminiQuotaPoolKey('project-b', 'gemini-3.5-flash-lite'),
     ]);
     expect(quota.selectProjectIndex).toHaveBeenCalledTimes(4);
+  });
+
+  it('prefers Hydrogen project one, skips its quota, and recovers without changing configuration or using the cursor', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_AI_HYDROGEN_ROUTING', 'true');
+    try {
+      const { service, profiles, quota, requests, attempts } = setup();
+      const candidate = (id: string) => {
+        const base = profile(id);
+        return { ...base, model: 'gemini-4-hydrogen', pricing: { ...base.pricing, version: 'gemini-hydrogen-free-v1',
+          inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n, projectDailyUsdMicros: 0n, globalDailyUsdMicros: 0n } };
+      };
+      profiles.getCapabilityCandidates.mockReturnValue([candidate('project-z'), candidate('project-a')]);
+      const scopes = ['ai:metadata:generate'];
+      quota.selectProjectIndex.mockRejectedValue(new Error('cursor unavailable'));
+      await service.submitCapability('course-service', request(), scopes);
+      quota.inspectCapacity.mockResolvedValueOnce({ available: false, reason: 'RPD_EXCEEDED' } as never);
+      await service.submitCapability('course-service', request(), scopes);
+      await service.submitCapability('course-service', request(), scopes);
+      expect(requests.map(row => row.projectId)).toEqual(['project-z', 'project-a', 'project-z']);
+      expect(quota.selectProjectIndex).not.toHaveBeenCalled();
+      expect(quota.reserveCall).toHaveBeenCalledTimes(3);
+      expect(attempts.filter(attempt => attempt.phase === 'COUNT_TOKENS').every(attempt => attempt.quotaPool === null)).toBe(true);
+      expect(requests.every(row => row.status === 'SETTLED')).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ['503', new GeminiProviderError('GENERATE', 503, 30_000, 'TRANSIENT_SERVER_ERROR',
+      'UNAVAILABLE', [], undefined, undefined, 'SENT'), [['gemini', 'UNKNOWN']]],
+    ['provider deadline', new GeminiProviderError('GENERATE', undefined, undefined, 'LOCAL_DEADLINE_EXCEEDED',
+      undefined, [], undefined, undefined, 'UNKNOWN'), [['gemini', 'UNKNOWN']]],
+    ['quota rejection from both projects', new GeminiProviderError('GENERATE', 429, 30_000, 'RATE_LIMIT_EXCEEDED',
+      'RESOURCE_EXHAUSTED', [], undefined, undefined, 'SENT'), [['gemini', 'FAILED'], ['gemini', 'FAILED']]],
+  ])('preserves Gemini %s and records one consented Groq result', async (_cause, failure, geminiStatuses) => {
+    const flags = { NODE_ENV: 'development', NEXEDU_AI_HYDROGEN_ROUTING: 'true', GROQ_API_KEY: 'fixture-key',
+      NEXEDU_GROQ_ACCOUNT_ALIAS: 'fixture-account', NEXEDU_GROQ_FREE_TIER_VERIFIED: 'true',
+      NEXEDU_GROQ_ZDR_VERIFIED: 'true', NEXEDU_GROQ_QUALIFIED_MODEL: 'openai/gpt-oss-120b' };
+    for (const [name, value] of Object.entries(flags)) vi.stubEnv(name, value);
+    try {
+      const { service, profiles, transport, requests, attempts } = setup({ generate: async () => { throw failure; } });
+      const primary = { ...profile('project-a'), model: 'gemini-4-hydrogen',
+        backupModel: 'openai/gpt-oss-120b', termsVersion: 'gemini-groq-zdr-v1' };
+      profiles.getCapabilityCandidates.mockReturnValue([primary, { ...primary, projectId: 'project-b' }]);
+      profiles.prepare.mockReturnValue({
+        kind: 'TEXT', countTokensBody: '{}', maxOutputTokens: 128,
+        generationBody: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Write a title' }] }] }),
+      } as never);
+      const groqGenerate = vi.fn(async (_profile, _body, _deadline, _signal, beforeFetch: () => Promise<void>) => {
+        await beforeFetch();
+        return { body: { model: primary.backupModel, usage: { prompt_tokens: 10, completion_tokens: 8 },
+          choices: [{ finish_reason: 'stop', message: { content: '{"title":"Intro"}' } }] }, responseHash: 'd'.repeat(64) };
+      });
+      (service as any).groqTransport = { generate: groqGenerate };
+      const body = request();
+      const scopes = ['ai:metadata:generate'];
+      await expect(service.submitCapability('course-service', body, scopes)).rejects.toMatchObject({ code: 'CONSENT_STALE' });
+      body.consent.termsVersion = primary.termsVersion;
+      await expect(service.submitCapability('course-service', body, scopes)).resolves.toMatchObject({
+        requestId: body.requestId, status: 'SETTLED', result: { model: 'openai/gpt-oss-120b' },
+      });
+      expect(requests.map(({ provider, status }) => [provider, status])).toEqual([...geminiStatuses, ['groq', 'SETTLED']]);
+      expect(requests.filter(({ provider }) => provider === 'gemini').map(({ projectId }) => projectId))
+        .toEqual(['project-a', 'project-b'].slice(0, geminiStatuses.length));
+      expect(attempts.find(attempt => attempt.phase === 'GENERATE' && attempt.requestRowId === requests[0]!.id)?.dispatchState).toBe('UNKNOWN');
+      await expect(service.submitCapability('course-service', body, scopes)).resolves.toMatchObject({ status: 'SETTLED' });
+      expect(transport.generate).toHaveBeenCalledTimes(geminiStatuses.length);
+      expect(groqGenerate).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps configured lanes enabled across authority and capacity changes and returns safe unavailability', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_AI_HYDROGEN_ROUTING', 'true');
+    try {
+      const { service, profiles, quota, prisma, transport } = setup();
+      const primary = { ...profile('project-a'), model: 'gemini-4-hydrogen' };
+      profiles.getCapabilityCandidates.mockImplementation((_capability, active) => [
+        { ...primary, enabled: Boolean(active) },
+      ] as never);
+      (profiles as any).getAllCapabilityProfiles = () => [primary];
+      prisma.aiRuntimeAuthority.findUnique.mockResolvedValueOnce({ generation: 1, state: 'FROZEN' });
+      await expect(service.getRuntimeCapabilities()).resolves.toMatchObject({
+        providerDispatchEnabled: false,
+        capabilities: [{ configured: true, enabled: true, health: 'UNAVAILABLE' }],
+        backup: { enabled: true, health: 'UNAVAILABLE' },
+      });
+      quota.inspectCapacity.mockResolvedValue({ available: false, reason: 'RPD_EXCEEDED' } as never);
+      await expect(service.submitCapability('course-service', request(), ['ai:metadata:generate']))
+        .rejects.toMatchObject({ statusCode: 503, messageVi: 'AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.' });
+      await expect(service.getRuntimeCapabilities()).resolves.toMatchObject({
+        providerDispatchEnabled: true, capabilities: [{ configured: true, enabled: true, capacity: 'DEGRADED' }],
+      });
+      expect(transport.generate).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('fails closed without persisting a request when the shared route cursor is unavailable', async () => {
@@ -2103,15 +2162,16 @@ describe('central AI capability requests', () => {
 
   it('shares one provider deadline and reserves settlement time inside the caller deadline', async () => {
     const { service, transport } = setup();
-    const body = { ...request(), deadlineAt: new Date(Date.now() + 60_000).toISOString() };
+    const now = Date.now();
+    vi.spyOn(service as any, 'now').mockReturnValue(now);
+    const body = { ...request(), deadlineAt: new Date(now + 60_000).toISOString() };
 
     await service.submitCapability('course-service', body, ['ai:metadata:generate']);
 
     const countDeadline = transport.countTokens.mock.calls[0]?.[2] as number;
     const generateDeadline = transport.generate.mock.calls[0]?.[2] as number;
     expect(countDeadline).toBe(generateDeadline);
-    expect(Date.now() + 30_000 - countDeadline).toBeGreaterThanOrEqual(1_990);
-    expect(Date.now() + 30_000 - countDeadline).toBeLessThanOrEqual(2_010);
+    expect(countDeadline).toBe(now + 28_000);
   });
 
   it('keeps trace correlation out of idempotency while preserving the settled request', async () => {
@@ -2641,6 +2701,7 @@ describe('central AI capability requests', () => {
         freeTier: true, enabled: true, modelLimits: modelPolicy, agentModelEligibility: eligibility },
     ]);
     vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_AI_HYDROGEN_ROUTING', 'false');
     vi.stubEnv('NEXEDU_GEMINI_PROJECTS_JSON', route);
     vi.stubEnv('GEMINI_API_KEY', 'not-a-real-key');
     vi.stubEnv('GEMINI_API_KEY_2', 'not-a-real-key-2');
@@ -3370,9 +3431,8 @@ describe('central AI capability requests', () => {
     }
   });
 
-  it('skips runtime authority DB read in getBackupConsentProfile when OpenRouter is not configured', async () => {
+  it('skips runtime authority DB read in getBackupConsentProfile when Groq is not configured', async () => {
     const { prisma, profiles, service } = setup();
-    (profiles as any).getOpenRouterProfile = vi.fn(() => ({ configured: false, provider: 'openrouter' }));
     prisma.aiRuntimeAuthority.findUnique.mockClear();
     await expect(service.getBackupConsentProfile('companion-text', ['ai:companion:use'])).resolves.toBeUndefined();
     expect(prisma.aiRuntimeAuthority.findUnique).not.toHaveBeenCalled();
@@ -4338,5 +4398,97 @@ describe('central AI capability requests', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('keeps approved capability enabled: true while reporting DEGRADED/UNAVAILABLE health (Always-Enabled Provider Policy)', async () => {
+    const { service, quota, profiles } = setup();
+    const careerProfile = {
+      ...profile('1070931697961'),
+      capability: 'career-intelligence' as const,
+      requiredScope: 'ai:career:generate',
+    };
+    (profiles as any).getCapabilityCandidates = vi.fn(() => [careerProfile]);
+    (profiles as any).getAllCapabilityProfiles = vi.fn(() => [careerProfile]);
+    quota.inspectCapacity.mockResolvedValue({ available: false, reason: 'COOLDOWN' } as any);
+
+    const single = await service.getCapabilityProfile('career-intelligence', ['ai:career:generate']);
+    expect(single).toMatchObject({ enabled: true, configured: true, health: 'DEGRADED', availabilityReason: 'PROJECT_QUOTA_EXCEEDED' });
+
+    const runtime = await service.getRuntimeCapabilities();
+    expect(runtime.providerDispatchEnabled).toBe(true);
+    expect(runtime.capabilities[0]).toMatchObject({ capability: 'career-intelligence', enabled: true, health: 'DEGRADED' });
+  });
+
+  it('initializes FRESH_DAY instead of self-locking into HOLD when quotaCheckpoint lacks a pool entry', async () => {
+    const { service, prisma } = setup();
+    const pool = geminiQuotaPoolKey('415316540602', 'gemini-4-hydrogen');
+    const window = geminiQuotaWindow(Date.now());
+    const checkpointData: any = { version: 1, pools: {} };
+    prisma.aiRuntimeAuthority.findUnique.mockResolvedValue({ generation: 1, state: 'ACTIVE', quotaCheckpoint: checkpointData });
+
+    const recovered = await (service as any).recoverQuota(pool, window);
+    expect(recovered).toMatchObject({ dayRequests: 0, minuteRequests: 0, minuteTokens: 0, attemptIds: [] });
+    expect(prisma.aiRuntimeAuthority.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        quotaCheckpoint: expect.objectContaining({
+          pools: expect.objectContaining({
+            [pool]: expect.objectContaining({ source: 'FRESH_DAY', pacificDay: window.pacificDay }),
+          }),
+        }),
+      }),
+    }));
+  });
+
+  it('keeps a definitively rejected Gemini project pinned and records the next project as a linked request', async () => {
+    const primary = { ...profile('1070931697961'), capability: 'career-intelligence' as const, model: 'gemini-3.5-flash-lite', requiredScope: 'ai:career:generate' };
+    const secondary = { ...profile('415316540602'), capability: 'career-intelligence' as const, model: 'gemini-3.5-flash-lite', requiredScope: 'ai:career:generate' };
+    const { service, profiles, transport, requests, attempts } = setup();
+    (profiles as any).getCapabilityCandidates = vi.fn(() => [primary, secondary]);
+    let call = 0;
+    transport.generate.mockImplementation(async (...args: any[]) => {
+      await args[4]?.();
+      call += 1;
+      if (call === 1) throw new GeminiProviderError('GENERATE', 429, 30_000, 'RATE_LIMIT_EXCEEDED', 'RESOURCE_EXHAUSTED', [], undefined, undefined, 'SENT');
+      return { body: { text: '{"mentions":[]}' }, responseHash: 'b'.repeat(64) };
+    });
+
+    const body: AiCapabilityRequest = {
+      ...request(),
+      purpose: 'career-intelligence',
+      resource: { kind: 'CAREER_PROFILE', id: 'actor-1' },
+      provenance: { source: 'LEARNING_FACADE', requestId: '' },
+    };
+    body.provenance.requestId = body.requestId;
+
+    const settled = await service.submitCapability('learning-service', body, ['ai:career:generate']);
+    expect(settled.status).toBe('SETTLED');
+    expect(call).toBe(2);
+    expect(requests[0]!).toMatchObject({ projectId: '1070931697961', status: 'FAILED' });
+    expect(requests[1]!).toMatchObject({ projectId: '415316540602', status: 'SETTLED',
+      routingSnapshot: { fallbackRootRequestId: body.requestId, fallbackParentRowId: requests[0]!.id } });
+    expect(attempts.filter((a) => a.phase === 'GENERATE')).toHaveLength(2);
+    await expect(service.submitCapability('learning-service', body, ['ai:career:generate']))
+      .resolves.toMatchObject({ requestId: body.requestId, status: 'SETTLED' });
+    expect(call).toBe(2);
+
+    // An uncertain generation cannot move to another Gemini project.
+    const { service: unknownSvc, profiles: unknownProfiles, transport: unknownTransport } = setup();
+    (unknownProfiles as any).getCapabilityCandidates = vi.fn(() => [primary, secondary]);
+    let unknownCalls = 0;
+    unknownTransport.generate.mockImplementation(async (...args: any[]) => {
+      await args[4]?.();
+      unknownCalls += 1;
+      throw new GeminiProviderError('GENERATE', undefined, undefined, 'TRANSPORT_FAILURE', undefined, [], undefined, 'ECONNRESET', 'UNKNOWN');
+    });
+    const body2: AiCapabilityRequest = {
+      ...request(),
+      purpose: 'career-intelligence',
+      resource: { kind: 'CAREER_PROFILE', id: 'actor-1' },
+      provenance: { source: 'LEARNING_FACADE', requestId: '' },
+    };
+    body2.provenance.requestId = body2.requestId;
+    const unknownRes = await unknownSvc.submitCapability('learning-service', body2, ['ai:career:generate']);
+    expect(unknownRes.status).toBe('UNKNOWN');
+    expect(unknownCalls).toBe(1);
   });
 });

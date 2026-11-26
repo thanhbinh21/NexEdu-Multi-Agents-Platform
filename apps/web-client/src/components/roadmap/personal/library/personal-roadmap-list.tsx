@@ -6,10 +6,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArrowRight,
+  BookOpen,
+  Bot,
   Calendar,
-  CheckCircle2,
   Clock,
   Compass,
+  FileText,
+  FolderKanban,
   Pencil,
   PlayCircle,
   Plus,
@@ -17,10 +20,9 @@ import {
   Route,
   Search,
   Sparkles,
-  TrendingUp,
   X,
 } from 'lucide-react';
-import type { ApiResponse, PersonalRoadmapListEntry, PersonalRoadmapListResult, PersonalRoadmapView } from '@lms/types';
+import type { ApiResponse, PersonalRoadmapListEntry, PersonalRoadmapListResult, PersonalRoadmapOrigin, PersonalRoadmapView } from '@lms/types';
 import { normalizePersonalRoadmapTitle, personalRoadmapNextPlacement } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -34,11 +36,100 @@ import { usePersonalActorId, usePersonalDraft } from '../editor/personal-draft-p
 import { useAppSelector } from '@/lib/redux/hooks';
 import { hasUnresolvedPersonalDraft } from '../editor/personal-draft-state';
 import { useHydrated } from '@/hooks/use-hydrated';
-import { getTechTheme } from '../../reader/roadmap-tech-theme';
+import { getRoadmapKindTheme, getTechTheme, type RoadmapKindThemeConfig } from '../../reader/roadmap-tech-theme';
+import { ROLE_ROADMAP_ICONS, SEMANTIC_SKILL_ICONS, getCanonicalTechnologyKey } from '@/lib/technology-icons';
 import { personalRoadmapListHref, type PersonalRoadmapListStatus } from './personal-roadmap-list-state';
 import { personalRoadmapConflictSuggestion, suggestOwnerPersonalRoadmapTitle } from '../personal-roadmap-title-suggestion';
 
 const PERSONAL_SUMMARY_CONCURRENCY = 5;
+const GROUP_PAGE_SIZE = 4;
+
+export function resolveEntryOrigin(entry: PersonalRoadmapListEntry, view?: PersonalRoadmapView): PersonalRoadmapOrigin {
+  if (entry.origin) return entry.origin;
+  const doc = view?.document;
+  if (doc && (
+    (doc.skillSources?.length ?? 0) > 0
+    || doc.privateItems.some((item) => item.purpose === 'UNSUPPORTED_SKILL')
+    || doc.groups.some((group) => group.title === 'Mục tiêu bổ sung')
+  )) {
+    return 'CV_JD';
+  }
+  if (entry.sourceRoadmapId) return 'LIBRARY';
+  return 'MANUAL';
+}
+
+function resolveCatalogThemeForEntry(entry: PersonalRoadmapListEntry, view?: PersonalRoadmapView): RoadmapKindThemeConfig | null {
+  const rawSlug = entry.sourceRoadmapId?.replace(/^roadmap\./, '')
+    ?? view?.document.skillSources?.find((s) => s.roadmapId)?.roadmapId?.replace(/^roadmap\./, '');
+  if (rawSlug) {
+    const kind = ROLE_ROADMAP_ICONS[rawSlug] ? 'ROLE_BASED' : 'SKILL_BASED';
+    return getRoadmapKindTheme(rawSlug, kind);
+  }
+  const lowerTitle = entry.title.toLowerCase();
+  const tokens = lowerTitle.match(/[a-z0-9.+#-]+/g) ?? [];
+  for (const token of tokens) {
+    const clean = token.replace(/^[.,()]+|[.,()]+$/g, '');
+    if (!clean) continue;
+    if (ROLE_ROADMAP_ICONS[clean]) return getRoadmapKindTheme(clean, 'ROLE_BASED');
+    if (SEMANTIC_SKILL_ICONS[clean]) return getRoadmapKindTheme(clean, 'SKILL_BASED');
+    const canonical = getCanonicalTechnologyKey(clean);
+    if (canonical) return getRoadmapKindTheme(canonical, 'SKILL_BASED');
+  }
+  if (lowerTitle.includes('spring boot')) return getRoadmapKindTheme('spring-boot', 'SKILL_BASED');
+  if (lowerTitle.includes('node.js') || lowerTitle.includes('nodejs')) return getRoadmapKindTheme('nodejs', 'SKILL_BASED');
+  if (lowerTitle.includes('kỹ sư dữ liệu') || lowerTitle.includes('data engineer')) return getRoadmapKindTheme('data-engineer', 'ROLE_BASED');
+  if (lowerTitle.includes('full stack') || lowerTitle.includes('fullstack')) return getRoadmapKindTheme('full-stack', 'ROLE_BASED');
+  if (lowerTitle.includes('backend')) return getRoadmapKindTheme('backend', 'ROLE_BASED');
+  if (lowerTitle.includes('frontend')) return getRoadmapKindTheme('frontend', 'ROLE_BASED');
+  return null;
+}
+
+const ORIGIN_GROUPS: ReadonlyArray<{
+  origin: PersonalRoadmapOrigin;
+  title: string;
+  description: string;
+  emptyLabel: string;
+  ctaLabel?: string;
+  ctaHref?: string;
+  icon: typeof BookOpen;
+  hideWhenEmpty?: boolean;
+}> = [
+  {
+    origin: 'LIBRARY',
+    title: 'Từ thư viện NexEdu',
+    description: 'Lộ trình bạn đã chọn theo học từ danh mục chuẩn của NexEdu.',
+    emptyLabel: 'Bạn chưa chọn lộ trình nào từ thư viện NexEdu.',
+    ctaLabel: 'Khám phá thư viện',
+    ctaHref: '/roadmaps',
+    icon: BookOpen,
+  },
+  {
+    origin: 'CV_JD',
+    title: 'Tạo từ CV / JD',
+    description: 'Lộ trình cá nhân hóa được ghép từ kỹ năng CV hoặc mô tả công việc (JD).',
+    emptyLabel: 'Chưa có lộ trình nào được tạo từ CV/JD.',
+    ctaLabel: 'Tạo từ CV/JD',
+    ctaHref: '/my-roadmaps/intelligence',
+    icon: FileText,
+  },
+  {
+    origin: 'AI_ASSISTANT',
+    title: 'Tạo qua Trợ lý AI',
+    description: 'Lộ trình được đề xuất và tạo qua phiên làm việc với Trợ lý học tập AI.',
+    emptyLabel: 'Chưa có lộ trình nào được tạo qua Trợ lý AI.',
+    ctaLabel: 'Mở Trợ lý AI',
+    ctaHref: '/my-roadmaps/operator',
+    icon: Bot,
+  },
+  {
+    origin: 'MANUAL',
+    title: 'Lộ trình tự tạo & khác',
+    description: 'Lộ trình tự tạo thủ công hoặc các bản ghi cá nhân khác.',
+    emptyLabel: 'Không có lộ trình thủ công nào.',
+    icon: FolderKanban,
+    hideWhenEmpty: true,
+  },
+];
 
 function LearningOperatorEntry({ actorId }: { actorId: string | null }) {
   const [enabled, setEnabled] = useState(false);
@@ -122,6 +213,8 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyScope, setBusyScope] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [groupPages, setGroupPages] = useState<Record<PersonalRoadmapOrigin, number>>({ LIBRARY: 1, CV_JD: 1, AI_ASSISTANT: 1, MANUAL: 1 });
+  const [groupShowAll, setGroupShowAll] = useState<Record<PersonalRoadmapOrigin, boolean>>({ LIBRARY: false, CV_JD: false, AI_ASSISTANT: false, MANUAL: false });
   const [renamingEntry, setRenamingEntry] = useState<PersonalRoadmapListEntry | null>(null);
   const [renameTitle, setRenameTitle] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
@@ -150,12 +243,14 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
     const nextUrlScope = `${initialStatus}:${initialPage}`;
     if (initialUrlScopeRef.current === nextUrlScope) return;
     initialUrlScopeRef.current = nextUrlScope;
-    scopeRef.current = `${actorId ?? ''}:${initialStatus}:${initialPage}:${searchTerm}`;
+    const expectedScope = `${actorId ?? ''}:${initialStatus}:${initialPage}:${searchTerm}`;
+    if (scopeRef.current === expectedScope && status === initialStatus && page === initialPage) return;
+    scopeRef.current = expectedScope;
     listRequestSequence.current += 1;
     lifecycleSequence.current += 1;
     setStatus(initialStatus);
     setPage(initialPage);
-  }, [actorId, initialPage, initialStatus, searchTerm]);
+  }, [actorId, initialPage, initialStatus, page, searchTerm, status]);
   const refresh = useCallback(async (isActive: () => boolean = () => true) => {
     if (!actorId) { setLoading(false); return; }
     const sequence = ++listRequestSequence.current;
@@ -349,6 +444,8 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
     setBusyScope('');
     setStatus(nextStatus);
     setPage(nextPage);
+    setGroupPages({ LIBRARY: 1, CV_JD: 1, AI_ASSISTANT: 1, MANUAL: 1 });
+    setGroupShowAll({ LIBRARY: false, CV_JD: false, AI_ASSISTANT: false, MANUAL: false });
     router.push(personalRoadmapListHref(nextStatus, nextPage, pathname || '/my-roadmaps'), { scroll: false });
   }
 
@@ -358,6 +455,8 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
     setBusyScope('');
     setSearchQuery(value);
     setPage(1);
+    setGroupPages({ LIBRARY: 1, CV_JD: 1, AI_ASSISTANT: 1, MANUAL: 1 });
+    setGroupShowAll({ LIBRARY: false, CV_JD: false, AI_ASSISTANT: false, MANUAL: false });
     router.replace(personalRoadmapListHref(status, 1, pathname || '/my-roadmaps'), { scroll: false });
   }
 
@@ -496,43 +595,27 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
 
       {/* Overview Stat Highlights */}
       {status === 'ACTIVE' && visibleEntries.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5" aria-label="Tổng quan tiến độ học">
-          <div className="flex items-center gap-3.5 rounded-2xl border border-border/70 bg-card/80 p-4 shadow-2xs backdrop-blur-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5" aria-label="Tổng quan lộ trình cá nhân">
+          <div className="glass-panel flex items-center gap-3.5 rounded-2xl border-white/70 p-4 shadow-2xs">
             <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
               <Compass className="size-5.5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium text-muted-foreground">Lộ trình theo học</p>
+              <p className="text-xs font-medium text-muted-foreground">Lộ trình đã lưu</p>
               <p className="text-xl font-bold tracking-tight text-foreground tabular-nums">
                 {stats.activeCount} <span className="text-xs font-normal text-muted-foreground">lộ trình</span>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3.5 rounded-2xl border border-border/70 bg-card/80 p-4 shadow-2xs backdrop-blur-xs">
+          <div className="glass-panel flex items-center gap-3.5 rounded-2xl border-white/70 p-4 shadow-2xs">
             <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600">
-              <TrendingUp className="size-5.5" aria-hidden="true" />
+              <Route className="size-5.5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium text-muted-foreground">Đang có tiến độ</p>
+              <p className="text-xs font-medium text-muted-foreground">Đang có vị trí đọc</p>
               <p className="text-xl font-bold tracking-tight text-foreground tabular-nums">
                 {stats.inProgressCount} <span className="text-xs font-normal text-muted-foreground">lộ trình</span>
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3.5 rounded-2xl border border-border/70 bg-card/80 p-4 shadow-2xs backdrop-blur-xs">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-blue-600">
-              <CheckCircle2 className="size-5.5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-muted-foreground">Mục cốt lõi hoàn thành</p>
-              <p className="text-xl font-bold tracking-tight text-foreground tabular-nums">
-                {stats.totalCompleted}
-                {stats.totalRequired > 0 && <span className="text-xs font-normal text-muted-foreground"> / {stats.totalRequired}</span>}
-                {stats.totalRequired > 0 && (
-                  <span className="ml-2 text-xs font-semibold text-primary">({stats.avgPercent}%)</span>
-                )}
               </p>
             </div>
           </div>
@@ -660,220 +743,290 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
           </Button>
         </div>
       ) : (
-        <div className="grid gap-4.5 sm:grid-cols-2">
-          {visibleEntries.map((entry) => (
-            <Card
-              key={entry.id}
-              role="article"
-              aria-label={entry.title}
-              className="group relative flex flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/90 shadow-2xs transition-all duration-300 hover:border-primary/40 hover:shadow-md hover:-translate-y-0.5"
-            >
-              <CardContent className="flex h-full flex-col gap-4.5 p-5 sm:p-6">
-                {(() => {
-                  const view = summaries[entry.id];
-                  const nextId = view && view.status === 'ACTIVE' ? personalRoadmapNextPlacement(view.document, view.progress, view.resolutions) : null;
-                  const next = nextId ? view?.document.placements.find((placement) => placement.id === nextId) : null;
-                  let nextTitle = next?.context ?? 'mục tiếp theo';
-                  const nextRef = next?.ref;
-                  if (view && nextRef && 'privateItemId' in nextRef) {
-                    nextTitle = view.document.privateItems.find((item) => item.id === nextRef.privateItemId)?.title ?? nextTitle;
-                  } else if (view && nextRef && 'itemId' in nextRef) {
-                    nextTitle = view.resolutions.find((resolution) => resolution.itemId === nextRef.itemId)?.title ?? nextTitle;
-                  }
-                  const canNavigate = !hasHeldDraft || draft.state.planId === entry.id;
-                  const theme = getTechTheme(view?.sourceRoadmapId ?? entry.id, entry.title);
-                  const ThemeIcon = theme.icon;
-                  const actionBusy = busyId === entry.id && busyScope === scopeKey;
-                  const progress = view ? personalRoadmapListProgress(view.summary) : { completed: 0, total: 0, percent: null };
+        <div className="flex flex-col gap-8">
+          {ORIGIN_GROUPS.map((group) => {
+            const filteredEntries = filterPersonalRoadmapEntries(visibleEntries, searchQuery);
+            const groupEntries = filteredEntries.filter((entry) => resolveEntryOrigin(entry, summaries[entry.id]) === group.origin);
+            if (groupEntries.length === 0 && (group.hideWhenEmpty || status === 'ARCHIVED' || Boolean(searchTerm))) {
+              return null;
+            }
+            const GroupIcon = group.icon;
+            const totalGroupPages = Math.max(1, Math.ceil(groupEntries.length / GROUP_PAGE_SIZE));
+            const currentGroupPage = Math.min(groupPages[group.origin] ?? 1, totalGroupPages);
+            const isShowAll = Boolean(groupShowAll[group.origin]);
+            const pagedGroupEntries = isShowAll
+              ? groupEntries
+              : groupEntries.slice((currentGroupPage - 1) * GROUP_PAGE_SIZE, currentGroupPage * GROUP_PAGE_SIZE);
 
-                  return (
-                    <>
-                      {/* Card Header */}
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-start gap-3.5">
-                          <span className={`mt-0.5 flex size-12 shrink-0 items-center justify-center rounded-2xl ${theme.iconStyles} shadow-xs border border-white/20 transition-transform duration-200 group-hover:scale-105`}>
-                            <ThemeIcon aria-hidden="true" className="size-6" />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 mb-1.5">
-                              <Badge variant="outline" className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/90 py-0.5 px-2 rounded-md border-border/80 bg-muted/40">
-                                {theme.domainLabel}
-                              </Badge>
-                            </div>
-                            <h2 className="text-base sm:text-lg font-bold tracking-tight text-foreground line-clamp-2">
-                              {canNavigate ? (
-                                <Link
-                                  className="rounded-sm underline-offset-4 hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                  prefetch={false}
-                                  href={`/my-roadmaps/${encodeURIComponent(entry.id)}`}
-                                >
-                                  {entry.title}
-                                </Link>
-                              ) : (
-                                entry.title
-                              )}
-                            </h2>
-                            <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                              <Calendar className="size-3 text-muted-foreground/70" />
-                              Cập nhật {new Date(entry.updatedAt).toLocaleDateString('vi-VN')}
-                            </p>
-                          </div>
-                        </div>
-
-                        {entry.status === 'ACTIVE' ? (
-                          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 border border-emerald-500/20">
-                            <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                            Đang theo học
-                          </span>
-                        ) : (
-                          <Badge variant="outline" className="shrink-0 text-xs font-semibold text-muted-foreground">
-                            Đã lưu trữ
-                          </Badge>
-                        )}
+            return (
+              <section key={group.origin} aria-labelledby={`origin-group-${group.origin}`} className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
+                  <div className="flex items-start gap-3">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary shadow-2xs">
+                      <GroupIcon className="size-5" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 id={`origin-group-${group.origin}`} className="text-base sm:text-lg font-bold tracking-tight text-foreground">
+                          {group.title}
+                        </h2>
+                        <Badge variant="outline" className="border-border/70 bg-white/80 text-xs font-semibold">
+                          {groupEntries.length}
+                        </Badge>
                       </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">{group.description}</p>
+                    </div>
+                  </div>
 
-                      {/* Progress Section */}
-                      {view ? (
-                        <div className="space-y-2.5 rounded-2xl border border-border/60 bg-muted/30 p-4 transition-colors group-hover:bg-muted/45" aria-label="Tiến độ lộ trình">
-                          <div className="flex justify-between items-center text-xs">
-                            <span className="font-semibold text-foreground flex items-center gap-1.5">
-                              <TrendingUp className="size-3.5 text-primary" />
-                              Tiến độ phần bắt buộc
-                            </span>
-                            <span className="font-extrabold text-foreground text-sm tabular-nums">
-                              {progress.percent === null ? (
-                                <span className="text-xs font-medium text-muted-foreground">
-                                  {view.summary.unresolvedRequiredChoices.length ? 'Chưa xác định' : 'Chưa có mục tiêu'}
-                                </span>
-                              ) : (
-                                `${progress.percent}%`
-                              )}
-                            </span>
-                          </div>
+                  {groupEntries.length > GROUP_PAGE_SIZE && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="rounded-xl text-xs font-semibold"
+                      onClick={() => setGroupShowAll((prev) => ({ ...prev, [group.origin]: !isShowAll }))}
+                    >
+                      {isShowAll ? 'Thu gọn' : `Xem tất cả (${groupEntries.length})`}
+                    </Button>
+                  )}
+                </div>
 
-                          {progress.percent !== null && (
-                            <div
-                              className="h-2.5 overflow-hidden rounded-full bg-muted/80"
-                              role="progressbar"
-                              aria-label="Tiến độ phần bắt buộc"
-                              aria-valuemin={0}
-                              aria-valuemax={100}
-                              aria-valuenow={progress.percent}
-                            >
-                              <div
-                                className="h-full rounded-full bg-gradient-to-r from-primary to-blue-500 transition-all duration-500"
-                                style={{ width: `${progress.percent}%` }}
-                              />
-                            </div>
-                          )}
+                {groupEntries.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-border/80 bg-card/50 p-4 text-sm text-muted-foreground">
+                    <span>{group.emptyLabel}</span>
+                    {group.ctaHref && group.ctaLabel && (
+                      <Button asChild variant="outline" size="sm" className="rounded-xl font-semibold">
+                        <Link prefetch={false} href={group.ctaHref}>
+                          {group.ctaLabel}
+                          <ArrowRight aria-hidden="true" className="ml-1.5 size-3.5" />
+                        </Link>
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid gap-4.5 sm:grid-cols-2">
+                      {pagedGroupEntries.map((entry) => (
+                        <Card
+                          key={entry.id}
+                          role="article"
+                          aria-label={entry.title}
+                          className="group relative flex flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/90 shadow-2xs transition-all duration-300 hover:border-primary/40 hover:shadow-md hover:-translate-y-0.5"
+                        >
+                          <CardContent className="flex h-full flex-col gap-4.5 p-5 sm:p-6">
+                            {(() => {
+                              const view = summaries[entry.id];
+                              const nextId = view && view.status === 'ACTIVE' ? personalRoadmapNextPlacement(view.document, view.progress, view.resolutions) : null;
+                              const next = nextId ? view?.document.placements.find((placement) => placement.id === nextId) : null;
+                              let nextTitle = next?.context ?? 'mục tiếp theo';
+                              const nextRef = next?.ref;
+                              if (view && nextRef && 'privateItemId' in nextRef) {
+                                nextTitle = view.document.privateItems.find((item) => item.id === nextRef.privateItemId)?.title ?? nextTitle;
+                              } else if (view && nextRef && 'itemId' in nextRef) {
+                                nextTitle = view.resolutions.find((resolution) => resolution.itemId === nextRef.itemId)?.title ?? nextTitle;
+                              }
+                              const canNavigate = !hasHeldDraft || draft.state.planId === entry.id;
+                              const catalogTheme = resolveCatalogThemeForEntry(entry, view);
+                              const fallbackTheme = getTechTheme(view?.sourceRoadmapId ?? entry.id, entry.title);
+                              const CatalogIcon = catalogTheme?.icon;
+                              const FallbackIcon = fallbackTheme.icon;
+                              const actionBusy = busyId === entry.id && busyScope === scopeKey;
 
-                          <div className="flex justify-between items-center text-[11px] text-muted-foreground pt-0.5">
-                            <span className="font-medium">
-                              {progress.total
-                                ? `${progress.completed}/${progress.total} mục bắt buộc`
-                                : view.summary.unresolvedRequiredChoices.length
-                                ? 'Chọn tuyến để tính mục bắt buộc'
-                                : 'Chưa có mục bắt buộc để tính tiến độ'}
-                            </span>
-                            <span>Khuyến nghị {view.summary.recommendedCompleted}/{view.summary.recommendedTotal} · Tùy chọn {view.summary.optionalCompleted}/{view.summary.optionalTotal}</span>
-                          </div>
+                              return (
+                                <>
+                                  {/* Card Header */}
+                                  <div className="flex items-start justify-between gap-3">
+                                    <div className="flex min-w-0 items-start gap-3.5">
+                                      {catalogTheme && CatalogIcon ? (
+                                        <span
+                                          className="mt-0.5 flex size-12 shrink-0 items-center justify-center rounded-2xl border border-white/90 bg-white/95 shadow-xs transition-transform duration-200 group-hover:scale-105"
+                                          style={{ backgroundImage: catalogTheme.quarterCircleBg }}
+                                        >
+                                          <CatalogIcon size={28} aria-hidden="true" className="shrink-0" />
+                                        </span>
+                                      ) : (
+                                        <span className={`mt-0.5 flex size-12 shrink-0 items-center justify-center rounded-2xl ${fallbackTheme.iconStyles} shadow-xs border border-white/20 transition-transform duration-200 group-hover:scale-105`}>
+                                          <FallbackIcon aria-hidden="true" className="size-6" />
+                                        </span>
+                                      )}
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 mb-1.5">
+                                          <Badge variant="outline" className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/90 py-0.5 px-2 rounded-md border-border/80 bg-muted/40">
+                                            {fallbackTheme.domainLabel}
+                                          </Badge>
+                                        </div>
+                                        <h3 className="text-base sm:text-lg font-bold tracking-tight text-foreground line-clamp-2">
+                                          {canNavigate ? (
+                                            <Link
+                                              className="rounded-sm underline-offset-4 hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                              prefetch={false}
+                                              href={`/my-roadmaps/${encodeURIComponent(entry.id)}`}
+                                            >
+                                              {entry.title}
+                                            </Link>
+                                          ) : (
+                                            entry.title
+                                          )}
+                                        </h3>
+                                        <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                                          <Calendar className="size-3 text-muted-foreground/70" />
+                                          Cập nhật {new Date(entry.updatedAt).toLocaleDateString('vi-VN')}
+                                        </p>
+                                      </div>
+                                    </div>
 
-                          {/* Next Lesson Callout */}
-                          {next && (
-                            <div className="mt-1 flex items-center gap-2 rounded-xl bg-primary/[0.06] border border-primary/15 px-3 py-2 text-xs">
-                              <PlayCircle className="size-3.5 text-primary shrink-0" aria-hidden="true" />
-                              <span className="text-muted-foreground shrink-0 font-medium">Tiếp:</span>
-                              <span className="font-semibold text-foreground truncate">{nextTitle}</span>
-                            </div>
-                          )}
-                        </div>
-                      ) : summaryFailures[entry.id] ? (
-                        <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-xs text-destructive flex items-center justify-between">
-                          <span>Không tải được tiến độ.</span>
+                                    {entry.status === 'ACTIVE' ? (
+                                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 border border-emerald-500/20">
+                                        <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                        Đang theo học
+                                      </span>
+                                    ) : (
+                                      <Badge variant="outline" className="shrink-0 text-xs font-semibold text-muted-foreground">
+                                        Đã lưu trữ
+                                      </Badge>
+                                    )}
+                                  </div>
+
+                                  {/* Reading Anchor & Topic Summary */}
+                                  {view ? (
+                                    <div className="space-y-2 rounded-2xl border border-border/60 bg-white/55 p-3.5 transition-colors group-hover:bg-white/75" aria-label="Thông tin lộ trình">
+                                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                        <span className="font-semibold text-foreground">{view.document.placements.length} chủ đề trong lộ trình</span>
+                                        <span>Cập nhật {new Date(entry.updatedAt).toLocaleDateString('vi-VN')}</span>
+                                      </div>
+
+                                      {/* Next Lesson Callout */}
+                                      {next && (
+                                        <div className="flex items-center gap-2 rounded-xl border border-primary/15 bg-primary/[0.06] px-3 py-2 text-xs">
+                                          <PlayCircle className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                                          <span className="shrink-0 font-medium text-muted-foreground">Đọc tiếp:</span>
+                                          <span className="truncate font-semibold text-foreground">{nextTitle}</span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : summaryFailures[entry.id] ? (
+                                    <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-xs text-destructive flex items-center justify-between">
+                                      <span>Không tải được thông tin lộ trình.</span>
+                                      <Button
+                                        type="button"
+                                        variant="link"
+                                        size="sm"
+                                        className="h-auto p-0 text-xs font-semibold"
+                                        disabled={summaryLoading[entry.id]}
+                                        onClick={() => void retrySummary(entry)}
+                                      >
+                                        {summaryLoading[entry.id] ? 'Đang thử lại…' : 'Thử lại'}
+                                      </Button>
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center gap-2 text-xs text-muted-foreground p-3">
+                                      <Clock className="size-3.5 animate-spin text-primary" />
+                                      <span>Đang tải thông tin…</span>
+                                    </div>
+                                  )}
+
+                                  {/* Card Footer Actions */}
+                                  <div className="mt-auto flex flex-wrap items-center gap-2 pt-3 border-t border-border/50">
+                                    {!canNavigate ? (
+                                      <Button type="button" size="sm" disabled aria-describedby="personal-draft-navigation-status" className="rounded-xl w-full">
+                                        Xử lý bản nháp trước
+                                      </Button>
+                                    ) : next ? (
+                                      <Button asChild size="sm" className="rounded-xl shadow-xs font-semibold flex-1 min-w-[140px] truncate bg-primary hover:bg-primary/90">
+                                        <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}/items/${encodeURIComponent(next.id)}`}>
+                                          <PlayCircle className="mr-1.5 size-4 shrink-0" aria-hidden="true" />
+                                          <span className="truncate">Học tiếp: {nextTitle}</span>
+                                          <ArrowRight aria-hidden="true" className="ml-1 size-3.5 shrink-0" />
+                                        </Link>
+                                      </Button>
+                                    ) : (
+                                      <Button asChild size="sm" className="rounded-xl shadow-xs font-semibold flex-1 bg-primary hover:bg-primary/90">
+                                        <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}`}>
+                                          <Route className="mr-1.5 size-4" aria-hidden="true" />
+                                          {entry.status === 'ACTIVE' ? 'Mở sơ đồ học' : 'Xem lộ trình'}
+                                          <ArrowRight aria-hidden="true" className="ml-1 size-3.5" />
+                                        </Link>
+                                      </Button>
+                                    )}
+
+                                    {entry.status === 'ACTIVE' && canNavigate && (
+                                      <Button asChild variant="outline" size="sm" className="rounded-xl font-medium">
+                                        <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}`}>
+                                          <Route aria-hidden="true" className="mr-1 size-3.5 text-muted-foreground" />
+                                          Sơ đồ
+                                        </Link>
+                                      </Button>
+                                    )}
+
+                                    {entry.status === 'ACTIVE' && canNavigate && (
+                                      <Button type="button" variant="outline" size="sm" className="rounded-xl font-medium" disabled={actionBusy} onClick={() => startRename(entry)}>
+                                        <Pencil aria-hidden="true" className="mr-1 size-3.5 text-muted-foreground" />
+                                        Đổi tên
+                                      </Button>
+                                    )}
+
+                                    {entry.status === 'ACTIVE' ? (
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted"
+                                        disabled={actionBusy}
+                                        title="Lưu trữ lộ trình này"
+                                        onClick={() => void lifecycle(entry, 'archive')}
+                                      >
+                                        <Archive aria-hidden="true" className="size-3.5" />
+                                        <span className="sr-only">Lưu trữ</span>
+                                      </Button>
+                                    ) : (
+                                      <Button type="button" variant="outline" size="sm" className="rounded-xl font-medium" disabled={actionBusy} onClick={() => void lifecycle(entry, 'restore')}>
+                                        <RotateCcw aria-hidden="true" className="mr-1 size-3.5" />
+                                        Khôi phục
+                                      </Button>
+                                    )}
+                                  </div>
+                                </>
+                              );
+                            })()}
+                          </CardContent>
+                        </Card>
+                      ))}
+                    </div>
+
+                    {groupEntries.length > GROUP_PAGE_SIZE && !isShowAll && (
+                      <nav aria-label={`Phân trang ${group.title}`} className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-white/60 px-4 py-2.5 text-xs">
+                        <span className="text-muted-foreground">
+                          Trang {currentGroupPage} / {totalGroupPages} · {groupEntries.length} lộ trình
+                        </span>
+                        <div className="flex items-center gap-2">
                           <Button
                             type="button"
-                            variant="link"
+                            variant="outline"
                             size="sm"
-                            className="h-auto p-0 text-xs font-semibold"
-                            disabled={summaryLoading[entry.id]}
-                            onClick={() => void retrySummary(entry)}
+                            className="h-7 rounded-lg text-xs"
+                            disabled={currentGroupPage <= 1}
+                            onClick={() => setGroupPages((prev) => ({ ...prev, [group.origin]: Math.max(1, currentGroupPage - 1) }))}
                           >
-                            {summaryLoading[entry.id] ? 'Đang thử lại…' : 'Thử lại'}
+                            Trang trước
                           </Button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2 text-xs text-muted-foreground p-3">
-                          <Clock className="size-3.5 animate-spin text-primary" />
-                          <span>Đang tải tiến độ…</span>
-                        </div>
-                      )}
-
-                      {/* Card Footer Actions */}
-                      <div className="mt-auto flex flex-wrap items-center gap-2 pt-3 border-t border-border/50">
-                        {!canNavigate ? (
-                          <Button type="button" size="sm" disabled aria-describedby="personal-draft-navigation-status" className="rounded-xl w-full">
-                            Xử lý bản nháp trước
-                          </Button>
-                        ) : next ? (
-                          <Button asChild size="sm" className="rounded-xl shadow-xs font-semibold flex-1 min-w-[140px] truncate bg-primary hover:bg-primary/90">
-                            <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}/items/${encodeURIComponent(next.id)}`}>
-                              <PlayCircle className="mr-1.5 size-4 shrink-0" aria-hidden="true" />
-                              <span className="truncate">Học tiếp: {nextTitle}</span>
-                              <ArrowRight aria-hidden="true" className="ml-1 size-3.5 shrink-0" />
-                            </Link>
-                          </Button>
-                        ) : (
-                          <Button asChild size="sm" className="rounded-xl shadow-xs font-semibold flex-1 bg-primary hover:bg-primary/90">
-                            <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}`}>
-                              <Route className="mr-1.5 size-4" aria-hidden="true" />
-                              {entry.status === 'ACTIVE' ? 'Mở sơ đồ học' : 'Xem lộ trình'}
-                              <ArrowRight aria-hidden="true" className="ml-1 size-3.5" />
-                            </Link>
-                          </Button>
-                        )}
-
-                        {entry.status === 'ACTIVE' && canNavigate && (
-                          <Button asChild variant="outline" size="sm" className="rounded-xl font-medium">
-                            <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}`}>
-                              <Route aria-hidden="true" className="mr-1 size-3.5 text-muted-foreground" />
-                              Sơ đồ
-                            </Link>
-                          </Button>
-                        )}
-
-                        {entry.status === 'ACTIVE' && canNavigate && (
-                          <Button type="button" variant="outline" size="sm" className="rounded-xl font-medium" disabled={actionBusy} onClick={() => startRename(entry)}>
-                            <Pencil aria-hidden="true" className="mr-1 size-3.5 text-muted-foreground" />
-                            Đổi tên
-                          </Button>
-                        )}
-
-                        {entry.status === 'ACTIVE' ? (
                           <Button
                             type="button"
-                            variant="ghost"
+                            variant="outline"
                             size="sm"
-                            className="rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted"
-                            disabled={actionBusy}
-                            title="Lưu trữ lộ trình này"
-                            onClick={() => void lifecycle(entry, 'archive')}
+                            className="h-7 rounded-lg text-xs"
+                            disabled={currentGroupPage >= totalGroupPages}
+                            onClick={() => setGroupPages((prev) => ({ ...prev, [group.origin]: Math.min(totalGroupPages, currentGroupPage + 1) }))}
                           >
-                            <Archive aria-hidden="true" className="size-3.5" />
-                            <span className="sr-only">Lưu trữ</span>
+                            Trang sau
                           </Button>
-                        ) : (
-                          <Button type="button" variant="outline" size="sm" className="rounded-xl font-medium" disabled={actionBusy} onClick={() => void lifecycle(entry, 'restore')}>
-                            <RotateCcw aria-hidden="true" className="mr-1 size-3.5" />
-                            Khôi phục
-                          </Button>
-                        )}
-                      </div>
-                    </>
-                  );
-                })()}
-              </CardContent>
-            </Card>
-          ))}
+                        </div>
+                      </nav>
+                    )}
+                  </>
+                )}
+              </section>
+            );
+          })}
         </div>
       )}
       {!scopeLoading && total > 50 && (

@@ -25,16 +25,18 @@ import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import {
   AI_POLICY,
+  GROQ_MODEL,
   isResearchBackupEnabled,
   isResearchGraphEnabled,
   loadAiPolicy,
-  loadOpenRouterCapabilityProfile,
+  loadGroqProfile,
 } from '../agent-core/policies/ai-policy.js';
 import { developmentSession } from '../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../qualification/browser-live-session.js';
 import { AgentRuntimeError } from '../agent-core/agent-runtime.error.js';
 import { bindBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
 import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
+import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
 import { APPROVED_PUBLISHERS, PUBLISHER_INDEX_POLICY_VERSION } from './publisher-manifest.js';
 
 export const RESEARCH_ACTIVE_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'] as const;
@@ -186,7 +188,10 @@ export class ResearchTaskService {
   readonly leaseMs = LEASE_MS;
   private readonly jobEnqueuedListeners = new Set<() => void>();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly optimizer: AiRequestOptimizerService = new AiRequestOptimizerService(),
+  ) {}
 
   onJobEnqueued(listener: () => void): () => void {
     this.jobEnqueuedListeners.add(listener);
@@ -230,24 +235,19 @@ export class ResearchTaskService {
       authorityActive && !researchDisabled && !browserActive && devAllowed && primaryProfileEnabled,
     );
 
-    const backupEnabled = authorityActive && !researchDisabled && !browserActive && devAllowed && isResearchBackupEnabled(env);
-    const operationalAuthorizationId = devSession?.definition.operational ? devSession.definition.id : undefined;
-    const orProfile = backupEnabled
-      ? loadOpenRouterCapabilityProfile(
-          'research-text',
-          env,
-          authorityActive,
-          false,
-          operationalAuthorizationId,
-        )
+    const backupEnabled = authorityActive && !researchDisabled && !browserActive && devAllowed
+      && Boolean(developmentSession()?.definition.operational) && isResearchBackupEnabled(env);
+    const researchBaseProfile = runtimePolicy.capabilityCandidates['research-text']?.[0];
+    const groqProfile = backupEnabled && researchBaseProfile
+      ? loadGroqProfile(researchBaseProfile, GROQ_MODEL, authorityActive, 'SERVING', env)
       : null;
     const backupAvailable = Boolean(
       backupEnabled &&
-        orProfile?.enabled &&
-        orProfile.configured &&
-        orProfile.routeVersion &&
-        orProfile.termsVersion &&
-        orProfile.disclosure,
+        groqProfile?.enabled &&
+        groqProfile.configured &&
+        groqProfile.routeVersion &&
+        groqProfile.termsVersion &&
+        groqProfile.disclosure,
     );
 
     return researchCapabilityViewV1Schema.parse({
@@ -260,9 +260,9 @@ export class ResearchTaskService {
       backup: backupAvailable
         ? {
             available: true,
-            profileVersion: `${orProfile!.profileVersion}@${orProfile!.routeVersion!.slice(0, 32)}`,
-            termsVersion: orProfile!.termsVersion,
-            disclosure: orProfile!.disclosure,
+            profileVersion: groqProfile!.profileVersion,
+            termsVersion: groqProfile!.termsVersion,
+            disclosure: groqProfile!.disclosure,
           }
         : {
             available: false,
@@ -383,6 +383,61 @@ export class ResearchTaskService {
         throw new AgentRuntimeError('UNAVAILABLE', 503);
       }
       const writerGeneration = authority?.generation ?? 1;
+
+      const deterministicMatch =
+        input.seeds.length === 0 && !input.versionConstraint && !input.constraints
+          ? this.optimizer.matchDeterministicIntent({
+              agent: 'AGENT_2_RESEARCH',
+              text: input.goal,
+              actorContext: { authenticated: true, role: 'LEARNER' },
+            })
+          : undefined;
+      if (deterministicMatch) {
+        const nowIso = now.toISOString();
+        const deterministicResult = researchResultV1Schema.parse({
+          version: 1,
+          status: 'COMPLETE',
+          summary: deterministicMatch.text,
+          findings: [],
+          sources: [],
+          conflicts: [],
+          limitations: [],
+          ...(deterministicMatch.nextCheck ? { nextCheck: deterministicMatch.nextCheck } : {}),
+          asOf: nowIso,
+          reportMeta: {
+            researchMode: input.researchMode ?? 'GENERAL_RESEARCH',
+            generatedAt: nowIso,
+          },
+        });
+        const task = await tx.researchTask.create({
+          data: {
+            ownerId,
+            requestId: input.requestId,
+            requestHash,
+            parentRequestId,
+            conversationId,
+            status: 'COMPLETED',
+            phase: 'TERMINAL',
+            writerGeneration,
+            revision: 1,
+            backgroundRevision: 1,
+            workflowEpoch: 1,
+            deadlineAt,
+            workingExpiresAt,
+            metadataExpiresAt,
+            policyVersion: AI_POLICY.research.policyVersion,
+            profileVersion: input.consent.profileVersion,
+            termsVersion: input.consent.termsVersion,
+            sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+            input: input as unknown as Prisma.InputJsonValue,
+            result: deterministicResult as unknown as Prisma.InputJsonValue,
+            resultHash: serviceBodyHash(deterministicResult),
+            handoffStatus: 'NONE',
+            handoffRevision: 0,
+          },
+        });
+        return { created: false, view: toResearchView(task) };
+      }
 
       const task = await tx.researchTask.create({
         data: {

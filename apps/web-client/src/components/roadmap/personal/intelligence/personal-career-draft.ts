@@ -1,7 +1,8 @@
-import { normalizeSkillSupportLabel } from '@lms/types';
+import { careerNativeDraftFingerprint, careerNativeDraftSchema, careerSkillIdentity, normalizeSkillSupportLabel } from '@lms/types';
 import { isCareerSkillSelections } from '@lms/types';
 import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerProviderConsent, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSkillCatalogReference, CareerSkillSelection, CareerSourceText, PersonalRoadmapCreateComposition, RoadmapImportance, SkillSupportRequestInput } from '@lms/types';
 import type { PersonalPendingCommand } from '../editor/personal-draft-state';
+import type { PersonalRoadmapDocument } from '@lms/types';
 
 export interface CareerReview { sources: CareerSourceText[]; consent: boolean }
 
@@ -50,6 +51,29 @@ export function buildCareerAnalysisCommand(
     useAi,
     ...(useAi && provider ? { consent: careerProviderConsent(provider, true, true) } : {}),
   };
+}
+
+export async function buildReviewedCareerAnalysisCommand(
+  sources: CareerSourceText[], commandId: string, sourceRevision: number, provider?: CareerCapabilities['provider'],
+) {
+  const aiReady = Boolean(provider && (provider.aiAnalysisEnabled || provider.publicJdEnabled) && provider.consentTermsAvailable);
+  if (!provider || !aiReady || !sources.length) return { version: 2 as const, sources, requestId: commandId, sourceRevision, useAi: false };
+  const singleJd = sources.length === 1 && sources[0]?.kind === 'JD' ? sources[0].text : undefined;
+  let publicJdSha256: string | undefined;
+  if (singleJd) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(singleJd));
+    publicJdSha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+  return { version: 2 as const, sources, requestId: commandId, sourceRevision, useAi: true,
+    consent: { ...careerProviderConsent(provider, true, true), sourceRevision, ...(publicJdSha256 ? { publicJdSha256 } : {}) } };
+}
+
+export async function careerReadbackMatches(actor: string, command: { draftFingerprint?: string; sourceFingerprint?: string },
+  committedRevision: number, view: { revision: number; title: string; document: PersonalRoadmapDocument; progress: { notes?: Record<string, string> } }): Promise<boolean> {
+  if (view.revision < committedRevision) return false;
+  if (view.revision > committedRevision || !command.draftFingerprint) return true;
+  if (!command.sourceFingerprint) return false;
+  return await careerNativeDraftFingerprint(actor, command.sourceFingerprint, view.title, view.document, view.progress.notes ?? {}) === command.draftFingerprint;
 }
 
 export function careerRecommendationSelection(recommendation: Pick<CareerRoadmapRecommendation, 'selectedChoices' | 'expectedMapping'>) {
@@ -261,7 +285,12 @@ function validCreateCommand(value: unknown): value is PersonalPendingCommand {
     || value.method !== 'POST' || value.path !== '/api/my-roadmaps' || !isRecord(value.body)) return false;
   const body = value.body;
   if (body.mode === 'SKILLS') {
-    return exactKeys(body, ['commandId', 'title', 'mode', 'skills', 'sourceFingerprint'])
+    const keys = ['commandId', 'title', 'mode', 'skills', 'sourceFingerprint'];
+    if (body.careerDraft !== undefined) {
+      keys.push('careerDraft', 'draftFingerprint');
+      if (!careerNativeDraftSchema.safeParse(body.careerDraft).success || typeof body.draftFingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(body.draftFingerprint)) return false;
+    }
+    return exactKeys(body, keys)
       && body.commandId === value.commandId && typeof body.title === 'string' && !!body.title.trim()
       && body.title.length <= 200 && !/[\u0000-\u001f\u007f]/.test(body.title)
       && typeof body.sourceFingerprint === 'string' && /^[a-f0-9]{64}$/.test(body.sourceFingerprint)

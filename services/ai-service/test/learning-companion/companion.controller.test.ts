@@ -162,7 +162,7 @@ describe('CompanionController (AI Service)', () => {
         response: {
           success: false,
           code: 503,
-          message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.',
+          message: 'AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.',
           data: { reason: 'UNAVAILABLE' },
           trace_id: 'trace-1',
         },
@@ -193,7 +193,7 @@ describe('CompanionController (AI Service)', () => {
         response: {
           success: false,
           code: 503,
-          message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.',
+          message: 'AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.',
           data: { reason: 'UNAVAILABLE' },
           trace_id: 'trace-1',
         },

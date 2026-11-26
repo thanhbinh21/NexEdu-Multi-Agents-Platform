@@ -14,6 +14,28 @@ import { validatePersonalResourceSelections } from './creator-resource.js';
 
 export type { PersonalCreatorResourceSelection };
 
+const careerDraftId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{0,159}$/u);
+const uniqueCareerIds = (max: number) => z.array(careerDraftId).max(max).refine((ids) => new Set(ids).size === ids.length);
+const careerSourceSchema = z.object({ version: z.literal(2), sourceKinds: z.array(z.enum(['CV', 'JD'])).max(2)
+  .refine((kinds) => new Set(kinds).size === kinds.length) }).strict();
+export const careerNativeDraftSchema = careerSourceSchema.extend({
+  itemPreferences: z.record(careerDraftId, uniqueCareerIds(20)).refine((value) => Object.keys(value).length <= 100).optional(),
+  scopeReferences: z.record(careerDraftId, z.array(z.object({
+    terms: z.array(z.string().max(40).regex(/^[\p{L}\p{N}]{3,40}$/u)).max(20).refine((terms) => new Set(terms).size === terms.length),
+    unmapped: z.boolean(), level: z.enum(['BASIC', 'ADVANCED']).optional(),
+  }).strict()).min(1).max(8)).refine((value) => Object.keys(value).length <= 100).optional(),
+  reviewSkillIds: uniqueCareerIds(100).optional(),
+  sectionOrder: uniqueCareerIds(100).optional(),
+  placementOrder: uniqueCareerIds(500).optional(),
+  removedPlacements: uniqueCareerIds(500).optional(),
+  placeholderNotes: z.record(careerDraftId, z.string().max(5000)).refine((value) => Object.keys(value).length <= 100).optional(),
+  stageSuggestions: z.array(z.object({
+    title: z.string().trim().min(1).max(100),
+    skillLabels: z.array(z.string().trim().min(1).max(100)).min(1).max(20),
+  }).strict()).max(8).optional(),
+}).strict();
+export type CareerNativeDraft = z.infer<typeof careerNativeDraftSchema>;
+
 export type PersonalItemRef =
   | { kind: 'CANONICAL'; itemId: string }
   | { kind: 'PRIVATE'; privateItemId: string };
@@ -63,6 +85,7 @@ export interface PersonalRoadmapDocument {
   resourceSelections?: PersonalCreatorResourceSelection[];
   /** Source-free skill coverage at creation; canonical learning content remains shared. */
   skillSources?: { id: string; label: string; support: 'FULL_ROADMAP' | 'ITEM_ONLY' | 'UNSUPPORTED' | 'AMBIGUOUS'; roadmapId?: string; itemIds: string[] }[];
+  careerSource?: z.infer<typeof careerSourceSchema>;
   legacyImport?: {
     kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH';
     sourceId: string;
@@ -131,6 +154,7 @@ export interface PersonalRoadmapPreview {
   initialSelectedChoices: Record<string, string>;
   sourceRoadmapId?: string;
   sourceFingerprint?: string;
+  draftFingerprint?: string;
   proposalId?: string;
   warnings: PersonalRoadmapWarning[];
   skillComposition?: CareerSkillComposition;
@@ -139,7 +163,7 @@ export interface PersonalRoadmapPreview {
 
 export type PersonalRoadmapPreviewInput =
   | { mode: 'BLANK' }
-  | { mode: 'SKILLS'; skills: CareerSkillSelection[] }
+  | { mode: 'SKILLS'; skills: CareerSkillSelection[]; title?: string; careerDraft?: CareerNativeDraft }
   | { mode: 'CLONE'; sourceRoadmapId: string; selectedChoices?: Record<string, string>; originatingTurnId?: string }
   | { mode: 'LEGACY'; source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string } };
 
@@ -225,11 +249,14 @@ export interface PersonalRoadmapTitleConflict {
   suggestedTitle: string;
 }
 
+export type PersonalRoadmapOrigin = 'LIBRARY' | 'CV_JD' | 'AI_ASSISTANT' | 'MANUAL';
+
 export interface PersonalRoadmapListEntry {
   id: string;
   title: string;
   status: 'ACTIVE' | 'ARCHIVED';
   sourceRoadmapId: string | null;
+  origin?: PersonalRoadmapOrigin;
   revision: number;
   createdAt: string;
   updatedAt: string;
@@ -310,7 +337,7 @@ export type PersonalRoadmapCreateInput =
   | (PersonalRoadmapCreateInputBase & { mode: 'BLANK'; proposalId?: never; legacy?: never })
   | (PersonalRoadmapCreateInputBase & { mode: 'CLONE'; sourceRoadmapId: string; sourceFingerprint: string; proposalId: string; legacy?: never })
   | (PersonalRoadmapCreateInputBase & { mode: 'LEGACY'; sourceFingerprint: string; legacy: PersonalRoadmapLegacyCreateInput; proposalId?: never })
-  | (PersonalRoadmapCreateInputBase & { mode: 'SKILLS'; sourceFingerprint: string; skills: CareerSkillSelection[]; sourceRoadmapId?: never; selectedChoices?: never; proposalId?: never; expectedMapping?: never; composition?: never; legacy?: never });
+  | (PersonalRoadmapCreateInputBase & { mode: 'SKILLS'; sourceFingerprint: string; skills: CareerSkillSelection[]; careerDraft?: CareerNativeDraft; draftFingerprint?: string; sourceRoadmapId?: never; selectedChoices?: never; proposalId?: never; expectedMapping?: never; composition?: never; legacy?: never });
 
 export interface PersonalRoadmapCreateCanonicalItem {
   itemId: string;
@@ -513,7 +540,8 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
   if (!own(value)) {
     return { errors: [{ path: '$', reason: 'INVALID_DOCUMENT' }], warnings };
   }
-  for (const key of Object.keys(value)) if (!['planNote', 'groups', 'placements', 'relations', 'branches', 'choiceSets', 'privateItems', 'legacyImport', 'resourceSelections', 'skillSources'].includes(key)) fail(key, 'UNKNOWN_FIELD');
+  for (const key of Object.keys(value)) if (!['planNote', 'groups', 'placements', 'relations', 'branches', 'choiceSets', 'privateItems', 'legacyImport', 'resourceSelections', 'skillSources', 'careerSource'].includes(key)) fail(key, 'UNKNOWN_FIELD');
+  if (value.careerSource !== undefined && !careerSourceSchema.safeParse(value.careerSource).success) fail('careerSource', 'INVALID_CAREER_SOURCE');
   if (value.skillSources !== undefined) {
     if (!Array.isArray(value.skillSources) || value.skillSources.length > 100) fail('skillSources', 'INVALID_SKILL_SOURCES');
     else {

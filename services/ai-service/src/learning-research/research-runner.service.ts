@@ -1098,7 +1098,6 @@ export class ResearchRunnerService {
         inferenceEpoch: number,
         overrideMaxOutputTokens?: number,
         fallbackAttempt = 0,
-        preferredModel?: string,
       ) => {
         const effectiveMaxOutputTokens =
           overrideMaxOutputTokens ??
@@ -1136,7 +1135,6 @@ export class ResearchRunnerService {
           input,
           options: {
             maxOutputTokens: effectiveMaxOutputTokens,
-            ...(preferredModel ? { preferredModel } : {}),
           },
           deadlineAt: intent.effectiveDeadlineAt,
         };
@@ -1149,7 +1147,7 @@ export class ResearchRunnerService {
         try {
           const view =
             providerKind === 'BACKUP'
-              ? await this.capabilityService.submitOpenRouterCapability('ai-service', rawReq, ['ai:research:use'], signal, fence)
+              ? await this.capabilityService.submitBackupCapability('ai-service', rawReq, ['ai:research:use'], signal, fence)
               : await this.capabilityService.submitCapability('ai-service', rawReq, ['ai:research:use'], signal, fence);
           const usage = (view as { usage?: { inputTokens?: number; outputTokens?: number } }).usage;
           const resultObj = view.result as Record<string, unknown> | undefined;
@@ -1288,6 +1286,8 @@ export class ResearchRunnerService {
                 origin: normalizedOrigin!,
                 category: failure.category,
                 httpStatus: failure.providerStatus,
+                phase: failure.phase,
+                dispatchCertainty: projection.dispatchCertainty,
               }
             : undefined,
           switchConsumed: !switchNotConsumed,
@@ -1319,7 +1319,7 @@ export class ResearchRunnerService {
                 toInferenceEpoch: backupEpoch,
                 sourceRequestId: firstAttempt.intent.requestId,
                 backupRootRequestId: backupStepIntent.requestId,
-                provider: 'openrouter',
+                provider: 'groq',
                 reasonCode,
                 state: 'CLAIMED',
                 claimedAt: new Date().toISOString(),
@@ -1352,7 +1352,8 @@ export class ResearchRunnerService {
           }
           if (backupAttempt.kind === 'UNCERTAIN') {
             const backupProj = await this.capabilityService.getUsageProjection?.('ai-service', backupAttempt.intent.requestId).catch(() => undefined);
-            if (backupProj?.providerFailure?.provider === 'openrouter' && isDefinitiveProviderFailure(backupProj.providerFailure)) {
+            const failure = backupProj?.providerFailure;
+            if ((failure?.provider === 'groq' || failure?.provider === 'openrouter') && isDefinitiveProviderFailure(failure)) {
               return {
                 ok: false,
                 callsUsed: primaryCallsUsed + 1,
@@ -1362,8 +1363,8 @@ export class ResearchRunnerService {
                 uncertain: false,
                 reason: isQuotaReason(
                   backupAttempt.reason,
-                  backupProj.providerFailure.category,
-                  backupProj.providerFailure.providerStatus,
+                  failure.category,
+                  failure.providerStatus,
                 )
                   ? 'PROVIDER_QUOTA'
                   : 'PROVIDER_UNAVAILABLE',
@@ -1383,93 +1384,14 @@ export class ResearchRunnerService {
         }
       }
 
-      // In-task Gemini model-level failover: Primary (gemini-4-hydrogen) -> Secondary (gemini-3.5-flash-lite)
-      // ONLY when safe (no uncertain SENT/UNKNOWN side effect blocking replay) and OpenRouter backup did not handle it.
-      const uncertainSideEffect =
-        projection?.dispatchCertainty === 'UNKNOWN' ||
-        (firstAttempt.kind === 'UNCERTAIN' &&
-          projection?.dispatchCertainty !== 'NOT_SENT' &&
-          (!isDefinitiveProviderFailure(projection?.providerFailure) ||
-            projection?.providerFailure?.category === 'TRANSPORT_FAILURE'));
-      const retryableUpstreamFailure =
-        isQuotaReason(firstAttempt.reason, projection?.providerFailure?.category, projection?.providerFailure?.providerStatus) ||
-        ['UNAVAILABLE', 'PROVIDER_UNAVAILABLE', 'PROVIDER_TIMEOUT', 'TIMEOUT', 'ALL_PROJECTS_CAPACITY_UNAVAILABLE', 'RATE_LIMITED'].includes(
-          firstAttempt.reason ?? '',
-        ) ||
-        ['TRANSIENT_SERVER_ERROR', 'PROVIDER_UNAVAILABLE', 'TRANSPORT_FAILURE', 'TIMEOUT', 'RATE_LIMIT_EXCEEDED', 'DAILY_QUOTA_EXCEEDED'].includes(
-          projection?.providerFailure?.category ?? '',
-        ) ||
-        (projection?.providerFailure?.providerStatus !== undefined &&
-          (projection.providerFailure.providerStatus === 429 ||
-            (projection.providerFailure.providerStatus >= 500 && projection.providerFailure.providerStatus < 600)));
-      const latestBudgetForModelFallback = currentJournal.budget ?? initialBudget;
-      let totalCallsUsed = primaryCallsUsed;
-      let totalInputTokens = primaryInputTokens;
-      let totalOutputTokens = primaryOutputTokens;
-      if (
-        !studyBinding &&
-        initialKind === 'PRIMARY' &&
-        !uncertainSideEffect &&
-        retryableUpstreamFailure &&
-        Math.max(0, latestBudgetForModelFallback.remainingPhysicalCalls - primaryCallsUsed) >= 1 &&
-        Math.max(0, latestBudgetForModelFallback.remainingOutputTokens - primaryOutputTokens) > 0 &&
-        lease.deadlineAt.getTime() - Date.now() > 5_000
-      ) {
-        const modelFallbackAttempt = await invokeWithProvider(
-          'PRIMARY',
-          currentJournal.activeInferenceEpoch,
-          undefined,
-          1,
-          'gemini-3.5-flash-lite',
-        );
-        if (modelFallbackAttempt.kind === 'SETTLED') {
-          const primaryDefinitiveHttpError = projection?.dispatchCertainty === 'SENT'
-            && projection?.providerFailure?.providerStatus !== undefined
-            && (projection.providerFailure.providerStatus === 429
-              || (projection.providerFailure.providerStatus >= 500 && projection.providerFailure.providerStatus < 600));
-          const effectivePrimaryOutput = primaryDefinitiveHttpError ? 0 : primaryOutputTokens;
-          return {
-            ok: true,
-            payload: modelFallbackAttempt.payload,
-            callsUsed: primaryCallsUsed + modelFallbackAttempt.callsUsed,
-            inputTokens: primaryInputTokens + modelFallbackAttempt.inputTokens,
-            outputTokens: effectivePrimaryOutput + modelFallbackAttempt.outputTokens,
-          };
-        }
-        const fallbackProj = await this.capabilityService
-          .getUsageProjection?.('ai-service', modelFallbackAttempt.intent.requestId)
-          .catch(() => undefined);
-        const fallbackUsage = extractAttemptUsage(fallbackProj);
-        totalCallsUsed += fallbackUsage.callsUsed;
-        totalInputTokens += fallbackUsage.inputTokens;
-        totalOutputTokens += fallbackUsage.outputTokens;
-        if (modelFallbackAttempt.kind === 'UNCERTAIN') {
-          if (
-            fallbackProj?.dispatchCertainty === 'UNKNOWN' ||
-            (fallbackProj?.dispatchCertainty !== 'NOT_SENT' &&
-              (!isDefinitiveProviderFailure(fallbackProj?.providerFailure) ||
-                fallbackProj?.providerFailure?.category === 'TRANSPORT_FAILURE'))
-          ) {
-            return {
-              ok: false,
-              callsUsed: totalCallsUsed,
-              inputTokens: 0,
-              outputTokens: 0,
-              uncertain: true,
-              reason: 'PROVIDER_OUTCOME_UNCERTAIN',
-            };
-          }
-        }
-      }
-
       if (firstAttempt.kind === 'UNCERTAIN') {
         if (projection?.dispatchCertainty !== 'UNKNOWN' && isDefinitiveProviderFailure(projection?.providerFailure)
           && projection?.providerFailure?.category !== 'TRANSPORT_FAILURE') {
           return {
             ok: false,
-            callsUsed: totalCallsUsed || 1,
-            inputTokens: totalInputTokens,
-            outputTokens: totalOutputTokens,
+            callsUsed: primaryCallsUsed || 1,
+            inputTokens: primaryInputTokens,
+            outputTokens: primaryOutputTokens,
             uncertain: false,
             reason: isQuotaReason(
               firstAttempt.reason,
@@ -1480,7 +1402,7 @@ export class ResearchRunnerService {
               : 'PROVIDER_UNAVAILABLE',
           };
         }
-        return { ok: false, callsUsed: totalCallsUsed || 1, inputTokens: 0, outputTokens: 0, uncertain: true, reason: 'PROVIDER_OUTCOME_UNCERTAIN' };
+        return { ok: false, callsUsed: primaryCallsUsed || 1, inputTokens: 0, outputTokens: 0, uncertain: true, reason: 'PROVIDER_OUTCOME_UNCERTAIN' };
       }
 
       const normalizedFailedReason =
@@ -1491,9 +1413,9 @@ export class ResearchRunnerService {
             : (firstAttempt.reason ?? 'PROVIDER_UNAVAILABLE');
       return {
         ok: false,
-        callsUsed: totalCallsUsed || 1,
-        inputTokens: totalInputTokens,
-        outputTokens: totalOutputTokens,
+        callsUsed: primaryCallsUsed || 1,
+        inputTokens: primaryInputTokens,
+        outputTokens: primaryOutputTokens,
         uncertain: false,
         reason: isQuotaReason(
           firstAttempt.reason,
@@ -1936,32 +1858,47 @@ export class ResearchRunnerService {
       graphOut.stopReason === 'SYNTHESIS_FALLBACK'
     ) {
       if (graphOut.evidenceRefs.length > 0) {
-        const partialResult: ResearchResultV1 = graphOut.resultCandidate ?? {
-          version: 1,
-          status: 'PARTIAL',
-          summary:
-            lease.input.language === 'vi'
-              ? `Đã thu thập ${graphOut.evidenceRefs.length} nguồn công khai đã xác minh, nhưng bước tổng hợp gặp gián đoạn từ nhà cung cấp AI.`
-              : `Collected ${graphOut.evidenceRefs.length} verified public sources, but synthesis was interrupted by provider unavailability.`,
-          findings: [],
-          sources: graphOut.evidenceRefs.slice(0, RESEARCH_GRAPH_BOUNDS.maxSources).map((ev) => ({
-            evidenceId: ev.evidenceId,
-            publisherKey: ev.publisherKey,
-            title: ev.title,
-            ...(ev.normalizedUrl ? { url: ev.normalizedUrl } : {}),
-            ...(ev.entityId ? { entityId: ev.entityId } : {}),
-            retrievedAt: ev.retrievedAt,
-            ...(ev.publishedAtOrVersion ? { publishedAtOrVersion: ev.publishedAtOrVersion } : {}),
-            rightsRef: ev.rightsRef,
-          })),
-          conflicts: [],
-          limitations: ['Nhà cung cấp AI tạm thời gián đoạn trong bước tổng hợp; hiển thị danh sách nguồn đã kiểm chứng.'],
-          asOf: new Date().toISOString(),
-        };
+        const partialReason = graphOut.stopReason === 'PROVIDER_QUOTA'
+          ? 'PROVIDER_QUOTA_EXHAUSTED'
+          : graphOut.stopReason === 'PROVIDER_UNAVAILABLE'
+            ? 'PROVIDER_TEMPORARILY_UNAVAILABLE'
+            : 'SYNTHESIS_FALLBACK';
+        const busyLimitation = lease.input.language === 'vi'
+          ? 'Trợ lý AI hiện đang bận trong bước tổng hợp; đã lưu các nguồn đã xác minh bên dưới để bạn tham khảo và thử lại sau.'
+          : 'The AI assistant is currently busy during synthesis; verified sources have been saved below for you to review or retry later.';
+        const partialSummary =
+          partialReason === 'SYNTHESIS_FALLBACK'
+            ? (lease.input.language === 'vi'
+                ? `Đã thu thập ${graphOut.evidenceRefs.length} nguồn công khai đã xác minh, nhưng bước tổng hợp tự động chưa hoàn tất.`
+                : `Collected ${graphOut.evidenceRefs.length} verified public sources, but automated synthesis did not complete.`)
+            : (lease.input.language === 'vi'
+                ? `Đã thu thập ${graphOut.evidenceRefs.length} nguồn công khai đã xác minh. Trợ lý AI hiện đang bận. Vui lòng thử lại sau.`
+                : `Collected ${graphOut.evidenceRefs.length} verified public sources. The AI assistant is currently busy. Please try again later.`);
+        const partialResult: ResearchResultV1 = partialReason === 'SYNTHESIS_FALLBACK' && graphOut.resultCandidate
+          ? graphOut.resultCandidate
+          : {
+              version: 1,
+              status: 'PARTIAL',
+              summary: partialSummary,
+              findings: [],
+              sources: graphOut.evidenceRefs.slice(0, RESEARCH_GRAPH_BOUNDS.maxSources).map((ev) => ({
+                evidenceId: ev.evidenceId,
+                publisherKey: ev.publisherKey,
+                title: ev.title,
+                ...(ev.normalizedUrl ? { url: ev.normalizedUrl } : {}),
+                ...(ev.entityId ? { entityId: ev.entityId } : {}),
+                retrievedAt: ev.retrievedAt,
+                ...(ev.publishedAtOrVersion ? { publishedAtOrVersion: ev.publishedAtOrVersion } : {}),
+                rightsRef: ev.rightsRef,
+              })),
+              conflicts: [],
+              limitations: [busyLimitation],
+              asOf: new Date().toISOString(),
+            };
         return this.commitTerminal(
           lease,
           'PARTIAL',
-          'SYNTHESIS_FALLBACK',
+          partialReason,
           partialResult,
           graphOut.evidenceRefs,
           traceId,

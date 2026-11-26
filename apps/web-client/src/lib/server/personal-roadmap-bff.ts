@@ -63,12 +63,13 @@ export async function proxyPersonalApi<T>(
   path: string,
   method: 'GET' | 'POST' | 'PUT' | 'PATCH',
   body?: unknown,
+  timeoutMs?: number,
 ): Promise<NextResponse<ApiResponse<T>>> {
   const expectedUserId = request.headers.get('x-expected-user-id') ?? undefined;
   const result = await callApi<T>(path, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  }, true, undefined, expectedUserId);
+  }, true, undefined, expectedUserId, timeoutMs);
   return NextResponse.json(result, { status: result.code, headers: PRIVATE_HEADERS });
 }
 

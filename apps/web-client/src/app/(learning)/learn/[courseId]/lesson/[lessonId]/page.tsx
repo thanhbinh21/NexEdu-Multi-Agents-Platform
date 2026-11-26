@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
+import { ArrowLeft, Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
 import {
   completeLessonAction,
   getEnrollmentStatusAction,
@@ -546,7 +546,28 @@ export default function LessonPage() {
   })}`;
 
   const lessonExperience = (
-    <div className={isNewCreatorContent ? 'flex min-h-screen flex-col bg-white pb-0' : 'min-h-screen bg-slate-50 pb-24'}>
+    <div className={isNewCreatorContent ? 'glass-page flex min-h-screen flex-col pb-10' : 'min-h-screen bg-slate-50/60 pb-24'}>
+      {isNewCreatorContent && (
+        <header className="glass-navbar sticky top-0 z-30 border-b border-white/70">
+          <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-3">
+            <Button type="button" variant="outline" size="sm" onClick={closeContentReader} className="gap-1.5 rounded-xl bg-white/80 font-semibold">
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              Quay lại
+            </Button>
+            <p className="min-w-0 flex-1 truncate text-center text-xs font-bold text-foreground/85 sm:text-sm">
+              {lesson.title}
+            </p>
+            {data.enrolled ? (
+              <Button asChild variant="ghost" size="sm" className="shrink-0 gap-1.5 rounded-xl text-primary hover:bg-primary/10">
+                <Link prefetch={false} href={companionContextHref}>
+                  <BookOpen aria-hidden="true" className="size-4" />
+                  <span className="hidden sm:inline">Hỏi AI về bài học</span>
+                </Link>
+              </Button>
+            ) : <span className="w-16" />}
+          </div>
+        </header>
+      )}
       {/* Video / Content Area */}
       <div key={lesson.id} className={`mx-auto w-full max-w-5xl space-y-4 px-4 pt-4 animate-in fade-in duration-200 motion-reduce:animate-none ${isNewCreatorContent ? 'flex-1' : ''}`}>
         {/* Meta Bar */}
@@ -586,7 +607,7 @@ export default function LessonPage() {
 
         {/* Title */}
         <h1 className="text-xl font-bold text-slate-800 leading-snug">{lesson.title}</h1>
-        {data.enrolled ? (
+        {data.enrolled && !isNewCreatorContent ? (
           <Button asChild variant="outline" className="w-fit rounded-xl">
             <Link prefetch={false} href={companionContextHref}>
               <BookOpen aria-hidden="true" className="size-4" />
@@ -621,18 +642,18 @@ export default function LessonPage() {
             {visibleMediaDelivery.status === 'loading' ? (
               <div role="status" aria-live="polite" className="flex flex-col items-center gap-3 text-slate-600">
                 <Loader2 className="size-8 animate-spin text-primary" />
-                <p className="text-sm font-medium">Äang xÃ¡c nháº­n quyá»n phÃ¡t video...</p>
+                <p className="text-sm font-medium">Đang xác nhận quyền phát video...</p>
               </div>
             ) : (
               <div role="alert" className="flex flex-col items-center gap-3 text-slate-700">
                 <PlayCircle className="size-12 stroke-1 text-slate-400" />
                 <div className="space-y-1">
-                  <p className="text-sm font-semibold">Video chÆ°a sáºµn sÃ ng</p>
-                  <p className="max-w-md text-sm text-slate-600">KhÃ´ng thá»ƒ xÃ¡c nháº­n nguá»“n phÃ¡t. HÃ£y thá»­ láº¡i hoáº·c liÃªn há»‡ há»— trá»£.</p>
+                  <p className="text-sm font-semibold">Video chưa sẵn sàng</p>
+                  <p className="max-w-md text-sm text-slate-600">Không thể xác nhận nguồn phát. Hãy thử lại hoặc liên hệ hỗ trợ.</p>
                 </div>
                 {lesson.mediaAssetId != null && (
                   <Button type="button" variant="outline" onClick={retryMediaDelivery} className="rounded-xl">
-                    Thá»­ láº¡i
+                    Thử lại
                   </Button>
                 )}
               </div>
@@ -684,20 +705,13 @@ export default function LessonPage() {
         ) : null}
 
         {contentPractices.length > 0 && lesson.lessonVersionId && data.course.courseVersionId ? (
-          <details className="mx-auto w-full max-w-5xl px-4">
-            <summary className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              Thực hành tự kiểm tra · {contentPractices.length}
-            </summary>
-            <div className="space-y-3 pt-3">
-              <CreatorPracticePanel
-                courseId={courseId}
-                courseVersionId={data.course.courseVersionId}
-                lessonVersionId={lesson.lessonVersionId}
-                practices={contentPractices}
-                canSelfCheck={data.enrolled}
-              />
-            </div>
-          </details>
+          <CreatorPracticePanel
+            courseId={courseId}
+            courseVersionId={data.course.courseVersionId}
+            lessonVersionId={lesson.lessonVersionId}
+            practices={contentPractices}
+            canSelfCheck={data.enrolled}
+          />
         ) : null}
 
         {!isCreatorContent ? <section className="rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm" aria-labelledby="completion-checklist-title">

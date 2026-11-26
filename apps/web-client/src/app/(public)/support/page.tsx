@@ -124,12 +124,12 @@ export default function SupportPage() {
       toast('info', 'Cần đăng nhập', 'Vui lòng đăng nhập để gửi và theo dõi ticket hỗ trợ.');
       return;
     }
-    if (form.subject.trim().length < 8) {
-      setFieldError('Chủ đề cần có ít nhất 8 ký tự.');
+    if (form.subject.trim().length < 6) {
+      setFieldError('Chủ đề cần có ít nhất 6 ký tự.');
       return;
     }
-    if (form.message.trim().length < 20) {
-      setFieldError('Nội dung cần mô tả rõ hơn, tối thiểu 20 ký tự.');
+    if (form.message.trim().length < 10) {
+      setFieldError('Nội dung cần mô tả rõ hơn, tối thiểu 10 ký tự.');
       return;
     }
 
@@ -184,8 +184,16 @@ export default function SupportPage() {
       <PublicPageHeader
         centered
         title="Trung tâm trợ giúp NEXEDU"
-        description="Tìm hướng dẫn về tài khoản và quyền truy cập, hoặc gửi ticket gắn với tài khoản. Hỏi đáp với Creator phụ thuộc điều kiện đã công bố trên từng khóa học."
+        description="Tìm hướng dẫn về tài khoản và quyền truy cập, hoặc gửi ticket hỗ trợ nền tảng tới Ban quản trị. Để hỏi về kiến thức bài học, hãy dùng Hỏi đáp trực tiếp với Creator."
       />
+      {mounted && isAuthenticated && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/5 px-5 py-3.5 text-sm">
+          <span className="font-medium text-foreground">Bạn đang đăng nhập — theo dõi đầy đủ danh sách và chọn nhóm vấn đề tại Không gian học tập.</span>
+          <Button asChild size="sm" variant="outline" className="rounded-xl bg-white/80 font-semibold">
+            <Link href="/dashboard/support">Mở Hỗ trợ nền tảng</Link>
+          </Button>
+        </div>
+      )}
 
       <section aria-label="Câu hỏi thường gặp" className="divide-y divide-border/60 border-y border-border/60">
         {faqs.map((faq) => (
