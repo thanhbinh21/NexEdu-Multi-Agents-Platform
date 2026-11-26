@@ -185,6 +185,10 @@ export async function runVibiQualificationCases(
     const wallMs = Date.now() - startedAt;
     let ledger: AiUsageProjection;
     try { ledger = await readback(item.request.requestId); } catch { return stopped('LEDGER_READBACK_FAILED'); }
+    if (view.status === 'FAILED' && ledger.dispatchCertainty === 'NOT_SENT' && ledger.generateDispatchState === 'NOT_SENT'
+      && ledger.physicalPhases?.length === 0 && ledger.actualUsdMicros === '0' && ledger.reservedUsdMicros === '0') {
+      return stopped('NOT_DISPATCHED');
+    }
     const costBasis = ledger.costBasis;
     if (!/^\d+$/u.test(ledger.actualUsdMicros) || !/^\d+$/u.test(ledger.reservedUsdMicros)
       || !Array.isArray(ledger.physicalPhases) || ledger.physicalPhases.length !== 1

@@ -24,6 +24,7 @@ import { useAppSelector } from '@/lib/redux/hooks';
 import { cn } from '@/lib/utils';
 import { usePersonalActorId } from '../roadmap/personal/editor/personal-draft-provider';
 import { useDeepResearch } from '../roadmap/personal/operator/use-deep-research';
+import { dismissTerminalTask, isActiveResearchStatus } from './research-background-bus';
 import { ResearchForm } from '../roadmap/personal/operator/research/research-form';
 import { ResearchProgress } from '../roadmap/personal/operator/research/research-progress';
 import {
@@ -88,8 +89,17 @@ function DeepResearchWorkspaceForActor({
     enabled: Boolean(actorId),
     mode: 'standalone',
     conversationId: null,
+    actorId,
     initialTaskId,
   });
+
+  useEffect(() => {
+    if (!actorId || composingNew) return;
+    const viewed = research.activeTask ?? research.displayedTask;
+    if (viewed && !isActiveResearchStatus(viewed.status)) {
+      dismissTerminalTask(actorId, viewed.id);
+    }
+  }, [actorId, composingNew, research.activeTask, research.displayedTask]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

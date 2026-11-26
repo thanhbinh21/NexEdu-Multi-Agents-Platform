@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AI_POLICY, GROQ_MODEL, loadAiPolicy, loadGroqProfile, loadVibiQualificationProfile, resolveAgentRouting } from '../../../src/agent-core/policies/ai-policy.js';
+import { AI_POLICY, GROQ_MODEL, isResearchV2Enabled, loadAiPolicy, loadGroqProfile, loadVibiQualificationProfile, resolveAgentRouting } from '../../../src/agent-core/policies/ai-policy.js';
 import { AiProviderRegistry, sanitizeCapabilityProfile } from '../../../src/infrastructure/llm/provider-registry.js';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -16,6 +16,37 @@ function configuredEnv() {
 }
 
 describe('AI-owned provider policy', () => {
+  it('defaults to Research V2 only for allowlisted Development actors and honors stop switches', () => {
+    const env = { NODE_ENV: 'development', NEXEDU_RESEARCH_GRAPH_ACTORS: 'qualified-actor' };
+    expect(isResearchV2Enabled('qualified-actor', env)).toBe(true);
+    expect(isResearchV2Enabled('different-actor', env)).toBe(false);
+    expect(isResearchV2Enabled('qualified-actor', { ...env, NODE_ENV: 'production' })).toBe(false);
+    expect(isResearchV2Enabled('qualified-actor', { ...env, NEXEDU_RESEARCH_V2_ENABLED: 'false' })).toBe(false);
+    expect(isResearchV2Enabled('qualified-actor', { ...env, NEXEDU_RESEARCH_GRAPH_ENABLED: 'false' })).toBe(false);
+  });
+
+  it('cuts over Development with no dependency on enabled Gemini projects', () => {
+    const env = { ...configuredEnv(), NEXEDU_GEMINI_ENABLED: 'false',
+      GROQ_API_KEY: 'fixture-only', NEXEDU_GROQ_ACCOUNT_ALIAS: 'nexedu-test-groq',
+      NEXEDU_GROQ_ZDR_VERIFIED: 'true', NEXEDU_GROQ_FREE_TIER_VERIFIED: 'true',
+      NEXEDU_GROQ_QUALIFIED_MODEL: GROQ_MODEL, NEXEDU_GROQ_RESEARCH_QUALIFIED: 'true',
+      VIBI_API_KEY: 'fixture-only', VIBI_MODEL: 'deepseek-v4-flash',
+    };
+    const policy = loadAiPolicy(env, true);
+    expect(policy.profiles.filter(profile => profile.enabled).map(profile => [profile.capability, profile.provider]))
+      .toEqual([
+        ['creator-metadata', 'groq'], ['creator-metadata-titles', 'groq'],
+        ['operator-decision', 'groq'], ['research-text', 'vibi'],
+      ]);
+    expect(policy.operator.provider).toMatchObject({ id: 'groq', model: GROQ_MODEL, termsVersion: 'groq-zdr-general-v1' });
+    expect(policy.capabilityCandidates['research-text'][0]).toMatchObject({ limits: null, freeTier: false });
+    const ineligible = loadAiPolicy({ ...env, VIBI_MODEL: 'qwen3.8-flash' }, true);
+    expect(ineligible.capabilityCandidates['research-text'].some(profile => profile.provider === 'vibi')).toBe(false);
+    expect(loadAiPolicy({ ...env, VIBI_BASE_URL: 'https://example.com/v1' }, true)
+      .capabilityCandidates['research-text'].some(profile => profile.provider === 'vibi')).toBe(false);
+    expect(loadAiPolicy({ ...env, AI_PROVIDER_DISPATCH_ENABLED: 'false' }, true).profiles.every(profile => !profile.enabled)).toBe(true);
+    expect(loadAiPolicy({ ...env, NEXEDU_GEMINI_ENABLED: 'true' }, true).capabilityCandidates['creator-metadata'][0]?.provider).toBe('gemini');
+  });
   it('binds Vibi to qualification and requires account-specific token prices and limits', () => {
     const env = { ...configuredEnv(), VIBI_API_KEY: 'fixture-only', AI_QUALIFICATION_MODE: 'VIBI',
       NEXEDU_VIBI_PROFILE_JSON: JSON.stringify({

@@ -47,7 +47,7 @@ export interface CareerMatchInput {
 
 export interface CareerProviderConsent {
   accepted: true;
-  provider: 'gemini';
+  provider: 'gemini' | 'groq';
   model: string;
   termsVersion: string;
   reviewedRedacted: true;
@@ -170,7 +170,7 @@ export interface CareerScopeReference {
 
 export interface CareerCapabilities {
   provider: {
-    id: 'gemini';
+    id: 'gemini' | 'groq';
     name: string;
     model: string;
     configured: boolean;

@@ -96,7 +96,7 @@ describe('Companion roadmap action recovery', () => {
   it('creates a fresh GOAL_TO_SKILLS handoff with selectedSkillRoadmapIds and preserves lookup-only recovery across PREPARED and BOUND phases', async () => {
     const freshRequestId = 'd1d2d3d4-1111-4111-8111-111111111111';
     const selectedSkills = ['skill.sql', 'skill.postgres'];
-    const backupConsent = { termsVersion: 'bk-v1', profileVersion: 'bk-p1', accepted: true as const };
+    const backupConsent = { termsVersion: 'bk-v1', profileVersion: 'bk-p1@11111111111111111111111111111111', accepted: true as const };
     const operatorConsent = { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true as const };
     const createdTurnId = 'e1e2e3e4-2222-4222-8222-222222222222';
     const expectedTaskId = deriveAgentTaskId(actor.userId, freshRequestId);
@@ -173,7 +173,7 @@ describe('Companion roadmap action recovery', () => {
         manifestVersion: 'manifest-v1',
         provider: { termsVersion: 'terms-v1' },
       },
-      getBackupConsentProfile: vi.fn(async () => ({ profileVersion: 'bk-p1', termsVersion: 'bk-v1', disclosure: 'Backup' })),
+      getBackupConsentProfile: vi.fn(async () => ({ profileVersion: 'bk-p1@11111111111111111111111111111111', termsVersion: 'bk-v1', disclosure: 'Backup' })),
       assertAdmissionInTransaction: vi.fn(async () => {}),
       start: vi.fn(async (_actor: any, input: any) => {
         storedTask = {
@@ -198,7 +198,7 @@ describe('Companion roadmap action recovery', () => {
     const provider: any = {
       assertAvailableForNewWork: vi.fn(async () => {}),
       getCompanionReadiness: vi.fn(async () => ({ availabilityState: 'INFERENCE_READY', availabilityReason: 'READY' })),
-      getBackupConsentProfile: vi.fn(async () => ({ profileVersion: 'bk-p1', termsVersion: 'bk-v1', disclosure: 'Backup' })),
+      getBackupConsentProfile: vi.fn(async () => ({ profileVersion: 'bk-p1@11111111111111111111111111111111', termsVersion: 'bk-v1', disclosure: 'Backup' })),
     };
 
     const service = new CompanionService(

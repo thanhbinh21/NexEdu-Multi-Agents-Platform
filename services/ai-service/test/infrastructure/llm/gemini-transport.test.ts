@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BoundedHttpError, type fetchBounded } from '@lms/nestjs-common';
 import { GeminiProviderTransport } from '../../../src/infrastructure/llm/gemini-transport.js';
 import type { ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
@@ -6,6 +6,23 @@ import type { ProviderProfile } from '../../../src/agent-core/policies/ai-policy
 const profile = { model: 'gemini-3.5-flash-lite', apiKey: 'not-a-real-key' } as ProviderProfile;
 
 describe('central Gemini transport', () => {
+  beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('blocks counting and generation at the wire while Gemini routing is disabled', async () => {
+    vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'false');
+    const fetcher = vi.fn();
+    const beforeFetch = vi.fn();
+    const transport = new GeminiProviderTransport(fetcher as unknown as typeof fetchBounded);
+    const deadline = Date.now() + 5_000;
+    await expect(transport.countTokens(profile, '{}', deadline, undefined, beforeFetch))
+      .rejects.toMatchObject({ dispatchCertainty: 'NOT_SENT' });
+    await expect(transport.generate(profile, '{}', deadline, undefined, beforeFetch))
+      .rejects.toMatchObject({ dispatchCertainty: 'NOT_SENT' });
+    expect(beforeFetch).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it('awaits the reservation and dispatch gate after deterministic checks and before fetch', async () => {
     const order: string[] = [];
     const fetcher = vi.fn(async () => { order.push('fetch'); return Response.json({ totalTokens: 12 }); });

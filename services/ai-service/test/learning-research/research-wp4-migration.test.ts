@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import {
   RESEARCH_GRAPH_BOUNDS,
@@ -55,6 +55,8 @@ function baseStartInput(requestId = randomUUID()) {
     },
   };
 }
+
+beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
 
 describe('WP4 T4.1 · Readers-first compatibility, flag gating & pinned admission', () => {
   it('defaults NEXEDU_RESEARCH_GRAPH_ENABLED off and intersects with availability and pilot actor allowlist', () => {

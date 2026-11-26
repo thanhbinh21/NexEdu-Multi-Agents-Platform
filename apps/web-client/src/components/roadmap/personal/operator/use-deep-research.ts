@@ -15,6 +15,7 @@ import {
   type StartResearchInputV1,
 } from '@lms/types';
 import { newPersonalCommandId } from '../personal-client';
+import { emitResearchTaskUpdate } from '@/components/research/research-background-bus';
 
 const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
 
@@ -109,7 +110,8 @@ export function buildStartResearchPayload({
     .filter(Boolean)
     .slice(0, RESEARCH_BOUNDS.maxSeeds);
 
-  const groqRoute = capabilities.routes?.find((r) => r.provider === 'groq');
+  const groqRoute = capabilities.routes?.find((route) => route.provider === 'groq'
+    && route.profileVersion !== capabilities.primary.profileVersion);
   const backupTermsVersion = capabilities.backup.termsVersion ?? groqRoute?.termsVersion ?? null;
   const backupProfileVersion = capabilities.backup.profileVersion ?? groqRoute?.profileVersion ?? null;
   const includeBackupConsent =
@@ -157,6 +159,7 @@ export function useDeepResearch({
   enabled = true,
   mode = 'conversation',
   conversationId,
+  actorId = null,
   initialTaskId = null,
   ensureConversation,
   onTerminalOrJoined,
@@ -164,6 +167,7 @@ export function useDeepResearch({
   enabled?: boolean;
   mode?: 'conversation' | 'standalone';
   conversationId: string | null;
+  actorId?: string | null;
   initialTaskId?: string | null;
   ensureConversation?: () => Promise<string | null>;
   onTerminalOrJoined?: () => void | Promise<unknown>;
@@ -388,29 +392,31 @@ export function useDeepResearch({
                 }
                 if (!cancelled) {
                   setRawTasks((prev) => [updated, ...prev.filter((item) => item.id !== updated.id)]);
+                  emitResearchTaskUpdate({ taskId: updated.id, status: updated.status, actorId });
                 }
                 return;
               }
             } else {
               setRawTasks((prev) => [updated, ...prev.filter((item) => item.id !== updated.id)]);
+              emitResearchTaskUpdate({ taskId: updated.id, status: updated.status, actorId });
             }
           }
         } catch {
           // Keep polling with backoff on transient network hiccups.
         }
-        if (!cancelled) {
-          pollDelayRef.current = Math.min(5_000, Math.round(pollDelayRef.current * 1.5));
-          schedule();
-        }
-      }, pollDelayRef.current);
-    };
+          if (!cancelled) {
+            pollDelayRef.current = Math.min(5_000, Math.round(pollDelayRef.current * 1.5));
+            schedule();
+          }
+        }, pollDelayRef.current);
+      };
 
     schedule();
     return () => {
       cancelled = true;
       clearPoll();
     };
-  }, [activeTaskId, awaitingHandoffTaskId, clearPoll, conversationId, enabled, isStandalone]);
+  }, [activeTaskId, actorId, awaitingHandoffTaskId, clearPoll, conversationId, enabled, isStandalone]);
 
   const startResearch = useCallback(
     async (params: StartDeepResearchParams): Promise<ResearchViewV1 | null> => {
@@ -453,6 +459,7 @@ export function useDeepResearch({
           setRawTasks((prev) => [parsed.data, ...prev.filter((t) => t.id !== parsed.data.id)]);
           setSelectedTaskId(parsed.data.id);
           pollDelayRef.current = 2_000;
+          emitResearchTaskUpdate({ taskId: parsed.data.id, status: parsed.data.status, actorId });
           return parsed.data;
         }
         return null;
@@ -463,7 +470,7 @@ export function useDeepResearch({
         setSubmitting(false);
       }
     },
-    [capabilities, conversationId, ensureConversation, isStandalone, setSelectedTaskId],
+    [actorId, capabilities, conversationId, ensureConversation, isStandalone, setSelectedTaskId],
   );
 
   const cancelResearch = useCallback(
@@ -492,6 +499,7 @@ export function useDeepResearch({
         const parsed = researchViewV1Schema.safeParse(json.data);
         if (parsed.success) {
           setRawTasks((prev) => [parsed.data, ...prev.filter((t) => t.id !== parsed.data.id)]);
+          emitResearchTaskUpdate({ taskId: parsed.data.id, status: parsed.data.status, actorId });
         }
       } catch {
         setError('Không thể dừng tác vụ nghiên cứu công nghệ. Vui lòng tải lại trang.');
@@ -499,7 +507,7 @@ export function useDeepResearch({
         setCancelling(false);
       }
     },
-    [conversationId, isStandalone],
+    [actorId, conversationId, isStandalone],
   );
 
   const downloadPdf = useCallback(

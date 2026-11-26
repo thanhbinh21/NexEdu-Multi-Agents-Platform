@@ -1,5 +1,6 @@
 import {
   RESEARCH_BOUNDS,
+  RESEARCH_GRAPH_V2_BOUNDS,
   researchResultV1Schema,
   type ResearchEvidenceV1,
   type ResearchModeV1,
@@ -37,6 +38,10 @@ const VI_EN_TECH_SYNONYMS: ReadonlyArray<[RegExp, string[]]> = [
   [/chi\s*tiet\s*loi|bao\s*loi/gu, ['error', 'problem', 'rfc9457', '9457']],
   [/phien\s*ban/gu, ['version', 'release']],
   [/hieu\s*nang/gu, ['performance', 'latency', 'throughput']],
+  [/sap\s*xep|thu\s*tu/gu, ['order', 'sort', 'limit', 'combining']],
+  [/gop|ket\s*hop|trung\s*lap/gu, ['union', 'join', 'distinct', 'duplicate', 'all']],
+  [/chi\s*muc/gu, ['index', 'indexing', 'gin', 'btree']],
+  [/sao\s*luu|khoi\s*phuc/gu, ['backup', 'recovery', 'restore']],
 ];
 
 function foldText(input: string): string {
@@ -396,8 +401,9 @@ export function validateResearchResult(
     ...uniqueSources.map((src) => src.evidenceId),
     ...referencedEvidenceIds,
   ])];
-  if (normalizedSourceIds.length > RESEARCH_BOUNDS.maxSources) {
-    errors.push(`Referenced evidence exceeds the maximum of ${RESEARCH_BOUNDS.maxSources} canonical sources`);
+  const maxAllowedSources = scope.strictV2 ? RESEARCH_GRAPH_V2_BOUNDS.maxSources : RESEARCH_BOUNDS.maxSources;
+  if (normalizedSourceIds.length > maxAllowedSources) {
+    errors.push(`Referenced evidence exceeds the maximum of ${maxAllowedSources} canonical sources`);
     return { valid: false, errors };
   }
   const normalizedSources = normalizedSourceIds.map((evidenceId) => {

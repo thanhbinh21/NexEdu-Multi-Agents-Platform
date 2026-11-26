@@ -10,7 +10,7 @@ import { GeminiQuotaStoreUnavailableError, geminiQuotaPoolKey, geminiQuotaWindow
 import { GeminiProviderError, GeminiProviderTransport } from '../../src/infrastructure/llm/gemini-transport.js';
 import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
 import { QualificationCallBudget } from '../../src/capabilities/qualification-call-budget.js';
-import { GroqProviderError } from '../../src/infrastructure/llm/groq-provider.js';
+import { GroqProviderAdapter, GroqProviderError } from '../../src/infrastructure/llm/groq-provider.js';
 import { classifyInferenceFallback } from '../../src/infrastructure/llm/inference-fallback.js';
 import { deriveCompanionCapabilityRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
 import type { AiQualificationRuntimeConfig } from '../../src/qualification/qualification-runtime.js';
@@ -176,9 +176,12 @@ describe('Vibi qualification dispatch', () => {
       cases: [{ requestId: body.requestId, requestHash: serviceBodyHash(body), model }],
     }));
     const { prisma, attempts, usage } = memoryPrisma();
+    const priorUsage = { scopeKey: 'global:vibi-credit-v1', day: new Date(new Date(now).toISOString().slice(0, 10)),
+      reservedUsdMicros: 12_000n, actualUsdMicros: 400n };
+    usage.push(priorUsage);
     const generate = vi.fn(async (_profile, _body, _deadline, _signal, beforeFetch) => {
       await beforeFetch();
-      expect(usage[0].reservedUsdMicros).toBeGreaterThan(100n);
+      expect(usage.some(row => row !== priorUsage && row.reservedUsdMicros > 100n)).toBe(true);
       return { body: { id: 'vibi-case-1', model, choices: [{ finish_reason: 'stop', message: { content: '{"title":"SQL joins"}' } }],
         usage: { prompt_tokens: 100, completion_tokens: 35, prompt_tokens_details: { cached_tokens: 20 },
           completion_tokens_details: { reasoning_tokens: 5 } } }, responseHash: 'a'.repeat(64) };
@@ -188,6 +191,7 @@ describe('Vibi qualification dispatch', () => {
     await expect(service.submitVibiQualificationCase(body, model)).resolves.toMatchObject({ status: 'SETTLED',
       usage: { inputTokens: 100, outputTokens: 35, cachedTokens: 20, reasoningTokens: 5 } });
     expect(attempts[0]).toMatchObject({ dispatchState: 'SETTLED', observedUsdMicros: 152n });
+    expect(priorUsage).toMatchObject({ reservedUsdMicros: 12_000n, actualUsdMicros: 400n });
     await expect(service.getUsageProjection('ai-vibi-qualification', body.requestId)).resolves.toMatchObject({
       reservedUsdMicros: '0', actualUsdMicros: '152', costBasis: 'ESTIMATED', cachedTokens: 20, reasoningTokens: 5,
     });
@@ -759,7 +763,30 @@ describe('central AI capability requests', () => {
       ['ai:operator:use'])).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(requests).toHaveLength(2);
   });
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('keeps Course-owned metadata eligible during the Groq operational cutover', async () => {
+    vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'false');
+    const session = vi.spyOn(developmentSessionMod, 'developmentSession').mockReturnValue({
+      definition: { operational: true }, allows: () => false,
+    } as any);
+    const { service, profiles, wire } = setup();
+    (service as any).groqAdapter = new GroqProviderAdapter(new AiProviderRegistry());
+    const candidate = { ...groqFixtureProfile(), capability: 'creator-metadata' };
+    profiles.getCapabilityCandidates.mockReturnValue([candidate]);
+    const metadataInput = { ...input, schema: { ...input.schema, additionalProperties: false } };
+    const body = { ...request(), input: metadataInput, inputHash: serviceBodyHash(metadataInput),
+      consent: { accepted: true as const, profileVersion: candidate.profileVersion, termsVersion: candidate.termsVersion } };
+    try {
+      const prepared = await service.prepareCapability('course-service', body, ['ai:metadata:generate']);
+      expect(prepared, JSON.stringify(prepared)).toMatchObject({ status: 'PREPARED', model: candidate.model, dispatchCertainty: 'NOT_SENT' });
+      expect(wire.generate).not.toHaveBeenCalled();
+    } finally { session.mockRestore(); }
+  });
 
   it('prepares a capability without persisting a request, attempt, or usage reservation', async () => {
     const { service, prisma, transport, usage } = setup();

@@ -203,6 +203,7 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
 
     try {
       const taskService = new ResearchTaskService(prisma);
+      const caps = await taskService.getCapabilities(ownerId);
       const createdView = await taskService.startResearch(
         ownerId,
         {
@@ -213,8 +214,8 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
           researchMode: 'TECH_DECISION',
           consent: {
             accepted: true,
-            termsVersion: AI_POLICY.research.termsVersion,
-            profileVersion: AI_POLICY.research.profileVersion,
+            termsVersion: caps.primary.termsVersion,
+            profileVersion: caps.primary.profileVersion,
           },
         },
         { traceId: `wp5-${randomUUID().slice(0, 8)}` },

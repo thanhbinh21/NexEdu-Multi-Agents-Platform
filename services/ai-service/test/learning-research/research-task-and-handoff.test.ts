@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import {
   AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL,
@@ -17,6 +17,9 @@ import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-regist
 import { isResearchBackupEnabled, type ProviderProfile } from '../../src/agent-core/policies/ai-policy.js';
 import * as developmentSessionMod from '../../src/agent-core/policies/development-session.js';
 import * as browserLiveSessionMod from '../../src/qualification/browser-live-session.js';
+
+beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
+afterEach(() => vi.unstubAllEnvs());
 
 describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
   it('projects an overdue Research task as expired with a rejected pending handoff', () => {
