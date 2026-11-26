@@ -23,6 +23,10 @@ const profile = {
   disclosure: 'Reviewed redacted career text is sent to Google Gemini Free.',
   maxOutputTokens: 2_000,
 };
+const groqModel = 'openai/gpt-oss-20b';
+const groqTerms = 'career-groq-zdr-v1:test-route-v2';
+const groqProfile = { ...profile, provider: 'groq', model: groqModel, termsVersion: groqTerms,
+  disclosure: 'Reviewed redacted career text is sent to the approved Groq route.' };
 const dataset = {
   id: 'catalog',
   items: [{ id: 'sql', title: 'SQL', aliases: [], tags: [], content: {
@@ -34,21 +38,22 @@ const dataset = {
   sources: [], resources: [], itemResourceMappings: [],
 };
 
-function providerResponse(content: unknown, id = requestId) {
+function providerResponse(content: unknown, id = requestId, model = routeModel) {
   return {
     requestId: id,
     status: 'SETTLED' as const,
     usage: { inputTokens: 100, outputTokens: 50 },
-    result: { model: routeModel, text: JSON.stringify(content), providerCalls: 1 },
+    result: { model, text: JSON.stringify(content), providerCalls: 1 },
     expiresAt: '2026-10-30T18:00:00.000Z',
   };
 }
 
-function configureAi() {
+function configureAi(capabilityProfile = profile) {
   vi.stubEnv('CAREER_AI_ENABLED', 'true');
   const ai = {
-    getCapabilityProfile: vi.fn(async () => profile),
-    generateCapability: vi.fn(async (request: { requestId: string; input: Record<string, unknown> }) => providerResponse({ mentions: [] }, request.requestId)),
+    getCapabilityProfile: vi.fn(async () => capabilityProfile),
+    generateCapability: vi.fn(async (request: { requestId: string; input: Record<string, unknown> }) =>
+      providerResponse({ mentions: [] }, request.requestId, capabilityProfile.model)),
   };
   return ai;
 }
@@ -136,6 +141,39 @@ describe('CareerIntelligenceService', () => {
     const missingReview = await service.analyzeCareerSources('learner-3', { ...base, consent: careerConsent({ reviewedRedacted: false }) });
     expect([staleGroq, missingRights, missingReview].map(({ provider }) => provider.reason))
       .toEqual(['AI_CONSENT_REQUIRED', 'AI_CONSENT_REQUIRED', 'AI_CONSENT_REQUIRED']);
+    expect(ai.generateCapability).not.toHaveBeenCalled();
+  });
+
+  it('uses the effective provider from the capability profile for public consent and preserves the Gemini text contract', async () => {
+    const ai = configureAi(groqProfile);
+    ai.generateCapability.mockImplementationOnce(async (request: { requestId: string }) => providerResponse({ mentions: [
+      { sourceIndex: 0, start: 9, end: 12, label: 'SQL', priority: 'MUST', negated: false },
+    ] }, request.requestId, groqModel));
+    const service = new CareerIntelligenceService(ai as never);
+    const capability = await service.capabilities();
+    expect(capability.provider).toMatchObject({ id: 'groq', model: groqModel, consentTermsVersion: groqTerms,
+      configured: true, consentTermsAvailable: true });
+
+    const consent = careerConsent({ provider: 'groq', model: groqModel, termsVersion: groqTerms });
+    const result = await service.analyzeCareerSources('learner-groq', {
+      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'groq-career-consent', consent,
+    });
+    expect(result.provider).toMatchObject({ used: true, status: 'USED' });
+    expect(ai.generateCapability).toHaveBeenCalledOnce();
+    expect(ai.generateCapability.mock.calls[0]![0]).toMatchObject({
+      purpose: 'career-intelligence', inputSchema: 'gemini.text.v1',
+      consent: { accepted: true, termsVersion: groqTerms, profileVersion: 'career-profile-v1' },
+    });
+  });
+
+  it('rejects old Gemini consent when the effective career provider has changed to Groq', async () => {
+    const ai = configureAi(groqProfile);
+    const service = new CareerIntelligenceService(ai as never);
+    const result = await service.analyzeCareerSources('learner-stale-provider', {
+      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'stale-gemini-career-consent',
+      consent: careerConsent(),
+    });
+    expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_CONSENT_REQUIRED' });
     expect(ai.generateCapability).not.toHaveBeenCalled();
   });
 

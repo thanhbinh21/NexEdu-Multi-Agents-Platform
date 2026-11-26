@@ -32,7 +32,7 @@ import { importPublicJdUrl } from './public-jd-import.js';
 const OWNER_DEADLINE_MS = 40_000;
 const MAX_PROMPT_BYTES = 20_000;
 const MAX_INPUT_TOKENS = 8_000;
-const MAX_OUTPUT_TOKENS = 2_000;
+const MAX_OUTPUT_TOKENS = 4_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const DEFAULT_DISCLOSURE = 'Nội dung đã được bạn rà soát và ẩn thông tin cá nhân sẽ được gửi tới đối tác AI được NexEdu ủy quyền để phân tích kỹ năng và đề xuất lộ trình. Hãy xóa thông tin nhạy cảm không cần thiết trước khi đồng ý; dữ liệu đã gửi không thể thu hồi.';
 const providerFailureReasons: Record<AiRequestReason, string> = {
@@ -59,6 +59,7 @@ export class CareerIntelligenceError extends Error {
 }
 
 interface ProviderConfig {
+  provider?: 'gemini' | 'groq';
   enabled: boolean;
   model: string;
   backupModel?: string;
@@ -110,7 +111,7 @@ function sourceInput(value: unknown): CareerSourceText[] {
 }
 
 function consentMatches(value: CareerAnalysisInput['consent'], config: ProviderConfig): value is CareerProviderConsent {
-  return isRecord(value) && value.accepted === true && value.provider === 'gemini'
+  return isRecord(value) && value.accepted === true && value.provider === config.provider
     && value.model === config.model && value.termsVersion === config.termsVersion
     && value.reviewedRedacted === true && value.dataRightsConfirmed === true;
 }
@@ -407,8 +408,11 @@ export class CareerIntelligenceService {
       }
     }
     const model = profile?.model ?? '';
+    const provider = profile?.provider === 'gemini' || profile?.provider === 'groq' ? profile.provider : undefined;
     return {
-      enabled: process.env.CAREER_AI_ENABLED === 'true' && profile?.configured === true && profile.enabled && Boolean(model && profile.termsVersion),
+      provider,
+      enabled: process.env.CAREER_AI_ENABLED === 'true' && profile?.configured === true && profile.enabled
+        && Boolean(provider && model && profile.termsVersion),
       model,
       ...(profile?.backupModel ? { backupModel: profile.backupModel } : {}),
       routeVersion: profile?.routeVersion ?? '',
@@ -422,13 +426,13 @@ export class CareerIntelligenceService {
   async capabilities(traceId?: string): Promise<CareerCapabilities> {
     const config = await this.providerConfig(traceId);
     return { provider: {
-      id: 'gemini',
+      id: config.provider ?? 'gemini',
       name: 'NexEdu AI',
       model: config.model,
       configured: config.enabled,
       publicJdEnabled: config.enabled,
       aiAnalysisEnabled: config.enabled,
-      consentTermsAvailable: Boolean(config.termsVersion && config.disclosure),
+      consentTermsAvailable: Boolean(config.provider && config.termsVersion && config.disclosure),
       consentTermsVersion: config.termsVersion,
       consentDisclosure: config.disclosure,
     } };

@@ -122,7 +122,8 @@ export function ResearchForm({
   const researchEligible = isResearchStartEligible(capabilities);
   const primaryConsentVersion = capabilities && researchEligible
     ? JSON.stringify([capabilities.primary.termsVersion, capabilities.primary.profileVersion]) : null;
-  const groqRoute = capabilities?.routes?.find((route) => route.provider === 'groq');
+  const groqRoute = capabilities?.routes?.find((route) => route.provider === 'groq'
+    && route.profileVersion !== capabilities.primary.profileVersion);
   const backupTermsVersion = capabilities?.backup.termsVersion ?? groqRoute?.termsVersion;
   const backupProfileVersion = capabilities?.backup.profileVersion ?? groqRoute?.profileVersion;
   const backupConsentVersion = (capabilities?.backup.available || groqRoute) && backupTermsVersion && backupProfileVersion

@@ -101,6 +101,19 @@ describe('Vibi qualification', () => {
     expect(JSON.stringify(result)).not.toContain('result');
   });
 
+  it('distinguishes a confirmed pre-dispatch refusal from an uncertain send', async () => {
+    const cases = grantBase.cases.map(entry => ({ request: request(entry.requestId), model: entry.model }));
+    const submit = vi.fn(async (item: typeof cases[number]) => ({
+      requestId: item.request.requestId, status: 'FAILED' as const, expiresAt: item.request.deadlineAt,
+    }));
+    const readback = vi.fn(async () => ({ attemptIds: [], actualUsdMicros: '0', reservedUsdMicros: '0',
+      dispatchCertainty: 'NOT_SENT' as const, generateDispatchState: 'NOT_SENT' as const, physicalPhases: [] }));
+    await expect(runVibiQualificationCases(cases, submit, readback)).resolves.toMatchObject({
+      status: 'STOPPED', stopReason: 'NOT_DISPATCHED', physicalCalls: 0,
+    });
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
   it('returns only bounded ledger metadata after settled cases', async () => {
     const cases = [
       { request: request(grantBase.cases[0].requestId), model: grantBase.cases[0].model },

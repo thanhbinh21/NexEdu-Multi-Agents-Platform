@@ -1,25 +1,37 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash, type fetchBounded } from '@lms/nestjs-common';
 import {
   RESEARCH_GRAPH_V2_BOUNDS,
   researchExecutionJournalV2Schema,
+  researchPlanV2Schema,
   researchResultV1Schema,
+  researchStepArtifactV2Schema,
   type AiCapabilityRequest,
   type ResearchEvidenceV1,
   type ResearchModeV1,
 } from '@lms/types';
 import { GroqProviderAdapter, GroqProviderError, GroqProviderTransport } from '../../src/infrastructure/llm/groq-provider.js';
 import { GeminiProviderError, GeminiProviderTransport } from '../../src/infrastructure/llm/gemini-transport.js';
-import { AiProviderRegistry, selectRelevantEvidenceForQuestions } from '../../src/infrastructure/llm/provider-registry.js';
+import {
+  AiProviderRegistry,
+  normalizeResearchPlanV2ProviderOutput,
+  normalizeResearchStepArtifactV2ProviderOutput,
+  normalizeResearchSynthesisProviderOutput,
+  selectRelevantEvidenceForQuestions,
+} from '../../src/infrastructure/llm/provider-registry.js';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import {
   AI_POLICY,
   GROQ_COMPLETIONS_URL,
   GROQ_MODEL,
   HYDROGEN_MODEL,
+  VIBI_COMPLETIONS_URL,
   type ProviderProfile,
 } from '../../src/agent-core/policies/ai-policy.js';
+
+beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
+afterEach(() => vi.unstubAllEnvs());
 
 function makeGroqResearchProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile {
   return {
@@ -238,6 +250,12 @@ describe('WP1 Canonical Research V2 Steps, Adapters & Token/Cache Optimization',
     };
     const analyzeGroq = groq.prepare(makeResearchRequest('research.analyze.v2', analyzeInput, 1_800), groqProfile);
     const analyzeGemini = registry.prepare(makeResearchRequest('research.analyze.v2', analyzeInput, 1_800), geminiProfile);
+    const analyzeVibi = groq.prepare(makeResearchRequest('research.analyze.v2', analyzeInput, 1_800), {
+      ...groqProfile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash',
+    });
+    const vibiBody = JSON.parse(analyzeVibi.generationBody);
+    expect(vibiBody.messages[0].content).toContain('Use at most one claim per question.');
+    expect(vibiBody).toMatchObject({ max_tokens: 1_800, response_format: { type: 'json_object' } });
 
     expect((analyzeGroq.inputEstimateTokens ?? 0) + analyzeGroq.maxOutputTokens).toBeLessThan(8_000);
     const groqBody = JSON.parse(analyzeGroq.generationBody);
@@ -1093,7 +1111,7 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     });
 
     const reqObj = h.makeStepReq('research.synthesize.v2', synthPayload, reqId);
-    reqObj.options = { maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.synthOutputTokens };
+    reqObj.options = { maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.groqSynthOutputTokens };
     const res = await h.service.submitResearchV2Step(
       'ai-service',
       reqObj,
@@ -1188,5 +1206,136 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
       { providerPin: 'groq' },
     );
     expect(badRes).toMatchObject({ kind: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID' });
+  });
+
+  it('normalizes messy RESEARCH_ANALYZE_V2 payloads (>16 claims, extra keys, empty/overlong locators) into strict schema', () => {
+    const rawMessy = {
+      questionIds: ['q1', 'q2'],
+      coverage: [
+        { questionId: 'q1', status: 'COVERED' },
+        { questionId: 'invalid id!', status: 'COVERED' },
+      ],
+      claims: Array.from({ length: 19 }, (_, idx) => ({
+        claimId: idx === 0 ? 'bad claim id' : `c-${idx + 1}`,
+        questionId: 'q1',
+        claim: `Statement ${idx + 1}: ${'x'.repeat(1600)}`,
+        status: 'SUPPORTED',
+        evidenceIds: ['ev-1', 'ev-1', 'ev-2', 'bad ev!'],
+        locators: ['', 'L'.repeat(280), 'sec-1', 'sec-2', 'sec-3', 'sec-4', 'sec-5', 'sec-6'],
+        scopeOrVersion: '',
+        contradictions: [''],
+        limitations: ['limit-a', 'limit-b', 'limit-c', 'limit-d', 'limit-e'],
+        confidence: 'HIGH',
+        notes: 'extra strict key should be stripped',
+      })),
+      limitations: ['', 'L'.repeat(450), 'lim-2'],
+    };
+
+    const normalized = normalizeResearchStepArtifactV2ProviderOutput(rawMessy, {
+      stepId: 'analyze-1',
+      basisHash: 'a'.repeat(64),
+      questionIds: ['q1', 'q2'],
+      model: 'deepseek-v4-flash',
+      effort: 'LOW',
+      validatedAt: '2026-11-26T14:00:00Z',
+    });
+    const parsed = researchStepArtifactV2Schema.safeParse({
+      ...(normalized as Record<string, unknown>),
+      provider: 'vibi',
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.claims).toHaveLength(16);
+      expect(parsed.data.claims[0]?.claimId).toBe('c1');
+      expect(parsed.data.claims[0]?.statement).toHaveLength(1500);
+      expect(parsed.data.claims[0]?.evidenceIds).toEqual(['ev-1', 'ev-2']);
+      expect(parsed.data.claims[0]?.locators).toHaveLength(6);
+      expect(parsed.data.claims[0]?.locators[0]).toHaveLength(240);
+      expect(parsed.data.claims[0]?.scopeOrVersion).toBe('Verified documentation');
+      expect(parsed.data.coverage.q2).toBe('INSUFFICIENT');
+    }
+  });
+
+  it('normalizes messy RESEARCH_SYNTH payloads with raw sources extra keys and invalid findingId into strict schema', () => {
+    const packet: ResearchEvidenceV1[] = Array.from({ length: 10 }, (_, idx) => ({
+      evidenceId: `ev-${idx + 1}`,
+      sourceKind: 'EXTERNAL',
+      publisherKey: 'postgresql-docs',
+      normalizedUrl: `https://www.postgresql.org/docs/16/queries-${idx + 1}.html`,
+      title: `PG 16 Section ${idx + 1}`,
+      locator: 'heading:Section',
+      retrievedAt: '2026-11-26T14:00:00Z',
+      publishedAtOrVersion: '16',
+      contentHash: 'a'.repeat(64),
+      rightsRef: 'POSTGRESQL_DOC_LICENSE',
+      excerpt: 'UNION removes duplicate rows unless UNION ALL is used.',
+      stale: false,
+    }));
+    const rawSynth = {
+      version: 1,
+      status: 'COMPLETE',
+      summary: 'Comprehensive PostgreSQL 16 UNION comparison.',
+      findings: [
+        {
+          findingId: 'bad finding id!',
+          questionId: 'bad question!',
+          claim: 'UNION deduplicates while UNION ALL keeps all rows.',
+          status: 'SUPPORTED',
+          evidenceIds: ['ev-1', 'bad ref!', 'ev-1'],
+          scopeOrVersion: 'PostgreSQL 16',
+          extraField: 'should-strip',
+        },
+      ],
+      sources: packet.map((ev) => ({
+        evidenceId: ev.evidenceId,
+        publisherKey: ev.publisherKey,
+        title: ev.title,
+        url: ev.normalizedUrl,
+        locator: ev.locator,
+        excerpt: ev.excerpt,
+        stale: false,
+      })),
+      conflicts: [''],
+      limitations: [''],
+    };
+
+    const normalized = normalizeResearchSynthesisProviderOutput(rawSynth, packet, '2026-11-26T14:00:00Z');
+    const parsed = researchResultV1Schema.safeParse(normalized);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.sources).toHaveLength(10);
+      expect(parsed.data.findings[0]?.findingId).toBe('f1');
+      expect(parsed.data.findings[0]?.evidenceIds).toEqual(['ev-1']);
+    }
+  });
+
+  it('normalizes messy RESEARCH_PLAN_V2 payloads (>2 initialActions, >6 queries, extra strict keys) into strict schema', () => {
+    const rawPlan = {
+      researchMode: 'TECH_DECISION',
+      reasoning: 'extra key from model',
+      subQuestions: Array.from({ length: 6 }, (_, i) => ({
+        questionId: i === 0 ? 'bad q id' : `q${i + 1}`,
+        question: `Sub-question ${i + 1} about UNION vs UNION ALL`,
+        desiredEvidenceKind: i === 0 ? 'UNKNOWN_KIND' : 'NORMATIVE_SPEC',
+      })),
+      queries: Array.from({ length: 8 }, (_, i) => `PostgreSQL 16 UNION query ${i + 1}`),
+      publisherFamilies: ['postgresql-docs', 'bad ref!'],
+      initialActions: [
+        { kind: 'SEARCH_INDEX', query: 'PostgreSQL 16 UNION', publisherFamilies: ['postgresql-docs'], questionIds: ['q1'] },
+        { kind: 'READ_CATALOG', query: 'PostgreSQL UNION', questionIds: ['q1'] },
+        { kind: 'SEARCH_INDEX', query: 'Extra 3rd action', publisherFamilies: ['postgresql-docs'], questionIds: ['q2'] },
+      ],
+      clarificationNeeded: false,
+      clarificationPrompt: '',
+    };
+    const parsed = researchPlanV2Schema.safeParse(normalizeResearchPlanV2ProviderOutput(rawPlan));
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.version).toBe(2);
+      expect(parsed.data.subQuestions).toHaveLength(4);
+      expect(parsed.data.queries).toHaveLength(6);
+      expect(parsed.data.initialActions).toHaveLength(2);
+      expect(parsed.data.publisherFamilies).toEqual(['postgresql-docs']);
+    }
   });
 });

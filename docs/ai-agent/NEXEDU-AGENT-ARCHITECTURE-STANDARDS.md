@@ -217,7 +217,7 @@ Nguồn bảo tồn: [Final Blueprint](archive/agent-1/AGENT-1-FINAL-BLUEPRINT.m
 
 ## 10. Quyết định PO Multi-Project Capacity — 2026-11-03
 
-**Quyết định BO 2026-11-26.** Trong Development, cấu hình mới chỉ chọn Gemini 4 Hydrogen theo thứ tự hai project trong manifest. Backup duy nhất là Groq `openai/gpt-oss-120b` với một key. OpenRouter đã rời đường thực thi và không nhận consent mới. Decoder lịch sử vẫn đọc được provider, journal, reservation và outcome cũ.
+**Cấu hình Development hiện hành** theo [quyết định cutover §10.4](#104-groq--vibi-development-cutover). Các quy tắc Gemini nhiều project bên dưới áp dụng khi BO bật lại provider. Decoder lịch sử vẫn đọc được provider, journal, reservation và outcome cũ.
 
 Central Provider Manager kiểm capacity trước khi pin request. Alternate project chỉ được xét khi generation chưa gửi hoặc đã bị từ chối xác định. Mỗi lần chuyển lane ghi request mới liên kết với bản ghi gốc. Với lỗi upstream đủ điều kiện và generation bất định, backup chỉ chạy như một inference độc lập đã được ủy quyền, dưới CAS và epoch fence hiện có. Data export cần profile và consent đúng phiên bản. Native effects và safety refusal giữ nguyên ranh giới.
 
@@ -256,4 +256,11 @@ Vibi `deepseek-v4-flash` và `qwen3.8-flash` tham gia Central Provider Manager �
 
 Giá trị chi phí suy ra từ token và bảng giá có nhãn `ESTIMATED`. Runner đối chiếu số lượt, input/output token và chi phí với Check usage của Vibi. Các ca mô phỏng structured output dùng JSON mode và validator NexEdu. Tool calls đi qua validator hiện hữu. Quyền thực thi tool, Owner Apply, consent và quyền export của các luồng serving vẫn thuộc luồng nghiệp vụ tương ứng.
 
-Serving Development hiện dùng Gemini Hydrogen P1 → P2 và Groq GPT-OSS 120B khi đủ điều kiện. Chỉ cân nhắc cutover theo từng capability sau khi có chất lượng, accounting, capacity, quyền dữ liệu và consent đúng profile. Phương án ưu tiên thử là Groq Free cho tác vụ đã đạt chuẩn và vừa quota, Vibi cho tác vụ lớn hoặc khi Groq thiếu capacity trước dispatch. Giữ Gemini có thể phục hồi qua cấu hình hiện có. [Implementation checkpoint](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#2212-vibi-provider-qualification--2026-11-26)
+Ở thời điểm pilot này, Development chọn Gemini Hydrogen P1 → P2 và Groq GPT-OSS 120B khi đủ điều kiện. Handoff sau cutover nằm ở §10.4. [Checkpoint pilot](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#2212-vibi-provider-qualification--2026-11-26)
+
+### 10.4 Groq và Vibi Development cutover
+
+- Groq `openai/gpt-oss-120b` ưu tiên cho Companion, Operator, CV/JD, Creator metadata và titles. Dùng profile Groq ZDR đã xác minh, consent đúng phiên bản và quota thực tế của cùng organization. Thay profile yêu cầu consent mới. Learning Owner tiếp tục xác thực native effects và receipt.
+- Research V2 ưu tiên Vibi `deepseek-v4-flash` khi task có quyền gửi dữ liệu theo đúng profile. Trong lúc quyền riêng tư upstream còn chưa xác minh, bằng chứng đủ điều kiện là một ca Development tổng hợp/công khai đã bind actor, request ID, hash và allowlist publisher. Kiểm tra quyền lần nữa tại dispatch fence. Research thường dùng Groq theo consent riêng. Không đổi provider sau `SENT/UNKNOWN`. PostgreSQL checkpoint, G3, policy nguồn và PDF tiếp tục dùng cùng pipeline.
+- Vibi giữ usage, giá ước tính hoặc báo từ provider, cooldown và reservation trong ledger hiện có. Daily spend ceilings và giới hạn Free Tier của Groq không áp dụng cho Vibi. Finite grant chỉ giới hạn ca kiểm thử cụ thể. BO quản lý credit bên Vibi.
+- `NEXEDU_GEMINI_ENABLED=false` chặn chọn model, failover, count/generate và transcription. Giữ project manifest, adapter và credential bindings cho reactivation. Qwen kết thúc qualification sau pilot trước đó. [Checkpoint cutover](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#2213-final-development-provider-cutover)

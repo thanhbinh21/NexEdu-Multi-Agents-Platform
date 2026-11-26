@@ -28,6 +28,7 @@ export type ResearchSearchPolicy = {
   maxIndexGets: number;
   versionConstraint?: string;
   seeds?: readonly string[];
+  excludeUrls?: ReadonlySet<string>;
 };
 
 export type ResearchReadPolicy = {
@@ -41,6 +42,7 @@ export type ResearchReadPolicy = {
   queryTokens?: readonly string[];
   versionConstraint?: string;
   timeoutMs?: number;
+  excludeUrls?: ReadonlySet<string>;
 };
 
 export type ResearchReaderDeps = {
@@ -50,7 +52,7 @@ export type ResearchReaderDeps = {
 const DEFAULT_WIRE_BYTES = 512 * 1024;
 const DEFAULT_DECODED_BYTES = 2 * 1024 * 1024;
 const DEFAULT_GET_TIMEOUT_MS = 6_000;
-const DEFAULT_EXCERPT_CHARS = 2_000;
+const DEFAULT_EXCERPT_CHARS = 2_400;
 
 async function defaultFetchUrl(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
   return fetchPinnedHttps(url, {
@@ -69,13 +71,39 @@ const RESEARCH_STOPWORDS = new Set([
   'using', 'official', 'documentation', 'manuals', 'manual', 'notes', 'check',
   'explain', 'summarize', 'what', 'does', 'with', 'from', 'that', 'this', 'the',
   'and', 'for', 'how', 'can', 'into', 'about', 'based', 'features', 'feature',
-  'behavior', 'criteria', 'scope', 'public', 'theo', 'tai', 'lieu', 'chinh',
+  'behavior', 'criteria', 'scope', 'public', 'all', 'in', 'or', 'of', 'by', 'are',
+  'is', 'be', 'to', 'on', 'at', 'an', 'as', 'it', 'vs', 'theo', 'tai', 'lieu', 'chinh',
   'thuc', 'kiem', 'tra', 'xem', 'co', 'khong', 'hay', 've', 'giua', 'nhu',
   'nao', 'quy', 'dinh', 'gi', 'bang', 'cac', 'cua',
 ]);
 
+const VI_EN_QUERY_EXPANSIONS: ReadonlyArray<[RegExp, readonly string[]]> = [
+  [/co\s*so\s*du\s*lieu|csdl/gu, ['database', 'sql', 'postgresql']],
+  [/sap\s*xep|thu\s*tu/gu, ['order', 'sort', 'limit']],
+  [/gop|ket\s*hop|truy\s*van/gu, ['union', 'join', 'queries', 'combining']],
+  [/xac\s*thuc|dang\s*nhap/gu, ['auth', 'authentication', 'oauth', 'jwt', 'session']],
+  [/phan\s*quyen|uy\s*quyen/gu, ['authorization', 'rbac', 'access']],
+  [/bao\s*mat|an\s*toan/gu, ['security', 'owasp', 'csrf', 'xss', 'ssrf']],
+  [/tro\s*nang|tiep\s*can|khuyet\s*tat/gu, ['accessibility', 'wcag', 'focus', 'aria']],
+  [/hieu\s*nang|toc\s*do/gu, ['performance', 'index', 'latency']],
+  [/ban\s*sao|nhan\s*ban|du\s*phong/gu, ['replication', 'standby', 'failover']],
+  [/chi\s*tiet\s*loi|bao\s*loi|xu\s*ly\s*loi/gu, ['error', 'problem', 'rfc9457']],
+  [/sao\s*luu|khoi\s*phuc/gu, ['backup', 'recovery', 'restore']],
+  [/kien\s*truc/gu, ['architecture', 'design', 'pattern']],
+];
+
+function foldVietnamese(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/\p{Diacritic}+/gu, '')
+    .replace(/đ/gu, 'd')
+    .replace(/Đ/gu, 'D')
+    .toLowerCase();
+}
+
 export function tokenizeResearchTerms(text: string): string[] {
   const lower = text.toLowerCase();
+  const folded = foldVietnamese(text);
   const rawTokens = lower.split(/[^a-z0-9_]+/u).filter((t) => t.length >= 2 && !RESEARCH_STOPWORDS.has(t));
   const out = new Set<string>();
   for (const token of rawTokens) {
@@ -86,7 +114,30 @@ export function tokenizeResearchTerms(text: string): string[] {
       }
     }
   }
+  for (const [pattern, expansions] of VI_EN_QUERY_EXPANSIONS) {
+    pattern.lastIndex = 0;
+    if (pattern.test(folded)) {
+      for (const kw of expansions) out.add(kw);
+    }
+  }
   return [...out];
+}
+
+export function inferVersionConstraint(
+  explicit: string | undefined,
+  goal: string,
+  queries: readonly string[] = [],
+): string | undefined {
+  const trimmed = explicit?.trim();
+  if (trimmed) return trimmed;
+  const corpus = `${goal} ${queries.join(' ')}`;
+  const pg = /\b(?:postgresql|postgres|pg)\s*(?:v)?(1[4-9]|2\d)\b/iu.exec(corpus);
+  if (pg) return pg[1];
+  const node = /\bnode(?:\.js)?\s*(?:v)?(18|20|22|24)\b/iu.exec(corpus);
+  if (node) return node[1];
+  const wcag = /\bwcag\s*(2\.[0-2])\b/iu.exec(corpus);
+  if (wcag) return wcag[1];
+  return undefined;
 }
 
 function escapeRegExp(value: string): string {
@@ -105,24 +156,51 @@ function scoreCandidate(
   versionConstraint?: string,
 ): number {
   const lowerUrl = url.toLowerCase();
+  let urlPath = lowerUrl;
+  try {
+    urlPath = new URL(url).pathname.toLowerCase();
+  } catch {
+    urlPath = lowerUrl;
+  }
   const lowerTitle = title.toLowerCase();
-  const haystack = `${lowerTitle} ${lowerUrl}`;
+  const haystack = `${lowerTitle} ${urlPath}`;
   let score = 0;
   let tokenMatches = 0;
 
   for (const token of queryTokens) {
-    if (lowerUrl.includes(token)) {
+    if (/^\d{1,2}$/u.test(token)) continue;
+    const matchPath = hasBoundaryToken(urlPath, token) || (token.length >= 5 && urlPath.includes(token));
+    if (matchPath) {
       score += 14;
       tokenMatches++;
-    } else if (lowerTitle.includes(token)) {
+    } else if (hasBoundaryToken(lowerTitle, token) || (token.length >= 5 && lowerTitle.includes(token))) {
       score += 10;
       tokenMatches++;
     }
   }
 
-  // Domain hub affinity so table-of-contents entries for Functions/Release Notes rank cleanly above minor patch pages.
-  if (lowerUrl.endsWith('/functions.html') && (queryTokens.has('json') || queryTokens.has('sql') || queryTokens.has('table'))) {
+  // Domain hub affinity so table-of-contents entries for Functions/Queries/SQL rank cleanly above minor chapters.
+  if (urlPath.endsWith('/functions.html') && (queryTokens.has('json') || queryTokens.has('sql') || queryTokens.has('table'))) {
     score += 28;
+    tokenMatches++;
+  }
+  const pgQueryTopics = ['union', 'intersect', 'except', 'order', 'sort', 'limit', 'offset', 'select', 'join', 'group', 'having', 'distinct', 'queries', 'combining', 'subquery', 'cte', 'window'];
+  if (urlPath.endsWith('/queries.html') && pgQueryTopics.some((t) => queryTokens.has(t))) {
+    score += 52;
+    tokenMatches++;
+  }
+  const pgSqlTopics = ['select', 'union', 'order', 'insert', 'update', 'delete', 'create', 'index', 'sql'];
+  if ((urlPath.endsWith('/sql-commands.html') || urlPath.endsWith('/sql.html') || urlPath.endsWith('/sql-syntax.html'))
+    && pgSqlTopics.some((t) => queryTokens.has(t))) {
+    score += 12;
+    tokenMatches++;
+  }
+  const ddlTokens = ['create', 'alter', 'drop', 'grant', 'revoke', 'savepoint', 'transaction', 'ddl'];
+  if (
+    !ddlTokens.some((t) => queryTokens.has(t)) &&
+    /\/sql-(?:create|alter|drop|grant|revoke|comment|security|import|reassign|refresh|reset|set|show|start|end|abort|begin|commit|rollback|savepoint|release)/u.test(urlPath)
+  ) {
+    score -= 28;
   }
   if ((lowerUrl.endsWith('/release.html') || /\/release-\d+\.html$/u.test(lowerUrl)) && queryTokens.size > 0) {
     score += 8;
@@ -134,6 +212,18 @@ function scoreCandidate(
     /\/release-\d+-\d+\.html$/u.test(lowerUrl)
   ) {
     score -= 20;
+  }
+  const installTokens = ['install', 'installation', 'binaries', 'meson', 'make', 'compile', 'build', 'windows', 'source'];
+  const wantsInstall = installTokens.some((t) => queryTokens.has(t));
+  if (
+    !wantsInstall &&
+    (urlPath.includes('/install') ||
+      urlPath.includes('/bookindex') ||
+      urlPath.includes('/bug-reporting') ||
+      urlPath.includes('/history') ||
+      urlPath.endsWith('/source.html'))
+  ) {
+    score -= 22;
   }
   // Deprioritize obscure PostgreSQL internals/wire-protocol chapters unless explicitly queried.
   if (
@@ -154,13 +244,18 @@ function scoreCandidate(
     const trimmed = versionConstraint.trim().toLowerCase();
     const majorMatch = /^\d{1,2}$/u.exec(trimmed);
     const pgReleaseMatch = /\/docs\/release\/(\d+)\.(\d+)/u.exec(lowerUrl);
+    const pgDocsMatch = /\/docs\/(\d{1,2})\//u.exec(urlPath);
 
     if (majorMatch && pgReleaseMatch && pgReleaseMatch[1] !== trimmed) {
       // Penalize minor patch releases such as 10.16 or 14.16 when user asked for major version 16.
       score -= 35;
+    } else if (majorMatch && pgDocsMatch && pgDocsMatch[1] !== trimmed) {
+      score -= 40;
+    } else if (majorMatch && pgReleaseMatch && pgReleaseMatch[1] === trimmed) {
+      // Exact major release-notes path ranks positively when explicitly matching requested versionConstraint.
+      score += tokenMatches > 0 ? 38 : 20;
     } else if (tokenMatches > 0 && (
       lowerUrl.includes(`/docs/${trimmed}/`) ||
-      (pgReleaseMatch && pgReleaseMatch[1] === trimmed) ||
       hasBoundaryToken(haystack, trimmed)
     )) {
       score += 35;
@@ -352,6 +447,7 @@ function extractInertTextAndTitle(
   if (baseUrl && queryTokens.length > 0) {
     const tokenSet = new Set(queryTokens);
     const seenChild = new Set<string>();
+    const basePgVersion = /\/docs\/(\d{1,2})\//u.exec(baseUrl)?.[1];
     queryDom('a[href]').each((_i, el) => {
       const href = $(el).attr('href');
       if (!href) return;
@@ -363,6 +459,10 @@ function extractInertTextAndTitle(
       }
       const matched = matchApprovedPublisherUrl(resolved);
       if (!matched || matched.normalizedUrl === baseUrl || seenChild.has(matched.normalizedUrl)) return;
+      if (basePgVersion) {
+        const childPgVersion = /\/docs\/(\d{1,2})\//u.exec(matched.normalizedUrl)?.[1];
+        if (childPgVersion && childPgVersion !== basePgVersion) return;
+      }
       seenChild.add(matched.normalizedUrl);
       const linkText = $(el).text().replace(/\s+/g, ' ').trim() || matched.normalizedUrl;
       const score = scoreCandidate(matched.normalizedUrl, linkText, tokenSet, versionConstraint);
@@ -579,7 +679,7 @@ export async function searchPublisherIndex(
     }
   }
 
-  const all = [...seenUrls.values()];
+  const all = [...seenUrls.values()].filter((c) => !policy.excludeUrls?.has(c.normalizedUrl));
   const positive = all.filter((c) => c.score > 0);
   const filtered = positive.length > 0 ? positive : all;
 
@@ -621,7 +721,7 @@ async function readResearchSourceInternal(
     maxDecodedBytes: policy.maxDecodedBytes,
   });
 
-  const maxExcerptChars = Math.min(2_200, policy.maxExcerptChars ?? DEFAULT_EXCERPT_CHARS);
+  const maxExcerptChars = Math.min(4_000, policy.maxExcerptChars ?? DEFAULT_EXCERPT_CHARS);
   const queryTokens = policy.queryTokens ?? [];
 
   const extracted =
@@ -713,6 +813,43 @@ function interleaveCandidatesByPublisher<T extends ResearchCandidateRef>(candida
   return ordered;
 }
 
+export function selectBalancedCandidatesForQuestions(
+  candidates: readonly ResearchCandidateRef[],
+  subQuestions: readonly { questionId: string; question: string }[],
+  limit: number,
+  excludeUrls?: ReadonlySet<string>,
+): ResearchCandidateRef[] {
+  const eligible = candidates.filter((c) => !excludeUrls?.has(c.normalizedUrl));
+  if (eligible.length <= 1 || subQuestions.length <= 1) {
+    return eligible.slice(0, limit);
+  }
+  const perQuestionRanked = subQuestions.map((q) => {
+    const qTokens = new Set(tokenizeResearchTerms(q.question));
+    return [...eligible].sort((a, b) => {
+      const aScore = scoreCandidate(a.normalizedUrl, a.title, qTokens) + (a.score >= 100 ? 50 : 0);
+      const bScore = scoreCandidate(b.normalizedUrl, b.title, qTokens) + (b.score >= 100 ? 50 : 0);
+      if (bScore !== aScore) return bScore - aScore;
+      return b.score - a.score;
+    });
+  });
+  const selected: ResearchCandidateRef[] = [];
+  const seen = new Set<string>();
+  while (selected.length < limit) {
+    let added = false;
+    for (const ranked of perQuestionRanked) {
+      if (selected.length >= limit) break;
+      const next = ranked.find((c) => !seen.has(c.normalizedUrl));
+      if (next) {
+        seen.add(next.normalizedUrl);
+        selected.push(next);
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  return selected;
+}
+
 /**
  * Reads up to maxSourceGets candidates (plus at most 1 bounded hop of high-scoring child links within the same budget)
  * with max 2 concurrent GETs, cross-publisher diversity balancing, and content-hash deduplication.
@@ -726,13 +863,16 @@ export async function collectResearchEvidence(
   const maxGets = Math.min(RESEARCH_BOUNDS.maxSourceGets, readPolicy.maxSourceGets ?? RESEARCH_BOUNDS.maxSourceGets);
   const maxConcurrent = RESEARCH_BOUNDS.maxConcurrentReads;
   type QueuedCandidate = ResearchCandidateRef & { depth: number; orderBoost?: number };
-  const diversified = interleaveCandidatesByPublisher(candidates);
+  const filteredCandidates = readPolicy.excludeUrls
+    ? candidates.filter((c) => !readPolicy.excludeUrls!.has(c.normalizedUrl))
+    : candidates;
+  const diversified = interleaveCandidatesByPublisher(filteredCandidates);
   const pending: QueuedCandidate[] = diversified.map((c, idx) => ({
     ...c,
     depth: 0,
     orderBoost: diversified.length - idx + (c.score >= 100 ? 10_000 : 0),
   }));
-  const seenUrls = new Set(pending.map((c) => c.normalizedUrl));
+  const seenUrls = new Set([...(readPolicy.excludeUrls ?? []), ...pending.map((c) => c.normalizedUrl)]);
   const evidence: ResearchEvidenceV1[] = [];
   const seenHashes = new Set<string>();
   const failedUrls: string[] = [];
@@ -753,7 +893,7 @@ export async function collectResearchEvidence(
         // while never preempting explicit user-provided depth-0 seeds (score >= 100).
         if (candidate.depth === 0 && childCandidates.length > 0) {
           let added = false;
-          for (const child of childCandidates.slice(0, 4)) {
+          for (const child of childCandidates.slice(0, 6)) {
             if (!seenUrls.has(child.normalizedUrl)) {
               seenUrls.add(child.normalizedUrl);
               pending.push({ ...child, depth: 1 });

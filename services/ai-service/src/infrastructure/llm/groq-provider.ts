@@ -353,11 +353,16 @@ export class GroqProviderAdapter {
       const step = canonical.canonicalStep;
       const isVibi = profile.provider === 'vibi';
       const schemaInstruction = `Return a JSON object matching this JSON Schema:\n${json(step.jsonSchema)}`;
+      const compactAnalysis = canonical.kind === 'RESEARCH_ANALYZE_V2' && canonical.maxOutputTokens <= 2_000
+        ? '\nUse at most one claim per question. Keep each statement under 180 characters. Copy each locator once; use [] for empty lists. Use compact JSON without indentation.'
+        : canonical.kind === 'RESEARCH_ANALYZE_V2'
+          ? '\nCopy each locator once; use [] for empty lists. Use compact JSON without indentation.'
+          : '';
       const useStrict = step.strictSchema ?? !hasOptionalProperties(step.jsonSchema);
       body = {
         model: profile.model,
         messages: [
-          { role: 'system', content: isVibi ? `${step.systemPrompt}\n\n${schemaInstruction}` : step.systemPrompt },
+          { role: 'system', content: isVibi ? `${step.systemPrompt}${compactAnalysis}\n\n${schemaInstruction}` : step.systemPrompt },
           { role: 'user', content: step.userPayloadText },
         ],
         stream: false,
@@ -467,14 +472,22 @@ export class GroqProviderAdapter {
         let parsedJson: unknown;
         try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch { throw malformed('RESEARCH_PLAN_V2_JSON_INVALID'); }
         const plan = researchPlanV2Schema.safeParse(normalizeResearchPlanV2ProviderOutput(parsedJson));
-        if (!plan.success) throw malformed('RESEARCH_PLAN_V2_SCHEMA_INVALID');
+        if (!plan.success) {
+          const issueSummary = plan.error.issues.slice(0, 3)
+            .map((issue) => `${issue.path.join('.') || 'root'}:${issue.code}`).join(',');
+          throw malformed(`RESEARCH_PLAN_V2_SCHEMA_INVALID(${issueSummary})`);
+        }
         return withDetails({ result: { plan: plan.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_DECIDE') {
         let parsedJson: unknown;
         try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch { throw malformed('RESEARCH_DECIDE_JSON_INVALID'); }
         const decision = researchDecisionV1Schema.safeParse(normalizeResearchDecisionProviderOutput(parsedJson));
-        if (!decision.success) throw malformed('RESEARCH_DECIDE_SCHEMA_INVALID');
+        if (!decision.success) {
+          const issueSummary = decision.error.issues.slice(0, 3)
+            .map((issue) => `${issue.path.join('.') || 'root'}:${issue.code}`).join(',');
+          throw malformed(`RESEARCH_DECIDE_SCHEMA_INVALID(${issueSummary})`);
+        }
         return withDetails({ result: { decision: decision.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_ANALYZE_V2') {
@@ -491,7 +504,11 @@ export class GroqProviderAdapter {
         });
         const artifact = researchStepArtifactV2Schema.safeParse(isRecord(normalized)
           ? { ...normalized, provider: profile.provider } : normalized);
-        if (!artifact.success) throw malformed('RESEARCH_ANALYZE_V2_SCHEMA_INVALID');
+        if (!artifact.success) {
+          const issueSummary = artifact.error.issues.slice(0, 3)
+            .map((issue) => `${issue.path.join('.') || 'root'}:${issue.code}`).join(',');
+          throw malformed(`RESEARCH_ANALYZE_V2_SCHEMA_INVALID(${issueSummary})`);
+        }
         return withDetails({ result: { artifact: artifact.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_SYNTH' || prepared.kind === 'RESEARCH_SYNTH_V2') {
@@ -505,7 +522,11 @@ export class GroqProviderAdapter {
         const fallbackAsOf = isRecord(request.input) && typeof request.input.asOf === 'string'
           ? request.input.asOf : undefined;
         const synth = researchResultV1Schema.safeParse(normalizeResearchSynthesisProviderOutput(parsedJson, evidencePacket, fallbackAsOf));
-        if (!synth.success) throw malformed('RESEARCH_SYNTH_SCHEMA_INVALID');
+        if (!synth.success) {
+          const issueSummary = synth.error.issues.slice(0, 3)
+            .map((issue) => `${issue.path.join('.') || 'root'}:${issue.code}`).join(',');
+          throw malformed(`RESEARCH_SYNTH_SCHEMA_INVALID(${issueSummary})`);
+        }
         return withDetails({ result: { result: synth.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'TEXT') {

@@ -209,6 +209,7 @@ describe('WP5 Provider-Off End-to-End LangGraph Rehearsal (synthetic transport)'
 
   function configureStudyProcess(grant: object, allowPath: string, root: string, capturesDir: string) {
     vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true');
     vi.stubEnv('AI_PROCESS_ROLE', 'combined');
     vi.stubEnv('AI_PROVIDER_DISPATCH_ENABLED', 'false');
     vi.stubEnv('NEXEDU_DEV_LOOPBACK_ONLY', 'true');

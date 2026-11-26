@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { BoundedHttpError, fetchBounded, serviceBodyHash } from '@lms/nestjs-common';
 import { AI_REQUEST_MAX_BYTES } from '@lms/types';
-import type { ProviderProfile } from '../../agent-core/policies/ai-policy.js';
+import { geminiRoutingEnabled, type ProviderProfile } from '../../agent-core/policies/ai-policy.js';
 
 const GEMINI_API_ROOT = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -283,6 +283,9 @@ export class GeminiProviderTransport {
 
   assertReady(profile: ProviderProfile, body: string, phase: 'COUNT_TOKENS' | 'GENERATE', deadlineAt: number, signal?: AbortSignal):
     asserts profile is ProviderProfile & { model: string; apiKey: string } {
+    if (!geminiRoutingEnabled()) {
+      throw new GeminiProviderError(phase, undefined, undefined, 'PRECONDITION_FAILED', undefined, [], undefined, undefined, 'NOT_SENT');
+    }
     if (!profile.model || !profile.apiKey || Buffer.byteLength(body, 'utf8') > AI_REQUEST_MAX_BYTES) {
       throw new GeminiProviderError(phase, undefined, undefined, 'REQUEST_LIMIT_EXCEEDED', undefined, [], undefined, undefined, 'NOT_SENT');
     }

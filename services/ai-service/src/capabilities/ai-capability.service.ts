@@ -13,7 +13,7 @@ import { getCacheClient } from '@lms/cache';
 import { Prisma as PrismaRuntime } from '../generated/prisma/index.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
-import { AI_POLICY, GROQ_MODEL, HYDROGEN_MODEL, capabilityScope, deriveAgentRoutingRequirements, hydrogenRoutingEnabled, loadAgentRoutingQualification, loadGroqProfile,
+import { AI_POLICY, GROQ_MODEL, HYDROGEN_MODEL, capabilityScope, deriveAgentRoutingRequirements, geminiRoutingEnabled, hydrogenRoutingEnabled, loadAgentRoutingQualification, loadGroqProfile,
   loadVibiQualificationProfile, resolveAgentRouting, type GeminiModel, type GroqModel, type ProviderProfile,
   type VibiModel } from '../agent-core/policies/ai-policy.js';
 import { AiProviderInputError, AiProviderRegistry, readGeminiUsage, sanitizeCapabilityProfile,
@@ -27,6 +27,7 @@ import { QualificationCallBudget, QualificationCallLimitError, QUALIFICATION_CAL
 import { operatorSystemPromptForArm, type QualificationArm } from '../agent-core/tools/operator-provider-protocol.js';
 import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
 import { authorizeVibiQualificationCase, loadVibiQualificationGrant, type VibiQualificationGrant } from '../qualification/vibi-qualification.js';
+import { loadVibiResearchTaskAuthorization, type VibiResearchTaskAuthorization } from '../qualification/vibi-research-authorization.js';
 import { developmentSession, reconcileDevelopmentSession } from '../agent-core/policies/development-session.js';
 import { allowsDemoDispatch, browserLiveSession, recordBrowserLiveBinding, researchDemoGrant, withinDemoBudget,
   type ResearchDemoGrant } from '../qualification/browser-live-session.js';
@@ -99,7 +100,7 @@ export type GroqCapacityInspectionResult =
   | { ok: false; kind: 'UNAVAILABLE'; reason: 'COST_ANOMALY' | 'REDIS_UNAVAILABLE' | 'NOT_CONFIGURED' };
 
 export type EvaluatedCapabilityRoute = {
-  provider: 'gemini' | 'groq';
+  provider: 'gemini' | 'groq' | 'vibi';
   profile: ProviderProfile;
   capacityState: 'AVAILABLE' | 'WAIT_CAPACITY' | 'UNAVAILABLE';
   reason: string;
@@ -119,7 +120,7 @@ export type ResearchV2StepSubmissionResult =
   | {
       kind: 'SETTLED';
       view: AiRequestView;
-      provider: 'gemini' | 'groq';
+      provider: 'gemini' | 'groq' | 'vibi';
       model: string;
       tokenDetails?: { cachedTokens?: number; reasoningTokens?: number };
     }
@@ -184,7 +185,7 @@ type PersistedCapabilityOwner = { ownerId: string; requestId: string; revision: 
   decisionCount?: number; checkpoint?: unknown; input?: unknown; usageJournal?: unknown; acceptedAt?: Date; conversationCreatedAt?: Date;
   status?: string; kind?: string; currentOperationId?: string | null };
 type AttemptPhase = 'COUNT_TOKENS' | 'GENERATE';
-type ScopeLimit = { scopeKey: string; limit: bigint };
+type ScopeLimit = { scopeKey: string; limit: bigint | null };
 type BudgetReservation = { day: Date; amount: bigint; scopes: ScopeLimit[] };
 type CapacityState = 'AVAILABLE' | 'PROJECT_QUOTA_EXCEEDED' | 'PROJECT_PROVIDER_HOLD' | 'PROJECT_UNAVAILABLE' | 'GLOBAL_SPEND_SAFETY' | 'COMMON_UNAVAILABLE';
 type SafeStoredResult = {
@@ -454,7 +455,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     const routingStatus = this.registry.getAgentRoutingStatus();
-    if (!routingStatus.enabled && !hydrogenRoutingEnabled()) {
+    if (geminiRoutingEnabled() && !routingStatus.enabled && !hydrogenRoutingEnabled()) {
       console.warn('[AiCapabilityService] Agent routing uses legacy profiles', { code: routingStatus.reasonCode });
     }
     if (process.env.CACHE_REDIS_URL?.trim()) {
@@ -772,36 +773,40 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const groqProfile = this.groqServingProfile(capability);
-    if (groqProfile && groqProfile.configured && groqProfile.enabled && authorityActive) {
+    const completionProfiles = geminiRoutingEnabled() ? [this.groqServingProfile(capability)]
+      : rawCandidates.filter(profile => profile.provider === 'groq' || profile.provider === 'vibi');
+    for (const groqProfile of completionProfiles) {
+      if (!groqProfile?.configured || !groqProfile.enabled || !authorityActive
+        || groqProfile.provider !== 'groq' && groqProfile.provider !== 'vibi') continue;
+      const provider = groqProfile.provider;
       if (await this.quota.isAvailable().catch(() => false)) {
         const groqCap = await this.inspectGroqCapacity(
           this.prisma,
           groqProfile,
           this.groqAccountPool(groqProfile),
-          options?.groqReservedTokens ?? 1,
+          provider === 'groq' ? options?.groqReservedTokens ?? 1 : 1,
         ).catch(() => ({ ok: false as const, kind: 'UNAVAILABLE' as const, reason: 'REDIS_UNAVAILABLE' as const }));
         if (groqCap.ok) {
-          routes.push({ provider: 'groq', profile: groqProfile, capacityState: 'AVAILABLE', reason: 'READY' });
+          routes.push({ provider, profile: groqProfile, capacityState: 'AVAILABLE', reason: 'READY' });
         } else if (groqCap.kind === 'WAIT_CAPACITY') {
           routes.push({
-            provider: 'groq',
+            provider,
             profile: groqProfile,
             capacityState: 'WAIT_CAPACITY',
-            reason: `GROQ_${groqCap.dimension}`,
+            reason: `${provider.toUpperCase()}_${groqCap.dimension}`,
             retryAtMs: groqCap.retryAtMs,
             waitDimension: groqCap.dimension,
           });
         } else {
           routes.push({
-            provider: 'groq',
+            provider,
             profile: groqProfile,
             capacityState: 'UNAVAILABLE',
             reason: groqCap.kind === 'REQUEST_TOO_LARGE' ? 'REQUEST_TOO_LARGE' : groqCap.reason,
           });
         }
       } else {
-        routes.push({ provider: 'groq', profile: groqProfile, capacityState: 'UNAVAILABLE', reason: 'REDIS_UNAVAILABLE' });
+        routes.push({ provider, profile: groqProfile, capacityState: 'UNAVAILABLE', reason: 'REDIS_UNAVAILABLE' });
       }
     }
 
@@ -1151,7 +1156,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     await this.assertQualificationManifest(request, scope, forDispatch, persistedOwner, qualificationActorId);
     const devSession = developmentSession();
     if (devSession) {
-      if (devSession.definition.operational && request.purpose === 'career-intelligence') {
+      const courseMetadata = !geminiRoutingEnabled() && callerService === 'course-service'
+        && (request.purpose === 'creator-metadata' || request.purpose === 'creator-metadata-titles');
+      if (devSession.definition.operational && courseMetadata) {
+        if (provider !== 'default' || request.dataPolicy !== 'GENERAL' || request.resource?.kind !== 'COURSE'
+          || request.provenance.source !== 'COURSE_FACADE') throw new AiCapabilityError('FORBIDDEN');
+      } else if (devSession.definition.operational && request.purpose === 'career-intelligence') {
         if (provider !== 'default' || request.dataPolicy !== 'GENERAL' || request.resource?.kind !== 'CAREER_PROFILE'
           || !request.resource?.id || request.consent.accepted !== true || process.env.CAREER_AI_ENABLED !== 'true') {
           throw new AiCapabilityError('FORBIDDEN');
@@ -1231,7 +1241,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const runtimeManifest = this.qualificationRuntime?.manifest;
     const hydrogenOnly = hydrogenRoutingEnabled();
     const groqBackup = provider === 'backup';
-    const preferredModel = hydrogenOnly ? undefined : request.options.preferredModel;
+    const cutoverRoute = !geminiRoutingEnabled() && !study && !demo && !browser && !runtimeManifest
+      && !qualification && (!devSession || Boolean(devSession.definition.operational));
+    const preferredModel = hydrogenOnly || cutoverRoute ? undefined : request.options.preferredModel;
     if (preferredModel) {
       const allowedModels = AI_POLICY.geminiTaskChains[request.purpose] as readonly string[];
       if (!allowedModels.includes(preferredModel)) throw new AiCapabilityError('FORBIDDEN');
@@ -1307,7 +1319,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       }
       return scopedPool;
     };
-    let candidates = groqBackup
+    let candidates = cutoverRoute && provider === 'default'
+      ? this.registry.getCapabilityCandidates(request.purpose, true).filter(profile => profile.provider === 'groq')
+      : groqBackup
       ? [this.groqServingProfile(request.purpose)].filter((profile): profile is ProviderProfile => profile !== undefined)
       : filterPinned(this.registry.getCapabilityCandidates(request.purpose, true, routing));
     if (groqBackup) {
@@ -1339,7 +1353,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       try { startIndex = await this.quota.selectProjectIndex(routeProfile.routeVersion!, callerService, request.requestId, projectCount); }
       catch { throw new AiCapabilityError('UNAVAILABLE'); }
     }
-    if (routing && provider === 'default' && !hydrogenOnly) {
+    if (routing && provider === 'default' && !hydrogenOnly && !cutoverRoute) {
       candidates = filterPinned(this.registry.getCapabilityCandidates(request.purpose, true, { ...routing, projectStartIndex: startIndex }));
       startIndex = 0;
     }
@@ -1348,9 +1362,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       : await this.resolveCapabilityProfile(request.purpose, true, candidates, startIndex, authority);
     let capacityFailure: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED' | undefined;
     const linkedFailoverAllowed = provider === 'default' && forDispatch && !this.qualificationRuntime && !study && !demo && !browser
-      && (hydrogenOnly || request.purpose === 'career-intelligence');
-    const statelessBackup = linkedFailoverAllowed && request.dataPolicy === 'GENERAL' && initialProfile.backupModel
-      ? this.groqServingProfile(request.purpose) : undefined;
+      && (hydrogenOnly || cutoverRoute || request.purpose === 'career-intelligence');
+    const cutoverVibiBackup = cutoverRoute && request.dataPolicy === 'GENERAL'
+      && ['companion-text', 'operator-decision'].includes(request.purpose)
+      ? this.registry.getCapabilityCandidates(request.purpose, true).find((c) => c.provider === 'vibi' && c.enabled && c.configured)
+      : undefined;
+    const statelessBackup = linkedFailoverAllowed && request.dataPolicy === 'GENERAL'
+      ? (cutoverVibiBackup ?? (initialProfile.backupModel ? this.groqServingProfile(request.purpose) : undefined))
+      : undefined;
     let selectedProfile = resolution.profile;
     if (candidates.some((candidate) => candidate.enabled) && resolution.state !== 'AVAILABLE') {
       if (forDispatch) this.recordCapacityFailure(request.purpose, request.requestId, resolution);
@@ -1363,7 +1382,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         && await this.quota.isAvailable();
       if (localProviderFailure) {
         capacityFailure = resolution.state === 'PROJECT_QUOTA_EXCEEDED' ? 'DAILY_QUOTA_EXCEEDED' : 'PROVIDER_HOLD';
-      } else if (statelessBackup && this.canUseBackupAfterCapacity(resolution.state) && await this.quota.isAvailable()) {
+      } else if (statelessBackup && (this.canUseBackupAfterCapacity(resolution.state) || (cutoverRoute && resolution.state === 'PROJECT_UNAVAILABLE')) && await this.quota.isAvailable()) {
         selectedProfile = statelessBackup;
       } else {
         throw new AiCapabilityError(!hydrogenOnly && (resolution.state === 'PROJECT_QUOTA_EXCEEDED' || resolution.state === 'GLOBAL_SPEND_SAFETY')
@@ -1404,7 +1423,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         throw new AiCapabilityError('FORBIDDEN');
       }
     }
-    if (routing && provider === 'default' && !hydrogenOnly && (!profile.enabled || !profile.routingGroup || !profile.routingReason
+    if (routing && provider === 'default' && !hydrogenOnly && !cutoverRoute && (!profile.enabled || !profile.routingGroup || !profile.routingReason
       || profile.routingPolicyVersion !== routing.decision.policyVersion || profile.routingGroup !== routing.decision.group
       || !profile.quotaBucketId || !profile.qualificationVersion)) {
       throw new AiCapabilityError('UNAVAILABLE');
@@ -1421,7 +1440,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         ? { ...(arm !== undefined ? { qualificationArm: arm } : {}),
             ...(maxDecisionOutputTokens !== undefined ? { maxOutputTokens: maxDecisionOutputTokens } : {}) }
         : undefined;
-      try { prepared = profile.provider === 'groq'
+      try { prepared = profile.provider === 'groq' || profile.provider === 'vibi'
         ? this.groqAdapter.prepare(request, profile, qualificationOptions)
         : qualificationOptions ? this.registry.prepare(request, profile, qualificationOptions) : this.registry.prepare(request, profile); }
       catch (error) {
@@ -1445,7 +1464,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         this.transport.assertReady?.(profile, prepared.generationBody, 'GENERATE', prepareDeadline);
       } catch { throw new AiCapabilityError('UNAVAILABLE'); }
     }
-    const linkedFailover = linkedFailoverAllowed && profile.provider === 'gemini';
+    const linkedFailover = linkedFailoverAllowed && (profile.provider === 'gemini' || (cutoverRoute && profile.provider === 'groq' && Boolean(statelessBackup)));
     let failoverCandidates: ProviderProfile[] = [];
     if (linkedFailover && profile.enabled) {
       const ordered = this.orderTierFirstCandidates(candidates.filter((c) => c.enabled), startIndex);
@@ -1454,7 +1473,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         && (hydrogenOnly
           ? candidate.model === profile.model && candidate.freeTier !== false && candidate.projectId !== profile.projectId
           : candidate.profileVersion === profile.profileVersion && candidate.termsVersion === profile.termsVersion));
-      if (statelessBackup) failoverCandidates.push(statelessBackup);
+      if (statelessBackup && statelessBackup.provider !== profile.provider) failoverCandidates.push(statelessBackup);
     }
     return { request, payloadHash, authority, profile, ...(prepared ? { providerRequest: prepared } : {}), actorHash, demo, study,
       ...(capacityFailure ? { capacityFailure } : {}),
@@ -2020,7 +2039,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     capacityFailure?: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED', demo?: ResearchDemoGrant,
     study?: { grant: ResearchStudyGrant; grantHash: string; studyCase: ResearchStudyCase },
     linked?: { parentId: string; rootRequestId: string; allowUncertainBackup?: boolean },
-    vibiGrant?: VibiQualificationGrant): Promise<{ created: true; request: any } | { created: false; request: any }> {
+    vibiGrant?: VibiQualificationGrant, vibiResearch?: VibiResearchTaskAuthorization): Promise<{ created: true; request: any } | { created: false; request: any }> {
     try {
       const created = await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
@@ -2062,12 +2081,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           qualificationVersion: profile.qualificationVersion, bucketId: profile.quotaBucketId,
           bucketGeneration: bucket!.generation, skippedCandidates,
           ...(request.routingQualificationV1 ? { qualificationRunId: request.routingQualificationV1.runId } : {}) } : undefined;
-        const completionSnapshot = profile.provider === 'groq' || vibiGrant ? {
+        const completionSnapshot = profile.provider === 'groq' || profile.provider === 'vibi' ? {
           version: 1, provider: profile.provider, accountAlias: profile.accountAlias, model: profile.model,
           profileVersion: profile.profileVersion, termsVersion: profile.termsVersion,
           ...(callerService === GROQ_QUALIFICATION_CALLER ? { qualificationCampaignId: this.qualificationRuntime?.manifest.groqBenchmark?.campaignId } : {}),
           ...(vibiGrant ? { vibiQualificationGrantId: vibiGrant.definition.grantId, vibiQualificationGrantHash: serviceBodyHash(vibiGrant),
             routeVersion: profile.routeVersion } : {}),
+          ...(vibiResearch ? { vibiResearchGrantHash: vibiResearch.grantHash, routeVersion: profile.routeVersion } : {}),
         } : routeSnapshot;
         const baseSnapshot = operational?.operational
           ? { ...completionSnapshot, developmentAuthorizationId: operational.id } : completionSnapshot;
@@ -2383,7 +2403,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
     const vibi = profile.provider === 'vibi';
     const providerLabel = vibi ? 'VIBI' : 'GROQ';
-    const inputEstimate = vibi ? profile.maxInputTokens : prepared.inputEstimateTokens;
+    const vibiServing = vibi && profile.eligibilityState === 'ENABLED';
+    const inputEstimate = vibi && !vibiServing ? profile.maxInputTokens : prepared.inputEstimateTokens;
     const maxDecisionInput = this.qualificationRuntime?.manifest.maxDecisionInputTokens ?? this.qualificationBudget?.limits.maxDecisionInputTokens;
     if (!inputEstimate || inputEstimate > profile.maxInputTokens || inputEstimate > (maxDecisionInput ?? Number.MAX_SAFE_INTEGER)
       || prepared.maxOutputTokens > profile.maxOutputTokens || providerDeadlineAt <= this.now()) {
@@ -2436,12 +2457,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const costStatus = extracted.reportedCostStatus ?? (extracted.actualUsdMicros === undefined ? 'MISSING' : 'REPORTED');
       const cost = completionCost(profile, extracted.usage, budget.amount, extracted);
       const actual = cost.actual;
-      const costAnomaly = cost.anomaly;
+      const costAnomaly = vibiServing ? costStatus === 'MALFORMED' : cost.anomaly;
       costAnomalySeen = costAnomaly;
       if (costAnomaly) qualificationBudget?.markFreeProviderCostAnomaly();
-      const overEstimate = extracted.usage.inputTokens > inputEstimate || vibi && extracted.usage.outputTokens > prepared.maxOutputTokens;
+      const overEstimate = extracted.usage.inputTokens > (vibiServing ? profile.maxInputTokens : inputEstimate)
+        || vibi && extracted.usage.outputTokens > prepared.maxOutputTokens;
       await this.settleBudget(row, attempt, authority.generation, budget, actual,
-        { ...extracted, reportedCostStatus: costStatus }, generated.responseHash, generated.rateLimit, vibi && (cost.overrun || overEstimate));
+        { ...extracted, reportedCostStatus: costStatus }, generated.responseHash, generated.rateLimit,
+        vibi && (!vibiServing && cost.overrun || overEstimate));
       qualificationBudget?.settle(request, 'GENERATE', { ...extracted.usage, usdMicros: Number(actual) }, 'groq');
       if (costAnomaly) return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
       if (overEstimate) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
@@ -2469,12 +2492,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         const tokenDetails = providerError.tokenDetails;
         const cost = completionCost(profile, knownUsage, budget.amount, { ...providerError, tokenDetails });
         const actual = cost.actual;
-        const costAnomaly = cost.anomaly;
+        const costAnomaly = vibiServing ? costStatus === 'MALFORMED' : cost.anomaly;
         if (costAnomaly) qualificationBudget?.markFreeProviderCostAnomaly();
         const extracted = { result: {}, usage: knownUsage, responseHash: generated.responseHash,
           actualUsdMicros: actual, reportedCostStatus: costStatus, tokenDetails, providerRequestId: providerError.providerRequestId };
         await this.settleBudget(row, attempt, authority.generation, budget, actual, extracted, generated.responseHash, generated.rateLimit,
-          vibi && (cost.overrun || knownUsage.inputTokens > inputEstimate || knownUsage.outputTokens > prepared.maxOutputTokens));
+          vibi && (!vibiServing && cost.overrun || knownUsage.inputTokens > (vibiServing ? profile.maxInputTokens : inputEstimate)
+            || knownUsage.outputTokens > prepared.maxOutputTokens));
         qualificationBudget?.settle(request, 'GENERATE', { ...knownUsage, usdMicros: Number(actual) }, 'groq');
         return this.finishWithoutDispatch(row, 'FAILED', costAnomaly ? 'POLICY_DENIED' : errorReason(error));
       }
@@ -2665,7 +2689,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const alternate = { ...request, requestId };
       let nextPrepared: PreparedProviderRequest;
       try {
-        nextPrepared = candidate.provider === 'groq'
+        nextPrepared = candidate.provider === 'groq' || candidate.provider === 'vibi'
           ? this.groqAdapter.prepare(alternate, candidate)
           : this.registry.prepare(alternate, candidate);
       } catch {
@@ -2724,7 +2748,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
   private operationalCandidates(capability: AiCapability, candidates: ProviderProfile[]): ProviderProfile[] {
     const scope = developmentSession()?.definition.operational;
-    if (!scope) return candidates;
+    if (!scope || !geminiRoutingEnabled()) return candidates;
     if (hydrogenRoutingEnabled()) {
       const termsVersion = capability === 'companion-text' ? scope.companion.termsVersion
         : capability === 'operator-decision' ? scope.operator.termsVersion : undefined;
@@ -2767,8 +2791,17 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     profile: ProviderProfile,
     authoritySnapshot?: Authority | null,
   ): Promise<{ state: CapacityState; retryAtMs?: number; waitDimension?: string }> {
-    if (!profile.enabled || !profile.projectId || !profile.model || !profile.limits) return { state: 'PROJECT_UNAVAILABLE' };
+    if (!profile.enabled || !profile.projectId || !profile.model) return { state: 'PROJECT_UNAVAILABLE' };
     try {
+      if (profile.provider === 'groq' || profile.provider === 'vibi') {
+        if (!await this.quota.isAvailable()) return { state: 'COMMON_UNAVAILABLE' };
+        const capacity = await this.inspectGroqCapacity(this.prisma, profile, this.groqAccountPool(profile), 1);
+        if (capacity.ok) return { state: 'AVAILABLE' };
+        if (capacity.kind === 'WAIT_CAPACITY') return { state: capacity.dimension === 'COOLDOWN' ? 'PROJECT_PROVIDER_HOLD' : 'PROJECT_QUOTA_EXCEEDED',
+          retryAtMs: capacity.retryAtMs, waitDimension: capacity.dimension };
+        return { state: capacity.kind === 'UNAVAILABLE' && capacity.reason === 'COST_ANOMALY' ? 'GLOBAL_SPEND_SAFETY' : 'PROJECT_UNAVAILABLE' };
+      }
+      if (!profile.limits || !geminiRoutingEnabled()) return { state: 'PROJECT_UNAVAILABLE' };
       const nowMs = this.now();
       const pool = geminiQuotaPoolKey(profile.projectId, profile.quotaBucketId ?? profile.model);
       const window = geminiQuotaWindow(nowMs);
@@ -2912,9 +2945,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         select: { id: true, dispatchGeneration: true, capability: true, callerService: true, requestId: true, inputHash: true,
           ownerResourceRef: true, provider: true, deadlineAt: true, projectId: true, model: true, profileVersion: true, routingSnapshot: true },
       });
-      if (!request || request.dispatchGeneration !== generation) return false;
+      if (!request || request.dispatchGeneration !== generation || request.provider === 'gemini' && !geminiRoutingEnabled()) return false;
       let dispatchUntil = request.deadlineAt?.getTime() ?? Number.MAX_SAFE_INTEGER;
-      if (request.provider === 'vibi') {
+      if (request.provider === 'vibi' && request.callerService === VIBI_QUALIFICATION_CALLER) {
         if (process.env.AI_QUALIFICATION_MODE !== 'VIBI' || request.callerService !== VIBI_QUALIFICATION_CALLER
           || !capabilityRequest || groq?.profile.provider !== 'vibi' || process.env.AI_PROVIDER_DISPATCH_ENABLED === 'false') return false;
         let grant: VibiQualificationGrant;
@@ -2928,11 +2961,25 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         dispatchUntil = Math.min(dispatchUntil, grant.expiresAt);
       }
       const fencedTaskId = researchFence?.taskId;
+      const vibiServing = request.provider === 'vibi' && request.callerService !== VIBI_QUALIFICATION_CALLER;
+      const vibiResearch = vibiServing && request.capability === 'research-text';
+      const vibiGeneralFallback = vibiServing && ['companion-text', 'operator-decision'].includes(request.capability);
+      if (vibiServing && (geminiRoutingEnabled() || request.callerService !== 'ai-service'
+        || !capabilityRequest || capabilityRequest.dataPolicy !== 'GENERAL'
+        || groq?.profile.provider !== 'vibi' || process.env.AI_PROVIDER_DISPATCH_ENABLED === 'false'
+        || (!vibiResearch && !vibiGeneralFallback)
+        || (vibiResearch && !fencedTaskId))) return false;
       if (fencedTaskId) {
         await tx.$queryRaw`SELECT id FROM research_tasks WHERE id = ${fencedTaskId} FOR UPDATE`;
         const task = await tx.researchTask.findUnique({
           where: { id: fencedTaskId },
           select: {
+            id: true,
+            requestId: true,
+            input: true,
+            acceptedAt: true,
+            conversationId: true,
+            parentRequestId: true,
             status: true,
             writerGeneration: true,
             workflowEpoch: true,
@@ -2956,6 +3003,49 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           return false;
         }
         dispatchUntil = Math.min(dispatchUntil, task.leaseUntil.getTime(), task.deadlineAt.getTime());
+        const vibiAuthorization = vibiResearch && process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON
+          ? loadVibiResearchTaskAuthorization(task, process.env, nowMs)
+          : undefined;
+        if (vibiResearch) {
+          const snapshot = isRecord(request.routingSnapshot) ? request.routingSnapshot : undefined;
+          const profile = groq!.profile;
+          const input = capabilityRequest?.input;
+          if (!input) return false;
+          if (process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON) {
+            if (!vibiAuthorization || !snapshot || snapshot.vibiResearchGrantHash !== vibiAuthorization.grantHash
+              || snapshot.routeVersion !== profile.routeVersion || capabilityRequest?.consent.profileVersion !== profile.profileVersion
+              || capabilityRequest?.consent.termsVersion !== profile.termsVersion
+              || vibiAuthorization.profileVersion !== profile.profileVersion || vibiAuthorization.termsVersion !== profile.termsVersion
+              || vibiAuthorization.accountAlias !== profile.accountAlias || vibiAuthorization.model !== profile.model) return false;
+          } else if (capabilityRequest?.consent.profileVersion !== profile.profileVersion
+            || capabilityRequest?.consent.termsVersion !== profile.termsVersion) {
+            return false;
+          }
+          for (const field of [input.evidenceRefs, input.selectedExcerpts, input.evidencePacket]) {
+            if (field === undefined) continue;
+            const evidence = researchEvidenceV1Schema.array().safeParse(field);
+            if (!evidence.success || evidence.data.some(item =>
+              (vibiAuthorization && !vibiAuthorization.allowedPublisherKeys.includes(item.publisherKey))
+              || !isResearchEvidenceProviderExportable(item, nowMs))) return false;
+          }
+          if (vibiAuthorization) {
+            const grantScope = { request: { provider: 'vibi', routingSnapshot: {
+              path: ['vibiResearchGrantHash'], equals: vibiAuthorization.grantHash,
+            } } };
+            const usage = await tx.aiProviderAttempt.groupBy({
+              by: ['dispatchState'],
+              where: { ...grantScope, dispatchState: { in: ['RESERVED', 'DISPATCHING', 'SETTLED', 'UNKNOWN'] } },
+              _count: { _all: true },
+              _sum: { reservedUsdMicros: true, observedUsdMicros: true },
+            });
+            const committed = usage.reduce((total, group) => total
+              + ((group.dispatchState === 'SETTLED' ? group._sum.observedUsdMicros : group._sum.reservedUsdMicros) ?? 0n), 0n);
+            if (usage.some(group => group.dispatchState === 'UNKNOWN')
+              || usage.reduce((total, group) => total + group._count._all, 0) > vibiAuthorization.maxPhysicalCalls
+              || committed > BigInt(vibiAuthorization.maxUsdMicros)) return false;
+            dispatchUntil = Math.min(dispatchUntil, vibiAuthorization.expiresAt);
+          }
+        }
         if (researchFence) {
           if (task.workflowEpoch !== researchFence.workflowEpoch || task.leaseToken !== researchFence.leaseToken) {
             return false;
@@ -2971,7 +3061,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
               .includes(capabilityRequest.inputSchema);
             if (journal?.version === 2 && journal?.engine === 'LANGGRAPH_V2' && usesV2Schema) {
               await this.assertResearchV2DispatchBudget(tx, task, request, attempt, researchFence, capabilityRequest,
-                preparedMaxOutputTokens);
+                preparedMaxOutputTokens, vibiAuthorization);
+            } else if (vibiResearch) {
+              return false;
             } else if (journal?.engine === 'LANGGRAPH_V1' || researchFence.inferenceWorkflowEpoch !== undefined || usesLangGraphSchema) {
               await this.assertResearchDispatchBudget(tx, task, request, attempt, researchFence, capabilityRequest,
                 preparedMaxOutputTokens);
@@ -3055,7 +3147,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     pool: string,
     reservedTokens: number,
   ): Promise<GroqCapacityInspectionResult> {
-    if (!profile.limits) return { ok: false, kind: 'UNAVAILABLE', reason: 'NOT_CONFIGURED' };
+    const limits = profile.limits;
+    if (!limits && !(profile.provider === 'vibi' && profile.eligibilityState === 'ENABLED')) {
+      return { ok: false, kind: 'UNAVAILABLE', reason: 'NOT_CONFIGURED' };
+    }
     const now = this.now();
     const vibi = profile.provider === 'vibi';
     const poolScope = { quotaPool: pool, request: { provider: profile.provider }, phase: 'GENERATE' as const };
@@ -3066,8 +3161,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         { outcome: { contains: '|COST=MALFORMED' } }, { outcome: { endsWith: '|COST_ANOMALY=UNRECONCILED' } }],
     }, select: { id: true } });
     if (anomaly) return { ok: false, kind: 'UNAVAILABLE', reason: 'COST_ANOMALY' };
-    if (reservedTokens > profile.limits.tpm) {
-      return { ok: false, kind: 'REQUEST_TOO_LARGE', maxWindowTokens: profile.limits.tpm };
+    if (limits && reservedTokens > limits.tpm) {
+      return { ok: false, kind: 'REQUEST_TOO_LARGE', maxWindowTokens: limits.tpm };
     }
     const attempts = await tx.aiProviderAttempt.findMany({ where: { ...poolScope, ...chargeable,
       deadlineAt: { gt: new Date(now - 86_400_000) } },
@@ -3090,32 +3185,34 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (cooldownUntil > now) {
       return { ok: false, kind: 'WAIT_CAPACITY', dimension: 'COOLDOWN', retryAtMs: cooldownUntil };
     }
+    if (!limits) return { ok: true, remainingMinuteTokens: Infinity, remainingDayTokens: Infinity,
+      remainingMinuteRequests: Infinity, remainingDayRequests: Infinity };
     const minuteTokens = minute.reduce((sum, item) => sum + tokenCount(item), 0);
     const dayTokens = day.reduce((sum, item) => sum + tokenCount(item), 0);
-    if (minute.length >= profile.limits.rpm || minuteTokens + reservedTokens > profile.limits.tpm) {
+    if (minute.length >= limits.rpm || minuteTokens + reservedTokens > limits.tpm) {
       const oldestMinuteMs = minute.length > 0 ? Math.min(...minute.map(attemptTimeMs)) : now;
       return {
         ok: false,
         kind: 'WAIT_CAPACITY',
-        dimension: minute.length >= profile.limits.rpm ? 'RPM' : 'TPM',
+        dimension: minute.length >= limits.rpm ? 'RPM' : 'TPM',
         retryAtMs: Math.max(now + 1_000, oldestMinuteMs + 61_000),
       };
     }
-    if (day.length >= profile.limits.rpd || dayTokens + reservedTokens > tokensPerDay) {
+    if (day.length >= limits.rpd || dayTokens + reservedTokens > tokensPerDay) {
       const oldestDayMs = day.length > 0 ? Math.min(...day.map(attemptTimeMs)) : now;
       return {
         ok: false,
         kind: 'WAIT_CAPACITY',
-        dimension: day.length >= profile.limits.rpd ? 'RPD' : 'TPD',
+        dimension: day.length >= limits.rpd ? 'RPD' : 'TPD',
         retryAtMs: Math.max(now + 60_000, oldestDayMs + 86_400_000 + 1_000),
       };
     }
     return {
       ok: true,
-      remainingMinuteTokens: Math.max(0, profile.limits.tpm - minuteTokens),
-      remainingDayTokens: Math.max(0, 200_000 - dayTokens),
-      remainingMinuteRequests: Math.max(0, profile.limits.rpm - minute.length),
-      remainingDayRequests: Math.max(0, profile.limits.rpd - day.length),
+      remainingMinuteTokens: Math.max(0, limits.tpm - minuteTokens),
+      remainingDayTokens: Math.max(0, tokensPerDay - dayTokens),
+      remainingMinuteRequests: Math.max(0, limits.rpm - minute.length),
+      remainingDayRequests: Math.max(0, limits.rpd - day.length),
     };
   }
 
@@ -3134,7 +3231,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     scopes: readonly string[],
     signal: AbortSignal | undefined,
     researchFence: { taskId: string; workflowEpoch: number; leaseToken: number },
-    options?: { providerPin?: 'gemini' | 'groq'; interactiveReserveTokens?: number },
+    options?: { providerPin?: 'gemini' | 'groq' | 'vibi'; interactiveReserveTokens?: number },
   ): Promise<ResearchV2StepSubmissionResult> {
     if (this.qualificationRuntime?.mode === 'CHECK' || process.env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON !== undefined) {
       return { kind: 'FAILED', reason: 'FORBIDDEN' };
@@ -3171,11 +3268,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const latest = linked.at(-1)!;
       const latestView = this.toView(latest);
       if (latestView.status === 'SETTLED') {
+        if (latest.provider !== 'groq' && latest.provider !== 'vibi' && latest.provider !== 'gemini') {
+          return { kind: 'FAILED', reason: 'INTEGRITY_FAILURE' };
+        }
         const stored = parseStoredResult(latest.result);
         return {
           kind: 'SETTLED',
           view: { ...latestView, requestId: request.requestId },
-          provider: (latest.provider === 'groq' ? 'groq' : 'gemini'),
+          provider: latest.provider,
           model: latest.model ?? '',
           ...(stored.usage && (stored.usage.cachedTokens !== undefined || stored.usage.reasoningTokens !== undefined)
             ? {
@@ -3198,10 +3298,36 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       return { kind: 'FAILED', reason: 'UNAVAILABLE' };
     }
 
-    const evalResult = await this.evaluateCapabilityRoutes('research-text', { authoritySnapshot: authority });
     const nowMs = this.now();
+    const evalResult = await this.evaluateCapabilityRoutes('research-text', { authoritySnapshot: authority });
+    const hasVibiGrantEnv = Boolean(process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON);
+    const vibiTask = hasVibiGrantEnv && evalResult.routes.some(route => route.provider === 'vibi')
+      ? await this.prisma.researchTask.findUnique({ where: { id: researchFence.taskId },
+        select: { id: true, requestId: true, input: true, ownerId: true, sourcePolicyVersion: true,
+          acceptedAt: true, deadlineAt: true, usageJournal: true, status: true, conversationId: true, parentRequestId: true } }) : null;
+    const vibiAuth = vibiTask ? loadVibiResearchTaskAuthorization(vibiTask, process.env, nowMs) : undefined;
+    const vibiEvidenceExportable = (rawIn: unknown): boolean => {
+      if (!isRecord(rawIn)) return false;
+      for (const field of [rawIn.evidenceRefs, rawIn.selectedExcerpts, rawIn.evidencePacket]) {
+        if (field === undefined) continue;
+        const parsedEv = researchEvidenceV1Schema.array().safeParse(field);
+        if (!parsedEv.success || parsedEv.data.some((item) =>
+          (vibiAuth && !vibiAuth.allowedPublisherKeys.includes(item.publisherKey))
+          || !isResearchEvidenceProviderExportable(item, nowMs))) {
+          return false;
+        }
+      }
+      return true;
+    };
     const consentMatches = (profile: ProviderProfile): boolean => {
       if (profile.provider === 'gemini') {
+        return request.consent.accepted === true
+          && request.consent.profileVersion === profile.profileVersion
+          && request.consent.termsVersion === profile.termsVersion;
+      }
+      if (profile.provider === 'vibi') {
+        if (hasVibiGrantEnv && !vibiAuth) return false;
+        if (!vibiEvidenceExportable(request.input)) return false;
         return request.consent.accepted === true
           && request.consent.profileVersion === profile.profileVersion
           && request.consent.termsVersion === profile.termsVersion;
@@ -3221,7 +3347,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const eligibleRoutes = evalResult.routes.filter((route) => {
       if (options?.providerPin && route.provider !== options.providerPin) return false;
       if (!route.profile.enabled || !route.profile.configured) return false;
-      if (route.profile.freeTier !== true || route.profile.pricing.requestMicros > 0n) return false;
+      if (route.provider !== 'vibi' && (route.profile.freeTier !== true || route.profile.pricing.requestMicros > 0n)) return false;
       return consentMatches(route.profile);
     });
     if (eligibleRoutes.length === 0) {
@@ -3229,11 +3355,17 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
 
     const geminiRoutes = eligibleRoutes.filter((r) => r.provider === 'gemini');
+    const vibiRoutes = eligibleRoutes.filter((r) => r.provider === 'vibi');
     const groqRoutes = eligibleRoutes.filter((r) => r.provider === 'groq');
     const geminiAllDegradedOrWaiting = geminiRoutes.length > 0 && geminiRoutes.every((r) => r.capacityState !== 'AVAILABLE');
-    const orderedRoutes = geminiAllDegradedOrWaiting && groqRoutes.some((r) => r.capacityState === 'AVAILABLE')
-      ? [...groqRoutes, ...geminiRoutes]
-      : [...geminiRoutes, ...groqRoutes];
+    const vibiAllDegradedOrWaiting = vibiRoutes.length > 0 && vibiRoutes.every((r) => r.capacityState !== 'AVAILABLE');
+    const orderedRoutes = geminiRoutingEnabled()
+      ? (geminiAllDegradedOrWaiting && groqRoutes.some((r) => r.capacityState === 'AVAILABLE')
+          ? [...groqRoutes, ...geminiRoutes]
+          : eligibleRoutes)
+      : (vibiAllDegradedOrWaiting && groqRoutes.some((r) => r.capacityState === 'AVAILABLE')
+          ? [...groqRoutes, ...vibiRoutes]
+          : [...vibiRoutes, ...groqRoutes]);
 
     const preparedCandidates: Array<{
       route: EvaluatedCapabilityRoute;
@@ -3246,19 +3378,17 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     for (const route of orderedRoutes) {
       const profile = route.profile;
       try {
-        const prepared = profile.provider === 'groq'
+        const prepared = route.provider !== 'gemini'
           ? this.groqAdapter.prepare(request, profile)
           : this.registry.prepare(request, profile);
-        const maxWindowTokens = profile.provider === 'groq'
-          ? (profile.limits?.tpm ?? 8_000)
-          : Math.min(profile.maxInputTokens, profile.limits?.tpm ?? 250_000);
+        const maxWindowTokens = route.provider === 'groq' ? (profile.limits?.tpm ?? 8_000)
+          : route.provider === 'vibi' ? profile.maxInputTokens + prepared.maxOutputTokens
+            : Math.min(profile.maxInputTokens, profile.limits?.tpm ?? 250_000);
         maxEmptyWindowTokens = Math.max(maxEmptyWindowTokens, maxWindowTokens);
-        const estimatedWindowTokens = profile.provider === 'groq'
+        const estimatedWindowTokens = route.provider !== 'gemini'
           ? (prepared.inputEstimateTokens ?? 0) + prepared.maxOutputTokens
           : Math.ceil(Buffer.byteLength(prepared.generationBody, 'utf8') / 3);
-        const fitsEmptyWindow = profile.provider === 'groq'
-          ? estimatedWindowTokens <= maxWindowTokens
-          : estimatedWindowTokens <= maxWindowTokens && prepared.maxOutputTokens <= profile.maxOutputTokens;
+        const fitsEmptyWindow = estimatedWindowTokens <= maxWindowTokens && prepared.maxOutputTokens <= profile.maxOutputTokens;
         if (fitsEmptyWindow) {
           preparedCandidates.push({ route, prepared, estimatedWindowTokens, maxWindowTokens });
         }
@@ -3317,7 +3447,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       } else if (route.capacityState === 'WAIT_CAPACITY') {
         waitCandidates.push({
           retryAtMs: route.retryAtMs ?? (this.now() + 30_000),
-          dimension: route.waitDimension ? `GEMINI_${route.waitDimension}` : 'GEMINI_CAPACITY',
+          dimension: route.waitDimension ? `${route.provider.toUpperCase()}_${route.waitDimension}` : `${route.provider.toUpperCase()}_CAPACITY`,
         });
         continue;
       }
@@ -3340,6 +3470,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         undefined,
         undefined,
         parentRow ? { parentId: parentRow.id, rootRequestId: request.requestId, allowUncertainBackup: false } : undefined,
+        undefined,
+        route.provider === 'vibi' ? vibiAuth : undefined,
       );
       if (!created.created) {
         return { kind: 'BLOCKED_UNKNOWN', requestId: attemptRequestId, reason: 'DUPLICATE_DISPATCH_CONFLICT' };
@@ -3352,7 +3484,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         return {
           kind: 'SETTLED',
           view: { ...view, requestId: request.requestId },
-          provider: profile.provider as 'gemini' | 'groq',
+          provider: route.provider,
           model: profile.model ?? '',
           ...(stored.usage && (stored.usage.cachedTokens !== undefined || stored.usage.reasoningTokens !== undefined)
             ? {
@@ -3373,13 +3505,22 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       });
       const latestAttempt = attemptRows[0];
       if (latestAttempt?.outcome?.includes('TPM_REQUEST_TOO_LARGE') || view.reason === 'POLICY_DENIED' && latestAttempt?.outcome?.includes('413')) {
-        return { kind: 'REQUEST_TOO_LARGE', maxFitTokens: profile.limits?.tpm ?? 8_000, reason: 'TPM_REQUEST_TOO_LARGE' };
+        return { kind: 'REQUEST_TOO_LARGE', maxFitTokens: candidate.maxWindowTokens, reason: 'TPM_REQUEST_TOO_LARGE' };
       }
       const generateNotSent = !proj || proj.generateDispatchState === 'NOT_SENT';
       const definitive429 = proj?.providerFailure?.providerStatus === 429 && proj.dispatchCertainty !== 'UNKNOWN';
+      const definitiveTransient5xx =
+        proj?.providerFailure?.errorOrigin === 'PROVIDER' &&
+        proj.providerFailure.providerStatus !== undefined &&
+        proj.providerFailure.providerStatus >= 500 &&
+        proj.providerFailure.providerStatus < 600 &&
+        Boolean(latestAttempt?.outcome?.includes('TRANSIENT_SERVER_ERROR'));
       const definitiveSettledFailure =
         view.status === 'FAILED' && proj?.dispatchCertainty !== 'UNKNOWN' && view.reason === 'PROVIDER_RESPONSE_INVALID';
-      if (view.status === 'UNKNOWN' || proj?.dispatchCertainty === 'UNKNOWN' || (!generateNotSent && !definitive429 && !definitiveSettledFailure)) {
+      if (
+        (!definitiveTransient5xx && (view.status === 'UNKNOWN' || proj?.dispatchCertainty === 'UNKNOWN')) ||
+        (!generateNotSent && !definitive429 && !definitiveSettledFailure && !definitiveTransient5xx)
+      ) {
         return { kind: 'BLOCKED_UNKNOWN', requestId: attemptRequestId, reason: 'PROVIDER_OUTCOME_UNCERTAIN' };
       }
       const isProviderTransient = proj?.providerFailure?.errorOrigin === 'PROVIDER'
@@ -3388,7 +3529,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (definitive429 || view.reason === 'QUOTA_EXCEEDED' || (view.reason === 'UNAVAILABLE' && isProviderTransient)) {
         waitCandidates.push({
           retryAtMs: this.now() + (profile.provider === 'groq' ? 61_000 : 35_000),
-          dimension: profile.provider === 'groq' ? 'GROQ_RATE_LIMIT' : 'GEMINI_TRANSIENT',
+          dimension: profile.provider === 'groq' ? 'GROQ_RATE_LIMIT' : `${route.provider.toUpperCase()}_TRANSIENT`,
         });
         continue;
       }
@@ -3848,6 +3989,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     fence: { taskId: string; workflowEpoch: number; leaseToken: number },
     request: AiCapabilityRequest,
     preparedMaxOutputTokens?: number,
+    vibiAuthorization?: VibiResearchTaskAuthorization,
   ): Promise<void> {
     const parsedJournal = researchExecutionJournalV2Schema.safeParse(task.usageJournal);
     const linkedRequestId = (row: { requestId: string; routingSnapshot?: unknown }) => {
@@ -3875,7 +4017,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       || currentIntent.effectiveDeadlineAt !== requestRow.deadlineAt.toISOString()
       || currentIntent.resourceRevision !== request.resource?.revision
       || currentIntent.sourcePolicyVersion !== task.sourcePolicyVersion
-      || !['gemini', 'groq'].includes(requestRow.provider ?? '')
+      || !['gemini', 'groq', ...((vibiAuthorization || (!process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON && !geminiRoutingEnabled())) ? ['vibi'] : [])].includes(requestRow.provider ?? '')
       || (currentIntent.providerPin && currentIntent.providerPin !== requestRow.provider)
       || !preparedMaxOutputTokens || preparedMaxOutputTokens > RESEARCH_GRAPH_V2_BOUNDS.synthOutputTokens
       || (currentAttempt.phase !== 'COUNT_TOKENS' && currentAttempt.phase !== 'GENERATE')) {
@@ -3932,11 +4074,11 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       outputTokens += preparedMaxOutputTokens;
     }
 
-    if (physicalCalls > RESEARCH_GRAPH_V2_BOUNDS.maxPhysicalCalls
+    if (physicalCalls > Math.min(RESEARCH_GRAPH_V2_BOUNDS.maxPhysicalCalls, vibiAuthorization?.maxPhysicalCallsPerTask ?? Infinity)
       || countCalls > RESEARCH_GRAPH_V2_BOUNDS.maxCountCalls
       || generateCalls > RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls
-      || inputTokens > RESEARCH_GRAPH_V2_BOUNDS.maxInputTokens
-      || outputTokens > RESEARCH_GRAPH_V2_BOUNDS.maxOutputTokens) {
+      || inputTokens > Math.min(RESEARCH_GRAPH_V2_BOUNDS.maxInputTokens, vibiAuthorization?.maxInputTokensPerTask ?? Infinity)
+      || outputTokens > Math.min(RESEARCH_GRAPH_V2_BOUNDS.maxOutputTokens, vibiAuthorization?.maxOutputTokensPerTask ?? Infinity)) {
       throw new AiCapabilityError('UNAVAILABLE');
     }
   }
@@ -4040,6 +4182,11 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private scopeLimits(row: any, profile: ProviderProfile): ScopeLimit[] {
+    if (row.callerService === VIBI_QUALIFICATION_CALLER) {
+      const grantId = isRecord(row.routingSnapshot) ? row.routingSnapshot.vibiQualificationGrantId : undefined;
+      if (typeof grantId !== 'string') throw new AiCapabilityError('FORBIDDEN');
+      return [{ scopeKey: `qualification:vibi:${grantId}`, limit: profile.pricing.globalDailyUsdMicros }];
+    }
     const budgetVersion = profile.routingGroup ? AI_POLICY.operator.budget.pricingVersion : profile.pricing.version;
     const scopes: ScopeLimit[] = [
       { scopeKey: `global:${budgetVersion}`, limit: profile.pricing.globalDailyUsdMicros },
@@ -4053,7 +4200,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const ownerScope = resourceScope(row.ownerResourceRef, row.capability as AiCapability, profile.pricing.version, profile.pricing.actorDailyUsdMicros);
       if (ownerScope) scopes.push({ scopeKey: ownerScope.key, limit: ownerScope.limit });
     }
-    return scopes;
+    return profile.provider === 'vibi' && profile.eligibilityState === 'ENABLED'
+      ? scopes.map(scope => ({ ...scope, limit: null })) : scopes;
   }
 
   private async budgetActorHash(request: AiCapabilityRequest): Promise<string | undefined> {
@@ -4093,7 +4241,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       for (const scope of scopes) {
         const usage = await tx.aiProviderDailyUsage.upsert({ where: { scopeKey_day: { scopeKey: scope.scopeKey, day } },
           create: { id: randomUUID(), scopeKey: scope.scopeKey, day }, update: {} });
-        if (usage.actualUsdMicros + usage.reservedUsdMicros + amount > scope.limit) throw new BudgetLimitError();
+        if (scope.limit !== null && usage.actualUsdMicros + usage.reservedUsdMicros + amount > scope.limit) throw new BudgetLimitError();
       }
       for (const scope of scopes) await tx.aiProviderDailyUsage.update({ where: { scopeKey_day: { scopeKey: scope.scopeKey, day } },
         data: { reservedUsdMicros: { increment: amount } } });
@@ -4144,7 +4292,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     error: GroqProviderError, responseHash?: string): Promise<void> {
     const actualUsdMicros = error.reportedCostStatus === 'REPORTED' ? error.actualUsdMicros : undefined;
     const vibi = row.provider === 'vibi';
-    const overload = vibi && error.providerStatus === 503;
+    const overload = error.providerStatus === 503;
     await this.prisma.$transaction(async (tx) => {
       const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
       if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');

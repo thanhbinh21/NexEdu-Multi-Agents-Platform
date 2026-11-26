@@ -30,6 +30,7 @@ import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import {
   AI_POLICY,
   GROQ_MODEL,
+  geminiRoutingEnabled,
   isResearchBackupEnabled,
   isResearchGraphEnabled,
   isResearchV2Enabled,
@@ -38,6 +39,7 @@ import {
 } from '../agent-core/policies/ai-policy.js';
 import { developmentSession } from '../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../qualification/browser-live-session.js';
+import { loadVibiResearchTaskAuthorization } from '../qualification/vibi-research-authorization.js';
 import { AgentRuntimeError } from '../agent-core/agent-runtime.error.js';
 import { bindBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
 import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
@@ -281,23 +283,30 @@ export class ResearchTaskService {
         devSession.withinWindow() &&
         (!actorId || devSession.allows(actorId, undefined, 'COMPANION')));
     const runtimePolicy = loadAiPolicy(env, authorityActive);
+    const useV2 = isResearchV2Enabled(actorId, env);
+    const cutover = !geminiRoutingEnabled(env);
+    const cutoverCandidates = runtimePolicy.capabilityCandidates['research-text'] ?? [];
+    const primaryCutoverProfile = cutover
+      ? (cutoverCandidates.find((profile) => profile.enabled) ?? cutoverCandidates[0])
+      : undefined;
     const primaryProfileEnabled = Boolean(
-      runtimePolicy.capabilityCandidates['research-text']?.some((profile) => profile.enabled),
+      cutoverCandidates.some((profile) => profile.enabled),
     );
     const primaryAvailable = Boolean(
-      authorityActive && !researchDisabled && !browserActive && devAllowed && primaryProfileEnabled,
+      authorityActive && !researchDisabled && !browserActive && devAllowed
+        && (cutover ? primaryCutoverProfile?.enabled : primaryProfileEnabled),
     );
 
-    const backupEnabled = authorityActive && !researchDisabled && !browserActive && devAllowed
+    const backupEnabled = !cutover && authorityActive && !researchDisabled && !browserActive && devAllowed
       && (!devSession || Boolean(devSession.definition.operational)) && isResearchBackupEnabled(env);
-    const researchBaseProfile = runtimePolicy.capabilityCandidates['research-text']?.[0];
+    const researchBaseProfile = cutoverCandidates[0];
     const groqServingEnabled = authorityActive && !researchDisabled && !browserActive && devAllowed
       && Boolean(researchBaseProfile);
     const groqProfile = groqServingEnabled && researchBaseProfile
       ? loadGroqProfile(researchBaseProfile, GROQ_MODEL, authorityActive, 'SERVING', env)
       : null;
     const backupAvailable = Boolean(
-      backupEnabled &&
+      (backupEnabled || (cutover && primaryCutoverProfile?.provider === 'vibi')) &&
         groqProfile?.enabled &&
         groqProfile.configured &&
         groqProfile.routeVersion &&
@@ -322,7 +331,7 @@ export class ResearchTaskService {
     } else if (this.capabilityService) {
       try {
         const evalResult = await this.capabilityService.evaluateCapabilityRoutes('research-text');
-        const dedupedByProvider = new Map<'gemini' | 'groq', ResearchRouteCapabilityV2>();
+        const dedupedByProvider = new Map<'gemini' | 'groq' | 'vibi', ResearchRouteCapabilityV2>();
         for (const r of evalResult.routes) {
           const existing = dedupedByProvider.get(r.provider);
           const isBetter =
@@ -356,14 +365,12 @@ export class ResearchTaskService {
       }
     }
 
-    const useV2 = isResearchV2Enabled(actorId, env);
-
     return researchCapabilityViewV1Schema.parse({
       primary: {
         available: primaryAvailable,
-        profileVersion: AI_POLICY.research.profileVersion,
-        termsVersion: AI_POLICY.research.termsVersion,
-        disclosure: AI_POLICY.research.disclosure,
+        profileVersion: primaryCutoverProfile?.profileVersion ?? AI_POLICY.research.profileVersion,
+        termsVersion: primaryCutoverProfile?.termsVersion ?? AI_POLICY.research.termsVersion,
+        disclosure: primaryCutoverProfile?.disclosure ?? AI_POLICY.research.disclosure,
       },
       backup: backupAvailable
         ? {
@@ -484,6 +491,16 @@ export class ResearchTaskService {
 
       const useV2 = isResearchV2Enabled(ownerId);
       const deadlineAt = new Date(now.getTime() + (useV2 ? RESEARCH_GRAPH_V2_BOUNDS.hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs));
+      if (!geminiRoutingEnabled()) {
+        const routes = loadAiPolicy(process.env, true).capabilityCandidates['research-text'];
+        const primary = routes.find(profile => profile.enabled && profile.profileVersion === input.consent.profileVersion
+          && profile.termsVersion === input.consent.termsVersion);
+        if (!primary) throw new AgentRuntimeError('CONSENT_STALE', 409);
+        if (primary.provider === 'vibi' && (!useV2 || (process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON && !loadVibiResearchTaskAuthorization({
+          id: input.requestId, requestId: input.requestId, ownerId, input, sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+          acceptedAt: now, deadlineAt, conversationId, parentRequestId, status: 'QUEUED',
+        }, process.env, now.getTime())))) throw new AgentRuntimeError('FORBIDDEN', 403);
+      }
       const workingExpiresAt = new Date(now.getTime() + RESEARCH_BOUNDS.payloadRetentionDays * 86_400_000);
       const metadataExpiresAt = new Date(now.getTime() + RESEARCH_BOUNDS.metadataRetentionDays * 86_400_000);
 

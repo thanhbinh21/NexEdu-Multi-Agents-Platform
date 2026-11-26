@@ -16,6 +16,20 @@ Scope: current service source consumers, shared package consumers and seven serv
 
 Total template declarations: **193 -> 177**. Sum of owner-specific unique names: **180 -> 177** (a shared name in two owners counts twice). These are declarations, not OS environment sizes or an exhaustive count of all runtime options. AI local development .env: **27 -> 27** active unique declarations, unchanged.
 
+### AI Service Development cutover — 2026-11-26
+
+In this cutover, the local AI Service file went from **47 to 39** unique keys. The template went from **50 to 46** active declarations. These counts are against the immediate pre-cutover files.
+
+| Category | Current configuration |
+| --- | --- |
+| Secrets and identity | Keep `DATABASE_URL_AI`, `DIRECT_URL_AI`, `CACHE_REDIS_URL`, internal-service and signed service-auth credentials, both Gemini key bindings, the Groq key and the existing `VIBI_API_KEY`. Optional transcription and Cloudflare bindings stay with AI Service. |
+| Deployment and provider settings | Keep `NODE_ENV`, `PORT`, Kafka options, `VIBI_BASE_URL`, `VIBI_MODEL`, Gemini project JSON, Gemini/Hydrogen switches and Groq organization and account attestations. Override service URLs for a different topology. |
+| Stable defaults moved out of the local file | `AUTH_SERVICE_URL`, `COURSE_SERVICE_URL`, `LEARNING_SERVICE_URL` default locally to ports 3001, 3002 and 3006. Companion provider selector and the Groq qualified model default to the existing code paths. Research V2 defaults on for the existing Development actor allowlist. |
+| Feature and policy controls | Keep `NEXEDU_RESEARCH_GRAPH_ACTORS`, provider dispatch and research kill switches, Companion/Operator and Career gates, exact policy approvals, inference fallback, Owner Apply and service-owned authorization. Explicit Research Graph/V2 controls override the defaults. |
+| Legacy and transient | Removed unused `NEXEDU_RESEARCH_BACKUP_ENABLED`. One-shot `NEXEDU_VIBI_PROFILE_JSON`, `NEXEDU_VIBI_QUALIFICATION_JSON` and `NEXEDU_VIBI_RESEARCH_GRANT_JSON` belong to the qualification process environment. |
+
+The regular Vibi configuration is `VIBI_API_KEY`, `VIBI_BASE_URL=https://vibi.top/v1` and `VIBI_MODEL=deepseek-v4-flash`. Unqualified models and unapproved credential destinations fail closed. [AI Service template](../../services/ai-service/.env.example)
+
 New ENV-to-code moves: **0**. Inspection found AI stable defaults already centralized in `services/ai-service/src/agent-core/policies/ai-policy.ts`: model choices, capability/profile/terms/approval version definitions, routing strategy, quota ceilings, token/time/retention bounds, budget and context/practice/image defaults. Reuse these; do not repeat the accepted migration or remove validators for retired policy overrides. Learning retains owner admission policy under `modules/agent-owner`; its legacy provider implementations are not wired back into runtime.
 
 No authentication split: `SERVICE_AUTH_KEYS` / `SERVICE_CLIENT_AUTH_KEYS` bind secrets to key IDs, issuers, audiences, scopes and purposes. `SERVICE_AUTH_AUDIENCE`, `SERVICE_INTENT_*` and `INTERNAL_SERVICE_CALLER*` constrain shared guards. Keeping existing formats avoids an extra join/rotation format and preserves trust contracts. SECRET classification includes mixed secret/metadata JSON and credential-bearing connection strings.

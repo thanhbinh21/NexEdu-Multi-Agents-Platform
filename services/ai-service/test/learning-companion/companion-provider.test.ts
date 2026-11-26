@@ -625,7 +625,8 @@ describe('Companion Gemini tool routing', () => {
   it('cleans a model answer that ends with leaked tool-argument structure', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
+      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+        maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'answer_learning', args: { groundingStatus: 'GENERAL',
           blocks: [{ text: 'Here is the answer. "}],groundingStatus:', evidence: 'GENERAL', citationRefs: [] }] } },

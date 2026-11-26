@@ -42,7 +42,7 @@ export const AI_POLICY = {
   },
   geminiFunctionTimeoutMs: 90_000,
   generation: { timeoutMs: 30_000, careerTimeoutMs: 35_000, maxPromptBytes: 24_000, maxSchemaBytes: 16_000,
-    maxOutputTokens: 2_000, maxCountResponseBytes: 16_000 },
+    maxOutputTokens: 2_000, careerMaxOutputTokens: 4_000, maxCountResponseBytes: 16_000 },
   operator: {
     version: 'part2-development-fixture-v1', manifestVersion: 'part2-public-skills-v2', profileVersion: 'part2-gemini-free-v1',
     termsVersion: 'gemini-terms-v1', approvalVersion: 'operator-gemini-development-v1',
@@ -73,10 +73,10 @@ export const AI_POLICY = {
     profileVersion: 'research-gemini-free-v1',
     termsVersion: 'research-free-20261122-v1',
     backupEnabled: false,
-    maxInputTokens: 24_000,
-    maxOutputTokens: 6_000,
-    timeoutMs: 60_000,
-    disclosure: 'Mục tiêu nghiên cứu và nguồn công khai đã được phê duyệt sẽ được gửi tới Google Gemini Free theo giới hạn hiện hành.',
+    maxInputTokens: 96_000,
+    maxOutputTokens: 12_000,
+    timeoutMs: 90_000,
+    disclosure: 'Mục tiêu nghiên cứu và nguồn công khai đã được phê duyệt sẽ được gửi tới đối tác AI được ủy quyền theo giới hạn hiện hành.',
   },
 } as const;
 
@@ -194,6 +194,41 @@ export const GROQ_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/complet
 export const VIBI_COMPLETIONS_URL = 'https://vibi.top/v1/chat/completions';
 export const VIBI_MODELS = ['deepseek-v4-flash', 'qwen3.8-flash'] as const;
 export type VibiModel = typeof VIBI_MODELS[number];
+export const VIBI_DEEPSEEK_MODEL = VIBI_MODELS[0];
+
+export function geminiRoutingEnabled(env: Env = process.env): boolean {
+  return (env.NEXEDU_GEMINI_ENABLED === undefined || env.NEXEDU_GEMINI_ENABLED === 'true');
+}
+
+export function loadVibiServingProfile(base: ProviderProfile, authorityActive: boolean,
+  env: Env = process.env): ProviderProfile | undefined {
+  const key = env.VIBI_API_KEY?.trim();
+  const model = env.VIBI_MODEL?.trim() || VIBI_DEEPSEEK_MODEL;
+  const baseUrl = (env.VIBI_BASE_URL?.trim() || 'https://vibi.top/v1').replace(/\/$/u, '');
+  const eligibleCapability = base.capability === 'research-text'
+    || base.capability === 'companion-text'
+    || base.capability === 'operator-decision';
+  if (env.NODE_ENV !== 'development' || env.AI_QUALIFICATION_MODE || env.AI_PROVIDER_DISPATCH_ENABLED === 'false'
+    || !key || model !== VIBI_DEEPSEEK_MODEL || `${baseUrl}/chat/completions` !== VIBI_COMPLETIONS_URL
+    || !eligibleCapability || !base.configured) return undefined;
+  const accountAlias = 'nexedu-dev-vibi';
+  const termsVersion = 'vibi-synthetic-public-v1';
+  const routeVersion = createHash('sha256').update(JSON.stringify([accountAlias, baseUrl, model, termsVersion,
+    createHash('sha256').update(key).digest('hex')])).digest('hex');
+  return {
+    ...base, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, accountAlias, projectId: accountAlias, model,
+    apiKey: key, enabled: authorityActive, routeVersion, freeTier: false, limits: null,
+    profileVersion: `vibi-deepseek-v1@${routeVersion.slice(0, 32)}`, termsVersion, eligibilityState: 'ENABLED',
+    timeoutMs: base.capability === 'research-text' ? AI_POLICY.research.timeoutMs : 30_000,
+    maxPromptBytes: base.capability === 'research-text' ? 256_000 : base.maxPromptBytes,
+    maxInputTokens: base.capability === 'research-text' ? AI_POLICY.research.maxInputTokens : base.maxInputTokens,
+    maxOutputTokens: base.capability === 'research-text' ? AI_POLICY.research.maxOutputTokens : base.maxOutputTokens,
+    pricing: { version: 'vibi-credit-v1', requestMicros: 0n,
+      inputMicrosPerMillion: 1_125_000n, outputMicrosPerMillion: 2_025_000n, cachedInputMicrosPerMillion: 22_500n,
+      actorDailyUsdMicros: 0n, projectDailyUsdMicros: 0n, globalDailyUsdMicros: 0n },
+    disclosure: 'Mục tiêu nghiên cứu và nguồn công khai đã được phê duyệt sẽ được gửi tới đối tác AI được ủy quyền để xử lý.',
+  };
+}
 
 const vibiModelConfig = z.object({
   contextTokens: z.number().int().positive().max(2_000_000),
@@ -223,7 +258,7 @@ export function loadVibiQualificationProfile(base: ProviderProfile, model: VibiM
   const key = env.VIBI_API_KEY?.trim();
   if (env.NODE_ENV !== 'development' || env.AI_QUALIFICATION_MODE !== 'VIBI'
     || env.AI_PROVIDER_DISPATCH_ENABLED === 'false' || !key || !base.maxOutputTokens || base.capability === 'draft-assistance'
-    || !VIBI_MODELS.includes(model)) return undefined;
+    || model !== VIBI_DEEPSEEK_MODEL) return undefined;
   let raw: unknown;
   try { raw = JSON.parse(env.NEXEDU_VIBI_PROFILE_JSON ?? ''); } catch { return undefined; }
   const parsed = vibiProfileConfig.safeParse(raw);
@@ -253,7 +288,7 @@ export function loadVibiQualificationProfile(base: ProviderProfile, model: VibiM
 }
 
 export function hydrogenRoutingEnabled(env: Env = process.env): boolean {
-  return env.NODE_ENV === 'development' && env.NEXEDU_AI_HYDROGEN_ROUTING === 'true';
+  return geminiRoutingEnabled(env) && env.NODE_ENV === 'development' && env.NEXEDU_AI_HYDROGEN_ROUTING === 'true';
 }
 
 export function loadGroqProfile(base: ProviderProfile, model: string | undefined, authorityActive: boolean,
@@ -264,8 +299,8 @@ export function loadGroqProfile(base: ProviderProfile, model: string | undefined
     || env.NEXEDU_GROQ_FREE_TIER_VERIFIED !== 'true' || model !== GROQ_MODEL
     || env.AI_PROVIDER_DISPATCH_ENABLED === 'false') return undefined;
   const serving = mode === 'SERVING';
-  if (serving && (!hydrogenRoutingEnabled(env) || env.NEXEDU_GROQ_ZDR_VERIFIED !== 'true'
-    || model !== env.NEXEDU_GROQ_QUALIFIED_MODEL || base.capability === 'draft-assistance' || !base.configured
+  if (serving && (geminiRoutingEnabled(env) && !hydrogenRoutingEnabled(env) || env.NEXEDU_GROQ_ZDR_VERIFIED !== 'true'
+    || model !== (env.NEXEDU_GROQ_QUALIFIED_MODEL ?? GROQ_MODEL) || base.capability === 'draft-assistance' || !base.configured
     || base.capability === 'research-text' && env.NEXEDU_GROQ_RESEARCH_QUALIFIED !== 'true')) return undefined;
   const keyFingerprint = createHash('sha256').update(key).digest('hex');
   const routeVersion = createHash('sha256').update(JSON.stringify([mode, accountAlias, model, keyFingerprint])).digest('hex');
@@ -274,13 +309,16 @@ export function loadGroqProfile(base: ProviderProfile, model: string | undefined
     apiKey: key, configured: true, enabled: authorityActive, routeVersion, freeTier: true,
     profileVersion: `groq-free-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'groq-zdr-general-v1',
     eligibilityState: serving ? 'ENABLED' : 'QUALIFICATION_ONLY', limits: { rpm: 30, tpm: 8_000, rpd: 1_000 },
-    timeoutMs: base.capability === 'research-text' ? 20_000 : 12_000,
+    timeoutMs: geminiRoutingEnabled(env) ? (base.capability === 'research-text' ? 20_000 : 12_000)
+      : (base.capability === 'research-text' ? 35_000 : 25_000),
     maxInputTokens: serving ? Math.min(base.maxInputTokens, 8_000) : 2_000,
     maxOutputTokens: serving ? base.maxOutputTokens : Math.min(base.maxOutputTokens, 1_000),
     thinkingLevel: undefined,
     pricing: { version: 'groq-free-v1', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n, requestMicros: 0n,
       actorDailyUsdMicros: 0n, projectDailyUsdMicros: 0n, globalDailyUsdMicros: 0n },
-    disclosure: 'Khi nhà cung cấp chính tạm thời quá tải, nội dung đủ điều kiện có thể được gửi tới Groq để xử lý với chế độ không lưu dữ liệu.',
+    disclosure: geminiRoutingEnabled(env)
+      ? 'Khi nhà cung cấp chính tạm thời quá tải, nội dung đủ điều kiện có thể được gửi tới Groq để xử lý với chế độ không lưu dữ liệu.'
+      : 'Nội dung bạn đã rà soát được gửi tới Groq để xử lý với chế độ không lưu dữ liệu.',
   };
 }
 
@@ -495,7 +533,7 @@ function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | un
   const routeVersion = configured ? routing ? route!.routingFingerprint : route!.fingerprint : null;
   const operatorApproved = operatorPolicy.providerEnabled;
   const companionApproved = env.NODE_ENV === 'development' && env.NEXEDU_COMPANION_ENABLED === 'true'
-    && env.NEXEDU_COMPANION_PROVIDER?.trim().toLowerCase() === 'gemini'
+    && (env.NEXEDU_COMPANION_PROVIDER?.trim().toLowerCase() ?? 'gemini') === 'gemini'
     && env.NEXEDU_COMPANION_APPROVED_POLICY === AI_POLICY.companion.approvalVersion
     && env.NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED === 'true';
   const researchApproved = env.NODE_ENV === 'development' && env.NEXEDU_RESEARCH_ENABLED !== 'false';
@@ -537,7 +575,8 @@ function makeProfile(capability: AiCapability, env: Env, route: GeminiRoute | un
         : capability === 'research-text' ? AI_POLICY.research.maxInputTokens : 8_000,
     maxOutputTokens: capability === 'companion-text' ? COMPANION_BOUNDS.answerTokens
       : capability === 'operator-decision' ? operatorPolicy.provider.maxOutputTokens
-        : capability === 'research-text' ? AI_POLICY.research.maxOutputTokens : AI_POLICY.generation.maxOutputTokens,
+        : capability === 'research-text' ? AI_POLICY.research.maxOutputTokens
+          : capability === 'career-intelligence' ? AI_POLICY.generation.careerMaxOutputTokens : AI_POLICY.generation.maxOutputTokens,
     limits,
     ...(routing ? { routingGroup: routing.group, routingReason: routing.reason, routingPolicyVersion: AGENT_ROUTING_POLICY_VERSION,
       routingProfileVersion: group!.profileVersion, approvalVersion: group!.approvalVersion, agentCapability: routing.agentCapability,
@@ -566,11 +605,12 @@ function routeStrategyProfileVersion(route: GeminiRoute | undefined): string {
 }
 
 export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
+  const geminiEnabled = geminiRoutingEnabled(env);
   const hydrogenOnly = hydrogenRoutingEnabled(env);
   const providerDispatchEnabled = env.AI_PROVIDER_DISPATCH_ENABLED === 'true'
     || (env.AI_PROVIDER_DISPATCH_ENABLED === undefined && env.NODE_ENV === 'development');
-  const agentRoutingEnabled = !hydrogenOnly && env.NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED === 'true';
-  const route = loadGeminiRoute(env);
+  const agentRoutingEnabled = geminiEnabled && !hydrogenOnly && env.NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED === 'true';
+  const route = geminiEnabled ? loadGeminiRoute(env) : undefined;
   const allowedActors = (value: string | undefined) => value?.trim().split(',').map((item) => item.trim()).filter(Boolean) ?? [];
   const operatorApprovals: readonly string[] = [AI_POLICY.operator.approvalVersion, AI_POLICY.operator.publicGoalCatalog.approvalVersion];
   const invalidEnv = invalidAiEnvironmentKeys(env);
@@ -579,7 +619,7 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
     && env.NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED === 'true'
     && !invalidEnv.some((key) => key.startsWith('NEXEDU_OPERATOR_'));
   const companionMode = env.NEXEDU_COMPANION_ENABLED === 'true' && env.NODE_ENV === 'development'
-    && env.NEXEDU_COMPANION_PROVIDER?.trim().toLowerCase() === 'gemini'
+    && (env.NEXEDU_COMPANION_PROVIDER?.trim().toLowerCase() ?? 'gemini') === 'gemini'
     && env.NEXEDU_COMPANION_APPROVED_POLICY === AI_POLICY.companion.approvalVersion
     && env.NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED === 'true'
     && !invalidEnv.some((key) => key.startsWith('NEXEDU_COMPANION_') || key === 'COMPANION_APPROVED_SOURCE_USE_BASES') ? 'GEMINI' : 'OFF';
@@ -606,15 +646,15 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
     operatorProfileVersion = `${agentRoutingEnabled ? AI_POLICY.agentRouting.profileVersion : operatorProviderMeta.profileVersion}`
       + `@${createHash('sha256').update(JSON.stringify(bindingPayload)).digest('hex').slice(0, 32)}`;
   }
-  const operatorPolicy = { ...AI_POLICY.operator, enabled: operatorEnabled,
+  let operatorPolicy = { ...AI_POLICY.operator, enabled: operatorEnabled,
     allowApply: operatorEnabled && env.NEXEDU_OPERATOR_ALLOW_APPLY === 'true',
     allowedActors: allowedActors(env.NEXEDU_OPERATOR_ALLOWED_ACTORS),
     providerEnabled: operatorProviderEnabled,
     profileVersion: operatorProfileVersion,
     fixtureTextHashes: undefined as readonly string[] | undefined,
     evaluationProfile: undefined as { mode: 'DETERMINISTIC' | 'AI_WORKFLOW'; batchId: string; batchStartDay: Date; profileVersion: string; allowedActors: readonly string[] } | undefined,
-    provider: { id: operatorProviderEnabled ? 'gemini' as const : 'disabled' as const, ...AI_POLICY.operator.provider,
-      model: operatorProviderMeta.model, profileVersion: operatorProfileVersion, termsVersion: operatorProviderMeta.termsVersion,
+    provider: { id: (operatorProviderEnabled ? 'gemini' : 'disabled') as 'gemini' | 'groq' | 'disabled', ...AI_POLICY.operator.provider,
+      model: operatorProviderMeta.model as string, profileVersion: operatorProfileVersion, termsVersion: operatorProviderMeta.termsVersion as string,
       disclosure: operatorProviderMeta.disclosure, apiKey: '' } };
   const companionProviderEnabled = providerDispatchEnabled && companionMode === 'GEMINI' && Boolean(route?.projects.length
     && env.CACHE_REDIS_URL?.trim() && authorityActive);
@@ -624,6 +664,28 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
     (hydrogenOnly ? [HYDROGEN_MODEL] : AI_POLICY.geminiTaskChains[capability] as readonly GeminiModel[]).flatMap((model) =>
       projectsFor(route).map(project => statelessFallbackProfile(makeProfile(capability, env, route,
         authorityActive && providerDispatchEnabled, operatorPolicy, project, undefined, model), env)))])) as Record<AiCapability, ProviderProfile[]>;
+  if (!geminiEnabled && providerDispatchEnabled && env.NODE_ENV === 'development' && env.CACHE_REDIS_URL?.trim()) {
+    for (const capability of capabilities) {
+      if (capability === 'draft-assistance'
+        || capability === 'operator-decision' && !operatorEnabled
+        || capability === 'companion-text' && companionMode === 'OFF'
+        || capability === 'career-intelligence' && env.CAREER_AI_ENABLED !== 'true'
+        || capability === 'research-text' && env.NEXEDU_RESEARCH_ENABLED === 'false') continue;
+      const base = { ...capabilityCandidates[capability][0]!, configured: true, agentRoutingEnabled: false };
+      const groq = loadGroqProfile(base, GROQ_MODEL, authorityActive, 'SERVING', env);
+      const vibi = loadVibiServingProfile(base, authorityActive, env);
+      capabilityCandidates[capability] = (capability === 'research-text' ? [vibi, groq] : [groq, vibi])
+        .filter((profile): profile is ProviderProfile => Boolean(profile));
+      if (!capabilityCandidates[capability].length) capabilityCandidates[capability] = [{ ...base, configured: false }];
+      if (capability === 'operator-decision' && groq) {
+        operatorPolicy = { ...operatorPolicy, providerEnabled: true, profileVersion: groq.profileVersion,
+          provider: { ...operatorPolicy.provider, id: 'groq', model: GROQ_MODEL, profileVersion: groq.profileVersion,
+            termsVersion: groq.termsVersion, disclosure: groq.disclosure } };
+      }
+    }
+  }
+  const companionPrimary = capabilityCandidates['companion-text'][0];
+  const companionEnabled = companionProviderEnabled || companionPrimary?.provider === 'groq' && companionPrimary.enabled;
   const routedProfiles = (capability: AiCapability, agentCapability: AgentRoutingCapability,
     group: AgentRoutingDecisionV1['group']) => (AI_POLICY.agentRouting.groups[group].models as readonly GeminiModel[])
       .flatMap((model) => projectsFor(route).map((project) => {
@@ -645,9 +707,10 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
     : capabilityCandidates['companion-text'][0]?.profileVersion ?? AI_POLICY.companion.profileVersion;
   return {
     operator: operatorPolicy,
-    companion: { ...AI_POLICY.companion, enabled: companionProviderEnabled, profileVersion: companionProfileVersion,
-      mode: companionProviderEnabled ? 'GEMINI' : 'OFF', allowedActors: allowedActors(env.NEXEDU_COMPANION_ALLOWED_ACTORS),
-      providerEnabled: companionProviderEnabled, agentRoutingEnabled },
+    companion: { ...AI_POLICY.companion, enabled: companionEnabled, profileVersion: companionProfileVersion,
+      termsVersion: companionPrimary?.provider === 'groq' ? companionPrimary.termsVersion : AI_POLICY.companion.termsVersion,
+      mode: companionEnabled ? 'GEMINI' : 'OFF', allowedActors: allowedActors(env.NEXEDU_COMPANION_ALLOWED_ACTORS),
+      providerEnabled: companionEnabled, agentRoutingEnabled },
     profiles: capabilities.map((capability) => capabilityCandidates[capability][0]!), capabilityCandidates,
     agentRouting: { enabled: agentRoutingEnabled, policyVersion: AGENT_ROUTING_POLICY_VERSION,
       profileVersion: AI_POLICY.agentRouting.profileVersion, qualification: loadAgentRoutingQualification(env) },
@@ -657,11 +720,12 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
 
 export function isResearchGraphEnabled(actorId?: string, env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.NEXEDU_RESEARCH_ENABLED === 'false') return false;
-  if (env.NEXEDU_RESEARCH_GRAPH_ENABLED !== 'true') return false;
   const scopedActors = (env.NEXEDU_RESEARCH_GRAPH_ACTORS ?? '')
     .split(',')
     .map((entry) => entry.trim())
     .filter(Boolean);
+  const scopedDefault = env.NODE_ENV === 'development' && scopedActors.length > 0;
+  if (env.NEXEDU_RESEARCH_GRAPH_ENABLED === undefined ? !scopedDefault : env.NEXEDU_RESEARCH_GRAPH_ENABLED !== 'true') return false;
   if (scopedActors.length > 0) {
     return Boolean(actorId && scopedActors.includes(actorId));
   }
@@ -669,7 +733,9 @@ export function isResearchGraphEnabled(actorId?: string, env: NodeJS.ProcessEnv 
 }
 
 export function isResearchV2Enabled(actorId?: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  return isResearchGraphEnabled(actorId, env) && env.NEXEDU_RESEARCH_V2_ENABLED === 'true';
+  const enabled = env.NEXEDU_RESEARCH_V2_ENABLED ?? String(env.NODE_ENV === 'development'
+    && Boolean(env.NEXEDU_RESEARCH_GRAPH_ACTORS?.split(',').some(actor => actor.trim())));
+  return isResearchGraphEnabled(actorId, env) && enabled === 'true';
 }
 
 export function isResearchBackupEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

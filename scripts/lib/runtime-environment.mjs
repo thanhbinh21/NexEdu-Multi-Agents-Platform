@@ -17,7 +17,7 @@ const providerOwners = [
   [/^NEXEDU_OPERATOR_(?!(?:ENABLED|ALLOW_APPLY|APPROVED_POLICY)$)/, ['ai']],
   [/^CAREER_AI_/, ['learning', 'ai']],
   [/^AI_SERVICE_AUTH_SECRET_/, ['ai']],
-  [/^(GROQ_API_KEY|VIBI_API_KEY|DEEPGRAM_API_KEY|TRANSCRIPT_.*)$/, ['ai']],
+  [/^(GROQ_API_KEY|VIBI_(API_KEY|BASE_URL|MODEL)|DEEPGRAM_API_KEY|TRANSCRIPT_.*)$/, ['ai']],
   [/^DRAFT_ASSISTANCE_/, ['course']],
   [/^COURSE_METADATA_/, ['course']],
   [/^AI_TRANSCRIPTION_/, ['ai']],

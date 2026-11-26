@@ -110,7 +110,7 @@ describe('Companion composition projection', () => {
 
 describe('Companion provider provenance', () => {
   it('projects the direct Companion answer origin from the provider that generated it', async () => {
-    const test = harness('Hello.');
+    const test = harness('Explain how PostgreSQL handles transactions.');
     test.provider.generateCompanionAnswer.mockResolvedValueOnce({ answer: {
       blocks: [{ text: 'Hello from OpenRouter.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL',
     }, actionDecision: { kind: 'CHAT' }, usage: { inputTokens: 10, outputTokens: 5 },
@@ -939,6 +939,7 @@ describe('Companion observation-driven READ', () => {
 
   it('does not launch the legacy advanced generation after Hydrogen routing is enabled', async () => {
     vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true');
     vi.stubEnv('NEXEDU_AI_HYDROGEN_ROUTING', 'true');
     const test = harness('Analyze the trade-offs across several constraints');
     test.provider.generateCompanionAnswer.mockResolvedValueOnce({ kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING',

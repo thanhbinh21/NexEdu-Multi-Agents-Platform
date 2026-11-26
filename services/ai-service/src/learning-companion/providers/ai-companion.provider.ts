@@ -307,7 +307,8 @@ export class AiCompanionProvider {
         throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
       }
       return companionAdvancedRequestSchema.parse({ kind: 'REQUEST_ADVANCED', ...requestDecision.data, usage,
-        dispatch: { provider: context.provider ?? 'gemini', model: typeof result.model === 'string' ? result.model : profile.model ?? 'gemini', state: 'SENT' } });
+        dispatch: { provider: context.provider ?? (profile.provider === 'groq' ? 'groq' : 'gemini'),
+          model: typeof result.model === 'string' ? result.model : profile.model ?? '', state: 'SENT' } });
     }
     let actionDecision: CompanionActionDecision;
     let answer: CompanionDraftAnswer;
@@ -444,8 +445,8 @@ export class AiCompanionProvider {
     return companionGenerationResultSchema.parse({ answer, actionDecision,
       ...(researchUseSelection ? { researchUseSelection } : {}),
       ...(result.truncated === true ? { truncated: true } : {}), usage,
-      dispatch: { provider: context.provider ?? 'gemini', model: typeof result.model === 'string' ? result.model
-        : context.provider ? '' : profile.model ?? 'gemini', state: 'SENT' } });
+      dispatch: { provider: context.provider ?? (profile.provider === 'groq' ? 'groq' : 'gemini'),
+        model: typeof result.model === 'string' ? result.model : context.provider ? '' : profile.model ?? '', state: 'SENT' } });
   }
 
   async generateReadDecision(input: CompanionReadDecisionInputV1, signal: AbortSignal,
@@ -575,8 +576,8 @@ export class AiCompanionProvider {
       })) {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
     }
-    return { decision: decision.data, usage, dispatch: { provider: context.provider ?? 'gemini', model: typeof result.model === 'string' ? result.model
-        : context.provider ? '' : profile.model ?? 'gemini', state: 'SENT' } };
+    return { decision: decision.data, usage, dispatch: { provider: context.provider ?? (profile.provider === 'groq' ? 'groq' : 'gemini'),
+      model: typeof result.model === 'string' ? result.model : context.provider ? '' : profile.model ?? '', state: 'SENT' } };
   }
 
   async getUsageProjection(requestId: string) {

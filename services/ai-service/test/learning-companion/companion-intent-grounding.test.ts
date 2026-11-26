@@ -287,7 +287,7 @@ async function expectWriteSafeOff(harness: any) {
   expect(view.actionDecision).not.toMatchObject({ kind: 'PREPARE_ROADMAP' });
   expect(view.actionDecision).not.toMatchObject({ kind: 'CLARIFY' });
   expect(harness.row.result?.pendingIntent).toBeUndefined();
-  expect(view.result.blocks[0]?.text).toContain('Agent Operator');
+  expect(view.result.blocks[0]?.text).toContain('/create-roadmap');
   return view;
 }
 

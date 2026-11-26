@@ -218,6 +218,7 @@ describe('career workflow request contracts', () => {
     const profile = { id: 'gemini' as const, model: 'primary', consentTermsVersion: 'v1' };
     const accepted = careerDraft.careerConsentProfileKey(profile);
     expect(careerDraft.careerConsentProfileKey({ ...profile })).toBe(accepted);
+    expect(careerDraft.careerConsentProfileKey({ ...profile, id: 'groq' })).not.toBe(accepted);
     expect(careerDraft.careerConsentProfileKey({ ...profile, model: 'alternate' })).not.toBe(accepted);
     expect(careerDraft.careerConsentProfileKey({ ...profile, consentTermsVersion: 'v2' })).not.toBe(accepted);
   });
@@ -229,6 +230,10 @@ describe('career workflow request contracts', () => {
     };
     expect(careerProviderConsent(provider, true, true)).toEqual({ accepted: true, provider: 'gemini', model: 'hydrogen-primary',
       termsVersion: 'terms-v3', reviewedRedacted: true, dataRightsConfirmed: true });
+
+    expect(careerProviderConsent({ ...provider, id: 'groq', model: 'openai/gpt-oss-20b', consentTermsVersion: 'groq-zdr-v1' }, true, true))
+      .toEqual({ accepted: true, provider: 'groq', model: 'openai/gpt-oss-20b',
+        termsVersion: 'groq-zdr-v1', reviewedRedacted: true, dataRightsConfirmed: true });
   });
 
   it('includes an idempotent command ID with the Career analysis request payload', () => {

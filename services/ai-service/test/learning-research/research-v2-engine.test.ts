@@ -153,7 +153,7 @@ function makeArtifactV2(
   basisHash: string,
   questionIds: string[],
   evidence: ResearchEvidenceV1[],
-  provider: 'gemini' | 'groq',
+  provider: 'gemini' | 'groq' | 'vibi',
 ): ResearchStepArtifactV2 {
   return {
     stepId,
@@ -175,7 +175,7 @@ function makeArtifactV2(
     limitations: [],
     validatedAt: '2026-11-26T00:00:00.000Z',
     provider,
-    model: provider === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-2.5-flash',
+    model: provider === 'groq' ? 'openai/gpt-oss-120b' : provider === 'vibi' ? 'deepseek-v4-flash' : 'gemini-2.5-flash',
     effort: 'LOW',
   };
 }
@@ -188,7 +188,7 @@ function createV2EngineHarness(params: {
     request: Record<string, any>,
     attemptCount: number,
   ) => Promise<ResearchV2StepSubmissionResult>;
-  routes?: Array<{ provider: 'gemini' | 'groq'; capacityState: 'AVAILABLE' | 'WAIT_CAPACITY' | 'UNAVAILABLE' }>;
+  routes?: Array<{ provider: 'gemini' | 'groq' | 'vibi'; capacityState: 'AVAILABLE' | 'WAIT_CAPACITY' | 'UNAVAILABLE' }>;
 }) {
   let nowMs = params.nowMs ?? Date.now();
   const taskId = randomUUID();
@@ -869,5 +869,177 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     expect(mockCalls.length).toBe(6);
     expect(mockCalls.every((args: any[]) => args[5]?.providerPin === 'groq')).toBe(true);
     void seenPins;
+  });
+
+  it('Vibi gap-driven discovery: detects uncovered subQuestion after ANALYZE, runs DECIDE READ_ACTION with excludeUrls, analyzes new evidence, and commits COMPLETE', async () => {
+    const mode: ResearchModeV1 = 'TECH_DECISION';
+    const plan = makePlanV2(mode, 2); // q1 and q2
+    const allEvidence = makeEvidence(2);
+    const ev1 = allEvidence[0]!;
+    const ev2 = allEvidence[1]!;
+    const finalResult = makeValidResultV1(mode, allEvidence, ['q1', 'q2']);
+    const seenSchemas: string[] = [];
+    const seenSearchExcludes: string[][] = [];
+    let searchRound = 0;
+
+    const h = createV2EngineHarness({
+      mode,
+      evidenceCount: 2,
+      routes: [{ provider: 'vibi', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => {
+        seenSchemas.push(req.inputSchema);
+        if (req.inputSchema === 'research.plan.v2') {
+          return {
+            kind: 'SETTLED',
+            provider: 'vibi',
+            model: 'deepseek-v4-flash',
+            view: {
+              requestId: req.requestId,
+              purpose: 'research-text',
+              status: 'SETTLED',
+              usage: { inputTokens: 700, outputTokens: 300 },
+              result: { plan },
+            } as any,
+          };
+        }
+        if (req.inputSchema === 'research.analyze.v2') {
+          const stepId = String((req.input as Record<string, unknown>).stepId ?? 'analyze-1');
+          const basisHash = String((req.input as Record<string, unknown>).basisHash ?? '0'.repeat(64));
+          const evRefs = (req.input as Record<string, unknown>).evidenceRefs as ResearchEvidenceV1[];
+          const coveringQ2 = stepId.startsWith('analyze-r1');
+          const targetQ = coveringQ2 ? 'q2' : 'q1';
+          const ev = evRefs[0]!;
+          const artifact: ResearchStepArtifactV2 = {
+            stepId,
+            phase: 'ANALYZE',
+            basisHash,
+            questionIds: [targetQ],
+            claims: [
+              {
+                claimId: `${stepId}-c1`,
+                questionId: targetQ,
+                statement: `Verified evidence for ${targetQ} from ${ev.title}.`,
+                status: 'SUPPORTED',
+                evidenceIds: [ev.evidenceId],
+                locators: [ev.locator],
+                scopeOrVersion: '16.4',
+                contradictions: [],
+                limitations: [],
+              },
+            ],
+            coverage: coveringQ2 ? { q2: 'COVERED' } : { q1: 'COVERED', q2: 'INSUFFICIENT' },
+            limitations: [],
+            validatedAt: '2026-11-26T00:00:00.000Z',
+            provider: 'vibi',
+            model: 'deepseek-v4-flash',
+            effort: 'LOW',
+          };
+          return {
+            kind: 'SETTLED',
+            provider: 'vibi',
+            model: 'deepseek-v4-flash',
+            view: {
+              requestId: req.requestId,
+              purpose: 'research-text',
+              status: 'SETTLED',
+              usage: { inputTokens: 900, outputTokens: 320 },
+              result: { artifact },
+            } as any,
+          };
+        }
+        if (req.inputSchema === 'research.next-action.v1') {
+          const obs = (req.input as Record<string, any>).observation;
+          expect(obs.missingQuestionIds).toEqual(['q2']);
+          return {
+            kind: 'SETTLED',
+            provider: 'vibi',
+            model: 'deepseek-v4-flash',
+            view: {
+              requestId: req.requestId,
+              purpose: 'research-text',
+              status: 'SETTLED',
+              usage: { inputTokens: 600, outputTokens: 180 },
+              result: {
+                decision: {
+                  kind: 'READ_ACTION',
+                  action: {
+                    kind: 'SEARCH_INDEX',
+                    query: 'PostgreSQL 16 replication failover q2',
+                    publisherFamilies: ['postgresql-docs'],
+                    questionIds: ['q2'],
+                  },
+                  rationale: 'Gather replication evidence to answer q2.',
+                },
+              },
+            } as any,
+          };
+        }
+        // SYNTH V2 receives both round-1 and round-2 evidence + artifacts
+        const excerpts = ((req.input as Record<string, any>).selectedExcerpts ?? []) as ResearchEvidenceV1[];
+        const artifacts = ((req.input as Record<string, any>).artifacts ?? []) as ResearchStepArtifactV2[];
+        expect(excerpts.map((e) => e.evidenceId).sort()).toEqual(['ev-v2-1', 'ev-v2-2']);
+        expect(artifacts.map((a) => a.stepId)).toEqual(['analyze-1', 'analyze-r1-1']);
+        return {
+          kind: 'SETTLED',
+          provider: 'vibi',
+          model: 'deepseek-v4-flash',
+          view: {
+            requestId: req.requestId,
+            purpose: 'research-text',
+            status: 'SETTLED',
+            usage: { inputTokens: 1400, outputTokens: 700 },
+            result: finalResult,
+          } as any,
+        };
+      },
+    });
+
+    const gapDeps: ResearchRunnerDeps = {
+      searchIndex: vi.fn(async (_plan, opts) => {
+        searchRound += 1;
+        seenSearchExcludes.push([...(opts.excludeUrls ?? [])]);
+        const target = searchRound === 1 ? ev1 : ev2;
+        if (opts.excludeUrls?.has(target.normalizedUrl!)) return [];
+        return [
+          {
+            evidenceId: target.evidenceId,
+            sourceKind: 'EXTERNAL',
+            publisherKey: target.publisherKey,
+            normalizedUrl: target.normalizedUrl!,
+            title: target.title,
+            rightsRef: target.rightsRef,
+            score: 95,
+          },
+        ];
+      }),
+      collectExternal: vi.fn(async (candidates, opts) => {
+        const filtered = candidates
+          .filter((c) => !opts.excludeUrls?.has(c.normalizedUrl))
+          .map((c) => allEvidence.find((ev) => ev.normalizedUrl === c.normalizedUrl)!)
+          .filter(Boolean);
+        return {
+          evidence: filtered,
+          failedUrls: [],
+          sourceGets: filtered.length,
+        };
+      }),
+      collectCatalog: vi.fn(async () => []),
+    };
+
+    const disp = await h.runner.runClaimed(h.lease, new AbortController().signal, gapDeps);
+    expect(disp).toBe('COMPLETED');
+    expect(h.taskRow.status).toBe('COMPLETED');
+    expect(h.taskRow.result?.status).toBe('COMPLETE');
+    expect(h.taskRow.result?.findings.map((f: any) => f.questionId)).toEqual(['q1', 'q2']);
+    expect(h.taskRow.usageJournal.discoveryRound).toBe(1);
+    expect(seenSchemas).toEqual([
+      'research.plan.v2',
+      'research.analyze.v2',
+      'research.next-action.v1',
+      'research.analyze.v2',
+      'research.synthesize.v2',
+    ]);
+    expect(seenSearchExcludes[0]).toEqual([]);
+    expect(seenSearchExcludes[1]).toContain(ev1.normalizedUrl!);
   });
 });

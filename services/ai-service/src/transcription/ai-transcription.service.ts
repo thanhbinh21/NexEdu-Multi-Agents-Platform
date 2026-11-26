@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { isAiQualificationRuntime } from '../process-role.js';
+import { geminiRoutingEnabled } from '../agent-core/policies/ai-policy.js';
 import { deleteGeminiFile, GEMINI_TEXT_TRANSCRIPTION_MODEL, MAX_TRANSCRIPTION_AUDIO_BYTES, transcribeGeminiCaptions, type Segment } from './transcription-provider.js';
 
 export type AiTranscriptionProfile = {
@@ -25,7 +26,7 @@ const REQUEST_CALLER = 'course-service';
 
 function profile(env: NodeJS.ProcessEnv = process.env): AiTranscriptionProfile {
   const development = ['development', 'test'].includes(env.NODE_ENV || '');
-  const requested = env.AI_TRANSCRIPTION_MODE === 'gemini' && env.AI_TRANSCRIPTION_ENABLED === 'true';
+  const requested = geminiRoutingEnabled(env) && env.AI_TRANSCRIPTION_MODE === 'gemini' && env.AI_TRANSCRIPTION_ENABLED === 'true';
   const hasKey = Boolean(env.AI_TRANSCRIPTION_GEMINI_API_KEY?.trim());
   const freeTier = env.AI_TRANSCRIPTION_FREE_TIER_CONFIRMED === 'true';
   const qualified = env.AI_TRANSCRIPTION_QUALIFIED === 'true';
@@ -66,7 +67,7 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
   getProfile(): AiTranscriptionProfile { return profile(); }
 
   async deleteProviderFile(name: string): Promise<boolean> {
-    if (isAiQualificationRuntime()) return false;
+    if (isAiQualificationRuntime() || !geminiRoutingEnabled()) return false;
     const key = process.env.AI_TRANSCRIPTION_GEMINI_API_KEY;
     if (!key || !/^files\/[A-Za-z0-9_-]+$/.test(name)) return false;
     const deleted = await deleteGeminiFile(name, key);
@@ -133,6 +134,7 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async cleanupPendingFiles() {
+    if (!geminiRoutingEnabled()) return;
     const key = process.env.AI_TRANSCRIPTION_GEMINI_API_KEY;
     if (!key) return;
     const rows = await this.prisma.aiTranscriptionRequest.findMany({ where: { cleanupFile: { not: null } },

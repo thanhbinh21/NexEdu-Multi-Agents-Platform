@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RESEARCH_GRAPH_BOUNDS, type AiCapabilityRequest, type ResearchEvidenceV1 } from '@lms/types';
-import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
+import { AiProviderInputError, AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
 import type { ProviderProfile } from '../../src/agent-core/policies/ai-policy.js';
 import {
   canonicalHash,
@@ -103,8 +103,8 @@ describe('WP2 packet preparation, ASSESS wrapper, and provider-off capture (synt
     expect(prepared1.generationBody).toBe(prepared2.generationBody);
     expect(prepared1.countTokensBody).toBe(prepared2.countTokensBody);
     // Freeze the native wire after the shared synthesis cost-grounding update.
-    expect(sha256Hex(prepared1.generationBody)).toBe('d6b9b9bf9fb2d8f30c400924c97f58236fb6fdb9c4b48dea6e56808fea21e3a5');
-    expect(sha256Hex(prepared1.countTokensBody)).toBe('8c95562c1c05042887f3b06ca986dbbbfd559ca07835f8e3ca745cdcad0c9b48');
+    expect(sha256Hex(prepared1.generationBody)).toBe('e6277a6e015540d0449419f7acf834193a553a12a6c0e4437fd925b5e27a89a8');
+    expect(sha256Hex(prepared1.countTokensBody)).toBe('09308bc324e09549667d450691b5d048affd4fb2c2e2f82c61d1493b13b2c71f');
     expect(prepared1.studyMeta?.armVariant).toBe('NATIVE');
     expect(prepared1.generationBody).not.toContain('criterionStudy');
     expect(prepared1.generationBody).not.toContain('ResearchCriterionAssessment');
@@ -244,15 +244,10 @@ describe('WP2 packet preparation, ASSESS wrapper, and provider-off capture (synt
     expect((extracted.studyAssessment as unknown[]).length).toBe(9);
     expect(extracted.studyAssessmentError).toBeUndefined();
 
-    const truncated = registry.extract(req, PROFILE, prepared, {
+    expect(() => registry.extract(req, PROFILE, prepared, {
       candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: rawText }] } }],
       usageMetadata: { promptTokenCount: 600, candidatesTokenCount: prepared.maxOutputTokens },
-    });
-    expect(truncated).toMatchObject({
-      result: { result: { status: 'COMPLETE' } },
-      studyAssessmentError: 'ASSESSMENT_INVALID',
-      usage: { inputTokens: 600, outputTokens: prepared.maxOutputTokens },
-    });
+    })).toThrowError(AiProviderInputError);
 
     // Overflow / invalid assessment preserves report and marks ASSESSMENT_INVALID without retry
     const overflowExtracted = registry.extract(req, PROFILE, prepared, {
@@ -286,7 +281,7 @@ describe('WP2 packet preparation, ASSESS wrapper, and provider-off capture (synt
     });
   });
 
-  it('captured evidence packet matches serialized GENERATE payload and COUNT payload', () => {
+  it('keeps the compact prompt packet aligned across GENERATE and COUNT while retaining full capture evidence', () => {
     const registry = new AiProviderRegistry();
     const packet = makePacket();
     const req = makeBaseRequest({
@@ -311,8 +306,18 @@ describe('WP2 packet preparation, ASSESS wrapper, and provider-off capture (synt
     const endIdx = genText.indexOf(endMarker);
     const embeddedPayload = JSON.parse(genText.slice(idx + payloadMarker.length, endIdx));
 
-    expect(canonicalHash(embeddedPayload.evidencePacket)).toBe(prepared.studyMeta?.packetHash);
-    expect(prepared.studyMeta).toHaveProperty('packet', embeddedPayload.evidencePacket);
+    expect(embeddedPayload.evidencePacket).toEqual([{
+      evidenceId: packet[0].evidenceId,
+      sourceKind: packet[0].sourceKind,
+      publisherKey: packet[0].publisherKey,
+      normalizedUrl: packet[0].normalizedUrl,
+      title: packet[0].title,
+      retrievedAt: packet[0].retrievedAt,
+      publishedAtOrVersion: packet[0].publishedAtOrVersion,
+      rightsRef: packet[0].rightsRef,
+      excerpt: packet[0].excerpt,
+    }]);
+    expect(prepared.studyMeta).toHaveProperty('packet', packet);
     expect(canonicalHash(packet)).toBe(prepared.studyMeta?.packetHash);
   });
 
