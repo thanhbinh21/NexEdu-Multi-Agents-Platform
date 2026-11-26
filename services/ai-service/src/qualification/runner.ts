@@ -38,6 +38,7 @@ import type { QualificationCaseSummary } from './corpus.js';
 import { buildGroqBenchmarkCorpus, buildGroqBenchmarkQualificationManifest, parseGroqBenchmarkCorpus,
   groqRollingTpmWaitMs, requireGroqBenchmarkApprovalBinding, scoreGroqBenchmarkCase } from './groq-benchmark.js';
 import type { QualificationBudgetUsageSnapshot } from '../capabilities/qualification-call-budget.js';
+import { createVibiUsageReconciler, loadVibiQualificationGrant, readVibiQualificationCases, runVibiQualificationCases } from './vibi-qualification.js';
 import { parseWpR4StudySchedule, requireWpR4ApprovalBinding, resolveWpR4AccessToken, runWpR4QualificationStudy, wpR4MinutePacingWaitMs } from './wp-r4-study.js';
 import type { DevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 
@@ -868,6 +869,11 @@ async function main(): Promise<void> {
   const baseEnvironment = { ...process.env };
   loadLocalEnv();
   const args = process.argv.slice(2);
+  if (args[0] === '--vibi-qualification') {
+    if (args.length !== 2) throw new TypeError('INVALID_VIBI_QUALIFICATION_COMMAND');
+    await runVibiQualificationSupervisor(args[1]!, baseEnvironment);
+    return;
+  }
   if (args[0] === '--prepare-groq-benchmark') {
     const retest = args.length === 4 && (args[3] === '--agent2-price' ? 'agent2-price' : args[3] === '--retest');
     if (args.length !== 3 && !retest) throw new TypeError('INVALID_GROQ_BENCHMARK_COMMAND');
@@ -953,11 +959,57 @@ async function main(): Promise<void> {
   }
 }
 
+async function runVibiQualificationSupervisor(casePath: string, baseEnvironment: NodeJS.ProcessEnv): Promise<void> {
+  if (!casePath.trim() || process.env.NODE_ENV !== 'development' || process.env.AI_PROCESS_ROLE !== 'api'
+    || baseEnvironment.AI_QUALIFICATION_MODE !== undefined || process.env.AI_QUALIFICATION_MODE !== undefined
+    || process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON !== undefined
+    || ['NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON', 'NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON',
+      'NEXEDU_AGENT_BROWSER_LIVE_JSON', 'NEXEDU_AGENT_RESEARCH_STUDY_GRANT_JSON',
+      'NEXEDU_AGENT_RESEARCH_DEMO_GRANT_JSON', 'NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON']
+      .some((name) => process.env[name] !== undefined)) throw new TypeError('VIBI_QUALIFICATION_RUNTIME_NOT_ISOLATED');
+  const grant = loadVibiQualificationGrant(process.env);
+  const cases = await readVibiQualificationCases(casePath, grant);
+  process.env.AI_QUALIFICATION_MODE = 'VIBI';
+  configureAiRuntimeEnvironment();
+  const { resolveAiServiceConfig } = await import('../config.js');
+  if (resolveAiServiceConfig().processRole !== 'api') throw new TypeError('VIBI_QUALIFICATION_API_ROLE_REQUIRED');
+  const developmentTargets = await import('../../../../scripts/lib/development-targets.mjs');
+  const aiTarget = developmentTargets.resolveDevelopmentTarget('ai', { env: process.env, includeGenericOverrides: false });
+  assertQualificationAiRuntimeTarget(aiTarget, process.env);
+  await developmentTargets.verifyDevelopmentTarget(aiTarget);
+  const app = await NestFactory.createApplicationContext(AppModule, { logger: false });
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  process.once('SIGINT', abort);
+  process.once('SIGTERM', abort);
+  const expiryTimer = setTimeout(abort, Math.max(0, grant.expiresAt - Date.now()));
+  expiryTimer.unref();
+  try {
+    await assertPrismaAiTarget(app, aiTarget);
+    const capability = app.get(AiCapabilityService);
+    const reconcile = await createVibiUsageReconciler(grant, controller.signal);
+    const outcome = await runVibiQualificationCases(cases,
+      ({ request, model }) => capability.submitVibiQualificationCase(request, model, controller.signal),
+      (requestId) => capability.getUsageProjection('ai-vibi-qualification', requestId), grant, reconcile);
+    process.stdout.write(`${JSON.stringify({ event: 'VIBI_QUALIFICATION_SUMMARY', grantId: grant.definition.grantId,
+      accountAlias: grant.definition.accountAlias, ...outcome })}\n`);
+    if (outcome.status !== 'COMPLETE') process.exitCode = 1;
+  } finally {
+    clearTimeout(expiryTimer);
+    process.off('SIGINT', abort);
+    process.off('SIGTERM', abort);
+    await app.close();
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   void main().catch((error: unknown) => {
     const safeCodes = ['G_L_APPROVAL_BINDING_REQUIRED', 'GROQ_BENCHMARK_APPROVAL_BINDING_REQUIRED', 'GROQ_BENCHMARK_CORPUS_ALREADY_USED',
       'INVALID_GROQ_BENCHMARK_COMMAND', 'INVALID_GROQ_BENCHMARK_CORPUS', 'AI_QUALIFICATION_HTTP_ROLE_REQUIRED',
-      'QUALIFICATION_DI_BUDGET_MISMATCH', 'OPENROUTER_QUALIFICATION_RETIRED'];
+      'QUALIFICATION_DI_BUDGET_MISMATCH', 'OPENROUTER_QUALIFICATION_RETIRED', 'INVALID_VIBI_QUALIFICATION_COMMAND',
+      'VIBI_QUALIFICATION_RUNTIME_NOT_ISOLATED', 'VIBI_QUALIFICATION_API_ROLE_REQUIRED', 'VIBI_QUALIFICATION_GRANT_REQUIRED',
+      'INVALID_VIBI_QUALIFICATION_GRANT', 'VIBI_QUALIFICATION_CASE_ORDER_MISMATCH', 'VIBI_QUALIFICATION_CASE_NOT_AUTHORIZED',
+      'VIBI_QUALIFICATION_CASE_FILE_TOO_LARGE'];
     const code = error instanceof TypeError && safeCodes.includes(error.message)
       ? error.message : 'AI_QUALIFICATION_CHECK_FAILED';
     process.stderr.write(`[ai-service] Qualification check failed (${code}).\n`);

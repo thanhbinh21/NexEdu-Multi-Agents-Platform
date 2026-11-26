@@ -142,8 +142,11 @@ export interface ConfirmDialogProps {
   onConfirm: () => void | boolean | Promise<void | boolean>;
   title: string;
   message: string;
+  children?: React.ReactNode;
+  cancelLabel?: string;
   confirmLabel?: string;
   confirmButtonClassName?: string;
+  confirmDisabled?: boolean;
   loadingLabel?: string;
   loading?: boolean;
   variant?: 'danger' | 'default';
@@ -162,13 +165,17 @@ export function ConfirmDialog({
   onConfirm,
   title,
   message,
+  children,
+  cancelLabel = 'Hủy',
   confirmLabel = 'Xác nhận',
   confirmButtonClassName,
+  confirmDisabled = false,
   loadingLabel = 'Đang xử lý...',
   loading = false,
   variant = 'default',
   confirmationReason,
 }: ConfirmDialogProps) {
+  const id = React.useId();
   const [pending, setPending] = React.useState(false);
   const pendingRef = React.useRef(false);
   const [confirmationError, setConfirmationError] = React.useState<string | null>(null);
@@ -179,34 +186,39 @@ export function ConfirmDialog({
     setConfirmationError(null);
     onClose();
   };
+  const cancel = () => {
+    if (!loading && !pendingRef.current) close();
+  };
 
   return (
     <Dialog
       open={isOpen}
-      onOpenChange={(open) => !busy && !open && close()}
-      aria-labelledby="confirm-dialog-title"
-      aria-describedby="confirm-dialog-description"
+      onOpenChange={(open) => { if (!open) cancel(); }}
+      aria-labelledby={id + "-title"}
+      aria-describedby={id + "-description"}
     >
-      <DialogContent onClose={!busy ? close : undefined} className="max-w-md">
+      <DialogContent onClose={busy ? undefined : cancel} className="max-h-[calc(100dvh-2rem)] max-w-md overflow-y-auto">
         <div className="flex items-start gap-4 pb-4">
           {variant === 'danger' && (
             <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-destructive/10 text-destructive shadow-xs ring-1 ring-destructive/20">
               <AlertTriangle className="size-5.5" />
             </div>
           )}
-          <div className="space-y-1">
-            <DialogTitle id="confirm-dialog-title">{title}</DialogTitle>
-            <p id="confirm-dialog-description" className="text-sm font-medium leading-relaxed text-muted-foreground">{message}</p>
+          <div className="min-w-0 space-y-1 pr-4">
+            <DialogTitle id={id + "-title"}>{title}</DialogTitle>
+            <p id={id + "-description"} className="wrap-anywhere text-sm font-medium leading-relaxed text-muted-foreground">{message}</p>
           </div>
         </div>
 
+        {children && <div className="pb-4">{children}</div>}
+
         {confirmationReason && (
           <div className="my-4 space-y-2">
-            <label htmlFor="confirm-reason" className="text-sm font-semibold text-foreground">
+            <label htmlFor={id + "-reason"} className="text-sm font-semibold text-foreground">
               {confirmationReason.label || 'Lý do'}
             </label>
             <Input
-              id="confirm-reason"
+              id={id + "-reason"}
               value={confirmationReason.value}
               onChange={(e) => confirmationReason.onChange(e.target.value)}
               disabled={busy}
@@ -224,15 +236,15 @@ export function ConfirmDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={busy} className="rounded-xl">
-            Hủy
+          <Button variant="outline" onClick={cancel} disabled={busy} className="rounded-xl">
+            {cancelLabel}
           </Button>
           <Button
             variant={variant === 'danger' ? 'destructive' : 'default'}
-            disabled={busy || Boolean(confirmationReason && confirmationReason.value.trim().length < reasonMinLength)}
+            disabled={busy || confirmDisabled || Boolean(confirmationReason && confirmationReason.value.trim().length < reasonMinLength)}
             className={cn('rounded-xl shadow-xs', confirmButtonClassName)}
             onClick={async () => {
-              if (loading || pendingRef.current) return;
+              if (loading || confirmDisabled || pendingRef.current) return;
               pendingRef.current = true;
               setPending(true);
               setConfirmationError(null);

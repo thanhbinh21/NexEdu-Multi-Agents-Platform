@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AI_POLICY, GROQ_MODEL, loadAiPolicy, loadGroqProfile, resolveAgentRouting } from '../../../src/agent-core/policies/ai-policy.js';
+import { AI_POLICY, GROQ_MODEL, loadAiPolicy, loadGroqProfile, loadVibiQualificationProfile, resolveAgentRouting } from '../../../src/agent-core/policies/ai-policy.js';
 import { AiProviderRegistry, sanitizeCapabilityProfile } from '../../../src/infrastructure/llm/provider-registry.js';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -16,6 +16,31 @@ function configuredEnv() {
 }
 
 describe('AI-owned provider policy', () => {
+  it('binds Vibi to qualification and requires account-specific token prices and limits', () => {
+    const env = { ...configuredEnv(), VIBI_API_KEY: 'fixture-only', AI_QUALIFICATION_MODE: 'VIBI',
+      NEXEDU_VIBI_PROFILE_JSON: JSON.stringify({
+        accountAlias: 'vibi-dev', termsVersion: 'vibi-synthetic-v1',
+        rpm: 10, tpm: 20000, rpd: 100, tpd: 200000,
+        models: { 'deepseek-v4-flash': { contextTokens: 32000, maxOutputTokens: 4096,
+          inputMicrosPerMillion: 300000, outputMicrosPerMillion: 1200000 } },
+      }),
+    };
+    const base = loadAiPolicy(env, true).capabilityCandidates['creator-metadata'][0]!;
+    const caps = { accountAlias: 'vibi-dev', termsVersion: 'vibi-synthetic-v1',
+      maxInputTokensPerCall: 4000, maxOutputTokensPerCall: 2000, maxUsdMicros: 10000 };
+    expect(base.provider).toBe('gemini');
+    expect(loadVibiQualificationProfile(base, 'deepseek-v4-flash', caps, env)).toMatchObject({
+      provider: 'vibi', eligibilityState: 'QUALIFICATION_ONLY', freeTier: false, maxInputTokens: 4000,
+      maxOutputTokens: Math.min(base.maxOutputTokens, 2000), limits: { rpm: 10, tpm: 20000, rpd: 100 },
+      pricing: { inputMicrosPerMillion: 300000n, outputMicrosPerMillion: 1200000n },
+    });
+    expect(loadVibiQualificationProfile(base, 'qwen3.8-flash', caps, env)).toBeUndefined();
+    expect(loadVibiQualificationProfile(base, 'deepseek-v4-flash', { ...caps, accountAlias: 'another' }, env)).toBeUndefined();
+    expect(loadVibiQualificationProfile(base, 'deepseek-v4-flash', caps, { ...env, VIBI_API_KEY: '' })).toBeUndefined();
+    expect(loadVibiQualificationProfile(base, 'deepseek-v4-flash', caps, { ...env, AI_QUALIFICATION_MODE: undefined })).toBeUndefined();
+    expect(loadVibiQualificationProfile(base, 'deepseek-v4-flash', caps, { ...env, AI_PROVIDER_DISPATCH_ENABLED: 'false' })).toBeUndefined();
+  });
+
   it('uses Hydrogen only in manifest order and preserves explicitly verified project capacity', () => {
     const projects = [
       { projectId: 'nexedu-project-z', apiKeyEnv: 'GEMINI_API_KEY', enabled: true, verified: true, authorized: true, freeTier: true,

@@ -283,6 +283,7 @@ test('applies the exact approved CREATE proposal and reads back its roadmap', as
     const response = page.waitForResponse(result => result.url().endsWith(`/api/learning-operator/tasks/${scopedTaskId}/confirm`)
       && result.request().method() === 'POST');
     await confirm.click();
+    await page.getByRole('dialog').getByRole('button', { name: /Xác nhận/ }).click();
     expect((await response).status()).toBe(202);
   } else {
     expect(['APPLY_QUEUED', 'VERIFYING', 'COMPLETED']).toContain(before.status);
@@ -574,6 +575,7 @@ test('proposal correction to confirmed roadmap uses owner readback and preserves
       && response.request().method() === 'POST' && response.status() === 409, { timeout: 15_000 });
     await expect(confirmButton).toBeEnabled();
     await confirmButton.click();
+    await page.getByRole('dialog').getByRole('button', { name: /Xác nhận/ }).click();
     await rejectedConfirmation;
     await expect.poll(async () => (await page.getByRole('alert').allTextContents()).some(text => text.trim().length > 0)).toBe(true);
     const rejectedTaskResponse = await page.request.get('/api/learning-operator/tasks/' + encodeURIComponent(createdTaskId));
@@ -600,7 +602,8 @@ test('proposal correction to confirmed roadmap uses owner readback and preserves
         confirmRequests.push(request.url());
       }
     });
-    await confirmButton.dblclick();
+    await confirmButton.click();
+    await page.getByRole('dialog').getByRole('button', { name: /Xác nhận/ }).dblclick();
 
     await expect(page.getByRole('link', { name: 'Mở lộ trình' })).toBeVisible({ timeout: 90_000 });
     expect(confirmRequests).toHaveLength(1);
@@ -652,6 +655,7 @@ test('proposal correction to confirmed roadmap uses owner readback and preserves
     await expect(page.getByRole('heading', { name: 'Kiểm tra yêu cầu lưu trữ' })).toBeVisible({ timeout: 60_000 });
     const archiveConfirm = page.waitForResponse(response => response.url().endsWith(`/api/learning-operator/tasks/${archiveTaskId}/confirm`) && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Xác nhận lưu trữ' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: /Xác nhận/ }).click();
     expect((await archiveConfirm).status()).toBe(202);
     await expect.poll(async () => {
       const response = await page.request.get(`/api/learning-operator/tasks/${encodeURIComponent(archiveTaskId!)}`);
@@ -722,6 +726,7 @@ test('a learner can cancel a task without creating a roadmap', async ({ page }) 
     await expect(cancel).toBeVisible({ timeout: 30_000 });
     const cancelled = page.waitForResponse(result => result.url().endsWith(`/api/learning-operator/tasks/${taskId}/cancel`) && result.request().method() === 'POST');
     await cancel.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Dừng tác vụ' }).click();
     expect((await cancelled).status()).toBe(202);
     await expect(page.getByRole('status').filter({ hasText: 'Đã dừng' })).toBeVisible();
     const task = await page.request.get(`/api/learning-operator/tasks/${encodeURIComponent(taskId)}`);
@@ -847,6 +852,7 @@ test('a lost start acknowledgement recovers the accepted task by request ID afte
     expect((await current.json()).data.taskId).toBe(taskId);
     const cancel = page.waitForResponse(response => response.url().endsWith(`/api/learning-operator/tasks/${taskId}/cancel`) && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Dừng yêu cầu' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Dừng tác vụ' }).click();
     expect((await cancel).status()).toBe(202);
   } finally {
     if (taskId) {
@@ -1047,6 +1053,7 @@ test('Gemini Live chat continues from greeting, finds Java, revises the proposal
     const confirmation = page.waitForResponse(response => response.url().endsWith(`/api/learning-operator/tasks/${taskId}/confirm`)
       && response.request().method() === 'POST');
     await confirm.click();
+    await page.getByRole('dialog').getByRole('button', { name: /Xác nhận/ }).click();
     expect((await confirmation).status()).toBe(202);
     view = await waitForOperatorTask(page, taskId, ['COMPLETED', 'PARTIAL', 'FAILED']);
     expect(view.status).toBe('COMPLETED');
@@ -1120,6 +1127,7 @@ test('Gemini Live finds SQL and Python and cancels without creating a roadmap', 
     expect((await getOperatorTask(page, taskId)).proposal.skillRoadmapIds).toEqual(expectedOrder);
     const cancelled = page.waitForResponse(response => response.url().endsWith(`/api/learning-operator/tasks/${taskId}/cancel`) && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Dừng yêu cầu', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Dừng tác vụ' }).click();
     expect((await cancelled).status()).toBe(202);
     view = await waitForOperatorTask(page, taskId, ['CANCELLED']);
     expect(view.outcome?.planId).toBeUndefined();
@@ -1498,6 +1506,7 @@ test('Gemini Live clarifies Java versus Python before preparing a roadmap', asyn
     const cancelled = page.waitForResponse(response => response.url().endsWith(`/api/learning-operator/tasks/${taskId}/cancel`)
       && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Dừng yêu cầu', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Dừng tác vụ' }).click();
     expect((await cancelled).status()).toBe(202);
     view = await waitForOperatorTask(page, taskId, ['CANCELLED']);
     expect(view.outcome?.planId).toBeUndefined();
@@ -1601,6 +1610,7 @@ test('Gemini Live revises SQL and Python to SQL before exact confirmation and ar
     const confirmation = page.waitForResponse(response => response.url().endsWith(`/api/learning-operator/tasks/${taskId}/confirm`)
       && response.request().method() === 'POST' && response.status() === 202);
     await confirm.click();
+    await page.getByRole('dialog').getByRole('button', { name: /Xác nhận/ }).click();
     expect((await confirmation).status()).toBe(202);
     view = await waitForOperatorTask(page, taskId, ['COMPLETED', 'PARTIAL', 'FAILED']);
     expect(view.status).toBe('COMPLETED');

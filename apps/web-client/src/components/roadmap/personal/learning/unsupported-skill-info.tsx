@@ -10,6 +10,7 @@ import type {
 } from '@lms/types';
 import { getRoadmapCatalog } from '@/app/actions/roadmap';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { newPersonalCommandId, personalApi } from '../personal-client';
@@ -55,6 +56,7 @@ export function UnsupportedSkillInfo({
   } | null>(null);
   const [supportMessage, setSupportMessage] = useState<{ scope: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [supportConfirmation, setSupportConfirmation] = useState<string | null>(null);
   const [linkingItemId, setLinkingItemId] = useState<string | null>(null);
   const [linkError, setLinkError] = useState('');
   const relinkPlanId = plan?.id ?? '';
@@ -191,7 +193,7 @@ export function UnsupportedSkillInfo({
             : 'Yêu cầu đã được đánh dấu xử lý nhưng chưa có nội dung chuẩn được liên kết.' });
     } else {
       if (result.code >= 400 && result.code < 500) setPendingSupportState(current => current?.scope === pending.scope ? null : current);
-      setSupportMessage({ scope: pending.scope, text: `${result.message} Thử lại để xác nhận cùng yêu cầu.` });
+      setSupportMessage({ scope: pending.scope, text: 'Chưa gửi được yêu cầu bổ sung. Hãy thử lại.' });
     }
   }
 
@@ -230,7 +232,7 @@ export function UnsupportedSkillInfo({
         }
       } else if (result.code >= 400 && result.code < 500) {
         clearRelink();
-        setLinkError(result.message || 'Không thể liên kết Node chuẩn.');
+        setLinkError('Không thể liên kết mục học. Hãy kiểm tra rồi thử lại.');
       } else {
         setLinkError('Chưa xác nhận kết quả. Thử lại để gửi đúng yêu cầu đang chờ.');
       }
@@ -256,7 +258,7 @@ export function UnsupportedSkillInfo({
     try {
       const catalog = await getRoadmapCatalog();
       if (!active.current || actorRef.current !== actorId || !catalog.success || !catalog.data) {
-        setLinkError(catalog.message || 'Chưa tải được catalog công khai hiện tại. Hãy thử lại.');
+        setLinkError('Chưa tải được mục học công khai. Hãy thử lại.');
         return;
       }
       const catalogTitle = catalog.data.dataset.items.find(item => item.id === canonicalItemId)?.title ?? canonicalTitle ?? canonicalItemId;
@@ -266,10 +268,7 @@ export function UnsupportedSkillInfo({
         await onPlanConflict?.();
         return;
       }
-      if (!storeRelink(command)) return;
-      if (command.requiredDelta !== 0) return;
-      linkLock.current = false;
-      await finishRelink(command);
+      storeRelink(command);
     } catch {
       if (active.current) setLinkError('Chưa tải được catalog công khai hiện tại. Hãy thử lại.');
     } finally {
@@ -383,24 +382,27 @@ export function UnsupportedSkillInfo({
           </p>
         )}
 
-        {pendingRelink && (
+        {pendingRelink?.phase === 'confirm' && (
+          <ConfirmDialog
+            isOpen
+            onClose={clearRelink}
+            title="Liên kết mục học công khai?"
+            message="Mục kỹ năng này sẽ dùng bài học của NexEdu. Vị trí, nhánh học và quan hệ trong lộ trình được giữ."
+            confirmLabel="Xác nhận và liên kết"
+            onConfirm={async () => {
+              await finishRelink(pendingRelink);
+              return false;
+            }}
+          >
+            {pendingRelink.requiredDelta !== 0 && <p className="text-sm text-muted-foreground">
+              Sau khi liên kết, số mục bắt buộc sẽ đổi từ {plan?.summary.requiredTotal ?? 0} thành {(plan?.summary.requiredTotal ?? 0) + pendingRelink.requiredDelta}.
+            </p>}
+          </ConfirmDialog>
+        )}
+        {pendingRelink?.phase === 'submitted' && (
           <div role="group" aria-label="Yêu cầu liên kết đang chờ" className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-50 p-4 text-sm text-amber-950">
-            {pendingRelink.phase === 'confirm' ? (
-              <>
-                <p>{pendingRelink.requiredDelta > 0
-                  ? `Sau khi liên kết, số mục bắt buộc sẽ tăng từ ${plan?.summary.requiredTotal ?? 0} lên ${(plan?.summary.requiredTotal ?? 0) + pendingRelink.requiredDelta}. Placeholder chưa được tính vào mẫu số hoàn thành.`
-                  : `Sau khi liên kết, số mục bắt buộc sẽ đổi từ ${plan?.summary.requiredTotal ?? 0} xuống ${(plan?.summary.requiredTotal ?? 0) + pendingRelink.requiredDelta}.`}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" disabled={Boolean(linkingItemId)} onClick={() => void finishRelink(pendingRelink)}>Xác nhận và liên kết</Button>
-                  <Button type="button" variant="outline" disabled={Boolean(linkingItemId)} onClick={clearRelink}>Hủy</Button>
-                </div>
-              </>
-            ) : (
-              <>
-                <p>Kết quả trước đó chưa được xác nhận. Có thể thử lại đúng yêu cầu đã gửi.</p>
-                <Button type="button" disabled={Boolean(linkingItemId)} onClick={() => void finishRelink(pendingRelink)}>{linkingItemId ? 'Đang liên kết...' : 'Thử lại đúng yêu cầu'}</Button>
-              </>
-            )}
+            <p>{linkingItemId ? 'Đang lưu liên kết…' : 'Chưa xác nhận được lần liên kết trước. Bạn có thể thử lại cùng yêu cầu.'}</p>
+            <Button type="button" disabled={Boolean(linkingItemId)} onClick={() => void finishRelink(pendingRelink)}>{linkingItemId ? 'Đang liên kết…' : 'Thử lại đúng yêu cầu'}</Button>
           </div>
         )}
 
@@ -422,7 +424,7 @@ export function UnsupportedSkillInfo({
                 variant="default"
                 disabled={!actorId || busy || checkingRequests}
                 loading={busy}
-                onClick={() => void requestSupport()}
+                onClick={() => setSupportConfirmation(requestScope)}
                 className="rounded-xl shadow-2xs"
               >
                 {checkingRequests ? (
@@ -440,6 +442,9 @@ export function UnsupportedSkillInfo({
                 )}
               </Button>
             </div>
+            <ConfirmDialog isOpen={supportConfirmation === requestScope} onClose={() => setSupportConfirmation(null)}
+              title="Gửi yêu cầu bổ sung?" message={`NexEdu sẽ nhận tên kỹ năng “${label}” để xem xét bổ sung bài học.`}
+              confirmLabel="Gửi yêu cầu" onConfirm={requestSupport} />
             {message && <p role="status" className="text-xs text-muted-foreground mt-1">{message}</p>}
           </div>
         )}

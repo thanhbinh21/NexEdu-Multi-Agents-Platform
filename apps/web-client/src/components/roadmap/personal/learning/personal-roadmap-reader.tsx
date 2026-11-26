@@ -3,10 +3,11 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BookOpen, CircleHelp, ExternalLink, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, CircleHelp, ExternalLink } from 'lucide-react';
 import type { PersonalProgressView, PersonalRoadmapCommandAck, PersonalRoadmapItemView, PersonalRoadmapView } from '@lms/types';
 import { getCreatorResourceCardsAction } from '@/app/actions/creator-course';
 import { Badge } from '@/components/ui/badge';
+import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { Button } from '@/components/ui/button';
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { RoadmapItemContent } from '@/components/roadmap/reader/roadmap-item-content';
@@ -151,8 +152,8 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
         setSelectionMessage('Đã xác nhận lưu lựa chọn tài nguyên.');
         await refresh(true);
       } else if (result.code >= 400 && result.code < 500) {
-        draft.reject(pending.command.commandId, result.message); setSelectionCommand(null);
-        setSelectionMessage(result.code === 409 ? 'Lộ trình đã đổi. Tải lại trạng thái rồi chọn lại tài nguyên.' : result.message);
+        draft.reject(pending.command.commandId, 'Chưa lưu được lựa chọn tài nguyên.'); setSelectionCommand(null);
+        setSelectionMessage(result.code === 409 ? 'Lộ trình đã đổi. Tải lại trạng thái rồi chọn lại tài nguyên.' : 'Chưa lưu được tài nguyên. Hãy thử lại.');
         if (result.code === 409) await refresh(true);
       } else setSelectionMessage('Kết quả chưa xác nhận. Chọn lại cùng tài nguyên để thử lại đúng yêu cầu.');
     } catch { setSelectionMessage('Kết nối bị gián đoạn. Chọn lại cùng tài nguyên để thử lại.'); }
@@ -279,7 +280,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                     href={`/my-roadmaps/operator?${new URLSearchParams({ contextKind: 'ITEM', id: itemView.view.item.id, returnTo: `/my-roadmaps/${planId}/items/${placementId}` })}`}
                     className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary transition-colors hover:border-primary/40 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+                    <Agent1Avatar className="size-4" />
                     <span>Hỏi AI về mục này</span>
                   </Link>
                 )}

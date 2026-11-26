@@ -32,6 +32,7 @@ export type GeminiProviderDiagnosticCode =
   | 'SCHEMA_KEYWORD_UNSUPPORTED'
   | 'SCHEMA_FIELD_SEMANTICS'
   | 'FUNCTION_CALLING_CONFIG_INVALID'
+  | 'PROVIDER_OVERLOADED'
   | 'OTHER_REDACTED';
 
 export type GeminiGoogleStatus = 'OK' | 'CANCELLED' | 'UNKNOWN' | 'INVALID_ARGUMENT' | 'DEADLINE_EXCEEDED' | 'NOT_FOUND'
@@ -248,6 +249,8 @@ async function parseErrorResponse(response: Response, phase: 'COUNT_TOKENS' | 'G
       if (status === 400) {
         safeFieldPaths = safeProviderFieldPaths(errObj?.details);
         diagnosticCode = providerDiagnosticCode(googleMessage, safeFieldPaths);
+      } else if (status === 503 && (googleStatus === 'UNAVAILABLE' || /high demand|overload|temporarily unavailable/iu.test(googleMessage))) {
+        diagnosticCode = 'PROVIDER_OVERLOADED';
       }
       if (status === 402 || googleStatus === 'FAILED_PRECONDITION') {
         category = 'PRECONDITION_FAILED';

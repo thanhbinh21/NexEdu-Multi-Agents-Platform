@@ -139,8 +139,9 @@ describe('WP4 T4.1 · Readers-first compatibility, flag gating & pinned admissio
     await taskSvc.startResearch('pilot-user-1', baseStartInput(), { traceId: 'trace-wp4-1' });
     expect(createdRows[0]?.usageJournal).toBeUndefined();
 
-    // 2. Scoped Pilot ON -> pilot-user-1 pins LANGGRAPH_V1, non-pilot stays baseline
+    // 2. Scoped Pilot ON -> pilot-user-1 pins LANGGRAPH_V1 when V2 is explicitly disabled, non-pilot stays baseline
     vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_V2_ENABLED', 'false');
     vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ACTORS', 'pilot-user-1');
 
     await taskSvc.startResearch('pilot-user-1', baseStartInput(), { traceId: 'trace-wp4-2' });

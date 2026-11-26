@@ -1,26 +1,41 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   RESEARCH_BOUNDS,
   RESEARCH_GRAPH_BOUNDS,
+  RESEARCH_GRAPH_V2_BOUNDS,
   researchEvidenceV1Schema,
   researchExecutionJournalV1Schema,
+  researchExecutionJournalV2Schema,
   researchPlanV1Schema,
   researchPlanV2Schema,
   researchDecisionV1Schema,
   researchResultV1Schema,
+  researchStepArtifactV2Schema,
   type ProjectConstraintsV1,
   type ResearchCandidateRef,
   type ResearchEvidenceV1,
+  type ResearchExecutionJournalAny,
   type ResearchExecutionJournalV1,
+  type ResearchExecutionJournalV2,
   type ResearchPinnedStepIntent,
   type ResearchPlanV1,
+  type ResearchPlanV2,
   type ResearchResultV1,
+  type ResearchStepArtifactV2,
+  type ResearchStepIntentV2,
+  type ResearchStepPhaseV2,
+  type ResearchStepRecordV2,
 } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AI_POLICY, isResearchBackupEnabled } from '../agent-core/policies/ai-policy.js';
 import { classifyInferenceFallback } from '../infrastructure/llm/inference-fallback.js';
+import {
+  normalizeResearchSynthesisProviderOutput,
+  selectRelevantEvidenceForQuestions,
+} from '../infrastructure/llm/provider-registry.js';
 import { AiCapabilityError, AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
 import { APPROVED_PUBLISHERS, isResearchEvidenceProviderExportable, matchApprovedPublisherUrl, PUBLISHER_INDEX_POLICY_VERSION } from './publisher-manifest.js';
@@ -36,7 +51,20 @@ import {
   deriveResearchCapabilityRequestIdV2,
   type ResearchLease,
 } from './research-task.service.js';
-import { validateResearchResult } from './research-validator.js';
+import { validateResearchResult, validateResearchStepArtifactV2 } from './research-validator.js';
+
+export type ResearchRunDisposition =
+  | 'COMPLETED'
+  | 'FENCED'
+  | 'EXPIRED'
+  | 'UNCERTAIN'
+  | {
+      kind: 'WAIT_CAPACITY';
+      retryAt: Date;
+      dimension: string;
+      stepId: string;
+      usageJournal: ResearchExecutionJournalV2;
+    };
 
 export type ResearchRunnerDeps = {
   searchIndex?: typeof searchPublisherIndex;
@@ -44,6 +72,7 @@ export type ResearchRunnerDeps = {
   collectCatalog?: typeof collectCatalogResearchEvidence;
   graphService?: ResearchGraphService;
   allowResearchTextBackup?: boolean;
+  resolveProviderPin?: (step: { stepId: string; phase: ResearchStepPhaseV2 }) => 'gemini' | 'groq' | undefined;
 };
 
 type PinnedPhaseIntent = {
@@ -159,7 +188,7 @@ export class ResearchRunnerService {
     lease: ResearchLease,
     signal: AbortSignal,
     deps: ResearchRunnerDeps = {},
-  ): Promise<'COMPLETED' | 'FENCED' | 'EXPIRED' | 'UNCERTAIN'> {
+  ): Promise<ResearchRunDisposition> {
     const searchIndexFn = deps.searchIndex ?? searchPublisherIndex;
     const collectExternalFn = deps.collectExternal ?? collectResearchEvidence;
     const collectCatalogFn = deps.collectCatalog ?? collectCatalogResearchEvidence;
@@ -188,9 +217,26 @@ export class ResearchRunnerService {
     let plan: ResearchPlanV1 | null = null;
     const existingRow = await this.prisma.researchTask.findUnique({
       where: { id: lease.taskId },
-      select: { plan: true, evidence: true, handoffStatus: true, writerGeneration: true, usageJournal: true },
+      select: { plan: true, evidence: true, handoffStatus: true, writerGeneration: true, usageJournal: true, revision: true },
     });
     let journal = readJournalRecord(existingRow?.usageJournal);
+
+    if (journal.version === 2 && journal.engine === 'LANGGRAPH_V2') {
+      const parsedV2 = researchExecutionJournalV2Schema.safeParse(existingRow?.usageJournal);
+      if (!parsedV2.success) {
+        return 'UNCERTAIN';
+      }
+      return this.runGraphV2(
+        lease,
+        signal,
+        parsedV2.data,
+        existingRow?.revision ?? lease.revision,
+        deps,
+        stillOwned,
+        isExpired,
+        traceId,
+      );
+    }
 
     if (journal.engine !== undefined && journal.engine !== 'FIXED_V1' && journal.engine !== 'LANGGRAPH_V1') {
       return 'UNCERTAIN';
@@ -674,7 +720,7 @@ export class ResearchRunnerService {
     result: ResearchResultV1,
     evidence: ResearchEvidenceV1[],
     traceId: string,
-    journal?: Pick<ResearchExecutionJournalV1, 'evidenceRefs' | 'adaptationUsed'> | null,
+    journal?: Pick<ResearchExecutionJournalV1, 'evidenceRefs' | 'adaptationUsed'> | ResearchExecutionJournalV2 | null,
     studyBinding?: ResolvedResearchStudyBinding,
     inferenceWorkflowEpoch?: number,
   ): Promise<'COMPLETED' | 'FENCED' | 'EXPIRED'> {
@@ -751,6 +797,9 @@ export class ResearchRunnerService {
           revision: nextRevision,
           leaseUntil: null,
           workerSlot: null,
+          ...(journal && 'version' in journal && journal.version === 2
+            ? { usageJournal: journal as unknown as Prisma.InputJsonValue }
+            : {}),
         },
       });
       if (updated.count !== 1) return { disposition: 'FENCED' as const, enqueuedJoin: false };
@@ -818,7 +867,7 @@ export class ResearchRunnerService {
     lease: ResearchLease,
     reason: 'PROVIDER_TEMPORARILY_UNAVAILABLE' | 'PROVIDER_QUOTA_EXHAUSTED',
     evidence: ResearchEvidenceV1[],
-    journal?: ResearchExecutionJournalV1,
+    journal?: ResearchExecutionJournalAny,
   ): Promise<'COMPLETED' | 'FENCED' | 'EXPIRED'> {
     return this.prisma.$transaction(async (tx) => {
       if (typeof tx.$queryRaw === 'function') {
@@ -1936,5 +1985,979 @@ export class ResearchRunnerService {
       (finalResult.status === 'INSUFFICIENT_EVIDENCE' ? 'INSUFFICIENT_EVIDENCE' : undefined);
     return this.commitTerminal(lease, terminalStatus, reason, finalResult, graphOut.evidenceRefs,
       traceId, currentJournal, studyBinding, currentJournal.activeInferenceEpoch);
+  }
+
+  private async runGraphV2(
+    lease: ResearchLease,
+    signal: AbortSignal,
+    initialJournal: ResearchExecutionJournalV2,
+    taskRevision: number,
+    deps: ResearchRunnerDeps,
+    stillOwned: () => Promise<boolean>,
+    isExpired: () => boolean,
+    traceId: string,
+  ): Promise<ResearchRunDisposition> {
+    const searchIndexFn = deps.searchIndex ?? searchPublisherIndex;
+    const collectExternalFn = deps.collectExternal ?? collectResearchEvidence;
+    const collectCatalogFn = deps.collectCatalog ?? collectCatalogResearchEvidence;
+    const effectiveMode = lease.input.researchMode ?? 'GENERAL_RESEARCH';
+
+    const deriveStepUuid = (
+      stepId: string,
+      attemptOrdinal: number,
+      basisHash: string,
+    ): string => {
+      const hex = createHash('sha256')
+        .update(`nexedu.research-v2.step.v1\0${lease.taskId}\0${lease.workflowEpoch}\0${stepId}\0${attemptOrdinal}\0${basisHash}`)
+        .digest('hex');
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+    };
+
+    const cursorToStatus = (cursor: ResearchExecutionJournalV2['cursor']) => {
+      if (cursor === 'PLAN') return 'PLANNING' as const;
+      if (cursor === 'ACT') return 'COLLECTING' as const;
+      if (cursor === 'OBSERVE' || cursor === 'DECIDE') return 'VERIFYING' as const;
+      return 'SYNTHESIZING' as const;
+    };
+
+    let currentJournal: ResearchExecutionJournalV2 = researchExecutionJournalV2Schema.parse(initialJournal);
+    if (currentJournal.waitState) {
+      const recordedMs = Date.parse(currentJournal.waitState.recordedAt);
+      const waitElapsed = Number.isFinite(recordedMs) ? Math.max(0, Date.now() - recordedMs) : 0;
+      const { waitState: _cleared, ...restJournal } = currentJournal;
+      currentJournal = {
+        ...restJournal,
+        metrics: {
+          ...currentJournal.metrics,
+          totalWaitMs: currentJournal.metrics.totalWaitMs + waitElapsed,
+        },
+      };
+    }
+
+    let lastSettledProvider: ResearchStepArtifactV2['provider'];
+    for (const stepId of Object.keys(currentJournal.artifacts)) {
+      const art = currentJournal.artifacts[stepId];
+      if (art?.provider) lastSettledProvider = art.provider;
+    }
+
+    const persistJournal = async (next: ResearchExecutionJournalV2): Promise<boolean> => {
+      const mappedPhase = cursorToStatus(next.cursor);
+      const res = await this.prisma.researchTask.updateMany({
+        where: {
+          id: lease.taskId,
+          workflowEpoch: lease.workflowEpoch,
+          leaseToken: lease.leaseToken,
+          writerGeneration: lease.writerGeneration,
+          status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+        },
+        data: {
+          status: mappedPhase,
+          phase: mappedPhase,
+          ...(next.plan ? { plan: next.plan as unknown as Prisma.InputJsonValue } : {}),
+          ...(next.evidenceRefs.length > 0 ? { evidence: next.evidenceRefs as unknown as Prisma.InputJsonValue } : {}),
+          usageJournal: next as unknown as Prisma.InputJsonValue,
+        },
+      });
+      if (res.count === 1) {
+        currentJournal = next;
+        return true;
+      }
+      return false;
+    };
+
+    const executeV2Step = async (params: {
+      stepId: string;
+      phase: ResearchStepPhaseV2;
+      inputSchema: 'research.plan.v2' | 'research.next-action.v1' | 'research.analyze.v2' | 'research.synthesize.v1' | 'research.synthesize.v2';
+      inputPayload: Record<string, unknown>;
+      maxOutputTokens: number;
+      dependencyIds?: string[];
+      questionIds?: string[];
+      providerPin?: 'gemini' | 'groq';
+    }): Promise<
+      | { kind: 'SETTLED'; result: unknown; provider: NonNullable<ResearchStepArtifactV2['provider']>; model: string; replayed: boolean }
+      | { kind: 'WAIT_CAPACITY'; retryAt: Date; dimension: string; stepId: string }
+      | { kind: 'CAPACITY_EXHAUSTED'; dimension: string }
+      | { kind: 'REQUEST_TOO_LARGE'; maxFitTokens: number }
+      | { kind: 'UNCERTAIN' }
+      | { kind: 'FENCED_OR_EXPIRED' }
+      | { kind: 'FAILED'; reason: string }
+    > => {
+      if (!(await stillOwned())) {
+        return { kind: 'FENCED_OR_EXPIRED' };
+      }
+
+      const basisHash = serviceBodyHash({
+        stepId: params.stepId,
+        phase: params.phase,
+        inputSchema: params.inputSchema,
+        inputPayload: params.inputPayload,
+        maxOutputTokens: params.maxOutputTokens,
+      });
+      const existingStep = currentJournal.steps[params.stepId];
+      if (existingStep?.status === 'BLOCKED_UNKNOWN') {
+        return { kind: 'UNCERTAIN' };
+      }
+
+      if (existingStep?.status === 'SETTLED' && existingStep.basisHash === basisHash) {
+        if (params.phase === 'ANALYZE' && currentJournal.artifacts[params.stepId]) {
+          return {
+            kind: 'SETTLED',
+            result: { artifact: currentJournal.artifacts[params.stepId] },
+            provider: currentJournal.artifacts[params.stepId]!.provider ?? 'gemini',
+            model: currentJournal.artifacts[params.stepId]!.model ?? '',
+            replayed: true,
+          };
+        }
+        if (params.phase === 'PLAN' && currentJournal.plan) {
+          return { kind: 'SETTLED', result: currentJournal.plan, provider: 'gemini', model: '', replayed: true };
+        }
+        if (params.phase === 'SYNTH' && currentJournal.resultCandidate) {
+          return { kind: 'SETTLED', result: currentJournal.resultCandidate, provider: 'gemini', model: '', replayed: true };
+        }
+      }
+
+      const nowMs = Date.now();
+      if (nowMs >= lease.deadlineAt.getTime() - 2_000) {
+        return { kind: 'FENCED_OR_EXPIRED' };
+      }
+
+      const effectiveProviderPin =
+        params.providerPin ?? deps.resolveProviderPin?.({ stepId: params.stepId, phase: params.phase });
+
+      const canReuseIntent =
+        existingStep?.currentIntent !== undefined &&
+        existingStep.basisHash === basisHash &&
+        existingStep.status !== 'WAIT_CAPACITY';
+
+      const attemptOrdinal = canReuseIntent
+        ? existingStep!.currentIntent!.attemptOrdinal
+        : (existingStep?.currentIntent?.attemptOrdinal ?? existingStep?.attemptIds.length ?? 0) + 1;
+
+      const intent: ResearchStepIntentV2 = canReuseIntent
+        ? existingStep!.currentIntent!
+        : {
+            requestId: deriveStepUuid(params.stepId, attemptOrdinal, basisHash),
+            stepId: params.stepId,
+            phase: params.phase,
+            logicalRevision: (existingStep?.logicalRevision ?? 0) + 1,
+            attemptOrdinal,
+            basisHash,
+            taskWorkflowEpoch: lease.workflowEpoch,
+            resourceRevision: taskRevision,
+            asOf: new Date(nowMs).toISOString(),
+            effectiveDeadlineAt: new Date(
+              Math.min(
+                lease.deadlineAt.getTime(),
+                nowMs +
+                  (params.phase === 'PLAN'
+                    ? RESEARCH_GRAPH_V2_BOUNDS.planTimeoutMs
+                    : params.phase === 'DECIDE'
+                      ? RESEARCH_GRAPH_V2_BOUNDS.decideTimeoutMs
+                      : params.phase === 'ANALYZE'
+                        ? RESEARCH_GRAPH_V2_BOUNDS.analyzeTimeoutMs
+                        : RESEARCH_GRAPH_V2_BOUNDS.synthTimeoutMs),
+              ),
+            ).toISOString(),
+            inputHash: serviceBodyHash(params.inputPayload),
+            sourcePolicyVersion: lease.sourcePolicyVersion,
+            ...(effectiveProviderPin ? { providerPin: effectiveProviderPin } : {}),
+          };
+
+      const nextAttemptIds = existingStep?.attemptIds.includes(intent.requestId)
+        ? existingStep.attemptIds
+        : [...(existingStep?.attemptIds ?? []), intent.requestId];
+
+      const claimedStep: ResearchStepRecordV2 = {
+        stepId: params.stepId,
+        phase: params.phase,
+        dependencyIds: params.dependencyIds ?? existingStep?.dependencyIds ?? [],
+        status: 'CLAIMED',
+        logicalRevision: intent.logicalRevision,
+        basisHash,
+        ...(params.questionIds ? { questionIds: params.questionIds } : {}),
+        attemptIds: nextAttemptIds,
+        currentIntent: intent,
+      };
+
+      const recordedOk = await persistJournal({
+        ...currentJournal,
+        steps: { ...currentJournal.steps, [params.stepId]: claimedStep },
+      });
+      if (!recordedOk) {
+        return { kind: 'FENCED_OR_EXPIRED' };
+      }
+
+      const capReq = {
+        requestId: intent.requestId,
+        purpose: 'research-text' as const,
+        resource: { kind: 'RESEARCH_TASK' as const, id: lease.taskId, revision: taskRevision },
+        provenance: { source: 'SYSTEM' as const, actorId: lease.ownerId, taskId: lease.taskId },
+        inputHash: intent.inputHash,
+        inputSchema: params.inputSchema,
+        dataPolicy: 'GENERAL' as const,
+        consent: lease.input.consent,
+        ...(lease.input.backupConsent ? { backupConsent: lease.input.backupConsent } : {}),
+        input: params.inputPayload,
+        options: { maxOutputTokens: params.maxOutputTokens },
+        deadlineAt: intent.effectiveDeadlineAt,
+      };
+
+      const subRes = await this.capabilityService.submitResearchV2Step(
+        'ai-service',
+        capReq,
+        ['ai:research:use'],
+        signal,
+        { taskId: lease.taskId, workflowEpoch: lease.workflowEpoch, leaseToken: lease.leaseToken },
+        {
+          ...(effectiveProviderPin ? { providerPin: effectiveProviderPin } : {}),
+          interactiveReserveTokens: 1_500,
+        },
+      );
+
+      if (subRes.kind === 'SETTLED') {
+        const usage = subRes.view.usage;
+        const cached = subRes.tokenDetails?.cachedTokens ?? usage?.cachedTokens ?? 0;
+        const reasoning = subRes.tokenDetails?.reasoningTokens ?? usage?.reasoningTokens ?? 0;
+        const isSwitch = Boolean(lastSettledProvider && lastSettledProvider !== subRes.provider);
+        lastSettledProvider = subRes.provider;
+        const settledStep: ResearchStepRecordV2 = {
+          ...claimedStep,
+          status: 'SETTLED',
+        };
+        const updatedMetrics = canReuseIntent && existingStep?.status === 'SETTLED'
+          ? currentJournal.metrics
+          : {
+              ...currentJournal.metrics,
+              physicalCalls: currentJournal.metrics.physicalCalls + (subRes.provider === 'gemini' ? 2 : 1),
+              countCalls: currentJournal.metrics.countCalls + (subRes.provider === 'gemini' ? 1 : 0),
+              generateCalls: currentJournal.metrics.generateCalls + 1,
+              grossInputTokens: currentJournal.metrics.grossInputTokens + (usage?.inputTokens ?? 0),
+              grossOutputTokens: currentJournal.metrics.grossOutputTokens + (usage?.outputTokens ?? 0),
+              cachedTokens: currentJournal.metrics.cachedTokens + cached,
+              reasoningTokens: currentJournal.metrics.reasoningTokens + reasoning,
+              providerSwitches: currentJournal.metrics.providerSwitches + (isSwitch ? 1 : 0),
+            };
+        const savedOk = await persistJournal({
+          ...currentJournal,
+          logicalStepOrdinal: currentJournal.logicalStepOrdinal + 1,
+          steps: { ...currentJournal.steps, [params.stepId]: settledStep },
+          metrics: updatedMetrics,
+        });
+        if (!savedOk) return { kind: 'FENCED_OR_EXPIRED' };
+        return {
+          kind: 'SETTLED',
+          result: subRes.view.result,
+          provider: subRes.provider,
+          model: subRes.model,
+          replayed: false,
+        };
+      }
+
+      if (subRes.kind === 'WAIT_CAPACITY') {
+        const now = Date.now();
+        const retryAtMs = Math.max(subRes.retryAtMs, now + 1_000);
+        if (
+          retryAtMs >= lease.deadlineAt.getTime() - 10_000 ||
+          currentJournal.metrics.waitCount >= 8
+        ) {
+          return { kind: 'CAPACITY_EXHAUSTED', dimension: subRes.dimension };
+        }
+        const retryAtIso = new Date(retryAtMs).toISOString();
+        const { currentIntent: _prevIntent, ...stepWithoutIntent } = claimedStep;
+        const waitingStep: ResearchStepRecordV2 = {
+          ...stepWithoutIntent,
+          ...(subRes.intentConsumed ? {} : { currentIntent: intent }),
+          status: 'WAIT_CAPACITY',
+          resumeAt: retryAtIso,
+          waitDimension: subRes.dimension,
+        };
+        const waitJournal: ResearchExecutionJournalV2 = {
+          ...currentJournal,
+          steps: { ...currentJournal.steps, [params.stepId]: waitingStep },
+          waitState: {
+            stepId: params.stepId,
+            resumeAt: retryAtIso,
+            dimension: subRes.dimension,
+            recordedAt: new Date(now).toISOString(),
+          },
+          metrics: {
+            ...currentJournal.metrics,
+            waitCount: currentJournal.metrics.waitCount + 1,
+          },
+        };
+        const savedWait = await persistJournal(waitJournal);
+        if (!savedWait) return { kind: 'FENCED_OR_EXPIRED' };
+        return { kind: 'WAIT_CAPACITY', retryAt: new Date(retryAtMs), dimension: subRes.dimension, stepId: params.stepId };
+      }
+
+      if (subRes.kind === 'REQUEST_TOO_LARGE') {
+        const { currentIntent: _dropped, ...resetStep } = claimedStep;
+        await persistJournal({
+          ...currentJournal,
+          steps: { ...currentJournal.steps, [params.stepId]: { ...resetStep, status: 'PENDING', lastReason: subRes.reason } },
+        });
+        return { kind: 'REQUEST_TOO_LARGE', maxFitTokens: subRes.maxFitTokens };
+      }
+
+      if (subRes.kind === 'BLOCKED_UNKNOWN') {
+        await persistJournal({
+          ...currentJournal,
+          lastStopReason: subRes.reason,
+          steps: { ...currentJournal.steps, [params.stepId]: { ...claimedStep, status: 'BLOCKED_UNKNOWN', lastReason: subRes.reason } },
+        });
+        return { kind: 'UNCERTAIN' };
+      }
+
+      const { currentIntent: _failedIntent, ...failedBase } = claimedStep;
+      await persistJournal({
+        ...currentJournal,
+        lastStopReason: subRes.reason,
+        steps: { ...currentJournal.steps, [params.stepId]: { ...failedBase, status: 'FAILED', lastReason: subRes.reason } },
+      });
+      return { kind: 'FAILED', reason: subRes.reason };
+    };
+
+    const buildSafePartial = (
+      subQuestions: ResearchPlanV2['subQuestions'],
+      evidence: ResearchEvidenceV1[],
+      limitationText: string,
+      statusOverride: 'PARTIAL' | 'INSUFFICIENT_EVIDENCE' = 'PARTIAL',
+    ): ResearchResultV1 => {
+      const artifacts = Object.values(currentJournal.artifacts);
+      const validIds = new Set(evidence.map((e) => e.evidenceId));
+      const groundedFindings: ResearchResultV1['findings'] = [];
+      for (const art of artifacts) {
+        for (const c of art.claims) {
+          const evIds = c.evidenceIds.filter((id) => validIds.has(id));
+          if (c.status === 'SUPPORTED' && evIds.length === 0) continue;
+          groundedFindings.push({
+            findingId: `f-${groundedFindings.length + 1}`.slice(0, 64),
+            questionId: c.questionId,
+            claim: c.statement,
+            status: evIds.length > 0 ? c.status : 'INSUFFICIENT',
+            evidenceIds: evIds,
+            scopeOrVersion: c.scopeOrVersion,
+          });
+        }
+      }
+      if (groundedFindings.length === 0) {
+        for (const q of subQuestions.slice(0, 4)) {
+          groundedFindings.push({
+            findingId: `f-${groundedFindings.length + 1}`,
+            questionId: q.questionId,
+            claim: limitationText,
+            status: 'INSUFFICIENT',
+            evidenceIds: [],
+            scopeOrVersion: lease.input.versionConstraint ?? 'N/A',
+          });
+        }
+      }
+      return researchResultV1Schema.parse({
+        version: 1,
+        status: statusOverride,
+        summary:
+          evidence.length === 0
+            ? (lease.input.language === 'vi'
+                ? 'Chưa thu thập được nguồn tài liệu công khai đạt chuẩn để kết luận đầy đủ.'
+                : 'No qualifying verified public sources were collected to support a complete report.')
+            : (lease.input.language === 'vi'
+                ? `Đã tổng hợp ${evidence.length} nguồn xác minh nhưng báo cáo chỉ đạt trạng thái một phần: ${limitationText}`
+                : `Collected ${evidence.length} verified sources, but synthesis completed only partially: ${limitationText}`),
+        findings: groundedFindings.slice(0, RESEARCH_BOUNDS.maxFindings),
+        sources: evidence.slice(0, RESEARCH_GRAPH_V2_BOUNDS.maxSources).map((ev) => ({
+          evidenceId: ev.evidenceId,
+          publisherKey: ev.publisherKey,
+          title: ev.title,
+          ...(ev.normalizedUrl ? { url: ev.normalizedUrl } : {}),
+          ...(ev.entityId ? { entityId: ev.entityId } : {}),
+          retrievedAt: ev.retrievedAt,
+          ...(ev.publishedAtOrVersion ? { publishedAtOrVersion: ev.publishedAtOrVersion } : {}),
+          rightsRef: ev.rightsRef,
+        })),
+        conflicts: [],
+        limitations: [limitationText.slice(0, 500)],
+        asOf: new Date().toISOString(),
+        reportMeta: {
+          researchMode: effectiveMode,
+          generatedAt: new Date().toISOString(),
+        },
+      });
+    };
+
+    // --- 1. PLAN ---
+    let plan: ResearchPlanV2 | null = currentJournal.plan;
+    if (!plan) {
+      const planInput = {
+        goal: lease.input.goal,
+        language: lease.input.language,
+        researchMode: effectiveMode,
+        ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+        ...(lease.input.asOf ? { asOf: lease.input.asOf } : {}),
+        ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+        allowedPublishers: APPROVED_PUBLISHERS.map((p) => p.publisherKey),
+      };
+      const planStep = await executeV2Step({
+        stepId: 'plan-1',
+        phase: 'PLAN',
+        inputSchema: 'research.plan.v2',
+        inputPayload: planInput,
+        maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.planOutputTokens,
+      });
+      if (planStep.kind === 'WAIT_CAPACITY') {
+        return { kind: 'WAIT_CAPACITY', retryAt: planStep.retryAt, dimension: planStep.dimension, stepId: planStep.stepId, usageJournal: currentJournal };
+      }
+      if (planStep.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+      if (planStep.kind === 'UNCERTAIN') return 'UNCERTAIN';
+      if (planStep.kind === 'CAPACITY_EXHAUSTED' || planStep.kind === 'FAILED' || planStep.kind === 'REQUEST_TOO_LARGE') {
+        return this.commitTerminalFailed(
+          lease,
+          planStep.kind === 'CAPACITY_EXHAUSTED' ? 'PROVIDER_QUOTA_EXHAUSTED' : 'PROVIDER_TEMPORARILY_UNAVAILABLE',
+          [],
+          currentJournal,
+        );
+      }
+      const rawPlan =
+        planStep.result && typeof planStep.result === 'object' && !Array.isArray(planStep.result) && 'plan' in planStep.result
+          ? (planStep.result as { plan: unknown }).plan
+          : planStep.result;
+      const parsedPlan = researchPlanV2Schema.safeParse(rawPlan);
+      if (!parsedPlan.success) {
+        return this.commitTerminalFailed(lease, 'PROVIDER_TEMPORARILY_UNAVAILABLE', [], currentJournal);
+      }
+      plan = parsedPlan.data;
+      const savedPlan = await persistJournal({
+        ...currentJournal,
+        cursor: 'ACT',
+        plan,
+      });
+      if (!savedPlan) return isExpired() ? 'EXPIRED' : 'FENCED';
+    }
+
+    if (plan.clarificationNeeded && plan.clarificationPrompt) {
+      const clarifyResult = buildSafePartial(plan.subQuestions, [], plan.clarificationPrompt, 'PARTIAL');
+      return this.commitTerminal(lease, 'PARTIAL', 'CLARIFICATION_REQUIRED', clarifyResult, [], traceId, currentJournal);
+    }
+
+    // --- 2. RETRIEVE & VERIFY (Deterministic, zero LLM calls, durable checkpoint) ---
+    let evidence: ResearchEvidenceV1[] = currentJournal.evidenceRefs;
+    if (evidence.length === 0 && !currentJournal.observation) {
+      if (!(await stillOwned())) return isExpired() ? 'EXPIRED' : 'FENCED';
+      await persistJournal({ ...currentJournal, cursor: 'ACT' });
+
+      const allowedPublishers = new Set(APPROVED_PUBLISHERS.map((p) => p.publisherKey));
+      const publisherFamilies = plan.publisherFamilies.filter((p) => allowedPublishers.has(p));
+      const fallbackFamilies = inferPublisherFamiliesFromGoal(
+        lease.input.goal,
+        lease.input.seeds ?? [],
+        effectiveMode,
+        lease.input.constraints,
+      );
+      const planForSearch: ResearchPlanV1 = {
+        version: 1,
+        researchMode: effectiveMode,
+        subQuestions: plan.subQuestions,
+        queries: plan.queries,
+        publisherFamilies: publisherFamilies.length > 0 ? publisherFamilies : fallbackFamilies,
+        clarificationNeeded: false,
+      };
+      const collectSignal = AbortSignal.any([
+        signal,
+        AbortSignal.timeout(Math.max(4_000, Math.min(RESEARCH_GRAPH_BOUNDS.readTimeoutMs * 3, lease.deadlineAt.getTime() - Date.now() - 5_000))),
+      ]);
+
+      const searchCandidates = await searchIndexFn(
+        planForSearch,
+        {
+          policyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+          maxIndexGets: RESEARCH_GRAPH_V2_BOUNDS.maxIndexGets,
+          ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+          seeds: lease.input.seeds ?? [],
+        },
+        collectSignal,
+      ).catch(() => [] as ExternalSearchCandidate[]);
+
+      const allCandidates = searchCandidates.slice(0, RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets * 2);
+      const shouldCollectCatalog =
+        effectiveMode === 'APP_BLUEPRINT' ||
+        effectiveMode === 'PROJECT_TO_SKILL' ||
+        plan.subQuestions.some((q) => q.desiredEvidenceKind === 'CATALOG_PUBLIC');
+
+      const queryTokens = [
+        ...new Set([
+          ...plan.queries.flatMap(tokenizeResearchTerms),
+          ...plan.subQuestions.flatMap((q) => tokenizeResearchTerms(q.question)),
+          ...tokenizeResearchTerms(lease.input.goal),
+          ...(lease.input.versionConstraint ? tokenizeResearchTerms(lease.input.versionConstraint) : []),
+        ]),
+      ];
+
+      const [extResult, catEvidence] = await Promise.all([
+        collectExternalFn(
+          allCandidates,
+          {
+            policyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+            maxWireBytes: 512 * 1024,
+            maxDecodedBytes: 2 * 1024 * 1024,
+            maxChars: 24_000,
+            maxSourceGets: RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets,
+            queryTokens,
+            ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+          },
+          collectSignal,
+        ).catch(() => ({ evidence: [] as ResearchEvidenceV1[], failedUrls: [], sourceGets: 0 })),
+        shouldCollectCatalog
+          ? collectCatalogFn(planForSearch, lease.input.goal, collectSignal).catch(() => [] as ResearchEvidenceV1[])
+          : Promise.resolve([] as ResearchEvidenceV1[]),
+      ]);
+
+      const seenEv = new Set<string>();
+      const mergedEvidence: ResearchEvidenceV1[] = [];
+      for (const item of [...extResult.evidence, ...catEvidence]) {
+        if (mergedEvidence.length >= RESEARCH_GRAPH_V2_BOUNDS.maxSources) break;
+        if (seenEv.has(item.evidenceId)) continue;
+        if (!isResearchEvidenceProviderExportable(item)) continue;
+        const parsedEv = researchEvidenceV1Schema.safeParse(item);
+        if (!parsedEv.success) continue;
+        seenEv.add(parsedEv.data.evidenceId);
+        mergedEvidence.push(parsedEv.data);
+      }
+      evidence = mergedEvidence;
+
+      const candidateRefs: ResearchCandidateRef[] = allCandidates.slice(0, 24).map((c) => ({
+        candidateId: c.evidenceId,
+        publisherKey: c.publisherKey,
+        normalizedUrl: c.normalizedUrl,
+        title: c.title,
+        epoch: 1,
+      }));
+      const supportedQIds = evidence.length > 0 ? plan.subQuestions.map((q) => q.questionId) : [];
+      const missingQIds = evidence.length > 0 ? [] : plan.subQuestions.map((q) => q.questionId);
+
+      const savedObs = await persistJournal({
+        ...currentJournal,
+        cursor: 'OBSERVE',
+        candidateRefs,
+        evidenceRefs: evidence,
+        observation: {
+          evidenceIds: evidence.map((e) => e.evidenceId),
+          supportedQuestionIds: supportedQIds,
+          missingQuestionIds: missingQIds,
+          conflicts: [],
+          catalogStatus: !shouldCollectCatalog ? 'NOT_REQUESTED' : catEvidence.length > 0 ? 'FOUND' : 'MISS',
+          availableCandidateIds: candidateRefs.slice(0, 12).map((c) => c.candidateId),
+          remainingCalls: Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls - currentJournal.metrics.generateCalls),
+          remainingIndexGets: Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxIndexGets - 1),
+          remainingSourceGets: Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets - extResult.sourceGets),
+        },
+        readDebits: [
+          ...currentJournal.readDebits,
+          {
+            stepOrdinal: currentJournal.logicalStepOrdinal,
+            actionFingerprint: 'v2-initial-retrieve',
+            indexGetsUsed: 1,
+            sourceGetsUsed: extResult.sourceGets,
+            catalogCallsUsed: shouldCollectCatalog ? 1 : 0,
+            recordedAt: new Date().toISOString(),
+          },
+        ],
+      });
+      if (!savedObs) return isExpired() ? 'EXPIRED' : 'FENCED';
+    }
+
+    if (evidence.length === 0) {
+      const insufficientMsg = lease.input.language === 'vi'
+        ? 'Không tìm thấy nguồn tài liệu công khai được phê duyệt phù hợp để kiểm chứng các câu hỏi nghiên cứu.'
+        : 'No matching approved public sources were found to verify the research questions.';
+      const insufficientResult = buildSafePartial(plan.subQuestions, [], insufficientMsg, 'INSUFFICIENT_EVIDENCE');
+      return this.commitTerminal(lease, 'PARTIAL', 'INSUFFICIENT_EVIDENCE', insufficientResult, [], traceId, currentJournal);
+    }
+
+    // --- 3. FAST PATH vs INCREMENTAL ANALYZE + SYNTH V2 ---
+    await persistJournal({ ...currentJournal, cursor: 'SYNTHESIZE' });
+    const routeEval = await this.capabilityService.evaluateCapabilityRoutes?.('research-text').catch(() => undefined);
+    const synthPin = deps.resolveProviderPin?.({ stepId: 'synth-fast', phase: 'SYNTH' });
+    const analyzePin = deps.resolveProviderPin?.({ stepId: 'analyze-1', phase: 'ANALYZE' });
+    const geminiReady =
+      synthPin !== 'groq' &&
+      analyzePin !== 'groq' &&
+      (!routeEval || routeEval.routes.some((r) => r.provider === 'gemini' && r.capacityState === 'AVAILABLE'));
+    const shouldTryFastPath =
+      evidence.length <= 3 &&
+      !currentJournal.adaptationUsed &&
+      Object.keys(currentJournal.artifacts).length === 0 &&
+      geminiReady;
+
+    let rawCandidateResult: unknown;
+
+    if (shouldTryFastPath) {
+      const synthFast = await executeV2Step({
+        stepId: 'synth-fast',
+        phase: 'SYNTH',
+        inputSchema: 'research.synthesize.v1',
+        inputPayload: {
+          goal: lease.input.goal,
+          language: lease.input.language,
+          researchMode: effectiveMode,
+          ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+          asOf: currentJournal.asOf,
+          subQuestions: plan.subQuestions,
+          evidencePacket: evidence.slice(0, 3),
+          ...(currentJournal.observation ? { observation: currentJournal.observation } : {}),
+        },
+        maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.synthOutputTokens,
+        dependencyIds: ['plan-1'],
+        questionIds: plan.subQuestions.map((q) => q.questionId),
+      });
+      if (synthFast.kind === 'WAIT_CAPACITY') {
+        return { kind: 'WAIT_CAPACITY', retryAt: synthFast.retryAt, dimension: synthFast.dimension, stepId: synthFast.stepId, usageJournal: currentJournal };
+      }
+      if (synthFast.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+      if (synthFast.kind === 'UNCERTAIN') return 'UNCERTAIN';
+      if (synthFast.kind === 'SETTLED') {
+        rawCandidateResult = synthFast.result;
+      } else if (synthFast.kind === 'REQUEST_TOO_LARGE') {
+        await persistJournal({ ...currentJournal, adaptationUsed: true });
+      } else {
+        const partial = buildSafePartial(
+          plan.subQuestions,
+          evidence,
+          lease.input.language === 'vi'
+            ? 'Không đủ ngân sách hoặc khả năng đáp ứng của AI để hoàn tất tổng hợp.'
+            : 'Insufficient AI capacity or budget to complete synthesis.',
+        );
+        return this.commitTerminal(
+          lease,
+          'PARTIAL',
+          synthFast.kind === 'CAPACITY_EXHAUSTED' ? 'PROVIDER_QUOTA_EXHAUSTED' : 'SYNTHESIS_FALLBACK',
+          partial,
+          evidence,
+          traceId,
+          currentJournal,
+        );
+      }
+    }
+
+    // Split path: chunked ANALYZE V2 + SYNTH V2
+    if (!rawCandidateResult) {
+      const chunkSize = currentJournal.adaptationUsed ? 1 : 2;
+      const maxAnalyzeChunks = Math.max(1, RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls - 2);
+      const rankedEvidence =
+        evidence.length > maxAnalyzeChunks * chunkSize
+          ? selectRelevantEvidenceForQuestions(evidence, plan.subQuestions, maxAnalyzeChunks * chunkSize, 2_000)
+          : evidence;
+      const chunks: ResearchEvidenceV1[][] = [];
+      for (let i = 0; i < rankedEvidence.length && chunks.length < maxAnalyzeChunks; i += chunkSize) {
+        chunks.push(rankedEvidence.slice(i, i + chunkSize));
+      }
+      const allowedEvSet = new Set(evidence.map((e) => e.evidenceId));
+      const allowedQSet = new Set(plan.subQuestions.map((q) => q.questionId));
+      const chunkStepIds: string[] = [];
+
+      for (let i = 0; i < chunks.length; i += 1) {
+        let chunk = chunks[i]!;
+        const stepId = `analyze-${i + 1}`;
+        chunkStepIds.push(stepId);
+        if (currentJournal.artifacts[stepId]) continue;
+
+        const buildAnalyzePayload = (refs: ResearchEvidenceV1[]) => {
+          const basePayload = {
+            goal: lease.input.goal,
+            language: lease.input.language,
+            researchMode: effectiveMode,
+            ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+            asOf: currentJournal.asOf,
+            ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+            questionIds: plan.subQuestions.map((q) => q.questionId),
+            subQuestions: plan.subQuestions,
+            evidenceRefs: refs,
+          };
+          return {
+            basisHash: serviceBodyHash(basePayload),
+            basePayload,
+          };
+        };
+
+        let { basisHash: chunkBasisHash, basePayload: analyzeBasisPayload } = buildAnalyzePayload(chunk);
+        let analyzeStep = await executeV2Step({
+          stepId,
+          phase: 'ANALYZE',
+          inputSchema: 'research.analyze.v2',
+          inputPayload: {
+            stepId,
+            basisHash: chunkBasisHash,
+            ...analyzeBasisPayload,
+          },
+          maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.analyzeOutputTokens,
+          dependencyIds: ['plan-1'],
+          questionIds: plan.subQuestions.map((q) => q.questionId),
+        });
+        if (analyzeStep.kind === 'REQUEST_TOO_LARGE' && chunk.length > 1) {
+          await persistJournal({ ...currentJournal, adaptationUsed: true });
+          chunk = selectRelevantEvidenceForQuestions(chunk, plan.subQuestions, 1, 2_000).slice(0, 1);
+          const narrowed = buildAnalyzePayload(chunk);
+          chunkBasisHash = narrowed.basisHash;
+          analyzeBasisPayload = narrowed.basePayload;
+          analyzeStep = await executeV2Step({
+            stepId,
+            phase: 'ANALYZE',
+            inputSchema: 'research.analyze.v2',
+            inputPayload: {
+              stepId,
+              basisHash: chunkBasisHash,
+              ...analyzeBasisPayload,
+            },
+            maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.analyzeOutputTokens,
+            dependencyIds: ['plan-1'],
+            questionIds: plan.subQuestions.map((q) => q.questionId),
+          });
+        }
+        if (analyzeStep.kind === 'WAIT_CAPACITY') {
+          return { kind: 'WAIT_CAPACITY', retryAt: analyzeStep.retryAt, dimension: analyzeStep.dimension, stepId: analyzeStep.stepId, usageJournal: currentJournal };
+        }
+        if (analyzeStep.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+        if (analyzeStep.kind === 'UNCERTAIN') return 'UNCERTAIN';
+        if (analyzeStep.kind !== 'SETTLED') {
+          const partial = buildSafePartial(
+            plan.subQuestions,
+            evidence,
+            lease.input.language === 'vi'
+              ? `Bước phân tích nguồn (${stepId}) tạm gián đoạn.`
+              : `Evidence analysis step (${stepId}) was interrupted.`,
+          );
+          return this.commitTerminal(
+            lease,
+            'PARTIAL',
+            analyzeStep.kind === 'CAPACITY_EXHAUSTED' ? 'PROVIDER_QUOTA_EXHAUSTED' : 'SYNTHESIS_FALLBACK',
+            partial,
+            evidence,
+            traceId,
+            currentJournal,
+          );
+        }
+
+        const rawArt = (analyzeStep.result as { artifact?: unknown })?.artifact ?? analyzeStep.result;
+        const parsedArt = researchStepArtifactV2Schema.safeParse(
+          rawArt && typeof rawArt === 'object' && !Array.isArray(rawArt)
+            ? {
+                ...(rawArt as Record<string, unknown>),
+                stepId,
+                phase: 'ANALYZE',
+                basisHash: chunkBasisHash,
+                provider: analyzeStep.provider,
+                model: analyzeStep.model,
+              }
+            : rawArt,
+        );
+        if (!parsedArt.success) {
+          const partial = buildSafePartial(plan.subQuestions, evidence, 'Step artifact validation failed.');
+          return this.commitTerminal(lease, 'PARTIAL', 'SYNTHESIS_FALLBACK', partial, evidence, traceId, currentJournal);
+        }
+        const artCheck = validateResearchStepArtifactV2(parsedArt.data, allowedEvSet, allowedQSet);
+        if (!artCheck.valid) {
+          const filteredClaims = parsedArt.data.claims.filter(
+            (c) => allowedQSet.has(c.questionId) && c.evidenceIds.every((id) => allowedEvSet.has(id)) && (c.status !== 'SUPPORTED' || c.evidenceIds.length > 0),
+          );
+          parsedArt.data.claims = filteredClaims;
+        }
+        const savedArt = await persistJournal({
+          ...currentJournal,
+          artifacts: { ...currentJournal.artifacts, [stepId]: parsedArt.data },
+        });
+        if (!savedArt) return isExpired() ? 'EXPIRED' : 'FENCED';
+      }
+
+      const settledArtifacts = chunkStepIds
+        .map((id) => currentJournal.artifacts[id])
+        .filter((a): a is ResearchStepArtifactV2 => Boolean(a));
+
+      let synthV2 = await executeV2Step({
+        stepId: 'synth-v2',
+        phase: 'SYNTH',
+        inputSchema: 'research.synthesize.v2',
+        inputPayload: {
+          goal: lease.input.goal,
+          language: lease.input.language,
+          researchMode: effectiveMode,
+          ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+          asOf: currentJournal.asOf,
+          ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+          subQuestions: plan.subQuestions,
+          artifacts: settledArtifacts,
+          selectedExcerpts: currentJournal.adaptationUsed ? [] : evidence.slice(0, 2),
+          ...(currentJournal.observation ? { observation: currentJournal.observation } : {}),
+        },
+        maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.synthOutputTokens,
+        dependencyIds: chunkStepIds,
+        questionIds: plan.subQuestions.map((q) => q.questionId),
+      });
+
+      if (synthV2.kind === 'REQUEST_TOO_LARGE') {
+        await persistJournal({ ...currentJournal, adaptationUsed: true });
+        synthV2 = await executeV2Step({
+          stepId: 'synth-v2-compact',
+          phase: 'SYNTH',
+          inputSchema: 'research.synthesize.v2',
+          inputPayload: {
+            goal: lease.input.goal,
+            language: lease.input.language,
+            researchMode: effectiveMode,
+            ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+            asOf: currentJournal.asOf,
+            ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+            subQuestions: plan.subQuestions,
+            artifacts: settledArtifacts,
+            selectedExcerpts: [],
+          },
+          maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.synthOutputTokens,
+          dependencyIds: chunkStepIds,
+          questionIds: plan.subQuestions.map((q) => q.questionId),
+        });
+      }
+
+      if (synthV2.kind === 'WAIT_CAPACITY') {
+        return { kind: 'WAIT_CAPACITY', retryAt: synthV2.retryAt, dimension: synthV2.dimension, stepId: synthV2.stepId, usageJournal: currentJournal };
+      }
+      if (synthV2.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+      if (synthV2.kind === 'UNCERTAIN') return 'UNCERTAIN';
+      if (synthV2.kind !== 'SETTLED') {
+        const partial = buildSafePartial(
+          plan.subQuestions,
+          evidence,
+          lease.input.language === 'vi'
+            ? 'Không đủ năng lực tổng hợp để hoàn tất báo cáo; các phát hiện đã phân tích được lưu bên dưới.'
+            : 'Insufficient synthesis capacity to finish the final report; analyzed findings have been preserved below.',
+        );
+        return this.commitTerminal(
+          lease,
+          'PARTIAL',
+          synthV2.kind === 'CAPACITY_EXHAUSTED' ? 'PROVIDER_QUOTA_EXHAUSTED' : 'SYNTHESIS_FALLBACK',
+          partial,
+          evidence,
+          traceId,
+          currentJournal,
+        );
+      }
+      rawCandidateResult = synthV2.result;
+    }
+
+    // --- 4. STRICT V2 VALIDATION & BOUNDED REPAIR ---
+    const requiredQIds = plan.subQuestions.map((q) => q.questionId);
+    const validateScope = {
+      allowedQuestionIds: requiredQIds,
+      requiredQuestionIds: requiredQIds,
+      versionConstraint: lease.input.versionConstraint,
+      researchMode: effectiveMode,
+      strictV2: true,
+    };
+
+    const unwrapAndHydrateSynth = (raw: unknown): unknown => {
+      const unwrapped =
+        raw && typeof raw === 'object' && !Array.isArray(raw) && 'result' in raw
+          ? (raw as { result: unknown }).result
+          : raw;
+      return normalizeResearchSynthesisProviderOutput(unwrapped, evidence);
+    };
+
+    const parsedCandidate = researchResultV1Schema.safeParse(unwrapAndHydrateSynth(rawCandidateResult));
+    let validation = parsedCandidate.success
+      ? validateResearchResult(parsedCandidate.data, evidence, validateScope)
+      : { valid: false as const, errors: ['Synthesized output failed schema parsing'] };
+
+    if (!validation.valid && !currentJournal.steps['synth-repair'] && Date.now() + 15_000 < lease.deadlineAt.getTime()) {
+      const settledArtifacts = Object.values(currentJournal.artifacts);
+      const repairStep = settledArtifacts.length > 0
+        ? await executeV2Step({
+            stepId: 'synth-repair',
+            phase: 'SYNTH',
+            inputSchema: 'research.synthesize.v2',
+            inputPayload: {
+              goal: lease.input.goal,
+              language: lease.input.language,
+              researchMode: effectiveMode,
+              ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+              asOf: currentJournal.asOf,
+              ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+              subQuestions: plan.subQuestions,
+              artifacts: settledArtifacts.map((a, idx) =>
+                idx === 0 ? { ...a, limitations: [...a.limitations, ...validation.errors.slice(0, 2)].slice(0, 6) } : a,
+              ),
+              selectedExcerpts: [],
+              effort: 'HIGH',
+            },
+            maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.synthOutputTokens,
+            dependencyIds: Object.keys(currentJournal.artifacts),
+            questionIds: requiredQIds,
+          })
+        : await executeV2Step({
+            stepId: 'synth-repair',
+            phase: 'SYNTH',
+            inputSchema: 'research.synthesize.v1',
+            inputPayload: {
+              goal: lease.input.goal,
+              language: lease.input.language,
+              researchMode: effectiveMode,
+              constraints: {
+                ...(lease.input.constraints ?? {}),
+                customFields: [
+                  ...(lease.input.constraints?.customFields ?? []),
+                  {
+                    key: 'validationRepairErrors',
+                    value: validation.errors.slice(0, 2).join('; ').slice(0, 240),
+                    requirementLevel: 'REQUIRED' as const,
+                  },
+                ].slice(0, 8),
+              },
+              asOf: currentJournal.asOf,
+              subQuestions: plan.subQuestions,
+              evidencePacket: evidence.slice(0, 3),
+              ...(currentJournal.observation ? { observation: currentJournal.observation } : {}),
+            },
+            maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.synthOutputTokens,
+            dependencyIds: ['plan-1'],
+            questionIds: requiredQIds,
+          });
+      if (repairStep.kind === 'WAIT_CAPACITY') {
+        return { kind: 'WAIT_CAPACITY', retryAt: repairStep.retryAt, dimension: repairStep.dimension, stepId: repairStep.stepId, usageJournal: currentJournal };
+      }
+      if (repairStep.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+      if (repairStep.kind === 'UNCERTAIN') return 'UNCERTAIN';
+      if (repairStep.kind === 'SETTLED') {
+        const parsedRepair = researchResultV1Schema.safeParse(unwrapAndHydrateSynth(repairStep.result));
+        if (parsedRepair.success) {
+          validation = validateResearchResult(parsedRepair.data, evidence, validateScope);
+        }
+      }
+    }
+
+    if (validation.valid && validation.normalizedResult) {
+      const finalResult: ResearchResultV1 = {
+        ...validation.normalizedResult,
+        reportMeta: {
+          researchMode: effectiveMode,
+          generatedAt: validation.normalizedResult.reportMeta?.generatedAt ?? new Date().toISOString(),
+        },
+      };
+      const terminalStatus = finalResult.status === 'COMPLETE' ? ('COMPLETED' as const) : ('PARTIAL' as const);
+      const terminalReason = finalResult.status === 'INSUFFICIENT_EVIDENCE' ? 'INSUFFICIENT_EVIDENCE' : undefined;
+      return this.commitTerminal(lease, terminalStatus, terminalReason, finalResult, evidence, traceId, {
+        ...currentJournal,
+        cursor: 'TERMINAL',
+        resultCandidate: finalResult,
+      });
+    }
+
+    const fallbackPartial = buildSafePartial(
+      plan.subQuestions,
+      evidence,
+      lease.input.language === 'vi'
+        ? `Báo cáo chưa đáp ứng đầy đủ tiêu chí kiểm chứng nghiêm ngặt: ${validation.errors[0] ?? 'thiếu bằng chứng'}`
+        : `Report did not satisfy strict verification criteria: ${validation.errors[0] ?? 'insufficient grounding'}`,
+    );
+    return this.commitTerminal(lease, 'PARTIAL', 'SYNTHESIS_VALIDATION_PARTIAL', fallbackPartial, evidence, traceId, {
+      ...currentJournal,
+      cursor: 'TERMINAL',
+      resultCandidate: fallbackPartial,
+    });
   }
 }

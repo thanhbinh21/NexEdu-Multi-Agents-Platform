@@ -1,10 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { Compass, GraduationCap, Plus, Route, Sparkles } from 'lucide-react';
+import { Compass, GraduationCap, Plus } from 'lucide-react';
 import { LearningActivity } from '@/components/learning/dashboard/current-learning-activity';
 import { DashboardSkeleton } from '@/components/learning/dashboard/dashboard-skeleton';
 import { RoadmapContinueLearning } from '@/components/dashboard/roadmap-continue-learning';
+import { CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -65,9 +66,7 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
               href="/my-roadmaps/intelligence"
               className="glass-panel flex items-start gap-3 rounded-2xl border-white/75 p-4 transition-all hover:-translate-y-0.5 hover:shadow-md"
             >
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600">
-                <Sparkles className="size-5" aria-hidden="true" />
-              </span>
+              <CareerRoadmapAvatar className="size-10 p-1.5" />
               <div className="min-w-0">
                 <p className="text-sm font-bold text-foreground">Tạo từ CV / JD</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">Tổng hợp kỹ năng thành lộ trình cá nhân linh hoạt.</p>

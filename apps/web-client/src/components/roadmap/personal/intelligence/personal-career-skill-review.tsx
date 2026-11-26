@@ -73,7 +73,7 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
   return <div className="flex flex-col gap-5">
     <div className="flex flex-wrap items-end gap-3">
       <div className="min-w-0 flex-1 basis-48">
-        <label htmlFor="career-review-search" className="text-sm font-medium">Tìm trong kỹ năng đã nhận diện</label>
+        <label htmlFor="career-review-search" className="text-sm font-medium">Tìm kỹ năng</label>
         <div className="relative mt-1">
           <Search aria-hidden="true" className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
           <Input ref={searchInput} id="career-review-search" value={query} className="pl-9" onChange={(event) => setQuery(event.target.value)} />
@@ -112,7 +112,7 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
     </form>}
 
     {!visible.length && <div className="rounded-xl border border-dashed border-border px-4 py-5 text-sm text-muted-foreground" role="status">
-      {skills.length ? 'Không có kỹ năng phù hợp bộ lọc.' : 'Chưa có kỹ năng. Bạn có thể thêm bằng tên hoặc tìm trong Catalog.'}
+      {skills.length ? 'Không có kỹ năng phù hợp bộ lọc.' : 'Chưa có kỹ năng. Hãy thêm theo tên hoặc chọn từ thư viện NexEdu.'}
       {!!skills.length && <Button type="button" variant="ghost" size="sm" onClick={() => { setQuery(''); setFilter('all'); }}>Xóa bộ lọc</Button>}
     </div>}
 
@@ -121,7 +121,7 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
       if (!members.length) return null;
       return <section key={category} aria-label={categoryLabel} className="overflow-hidden rounded-xl border border-border bg-background/85">
         <h3 className="border-b border-border bg-muted/35 px-4 py-2 text-sm font-semibold">{categoryLabel} <span className="font-normal text-muted-foreground">· {members.length}</span></h3>
-        <ul className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid grid-cols-1 gap-2.5 p-3 md:grid-cols-2">
           {members.map((skill) => {
             const selected = skill.evidence.some((entry) => entry.confirmed && !entry.negated);
             const sources = [...new Set(skill.evidence.flatMap(({ sourceKind }) => sourceKind !== 'GOAL' ? [sourceKind] : []))];
@@ -154,7 +154,7 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
                 </div>
               </div>
               {!!sources.length && <details className="pl-6 text-xs">
-                <summary className="w-fit cursor-pointer rounded-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-offset-2">Xem bằng chứng ({skill.evidence.length})</summary>
+                <summary className="w-fit cursor-pointer rounded-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-offset-2">Xem nguồn ({skill.evidence.length})</summary>
                 <ul className="mt-1.5 flex flex-col gap-1 text-muted-foreground">
                   {skill.evidence.map((entry) => <li key={entry.id} className="break-words text-[11px]">
                     {entry.sourceKind === 'GOAL' ? 'Bạn bổ sung' : `${entry.sourceKind}${entry.priority === 'MUST' && entry.sourceKind === 'JD' ? ' · Bắt buộc' : entry.priority === 'NICE' && entry.sourceKind === 'JD' ? ' · Ưu tiên' : ''}`} — {evidenceText(entry)}

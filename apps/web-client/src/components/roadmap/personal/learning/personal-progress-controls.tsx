@@ -132,7 +132,7 @@ function PersonalProgressControlsForm({ planId, planRevision, progress, placemen
     } else {
       setBusy(false);
       if (result.code >= 400 && result.code < 500) setPending(null);
-      setMessage(result.message);
+      setMessage('Chưa lưu được tiến độ. Hãy kiểm tra rồi thử lại.');
     }
   }
 

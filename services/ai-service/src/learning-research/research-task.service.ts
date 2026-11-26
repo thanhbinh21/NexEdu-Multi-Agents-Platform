@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   RESEARCH_BOUNDS,
   RESEARCH_GRAPH_BOUNDS,
+  RESEARCH_GRAPH_V2_BOUNDS,
   researchCancelInputV1Schema,
   researchCapabilityViewV1Schema,
   researchExecutionJournalV1Schema,
+  researchExecutionJournalV2Schema,
   researchHandoffV1Schema,
   researchResultV1Schema,
   researchTaskStatusSchema,
@@ -16,8 +18,10 @@ import {
   type ResearchCancelInputV1,
   type ResearchCapabilityViewV1,
   type ResearchExecutionJournalV1,
+  type ResearchExecutionJournalV2,
   type ResearchInputSnapshotV1,
   type ResearchListViewV1,
+  type ResearchRouteCapabilityV2,
   type ResearchViewV1,
   type StartResearchInputV1,
 } from '@lms/types';
@@ -28,6 +32,7 @@ import {
   GROQ_MODEL,
   isResearchBackupEnabled,
   isResearchGraphEnabled,
+  isResearchV2Enabled,
   loadAiPolicy,
   loadGroqProfile,
 } from '../agent-core/policies/ai-policy.js';
@@ -37,6 +42,7 @@ import { AgentRuntimeError } from '../agent-core/agent-runtime.error.js';
 import { bindBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
 import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
 import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
+import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { APPROVED_PUBLISHERS, PUBLISHER_INDEX_POLICY_VERSION } from './publisher-manifest.js';
 
 export const RESEARCH_ACTIVE_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'] as const;
@@ -102,6 +108,23 @@ export function createInitialLangGraphJournal(_writerGeneration = 1): ResearchEx
   });
 }
 
+export function createInitialLangGraphJournalV2(
+  workflowEpoch = 1,
+  asOf = new Date().toISOString(),
+): ResearchExecutionJournalV2 {
+  return researchExecutionJournalV2Schema.parse({
+    version: 2,
+    engine: 'LANGGRAPH_V2',
+    boundsVersion: RESEARCH_GRAPH_V2_BOUNDS.boundsVersion,
+    taskWorkflowEpoch: workflowEpoch,
+    cursor: 'PLAN',
+    asOf,
+    steps: {},
+    artifacts: {},
+    metrics: {},
+  });
+}
+
 function toPhase(status: string, phase: string): ResearchViewV1['phase'] {
   if (TERMINAL_STATUSES.has(status)) return 'TERMINAL';
   if (['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'].includes(phase)) {
@@ -123,6 +146,7 @@ export function toResearchView(row: {
   input: unknown;
   result: unknown;
   handoff: unknown;
+  usageJournal?: unknown;
   reason: string | null;
   acceptedAt: Date;
   updatedAt: Date;
@@ -131,6 +155,7 @@ export function toResearchView(row: {
   const parsedInput = startResearchInputV1Schema.safeParse(row.input);
   const parsedResult = researchResultV1Schema.safeParse(row.result);
   const parsedHandoff = researchHandoffV1Schema.safeParse(row.handoff);
+  const parsedV2Journal = researchExecutionJournalV2Schema.safeParse(row.usageJournal);
   const rawStatus = researchTaskStatusSchema.safeParse(row.status).success
     ? (row.status as ResearchViewV1['status'])
     : 'FAILED';
@@ -144,6 +169,32 @@ export function toResearchView(row: {
     (isTerminal && ageMs > RESEARCH_BOUNDS.freshnessTtlMs);
   const reason = overdueActive ? (row.reason ?? 'EXPIRED') : row.reason;
   const handoffStatus = overdueActive && row.handoffStatus === 'PENDING' ? 'REJECTED' : row.handoffStatus;
+
+  let v2Extras: Pick<ResearchViewV1, 'executionState' | 'nextCheckAt' | 'progress'> = {};
+  if (parsedV2Journal.success) {
+    const jv2 = parsedV2Journal.data;
+    const stepRecords = Object.values(jv2.steps);
+    const hasBlockedUnknown = stepRecords.some((s) => s.status === 'BLOCKED_UNKNOWN');
+    const executionState: ResearchViewV1['executionState'] = isTerminal
+      ? 'TERMINAL'
+      : jv2.waitState
+        ? 'WAIT_CAPACITY'
+        : hasBlockedUnknown
+          ? 'RECOVERING'
+          : 'ACTIVE';
+    const completedSteps = stepRecords.filter((s) => s.status === 'SETTLED').length;
+    const totalSteps = Math.max(stepRecords.length, jv2.plan ? 3 : 2);
+    v2Extras = {
+      executionState,
+      nextCheckAt: !isTerminal && jv2.waitState ? jv2.waitState.resumeAt : null,
+      progress: {
+        completedSteps,
+        totalSteps,
+        verifiedSources: jv2.evidenceRefs.length,
+        verifiedSections: Object.keys(jv2.artifacts).length,
+      },
+    };
+  }
 
   const view: ResearchViewV1 = {
     id: row.id,
@@ -172,6 +223,7 @@ export function toResearchView(row: {
     canCancel: !isTerminal,
     stale,
     ...(reason ? { reason } : {}),
+    ...v2Extras,
     limitations: parsedResult.success ? parsedResult.data.limitations : [],
     result: parsedResult.success ? parsedResult.data : null,
     handoff: parsedHandoff.success ? parsedHandoff.data : null,
@@ -191,6 +243,7 @@ export class ResearchTaskService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly optimizer: AiRequestOptimizerService = new AiRequestOptimizerService(),
+    @Optional() private readonly capabilityService?: AiCapabilityService,
   ) {}
 
   onJobEnqueued(listener: () => void): () => void {
@@ -236,9 +289,11 @@ export class ResearchTaskService {
     );
 
     const backupEnabled = authorityActive && !researchDisabled && !browserActive && devAllowed
-      && Boolean(developmentSession()?.definition.operational) && isResearchBackupEnabled(env);
+      && (!devSession || Boolean(devSession.definition.operational)) && isResearchBackupEnabled(env);
     const researchBaseProfile = runtimePolicy.capabilityCandidates['research-text']?.[0];
-    const groqProfile = backupEnabled && researchBaseProfile
+    const groqServingEnabled = authorityActive && !researchDisabled && !browserActive && devAllowed
+      && Boolean(researchBaseProfile);
+    const groqProfile = groqServingEnabled && researchBaseProfile
       ? loadGroqProfile(researchBaseProfile, GROQ_MODEL, authorityActive, 'SERVING', env)
       : null;
     const backupAvailable = Boolean(
@@ -249,6 +304,59 @@ export class ResearchTaskService {
         groqProfile.termsVersion &&
         groqProfile.disclosure,
     );
+
+    let evaluatedRoutes: ResearchRouteCapabilityV2[] | undefined;
+    let availabilityState: ResearchCapabilityViewV1['availabilityState'];
+    let availabilityReason: string | undefined;
+
+    if (!authorityActive || researchDisabled || browserActive || !devAllowed) {
+      availabilityState = 'BLOCKED';
+      availabilityReason = !authorityActive
+        ? 'RUNTIME_AUTHORITY_INACTIVE'
+        : researchDisabled
+          ? 'RESEARCH_DISABLED'
+          : browserActive
+            ? 'BROWSER_SESSION_LOCKED'
+            : 'DEV_SESSION_BLOCKED';
+      evaluatedRoutes = [];
+    } else if (this.capabilityService) {
+      try {
+        const evalResult = await this.capabilityService.evaluateCapabilityRoutes('research-text');
+        const dedupedByProvider = new Map<'gemini' | 'groq', ResearchRouteCapabilityV2>();
+        for (const r of evalResult.routes) {
+          const existing = dedupedByProvider.get(r.provider);
+          const isBetter =
+            !existing
+            || (r.capacityState === 'AVAILABLE' && existing.capacityState !== 'AVAILABLE')
+            || (r.capacityState === 'WAIT_CAPACITY' && existing.capacityState === 'UNAVAILABLE');
+          if (isBetter) {
+            dedupedByProvider.set(r.provider, {
+              provider: r.provider,
+              available: r.capacityState === 'AVAILABLE',
+              capacityState: r.capacityState,
+              profileVersion: r.profile.profileVersion,
+              termsVersion: r.profile.termsVersion,
+              disclosure: r.profile.disclosure ?? AI_POLICY.research.disclosure,
+            });
+          }
+        }
+        evaluatedRoutes = [...dedupedByProvider.values()];
+        if (evaluatedRoutes.some((r) => r.capacityState === 'AVAILABLE')) {
+          availabilityState = 'READY';
+          availabilityReason = 'READY';
+        } else if (evaluatedRoutes.some((r) => r.capacityState === 'WAIT_CAPACITY')) {
+          availabilityState = 'WAIT_CAPACITY';
+          availabilityReason = evalResult.earliestWaitDimension ?? 'CAPACITY_WAITING';
+        } else {
+          availabilityState = 'BLOCKED';
+          availabilityReason = 'ALL_ROUTES_UNAVAILABLE';
+        }
+      } catch {
+        // Keep fail-safe projection if capability probe throws unexpectedly.
+      }
+    }
+
+    const useV2 = isResearchV2Enabled(actorId, env);
 
     return researchCapabilityViewV1Schema.parse({
       primary: {
@@ -270,11 +378,14 @@ export class ResearchTaskService {
             termsVersion: null,
             disclosure: null,
           },
+      ...(availabilityState ? { availabilityState } : {}),
+      ...(availabilityReason ? { availabilityReason } : {}),
+      ...(evaluatedRoutes ? { routes: evaluatedRoutes } : {}),
       limits: {
         maxGoalLength: RESEARCH_BOUNDS.maxGoalLength,
         maxSeeds: RESEARCH_BOUNDS.maxSeeds,
         maxCustomFields: RESEARCH_BOUNDS.maxCustomFields,
-        hardDeadlineMs: RESEARCH_BOUNDS.hardDeadlineMs,
+        hardDeadlineMs: useV2 ? RESEARCH_GRAPH_V2_BOUNDS.hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs,
       },
       approvedPublishers: APPROVED_PUBLISHERS.map((publisher) => ({
         publisherKey: publisher.publisherKey,
@@ -371,7 +482,8 @@ export class ResearchTaskService {
         });
       }
 
-      const deadlineAt = new Date(now.getTime() + RESEARCH_BOUNDS.hardDeadlineMs);
+      const useV2 = isResearchV2Enabled(ownerId);
+      const deadlineAt = new Date(now.getTime() + (useV2 ? RESEARCH_GRAPH_V2_BOUNDS.hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs));
       const workingExpiresAt = new Date(now.getTime() + RESEARCH_BOUNDS.payloadRetentionDays * 86_400_000);
       const metadataExpiresAt = new Date(now.getTime() + RESEARCH_BOUNDS.metadataRetentionDays * 86_400_000);
 
@@ -460,9 +572,11 @@ export class ResearchTaskService {
           termsVersion: input.consent.termsVersion,
           sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
           input: input as unknown as Prisma.InputJsonValue,
-          ...(isResearchGraphEnabled(ownerId)
-            ? { usageJournal: createInitialLangGraphJournal(writerGeneration) as unknown as Prisma.InputJsonValue }
-            : {}),
+          ...(useV2
+            ? { usageJournal: createInitialLangGraphJournalV2(1, now.toISOString()) as unknown as Prisma.InputJsonValue }
+            : isResearchGraphEnabled(ownerId)
+              ? { usageJournal: createInitialLangGraphJournal(writerGeneration) as unknown as Prisma.InputJsonValue }
+              : {}),
           handoffStatus: conversationId ? 'PENDING' : 'NONE',
           handoffRevision: 0,
         },

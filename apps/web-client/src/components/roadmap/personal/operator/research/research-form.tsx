@@ -20,9 +20,10 @@ import {
   type ResearchModeV1,
 } from '@lms/types';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import type { StartDeepResearchParams } from '../use-deep-research';
+import { isResearchStartEligible, type StartDeepResearchParams } from '../use-deep-research';
 import {
   MODE_OPTIONS,
   validateResearchFormDraft,
@@ -95,8 +96,12 @@ export function ResearchForm({
   const [customFields, setCustomFields] = useState<ResearchCustomFieldDraft[]>(prefillDraft?.customFields ?? []);
   const [seeds, setSeeds] = useState<string[]>(prefillDraft?.seeds ?? []);
   const [language, setLanguage] = useState<'vi' | 'en'>(prefillDraft?.language ?? 'vi');
-  const [consentAccepted, setConsentAccepted] = useState(false);
-  const [backupConsentAccepted, setBackupConsentAccepted] = useState(false);
+  const [consentDialogOpen, setConsentDialogOpen] = useState(false);
+  const [primaryConsentDraft, setPrimaryConsentDraft] = useState(false);
+  const [backupConsentDraft, setBackupConsentDraft] = useState(false);
+  const [acceptedPrimaryVersion, setAcceptedPrimaryVersion] = useState<string | null>(null);
+  const [acceptedBackupVersion, setAcceptedBackupVersion] = useState<string | null>(null);
+  const [consentDialogVersion, setConsentDialogVersion] = useState<{ primary: string | null; backup: string | null } | null>(null);
   const [validation, setValidation] = useState<ResearchFormValidationResult | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(
     Boolean(
@@ -114,8 +119,34 @@ export function ResearchForm({
   const showConstraints = researchMode === 'APP_BLUEPRINT' || researchMode === 'PROJECT_TO_SKILL';
   const maxCustomFields = capabilities?.limits.maxCustomFields ?? RESEARCH_BOUNDS.maxCustomFields;
   const maxSeeds = capabilities?.limits.maxSeeds ?? RESEARCH_BOUNDS.maxSeeds;
-  const primaryAvailable = Boolean(capabilities?.primary.available);
-  const canSubmit = primaryAvailable && !capabilitiesLoading && !submitting && !disabledByActiveTask && consentAccepted;
+  const researchEligible = isResearchStartEligible(capabilities);
+  const primaryConsentVersion = capabilities && researchEligible
+    ? JSON.stringify([capabilities.primary.termsVersion, capabilities.primary.profileVersion]) : null;
+  const groqRoute = capabilities?.routes?.find((route) => route.provider === 'groq');
+  const backupTermsVersion = capabilities?.backup.termsVersion ?? groqRoute?.termsVersion;
+  const backupProfileVersion = capabilities?.backup.profileVersion ?? groqRoute?.profileVersion;
+  const backupConsentVersion = (capabilities?.backup.available || groqRoute) && backupTermsVersion && backupProfileVersion
+    ? JSON.stringify([backupTermsVersion, backupProfileVersion]) : null;
+  const backupDisclosure = capabilities?.backup.disclosure ?? groqRoute?.disclosure;
+  const consentAccepted = Boolean(primaryConsentVersion && acceptedPrimaryVersion === primaryConsentVersion);
+  const backupConsentAccepted = Boolean(backupConsentVersion && acceptedBackupVersion === backupConsentVersion);
+  const canSubmit = researchEligible && !capabilitiesLoading && !submitting && !disabledByActiveTask && consentAccepted;
+  const consentDialogVersionChanged = !consentDialogVersion || consentDialogVersion.primary !== primaryConsentVersion
+    || (backupConsentDraft && consentDialogVersion.backup !== backupConsentVersion);
+
+  const openConsentDialog = () => {
+    setPrimaryConsentDraft(consentAccepted);
+    setBackupConsentDraft(backupConsentAccepted);
+    setConsentDialogVersion({ primary: primaryConsentVersion, backup: backupConsentVersion });
+    setConsentDialogOpen(true);
+  };
+
+  const saveConsentChoices = () => {
+    if (consentDialogVersionChanged) return;
+    setAcceptedPrimaryVersion(primaryConsentDraft ? primaryConsentVersion : null);
+    setAcceptedBackupVersion(primaryConsentDraft && backupConsentDraft ? backupConsentVersion : null);
+    setConsentDialogOpen(false);
+  };
 
   const focusLater = (fn: () => void) => {
     if (typeof window !== 'undefined') {
@@ -203,7 +234,7 @@ export function ResearchForm({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!primaryAvailable || submitting || disabledByActiveTask) return;
+    if (!researchEligible || submitting || disabledByActiveTask) return;
 
     const check = validateResearchFormDraft({
       goal,
@@ -246,7 +277,7 @@ export function ResearchForm({
       ...(Object.keys(constraints).length > 0 ? { constraints } : {}),
       ...(versionConstraint.trim() ? { versionConstraint: versionConstraint.trim() } : {}),
       consentAccepted,
-      backupConsentAccepted: Boolean(capabilities?.backup.available && backupConsentAccepted),
+      backupConsentAccepted,
     });
 
     if (created) {
@@ -679,7 +710,7 @@ export function ResearchForm({
         </div>
       )}
 
-      {!capabilitiesLoading && (capabilitiesError || !primaryAvailable) && (
+      {!capabilitiesLoading && (capabilitiesError || !researchEligible) && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-950"
@@ -688,7 +719,7 @@ export function ResearchForm({
             <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
             <span>
               {capabilitiesError ??
-                'Tính năng nghiên cứu công nghệ tạm thời chưa sẵn sàng. Vui lòng thử tải lại cấu hình.'}
+                'Tính năng nghiên cứu công nghệ tạm thời chưa sẵn sàng. Hãy kiểm tra lại sau ít phút.'}
             </span>
           </div>
           <Button
@@ -699,46 +730,72 @@ export function ResearchForm({
             className="h-7 gap-1 bg-background px-2.5 text-xs"
           >
             <RefreshCw className="size-3" aria-hidden="true" />
-            <span>Thử tải lại cấu hình</span>
+            <span>Kiểm tra lại</span>
           </Button>
         </div>
       )}
 
-      {primaryAvailable && capabilities && (
+      {researchEligible && capabilities && (
         <div className="space-y-1.5 rounded-xl border border-border/60 bg-background/70 p-2.5 text-xs">
-          <label className="flex cursor-pointer items-start gap-2 text-muted-foreground">
-            <input
-              type="checkbox"
-              checked={consentAccepted}
-              onChange={(e) => {
-                setConsentAccepted(e.target.checked);
-                if (validation?.consentError) setValidation(null);
-              }}
-              className="mt-0.5 size-3.5 rounded border-border text-primary"
-            />
-            <span>
-              {capabilities.primary.disclosure} Mục tiêu và bản tóm tắt kết quả sẽ được lưu vào hội thoại AI hiện tại trên NexEdu.
-            </span>
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-muted-foreground">
+              {consentAccepted ? 'Bạn đã đồng ý xử lý mục tiêu nghiên cứu theo điều khoản hiện tại.' : 'Cần xem điều khoản và chọn đồng ý trước khi bắt đầu.'}
+            </p>
+            <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={openConsentDialog}>
+              {consentAccepted ? 'Xem hoặc đổi lựa chọn' : 'Xem điều khoản và chọn đồng ý'}
+            </Button>
+          </div>
           {validation?.consentError && (
             <p className="text-[11px] text-destructive" role="alert">
               {validation.consentError}
             </p>
           )}
-
-          {capabilities.backup.available && capabilities.backup.disclosure && (
-            <label className="flex cursor-pointer items-start gap-2 pt-1 text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={backupConsentAccepted}
-                onChange={(e) => setBackupConsentAccepted(e.target.checked)}
-                className="mt-0.5 size-3.5 rounded border-border text-primary"
-              />
-              <span>{capabilities.backup.disclosure}</span>
-            </label>
-          )}
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={consentDialogOpen}
+        onClose={() => setConsentDialogOpen(false)}
+        title="Đồng ý xử lý dữ liệu nghiên cứu?"
+        message="Mục tiêu, yêu cầu và nguồn bạn nhập có thể được gửi đến dịch vụ AI bên ngoài để nghiên cứu. Chỉ dùng tài liệu công khai mà bạn có quyền chia sẻ."
+        cancelLabel="Hủy"
+        confirmLabel={primaryConsentDraft ? 'Lưu lựa chọn' : 'Rút lại đồng ý'}
+        confirmDisabled={(!primaryConsentDraft && !consentAccepted) || consentDialogVersionChanged}
+        onConfirm={saveConsentChoices}
+      >
+        {capabilities && researchEligible && (
+          <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border/70 p-3 text-sm">
+            <input
+              type="checkbox"
+              checked={primaryConsentDraft}
+              onChange={(event) => {
+                setPrimaryConsentDraft(event.target.checked);
+                if (validation?.consentError) setValidation(null);
+              }}
+              className="mt-0.5 size-4 accent-primary"
+            />
+            <span>
+              <span className="block font-medium text-foreground">Đồng ý xử lý mục tiêu nghiên cứu</span>
+              <span className="mt-1 block text-muted-foreground">{capabilities.primary.disclosure} Mục tiêu và bản tóm tắt kết quả sẽ được lưu vào hội thoại AI hiện tại trên NexEdu.</span>
+            </span>
+          </label>
+        )}
+        {backupConsentVersion && backupDisclosure && (
+          <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-lg border border-border/70 p-3 text-sm">
+            <input
+              type="checkbox"
+              checked={backupConsentDraft}
+              onChange={(event) => setBackupConsentDraft(event.target.checked)}
+              className="mt-0.5 size-4 accent-primary"
+            />
+            <span>
+              <span className="block font-medium text-foreground">Cho phép dịch vụ dự phòng (tùy chọn)</span>
+              <span className="mt-1 block text-muted-foreground">{backupDisclosure}</span>
+            </span>
+          </label>
+        )}
+        {consentDialogVersionChanged && <p role="alert" className="mt-2 text-xs text-destructive">Điều khoản đã thay đổi. Hãy đóng hộp thoại và xem lại nội dung mới.</p>}
+      </ConfirmDialog>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <div className="flex items-center gap-2">

@@ -102,7 +102,7 @@ export function AgentWorkspaceSidebar({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border/50 pb-3">
           <div className="flex items-center gap-2.5">
-            <Agent1Avatar className="size-8 shadow-sm" />
+            <Agent1Avatar className="size-8" />
             <div>
               <p className="text-sm font-bold tracking-tight text-foreground">Trợ lý học tập</p>
               <p className="text-[11px] font-medium text-muted-foreground">Hỏi đáp &amp; Lập lộ trình</p>
@@ -343,7 +343,7 @@ export function AgentWorkspaceSidebar({
             href="/research"
             className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
           >
-            <Agent2Avatar className="size-4 rounded-sm" />
+            <Agent2Avatar className="size-4" />
             <span>Nghiên cứu công nghệ</span>
           </Link>
           <Link

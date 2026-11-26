@@ -27,9 +27,9 @@ import type { QualificationCaseSummary } from '../../qualification/corpus.js';
 import { developmentSession } from '../../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../../qualification/browser-live-session.js';
 import { RESEARCH_ACTIVE_STATUSES, type ResearchLease, type ResearchTaskService } from '../../learning-research/research-task.service.js';
-import type { ResearchRunnerService } from '../../learning-research/research-runner.service.js';
+import type { ResearchRunDisposition, ResearchRunnerService } from '../../learning-research/research-runner.service.js';
 import type { ResearchHandoffService } from '../../learning-research/research-handoff.service.js';
-import { lockResearchTaskForUpdate, reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
+import { lockResearchTaskForUpdate, parkResearchRunForCapacity, reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
 
 type WorkerSource = { topic: string; partition: number; offset: string; heartbeat?: () => Promise<void>; traceId?: string };
 const EXECUTION_RETRY_MS = 30_000;
@@ -316,8 +316,9 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     }, deadlineMs);
     deadlineTimer.unref();
 
-    let disposition: 'COMPLETED' | 'FENCED' | 'EXPIRED' | 'UNCERTAIN' | undefined;
+    let disposition: ResearchRunDisposition | undefined;
     let threw = false;
+    let parked = false;
     try {
       disposition = await this.researchRunner.runClaimed(lease, controller.signal);
     } catch {
@@ -325,9 +326,21 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     } finally {
       clearTimeout(deadlineTimer);
       await finishRenewal();
-      await this.researchTasks.releaseLease(lease).catch(() => undefined);
-      await this.permits.release(permit, 'RESEARCH').catch(() => undefined);
     }
+
+    if (!threw && typeof disposition === 'object' && disposition.kind === 'WAIT_CAPACITY') {
+      parked = await this.parkResearchClaim(job, lease, disposition).catch(() => false);
+      if (!parked) {
+        await this.researchTasks.releaseLease(lease).catch(() => undefined);
+      }
+      await this.permits.release(permit, 'RESEARCH').catch(() => undefined);
+      if (parked) return 'ACK';
+      await this.recoverResearchAfterRun(job, lease);
+      return 'ACK';
+    }
+
+    await this.researchTasks.releaseLease(lease).catch(() => undefined);
+    await this.permits.release(permit, 'RESEARCH').catch(() => undefined);
 
     if (!threw && disposition === 'COMPLETED') {
       const completed = await this.completeResearchClaim(job, lease);
@@ -622,6 +635,22 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       });
       return true;
     });
+  }
+
+  private async parkResearchClaim(
+    job: AiBackgroundJobV3,
+    lease: ResearchLease,
+    wait: Extract<ResearchRunDisposition, { kind: 'WAIT_CAPACITY' }>,
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) =>
+      parkResearchRunForCapacity(tx, {
+        job,
+        lease,
+        retryAt: wait.retryAt,
+        reason: `WAIT_CAPACITY:${wait.dimension}`,
+        usageJournal: wait.usageJournal,
+      }),
+    );
   }
 
   private async recoverResearchAfterRun(job: AiBackgroundJobV3, lease: ResearchLease): Promise<void> {

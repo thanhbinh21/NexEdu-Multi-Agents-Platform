@@ -2,16 +2,14 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import {
   Archive,
   ArrowRight,
   BookOpen,
-  Bot,
   Calendar,
   Clock,
   Compass,
-  FileText,
   FolderKanban,
   Pencil,
   PlayCircle,
@@ -25,10 +23,11 @@ import {
 import type { ApiResponse, PersonalRoadmapListEntry, PersonalRoadmapListResult, PersonalRoadmapOrigin, PersonalRoadmapView } from '@lms/types';
 import { normalizePersonalRoadmapTitle, personalRoadmapNextPlacement } from '@lms/types';
 import { Button } from '@/components/ui/button';
+import { Agent1Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { PageHeader } from '@/components/ui/page-header';
 import { personalApi } from '../personal-client';
@@ -91,7 +90,7 @@ const ORIGIN_GROUPS: ReadonlyArray<{
   emptyLabel: string;
   ctaLabel?: string;
   ctaHref?: string;
-  icon: typeof BookOpen;
+  icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
   hideWhenEmpty?: boolean;
 }> = [
   {
@@ -110,7 +109,7 @@ const ORIGIN_GROUPS: ReadonlyArray<{
     emptyLabel: 'Chưa có lộ trình nào được tạo từ CV/JD.',
     ctaLabel: 'Tạo từ CV/JD',
     ctaHref: '/my-roadmaps/intelligence',
-    icon: FileText,
+    icon: CareerRoadmapAvatar,
   },
   {
     origin: 'AI_ASSISTANT',
@@ -119,7 +118,7 @@ const ORIGIN_GROUPS: ReadonlyArray<{
     emptyLabel: 'Chưa có lộ trình nào được tạo qua Trợ lý AI.',
     ctaLabel: 'Mở Trợ lý AI',
     ctaHref: '/my-roadmaps/operator',
-    icon: Bot,
+    icon: Agent1Avatar,
   },
   {
     origin: 'MANUAL',
@@ -140,7 +139,7 @@ function LearningOperatorEntry({ actorId }: { actorId: string | null }) {
       .then((result) => { if (!controller.signal.aborted) setEnabled(result.success && result.data?.enabled === true); });
     return () => controller.abort();
   }, [actorId]);
-  return enabled ? <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/operator"><Sparkles aria-hidden="true" className="size-4 text-primary" />Tạo bằng Trợ lý AI</Link></Button> : null;
+  return enabled ? <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/operator"><Agent1Avatar className="size-5" />Tạo bằng Trợ lý AI</Link></Button> : null;
 }
 
 export function filterPersonalRoadmapEntries(entries: PersonalRoadmapListEntry[], query: string): PersonalRoadmapListEntry[] {
@@ -210,6 +209,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [pending, setPending] = useState<Record<string, { action: 'archive' | 'restore'; body: { commandId: string; expectedRevision: number } }>>({});
+  const [lifecycleTarget, setLifecycleTarget] = useState<{ entry: PersonalRoadmapListEntry; action: 'archive' | 'restore' } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyScope, setBusyScope] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -273,7 +273,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
         }
       } else setSummaryLoading({});
     }
-    else { setError(result.message); setLoading(false); }
+    else { setError('Không tải được danh sách lộ trình. Hãy thử lại.'); setLoading(false); }
   }, [actorId, page, searchTerm, status]);
   useEffect(() => { let active = true; const timer = window.setTimeout(() => void refresh(() => active), 0); return () => { active = false; window.clearTimeout(timer); }; }, [refresh]);
   useEffect(() => {
@@ -317,6 +317,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
       const suggestedTitle = personalRoadmapConflictSuggestion(result);
       if (action === 'restore' && suggestedTitle) {
         const activeTitles = entries.filter((e) => e.status === 'ACTIVE').map((e) => e.title);
+        setLifecycleTarget(null);
         setRestoreConflictEntry(entry);
         setRestoreConflictActiveTitles(activeTitles);
         setRestoreNewTitle(suggestedTitle);
@@ -324,7 +325,9 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
         setRestoreError('');
         return;
       }
-      setActionError(result.message);
+      setActionError(result.code === 409
+        ? 'Lộ trình đã thay đổi. Hãy tải lại danh sách rồi thử lại.'
+        : 'Chưa thực hiện được thao tác. Hãy kiểm tra danh sách rồi thử lại.');
       return;
     }
     setPending((current) => { const next = { ...current }; delete next[entry.id]; return next; });
@@ -352,7 +355,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
         if (viewRes.success && viewRes.data) {
           doc = viewRes.data.document;
         } else {
-          setRenameError(viewRes.message || 'Không thể tải lộ trình để đổi tên.');
+          setRenameError('Không thể tải lộ trình để đổi tên. Hãy thử lại.');
           setRenameBusy(false);
           return;
         }
@@ -369,7 +372,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
       if (!mounted.current || actorId !== actor) return;
       setRenameBusy(false);
       if (!saveRes.success) {
-        setRenameError(saveRes.message);
+        setRenameError('Chưa lưu được tên mới. Hãy kiểm tra tên rồi thử lại.');
         setRenameSuggestion(personalRoadmapConflictSuggestion(saveRes));
         return;
       }
@@ -403,7 +406,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
       if (!mounted.current || actorId !== actor) return;
       setRestoreBusy(false);
       if (!result.success) {
-        setRestoreError(result.message);
+        setRestoreError('Chưa khôi phục được lộ trình. Hãy kiểm tra tên rồi thử lại.');
         setRestoreSuggestion(personalRoadmapConflictSuggestion(result));
         return;
       }
@@ -489,7 +492,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
             title="Lộ trình của tôi"
             description="Các roadmap bạn đã chọn theo học. Lượt xem roadmap chuẩn gần đây vẫn nằm trong lịch sử học riêng."
             variant="workspace"
-          actions={<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><Sparkles aria-hidden="true" />Tạo từ CV/JD</Link></Button>}
+          actions={<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5" />Tạo từ CV/JD</Link></Button>}
           />
           {guestState}
         </div>
@@ -497,7 +500,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
     }
     return (
       <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8">
-        <PublicPageHeader title="Lộ trình của tôi" description="Đăng nhập để xem, lưu và tiếp tục các lộ trình riêng." actions={<Button asChild variant="outline"><Link href="/my-roadmaps/intelligence"><Sparkles aria-hidden="true" />Tạo từ CV/JD</Link></Button>} />
+        <PublicPageHeader title="Lộ trình của tôi" description="Đăng nhập để xem, lưu và tiếp tục các lộ trình riêng." actions={<Button asChild variant="outline"><Link href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5" />Tạo từ CV/JD</Link></Button>} />
         {guestState}
       </PublicPageShell>
     );
@@ -511,7 +514,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
       variant="workspace"
       actions={<>
         <LearningOperatorEntry actorId={actorId} />
-        <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><Sparkles aria-hidden="true" />Tạo từ CV/JD</Link></Button>
+        <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5" />Tạo từ CV/JD</Link></Button>
         {hasHeldDraft ? (
           <Button type="button" disabled>
             <Plus aria-hidden="true" />Xử lý yêu cầu đang chờ
@@ -531,7 +534,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
       description="Các roadmap bạn đã chọn theo học. Lượt xem roadmap chuẩn gần đây vẫn nằm trong lịch sử học riêng."
       actions={<>
         <LearningOperatorEntry actorId={actorId} />
-        <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><Sparkles aria-hidden="true" />Tạo từ CV/JD</Link></Button>
+        <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5" />Tạo từ CV/JD</Link></Button>
         {hasHeldDraft ? (
           <Button type="button" disabled>
             <Plus aria-hidden="true" />Xử lý yêu cầu đang chờ
@@ -714,7 +717,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
                 <div className="flex flex-wrap justify-center gap-3">
                   <Button asChild className="rounded-xl font-bold shadow-xs">
                     <Link prefetch={false} href="/my-roadmaps/operator">
-                      <Sparkles aria-hidden="true" className="size-4" />
+                      <Agent1Avatar className="size-5 text-current" />
                       Tạo bằng Trợ lý AI
                     </Link>
                   </Button>
@@ -762,9 +765,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
               <section key={group.origin} aria-labelledby={`origin-group-${group.origin}`} className="flex flex-col gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
                   <div className="flex items-start gap-3">
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary shadow-2xs">
-                      <GroupIcon className="size-5" aria-hidden="true" />
-                    </div>
+                    <GroupIcon className="mt-0.5 size-7 shrink-0 text-primary" aria-hidden={true} />
                     <div>
                       <div className="flex items-center gap-2">
                         <h2 id={`origin-group-${group.origin}`} className="text-base sm:text-lg font-bold tracking-tight text-foreground">
@@ -973,13 +974,13 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
                                         className="rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted"
                                         disabled={actionBusy}
                                         title="Lưu trữ lộ trình này"
-                                        onClick={() => void lifecycle(entry, 'archive')}
+                                        onClick={() => setLifecycleTarget({ entry, action: 'archive' })}
                                       >
                                         <Archive aria-hidden="true" className="size-3.5" />
                                         <span className="sr-only">Lưu trữ</span>
                                       </Button>
                                     ) : (
-                                      <Button type="button" variant="outline" size="sm" className="rounded-xl font-medium" disabled={actionBusy} onClick={() => void lifecycle(entry, 'restore')}>
+                                      <Button type="button" variant="outline" size="sm" className="rounded-xl font-medium" disabled={actionBusy} onClick={() => setLifecycleTarget({ entry, action: 'restore' })}>
                                         <RotateCcw aria-hidden="true" className="mr-1 size-3.5" />
                                         Khôi phục
                                       </Button>
@@ -1043,11 +1044,19 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
         </nav>
       )}
 
-      <Dialog open={!!renamingEntry} onOpenChange={(open) => { if (!open && !renameBusy) setRenamingEntry(null); }}>
+      <ConfirmDialog isOpen={!!lifecycleTarget} onClose={() => setLifecycleTarget(null)}
+        title={lifecycleTarget?.action === 'archive' ? 'Lưu trữ lộ trình?' : 'Khôi phục lộ trình?'}
+        message={lifecycleTarget?.action === 'archive'
+          ? `“${lifecycleTarget.entry.title}” sẽ chuyển vào danh sách đã lưu trữ. Bạn có thể khôi phục khi cần.`
+          : `“${lifecycleTarget?.entry.title ?? ''}” sẽ trở lại danh sách lộ trình đang học.`}
+        confirmLabel={lifecycleTarget?.action === 'archive' ? 'Xác nhận lưu trữ' : 'Xác nhận khôi phục'}
+        onConfirm={() => lifecycleTarget ? lifecycle(lifecycleTarget.entry, lifecycleTarget.action) : undefined} />
+
+      <Dialog aria-labelledby="personal-list-rename-title" aria-describedby="personal-list-rename-description" open={!!renamingEntry} onOpenChange={(open) => { if (!open && !renameBusy) setRenamingEntry(null); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Đổi tên lộ trình</DialogTitle>
-            <DialogDescription>Nhập tên mới cho lộ trình cá nhân của bạn.</DialogDescription>
+            <DialogTitle id="personal-list-rename-title">Đổi tên lộ trình</DialogTitle>
+            <DialogDescription id="personal-list-rename-description">Tên mới sẽ được lưu trong Lộ trình của tôi.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
@@ -1087,11 +1096,11 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
         </DialogContent>
       </Dialog>
 
-      <Dialog open={!!restoreConflictEntry} onOpenChange={(open) => { if (!open && !restoreBusy) setRestoreConflictEntry(null); }}>
+      <Dialog aria-labelledby="personal-list-restore-title" aria-describedby="personal-list-restore-description" open={!!restoreConflictEntry} onOpenChange={(open) => { if (!open && !restoreBusy) setRestoreConflictEntry(null); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Xung đột tên khi khôi phục</DialogTitle>
-            <DialogDescription>
+            <DialogTitle id="personal-list-restore-title">Chọn tên để khôi phục</DialogTitle>
+            <DialogDescription id="personal-list-restore-description">
               Lộ trình &quot;{restoreConflictEntry?.title}&quot; trùng tên với một lộ trình đang theo học. Vui lòng chọn tên mới để khôi phục.
             </DialogDescription>
           </DialogHeader>

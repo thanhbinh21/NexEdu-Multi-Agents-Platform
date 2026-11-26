@@ -166,6 +166,7 @@ for (const filter of selectedServices.slice(0, concurrency())) {
     for (const key of Object.keys(childEnv)) if (/^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(key)) delete childEnv[key];
     delete childEnv.NEXEDU_GEMINI_PROJECTS_JSON;
     delete childEnv.GROQ_API_KEY;
+    delete childEnv.VIBI_API_KEY;
     childEnv.AI_PROVIDER_DISPATCH_ENABLED = 'false';
   }
   const serviceDirName = filter.replace(/^@lms\//, '');

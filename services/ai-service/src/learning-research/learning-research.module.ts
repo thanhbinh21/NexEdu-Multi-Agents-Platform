@@ -22,9 +22,12 @@ import { ResearchPdfRendererService } from './report/research-pdf-renderer.servi
     ResearchPdfRendererService,
     {
       provide: ResearchTaskService,
-      inject: [PrismaService, AiRequestOptimizerService],
-      useFactory: (prisma: PrismaService, optimizer: AiRequestOptimizerService) =>
-        new ResearchTaskService(prisma, optimizer),
+      inject: [PrismaService, AiRequestOptimizerService, AiCapabilityService],
+      useFactory: (
+        prisma: PrismaService,
+        optimizer: AiRequestOptimizerService,
+        capabilityService: AiCapabilityService,
+      ) => new ResearchTaskService(prisma, optimizer, capabilityService),
     },
     {
       provide: ResearchRunnerService,

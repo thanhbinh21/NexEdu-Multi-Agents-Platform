@@ -520,6 +520,12 @@ Graph/personal plan 50 và 200 unique placements bằng development fixtures có
 
 **Exit: PRODUCT TECHNICAL ACCEPTANCE READY. Next: R8 chỉ khi AI entry gate và authorization có đủ.** Human usefulness/effectiveness/WTP/capacity vẫn HUMAN VALIDATION PENDING; technical acceptance không authorize public rollout hoặc tiền thật.
 
+#### Learner UI/UX integration checkpoint — 2026-11-26
+
+- **Source chính.** Tích hợp CV/JD, ba biểu tượng AI, hộp xác nhận dùng chung, thông báo và bảo vệ bản nháp vào `F:/khoaluan_final/nexedu` trên `binhdevk4`. Đối chiếu đủ 53 tệp trước khi dọn worktree và branch UI cũ. Đã ghép thử lại capability CV/JD, quyền đồng ý đúng phiên bản của cả tuyến chính và dự phòng Research, trạng thái chờ, thời điểm kiểm tra lại và số bước/nguồn. Quyền Owner, CAS, idempotency và yêu cầu khôi phục giữ cùng hợp đồng.
+- **BFF và kiểm thử.** Sửa kỳ vọng timeout của proxy My Roadmap và Việt hóa lỗi kiểm tra yêu cầu, giữ mã HTTP và envelope riêng tư. Web Vitest đạt 675/675, kiểm thử đích cuối đạt 68/68, typecheck và build Next.js đạt. Playwright Development qua 3 ca gồm PDF CV/JD, xác nhận lưu và replay đúng yêu cầu sau mất ACK, thông báo 390/1280 px và đồng ý hoặc hủy consent Research với 0 yêu cầu khởi chạy.
+- **Runtime và phạm vi nghiệm thu.** Playwright dùng Web/Kong và Development targets đã xác minh. Web, Learning và AI trả HTTP 200 sau tích hợp. Bằng chứng LIVE, accounting và trạng thái checkpoint/resume của pilot theo [Unified MVP §22.11](../ai-agent/AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#2211-live-pilot-qualification-results-grant-9bced20b--post-live-root-cause-stabilization). Lượt tích hợp đã thực hiện 0 suy luận LIVE.
+
 ### R8 — Grounded AI Learning Help
 
 **Status: GROUNDING/EVALUATION GATES OPEN; bounded Agent 1 development implementation/live acceptance ghi tại §0 và [final Agent 1 plan](../ai-agent/archive/agent-1/IMPLEMENTATION-PLAN-AGENT-1.md). Serving contextual AI help và full provider qualification vẫn deferred; owner Learning.** Native SKILLS Operator acceptance không tự nhận R8 PASS; checkpoint WP00–WP06 ngày 20/10 là lịch sử trước các authorization tiếp theo.

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
 import { AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL, RESEARCH_GRAPH_BOUNDS, researchExecutionJournalV1Schema, type AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash, type fetchBounded } from '@lms/nestjs-common';
@@ -136,6 +136,65 @@ function request(requestId = randomUUID()): AiCapabilityRequest {
     deadlineAt: new Date(Date.now() + 30_000).toISOString(),
   };
 }
+
+describe('Vibi qualification dispatch', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('refuses a serving request even when a Vibi key exists', async () => {
+    vi.stubEnv('VIBI_API_KEY', 'fixture-only');
+    const { prisma } = memoryPrisma();
+    const service = new AiCapabilityService(prisma, new AiProviderRegistry(), {} as never);
+    await expect(service.submitVibiQualificationCase(request(), 'deepseek-v4-flash')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(prisma.aiProviderRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('reserves paid capacity and journals estimated usage for the bound synthetic request', async () => {
+    const now = Date.now();
+    const model = 'deepseek-v4-flash';
+    const termsVersion = 'vibi-synthetic-v1';
+    const caseInput = { prompt: input.prompt, schema: { type: 'object', properties: { title: { type: 'string' } },
+      required: ['title'], additionalProperties: false } };
+    const body: AiCapabilityRequest = { ...request(), resource: undefined,
+      provenance: { source: 'SYSTEM', actorId: 'vibi-test' },
+      consent: { accepted: true, profileVersion: 'vibi-qualification-v1', termsVersion },
+      input: caseInput, inputHash: serviceBodyHash(caseInput),
+      deadlineAt: new Date(now + 40_000).toISOString() };
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('AI_QUALIFICATION_MODE', 'VIBI');
+    vi.stubEnv('AI_PROCESS_ROLE', 'api');
+    vi.stubEnv('AI_PROVIDER_DISPATCH_ENABLED', 'true');
+    vi.stubEnv('VIBI_API_KEY', 'fixture-only');
+    vi.stubEnv('NEXEDU_VIBI_PROFILE_JSON', JSON.stringify({ accountAlias: 'vibi-dev', termsVersion,
+      rpm: 5, tpm: 5000, rpd: 10, tpd: 50_000,
+      models: { [model]: { contextTokens: 8192, maxOutputTokens: 2048,
+        inputMicrosPerMillion: 1_000_000, outputMicrosPerMillion: 2_000_000, cachedInputMicrosPerMillion: 100_000 } },
+    }));
+    vi.stubEnv('NEXEDU_VIBI_QUALIFICATION_JSON', JSON.stringify({ version: 1, grantId: randomUUID(), actorId: 'vibi-test',
+      accountAlias: 'vibi-dev', startsAt: new Date(now).toISOString(), expiresAt: new Date(now + 60_000).toISOString(),
+      termsVersion, dataClass: 'SYNTHETIC_PUBLIC',
+      maxInputTokensPerCall: 4000, maxOutputTokensPerCall: 256, maxUsdMicros: 10_000, maxPhysicalCalls: 1,
+      cases: [{ requestId: body.requestId, requestHash: serviceBodyHash(body), model }],
+    }));
+    const { prisma, attempts, usage } = memoryPrisma();
+    const generate = vi.fn(async (_profile, _body, _deadline, _signal, beforeFetch) => {
+      await beforeFetch();
+      expect(usage[0].reservedUsdMicros).toBeGreaterThan(100n);
+      return { body: { id: 'vibi-case-1', model, choices: [{ finish_reason: 'stop', message: { content: '{"title":"SQL joins"}' } }],
+        usage: { prompt_tokens: 100, completion_tokens: 35, prompt_tokens_details: { cached_tokens: 20 },
+          completion_tokens_details: { reasoning_tokens: 5 } } }, responseHash: 'a'.repeat(64) };
+    });
+    const service = new AiCapabilityService(prisma, new AiProviderRegistry(), { isAvailable: async () => true } as never,
+      undefined, () => now, undefined, undefined, undefined, { generate } as never);
+    await expect(service.submitVibiQualificationCase(body, model)).resolves.toMatchObject({ status: 'SETTLED',
+      usage: { inputTokens: 100, outputTokens: 35, cachedTokens: 20, reasoningTokens: 5 } });
+    expect(attempts[0]).toMatchObject({ dispatchState: 'SETTLED', observedUsdMicros: 152n });
+    await expect(service.getUsageProjection('ai-vibi-qualification', body.requestId)).resolves.toMatchObject({
+      reservedUsdMicros: '0', actualUsdMicros: '152', costBasis: 'ESTIMATED', cachedTokens: 20, reasoningTokens: 5,
+    });
+    await expect(service.submitVibiQualificationCase(body, model)).rejects.toBeDefined();
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+});
 
 function companionReadRequest(): AiCapabilityRequest {
   const requestId = randomUUID();

@@ -214,6 +214,14 @@ describe('career workflow request contracts', () => {
     expect(careerDraft.acceptedCareerReviewSources({ ...edited, consent: true })).toEqual([{ kind: 'JD', text: 'Edited job text' }]);
   });
 
+  it('requires a new AI review when the model or data terms change', () => {
+    const profile = { id: 'gemini' as const, model: 'primary', consentTermsVersion: 'v1' };
+    const accepted = careerDraft.careerConsentProfileKey(profile);
+    expect(careerDraft.careerConsentProfileKey({ ...profile })).toBe(accepted);
+    expect(careerDraft.careerConsentProfileKey({ ...profile, model: 'alternate' })).not.toBe(accepted);
+    expect(careerDraft.careerConsentProfileKey({ ...profile, consentTermsVersion: 'v2' })).not.toBe(accepted);
+  });
+
   it('binds provider consent to the model, terms, rights, and reviewed redacted source', () => {
     const provider: CareerCapabilities['provider'] = {
       id: 'gemini', name: 'NexEdu AI', model: 'hydrogen-primary', configured: true, consentTermsAvailable: true,

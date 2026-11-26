@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
+import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
 import {
@@ -559,8 +560,8 @@ export default function LessonPage() {
             </p>
             {data.enrolled ? (
               <Button asChild variant="ghost" size="sm" className="shrink-0 gap-1.5 rounded-xl text-primary hover:bg-primary/10">
-                <Link prefetch={false} href={companionContextHref}>
-                  <BookOpen aria-hidden="true" className="size-4" />
+                <Link prefetch={false} href={companionContextHref} aria-label="Hỏi AI về bài học">
+                  <Agent1Avatar className="size-5" />
                   <span className="hidden sm:inline">Hỏi AI về bài học</span>
                 </Link>
               </Button>
@@ -610,7 +611,7 @@ export default function LessonPage() {
         {data.enrolled && !isNewCreatorContent ? (
           <Button asChild variant="outline" className="w-fit rounded-xl">
             <Link prefetch={false} href={companionContextHref}>
-              <BookOpen aria-hidden="true" className="size-4" />
+              <Agent1Avatar className="size-5" />
               Hỏi AI về bài học
             </Link>
           </Button>
