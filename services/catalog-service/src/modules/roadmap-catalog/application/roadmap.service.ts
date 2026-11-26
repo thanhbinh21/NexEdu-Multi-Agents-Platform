@@ -278,6 +278,39 @@ export class RoadmapService {
     return structuredClone(dataset);
   }
   async listPublic(query:{kind?:string;q?:string}={}):Promise<RoadmapCatalogSnapshot>{const dataset=await this.getPublicDataset();const q=query.q?.trim().toLocaleLowerCase();return {dataset:{...dataset,roadmaps:dataset.roadmaps.filter(r=>(!query.kind||r.kind===query.kind)&&(!q||[r.title,r.description,r.slug].some(t=>t.toLocaleLowerCase().includes(q))))}};}
+  async listPublicSummaries(query:{kind?:string;q?:string;page?:number;limit?:number;featured?:boolean}={}) {
+    const dataset=await this.getPublicDataset();
+    const q=query.q?.trim().toLocaleLowerCase();
+    const filtered=dataset.roadmaps.filter(r=>(!query.kind||r.kind===query.kind)&&(!q||[r.title,r.description,r.slug].some(t=>t.toLocaleLowerCase().includes(q)))&&(query.featured===undefined||(query.featured?r.status==='SUPPORTED':r.status!=='SUPPORTED')));
+    const page=Number.isSafeInteger(query.page)&&query.page!>0?query.page!:1;
+    const limit=Number.isSafeInteger(query.limit)&&query.limit!>0?Math.min(query.limit!,100):24;
+    const start=(page-1)*limit;
+    const items=filtered.slice(start,start+limit).map(r=>({
+      id:r.id,
+      slug:r.slug,
+      kind:r.kind,
+      title:r.title,
+      description:r.description,
+      status:r.status,
+      audience:r.scope?.audience??'',
+      inScopePreview:(r.scope?.inScope??[]).slice(0,4),
+      placementCount:r.placements.length,
+      branchCount:r.branches.length,
+      isFeatured:r.status==='SUPPORTED',
+    }));
+    return {
+      items,
+      total:filtered.length,
+      page,
+      limit,
+      hasMore:start+items.length<filtered.length,
+      counts:{
+        total:dataset.roadmaps.length,
+        role:dataset.roadmaps.filter(r=>r.kind==='ROLE_BASED').length,
+        skill:dataset.roadmaps.filter(r=>r.kind==='SKILL_BASED').length,
+      },
+    };
+  }
   async getPublic(slug:string):Promise<RoadmapDetailView|null>{const dataset=await this.getPublicDataset();const roadmap=dataset.roadmaps.find(r=>r.slug===slug);if(!roadmap)return null;const ids=new Set(roadmap.placements.map(p=>p.itemId));return {roadmap,items:dataset.items.filter(i=>ids.has(i.id))};}
   async getPublicItem(id:string):Promise<RoadmapItemView|null>{
     const dataset=await this.getPublicDataset();

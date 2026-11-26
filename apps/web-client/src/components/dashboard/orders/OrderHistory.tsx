@@ -42,12 +42,12 @@ export async function OrderHistory() {
       <PageHeader
         eyebrow="Thanh toán"
         title="Lịch sử đơn hàng"
-        description={checkoutDisabled ? 'Theo dõi lịch sử và quyền học. Thanh toán đang tắt trong môi trường development; không chuyển khoản.' : 'Theo dõi trạng thái giao dịch và kiểm tra quyền học của từng đơn hàng.'}
+        description={checkoutDisabled ? 'Theo dõi lịch sử và quyền học. Chức năng thanh toán trực tuyến hiện tạm đóng; không thực hiện chuyển khoản.' : 'Theo dõi trạng thái giao dịch và kiểm tra quyền học của từng đơn hàng.'}
         variant="workspace"
         actions={
           <Button asChild variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs">
             <Link href="/dashboard/creator-paths">
-              Lộ trình Creator của tôi
+              Nội dung Creator của tôi
               <ArrowRight className="ml-2 size-4" />
             </Link>
           </Button>
@@ -144,7 +144,7 @@ export async function OrderHistory() {
                 </div>
               </div>
               <div className="flex min-w-0 flex-col items-start gap-3 border-t border-white/50 pt-4">
-                {order.checkoutEnabled === false && <p className="text-xs text-muted-foreground">Thanh toán đang tắt trong môi trường development. Lịch sử và quyền học vẫn được giữ.</p>}
+                {order.checkoutEnabled === false && <p className="text-xs text-muted-foreground">Chức năng thanh toán trực tuyến hiện tạm đóng. Lịch sử đơn hàng và quyền học của bạn vẫn được giữ nguyên.</p>}
                 {order.productType === 'CREATOR_PATH' && order.creatorPathSlug ? (
                   <Button asChild variant="outline">
                     <Link href={`/creator-paths/${encodeURIComponent(order.creatorPathSlug)}`}>

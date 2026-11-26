@@ -18,6 +18,8 @@ describe('My Roadmap browser mutation boundary', () => {
       { ...validHeaders, 'Sec-Fetch-Site': 'cross-site' },
     ]) expect(validatePersonalMutation(request(headers))?.status).toBe(403);
     expect(callApi).not.toHaveBeenCalled();
+    const forbidden = validatePersonalMutation(request({ ...validHeaders, Origin: 'https://foreign.example' }));
+    expect(forbidden?.headers.get('cache-control')).toBe('no-store, private');
     expect(validatePersonalMutation(request(validHeaders))).toBeNull();
     expect(validatePersonalMutation(request({ ...validHeaders, 'Content-Type': 'text/plain' }))?.status).toBe(400);
   });
@@ -40,11 +42,11 @@ describe('My Roadmap browser mutation boundary', () => {
     expect('response' in result && result.response.status).toBe(413);
   });
 
-  it('forwards expected actor and preserves private envelope/status on dependency failure', async () => {
+  it.each([undefined, 45_000])('forwards the expected actor and timeout %s while preserving the private envelope/status', async (timeoutMs) => {
     const response = { success: false, code: 503, message: 'Dependency unavailable', data: null, trace_id: 'development-trace' };
     vi.mocked(callApi).mockResolvedValue(response);
-    const result = await proxyPersonalApi(request({ ...validHeaders, 'x-expected-user-id': 'actor-a' }), '/learning/api/my-roadmaps', 'POST', { mode: 'BLANK' });
-    expect(callApi).toHaveBeenCalledWith('/learning/api/my-roadmaps', { method: 'POST', body: '{"mode":"BLANK"}' }, true, undefined, 'actor-a');
+    const result = await proxyPersonalApi(request({ ...validHeaders, 'x-expected-user-id': 'actor-a' }), '/learning/api/my-roadmaps', 'POST', { mode: 'BLANK' }, timeoutMs);
+    expect(callApi).toHaveBeenCalledWith('/learning/api/my-roadmaps', { method: 'POST', body: '{"mode":"BLANK"}' }, true, undefined, 'actor-a', timeoutMs);
     expect(result.status).toBe(503);
     expect(result.headers.get('cache-control')).toBe('no-store, private');
     expect(result.headers.get('vary')).toContain('Cookie');

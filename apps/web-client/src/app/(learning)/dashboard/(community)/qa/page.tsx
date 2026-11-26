@@ -77,9 +77,9 @@ export default function DashboardQaPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Hỏi đáp học tập"
-        title="Hỏi đáp của tôi"
-        description="Tất cả thread trao đổi được lưu lại để bạn tiếp tục theo dõi tiến trình học từ đúng ngữ cảnh bài học."
+        eyebrow="Trao đổi với Creator"
+        title="Hỏi đáp bài học"
+        description={<>Theo dõi câu hỏi và phản hồi trực tiếp từ Creator trong từng bài giảng. Cần hỗ trợ tài khoản, đơn hàng hoặc lỗi hệ thống? Chuyển sang <Link href="/dashboard/support" className="font-semibold text-primary underline underline-offset-2">Hỗ trợ nền tảng</Link>.</>}
         variant="workspace"
         actions={
           <Button

@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { generateMetadata, metadataCapability, METADATA_PROMPT_VERSION, readMetadataCapabilityProfile, readMetadataProviderConfig } from './creator-metadata-generation.js';
+import type { AiCapabilityProfile } from '@lms/nestjs-common';
+import { generateMetadata, metadataCapability, METADATA_PROMPT_VERSION, readMetadataCapabilityProfile } from './creator-metadata-generation.js';
 import { aiProviderClient } from '../../../infrastructure/clients/ai-client.js';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { z } from 'zod';
@@ -184,20 +185,35 @@ export class CreatorMetadataAssistanceService {
     if (!config.available) throw new ServiceUnavailableException('Course metadata assistance is disabled. Manual authoring is still available.');
   }
 
+  private verifiedProfile(profile: AiCapabilityProfile | null | undefined): profile is AiCapabilityProfile {
+    return Boolean(profile?.configured && profile.enabled && profile.model && profile.termsVersion
+      && profile.profileVersion && profile.disclosure.trim());
+  }
+
+  private consentMatches(consent: { accepted: true; termsVersion: string; profileVersion: string } | undefined, profile: AiCapabilityProfile | null): boolean {
+    return Boolean(consent?.accepted === true && profile && consent.termsVersion === profile.termsVersion
+      && consent.profileVersion === profile.profileVersion);
+  }
+
   async capability(courseId: string, actor: MetadataAssistanceActor) {
     await this.authorize(actor);
     await this.assertOwnedCourse(courseId, actor.userId);
     const config = readMetadataAssistanceConfig();
-    const providerProfile = config.available && config.mode === 'gemini' && readMetadataProviderConfig().ready
+    const providerProfile = config.available && config.mode === 'gemini'
       ? await readMetadataCapabilityProfile([{ field: 'courseTitle' }], actor.traceId) : null;
-    const providerReady = config.mode !== 'gemini' || Boolean(providerProfile?.configured && providerProfile.enabled && providerProfile.model && providerProfile.termsVersion);
+    const providerReady = config.mode !== 'gemini' || this.verifiedProfile(providerProfile);
     return {
       enabled: config.available && providerReady,
       mode: config.available ? config.mode : 'disabled' as const,
       mockOnly: config.mode !== 'gemini',
+      ...(config.mode === 'gemini' && this.verifiedProfile(providerProfile) ? {
+        termsVersion: providerProfile.termsVersion!,
+        profileVersion: providerProfile.profileVersion,
+        disclosure: providerProfile.disclosure,
+      } : {}),
       message: config.invalid ? 'Metadata assistance configuration is unavailable.'
-        : !providerReady ? 'Chưa cấu hình Gemini Free Tier. Bạn vẫn có thể soạn nội dung thủ công.'
-          : config.available ? config.mode === 'gemini' ? 'Gemini Free Tier. Chỉ gửi brief và nguồn bạn xác nhận.' : 'Deterministic mock. No AI provider is called.'
+          : !providerReady ? 'AI chưa sẵn sàng. Bạn vẫn có thể soạn nội dung thủ công.'
+          : config.available ? config.mode === 'gemini' ? 'AI chỉ nhận brief và nguồn bạn đã xác nhận.' : 'Deterministic mock. No AI provider is called.'
           : 'Metadata assistance is off. Manual authoring remains available.',
     };
   }
@@ -238,7 +254,7 @@ export class CreatorMetadataAssistanceService {
     context: string;
     targets: CreatorMetadataTarget[];
     brief?: CreatorMetadataBrief;
-    providerConsent?: true;
+    providerConsent?: { accepted: true; termsVersion: string; profileVersion: string };
   }, actor: MetadataAssistanceActor) {
     await this.authorize(actor);
     await this.assertOwnedCourse(courseId, actor.userId);
@@ -272,21 +288,21 @@ export class CreatorMetadataAssistanceService {
     }
     const initialConfig = readMetadataAssistanceConfig();
     this.assertEnabled(initialConfig);
-    if (initialConfig.mode === 'gemini' && (!input.brief || !input.providerConsent)) throw new BadRequestException('Hãy nhập chủ đề, đối tượng, đầu ra, ngôn ngữ và xác nhận nội dung được phép gửi tới AI.');
+    if (initialConfig.mode === 'gemini' && (!input.brief || !input.providerConsent)) throw new BadRequestException('Hãy nhập brief và xác nhận nội dung được phép gửi tới AI.');
     const providerProfile = initialConfig.mode === 'gemini' ? await readMetadataCapabilityProfile(targets, actor.traceId) : null;
-    if (initialConfig.mode === 'gemini' && (!readMetadataProviderConfig().ready || !providerProfile?.configured
-      || !providerProfile.enabled || !providerProfile.model || !providerProfile.termsVersion)) {
-      throw new ServiceUnavailableException('Chưa thể tạo gợi ý lúc này. Bạn vẫn có thể soạn nội dung thủ công.');
+    if (initialConfig.mode === 'gemini' && !this.verifiedProfile(providerProfile)) {
+      throw new ServiceUnavailableException('AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.');
+    }
+    if (initialConfig.mode === 'gemini' && !this.consentMatches(input.providerConsent, providerProfile)) {
+      throw new BadRequestException('AI terms changed. Review the current disclosure and confirm again.');
     }
     const reserved = await runCreatorWorkflowCommand(this.prisma, commandContext, async (tx) => {
       const config = readMetadataAssistanceConfig();
       this.assertEnabled(config);
-      if (config.mode === 'gemini' && (!input.brief || !input.providerConsent)) throw new BadRequestException('Hãy nhập chủ đề, đối tượng, đầu ra, ngôn ngữ và xác nhận nội dung được phép gửi tới AI.');
-      const provider = readMetadataProviderConfig();
-      if (config.mode === 'gemini' && (!providerProfile?.enabled || !providerProfile.model || !providerProfile.termsVersion)) {
-        throw new ServiceUnavailableException('AI generation is unavailable.');
+      if (config.mode === 'gemini' && (!input.brief || !this.consentMatches(input.providerConsent, providerProfile))) throw new BadRequestException('AI terms changed. Review the current disclosure and confirm again.');
+      if (config.mode === 'gemini' && !this.verifiedProfile(providerProfile)) {
+        throw new ServiceUnavailableException('AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.');
       }
-      if (config.mode === 'gemini' && !provider.ready) throw new ServiceUnavailableException('Chưa cấu hình Gemini Free Tier cho hỗ trợ nội dung.');
       const locked = await withCourseDraftLock(tx, courseId, input.expectedRevision, { userId: actor.userId, userRole: actor.userRole });
       if (locked.course.status === 'ARCHIVED') throw new ConflictException('Archived Course drafts cannot receive metadata proposals.');
       const previouslyPublished = locked.course.status === 'PUBLISHED' || (await tx.courseVersion.count({
@@ -317,13 +333,6 @@ export class CreatorMetadataAssistanceService {
       const sourceHash = metadataSourceHash({
         actorId: actor.userId, courseId, revision: locked.currentRevision, targets, baseValues, context: sourceContext,
       });
-      if (config.mode === 'gemini') {
-        // Serialize the per-Creator daily quota across Courses and processes.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${actor.userId}))`;
-        const today = new Date(); today.setUTCHours(0, 0, 0, 0);
-        const used = await tx.courseMetadataProposal.count({ where: { actorId: actor.userId, mode: 'gemini', createdAt: { gte: today } } });
-        if (used >= 10) throw new ServiceUnavailableException('Đã đạt giới hạn 10 lượt tạo mỗi ngày. Bạn vẫn có thể soạn và lưu thủ công.');
-      }
       const patch = config.mode === 'gemini' ? {} : buildDeterministicMockPatch({ targets, context: input.context, baseValues });
       const row = await tx.courseMetadataProposal.create({
         data: {

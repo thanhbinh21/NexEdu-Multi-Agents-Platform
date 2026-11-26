@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BookOpen, ChevronDown, Globe, Loader2, PanelLeft, PencilLine, Plus, Sparkles, X } from 'lucide-react';
+import { BookOpen, ChevronDown, Loader2, PanelLeft, PencilLine, Plus, X } from 'lucide-react';
 import type { CompanionContextRef, OwnerEditOperationV1, RoadmapCatalogSnapshot } from '@lms/types';
 import { companionContextRefSchema } from '@lms/types';
+import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { AppShell } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -30,8 +31,6 @@ import { describeWorkspaceAvailability } from './companion-workspace-helpers';
 import { canEditOwnedRoadmap } from './learning-operator-state';
 import { useCompanionSession } from './use-companion-session';
 import { useOperatorWorkflow } from './use-operator-workflow';
-import { useDeepResearch } from './use-deep-research';
-import { DeepResearchPanel } from './deep-research-panel';
 
 type WorkspaceParsedUrl = {
   taskId?: string;
@@ -78,10 +77,12 @@ function AgentWorkspaceForActor({
   const [privacyDialogOpen, setPrivacyDialogOpen] = useState(false);
   const [combinedConsentOpen, setCombinedConsentOpen] = useState(false);
   const [pendingConsentAction, setPendingConsentAction] = useState<'CHAT' | 'CREATE_ROADMAP' | null>(null);
+  const [consentProfileAtOpen, setConsentProfileAtOpen] = useState<string | null>(null);
   const [privacyExpanded, setPrivacyExpanded] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState('');
   const [operatorConsentChecked, setOperatorConsentChecked] = useState(false);
-  const [researchOpen, setResearchOpen] = useState(false);
+  const [activeTurnCancelTarget, setActiveTurnCancelTarget] = useState<{ actorId: string; conversationId: string; turnId: string; revision: number } | null>(null);
+  const [activeTurnCancelChanged, setActiveTurnCancelChanged] = useState(false);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
@@ -125,44 +126,6 @@ function AgentWorkspaceForActor({
     },
   });
 
-  const deepResearch = useDeepResearch({
-    enabled: Boolean(actorId),
-    conversationId: companion.conversationId || null,
-    ensureConversation: async () => {
-      if (companion.conversationId) return companion.conversationId;
-      let termsVersion = companion.capabilities?.termsVersion ?? null;
-      let profileVersion = companion.capabilities?.profileVersion ?? null;
-      if (!termsVersion || !profileVersion) {
-        const capRes = await fetch('/api/learning-companion/capabilities', { cache: 'no-store' });
-        const capJson = await capRes.json().catch(() => null);
-        termsVersion = capJson?.data?.termsVersion ?? termsVersion;
-        profileVersion = capJson?.data?.profileVersion ?? profileVersion;
-      }
-      if (!termsVersion || !profileVersion) return null;
-      const res = await fetch('/api/learning-companion/conversations', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(actorId ? { 'x-expected-user-id': actorId } : {}),
-        },
-        body: JSON.stringify({
-          requestId: newPersonalCommandId(),
-          consent: { termsVersion, profileVersion, accepted: true },
-        }),
-      });
-      const json = await res.json();
-      const createdId = json?.success && typeof json?.data?.conversationId === 'string' ? json.data.conversationId : null;
-      if (createdId) {
-        companion.markConversationConsentAccepted();
-        companion.selectConversation(createdId, false);
-        void companion.refreshConversation(true);
-        void companion.loadHistory();
-      }
-      return createdId;
-    },
-    onTerminalOrJoined: () => companion.refreshConversation(true),
-  });
-
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const mq = window.matchMedia('(min-width: 768px)');
@@ -200,6 +163,27 @@ function AgentWorkspaceForActor({
   );
 
   const activeWorkflowTask = operatorWorkflow.task;
+  const requestStopActiveTurn = () => {
+    const conversation = companion.conversation;
+    const turn = companion.activeTurn;
+    if (!actorId || !conversation || !turn || !companion.activeTurnPending) return;
+    setActiveTurnCancelChanged(false);
+    setActiveTurnCancelTarget({ actorId, conversationId: conversation.conversationId, turnId: turn.turnId, revision: conversation.revision });
+  };
+  const confirmStopActiveTurn = () => {
+    const target = activeTurnCancelTarget;
+    const conversation = companion.conversation;
+    const turn = companion.activeTurn;
+    if (!target || !actorId || target.actorId !== actorId || target.conversationId !== conversation?.conversationId
+      || target.turnId !== turn?.turnId || target.revision !== conversation?.revision || !companion.activeTurnPending) {
+      setActiveTurnCancelTarget(null);
+      setActiveTurnCancelChanged(true);
+      return;
+    }
+    setActiveTurnCancelTarget(null);
+    setActiveTurnCancelChanged(false);
+    void companion.stopActiveTurn();
+  };
   const workflowBusy = Boolean(
     activeWorkflowTask && ['QUEUED', 'RUNNING', 'APPLY_QUEUED', 'VERIFYING'].includes(activeWorkflowTask.status),
   );
@@ -246,6 +230,13 @@ function AgentWorkspaceForActor({
     composerRef.current?.focus();
   };
 
+  const consentProfile = JSON.stringify([
+    companion.capabilities?.termsVersion,
+    companion.capabilities?.profileVersion,
+    companion.capabilities?.backupConsentProfile?.termsVersion,
+    companion.capabilities?.backupConsentProfile?.profileVersion,
+  ]);
+
   const executeSubmit = async (consentFromSheet = false) => {
     if (workflowBusy || workflowUnknown) return;
     if (inWorkflowReply) {
@@ -266,6 +257,7 @@ function AgentWorkspaceForActor({
 
     if (!companion.consentAcceptedForConversation && !consentFromSheet) {
       setPendingConsentAction(effectiveCreate ? 'CREATE_ROADMAP' : 'CHAT');
+      setConsentProfileAtOpen(consentProfile);
       setCombinedConsentOpen(true);
       return;
     }
@@ -436,32 +428,35 @@ function AgentWorkspaceForActor({
                   <PanelLeft className="size-4" />
                 </Button>
               )}
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Sparkles className="size-3.5" aria-hidden="true" />
-              </div>
+              <Agent1Avatar className="size-8" />
               <div className="min-w-0">
                 <h1 className="truncate text-sm font-semibold text-foreground">
-                  {activeWorkflowTask?.proposal?.title || (companion.conversation?.turns.length ? 'Hội thoại cùng NexEdu AI' : 'NexEdu AI Workspace')}
+                  {activeWorkflowTask?.proposal?.title || (companion.conversation?.turns.length ? 'Trợ lý học tập NexEdu' : 'Trợ lý học tập')}
                 </h1>
                 <p className="truncate text-[11px] text-muted-foreground">
-                  {companion.conversation?.turns.length
-                    ? `${companion.conversation.turns.length} lượt trao đổi`
-                    : 'Hỏi đáp kiến thức & lập My Roadmap thống nhất'}
+                  {companion.selectedContext
+                    ? `Ngữ cảnh: ${companion.selectedContext.title}`
+                    : companion.conversation?.turns.length
+                      ? `${companion.conversation.turns.length} lượt trao đổi`
+                      : 'Hỏi đáp kiến thức & lập My Roadmap'}
                 </p>
               </div>
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                type="button"
-                variant={researchOpen || deepResearch.activeTask ? 'secondary' : 'outline'}
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                onClick={() => setResearchOpen((prev) => !prev)}
-              >
-                <Globe className="size-3.5 text-primary" aria-hidden="true" />
-                <span>Nghiên cứu công nghệ</span>
-              </Button>
+              {companion.selectedContext && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="inline-flex h-8 max-w-36 gap-1.5 px-2 text-xs sm:max-w-52 sm:px-2.5"
+                  title={`Đang hỏi theo ngữ cảnh: ${companion.selectedContext.title}`}
+                  onClick={() => setContextDrawerOpen(true)}
+                >
+                  <BookOpen className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="truncate">{companion.selectedContext.title}</span>
+                </Button>
+              )}
               {returnTo && (
                 <Link href={returnTo} className="hidden text-xs font-medium text-primary underline sm:inline-flex">
                   Quay lại
@@ -473,6 +468,7 @@ function AgentWorkspaceForActor({
                   variant="outline"
                   size="sm"
                   className="h-8 gap-1.5 text-xs"
+                  title="Chỉnh sửa My Roadmap hiện có"
                   onClick={() => {
                     operatorWorkflow.setEditFormOpen(true);
                     if (!operatorWorkflow.ownedEditPlansLoaded) void operatorWorkflow.loadOwnedEditPlans();
@@ -488,6 +484,7 @@ function AgentWorkspaceForActor({
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Hội thoại mới"
+                  title="Hội thoại mới"
                   className="size-8"
                   onClick={() => {
                     setIntentKind('chat');
@@ -500,31 +497,6 @@ function AgentWorkspaceForActor({
               )}
             </div>
           </header>
-
-          <DeepResearchPanel
-            open={researchOpen}
-            onClose={() => setResearchOpen(false)}
-            tasks={deepResearch.tasks}
-            activeTask={deepResearch.activeTask}
-            displayedTask={deepResearch.displayedTask}
-            selectedTaskId={deepResearch.selectedTaskId}
-            onSelectTask={deepResearch.setSelectedTaskId}
-            capabilities={deepResearch.capabilities}
-            capabilitiesLoading={deepResearch.capabilitiesLoading}
-            capabilitiesError={deepResearch.capabilitiesError}
-            onReloadCapabilities={deepResearch.reloadCapabilities}
-            submitting={deepResearch.submitting}
-            cancelling={deepResearch.cancelling}
-            downloadingPdf={deepResearch.downloadingPdf}
-            error={deepResearch.error}
-            onStart={deepResearch.startResearch}
-            onCancel={deepResearch.cancelResearch}
-            onDownloadPdf={deepResearch.downloadPdf}
-            onAskFollowUp={() => {
-              setResearchOpen(false);
-              setTimeout(() => composerRef.current?.focus(), 0);
-            }}
-          />
 
           {/* Timeline */}
           <AgentChatTimeline
@@ -682,7 +654,7 @@ function AgentWorkspaceForActor({
               companion.setFeedbackTask(null);
               companion.setDraft('');
             }}
-            onCancelActiveTurn={() => void companion.stopActiveTurn()}
+            onCancelActiveTurn={requestStopActiveTurn}
             onSubmit={() => {
               if (companion.actionPending) {
                 void companion.retryPendingRoadmapAction();
@@ -738,40 +710,40 @@ function AgentWorkspaceForActor({
         )}
       </div>
 
-      {/* Single-Sheet Combined Consent Dialog */}
-      <Dialog open={combinedConsentOpen} onOpenChange={setCombinedConsentOpen} aria-labelledby="unified-consent-title">
-        <DialogContent className="max-w-md">
-          <DialogTitle id="unified-consent-title" className="text-base font-semibold">
-            {pendingConsentAction === 'CREATE_ROADMAP'
-              ? 'Xác nhận sử dụng AI & Lập đề xuất My Roadmap'
-              : 'Bắt đầu trò chuyện với NexEdu AI'}
-          </DialogTitle>
-          <DialogDescription className="my-2 space-y-2 text-sm leading-relaxed text-muted-foreground">
-            <span className="block">
-              Nội dung câu hỏi và mục tiêu học tập được gửi qua trợ lý AI để tra cứu tài liệu NexEdu và gợi ý Skill công khai phù hợp.
-            </span>
-            {companion.capabilities?.backupConsentProfile && <span className="block">{companion.capabilities.backupConsentProfile.disclosure}</span>}
-            <span className="block">
-              Dữ liệu học tập riêng tư không tự động gửi ra ngoài. Mọi thay đổi trên My Roadmap đều phải qua bản xem trước và sự xác nhận riêng của bạn.
-            </span>
-          </DialogDescription>
-          <DialogFooter className="mt-3 gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setCombinedConsentOpen(false)}>
-              Để sau
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                setCombinedConsentOpen(false);
-                void executeSubmit(true);
-              }}
-            >
-              Đồng ý và tiếp tục
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        isOpen={combinedConsentOpen}
+        onClose={() => setCombinedConsentOpen(false)}
+        title={pendingConsentAction === 'CREATE_ROADMAP' ? 'Dùng AI để đề xuất lộ trình?' : 'Bắt đầu trò chuyện với NexEdu AI'}
+        message={companion.capabilities?.developmentPreview
+          ? 'NexEdu dùng câu hỏi và mục tiêu học tập để tìm nội dung và gợi ý kỹ năng.'
+          : 'Câu hỏi và mục tiêu học tập có thể được xử lý bởi dịch vụ AI bên ngoài để giải thích kiến thức hoặc gợi ý lộ trình.'}
+        cancelLabel="Không đồng ý"
+        confirmLabel="Đồng ý và tiếp tục"
+        confirmDisabled={consentProfileAtOpen !== consentProfile}
+        onConfirm={async () => {
+          if (consentProfileAtOpen !== consentProfile) return false;
+          await executeSubmit(true);
+        }}
+      >
+        <p className="text-sm text-muted-foreground">Chỉ gửi nội dung bạn có quyền chia sẻ. Bạn sẽ xem và xác nhận riêng trước khi lưu thay đổi vào lộ trình.</p>
+        {companion.capabilities?.backupConsentProfile && <details className="mt-2 text-sm">
+          <summary className="cursor-pointer font-medium text-primary">Điều khoản xử lý dữ liệu</summary>
+          <p className="mt-2 text-muted-foreground">{companion.capabilities.backupConsentProfile.disclosure}</p>
+        </details>}
+        {consentProfileAtOpen !== consentProfile && <p role="status" className="mt-2 text-sm text-muted-foreground">
+          Điều khoản đã thay đổi. Hãy đóng hộp thoại rồi mở lại để xem và xác nhận.
+        </p>}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        isOpen={!!activeTurnCancelTarget}
+        onClose={() => setActiveTurnCancelTarget(null)}
+        title="Dừng câu trả lời đang tạo?"
+        message="NexEdu sẽ gửi yêu cầu dừng cho câu trả lời đang hiển thị. Nếu cuộc trò chuyện hoặc lượt trả lời đã đổi, yêu cầu sẽ không được gửi."
+        confirmLabel="Dừng câu trả lời"
+        onConfirm={confirmStopActiveTurn}
+      />
+      {activeTurnCancelChanged && <p role="alert" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-950">Lượt trả lời đã thay đổi. Hãy kiểm tra trạng thái trước khi thử lại.</p>}
 
       {/* Secondary / Composed / Append Roadmap Preparation Dialog */}
       <Dialog

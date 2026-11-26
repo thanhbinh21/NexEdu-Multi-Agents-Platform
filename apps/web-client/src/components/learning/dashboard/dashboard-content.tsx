@@ -1,9 +1,13 @@
 'use client';
 
+import Link from 'next/link';
+import { Compass, GraduationCap, Plus } from 'lucide-react';
 import { LearningActivity } from '@/components/learning/dashboard/current-learning-activity';
 import { DashboardSkeleton } from '@/components/learning/dashboard/dashboard-skeleton';
 import { RoadmapContinueLearning } from '@/components/dashboard/roadmap-continue-learning';
+import { CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { PageHeader } from '@/components/ui/page-header';
+import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { PersonalRoadmapContinue } from '@/components/dashboard/personal-roadmap-continue';
 import { CreatorPathsDashboardSection } from '@/components/learning/dashboard/creator-paths-dashboard-section';
@@ -18,17 +22,70 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
   return (
     <div className="space-y-8">
       <PageHeader
-        eyebrow={isActivity ? 'Học tập' : 'Tổng quan học tập'}
-        title={isActivity ? 'Tiến trình & hoạt động' : `Xin chào, ${user.name}`}
+        eyebrow={isActivity ? 'Lịch sử' : 'Không gian học tập'}
+        title={isActivity ? 'Hoạt động học tập' : `Xin chào, ${user.name}`}
         description={isActivity
-          ? 'Vị trí học đã lưu, cập nhật gần nhất và lịch sử học trước đây.'
-          : 'Tiếp tục roadmap đang học, lộ trình cá nhân hoặc Lộ trình Creator đã mở khóa.'}
+          ? 'Vị trí đọc đã lưu và các hoạt động học tập trước đây.'
+          : 'Học tự do theo nhịp của bạn: tiếp tục từ vị trí gần nhất hoặc khám phá lộ trình mới.'}
         variant="workspace"
+        actions={!isActivity ? (
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" className="rounded-xl bg-white/75 font-semibold shadow-xs">
+              <Link href="/roadmaps">
+                <Compass className="mr-1.5 size-4" aria-hidden="true" />
+                Khám phá lộ trình
+              </Link>
+            </Button>
+            <Button asChild className="rounded-xl font-semibold shadow-xs">
+              <Link href="/my-roadmaps/new">
+                <Plus className="mr-1.5 size-4" aria-hidden="true" />
+                Tạo lộ trình cá nhân
+              </Link>
+            </Button>
+          </div>
+        ) : undefined}
       />
       {isActivity ? (
         <LearningActivity userId={user.id} />
       ) : (
         <>
+          <section aria-label="Lối tắt bắt đầu nhanh" className="grid gap-3 sm:grid-cols-3">
+            <Link
+              href="/roadmaps"
+              className="glass-panel flex items-start gap-3 rounded-2xl border-white/75 p-4 transition-all hover:-translate-y-0.5 hover:shadow-md"
+            >
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
+                <Compass className="size-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-foreground">Chọn lộ trình chuẩn</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Đọc kiến thức cốt lõi miễn phí theo Role hoặc Skill.</p>
+              </div>
+            </Link>
+            <Link
+              href="/my-roadmaps/intelligence"
+              className="glass-panel flex items-start gap-3 rounded-2xl border-white/75 p-4 transition-all hover:-translate-y-0.5 hover:shadow-md"
+            >
+              <CareerRoadmapAvatar className="size-10 p-1.5" />
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-foreground">Tạo từ CV / JD</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Tổng hợp kỹ năng thành lộ trình cá nhân linh hoạt.</p>
+              </div>
+            </Link>
+            <Link
+              href="/creator-paths"
+              className="glass-panel flex items-start gap-3 rounded-2xl border-white/75 p-4 transition-all hover:-translate-y-0.5 hover:shadow-md"
+            >
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600">
+                <GraduationCap className="size-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-foreground">Nội dung Creator</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Bài giảng chuyên sâu và lộ trình cấp chứng chỉ.</p>
+              </div>
+            </Link>
+          </section>
+
           <RoadmapContinueLearning />
           <PersonalRoadmapContinue />
           <CreatorPathsDashboardSection userId={user.id} />

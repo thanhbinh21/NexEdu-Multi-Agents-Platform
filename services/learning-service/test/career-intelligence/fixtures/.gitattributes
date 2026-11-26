@@ -1,0 +1,3 @@
+career-intelligence-holdout-*.json text eol=lf
+career-intelligence-holdout-*.sha256 text eol=lf
+*.json.gz binary

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Clock, Loader2, RotateCcw, ShieldAlert, StopCircle } from 'lucide-react';
 import type { ResearchViewV1 } from '@lms/types';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import {
   PHASE_LABELS,
   PROGRESS_STEPS,
@@ -11,6 +12,7 @@ import {
   STATUS_LABELS,
   formatTerminalReasonMessage,
 } from './research-labels';
+import { isCurrentResearchCancelTarget, type ResearchCancelTarget } from './research-cancel-target';
 
 function formatElapsed(acceptedAtIso: string, nowMs: number): string {
   const startMs = Date.parse(acceptedAtIso);
@@ -35,6 +37,8 @@ export function ResearchProgress({
   onRetryWithConfig?: (task: ResearchViewV1) => void;
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [cancelTarget, setCancelTarget] = useState<ResearchCancelTarget | null>(null);
+  const [cancelTargetChanged, setCancelTargetChanged] = useState(false);
 
   useEffect(() => {
     if (!isRunning) return;
@@ -44,7 +48,22 @@ export function ResearchProgress({
 
   const mode = task.inputSnapshot?.researchMode;
   const modeLabel = mode ? RESEARCH_MODE_LABELS[mode] : null;
+  const isWaitingCapacity = isRunning && task.executionState === 'WAIT_CAPACITY';
+  const nextCheckLabel =
+    isWaitingCapacity && task.nextCheckAt && !Number.isNaN(Date.parse(task.nextCheckAt))
+      ? new Date(task.nextCheckAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+      : null;
   const terminalBanner = !isRunning ? formatTerminalReasonMessage(task) : null;
+  const confirmCancel = () => {
+    if (!cancelTarget || !isCurrentResearchCancelTarget(cancelTarget, task)) {
+      setCancelTarget(null);
+      setCancelTargetChanged(true);
+      return;
+    }
+    setCancelTarget(null);
+    setCancelTargetChanged(false);
+    void onCancel(task);
+  };
   const showRetry =
     !isRunning &&
     onRetryWithConfig &&
@@ -58,7 +77,7 @@ export function ResearchProgress({
           <div className="flex flex-wrap items-center gap-1.5">
             {isRunning && <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />}
             <span className="rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
-              {STATUS_LABELS[task.status]}
+              {isWaitingCapacity ? 'Đang chờ để tiếp tục nghiên cứu' : STATUS_LABELS[task.status]}
             </span>
             {modeLabel && (
               <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
@@ -66,6 +85,16 @@ export function ResearchProgress({
               </span>
             )}
             <span className="text-xs text-muted-foreground">{PHASE_LABELS[task.phase]}</span>
+            {task.progress && (
+              <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                {task.progress.completedSteps}/{task.progress.totalSteps} bước · {task.progress.verifiedSources} nguồn
+              </span>
+            )}
+            {nextCheckLabel && (
+              <span className="rounded-md bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-900">
+                Kiểm tra lại lúc {nextCheckLabel}
+              </span>
+            )}
             {isRunning && (
               <span className="inline-flex items-center gap-1 rounded-md bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                 <Clock className="size-3 text-muted-foreground" aria-hidden="true" />
@@ -87,7 +116,7 @@ export function ResearchProgress({
             variant="outline"
             size="sm"
             loading={cancelling}
-            onClick={() => void onCancel(task)}
+            onClick={() => { setCancelTargetChanged(false); setCancelTarget({ id: task.id, revision: task.revision }); }}
             className="h-7 gap-1 text-xs text-destructive hover:text-destructive"
           >
             <StopCircle className="size-3.5" aria-hidden="true" />
@@ -95,6 +124,8 @@ export function ResearchProgress({
           </Button>
         )}
       </div>
+
+      {cancelTargetChanged && <p role="alert" className="text-xs text-destructive">Tác vụ đã thay đổi. Hãy làm mới trạng thái trước khi thử lại.</p>}
 
       {isRunning && (
         <ol className="grid grid-cols-5 gap-1 pt-0.5" aria-label="Tiến trình nghiên cứu">
@@ -139,6 +170,14 @@ export function ResearchProgress({
           )}
         </div>
       )}
+      <ConfirmDialog
+        isOpen={!!cancelTarget}
+        onClose={() => setCancelTarget(null)}
+        title="Dừng nghiên cứu này?"
+        message="NexEdu sẽ gửi yêu cầu dừng cho nghiên cứu đang hiển thị. Nếu trạng thái đã đổi, yêu cầu sẽ không được gửi."
+        confirmLabel="Xác nhận dừng nghiên cứu"
+        onConfirm={confirmCancel}
+      />
     </div>
   );
 }

@@ -58,6 +58,7 @@ afterEach(() => {
 describe('AI transcription request ownership and replay', () => {
   const configure = () => {
     vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_ENABLED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_MODE', 'gemini');
     vi.stubEnv('AI_TRANSCRIPTION_FREE_TIER_CONFIRMED', 'true');

@@ -12,6 +12,7 @@ export type QualificationCallBudgetLimits = {
   maxGeminiCountTokensCalls?: number;
   maxGeminiGenerateCalls?: number;
   maxOpenRouterGenerateCalls?: number;
+  maxGroqGenerateCalls?: number;
   maxDecisionInputTokens?: number;
   maxDecisionOutputTokens?: number;
   maxInputTokens?: number;
@@ -32,8 +33,9 @@ export type QualificationBudgetUsageSnapshot = {
   reserved: GenerationUsage;
   seenRequestPhases: string[];
   windowDeadlineMs?: number;
-  providerPhaseCalls?: { geminiCountTokensCalls: number; geminiGenerateCalls: number; openRouterGenerateCalls: number };
+  providerPhaseCalls?: { geminiCountTokensCalls: number; geminiGenerateCalls: number; openRouterGenerateCalls: number; groqGenerateCalls?: number };
   openRouterCostAnomaly?: boolean;
+  freeProviderCostAnomaly?: boolean;
 };
 type Reservation = { requestIds: Set<string>; phases: Set<string> };
 
@@ -42,8 +44,9 @@ export class QualificationCallBudget {
   private readonly countTokensReservations = new Map<string, number>();
   private readonly generationReservations = new Map<string, GenerationUsage>();
   private readonly seenRequestPhases = new Set<string>();
-  private providerPhaseCalls = { geminiCountTokensCalls: 0, geminiGenerateCalls: 0, openRouterGenerateCalls: 0 };
+  private providerPhaseCalls = { geminiCountTokensCalls: 0, geminiGenerateCalls: 0, openRouterGenerateCalls: 0, groqGenerateCalls: 0 };
   private openRouterCostAnomaly = false;
+  private freeProviderCostAnomaly = false;
   private calls = 0;
   private ctCalls = 0;
   private genCalls = 0;
@@ -63,10 +66,11 @@ export class QualificationCallBudget {
       || maxCompanionGenerationsPerTurn > 3
       || (limits.maxCountTokensCalls !== undefined && (!Number.isSafeInteger(limits.maxCountTokensCalls) || limits.maxCountTokensCalls <= 0 || limits.maxCountTokensCalls > 180))
       || (limits.maxGenerateCalls !== undefined && (!Number.isSafeInteger(limits.maxGenerateCalls) || limits.maxGenerateCalls <= 0 || limits.maxGenerateCalls > 180))
-      || [limits.maxGeminiCountTokensCalls, limits.maxGeminiGenerateCalls, limits.maxOpenRouterGenerateCalls]
+      || [limits.maxGeminiCountTokensCalls, limits.maxGeminiGenerateCalls, limits.maxOpenRouterGenerateCalls, limits.maxGroqGenerateCalls]
         .some(value => value !== undefined && (!Number.isSafeInteger(value) || value <= 0 || value > 180))
-      || [limits.maxDecisionInputTokens, limits.maxDecisionOutputTokens, limits.maxInputTokens, limits.maxOutputTokens, limits.maxUsdMicros]
+      || [limits.maxDecisionInputTokens, limits.maxDecisionOutputTokens, limits.maxInputTokens, limits.maxOutputTokens]
         .some(value => value !== undefined && (!Number.isSafeInteger(value) || value <= 0))
+      || limits.maxUsdMicros !== undefined && (!Number.isSafeInteger(limits.maxUsdMicros) || limits.maxUsdMicros < 0)
       || (limits.expiresAtMs !== undefined && (!Number.isSafeInteger(limits.expiresAtMs) || limits.expiresAtMs < 0))) {
       throw new TypeError('INVALID_QUALIFICATION_CALL_BUDGET');
     }
@@ -75,7 +79,8 @@ export class QualificationCallBudget {
         initialSnapshot.inputTokens, initialSnapshot.outputTokens, initialSnapshot.usdMicros,
         initialSnapshot.reserved?.inputTokens, initialSnapshot.reserved?.outputTokens, initialSnapshot.reserved?.usdMicros,
         initialSnapshot.windowDeadlineMs, initialSnapshot.providerPhaseCalls?.geminiCountTokensCalls,
-        initialSnapshot.providerPhaseCalls?.geminiGenerateCalls, initialSnapshot.providerPhaseCalls?.openRouterGenerateCalls];
+        initialSnapshot.providerPhaseCalls?.geminiGenerateCalls, initialSnapshot.providerPhaseCalls?.openRouterGenerateCalls,
+        initialSnapshot.providerPhaseCalls?.groqGenerateCalls];
       if (counts.some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 0))) {
         throw new TypeError('INVALID_QUALIFICATION_CALL_BUDGET');
       }
@@ -91,6 +96,7 @@ export class QualificationCallBudget {
       this.windowDeadlineMs = initialSnapshot.windowDeadlineMs ?? limits.expiresAtMs;
       this.providerPhaseCalls = { ...this.providerPhaseCalls, ...initialSnapshot.providerPhaseCalls };
       this.openRouterCostAnomaly = initialSnapshot.openRouterCostAnomaly ?? false;
+      this.freeProviderCostAnomaly = initialSnapshot.freeProviderCostAnomaly ?? false;
       for (const entry of initialSnapshot.seenRequestPhases ?? []) this.seenRequestPhases.add(entry);
     } else {
       this.windowDeadlineMs = limits.expiresAtMs;
@@ -108,7 +114,8 @@ export class QualificationCallBudget {
     if (this.limits.maxGenerateCalls !== undefined && this.genCalls >= this.limits.maxGenerateCalls) return false;
     if (this.limits.maxInputTokens !== undefined && this.used.inputTokens + this.reserved.inputTokens >= this.limits.maxInputTokens) return false;
     if (this.limits.maxOutputTokens !== undefined && this.used.outputTokens + this.reserved.outputTokens >= this.limits.maxOutputTokens) return false;
-    if (this.limits.maxUsdMicros !== undefined && this.used.usdMicros + this.reserved.usdMicros >= this.limits.maxUsdMicros) return false;
+    if (this.limits.maxUsdMicros !== undefined && this.limits.maxUsdMicros > 0
+      && this.used.usdMicros + this.reserved.usdMicros >= this.limits.maxUsdMicros) return false;
     return true;
   }
 
@@ -117,7 +124,8 @@ export class QualificationCallBudget {
       initialSnapshot.inputTokens, initialSnapshot.outputTokens, initialSnapshot.usdMicros,
       initialSnapshot.reserved?.inputTokens, initialSnapshot.reserved?.outputTokens, initialSnapshot.reserved?.usdMicros,
       initialSnapshot.providerPhaseCalls?.geminiCountTokensCalls,
-      initialSnapshot.providerPhaseCalls?.geminiGenerateCalls, initialSnapshot.providerPhaseCalls?.openRouterGenerateCalls];
+      initialSnapshot.providerPhaseCalls?.geminiGenerateCalls, initialSnapshot.providerPhaseCalls?.openRouterGenerateCalls,
+      initialSnapshot.providerPhaseCalls?.groqGenerateCalls];
     if (counts.some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 0))) {
       throw new TypeError('INVALID_QUALIFICATION_CALL_BUDGET');
     }
@@ -134,8 +142,10 @@ export class QualificationCallBudget {
       geminiCountTokensCalls: initialSnapshot.providerPhaseCalls?.geminiCountTokensCalls ?? 0,
       geminiGenerateCalls: initialSnapshot.providerPhaseCalls?.geminiGenerateCalls ?? 0,
       openRouterGenerateCalls: initialSnapshot.providerPhaseCalls?.openRouterGenerateCalls ?? 0,
+      groqGenerateCalls: initialSnapshot.providerPhaseCalls?.groqGenerateCalls ?? 0,
     };
     this.openRouterCostAnomaly = initialSnapshot.openRouterCostAnomaly ?? false;
+    this.freeProviderCostAnomaly = initialSnapshot.freeProviderCostAnomaly ?? false;
     this.seenRequestPhases.clear();
     for (const entry of initialSnapshot.seenRequestPhases ?? []) this.seenRequestPhases.add(entry);
   }
@@ -151,28 +161,31 @@ export class QualificationCallBudget {
       ...(this.windowDeadlineMs !== undefined ? { windowDeadlineMs: this.windowDeadlineMs } : {}),
       providerPhaseCalls: { ...this.providerPhaseCalls },
       openRouterCostAnomaly: this.openRouterCostAnomaly,
+      freeProviderCostAnomaly: this.freeProviderCostAnomaly,
     };
   }
 
-  reserve(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', usage?: GenerationUsage, now = Date.now(), provider: 'gemini' | 'openrouter' = 'gemini'): void {
+  reserve(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', usage?: GenerationUsage, now = Date.now(), provider: 'gemini' | 'openrouter' | 'groq' = 'gemini'): void {
     if (!this.providerDispatchAllowed) throw new QualificationCallLimitError();
     if (this.limits.expiresAtMs !== undefined && now >= this.limits.expiresAtMs) throw new QualificationCallLimitError();
-    if (request.purpose !== 'operator-decision' && request.purpose !== 'companion-text') throw new QualificationCallLimitError();
+    if (provider !== 'groq' && request.purpose !== 'operator-decision' && request.purpose !== 'companion-text') throw new QualificationCallLimitError();
+    if (provider === 'groq' && phase !== 'GENERATE') throw new QualificationCallLimitError();
     const resourceId = request.resource?.id ?? request.requestId;
     const key = `${request.purpose}:${resourceId}`;
     const resource = this.callsByResource.get(key) ?? { requestIds: new Set<string>(), phases: new Set<string>() };
     const phaseKey = `${provider}:${request.purpose}:${resourceId}:${request.requestId}:${phase}`;
     const resourcePhaseKey = `${request.requestId}:${phase}`;
-    const requestLimit = request.purpose === 'operator-decision' ? this.limits.maxOperatorCalls
+    const requestLimit = provider === 'groq' ? 1 : request.purpose === 'operator-decision' ? this.limits.maxOperatorCalls
       : this.limits.maxCompanionGenerationsPerTurn;
     const noRetryBlocked = Boolean(this.limits.noRetry && this.seenRequestPhases.has(resourcePhaseKey));
     const phaseLimitBlocked = phase === 'COUNT_TOKENS'
       ? this.limits.maxCountTokensCalls !== undefined && this.ctCalls >= this.limits.maxCountTokensCalls
       : this.limits.maxGenerateCalls !== undefined && this.genCalls >= this.limits.maxGenerateCalls;
-    const providerPhaseLimit = provider === 'openrouter'
-      ? phase === 'GENERATE' ? this.limits.maxOpenRouterGenerateCalls : 0
+    const providerPhaseLimit = provider === 'groq' ? this.limits.maxGroqGenerateCalls
+      : provider === 'openrouter' ? phase === 'GENERATE' ? this.limits.maxOpenRouterGenerateCalls : 0
       : phase === 'COUNT_TOKENS' ? this.limits.maxGeminiCountTokensCalls : this.limits.maxGeminiGenerateCalls;
-    const providerPhaseCount = provider === 'openrouter' ? this.providerPhaseCalls.openRouterGenerateCalls
+    const providerPhaseCount = provider === 'groq' ? this.providerPhaseCalls.groqGenerateCalls
+      : provider === 'openrouter' ? this.providerPhaseCalls.openRouterGenerateCalls
       : phase === 'COUNT_TOKENS' ? this.providerPhaseCalls.geminiCountTokensCalls : this.providerPhaseCalls.geminiGenerateCalls;
     const exceedsCountTokensUsd = phase === 'COUNT_TOKENS' && usage !== undefined && (
       !Number.isSafeInteger(usage.usdMicros) || usage.usdMicros < 0 || this.overLimit('usdMicros', usage.usdMicros));
@@ -183,7 +196,9 @@ export class QualificationCallBudget {
       || (this.limits.maxDecisionOutputTokens !== undefined && usage.outputTokens > this.limits.maxDecisionOutputTokens)
       || this.overLimit('inputTokens', usage.inputTokens) || this.overLimit('outputTokens', usage.outputTokens)
       || this.overLimit('usdMicros', usage.usdMicros));
-    if (provider === 'openrouter' && phase !== 'GENERATE' || provider === 'openrouter' && this.openRouterCostAnomaly
+    if (provider === 'groq' && phase !== 'GENERATE' || provider === 'openrouter' && phase !== 'GENERATE'
+      || provider === 'openrouter' && (this.openRouterCostAnomaly || this.freeProviderCostAnomaly)
+      || provider === 'groq' && this.freeProviderCostAnomaly
       || providerPhaseLimit !== undefined && providerPhaseCount >= providerPhaseLimit
       || this.calls >= this.limits.maxPhysicalCalls || noRetryBlocked || phaseLimitBlocked
       || resource.phases.has(resourcePhaseKey) || exceedsCountTokensUsd || exceedsGeneration
@@ -195,7 +210,8 @@ export class QualificationCallBudget {
     this.callsByResource.set(key, resource);
     this.seenRequestPhases.add(resourcePhaseKey);
     this.calls += 1;
-    if (provider === 'openrouter') this.providerPhaseCalls.openRouterGenerateCalls += 1;
+    if (provider === 'groq') this.providerPhaseCalls.groqGenerateCalls += 1;
+    else if (provider === 'openrouter') this.providerPhaseCalls.openRouterGenerateCalls += 1;
     else if (phase === 'COUNT_TOKENS') this.providerPhaseCalls.geminiCountTokensCalls += 1;
     else this.providerPhaseCalls.geminiGenerateCalls += 1;
     if (phase === 'COUNT_TOKENS') {
@@ -215,7 +231,7 @@ export class QualificationCallBudget {
     }
   }
 
-  settle(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', usage: GenerationUsage, provider: 'gemini' | 'openrouter' = 'gemini'): void {
+  settle(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', usage: GenerationUsage, provider: 'gemini' | 'openrouter' | 'groq' = 'gemini'): void {
     const phaseKey = this.generationReservationKey(request, phase, provider);
     if (phase === 'COUNT_TOKENS') {
       const reservedUsd = this.countTokensReservations.get(phaseKey) ?? 0;
@@ -240,8 +256,8 @@ export class QualificationCallBudget {
     }
   }
 
-  release(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', provider: 'gemini' | 'openrouter' = 'gemini'): void {
-    if (request.purpose !== 'operator-decision' && request.purpose !== 'companion-text') return;
+  release(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', provider: 'gemini' | 'openrouter' | 'groq' = 'gemini'): void {
+    if (provider !== 'groq' && request.purpose !== 'operator-decision' && request.purpose !== 'companion-text') return;
     const resourceId = request.resource?.id ?? request.requestId;
     const key = `${request.purpose}:${resourceId}`;
     const resource = this.callsByResource.get(key);
@@ -267,15 +283,16 @@ export class QualificationCallBudget {
     }
     if (!this.limits.noRetry) this.seenRequestPhases.delete(`${request.requestId}:${phase}`);
     this.calls -= 1;
-    if (provider === 'openrouter') this.providerPhaseCalls.openRouterGenerateCalls -= 1;
+    if (provider === 'groq') this.providerPhaseCalls.groqGenerateCalls -= 1;
+    else if (provider === 'openrouter') this.providerPhaseCalls.openRouterGenerateCalls -= 1;
     else if (phase === 'COUNT_TOKENS') this.providerPhaseCalls.geminiCountTokensCalls -= 1;
     else this.providerPhaseCalls.geminiGenerateCalls -= 1;
     if (![...resource.phases].some(value => value.startsWith(`${request.requestId}:`))) resource.requestIds.delete(request.requestId);
     if (!resource.phases.size) this.callsByResource.delete(key);
   }
 
-  assertReserved(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', provider: 'gemini' | 'openrouter' = 'gemini'): void {
-    if (request.purpose !== 'operator-decision' && request.purpose !== 'companion-text') throw new QualificationCallLimitError();
+  assertReserved(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', provider: 'gemini' | 'openrouter' | 'groq' = 'gemini'): void {
+    if (provider !== 'groq' && request.purpose !== 'operator-decision' && request.purpose !== 'companion-text') throw new QualificationCallLimitError();
     const resource = request.resource?.id ?? request.requestId;
     if (!this.callsByResource.get(`${request.purpose}:${resource}`)?.phases.has(`${request.requestId}:${phase}`)) {
       throw new QualificationCallLimitError();
@@ -283,6 +300,8 @@ export class QualificationCallBudget {
   }
 
   markOpenRouterCostAnomaly(): void { this.openRouterCostAnomaly = true; }
+
+  markFreeProviderCostAnomaly(): void { this.freeProviderCostAnomaly = true; }
 
   operatorBudget<T extends { generationSlots: number; readSlots: number; toolSlots: number; activeMs: number }>(budget: T): T {
     return { ...budget, generationSlots: Math.min(budget.generationSlots, this.limits.maxOperatorCalls),
@@ -303,7 +322,7 @@ export class QualificationCallBudget {
       : key === 'outputTokens' ? this.limits.maxOutputTokens : this.limits.maxUsdMicros;
   }
 
-  private generationReservationKey(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', provider: 'gemini' | 'openrouter' = 'gemini'): string {
+  private generationReservationKey(request: AiCapabilityRequest, phase: 'COUNT_TOKENS' | 'GENERATE', provider: 'gemini' | 'openrouter' | 'groq' = 'gemini'): string {
     const resourceId = request.resource?.id ?? request.requestId;
     return `${provider}:${request.purpose}:${resourceId}:${request.requestId}:${phase}`;
   }

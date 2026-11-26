@@ -1,4 +1,4 @@
-import { Controller, Get, Header, HttpException, HttpStatus, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, HttpCode, HttpException, HttpStatus, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { aiCapabilitySchema } from '@lms/types';
 import { readTraceId, ServicePurpose, ServiceScopes, ServiceTokenGuard, type VerifiedServiceAuth } from '@lms/nestjs-common';
 import type { InternalScope } from '@lms/nestjs-common';
@@ -22,7 +22,7 @@ function mapError(error: unknown, request: AuthenticatedRequest): never {
       data: { reason: error.code }, trace_id: traceId(request) }, error.statusCode);
   }
   throw new HttpException({ success: false, code: HttpStatus.SERVICE_UNAVAILABLE,
-    message: 'Dịch vụ AI hiện chưa sẵn sàng. Vui lòng thử lại sau.', data: { reason: 'UNAVAILABLE' }, trace_id: traceId(request) }, HttpStatus.SERVICE_UNAVAILABLE);
+    message: 'AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.', data: { reason: 'UNAVAILABLE' }, trace_id: traceId(request) }, HttpStatus.SERVICE_UNAVAILABLE);
 }
 
 @Controller('internal/ai')
@@ -55,6 +55,7 @@ export class AiCapabilityController {
   }
 
   @Post('capabilities/:capability/requests')
+  @HttpCode(HttpStatus.OK)
   @ServiceScopes('ai:capability:submit' as InternalScope)
   @ServicePurpose('ai:capability:submit')
   async submit(@Param('capability') capabilityValue: string, @Req() request: AuthenticatedRequest) {

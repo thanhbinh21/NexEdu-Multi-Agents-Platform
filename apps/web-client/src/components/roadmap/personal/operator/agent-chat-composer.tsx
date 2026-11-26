@@ -177,35 +177,37 @@ export function AgentChatComposer({
   return (
     <div className="z-20 w-full shrink-0 border-t border-border/60 bg-card/90 p-2.5 backdrop-blur-md sm:p-3.5">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
-        {/* Truthful Availability Strip */}
-        <div
-          id="agent-composer-status"
-          role="status"
-          className={cn(
-            'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs',
-            availability.tone === 'ready' && 'border-primary/20 bg-primary/5 text-foreground',
-            availability.tone === 'caution' && 'border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200',
-            availability.tone === 'unavailable' && 'border-border/80 bg-muted/50 text-muted-foreground',
-          )}
-        >
-          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <strong className="font-semibold">{availability.headline}:</strong>
-            <span className="line-clamp-2 sm:truncate text-muted-foreground">{availability.detail}</span>
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            {availability.canRetry && onRetryCapabilities && (
-              <Button type="button" size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={onRetryCapabilities}>
-                Kiểm tra lại
-              </Button>
+        {/* Truthful Availability Strip (shown only when degraded/unavailable or guest) */}
+        {(availability.tone !== 'ready' || !actorId) && (
+          <div
+            id="agent-composer-status"
+            role="status"
+            className={cn(
+              'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs',
+              availability.tone === 'ready' && 'border-primary/20 bg-primary/5 text-foreground',
+              availability.tone === 'caution' && 'border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200',
+              availability.tone === 'unavailable' && 'border-border/80 bg-muted/50 text-muted-foreground',
             )}
-            {!actorId && (
-              <Link href="/login?returnTo=%2Fmy-roadmaps%2Foperator" className="shrink-0 font-semibold text-primary underline">
-                Đăng nhập
-              </Link>
-            )}
+          >
+            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <strong className="font-semibold">{availability.headline}:</strong>
+              <span className="line-clamp-2 sm:truncate text-muted-foreground">{availability.detail}</span>
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              {availability.canRetry && onRetryCapabilities && (
+                <Button type="button" size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={onRetryCapabilities}>
+                  Kiểm tra lại
+                </Button>
+              )}
+              {!actorId && (
+                <Link href="/login?returnTo=%2Fmy-roadmaps%2Foperator" className="shrink-0 font-semibold text-primary underline">
+                  Đăng nhập
+                </Link>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Active Feedback / Workflow / Image / Context Chips */}
         {feedbackTask && (

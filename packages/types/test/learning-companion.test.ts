@@ -94,6 +94,7 @@ describe('Learning Companion shared contracts', () => {
     expect(companionGenerationResultSchema.safeParse(result).success).toBe(true);
     const turn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: '2026-10-24T00:00:00.000Z', answerOrigin: 'GEMINI' };
     expect(companionTurnViewSchema.safeParse({ ...turn, answerOrigin: 'OPENROUTER' }).success).toBe(true);
+    expect(companionTurnViewSchema.safeParse({ ...turn, answerOrigin: 'GROQ' }).success).toBe(true);
     expect(companionTurnViewSchema.safeParse(turn).success).toBe(true);
     expect(companionTurnViewSchema.safeParse({ ...turn, answerOrigin: 'invented-provider' }).success).toBe(false);
   });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { deriveAgentTaskId } from '@lms/nestjs-common';
 import { parseQualificationManifest, qualificationContextMatches, resolveAiQualificationRuntime, resolveQualificationCommand } from '../../src/qualification/qualification-runtime.js';
+import { buildGroqBenchmarkCorpus, buildGroqBenchmarkQualificationManifest } from '../../src/qualification/groq-benchmark.js';
 
 const manifest = {
   version: 1,
@@ -19,6 +20,22 @@ const liveResources = { conversationId: '6434fb8c-80b5-46a5-841f-bf93aa4681fa',
   taskId: '7941cbfd-797a-4f56-8d14-364ad2b52689' };
 
 describe('qualification runtime manifest', () => {
+  it('admits only the bounded Groq qualification corpus and creates a zero-cost generation budget', () => {
+    const boundAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString();
+    const corpus = buildGroqBenchmarkCorpus({ actorId: 'learner-groq-benchmark', campaignId: '1b324d36-7d37-43a7-8655-63e186fd2451',
+      boundAt, expiresAt });
+    const manifest = buildGroqBenchmarkQualificationManifest(corpus);
+    expect(parseQualificationManifest(JSON.stringify(manifest)).groqBenchmark?.cases).toHaveLength(14);
+    const runtime = resolveAiQualificationRuntime({ NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(manifest) } as NodeJS.ProcessEnv)!;
+    expect(runtime.budget.limits).toMatchObject({ maxPhysicalCalls: 14, maxGenerateCalls: 14,
+      maxGroqGenerateCalls: 14, maxInputTokens: 28_000, maxOutputTokens: 14_000, maxUsdMicros: 0 });
+    expect(runtime.budget.hasRemainingBudget()).toBe(true);
+    expect(() => parseQualificationManifest(JSON.stringify({ ...manifest,
+      allowance: { ...manifest.allowance, maxUsdMicros: 1 } }))).toThrow('INVALID_AI_QUALIFICATION_MANIFEST');
+  });
+
   it('compares admitted context canonically while preserving array order', () => {
     expect(qualificationContextMatches({ ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.sql' }, hash: 'a'.repeat(64) },
       { hash: 'a'.repeat(64), ref: { id: 'roadmap.sql', kind: 'PUBLIC_ROADMAP' } })).toBe(true);
@@ -430,7 +447,7 @@ describe('qualification runtime manifest', () => {
     expect(windowExpiredRuntime?.budget.providerDispatchAllowed).toBe(false);
   });
 
-  it('binds both-provider phase caps and carries their reservations through qualification snapshots', () => {
+  it('keeps OpenRouter manifests parseable for historical records but refuses executable runtime activation', () => {
     const now = Date.now();
     const requestIds = { conversationCreate: manifest.requestIds.conversationCreate, companion: manifest.requestIds.companion,
       operator: manifest.requestIds.operator };
@@ -451,23 +468,8 @@ describe('qualification runtime manifest', () => {
       allowance: { id: 'or-finite-allowance', maxPhysicalCalls: 48, maxInputTokens: 1_008_000,
         maxOutputTokens: 126_000, maxUsdMicros: 1_000_000 } };
     const raw = JSON.stringify(openRouter);
-    const runtime = resolveAiQualificationRuntime({ NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'LIVE',
-      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: raw } as NodeJS.ProcessEnv)!;
-    expect(runtime.budget.limits).toMatchObject({ maxPhysicalCalls: 48, maxGenerateCalls: 42, maxCountTokensCalls: 6,
-      maxGeminiCountTokensCalls: 6, maxGeminiGenerateCalls: 6, maxOpenRouterGenerateCalls: 36 });
-    const requestLike = (requestId: string) => ({ requestId, purpose: 'operator-decision', resource: { id: requestId } } as any);
-    for (let i = 0; i < 2; i++) {
-      runtime.budget.reserve(requestLike(`or-${i}`), 'GENERATE', undefined, now, 'openrouter');
-      runtime.budget.settle(requestLike(`or-${i}`), 'GENERATE', { inputTokens: 2, outputTokens: 1, usdMicros: 0 }, 'openrouter');
-    }
-    runtime.budget.markOpenRouterCostAnomaly();
-    const carried = resolveAiQualificationRuntime({ NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'LIVE',
-      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: raw,
-      NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON: JSON.stringify(runtime.budget.snapshot()) } as NodeJS.ProcessEnv)!;
-    expect(carried.budget.snapshot()).toMatchObject({
-      providerPhaseCalls: { geminiCountTokensCalls: 0, geminiGenerateCalls: 0, openRouterGenerateCalls: 2 }, openRouterCostAnomaly: true,
-    });
-    expect(() => carried.budget.reserve(requestLike('or-36'), 'GENERATE', undefined, now, 'openrouter')).toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(() => resolveAiQualificationRuntime({ NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: raw } as NodeJS.ProcessEnv)).toThrow('OPENROUTER_QUALIFICATION_RETIRED');
     for (const wrongLimits of [
       { geminiCountTokensCalls: 7, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 },
       { geminiCountTokensCalls: 6, geminiGenerateCalls: 7, openRouterGenerateCalls: 36 },

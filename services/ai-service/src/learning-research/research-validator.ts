@@ -1,9 +1,11 @@
 import {
   RESEARCH_BOUNDS,
+  RESEARCH_GRAPH_V2_BOUNDS,
   researchResultV1Schema,
   type ResearchEvidenceV1,
   type ResearchModeV1,
   type ResearchResultV1,
+  type ResearchStepArtifactV2,
 } from '@lms/types';
 
 export type ResearchValidationScope = {
@@ -11,6 +13,8 @@ export type ResearchValidationScope = {
   allowEmptyEvidence?: boolean;
   versionConstraint?: string;
   researchMode?: ResearchModeV1;
+  strictV2?: boolean;
+  requiredQuestionIds?: readonly string[];
 };
 
 const SEMANTIC_STOPWORDS = new Set([
@@ -34,6 +38,10 @@ const VI_EN_TECH_SYNONYMS: ReadonlyArray<[RegExp, string[]]> = [
   [/chi\s*tiet\s*loi|bao\s*loi/gu, ['error', 'problem', 'rfc9457', '9457']],
   [/phien\s*ban/gu, ['version', 'release']],
   [/hieu\s*nang/gu, ['performance', 'latency', 'throughput']],
+  [/sap\s*xep|thu\s*tu/gu, ['order', 'sort', 'limit', 'combining']],
+  [/gop|ket\s*hop|trung\s*lap/gu, ['union', 'join', 'distinct', 'duplicate', 'all']],
+  [/chi\s*muc/gu, ['index', 'indexing', 'gin', 'btree']],
+  [/sao\s*luu|khoi\s*phuc/gu, ['backup', 'recovery', 'restore']],
 ];
 
 function foldText(input: string): string {
@@ -362,6 +370,26 @@ export function validateResearchResult(
         errors.push('APP_BLUEPRINT COMPLETE requires a structured blueprint with at least one stack recommendation');
       }
     }
+    if (scope.strictV2) {
+      if (demotedUncitedCount > 0) {
+        errors.push(`strictV2 COMPLETE rejects uncited findings (demoted=${demotedUncitedCount})`);
+      }
+      const requiredQIds = scope.requiredQuestionIds ?? scope.allowedQuestionIds;
+      for (const reqQId of requiredQIds) {
+        const hasSupported = normalizedFindings.some(
+          (f) => f.questionId === reqQId && (f.status === 'SUPPORTED' || f.status === 'CONFLICTING') && f.evidenceIds.length > 0,
+        );
+        if (!hasSupported) {
+          errors.push(`strictV2 COMPLETE requires SUPPORTED or CONFLICTING cited finding for questionId=${reqQId}`);
+        }
+      }
+      if (scope.researchMode === 'APP_BLUEPRINT' && (!normalizedBlueprint || !normalizedBlueprint.architectureOverview)) {
+        errors.push('strictV2 APP_BLUEPRINT COMPLETE requires architectureOverview');
+      }
+      if (scope.researchMode === 'PROJECT_TO_SKILL' && (!normalizedBlueprint || normalizedBlueprint.skillLinks.length === 0)) {
+        errors.push('strictV2 PROJECT_TO_SKILL COMPLETE requires skillLinks');
+      }
+    }
   }
 
   if (errors.length > 0) {
@@ -373,8 +401,9 @@ export function validateResearchResult(
     ...uniqueSources.map((src) => src.evidenceId),
     ...referencedEvidenceIds,
   ])];
-  if (normalizedSourceIds.length > RESEARCH_BOUNDS.maxSources) {
-    errors.push(`Referenced evidence exceeds the maximum of ${RESEARCH_BOUNDS.maxSources} canonical sources`);
+  const maxAllowedSources = scope.strictV2 ? RESEARCH_GRAPH_V2_BOUNDS.maxSources : RESEARCH_BOUNDS.maxSources;
+  if (normalizedSourceIds.length > maxAllowedSources) {
+    errors.push(`Referenced evidence exceeds the maximum of ${maxAllowedSources} canonical sources`);
     return { valid: false, errors };
   }
   const normalizedSources = normalizedSourceIds.map((evidenceId) => {
@@ -407,4 +436,32 @@ export function validateResearchResult(
       sources: normalizedSources,
     },
   };
+}
+
+/** Validates an incremental V2 chunk artifact before merging it into durable journal state. */
+export function validateResearchStepArtifactV2(
+  artifact: ResearchStepArtifactV2,
+  allowedEvidenceIds: ReadonlySet<string>,
+  allowedQuestionIds: ReadonlySet<string>,
+): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+  for (const qId of artifact.questionIds) {
+    if (!allowedQuestionIds.has(qId)) {
+      errors.push(`Unknown questionId in step artifact: ${qId}`);
+    }
+  }
+  for (const claim of artifact.claims) {
+    if (!allowedQuestionIds.has(claim.questionId)) {
+      errors.push(`Unknown claim questionId ${claim.questionId} in claim ${claim.claimId}`);
+    }
+    for (const evId of claim.evidenceIds) {
+      if (!allowedEvidenceIds.has(evId)) {
+        errors.push(`Unknown evidenceId ${evId} in claim ${claim.claimId}`);
+      }
+    }
+    if (claim.status === 'SUPPORTED' && claim.evidenceIds.length === 0) {
+      errors.push(`SUPPORTED claim ${claim.claimId} requires at least 1 evidenceId`);
+    }
+  }
+  return errors.length > 0 ? { valid: false, errors } : { valid: true, errors: [] };
 }

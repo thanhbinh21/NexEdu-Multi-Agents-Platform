@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, Lock, MessageCircle, PlayCircle, UserCircle } from 'lucide-react';
 import { getInstructorBySlugAction, getPublicCourseDetailAction } from '@/app/actions/instructor';
 import { getCourseProgressAction } from '@/app/actions/student';
@@ -14,6 +14,7 @@ import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-inte
 import { isDevelopmentDemoCourse } from '@/lib/development-demo';
 import { EnrollButton, CourseReviewPanel } from './enroll-button';
 import { CreatorResourceFocus } from '@/components/learning/lesson/creator-content-panel';
+import { ClientRedirect } from '@/components/shared/client-redirect';
 
 interface CourseDetailPageProps {
   params: Promise<{ slug: string }>;
@@ -72,7 +73,14 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
     const versionQuery = resourceVersionId
       ? `?${new URLSearchParams({ resourceVersionId }).toString()}`
       : '';
-    redirect(withNestedReturnIntent(`/learn/${encodeURIComponent(course.id)}${versionQuery}`, returnTo));
+    const learnTarget = withNestedReturnIntent(`/learn/${encodeURIComponent(course.id)}${versionQuery}`, returnTo);
+    return (
+      <ClientRedirect
+        href={learnTarget}
+        title={course.title}
+        description="Đang chuyển sang không gian học tập của Content..."
+      />
+    );
   }
 
   const creatorContent = course.creatorContent?.format === 'SINGLE_VIDEO' ? course.creatorContent : null;
@@ -547,7 +555,24 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                   {chapter.lessons.length === 0 ? (
                     <p className="rounded-xl bg-white/60 px-3 py-3 text-sm font-medium text-muted-foreground">Chương này chưa có bài học công khai.</p>
                   ) : (
-                    chapter.lessons.map((lesson) => (
+                    chapter.lessons.map((lesson) => isEnrolled ? (
+                      <Link
+                        key={lesson.id}
+                        href={`/learn/${encodeURIComponent(course.id)}/lesson/${encodeURIComponent(lesson.id)}`}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-white/70 bg-white/70 px-3 py-3 transition-colors hover:border-primary/40 hover:bg-white"
+                      >
+                        <div className="min-w-0">
+                          <p className="line-clamp-1 text-sm font-semibold text-foreground">{lesson.title}</p>
+                          <p className="text-xs font-medium text-muted-foreground">{formatDuration(lesson.duration)}</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {lesson.isFree ? (
+                            <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Miễn phí</Badge>
+                          ) : null}
+                          <PlayCircle className="size-4 text-primary" />
+                        </div>
+                      </Link>
+                    ) : (
                       <div key={lesson.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/70 bg-white/70 px-3 py-3">
                         <div className="min-w-0">
                           <p className="line-clamp-1 text-sm font-semibold">{lesson.title}</p>
@@ -557,7 +582,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                           {lesson.isFree ? (
                             <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Bài học miễn phí sau khi ghi danh</Badge>
                           ) : null}
-                          {isEnrolled ? <PlayCircle className="size-4 text-primary" /> : <Lock className="size-4 text-muted-foreground" />}
+                          <Lock className="size-4 text-muted-foreground" />
                         </div>
                       </div>
                     ))

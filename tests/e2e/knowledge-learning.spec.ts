@@ -50,6 +50,12 @@ async function removeFromGraphComposer(page:Page,moduleId:string){
   await expect(removeButton).toBeEnabled();
   await removeButton.click();
 }
+async function saveChanges(page:Page){
+  await page.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();
+  const confirmation=page.getByRole('dialog');
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();
+}
 
 test('Learner creates a roleless path, edits Units, resumes and persists answered review',async({page})=>{
   test.setTimeout(180_000);
@@ -73,14 +79,14 @@ test('Learner creates a roleless path, edits Units, resumes and persists answere
     await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible();
     expect((await api(page,`/${id}`)).body.data.items.map((row:{nodeId:string})=>row.nodeId)).toEqual(['unit.http-api-fundamentals','unit.sql']);
     await page.getByRole('button',{name:'Đưa SQL lên',exact:true}).click();
-    await page.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();
+    await saveChanges(page);
     await expect(page.getByRole('status').filter({hasText:/Đã lưu (lộ trình|thứ tự)/})).toBeVisible();
     await expect(page.getByRole('button',{name:'Đưa SQL xuống',exact:true})).toBeEnabled();
     await addFromGraphComposer(page,'module.testing-quality');
     await removeFromGraphComposer(page,'module.api-contracts');
     await addFromGraphComposer(page,'module.api-contracts');
     await page.getByRole('button',{name:'Bỏ HTTP API Fundamentals',exact:true}).click();
-    await page.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();
+    await saveChanges(page);
     await expect(page.getByRole('status').filter({hasText:/Đã lưu (lộ trình|thứ tự)/})).toBeVisible();
     const detailComposer=page.getByRole('region',{name:'Thêm Module hoặc Unit',exact:true});
     await expect(detailComposer.getByLabel('Chọn Module hoặc Unit',{exact:true})).toHaveValue('');

@@ -1,7 +1,7 @@
-import type { AiBackgroundJobV3 } from '@lms/types';
+import type { AiBackgroundJobV3, ResearchExecutionJournalV2 } from '@lms/types';
 import { lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
 import type { Prisma } from '../generated/prisma/index.js';
-import { RESEARCH_ACTIVE_STATUSES } from './research-task.service.js';
+import { RESEARCH_ACTIVE_STATUSES, type ResearchLease } from './research-task.service.js';
 
 const EXECUTION_RETRY_MS = 30_000;
 const TERMINAL_STATUSES = ['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED'] as const;
@@ -40,6 +40,23 @@ export function extractResearchJournalRequestIds(usageJournal: unknown): string[
       const reqId = (entry as { requestId?: unknown })?.requestId;
       if (typeof reqId === 'string' && reqId.length > 0) {
         ids.add(reqId);
+      }
+    }
+  }
+  const v2Steps = journal.steps;
+  if (v2Steps && typeof v2Steps === 'object' && !Array.isArray(v2Steps)) {
+    for (const step of Object.values(v2Steps as Record<string, unknown>)) {
+      const intentReqId = (step as { currentIntent?: { requestId?: unknown } })?.currentIntent?.requestId;
+      if (typeof intentReqId === 'string' && intentReqId.length > 0) {
+        ids.add(intentReqId);
+      }
+      const attemptIds = (step as { attemptIds?: unknown })?.attemptIds;
+      if (Array.isArray(attemptIds)) {
+        for (const id of attemptIds) {
+          if (typeof id === 'string' && id.length > 0) {
+            ids.add(id);
+          }
+        }
       }
     }
   }
@@ -327,4 +344,76 @@ export async function reconcileResearchRunOutbox(
     },
   });
   return exhausted ? 'DEAD_LETTERED' : 'REQUEUED';
+}
+
+/**
+ * Parks an active V2 Research run cleanly for a planned quota/capacity wait window
+ * without incrementing crash `executionAttempts`. Preserves canonical lock order:
+ * `research_tasks` FOR UPDATE -> `ai_agent_job_outbox` FOR UPDATE.
+ */
+export async function parkResearchRunForCapacity(
+  tx: Prisma.TransactionClient | Record<string, any>,
+  args: {
+    job: AiBackgroundJobV3;
+    lease: ResearchLease;
+    retryAt: Date;
+    reason: string;
+    usageJournal: ResearchExecutionJournalV2;
+  },
+): Promise<boolean> {
+  const client = tx as Prisma.TransactionClient;
+  await lockResearchTaskForUpdate(client, args.lease.taskId);
+  const row = await lockBackgroundJob(client, args.job);
+  if (
+    !row ||
+    row.deliveryState !== 'CLAIMED' ||
+    row.boundLeaseToken !== args.lease.leaseToken ||
+    row.boundWriterGeneration !== args.lease.writerGeneration ||
+    row.deliveryRevision !== args.job.deliveryRevision
+  ) {
+    return false;
+  }
+
+  const parkedTask = await client.researchTask.updateMany({
+    where: {
+      id: args.lease.taskId,
+      ownerId: args.lease.ownerId,
+      writerGeneration: args.lease.writerGeneration,
+      backgroundRevision: args.job.targetRevision,
+      leaseToken: args.lease.leaseToken,
+      workflowEpoch: args.lease.workflowEpoch,
+      status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+    },
+    data: {
+      leaseUntil: null,
+      workerSlot: null,
+      usageJournal: args.usageJournal as unknown as Prisma.InputJsonValue,
+    },
+  });
+  if (parkedTask.count !== 1) {
+    return false;
+  }
+
+  const outboxUpdated = await client.aiAgentJobOutbox.updateMany({
+    where: {
+      id: row.id,
+      schemaVersion: 3,
+      status: 'V3',
+      deliveryRevision: args.job.deliveryRevision,
+      deliveryState: 'CLAIMED',
+      boundLeaseToken: args.lease.leaseToken,
+      boundWriterGeneration: args.lease.writerGeneration,
+    },
+    data: {
+      deliveryState: 'RETRY_WAIT',
+      nextAttemptAt: args.retryAt,
+      deliveryRevision: { increment: 1 },
+      claimToken: null,
+      lockedUntil: null,
+      boundLeaseToken: null,
+      boundWriterGeneration: null,
+      lastErrorCode: args.reason,
+    },
+  });
+  return outboxUpdated.count === 1;
 }

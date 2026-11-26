@@ -316,6 +316,25 @@ export class CreatorLearningPathController {
     return send(res, actor(req).traceId, 410, null, 'Lộ trình Creator đã chuyển sang tự xuất bản; yêu cầu xét duyệt cũ chỉ được lưu để tra cứu.');
   }
 
+  @Get('api/creator-learning-paths/paginated')
+  async listPublicPaginated(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query('q') q?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('creatorId') creatorId?: string,
+  ): Promise<Response> {
+    const parsedLimit = limit === undefined ? undefined : Number(limit);
+    const parsedPage = page === undefined ? undefined : Number(page);
+    if (parsedLimit !== undefined && !Number.isSafeInteger(parsedLimit)) throw new BadRequestException('limit must be an integer');
+    if (parsedPage !== undefined && (!Number.isSafeInteger(parsedPage) || parsedPage < 1)) throw new BadRequestException('page must be a positive integer');
+    if (creatorId !== undefined && !z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/).safeParse(creatorId).success) {
+      throw new BadRequestException('creatorId is invalid');
+    }
+    return this.run(req, res, () => this.paths.listPublicPaginated({ q, page: parsedPage, limit: parsedLimit, creatorId }, actor(req).traceId), 'Đã tải danh sách lộ trình Creator');
+  }
+
   @Get('api/creator-learning-paths')
   async listPublic(@Req() req: Request, @Res() res: Response, @Query('q') q?: string, @Query('limit') limit?: string, @Query('creatorId') creatorId?: string): Promise<Response> {
     const parsedLimit = limit === undefined ? undefined : Number(limit);

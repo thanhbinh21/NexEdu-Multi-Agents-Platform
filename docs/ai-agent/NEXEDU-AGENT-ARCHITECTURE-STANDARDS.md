@@ -217,6 +217,14 @@ Nguồn bảo tồn: [Final Blueprint](archive/agent-1/AGENT-1-FINAL-BLUEPRINT.m
 
 ## 10. Quyết định PO Multi-Project Capacity — 2026-11-03
 
+**Cấu hình Development hiện hành** theo [quyết định cutover §10.4](#104-groq--vibi-development-cutover). Các quy tắc Gemini nhiều project bên dưới áp dụng khi BO bật lại provider. Decoder lịch sử vẫn đọc được provider, journal, reservation và outcome cũ.
+
+Central Provider Manager kiểm capacity trước khi pin request. Alternate project chỉ được xét khi generation chưa gửi hoặc đã bị từ chối xác định. Mỗi lần chuyển lane ghi request mới liên kết với bản ghi gốc. Với lỗi upstream đủ điều kiện và generation bất định, backup chỉ chạy như một inference độc lập đã được ủy quyền, dưới CAS và epoch fence hiện có. Data export cần profile và consent đúng phiên bản. Native effects và safety refusal giữ nguyên ranh giới.
+
+Configuration do BO sở hữu, tách khỏi health và capacity. Gemini `countTokens` có journal riêng và không trừ vào quota inference Hydrogen. Groq giới hạn theo organization/model, giữ 30 RPM, 1.000 RPD, 8.000 TPM, 200.000 TPD và ghi usage thực. [Unified plan §22](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#22-ai-provider-simplification-implementation-plan-2026-11-26) · [Gemini billing FAQ](https://ai.google.dev/gemini-api/docs/billing#is-gettokens-billed) · [Groq rate limits](https://console.groq.com/docs/rate-limits)
+
+Checkpoint này thay thế thứ tự round-robin và đích OpenRouter được ghi trong các quyết định lịch sử bên dưới. Các invariant về ownership, consent, lineage và uncertainty vẫn áp dụng.
+
 **Authority/disposition:** PO chốt trong yêu cầu “A0 PO Closure & A1/A2 Implementation Planning”. Đây là quyết định architecture chính thức; [plan thống nhất A1/A2](implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md) cụ thể hóa contracts/WPs/tests. Không tự authorize code, config changes, DB mutation, provider calls, commit/push/deploy. Campaign cap A0 là historical, không là capacity limit vĩnh viễn.
 
 **Current implementation amendment — 2026-11-03:** The PO later authorized the scoped A1 provider-routing/recovery implementation and bounded Development acceptance recorded in A1 §8. This supersedes the earlier planning-only limit for that A1 task only. A2 remains unimplemented and unauthorized; this amendment does not authorize Production, human study, payment/provider-money operations, commit, push, or deploy.
@@ -237,3 +245,22 @@ Nguồn bảo tồn: [Final Blueprint](archive/agent-1/AGENT-1-FINAL-BLUEPRINT.m
 ### 10.1 Approved bounded independent inference — 2026-11-17
 
 PO explicitly approves Final Closure §17.10.3 / Unified §21.3 for the Agent1 hotfix. This narrow amendment to §§1,5,9 and §10 items3,8 permits at most one Gemini→OpenRouter **independent inference workflow** in the same current logical task after a qualifying typed Gemini provider failure, including retained SENT/UNKNOWN. The original pinned request, uncertainty, reservation and reconciliation remain intact; new request/attempt IDs and durable parent lineage are mandatory. A task/turn CAS consumes the one switch before dispatch and fences late original output/tools/proposals; global runtime dispatchGeneration remains unchanged. Restart only inference and authorized safe reads, never Owner prepare/confirmation/Apply; pending or uncertain Owner operation/receipt or unproved restart safety blocks. Revalidate current actor/consent/provider-qualified profile/terms/source revisions/export rights and shared authority/admission/remaining allowance; retain global safety HOLD, kill switch, spend/accounting gates, concurrency/deadline/aggregate budgets. No reverse/third provider, hidden retry, refund, zero-usage assumption, historical recovery or reuse of closed allowance. Subsequent independent tasks still prefer Gemini. Source/offline implementation is authorized; real dispatch still needs secret, rights and fresh finite allowance. All other no-replay and Owner boundaries above remain binding.
+
+### 10.2 Always-Enabled Provider Policy — 2026-11-25
+
+BO confirms that all BO-approved AI providers, models, and capabilities must remain `ENABLED` in configuration across transient failures, timeouts, rate limits, quota exhaustion, cooldowns, service restarts, and Redis reconnects. Configuration (`ENABLED`/`DISABLED`, owned exclusively by BO) is strictly decoupled from runtime Health (`HEALTHY`/`DEGRADED`/`UNAVAILABLE`) and per-request Execution (`SUCCESS`/`FAILED`/`TIMEOUT`/`FALLBACK`). Health and Execution must never auto-disable Configuration; shared AI Service handles bounded throttling, failover across eligible projects/models/backups, and automatic recovery while preserving `UNKNOWN` certainty and accounting invariants.
+
+### 10.3 Vibi Development qualification — 2026-11-26
+
+Vibi `deepseek-v4-flash` và `qwen3.8-flash` tham gia Central Provider Manager ở trạng thái `QUALIFICATION_ONLY`. Cùng adapter Chat Completions với Groq, cùng request/attempt ledger, quota admission, spend reservation và authoritative dispatch fence. Hai model Vibi chia sẻ giới hạn cục bộ theo account. Profile chỉ hợp lệ trong CLI Development với grant hết hạn, hash request chính xác, actor hệ thống và dữ liệu tổng hợp/công khai đã duyệt. Eligible 429/503 đặt cooldown. SENT/UNKNOWN giữ reservation và dừng grant, không replay hoặc chuyển provider cho bước đó.
+
+Giá trị chi phí suy ra từ token và bảng giá có nhãn `ESTIMATED`. Runner đối chiếu số lượt, input/output token và chi phí với Check usage của Vibi. Các ca mô phỏng structured output dùng JSON mode và validator NexEdu. Tool calls đi qua validator hiện hữu. Quyền thực thi tool, Owner Apply, consent và quyền export của các luồng serving vẫn thuộc luồng nghiệp vụ tương ứng.
+
+Ở thời điểm pilot này, Development chọn Gemini Hydrogen P1 → P2 và Groq GPT-OSS 120B khi đủ điều kiện. Handoff sau cutover nằm ở §10.4. [Checkpoint pilot](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#2212-vibi-provider-qualification--2026-11-26)
+
+### 10.4 Groq và Vibi Development cutover
+
+- Groq `openai/gpt-oss-120b` ưu tiên cho Companion, Operator, CV/JD, Creator metadata và titles. Dùng profile Groq ZDR đã xác minh, consent đúng phiên bản và quota thực tế của cùng organization. Thay profile yêu cầu consent mới. Learning Owner tiếp tục xác thực native effects và receipt.
+- Research V2 ưu tiên Vibi `deepseek-v4-flash` khi task có quyền gửi dữ liệu theo đúng profile. Trong lúc quyền riêng tư upstream còn chưa xác minh, bằng chứng đủ điều kiện là một ca Development tổng hợp/công khai đã bind actor, request ID, hash và allowlist publisher. Kiểm tra quyền lần nữa tại dispatch fence. Research thường dùng Groq theo consent riêng. Không đổi provider sau `SENT/UNKNOWN`. PostgreSQL checkpoint, G3, policy nguồn và PDF tiếp tục dùng cùng pipeline.
+- Vibi giữ usage, giá ước tính hoặc báo từ provider, cooldown và reservation trong ledger hiện có. Daily spend ceilings và giới hạn Free Tier của Groq không áp dụng cho Vibi. Finite grant chỉ giới hạn ca kiểm thử cụ thể. BO quản lý credit bên Vibi.
+- `NEXEDU_GEMINI_ENABLED=false` chặn chọn model, failover, count/generate và transcription. Giữ project manifest, adapter và credential bindings cho reactivation. Qwen kết thúc qualification sau pilot trước đó. [Checkpoint cutover](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#2213-final-development-provider-cutover)

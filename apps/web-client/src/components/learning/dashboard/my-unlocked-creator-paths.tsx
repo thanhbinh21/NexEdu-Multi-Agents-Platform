@@ -7,7 +7,7 @@ import type { OrderDto } from '@/app/actions/payment';
 import type { LearnerCreatorPathManifestDto } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { withCreatorPathReturnContext } from '@/lib/creator/creator-path-reader-navigation';
 
 interface MyUnlockedCreatorPathsProps {
@@ -53,11 +53,22 @@ export function MyUnlockedCreatorPaths({
           ? [[entry.contentId, entry.learnedCourseVersionId] as const]
           : [];
       }));
+      const entryTitles = new Map(versionEntries.flatMap((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+        const entry = value as Record<string, unknown>;
+        const label = typeof entry.contentTitle === 'string'
+          ? entry.contentTitle
+          : typeof entry.title === 'string'
+            ? entry.title
+            : null;
+        return typeof entry.contentId === 'string' && label ? [[entry.contentId, label] as const] : [];
+      }));
       const entries = manifest.contentOrder.map((contentId) => {
         const expectedVersionId = versions.get(contentId) ?? null;
         const isAvailable = Boolean(manifest.entitledContentIds?.includes(contentId) && expectedVersionId);
         return {
           contentId,
+          contentTitle: entryTitles.get(contentId) ?? null,
           isAvailable,
           isCompleted: manifest.completedContentIds.includes(contentId),
           isUnlocked: manifest.unlockedContentIds.includes(contentId),
@@ -98,10 +109,11 @@ export function MyUnlockedCreatorPaths({
       </CardHeader>
       <CardContent className="space-y-3 pt-5">
         {error ? (
-          <div role="alert" className="rounded-xl border border-amber-300/70 bg-amber-50/50 p-5 text-sm text-amber-900">
-            <p className="font-semibold">{error}</p>
-            <Button type="button" variant="outline" className="mt-4 rounded-xl" onClick={onRetry}>Thử tải lại</Button>
-          </div>
+          <ErrorState
+            title="Chưa tải được nội dung Creator"
+            description={error}
+            onRetry={onRetry}
+          />
         ) : loading ? (
           <LoadingState title="Đang tải lộ trình đã mở khóa..." />
         ) : !hasUnlockedPath ? (
@@ -131,8 +143,16 @@ export function MyUnlockedCreatorPaths({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block line-clamp-2 font-semibold text-foreground">{title}</span>
-                    <span className="mt-1 block text-xs text-muted-foreground">
-                      {entries.length} nội dung · Mở khóa ngày {formatDate(order?.paidAt || order?.createdAt || manifest.createdAt)} · Phiên bản {manifest.pathRevision}
+                    <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <span>{entries.length} nội dung · Mở khóa ngày {formatDate(order?.paidAt || order?.createdAt || manifest.createdAt)} · Phiên bản {manifest.pathRevision}</span>
+                      {isCompleted && (
+                        <Link
+                          href="/dashboard/certificates"
+                          className="font-semibold text-emerald-700 underline underline-offset-2 hover:text-emerald-800"
+                        >
+                          Xem chứng chỉ
+                        </Link>
+                      )}
                     </span>
                   </span>
                   <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${isCompleted ? 'bg-emerald-100 text-emerald-800' : 'bg-primary/10 text-primary'}`}>
@@ -148,8 +168,8 @@ export function MyUnlockedCreatorPaths({
                     <div className={`h-full rounded-full ${isCompleted ? 'bg-emerald-500' : 'bg-primary'}`} style={{ width: `${progress}%` }} />
                   </div>
                   <ul className="divide-y divide-border/70">
-                    {entries.map(({ contentId, isAvailable, isCompleted: contentCompleted, isUnlocked }, index) => {
-                      const title = `Bài học ${index + 1}`;
+                    {entries.map(({ contentId, contentTitle, isAvailable, isCompleted: contentCompleted, isUnlocked }, index) => {
+                      const title = contentTitle || `Bài học ${index + 1}`;
                       const versionId = versions.get(contentId);
                       const query = new URLSearchParams({ creatorVersionId: versionId || '' });
                       const readerHref = `/learn/${contentId}?${query.toString()}`;

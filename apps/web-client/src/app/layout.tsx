@@ -1,6 +1,7 @@
 import StoreProvider from '@/lib/redux/StoreProvider';
 import { RoadmapDraftProvider } from '@/components/roadmap/learner/roadmap-draft-provider';
 import AuthSessionBootstrap from '@/components/auth/AuthSessionBootstrap';
+import { FloatingResearchIndicator } from '@/components/research/floating-research-indicator';
 import { AuthToastContainer, ToastContainer } from '@/components/ui/toast';
 import type { Metadata } from 'next';
 import './globals.css';
@@ -29,6 +30,7 @@ export default function RootLayout({
           <AuthSessionBootstrap />
           <ToastContainer />
           <AuthToastContainer />
+          <FloatingResearchIndicator />
           <RoadmapDraftProvider>{children}</RoadmapDraftProvider>
         </StoreProvider>
       </body>

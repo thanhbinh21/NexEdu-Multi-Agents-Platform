@@ -912,7 +912,8 @@ export class OperatorTaskService {
     if (!projection || !failure || classifyInferenceFallback({ switchConsumed: false, restartSafe: true,
       routeAuthorized: true, budgetReady: true, sourceHasResult: false,
       failure: { provider: failure.provider, origin: failure.errorOrigin === 'NETWORK' && failure.category === 'TRANSPORT_FAILURE'
-        ? 'PROVIDER' : failure.errorOrigin, category: failure.category, httpStatus: failure.providerStatus } }) !== 'ELIGIBLE') return undefined;
+        ? 'PROVIDER' : failure.errorOrigin, category: failure.category, httpStatus: failure.providerStatus,
+        phase: failure.phase, dispatchCertainty: projection.dispatchCertainty } }) !== 'ELIGIBLE') return undefined;
     return this.prisma.$transaction(async tx => {
       await operatorAdmissionLock(tx);
       const generation = await this.activeGeneration(tx);
@@ -950,7 +951,7 @@ export class OperatorTaskService {
         || failure.category === 'DAILY_QUOTA_EXCEEDED' || failure.providerStatus === 429 ? 'PROVIDER_QUOTA'
         : failure.category === 'TRANSPORT_FAILURE' ? 'PROVIDER_TRANSPORT_UNCERTAIN' : 'PROVIDER_UNAVAILABLE';
       const claim = inferenceFallbackV1Schema.parse({ version: 1, workflowAttempt: 1, switchConsumed: true,
-        activeProvider: 'openrouter', sourceRequestId, backupRootRequestId, activeRequestId: backupRootRequestId,
+        activeProvider: 'groq', sourceRequestId, backupRootRequestId, activeRequestId: backupRootRequestId,
         sourceRevision: task.taskRevision, claimedAt: new Date().toISOString(), reasonCode, state: 'RUNNING',
         sourceRequestIds: attempts.map(attempt => attempt.requestId), backupRequestIds: [backupRootRequestId] });
       const updated = await tx.learningOperatorTask.updateMany({ where: { id: task.id, ownerId: lease.ownerId,

@@ -16,6 +16,8 @@ import {
 import { getPublicCourseDetailAction, getPublicCoursesAction } from '@/app/actions/instructor/courses';
 import type { CourseDto } from '@/app/actions/instructor/types';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialog';
+import { learningLifecycleLabel } from '@/lib/learning/learning-labels';
 import { buildLearningUnitHref } from '@/lib/learning/goal-journey';
 import { getMissingModuleCandidates, groupContiguousPathItems, insertCreatorPathItem, movePathItem, movePathModule, normalizeAttachedCreatorOrder, removePathModule, type PathModuleIdentity } from '@/lib/learning/personal-path-modules';
 import { withCreatorResourceReturnIntent } from '@/lib/return-intent';
@@ -26,6 +28,14 @@ type ModuleCandidate = PathModuleIdentity & { title: string; sourceTitle: string
 type CreatorCourseCandidate = { courseId: string; courseVersionId: string; manifest: CreatorResourceManifest; access: 'AVAILABLE' | 'LOCKED'; accessReason: string | null };
 type DraftItem = PersonalPathProjectionDto['items'][number];
 type PersonalPathHistory = NonNullable<Awaited<ReturnType<typeof getPersonalPathHistoryAction>>['data']>;
+
+interface PendingConfirmation {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  variant?: 'danger' | 'default';
+  onConfirm: () => void;
+}
 
 const PERSONAL_PATH_REASON_COPY: Record<string, string> = {
   'An active enrollment pinned to this exact Course version is required.': 'Để mở tài nguyên, hãy ghi danh vào đúng phiên bản Course này. Ghi danh cần còn hiệu lực.',
@@ -185,6 +195,7 @@ export function PersonalPathEditor({
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
   const [candidateKey, setCandidateKey] = useState('');
   const requestToken = useRef(0);
   const historyToken = useRef(0);
@@ -481,13 +492,25 @@ export function PersonalPathEditor({
     const children = item.kind === 'KNOWLEDGE'
       ? draftItems.filter((candidate) => candidate.kind === 'CREATOR' && candidate.attachedToItemId === item.itemId)
       : [];
-    if (children.length > 0 && !window.confirm(`Xóa “${item.title}” khỏi lộ trình? ${children.length} tài nguyên Creator sẽ chuyển thành mục độc lập.`)) return;
-    draftReferences.current.delete(exactKey(item));
-    setDraftItems((items) => items.filter((candidate) => candidate.itemId !== item.itemId)
-      .map((candidate) => candidate.kind === 'CREATOR' && candidate.attachedToItemId === item.itemId
-        ? { ...candidate, attachedToItemId: undefined }
-        : candidate));
-    setMessage(null);
+    const remove = () => {
+      draftReferences.current.delete(exactKey(item));
+      setDraftItems((items) => items.filter((candidate) => candidate.itemId !== item.itemId)
+        .map((candidate) => candidate.kind === 'CREATOR' && candidate.attachedToItemId === item.itemId
+          ? { ...candidate, attachedToItemId: undefined }
+          : candidate));
+      setMessage(null);
+    };
+    if (children.length > 0) {
+      setConfirmation({
+        title: 'Xóa bài học khỏi bản nháp?',
+        message: `Xóa “${item.title}” khỏi lộ trình? ${children.length} tài nguyên Creator sẽ chuyển thành mục độc lập.`,
+        confirmLabel: 'Xóa bài học',
+        variant: 'danger',
+        onConfirm: remove,
+      });
+      return;
+    }
+    remove();
   };
 
   const removeModule = (module: PathModuleIdentity & { title: string }) => {
@@ -498,10 +521,17 @@ export function PersonalPathEditor({
     const removedIds = new Set(removedItems.map((item) => item.itemId));
     const children = draftItems.filter((item) => item.kind === 'CREATOR' && item.attachedToItemId && removedIds.has(item.attachedToItemId));
     const prompt = `Xóa khối “${module.title}” và ${removedItems.length} bài học khỏi lộ trình?${children.length ? ` ${children.length} tài nguyên Creator sẽ chuyển thành mục độc lập.` : ''}`;
-    if (!window.confirm(prompt)) return;
-    for (const item of removedItems) draftReferences.current.delete(exactKey(item));
-    setDraftItems((items) => removePathModule(items, module));
-    setMessage(null);
+    setConfirmation({
+      title: 'Xóa khối khỏi bản nháp?',
+      message: prompt,
+      confirmLabel: 'Xóa khối',
+      variant: 'danger',
+      onConfirm: () => {
+        for (const item of removedItems) draftReferences.current.delete(exactKey(item));
+        setDraftItems((items) => removePathModule(items, module));
+        setMessage(null);
+      },
+    });
   };
 
   const moveModule = (module: PathModuleIdentity, offset: -1 | 1) => {
@@ -509,22 +539,48 @@ export function PersonalPathEditor({
     const moduleItemIds = new Set(draftItems.filter((item) => item.kind === 'KNOWLEDGE'
       && item.sourceCatalogVersionId === module.sourceCatalogVersionId && item.sourceModuleKey === module.sourceModuleKey).map((item) => item.itemId));
     const attachedCount = draftItems.filter((item) => item.kind === 'CREATOR' && item.attachedToItemId && moduleItemIds.has(item.attachedToItemId)).length;
-    if (attachedCount > 0 && !window.confirm(`Di chuyển khối kiến thức “${module.sourceModuleKey}” cùng ${attachedCount} tài nguyên Creator đang gắn với các bài trong khối?`)) return;
-    setDraftItems((items) => movePathModule(items, module, offset));
-    setMessage(null);
+    const move = () => {
+      setDraftItems((items) => movePathModule(items, module, offset));
+      setMessage(null);
+    };
+    if (attachedCount > 0) {
+      setConfirmation({
+        title: 'Di chuyển khối kiến thức?',
+        message: `Di chuyển khối kiến thức “${module.sourceModuleKey}” cùng ${attachedCount} tài nguyên Creator đang gắn với các bài trong khối?`,
+        onConfirm: move,
+      });
+      return;
+    }
+    move();
   };
 
   const move = (item: DraftItem, offset: -1 | 1) => {
     if (!editable) return;
-    let result = movePathItem(draftItems, item.itemId, offset);
+    const result = movePathItem(draftItems, item.itemId, offset);
     if (result.confirmation === 'DETACH_CREATOR') {
       const parent = item.kind === 'CREATOR' ? draftItems.find((candidate) => candidate.itemId === item.attachedToItemId) : null;
-      if (!window.confirm(`Di chuyển “${item.title}” khỏi vị trí gắn với ${parent?.title ?? 'bài học này'} và chuyển thành tài nguyên Creator độc lập?`)) return;
-      result = movePathItem(draftItems, item.itemId, offset, true);
+      setConfirmation({
+        title: 'Tách tài nguyên Creator?',
+        message: `Di chuyển “${item.title}” khỏi vị trí gắn với ${parent?.title ?? 'bài học này'} và chuyển thành tài nguyên Creator độc lập?`,
+        onConfirm: () => {
+          const confirmed = movePathItem(draftItems, item.itemId, offset, true);
+          setDraftItems(confirmed.items);
+          setMessage(null);
+        },
+      });
+      return;
     } else if (result.confirmation === 'MOVE_WITH_CREATOR_RESOURCES') {
       const count = draftItems.filter((candidate) => candidate.kind === 'CREATOR' && candidate.attachedToItemId === item.itemId).length;
-      if (!window.confirm(`Di chuyển “${item.title}” cùng ${count} tài nguyên Creator đang gắn với bài này?`)) return;
-      result = movePathItem(draftItems, item.itemId, offset, true);
+      setConfirmation({
+        title: 'Di chuyển bài học kèm tài nguyên?',
+        message: `Di chuyển “${item.title}” cùng ${count} tài nguyên Creator đang gắn với bài này?`,
+        onConfirm: () => {
+          const confirmed = movePathItem(draftItems, item.itemId, offset, true);
+          setDraftItems(confirmed.items);
+          setMessage(null);
+        },
+      });
+      return;
     }
     setDraftItems(result.items);
     setMessage(null);
@@ -591,7 +647,7 @@ export function PersonalPathEditor({
         if (latest.success && latest.data?.planId === planId) {
           setConflictProjection(latest.data);
           setError('Lộ trình đã đổi ở nơi khác. Bản nháp của bạn vẫn được giữ; hãy gộp vào phiên bản mới nhất hoặc bỏ bản nháp.');
-        } else setError(result.message || 'Lộ trình đã đổi. Bản nháp được giữ; tải trạng thái mới nhất để tiếp tục.');
+        } else setError('Lộ trình đã đổi. Bản nháp được giữ. Hãy tải phiên bản mới nhất.');
         void loadHistory();
       } else if (result.code === 503) {
         setUncertainCommand(true);
@@ -599,7 +655,7 @@ export function PersonalPathEditor({
       } else {
         pendingCommand.current = null;
         setUncertainCommand(false);
-        setError(result.message || 'Chưa lưu được thay đổi. Bản nháp vẫn được giữ.');
+        setError('Chưa lưu được thay đổi. Hãy kiểm tra bản nháp rồi thử lại.');
       }
     } catch {
       if (token !== requestToken.current) return;
@@ -622,9 +678,12 @@ export function PersonalPathEditor({
 
   const discardDraft = () => {
     if (saving) return;
-    if (isDirty && !window.confirm('Bỏ các thay đổi chưa lưu và tải lại lộ trình?')) return;
     const latest = conflictProjection;
-    if (latest) {
+    const reload = () => {
+      if (!latest) {
+        void loadCurrent(true);
+        return;
+      }
       setProjection(latest);
       setDraftItems(draftFromProjection(latest));
       setTitle(latest.snapshot.title);
@@ -633,22 +692,39 @@ export function PersonalPathEditor({
       setUncertainCommand(false);
       setError(null);
       setMessage('Đã tải phiên bản mới nhất; bản nháp cũ đã được bỏ.');
+    };
+    if (isDirty) {
+      setConfirmation({
+        title: 'Bỏ bản nháp và tải lại?',
+        message: 'Các thay đổi chưa lưu sẽ bị bỏ để tải lại lộ trình.',
+        confirmLabel: 'Bỏ bản nháp',
+        variant: 'danger',
+        onConfirm: reload,
+      });
       return;
     }
-    void loadCurrent(true);
+    reload();
   };
 
   const restoreRevision = (snapshot: PersonalPathSnapshot, revision: number) => {
     if (!editable) return;
-    if (isDirty && !window.confirm('Nạp phiên bản đã lưu vào bản nháp hiện tại? Thay đổi nháp hiện tại sẽ bị thay thế.')) return;
-    setTitle(snapshot.title);
-    setDraftItems(draftFromSnapshot(snapshot, draftItems, projection?.originalTemplate.catalogVersionId ?? ''));
-    setMessage(`Đã nạp bản đã lưu ${revision} vào bản nháp. Lưu sẽ tạo phiên bản mới.`);
-    setError(null);
-  };
-
-  const navigateToUnit = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if ((isDirty || uncertainCommand) && !window.confirm('Bạn có thay đổi chưa lưu. Rời trang sẽ bỏ thay đổi đó. Tiếp tục?')) event.preventDefault();
+    const restore = () => {
+      setTitle(snapshot.title);
+      setDraftItems(draftFromSnapshot(snapshot, draftItems, projection?.originalTemplate.catalogVersionId ?? ''));
+      setMessage(`Đã nạp bản đã lưu ${revision} vào bản nháp. Lưu sẽ tạo phiên bản mới.`);
+      setError(null);
+    };
+    if (isDirty) {
+      setConfirmation({
+        title: 'Thay bản nháp bằng phiên bản đã lưu?',
+        message: 'Thay đổi nháp hiện tại sẽ bị thay thế. Lưu sau đó sẽ tạo một phiên bản mới.',
+        confirmLabel: 'Thay bản nháp',
+        variant: 'danger',
+        onConfirm: restore,
+      });
+      return;
+    }
+    restore();
   };
 
   if (loading && !projection) return <section className="rounded-2xl border border-slate-200 bg-white p-5" aria-labelledby="personal-path-heading"><p id="personal-path-heading" className="font-semibold">Lộ trình riêng</p><p role="status" className="mt-3 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 animate-spin" />Đang tải nội dung đã lưu…</p></section>;
@@ -699,7 +775,7 @@ export function PersonalPathEditor({
         {reason && (item.availability !== 'AVAILABLE' || (item.kind === 'CREATOR' && item.access === 'LOCKED')) && <p className="mt-1 text-xs text-amber-800">{reason}</p>}
         {item.kind === 'KNOWLEDGE' && item.selfPractice && <p className="mt-1 text-xs text-slate-500">{item.selfPractice.historyCount} lượt tự kiểm tra trong lộ trình này{item.selfPractice.needsRevisit ? ' · nên xem lại' : ''}</p>}
         {item.kind === 'CREATOR' && item.creator && <p className="mt-1 text-xs text-slate-500">{item.creator.courseTitle} · phiên bản {item.creator.courseVersionNumber}{item.creator.resourceSummary ? ` · ${item.creator.resourceSummary}` : ''}</p>}
-        {href && <Link href={href} onClick={navigateToUnit} className="mt-1 inline-flex text-sm font-semibold text-primary underline-offset-4 hover:underline">{item.kind === 'CREATOR' && item.access === 'LOCKED' ? 'Xem Course công khai' : 'Mở tài nguyên'}</Link>}
+        {href && <Link href={href} className="mt-1 inline-flex text-sm font-semibold text-primary underline-offset-4 hover:underline">{item.kind === 'CREATOR' && item.access === 'LOCKED' ? 'Xem Course công khai' : 'Mở tài nguyên'}</Link>}
       </div>
       <div className="flex items-center gap-1">
         <Button type="button" size="icon" variant="ghost" aria-label={`Di chuyển ${item.title} lên`} onClick={() => move(item, -1)} disabled={!editable || index === 0} className="size-8"><ArrowUp data-icon="inline-start" /></Button>
@@ -714,8 +790,8 @@ export function PersonalPathEditor({
 
   return <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5" aria-labelledby="personal-path-heading">
     <header className="flex flex-wrap items-start justify-between gap-3">
-      <div><p className="text-xs font-bold uppercase tracking-wide text-primary">Lộ trình đã lưu{projection.isSaved ? ` · bản ${projection.revision}` : ''}</p><h2 id="personal-path-heading" className="mt-1 text-lg font-bold text-slate-900">{projection.isSaved ? projection.snapshot.title : 'Tạo bản riêng từ lộ trình này'}</h2><p className="mt-1 text-sm text-slate-600">Mẫu gốc: {projection.originalTemplate.title}{projection.originalTemplate.status && projection.originalTemplate.status !== 'PUBLISHED' ? ` · ${projection.originalTemplate.status}` : ''}</p></div>
-      {nextHref && <Button asChild><Link href={nextHref} onClick={navigateToUnit}><Clock3 data-icon="inline-start" />Tiếp tục bài học</Link></Button>}
+      <div><p className="text-xs font-bold uppercase tracking-wide text-primary">Lộ trình đã lưu{projection.isSaved ? ` · bản ${projection.revision}` : ''}</p><h2 id="personal-path-heading" className="mt-1 text-lg font-bold text-slate-900">{projection.isSaved ? projection.snapshot.title : 'Tạo bản riêng từ lộ trình này'}</h2><p className="mt-1 text-sm text-slate-600">Mẫu gốc: {projection.originalTemplate.title}{projection.originalTemplate.status && projection.originalTemplate.status !== 'PUBLISHED' ? ` · ${learningLifecycleLabel(projection.originalTemplate.status)}` : ''}</p></div>
+      {nextHref && <Button asChild><Link href={nextHref}><Clock3 data-icon="inline-start" />Tiếp tục bài học</Link></Button>}
     </header>
     {projection.originalTemplate.notice && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{projection.originalTemplate.notice}</p>}
     <p className="text-sm text-slate-600">Bạn có thể điều chỉnh thứ tự và nội dung. Lượt tự kiểm tra vẫn gắn với bài học đã lưu; câu trả lời tự báo cáo không phải xác nhận kết quả học tập.</p>
@@ -786,7 +862,13 @@ export function PersonalPathEditor({
       <div className="flex flex-wrap gap-2"><Button type="button" size="sm" onClick={rebaseDraft}>Giữ bản nháp trên bản mới</Button><Button type="button" size="sm" variant="outline" onClick={discardDraft}>Bỏ bản nháp và tải bản mới</Button></div>
     </section>}
     <div className="flex flex-wrap items-center gap-3">
-      <Button type="button" onClick={() => void save()} disabled={!canSave}>{saving ? 'Đang xác nhận…' : uncertainCommand ? 'Thử lại thay đổi đang chờ' : projection.isSaved ? 'Lưu thay đổi' : 'Lưu lộ trình riêng'}</Button>
+      <Button type="button" onClick={() => setConfirmation({
+        title: uncertainCommand ? 'Kiểm tra lần lưu trước?' : 'Lưu lộ trình riêng?',
+        message: uncertainCommand ? 'NexEdu sẽ gửi lại đúng yêu cầu đang chờ để tránh lưu trùng.'
+          : 'Nội dung và thứ tự trong bản nháp sẽ được lưu vào lộ trình của bạn.',
+        confirmLabel: uncertainCommand ? 'Gửi lại yêu cầu' : 'Xác nhận lưu',
+        onConfirm: save,
+      })} disabled={!canSave}>{saving ? 'Đang xác nhận…' : uncertainCommand ? 'Thử lại thay đổi đang chờ' : projection.isSaved ? 'Lưu thay đổi' : 'Lưu lộ trình riêng'}</Button>
       {isDirty && <Button type="button" variant="outline" disabled={mutationsDisabled} onClick={() => { setDraftItems(draftFromProjection(projection)); setTitle(projection.snapshot.title); setMessage('Đã hoàn tác thay đổi chưa lưu.'); setError(null); }}>Hoàn tác</Button>}
       {(isDirty || conflictProjection) && <Button type="button" variant="outline" disabled={saving || uncertainCommand} onClick={discardDraft}>Tải lại và bỏ bản nháp</Button>}
       <p className="text-sm text-muted-foreground" role="status" aria-live="polite">{saving ? 'Đang lưu và xác nhận nội dung…' : message || ''}</p>
@@ -797,5 +879,14 @@ export function PersonalPathEditor({
       <summary className="cursor-pointer text-sm font-semibold">Các bản đã lưu ({history.items.length})</summary>
       <ol className="mt-3 flex flex-col gap-2">{history.items.map((entry) => <li key={entry.eventId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-sm"><span>Bản {entry.revision} · {entry.snapshot.title} · {new Date(entry.occurredAt).toLocaleDateString('vi-VN')}</span><Button type="button" variant="outline" size="sm" disabled={!editable} onClick={() => restoreRevision(entry.snapshot, entry.revision)}>Nạp vào bản nháp</Button></li>)}</ol>
     </details>}
+    <ConfirmDialog
+      isOpen={Boolean(confirmation)}
+      onClose={() => setConfirmation(null)}
+      onConfirm={() => confirmation?.onConfirm()}
+      title={confirmation?.title ?? ''}
+      message={confirmation?.message ?? ''}
+      confirmLabel={confirmation?.confirmLabel ?? 'Xác nhận'}
+      variant={confirmation?.variant ?? 'default'}
+    />
   </section>;
 }

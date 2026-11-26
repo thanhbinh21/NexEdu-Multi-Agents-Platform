@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import type { AiBackgroundJobV3 } from '@lms/types';
 import { ResearchTaskService, toResearchView } from '../../src/learning-research/research-task.service.js';
@@ -10,6 +10,9 @@ import { BackgroundJobWorkerService } from '../../src/learning-operator/jobs/bac
 import { BackgroundJobRecoveryService } from '../../src/learning-operator/jobs/background-job-recovery.service.js';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import { reconcileResearchRunOutbox } from '../../src/learning-research/research-recovery.js';
+
+beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
+afterEach(() => vi.unstubAllEnvs());
 
 describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () => {
   it('serializes Research terminal commits with authority changes before taking the task lock', async () => {
@@ -865,16 +868,12 @@ describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () 
             row: { id: string; capability: string },
             attempt: { id: string },
             generation: number,
-            openRouterAccount?: string,
-            quotaCheckedAt?: Date,
             researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number },
           ) => Promise<void>;
         }).markDispatched(
           { id: rowId, capability: 'research-text' },
           { id: attemptId },
           1,
-          undefined,
-          undefined,
           { taskId, workflowEpoch: 1, leaseToken: 1 },
         ),
       ).rejects.toThrow();

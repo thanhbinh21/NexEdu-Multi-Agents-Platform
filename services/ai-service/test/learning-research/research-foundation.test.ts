@@ -4,6 +4,8 @@ import { Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
 import {
   RESEARCH_BOUNDS,
+  RESEARCH_GRAPH_V2_BOUNDS,
+  researchExecutionJournalV2Schema,
   researchResultV1Schema,
   startResearchInputV1Schema,
   type ResearchEvidenceV1,
@@ -16,6 +18,7 @@ import {
 } from '../../src/learning-research/publisher-manifest.js';
 import {
   collectResearchEvidence,
+  inferVersionConstraint,
   partitionResearchSeeds,
   readResearchSource,
   searchPublisherIndex,
@@ -281,7 +284,7 @@ describe('Research Foundation (WP1)', () => {
           rightsRef: 'POSTGRESQL_DOC_LICENSE',
           score: 30,
         },
-        ...Array.from({ length: 7 }, (_, i) => ({
+        ...Array.from({ length: RESEARCH_BOUNDS.maxSourceGets }, (_, i) => ({
           evidenceId: `ev-filler-${i}`,
           sourceKind: 'EXTERNAL' as const,
           publisherKey: 'postgresql-docs',
@@ -320,7 +323,7 @@ describe('Research Foundation (WP1)', () => {
         },
       );
 
-      expect(result.sourceGets).toBeLessThanOrEqual(8);
+      expect(result.sourceGets).toBeLessThanOrEqual(RESEARCH_BOUNDS.maxSourceGets);
       expect(result.evidence.some((e) => e.normalizedUrl?.endsWith('/docs/18/functions-json.html'))).toBe(true);
     });
 
@@ -997,6 +1000,125 @@ describe('Research Foundation (WP1)', () => {
         { loadCatalog: async () => { throw new Error('course-service unavailable'); } },
       );
       expect(fallback).toEqual([]);
+    });
+
+    it('accepts 12 observation evidenceIds in V2 journal and ranks PostgreSQL queries hub above install chapters', async () => {
+      const twelveEvidenceIds = Array.from({ length: RESEARCH_GRAPH_V2_BOUNDS.maxSources }, (_, i) => `ev-${i + 1}`);
+      const parsedJournal = researchExecutionJournalV2Schema.safeParse({
+        version: 2,
+        engine: 'LANGGRAPH_V2',
+        boundsVersion: RESEARCH_GRAPH_V2_BOUNDS.boundsVersion,
+        taskWorkflowEpoch: 1,
+        cursor: 'SYNTHESIZE',
+        asOf: '2026-11-26T14:00:00Z',
+        observation: {
+          evidenceIds: twelveEvidenceIds,
+          supportedQuestionIds: ['q1'],
+          missingQuestionIds: ['q2'],
+          conflicts: [],
+          catalogStatus: 'MISS',
+          availableCandidateIds: twelveEvidenceIds,
+          remainingCalls: 10,
+          remainingIndexGets: 7,
+          remainingSourceGets: 2,
+        },
+      });
+      expect(parsedJournal.success).toBe(true);
+
+      const pgTocHtml = `
+        <html><body><main>
+          <a href="install-binaries.html">16. Installation from Binaries</a>
+          <a href="install-windows.html">18. Installation from Source Code on Windows</a>
+          <a href="bookindex.html">Index</a>
+          <a href="sql-syntax.html">4. SQL Syntax</a>
+          <a href="sql-commands.html">I. SQL Commands</a>
+          <a href="queries.html">7. Queries</a>
+          <a href="sql-createoperator.html">CREATE OPERATOR</a>
+          <a href="queries-union.html">7.4. Combining Queries (UNION, INTERSECT, EXCEPT)</a>
+        </main></body></html>
+      `;
+      const cands = await searchPublisherIndex(
+        {
+          version: 1,
+          researchMode: 'TECH_DECISION',
+          subQuestions: [
+            { questionId: 'q1', question: 'Compare UNION and UNION ALL and operator ORDER BY in PostgreSQL 16', desiredEvidenceKind: 'COMPARISON' },
+          ],
+          queries: ['PostgreSQL 16 UNION UNION ALL ORDER BY operator'],
+          publisherFamilies: ['postgresql-docs'],
+          clarificationNeeded: false,
+        },
+        {
+          policyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+          maxIndexGets: 1,
+          maxWireBytes: 512 * 1024,
+          maxDecodedBytes: 2 * 1024 * 1024,
+          versionConstraint: '16',
+        },
+        new AbortController().signal,
+        { fetchUrl: async () => makeMockResponse(pgTocHtml) },
+      );
+
+      expect(cands[0]?.normalizedUrl).toBe('https://www.postgresql.org/docs/16/queries.html');
+      const queriesIdx = cands.findIndex((c) => c.normalizedUrl.endsWith('/queries.html'));
+      const sqlSyntaxIdx = cands.findIndex((c) => c.normalizedUrl.endsWith('/sql-syntax.html'));
+      const sqlCommandsIdx = cands.findIndex((c) => c.normalizedUrl.endsWith('/sql-commands.html'));
+      const unionIdx = cands.findIndex((c) => c.normalizedUrl.endsWith('/queries-union.html'));
+      const createOpIdx = cands.findIndex((c) => c.normalizedUrl.endsWith('/sql-createoperator.html'));
+      const installIdx = cands.findIndex((c) => c.normalizedUrl.endsWith('/install-binaries.html'));
+      expect(queriesIdx).toBeGreaterThanOrEqual(0);
+      expect(queriesIdx).toBeLessThan(sqlSyntaxIdx);
+      expect(queriesIdx).toBeLessThan(sqlCommandsIdx);
+      expect(unionIdx).toBeGreaterThanOrEqual(0);
+      if (createOpIdx >= 0) expect(unionIdx).toBeLessThan(createOpIdx);
+      if (installIdx >= 0) expect(queriesIdx).toBeLessThan(installIdx);
+    });
+
+    it('infers version constraint from PostgreSQL goal and skips sibling version-switcher child links', async () => {
+      expect(inferVersionConstraint(undefined, 'So sánh UNION và UNION ALL trong PostgreSQL 16', [])).toBe('16');
+      expect(inferVersionConstraint('17', 'PostgreSQL 16', [])).toBe('17');
+
+      const queriesHtml = `
+        <html><body><main>
+          <div>Supported Versions: <a href="/docs/18/queries.html">18</a> / <a href="/docs/17/queries.html">17</a></div>
+          <a href="queries-union.html">7.4. Combining Queries (UNION, INTERSECT, EXCEPT)</a>
+          <a href="queries-order.html">7.5. Sorting Rows (ORDER BY)</a>
+        </main></body></html>
+      `;
+      const res = await collectResearchEvidence(
+        [
+          {
+            evidenceId: 'ev-pg16-q',
+            sourceKind: 'EXTERNAL',
+            publisherKey: 'postgresql-docs',
+            normalizedUrl: 'https://www.postgresql.org/docs/16/queries.html',
+            title: 'Chapter 7. Queries',
+            rightsRef: 'POSTGRESQL_DOC_LICENSE',
+            score: 83,
+          },
+        ],
+        {
+          policyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+          maxWireBytes: 512 * 1024,
+          maxDecodedBytes: 2 * 1024 * 1024,
+          maxChars: 24_000,
+          maxSourceGets: 8,
+          queryTokens: ['union', 'order', 'sql'],
+          versionConstraint: '16',
+        },
+        new AbortController().signal,
+        {
+          fetchUrl: async (url: URL) => {
+            if (url.pathname === '/docs/16/queries.html') return makeMockResponse(queriesHtml);
+            return makeMockResponse(`<main><h1>${url.pathname}</h1><p>PostgreSQL documentation details.</p></main>`);
+          },
+        },
+      );
+
+      const urls = res.evidence.map((e) => e.normalizedUrl);
+      expect(urls).toContain('https://www.postgresql.org/docs/16/queries-union.html');
+      expect(urls).toContain('https://www.postgresql.org/docs/16/queries-order.html');
+      expect(urls.some((u) => u?.includes('/docs/18/') || u?.includes('/docs/17/'))).toBe(false);
     });
   });
 });
