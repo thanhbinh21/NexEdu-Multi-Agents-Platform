@@ -176,7 +176,7 @@ function DeepResearchWorkspaceForActor({
         >
           <div className="flex items-center justify-between border-b border-border/50 pb-3">
             <div className="flex items-center gap-2.5">
-              <Agent2Avatar className="size-8 shadow-sm" />
+              <Agent2Avatar className="size-8" />
               <div>
                 <p className="text-sm font-bold tracking-tight text-foreground">Nghiên cứu công nghệ</p>
                 <p className="text-[11px] font-medium text-muted-foreground">Phân tích &amp; Kiến trúc</p>
@@ -258,7 +258,7 @@ function DeepResearchWorkspaceForActor({
               href="/my-roadmaps/operator"
               className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
             >
-              <Agent1Avatar className="size-4 rounded-sm" />
+              <Agent1Avatar className="size-4" />
               <span>Trợ lý học tập</span>
             </Link>
             <Link
@@ -291,7 +291,7 @@ function DeepResearchWorkspaceForActor({
                   <PanelLeft className="size-4" />
                 </Button>
               )}
-              <Agent2Avatar className="size-8 rounded-lg" />
+              <Agent2Avatar className="size-8" />
               <div className="min-w-0">
                 <h1 className="truncate text-sm font-semibold text-foreground">
                   {shownTask ? shownTask.goal : 'Không gian Nghiên cứu Công nghệ'}
@@ -321,7 +321,7 @@ function DeepResearchWorkspaceForActor({
               {!actorId ? (
                 <div className="rounded-3xl border border-primary/20 bg-card/90 p-6 shadow-sm backdrop-blur-md md:p-8">
                   <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-                    <Agent2Avatar className="size-14 rounded-2xl shadow-sm" />
+                    <Agent2Avatar className="size-14" />
                     <div>
                       <h2 className="text-xl font-bold tracking-tight text-foreground">
                         Trợ lý Nghiên cứu Công nghệ &amp; Kiến trúc

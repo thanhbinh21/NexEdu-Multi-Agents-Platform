@@ -154,7 +154,12 @@ export const aiRequestViewSchema = z.object({
   status: aiRequestStatusSchema,
   reason: aiRequestReasonSchema.optional(),
   harness: aiHarnessProjectionSchema.optional(),
-  usage: z.object({ inputTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative() }).strict().optional(),
+  usage: z.object({
+    inputTokens: z.number().int().nonnegative(),
+    outputTokens: z.number().int().nonnegative(),
+    cachedTokens: z.number().int().nonnegative().optional(),
+    reasoningTokens: z.number().int().nonnegative().optional(),
+  }).strict().optional(),
   result: boundedJsonObject.optional(),
   expiresAt: z.string().datetime({ offset: true }),
 }).strict();

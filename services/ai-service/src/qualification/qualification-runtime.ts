@@ -326,6 +326,7 @@ export function resolveQualificationCommand(argv: readonly string[], manifest: Q
 
 export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.env): AiQualificationRuntimeConfig | undefined {
   const mode = env.AI_QUALIFICATION_MODE;
+  if (mode === 'VIBI' && env.NODE_ENV === 'development' && env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON === undefined) return undefined;
   if (mode === undefined) {
     if (env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON !== undefined) throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
     return undefined;

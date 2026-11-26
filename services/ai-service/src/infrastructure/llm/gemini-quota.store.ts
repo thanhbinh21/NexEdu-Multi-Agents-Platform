@@ -118,6 +118,38 @@ end
 return redis.call('DEL', KEYS[2])
 `;
 
+const recordModelOverloadScript = `
+local now = tonumber(ARGV[1])
+local delay = tonumber(ARGV[2])
+local projectId = ARGV[3]
+local windowMs = tonumber(ARGV[4])
+redis.call('PSETEX', KEYS[1], windowMs, projectId)
+local first = redis.call('GET', KEYS[2])
+if first and first ~= projectId then
+  local requestedUntil = now + delay
+  local currentUntil = tonumber(redis.call('GET', KEYS[3]) or '0')
+  if currentUntil < requestedUntil then
+    redis.call('PSETEX', KEYS[3], delay, tostring(requestedUntil))
+  end
+  return 1
+end
+redis.call('PSETEX', KEYS[2], windowMs, projectId)
+return 0
+`;
+
+const readModelDegradedScript = `
+local now = tonumber(ARGV[1])
+local untilAt = tonumber(redis.call('GET', KEYS[1]) or '0')
+if untilAt > now then return untilAt end
+return 0
+`;
+
+const clearModelDegradedScript = `
+redis.call('DEL', KEYS[1])
+redis.call('DEL', KEYS[2])
+return 1
+`;
+
 type RedisQuotaClient = {
   eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 };
@@ -135,6 +167,9 @@ export type GeminiQuotaAdmission = {
 export type GeminiQuotaRecovery = { minuteRequests: number; minuteTokens: number; dayRequests: number; cooldownUntil: number; attemptIds: string[] };
 export type GeminiQuotaAdmissionResult = { reserved: true } | { reserved: false; reason: 'COOLDOWN' | 'RPD_EXCEEDED' | 'RPM_EXCEEDED' | 'TPM_EXCEEDED' };
 export type GeminiQuotaCapacityResult = { available: true } | { available: false; reason: 'COOLDOWN' | 'RPD_EXCEEDED' | 'RPM_EXCEEDED' | 'TPM_EXCEEDED' | 'UNAVAILABLE' };
+export type GeminiQuotaCapacityWithRetryResult =
+  | { available: true }
+  | { available: false; reason: 'COOLDOWN' | 'RPD_EXCEEDED' | 'RPM_EXCEEDED' | 'TPM_EXCEEDED' | 'UNAVAILABLE'; retryAtMs?: number };
 export type GeminiQuotaCapacityInspection = {
   projectId: string;
   model: GeminiModel;
@@ -232,6 +267,11 @@ export class RedisGeminiQuotaStore implements OnModuleDestroy {
   async isAvailable(): Promise<boolean> { return cachePing(); }
 
   async inspectCapacity(input: GeminiQuotaCapacityInspection): Promise<GeminiQuotaCapacityResult> {
+    const detailed = await this.inspectCapacityWithRetry(input);
+    return detailed.available ? { available: true } : { available: false, reason: detailed.reason };
+  }
+
+  async inspectCapacityWithRetry(input: GeminiQuotaCapacityInspection): Promise<GeminiQuotaCapacityWithRetryResult> {
     if (!input.projectId || !validBucketId(input.quotaBucketId) || !positiveSafeInteger(input.limits.rpm) || !positiveSafeInteger(input.limits.tpm)
       || !positiveSafeInteger(input.limits.rpd) || !Number.isSafeInteger(input.nowMs) || input.nowMs < 0) {
       return { available: false, reason: 'UNAVAILABLE' };
@@ -257,6 +297,7 @@ export class RedisGeminiQuotaStore implements OnModuleDestroy {
     if (!Number.isSafeInteger(cooldownUntil) || (cooldownUntil as number) < 0) return { available: false, reason: 'UNAVAILABLE' };
     const values = [snapshot.minuteRequests, snapshot.minuteTokens, snapshot.dayRequests];
     const counters = values.map((value) => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : undefined);
+    let effectiveCooldownUntil = cooldownUntil as number;
     if (counters.some((value) => value === undefined)) {
       let recovery: GeminiQuotaRecovery | null;
       try { recovery = await input.recover(); } catch { return { available: false, reason: 'UNAVAILABLE' }; }
@@ -269,13 +310,25 @@ export class RedisGeminiQuotaStore implements OnModuleDestroy {
         counters[index] = Math.max(counters[index] ?? 0,
           index === 0 ? recovery.minuteRequests : index === 1 ? recovery.minuteTokens : recovery.dayRequests);
       }
-      if (Math.max(cooldownUntil as number, recovery.cooldownUntil) > input.nowMs) return { available: false, reason: 'COOLDOWN' };
-    } else if ((cooldownUntil as number) > input.nowMs) return { available: false, reason: 'COOLDOWN' };
+      effectiveCooldownUntil = Math.max(effectiveCooldownUntil, recovery.cooldownUntil);
+      if (effectiveCooldownUntil > input.nowMs) {
+        return { available: false, reason: 'COOLDOWN', retryAtMs: effectiveCooldownUntil };
+      }
+    } else if (effectiveCooldownUntil > input.nowMs) {
+      return { available: false, reason: 'COOLDOWN', retryAtMs: effectiveCooldownUntil };
+    }
 
     const [minuteRequests, minuteTokens, dayRequests] = counters as [number, number, number];
-    if (dayRequests + 1 > input.limits.rpd) return { available: false, reason: 'RPD_EXCEEDED' };
-    if (minuteRequests + 1 > input.limits.rpm) return { available: false, reason: 'RPM_EXCEEDED' };
-    if (minuteTokens >= input.limits.tpm) return { available: false, reason: 'TPM_EXCEEDED' };
+    if (dayRequests + 1 > input.limits.rpd) {
+      return { available: false, reason: 'RPD_EXCEEDED', retryAtMs: nextPacificMidnightMs(input.nowMs, date) };
+    }
+    const nextMinuteMs = (minuteWindow + 1) * 60_000 + 1_000;
+    if (minuteRequests + 1 > input.limits.rpm) {
+      return { available: false, reason: 'RPM_EXCEEDED', retryAtMs: nextMinuteMs };
+    }
+    if (minuteTokens >= input.limits.tpm) {
+      return { available: false, reason: 'TPM_EXCEEDED', retryAtMs: nextMinuteMs };
+    }
     return { available: true };
   }
 
@@ -361,5 +414,60 @@ export class RedisGeminiQuotaStore implements OnModuleDestroy {
       keys: [`${KEY_PREFIX}:{${pool}}:cooldown`, `${KEY_PREFIX}:{${pool}}:recovery-probe`],
       arguments: [requestId, recovered ? '1' : '0'],
     });
+  }
+
+  /**
+   * Records a scoped upstream 503/overload observation for a Gemini project.
+   * Sets a bounded model-wide degraded hint (30s–90s) only when >=2 distinct projects
+   * experience upstream overload inside the observation window. Never mutates BO ENABLED config.
+   */
+  async recordModelDegradedHint(model: GeminiModel, projectId: string, nowMs: number, delayMs = 45_000): Promise<boolean> {
+    if (!projectId || !Number.isSafeInteger(nowMs) || nowMs < 0 || !Number.isFinite(delayMs) || delayMs <= 0) return false;
+    const client = this.getClient();
+    if (!client) return false;
+    const boundedDelay = Math.min(90_000, Math.max(30_000, Math.floor(delayMs)));
+    const modelTag = createHash('sha256').update(model).digest('hex').slice(0, 16);
+    const base = `${KEY_PREFIX}:{model-hint:${modelTag}}`;
+    try {
+      const triggered = Number(await client.eval(recordModelOverloadScript, {
+        keys: [`${base}:last:${projectId}`, `${base}:first-project`, `${base}:degraded-until`],
+        arguments: [String(nowMs), String(boundedDelay), projectId, '90000'],
+      }));
+      return triggered === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  async getModelDegradedUntil(model: GeminiModel, nowMs: number): Promise<number> {
+    if (!Number.isSafeInteger(nowMs) || nowMs < 0) return 0;
+    const client = this.getClient();
+    if (!client) return 0;
+    const modelTag = createHash('sha256').update(model).digest('hex').slice(0, 16);
+    const base = `${KEY_PREFIX}:{model-hint:${modelTag}}`;
+    try {
+      const untilAt = Number(await client.eval(readModelDegradedScript, {
+        keys: [`${base}:degraded-until`],
+        arguments: [String(nowMs)],
+      }));
+      return Number.isSafeInteger(untilAt) && untilAt > nowMs ? untilAt : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  async clearModelDegradedHint(model: GeminiModel): Promise<void> {
+    const client = this.getClient();
+    if (!client) return;
+    const modelTag = createHash('sha256').update(model).digest('hex').slice(0, 16);
+    const base = `${KEY_PREFIX}:{model-hint:${modelTag}}`;
+    try {
+      await client.eval(clearModelDegradedScript, {
+        keys: [`${base}:degraded-until`, `${base}:first-project`],
+        arguments: [],
+      });
+    } catch {
+      /* Hint expires automatically by TTL. */
+    }
   }
 }

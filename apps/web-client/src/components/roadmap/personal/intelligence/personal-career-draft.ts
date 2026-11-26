@@ -14,6 +14,8 @@ export function acceptedCareerReviewSources(review: CareerReview): CareerSourceT
   return review.consent ? review.sources.filter((source) => source.text.trim()) : null;
 }
 
+export class CareerSourceInputError extends Error {}
+
 export interface CareerSourceTextTotal { codepoints: number; bytes: number }
 
 export function appendBoundedCareerSourceText(chunks: string[], text: string, total: CareerSourceTextTotal): CareerSourceTextTotal {
@@ -23,11 +25,15 @@ export function appendBoundedCareerSourceText(chunks: string[], text: string, to
     const point = character.codePointAt(0)!;
     codepoints += 1;
     bytes += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4;
-    if (codepoints > 30_000) throw new Error('Nội dung vượt quá 30.000 ký tự Unicode. Hãy rút gọn trước khi tiếp tục.');
-    if (bytes > 96 * 1024) throw new Error('Nội dung vượt quá 96 KiB. Hãy rút gọn trước khi tiếp tục.');
+    if (codepoints > 30_000) throw new CareerSourceInputError('Nội dung vượt quá 30.000 ký tự Unicode. Hãy rút gọn trước khi tiếp tục.');
+    if (bytes > 96 * 1024) throw new CareerSourceInputError('Nội dung vượt quá 96 KiB. Hãy rút gọn trước khi tiếp tục.');
   }
   chunks.push(text);
   return { codepoints, bytes };
+}
+
+export function careerConsentProfileKey(provider: Pick<CareerCapabilities['provider'], 'id' | 'model' | 'consentTermsVersion'>): string {
+  return JSON.stringify([provider.id, provider.model, provider.consentTermsVersion]);
 }
 
 export function careerProviderConsent(

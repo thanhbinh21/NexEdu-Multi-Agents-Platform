@@ -308,7 +308,7 @@ function selectRelevantSections(
   const parts: string[] = [];
   let used = 0;
 
-  const lead = fallbackText.slice(0, Math.min(240, Math.floor(maxExcerptChars * 0.15))).trim();
+  const lead = fallbackText.slice(0, Math.min(120, Math.floor(maxExcerptChars * 0.08))).trim();
   if (lead) {
     parts.push(lead);
     used += lead.length;
@@ -730,7 +730,7 @@ export async function collectResearchEvidence(
   const pending: QueuedCandidate[] = diversified.map((c, idx) => ({
     ...c,
     depth: 0,
-    orderBoost: diversified.length - idx,
+    orderBoost: diversified.length - idx + (c.score >= 100 ? 10_000 : 0),
   }));
   const seenUrls = new Set(pending.map((c) => c.normalizedUrl));
   const evidence: ResearchEvidenceV1[] = [];
@@ -749,7 +749,8 @@ export async function collectResearchEvidence(
           seenHashes.add(ev.contentHash);
           evidence.push(ev);
         }
-        // Bounded 1-hop child discovery: high-scoring child links preempt lower-scoring tail candidates within maxGets.
+        // Bounded 1-hop child discovery: high-scoring child links preempt lower-scoring discovered candidates,
+        // while never preempting explicit user-provided depth-0 seeds (score >= 100).
         if (candidate.depth === 0 && childCandidates.length > 0) {
           let added = false;
           for (const child of childCandidates.slice(0, 4)) {

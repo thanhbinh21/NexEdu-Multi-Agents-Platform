@@ -59,6 +59,7 @@ test('checks the exact approved SQL clone in the native My Roadmap UI', async ({
   const createResponse = page.waitForResponse(response => new URL(response.url()).pathname === api
     && response.request().method() === 'POST');
   await page.getByRole('button', { name: /^(Tạo thêm một bản cá nhân|Theo dõi roadmap này)$/u }).click();
+  await page.getByRole('dialog', { name: 'Thêm vào Lộ trình của tôi?' }).getByRole('button', { name: 'Xác nhận theo dõi' }).click();
   const create = await createResponse;
   expect(create.status()).toBe(201);
   const ack = (await create.json()).data;
@@ -90,6 +91,7 @@ async function privateFixture(page: Page, size: number) {
 async function save(page: Page) {
   const response = page.waitForResponse(r => r.url().includes('/api/my-roadmaps/') && r.request().method() === 'PUT' && !r.url().endsWith('/progress'));
   await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Lưu thay đổi lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
   expect((await response).status()).toBe(200);
   await expect(page.getByRole('button', { name: 'Lưu thay đổi', exact: true })).toBeDisabled();
 }
@@ -153,6 +155,7 @@ test('R4 canonical preview does not create; lost successful follow response retr
     await route.abort();
   }, { times: 1 });
   await page.getByRole('button', { name: /^(Theo dõi roadmap này|Tạo thêm một bản cá nhân)$/ }).click();
+  await page.getByRole('dialog', { name: 'Thêm vào Lộ trình của tôi?' }).getByRole('button', { name: 'Xác nhận theo dõi' }).click();
   await expect(page.getByRole('button', { name: 'Thử lại cùng yêu cầu đang chờ', exact: true })).toBeVisible();
   const originalCookies = await page.context().cookies();
   const originalToken = originalCookies.find(cookie => cookie.name === 'accessToken')!.value;
@@ -183,6 +186,7 @@ test('R4 canonical preview does not create; lost successful follow response retr
   await expect(page.getByRole('button', { name: 'Thử lại cùng yêu cầu tạo', exact: true })).toBeVisible();
   const retry = page.waitForRequest(r => r.url().endsWith(api) && r.method() === 'POST');
   await page.getByRole('button', { name: 'Thử lại cùng yêu cầu tạo', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Kiểm tra yêu cầu đang chờ?' }).getByRole('button', { name: 'Gửi lại yêu cầu' }).click();
   expect((await retry).postData()).toBe(bodies[0]);
   await page.waitForURL(url => url.pathname === `/my-roadmaps/${committedId}`);
   const after = (await (await page.request.get(`${api}?pageSize=50`)).json()).data;
@@ -235,10 +239,12 @@ test('R4 editor preserves private stable IDs across keyboard reorder, Undo, read
   await page.getByRole('link', { name: 'Tùy chỉnh lộ trình', exact: true }).click();
   await page.waitForURL(url => url.pathname === `/my-roadmaps/${plan.id}` && url.searchParams.get('edit') === '1');
   await page.getByRole('button', { name: 'Lưu trữ', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Lưu trữ lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu trữ' }).click();
   await page.waitForURL(url => url.pathname === '/my-roadmaps');
   await page.getByRole('button', { name: 'Đã lưu trữ', exact: true }).click();
   const card = page.getByRole('article', { name: plan.title, exact: true });
   await card.getByRole('button', { name: 'Khôi phục', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Khôi phục lộ trình?' }).getByRole('button', { name: 'Xác nhận khôi phục' }).click();
   await expect.poll(async () => (await read(page, plan.id)).status).toBe('ACTIVE');
   expect((await read(page, plan.id)).progress.notes?.[current.document.placements[0].id]).toBe('R4 development note');
 });
@@ -253,6 +259,7 @@ test('R4 CAS conflict retains draft and explicitly reapplies intent onto the lat
   const remote = await page.request.put(`${api}/${plan.id}`, { headers: { Origin: origin }, data: { commandId: randomUUID(), expectedRevision: plan.revision, title: 'R4 remote title', document: plan.document } });
   expect(remote.status()).toBe(200);
   await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Lưu thay đổi lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
   await expect(page.getByRole('button', { name: 'Dùng phiên bản mới và áp dụng phần đã chọn', exact: true })).toBeVisible();
   await expect(page.getByLabel('Tên lộ trình', { exact: true })).toHaveValue('R4 local intent');
   await page.getByRole('button', { name: 'Dùng phiên bản mới và áp dụng phần đã chọn', exact: true }).click();
@@ -305,6 +312,7 @@ test('R4 canonical clone reuses exact Items and adds a topic from another templa
   expect((await preview).status()).toBe(200);
   const creation = page.waitForResponse(r => r.url().endsWith(api) && r.request().method() === 'POST');
   await page.getByRole('button', { name: /^(Theo dõi roadmap này|Tạo thêm một bản cá nhân)$/ }).click();
+  await page.getByRole('dialog', { name: 'Thêm vào Lộ trình của tôi?' }).getByRole('button', { name: 'Xác nhận theo dõi' }).click();
   const created = await creation; expect(created.status()).toBe(201);
   const id = (await created.json()).data.planId as string; plans.add(id);
   await page.waitForURL(url => url.pathname === `/my-roadmaps/${id}`);

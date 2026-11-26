@@ -13,15 +13,15 @@ function error(status: number, message: string) {
 
 export function validatePersonalMutation(request: NextRequest): NextResponse | null {
   if (request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') {
-    return error(403, 'Cross-site personal roadmap requests are not allowed.');
+    return error(403, 'Hãy mở NexEdu trực tiếp rồi thử lại.');
   }
   const origin = request.headers.get('origin');
-  if (!origin || origin !== request.nextUrl.origin) return error(403, 'A same-origin request is required.');
+  if (!origin || origin !== request.nextUrl.origin) return error(403, 'Hãy tải lại trang NexEdu rồi thử lại.');
   if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
-    return error(400, 'A JSON request body is required.');
+    return error(400, 'Yêu cầu thiếu dữ liệu hợp lệ. Hãy tải lại trang rồi thử lại.');
   }
   const contentLength = Number(request.headers.get('content-length'));
-  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) return error(413, 'Request body exceeds the personal roadmap limit.');
+  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) return error(413, 'Nội dung quá dài. Hãy rút gọn rồi thử lại.');
   return null;
 }
 
@@ -29,7 +29,7 @@ export async function readPersonalJson<T>(request: NextRequest, maxBytes = MAX_B
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   const reader = request.body?.getReader();
-  if (!reader) return { response: error(400, 'A JSON request body is required.') };
+  if (!reader) return { response: error(400, 'Yêu cầu thiếu dữ liệu hợp lệ. Hãy tải lại trang rồi thử lại.') };
   try {
     while (true) {
       const result = await reader.read();
@@ -37,12 +37,12 @@ export async function readPersonalJson<T>(request: NextRequest, maxBytes = MAX_B
       bytes += result.value.byteLength;
       if (bytes > maxBytes) {
         await reader.cancel();
-        return { response: error(413, 'Request body exceeds the allowed limit.') };
+        return { response: error(413, 'Nội dung quá dài. Hãy rút gọn rồi thử lại.') };
       }
       chunks.push(result.value);
     }
   } catch {
-    return { response: error(400, 'Unable to read the JSON request body.') };
+    return { response: error(400, 'Chưa đọc được nội dung yêu cầu. Hãy thử lại.') };
   }
 
   try {
@@ -54,7 +54,7 @@ export async function readPersonalJson<T>(request: NextRequest, maxBytes = MAX_B
     }
     return { data: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as T };
   } catch {
-    return { response: error(400, 'Malformed JSON request body.') };
+    return { response: error(400, 'Nội dung gửi chưa hợp lệ. Hãy tải lại trang rồi thử lại.') };
   }
 }
 

@@ -4,7 +4,7 @@ import { RoadmapExplore } from '@/components/roadmap/discovery/roadmap-explore';
 import { RoadmapRetry } from '@/components/roadmap/learner/roadmap-retry';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
-import { Sparkles } from 'lucide-react';
+import { CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 
 function parsePositiveInt(value: string | undefined, fallback = 1) {
   return typeof value === 'string' && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
@@ -41,7 +41,7 @@ export default async function RoadmapsPage({
       <PublicPageHeader
         title="Khám phá Roadmap"
         description="Chọn một nghề nghiệp hoặc kỹ năng. Đọc kiến thức cốt lõi tiếng Việt và học từ tài nguyên miễn phí, theo nhịp của bạn."
-        actions={<Button asChild className="shadow-sm shadow-primary/20"><Link prefetch={false} href="/my-roadmaps/intelligence"><Sparkles aria-hidden="true" />Tạo lộ trình từ CV / JD</Link></Button>}
+        actions={<Button asChild className="shadow-sm shadow-primary/20"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5 text-current" />Tạo lộ trình từ CV / JD</Link></Button>}
       />
       {!result.success || !result.data ? (
         <PublicState

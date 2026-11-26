@@ -249,3 +249,11 @@ PO explicitly approves Final Closure §17.10.3 / Unified §21.3 for the Agent1 h
 ### 10.2 Always-Enabled Provider Policy — 2026-11-25
 
 BO confirms that all BO-approved AI providers, models, and capabilities must remain `ENABLED` in configuration across transient failures, timeouts, rate limits, quota exhaustion, cooldowns, service restarts, and Redis reconnects. Configuration (`ENABLED`/`DISABLED`, owned exclusively by BO) is strictly decoupled from runtime Health (`HEALTHY`/`DEGRADED`/`UNAVAILABLE`) and per-request Execution (`SUCCESS`/`FAILED`/`TIMEOUT`/`FALLBACK`). Health and Execution must never auto-disable Configuration; shared AI Service handles bounded throttling, failover across eligible projects/models/backups, and automatic recovery while preserving `UNKNOWN` certainty and accounting invariants.
+
+### 10.3 Vibi Development qualification — 2026-11-26
+
+Vibi `deepseek-v4-flash` và `qwen3.8-flash` tham gia Central Provider Manager ở trạng thái `QUALIFICATION_ONLY`. Cùng adapter Chat Completions với Groq, cùng request/attempt ledger, quota admission, spend reservation và authoritative dispatch fence. Hai model Vibi chia sẻ giới hạn cục bộ theo account. Profile chỉ hợp lệ trong CLI Development với grant hết hạn, hash request chính xác, actor hệ thống và dữ liệu tổng hợp/công khai đã duyệt. Eligible 429/503 đặt cooldown. SENT/UNKNOWN giữ reservation và dừng grant, không replay hoặc chuyển provider cho bước đó.
+
+Giá trị chi phí suy ra từ token và bảng giá có nhãn `ESTIMATED`. Runner đối chiếu số lượt, input/output token và chi phí với Check usage của Vibi. Các ca mô phỏng structured output dùng JSON mode và validator NexEdu. Tool calls đi qua validator hiện hữu. Quyền thực thi tool, Owner Apply, consent và quyền export của các luồng serving vẫn thuộc luồng nghiệp vụ tương ứng.
+
+Serving Development hiện dùng Gemini Hydrogen P1 → P2 và Groq GPT-OSS 120B khi đủ điều kiện. Chỉ cân nhắc cutover theo từng capability sau khi có chất lượng, accounting, capacity, quyền dữ liệu và consent đúng profile. Phương án ưu tiên thử là Groq Free cho tác vụ đã đạt chuẩn và vừa quota, Vibi cho tác vụ lớn hoặc khi Groq thiếu capacity trước dispatch. Giữ Gemini có thể phục hồi qua cấu hình hiện có. [Implementation checkpoint](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#2212-vibi-provider-qualification--2026-11-26)

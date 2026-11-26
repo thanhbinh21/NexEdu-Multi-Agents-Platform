@@ -315,6 +315,7 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   const title = await titleField.inputValue();
   const create = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST');
   await page.getByTestId('career-create-my-roadmap').click();
+  await page.getByRole('dialog', { name: 'Lưu lộ trình cá nhân?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
   const createdResponse = await create;
   expect(createdResponse.status()).toBe(201);
   const planId = (await createdResponse.json()).data.planId as string;
@@ -384,6 +385,7 @@ test('placeholder-only V2 roadmap saves notes and remains information-only, with
   await page.getByTestId('career-skill-outcome-' + outcome.skillId).getByRole('button', { name: /Y.u c.u b. sung/ }).click();
   const supportSubmit = page.waitForResponse(response => response.url().endsWith('/api/skill-support-requests') && response.request().method() === 'POST');
   await page.getByRole('button', { name: /G.i y.u c.u/ }).click();
+  await page.getByRole('dialog', { name: 'Gửi yêu cầu bổ sung?' }).getByRole('button', { name: 'Gửi yêu cầu' }).click();
   const supportResponse = await supportSubmit;
   expect(supportResponse.status()).toBe(201);
   const supportCommand = supportResponse.request().postDataJSON();
@@ -405,6 +407,7 @@ test('placeholder-only V2 roadmap saves notes and remains information-only, with
   await page.getByTestId('career-refresh-preview').click();
   const create = page.waitForResponse((response) => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST');
   await page.getByTestId('career-create-my-roadmap').click();
+  await page.getByRole('dialog', { name: 'Lưu lộ trình cá nhân?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
   const response = await create;
   expect(response.status()).toBe(201);
   const planId = (await response.json()).data.planId as string;
@@ -463,7 +466,7 @@ test('V2 reviews both sources together and opens a system roadmap before any sav
     status: 503, contentType: 'application/json', body: JSON.stringify({ success: false, code: 503, message: 'Unavailable', data: null, trace_id: 'career-preview-retry' }),
   }), { times: 1 });
   await page.getByTestId('career-match').click();
-  await expect(page.getByRole('heading', { name: 'My Roadmap cá nhân hóa' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bản xem trước lộ trình cá nhân' })).toBeVisible();
   const recommendation = page.getByRole('link', { name: /Mở lộ trình NexEdu/ }).first();
   await expect(recommendation).toHaveAttribute('href', /^\/roadmaps\//);
   await expect(page.getByRole('link', { name: 'Mở trình tạo lộ trình thủ công' })).toBeVisible();
@@ -582,7 +585,7 @@ test('extracts CV and JD PDF locally and gives truthful fallback for scan-only o
 
   await expect(cvUpload).toBeEnabled();
   await cvUpload.setInputFiles({ name: 'scan-only.pdf', mimeType: 'application/pdf', buffer: pdfFixture('') });
-  await expect(page.getByText(/Không tìm thấy văn bản.*scan/i)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/Không tìm thấy văn bản.*dán nội dung/i)).toBeVisible({ timeout: 30_000 });
   await expect(cvUpload).toBeEnabled();
   await cvUpload.setInputFiles({ name: 'too-many-pages.pdf', mimeType: 'application/pdf', buffer: pdfFixture('Java SQL', 21) });
   await expect(page.getByText(/PDF vượt quá 20 trang/)).toBeVisible({ timeout: 30_000 });
@@ -669,8 +672,21 @@ test('lost career create ACK survives reload and retries the same aggregate comm
     plans.add(createdId);
     await route.abort('failed');
   });
-  await page.getByTestId('career-create-my-roadmap').click();
+  const save = page.getByTestId('career-create-my-roadmap');
+  const confirmation = page.getByRole('dialog', { name: 'Lưu lộ trình cá nhân?' });
+  await save.click();
+  await expect(confirmation).toBeVisible();
+  expect(bodies).toHaveLength(0);
+  await confirmation.getByRole('button', { name: 'Hủy', exact: true }).click();
+  await expect(confirmation).toBeHidden();
+  expect(bodies).toHaveLength(0);
+  await save.click();
+  await confirmation.getByRole('button', { name: 'Xác nhận lưu' }).evaluate((button) => {
+    (button as HTMLButtonElement).click();
+    (button as HTMLButtonElement).click();
+  });
   await expect(page.getByRole('button', { name: /G.i l.i y.u c.u/ })).toBeVisible();
+  expect(bodies).toHaveLength(1);
   const committed = (await (await page.request.get('/api/my-roadmaps/' + createdId)).json()).data;
   expect(committed.revision).toBe(1);
   expect(committed.sourceRoadmapId).toBeNull();
@@ -681,6 +697,7 @@ test('lost career create ACK survives reload and retries the same aggregate comm
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('button', { name: /G.i l.i y.u c.u/ })).toBeVisible();
   await page.getByRole('button', { name: /G.i l.i y.u c.u/ }).click();
+  await page.getByRole('dialog', { name: 'Kiểm tra lần lưu trước?' }).getByRole('button', { name: 'Gửi lại yêu cầu' }).click();
   await page.waitForURL(url => url.pathname === '/my-roadmaps/' + createdId && !url.searchParams.has('edit'));
   expect(bodies).toHaveLength(2);
   expect(bodies[1]).toBe(bodies[0]);

@@ -70,6 +70,17 @@ export function sanitizeConstraints(constraints?: ProjectConstraintsV1): Project
   return Object.keys(cleaned).length > 0 ? cleaned : undefined;
 }
 
+export function isResearchStartEligible(capabilities: ResearchCapabilityViewV1 | null): boolean {
+  if (!capabilities) return false;
+  if (capabilities.availabilityState === 'BLOCKED' || capabilities.availabilityState === 'CHECK_FAILED') {
+    return false;
+  }
+  if (capabilities.availabilityState === 'READY' || capabilities.availabilityState === 'WAIT_CAPACITY') {
+    return true;
+  }
+  return Boolean(capabilities.primary.available || capabilities.backup?.available);
+}
+
 export function buildStartResearchPayload({
   requestId,
   capabilities,
@@ -79,7 +90,7 @@ export function buildStartResearchPayload({
   capabilities: ResearchCapabilityViewV1 | null;
   params: StartDeepResearchParams;
 }): { ok: true; payload: StartResearchInputV1 } | { ok: false; error: string } {
-  if (!capabilities || !capabilities.primary.available) {
+  if (!capabilities || !isResearchStartEligible(capabilities)) {
     return {
       ok: false,
       error: 'Tính năng nghiên cứu công nghệ hiện chưa sẵn sàng hoặc chưa tải được cấu hình cho phép. Vui lòng thử lại.',
@@ -98,11 +109,14 @@ export function buildStartResearchPayload({
     .filter(Boolean)
     .slice(0, RESEARCH_BOUNDS.maxSeeds);
 
+  const groqRoute = capabilities.routes?.find((r) => r.provider === 'groq');
+  const backupTermsVersion = capabilities.backup.termsVersion ?? groqRoute?.termsVersion ?? null;
+  const backupProfileVersion = capabilities.backup.profileVersion ?? groqRoute?.profileVersion ?? null;
   const includeBackupConsent =
     params.backupConsentAccepted === true &&
-    capabilities.backup.available === true &&
-    Boolean(capabilities.backup.profileVersion) &&
-    Boolean(capabilities.backup.termsVersion);
+    Boolean(capabilities.backup.available || groqRoute) &&
+    Boolean(backupProfileVersion) &&
+    Boolean(backupTermsVersion);
 
   const candidate: StartResearchInputV1 = {
     requestId,
@@ -117,11 +131,11 @@ export function buildStartResearchPayload({
       profileVersion: capabilities.primary.profileVersion,
       accepted: true,
     },
-    ...(includeBackupConsent && capabilities.backup.termsVersion && capabilities.backup.profileVersion
+    ...(includeBackupConsent && backupTermsVersion && backupProfileVersion
       ? {
           backupConsent: {
-            termsVersion: capabilities.backup.termsVersion,
-            profileVersion: capabilities.backup.profileVersion,
+            termsVersion: backupTermsVersion,
+            profileVersion: backupProfileVersion,
             accepted: true,
           },
         }
@@ -246,11 +260,24 @@ export function useDeepResearch({
       return;
     }
     let cancelled = false;
-    void Promise.resolve().then(() => {
+    const refreshCapabilities = () => {
       if (!cancelled) void fetchCapabilitiesData();
-    });
+    };
+    void Promise.resolve().then(refreshCapabilities);
+    if (typeof window === 'undefined') {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshCapabilities();
+    };
+    window.addEventListener('focus', refreshCapabilities);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', refreshCapabilities);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [enabled, fetchCapabilitiesData]);
 

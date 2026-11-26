@@ -1,9 +1,9 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { AiProviderRegistry } from '../../../src/infrastructure/llm/provider-registry.js';
 import { GroqProviderAdapter, GroqProviderTransport, toStrictJsonSchema } from '../../../src/infrastructure/llm/groq-provider.js';
 import { type fetchBounded } from '@lms/nestjs-common';
 import { vi } from 'vitest';
-import type { ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
+import { VIBI_COMPLETIONS_URL, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
 
 const profile = {
   capability: 'operator-decision', enabled: true, configured: true, provider: 'groq', model: 'openai/gpt-oss-120b',
@@ -30,6 +30,46 @@ const completion = (calls: unknown[] = [{ id: 'call-1', type: 'function', functi
 });
 
 describe('Groq provider adapter', () => {
+  it('prepares Vibi tool calls using the shared fixed Chat Completions transport protocol', () => {
+    const vibi = { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL,
+      model: 'deepseek-v4-flash' } as unknown as ProviderProfile;
+    const preparedVibi = adapter.prepare(request, vibi);
+    const body = JSON.parse(preparedVibi.generationBody);
+    expect(body).toMatchObject({ model: 'deepseek-v4-flash', max_tokens: 256, tool_choice: 'required' });
+    expect(body).not.toHaveProperty('max_completion_tokens');
+    expect(body).not.toHaveProperty('reasoning_effort');
+    expect(body).not.toHaveProperty('parallel_tool_calls');
+  });
+
+  it('uses json_object and embeds the requested schema in Vibi prompts', () => {
+    const vibi = { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash',
+      capability: 'career-intelligence', requiredScope: 'ai:career:generate' } as unknown as ProviderProfile;
+    const schema = { type: 'object', properties: { mentions: { type: 'array', items: { type: 'string' } } }, required: ['mentions'], additionalProperties: false };
+    const preparedVibi = adapter.prepare({ ...request, purpose: 'career-intelligence', inputSchema: 'gemini.text.v1',
+      input: { prompt: 'Extract SQL skills', schema } } as any, vibi);
+    const body = JSON.parse(preparedVibi.generationBody);
+    expect(body.response_format).toEqual({ type: 'json_object' });
+    expect(body.messages.map((message: any) => message.content).join('\n')).toContain(JSON.stringify(schema));
+    expect(body).not.toHaveProperty('reasoning_effort');
+  });
+
+  it('retains Vibi usage cost and cache/reasoning details while rejecting malformed usage', () => {
+    const vibi = { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash' } as unknown as ProviderProfile;
+    const preparedVibi = adapter.prepare(request, vibi);
+    const response = { ...completion(), model: vibi.model, usage: { prompt_tokens: 12, completion_tokens: 8,
+      prompt_tokens_details: { cached_tokens: 3 }, completion_tokens_details: { reasoning_tokens: 2 }, cost: '0.0000031' } };
+    expect(adapter.extract(request, vibi, preparedVibi, response)).toMatchObject({
+      usage: { inputTokens: 12, outputTokens: 8 }, tokenDetails: { cachedTokens: 3, reasoningTokens: 2 },
+      actualUsdMicros: 4n, reportedCostStatus: 'REPORTED',
+    });
+    expect(() => adapter.extract(request, vibi, preparedVibi, { ...response, choices: [] })).toThrowError(expect.objectContaining({
+      malformedDetail: 'INVALID_ENVELOPE', usage: { inputTokens: 12, outputTokens: 8 }, tokenDetails: { cachedTokens: 3, reasoningTokens: 2 },
+      actualUsdMicros: 4n, reportedCostStatus: 'REPORTED',
+    }));
+    expect(() => adapter.extract(request, vibi, preparedVibi, { ...response, usage: { prompt_tokens: '12', completion_tokens: 8 } }))
+      .toThrowError(expect.objectContaining({ category: 'MALFORMED_RESPONSE', malformedDetail: 'MISSING_USAGE', usage: undefined }));
+  });
+
   it('estimates production-sized Vietnamese tool schemas below the byte-count ceiling and tolerates literal Harmony markers', () => {
     const qualificationProfile = { ...profile, eligibilityState: 'QUALIFICATION_ONLY' } as ProviderProfile;
     const properties = Object.fromEntries(Array.from({ length: 18 }, (_, index) => [`field_${index}`, {
@@ -66,6 +106,18 @@ describe('Groq provider adapter', () => {
     const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
     for (const unsafe of [{ ...profile, endpoint: 'https://invalid.example/chat/completions' }, { ...profile, model: 'unapproved/model' }]) {
       await expect(transport.generate(unsafe, prepared.generationBody, Date.now() + 2_000))
+        .rejects.toMatchObject({ dispatchCertainty: 'NOT_SENT' });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('rejects Vibi profiles outside the fixed endpoint and approved model list before a network call', async () => {
+    const vibi = { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash' } as unknown as ProviderProfile;
+    const vibiBody = adapter.prepare(request, vibi).generationBody;
+    const fetcher = vi.fn();
+    const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+    for (const unsafe of [{ ...vibi, endpoint: 'https://invalid.example/v1/chat/completions' }, { ...vibi, model: 'unapproved/model' }]) {
+      await expect(transport.generate(unsafe, vibiBody, Date.now() + 2_000))
         .rejects.toMatchObject({ dispatchCertainty: 'NOT_SENT' });
     }
     expect(fetcher).not.toHaveBeenCalled();
@@ -130,6 +182,16 @@ describe('Groq provider adapter', () => {
     expect(JSON.stringify(error)).not.toContain('private fixture');
     expect(error.message).not.toContain('sensitive provider detail');
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('treats Vibi HTTP 413 as sent because dispatch certainty is not provider-guaranteed', async () => {
+    const vibi = { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash' } as unknown as ProviderProfile;
+    const vibiBody = adapter.prepare(request, vibi).generationBody;
+    const fetcher = vi.fn(async () => Response.json({ error: { message: 'payload rejected' } }, { status: 413 }));
+    const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+    await expect(transport.generate(vibi, vibiBody, Date.now() + 2_000)).rejects.toMatchObject({
+      providerStatus: 413, category: 'REQUEST_LIMIT_EXCEEDED', dispatchCertainty: 'SENT',
+    });
   });
 
   it('marks cost metadata as malformed separately from omitted free-tier cost', () => {

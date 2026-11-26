@@ -1,6 +1,7 @@
 import Link from 'next/link';
+import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, ArrowRight, CornerDownRight, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CornerDownRight } from 'lucide-react';
 import { getRoadmap, getRoadmapItem } from '@/app/actions/roadmap';
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { ItemProgress } from '@/components/roadmap/learner/item-progress';
@@ -166,7 +167,7 @@ export default async function RoadmapItemPage({
                 href={`/my-roadmaps/operator?${new URLSearchParams({ contextKind: 'ITEM', id: itemId, returnTo: returnHref })}`}
                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary transition-colors hover:border-primary/40 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+                <Agent1Avatar className="size-4" />
                 Hỏi AI về mục này
               </Link>
             </div>

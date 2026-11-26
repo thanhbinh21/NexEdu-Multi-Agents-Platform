@@ -1,9 +1,9 @@
+import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { Suspense } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
   BookOpen,
-  Bot,
   Check,
   CheckCircle2,
   Compass,
@@ -574,17 +574,12 @@ export default function Home() {
       <section className="relative overflow-hidden rounded-3xl border border-primary/25 bg-gradient-to-r from-white/90 via-blue-50/40 to-indigo-50/30 p-8 shadow-xl shadow-blue-900/10 backdrop-blur-xl md:p-10 lg:p-12">
         <div className="grid gap-8 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
           <div className="space-y-5">
-            <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
-              <Bot className="size-3.5" aria-hidden="true" />
-              Tính năng nổi bật
-            </div>
-
             <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight text-foreground leading-tight">
-              Trợ lý AI Learning Operator đồng hành theo ngữ cảnh lộ trình
+              Trợ lý học tập theo ngữ cảnh lộ trình
             </h2>
 
             <p className="text-sm md:text-base leading-relaxed text-muted-foreground max-w-xl">
-              Không chỉ trả lời kiến thức chung chung, Trợ lý AI hiểu chính xác vị trí node bạn đang xem, giải thích bản chất kỹ thuật và gợi ý các bước học tiếp theo phù hợp.
+              Đặt câu hỏi ngay tại mục đang học để được giải thích kiến thức và gợi ý bước tiếp theo.
             </p>
 
             <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-muted-foreground pt-1">
@@ -612,11 +607,9 @@ export default function Home() {
           {/* Interactive Chat Prompt Preview Mock */}
           <div className="rounded-2xl border border-white/90 bg-white/90 p-5 shadow-lg shadow-blue-950/5 backdrop-blur-md space-y-3.5">
             <div className="flex items-center gap-2 border-b border-border/50 pb-2.5">
-              <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Bot className="size-4" aria-hidden="true" />
-              </span>
+              <Agent1Avatar className="size-7" />
               <div>
-                <p className="text-xs font-bold text-foreground">NexEdu AI Assistant</p>
+                <p className="text-xs font-bold text-foreground">Trợ lý học tập NexEdu</p>
                 <p className="text-[10px] text-muted-foreground">Sẵn sàng hỗ trợ theo ngữ cảnh lộ trình</p>
               </div>
             </div>

@@ -5,6 +5,7 @@ import { createAiHttpRuntime } from './http-runtime.js';
 
 async function bootstrap(): Promise<void> {
   loadLocalEnv();
+  if (process.env.AI_QUALIFICATION_MODE === 'VIBI') throw new Error('VIBI_QUALIFICATION_CLI_REQUIRED');
   configureAiRuntimeEnvironment();
   const [{ resolveAiServiceConfig }, { OperatorRunnerService }, { CompanionService }] = await Promise.all([
     import('./config.js'), import('./learning-operator/operator-runner.service.js'),

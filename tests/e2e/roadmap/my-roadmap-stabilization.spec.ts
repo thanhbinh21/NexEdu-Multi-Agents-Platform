@@ -80,6 +80,7 @@ test('A Follow canonical → learn → review → resume → complete survives r
   await page.getByRole('button', { name: 'Xem nội dung', exact: true }).click();
   const created = page.waitForResponse(r => r.url().endsWith('/api/my-roadmaps') && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Theo dõi roadmap này', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Thêm vào Lộ trình của tôi?' }).getByRole('button', { name: 'Xác nhận theo dõi' }).click();
   const creation = await created;
   expect(creation.status()).toBe(201);
   const id = (await creation.json()).data.planId;
@@ -131,6 +132,7 @@ test('B support resolution relinks once, preserves learner context and recovers 
   await page.goto(`/my-roadmaps/${id}/items/${oldPlacementId}`);
   const request = page.waitForResponse(r => r.url().endsWith('/api/skill-support-requests') && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Gửi yêu cầu bổ sung nội dung', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Gửi yêu cầu bổ sung?' }).getByRole('button', { name: 'Gửi yêu cầu' }).click();
   const requested = await request;
   expect(requested.status()).toBe(201);
   const requestId = (await requested.json()).data.id;
@@ -172,8 +174,10 @@ test('B support resolution relinks once, preserves learner context and recovers 
     await route.abort('failed');
   });
   await page.getByRole('button', { name: 'Liên kết với Node này', exact: true }).click();
-  await expect(page.getByText('Sau khi liên kết, số mục bắt buộc sẽ tăng từ 0 lên 1. Placeholder chưa được tính vào mẫu số hoàn thành.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Xác nhận và liên kết', exact: true }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Liên kết mục học công khai?' });
+  await expect(confirmation.getByText('Sau khi liên kết, số mục bắt buộc sẽ đổi từ 0 thành 1.', { exact: true })).toBeVisible();
+  expect(bodies).toHaveLength(0);
+  await confirmation.getByRole('button', { name: 'Xác nhận và liên kết', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Thử lại đúng yêu cầu', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Thử lại đúng yêu cầu', exact: true }).click();
   await page.waitForURL(u => u.pathname === `/my-roadmaps/${id}/items/canonical.docker`);
@@ -231,6 +235,7 @@ test('B aggregate JD skills preserve shared progress, private notes, resume and 
   expect(preview.document.privateItems).toEqual([expect.objectContaining({ purpose: 'UNSUPPORTED_SKILL', title: 'Elixir' })]);
   const create = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST');
   await page.getByTestId('career-create-my-roadmap').click();
+  await page.getByRole('dialog', { name: 'Lưu lộ trình cá nhân?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
   const created = await create;
   expect(created.status()).toBe(201);
   const id = (await created.json()).data.planId;

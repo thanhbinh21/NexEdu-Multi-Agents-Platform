@@ -403,6 +403,7 @@ test.describe('owner-scoped learner workspace journey', () => {
     await page.keyboard.press('Escape');
     const saving = page.waitForResponse(response => response.url().endsWith(`/api/my-roadmaps/${planId}`) && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Lưu thay đổi lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
     expect((await saving).status()).toBe(200);
     const saved = await readPlan(page, planId);
     expect(saved.title).toBe(title);
@@ -424,10 +425,12 @@ test.describe('owner-scoped learner workspace journey', () => {
     const renamed = page.getByRole('article', { name: newTitle });
     await expect(renamed).toBeVisible();
     await renamed.getByRole('button', { name: 'Lưu trữ', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Lưu trữ lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu trữ' }).click();
     await page.getByRole('button', { name: 'Đã lưu trữ' }).click();
     const archived = page.getByRole('article', { name: newTitle });
     await expect(archived).toBeVisible();
     await archived.getByRole('button', { name: 'Khôi phục', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Khôi phục lộ trình?' }).getByRole('button', { name: 'Xác nhận khôi phục' }).click();
     await page.getByRole('button', { name: 'Đã chọn theo học' }).click();
     await expect(page.getByRole('article', { name: newTitle })).toBeVisible();
     expect((await readPlan(page, planId)).status).toBe('ACTIVE');
@@ -512,6 +515,7 @@ test.describe('owner-scoped learner workspace journey', () => {
     await titleField.fill(graphqlRoadmap!.title);
     const conflictResponse = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST' && response.status() === 409);
     await page.getByRole('button', { name: /Theo dõi roadmap này|Tạo thêm một bản cá nhân/ }).click();
+    await page.getByRole('dialog', { name: 'Thêm vào Lộ trình của tôi?' }).getByRole('button', { name: 'Xác nhận theo dõi' }).click();
     const conflict = await conflictResponse;
     const conflictBody = await conflict.json();
     expect(conflictBody.data).toEqual({ suggestedTitle: `${graphqlRoadmap!.title} (1)` });
@@ -520,6 +524,7 @@ test.describe('owner-scoped learner workspace journey', () => {
     await expect(titleField).toHaveValue(`${graphqlRoadmap!.title} (1)`);
     const successfulCreate = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST' && response.status() === 201);
     await page.getByRole('button', { name: /Theo dõi roadmap này|Tạo thêm một bản cá nhân/ }).click();
+    await page.getByRole('dialog', { name: 'Thêm vào Lộ trình của tôi?' }).getByRole('button', { name: 'Xác nhận theo dõi' }).click();
     expect((await successfulCreate).status()).toBe(201);
     await page.waitForURL(url => /^\/my-roadmaps\/[0-9a-f-]{36}$/.test(url.pathname), { waitUntil: 'domcontentloaded' });
     const finalPlan = await readPlan(page, page.url().split('/').at(-1)!);

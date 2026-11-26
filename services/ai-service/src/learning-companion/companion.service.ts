@@ -2970,7 +2970,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           : this.config.enabled ? 'POLICY_NOT_APPROVED' : this.config.reason;
     const actionsEnabled = false;
     const imagesEnabled = false;
-    const backupConsentProfile = enabled ? await this.provider.getBackupConsentProfile?.() : undefined;
+    const backupConsentProfile = baseEnabled ? await this.provider.getBackupConsentProfile?.() : undefined;
     return companionCapabilitiesSchema.parse({
       enabled, mode: enabled ? 'READ_ONLY' : 'OFF', developmentPreview: enabled && this.config.mode === 'SCRIPTED',
       reason,

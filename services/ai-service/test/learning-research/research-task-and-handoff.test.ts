@@ -1009,8 +1009,8 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
       devSpy.mockRestore();
     }
 
-    // Without operational developmentSession (non-operational or missing session), operational OpenRouter binding stays unavailable
-    devSpy.mockReturnValueOnce({
+    // Non-operational developmentSession keeps backup unavailable while missing devSession allows Groq ZDR serving backup.
+    const nonOpSpy = vi.spyOn(developmentSessionMod, 'developmentSession').mockReturnValueOnce({
       startsAt: Date.now() - 60_000,
       expiresAt: Date.now() + 300_000,
       isStopped: () => false,
@@ -1018,8 +1018,14 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
       allows: () => true,
       definition: { id: 'non-operational-id' },
     } as any);
-    const nonOpView = await (svc as any).getCapabilities('user-1', onEnv);
-    expect(nonOpView.backup.available).toBe(false);
+    try {
+      const nonOpView = await (svc as any).getCapabilities('user-1', onEnv);
+      expect(nonOpView.backup.available).toBe(false);
+    } finally {
+      nonOpSpy.mockRestore();
+    }
+    const localGroqView = await (svc as any).getCapabilities('user-1', onEnv);
+    expect(localGroqView.backup.available).toBe(true);
 
     const ctrlRes = await (controller as any).getResearchCapabilities({ headers: { 'x-user-id': 'user-1' } });
     expect(ctrlRes.success).toBe(true);
@@ -1678,5 +1684,76 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
     expect(resHeaders['x-content-type-options']).toBe('nosniff');
     expect(resHeaders['content-disposition']).toContain(`nexedu-research-${taskId.slice(0, 8)}.pdf`);
     expect(sentBuffer?.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+  });
+
+  it('keeps initial V2 journal taskWorkflowEpoch aligned with workflowEpoch=1 even when writerGeneration > 1', async () => {
+    let capturedCreateData: any;
+    let capturedOutbox: any;
+    const prismaMock = {
+      $transaction: vi.fn(async (fn: any) => fn(prismaMock)),
+      $executeRaw: vi.fn(async () => 1),
+      researchTask: {
+        findUnique: vi.fn(async () => null),
+        findFirst: vi.fn(async () => null),
+        create: vi.fn(async ({ data }: any) => {
+          capturedCreateData = data;
+          return {
+            id: randomUUID(),
+            ...data,
+            reason: null,
+            result: null,
+            handoff: null,
+            acceptedAt: new Date(),
+            updatedAt: new Date(),
+          };
+        }),
+      },
+      aiRuntimeAuthority: {
+        findUnique: vi.fn(async () => ({ generation: 7, state: 'ACTIVE' })),
+      },
+      aiAgentJobOutbox: {
+        create: vi.fn(async ({ data }: any) => ({ id: randomUUID(), ...data })),
+        createMany: vi.fn(async ({ data }: any) => {
+          capturedOutbox = Array.isArray(data) ? data[0] : data;
+          return { count: 1 };
+        }),
+        findUnique: vi.fn(async () => capturedOutbox ?? { id: randomUUID(), job: {} }),
+      },
+    };
+    const prevV2 = process.env.NEXEDU_RESEARCH_V2_ENABLED;
+    const prevGraph = process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
+    const prevActors = process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
+    process.env.NEXEDU_RESEARCH_V2_ENABLED = 'true';
+    process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
+    process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = 'user-v2-epoch';
+    try {
+      const svc = new ResearchTaskService(prismaMock as never);
+      await svc.startResearch(
+        'user-v2-epoch',
+        {
+          requestId: randomUUID(),
+          goal: 'Verify PostgreSQL 16 indexing performance against official documentation.',
+          seeds: [],
+          language: 'en',
+          consent: {
+            accepted: true,
+            termsVersion: 'research-free-20261122-v1',
+            profileVersion: 'research-gemini-free-v1',
+          },
+        },
+        { traceId: 'trace-v2-epoch' },
+      );
+      expect(capturedCreateData.writerGeneration).toBe(7);
+      expect(capturedCreateData.workflowEpoch).toBe(1);
+      expect(capturedCreateData.usageJournal.engine).toBe('LANGGRAPH_V2');
+      expect(capturedCreateData.usageJournal.taskWorkflowEpoch).toBe(1);
+    } finally {
+      if (prevV2 === undefined) delete process.env.NEXEDU_RESEARCH_V2_ENABLED;
+      else process.env.NEXEDU_RESEARCH_V2_ENABLED = prevV2;
+      if (prevGraph === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
+      else process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = prevGraph;
+      if (prevActors === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
+      else process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = prevActors;
+    }
   });
 });

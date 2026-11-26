@@ -395,8 +395,17 @@ export class CareerIntelligenceService {
 
   private async providerConfig(traceId?: string): Promise<ProviderConfig> {
     let profile: AiCapabilityProfile | undefined;
-    try { profile = await this.ai.getCapabilityProfile('career-intelligence', traceId); }
-    catch { /* Capability lookup failures keep the existing native fallback available. */ }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        profile = await this.ai.getCapabilityProfile('career-intelligence', traceId);
+        break;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 120));
+        }
+        /* Capability lookup failures keep the existing native fallback available. */
+      }
+    }
     const model = profile?.model ?? '';
     return {
       enabled: process.env.CAREER_AI_ENABLED === 'true' && profile?.configured === true && profile.enabled && Boolean(model && profile.termsVersion),

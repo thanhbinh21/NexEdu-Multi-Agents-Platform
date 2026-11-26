@@ -51,6 +51,7 @@ test('removed canonical Item restores its historical Resource selection after sa
     await card.getByRole('button', { name: /^Bỏ .+ khỏi lộ trình$/ }).click();
     const removing = page.waitForResponse(response => response.url().endsWith(`${api}/${planId}`) && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Lưu thay đổi lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
     const removedAck = await removing;
     expect(removedAck.status()).toBe(200);
     expect((await removedAck.json()).data).not.toHaveProperty('privateData');
@@ -66,6 +67,7 @@ test('removed canonical Item restores its historical Resource selection after sa
     await page.keyboard.press('Escape');
     const restoring = page.waitForResponse(response => response.url().endsWith(`${api}/${planId}`) && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Lưu thay đổi lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
     const restoredAck = await restoring;
     expect(restoredAck.status()).toBe(200);
     expect((await restoredAck.json()).data).not.toHaveProperty('privateData');
@@ -212,6 +214,7 @@ test('composer reuses canonical Items and edits groups, relations and choices fr
   await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).focus();
   const saveResponse = page.waitForResponse(request => request.url().includes('/api/my-roadmaps/') && request.request().method() === 'PUT' && !request.url().endsWith('/progress'));
   await page.keyboard.press('Enter');
+  await page.getByRole('dialog', { name: 'Lưu thay đổi lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu' }).press('Enter');
   expect((await saveResponse).status()).toBe(200);
   await expect(page.getByRole('button', { name: 'Lưu thay đổi', exact: true })).toBeDisabled();
   const persisted = await savedPlan(page, planId);

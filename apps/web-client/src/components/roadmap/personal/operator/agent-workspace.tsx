@@ -77,9 +77,12 @@ function AgentWorkspaceForActor({
   const [privacyDialogOpen, setPrivacyDialogOpen] = useState(false);
   const [combinedConsentOpen, setCombinedConsentOpen] = useState(false);
   const [pendingConsentAction, setPendingConsentAction] = useState<'CHAT' | 'CREATE_ROADMAP' | null>(null);
+  const [consentProfileAtOpen, setConsentProfileAtOpen] = useState<string | null>(null);
   const [privacyExpanded, setPrivacyExpanded] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState('');
   const [operatorConsentChecked, setOperatorConsentChecked] = useState(false);
+  const [activeTurnCancelTarget, setActiveTurnCancelTarget] = useState<{ actorId: string; conversationId: string; turnId: string; revision: number } | null>(null);
+  const [activeTurnCancelChanged, setActiveTurnCancelChanged] = useState(false);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
@@ -160,6 +163,27 @@ function AgentWorkspaceForActor({
   );
 
   const activeWorkflowTask = operatorWorkflow.task;
+  const requestStopActiveTurn = () => {
+    const conversation = companion.conversation;
+    const turn = companion.activeTurn;
+    if (!actorId || !conversation || !turn || !companion.activeTurnPending) return;
+    setActiveTurnCancelChanged(false);
+    setActiveTurnCancelTarget({ actorId, conversationId: conversation.conversationId, turnId: turn.turnId, revision: conversation.revision });
+  };
+  const confirmStopActiveTurn = () => {
+    const target = activeTurnCancelTarget;
+    const conversation = companion.conversation;
+    const turn = companion.activeTurn;
+    if (!target || !actorId || target.actorId !== actorId || target.conversationId !== conversation?.conversationId
+      || target.turnId !== turn?.turnId || target.revision !== conversation?.revision || !companion.activeTurnPending) {
+      setActiveTurnCancelTarget(null);
+      setActiveTurnCancelChanged(true);
+      return;
+    }
+    setActiveTurnCancelTarget(null);
+    setActiveTurnCancelChanged(false);
+    void companion.stopActiveTurn();
+  };
   const workflowBusy = Boolean(
     activeWorkflowTask && ['QUEUED', 'RUNNING', 'APPLY_QUEUED', 'VERIFYING'].includes(activeWorkflowTask.status),
   );
@@ -206,6 +230,13 @@ function AgentWorkspaceForActor({
     composerRef.current?.focus();
   };
 
+  const consentProfile = JSON.stringify([
+    companion.capabilities?.termsVersion,
+    companion.capabilities?.profileVersion,
+    companion.capabilities?.backupConsentProfile?.termsVersion,
+    companion.capabilities?.backupConsentProfile?.profileVersion,
+  ]);
+
   const executeSubmit = async (consentFromSheet = false) => {
     if (workflowBusy || workflowUnknown) return;
     if (inWorkflowReply) {
@@ -226,6 +257,7 @@ function AgentWorkspaceForActor({
 
     if (!companion.consentAcceptedForConversation && !consentFromSheet) {
       setPendingConsentAction(effectiveCreate ? 'CREATE_ROADMAP' : 'CHAT');
+      setConsentProfileAtOpen(consentProfile);
       setCombinedConsentOpen(true);
       return;
     }
@@ -396,7 +428,7 @@ function AgentWorkspaceForActor({
                   <PanelLeft className="size-4" />
                 </Button>
               )}
-              <Agent1Avatar className="size-8 rounded-lg" />
+              <Agent1Avatar className="size-8" />
               <div className="min-w-0">
                 <h1 className="truncate text-sm font-semibold text-foreground">
                   {activeWorkflowTask?.proposal?.title || (companion.conversation?.turns.length ? 'Trợ lý học tập NexEdu' : 'Trợ lý học tập')}
@@ -622,7 +654,7 @@ function AgentWorkspaceForActor({
               companion.setFeedbackTask(null);
               companion.setDraft('');
             }}
-            onCancelActiveTurn={() => void companion.stopActiveTurn()}
+            onCancelActiveTurn={requestStopActiveTurn}
             onSubmit={() => {
               if (companion.actionPending) {
                 void companion.retryPendingRoadmapAction();
@@ -678,40 +710,40 @@ function AgentWorkspaceForActor({
         )}
       </div>
 
-      {/* Single-Sheet Combined Consent Dialog */}
-      <Dialog open={combinedConsentOpen} onOpenChange={setCombinedConsentOpen} aria-labelledby="unified-consent-title">
-        <DialogContent className="max-w-md">
-          <DialogTitle id="unified-consent-title" className="text-base font-semibold">
-            {pendingConsentAction === 'CREATE_ROADMAP'
-              ? 'Xác nhận sử dụng AI & Lập đề xuất My Roadmap'
-              : 'Bắt đầu trò chuyện với NexEdu AI'}
-          </DialogTitle>
-          <DialogDescription className="my-2 space-y-2 text-sm leading-relaxed text-muted-foreground">
-            <span className="block">
-              Nội dung câu hỏi và mục tiêu học tập được gửi qua trợ lý AI để tra cứu tài liệu NexEdu và gợi ý Skill công khai phù hợp.
-            </span>
-            {companion.capabilities?.backupConsentProfile && <span className="block">{companion.capabilities.backupConsentProfile.disclosure}</span>}
-            <span className="block">
-              Dữ liệu học tập riêng tư không tự động gửi ra ngoài. Mọi thay đổi trên My Roadmap đều phải qua bản xem trước và sự xác nhận riêng của bạn.
-            </span>
-          </DialogDescription>
-          <DialogFooter className="mt-3 gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setCombinedConsentOpen(false)}>
-              Để sau
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                setCombinedConsentOpen(false);
-                void executeSubmit(true);
-              }}
-            >
-              Đồng ý và tiếp tục
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        isOpen={combinedConsentOpen}
+        onClose={() => setCombinedConsentOpen(false)}
+        title={pendingConsentAction === 'CREATE_ROADMAP' ? 'Dùng AI để đề xuất lộ trình?' : 'Bắt đầu trò chuyện với NexEdu AI'}
+        message={companion.capabilities?.developmentPreview
+          ? 'NexEdu dùng câu hỏi và mục tiêu học tập để tìm nội dung và gợi ý kỹ năng.'
+          : 'Câu hỏi và mục tiêu học tập có thể được xử lý bởi dịch vụ AI bên ngoài để giải thích kiến thức hoặc gợi ý lộ trình.'}
+        cancelLabel="Không đồng ý"
+        confirmLabel="Đồng ý và tiếp tục"
+        confirmDisabled={consentProfileAtOpen !== consentProfile}
+        onConfirm={async () => {
+          if (consentProfileAtOpen !== consentProfile) return false;
+          await executeSubmit(true);
+        }}
+      >
+        <p className="text-sm text-muted-foreground">Chỉ gửi nội dung bạn có quyền chia sẻ. Bạn sẽ xem và xác nhận riêng trước khi lưu thay đổi vào lộ trình.</p>
+        {companion.capabilities?.backupConsentProfile && <details className="mt-2 text-sm">
+          <summary className="cursor-pointer font-medium text-primary">Điều khoản xử lý dữ liệu</summary>
+          <p className="mt-2 text-muted-foreground">{companion.capabilities.backupConsentProfile.disclosure}</p>
+        </details>}
+        {consentProfileAtOpen !== consentProfile && <p role="status" className="mt-2 text-sm text-muted-foreground">
+          Điều khoản đã thay đổi. Hãy đóng hộp thoại rồi mở lại để xem và xác nhận.
+        </p>}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        isOpen={!!activeTurnCancelTarget}
+        onClose={() => setActiveTurnCancelTarget(null)}
+        title="Dừng câu trả lời đang tạo?"
+        message="NexEdu sẽ gửi yêu cầu dừng cho câu trả lời đang hiển thị. Nếu cuộc trò chuyện hoặc lượt trả lời đã đổi, yêu cầu sẽ không được gửi."
+        confirmLabel="Dừng câu trả lời"
+        onConfirm={confirmStopActiveTurn}
+      />
+      {activeTurnCancelChanged && <p role="alert" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-950">Lượt trả lời đã thay đổi. Hãy kiểm tra trạng thái trước khi thử lại.</p>}
 
       {/* Secondary / Composed / Append Roadmap Preparation Dialog */}
       <Dialog

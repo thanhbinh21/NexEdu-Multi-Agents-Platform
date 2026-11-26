@@ -259,6 +259,7 @@ describe('Research Advisor WP-F3 & WP-F4', () => {
       capabilities: {
         ...SAMPLE_CAPABILITIES,
         primary: { ...SAMPLE_CAPABILITIES.primary, available: false },
+        backup: { available: false, profileVersion: null, termsVersion: null, disclosure: null },
       },
       params: {
         goal: 'Xây dựng API quản lý đơn hàng',
@@ -268,6 +269,24 @@ describe('Research Advisor WP-F3 & WP-F4', () => {
       },
     });
     expect(unavailableCaps.ok).toBe(false);
+
+    // Primary cooling down while backup/adaptive routing is eligible -> start succeeds!
+    const backupReadyCaps = buildStartResearchPayload({
+      requestId: '44444444-4444-4444-8444-444444444444',
+      capabilities: {
+        ...SAMPLE_CAPABILITIES,
+        primary: { ...SAMPLE_CAPABILITIES.primary, available: false },
+        availabilityState: 'READY',
+      },
+      params: {
+        goal: 'Xây dựng API quản lý đơn hàng',
+        seeds: [],
+        language: 'vi',
+        consentAccepted: true,
+        backupConsentAccepted: true,
+      },
+    });
+    expect(backupReadyCaps.ok).toBe(true);
 
     const withBackup = buildStartResearchPayload({
       requestId: '44444444-4444-4444-8444-444444444444',
@@ -386,5 +405,56 @@ describe('Research Advisor WP-F3 & WP-F4', () => {
     expect(html).not.toContain('Agent 2');
     expect(html).not.toContain('Agent 1');
     expect(html).not.toContain('Nghiên cứu sâu');
+  });
+
+  it('renders WAIT_CAPACITY state, progress counts, and keeps form eligible when backup route is ready despite primary cooldown', () => {
+    const waitingTask = makeSampleTask({
+      status: 'SYNTHESIZING',
+      phase: 'SYNTHESIZING',
+      executionState: 'WAIT_CAPACITY',
+      nextCheckAt: '2026-11-26T10:15:00.000Z',
+      progress: {
+        completedSteps: 3,
+        totalSteps: 5,
+        verifiedSources: 4,
+        verifiedSections: 2,
+      },
+      canCancel: true,
+      handoffStatus: 'PENDING',
+      result: null,
+    });
+    const html = renderToStaticMarkup(
+      <DeepResearchPanel
+        open
+        onClose={vi.fn()}
+        tasks={[waitingTask]}
+        activeTask={waitingTask}
+        displayedTask={waitingTask}
+        selectedTaskId={waitingTask.id}
+        onSelectTask={vi.fn()}
+        capabilities={{
+          ...SAMPLE_CAPABILITIES,
+          primary: { ...SAMPLE_CAPABILITIES.primary, available: false },
+          availabilityState: 'READY',
+        }}
+        capabilitiesLoading={false}
+        capabilitiesError={null}
+        onReloadCapabilities={vi.fn()}
+        submitting={false}
+        cancelling={false}
+        error={null}
+        onStart={vi.fn()}
+        onCancel={vi.fn()}
+        onAskFollowUp={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('Đang chờ để tiếp tục nghiên cứu');
+    expect(html).toContain('3/5 bước');
+    expect(html).toContain('4 nguồn');
+    expect(html).toContain('Dừng nghiên cứu');
+    expect(html).not.toContain('tạm thời chưa sẵn sàng');
+    expect(html).not.toContain('WAIT_CAPACITY');
+    expect(html).not.toContain('Groq');
   });
 });

@@ -17,6 +17,14 @@ describe('local PDF recovery', () => {
     expect(destroy).toHaveBeenCalledOnce();
   });
 
+  it('returns recovery instructions instead of exposing PDF worker errors', async () => {
+    const destroy = vi.fn(async () => undefined);
+    getDocument.mockReturnValue({ promise: Promise.reject(new Error('Worker /internal/private.pdf failed')), destroy });
+
+    await expect(extractPdfText(file(), new AbortController().signal)).rejects.toThrow('Không đọc được PDF. Hãy thử tệp khác hoặc dán nội dung.');
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
   it('aborts an active PDF worker without returning partial text', async () => {
     let rejectTask!: (error: Error) => void;
     const task = new Promise<never>((_resolve, reject) => { rejectTask = reject; });

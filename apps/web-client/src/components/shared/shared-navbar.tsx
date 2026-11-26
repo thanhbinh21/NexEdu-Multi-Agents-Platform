@@ -9,7 +9,6 @@ import {
   Award,
   ChevronDown,
   Clapperboard,
-  FileSearch,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -22,7 +21,7 @@ import {
   Headphones,
   Activity,
 } from 'lucide-react';
-import { Agent1Avatar, Agent2Avatar } from '@/components/ai/agent-identities';
+import { Agent1Avatar, Agent2Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { logoutAction } from '@/app/actions/auth';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -221,9 +220,7 @@ export function SharedNavbar() {
                       ) : item.kind === 'agent2' ? (
                         <Agent2Avatar className="mt-0.5 size-8" />
                       ) : (
-                        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-xs">
-                          <FileSearch className="size-4" aria-hidden="true" />
-                        </span>
+                        <CareerRoadmapAvatar className="mt-0.5 size-8" />
                       )}
                       <span className="min-w-0 flex-1">
                         <span className="block text-xs font-bold leading-snug">{item.label}</span>
@@ -360,13 +357,11 @@ export function SharedNavbar() {
                   )}
                 >
                   {item.kind === 'agent1' ? (
-                    <Agent1Avatar className="size-6 rounded-lg" />
+                    <Agent1Avatar className="size-6" />
                   ) : item.kind === 'agent2' ? (
-                    <Agent2Avatar className="size-6 rounded-lg" />
+                    <Agent2Avatar className="size-6" />
                   ) : (
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
-                      <FileSearch className="size-3.5" aria-hidden="true" />
-                    </span>
+                    <CareerRoadmapAvatar className="size-6" />
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="block text-xs font-bold">{item.label}</span>

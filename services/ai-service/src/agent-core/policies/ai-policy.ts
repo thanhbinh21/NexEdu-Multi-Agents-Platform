@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import { COMPANION_BOUNDS, companionGenerationInputSchema, companionReadDecisionInputV1Schema,
   type AgentRoutingCapability, type AgentRoutingDecisionV1,
   type AgentRoutingRequirementsV1, type AiCapability } from '@lms/types';
@@ -101,7 +102,7 @@ export type ProviderProfile = {
   capability: AiCapability;
   enabled: boolean;
   configured: boolean;
-  provider: 'gemini' | 'groq' | 'disabled';
+  provider: 'gemini' | 'groq' | 'vibi' | 'disabled';
   endpoint?: string;
   accountAlias?: string;
   backupModel?: GroqModel;
@@ -119,6 +120,7 @@ export type ProviderProfile = {
   maxInputTokens: number;
   maxOutputTokens: number;
   limits: GeminiModelLimits | null;
+  tokensPerDay?: number;
   routingGroup?: 'LIGHTWEIGHT' | 'ADVANCED';
   routingReason?: AgentRoutingDecisionV1['reason'];
   routingPolicyVersion?: string;
@@ -132,7 +134,8 @@ export type ProviderProfile = {
   agentRoutingEnabled?: boolean;
   freeTier?: boolean;
   pricing: { version: string; inputMicrosPerMillion: bigint; outputMicrosPerMillion: bigint; requestMicros: bigint;
-    actorDailyUsdMicros: bigint; projectDailyUsdMicros: bigint; globalDailyUsdMicros: bigint; textOutputMicrosPerMillion?: bigint };
+    actorDailyUsdMicros: bigint; projectDailyUsdMicros: bigint; globalDailyUsdMicros: bigint; textOutputMicrosPerMillion?: bigint;
+    cachedInputMicrosPerMillion?: bigint };
   disclosure: string;
 };
 
@@ -188,6 +191,66 @@ export const HYDROGEN_MODEL = 'gemini-4-hydrogen' as const;
 export const GROQ_MODEL = 'openai/gpt-oss-120b' as const;
 export type GroqModel = typeof GROQ_MODEL;
 export const GROQ_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions';
+export const VIBI_COMPLETIONS_URL = 'https://vibi.top/v1/chat/completions';
+export const VIBI_MODELS = ['deepseek-v4-flash', 'qwen3.8-flash'] as const;
+export type VibiModel = typeof VIBI_MODELS[number];
+
+const vibiModelConfig = z.object({
+  contextTokens: z.number().int().positive().max(2_000_000),
+  maxOutputTokens: z.number().int().positive().max(2_000_000),
+  inputMicrosPerMillion: z.number().int().positive().max(1_000_000_000),
+  outputMicrosPerMillion: z.number().int().positive().max(1_000_000_000),
+  cachedInputMicrosPerMillion: z.number().int().nonnegative().max(1_000_000_000).optional(),
+}).strict().refine(config => config.maxOutputTokens < config.contextTokens
+  && (config.cachedInputMicrosPerMillion ?? 0) <= config.inputMicrosPerMillion);
+
+const vibiProfileConfig = z.object({
+  accountAlias: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/u),
+  termsVersion: z.string().regex(/^[a-z0-9][a-z0-9._:-]{0,79}$/u),
+  rpm: z.number().int().positive().max(100_000),
+  tpm: z.number().int().positive().max(100_000_000),
+  rpd: z.number().int().positive().max(1_000_000),
+  tpd: z.number().int().positive().max(1_000_000_000),
+  models: z.object({
+    'deepseek-v4-flash': vibiModelConfig.optional(),
+    'qwen3.8-flash': vibiModelConfig.optional(),
+  }).strict(),
+}).strict();
+
+export function loadVibiQualificationProfile(base: ProviderProfile, model: VibiModel, caps: {
+  accountAlias: string; termsVersion: string; maxInputTokensPerCall: number; maxOutputTokensPerCall: number; maxUsdMicros: number;
+}, env: Env = process.env): ProviderProfile | undefined {
+  const key = env.VIBI_API_KEY?.trim();
+  if (env.NODE_ENV !== 'development' || env.AI_QUALIFICATION_MODE !== 'VIBI'
+    || env.AI_PROVIDER_DISPATCH_ENABLED === 'false' || !key || !base.maxOutputTokens || base.capability === 'draft-assistance'
+    || !VIBI_MODELS.includes(model)) return undefined;
+  let raw: unknown;
+  try { raw = JSON.parse(env.NEXEDU_VIBI_PROFILE_JSON ?? ''); } catch { return undefined; }
+  const parsed = vibiProfileConfig.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const { accountAlias, termsVersion, models, rpm, tpm, rpd, tpd } = parsed.data;
+  const config = models[model];
+  if (!config || accountAlias !== caps.accountAlias || termsVersion !== caps.termsVersion) return undefined;
+  const maxOutputTokens = Math.min(config.maxOutputTokens, caps.maxOutputTokensPerCall, base.maxOutputTokens);
+  const maxInputTokens = Math.min(config.contextTokens - maxOutputTokens, caps.maxInputTokensPerCall, base.maxInputTokens);
+  if (maxInputTokens <= 0 || maxOutputTokens <= 0) return undefined;
+  const fingerprint = createHash('sha256').update(key).digest('hex');
+  const routeVersion = createHash('sha256').update(JSON.stringify([parsed.data, model, fingerprint])).digest('hex');
+  const dailyUsdMicros = BigInt(caps.maxUsdMicros);
+  return {
+    ...base, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, accountAlias, projectId: accountAlias, model,
+    apiKey: key, configured: true, enabled: true, routeVersion, freeTier: false,
+    profileVersion: 'vibi-qualification-v1', termsVersion, eligibilityState: 'QUALIFICATION_ONLY',
+    limits: { rpm, tpm, rpd }, tokensPerDay: tpd, maxInputTokens, maxOutputTokens,
+    routingGroup: undefined, quotaBucketId: undefined, thinkingLevel: undefined, backupModel: undefined,
+    pricing: { version: 'vibi-credit-v1', requestMicros: 0n,
+      inputMicrosPerMillion: BigInt(config.inputMicrosPerMillion), outputMicrosPerMillion: BigInt(config.outputMicrosPerMillion),
+      ...(config.cachedInputMicrosPerMillion === undefined ? {}
+        : { cachedInputMicrosPerMillion: BigInt(config.cachedInputMicrosPerMillion) }),
+      actorDailyUsdMicros: dailyUsdMicros, projectDailyUsdMicros: dailyUsdMicros, globalDailyUsdMicros: dailyUsdMicros },
+    disclosure: 'Dữ liệu tổng hợp hoặc công khai đã duyệt được gửi qua VNAI Pro để kiểm thử.',
+  };
+}
 
 export function hydrogenRoutingEnabled(env: Env = process.env): boolean {
   return env.NODE_ENV === 'development' && env.NEXEDU_AI_HYDROGEN_ROUTING === 'true';
@@ -603,6 +666,10 @@ export function isResearchGraphEnabled(actorId?: string, env: NodeJS.ProcessEnv 
     return Boolean(actorId && scopedActors.includes(actorId));
   }
   return true;
+}
+
+export function isResearchV2Enabled(actorId?: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return isResearchGraphEnabled(actorId, env) && env.NEXEDU_RESEARCH_V2_ENABLED === 'true';
 }
 
 export function isResearchBackupEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
