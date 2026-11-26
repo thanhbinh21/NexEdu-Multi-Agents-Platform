@@ -8,6 +8,7 @@ import type { KnowledgeLearningPathDto, KnowledgeLearningPathExpansion, Knowledg
 import { mergeKnowledgeUnitIds } from '@lms/types';
 import { expandKnowledgeLearningPath, getKnowledgeLearningPath, getKnowledgePathReviewHistory, updateKnowledgeLearningPath } from '@/app/actions/knowledge/knowledge-learning';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
 import { StatusMessage } from '@/components/ui/status-message';
@@ -30,6 +31,7 @@ export function KnowledgePathDetailWorkspace({ initialPath, activeUnitId }: { in
   const [expansion, setExpansion] = useState<KnowledgeLearningPathExpansion | null>(null);
   const [activitySnapshot, setActivitySnapshot] = useState<ActivitySnapshot>({ key: '', loading: true, error: null, attempts: [] });
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [saveConfirmationOpen, setSaveConfirmationOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const itemsById = new Map(path.items.map(item => [item.nodeId, item]));
   const availableUnits = path.availableUnits ?? [];
@@ -100,11 +102,23 @@ export function KnowledgePathDetailWorkspace({ initialPath, activeUnitId }: { in
   }
   function save() {
     if (!title.trim() || orderedIds.length === 0) { setMessage({ type: 'error', text: 'Lộ trình cần tên và ít nhất một Unit.' }); return; }
+    setSaveConfirmationOpen(true);
+  }
+  function confirmSave() {
+    setSaveConfirmationOpen(false);
     const resumeUnitNodeId = orderedIds.includes(selectedUnitId) ? selectedUnitId : orderedIds[0]!;
     setMessage(null);
     startTransition(async () => {
       const result = await updateKnowledgeLearningPath(path.id, { expectedRevision: path.revision, title: title.trim(), ...(!path.entryNodeId ? { technology: technology.trim() || null, includeOptional } : {}), orderedUnitIds: orderedIds, resumeUnitNodeId });
-      if (!result.success || !result.data) { setMessage({ type: 'error', text: result.message }); return; }
+      if (!result.success || !result.data) {
+        const text = result.code === 401 ? 'Phiên đăng nhập đã hết hạn. Đăng nhập lại rồi thử tiếp.'
+          : result.code === 403 ? 'Bạn không có quyền chỉnh sửa lộ trình này.'
+            : result.code === 404 ? 'Không tìm thấy lộ trình. Tải lại để kiểm tra trạng thái.'
+              : result.code === 409 ? 'Lộ trình đã thay đổi ở nơi khác. Tải revision mới nhất rồi rà soát trước khi lưu lại.'
+                : 'Chưa lưu được lộ trình. Các thay đổi trên màn hình vẫn được giữ; hãy thử lại.';
+        setMessage({ type: 'error', text });
+        return;
+      }
       setPath(result.data); setTitle(result.data.title); setTechnology(result.data.technology ?? ''); setIncludeOptional(result.data.includeOptional); setSelectedChoices(result.data.selectedChoices); setOrderedIds(result.data.items.map(item => item.nodeId)); setSelectedUnitId(result.data.resumeUnitNodeId ?? result.data.items[0]?.nodeId ?? ''); setExpansion(null);
       setMessage({ type: 'success', text: 'Đã lưu lộ trình. Nội dung và lịch sử ôn tập theo revision đã lưu.' });
     });
@@ -198,5 +212,13 @@ export function KnowledgePathDetailWorkspace({ initialPath, activeUnitId }: { in
         </div>
       </> : <div className="rounded-lg border border-dashed p-8 text-sm text-muted-foreground">Lộ trình chưa có Unit.</div>}
     </section></div>
+    <ConfirmDialog
+      isOpen={saveConfirmationOpen}
+      onClose={() => setSaveConfirmationOpen(false)}
+      onConfirm={confirmSave}
+      title="Xác nhận lưu lộ trình?"
+      message="Lưu sẽ tạo revision mới cho nội dung lộ trình. Lịch sử học tập hiện có vẫn được giữ nguyên."
+      confirmLabel="Lưu thay đổi"
+    />
   </div>;
 }

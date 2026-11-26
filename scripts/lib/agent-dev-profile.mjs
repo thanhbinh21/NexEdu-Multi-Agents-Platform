@@ -135,7 +135,6 @@ export function deriveAgentProfileEnvironment(profile, baseEnv = process.env) {
     next.AI_PROVIDER_DISPATCH_ENABLED = 'false';
     next.NEXEDU_OPERATOR_ALLOW_APPLY = 'false';
     next.NEXEDU_INFERENCE_FALLBACK_ENABLED = 'false';
-    next.NEXEDU_OPENROUTER_QUALIFIED = 'false';
     delete next.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON;
     delete next.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON;
     delete next.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON;
@@ -152,10 +151,8 @@ export function deriveAgentProfileEnvironment(profile, baseEnv = process.env) {
   }
   next.AI_PROVIDER_DISPATCH_ENABLED = 'true';
   next.NEXEDU_OPERATOR_ALLOW_APPLY = allowApply ? 'true' : 'false';
-  const openRouterQualified = baseEnv.NEXEDU_OPENROUTER_QUALIFIED === 'true' && profile.openRouterFallbackAllowed === true;
-  if (!profile.operational && !openRouterQualified) {
+  if (!profile.operational) {
     next.NEXEDU_INFERENCE_FALLBACK_ENABLED = 'false';
-    next.NEXEDU_OPENROUTER_QUALIFIED = 'false';
   }
 
   const sessionPayload = {

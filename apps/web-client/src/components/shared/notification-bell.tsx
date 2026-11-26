@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useId, useLayoutEffect, useCallback, useRef } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import { Bell, Check } from 'lucide-react';
 import Link from 'next/link';
@@ -30,6 +30,7 @@ export function NotificationBell() {
 }
 
 function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: string }) {
+  const titleId = useId();
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [busyOwnerId, setBusyOwnerId] = useState<string | null>(null);
@@ -213,9 +214,9 @@ function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: 
         </Button>
       </PopoverTrigger>
 
-      <PopoverContent className="w-[min(92vw,24rem)] rounded-2xl border-slate-200 p-0 shadow-xl" align="end" sideOffset={8}>
+      <PopoverContent role="dialog" aria-labelledby={titleId} className="w-[min(92vw,24rem)] rounded-2xl border-slate-200 p-0 shadow-xl" align="end" sideOffset={8}>
         <div className="flex items-center justify-between rounded-t-2xl border-b border-slate-100 bg-slate-50/50 px-4 py-3">
-          <h4 className="text-sm font-bold text-slate-800">Thông báo</h4>
+          <h4 id={titleId} className="text-sm font-bold text-slate-800">Thông báo</h4>
           {ownerUnreadCount > 0 && (
             <Button
               variant="ghost"
@@ -239,22 +240,23 @@ function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: 
             </div>
           ) : null}
           {initialLoading ? (
-            <div className="flex flex-col gap-2 p-4">
+            <div role="status" className="flex flex-col gap-2 p-4">
+              <span className="sr-only">Đang tải thông báo</span>
               {[1, 2, 3, 4].map((i) => (
                 <div key={i} className="flex flex-col gap-2 rounded-md border p-4">
                   <div className="flex items-center justify-between">
-                    <div className="h-4 w-32 animate-pulse rounded bg-muted"></div>
-                    <div className="h-4 w-4 animate-pulse rounded-full bg-muted"></div>
+                    <div className="h-4 w-32 motion-safe:animate-pulse rounded bg-muted"></div>
+                    <div className="h-4 w-4 motion-safe:animate-pulse rounded-full bg-muted"></div>
                   </div>
-                  <div className="h-3 w-full animate-pulse rounded bg-muted/60"></div>
-                  <div className="h-3 w-4/5 animate-pulse rounded bg-muted/60"></div>
+                  <div className="h-3 w-full motion-safe:animate-pulse rounded bg-muted/60"></div>
+                  <div className="h-3 w-4/5 motion-safe:animate-pulse rounded bg-muted/60"></div>
                 </div>
               ))}
             </div>
           ) : error && !hasStaleNotifications ? (
             <div className="p-4">
               <div className="workspace-state min-h-28 flex-col gap-3">
-                <p>{error}</p>
+                <p role="alert">{error}</p>
                 <Button
                   size="sm"
                   variant="outline"
@@ -268,7 +270,7 @@ function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: 
               </div>
             </div>
           ) : ownerNotifications.length === 0 ? (
-            <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">
+            <div role="status" className="flex h-32 items-center justify-center text-sm text-muted-foreground">
               Không có thông báo nào.
             </div>
           ) : (

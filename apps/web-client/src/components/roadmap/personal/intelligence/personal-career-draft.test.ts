@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSkillSelection, PersonalRoadmapCreateInput } from '@lms/types';
+import { careerReviewedDemand } from '@lms/types';
 import * as careerDraft from './personal-career-draft';
 import { appendBoundedCareerSourceText, buildCareerAnalysisCommand, buildCareerCompositionPreview, buildCareerCreateComposition, buildSkillSupportCommand, careerMatchState, careerProviderConsent, careerRecommendationSelection, careerUnmetSkills, hasCareerRequirementLabel, parseCareerCreateRecovery, selectedCareerSkills, serializeCareerCreateRecovery, updateCareerMappingOverride, unsupportedCareerSkillLabels } from './personal-career-draft';
 import type { PersonalPendingCommand } from '../editor/personal-draft-state';
@@ -23,6 +24,24 @@ const pendingCommand = (): PersonalPendingCommand => ({
 });
 
 describe('career create composition', () => {
+  it('checks the exact owner projection at the committed revision and keeps a later edit readable', async () => {
+    const projection = { planNote: '', groups: [], placements: [], relations: [], branches: [], choiceSets: [], privateItems: [] };
+    const approved = { sourceFingerprint: 'a'.repeat(64), draftFingerprint: '876c5aad52808251de5fab2730628eb6a579544ad4d6d4de6898cc256b48349b' };
+    const readback = { revision: 1, title: 'Reviewed', document: projection, progress: { notes: {} } };
+    expect(await careerDraft.careerReadbackMatches('actor', approved, 1, readback)).toBe(true);
+    expect(await careerDraft.careerReadbackMatches('actor', approved, 1, { ...readback, title: 'Unexpected title' })).toBe(false);
+    expect(await careerDraft.careerReadbackMatches('actor', approved, 1, { ...readback, revision: 2, title: 'Later edit' })).toBe(true);
+    expect(await careerDraft.careerReadbackMatches('actor', approved, 1, { ...readback, progress: { notes: { 'private.note': 'Different' } } })).toBe(false);
+  });
+  it('uses confirmed JD gaps for ranking while keeping contextual CV claims separate', () => {
+    const selection = careerReviewedDemand([
+      requirement('cv-node', 'NodeJS', { sourceKind: 'CV' }),
+      requirement('jd-node', 'Node.js', { sourceKind: 'JD', priority: 'MUST' }),
+      requirement('jd-kafka', 'Apache Kafka', { sourceKind: 'JD', priority: 'MUST' }),
+      requirement('jd-sql', 'SQL', { sourceKind: 'JD', evidenceState: 'NOT_REQUIRED' }),
+    ], ['CV', 'JD']);
+    expect(selection).toEqual([expect.objectContaining({ id: 'jd-kafka', label: 'Kafka', priority: 'MUST' })]);
+  });
   it('applies priority and intent to selected Items while retaining unsupported and partial goals truthfully', () => {
     const requirements = [
       requirement('review', 'Docker', { sourceKind: 'CV', priority: 'MUST', intent: 'REVIEW' }),
@@ -195,19 +214,32 @@ describe('career workflow request contracts', () => {
     expect(careerDraft.acceptedCareerReviewSources({ ...edited, consent: true })).toEqual([{ kind: 'JD', text: 'Edited job text' }]);
   });
 
-  it('binds Gemini consent to the model, terms, rights, and reviewed redacted source', () => {
+  it('requires a new AI review when the model or data terms change', () => {
+    const profile = { id: 'gemini' as const, model: 'primary', consentTermsVersion: 'v1' };
+    const accepted = careerDraft.careerConsentProfileKey(profile);
+    expect(careerDraft.careerConsentProfileKey({ ...profile })).toBe(accepted);
+    expect(careerDraft.careerConsentProfileKey({ ...profile, id: 'groq' })).not.toBe(accepted);
+    expect(careerDraft.careerConsentProfileKey({ ...profile, model: 'alternate' })).not.toBe(accepted);
+    expect(careerDraft.careerConsentProfileKey({ ...profile, consentTermsVersion: 'v2' })).not.toBe(accepted);
+  });
+
+  it('binds provider consent to the model, terms, rights, and reviewed redacted source', () => {
     const provider: CareerCapabilities['provider'] = {
-      id: 'gemini', name: 'Google Gemini Free', model: 'gemini-3.5-flash-lite', configured: true, consentTermsAvailable: true,
-      consentTermsVersion: 'terms-v3', consentDisclosure: 'Reviewed text is sent to Google Gemini Free.',
+      id: 'gemini', name: 'NexEdu AI', model: 'hydrogen-primary', configured: true, consentTermsAvailable: true,
+      consentTermsVersion: 'terms-v3', consentDisclosure: 'Reviewed text is sent to the approved NexEdu AI route.',
     };
-    expect(careerProviderConsent(provider, true, true)).toEqual({ accepted: true, provider: 'gemini', model: 'gemini-3.5-flash-lite',
+    expect(careerProviderConsent(provider, true, true)).toEqual({ accepted: true, provider: 'gemini', model: 'hydrogen-primary',
       termsVersion: 'terms-v3', reviewedRedacted: true, dataRightsConfirmed: true });
+
+    expect(careerProviderConsent({ ...provider, id: 'groq', model: 'openai/gpt-oss-20b', consentTermsVersion: 'groq-zdr-v1' }, true, true))
+      .toEqual({ accepted: true, provider: 'groq', model: 'openai/gpt-oss-20b',
+        termsVersion: 'groq-zdr-v1', reviewedRedacted: true, dataRightsConfirmed: true });
   });
 
   it('includes an idempotent command ID with the Career analysis request payload', () => {
     const provider: CareerCapabilities['provider'] = {
-      id: 'gemini', name: 'Google Gemini Free', model: 'gemini-3.5-flash-lite', configured: true,
-      consentTermsAvailable: true, consentTermsVersion: 'terms-v3', consentDisclosure: 'Reviewed text is sent to Google Gemini Free.',
+      id: 'gemini', name: 'NexEdu AI', model: 'hydrogen-primary', configured: true,
+      consentTermsAvailable: true, consentTermsVersion: 'terms-v3', consentDisclosure: 'Reviewed text is sent to the approved NexEdu AI route.',
     };
     const sources = [{ kind: 'JD' as const, text: 'Required SQL.' }];
 

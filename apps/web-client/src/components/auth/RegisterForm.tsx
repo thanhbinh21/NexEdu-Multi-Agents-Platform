@@ -227,7 +227,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
         {oauthMessage && <StatusMessage type="error" message={oauthMessage} />}
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-2.5" aria-busy={isLoading}>
+          <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="space-y-2.5" aria-busy={isLoading}>
             <FormField
               control={form.control}
               name="name"

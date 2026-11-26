@@ -137,12 +137,13 @@ export default function CertificatesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Nội dung Creator"
         title="Chứng chỉ của tôi"
-        description="Chứng chỉ Course theo chính sách hoàn thành; chứng chỉ Lộ trình Creator được cấp khi hoàn tất toàn bộ Content đã ghim trong revision đã mở khóa."
+        description="Chứng chỉ được cấp khi bạn hoàn tất đủ điều kiện của khóa học hoặc lộ trình Creator đã mở khóa."
         variant="workspace"
         actions={
           <Button asChild variant="outline" className="min-h-11 rounded-xl bg-white/70 font-semibold">
-            <Link href="/dashboard/creator-paths">Xem lộ trình Creator của tôi</Link>
+            <Link href="/dashboard/creator-paths">Xem Nội dung Creator của tôi</Link>
           </Button>
         }
       />
@@ -177,8 +178,8 @@ export default function CertificatesPage() {
         <EmptyState
           icon={Trophy}
           title="Chưa có chứng chỉ"
-          description="Chứng chỉ Course và Lộ trình Creator sẽ xuất hiện sau khi Learning xác nhận đủ điều kiện hoàn thành."
-          actionLabel="Khám phá Lộ trình Creator"
+          description="Chứng chỉ sẽ xuất hiện sau khi bạn hoàn thành khóa học hoặc lộ trình Creator đủ điều kiện."
+          actionLabel="Khám phá Nội dung Creator"
           actionHref="/creator-paths"
         />
       ) : (

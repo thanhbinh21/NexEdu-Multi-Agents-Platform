@@ -1,4 +1,5 @@
 import type { CareerPriority } from './career-intelligence.js';
+import type { PersonalRoadmapDocument } from './personal-roadmap.js';
 import { careerSkillRegistryNamesForLabel } from './career-intelligence.js';
 import type { Roadmap, RoadmapDataset, RoadmapImportance, RoadmapItem, RoadmapPlacement, RoadmapResource } from './roadmap.js';
 
@@ -28,6 +29,7 @@ export interface CareerSkillOutcome {
   label: string;
   priority: CareerPriority;
   status: CareerSkillSupport;
+  scopeCoverage?: 'FULL' | 'PARTIAL' | 'UNSUPPORTED';
   roadmapId?: string;
   itemIds: string[];
   reason: string;
@@ -151,6 +153,16 @@ function stableJsonValue(value: unknown): unknown {
 
 function stableJson(value: unknown): string {
   return JSON.stringify(stableJsonValue(value));
+}
+
+async function careerJsonFingerprint(value: unknown): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(stableJson(value)));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function careerNativeDraftFingerprint(actor: string, sourceFingerprint: string, title: string,
+  document: PersonalRoadmapDocument, notes: Record<string, string>): Promise<string> {
+  return careerJsonFingerprint({ actor, sourceFingerprint, title, document, notes });
 }
 
 function publicResourcesForItem(dataset: RoadmapDataset, itemId: string): { mappings: unknown[]; resources: RoadmapResource[] } {
@@ -333,8 +345,7 @@ export async function buildCareerSkillComposition(dataset: RoadmapDataset, selec
     unresolved: outcomes.filter(({ status }) => status === 'UNSUPPORTED' || status === 'AMBIGUOUS')
       .map(({ skillId, status }) => ({ skillId, status })),
   };
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(stableJson(catalogProjection)));
-  const fingerprint = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
+  const fingerprint = await careerJsonFingerprint(catalogProjection);
 
   return {
     fingerprint,

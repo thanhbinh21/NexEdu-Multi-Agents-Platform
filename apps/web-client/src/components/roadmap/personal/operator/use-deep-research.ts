@@ -15,6 +15,7 @@ import {
   type StartResearchInputV1,
 } from '@lms/types';
 import { newPersonalCommandId } from '../personal-client';
+import { emitResearchTaskUpdate } from '@/components/research/research-background-bus';
 
 const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
 
@@ -70,6 +71,17 @@ export function sanitizeConstraints(constraints?: ProjectConstraintsV1): Project
   return Object.keys(cleaned).length > 0 ? cleaned : undefined;
 }
 
+export function isResearchStartEligible(capabilities: ResearchCapabilityViewV1 | null): boolean {
+  if (!capabilities) return false;
+  if (capabilities.availabilityState === 'BLOCKED' || capabilities.availabilityState === 'CHECK_FAILED') {
+    return false;
+  }
+  if (capabilities.availabilityState === 'READY' || capabilities.availabilityState === 'WAIT_CAPACITY') {
+    return true;
+  }
+  return Boolean(capabilities.primary.available || capabilities.backup?.available);
+}
+
 export function buildStartResearchPayload({
   requestId,
   capabilities,
@@ -79,7 +91,7 @@ export function buildStartResearchPayload({
   capabilities: ResearchCapabilityViewV1 | null;
   params: StartDeepResearchParams;
 }): { ok: true; payload: StartResearchInputV1 } | { ok: false; error: string } {
-  if (!capabilities || !capabilities.primary.available) {
+  if (!capabilities || !isResearchStartEligible(capabilities)) {
     return {
       ok: false,
       error: 'Tính năng nghiên cứu công nghệ hiện chưa sẵn sàng hoặc chưa tải được cấu hình cho phép. Vui lòng thử lại.',
@@ -98,11 +110,15 @@ export function buildStartResearchPayload({
     .filter(Boolean)
     .slice(0, RESEARCH_BOUNDS.maxSeeds);
 
+  const groqRoute = capabilities.routes?.find((route) => route.provider === 'groq'
+    && route.profileVersion !== capabilities.primary.profileVersion);
+  const backupTermsVersion = capabilities.backup.termsVersion ?? groqRoute?.termsVersion ?? null;
+  const backupProfileVersion = capabilities.backup.profileVersion ?? groqRoute?.profileVersion ?? null;
   const includeBackupConsent =
     params.backupConsentAccepted === true &&
-    capabilities.backup.available === true &&
-    Boolean(capabilities.backup.profileVersion) &&
-    Boolean(capabilities.backup.termsVersion);
+    Boolean(capabilities.backup.available || groqRoute) &&
+    Boolean(backupProfileVersion) &&
+    Boolean(backupTermsVersion);
 
   const candidate: StartResearchInputV1 = {
     requestId,
@@ -117,11 +133,11 @@ export function buildStartResearchPayload({
       profileVersion: capabilities.primary.profileVersion,
       accepted: true,
     },
-    ...(includeBackupConsent && capabilities.backup.termsVersion && capabilities.backup.profileVersion
+    ...(includeBackupConsent && backupTermsVersion && backupProfileVersion
       ? {
           backupConsent: {
-            termsVersion: capabilities.backup.termsVersion,
-            profileVersion: capabilities.backup.profileVersion,
+            termsVersion: backupTermsVersion,
+            profileVersion: backupProfileVersion,
             accepted: true,
           },
         }
@@ -141,19 +157,26 @@ export function buildStartResearchPayload({
 
 export function useDeepResearch({
   enabled = true,
+  mode = 'conversation',
   conversationId,
+  actorId = null,
+  initialTaskId = null,
   ensureConversation,
   onTerminalOrJoined,
 }: {
   enabled?: boolean;
+  mode?: 'conversation' | 'standalone';
   conversationId: string | null;
-  ensureConversation: () => Promise<string | null>;
+  actorId?: string | null;
+  initialTaskId?: string | null;
+  ensureConversation?: () => Promise<string | null>;
   onTerminalOrJoined?: () => void | Promise<unknown>;
 }) {
+  const isStandalone = mode === 'standalone';
   const [rawTasks, setRawTasks] = useState<ResearchViewV1[]>([]);
-  const [selectedState, setSelectedState] = useState<{ conversationId: string | null; taskId: string | null }>({
-    conversationId: null,
-    taskId: null,
+  const [selectedState, setSelectedState] = useState<{ scopeKey: string; taskId: string | null }>({
+    scopeKey: isStandalone ? '__standalone__' : (conversationId ?? ''),
+    taskId: initialTaskId,
   });
   const [capabilities, setCapabilities] = useState<ResearchCapabilityViewV1 | null>(null);
   const [capabilitiesLoading, setCapabilitiesLoading] = useState(true);
@@ -172,14 +195,15 @@ export function useDeepResearch({
     onTerminalOrJoinedRef.current = onTerminalOrJoined;
   }, [onTerminalOrJoined]);
 
-  const tasks = conversationId ? rawTasks : [];
+  const scopeKey = isStandalone ? '__standalone__' : (conversationId ?? '');
+  const tasks = isStandalone || conversationId ? rawTasks : [];
   const selectedTaskId =
-    selectedState.conversationId === conversationId ? selectedState.taskId : null;
+    selectedState.scopeKey === scopeKey ? selectedState.taskId : null;
   const setSelectedTaskId = useCallback(
     (taskId: string | null) => {
-      setSelectedState({ conversationId, taskId });
+      setSelectedState({ scopeKey, taskId });
     },
-    [conversationId],
+    [scopeKey],
   );
 
   const clearPoll = useCallback(() => {
@@ -224,7 +248,7 @@ export function useDeepResearch({
     } finally {
       setCapabilitiesLoading(false);
     }
-  }, []);
+  }, [enabled]);
 
   const loadCapabilities = useCallback(async () => {
     setCapabilitiesLoading(true);
@@ -240,19 +264,35 @@ export function useDeepResearch({
       return;
     }
     let cancelled = false;
-    void Promise.resolve().then(() => {
+    const refreshCapabilities = () => {
       if (!cancelled) void fetchCapabilitiesData();
-    });
+    };
+    void Promise.resolve().then(refreshCapabilities);
+    if (typeof window === 'undefined') {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshCapabilities();
+    };
+    window.addEventListener('focus', refreshCapabilities);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', refreshCapabilities);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [enabled, fetchCapabilitiesData]);
 
-  const fetchList = useCallback(async (convId: string) => {
+  const fetchList = useCallback(async (convId: string | null) => {
+    if (!enabled) return;
+    if (!isStandalone && !convId) return;
     try {
-      const res = await fetch(`/api/learning-companion/conversations/${encodeURIComponent(convId)}/research`, {
-        cache: 'no-store',
-      });
+      const listUrl = isStandalone
+        ? '/api/learning-research/tasks'
+        : `/api/learning-companion/conversations/${encodeURIComponent(convId!)}/research`;
+      const res = await fetch(listUrl, { cache: 'no-store' });
       const json = await res.json();
       if (!res.ok || !json?.success) {
         setError(typeof json?.message === 'string' ? json.message : 'Không thể tải danh sách nghiên cứu công nghệ.');
@@ -268,28 +308,32 @@ export function useDeepResearch({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [enabled, isStandalone]);
 
   const refreshList = useCallback(async () => {
-    if (!conversationId) return;
+    if (!enabled) return;
+    if (!isStandalone && !conversationId) return;
     setLoading(true);
     await fetchList(conversationId);
-  }, [conversationId, fetchList]);
+  }, [conversationId, enabled, fetchList, isStandalone]);
 
   useEffect(() => {
     clearPoll();
-    if (!conversationId) {
+    if (!enabled || (!isStandalone && !conversationId)) {
       return;
     }
     let cancelled = false;
     void Promise.resolve().then(() => {
-      if (!cancelled) void fetchList(conversationId);
+      if (!cancelled) {
+        setLoading(true);
+        void fetchList(conversationId);
+      }
     });
     return () => {
       cancelled = true;
       clearPoll();
     };
-  }, [clearPoll, conversationId, fetchList]);
+  }, [clearPoll, conversationId, enabled, fetchList, isStandalone]);
 
   const activeTask = tasks.find((t) => !TERMINAL_STATUSES.has(t.status)) ?? null;
   const activeTaskId = activeTask?.id ?? null;
@@ -299,6 +343,7 @@ export function useDeepResearch({
     (selectedTaskId ? tasks.find((t) => t.id === selectedTaskId) ?? latestTask : latestTask);
 
   const awaitingHandoffTaskId =
+    !isStandalone &&
     conversationId &&
     latestTask &&
     TERMINAL_STATUSES.has(latestTask.status) &&
@@ -311,7 +356,7 @@ export function useDeepResearch({
   useEffect(() => {
     clearPoll();
     const watchTaskId = activeTaskId ?? awaitingHandoffTaskId;
-    if (!conversationId || !watchTaskId) {
+    if (!enabled || (!isStandalone && !conversationId) || !watchTaskId) {
       pollDelayRef.current = 2_000;
       return;
     }
@@ -322,10 +367,10 @@ export function useDeepResearch({
       pollTimerRef.current = setTimeout(async () => {
         if (cancelled) return;
         try {
-          const res = await fetch(
-            `/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/research/${encodeURIComponent(watchTaskId)}`,
-            { cache: 'no-store' },
-          );
+          const detailUrl = isStandalone
+            ? `/api/learning-research/tasks/${encodeURIComponent(watchTaskId)}`
+            : `/api/learning-companion/conversations/${encodeURIComponent(conversationId!)}/research/${encodeURIComponent(watchTaskId)}`;
+          const res = await fetch(detailUrl, { cache: 'no-store' });
           const json = await res.json();
           const parsed = json?.success ? researchViewV1Schema.safeParse(json.data) : null;
           if (parsed?.success && !cancelled) {
@@ -347,29 +392,31 @@ export function useDeepResearch({
                 }
                 if (!cancelled) {
                   setRawTasks((prev) => [updated, ...prev.filter((item) => item.id !== updated.id)]);
+                  emitResearchTaskUpdate({ taskId: updated.id, status: updated.status, actorId });
                 }
                 return;
               }
             } else {
               setRawTasks((prev) => [updated, ...prev.filter((item) => item.id !== updated.id)]);
+              emitResearchTaskUpdate({ taskId: updated.id, status: updated.status, actorId });
             }
           }
         } catch {
           // Keep polling with backoff on transient network hiccups.
         }
-        if (!cancelled) {
-          pollDelayRef.current = Math.min(5_000, Math.round(pollDelayRef.current * 1.5));
-          schedule();
-        }
-      }, pollDelayRef.current);
-    };
+          if (!cancelled) {
+            pollDelayRef.current = Math.min(5_000, Math.round(pollDelayRef.current * 1.5));
+            schedule();
+          }
+        }, pollDelayRef.current);
+      };
 
     schedule();
     return () => {
       cancelled = true;
       clearPoll();
     };
-  }, [activeTaskId, awaitingHandoffTaskId, clearPoll, conversationId]);
+  }, [activeTaskId, actorId, awaitingHandoffTaskId, clearPoll, conversationId, enabled, isStandalone]);
 
   const startResearch = useCallback(
     async (params: StartDeepResearchParams): Promise<ResearchViewV1 | null> => {
@@ -387,13 +434,17 @@ export function useDeepResearch({
       setSubmitting(true);
       setError(null);
       try {
-        const convId = (conversationId && conversationId.trim()) || (await ensureConversation());
-        if (!convId) {
-          setError('Không thể tạo hội thoại để bắt đầu nghiên cứu công nghệ.');
-          return null;
+        let startUrl = '/api/learning-research/tasks';
+        if (!isStandalone) {
+          const convId = (conversationId && conversationId.trim()) || (await ensureConversation?.());
+          if (!convId) {
+            setError('Không thể tạo hội thoại để bắt đầu nghiên cứu công nghệ.');
+            return null;
+          }
+          startUrl = `/api/learning-companion/conversations/${encodeURIComponent(convId)}/research`;
         }
 
-        const res = await fetch(`/api/learning-companion/conversations/${encodeURIComponent(convId)}/research`, {
+        const res = await fetch(startUrl, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(built.payload),
@@ -408,6 +459,7 @@ export function useDeepResearch({
           setRawTasks((prev) => [parsed.data, ...prev.filter((t) => t.id !== parsed.data.id)]);
           setSelectedTaskId(parsed.data.id);
           pollDelayRef.current = 2_000;
+          emitResearchTaskUpdate({ taskId: parsed.data.id, status: parsed.data.status, actorId });
           return parsed.data;
         }
         return null;
@@ -418,17 +470,21 @@ export function useDeepResearch({
         setSubmitting(false);
       }
     },
-    [capabilities, conversationId, ensureConversation, setSelectedTaskId],
+    [actorId, capabilities, conversationId, ensureConversation, isStandalone, setSelectedTaskId],
   );
 
   const cancelResearch = useCallback(
     async (task: ResearchViewV1) => {
-      if (!conversationId || !task.canCancel) return;
+      if (!task.canCancel) return;
+      if (!isStandalone && !conversationId) return;
       setCancelling(true);
       setError(null);
       try {
+        const cancelUrl = isStandalone
+          ? `/api/learning-research/tasks/${encodeURIComponent(task.id)}/cancel`
+          : `/api/learning-companion/conversations/${encodeURIComponent(conversationId!)}/research/${encodeURIComponent(task.id)}/cancel`;
         const res = await fetch(
-          `/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/research/${encodeURIComponent(task.id)}/cancel`,
+          cancelUrl,
           {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -443,6 +499,7 @@ export function useDeepResearch({
         const parsed = researchViewV1Schema.safeParse(json.data);
         if (parsed.success) {
           setRawTasks((prev) => [parsed.data, ...prev.filter((t) => t.id !== parsed.data.id)]);
+          emitResearchTaskUpdate({ taskId: parsed.data.id, status: parsed.data.status, actorId });
         }
       } catch {
         setError('Không thể dừng tác vụ nghiên cứu công nghệ. Vui lòng tải lại trang.');
@@ -450,20 +507,21 @@ export function useDeepResearch({
         setCancelling(false);
       }
     },
-    [conversationId],
+    [actorId, conversationId, isStandalone],
   );
 
   const downloadPdf = useCallback(
     async (task: ResearchViewV1) => {
       const convId = task.conversationId ?? conversationId;
-      if (!convId || !task.result) return;
+      if (!task.result) return;
+      if (!isStandalone && !convId) return;
       setDownloadingPdf(true);
       setError(null);
       try {
-        const res = await fetch(
-          `/api/learning-companion/conversations/${encodeURIComponent(convId)}/research/${encodeURIComponent(task.id)}/report.pdf`,
-          { cache: 'no-store' },
-        );
+        const pdfUrl = isStandalone || !convId
+          ? `/api/learning-research/tasks/${encodeURIComponent(task.id)}/report.pdf`
+          : `/api/learning-companion/conversations/${encodeURIComponent(convId)}/research/${encodeURIComponent(task.id)}/report.pdf`;
+        const res = await fetch(pdfUrl, { cache: 'no-store' });
         if (!res.ok) {
           const json = await res.json().catch(() => null);
           setError(
@@ -496,7 +554,7 @@ export function useDeepResearch({
         setDownloadingPdf(false);
       }
     },
-    [conversationId],
+    [conversationId, isStandalone],
   );
 
   return {

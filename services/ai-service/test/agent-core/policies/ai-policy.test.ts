@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AI_POLICY, loadAiPolicy, resolveAgentRouting } from '../../../src/agent-core/policies/ai-policy.js';
+import { AI_POLICY, GROQ_MODEL, isResearchV2Enabled, loadAiPolicy, loadGroqProfile, loadVibiQualificationProfile, resolveAgentRouting } from '../../../src/agent-core/policies/ai-policy.js';
 import { AiProviderRegistry, sanitizeCapabilityProfile } from '../../../src/infrastructure/llm/provider-registry.js';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -16,6 +16,112 @@ function configuredEnv() {
 }
 
 describe('AI-owned provider policy', () => {
+  it('defaults to Research V2 only for allowlisted Development actors and honors stop switches', () => {
+    const env = { NODE_ENV: 'development', NEXEDU_RESEARCH_GRAPH_ACTORS: 'qualified-actor' };
+    expect(isResearchV2Enabled('qualified-actor', env)).toBe(true);
+    expect(isResearchV2Enabled('different-actor', env)).toBe(false);
+    expect(isResearchV2Enabled('qualified-actor', { ...env, NODE_ENV: 'production' })).toBe(false);
+    expect(isResearchV2Enabled('qualified-actor', { ...env, NEXEDU_RESEARCH_V2_ENABLED: 'false' })).toBe(false);
+    expect(isResearchV2Enabled('qualified-actor', { ...env, NEXEDU_RESEARCH_GRAPH_ENABLED: 'false' })).toBe(false);
+  });
+
+  it('cuts over Development with no dependency on enabled Gemini projects', () => {
+    const env = { ...configuredEnv(), NEXEDU_GEMINI_ENABLED: 'false',
+      GROQ_API_KEY: 'fixture-only', NEXEDU_GROQ_ACCOUNT_ALIAS: 'nexedu-test-groq',
+      NEXEDU_GROQ_ZDR_VERIFIED: 'true', NEXEDU_GROQ_FREE_TIER_VERIFIED: 'true',
+      NEXEDU_GROQ_QUALIFIED_MODEL: GROQ_MODEL, NEXEDU_GROQ_RESEARCH_QUALIFIED: 'true',
+      VIBI_API_KEY: 'fixture-only', VIBI_MODEL: 'deepseek-v4-flash',
+    };
+    const policy = loadAiPolicy(env, true);
+    expect(policy.profiles.filter(profile => profile.enabled).map(profile => [profile.capability, profile.provider]))
+      .toEqual([
+        ['creator-metadata', 'groq'], ['creator-metadata-titles', 'groq'],
+        ['operator-decision', 'groq'], ['research-text', 'vibi'],
+      ]);
+    expect(policy.operator.provider).toMatchObject({ id: 'groq', model: GROQ_MODEL, termsVersion: 'groq-zdr-general-v1' });
+    expect(policy.capabilityCandidates['research-text'][0]).toMatchObject({ limits: null, freeTier: false });
+    const ineligible = loadAiPolicy({ ...env, VIBI_MODEL: 'qwen3.8-flash' }, true);
+    expect(ineligible.capabilityCandidates['research-text'].some(profile => profile.provider === 'vibi')).toBe(false);
+    expect(loadAiPolicy({ ...env, VIBI_BASE_URL: 'https://example.com/v1' }, true)
+      .capabilityCandidates['research-text'].some(profile => profile.provider === 'vibi')).toBe(false);
+    expect(loadAiPolicy({ ...env, AI_PROVIDER_DISPATCH_ENABLED: 'false' }, true).profiles.every(profile => !profile.enabled)).toBe(true);
+    expect(loadAiPolicy({ ...env, NEXEDU_GEMINI_ENABLED: 'true' }, true).capabilityCandidates['creator-metadata'][0]?.provider).toBe('gemini');
+  });
+  it('binds Vibi to qualification and requires account-specific token prices and limits', () => {
+    const env = { ...configuredEnv(), VIBI_API_KEY: 'fixture-only', AI_QUALIFICATION_MODE: 'VIBI',
+      NEXEDU_VIBI_PROFILE_JSON: JSON.stringify({
+        accountAlias: 'vibi-dev', termsVersion: 'vibi-synthetic-v1',
+        rpm: 10, tpm: 20000, rpd: 100, tpd: 200000,
+        models: { 'deepseek-v4-flash': { contextTokens: 32000, maxOutputTokens: 4096,
+          inputMicrosPerMillion: 300000, outputMicrosPerMillion: 1200000 } },
+      }),
+    };
+    const base = loadAiPolicy(env, true).capabilityCandidates['creator-metadata'][0]!;
+    const caps = { accountAlias: 'vibi-dev', termsVersion: 'vibi-synthetic-v1',
+      maxInputTokensPerCall: 4000, maxOutputTokensPerCall: 2000, maxUsdMicros: 10000 };
+    expect(base.provider).toBe('gemini');
+    expect(loadVibiQualificationProfile(base, 'deepseek-v4-flash', caps, env)).toMatchObject({
+      provider: 'vibi', eligibilityState: 'QUALIFICATION_ONLY', freeTier: false, maxInputTokens: 4000,
+      maxOutputTokens: Math.min(base.maxOutputTokens, 2000), limits: { rpm: 10, tpm: 20000, rpd: 100 },
+      pricing: { inputMicrosPerMillion: 300000n, outputMicrosPerMillion: 1200000n },
+    });
+    expect(loadVibiQualificationProfile(base, 'qwen3.8-flash', caps, env)).toBeUndefined();
+    expect(loadVibiQualificationProfile(base, 'deepseek-v4-flash', { ...caps, accountAlias: 'another' }, env)).toBeUndefined();
+    expect(loadVibiQualificationProfile(base, 'deepseek-v4-flash', caps, { ...env, VIBI_API_KEY: '' })).toBeUndefined();
+    expect(loadVibiQualificationProfile(base, 'deepseek-v4-flash', caps, { ...env, AI_QUALIFICATION_MODE: undefined })).toBeUndefined();
+    expect(loadVibiQualificationProfile(base, 'deepseek-v4-flash', caps, { ...env, AI_PROVIDER_DISPATCH_ENABLED: 'false' })).toBeUndefined();
+  });
+
+  it('uses Hydrogen only in manifest order and preserves explicitly verified project capacity', () => {
+    const projects = [
+      { projectId: 'nexedu-project-z', apiKeyEnv: 'GEMINI_API_KEY', enabled: true, verified: true, authorized: true, freeTier: true,
+        modelLimits: { 'gemini-4-hydrogen': { rpm: 8, tpm: 300_000, rpd: 24 } } },
+      { projectId: 'nexedu-project-a', apiKeyEnv: 'GEMINI_API_KEY_2', enabled: true, verified: true, authorized: true, freeTier: true,
+        modelLimits: { 'gemini-4-hydrogen': { rpm: 5, tpm: 250_000, rpd: 20 } } },
+    ];
+    const env = { ...configuredEnv(), NEXEDU_AI_HYDROGEN_ROUTING: 'true', CAREER_AI_ENABLED: 'true',
+      NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify(projects), GEMINI_API_KEY_2: 'fixture-only-second-key' };
+    const stats = loadAiPolicy(env, true);
+    for (const [capability, candidates] of Object.entries(stats.capabilityCandidates)) {
+      if (capability === 'draft-assistance') continue;
+      expect(candidates.map(({ projectId, model }) => [projectId, model])).toEqual([
+        ['nexedu-project-z', 'gemini-4-hydrogen'], ['nexedu-project-a', 'gemini-4-hydrogen'],
+      ]);
+      expect(candidates[0]?.limits).toEqual({ rpm: 8, tpm: 300_000, rpd: 24 });
+      expect(candidates[0]?.pricing).toMatchObject({ requestMicros: 0n, inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n });
+    }
+    expect(loadAiPolicy(env, false).capabilityCandidates['career-intelligence'][0]).toMatchObject({ configured: true, enabled: false });
+  });
+
+  it('keeps Groq qualification isolated from serving and binds new export consent to the verified key', () => {
+    const env = { ...configuredEnv(), NEXEDU_AI_HYDROGEN_ROUTING: 'true',
+      GROQ_API_KEY: 'groq-test-key', NEXEDU_GROQ_ACCOUNT_ALIAS: 'nexedu-test-groq', NEXEDU_GROQ_FREE_TIER_VERIFIED: 'true',
+      NEXEDU_GROQ_QUALIFIED_MODEL: GROQ_MODEL,
+      NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify([{ projectId: 'nexedu-test', apiKeyEnv: 'GEMINI_API_KEY',
+        enabled: true, verified: true, authorized: true, freeTier: true, modelLimits: { 'gemini-4-hydrogen': { rpm: 5, tpm: 250_000, rpd: 20 } },
+      }]),
+    };
+    const base = loadAiPolicy(env, true).capabilityCandidates['creator-metadata'][0]!;
+    expect(base.backupModel).toBeUndefined();
+    expect(loadGroqProfile(base, GROQ_MODEL, true, 'QUALIFICATION_ONLY', env)).toMatchObject({
+      model: GROQ_MODEL, eligibilityState: 'QUALIFICATION_ONLY', maxInputTokens: 2_000,
+    });
+    expect(loadGroqProfile(base, GROQ_MODEL, true, 'SERVING', env)).toBeUndefined();
+    const verified = { ...env, NEXEDU_GROQ_ZDR_VERIFIED: 'true' };
+    const current = loadAiPolicy(verified, true).capabilityCandidates['creator-metadata'][0]!;
+    expect(current).toMatchObject({ backupModel: GROQ_MODEL, provider: 'gemini' });
+    expect(current.termsVersion).not.toBe(base.termsVersion);
+    const rotated = loadAiPolicy({ ...verified, GROQ_API_KEY: 'rotated-test-key' }, true).capabilityCandidates['creator-metadata'][0]!;
+    expect(rotated.termsVersion).not.toBe(current.termsVersion);
+    expect(loadGroqProfile(base, 'unapproved/model', true, 'QUALIFICATION_ONLY', env)).toBeUndefined();
+    const research = loadAiPolicy(verified, true).capabilityCandidates['research-text'][0]!;
+    expect(loadGroqProfile(research, GROQ_MODEL, true, 'SERVING', verified)).toBeUndefined();
+    expect(loadGroqProfile(research, GROQ_MODEL, true, 'QUALIFICATION_ONLY', verified)).toBeDefined();
+    expect(loadGroqProfile(research, GROQ_MODEL, true, 'SERVING', {
+      ...verified, NEXEDU_GROQ_RESEARCH_QUALIFIED: 'true',
+    })).toBeDefined();
+  });
+
   it('reports the legacy profile reason in controlled routing diagnostics when routing v1 is off', () => {
     const env = { ...configuredEnv(), NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED: 'false' };
     const registry = new AiProviderRegistry();
@@ -52,10 +158,12 @@ describe('AI-owned provider policy', () => {
       .toEqual([
         { projectId: 'nexedu-project-a', model: 'gemini-3.5-flash-lite', termsVersion: 'gemini-terms-v1' },
         { projectId: 'nexedu-project-b', model: 'gemini-3.5-flash-lite', termsVersion: 'gemini-terms-v1' },
+        { projectId: 'nexedu-project-a', model: 'gemini-4-hydrogen', termsVersion: 'gemini-terms-v1' },
+        { projectId: 'nexedu-project-b', model: 'gemini-4-hydrogen', termsVersion: 'gemini-terms-v1' },
       ]);
     expect(new Set(operatorCandidates.map(profile => profile.profileVersion)).size).toBe(1);
     expect(registry.getCapabilityCandidates('companion-text', true).map(profile => profile.projectId))
-      .toEqual(['nexedu-project-a', 'nexedu-project-b']);
+      .toEqual(['nexedu-project-a', 'nexedu-project-b', 'nexedu-project-a', 'nexedu-project-b']);
     expect(new Set(registry.getCapabilityCandidates('companion-text', true).map(profile => profile.profileVersion)).size).toBe(1);
     const policy = loadAiPolicy({
       NODE_ENV: 'development', CACHE_REDIS_URL: 'redis://127.0.0.1:6379',
@@ -206,12 +314,16 @@ describe('AI-owned provider policy', () => {
     expect(new Set(advanced.map(profile => profile.profileVersion)).size).toBe(1);
 
     const strategyCandidates = new AiProviderRegistry().getCapabilityCandidates('companion-text', true);
-    expect(new Set(strategyCandidates.map(profile => profile.model))).toEqual(new Set(Object.keys(AI_POLICY.geminiModelLimits)));
+    expect(new Set(strategyCandidates.map(profile => profile.model))).toEqual(new Set([
+      ...AI_POLICY.agentRouting.groups.LIGHTWEIGHT.models, ...AI_POLICY.agentRouting.groups.ADVANCED.models,
+    ]));
     expect(strategyCandidates).toHaveLength(8);
     expect(new Set(strategyCandidates.map(profile => profile.profileVersion)).size).toBe(1);
     expect(strategyCandidates.every(profile => profile.enabled)).toBe(true);
     const operatorStrategyCandidates = new AiProviderRegistry().getCapabilityCandidates('operator-decision', true);
-    expect(new Set(operatorStrategyCandidates.map(profile => profile.model))).toEqual(new Set(Object.keys(AI_POLICY.geminiModelLimits)));
+    expect(new Set(operatorStrategyCandidates.map(profile => profile.model))).toEqual(new Set([
+      ...AI_POLICY.agentRouting.groups.LIGHTWEIGHT.models, ...AI_POLICY.agentRouting.groups.ADVANCED.models,
+    ]));
     expect(operatorStrategyCandidates).toHaveLength(8);
     expect(new Set(operatorStrategyCandidates.map(profile => profile.profileVersion)).size).toBe(1);
 

@@ -541,6 +541,7 @@ export function CourseReviewPanel({
                   <button
                     key={value}
                     type="button"
+                    aria-label={`Đánh giá ${value} sao`}
                     onClick={() => setRating(value)}
                     className="p-1"
                   >
@@ -568,7 +569,7 @@ export function CourseReviewPanel({
                 <span className="text-xs text-muted-foreground">{comment.length}/1000</span>
                 <Button onClick={handleSubmit} disabled={submitting}>
                   {submitting && <Loader2 className="mr-2 size-4 animate-spin" />}
-                  Luu đánh giá
+                  Lưu đánh giá
                 </Button>
               </div>
               {errorStr && <p className="text-xs text-red-500 font-semibold">{errorStr}</p>}
@@ -579,7 +580,7 @@ export function CourseReviewPanel({
           <div className="space-y-3">
             {loading ? (
               <div className="rounded-2xl border border-white/70 bg-white/75 p-5 text-sm text-muted-foreground">
-                Dang tai danh gia...
+                Đang tải đánh giá...
               </div>
             ) : reviews.length === 0 ? (
               <div className="rounded-2xl border border-white/70 bg-white/75 p-5 text-sm text-muted-foreground">

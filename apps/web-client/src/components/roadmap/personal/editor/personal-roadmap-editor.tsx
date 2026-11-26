@@ -8,7 +8,7 @@ import type { PersonalItemRef, PersonalPlacement, PersonalProgressView, Personal
 import { personalPlacementId, personalRoadmapWarnings, validatePersonalRoadmapDocument } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { ConfirmDialog, Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { PageHeader } from '@/components/ui/page-header';
 import { usePersonalActorId, usePersonalDraft } from './personal-draft-provider';
@@ -77,6 +77,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
   const [choiceIntent, setChoiceIntent] = useState<{ choiceSetId: string; candidateId: string | null; ready: boolean } | null>(null);
   const [pendingArchive, setPendingArchive] = useState<{ commandId: string; expectedRevision: number } | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState<'save' | 'archive' | 'discard' | 'retry' | null>(null);
   const dirty = personalSnapshotDirty(draft.state);
   const document = draft.state.draft?.document ?? null;
   const itemById = useMemo(() => new Map(dataset?.items.map((item) => [item.id, item]) ?? []), [dataset]);
@@ -91,7 +92,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
       personalApi<PersonalProgressView>(`/api/my-roadmaps/${encodeURIComponent(planId)}/progress`, undefined, actorId),
     ]);
     if (!activeRef.current || actorRef.current !== actorId || requestScope.current.actorId !== actorId || requestScope.current.planId !== planId || requestScope.current.generation !== generation || sequence !== readSequence.current) return;
-    if (!result.success || !result.data) { setLoadError(result.message); setLoading(false); return; }
+    if (!result.success || !result.data) { setLoadError('Hãy kiểm tra quyền truy cập hoặc thử tải lại.'); setLoading(false); return; }
     if (!progressResult.success || !progressResult.data) { setLoadError(progressResult.message); setLoading(false); return; }
     recordRestoredSelections(result.data);
     setView(result.data); setProgress(progressResult.data); loadDraft(result.data); setLoadError(''); setLoading(false);
@@ -190,7 +191,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
     setRemovedNotice(null);
     setRestoredResourceSelectionCount(0);
     const validation = validatePersonalRoadmapDocument(state.draft.document);
-    if (validation.errors.length) { draft.setMessage(validation.errors.map((error) => error.reason).join(' · ')); return; }
+    if (validation.errors.length) { draft.setMessage('Một số mục hoặc liên kết trong bản nháp chưa hợp lệ. Hãy kiểm tra trước khi lưu.'); return; }
     const commandId = newPersonalCommandId();
     const newCanonicalPlacements = new Set(state.draft.document.placements.filter((item) => item.ref.kind === 'CANONICAL' && !state.base!.document.placements.some((saved) => saved.id === item.id)).map((item) => item.id));
     const validOriginRequests = originRequests.filter((item) => newCanonicalPlacements.has(item.placementId));
@@ -229,15 +230,15 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
     }
     if (result.code === 409) {
       resourceSelectionSubmission.current = null;
-      draft.reject(command.commandId, result.message);
+      draft.reject(command.commandId, 'Chưa lưu được lộ trình. Bản nháp vẫn được giữ để bạn kiểm tra.');
       const sequence = ++readSequence.current;
       const latest = await personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(planId)}`, undefined, actorId);
       if (!activeRef.current || actorRef.current !== actorId || requestScope.current.actorId !== actorId || requestScope.current.planId !== planId || requestScope.current.generation !== generation || sequence !== readSequence.current) return;
       if (latest.success && latest.data) { draft.receiveRemote(latest.data); setView(latest.data); }
       return;
     }
-    if (result.code >= 400 && result.code < 500) { resourceSelectionSubmission.current = null; draft.reject(command.commandId, result.message); }
-    else draft.setMessage(`${result.message} Giữ nguyên bản nháp và thử lại đúng yêu cầu.`);
+    if (result.code >= 400 && result.code < 500) { resourceSelectionSubmission.current = null; draft.reject(command.commandId, 'Chưa lưu được lộ trình. Bản nháp vẫn được giữ để bạn kiểm tra.'); }
+    else draft.setMessage('Chưa xác nhận được lần lưu. Hãy thử lại yêu cầu đang chờ.');
   }
 
   async function reloadChoiceIntent() {
@@ -251,17 +252,17 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
     ]);
     if (!activeRef.current || actorRef.current !== actorId || requestScope.current.actorId !== actorId || requestScope.current.planId !== planId || requestScope.current.generation !== generation || sequence !== readSequence.current) return;
     if (!latestView.success || !latestView.data || !latestProgress.success || !latestProgress.data) {
-      draft.setMessage('ChÆ°a táº£i Ä‘Æ°á»£c tráº¡ng thÃ¡i má»›i. Ã Ä‘á»‹nh chá»n nhÃ¡nh váº«n Ä‘Æ°á»£c giá»¯; thá»­ táº£i láº¡i.');
+      draft.setMessage('Chưa tải được trạng thái mới. Ý định chọn nhánh vẫn được giữ; thử tải lại.');
       return;
     }
     const stillAvailable = latestView.data.document.choiceSets.some((choice) => choice.id === intent.choiceSetId && (intent.candidateId === null || choice.candidates.some((candidate) => candidate.id === intent.candidateId)));
     setView(latestView.data); draft.load(latestView.data); setProgress(latestProgress.data);
     if (stillAvailable) {
       setChoiceIntent({ ...intent, ready: true });
-      draft.setMessage('PhiÃ£n báº£n má»›i Ä‘Ã£ táº£i. Kiá»ƒm tra tráº¡ng thÃ¡i rá»“i Ã¡p dá»¥ng lá»±a chá»n Ä‘ang giá»¯.');
+      draft.setMessage('Phiên bản mới đã tải. Kiểm tra trạng thái rồi áp dụng lựa chọn đang giữ.');
     } else {
       setChoiceIntent(null);
-      draft.setMessage('Lá»±a chá»n nÃ y Ä‘Ã£ Ä‘á»•i hoáº·c bá»‹ bá» á»Ÿ nÆ¡i khÃ¡c. Kiá»ƒm tra cáº¥u trÃºc má»›i trÆ°á»›c khi chá»n láº¡i.');
+      draft.setMessage('Lựa chọn này đã đổi hoặc bị bỏ ở nơi khác. Kiểm tra cấu trúc mới trước khi chọn lại.');
     }
   }
 
@@ -283,8 +284,8 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
       setPendingArchive(null);
       draft.setMessage('Lộ trình đã đổi ở nơi khác. Đang tải phiên bản mới nhất trước khi tiếp tục.');
       await refresh();
-    } else if (result.code >= 400 && result.code < 500) { setPendingArchive(null); draft.setMessage(result.message); }
-    else draft.setMessage(`${result.message} Yêu cầu lưu trữ vẫn được giữ để thử lại đúng lần gửi.`);
+    } else if (result.code >= 400 && result.code < 500) { setPendingArchive(null); draft.setMessage('Chưa lưu trữ được lộ trình. Hãy kiểm tra rồi thử lại.'); }
+    else draft.setMessage('Chưa xác nhận được lần lưu trữ. Hãy thử lại yêu cầu đang chờ.');
   }
 
   async function saveChoice(choiceSetId: string, candidateId: string | null) {
@@ -301,7 +302,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
         setPendingChoice(null);
         setChoiceIntent({ choiceSetId, candidateId, ready: false });
       } else if (result.code >= 400 && result.code < 500) { setPendingChoice(null); setChoiceIntent(null); }
-      draft.setMessage(result.message);
+      draft.setMessage('Chưa lưu được lựa chọn. Hãy kiểm tra tiến độ rồi thử lại.');
       if (result.code === 409) {
         const sequence = ++readSequence.current;
         const [latestView, latestProgress] = await Promise.all([
@@ -334,14 +335,13 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
   const warnings = personalRoadmapWarnings(document, progress ?? view.progress, view.resolutions, view.currentPrerequisites).filter(warning => warning.reason !== 'UNRESOLVED_REQUIRED_CHOICE');
   const orderedGroups = orderedRoadmapGroups(document.groups);
   return <PublicPageShell mainClassName="flex flex-col gap-4 py-5 md:py-6">
-    <PageHeader variant="workspace" className="py-1 md:py-2" title={view.title} description="Học theo bản đồ của bạn. Chọn một mục để đọc, hoặc tùy chỉnh lộ trình khi cần." actions={<div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở chế độ học</Link></Button>{view.status !== 'ARCHIVED' && <Button type="button" variant="outline" onClick={() => void archive()} disabled={dirty || archiveBusy}><Archive aria-hidden="true" />{pendingArchive ? archiveBusy ? 'Đang thử lại…' : 'Thử lại lưu trữ' : 'Lưu trữ'}</Button>}<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps"><ArrowLeft aria-hidden="true" />Lộ trình của tôi</Link></Button></div>} />
+    <PageHeader variant="workspace" className="py-1 md:py-2" title={view.title} description="Học theo bản đồ của bạn. Chọn một mục để đọc, hoặc tùy chỉnh lộ trình khi cần." actions={<div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở chế độ học</Link></Button>{view.status !== 'ARCHIVED' && <Button type="button" variant="outline" onClick={() => setConfirmation('archive')} disabled={dirty || archiveBusy}><Archive aria-hidden="true" />{archiveBusy ? 'Đang lưu trữ…' : pendingArchive ? 'Thử lại lưu trữ' : 'Lưu trữ'}</Button>}<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps"><ArrowLeft aria-hidden="true" />Lộ trình của tôi</Link></Button></div>} />
     {view.status === 'ARCHIVED' && <p role="status" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-900">Lộ trình đã lưu trữ và chỉ xem được.</p>}
     <PersonalContinue view={{ ...view, progress: progress ?? view.progress }} onCustomize={() => setEditMode(true)} />
     {document.planNote && <details className="rounded-xl border border-border bg-card/70 p-3"><summary className="cursor-pointer rounded-lg py-1 text-sm font-medium">Ghi chú lộ trình</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{document.planNote}</p></details>}
-    <PersonalRecovery state={draft.state} onRetry={() => void executeCommand()} onReapply={reapply} onDismiss={discard} />
-    {draft.state.message && !draft.state.remote && !draft.state.pending && <p role="status" className="text-sm text-muted-foreground">{draft.state.message}</p>}
+    <PersonalRecovery state={draft.state} onRetry={() => setConfirmation('retry')} onReapply={reapply} onDismiss={() => setConfirmation('discard')} />
     {restoredResourceSelectionCount > 0 && <p role="status" className="text-sm text-muted-foreground">Đã khôi phục {restoredResourceSelectionCount} lựa chọn tài nguyên đã lưu cho mục vừa thêm lại.</p>}
-    {pendingArchive && <p role="status" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">Kết quả lưu trữ chưa xác nhận. Nội dung đang bị khóa; chọn “Thử lại lưu trữ” để gửi đúng yêu cầu cũ.</p>}
+    {pendingArchive && !archiveBusy && <p role="status" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">Kết quả lưu trữ chưa xác nhận. Nội dung đang bị khóa; chọn “Thử lại lưu trữ” để gửi đúng yêu cầu cũ.</p>}
     <div role="group" aria-label="Cách xem lộ trình" className="flex flex-wrap gap-2">
       <Button type="button" variant={structureView === 'sections' ? 'default' : 'outline'} aria-pressed={structureView === 'sections'} onClick={() => setStructureView('sections')}>Theo phần</Button>
       <Button type="button" variant={structureView === 'graph' ? 'default' : 'outline'} aria-pressed={structureView === 'graph'} onClick={() => setStructureView('graph')}>Sơ đồ</Button>
@@ -355,9 +355,9 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
         </div>
         <div className="flex flex-wrap gap-2">
           {orderedGroups.length > 0 && <Button type="button" variant="outline" onClick={() => setPickerTarget({ groupId: orderedGroups[0].id })}><Plus aria-hidden="true" />Thêm mục học chuẩn</Button>}
-          <Button type="button" onClick={() => void save()} disabled={!dirty}><Save aria-hidden="true" />Lưu thay đổi</Button>
+          <Button type="button" onClick={() => setConfirmation('save')} disabled={!dirty}><Save aria-hidden="true" />Lưu thay đổi</Button>
           <Button type="button" variant="outline" onClick={undo} disabled={!draft.state.undo.length}><Undo2 aria-hidden="true" />Hoàn tác</Button>
-          <Button type="button" variant="ghost" onClick={discard} disabled={!dirty}>Bỏ thay đổi</Button>
+          <Button type="button" variant="ghost" onClick={() => setConfirmation('discard')} disabled={!dirty}>Bỏ thay đổi</Button>
         </div>
       </div>
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-muted/40 p-3">
@@ -382,7 +382,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
         </Button>
       </div>
     )}
-    <section aria-label="Lựa chọn nhánh" className="space-y-3">{document.choiceSets.map((choice) => <div key={choice.id} className="space-y-2 rounded-xl border border-border p-3">{editMode ? <label className="grid gap-1 text-sm font-semibold">Tên lựa chọn<Input value={choice.title} disabled={view.status === 'ARCHIVED' || !!pendingChoice || !!choiceIntent} onChange={(event) => changeDocument((current) => ({ ...current, choiceSets: current.choiceSets.map((item) => item.id === choice.id ? { ...item, title: event.target.value } : item) }))} /></label> : <h2 className="font-semibold">{choice.title}</h2>}<label className="grid gap-1 text-sm" htmlFor={`selected-choice-${choice.id}`}>Chọn nhánh<Select id={`selected-choice-${choice.id}`} className="min-h-11 rounded-lg border border-border bg-background px-2" value={pendingChoice?.choiceSetId === choice.id ? pendingChoice.candidateId ?? '' : choiceIntent?.choiceSetId === choice.id ? choiceIntent.candidateId ?? '' : progress?.selectedChoices[choice.id] ?? ''} disabled={dirty || view.status === 'ARCHIVED' || !!pendingChoice || !!choiceIntent} onChange={(event) => void saveChoice(choice.id, event.target.value || null)}><option value="">Chưa chọn</option>{choice.candidates.map((candidate) => { const branch = candidate.kind === 'BRANCH' ? document.branches.find((item) => item.id === candidate.branchId) : undefined; const placement = candidate.kind === 'ITEM' ? document.placements.find((item) => item.id === candidate.placementId) : undefined; return <option key={candidate.id} value={candidate.id}>{branch?.title ?? placement?.context ?? candidate.id}</option>; })}</Select></label>{pendingChoice?.choiceSetId === choice.id && <div className="flex flex-wrap items-center gap-2"><Button type="button" size="sm" variant="outline" onClick={() => void saveChoice(choice.id, pendingChoice.candidateId)}>Thử lại đúng lựa chọn</Button><span role="status" className="text-xs text-muted-foreground">Yêu cầu trước chưa được xác nhận; lựa chọn đang giữ nguyên để thử lại.</span></div>}{choiceIntent?.choiceSetId === choice.id && !choiceIntent.ready && <div className="flex flex-wrap items-center gap-2"><Button type="button" size="sm" variant="outline" onClick={() => void reloadChoiceIntent()}>Tải tiến độ lựa chọn mới nhất</Button><span role="status" className="text-xs text-muted-foreground">Ý định lựa chọn đang được giữ. Tải trạng thái mới nhất trước khi gửi lại.</span></div>}{choiceIntent?.choiceSetId === choice.id && choiceIntent.ready && <div className="flex flex-wrap items-center gap-2"><Button type="button" size="sm" variant="outline" disabled={!!pendingChoice} onClick={() => { setChoiceIntent(null); void saveChoice(choice.id, choiceIntent.candidateId); }}>Áp dụng lại lựa chọn trên tiến độ mới</Button><span role="status" className="text-xs text-muted-foreground">Phiên bản tiến độ mới đã tải. Gửi lại sẽ tạo yêu cầu mới với revision hiện tại.</span></div>}{editMode && choice.candidates.filter((candidate) => candidate.kind === 'BRANCH').map((candidate) => { if (candidate.kind !== 'BRANCH') return null; const branch = document.branches.find((item) => item.id === candidate.branchId); if (!branch) return null; return <label key={candidate.id} className="grid gap-1 text-xs">Tên nhánh<Input value={branch.title} disabled={view.status === 'ARCHIVED' || !!pendingChoice || !!choiceIntent} onChange={(event) => changeDocument((current) => ({ ...current, branches: current.branches.map((item) => item.id === branch.id ? { ...item, title: event.target.value } : item) }))} /></label>; })}{editMode && <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => changeDocument((current) => ({ ...current, choiceSets: current.choiceSets.filter((item) => item.id !== choice.id), branches: current.branches.filter((branch) => branch.choiceSetId !== choice.id), placements: current.placements.map((placement) => placement.choiceMembership?.choiceSetId === choice.id ? clearPersonalChoiceMembership(placement) : placement) }))} disabled={view.status === 'ARCHIVED' || !!pendingChoice || !!choiceIntent}>Bỏ lựa chọn này</Button><span className="self-center text-xs text-muted-foreground">Lựa chọn thay đổi tuyến học, không xóa tiến độ Item.</span></div>}</div>)}</section>
+    <section aria-label="Lựa chọn nhánh" className="space-y-3">{document.choiceSets.map((choice) => <div key={choice.id} className="space-y-2 rounded-xl border border-border p-3">{editMode ? <label className="grid gap-1 text-sm font-semibold">Tên lựa chọn<Input value={choice.title} disabled={view.status === 'ARCHIVED' || !!pendingChoice || !!choiceIntent} onChange={(event) => changeDocument((current) => ({ ...current, choiceSets: current.choiceSets.map((item) => item.id === choice.id ? { ...item, title: event.target.value } : item) }))} /></label> : <h2 className="font-semibold">{choice.title}</h2>}<label className="grid gap-1 text-sm" htmlFor={`selected-choice-${choice.id}`}>Chọn nhánh<Select id={`selected-choice-${choice.id}`} className="min-h-11 rounded-lg border border-border bg-background px-2" value={pendingChoice?.choiceSetId === choice.id ? pendingChoice.candidateId ?? '' : choiceIntent?.choiceSetId === choice.id ? choiceIntent.candidateId ?? '' : progress?.selectedChoices[choice.id] ?? ''} disabled={dirty || view.status === 'ARCHIVED' || !!pendingChoice || !!choiceIntent} onChange={(event) => void saveChoice(choice.id, event.target.value || null)}><option value="">Chưa chọn</option>{choice.candidates.map((candidate) => { const branch = candidate.kind === 'BRANCH' ? document.branches.find((item) => item.id === candidate.branchId) : undefined; const placement = candidate.kind === 'ITEM' ? document.placements.find((item) => item.id === candidate.placementId) : undefined; return <option key={candidate.id} value={candidate.id}>{branch?.title ?? (placement && personalPlacementLabel(placement, document, itemById)) ?? 'Mục học'}</option>; })}</Select></label>{pendingChoice?.choiceSetId === choice.id && <div className="flex flex-wrap items-center gap-2"><Button type="button" size="sm" variant="outline" onClick={() => void saveChoice(choice.id, pendingChoice.candidateId)}>Thử lại đúng lựa chọn</Button><span role="status" className="text-xs text-muted-foreground">Yêu cầu trước chưa được xác nhận; lựa chọn đang giữ nguyên để thử lại.</span></div>}{choiceIntent?.choiceSetId === choice.id && !choiceIntent.ready && <div className="flex flex-wrap items-center gap-2"><Button type="button" size="sm" variant="outline" onClick={() => void reloadChoiceIntent()}>Tải tiến độ lựa chọn mới nhất</Button><span role="status" className="text-xs text-muted-foreground">Ý định lựa chọn đang được giữ. Tải trạng thái mới nhất trước khi gửi lại.</span></div>}{choiceIntent?.choiceSetId === choice.id && choiceIntent.ready && <div className="flex flex-wrap items-center gap-2"><Button type="button" size="sm" variant="outline" disabled={!!pendingChoice} onClick={() => { setChoiceIntent(null); void saveChoice(choice.id, choiceIntent.candidateId); }}>Áp dụng lại lựa chọn trên tiến độ mới</Button><span role="status" className="text-xs text-muted-foreground">Phiên bản tiến độ mới đã tải. Gửi lại sẽ tạo yêu cầu mới với revision hiện tại.</span></div>}{editMode && choice.candidates.filter((candidate) => candidate.kind === 'BRANCH').map((candidate) => { if (candidate.kind !== 'BRANCH') return null; const branch = document.branches.find((item) => item.id === candidate.branchId); if (!branch) return null; return <label key={candidate.id} className="grid gap-1 text-xs">Tên nhánh<Input value={branch.title} disabled={view.status === 'ARCHIVED' || !!pendingChoice || !!choiceIntent} onChange={(event) => changeDocument((current) => ({ ...current, branches: current.branches.map((item) => item.id === branch.id ? { ...item, title: event.target.value } : item) }))} /></label>; })}{editMode && <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => changeDocument((current) => ({ ...current, choiceSets: current.choiceSets.filter((item) => item.id !== choice.id), branches: current.branches.filter((branch) => branch.choiceSetId !== choice.id), placements: current.placements.map((placement) => placement.choiceMembership?.choiceSetId === choice.id ? clearPersonalChoiceMembership(placement) : placement) }))} disabled={view.status === 'ARCHIVED' || !!pendingChoice || !!choiceIntent}>Bỏ lựa chọn này</Button><span className="self-center text-xs text-muted-foreground">Lựa chọn thay đổi tuyến học, không xóa tiến độ Item.</span></div>}</div>)}</section>
     {dirty && <p role="status" className="text-sm font-medium text-primary">Bản đồ đang hiển thị bản nháp. Lưu thay đổi để áp dụng; mục mới chưa mở được trước khi lưu.</p>}
     <PersonalRoadmapWarnings document={document} warnings={warnings} items={dataset?.items ?? []} />
     <PersonalRoadmapGraph
@@ -442,5 +442,17 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
       </DialogContent>
     </Dialog>
     <p className="text-xs text-muted-foreground">{view.summary.percent === null ? 'Tiến độ phần bắt buộc chưa xác định vì lộ trình trống hoặc còn lựa chọn chưa giải quyết.' : `${view.summary.percent}% phần bắt buộc theo tự báo cáo.`} Thiếu điều kiện tiên quyết chỉ là cảnh báo; thứ tự của bạn được giữ nguyên.</p>
+    <ConfirmDialog isOpen={confirmation === 'save'} onClose={() => setConfirmation(null)}
+      title="Lưu thay đổi lộ trình?" message="Nội dung và thứ tự trong bản nháp sẽ được áp dụng vào lộ trình của bạn."
+      confirmLabel="Xác nhận lưu" onConfirm={save} />
+    <ConfirmDialog isOpen={confirmation === 'discard'} onClose={() => setConfirmation(null)}
+      title="Bỏ thay đổi chưa lưu?" message="Bản nháp sẽ bị bỏ. Bạn sẽ quay về lộ trình đã lưu."
+      confirmLabel="Bỏ thay đổi" variant="danger" onConfirm={discard} />
+    <ConfirmDialog isOpen={confirmation === 'archive'} onClose={() => setConfirmation(null)}
+      title="Lưu trữ lộ trình?" message={`“${view.title}” sẽ chuyển vào danh sách đã lưu trữ. Bạn có thể khôi phục khi cần.`}
+      confirmLabel="Xác nhận lưu trữ" onConfirm={archive} />
+    <ConfirmDialog isOpen={confirmation === 'retry'} onClose={() => setConfirmation(null)}
+      title="Kiểm tra lần lưu trước?" message="NexEdu sẽ gửi lại đúng yêu cầu đang chờ để tránh lưu trùng."
+      confirmLabel="Gửi lại yêu cầu" onConfirm={() => executeCommand()} />
   </PublicPageShell>;
 }

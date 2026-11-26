@@ -14,10 +14,14 @@ describe('roadmap discovery filters', () => {
     expect(clearLink).not.toContain('q=redis');
   });
 
-  it('hides PREVIEW status text while retaining SUPPORTED status text', () => {
+  it('hides technical status badges and renders editorial starter section with independent group pagination', () => {
     const html = renderToStaticMarkup(<RoadmapExplore dataset={ROADMAP_DATASET} />);
 
     expect(html).not.toContain('Bản xem trước');
-    expect(html).toContain('Đã hỗ trợ đầy đủ');
+    expect(html).not.toContain('Đã hỗ trợ đầy đủ');
+    expect(html).toContain('Lộ trình gợi ý bắt đầu');
+    expect(html).toContain('roleAll=1');
+    expect(html).toContain('skillAll=1');
+    expect(html).toContain('Xem nhanh');
   });
 });

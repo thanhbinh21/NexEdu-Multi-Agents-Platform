@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowRight, CheckCircle2, Layers, Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, CheckCircle2, Layers, Loader2, RefreshCw } from 'lucide-react';
 import type {
   OperatorCapabilities,
   OperatorTaskView,
@@ -10,7 +11,9 @@ import type {
   RoadmapDataset,
 } from '@lms/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { InferenceRecoveryStatus } from './inference-recovery-status';
 import {
@@ -22,6 +25,7 @@ import {
 } from './learning-operator-state';
 import { operatorWorkflowStatusLabels } from './companion-workspace-helpers';
 import { RoadmapProposalEditor } from './roadmap-proposal-editor';
+import { isCurrentOperatorConfirmationTarget, operatorConfirmationTarget, type OperatorConfirmationTarget } from './operator-confirmation-target';
 
 const editConfirmationLabels = {
   REMOVE_PLACEMENTS: 'Xác nhận xóa mục khỏi My Roadmap',
@@ -102,6 +106,7 @@ function EditPreviewBlock({
 
 export interface RoadmapWorkflowCardProps {
   task: OperatorTaskView;
+  actorId: string | null;
   capabilities: OperatorCapabilities | null;
   catalog: { dataset: RoadmapDataset } | null;
   busy: boolean;
@@ -129,6 +134,7 @@ export interface RoadmapWorkflowCardProps {
 
 export function RoadmapWorkflowCard({
   task,
+  actorId,
   capabilities,
   catalog,
   busy,
@@ -170,6 +176,38 @@ export function RoadmapWorkflowCard({
   const isOutsideScope = outcomeKind.toUpperCase() === 'OUTSIDE_SCOPE';
   const needsRecovery = operatorTaskNeedsRecovery(task);
   const canEditProposal = isWaitingConfirm && Boolean(capabilities?.enabled) && !busy && !pending && !taskLookupTerminal;
+  const applyConfirmLabel = task.proposal?.edit
+    ? editConfirmationLabels[task.proposal.edit.operation.kind]
+    : task.proposal?.append ? 'Xác nhận thêm Skill'
+      : task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Xác nhận lưu trữ' : 'Xác nhận và lưu lộ trình';
+  const [confirmationTarget, setConfirmationTarget] = useState<OperatorConfirmationTarget | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<{ actorId: string; taskId: string; revision: number } | null>(null);
+  const [targetChanged, setTargetChanged] = useState('');
+
+  const confirmProposal = () => {
+    if (!confirmationTarget || !isCurrentOperatorConfirmationTarget(confirmationTarget, task, actorId)
+      || busy || pending || taskLookupTerminal || !canConfirmOperatorTask(task, capabilities?.allowApply === true)
+      || (task.kind === 'GOAL_TO_SKILLS' && !task.proposal?.append && (!previewCatalogComplete || proposalEdited))) {
+      setConfirmationTarget(null);
+      setTargetChanged('Trạng thái đề xuất hoặc phiên đăng nhập đã thay đổi. Hãy kiểm tra lại bản xem trước trước khi xác nhận.');
+      return;
+    }
+    setConfirmationTarget(null);
+    setTargetChanged('');
+    onConfirm();
+  };
+
+  const confirmCancel = () => {
+    if (!cancelTarget || cancelTarget.actorId !== actorId || cancelTarget.taskId !== task.taskId || cancelTarget.revision !== task.revision
+      || (!isOperatorTaskActive(task) && !isWaitingConfirm)) {
+      setCancelTarget(null);
+      setTargetChanged('Tác vụ đã thay đổi hoặc phiên đăng nhập đã đổi. Hãy làm mới trạng thái trước khi thử lại.');
+      return;
+    }
+    setCancelTarget(null);
+    setTargetChanged('');
+    onCancel();
+  };
 
   return (
     <section
@@ -182,9 +220,7 @@ export function RoadmapWorkflowCard({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Sparkles className="size-4" aria-hidden="true" />
-          </div>
+          <Agent1Avatar className="size-8" />
           <div className="min-w-0">
             <h3 className="truncate text-sm font-semibold text-foreground">
               {task.proposal?.title
@@ -215,6 +251,7 @@ export function RoadmapWorkflowCard({
       </div>
 
       <InferenceRecoveryStatus recovery={task.harness?.inferenceRecovery} />
+      {targetChanged && <p role="alert" className="text-xs text-destructive">{targetChanged}</p>}
 
       {/* Clarification & inline message history inside task */}
       {isWaitingInput && (
@@ -246,7 +283,7 @@ export function RoadmapWorkflowCard({
               : 'AI đang đối chiếu catalog công khai và chuẩn bị bản xem trước...'}
           </span>
           {isOperatorTaskActive(task) && (
-            <Button type="button" size="sm" variant="outline" disabled={busy || pending} onClick={onCancel}>
+            <Button type="button" size="sm" variant="outline" disabled={busy || pending || !actorId} onClick={() => { setTargetChanged(''); setCancelTarget(actorId ? { actorId, taskId: task.taskId, revision: task.revision } : null); }}>
               Dừng yêu cầu
             </Button>
           )}
@@ -321,7 +358,7 @@ export function RoadmapWorkflowCard({
                 <span className="text-xs text-muted-foreground">Chưa có thay đổi nào được lưu trước khi bạn xác nhận.</span>
               )}
               <div className="flex flex-wrap items-center gap-2 ml-auto">
-                <Button type="button" variant="outline" size="sm" disabled={busy || pending} onClick={onCancel}>
+                <Button type="button" variant="outline" size="sm" disabled={busy || pending || !actorId} onClick={() => { setTargetChanged(''); setCancelTarget(actorId ? { actorId, taskId: task.taskId, revision: task.revision } : null); }}>
                   Hủy đề xuất
                 </Button>
                 <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onRefresh}>
@@ -333,12 +370,17 @@ export function RoadmapWorkflowCard({
                   size="sm"
                   variant={task.proposal.edit?.operation.kind === 'REMOVE_PLACEMENTS' ? 'destructive' : 'default'}
                   disabled={
-                    busy || pending || taskLookupTerminal
+                    busy || pending || taskLookupTerminal || !actorId
                     || !canConfirmOperatorTask(task, capabilities?.allowApply === true)
                     || (task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (!previewCatalogComplete || proposalEdited))
                   }
                   loading={busy}
-                  onClick={onConfirm}
+                  onClick={() => {
+                    const target = operatorConfirmationTarget(task, actorId);
+                    if (!target) return;
+                    setTargetChanged('');
+                    setConfirmationTarget(target);
+                  }}
                 >
                   <CheckCircle2 className="mr-1.5 size-4" aria-hidden="true" />
                   {task.proposal.edit
@@ -429,6 +471,22 @@ export function RoadmapWorkflowCard({
           </AlertDescription>
         </Alert>
       )}
+      <ConfirmDialog
+        isOpen={!!confirmationTarget}
+        onClose={() => setConfirmationTarget(null)}
+        title={task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Xác nhận lưu trữ lộ trình?' : task.kind === 'EDIT_OWNED_ROADMAP' ? 'Xác nhận cập nhật My Roadmap?' : 'Xác nhận lưu My Roadmap?'}
+        message={task.proposal ? `NexEdu sẽ áp dụng đúng bản đề xuất “${task.proposal.title ?? activeTitle}” phiên bản ${task.proposal.revision} đã hiển thị. Hãy kiểm tra nội dung trước khi tiếp tục.` : 'Hãy kiểm tra bản đề xuất trước khi tiếp tục.'}
+        confirmLabel={applyConfirmLabel}
+        onConfirm={confirmProposal}
+      />
+      <ConfirmDialog
+        isOpen={!!cancelTarget}
+        onClose={() => setCancelTarget(null)}
+        title="Dừng tác vụ này?"
+        message="NexEdu sẽ gửi yêu cầu dừng cho đúng tác vụ đang hiển thị. Nếu trạng thái đã đổi, yêu cầu sẽ không được gửi."
+        confirmLabel="Dừng tác vụ"
+        onConfirm={confirmCancel}
+      />
     </section>
   );
 }

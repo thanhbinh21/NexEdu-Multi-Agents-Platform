@@ -30,7 +30,7 @@ function PracticeCard({ courseId, courseVersionId, lessonVersionId, practice, ca
         courseId, courseVersionId, lessonVersionId, practiceKey: practice.key, selfChecked: !selfChecked,
       });
       if (!result.success || !result.data) {
-        setError(result.message || 'Chưa lưu được trạng thái tự kiểm tra.');
+        setError('Chưa lưu được trạng thái tự kiểm tra. Hãy thử lại.');
         return;
       }
       setSelfChecked(result.data.selfChecked);
@@ -48,7 +48,7 @@ function PracticeCard({ courseId, courseVersionId, lessonVersionId, practice, ca
     try {
       const result = await getCreatorPracticeSolutionAction({ courseId, courseVersionId, lessonVersionId, practiceKey: practice.key });
       if (!result.success || !result.data) {
-        setError(result.message || 'Chưa tải được lời giải.');
+        setError('Chưa tải được lời giải. Hãy thử lại.');
         return;
       }
       setSolution(result.data.solution);

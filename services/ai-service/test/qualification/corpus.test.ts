@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { deriveAgentTaskId } from '@lms/nestjs-common';
 import { assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarget, parseQualificationCaseSummary,
   parseQualificationCorpus, qualificationCaseExitCode,
@@ -371,19 +371,30 @@ describe('qualification corpus', () => {
       const summary = summaryFor(manifest);
       const line = JSON.stringify({ event: 'CASE_SUMMARY', ...summary });
       const helperUrl = new URL('../../src/qualification/stage-protocol.ts', import.meta.url).href;
-      const script = `import { onQualificationParentDisconnect } from ${JSON.stringify(helperUrl)}; let finishing = false;
+      const readyDir = await mkdtemp(path.join(tmpdir(), 'nexedu-qualification-ready-'));
+      const readyPath = path.join(readyDir, 'ready');
+      const script = `import { writeFileSync } from 'node:fs';
+        import { onQualificationParentDisconnect } from ${JSON.stringify(helperUrl)}; let finishing = false;
         const finish = () => { if (finishing) return; finishing = true; setTimeout(() => { process.stdout.write(${JSON.stringify(`${line}\n`)}); process.exit(0); }, 100); };
         process.on('SIGTERM', finish); onQualificationParentDisconnect(finish);
+        writeFileSync(${JSON.stringify(readyPath)}, 'ready');
         setInterval(() => {}, 1000);`;
-      const abortTimer = setTimeout(() => controller.abort(), 500);
-      try { return await runQualificationChildProcess(process.execPath, ['-e', script], manifest, signal, process.env, 2_000); }
-      finally { clearTimeout(abortTimer); }
+      const child = runQualificationChildProcess(process.execPath, ['-e', script], manifest, signal, process.env, 2_000);
+      try {
+        await vi.waitFor(async () => expect(await readFile(readyPath, 'utf8')).toBe('ready'), { timeout: 5_000 });
+        controller.abort();
+        return await child;
+      } finally {
+        controller.abort();
+        await child;
+        await rm(readyDir, { recursive: true, force: true });
+      }
     }, controller.signal);
 
     expect(result).toMatchObject({ status: 'STOPPED', stopReason: 'PARENT_ABORTED' });
     expect(result.cases[0]).toMatchObject({ caseIds: ['C1', 'C2'], status: 'SUCCESS', summary: { runId: corpus.cases[0].manifest.runId } });
     expect(result.cases.filter(entry => entry.caseIds.join(',') === 'C1,C2')).toHaveLength(1);
-  });
+  }, 10_000);
 
   it('parses a typed shared budget snapshot emitted after the case summary', async () => {
     const manifest: any = createCorpus().cases[0].manifest;

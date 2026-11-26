@@ -93,12 +93,12 @@ export function RoadmapContinueLearningContent({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="roadmap-continue-learning-title" className="text-xl font-bold tracking-tight text-foreground">
-            Tiếp tục học lộ trình Roadmap
+            Đọc tiếp từ vị trí gần nhất
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">Trạng thái học lấy từ tiến độ đã lưu của bạn.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Quay lại lộ trình bạn đang xem bất cứ lúc nào.</p>
         </div>
-        <Button asChild variant="outline" size="sm" className="rounded-xl font-semibold">
-          <Link href="/dashboard/roadmaps" className="flex items-center gap-1.5">
+        <Button asChild variant="outline" size="sm" className="rounded-xl bg-white/75 font-semibold">
+          <Link href="/roadmaps" className="flex items-center gap-1.5">
             <Network className="size-4" aria-hidden="true" />
             Khám phá lộ trình
           </Link>
@@ -139,47 +139,40 @@ export function RoadmapContinueLearningContent({
 
 function RoadmapContinueCard({ entry, progress, onRetry }: { entry: RoadmapResumeEntry; progress?: RoadmapProgressView; onRetry?: () => void }) {
   const Icon = getRoadmapKindTheme(entry.slug, 'ROLE_BASED').icon;
-  const summary = entry.summary;
-  const started = Boolean(progress && Object.values(progress.statuses).some(status => status === 'LEARNING' || status === 'REVIEWED' || status === 'COMPLETED'));
-  const target = started ? entry.nextItemId ?? entry.cursorItemId : entry.cursorItemId;
+  const hasSavedItem = Boolean(entry.cursorItemId || entry.nextItemId);
+  const target = entry.cursorItemId ?? entry.nextItemId;
   const href = roadmapHref(entry, target);
-  const label = !progress ? 'Tiến độ chưa tải được' : started ? summary.percent === 100 ? 'Cốt lõi hoàn thành' : 'Đang học' : 'Đã xem gần đây';
-  const action = !progress || !started ? 'Xem lộ trình' : summary.percent === 100 ? 'Xem lộ trình' : 'Tiếp tục học';
+  const label = !progress ? 'Chưa tải được trạng thái' : hasSavedItem ? 'Vị trí đọc gần nhất' : 'Đã xem gần đây';
+  const action = hasSavedItem ? 'Tiếp tục đọc' : 'Xem lộ trình';
 
-  return <li className="flex min-w-0 flex-col gap-4 rounded-2xl border border-white/80 bg-white/55 p-5 backdrop-blur-sm">
+  return <li className="glass-panel flex min-w-0 flex-col gap-4 rounded-2xl border-white/70 p-5 shadow-xs">
     <div className="flex items-start gap-3">
       <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="size-5" aria-hidden="true" /></span>
       <div className="min-w-0 flex-1">
         <h3 className="line-clamp-2 font-semibold leading-5 text-foreground">{entry.title}</h3>
-        <p className="mt-1 text-xs text-muted-foreground"><time dateTime={entry.updatedAt}>{new Date(entry.updatedAt).toLocaleDateString('vi-VN')}</time></p>
+        <p className="mt-1 text-xs text-muted-foreground">Cập nhật <time dateTime={entry.updatedAt}>{new Date(entry.updatedAt).toLocaleDateString('vi-VN')}</time></p>
       </div>
     </div>
 
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${started ? 'bg-primary/10 text-primary' : 'bg-secondary text-secondary-foreground'}`}>{label}</span>
-      {started && summary.percent !== null && <span className="text-sm font-semibold tabular-nums text-primary">{summary.percent}%</span>}
+      <span className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${hasSavedItem ? 'bg-primary/10 text-primary' : 'bg-secondary text-secondary-foreground'}`}>{label}</span>
     </div>
 
-    {started ? <div className="space-y-1.5">
-      <div className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground">
-        <span>{summary.requiredCompleted}/{summary.requiredTotal} chủ đề cốt lõi đã hoàn thành</span>
-        {summary.unresolvedRequiredChoices.length > 0 && <span>Chưa chọn đủ nhánh</span>}
-      </div>
-      {summary.percent !== null && <div role="progressbar" aria-label={`Tiến độ cốt lõi ${entry.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={summary.percent} className="h-2 overflow-hidden rounded-full bg-primary/10">
-        <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, Math.max(0, summary.percent))}%` }} />
-      </div>}
-    </div> : <p className="text-xs leading-relaxed text-muted-foreground">
-      {!progress ? 'Không thể xác nhận trạng thái học lúc này.' : 'Bạn đã mở lộ trình nhưng chưa lưu trạng thái học.'}
-    </p>}
+    <p className="text-xs leading-relaxed text-muted-foreground">
+      {!progress
+        ? 'Không thể xác nhận vị trí đọc lúc này.'
+        : hasSavedItem
+          ? 'Đã ghi nhớ chủ đề bạn đang xem để quay lại nhanh.'
+          : 'Mở lộ trình để chọn bất kỳ chủ đề nào theo nhu cầu.'}
+    </p>
 
-    <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
-      {!progress && onRetry ? <Button variant="ghost" size="sm" className="min-h-11" onClick={onRetry}>Tải lại tiến độ</Button> : <span />}
-      <Button asChild size="sm" variant={started ? 'default' : 'outline'} className="min-h-11">
+    <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-white/60 pt-3">
+      {!progress && onRetry ? <Button variant="ghost" size="sm" className="min-h-10" onClick={onRetry}>Tải lại</Button> : <span />}
+      <Button asChild size="sm" variant={hasSavedItem ? 'default' : 'outline'} className="min-h-10 rounded-xl">
         <Link href={href} aria-label={`${action}: ${entry.title}`}>
-          {started && <PlayCircle className="size-4" aria-hidden="true" />}{action}<ArrowRight className="size-4" aria-hidden="true" />
+          {hasSavedItem && <PlayCircle className="size-4" aria-hidden="true" />}{action}<ArrowRight className="size-4" aria-hidden="true" />
         </Link>
       </Button>
     </div>
-    {started && entry.cursorItemId && entry.cursorItemId !== target && <Link href={roadmapHref(entry, entry.cursorItemId)} className="inline-flex min-h-11 items-center text-sm text-primary underline underline-offset-4">Quay lại vị trí đã lưu</Link>}
   </li>;
 }

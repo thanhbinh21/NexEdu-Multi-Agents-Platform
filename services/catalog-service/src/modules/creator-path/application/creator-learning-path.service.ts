@@ -665,26 +665,48 @@ export class CreatorLearningPathService {
     });
   }
 
-  async listPublic(query: { q?: string; limit?: number; creatorId?: string }, traceId: string): Promise<CreatorLearningPathPublicDto[]> {
+  async listPublic(query: { q?: string; limit?: number; page?: number; creatorId?: string }, traceId: string): Promise<CreatorLearningPathPublicDto[]> {
+    const result = await this.listPublicPaginated(query, traceId);
+    return result.items;
+  }
+
+  async listPublicPaginated(
+    query: { q?: string; limit?: number; page?: number; creatorId?: string },
+    traceId: string,
+  ): Promise<{ items: CreatorLearningPathPublicDto[]; total: number; page: number; limit: number; hasMore: boolean }> {
     const limit = Number.isSafeInteger(query.limit) ? Math.min(Math.max(query.limit ?? 30, 1), 100) : 30;
-    const paths = await this.prisma.creatorLearningPath.findMany({
-      where: {
-        publishedAt: { not: null },
-        archivedAt: null,
-        moderationStatus: 'VISIBLE',
-        ...(query.creatorId ? {
-          creatorId: query.creatorId,
-          publicSnapshot: { path: ['schemaVersion'], equals: 2 },
-        } : {}),
-      },
-      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
-      take: limit,
-    });
+    const page = Number.isSafeInteger(query.page) && (query.page ?? 1) > 0 ? (query.page as number) : 1;
     const q = query.q?.trim().toLocaleLowerCase();
-    const docs = paths.map((path) => ({ path: path as unknown as PathRecord, doc: parseCreatorLearningPathDocument(path.publicSnapshot) }))
+    const where: Prisma.CreatorLearningPathWhereInput = {
+      publishedAt: { not: null },
+      archivedAt: null,
+      moderationStatus: 'VISIBLE',
+      ...(query.creatorId ? {
+        creatorId: query.creatorId,
+        publicSnapshot: { path: ['schemaVersion'], equals: 2 },
+      } : {}),
+    };
+    const paths = await this.prisma.creatorLearningPath.findMany({
+      where,
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+      ...(q ? {} : { skip: (page - 1) * limit, take: limit }),
+    });
+    const matched = paths
+      .map((path) => ({ path: path as unknown as PathRecord, doc: parseCreatorLearningPathDocument(path.publicSnapshot) }))
       .filter(({ doc }) => !q || [doc.title, doc.description, doc.goal, doc.targetAudience].some((value) => value.toLocaleLowerCase().includes(q)));
-    const authors = await this.loadPublicAuthors(docs.map(({ path }) => path.creatorId), traceId);
-    return Promise.all(docs.map(({ path, doc }) => this.toPublicView(path, doc, authors.get(path.creatorId))));
+    const total = q || typeof this.prisma.creatorLearningPath.count !== 'function'
+      ? matched.length
+      : await this.prisma.creatorLearningPath.count({ where });
+    const pagedDocs = q ? matched.slice((page - 1) * limit, page * limit) : matched;
+    const authors = await this.loadPublicAuthors(pagedDocs.map(({ path }) => path.creatorId), traceId);
+    const items = await Promise.all(pagedDocs.map(({ path, doc }) => this.toPublicView(path, doc, authors.get(path.creatorId))));
+    return {
+      items,
+      total,
+      page,
+      limit,
+      hasMore: (page - 1) * limit + items.length < total,
+    };
   }
 
   async getPurchaseManifest(pathId: string): Promise<CreatorLearningPathPurchaseCatalog> {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMetadataPrompt, metadataOutputSchema, readMetadataProviderConfig } from '../../src/modules/creator-assistance/course-metadata/creator-metadata-generation.js';
+import { buildMetadataPrompt, isAllowedMetadataModel, metadataOutputSchema } from '../../src/modules/creator-assistance/course-metadata/creator-metadata-generation.js';
 
 describe('Creator metadata generation', () => {
   it('keeps writing instructions separate from the source, including the end of a long brief', () => {
@@ -19,10 +19,12 @@ describe('Creator metadata generation', () => {
     expect(JSON.stringify(schema)).toContain('chapter-a');
     expect(schema.additionalProperties).toBe(false);
   });
-  it('keeps local consent separate from central model and credential configuration', () => {
-    expect(readMetadataProviderConfig({})).toEqual({ ready: false });
-    expect(readMetadataProviderConfig({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'true' })).toEqual({ ready: true });
-    expect(readMetadataProviderConfig({ COURSE_METADATA_GEMINI_API_KEY: 'obsolete', COURSE_METADATA_FREE_TIER_CONFIRMED: 'true', COURSE_METADATA_GEMINI_MODEL: 'caller-model' })).toEqual({ ready: true });
-    expect(readMetadataProviderConfig({ COURSE_METADATA_GEMINI_API_KEY: 'obsolete' }).ready).toBe(false);
+
+  it('accepts only the profile primary or explicitly authorized backup model', () => {
+    const profile = { model: 'hydrogen-primary', backupModel: 'openai/gpt-oss-120b' };
+    expect(isAllowedMetadataModel(profile, 'hydrogen-primary')).toBe(true);
+    expect(isAllowedMetadataModel(profile, 'openai/gpt-oss-120b')).toBe(true);
+    expect(isAllowedMetadataModel(profile, 'unlisted-model')).toBe(false);
+    expect(isAllowedMetadataModel({ model: 'hydrogen-primary' }, 'openai/gpt-oss-120b')).toBe(false);
   });
 });

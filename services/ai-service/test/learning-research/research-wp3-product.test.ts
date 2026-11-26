@@ -165,6 +165,7 @@ describe('WP3 T3.1 · Source coverage, staged manifests, and Project Fit > Popul
     const synthBody = JSON.parse(synthReq.generationBody).contents[0].parts[0].text as string;
     expect(synthBody).toMatch(/Project Fit > Popularity/i);
     expect(synthBody).toMatch(/3 concise|1-3 focused|non-React/i);
+    expect(synthBody).toContain('Rank options by cost only when evidence covers comparable costs for every option');
   });
   it('compacts large researchContext inside real COMPANION_BOUNDS.requestBytes (16,384) without overflowing', () => {
     const adapter = new AiProviderRegistry();

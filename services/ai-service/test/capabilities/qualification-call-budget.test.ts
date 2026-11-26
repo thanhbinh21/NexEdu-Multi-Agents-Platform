@@ -39,6 +39,31 @@ describe('QualificationCallBudget', () => {
     expect(budget.companionGenerationLimit(3)).toBe(3);
   });
 
+  it('counts Groq benchmark generations against a zero-cost, no-retry budget', () => {
+    const budget = new QualificationCallBudget({ maxPhysicalCalls: 14, maxGenerateCalls: 14, maxGroqGenerateCalls: 14,
+      maxOperatorCalls: 6, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1,
+      maxInputTokens: 28_000, maxOutputTokens: 14_000, maxUsdMicros: 0, noRetry: true });
+    const generation = { requestId: 'groq-1', purpose: 'career-intelligence' } as any;
+    budget.reserve(generation, 'GENERATE', { inputTokens: 2_000, outputTokens: 1_000, usdMicros: 0 }, Date.now(), 'groq');
+    budget.settle(generation, 'GENERATE', { inputTokens: 1_200, outputTokens: 300, usdMicros: 0 }, 'groq');
+
+    expect(budget.snapshot()).toMatchObject({ calls: 1, generateCalls: 1, inputTokens: 1_200, outputTokens: 300, usdMicros: 0,
+      providerPhaseCalls: { groqGenerateCalls: 1 } });
+    expect(() => budget.reserve(generation, 'GENERATE', { inputTokens: 10, outputTokens: 10, usdMicros: 0 }, Date.now(), 'groq'))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(() => budget.reserve({ ...generation, requestId: 'groq-2' }, 'GENERATE',
+      { inputTokens: 1, outputTokens: 1, usdMicros: 1 }, Date.now(), 'groq')).toThrow('QUALIFICATION_CALL_LIMIT');
+    budget.markFreeProviderCostAnomaly();
+    expect(budget.snapshot().freeProviderCostAnomaly).toBe(true);
+    expect(() => budget.reserve({ ...generation, requestId: 'groq-3' }, 'GENERATE',
+      { inputTokens: 1, outputTokens: 1, usdMicros: 0 }, Date.now(), 'groq')).toThrow('QUALIFICATION_CALL_LIMIT');
+    const restored = new QualificationCallBudget({ maxPhysicalCalls: 14, maxGenerateCalls: 14, maxGroqGenerateCalls: 14,
+      maxInputTokens: 28_000, maxOutputTokens: 14_000, maxUsdMicros: 0, noRetry: true,
+      maxOperatorCalls: 1, maxOperatorTools: 1, maxCompanionGenerationsPerTurn: 1 }, true, budget.snapshot());
+    expect(() => restored.reserve({ ...generation, requestId: 'groq-4' }, 'GENERATE',
+      { inputTokens: 1, outputTokens: 1, usdMicros: 0 }, Date.now(), 'groq')).toThrow('QUALIFICATION_CALL_LIMIT');
+  });
+
   it('accepts a Tranche A policy with one decision, one Companion generation and six aggregate calls', () => {
     const budget = new QualificationCallBudget({ maxPhysicalCalls: 6,
       maxOperatorCalls: 1, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 });
@@ -222,7 +247,8 @@ describe('QualificationCallBudget', () => {
     expect(() => budget.reserve(request('gem-7'), 'COUNT_TOKENS')).toThrow('QUALIFICATION_CALL_LIMIT');
 
     const carried = new QualificationCallBudget(limits, true, budget.snapshot());
-    expect(carried.snapshot().providerPhaseCalls).toEqual({ geminiCountTokensCalls: 6, geminiGenerateCalls: 6, openRouterGenerateCalls: 36 });
+    expect(carried.snapshot().providerPhaseCalls).toEqual({ geminiCountTokensCalls: 6, geminiGenerateCalls: 6,
+      openRouterGenerateCalls: 36, groqGenerateCalls: 0 });
     expect(() => carried.reserve(request('or-after'), 'GENERATE', undefined, Date.now(), 'openrouter')).toThrow('QUALIFICATION_CALL_LIMIT');
 
     const release = new QualificationCallBudget({ ...limits, maxPhysicalCalls: 2 }, true);

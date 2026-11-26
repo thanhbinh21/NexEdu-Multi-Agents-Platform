@@ -1,37 +1,79 @@
 import Link from 'next/link';
-import { ArrowRight, Search, Route, Layers, Compass, Sparkles, BookOpen, X, Filter, Zap, LayoutGrid } from 'lucide-react';
+import { Search, Route, Layers, Compass, Sparkles, BookOpen, X, Filter, Zap, LayoutGrid } from 'lucide-react';
 import type { RoadmapDataset, RoadmapKind } from '@lms/types';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { getCleanAudience, ROADMAP_DOMAINS, searchRoadmaps } from './roadmap-discovery';
-import { getRoadmapKindTheme } from '../reader/roadmap-tech-theme';
+import { RoadmapCatalogCard } from './roadmap-catalog-card';
+
+const SECTION_PAGE_SIZE = 6;
 
 export function RoadmapExplore({
   dataset,
   query = '',
   kind,
   domain,
+  rolePage = 1,
+  roleAll = false,
+  skillPage = 1,
+  skillAll = false,
   action = '/roadmaps',
 }: {
   dataset: RoadmapDataset;
   query?: string;
   kind?: RoadmapKind;
   domain?: string;
+  rolePage?: number;
+  roleAll?: boolean;
+  skillPage?: number;
+  skillAll?: boolean;
   action?: string;
 }) {
   const result = searchRoadmaps(dataset, query, kind, domain);
 
-  const filterHref = (newKind?: RoadmapKind, newDomain?: string, newQuery = query) => {
+  const buildHref = (overrides: {
+    kind?: RoadmapKind;
+    domain?: string;
+    q?: string;
+    rolePage?: number;
+    roleAll?: boolean;
+    skillPage?: number;
+    skillAll?: boolean;
+  } = {}) => {
+    const nextKind = 'kind' in overrides ? overrides.kind : kind;
+    const nextDomain = 'domain' in overrides ? overrides.domain : domain;
+    const nextQuery = 'q' in overrides ? (overrides.q ?? '') : query;
+    const nextRolePage = overrides.rolePage ?? rolePage;
+    const nextRoleAll = overrides.roleAll ?? roleAll;
+    const nextSkillPage = overrides.skillPage ?? skillPage;
+    const nextSkillAll = overrides.skillAll ?? skillAll;
+
     const params = new URLSearchParams();
-    if (newQuery) params.set('q', newQuery);
-    if (newKind) params.set('kind', newKind);
-    if (newDomain) params.set('domain', newDomain);
+    if (nextQuery) params.set('q', nextQuery);
+    if (nextKind) params.set('kind', nextKind);
+    if (nextDomain) params.set('domain', nextDomain);
+    if (nextRolePage > 1 && !nextRoleAll) params.set('rolePage', String(nextRolePage));
+    if (nextRoleAll) params.set('roleAll', '1');
+    if (nextSkillPage > 1 && !nextSkillAll) params.set('skillPage', String(nextSkillPage));
+    if (nextSkillAll) params.set('skillAll', '1');
     const qs = params.toString();
     return `${action}${qs ? `?${qs}` : ''}`;
   };
 
+  const filterHref = (newKind?: RoadmapKind, newDomain?: string, newQuery = query) =>
+    buildHref({
+      kind: newKind,
+      domain: newDomain,
+      q: newQuery,
+      rolePage: 1,
+      roleAll: false,
+      skillPage: 1,
+      skillAll: false,
+    });
+
   const isFiltered = Boolean(query || kind || domain);
+  const starterRoadmaps = !isFiltered ? result.roadmaps.filter((r) => r.status === 'SUPPORTED').slice(0, 6) : [];
 
   return (
     <div className="flex flex-col gap-8 md:gap-10">
@@ -252,16 +294,61 @@ export function RoadmapExplore({
         </div>
       ) : (
         <>
-          {/* Grouped Roadmaps */}
+          {/* Band 1: Editorial Starter Picks (when unfiltered) */}
+          {starterRoadmaps.length > 0 && rolePage === 1 && skillPage === 1 && !roleAll && !skillAll && (
+            <section className="flex flex-col gap-5" aria-labelledby="starter-catalog-title">
+              <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/70 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <Sparkles className="size-4.5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 id="starter-catalog-title" className="text-lg sm:text-xl font-black tracking-tight text-foreground">
+                      Lộ trình gợi ý bắt đầu
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      Lựa chọn biên tập từ NexEdu với kiến thức nền tảng tiếng Việt và ví dụ thực hành.
+                    </p>
+                  </div>
+                </div>
+                <Badge variant="outline" className="border-primary/25 bg-primary/5 text-primary font-semibold">
+                  {starterRoadmaps.length} lộ trình gợi ý
+                </Badge>
+              </div>
+              <ul className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+                {starterRoadmaps.map((r) => (
+                  <li key={`starter-${r.id}`} className="flex">
+                    <RoadmapCatalogCard roadmap={r} cleanAudience={getCleanAudience(r)} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* Grouped Roadmaps: Independent Role-based & Skill-based sections with separate pagination */}
           {(['ROLE_BASED', 'SKILL_BASED'] as const)
             .filter((value) => !kind || value === kind)
             .map((value) => {
-              const roadmaps = result.roadmaps.filter((r) => r.kind === value);
-              if (!roadmaps.length) return null;
-              const Icon = value === 'ROLE_BASED' ? Route : Layers;
+              const groupRoadmaps = result.roadmaps.filter((r) => r.kind === value);
+              if (!groupRoadmaps.length) return null;
+              const isRole = value === 'ROLE_BASED';
+              const currentPage = isRole ? rolePage : skillPage;
+              const isShowAll = isRole ? roleAll : skillAll;
+              const groupTotalPages = Math.max(1, Math.ceil(groupRoadmaps.length / SECTION_PAGE_SIZE));
+              const safeGroupPage = Math.min(Math.max(currentPage, 1), groupTotalPages);
+              const visibleGroupRoadmaps = isShowAll
+                ? groupRoadmaps
+                : groupRoadmaps.slice((safeGroupPage - 1) * SECTION_PAGE_SIZE, safeGroupPage * SECTION_PAGE_SIZE);
+
+              const sectionHref = (nextPage: number, nextAll: boolean) =>
+                isRole
+                  ? buildHref({ rolePage: nextPage, roleAll: nextAll })
+                  : buildHref({ skillPage: nextPage, skillAll: nextAll });
+
+              const Icon = isRole ? Route : Layers;
               return (
                 <section key={value} className="flex flex-col gap-6" aria-labelledby={value}>
-                  <div className="flex items-start justify-between border-b border-border/70 pb-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border/70 pb-4">
                     <div className="flex items-start gap-3">
                       <div className="flex size-11 items-center justify-center rounded-2xl bg-primary/10 text-primary shrink-0 mt-0.5 shadow-2xs">
                         <Icon className="size-5" aria-hidden="true" />
@@ -269,127 +356,70 @@ export function RoadmapExplore({
                       <div>
                         <div className="flex items-center gap-2.5">
                           <h2 id={value} className="text-xl sm:text-2xl text-foreground font-black tracking-tight">
-                            {value === 'ROLE_BASED' ? 'Lộ trình nghề nghiệp (Role-based)' : 'Lộ trình kỹ năng chuyên sâu (Skill-based)'}
+                            {isRole ? 'Lộ trình nghề nghiệp (Role-based)' : 'Lộ trình kỹ năng chuyên sâu (Skill-based)'}
                           </h2>
                           <Badge variant="outline" className="border-border/60 bg-white/70 text-xs font-semibold">
-                            {roadmaps.length}
+                            {groupRoadmaps.length}
                           </Badge>
                         </div>
                         <p className="mt-1 text-sm text-muted-foreground leading-relaxed">
-                          {value === 'ROLE_BASED'
+                          {isRole
                             ? 'Bức tranh toàn cảnh về kiến trúc, kỹ năng cốt lõi và hướng phát triển cho một vị trí nghề nghiệp.'
                             : 'Đi thẳng vào công nghệ cụ thể bạn cần làm chủ. Độc lập, trọng tâm và thực tiễn.'}
                         </p>
                       </div>
                     </div>
+
+                    {groupRoadmaps.length > SECTION_PAGE_SIZE && (
+                      <Button asChild variant="outline" size="sm" className="rounded-xl font-semibold bg-white/80 shrink-0">
+                        <Link href={sectionHref(1, !isShowAll)}>
+                          {isShowAll ? 'Thu gọn' : `Xem tất cả (${groupRoadmaps.length})`}
+                        </Link>
+                      </Button>
+                    )}
                   </div>
 
                   <ul className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-                    {roadmaps.map((r) => {
-                      const theme = getRoadmapKindTheme(r.slug, r.kind);
-                      const ThemeIcon = theme.icon;
-                      const cleanAudience = getCleanAudience(r);
-
-                      return (
-                        <li key={r.id} className="flex">
-                          <Link
-                            href={`/roadmaps/${r.slug}`}
-                            className={`group relative flex w-full flex-col justify-between overflow-hidden rounded-3xl border ${theme.borderClass} bg-card/90 p-6 shadow-xs backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
-                          >
-                            {/* Signature Quarter-Circle Visual Motif with Illustrative Tech Graphic */}
-                            <div
-                              className="pointer-events-none absolute -bottom-12 -right-12 size-48 rounded-full transition-all duration-500 ease-out group-hover:scale-125 group-hover:-translate-x-2 group-hover:-translate-y-2 opacity-60 group-hover:opacity-100"
-                              style={{
-                                background: theme.quarterCircleBg,
-                                boxShadow: `inset 0 0 0 1.5px ${theme.ringColor}`,
-                              }}
-                              aria-hidden="true"
-                            />
-
-                            {/* Themed Tech Illustration Watermark — Fills in with full color & scales up on hover */}
-                            <div
-                              className="pointer-events-none absolute bottom-2 right-2 transition-all duration-500 ease-out transform group-hover:scale-110 group-hover:-translate-x-1.5 group-hover:-translate-y-1.5 z-0"
-                              aria-hidden="true"
-                            >
-                              <ThemeIcon
-                                size={76}
-                                className="shrink-0 transition-all duration-500 opacity-20 grayscale group-hover:grayscale-0 group-hover:opacity-95 filter group-hover:drop-shadow-lg"
-                              />
-                            </div>
-
-                            <div className="relative z-10 flex flex-col gap-4">
-                              {/* Header: Prominent Tech Icon + Title + Arrow */}
-                              <div className="flex items-start justify-between gap-3">
-                                <div className="flex items-center gap-3">
-                                  <div
-                                    className={`flex size-11 items-center justify-center rounded-2xl border shadow-2xs transition-transform duration-300 group-hover:scale-105 ${theme.badgeClass}`}
-                                  >
-                                    <ThemeIcon size={24} className="shrink-0" aria-hidden="true" />
-                                  </div>
-                                  <div>
-                                    <h3 className="text-lg font-bold tracking-tight text-foreground transition-colors group-hover:text-primary">
-                                      {r.title}
-                                    </h3>
-                                    <span className="text-xs font-semibold text-muted-foreground">
-                                      {r.kind === 'ROLE_BASED' ? 'Nghề nghiệp' : 'Kỹ năng'}
-                                    </span>
-                                  </div>
-                                </div>
-                                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/5 text-primary transition-all duration-300 group-hover:bg-primary group-hover:text-primary-foreground group-hover:shadow-xs">
-                                  <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-0.5" aria-hidden="true" />
-                                </div>
-                              </div>
-
-                              {r.status === 'SUPPORTED' && (
-                                <div className="flex items-center gap-2">
-                                  <Badge variant="outline" className="border-emerald-600/30 bg-emerald-50 text-emerald-900 text-xs font-semibold">
-                                    <span className="mr-1.5 size-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
-                                    Đã hỗ trợ đầy đủ
-                                  </Badge>
-                                </div>
-                              )}
-
-                              {/* Clean Audience Description */}
-                              <p className="text-sm font-medium text-foreground/80 line-clamp-2 leading-relaxed">
-                                {cleanAudience}
-                              </p>
-
-                              {/* In-Scope Skills / Topics pills */}
-                              <div className="flex flex-wrap gap-1.5 pt-1">
-                                {r.scope.inScope.slice(0, 4).map((topic, idx) => (
-                                  <span
-                                    key={idx}
-                                    className="inline-flex items-center rounded-lg border border-border/60 bg-background/90 px-2.5 py-1 text-xs font-medium text-foreground/85 shadow-2xs"
-                                  >
-                                    {topic}
-                                  </span>
-                                ))}
-                                {r.scope.inScope.length > 4 && (
-                                  <span className="inline-flex items-center rounded-lg bg-muted/50 px-2 py-1 text-xs text-muted-foreground font-medium">
-                                    +{r.scope.inScope.length - 4} chủ đề
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Footer: Placements count & Branches count */}
-                            <div className="relative z-10 mt-5 flex items-center justify-between border-t border-border/60 pt-3.5 text-xs text-muted-foreground">
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono font-medium text-foreground/75">
-                                  {r.placements.length} chủ đề học
-                                </span>
-                                {r.branches.length > 0 && (
-                                  <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-primary font-bold text-[11px]">
-                                    {r.branches.length} chuyên ngành
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </Link>
-                        </li>
-                      );
-                    })}
+                    {visibleGroupRoadmaps.map((r) => (
+                      <li key={r.id} className="flex">
+                        <RoadmapCatalogCard roadmap={r} cleanAudience={getCleanAudience(r)} />
+                      </li>
+                    ))}
                   </ul>
+
+                  {groupRoadmaps.length > SECTION_PAGE_SIZE && (
+                    <nav
+                      aria-label={`Phân trang ${isRole ? 'Lộ trình nghề nghiệp' : 'Lộ trình kỹ năng'}`}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/75 bg-white/70 p-3.5 backdrop-blur-sm"
+                    >
+                      <p className="text-xs sm:text-sm text-muted-foreground">
+                        {isShowAll
+                          ? `Đang hiển thị toàn bộ ${groupRoadmaps.length} lộ trình`
+                          : `Trang ${safeGroupPage} / ${groupTotalPages} · ${groupRoadmaps.length} lộ trình`}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!isShowAll && (
+                          <>
+                            <Button asChild variant="outline" size="sm" disabled={safeGroupPage <= 1} className="rounded-xl">
+                              <Link href={sectionHref(Math.max(1, safeGroupPage - 1), false)} aria-disabled={safeGroupPage <= 1}>
+                                Trang trước
+                              </Link>
+                            </Button>
+                            <Button asChild variant="outline" size="sm" disabled={safeGroupPage >= groupTotalPages} className="rounded-xl">
+                              <Link href={sectionHref(Math.min(groupTotalPages, safeGroupPage + 1), false)} aria-disabled={safeGroupPage >= groupTotalPages}>
+                                Trang sau
+                              </Link>
+                            </Button>
+                          </>
+                        )}
+                        <Button asChild variant={isShowAll ? 'default' : 'ghost'} size="sm" className="rounded-xl font-semibold">
+                          <Link href={sectionHref(1, !isShowAll)}>
+                            {isShowAll ? 'Thu gọn theo trang' : `Xem tất cả (${groupRoadmaps.length})`}
+                          </Link>
+                        </Button>
+                      </div>
+                    </nav>
+                  )}
                 </section>
               );
             })}

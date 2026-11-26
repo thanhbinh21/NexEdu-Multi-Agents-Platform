@@ -1,33 +1,57 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   RESEARCH_BOUNDS,
   RESEARCH_GRAPH_BOUNDS,
+  RESEARCH_GRAPH_V2_BOUNDS,
   researchEvidenceV1Schema,
   researchExecutionJournalV1Schema,
+  researchExecutionJournalV2Schema,
   researchPlanV1Schema,
   researchPlanV2Schema,
   researchDecisionV1Schema,
   researchResultV1Schema,
+  researchStepArtifactV2Schema,
   type ProjectConstraintsV1,
   type ResearchCandidateRef,
   type ResearchEvidenceV1,
+  type ResearchExecutionJournalAny,
   type ResearchExecutionJournalV1,
+  type ResearchExecutionJournalV2,
   type ResearchPinnedStepIntent,
   type ResearchPlanV1,
+  type ResearchPlanV2,
   type ResearchResultV1,
+  type ResearchStepArtifactV2,
+  type ResearchStepIntentV2,
+  type ResearchStepPhaseV2,
+  type ResearchStepRecordV2,
 } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AI_POLICY, isResearchBackupEnabled } from '../agent-core/policies/ai-policy.js';
 import { classifyInferenceFallback } from '../infrastructure/llm/inference-fallback.js';
+import {
+  normalizeResearchSynthesisProviderOutput,
+  selectRelevantEvidenceForQuestions,
+} from '../infrastructure/llm/provider-registry.js';
 import { AiCapabilityError, AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
 import { APPROVED_PUBLISHERS, isResearchEvidenceProviderExportable, matchApprovedPublisherUrl, PUBLISHER_INDEX_POLICY_VERSION } from './publisher-manifest.js';
 import { collectCatalogResearchEvidence } from './research-catalog-reader.js';
-import { collectResearchEvidence, partitionResearchSeeds, searchPublisherIndex, tokenizeResearchTerms, type ResearchCandidateRef as ExternalSearchCandidate } from './research-source-reader.js';
+import {
+  collectResearchEvidence,
+  inferVersionConstraint,
+  partitionResearchSeeds,
+  searchPublisherIndex,
+  selectBalancedCandidatesForQuestions,
+  tokenizeResearchTerms,
+  type ResearchCandidateRef as ExternalSearchCandidate,
+} from './research-source-reader.js';
 import { ResearchGraphService, normalizeActionFingerprint, type ResearchGraphStateValue } from './research-graph.js';
 import { resolveResearchStudyCase, type ResolvedResearchStudyBinding } from '../qualification/research-study-grant.js';
+import { filterVibiResearchEvidence, filterVibiResearchArtifacts, loadVibiResearchTaskAuthorization } from '../qualification/vibi-research-authorization.js';
 import { studyCaptureAllowsSnapshots, studyCaptureAllowsSources, writeResearchStudyTerminalRecord } from '../qualification/research-study-capture.js';
 import {
   RESEARCH_ACTIVE_STATUSES,
@@ -36,7 +60,20 @@ import {
   deriveResearchCapabilityRequestIdV2,
   type ResearchLease,
 } from './research-task.service.js';
-import { validateResearchResult } from './research-validator.js';
+import { validateResearchResult, validateResearchStepArtifactV2 } from './research-validator.js';
+
+export type ResearchRunDisposition =
+  | 'COMPLETED'
+  | 'FENCED'
+  | 'EXPIRED'
+  | 'UNCERTAIN'
+  | {
+      kind: 'WAIT_CAPACITY';
+      retryAt: Date;
+      dimension: string;
+      stepId: string;
+      usageJournal: ResearchExecutionJournalV2;
+    };
 
 export type ResearchRunnerDeps = {
   searchIndex?: typeof searchPublisherIndex;
@@ -44,6 +81,7 @@ export type ResearchRunnerDeps = {
   collectCatalog?: typeof collectCatalogResearchEvidence;
   graphService?: ResearchGraphService;
   allowResearchTextBackup?: boolean;
+  resolveProviderPin?: (step: { stepId: string; phase: ResearchStepPhaseV2 }) => 'gemini' | 'groq' | 'vibi' | undefined;
 };
 
 type PinnedPhaseIntent = {
@@ -159,7 +197,7 @@ export class ResearchRunnerService {
     lease: ResearchLease,
     signal: AbortSignal,
     deps: ResearchRunnerDeps = {},
-  ): Promise<'COMPLETED' | 'FENCED' | 'EXPIRED' | 'UNCERTAIN'> {
+  ): Promise<ResearchRunDisposition> {
     const searchIndexFn = deps.searchIndex ?? searchPublisherIndex;
     const collectExternalFn = deps.collectExternal ?? collectResearchEvidence;
     const collectCatalogFn = deps.collectCatalog ?? collectCatalogResearchEvidence;
@@ -188,9 +226,26 @@ export class ResearchRunnerService {
     let plan: ResearchPlanV1 | null = null;
     const existingRow = await this.prisma.researchTask.findUnique({
       where: { id: lease.taskId },
-      select: { plan: true, evidence: true, handoffStatus: true, writerGeneration: true, usageJournal: true },
+      select: { plan: true, evidence: true, handoffStatus: true, writerGeneration: true, usageJournal: true, revision: true },
     });
     let journal = readJournalRecord(existingRow?.usageJournal);
+
+    if (journal.version === 2 && journal.engine === 'LANGGRAPH_V2') {
+      const parsedV2 = researchExecutionJournalV2Schema.safeParse(existingRow?.usageJournal);
+      if (!parsedV2.success) {
+        return 'UNCERTAIN';
+      }
+      return this.runGraphV2(
+        lease,
+        signal,
+        parsedV2.data,
+        existingRow?.revision ?? lease.revision,
+        deps,
+        stillOwned,
+        isExpired,
+        traceId,
+      );
+    }
 
     if (journal.engine !== undefined && journal.engine !== 'FIXED_V1' && journal.engine !== 'LANGGRAPH_V1') {
       return 'UNCERTAIN';
@@ -674,7 +729,7 @@ export class ResearchRunnerService {
     result: ResearchResultV1,
     evidence: ResearchEvidenceV1[],
     traceId: string,
-    journal?: Pick<ResearchExecutionJournalV1, 'evidenceRefs' | 'adaptationUsed'> | null,
+    journal?: Pick<ResearchExecutionJournalV1, 'evidenceRefs' | 'adaptationUsed'> | ResearchExecutionJournalV2 | null,
     studyBinding?: ResolvedResearchStudyBinding,
     inferenceWorkflowEpoch?: number,
   ): Promise<'COMPLETED' | 'FENCED' | 'EXPIRED'> {
@@ -751,6 +806,9 @@ export class ResearchRunnerService {
           revision: nextRevision,
           leaseUntil: null,
           workerSlot: null,
+          ...(journal && 'version' in journal && journal.version === 2
+            ? { usageJournal: journal as unknown as Prisma.InputJsonValue }
+            : {}),
         },
       });
       if (updated.count !== 1) return { disposition: 'FENCED' as const, enqueuedJoin: false };
@@ -818,7 +876,7 @@ export class ResearchRunnerService {
     lease: ResearchLease,
     reason: 'PROVIDER_TEMPORARILY_UNAVAILABLE' | 'PROVIDER_QUOTA_EXHAUSTED',
     evidence: ResearchEvidenceV1[],
-    journal?: ResearchExecutionJournalV1,
+    journal?: ResearchExecutionJournalAny,
   ): Promise<'COMPLETED' | 'FENCED' | 'EXPIRED'> {
     return this.prisma.$transaction(async (tx) => {
       if (typeof tx.$queryRaw === 'function') {
@@ -1098,7 +1156,6 @@ export class ResearchRunnerService {
         inferenceEpoch: number,
         overrideMaxOutputTokens?: number,
         fallbackAttempt = 0,
-        preferredModel?: string,
       ) => {
         const effectiveMaxOutputTokens =
           overrideMaxOutputTokens ??
@@ -1136,7 +1193,6 @@ export class ResearchRunnerService {
           input,
           options: {
             maxOutputTokens: effectiveMaxOutputTokens,
-            ...(preferredModel ? { preferredModel } : {}),
           },
           deadlineAt: intent.effectiveDeadlineAt,
         };
@@ -1149,7 +1205,7 @@ export class ResearchRunnerService {
         try {
           const view =
             providerKind === 'BACKUP'
-              ? await this.capabilityService.submitOpenRouterCapability('ai-service', rawReq, ['ai:research:use'], signal, fence)
+              ? await this.capabilityService.submitBackupCapability('ai-service', rawReq, ['ai:research:use'], signal, fence)
               : await this.capabilityService.submitCapability('ai-service', rawReq, ['ai:research:use'], signal, fence);
           const usage = (view as { usage?: { inputTokens?: number; outputTokens?: number } }).usage;
           const resultObj = view.result as Record<string, unknown> | undefined;
@@ -1288,6 +1344,8 @@ export class ResearchRunnerService {
                 origin: normalizedOrigin!,
                 category: failure.category,
                 httpStatus: failure.providerStatus,
+                phase: failure.phase,
+                dispatchCertainty: projection.dispatchCertainty,
               }
             : undefined,
           switchConsumed: !switchNotConsumed,
@@ -1319,7 +1377,7 @@ export class ResearchRunnerService {
                 toInferenceEpoch: backupEpoch,
                 sourceRequestId: firstAttempt.intent.requestId,
                 backupRootRequestId: backupStepIntent.requestId,
-                provider: 'openrouter',
+                provider: 'groq',
                 reasonCode,
                 state: 'CLAIMED',
                 claimedAt: new Date().toISOString(),
@@ -1352,7 +1410,8 @@ export class ResearchRunnerService {
           }
           if (backupAttempt.kind === 'UNCERTAIN') {
             const backupProj = await this.capabilityService.getUsageProjection?.('ai-service', backupAttempt.intent.requestId).catch(() => undefined);
-            if (backupProj?.providerFailure?.provider === 'openrouter' && isDefinitiveProviderFailure(backupProj.providerFailure)) {
+            const failure = backupProj?.providerFailure;
+            if ((failure?.provider === 'groq' || failure?.provider === 'openrouter') && isDefinitiveProviderFailure(failure)) {
               return {
                 ok: false,
                 callsUsed: primaryCallsUsed + 1,
@@ -1362,8 +1421,8 @@ export class ResearchRunnerService {
                 uncertain: false,
                 reason: isQuotaReason(
                   backupAttempt.reason,
-                  backupProj.providerFailure.category,
-                  backupProj.providerFailure.providerStatus,
+                  failure.category,
+                  failure.providerStatus,
                 )
                   ? 'PROVIDER_QUOTA'
                   : 'PROVIDER_UNAVAILABLE',
@@ -1383,93 +1442,14 @@ export class ResearchRunnerService {
         }
       }
 
-      // In-task Gemini model-level failover: Primary (gemini-4-hydrogen) -> Secondary (gemini-3.5-flash-lite)
-      // ONLY when safe (no uncertain SENT/UNKNOWN side effect blocking replay) and OpenRouter backup did not handle it.
-      const uncertainSideEffect =
-        projection?.dispatchCertainty === 'UNKNOWN' ||
-        (firstAttempt.kind === 'UNCERTAIN' &&
-          projection?.dispatchCertainty !== 'NOT_SENT' &&
-          (!isDefinitiveProviderFailure(projection?.providerFailure) ||
-            projection?.providerFailure?.category === 'TRANSPORT_FAILURE'));
-      const retryableUpstreamFailure =
-        isQuotaReason(firstAttempt.reason, projection?.providerFailure?.category, projection?.providerFailure?.providerStatus) ||
-        ['UNAVAILABLE', 'PROVIDER_UNAVAILABLE', 'PROVIDER_TIMEOUT', 'TIMEOUT', 'ALL_PROJECTS_CAPACITY_UNAVAILABLE', 'RATE_LIMITED'].includes(
-          firstAttempt.reason ?? '',
-        ) ||
-        ['TRANSIENT_SERVER_ERROR', 'PROVIDER_UNAVAILABLE', 'TRANSPORT_FAILURE', 'TIMEOUT', 'RATE_LIMIT_EXCEEDED', 'DAILY_QUOTA_EXCEEDED'].includes(
-          projection?.providerFailure?.category ?? '',
-        ) ||
-        (projection?.providerFailure?.providerStatus !== undefined &&
-          (projection.providerFailure.providerStatus === 429 ||
-            (projection.providerFailure.providerStatus >= 500 && projection.providerFailure.providerStatus < 600)));
-      const latestBudgetForModelFallback = currentJournal.budget ?? initialBudget;
-      let totalCallsUsed = primaryCallsUsed;
-      let totalInputTokens = primaryInputTokens;
-      let totalOutputTokens = primaryOutputTokens;
-      if (
-        !studyBinding &&
-        initialKind === 'PRIMARY' &&
-        !uncertainSideEffect &&
-        retryableUpstreamFailure &&
-        Math.max(0, latestBudgetForModelFallback.remainingPhysicalCalls - primaryCallsUsed) >= 1 &&
-        Math.max(0, latestBudgetForModelFallback.remainingOutputTokens - primaryOutputTokens) > 0 &&
-        lease.deadlineAt.getTime() - Date.now() > 5_000
-      ) {
-        const modelFallbackAttempt = await invokeWithProvider(
-          'PRIMARY',
-          currentJournal.activeInferenceEpoch,
-          undefined,
-          1,
-          'gemini-3.5-flash-lite',
-        );
-        if (modelFallbackAttempt.kind === 'SETTLED') {
-          const primaryDefinitiveHttpError = projection?.dispatchCertainty === 'SENT'
-            && projection?.providerFailure?.providerStatus !== undefined
-            && (projection.providerFailure.providerStatus === 429
-              || (projection.providerFailure.providerStatus >= 500 && projection.providerFailure.providerStatus < 600));
-          const effectivePrimaryOutput = primaryDefinitiveHttpError ? 0 : primaryOutputTokens;
-          return {
-            ok: true,
-            payload: modelFallbackAttempt.payload,
-            callsUsed: primaryCallsUsed + modelFallbackAttempt.callsUsed,
-            inputTokens: primaryInputTokens + modelFallbackAttempt.inputTokens,
-            outputTokens: effectivePrimaryOutput + modelFallbackAttempt.outputTokens,
-          };
-        }
-        const fallbackProj = await this.capabilityService
-          .getUsageProjection?.('ai-service', modelFallbackAttempt.intent.requestId)
-          .catch(() => undefined);
-        const fallbackUsage = extractAttemptUsage(fallbackProj);
-        totalCallsUsed += fallbackUsage.callsUsed;
-        totalInputTokens += fallbackUsage.inputTokens;
-        totalOutputTokens += fallbackUsage.outputTokens;
-        if (modelFallbackAttempt.kind === 'UNCERTAIN') {
-          if (
-            fallbackProj?.dispatchCertainty === 'UNKNOWN' ||
-            (fallbackProj?.dispatchCertainty !== 'NOT_SENT' &&
-              (!isDefinitiveProviderFailure(fallbackProj?.providerFailure) ||
-                fallbackProj?.providerFailure?.category === 'TRANSPORT_FAILURE'))
-          ) {
-            return {
-              ok: false,
-              callsUsed: totalCallsUsed,
-              inputTokens: 0,
-              outputTokens: 0,
-              uncertain: true,
-              reason: 'PROVIDER_OUTCOME_UNCERTAIN',
-            };
-          }
-        }
-      }
-
       if (firstAttempt.kind === 'UNCERTAIN') {
         if (projection?.dispatchCertainty !== 'UNKNOWN' && isDefinitiveProviderFailure(projection?.providerFailure)
           && projection?.providerFailure?.category !== 'TRANSPORT_FAILURE') {
           return {
             ok: false,
-            callsUsed: totalCallsUsed || 1,
-            inputTokens: totalInputTokens,
-            outputTokens: totalOutputTokens,
+            callsUsed: primaryCallsUsed || 1,
+            inputTokens: primaryInputTokens,
+            outputTokens: primaryOutputTokens,
             uncertain: false,
             reason: isQuotaReason(
               firstAttempt.reason,
@@ -1480,7 +1460,7 @@ export class ResearchRunnerService {
               : 'PROVIDER_UNAVAILABLE',
           };
         }
-        return { ok: false, callsUsed: totalCallsUsed || 1, inputTokens: 0, outputTokens: 0, uncertain: true, reason: 'PROVIDER_OUTCOME_UNCERTAIN' };
+        return { ok: false, callsUsed: primaryCallsUsed || 1, inputTokens: 0, outputTokens: 0, uncertain: true, reason: 'PROVIDER_OUTCOME_UNCERTAIN' };
       }
 
       const normalizedFailedReason =
@@ -1491,9 +1471,9 @@ export class ResearchRunnerService {
             : (firstAttempt.reason ?? 'PROVIDER_UNAVAILABLE');
       return {
         ok: false,
-        callsUsed: totalCallsUsed || 1,
-        inputTokens: totalInputTokens,
-        outputTokens: totalOutputTokens,
+        callsUsed: primaryCallsUsed || 1,
+        inputTokens: primaryInputTokens,
+        outputTokens: primaryOutputTokens,
         uncertain: false,
         reason: isQuotaReason(
           firstAttempt.reason,
@@ -1936,32 +1916,47 @@ export class ResearchRunnerService {
       graphOut.stopReason === 'SYNTHESIS_FALLBACK'
     ) {
       if (graphOut.evidenceRefs.length > 0) {
-        const partialResult: ResearchResultV1 = graphOut.resultCandidate ?? {
-          version: 1,
-          status: 'PARTIAL',
-          summary:
-            lease.input.language === 'vi'
-              ? `Đã thu thập ${graphOut.evidenceRefs.length} nguồn công khai đã xác minh, nhưng bước tổng hợp gặp gián đoạn từ nhà cung cấp AI.`
-              : `Collected ${graphOut.evidenceRefs.length} verified public sources, but synthesis was interrupted by provider unavailability.`,
-          findings: [],
-          sources: graphOut.evidenceRefs.slice(0, RESEARCH_GRAPH_BOUNDS.maxSources).map((ev) => ({
-            evidenceId: ev.evidenceId,
-            publisherKey: ev.publisherKey,
-            title: ev.title,
-            ...(ev.normalizedUrl ? { url: ev.normalizedUrl } : {}),
-            ...(ev.entityId ? { entityId: ev.entityId } : {}),
-            retrievedAt: ev.retrievedAt,
-            ...(ev.publishedAtOrVersion ? { publishedAtOrVersion: ev.publishedAtOrVersion } : {}),
-            rightsRef: ev.rightsRef,
-          })),
-          conflicts: [],
-          limitations: ['Nhà cung cấp AI tạm thời gián đoạn trong bước tổng hợp; hiển thị danh sách nguồn đã kiểm chứng.'],
-          asOf: new Date().toISOString(),
-        };
+        const partialReason = graphOut.stopReason === 'PROVIDER_QUOTA'
+          ? 'PROVIDER_QUOTA_EXHAUSTED'
+          : graphOut.stopReason === 'PROVIDER_UNAVAILABLE'
+            ? 'PROVIDER_TEMPORARILY_UNAVAILABLE'
+            : 'SYNTHESIS_FALLBACK';
+        const busyLimitation = lease.input.language === 'vi'
+          ? 'Trợ lý AI hiện đang bận trong bước tổng hợp; đã lưu các nguồn đã xác minh bên dưới để bạn tham khảo và thử lại sau.'
+          : 'The AI assistant is currently busy during synthesis; verified sources have been saved below for you to review or retry later.';
+        const partialSummary =
+          partialReason === 'SYNTHESIS_FALLBACK'
+            ? (lease.input.language === 'vi'
+                ? `Đã thu thập ${graphOut.evidenceRefs.length} nguồn công khai đã xác minh, nhưng bước tổng hợp tự động chưa hoàn tất.`
+                : `Collected ${graphOut.evidenceRefs.length} verified public sources, but automated synthesis did not complete.`)
+            : (lease.input.language === 'vi'
+                ? `Đã thu thập ${graphOut.evidenceRefs.length} nguồn công khai đã xác minh. Trợ lý AI hiện đang bận. Vui lòng thử lại sau.`
+                : `Collected ${graphOut.evidenceRefs.length} verified public sources. The AI assistant is currently busy. Please try again later.`);
+        const partialResult: ResearchResultV1 = partialReason === 'SYNTHESIS_FALLBACK' && graphOut.resultCandidate
+          ? graphOut.resultCandidate
+          : {
+              version: 1,
+              status: 'PARTIAL',
+              summary: partialSummary,
+              findings: [],
+              sources: graphOut.evidenceRefs.slice(0, RESEARCH_GRAPH_BOUNDS.maxSources).map((ev) => ({
+                evidenceId: ev.evidenceId,
+                publisherKey: ev.publisherKey,
+                title: ev.title,
+                ...(ev.normalizedUrl ? { url: ev.normalizedUrl } : {}),
+                ...(ev.entityId ? { entityId: ev.entityId } : {}),
+                retrievedAt: ev.retrievedAt,
+                ...(ev.publishedAtOrVersion ? { publishedAtOrVersion: ev.publishedAtOrVersion } : {}),
+                rightsRef: ev.rightsRef,
+              })),
+              conflicts: [],
+              limitations: [busyLimitation],
+              asOf: new Date().toISOString(),
+            };
         return this.commitTerminal(
           lease,
           'PARTIAL',
-          'SYNTHESIS_FALLBACK',
+          partialReason,
           partialResult,
           graphOut.evidenceRefs,
           traceId,
@@ -1999,5 +1994,1310 @@ export class ResearchRunnerService {
       (finalResult.status === 'INSUFFICIENT_EVIDENCE' ? 'INSUFFICIENT_EVIDENCE' : undefined);
     return this.commitTerminal(lease, terminalStatus, reason, finalResult, graphOut.evidenceRefs,
       traceId, currentJournal, studyBinding, currentJournal.activeInferenceEpoch);
+  }
+
+  private async runGraphV2(
+    lease: ResearchLease,
+    signal: AbortSignal,
+    initialJournal: ResearchExecutionJournalV2,
+    taskRevision: number,
+    deps: ResearchRunnerDeps,
+    stillOwned: () => Promise<boolean>,
+    isExpired: () => boolean,
+    traceId: string,
+  ): Promise<ResearchRunDisposition> {
+    const searchIndexFn = deps.searchIndex ?? searchPublisherIndex;
+    const collectExternalFn = deps.collectExternal ?? collectResearchEvidence;
+    const collectCatalogFn = deps.collectCatalog ?? collectCatalogResearchEvidence;
+    const effectiveMode = lease.input.researchMode ?? 'GENERAL_RESEARCH';
+    const persisted = process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON
+      ? await this.prisma.researchTask.findUnique({ where: { id: lease.taskId },
+        select: { id: true, requestId: true, ownerId: true, input: true, sourcePolicyVersion: true, acceptedAt: true,
+          deadlineAt: true, conversationId: true, parentRequestId: true, status: true } }) : null;
+    const vibiAuthorization = persisted ? loadVibiResearchTaskAuthorization(persisted) : undefined;
+
+    const deriveStepUuid = (
+      stepId: string,
+      attemptOrdinal: number,
+      basisHash: string,
+    ): string => {
+      const hex = createHash('sha256')
+        .update(`nexedu.research-v2.step.v1\0${lease.taskId}\0${lease.workflowEpoch}\0${stepId}\0${attemptOrdinal}\0${basisHash}`)
+        .digest('hex');
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+    };
+
+    const cursorToStatus = (cursor: ResearchExecutionJournalV2['cursor']) => {
+      if (cursor === 'PLAN') return 'PLANNING' as const;
+      if (cursor === 'ACT') return 'COLLECTING' as const;
+      if (cursor === 'OBSERVE' || cursor === 'DECIDE') return 'VERIFYING' as const;
+      return 'SYNTHESIZING' as const;
+    };
+
+    let currentJournal: ResearchExecutionJournalV2 = researchExecutionJournalV2Schema.parse(initialJournal);
+    if (currentJournal.waitState) {
+      const recordedMs = Date.parse(currentJournal.waitState.recordedAt);
+      const waitElapsed = Number.isFinite(recordedMs) ? Math.max(0, Date.now() - recordedMs) : 0;
+      const { waitState: _cleared, ...restJournal } = currentJournal;
+      currentJournal = {
+        ...restJournal,
+        metrics: {
+          ...currentJournal.metrics,
+          totalWaitMs: currentJournal.metrics.totalWaitMs + waitElapsed,
+        },
+      };
+    }
+
+    let lastSettledProvider: ResearchStepArtifactV2['provider'];
+    for (const stepId of Object.keys(currentJournal.artifacts)) {
+      const art = currentJournal.artifacts[stepId];
+      if (art?.provider) lastSettledProvider = art.provider;
+    }
+
+    const persistJournal = async (next: ResearchExecutionJournalV2): Promise<boolean> => {
+      const mappedPhase = cursorToStatus(next.cursor);
+      const res = await this.prisma.researchTask.updateMany({
+        where: {
+          id: lease.taskId,
+          workflowEpoch: lease.workflowEpoch,
+          leaseToken: lease.leaseToken,
+          writerGeneration: lease.writerGeneration,
+          status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+        },
+        data: {
+          status: mappedPhase,
+          phase: mappedPhase,
+          ...(next.plan ? { plan: next.plan as unknown as Prisma.InputJsonValue } : {}),
+          ...(next.evidenceRefs.length > 0 ? { evidence: next.evidenceRefs as unknown as Prisma.InputJsonValue } : {}),
+          usageJournal: next as unknown as Prisma.InputJsonValue,
+        },
+      });
+      if (res.count === 1) {
+        currentJournal = next;
+        return true;
+      }
+      return false;
+    };
+
+    const executeV2Step = async (params: {
+      stepId: string;
+      phase: ResearchStepPhaseV2;
+      inputSchema: 'research.plan.v2' | 'research.next-action.v1' | 'research.analyze.v2' | 'research.synthesize.v1' | 'research.synthesize.v2';
+      inputPayload: Record<string, unknown>;
+      maxOutputTokens: number;
+      dependencyIds?: string[];
+      questionIds?: string[];
+      providerPin?: 'gemini' | 'groq' | 'vibi';
+    }): Promise<
+      | { kind: 'SETTLED'; result: unknown; provider: NonNullable<ResearchStepArtifactV2['provider']>; model: string; replayed: boolean }
+      | { kind: 'WAIT_CAPACITY'; retryAt: Date; dimension: string; stepId: string }
+      | { kind: 'CAPACITY_EXHAUSTED'; dimension: string }
+      | { kind: 'REQUEST_TOO_LARGE'; maxFitTokens: number }
+      | { kind: 'UNCERTAIN' }
+      | { kind: 'FENCED_OR_EXPIRED' }
+      | { kind: 'FAILED'; reason: string }
+    > => {
+      if (!(await stillOwned())) {
+        return { kind: 'FENCED_OR_EXPIRED' };
+      }
+
+      const basisHash = serviceBodyHash({
+        stepId: params.stepId,
+        phase: params.phase,
+        inputSchema: params.inputSchema,
+        inputPayload: params.inputPayload,
+        maxOutputTokens: params.maxOutputTokens,
+      });
+      const existingStep = currentJournal.steps[params.stepId];
+      if (existingStep?.status === 'BLOCKED_UNKNOWN') {
+        return { kind: 'UNCERTAIN' };
+      }
+
+      if (existingStep?.status === 'SETTLED' && existingStep.basisHash === basisHash) {
+        if (params.phase === 'ANALYZE' && currentJournal.artifacts[params.stepId]) {
+          return {
+            kind: 'SETTLED',
+            result: { artifact: currentJournal.artifacts[params.stepId] },
+            provider: currentJournal.artifacts[params.stepId]!.provider ?? 'gemini',
+            model: currentJournal.artifacts[params.stepId]!.model ?? '',
+            replayed: true,
+          };
+        }
+        if (params.phase === 'PLAN' && currentJournal.plan) {
+          return { kind: 'SETTLED', result: currentJournal.plan, provider: 'gemini', model: '', replayed: true };
+        }
+        if (params.phase === 'SYNTH' && currentJournal.resultCandidate) {
+          return { kind: 'SETTLED', result: currentJournal.resultCandidate, provider: 'gemini', model: '', replayed: true };
+        }
+      }
+
+      const nowMs = Date.now();
+      if (nowMs >= lease.deadlineAt.getTime() - 2_000) {
+        return { kind: 'FENCED_OR_EXPIRED' };
+      }
+
+      const effectiveProviderPin =
+        params.providerPin ?? deps.resolveProviderPin?.({ stepId: params.stepId, phase: params.phase });
+
+      const canReuseIntent =
+        existingStep?.currentIntent !== undefined &&
+        existingStep.basisHash === basisHash &&
+        existingStep.status !== 'WAIT_CAPACITY';
+
+      const attemptOrdinal = canReuseIntent
+        ? existingStep!.currentIntent!.attemptOrdinal
+        : (existingStep?.currentIntent?.attemptOrdinal ?? existingStep?.attemptIds.length ?? 0) + 1;
+
+      const intent: ResearchStepIntentV2 = canReuseIntent
+        ? existingStep!.currentIntent!
+        : {
+            requestId: deriveStepUuid(params.stepId, attemptOrdinal, basisHash),
+            stepId: params.stepId,
+            phase: params.phase,
+            logicalRevision: (existingStep?.logicalRevision ?? 0) + 1,
+            attemptOrdinal,
+            basisHash,
+            taskWorkflowEpoch: lease.workflowEpoch,
+            resourceRevision: taskRevision,
+            asOf: new Date(nowMs).toISOString(),
+            effectiveDeadlineAt: new Date(
+              Math.min(
+                lease.deadlineAt.getTime(),
+                nowMs +
+                  (params.phase === 'PLAN'
+                    ? RESEARCH_GRAPH_V2_BOUNDS.planTimeoutMs
+                    : params.phase === 'DECIDE'
+                      ? RESEARCH_GRAPH_V2_BOUNDS.decideTimeoutMs
+                      : params.phase === 'ANALYZE'
+                        ? RESEARCH_GRAPH_V2_BOUNDS.analyzeTimeoutMs
+                        : RESEARCH_GRAPH_V2_BOUNDS.synthTimeoutMs),
+              ),
+            ).toISOString(),
+            inputHash: serviceBodyHash(params.inputPayload),
+            sourcePolicyVersion: lease.sourcePolicyVersion,
+            ...(effectiveProviderPin ? { providerPin: effectiveProviderPin } : {}),
+          };
+
+      const nextAttemptIds = existingStep?.attemptIds.includes(intent.requestId)
+        ? existingStep.attemptIds
+        : [...(existingStep?.attemptIds ?? []), intent.requestId];
+
+      const claimedStep: ResearchStepRecordV2 = {
+        stepId: params.stepId,
+        phase: params.phase,
+        dependencyIds: params.dependencyIds ?? existingStep?.dependencyIds ?? [],
+        status: 'CLAIMED',
+        logicalRevision: intent.logicalRevision,
+        basisHash,
+        ...(params.questionIds ? { questionIds: params.questionIds } : {}),
+        attemptIds: nextAttemptIds,
+        currentIntent: intent,
+      };
+
+      const recordedOk = await persistJournal({
+        ...currentJournal,
+        steps: { ...currentJournal.steps, [params.stepId]: claimedStep },
+      });
+      if (!recordedOk) {
+        return { kind: 'FENCED_OR_EXPIRED' };
+      }
+
+      const capReq = {
+        requestId: intent.requestId,
+        purpose: 'research-text' as const,
+        resource: { kind: 'RESEARCH_TASK' as const, id: lease.taskId, revision: taskRevision },
+        provenance: { source: 'SYSTEM' as const, actorId: lease.ownerId, taskId: lease.taskId },
+        inputHash: intent.inputHash,
+        inputSchema: params.inputSchema,
+        dataPolicy: 'GENERAL' as const,
+        consent: lease.input.consent,
+        ...(lease.input.backupConsent ? { backupConsent: lease.input.backupConsent } : {}),
+        input: params.inputPayload,
+        options: { maxOutputTokens: params.maxOutputTokens },
+        deadlineAt: intent.effectiveDeadlineAt,
+      };
+
+      const subRes = await this.capabilityService.submitResearchV2Step(
+        'ai-service',
+        capReq,
+        ['ai:research:use'],
+        signal,
+        { taskId: lease.taskId, workflowEpoch: lease.workflowEpoch, leaseToken: lease.leaseToken },
+        {
+          ...(effectiveProviderPin ? { providerPin: effectiveProviderPin } : {}),
+          interactiveReserveTokens: 1_500,
+        },
+      );
+
+      if (subRes.kind === 'SETTLED') {
+        const usage = subRes.view.usage;
+        const cached = subRes.tokenDetails?.cachedTokens ?? usage?.cachedTokens ?? 0;
+        const reasoning = subRes.tokenDetails?.reasoningTokens ?? usage?.reasoningTokens ?? 0;
+        const isSwitch = Boolean(lastSettledProvider && lastSettledProvider !== subRes.provider);
+        lastSettledProvider = subRes.provider;
+        const settledStep: ResearchStepRecordV2 = {
+          ...claimedStep,
+          status: 'SETTLED',
+        };
+        const updatedMetrics = canReuseIntent && existingStep?.status === 'SETTLED'
+          ? currentJournal.metrics
+          : {
+              ...currentJournal.metrics,
+              physicalCalls: currentJournal.metrics.physicalCalls + (subRes.provider === 'gemini' ? 2 : 1),
+              countCalls: currentJournal.metrics.countCalls + (subRes.provider === 'gemini' ? 1 : 0),
+              generateCalls: currentJournal.metrics.generateCalls + 1,
+              grossInputTokens: currentJournal.metrics.grossInputTokens + (usage?.inputTokens ?? 0),
+              grossOutputTokens: currentJournal.metrics.grossOutputTokens + (usage?.outputTokens ?? 0),
+              cachedTokens: currentJournal.metrics.cachedTokens + cached,
+              reasoningTokens: currentJournal.metrics.reasoningTokens + reasoning,
+              providerSwitches: currentJournal.metrics.providerSwitches + (isSwitch ? 1 : 0),
+            };
+        const savedOk = await persistJournal({
+          ...currentJournal,
+          logicalStepOrdinal: currentJournal.logicalStepOrdinal + 1,
+          steps: { ...currentJournal.steps, [params.stepId]: settledStep },
+          metrics: updatedMetrics,
+        });
+        if (!savedOk) return { kind: 'FENCED_OR_EXPIRED' };
+        return {
+          kind: 'SETTLED',
+          result: subRes.view.result,
+          provider: subRes.provider,
+          model: subRes.model,
+          replayed: false,
+        };
+      }
+
+      if (subRes.kind === 'WAIT_CAPACITY') {
+        const now = Date.now();
+        const retryAtMs = Math.max(subRes.retryAtMs, now + 1_000);
+        if (
+          retryAtMs >= lease.deadlineAt.getTime() - 10_000 ||
+          currentJournal.metrics.waitCount >= 8
+        ) {
+          return { kind: 'CAPACITY_EXHAUSTED', dimension: subRes.dimension };
+        }
+        const retryAtIso = new Date(retryAtMs).toISOString();
+        const { currentIntent: _prevIntent, ...stepWithoutIntent } = claimedStep;
+        const waitingStep: ResearchStepRecordV2 = {
+          ...stepWithoutIntent,
+          ...(subRes.intentConsumed ? {} : { currentIntent: intent }),
+          status: 'WAIT_CAPACITY',
+          resumeAt: retryAtIso,
+          waitDimension: subRes.dimension,
+        };
+        const waitJournal: ResearchExecutionJournalV2 = {
+          ...currentJournal,
+          steps: { ...currentJournal.steps, [params.stepId]: waitingStep },
+          waitState: {
+            stepId: params.stepId,
+            resumeAt: retryAtIso,
+            dimension: subRes.dimension,
+            recordedAt: new Date(now).toISOString(),
+          },
+          metrics: {
+            ...currentJournal.metrics,
+            waitCount: currentJournal.metrics.waitCount + 1,
+          },
+        };
+        const savedWait = await persistJournal(waitJournal);
+        if (!savedWait) return { kind: 'FENCED_OR_EXPIRED' };
+        return { kind: 'WAIT_CAPACITY', retryAt: new Date(retryAtMs), dimension: subRes.dimension, stepId: params.stepId };
+      }
+
+      if (subRes.kind === 'REQUEST_TOO_LARGE') {
+        const { currentIntent: _dropped, ...resetStep } = claimedStep;
+        await persistJournal({
+          ...currentJournal,
+          steps: { ...currentJournal.steps, [params.stepId]: { ...resetStep, status: 'PENDING', lastReason: subRes.reason } },
+        });
+        return { kind: 'REQUEST_TOO_LARGE', maxFitTokens: subRes.maxFitTokens };
+      }
+
+      if (subRes.kind === 'BLOCKED_UNKNOWN') {
+        await persistJournal({
+          ...currentJournal,
+          lastStopReason: subRes.reason,
+          steps: { ...currentJournal.steps, [params.stepId]: { ...claimedStep, status: 'BLOCKED_UNKNOWN', lastReason: subRes.reason } },
+        });
+        return { kind: 'UNCERTAIN' };
+      }
+
+      const { currentIntent: _failedIntent, ...failedBase } = claimedStep;
+      await persistJournal({
+        ...currentJournal,
+        lastStopReason: subRes.reason,
+        steps: { ...currentJournal.steps, [params.stepId]: { ...failedBase, status: 'FAILED', lastReason: subRes.reason } },
+      });
+      return { kind: 'FAILED', reason: subRes.reason };
+    };
+
+    const buildSafePartial = (
+      subQuestions: ResearchPlanV2['subQuestions'],
+      evidence: ResearchEvidenceV1[],
+      limitationText: string,
+      statusOverride: 'PARTIAL' | 'INSUFFICIENT_EVIDENCE' = 'PARTIAL',
+    ): ResearchResultV1 => {
+      const artifacts = Object.values(currentJournal.artifacts);
+      const validIds = new Set(evidence.map((e) => e.evidenceId));
+      const groundedFindings: ResearchResultV1['findings'] = [];
+      for (const art of artifacts) {
+        for (const c of art.claims) {
+          const evIds = c.evidenceIds.filter((id) => validIds.has(id));
+          if (c.status === 'SUPPORTED' && evIds.length === 0) continue;
+          groundedFindings.push({
+            findingId: `f-${groundedFindings.length + 1}`.slice(0, 64),
+            questionId: c.questionId,
+            claim: c.statement,
+            status: evIds.length > 0 ? c.status : 'INSUFFICIENT',
+            evidenceIds: evIds,
+            scopeOrVersion: c.scopeOrVersion,
+          });
+        }
+      }
+      if (groundedFindings.length === 0) {
+        for (const q of subQuestions.slice(0, 4)) {
+          groundedFindings.push({
+            findingId: `f-${groundedFindings.length + 1}`,
+            questionId: q.questionId,
+            claim: limitationText,
+            status: 'INSUFFICIENT',
+            evidenceIds: [],
+            scopeOrVersion: lease.input.versionConstraint ?? 'N/A',
+          });
+        }
+      }
+      return researchResultV1Schema.parse({
+        version: 1,
+        status: statusOverride,
+        summary:
+          evidence.length === 0
+            ? (lease.input.language === 'vi'
+                ? 'Chưa thu thập được nguồn tài liệu công khai đạt chuẩn để kết luận đầy đủ.'
+                : 'No qualifying verified public sources were collected to support a complete report.')
+            : (lease.input.language === 'vi'
+                ? `Đã tổng hợp ${evidence.length} nguồn xác minh nhưng báo cáo chỉ đạt trạng thái một phần: ${limitationText}`
+                : `Collected ${evidence.length} verified sources, but synthesis completed only partially: ${limitationText}`),
+        findings: groundedFindings.slice(0, RESEARCH_BOUNDS.maxFindings),
+        sources: evidence.slice(0, RESEARCH_GRAPH_V2_BOUNDS.maxSources).map((ev) => ({
+          evidenceId: ev.evidenceId,
+          publisherKey: ev.publisherKey,
+          title: ev.title,
+          ...(ev.normalizedUrl ? { url: ev.normalizedUrl } : {}),
+          ...(ev.entityId ? { entityId: ev.entityId } : {}),
+          retrievedAt: ev.retrievedAt,
+          ...(ev.publishedAtOrVersion ? { publishedAtOrVersion: ev.publishedAtOrVersion } : {}),
+          rightsRef: ev.rightsRef,
+        })),
+        conflicts: [],
+        limitations: [limitationText.slice(0, 500)],
+        asOf: new Date().toISOString(),
+        reportMeta: {
+          researchMode: effectiveMode,
+          generatedAt: new Date().toISOString(),
+        },
+      });
+    };
+
+    // --- 1. PLAN ---
+    let plan: ResearchPlanV2 | null = currentJournal.plan;
+    if (!plan) {
+      const planInput = {
+        goal: lease.input.goal,
+        language: lease.input.language,
+        researchMode: effectiveMode,
+        ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+        ...(lease.input.asOf ? { asOf: lease.input.asOf } : {}),
+        ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+        allowedPublishers: vibiAuthorization?.allowedPublisherKeys ?? APPROVED_PUBLISHERS.map((p) => p.publisherKey),
+      };
+      const planStep = await executeV2Step({
+        stepId: 'plan-1',
+        phase: 'PLAN',
+        inputSchema: 'research.plan.v2',
+        inputPayload: planInput,
+        maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.planOutputTokens,
+      });
+      if (planStep.kind === 'WAIT_CAPACITY') {
+        return { kind: 'WAIT_CAPACITY', retryAt: planStep.retryAt, dimension: planStep.dimension, stepId: planStep.stepId, usageJournal: currentJournal };
+      }
+      if (planStep.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+      if (planStep.kind === 'UNCERTAIN') return 'UNCERTAIN';
+      if (planStep.kind === 'CAPACITY_EXHAUSTED' || planStep.kind === 'FAILED' || planStep.kind === 'REQUEST_TOO_LARGE') {
+        return this.commitTerminalFailed(
+          lease,
+          planStep.kind === 'CAPACITY_EXHAUSTED' ? 'PROVIDER_QUOTA_EXHAUSTED' : 'PROVIDER_TEMPORARILY_UNAVAILABLE',
+          [],
+          currentJournal,
+        );
+      }
+      const rawPlan =
+        planStep.result && typeof planStep.result === 'object' && !Array.isArray(planStep.result) && 'plan' in planStep.result
+          ? (planStep.result as { plan: unknown }).plan
+          : planStep.result;
+      const parsedPlan = researchPlanV2Schema.safeParse(rawPlan);
+      if (!parsedPlan.success) {
+        return this.commitTerminalFailed(lease, 'PROVIDER_TEMPORARILY_UNAVAILABLE', [], currentJournal);
+      }
+      plan = parsedPlan.data;
+      const savedPlan = await persistJournal({
+        ...currentJournal,
+        cursor: 'ACT',
+        plan,
+      });
+      if (!savedPlan) return isExpired() ? 'EXPIRED' : 'FENCED';
+    }
+
+    if (plan.clarificationNeeded && plan.clarificationPrompt) {
+      const clarifyResult = buildSafePartial(plan.subQuestions, [], plan.clarificationPrompt, 'PARTIAL');
+      return this.commitTerminal(lease, 'PARTIAL', 'CLARIFICATION_REQUIRED', clarifyResult, [], traceId, currentJournal);
+    }
+
+    const routeEval = await this.capabilityService.evaluateCapabilityRoutes?.('research-text').catch(() => undefined);
+    const synthPin = deps.resolveProviderPin?.({ stepId: 'synth-fast', phase: 'SYNTH' });
+    const analyzePin = deps.resolveProviderPin?.({ stepId: 'analyze-1', phase: 'ANALYZE' });
+    const vibiReady =
+      synthPin !== 'groq' &&
+      analyzePin !== 'groq' &&
+      Boolean(routeEval?.routes.some((r) => r.provider === 'vibi' && r.capacityState === 'AVAILABLE'));
+    const geminiReady =
+      synthPin !== 'groq' &&
+      analyzePin !== 'groq' &&
+      (!routeEval || routeEval.routes.some((r) => r.provider === 'gemini' && r.capacityState === 'AVAILABLE'));
+    const isHighCapacity = vibiReady || geminiReady;
+    const excerptChars = isHighCapacity ? 3_500 : 2_000;
+    const analyzeMaxOutput = isHighCapacity
+      ? RESEARCH_GRAPH_V2_BOUNDS.analyzeOutputTokens
+      : RESEARCH_GRAPH_V2_BOUNDS.groqAnalyzeOutputTokens;
+    const synthMaxOutput = isHighCapacity
+      ? RESEARCH_GRAPH_V2_BOUNDS.synthOutputTokens
+      : RESEARCH_GRAPH_V2_BOUNDS.groqSynthOutputTokens;
+
+    // --- 2. RETRIEVE & VERIFY (Deterministic, zero LLM calls, durable checkpoint) ---
+    let evidence: ResearchEvidenceV1[] = vibiAuthorization
+      ? filterVibiResearchEvidence(currentJournal.evidenceRefs, vibiAuthorization.allowedPublisherKeys)
+      : [...currentJournal.evidenceRefs];
+    const allowedPublishers = new Set(vibiAuthorization?.allowedPublisherKeys ?? APPROVED_PUBLISHERS.map((p) => p.publisherKey));
+    const fallbackFamilies = inferPublisherFamiliesFromGoal(
+      lease.input.goal,
+      lease.input.seeds ?? [],
+      effectiveMode,
+      lease.input.constraints,
+    );
+    const publisherFamilies = plan.publisherFamilies.filter((p) => allowedPublishers.has(p));
+    const resolvedFamilies = publisherFamilies.length > 0
+      ? publisherFamilies
+      : fallbackFamilies.filter((publisher) => allowedPublishers.has(publisher));
+
+    const effectiveVersionConstraint = inferVersionConstraint(
+      lease.input.versionConstraint,
+      lease.input.goal,
+      plan.queries,
+    );
+
+    const runBoundedRetrieval = async (
+      searchPlan: ResearchPlanV1,
+      extraCandidates: ExternalSearchCandidate[],
+      excludeUrls: ReadonlySet<string>,
+      targetQuestions: ResearchPlanV2['subQuestions'],
+      includeCatalog: boolean,
+    ): Promise<{
+      newEvidence: ResearchEvidenceV1[];
+      candidates: ExternalSearchCandidate[];
+      indexGets: number;
+      sourceGets: number;
+      catalogFound: boolean;
+    }> => {
+      const collectSignal = AbortSignal.any([
+        signal,
+        AbortSignal.timeout(Math.max(4_000, Math.min(RESEARCH_GRAPH_BOUNDS.readTimeoutMs * 3, lease.deadlineAt.getTime() - Date.now() - 5_000))),
+      ]);
+      const searchCandidates = await searchIndexFn(
+        searchPlan,
+        {
+          policyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+          maxIndexGets: RESEARCH_GRAPH_V2_BOUNDS.maxIndexGets,
+          ...(effectiveVersionConstraint ? { versionConstraint: effectiveVersionConstraint } : {}),
+          seeds: excludeUrls.size === 0 ? (lease.input.seeds ?? []) : [],
+          excludeUrls,
+        },
+        collectSignal,
+      ).catch(() => [] as ExternalSearchCandidate[]);
+
+      const mergedCandidatesMap = new Map<string, ExternalSearchCandidate>();
+      for (const candidate of [...searchCandidates, ...extraCandidates]) {
+        if (vibiAuthorization && !allowedPublishers.has(candidate.publisherKey)) continue;
+        if (excludeUrls.has(candidate.normalizedUrl)) continue;
+        const prev = mergedCandidatesMap.get(candidate.normalizedUrl);
+        if (!prev || candidate.score > prev.score) {
+          mergedCandidatesMap.set(candidate.normalizedUrl, candidate);
+        }
+      }
+      const allCandidates = [...mergedCandidatesMap.values()];
+      const balancedCandidates = selectBalancedCandidatesForQuestions(
+        allCandidates,
+        targetQuestions,
+        RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets * 2,
+        excludeUrls,
+      );
+
+      const queryTokens = [
+        ...new Set([
+          ...searchPlan.queries.flatMap(tokenizeResearchTerms),
+          ...targetQuestions.flatMap((q) => tokenizeResearchTerms(q.question)),
+          ...tokenizeResearchTerms(lease.input.goal),
+          ...(effectiveVersionConstraint ? tokenizeResearchTerms(effectiveVersionConstraint) : []),
+        ]),
+      ];
+
+      const roundSourceGets = excludeUrls.size === 0
+        ? Math.min(8, RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets, RESEARCH_BOUNDS.maxSourceGets)
+        : Math.max(1, Math.min(6, RESEARCH_GRAPH_V2_BOUNDS.maxSources - evidence.length));
+
+      const [extResult, catEvidence] = await Promise.all([
+        collectExternalFn(
+          balancedCandidates,
+          {
+            policyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+            maxWireBytes: 512 * 1024,
+            maxDecodedBytes: 2 * 1024 * 1024,
+            maxChars: 24_000,
+            maxExcerptChars: excerptChars,
+            maxSourceGets: roundSourceGets,
+            queryTokens,
+            excludeUrls,
+            ...(effectiveVersionConstraint ? { versionConstraint: effectiveVersionConstraint } : {}),
+          },
+          collectSignal,
+        ).catch(() => ({ evidence: [] as ResearchEvidenceV1[], failedUrls: [], sourceGets: 0 })),
+        includeCatalog
+          ? collectCatalogFn(searchPlan, lease.input.goal, collectSignal).catch(() => [] as ResearchEvidenceV1[])
+          : Promise.resolve([] as ResearchEvidenceV1[]),
+      ]);
+
+      const seenEv = new Set(evidence.map((e) => e.evidenceId));
+      const newEvidence: ResearchEvidenceV1[] = [];
+      for (const item of [...extResult.evidence, ...catEvidence]) {
+        if (evidence.length + newEvidence.length >= RESEARCH_GRAPH_V2_BOUNDS.maxSources) break;
+        if (seenEv.has(item.evidenceId)) continue;
+        if (item.normalizedUrl && excludeUrls.has(item.normalizedUrl)) continue;
+        if (!isResearchEvidenceProviderExportable(item) || (vibiAuthorization && !allowedPublishers.has(item.publisherKey))) continue;
+        const parsedEv = researchEvidenceV1Schema.safeParse(item);
+        if (!parsedEv.success) continue;
+        seenEv.add(parsedEv.data.evidenceId);
+        newEvidence.push(parsedEv.data);
+      }
+
+      return {
+        newEvidence,
+        candidates: allCandidates,
+        indexGets: 1,
+        sourceGets: extResult.sourceGets,
+        catalogFound: catEvidence.length > 0,
+      };
+    };
+
+    if (evidence.length === 0 && !currentJournal.observation) {
+      if (!(await stillOwned())) return isExpired() ? 'EXPIRED' : 'FENCED';
+      await persistJournal({ ...currentJournal, cursor: 'ACT' });
+
+      const planForSearch: ResearchPlanV1 = {
+        version: 1,
+        researchMode: effectiveMode,
+        subQuestions: plan.subQuestions,
+        queries: plan.queries,
+        publisherFamilies: resolvedFamilies,
+        clarificationNeeded: false,
+      };
+      const shouldCollectCatalog = !vibiAuthorization && (
+        effectiveMode === 'APP_BLUEPRINT' ||
+        effectiveMode === 'PROJECT_TO_SKILL' ||
+        plan.subQuestions.some((q) => q.desiredEvidenceKind === 'CATALOG_PUBLIC'));
+
+      const initialRetrieval = await runBoundedRetrieval(
+        planForSearch,
+        [],
+        new Set(),
+        plan.subQuestions,
+        shouldCollectCatalog,
+      );
+      evidence = initialRetrieval.newEvidence;
+
+      const candidateRefs: ResearchCandidateRef[] = initialRetrieval.candidates.slice(0, 32).map((c) => ({
+        candidateId: c.evidenceId,
+        publisherKey: c.publisherKey,
+        normalizedUrl: c.normalizedUrl,
+        title: c.title,
+        epoch: 1,
+      }));
+      const supportedQIds = evidence.length > 0 ? plan.subQuestions.map((q) => q.questionId) : [];
+      const missingQIds = evidence.length > 0 ? [] : plan.subQuestions.map((q) => q.questionId);
+
+      const savedObs = await persistJournal({
+        ...currentJournal,
+        cursor: 'OBSERVE',
+        candidateRefs,
+        evidenceRefs: evidence,
+        observation: {
+          evidenceIds: evidence.map((e) => e.evidenceId),
+          supportedQuestionIds: supportedQIds,
+          missingQuestionIds: missingQIds,
+          conflicts: [],
+          catalogStatus: !shouldCollectCatalog ? 'NOT_REQUESTED' : initialRetrieval.catalogFound ? 'FOUND' : 'MISS',
+          availableCandidateIds: candidateRefs.slice(0, 12).map((c) => c.candidateId),
+          remainingCalls: Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls - currentJournal.metrics.generateCalls),
+          remainingIndexGets: Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxIndexGets - initialRetrieval.indexGets),
+          remainingSourceGets: Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets - initialRetrieval.sourceGets),
+        },
+        readDebits: [
+          ...currentJournal.readDebits,
+          {
+            stepOrdinal: currentJournal.logicalStepOrdinal,
+            actionFingerprint: 'v2-initial-retrieve',
+            indexGetsUsed: initialRetrieval.indexGets,
+            sourceGetsUsed: initialRetrieval.sourceGets,
+            catalogCallsUsed: shouldCollectCatalog ? 1 : 0,
+            recordedAt: new Date().toISOString(),
+          },
+        ],
+      });
+      if (!savedObs) return isExpired() ? 'EXPIRED' : 'FENCED';
+    }
+
+    if (evidence.length === 0) {
+      const insufficientMsg = lease.input.language === 'vi'
+        ? 'Không tìm thấy nguồn tài liệu công khai được phê duyệt phù hợp để kiểm chứng các câu hỏi nghiên cứu.'
+        : 'No matching approved public sources were found to verify the research questions.';
+      const insufficientResult = buildSafePartial(plan.subQuestions, [], insufficientMsg, 'INSUFFICIENT_EVIDENCE');
+      return this.commitTerminal(lease, 'PARTIAL', 'INSUFFICIENT_EVIDENCE', insufficientResult, [], traceId, currentJournal);
+    }
+
+    // --- 3. FAST PATH (Gemini <=3 evidence) vs ITERATIVE ANALYZE + GAP DISCOVERY + SYNTH V2 ---
+    await persistJournal({ ...currentJournal, cursor: 'SYNTHESIZE' });
+    const shouldTryFastPath =
+      evidence.length <= 3 &&
+      !currentJournal.adaptationUsed &&
+      Object.keys(currentJournal.artifacts).length === 0 &&
+      geminiReady &&
+      !vibiReady;
+
+    let rawCandidateResult: unknown;
+
+    if (shouldTryFastPath) {
+      const synthFast = await executeV2Step({
+        stepId: 'synth-fast',
+        phase: 'SYNTH',
+        inputSchema: 'research.synthesize.v1',
+        inputPayload: {
+          goal: lease.input.goal,
+          language: lease.input.language,
+          researchMode: effectiveMode,
+          ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+          asOf: currentJournal.asOf,
+          subQuestions: plan.subQuestions,
+          evidencePacket: evidence.slice(0, 3),
+          ...(currentJournal.observation ? { observation: currentJournal.observation } : {}),
+        },
+        maxOutputTokens: synthMaxOutput,
+        dependencyIds: ['plan-1'],
+        questionIds: plan.subQuestions.map((q) => q.questionId),
+      });
+      if (synthFast.kind === 'WAIT_CAPACITY') {
+        return { kind: 'WAIT_CAPACITY', retryAt: synthFast.retryAt, dimension: synthFast.dimension, stepId: synthFast.stepId, usageJournal: currentJournal };
+      }
+      if (synthFast.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+      if (synthFast.kind === 'UNCERTAIN') return 'UNCERTAIN';
+      if (synthFast.kind === 'SETTLED') {
+        rawCandidateResult = synthFast.result;
+      } else if (synthFast.kind === 'REQUEST_TOO_LARGE') {
+        await persistJournal({ ...currentJournal, adaptationUsed: true });
+      } else {
+        const partial = buildSafePartial(
+          plan.subQuestions,
+          evidence,
+          lease.input.language === 'vi'
+            ? 'Không đủ ngân sách hoặc khả năng đáp ứng của AI để hoàn tất tổng hợp.'
+            : 'Insufficient AI capacity or budget to complete synthesis.',
+        );
+        return this.commitTerminal(
+          lease,
+          'PARTIAL',
+          synthFast.kind === 'CAPACITY_EXHAUSTED' ? 'PROVIDER_QUOTA_EXHAUSTED' : 'SYNTHESIS_FALLBACK',
+          partial,
+          evidence,
+          traceId,
+          currentJournal,
+        );
+      }
+    }
+
+    // Split path: chunked ANALYZE V2 + gap-driven discovery loop + SYNTH V2
+    if (!rawCandidateResult) {
+      const requiredQIds = plan.subQuestions.map((q) => q.questionId);
+      const allowedQSet = new Set(requiredQIds);
+
+      const computeMissingQuestionIds = (
+        artifactsMap: Record<string, ResearchStepArtifactV2>,
+        evList: readonly ResearchEvidenceV1[],
+      ): string[] => {
+        const validEvIds = new Set(evList.map((e) => e.evidenceId));
+        const covered = new Set<string>();
+        for (const art of Object.values(artifactsMap)) {
+          for (const claim of art.claims) {
+            if (
+              (claim.status === 'SUPPORTED' || claim.status === 'CONFLICTING') &&
+              claim.evidenceIds.some((id) => validEvIds.has(id))
+            ) {
+              covered.add(claim.questionId);
+            }
+          }
+        }
+        return requiredQIds.filter((qId) => !covered.has(qId));
+      };
+
+      const analyzeChunks = async (
+        targetEvidence: ResearchEvidenceV1[],
+        targetSubQuestions: ResearchPlanV2['subQuestions'],
+        stepPrefix: string,
+      ): Promise<
+        | { ok: true; stepIds: string[] }
+        | { ok: false; disposition: ResearchRunDisposition }
+      > => {
+        const chunkSize = currentJournal.adaptationUsed ? 1 : (isHighCapacity ? 4 : 2);
+        const remainingGenBudget = Math.max(1, RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls - currentJournal.metrics.generateCalls - 1);
+        const maxAnalyzeChunks = Math.max(1, Math.min(remainingGenBudget, isHighCapacity ? 4 : RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls - 2));
+        const rankedEvidence =
+          targetEvidence.length > maxAnalyzeChunks * chunkSize
+            ? selectRelevantEvidenceForQuestions(targetEvidence, targetSubQuestions, maxAnalyzeChunks * chunkSize, excerptChars)
+            : targetEvidence;
+        const chunks: ResearchEvidenceV1[][] = [];
+        for (let i = 0; i < rankedEvidence.length && chunks.length < maxAnalyzeChunks; i += chunkSize) {
+          chunks.push(rankedEvidence.slice(i, i + chunkSize));
+        }
+        const allowedEvSet = new Set(evidence.map((e) => e.evidenceId));
+        const stepIds: string[] = [];
+
+        for (let i = 0; i < chunks.length; i += 1) {
+          let chunk = chunks[i]!;
+          const stepId = `${stepPrefix}-${i + 1}`;
+          stepIds.push(stepId);
+          if (currentJournal.artifacts[stepId]) continue;
+
+          const buildAnalyzePayload = (refs: ResearchEvidenceV1[]) => {
+            const basePayload = {
+              goal: lease.input.goal,
+              language: lease.input.language,
+              researchMode: effectiveMode,
+              ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+              asOf: currentJournal.asOf,
+              ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+              questionIds: targetSubQuestions.map((q) => q.questionId),
+              subQuestions: targetSubQuestions,
+              evidenceRefs: refs,
+            };
+            return {
+              basisHash: serviceBodyHash(basePayload),
+              basePayload,
+            };
+          };
+
+          let { basisHash: chunkBasisHash, basePayload: analyzeBasisPayload } = buildAnalyzePayload(chunk);
+          let analyzeStep = await executeV2Step({
+            stepId,
+            phase: 'ANALYZE',
+            inputSchema: 'research.analyze.v2',
+            inputPayload: {
+              stepId,
+              basisHash: chunkBasisHash,
+              ...analyzeBasisPayload,
+            },
+            maxOutputTokens: analyzeMaxOutput,
+            dependencyIds: ['plan-1'],
+            questionIds: targetSubQuestions.map((q) => q.questionId),
+          });
+          if (analyzeStep.kind === 'REQUEST_TOO_LARGE' && (chunk.length > 1 || analyzeMaxOutput > RESEARCH_GRAPH_V2_BOUNDS.groqAnalyzeOutputTokens)) {
+            await persistJournal({ ...currentJournal, adaptationUsed: true });
+            if (chunk.length > 1) {
+              chunk = selectRelevantEvidenceForQuestions(chunk, targetSubQuestions, 1, 1_450).slice(0, 1);
+            }
+            const narrowed = buildAnalyzePayload(chunk);
+            chunkBasisHash = narrowed.basisHash;
+            analyzeBasisPayload = narrowed.basePayload;
+            analyzeStep = await executeV2Step({
+              stepId,
+              phase: 'ANALYZE',
+              inputSchema: 'research.analyze.v2',
+              inputPayload: {
+                stepId,
+                basisHash: chunkBasisHash,
+                ...analyzeBasisPayload,
+              },
+              maxOutputTokens: Math.min(analyzeMaxOutput, RESEARCH_GRAPH_V2_BOUNDS.groqAnalyzeOutputTokens),
+              dependencyIds: ['plan-1'],
+              questionIds: targetSubQuestions.map((q) => q.questionId),
+            });
+          }
+          if (analyzeStep.kind === 'WAIT_CAPACITY') {
+            return { ok: false, disposition: { kind: 'WAIT_CAPACITY', retryAt: analyzeStep.retryAt, dimension: analyzeStep.dimension, stepId: analyzeStep.stepId, usageJournal: currentJournal } };
+          }
+          if (analyzeStep.kind === 'FENCED_OR_EXPIRED') return { ok: false, disposition: isExpired() ? 'EXPIRED' : 'FENCED' };
+          if (analyzeStep.kind === 'UNCERTAIN') return { ok: false, disposition: 'UNCERTAIN' };
+          if (analyzeStep.kind !== 'SETTLED') {
+            const partial = buildSafePartial(
+              plan.subQuestions,
+              evidence,
+              lease.input.language === 'vi'
+                ? `Bước phân tích nguồn (${stepId}) tạm gián đoạn.`
+                : `Evidence analysis step (${stepId}) was interrupted.`,
+            );
+            return {
+              ok: false,
+              disposition: await this.commitTerminal(
+                lease,
+                'PARTIAL',
+                analyzeStep.kind === 'CAPACITY_EXHAUSTED' ? 'PROVIDER_QUOTA_EXHAUSTED' : 'SYNTHESIS_FALLBACK',
+                partial,
+                evidence,
+                traceId,
+                currentJournal,
+              ),
+            };
+          }
+
+          const rawArt = (analyzeStep.result as { artifact?: unknown })?.artifact ?? analyzeStep.result;
+          const parsedArt = researchStepArtifactV2Schema.safeParse(
+            rawArt && typeof rawArt === 'object' && !Array.isArray(rawArt)
+              ? {
+                  ...(rawArt as Record<string, unknown>),
+                  stepId,
+                  phase: 'ANALYZE',
+                  basisHash: chunkBasisHash,
+                  provider: analyzeStep.provider,
+                  model: analyzeStep.model,
+                }
+              : rawArt,
+          );
+          if (!parsedArt.success) {
+            const partial = buildSafePartial(plan.subQuestions, evidence, 'Step artifact validation failed.');
+            return { ok: false, disposition: await this.commitTerminal(lease, 'PARTIAL', 'SYNTHESIS_FALLBACK', partial, evidence, traceId, currentJournal) };
+          }
+          const artCheck = validateResearchStepArtifactV2(parsedArt.data, allowedEvSet, allowedQSet);
+          if (!artCheck.valid) {
+            const filteredClaims = parsedArt.data.claims.filter(
+              (c) => allowedQSet.has(c.questionId) && c.evidenceIds.every((id) => allowedEvSet.has(id)) && (c.status !== 'SUPPORTED' || c.evidenceIds.length > 0),
+            );
+            parsedArt.data.claims = filteredClaims;
+          }
+          const savedArt = await persistJournal({
+            ...currentJournal,
+            artifacts: { ...currentJournal.artifacts, [stepId]: parsedArt.data },
+          });
+          if (!savedArt) return { ok: false, disposition: isExpired() ? 'EXPIRED' : 'FENCED' };
+        }
+        return { ok: true, stepIds };
+      };
+
+      const initialAnalyze = await analyzeChunks(evidence, plan.subQuestions, 'analyze');
+      if (!initialAnalyze.ok) return initialAnalyze.disposition;
+
+      // Gap-driven iterative discovery loop: when a required subQuestion still lacks verified support,
+      // actively seek additional official documentation before concluding PARTIAL.
+      for (
+        let round = currentJournal.discoveryRound;
+        round < RESEARCH_GRAPH_V2_BOUNDS.maxDiscoveryRounds - 1;
+        round += 1
+      ) {
+        const missingQIds = computeMissingQuestionIds(currentJournal.artifacts, evidence);
+        if (missingQIds.length === 0) break;
+        const remainingGen = RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls - currentJournal.metrics.generateCalls;
+        if (
+          remainingGen < 3 ||
+          evidence.length >= RESEARCH_GRAPH_V2_BOUNDS.maxSources ||
+          Date.now() + 25_000 >= lease.deadlineAt.getTime()
+        ) {
+          break;
+        }
+
+        const fetchedUrls = new Set(
+          evidence.map((e) => e.normalizedUrl).filter((u): u is string => Boolean(u)),
+        );
+        const unreadCandidates = currentJournal.candidateRefs.filter(
+          (c) => !fetchedUrls.has(c.normalizedUrl) && (!vibiAuthorization || allowedPublishers.has(c.publisherKey)),
+        );
+        const missingQuestions = plan.subQuestions.filter((q) => missingQIds.includes(q.questionId));
+        const decideStepId = `decide-r${round + 1}`;
+        const decideRes = await executeV2Step({
+          stepId: decideStepId,
+          phase: 'DECIDE',
+          inputSchema: 'research.next-action.v1',
+          inputPayload: {
+            goal: lease.input.goal,
+            language: lease.input.language,
+            researchMode: effectiveMode,
+            ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+            subQuestions: missingQuestions,
+            ...(effectiveVersionConstraint ? { versionConstraint: effectiveVersionConstraint } : {}),
+            candidates: unreadCandidates.slice(0, 12).map((c) => ({
+              candidateId: c.candidateId,
+              publisherKey: c.publisherKey,
+              title: c.title,
+              path: (() => {
+                try { return new URL(c.normalizedUrl).pathname; } catch { return c.normalizedUrl; }
+              })(),
+            })),
+            evidence: evidence.slice(0, 8).map((ev) => ({
+              evidenceId: ev.evidenceId,
+              title: ev.title,
+              ...(ev.publishedAtOrVersion ? { version: ev.publishedAtOrVersion } : {}),
+              ...(ev.excerpt ? { excerpt: ev.excerpt.slice(0, 350) } : {}),
+              stale: ev.stale,
+            })),
+            observation: {
+              evidenceIds: evidence.map((e) => e.evidenceId),
+              supportedQuestionIds: requiredQIds.filter((qId) => !missingQIds.includes(qId)),
+              missingQuestionIds: missingQIds,
+              conflicts: [],
+              catalogStatus: currentJournal.observation?.catalogStatus ?? 'NOT_REQUESTED',
+              availableCandidateIds: unreadCandidates.slice(0, 12).map((c) => c.candidateId),
+              remainingCalls: remainingGen,
+              remainingIndexGets: Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxIndexGets - currentJournal.readDebits.reduce((s, d) => s + d.indexGetsUsed, 0)),
+              remainingSourceGets: Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets - currentJournal.readDebits.reduce((s, d) => s + d.sourceGetsUsed, 0)),
+            },
+            allowedPublishers: [...allowedPublishers],
+          },
+          maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.decideOutputTokens,
+          dependencyIds: Object.keys(currentJournal.artifacts),
+          questionIds: missingQIds,
+        });
+
+        if (decideRes.kind === 'WAIT_CAPACITY') {
+          return { kind: 'WAIT_CAPACITY', retryAt: decideRes.retryAt, dimension: decideRes.dimension, stepId: decideRes.stepId, usageJournal: currentJournal };
+        }
+        if (decideRes.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+        if (decideRes.kind === 'UNCERTAIN') return 'UNCERTAIN';
+        if (decideRes.kind !== 'SETTLED') break;
+
+        const rawDecision =
+          decideRes.result && typeof decideRes.result === 'object' && !Array.isArray(decideRes.result) && 'decision' in decideRes.result
+            ? (decideRes.result as { decision: unknown }).decision
+            : decideRes.result;
+        const parsedDec = researchDecisionV1Schema.safeParse(rawDecision);
+        if (!parsedDec.success || parsedDec.data.kind !== 'READ_ACTION') break;
+
+        const action = parsedDec.data.action;
+        const fingerprint = normalizeActionFingerprint(action);
+        if (currentJournal.triedActionFingerprints.includes(fingerprint)) {
+          if (unreadCandidates.length === 0) break;
+        }
+
+        let roundPlan: ResearchPlanV1;
+        let targetedExtras: ExternalSearchCandidate[] = [];
+        let runCatalog = false;
+
+        if (action.kind === 'SEARCH_INDEX') {
+          const validFamilies = action.publisherFamilies.filter((f) => allowedPublishers.has(f));
+          roundPlan = {
+            version: 1,
+            researchMode: effectiveMode,
+            subQuestions: missingQuestions,
+            queries: [action.query, ...plan.queries.slice(0, 2)],
+            publisherFamilies: validFamilies.length > 0 ? validFamilies : resolvedFamilies,
+            clarificationNeeded: false,
+          };
+          targetedExtras = unreadCandidates.map((c, idx) => ({
+            evidenceId: c.candidateId,
+            sourceKind: 'EXTERNAL' as const,
+            publisherKey: c.publisherKey,
+            normalizedUrl: c.normalizedUrl,
+            title: c.title,
+            rightsRef: APPROVED_PUBLISHERS.find((p) => p.publisherKey === c.publisherKey)?.rightsRef ?? 'PUBLIC_APPROVED',
+            score: Math.max(10, 60 - idx),
+          }));
+        } else if (action.kind === 'READ_SOURCE') {
+          const selectedSet = new Set(action.candidateIds);
+          const picked = unreadCandidates.filter((c) => selectedSet.has(c.candidateId));
+          targetedExtras = (picked.length > 0 ? picked : unreadCandidates.slice(0, 4)).map((c, idx) => ({
+            evidenceId: c.candidateId,
+            sourceKind: 'EXTERNAL' as const,
+            publisherKey: c.publisherKey,
+            normalizedUrl: c.normalizedUrl,
+            title: c.title,
+            rightsRef: APPROVED_PUBLISHERS.find((p) => p.publisherKey === c.publisherKey)?.rightsRef ?? 'PUBLIC_APPROVED',
+            score: 90 - idx,
+          }));
+          roundPlan = {
+            version: 1,
+            researchMode: effectiveMode,
+            subQuestions: missingQuestions,
+            queries: plan.queries,
+            publisherFamilies: resolvedFamilies,
+            clarificationNeeded: false,
+          };
+        } else {
+          runCatalog = !vibiAuthorization;
+          roundPlan = {
+            version: 1,
+            researchMode: effectiveMode,
+            subQuestions: missingQuestions,
+            queries: [action.query],
+            publisherFamilies: resolvedFamilies,
+            clarificationNeeded: false,
+          };
+        }
+
+        const followRetrieval = await runBoundedRetrieval(
+          roundPlan,
+          targetedExtras,
+          fetchedUrls,
+          missingQuestions,
+          runCatalog,
+        );
+        if (followRetrieval.newEvidence.length === 0) {
+          await persistJournal({
+            ...currentJournal,
+            discoveryRound: round + 1,
+            triedActionFingerprints: [...currentJournal.triedActionFingerprints, fingerprint].slice(-24),
+          });
+          break;
+        }
+
+        evidence = [...evidence, ...followRetrieval.newEvidence].slice(0, RESEARCH_GRAPH_V2_BOUNDS.maxSources);
+        const existingUrlSet = new Set(currentJournal.candidateRefs.map((c) => c.normalizedUrl));
+        const newCandRefs: ResearchCandidateRef[] = followRetrieval.candidates
+          .filter((c) => !existingUrlSet.has(c.normalizedUrl))
+          .slice(0, 16)
+          .map((c) => ({
+            candidateId: c.evidenceId,
+            publisherKey: c.publisherKey,
+            normalizedUrl: c.normalizedUrl,
+            title: c.title,
+            epoch: 1,
+          }));
+        const savedRound = await persistJournal({
+          ...currentJournal,
+          discoveryRound: round + 1,
+          triedActionFingerprints: [...currentJournal.triedActionFingerprints, fingerprint].slice(-24),
+          candidateRefs: [...currentJournal.candidateRefs, ...newCandRefs].slice(0, 64),
+          evidenceRefs: evidence,
+          readDebits: [
+            ...currentJournal.readDebits,
+            {
+              stepOrdinal: currentJournal.logicalStepOrdinal,
+              actionFingerprint: fingerprint.slice(0, 400),
+              indexGetsUsed: followRetrieval.indexGets,
+              sourceGetsUsed: followRetrieval.sourceGets,
+              catalogCallsUsed: runCatalog ? 1 : 0,
+              recordedAt: new Date().toISOString(),
+            },
+          ].slice(-24),
+        });
+        if (!savedRound) return isExpired() ? 'EXPIRED' : 'FENCED';
+
+        const followAnalyze = await analyzeChunks(
+          followRetrieval.newEvidence,
+          missingQuestions,
+          `analyze-r${round + 1}`,
+        );
+        if (!followAnalyze.ok) return followAnalyze.disposition;
+      }
+
+      const settledArtifactKeys = Object.keys(currentJournal.artifacts);
+      const chunkArtifacts = settledArtifactKeys
+        .map((id) => currentJournal.artifacts[id])
+        .filter((a): a is ResearchStepArtifactV2 => Boolean(a));
+      const allowedEvSet = new Set(evidence.map((e) => e.evidenceId));
+      const settledArtifacts = vibiAuthorization ? filterVibiResearchArtifacts(chunkArtifacts, allowedEvSet) : chunkArtifacts;
+      const synthSelectedExcerpts = currentJournal.adaptationUsed
+        ? []
+        : selectRelevantEvidenceForQuestions(evidence, plan.subQuestions, isHighCapacity ? 8 : 2, isHighCapacity ? 3_200 : 550);
+
+      let synthV2 = await executeV2Step({
+        stepId: 'synth-v2',
+        phase: 'SYNTH',
+        inputSchema: 'research.synthesize.v2',
+        inputPayload: {
+          goal: lease.input.goal,
+          language: lease.input.language,
+          researchMode: effectiveMode,
+          ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+          asOf: currentJournal.asOf,
+          ...(effectiveVersionConstraint ? { versionConstraint: effectiveVersionConstraint } : {}),
+          subQuestions: plan.subQuestions,
+          artifacts: settledArtifacts,
+          selectedExcerpts: synthSelectedExcerpts,
+          ...(currentJournal.observation ? { observation: currentJournal.observation } : {}),
+        },
+        maxOutputTokens: synthMaxOutput,
+        dependencyIds: settledArtifactKeys,
+        questionIds: plan.subQuestions.map((q) => q.questionId),
+      });
+
+      if (synthV2.kind === 'REQUEST_TOO_LARGE') {
+        await persistJournal({ ...currentJournal, adaptationUsed: true });
+        synthV2 = await executeV2Step({
+          stepId: 'synth-v2-compact',
+          phase: 'SYNTH',
+          inputSchema: 'research.synthesize.v2',
+          inputPayload: {
+            goal: lease.input.goal,
+            language: lease.input.language,
+            researchMode: effectiveMode,
+            ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+            asOf: currentJournal.asOf,
+            ...(effectiveVersionConstraint ? { versionConstraint: effectiveVersionConstraint } : {}),
+            subQuestions: plan.subQuestions,
+            artifacts: settledArtifacts,
+            selectedExcerpts: [],
+          },
+          maxOutputTokens: Math.min(synthMaxOutput, RESEARCH_GRAPH_V2_BOUNDS.groqSynthOutputTokens),
+          dependencyIds: settledArtifactKeys,
+          questionIds: plan.subQuestions.map((q) => q.questionId),
+        });
+      }
+
+      if (synthV2.kind === 'WAIT_CAPACITY') {
+        return { kind: 'WAIT_CAPACITY', retryAt: synthV2.retryAt, dimension: synthV2.dimension, stepId: synthV2.stepId, usageJournal: currentJournal };
+      }
+      if (synthV2.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+      if (synthV2.kind === 'UNCERTAIN') return 'UNCERTAIN';
+      if (synthV2.kind !== 'SETTLED') {
+        const partial = buildSafePartial(
+          plan.subQuestions,
+          evidence,
+          lease.input.language === 'vi'
+            ? 'Không đủ năng lực tổng hợp để hoàn tất báo cáo; các phát hiện đã phân tích được lưu bên dưới.'
+            : 'Insufficient synthesis capacity to finish the final report; analyzed findings have been preserved below.',
+        );
+        return this.commitTerminal(
+          lease,
+          'PARTIAL',
+          synthV2.kind === 'CAPACITY_EXHAUSTED' ? 'PROVIDER_QUOTA_EXHAUSTED' : 'SYNTHESIS_FALLBACK',
+          partial,
+          evidence,
+          traceId,
+          currentJournal,
+        );
+      }
+      rawCandidateResult = synthV2.result;
+    }
+
+    // --- 4. STRICT V2 VALIDATION & BOUNDED REPAIR ---
+    const requiredQIds = plan.subQuestions.map((q) => q.questionId);
+    const validateScope = {
+      allowedQuestionIds: requiredQIds,
+      requiredQuestionIds: requiredQIds,
+      versionConstraint: lease.input.versionConstraint,
+      researchMode: effectiveMode,
+      strictV2: true,
+    };
+
+    const unwrapAndHydrateSynth = (raw: unknown): unknown => {
+      const unwrapped =
+        raw && typeof raw === 'object' && !Array.isArray(raw) && 'result' in raw
+          ? (raw as { result: unknown }).result
+          : raw;
+      return normalizeResearchSynthesisProviderOutput(unwrapped, evidence);
+    };
+
+    const parsedCandidate = researchResultV1Schema.safeParse(unwrapAndHydrateSynth(rawCandidateResult));
+    let validation = parsedCandidate.success
+      ? validateResearchResult(parsedCandidate.data, evidence, validateScope)
+      : { valid: false as const, errors: ['Synthesized output failed schema parsing'] };
+
+    if (!validation.valid && !currentJournal.steps['synth-repair'] && Date.now() + 15_000 < lease.deadlineAt.getTime()) {
+      const settledArtifacts = Object.values(currentJournal.artifacts);
+      const repairStep = settledArtifacts.length > 0
+        ? await executeV2Step({
+            stepId: 'synth-repair',
+            phase: 'SYNTH',
+            inputSchema: 'research.synthesize.v2',
+            inputPayload: {
+              goal: lease.input.goal,
+              language: lease.input.language,
+              researchMode: effectiveMode,
+              ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+              asOf: currentJournal.asOf,
+              ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+              subQuestions: plan.subQuestions,
+              artifacts: settledArtifacts.map((a, idx) =>
+                idx === 0 ? { ...a, limitations: [...a.limitations, ...validation.errors.slice(0, 2)].slice(0, 6) } : a,
+              ),
+              selectedExcerpts: [],
+              effort: 'HIGH',
+            },
+            maxOutputTokens: synthMaxOutput,
+            dependencyIds: Object.keys(currentJournal.artifacts),
+            questionIds: requiredQIds,
+          })
+        : await executeV2Step({
+            stepId: 'synth-repair',
+            phase: 'SYNTH',
+            inputSchema: 'research.synthesize.v1',
+            inputPayload: {
+              goal: lease.input.goal,
+              language: lease.input.language,
+              researchMode: effectiveMode,
+              constraints: {
+                ...(lease.input.constraints ?? {}),
+                customFields: [
+                  ...(lease.input.constraints?.customFields ?? []),
+                  {
+                    key: 'validationRepairErrors',
+                    value: validation.errors.slice(0, 2).join('; ').slice(0, 240),
+                    requirementLevel: 'REQUIRED' as const,
+                  },
+                ].slice(0, 8),
+              },
+              asOf: currentJournal.asOf,
+              subQuestions: plan.subQuestions,
+              evidencePacket: evidence.slice(0, 3),
+              ...(currentJournal.observation ? { observation: currentJournal.observation } : {}),
+            },
+            maxOutputTokens: synthMaxOutput,
+            dependencyIds: ['plan-1'],
+            questionIds: requiredQIds,
+          });
+      if (repairStep.kind === 'WAIT_CAPACITY') {
+        return { kind: 'WAIT_CAPACITY', retryAt: repairStep.retryAt, dimension: repairStep.dimension, stepId: repairStep.stepId, usageJournal: currentJournal };
+      }
+      if (repairStep.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+      if (repairStep.kind === 'UNCERTAIN') return 'UNCERTAIN';
+      if (repairStep.kind === 'SETTLED') {
+        const parsedRepair = researchResultV1Schema.safeParse(unwrapAndHydrateSynth(repairStep.result));
+        if (parsedRepair.success) {
+          validation = validateResearchResult(parsedRepair.data, evidence, validateScope);
+        }
+      }
+    }
+
+    if (validation.valid && validation.normalizedResult) {
+      const finalResult: ResearchResultV1 = {
+        ...validation.normalizedResult,
+        reportMeta: {
+          researchMode: effectiveMode,
+          generatedAt: validation.normalizedResult.reportMeta?.generatedAt ?? new Date().toISOString(),
+        },
+      };
+      const terminalStatus = finalResult.status === 'COMPLETE' ? ('COMPLETED' as const) : ('PARTIAL' as const);
+      const terminalReason = finalResult.status === 'INSUFFICIENT_EVIDENCE' ? 'INSUFFICIENT_EVIDENCE' : undefined;
+      return this.commitTerminal(lease, terminalStatus, terminalReason, finalResult, evidence, traceId, {
+        ...currentJournal,
+        cursor: 'TERMINAL',
+        resultCandidate: finalResult,
+      });
+    }
+
+    const fallbackPartial = buildSafePartial(
+      plan.subQuestions,
+      evidence,
+      lease.input.language === 'vi'
+        ? `Báo cáo chưa đáp ứng đầy đủ tiêu chí kiểm chứng nghiêm ngặt: ${validation.errors[0] ?? 'thiếu bằng chứng'}`
+        : `Report did not satisfy strict verification criteria: ${validation.errors[0] ?? 'insufficient grounding'}`,
+    );
+    return this.commitTerminal(lease, 'PARTIAL', 'SYNTHESIS_VALIDATION_PARTIAL', fallbackPartial, evidence, traceId, {
+      ...currentJournal,
+      cursor: 'TERMINAL',
+      resultCandidate: fallbackPartial,
+    });
   }
 }
