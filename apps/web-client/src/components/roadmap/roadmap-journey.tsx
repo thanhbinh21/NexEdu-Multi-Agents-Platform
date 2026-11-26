@@ -143,7 +143,7 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
             onClick={() => updateUrl({ view: 'graph' })}
             className={cn(
               'gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all',
-              !sections ? 'shadow-xs' : 'bg-background hover:bg-muted text-muted-foreground'
+              !sections ? 'shadow-xs' : 'bg-background hover:bg-muted text-foreground/80'
             )}
           >
             <Network className="size-4" aria-hidden="true" />
@@ -155,7 +155,7 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
             onClick={() => updateUrl({ view: 'sections' })}
             className={cn(
               'gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all',
-              sections ? 'shadow-xs' : 'bg-background hover:bg-muted text-muted-foreground'
+              sections ? 'shadow-xs' : 'bg-background hover:bg-muted text-foreground/80'
             )}
           >
             <List className="size-4" aria-hidden="true" />
@@ -215,43 +215,7 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
         const isSingleBranch = choice.candidates.length === 1;
 
         if (isSingleBranch) {
-          const candidate = choice.candidates[0];
-          const branch = candidate?.kind === 'BRANCH' ? view.roadmap.branches.find(b => b.id === candidate.branchId) : null;
-          const title = branch?.title ?? (candidate?.kind === 'ITEM' ? view.items.find(i => i.id === candidate.itemId)?.title : candidate?.id);
-
-          return (
-            <div
-              key={choice.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/[0.03] p-4 shadow-2xs backdrop-blur-sm"
-            >
-              <div className="flex items-center gap-3">
-                <div className="flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <CheckCircle2 className="size-4" aria-hidden="true" />
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold text-muted-foreground">Chuyên ngành mặc định:</span>
-                  <span className="text-sm font-bold text-foreground">{title}</span>
-                  <Badge variant="outline" className="border-emerald-600/30 bg-emerald-50 text-emerald-800 text-[11px] font-semibold py-0.5">
-                    Đã áp dụng toàn bộ lộ trình
-                  </Badge>
-                </div>
-              </div>
-
-              {branch && branch.scope.inScope.length > 0 && (
-                <details className="text-xs">
-                  <summary className="cursor-pointer font-medium text-primary hover:underline">
-                    Phạm vi chuyên ngành
-                  </summary>
-                  <div className="mt-2 flex flex-col gap-1 rounded-xl bg-card p-3 text-muted-foreground border border-border/60 shadow-2xs">
-                    <p><strong className="text-foreground">Nội dung:</strong> {branch.scope.inScope.join(', ')}</p>
-                    {branch.scope.entryAssumptions.length > 0 && (
-                      <p><strong className="text-foreground">Đầu vào:</strong> {branch.scope.entryAssumptions.join(', ')}</p>
-                    )}
-                  </div>
-                </details>
-              )}
-            </div>
-          );
+          return null;
         }
 
         return (
@@ -292,25 +256,18 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
                         <span className="font-bold text-foreground text-sm leading-snug">{title}</span>
                       </div>
                       {isSelected && (
-                        <span className="flex items-center gap-1 text-[11px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full shrink-0">
+                        <span className="flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-primary/10 px-2 py-0.5 rounded-full shrink-0">
                           <CheckCircle2 className="size-3" aria-hidden="true" />
                           Đang chọn
                         </span>
                       )}
                     </div>
 
-                    {branch && (
+                    {branch && branch.scope.inScope.length > 0 && (
                       <div className="mt-3 pt-2.5 border-t border-border/50 flex flex-col gap-1.5 text-xs">
-                        {branch.status === 'SUPPORTED' && (
-                          <Badge variant="outline" className="w-fit text-[10px] py-0 px-1.5">
-                            Đã hỗ trợ đầy đủ
-                          </Badge>
-                        )}
-                        {branch.scope.inScope.length > 0 && (
-                          <p className="text-muted-foreground line-clamp-2 text-[11px]">
-                            {branch.scope.inScope.join(', ')}
-                          </p>
-                        )}
+                        <p className="text-muted-foreground line-clamp-2 text-[11px]">
+                          {branch.scope.inScope.join(', ')}
+                        </p>
                       </div>
                     )}
                   </label>
@@ -369,7 +326,7 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
           <header className="flex shrink-0 flex-col gap-3 pr-10 border-b border-border/70 pb-5">
             {currentIndex >= 0 && (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="flex items-center gap-1 font-mono text-xs font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-md">
+                <span className="flex items-center gap-1 font-mono text-xs font-bold text-blue-700 bg-primary/10 px-2 py-0.5 rounded-md">
                   #{String(currentIndex + 1).padStart(2, '0')}
                 </span>
                 {ordered[currentIndex]?.importance && (
@@ -395,26 +352,28 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
               Mở trong trang toàn màn hình
             </Link>
           </header>
-          <nav aria-label="Chuyển chủ đề" className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 pb-3">
+          <nav aria-label="Chuyển chủ đề" className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 pb-3">
             <Button
               variant="outline"
               size="sm"
               disabled={!previous}
               onClick={() => updateUrl({ item: previous.itemId })}
-              className="text-xs max-w-[48%] truncate"
+              className="min-w-0 flex-1 justify-start gap-1.5 text-xs"
               title={previous ? view.items.find(i => i.id === previous.itemId)?.title : undefined}
             >
-              ← {previous ? (view.items.find(i => i.id === previous.itemId)?.title ?? 'Chủ đề trước') : 'Đầu lộ trình'}
+              <span aria-hidden="true" className="shrink-0">←</span>
+              <span className="truncate">{previous ? (view.items.find(i => i.id === previous.itemId)?.title ?? 'Chủ đề trước') : 'Đầu lộ trình'}</span>
             </Button>
             <Button
               variant="outline"
               size="sm"
               disabled={!following}
               onClick={() => updateUrl({ item: following.itemId })}
-              className="text-xs max-w-[48%] truncate"
+              className="min-w-0 flex-1 justify-end gap-1.5 text-xs"
               title={following ? view.items.find(i => i.id === following.itemId)?.title : undefined}
             >
-              {following ? (view.items.find(i => i.id === following.itemId)?.title ?? 'Chủ đề tiếp') : 'Hoàn tất'} →
+              <span className="truncate">{following ? (view.items.find(i => i.id === following.itemId)?.title ?? 'Chủ đề tiếp') : 'Hoàn tất'}</span>
+              <span aria-hidden="true" className="shrink-0">→</span>
             </Button>
           </nav>
           <div id="roadmap-reader-content" className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">

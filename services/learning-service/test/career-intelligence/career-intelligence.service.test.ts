@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiProviderClientError, serviceBodyHash } from '@lms/nestjs-common';
+import { createHash } from 'node:crypto';
 
 const { getPublicRoadmapCatalog, importPublicJdUrl } = vi.hoisted(() => ({ getPublicRoadmapCatalog: vi.fn(), importPublicJdUrl: vi.fn() }));
 vi.mock('../../src/modules/roadmap-knowledge/clients/course-roadmap-client.js', () => ({ getPublicRoadmapCatalog }));
@@ -22,6 +23,10 @@ const profile = {
   disclosure: 'Reviewed redacted career text is sent to Google Gemini Free.',
   maxOutputTokens: 2_000,
 };
+const groqModel = 'openai/gpt-oss-20b';
+const groqTerms = 'career-groq-zdr-v1:test-route-v2';
+const groqProfile = { ...profile, provider: 'groq', model: groqModel, termsVersion: groqTerms,
+  disclosure: 'Reviewed redacted career text is sent to the approved Groq route.' };
 const dataset = {
   id: 'catalog',
   items: [{ id: 'sql', title: 'SQL', aliases: [], tags: [], content: {
@@ -33,21 +38,22 @@ const dataset = {
   sources: [], resources: [], itemResourceMappings: [],
 };
 
-function providerResponse(content: unknown, id = requestId) {
+function providerResponse(content: unknown, id = requestId, model = routeModel) {
   return {
     requestId: id,
     status: 'SETTLED' as const,
     usage: { inputTokens: 100, outputTokens: 50 },
-    result: { model: routeModel, text: JSON.stringify(content), providerCalls: 1 },
+    result: { model, text: JSON.stringify(content), providerCalls: 1 },
     expiresAt: '2026-10-30T18:00:00.000Z',
   };
 }
 
-function configureAi() {
+function configureAi(capabilityProfile = profile) {
   vi.stubEnv('CAREER_AI_ENABLED', 'true');
   const ai = {
-    getCapabilityProfile: vi.fn(async () => profile),
-    generateCapability: vi.fn(async (request: { requestId: string; input: Record<string, unknown> }) => providerResponse({ mentions: [] }, request.requestId)),
+    getCapabilityProfile: vi.fn(async () => capabilityProfile),
+    generateCapability: vi.fn(async (request: { requestId: string; input: Record<string, unknown> }) =>
+      providerResponse({ mentions: [] }, request.requestId, capabilityProfile.model)),
   };
   return ai;
 }
@@ -63,6 +69,48 @@ describe('CareerIntelligenceService', () => {
     getPublicRoadmapCatalog.mockResolvedValue({ dataset });
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); });
+
+  it('returns V2 source-bound skills and keeps private CV out of provider requests', async () => {
+    const ai = configureAi();
+    vi.stubEnv('CAREER_V2_AI_PUBLIC_EXPORT_ENABLED', 'true');
+    const service = new CareerIntelligenceService(ai as never);
+    const result = await service.analyzeCareerSources('learner-1', {
+      version: 2, sourceRevision: 5, sources: [{ kind: 'CV', text: 'Role: Backend Developer\nSkills: SQL' }], useAi: true, requestId,
+    });
+    expect(result).toMatchObject({ version: 2, sourceRevision: 5, catalogAvailable: true, provider: { used: false },
+      roleHints: [{ kind: 'CV', title: 'Backend Developer' }], skills: [{ skillKey: 'sql', gap: 'CV_ONLY' }] });
+    expect(result.requirements[0]).not.toHaveProperty('evidenceContext');
+    expect(ai.generateCapability).not.toHaveBeenCalled();
+  });
+
+  it('keeps deterministic candidates when Gemini omits them and quarantines its novel grounded mention', async () => {
+    const ai = configureAi();
+    vi.stubEnv('CAREER_V2_AI_PUBLIC_EXPORT_ENABLED', 'true');
+    const service = new CareerIntelligenceService(ai as never);
+    const text = 'Required SQL and Pulumi.';
+    vi.stubEnv('CAREER_V2_AI_PUBLIC_JD_SHA256_ALLOWLIST', createHash('sha256').update(text).digest('hex'));
+    const start = text.indexOf('Pulumi');
+    ai.generateCapability.mockResolvedValueOnce(providerResponse({ mentions: [
+      { sourceIndex: 0, start, end: start + 6, label: 'Pulumi', priority: 'MUST', negated: false, alternativeGroup: '', scope: '', ambiguityReason: '' },
+    ], learningOrder: [{ sourceIndex: 0, start, end: start + 6 }, { sourceIndex: 0, start: 0, end: 3 }, { sourceIndex: 0, start: 9, end: 12 }] }));
+    const input = { version: 2 as const, sourceRevision: 7, sources: [{ kind: 'JD' as const, text }], useAi: true, requestId };
+    const consent = careerConsent({ sourceRevision: 7, publicJdSha256: createHash('sha256').update(text).digest('hex') });
+    const result = await service.analyzeCareerSources('learner-1', { ...input, consent });
+    expect(result.provider).toMatchObject({ used: true, status: 'USED' });
+    expect(result.skills).toEqual([
+      expect.objectContaining({ skillKey: 'sql', confidence: 'VERIFIED_ALIAS' }),
+      expect.objectContaining({ skillKey: 'pulumi', confidence: 'REVIEW_REQUIRED', evidence: [expect.objectContaining({ origin: 'AI_CANDIDATE', confirmed: false })] }),
+    ]);
+    expect(result.learningOrder).toEqual(['pulumi', 'sql']);
+    const stale = await service.analyzeCareerSources('learner-1', { ...input, sourceRevision: 8, consent });
+    expect(stale.provider.used).toBe(false);
+    const unpublished = 'Internal hiring project. SQL required.';
+    const privateJd = await service.analyzeCareerSources('learner-1', { ...input, sources: [{ kind: 'JD', text: unpublished }],
+      consent: careerConsent({ sourceRevision: 7, publicJdSha256: createHash('sha256').update(unpublished).digest('hex') }) });
+    expect(privateJd.provider.used).toBe(false);
+    expect(privateJd.requirements.map(({ label }) => label)).toEqual(['SQL']);
+    expect(ai.generateCapability).toHaveBeenCalledTimes(1);
+  });
 
   it('keeps public JD URL import disabled unless explicitly enabled', async () => {
     const service = new CareerIntelligenceService({} as never);
@@ -93,6 +141,39 @@ describe('CareerIntelligenceService', () => {
     const missingReview = await service.analyzeCareerSources('learner-3', { ...base, consent: careerConsent({ reviewedRedacted: false }) });
     expect([staleGroq, missingRights, missingReview].map(({ provider }) => provider.reason))
       .toEqual(['AI_CONSENT_REQUIRED', 'AI_CONSENT_REQUIRED', 'AI_CONSENT_REQUIRED']);
+    expect(ai.generateCapability).not.toHaveBeenCalled();
+  });
+
+  it('uses the effective provider from the capability profile for public consent and preserves the Gemini text contract', async () => {
+    const ai = configureAi(groqProfile);
+    ai.generateCapability.mockImplementationOnce(async (request: { requestId: string }) => providerResponse({ mentions: [
+      { sourceIndex: 0, start: 9, end: 12, label: 'SQL', priority: 'MUST', negated: false },
+    ] }, request.requestId, groqModel));
+    const service = new CareerIntelligenceService(ai as never);
+    const capability = await service.capabilities();
+    expect(capability.provider).toMatchObject({ id: 'groq', model: groqModel, consentTermsVersion: groqTerms,
+      configured: true, consentTermsAvailable: true });
+
+    const consent = careerConsent({ provider: 'groq', model: groqModel, termsVersion: groqTerms });
+    const result = await service.analyzeCareerSources('learner-groq', {
+      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'groq-career-consent', consent,
+    });
+    expect(result.provider).toMatchObject({ used: true, status: 'USED' });
+    expect(ai.generateCapability).toHaveBeenCalledOnce();
+    expect(ai.generateCapability.mock.calls[0]![0]).toMatchObject({
+      purpose: 'career-intelligence', inputSchema: 'gemini.text.v1',
+      consent: { accepted: true, termsVersion: groqTerms, profileVersion: 'career-profile-v1' },
+    });
+  });
+
+  it('rejects old Gemini consent when the effective career provider has changed to Groq', async () => {
+    const ai = configureAi(groqProfile);
+    const service = new CareerIntelligenceService(ai as never);
+    const result = await service.analyzeCareerSources('learner-stale-provider', {
+      sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'stale-gemini-career-consent',
+      consent: careerConsent(),
+    });
+    expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_CONSENT_REQUIRED' });
     expect(ai.generateCapability).not.toHaveBeenCalled();
   });
 
@@ -203,5 +284,80 @@ describe('CareerIntelligenceService', () => {
     });
     expect(empty.provider.reason).toBe('AI_EMPTY_OUTPUT_FALLBACK');
     expect(empty.requirements.map((requirement) => requirement.label)).toEqual(['SQL', 'Docker']);
+  });
+
+  it('blocks random non-CV/JD content and out-of-domain documents before mapping', async () => {
+    const ai = configureAi();
+    const service = new CareerIntelligenceService(ai as never);
+    const receipt = await service.analyzeCareerSources('learner-1', {
+      version: 2,
+      sourceRevision: 1,
+      sources: [{ kind: 'CV', text: 'Hóa đơn mua sắm tháng 11 tại siêu thị, mua bàn phím và cà phê Java hết 250000 VND.' }],
+      useAi: false,
+      commandId: 'non-career-receipt',
+    });
+    expect(receipt.documentAssessment).toMatchObject({ valid: false, status: 'NOT_CV_JD' });
+    expect(receipt.requirements).toEqual([]);
+    expect(ai.generateCapability).not.toHaveBeenCalled();
+
+    const accounting = await service.analyzeCareerSources('learner-1', {
+      version: 2,
+      sourceRevision: 1,
+      sources: [{ kind: 'CV', text: 'Kế toán trưởng với 5 năm kinh nghiệm báo cáo thuế, lập sổ cái kế toán và đối chiếu công nợ.' }],
+      useAi: false,
+      commandId: 'out-of-domain-accounting',
+    });
+    expect(accounting.documentAssessment).toMatchObject({ valid: false, status: 'OUT_OF_DOMAIN' });
+    expect(accounting.requirements).toEqual([]);
+  });
+
+  it('blocks document when AI semantic assessment rejects it even with empty or deterministic spans', async () => {
+    const ai = configureAi();
+    vi.stubEnv('CAREER_V2_AI_PUBLIC_EXPORT_ENABLED', 'true');
+    const text = 'Software technical manual note mentioning SQL syntax examples for reference only.';
+    vi.stubEnv('CAREER_V2_AI_PUBLIC_JD_SHA256_ALLOWLIST', createHash('sha256').update(text).digest('hex'));
+    ai.generateCapability.mockResolvedValueOnce(providerResponse({
+      documentAssessment: { valid: false, status: 'NOT_CV_JD', reason: 'Tài liệu tham khảo kỹ thuật, không phải CV hoặc JD.' },
+      mentions: [],
+    }));
+    const service = new CareerIntelligenceService(ai as never);
+    const result = await service.analyzeCareerSources('learner-1', {
+      version: 2,
+      sourceRevision: 9,
+      sources: [{ kind: 'JD', text }],
+      useAi: true,
+      requestId,
+      consent: careerConsent({ sourceRevision: 9, publicJdSha256: createHash('sha256').update(text).digest('hex') }),
+    });
+    expect(result.documentAssessment).toMatchObject({ valid: false, status: 'NOT_CV_JD' });
+    expect(result.requirements).toEqual([]);
+    expect(result.provider).toMatchObject({ used: true, status: 'USED', reason: 'NOT_CV_JD' });
+  });
+
+  it('recovers AI-extracted skills when casing differs slightly from reviewed CV/JD text', async () => {
+    const ai = configureAi();
+    const text = 'Tuyển Backend Developer thành thạo PostgreSQL và TypeScript cho hệ thống API.';
+    ai.generateCapability.mockResolvedValueOnce(providerResponse({
+      documentAssessment: { valid: true, status: 'VALID', reason: 'JD công nghệ hợp lệ.' },
+      inferredRole: { title: 'Backend Developer', company: '' },
+      mentions: [{
+        sourceIndex: 0, start: 0, end: 10, label: 'postgresql',
+        priority: 'MUST', negated: false, alternativeGroup: '', scope: '', ambiguityReason: '',
+      }],
+      learningOrder: [],
+      stageSuggestions: [{ title: 'Backend Core', skillLabels: ['PostgreSQL'] }],
+    }));
+    const service = new CareerIntelligenceService(ai as never);
+    const result = await service.analyzeCareerSources('learner-1', {
+      version: 2,
+      sourceRevision: 3,
+      sources: [{ kind: 'JD', text }],
+      useAi: true,
+      requestId,
+      consent: careerConsent({ sourceRevision: 3 }),
+    });
+    expect(result.provider).toMatchObject({ used: true, status: 'USED' });
+    expect(result.inferredRole).toMatchObject({ title: 'Backend Developer' });
+    expect(result.requirements.some((req) => req.sourceText === 'PostgreSQL')).toBe(true);
   });
 });

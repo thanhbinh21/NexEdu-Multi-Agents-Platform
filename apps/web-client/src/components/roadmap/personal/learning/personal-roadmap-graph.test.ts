@@ -69,8 +69,8 @@ describe('projectPersonalRoadmapGraph', () => {
 });
 
 describe('personalTrackClassName', () => {
-  it('uses a vertical track while drag reordering is enabled', () => {
-    expect(personalTrackClassName('sections', true)).toBe('space-y-2.5');
+  it('uses a clean responsive grid layout regardless of reorder mode', () => {
+    expect(personalTrackClassName('sections', true)).toBe('grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3');
     expect(personalTrackClassName('sections', false)).toBe('grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3');
   });
 });

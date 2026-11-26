@@ -4,6 +4,7 @@ import { PrismaModule } from '../infrastructure/prisma/prisma.module.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { CapabilitiesModule } from '../capabilities/capabilities.module.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
+import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
 import { ResearchTaskService } from './research-task.service.js';
 import { ResearchRunnerService } from './research-runner.service.js';
 import { ResearchHandoffService } from './research-handoff.service.js';
@@ -21,8 +22,12 @@ import { ResearchPdfRendererService } from './report/research-pdf-renderer.servi
     ResearchPdfRendererService,
     {
       provide: ResearchTaskService,
-      inject: [PrismaService],
-      useFactory: (prisma: PrismaService) => new ResearchTaskService(prisma),
+      inject: [PrismaService, AiRequestOptimizerService, AiCapabilityService],
+      useFactory: (
+        prisma: PrismaService,
+        optimizer: AiRequestOptimizerService,
+        capabilityService: AiCapabilityService,
+      ) => new ResearchTaskService(prisma, optimizer, capabilityService),
     },
     {
       provide: ResearchRunnerService,

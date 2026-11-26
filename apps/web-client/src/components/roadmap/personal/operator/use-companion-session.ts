@@ -490,6 +490,16 @@ export function useCompanionSession(params: {
   useEffect(() => {
     if (!actorId) return;
     let current = true;
+    const fetchCaps = () => {
+      void api<unknown>('/capabilities').then(result => {
+        if (!current || !alive.current) return;
+        const parsed = companionCapabilitiesSchema.safeParse(result.data);
+        if (result.success && parsed.success) {
+          setCapabilities(parsed.data);
+          setError('');
+        }
+      });
+    };
     void api<unknown>('/capabilities').then(result => {
       if (!current || !alive.current) return;
       const parsed = companionCapabilitiesSchema.safeParse(result.data);
@@ -517,7 +527,20 @@ export function useCompanionSession(params: {
       }
       setLoading(false);
     });
-    return () => { current = false; };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') fetchCaps();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', fetchCaps);
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      current = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', fetchCaps);
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [actorId, api, initialConversationId, storageKey, retry, loadHistory, loadCloneFlows]);
 
   const refresh = useCallback(async (id: string, force = false) => {

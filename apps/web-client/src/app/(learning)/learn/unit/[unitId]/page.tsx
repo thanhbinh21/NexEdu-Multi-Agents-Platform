@@ -192,8 +192,8 @@ function LearningUnitContent() {
         setError(null);
         setUnit(result.data);
       }
-      else setError(result.message || 'Không thể mở bài học.');
-    }).catch(() => { if (active) setError('Chưa kết nối được dịch vụ nội dung. Thử tải lại.'); });
+      else setError(result.code === 401 || result.code === 403 ? 'Hãy đăng nhập và kiểm tra quyền truy cập bài học.' : 'Không thể mở bài học. Hãy thử tải lại.');
+    }).catch(() => { if (active) setError('Không thể mở bài học. Hãy thử tải lại.'); });
     return () => { active = false; };
   }, [isAuthenticated, isAuthLoading, unitId, reloadKey, user?.id]);
 
@@ -203,7 +203,7 @@ function LearningUnitContent() {
     void getCurrentLearningJourneyAction(unit.packVersionId, !isAuthenticated, isAuthenticated ? expectedGoalPlanId ?? undefined : undefined, user?.id).then(result => {
       if (!active) return;
       if (result.success && result.data) { setJourney(result.data); setJourneyError(null); }
-      else { setJourney(null); setJourneyError(result.message || 'Chưa tải được bước tiếp theo.'); }
+      else { setJourney(null); setJourneyError('Chưa tải được bước tiếp theo. Hãy thử lại.'); }
     }).catch(() => { if (active) { setJourney(null); setJourneyError('Chưa tải được bước tiếp theo.'); } });
     return () => { active = false; };
   }, [unit, isAuthenticated, practiceAttempts, reloadKey, expectedGoalPlanId, user?.id]);
@@ -266,7 +266,7 @@ function LearningUnitContent() {
         setPracticeAttempts(result.data);
         setHistoryError(null);
       }
-      else setHistoryError(result.message || 'Chưa tải được lịch sử tự luyện.');
+      else setHistoryError('Chưa tải được lịch sử tự luyện. Hãy thử lại.');
     }).catch(() => { if (active) setHistoryError('Chưa tải được lịch sử tự luyện.'); });
     return () => { active = false; };
   }, [isAuthenticated, unit, reloadKey, historyReloadKey, expectedGoalPlanId, expectedPersonalPathRevision, user?.id]);

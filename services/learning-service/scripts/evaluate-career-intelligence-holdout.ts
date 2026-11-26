@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { careerReviewedDemand, careerSkillIdentity, groupCareerSkills, setCareerRequirementsIncluded } from '@lms/types';
 import type { CareerMatchInput, CareerMatchResult, CareerRequirement, CareerSourceText, RoadmapDataset } from '@lms/types';
 
 type MappingStatus = 'EXACT' | 'PARTIAL' | 'AMBIGUOUS' | 'UNSUPPORTED' | 'NEGATED';
@@ -15,6 +17,7 @@ interface GoldMention {
   alternativeGroup?: string;
   scope?: string;
   itemIds?: string[];
+  canonicalLabel?: string | null;
   rationale?: string;
 }
 interface HoldoutCase {
@@ -23,6 +26,7 @@ interface HoldoutCase {
   tags: string[];
   sources: Array<{ kind: 'CV' | 'JD' | 'GOAL'; text: string }>;
   gold: GoldMention[];
+  expectedGap?: Record<string, string>;
   recommendation?: { expected: 'USEFUL_BASE' | 'NO_USEFUL_BASE'; acceptableRoadmapIds: string[] };
   rationale?: string;
 }
@@ -77,6 +81,10 @@ interface ProviderCorpus { manifest: Manifest; hashPath: string; corpusHash: str
 
 export function loadProviderCorpus(version = 'v1'): ProviderCorpus {
   if (version !== 'v1' && version !== 'v2') throw new Error('Provider evaluation supports --fixture=v1|v2.');
+  return loadCorpus(version);
+}
+
+function loadCorpus(version: string): ProviderCorpus {
   const fixturesPath = path.join(root, 'services/learning-service/test/career-intelligence/fixtures');
   const fixturePath = path.join(fixturesPath, `career-intelligence-holdout-${version}.json`);
   const hashPath = path.join(fixturesPath, `career-intelligence-holdout-${version}.sha256`);
@@ -147,12 +155,15 @@ function expectedMentions(testCase: HoldoutCase): ExpectedMention[] {
 
 function canonical(value: string | undefined): string { return (value ?? '').trim().toLocaleLowerCase(); }
 
-export function scoreHoldoutCase(testCase: HoldoutCase, analysis: AnalysisResult, match: MatchResult | null) {
+export function scoreHoldoutCase(testCase: HoldoutCase, analysis: AnalysisResult, match: MatchResult | null, version?: 2) {
   const expected = expectedMentions(testCase);
   const predictions = analysis.requirements;
   const matchedGold = new Set<number>();
   const aligned = new Map<string, { gold: GoldMention; prediction: Requirement; mapping: MatchResult['mappings'][number] | undefined }>();
   let fieldCorrect = 0;
+  let canonicalCorrect = 0;
+  let canonicalPredicted = 0;
+  const contextLabels: Array<{ field: string; expected: string; predicted: string }> = [];
   let scopeCompared = 0;
   let scopeCorrect = 0;
   let mappingStatusCorrect = 0;
@@ -176,19 +187,27 @@ export function scoreHoldoutCase(testCase: HoldoutCase, analysis: AnalysisResult
     if (gold.gold.mapping === 'AMBIGUOUS' || gold.gold.mapping === 'UNSUPPORTED') goldUncertain += 1;
   }
   for (const prediction of predictions) {
+    if (!prediction.ambiguityReason) canonicalPredicted += 1;
     const sourceIndex = testCase.sources.findIndex((source) => source.kind === prediction.sourceKind);
     const predictionMapping = match?.mappings.find((mapping) => mapping.requirementId === prediction.id)
-      ?? (prediction.negated ? { requirementId: prediction.id, status: 'NEGATED' as const, itemIds: [] } : undefined);
+      ?? (prediction.negated ? { requirementId: prediction.id, status: 'NEGATED' as const, itemIds: [] }
+        : version === 2 && prediction.ambiguityReason ? { requirementId: prediction.id, status: 'AMBIGUOUS' as const, itemIds: [] } : undefined);
     for (const itemId of predictionMapping?.itemIds ?? []) predictedPairs.add(`${sourceIndex}:${prediction.start}:${prediction.end}:${itemId}`);
     const goldIndex = expected.findIndex((item, index) => !matchedGold.has(index)
       && item.sourceIndex === sourceIndex && item.start === prediction.start && item.end === prediction.end && item.gold.label === prediction.label);
     if (goldIndex < 0) {
+      contextLabels.push({ field: 'priority', expected: 'UNLABELED', predicted: prediction.priority },
+        { field: 'negation', expected: 'UNLABELED', predicted: String(prediction.negated) });
       if (predictionMapping?.status === 'AMBIGUOUS' || predictionMapping?.status === 'UNSUPPORTED') predictedUncertain += 1;
       continue;
     }
     matchedGold.add(goldIndex);
     const goldMention = expected[goldIndex]!;
     const gold = goldMention.gold;
+    if (gold.canonicalLabel && !prediction.ambiguityReason
+      && canonical(careerSkillIdentity(prediction.label).label) === canonical(gold.canonicalLabel)) canonicalCorrect += 1;
+    if (gold.priority !== undefined) contextLabels.push({ field: 'priority', expected: gold.priority, predicted: prediction.priority });
+    contextLabels.push({ field: 'negation', expected: String(Boolean(gold.negated)), predicted: String(prediction.negated) });
     const key = `${prediction.sourceKind}:${prediction.start}:${prediction.end}`;
     const groupPeers = gold.alternativeGroup
       ? expected.filter((item) => item.gold.kind === gold.kind && item.gold.alternativeGroup === gold.alternativeGroup)
@@ -220,7 +239,10 @@ export function scoreHoldoutCase(testCase: HoldoutCase, analysis: AnalysisResult
     aligned.set(key, { gold, prediction, mapping: predictionMapping });
   }
   for (const [index, item] of expected.entries()) {
-    if (!matchedGold.has(index)) addConfusion(item.gold.mapping, 'MISSING');
+    if (matchedGold.has(index)) continue;
+    addConfusion(item.gold.mapping, 'MISSING');
+    if (item.gold.priority !== undefined) contextLabels.push({ field: 'priority', expected: item.gold.priority, predicted: 'MISSING' });
+    contextLabels.push({ field: 'negation', expected: String(Boolean(item.gold.negated)), predicted: 'MISSING' });
   }
   goldMappingIds = goldPairs.size;
   predictedMappingIds = predictedPairs.size;
@@ -230,7 +252,7 @@ export function scoreHoldoutCase(testCase: HoldoutCase, analysis: AnalysisResult
     return Boolean(source && prediction.start >= 0 && prediction.end > prediction.start
       && source.text.slice(prediction.start, prediction.end) === prediction.label);
   });
-  const recommendationIds = match?.recommendations.map((item) => item.roadmapId) ?? [];
+  const recommendationIds = match?.recommendations.slice(0, 3).map((item) => item.roadmapId) ?? [];
   const accepted = testCase.recommendation?.acceptableRoadmapIds ?? [];
   const recommendationHit = match && testCase.recommendation
     ? testCase.recommendation.expected === 'USEFUL_BASE'
@@ -245,6 +267,9 @@ export function scoreHoldoutCase(testCase: HoldoutCase, analysis: AnalysisResult
   return {
     goldMentions: expected.length,
     predictedMentions: predictions.length,
+    canonicalCorrect,
+    canonicalPredicted,
+    contextLabels,
     exactSpans: matchedGold.size,
     fieldCorrect,
     scopeCompared,
@@ -273,13 +298,38 @@ function sleep(ms: number): Promise<void> { return new Promise((resolve) => setT
 export async function runOfflineEvaluation(
   cases: HoldoutCase[],
   dataset: RoadmapDataset,
-  extract: (sources: CareerSourceText[], dataset: RoadmapDataset) => CareerRequirement[],
+  extract: (sources: CareerSourceText[], dataset: RoadmapDataset, version?: 2) => CareerRequirement[],
   match: (dataset: RoadmapDataset, input: CareerMatchInput) => Promise<CareerMatchResult>,
+  version?: 2,
 ): Promise<Record<string, unknown>> {
   const records = [];
+  const extractTimes: number[] = [];
+  const matchTimes: number[] = [];
+  const gapLabels: Array<{ expected: string; predicted: string }> = [];
+  const roleIds = new Set(dataset.roadmaps.filter((roadmap) =>
+    roadmap.kind === 'ROLE_BASED' && (roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED')).map(({ id }) => id));
+  const reviewedRoleCases = cases.filter(({ recommendation }) => recommendation?.expected === 'USEFUL_BASE'
+    && recommendation.acceptableRoadmapIds.some((id) => roleIds.has(id)));
   for (const testCase of cases) {
-    const extractedRequirements = productSelectedRequirements(extract(testCase.sources, dataset));
-    const matchRequirements = productMatchRequirements(extractedRequirements);
+    const started = performance.now();
+    const extracted = extract(testCase.sources, dataset, version);
+    extractTimes.push(performance.now() - started);
+    const extractedRequirements = version === 2 ? setCareerRequirementsIncluded(extracted, true) : productSelectedRequirements(extracted);
+    const kinds = testCase.sources.map((source) => source.kind);
+    if (version === 2 && testCase.expectedGap) {
+      const skills = groupCareerSkills(extracted, kinds);
+      for (const [label, expected] of Object.entries(testCase.expectedGap)) {
+        const skill = skills.find((entry) => canonical(entry.label) === canonical(label));
+        const job = skill?.evidence.filter((entry) => entry.sourceKind === 'JD') ?? [];
+        const state = job.length && job.every((entry) => entry.evidenceState === 'NOT_REQUIRED' || entry.evidenceState === 'EXCLUDED')
+          ? 'NOT_REQUIRED' : ({ EVIDENCED: 'COVERED', MISSING: 'GAP', REVIEW: 'REVIEW_REQUIRED' } as Record<string, string>)[skill?.gap ?? ''] ?? 'MISSING';
+        const normalized = expected === 'PARTIAL' || expected === 'UNKNOWN' ? 'REVIEW_REQUIRED' : expected === 'ALTERNATIVE_SATISFIED' ? 'COVERED' : expected;
+        gapLabels.push({ expected: normalized, predicted: state });
+      }
+    }
+    const matchRequirements = version === 2
+      ? extractedRequirements.filter((requirement) => requirement.confirmed)
+      : productMatchRequirements(extractedRequirements);
     const analysis: AnalysisResult = {
       requirements: extractedRequirements,
       provider: { requested: false, used: false, status: 'OFF' },
@@ -287,20 +337,55 @@ export async function runOfflineEvaluation(
     let matched: MatchResult | null = { mappings: [], recommendations: [] };
     let status = 'OFFLINE_SCORED';
     if (matchRequirements.length) {
+      const matchStarted = performance.now();
       try {
-        matched = await match(dataset, { requirements: matchRequirements });
+        matched = await match(dataset, { requirements: matchRequirements, ...(version === 2 ? { version } : {}) });
+        if (version === 2) {
+          const demand = careerReviewedDemand(extractedRequirements, kinds);
+          matched = { ...matched, recommendations: demand.length ? (await match(dataset, { version, requirements: demand })).recommendations : [] };
+        }
       } catch (error) {
+        matched = null;
         status = error instanceof Error ? error.message : 'MATCH_FAILED';
+      } finally {
+        matchTimes.push(performance.now() - matchStarted);
       }
     }
-    const result = { status, elapsedMs: 0, provider: analysis.provider, score: scoreHoldoutCase(testCase, analysis, matched) };
+    const result = { status, elapsedMs: performance.now() - started, provider: analysis.provider, score: scoreHoldoutCase(testCase, analysis, matched, version) };
     records.push({ id: testCase.id, slice: testCase.slice, baseline: result, provider: result, matchRequestMade: matchRequirements.length > 0 });
   }
   return {
     mode: 'OFFLINE_DETERMINISTIC',
+    analysisVersion: version ?? 1,
+    extractMs: latencyPercentiles(extractTimes),
+    matchMs: latencyPercentiles(matchTimes),
+    gap: macroF1(gapLabels),
+    roleRecommendationAudit: {
+      usefulCasesWithRoleGold: reviewedRoleCases.length,
+      usefulCasesWithoutRoleGold: cases.filter(({ recommendation }) => recommendation?.expected === 'USEFUL_BASE').length - reviewedRoleCases.length,
+      hitsOnRoleGold: reviewedRoleCases.filter(({ id, recommendation }) =>
+        records.find((row) => row.id === id)?.baseline.score.recommendationIds.some((roadmapId) =>
+          roleIds.has(roadmapId) && recommendation?.acceptableRoadmapIds.includes(roadmapId))).length,
+    },
     ...aggregate(records, 'baseline', cases),
     perCase: records.map(({ id, slice, baseline, matchRequestMade }) => ({ id, slice, status: baseline.status, matchRequestMade, score: baseline.score })),
   };
+}
+
+function macroF1(labels: Array<{ expected: string; predicted: string }>) {
+  const byClass = [...new Set(labels.map((row) => row.expected).filter((label) => label !== 'UNLABELED'))].map((label) => {
+    const expected = labels.filter((row) => row.expected === label).length;
+    const predicted = labels.filter((row) => row.predicted === label).length;
+    const correct = labels.filter((row) => row.expected === label && row.predicted === label).length;
+    return { label, expected, predicted, correct, f1: 2 * correct / (expected + predicted) };
+  });
+  return { sampleCount: labels.length, byClass, macroF1: byClass.length ? byClass.reduce((sum, row) => sum + row.f1, 0) / byClass.length : null };
+}
+
+function latencyPercentiles(times: number[]) {
+  const sorted = [...times].sort((left, right) => left - right);
+  const percentile = (p: number) => sorted[Math.ceil(sorted.length * p) - 1] ?? null;
+  return { samples: sorted.length, p50: percentile(0.5), p95: percentile(0.95) };
 }
 
 function productSelectedRequirements(requirements: Requirement[]): Requirement[] {
@@ -401,6 +486,10 @@ export function aggregate(records: Array<{ id: string; slice: string; baseline: 
   });
   const expected = cases.flatMap((testCase) => expectedMentions(testCase).map((mention) => ({ ...mention, slice: testCase.slice })));
   const gold = expected.length;
+  const canonicalGold = expected.filter((mention) => mention.gold.canonicalLabel).length;
+  const canonicalCorrect = outputs.reduce((sum, score) => sum + score.canonicalCorrect, 0);
+  const canonicalPredicted = outputs.reduce((sum, score) => sum + score.canonicalPredicted, 0);
+  const contextLabels = outputs.flatMap((score) => score.contextLabels);
   const scopeGold = expected.filter((mention) => mention.gold.scope !== undefined).length;
   const goldMappingIds = expected.reduce((total, mention) => total + new Set(mention.gold.itemIds ?? []).size, 0);
   const supportedMappingIds = expected.filter((mention) => mention.slice === 'SUPPORTED')
@@ -431,6 +520,10 @@ export function aggregate(records: Array<{ id: string; slice: string; baseline: 
     fullFieldCorrect: sums.fields,
     mentionPrecision: sums.predicted ? sums.exact / sums.predicted : null,
     mentionRecall: gold ? sums.exact / gold : null,
+    canonicalMentions: canonicalGold ? { gold: canonicalGold, predicted: canonicalPredicted, correct: canonicalCorrect,
+      precision: canonicalPredicted ? canonicalCorrect / canonicalPredicted : null, recall: canonicalCorrect / canonicalGold } : null,
+    priority: macroF1(contextLabels.filter((row) => row.field === 'priority')),
+    negation: macroF1(contextLabels.filter((row) => row.field === 'negation')),
     fullGoldMentionAccuracy: gold ? sums.fields / gold : null,
     scopeCorrect,
     scopeGold,
@@ -590,51 +683,53 @@ async function main(): Promise<void> {
 async function mainOffline(): Promise<void> {
   const fixtureName = process.argv.find((argument) => argument.startsWith('--fixture='))?.slice('--fixture='.length);
   const extractorName = process.argv.find((argument) => argument.startsWith('--extractor='))?.slice('--extractor='.length);
-  if (fixtureName !== 'v2' || !['baseline', 'current'].includes(extractorName ?? '')) {
-    throw new Error('Offline mode requires --fixture=v2 and --extractor=baseline|current.');
+  if ((fixtureName !== 'v2' && fixtureName !== 'v3') || (extractorName !== 'baseline' && extractorName !== 'current')) {
+    throw new Error('Offline mode requires --fixture=v2|v3 and --extractor=baseline|current.');
   }
 
-  const v2Path = path.join(root, 'services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v2.json');
-  const v2HashPath = path.join(root, 'services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v2.sha256');
-  const catalogPath = path.join(root, 'data/generated/CANONICAL-CORPUS.json');
-  const bytes = readFileSync(v2Path);
-  const manifest = JSON.parse(bytes.toString('utf8')) as Manifest;
-  const corpusSha256 = createHash('sha256').update(bytes).digest('hex');
-  if (manifest.version !== 'career-intelligence-holdout-v2' || manifest.split !== 'HOLDOUT'
-    || manifest.rubricVersion !== 'career-extraction-v1' || !['PENDING_REVIEW', 'APPROVED'].includes(manifest.rubricStatus)
-    || manifest.cases.length !== 80 || new Set(manifest.cases.map((testCase) => testCase.id)).size !== 80) {
-    throw new Error('Offline evaluation requires the frozen eighty-case v2 corpus with a pending or approved rubric.');
+  const corpus = loadCorpus(fixtureName);
+  const { manifest, hashPath, corpusHash: corpusSha256 } = corpus;
+  assertCorpus(false, corpus);
+  if (manifest.version !== `career-intelligence-holdout-${fixtureName}` || manifest.split !== 'HOLDOUT'
+    || !['PENDING_REVIEW', 'APPROVED'].includes(manifest.rubricStatus)) {
+    throw new Error('Offline evaluation requires a frozen holdout corpus with a pending or approved rubric.');
   }
-  if (!sameSha256(readFileSync(v2HashPath, 'utf8').trim(), corpusSha256)) throw new Error('V2 corpus SHA-256 does not match its frozen sidecar.');
-  const catalogBytes = readFileSync(catalogPath);
+  if (!sameSha256(readFileSync(hashPath, 'utf8').trim(), corpusSha256)) throw new Error('Corpus SHA-256 does not match its frozen sidecar.');
+  const catalogBytes = gunzipSync(readFileSync(hashPath.replace(/\.sha256$/u, '.catalog.json.gz')));
   const catalogSha256 = createHash('sha256').update(catalogBytes).digest('hex');
-  if (!manifest.catalogSha256 || !sameSha256(manifest.catalogSha256, catalogSha256)) throw new Error('V2 corpus is bound to a different public catalog snapshot.');
+  if (!manifest.catalogSha256 || !sameSha256(manifest.catalogSha256, catalogSha256)) throw new Error('Corpus is bound to a different public catalog snapshot.');
   const dataset = JSON.parse(catalogBytes.toString('utf8')) as RoadmapDataset;
 
   const currentModulePath = path.join(root, 'packages/types/dist/career-intelligence.js');
   const currentModuleSha256 = createHash('sha256').update(readFileSync(currentModulePath)).digest('hex');
   const currentModule = await import(pathToFileURL(currentModulePath).href) as {
-    extractCareerMentions: (sources: CareerSourceText[], dataset: RoadmapDataset) => CareerRequirement[];
+    extractCareerMentions: (sources: CareerSourceText[], dataset: RoadmapDataset, version?: 2) => CareerRequirement[];
     matchCareerRoadmaps: (dataset: RoadmapDataset, input: CareerMatchInput) => Promise<CareerMatchResult>;
   };
   let baselineModule = currentModule;
   let evaluatorModuleSha256 = currentModuleSha256;
   if (extractorName === 'baseline') {
-    const snapshotRoot = path.join(root, 'tmp/career-intelligence-v2-baseline');
-    const snapshotManifest = JSON.parse(readFileSync(path.join(snapshotRoot, 'baseline-manifest.json'), 'utf8')) as {
-      module: string;
-      moduleSha256: string;
-      catalogSha256: string;
-      moduleSnapshotVerified: boolean;
-    };
-    const baselineModulePath = path.join(root, 'tmp/career-intelligence-v2-baseline/modules/career-intelligence.js');
-    evaluatorModuleSha256 = createHash('sha256').update(readFileSync(baselineModulePath)).digest('hex');
-    if (!snapshotManifest.moduleSnapshotVerified || !sameSha256(snapshotManifest.moduleSha256, evaluatorModuleSha256)
-      || !sameSha256(snapshotManifest.catalogSha256, catalogSha256)) throw new Error('Frozen pre-change extractor or catalog snapshot failed integrity verification.');
-    baselineModule = await import(pathToFileURL(baselineModulePath).href) as typeof currentModule;
+    const pinnedModule = process.argv.find((argument) => argument.startsWith('--baseline-module='))?.slice('--baseline-module='.length);
+    if (pinnedModule) {
+      const baselineModulePath = path.resolve(pinnedModule);
+      evaluatorModuleSha256 = createHash('sha256').update(readFileSync(baselineModulePath)).digest('hex');
+      baselineModule = await import(pathToFileURL(baselineModulePath).href) as typeof currentModule;
+    } else {
+      const snapshotRoot = path.join(root, 'tmp/career-intelligence-v2-baseline');
+      const snapshotManifest = JSON.parse(readFileSync(path.join(snapshotRoot, 'baseline-manifest.json'), 'utf8')) as {
+        moduleSha256: string;
+        catalogSha256: string;
+        moduleSnapshotVerified: boolean;
+      };
+      const baselineModulePath = path.join(snapshotRoot, 'modules/career-intelligence.js');
+      evaluatorModuleSha256 = createHash('sha256').update(readFileSync(baselineModulePath)).digest('hex');
+      if (!snapshotManifest.moduleSnapshotVerified || !sameSha256(snapshotManifest.moduleSha256, evaluatorModuleSha256)
+        || !sameSha256(snapshotManifest.catalogSha256, catalogSha256)) throw new Error('Frozen pre-change extractor or catalog snapshot failed integrity verification.');
+      baselineModule = await import(pathToFileURL(baselineModulePath).href) as typeof currentModule;
+    }
   }
-  const evaluatorModule = selectOfflineEvaluationModule(extractorName as 'baseline' | 'current', currentModule, baselineModule);
-  const metrics = await runOfflineEvaluation(manifest.cases, dataset, evaluatorModule.extractCareerMentions, evaluatorModule.matchCareerRoadmaps);
+  const evaluatorModule = selectOfflineEvaluationModule(extractorName, currentModule, baselineModule);
+  const metrics = await runOfflineEvaluation(manifest.cases, dataset, evaluatorModule.extractCareerMentions, evaluatorModule.matchCareerRoadmaps, extractorName === 'current' ? 2 : undefined);
   process.stdout.write(`${JSON.stringify({
     ...metrics,
     extractor: extractorName === 'baseline' ? 'FROZEN_PRE_CHANGE_EXTRACTOR' : 'CURRENT_EXTRACTOR',

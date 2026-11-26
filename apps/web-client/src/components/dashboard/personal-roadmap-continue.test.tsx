@@ -39,10 +39,10 @@ describe('learner dashboard personal roadmaps', () => {
     expect(html).not.toContain('Chưa có lộ trình cá nhân đang học');
   });
 
-  it('shows saved plans without a next placement and explains unresolved progress', () => {
+  it('shows saved plans cleanly without forced percentage progress', () => {
     const html = renderToStaticMarkup(<PersonalRoadmapContinueContent plans={[plan()]} />);
-    expect(html).toContain('Chọn nhánh học để xem tiến độ.');
-    expect(html).toContain('Chọn nhánh hoặc chủ đề');
+    expect(html).toContain('0 chủ đề trong lộ trình');
+    expect(html).toContain('Mở lộ trình');
     expect(html).toContain('href="/my-roadmaps/plan-1"');
     expect(html).not.toContain('0%');
   });
@@ -54,13 +54,13 @@ describe('learner dashboard personal roadmaps', () => {
     expect(html).toContain('Tải lại');
 
     const noDetails = renderToStaticMarkup(<PersonalRoadmapContinueContent plans={[]} partialFailure />);
-    expect(noDetails).not.toContain('Chưa có lộ trình cá nhân đang học');
+    expect(noDetails).not.toContain('Chưa có lộ trình cá nhân đang lưu');
     expect(noDetails).toContain('Chưa thể xác nhận các lộ trình đã lưu');
   });
 
   it('shows the empty state only after a successful empty response', () => {
     const html = renderToStaticMarkup(<PersonalRoadmapContinueContent plans={[]} />);
-    expect(html).toContain('Chưa có lộ trình cá nhân đang học');
+    expect(html).toContain('Chưa có lộ trình cá nhân đang lưu');
     expect(html).toContain('href="/my-roadmaps/new"');
   });
 });

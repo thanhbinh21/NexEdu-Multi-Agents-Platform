@@ -12,7 +12,7 @@ export function resolveAiProcessRole(env: NodeJS.ProcessEnv = process.env): AiPr
 }
 
 export function isAiQualificationRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.AI_QUALIFICATION_MODE === 'CHECK' || env.AI_QUALIFICATION_MODE === 'LIVE';
+  return env.AI_QUALIFICATION_MODE === 'CHECK' || env.AI_QUALIFICATION_MODE === 'LIVE' || env.AI_QUALIFICATION_MODE === 'VIBI';
 }
 export function canRunAiInlinePumps(role: AiProcessRole): boolean {
   return !isAiQualificationRuntime() && process.env.NEXEDU_AGENT_BROWSER_LIVE_JSON === undefined && !developmentSession() && role === 'combined';

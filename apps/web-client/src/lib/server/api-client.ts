@@ -114,7 +114,7 @@ export async function fetchAuthenticatedCompanionAttachment(conversationId: stri
 }
 
 export async function fetchAuthenticatedResearchReportPdf(
-  conversationId: string,
+  conversationId: string | null,
   researchTaskId: string,
   signal: AbortSignal,
   expectedUserId?: string,
@@ -125,7 +125,9 @@ export async function fetchAuthenticatedResearchReportPdf(
     const identity = decodeAccessToken(token);
     if (!identity?.userId) return Response.json({ success: false, code: 401, message: 'Authentication required', data: null, trace_id: '' }, { status: 401 });
     if (expectedUserId && identity.userId !== expectedUserId) return Response.json(authContextChanged(), { status: 409 });
-    const path = `/learning/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/research/${encodeURIComponent(researchTaskId)}/report.pdf`;
+    const path = conversationId
+      ? `/learning/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/research/${encodeURIComponent(researchTaskId)}/report.pdf`
+      : `/learning/api/learning-companion/research/tasks/${encodeURIComponent(researchTaskId)}/report.pdf`;
     return await fetch(`${GATEWAY_URL.replace(/\/$/, '')}${path}`, {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store',
@@ -168,6 +170,7 @@ export async function callApi<T>(
   requireAuth = false,
   baseUrlOverride?: string,
   expectedUserId?: string,
+  timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<ApiResponse<T>> {
   const baseUrl = (baseUrlOverride ?? GATEWAY_URL).replace(/\/$/, '');
   const headers = new Headers(init?.headers || {});
@@ -176,7 +179,7 @@ export async function callApi<T>(
   if (requireAuth) {
     const token = await getAccessToken();
     if (!token) {
-      return { success: false, code: 401, message: 'Session expired. Please login again.', data: null, trace_id: '' };
+      return { success: false, code: 401, message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', data: null, trace_id: '' };
     }
 
     const decoded = decodeAccessToken(token);
@@ -190,7 +193,7 @@ export async function callApi<T>(
 
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store', signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store', signal: init?.signal ?? AbortSignal.timeout(timeoutMs) });
   } catch {
     return serviceUnavailableResponse<T>(503);
   }

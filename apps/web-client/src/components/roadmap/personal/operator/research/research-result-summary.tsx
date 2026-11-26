@@ -218,7 +218,7 @@ export function ResearchResultSummary({
   downloadingPdf?: boolean;
   onCopy: (task: ResearchViewV1) => Promise<void>;
   onDownloadPdf?: (task: ResearchViewV1) => Promise<void>;
-  onAskFollowUp: (task: ResearchViewV1) => void;
+  onAskFollowUp?: (task: ResearchViewV1) => void;
 }) {
   const res = task.result;
   if (!res) return null;
@@ -298,15 +298,17 @@ export function ResearchResultSummary({
                 </>
               )}
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => onAskFollowUp(task)}
-              className="h-7 gap-1 px-2.5 text-[11px]"
-            >
-              <MessageSquarePlus className="size-3" aria-hidden="true" />
-              <span>Hỏi tiếp trong hội thoại</span>
-            </Button>
+            {onAskFollowUp && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => onAskFollowUp(task)}
+                className="h-7 gap-1 px-2.5 text-[11px]"
+              >
+                <MessageSquarePlus className="size-3" aria-hidden="true" />
+                <span>Hỏi tiếp trong hội thoại</span>
+              </Button>
+            )}
           </div>
         </div>
 

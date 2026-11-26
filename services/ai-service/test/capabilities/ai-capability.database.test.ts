@@ -198,7 +198,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
         {} as never, {} as never, {} as never,
       );
       const mark = (leaseToken: number) => (markerService as any).markDispatched(
-        synth, synthAttempt, generation, undefined, undefined,
+        synth, synthAttempt, generation,
         { taskId, workflowEpoch: 1, leaseToken, inferenceWorkflowEpoch: 1 }, synthRequest, RESEARCH_GRAPH_BOUNDS.synthOutputTokens,
       );
       await expect(mark(1)).rejects.toMatchObject({ code: 'UNAVAILABLE' });

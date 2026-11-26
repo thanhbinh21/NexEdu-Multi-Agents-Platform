@@ -26,6 +26,7 @@ const learningSteps = [
 export function DiscoveryLayout({ paths, creatorScoped = false }: DiscoveryLayoutProps) {
   const router = useRouter();
   const [priceFilter, setPriceFilter] = useState<PriceFilter>('ALL');
+  const [visibleLimit, setVisibleLimit] = useState(12);
 
   const pathPrices = useMemo(
     () => (paths ?? []).map((path) => ({ path, price: getCreatorPathListedPrice(path) })),
@@ -148,8 +149,22 @@ export function DiscoveryLayout({ paths, creatorScoped = false }: DiscoveryLayou
             <Button className="mt-4" variant="outline" onClick={() => setPriceFilter('ALL')}>Xem tất cả lộ trình</Button>
           </div>
         ) : (
-          <div className="grid min-w-0 gap-5 md:grid-cols-2 xl:grid-cols-3">
-            <CreatorLearningPathCards paths={visiblePaths} headingLevel={3} />
+          <div className="space-y-6">
+            <div className="grid min-w-0 gap-5 md:grid-cols-2 xl:grid-cols-3">
+              <CreatorLearningPathCards paths={visiblePaths.slice(0, visibleLimit)} headingLevel={3} />
+            </div>
+            {visiblePaths.length > visibleLimit && (
+              <div className="flex justify-center pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="rounded-xl bg-white/80 font-semibold"
+                  onClick={() => setVisibleLimit((prev) => prev + 12)}
+                >
+                  Xem thêm lộ trình ({visiblePaths.length - visibleLimit} còn lại)
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </section>

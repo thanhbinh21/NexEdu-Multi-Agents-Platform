@@ -9,6 +9,13 @@ const demoGoal = 'Tôi muốn xây dựng ứng dụng web quản lý và đặt
 const demoFollowUp = 'Dựa trên kết quả nghiên cứu vừa rồi, nếu chỉ còn một người và hai tuần, hãy thu hẹp MVP nha khoa. Nêu việc cần giữ, việc hoãn và đánh đổi dựa trên Blueprint.';
 const demoConstraints = { teamSize: '2 sinh viên', skillLevel: 'MIXED', timeline: '6 tuần', budget: 'Free tier, 0 VND' };
 
+async function acceptResearchConsent(page: Page) {
+  await page.getByRole('button', { name: /Xem điều khoản và chọn đồng ý|Xem hoặc đổi lựa chọn/ }).click();
+  const consentDialog = page.getByRole('dialog', { name: 'Đồng ý xử lý dữ liệu nghiên cứu?' });
+  await consentDialog.getByRole('checkbox').first().check();
+  await consentDialog.getByRole('button', { name: 'Lưu lựa chọn' }).click();
+}
+
 async function fillDemoResearch(page: Page) {
   await page.getByRole('button', { name: 'Nghiên cứu công nghệ' }).click();
   const panel = page.getByRole('region', { name: 'Tư vấn Nghiên cứu Ứng dụng & Công nghệ' });
@@ -17,7 +24,7 @@ async function fillDemoResearch(page: Page) {
   await panel.getByLabel(/Trình độ/i).selectOption(demoConstraints.skillLevel);
   await panel.getByLabel(/Thời gian MVP/i).fill(demoConstraints.timeline);
   await panel.getByLabel(/Ngân sách/i).fill(demoConstraints.budget);
-  await panel.getByRole('checkbox').check();
+  await acceptResearchConsent(page);
   return panel;
 }
 
@@ -169,6 +176,47 @@ async function login(page: Page) {
   await expect(page).toHaveURL((url) => url.pathname === '/my-roadmaps/operator', { timeout: 30_000 });
 }
 
+test('Learner notifications and Research consent remain usable without starting research', async ({ page }) => {
+  await login(page);
+  await page.goto('/my-roadmaps/intelligence');
+  await page.getByTestId('career-source-cv').waitFor();
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 840 });
+    await page.getByRole('button', { name: /^Thông báo(?:,|$)/ }).click();
+    const notifications = page.getByRole('dialog', { name: 'Thông báo', exact: true });
+    await expect(notifications.getByRole('link', { name: 'Xem tất cả thông báo' })).toBeVisible();
+    const bounds = await notifications.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
+    await notifications.getByRole('button', { name: 'Đóng', exact: true }).click();
+  }
+
+  let starts = 0;
+  await page.route(/\/api\/(?:learning-research\/tasks|learning-companion\/conversations\/[^/]+\/research)$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    starts += 1;
+    await route.abort();
+  });
+  await page.goto('/research');
+  const open = page.getByRole('button', { name: 'Xem điều khoản và chọn đồng ý' });
+  const start = page.getByRole('button', { name: 'Bắt đầu nghiên cứu', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Đồng ý xử lý dữ liệu nghiên cứu?' });
+  await expect(open).toBeVisible({ timeout: 20_000 });
+  await expect(start).toBeDisabled();
+
+  await open.click();
+  await dialog.getByRole('checkbox', { name: /Đồng ý xử lý mục tiêu nghiên cứu/ }).check();
+  await dialog.getByRole('checkbox', { name: /Cho phép dịch vụ dự phòng/ }).check();
+  await dialog.getByRole('button', { name: 'Hủy', exact: true }).click();
+  await expect(start).toBeDisabled();
+  expect(starts).toBe(0);
+
+  await acceptResearchConsent(page);
+  await expect(page.getByRole('button', { name: 'Xem hoặc đổi lựa chọn' })).toBeVisible();
+  expect(starts).toBe(0);
+});
+
 test('Phase 3 REAL LIVE: Deep Research Agent (G4/G5) end-to-end via Web, citations, reload, and cancel', async ({ page }) => {
   test.setTimeout(240_000);
 
@@ -205,7 +253,7 @@ test('Phase 3 REAL LIVE: Deep Research Agent (G4/G5) end-to-end via Web, citatio
   );
   await panel.getByLabel(/Ràng buộc phiên bản/i).fill('16');
   await panel.getByLabel(/URL gợi ý 1/i).fill('https://www.postgresql.org/docs/16/release-16.html');
-  await panel.getByRole('checkbox').check();
+  await acceptResearchConsent(page);
   const startBtn = panel.getByRole('button', { name: 'Bắt đầu nghiên cứu' });
   await expect(startBtn).toBeEnabled();
   const [postRes] = await Promise.all([
@@ -244,7 +292,7 @@ test('Phase 3 REAL LIVE: Deep Research Agent (G4/G5) end-to-end via Web, citatio
     'So sánh WCAG 2.2 Focus Appearance theo tài liệu W3C chính thức.',
   );
   await reloadedPanel.getByLabel(/URL gợi ý 1/i).fill('https://www.w3.org/TR/WCAG22/');
-  await reloadedPanel.getByRole('checkbox').check();
+  await acceptResearchConsent(page);
   await Promise.all([
     page.waitForResponse((res) => res.url().includes('/research') && res.request().method() === 'POST', { timeout: 15_000 }),
     reloadedPanel.getByRole('button', { name: 'Bắt đầu nghiên cứu' }).click(),
@@ -252,10 +300,10 @@ test('Phase 3 REAL LIVE: Deep Research Agent (G4/G5) end-to-end via Web, citatio
 
   const cancelBtn = reloadedPanel.getByRole('button', { name: 'Dừng nghiên cứu' });
   await expect(cancelBtn).toBeVisible({ timeout: 15_000 });
-  const [cancelRes] = await Promise.all([
-    page.waitForResponse((res) => res.url().includes('/cancel') && res.request().method() === 'POST', { timeout: 15_000 }),
-    cancelBtn.click(),
-  ]);
+  const cancelResponse = page.waitForResponse((res) => res.url().includes('/cancel') && res.request().method() === 'POST', { timeout: 15_000 });
+  await cancelBtn.click();
+  await reloadedPanel.getByRole('dialog').getByRole('button', { name: 'Xác nhận dừng nghiên cứu' }).click();
+  const cancelRes = await cancelResponse;
   expect(cancelRes.ok()).toBe(true);
   await expect(reloadedPanel.getByText('Đã dừng', { exact: true }).first()).toBeVisible({ timeout: 15_000 });
 
@@ -292,7 +340,7 @@ test('Phase 3 REAL LIVE: App Technology Blueprint mode with constraints, Catalog
   await panel.getByLabel(/Thời gian MVP/i).fill('6 tuần');
   await panel.getByLabel(/Ngân sách/i).fill('0đ Free Tier');
   await panel.getByLabel(/Ràng buộc phiên bản/i).fill('16');
-  await panel.getByRole('checkbox').check();
+  await acceptResearchConsent(page);
 
   const startBtn = panel.getByRole('button', { name: 'Bắt đầu nghiên cứu' });
   const [postRes] = await Promise.all([

@@ -73,14 +73,19 @@ export default function MyCreatorPathsPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        eyebrow="Học tập"
-        title="Lộ trình Creator của tôi"
-        description="Xem lộ trình đã mở khóa và chọn bài học hoặc video để tiếp tục."
+        eyebrow="Nội dung Creator"
+        title="Nội dung Creator của tôi"
+        description="Xem các lộ trình và bài học Creator đã mở khóa, theo dõi điều kiện mở bài và xem chứng chỉ khi hoàn tất."
         variant="workspace"
         actions={
-          <Button asChild className="rounded-xl font-bold shadow-xs">
-            <Link href="/creator-paths">Khám phá Lộ trình Creator</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" className="rounded-xl bg-white/75 font-semibold shadow-xs">
+              <Link href="/dashboard/certificates">Chứng chỉ của tôi</Link>
+            </Button>
+            <Button asChild className="rounded-xl font-bold shadow-xs">
+              <Link href="/creator-paths">Khám phá Nội dung Creator</Link>
+            </Button>
+          </div>
         }
       />
 

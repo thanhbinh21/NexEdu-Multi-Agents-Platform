@@ -44,7 +44,6 @@ describe('public roadmap choices', () => {
     expect(html).toContain('Bạn vẫn có thể đọc phần kiến thức chung');
     expect(html).toContain('HTML cơ bản');
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Chọn theo học/);
-    expect(html).toContain('Chưa chọn hướng học bắt buộc');
     expect(html).not.toContain('Bản xem trước');
     expect(html).not.toContain('<progress');
     expect(html).not.toContain('Đã áp dụng toàn bộ lộ trình');

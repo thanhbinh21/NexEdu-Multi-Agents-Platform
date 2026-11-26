@@ -175,9 +175,12 @@ const PopoverContent = React.forwardRef<HTMLDivElement, PopoverContentProps>(
       if (align === "start") left = rect.left
       if (align === "end") left = rect.right - contentRect.width
 
+      const maxLeft = Math.max(8, window.innerWidth - contentRect.width - 8)
+      const maxTop = Math.max(8, window.innerHeight - contentRect.height - 8)
+
       setPosition({
-        top: Math.max(8, top),
-        left: Math.max(8, left),
+        top: Math.min(Math.max(8, top), maxTop),
+        left: Math.min(Math.max(8, left), maxLeft),
       })
     }, [open, align, side, sideOffset, triggerRef, anchorRef])
 

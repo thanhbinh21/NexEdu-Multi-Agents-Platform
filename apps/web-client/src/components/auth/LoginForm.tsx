@@ -143,7 +143,7 @@ export default function LoginForm() {
         {oauthMessage ? <StatusMessage type="error" message={oauthMessage} /> : null}
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3" aria-busy={!isHydrated || isLoading}>
+          <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="space-y-3" aria-busy={!isHydrated || isLoading}>
             <FormField
               control={form.control}
               name="email"

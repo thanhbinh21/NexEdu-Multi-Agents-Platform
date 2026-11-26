@@ -219,7 +219,7 @@ const [categories, ownerCourses, existingPaths] = await Promise.all([
 if (!categories?.length) fail('Course service has no category available for Creator Content.');
 const categoryName = ({ web: 'Frontend Web', backend: 'Backend', data: 'Database', platform: 'Developer Tools' } as Record<string, string>)[creatorKey ?? ''];
 const category = categories.find(item => item.name === categoryName)
-  ?? categories.find(item => !/uat|regression|test/i.test(item.name));
+  ?? categories.find(item => !/uat|regression|test|recovery/i.test(item.name));
 if (!category) fail('Seed the normal development categories before creating demo Content.');
 const ownedCourses = new Map(ownerCourses!.map((item) => [item.id, item]));
 const contentIds = new Map(manifest.contents.map((content) => [content.key, content.idempotencyKey]));

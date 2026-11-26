@@ -15,14 +15,14 @@ export const RESEARCH_BOUNDS = {
   maxSubQuestions: 4,
   maxQueries: 6,
   maxIndexGets: 8,
-  maxSourceGets: 8,
+  maxSourceGets: 12,
   maxConcurrentReads: 2,
-  maxReportLength: 8_000,
-  maxFindings: 8,
-  maxSources: 8,
-  maxInputTokens: 24_000,
-  maxOutputTokens: 6_000,
-  maxPhysicalCalls: 6,
+  maxReportLength: 16_000,
+  maxFindings: 12,
+  maxSources: 12,
+  maxInputTokens: 96_000,
+  maxOutputTokens: 28_000,
+  maxPhysicalCalls: 20,
   hardDeadlineMs: 180_000,
   planTimeoutMs: 45_000,
   synthTimeoutMs: 60_000,
@@ -62,6 +62,37 @@ export const RESEARCH_GRAPH_BOUNDS = {
   maxActionQuestionIds: 4,
   maxActionPublisherFamilies: 6,
   recursionLimit: 24,
+} as const;
+
+export const RESEARCH_GRAPH_V2_BOUNDS = {
+  engineVersion: 'LANGGRAPH_V2',
+  boundsVersion: 'research-graph-bounds-v2',
+  hardDeadlineMs: 900_000,
+  planTimeoutMs: 60_000,
+  decideTimeoutMs: 30_000,
+  analyzeTimeoutMs: 60_000,
+  synthTimeoutMs: 90_000,
+  readTimeoutMs: 8_000,
+  maxPhysicalCalls: 20,
+  maxGenerateCalls: 14,
+  maxCountCalls: 10,
+  maxLogicalSteps: 12,
+  maxInputTokens: 96_000,
+  maxOutputTokens: 28_000,
+  planOutputTokens: 2_000,
+  decideOutputTokens: 800,
+  analyzeOutputTokens: 4_000,
+  groqAnalyzeOutputTokens: 1_800,
+  synthOutputTokens: 8_000,
+  groqSynthOutputTokens: 3_600,
+  minWaitBackoffMs: 30_000,
+  maxSources: 12,
+  maxIndexGets: 8,
+  maxSourceGets: 14,
+  maxCatalogCalls: 3,
+  maxDiscoveryRounds: 3,
+  maxActionQuestionIds: 4,
+  recursionLimit: 48,
 } as const;
 
 export const researchModeSchema = z.enum([
@@ -233,7 +264,7 @@ export const researchEvidenceV1Schema = z.object({
   contentHash: sha256,
   rightsRef: safeRef,
   rightsExpiry: isoDatetime.optional(),
-  excerpt: z.string().trim().min(1).max(2_400).optional(),
+  excerpt: z.string().trim().min(1).max(4_000).optional(),
   stale: z.boolean().default(false),
 }).strict();
 export type ResearchEvidenceV1 = z.infer<typeof researchEvidenceV1Schema>;
@@ -242,7 +273,7 @@ export const researchFindingSchema = z.object({
   findingId: safeRef,
   questionId: safeRef,
   candidateId: safeRef.optional(),
-  claim: z.string().trim().min(1).max(1_000),
+  claim: z.string().trim().min(1).max(1_500),
   status: z.enum(['SUPPORTED', 'CONFLICTING', 'INSUFFICIENT']),
   evidenceIds: z.array(safeRef).max(6),
   scopeOrVersion: z.string().trim().min(1).max(200),
@@ -263,7 +294,7 @@ export const researchSourceSummarySchema = z.object({
 export const researchResultV1Schema = z.object({
   version: z.literal(1),
   status: z.enum(['COMPLETE', 'PARTIAL', 'INSUFFICIENT_EVIDENCE']),
-  summary: z.string().trim().min(1).max(2_500),
+  summary: z.string().trim().min(1).max(5_000),
   blueprint: appTechBlueprintV1Schema.optional(),
   comparisonMatrix: z.array(z.object({
     optionName: z.string().trim().min(1).max(120),
@@ -277,10 +308,10 @@ export const researchResultV1Schema = z.object({
     evidenceIds: z.array(safeRef).max(4).default([]),
   }).strict()).max(4).optional(),
   findings: z.array(researchFindingSchema).max(RESEARCH_BOUNDS.maxFindings),
-  sources: z.array(researchSourceSummarySchema).max(RESEARCH_BOUNDS.maxSources),
+  sources: z.array(researchSourceSummarySchema).max(RESEARCH_GRAPH_V2_BOUNDS.maxSources),
   conflicts: z.array(z.string().trim().min(1).max(500)).max(6).default([]),
   limitations: z.array(z.string().trim().min(1).max(500)).max(8).default([]),
-  nextCheck: z.string().trim().max(400).optional(),
+  nextCheck: z.string().trim().max(600).optional(),
   asOf: isoDatetime,
   reportMeta: z.object({
     researchMode: researchModeSchema,
@@ -304,7 +335,7 @@ export const researchHandoffV1Schema = z.object({
   workflowEpoch: z.number().int().positive(),
   inputHash: sha256,
   resultHash: sha256,
-  acceptedEvidenceIds: z.array(safeRef).max(RESEARCH_BOUNDS.maxSources),
+  acceptedEvidenceIds: z.array(safeRef).max(RESEARCH_GRAPH_V2_BOUNDS.maxSources),
   usedFindingIds: z.array(safeRef).max(RESEARCH_BOUNDS.maxFindings),
   disposition: z.enum(['ANSWER', 'CLARIFY', 'PARTIAL']),
   replySummary: z.string().trim().min(1).max(4_000),
@@ -393,6 +424,14 @@ export const researchViewV1Schema = z.object({
   canCancel: z.boolean(),
   stale: z.boolean(),
   reason: z.string().trim().max(120).optional(),
+  executionState: z.enum(['ACTIVE', 'WAIT_CAPACITY', 'RECOVERING', 'TERMINAL']).optional(),
+  nextCheckAt: isoDatetime.nullable().optional(),
+  progress: z.object({
+    completedSteps: z.number().int().nonnegative(),
+    totalSteps: z.number().int().nonnegative(),
+    verifiedSources: z.number().int().nonnegative(),
+    verifiedSections: z.number().int().nonnegative(),
+  }).strict().optional(),
   limitations: z.array(z.string().trim().max(500)).max(8).default([]),
   result: researchResultV1Schema.nullable(),
   handoff: researchHandoffV1Schema.nullable(),
@@ -408,6 +447,16 @@ export const researchListViewV1Schema = z.object({
 }).strict();
 export type ResearchListViewV1 = z.infer<typeof researchListViewV1Schema>;
 
+export const researchRouteCapabilityV2Schema = z.object({
+  provider: z.enum(['gemini', 'groq', 'vibi']),
+  available: z.boolean(),
+  capacityState: z.enum(['AVAILABLE', 'WAIT_CAPACITY', 'UNAVAILABLE']),
+  profileVersion: safeVersion,
+  termsVersion: safeRef,
+  disclosure: z.string().trim().min(1).max(600),
+}).strict();
+export type ResearchRouteCapabilityV2 = z.infer<typeof researchRouteCapabilityV2Schema>;
+
 export const researchCapabilityViewV1Schema = z.object({
   primary: z.object({
     available: z.boolean(),
@@ -421,6 +470,9 @@ export const researchCapabilityViewV1Schema = z.object({
     termsVersion: safeRef.nullable(),
     disclosure: z.string().trim().max(600).nullable(),
   }).strict(),
+  availabilityState: z.enum(['READY', 'WAIT_CAPACITY', 'REQUIRES_CONSENT', 'BLOCKED', 'CHECK_FAILED']).optional(),
+  availabilityReason: z.string().trim().max(120).optional(),
+  routes: z.array(researchRouteCapabilityV2Schema).optional(),
   limits: z.object({
     maxGoalLength: z.number().int().positive(),
     maxSeeds: z.number().int().positive(),
@@ -540,7 +592,7 @@ export type ResearchCandidateRef = z.infer<typeof researchCandidateRefSchema>;
 
 export const researchObservationV1Schema = z
   .object({
-    evidenceIds: z.array(safeRef).max(RESEARCH_GRAPH_BOUNDS.maxSources),
+    evidenceIds: z.array(safeRef).max(RESEARCH_GRAPH_V2_BOUNDS.maxSources),
     supportedQuestionIds: z.array(safeRef).max(RESEARCH_GRAPH_BOUNDS.maxActionQuestionIds),
     missingQuestionIds: z.array(safeRef).max(RESEARCH_GRAPH_BOUNDS.maxActionQuestionIds),
     conflicts: z.array(z.string().trim().max(300)).max(6),
@@ -601,7 +653,7 @@ export const researchBackupClaimSchema = z.object({
   toInferenceEpoch: z.number().int().positive(),
   sourceRequestId: uuid,
   backupRootRequestId: uuid,
-  provider: z.literal('openrouter'),
+  provider: z.enum(['openrouter', 'groq']),
   reasonCode: z.enum(['PROVIDER_UNAVAILABLE', 'PROVIDER_QUOTA', 'PROVIDER_TRANSPORT_UNCERTAIN']),
   state: z.enum(['CLAIMED', 'SETTLED', 'FAILED']),
   claimedAt: isoDatetime,
@@ -634,3 +686,140 @@ export const researchExecutionJournalV1Schema = z.object({
   resultCandidate: researchResultV1Schema.nullable().default(null),
 }).strict();
 export type ResearchExecutionJournalV1 = z.infer<typeof researchExecutionJournalV1Schema>;
+
+export const researchReasoningEffortSchema = z.enum(['LOW', 'MEDIUM', 'HIGH']);
+export type ResearchReasoningEffort = z.infer<typeof researchReasoningEffortSchema>;
+
+export const researchStepPhaseV2Schema = z.enum(['PLAN', 'DECIDE', 'ANALYZE', 'SYNTH']);
+export type ResearchStepPhaseV2 = z.infer<typeof researchStepPhaseV2Schema>;
+
+export const researchStepStatusV2Schema = z.enum([
+  'PENDING',
+  'CLAIMED',
+  'WAIT_CAPACITY',
+  'SETTLED',
+  'BLOCKED_UNKNOWN',
+  'FAILED',
+]);
+export type ResearchStepStatusV2 = z.infer<typeof researchStepStatusV2Schema>;
+
+export const researchAnalyzeClaimV2Schema = z.object({
+  claimId: safeRef,
+  questionId: safeRef,
+  candidateId: safeRef.optional(),
+  statement: z.string().trim().min(1).max(1_500),
+  status: z.enum(['SUPPORTED', 'CONFLICTING', 'INSUFFICIENT']),
+  evidenceIds: z.array(safeRef).max(6),
+  locators: z.array(z.string().trim().min(1).max(240)).max(6).default([]),
+  scopeOrVersion: z.string().trim().min(1).max(200),
+  contradictions: z.array(z.string().trim().min(1).max(300)).max(4).default([]),
+  limitations: z.array(z.string().trim().min(1).max(300)).max(4).default([]),
+}).strict();
+export type ResearchAnalyzeClaimV2 = z.infer<typeof researchAnalyzeClaimV2Schema>;
+
+export const researchStepArtifactV2Schema = z.object({
+  stepId: safeRef,
+  phase: researchStepPhaseV2Schema,
+  basisHash: sha256,
+  questionIds: z.array(safeRef).min(1).max(RESEARCH_GRAPH_V2_BOUNDS.maxSources),
+  claims: z.array(researchAnalyzeClaimV2Schema).max(16),
+  coverage: z.record(safeRef, z.enum(['COVERED', 'PARTIAL', 'INSUFFICIENT', 'CONFLICTING'])),
+  limitations: z.array(z.string().trim().min(1).max(400)).max(6).default([]),
+  validatedAt: isoDatetime,
+  provider: z.enum(['gemini', 'groq', 'vibi']).optional(),
+  model: z.string().trim().min(1).max(120).optional(),
+  effort: researchReasoningEffortSchema.optional(),
+}).strict();
+export type ResearchStepArtifactV2 = z.infer<typeof researchStepArtifactV2Schema>;
+
+export const researchStepIntentV2Schema = z.object({
+  requestId: uuid,
+  stepId: safeRef,
+  phase: researchStepPhaseV2Schema,
+  logicalRevision: z.number().int().positive(),
+  attemptOrdinal: z.number().int().positive(),
+  basisHash: sha256,
+  taskWorkflowEpoch: z.number().int().positive(),
+  resourceRevision: z.number().int().positive(),
+  asOf: isoDatetime,
+  effectiveDeadlineAt: isoDatetime,
+  inputHash: sha256,
+  sourcePolicyVersion: z.string().trim().min(1).max(120),
+  providerPin: z.enum(['gemini', 'groq', 'vibi']).optional(),
+}).strict();
+export type ResearchStepIntentV2 = z.infer<typeof researchStepIntentV2Schema>;
+
+export const researchStepRecordV2Schema = z.object({
+  stepId: safeRef,
+  phase: researchStepPhaseV2Schema,
+  dependencyIds: z.array(safeRef).max(12).default([]),
+  status: researchStepStatusV2Schema,
+  logicalRevision: z.number().int().positive().default(1),
+  basisHash: sha256,
+  questionIds: z.array(safeRef).max(RESEARCH_GRAPH_V2_BOUNDS.maxActionQuestionIds).optional(),
+  attemptIds: z.array(uuid).max(16).default([]),
+  currentIntent: researchStepIntentV2Schema.optional(),
+  resumeAt: isoDatetime.optional(),
+  waitDimension: z.string().trim().max(64).optional(),
+  lastReason: z.string().trim().max(120).optional(),
+}).strict();
+export type ResearchStepRecordV2 = z.infer<typeof researchStepRecordV2Schema>;
+
+export const researchWaitStateV2Schema = z.object({
+  stepId: safeRef,
+  resumeAt: isoDatetime,
+  dimension: z.string().trim().min(1).max(64),
+  recordedAt: isoDatetime,
+}).strict();
+export type ResearchWaitStateV2 = z.infer<typeof researchWaitStateV2Schema>;
+
+export const researchMetricsV2Schema = z.object({
+  physicalCalls: z.number().int().nonnegative().default(0),
+  countCalls: z.number().int().nonnegative().default(0),
+  generateCalls: z.number().int().nonnegative().default(0),
+  grossInputTokens: z.number().int().nonnegative().default(0),
+  grossOutputTokens: z.number().int().nonnegative().default(0),
+  cachedTokens: z.number().int().nonnegative().default(0),
+  reasoningTokens: z.number().int().nonnegative().default(0),
+  waitCount: z.number().int().nonnegative().default(0),
+  totalWaitMs: z.number().int().nonnegative().default(0),
+  providerSwitches: z.number().int().nonnegative().default(0),
+}).strict();
+export type ResearchMetricsV2 = z.infer<typeof researchMetricsV2Schema>;
+
+export const researchExecutionJournalV2Schema = z.object({
+  version: z.literal(2),
+  engine: z.literal('LANGGRAPH_V2'),
+  boundsVersion: z.string().trim().min(1).max(80),
+  taskWorkflowEpoch: z.number().int().positive().default(1),
+  cursor: z.enum(RESEARCH_GRAPH_CURSORS).default('PLAN'),
+  logicalStepOrdinal: z.number().int().nonnegative().default(0),
+  outlineRevision: z.number().int().positive().default(1),
+  sourceRevision: z.number().int().positive().default(1),
+  asOf: isoDatetime,
+  adaptationUsed: z.boolean().default(false),
+  plan: researchPlanV2Schema.nullable().default(null),
+  pendingActions: z.array(researchToolActionV1Schema).max(RESEARCH_GRAPH_BOUNDS.maxInitialActions).default([]),
+  actionHistory: z.array(z.string()).max(24).default([]),
+  candidateRefs: z.array(researchCandidateRefSchema).max(64).default([]),
+  evidenceRefs: z.array(researchEvidenceV1Schema).max(RESEARCH_GRAPH_V2_BOUNDS.maxSources).default([]),
+  observation: researchObservationV1Schema.nullable().default(null),
+  lastDecision: researchDecisionV1Schema.nullable().default(null),
+  steps: z.record(z.string(), researchStepRecordV2Schema).default({}),
+  artifacts: z.record(z.string(), researchStepArtifactV2Schema).default({}),
+  budget: researchBudgetProjectionSchema.optional(),
+  readDebits: z.array(researchReadDebitSchema).max(24).default([]),
+  discoveryRound: z.number().int().nonnegative().default(0),
+  triedActionFingerprints: z.array(z.string().max(400)).max(24).default([]),
+  waitState: researchWaitStateV2Schema.optional(),
+  metrics: researchMetricsV2Schema.default({}),
+  lastStopReason: z.string().trim().max(120).optional(),
+  resultCandidate: researchResultV1Schema.nullable().default(null),
+}).strict();
+export type ResearchExecutionJournalV2 = z.infer<typeof researchExecutionJournalV2Schema>;
+
+export const researchExecutionJournalAnySchema = z.discriminatedUnion('version', [
+  researchExecutionJournalV1Schema,
+  researchExecutionJournalV2Schema,
+]);
+export type ResearchExecutionJournalAny = z.infer<typeof researchExecutionJournalAnySchema>;

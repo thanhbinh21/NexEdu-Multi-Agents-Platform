@@ -5,8 +5,9 @@ import { aiProviderClient } from '../../../infrastructure/clients/ai-client.js';
 import { metadataTextPatchSchema, type CreatorMetadataBrief, type CreatorMetadataTarget } from './creator-metadata-assistance.contract.js';
 
 export const METADATA_PROMPT_VERSION = 'creator-metadata-brief-v2';
-export function readMetadataProviderConfig(env: Record<string, string | undefined> = process.env) {
-  return { ready: env.COURSE_METADATA_FREE_TIER_CONFIRMED === 'true' };
+
+export function isAllowedMetadataModel(profile: Pick<AiCapabilityProfile, 'model' | 'backupModel'>, model: string): boolean {
+  return model === profile.model || Boolean(profile.backupModel && model === profile.backupModel);
 }
 
 export function metadataCapability(targets: CreatorMetadataTarget[]): Extract<AiCapability, 'creator-metadata' | 'creator-metadata-titles'> {
@@ -61,11 +62,9 @@ export function metadataOutputSchema(targets: CreatorMetadataTarget[]): Record<s
 }
 
 export async function generateMetadata(input: MetadataGenerationRequest) {
-  const config = readMetadataProviderConfig();
   if (!input.profile.enabled || !input.profile.configured || !input.profile.model || !input.profile.termsVersion) {
     throw new ServiceUnavailableException('Chưa thể tạo gợi ý lúc này. Bạn vẫn có thể soạn nội dung thủ công.');
   }
-  if (!config.ready) throw new ServiceUnavailableException('Chưa cấu hình Gemini Free Tier cho hỗ trợ nội dung.');
   const prompt = buildMetadataPrompt(input);
   if (Buffer.byteLength(prompt, 'utf8') > 24_000) throw new BadRequestException('Brief và nội dung nguồn quá dài. Hãy rút gọn nội dung hoặc chọn ít chương hơn.');
   const capabilityInput = { prompt, schema: metadataOutputSchema(input.targets) };
@@ -83,8 +82,8 @@ export async function generateMetadata(input: MetadataGenerationRequest) {
     deadlineAt: new Date(Date.now() + 30_000).toISOString(),
   }, input.traceId);
   const generation = view.result;
-  if (view.status !== 'SETTLED' || !generation || typeof generation.text !== 'string'
-    || generation.model !== input.profile.model || generation.providerCalls !== 1) {
+  if (view.status !== 'SETTLED' || !generation || typeof generation.text !== 'string' || typeof generation.model !== 'string'
+    || !isAllowedMetadataModel(input.profile, generation.model) || generation.providerCalls !== 1) {
     throw new ServiceUnavailableException('Chưa thể tạo gợi ý lúc này. Bạn vẫn có thể soạn nội dung thủ công.');
   }
   const patch = metadataTextPatchSchema.parse(JSON.parse(generation.text));

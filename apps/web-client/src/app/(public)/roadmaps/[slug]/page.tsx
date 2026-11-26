@@ -70,18 +70,11 @@ export default async function RoadmapPage({ params }: { params: Promise<{ slug: 
                 )}
               </Badge>
 
-              {roadmap.status === 'SUPPORTED' && (
-                <Badge variant="outline" className="border-emerald-600/30 bg-emerald-50 text-emerald-900 text-xs font-semibold py-1 px-2.5">
-                  <span className="mr-1.5 size-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
-                  Đã hỗ trợ đầy đủ
-                </Badge>
-              )}
-
               <span className="rounded-xl border border-border/60 bg-background/80 px-3 py-1 font-mono text-xs font-semibold text-foreground/85 shadow-2xs">
                 {roadmap.placements.length} chủ đề học
               </span>
 
-              {roadmap.branches.length > 0 && (
+              {roadmap.branches.length > 1 && (
                 <span className="flex items-center gap-1.5 rounded-xl border border-primary/20 bg-primary/5 px-3 py-1 text-xs font-semibold text-primary shadow-2xs">
                   <GitBranch className="size-3.5" aria-hidden="true" />
                   {roadmap.branches.length} chuyên ngành
@@ -121,10 +114,12 @@ export default async function RoadmapPage({ params }: { params: Promise<{ slug: 
         </>
       ) : (
         <PublicState
-          variant="error"
-          title="Chưa tải được roadmap"
-          description={result.message}
-          action={<RoadmapRetry />}
+          variant={result.code === 404 ? 'empty' : 'error'}
+          title={result.code === 404 ? 'Không tìm thấy lộ trình' : 'Chưa tải được roadmap'}
+          description={result.code === 404
+            ? 'Lộ trình bạn tìm không tồn tại hoặc chưa được công bố.'
+            : 'Danh mục lộ trình hiện chưa tải được. Vui lòng thử lại sau.'}
+          action={result.code === 404 ? undefined : <RoadmapRetry />}
         />
       )}
     </PublicPageShell>

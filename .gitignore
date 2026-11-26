@@ -137,5 +137,13 @@ Thumbs.db
 !/tasks/plans/creator/content-path/
 /tasks/plans/creator/content-path/*
 !/tasks/plans/creator/content-path/*.md
-/services/learning-service/test
-AGENT-POLICY.md
+/services/learning-service/test/*
+!/services/learning-service/test/career-intelligence/
+/services/learning-service/test/career-intelligence/*
+!/services/learning-service/test/career-intelligence/fixtures/
+/services/learning-service/test/career-intelligence/fixtures/*
+!/services/learning-service/test/career-intelligence/fixtures/.gitattributes
+!/services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v*.catalog.json.gz
+!/services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v3.json
+!/services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v3.sha256
+

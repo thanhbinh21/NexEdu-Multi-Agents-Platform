@@ -153,6 +153,7 @@ describe('Unified AI Chat Workspace (W2)', () => {
     const waitingHtml = renderToStaticMarkup(
       <RoadmapWorkflowCard
         task={waitingInputTask}
+        actorId="learner-1"
         capabilities={{ enabled: true, allowApply: false, createAuthorized: false, bounds: { skills: 3 }, supportedKinds: ['GOAL_TO_SKILLS'] } as unknown as OperatorCapabilities}
         catalog={null}
         busy={false}

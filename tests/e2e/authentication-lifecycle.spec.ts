@@ -96,30 +96,46 @@ test.afterAll(async () => {
   finally { await db.end(); if (notificationDb) await notificationDb.end(); }
 });
 
-for (const role of ['LEARNER', 'CREATOR'] as const) {
-  test(`${role}: pending proof has no account; leading-zero OTP activates once without granting a credential`, async ({ request }) => {
-    const fixture = await pending(role);
-    const before = await db.query('SELECT count(*)::int count FROM users WHERE email=$1', [fixture.email]);
-    expect(before.rows[0].count).toBe(0);
-    const verify = () => api(request, '/email/verify', { challengeTicket: fixture.ticket, code: fixture.code });
-    const results = await Promise.all([verify(), verify()]);
-    expect(results.map(r => r.status).sort()).toEqual([200, 400]);
-    const issued = results.find(r => r.status === 200)!.data;
-    expect(issued.user.role).toBe(role);
-    expect(issued.session.persistence).toBe('session');
-    expect(Date.parse(issued.session.expiresAt) - Date.now()).toBeLessThanOrEqual(86_400_000);
-    const state = await db.query(`SELECT email_verified_at,legacy_auth_allowed,
-      (SELECT count(*)::int FROM creator_credentials WHERE user_id=users.id) credentials FROM users WHERE email=$1`, [fixture.email]);
-    expect(state.rows.length).toBe(1);
-    expect(state.rows[0].email_verified_at).not.toBeNull();
-    expect(state.rows[0].legacy_auth_allowed).toBe(false);
-    expect(state.rows[0].credentials).toBe(0);
-    const login = await api(request, '/login', { email: fixture.email, password });
-    expect(login.status).toBe(200);
-    expect(typeof login.data.accessToken).toBe('string');
-    expect((await api(request, '/email/verify', { challengeTicket: fixture.ticket, code: fixture.code })).status).toBe(400);
+test('LEARNER: pending proof has no account; leading-zero OTP activates once without granting a credential', async ({ request }) => {
+  const fixture = await pending('LEARNER');
+  const before = await db.query('SELECT count(*)::int count FROM users WHERE email=$1', [fixture.email]);
+  expect(before.rows[0].count).toBe(0);
+  const verify = () => api(request, '/email/verify', { challengeTicket: fixture.ticket, code: fixture.code });
+  const results = await Promise.all([verify(), verify()]);
+  expect(results.map(r => r.status).sort()).toEqual([200, 400]);
+  const issued = results.find(r => r.status === 200)!.data;
+  expect(issued.user.role).toBe('LEARNER');
+  expect(issued.session.persistence).toBe('session');
+  expect(Date.parse(issued.session.expiresAt) - Date.now()).toBeLessThanOrEqual(86_400_000);
+  const state = await db.query(`SELECT email_verified_at,legacy_auth_allowed,
+    (SELECT count(*)::int FROM creator_credentials WHERE user_id=users.id) credentials FROM users WHERE email=$1`, [fixture.email]);
+  expect(state.rows.length).toBe(1);
+  expect(state.rows[0].email_verified_at).not.toBeNull();
+  expect(state.rows[0].legacy_auth_allowed).toBe(false);
+  expect(state.rows[0].credentials).toBe(0);
+  const login = await api(request, '/login', { email: fixture.email, password });
+  expect(login.status).toBe(200);
+  expect(typeof login.data.accessToken).toBe('string');
+  expect((await api(request, '/email/verify', { challengeTicket: fixture.ticket, code: fixture.code })).status).toBe(400);
+});
+
+test('CREATOR: open self-registration and unlinked OTP challenges are rejected without an approved invitation', async ({ request }) => {
+  const uninvitedEmail = `${marker}-uninvited-creator@nexedu.test`;
+  const registerRes = await api(request, '/register', {
+    email: uninvitedEmail,
+    password,
+    name: 'Uninvited Creator Fixture',
+    accountType: 'CREATOR',
   });
-}
+  expect(registerRes.status).toBe(403);
+
+  const fixture = await pending('CREATOR');
+  const verify = () => api(request, '/email/verify', { challengeTicket: fixture.ticket, code: fixture.code });
+  const results = await Promise.all([verify(), verify()]);
+  expect(results.map(r => r.status)).toEqual([400, 400]);
+  const created = await db.query('SELECT count(*)::int count FROM users WHERE email=$1', [fixture.email]);
+  expect(created.rows[0].count).toBe(0);
+});
 
 test('OTP rejects expiry, old code versions and the sixth attempt; initial resend cooldown is server-owned', async ({ request }) => {
   const fixture = await pending();

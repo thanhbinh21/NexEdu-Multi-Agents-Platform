@@ -21,6 +21,19 @@ describe('Course Creator metadata assistance contract', () => {
     }).success).toBe(true);
   });
 
+  it('requires version-bound provider consent fields when consent is supplied', () => {
+    const base = {
+      commandId: 'a12a1f7f-4a10-45fd-9fd5-8d52305c7a21',
+      expectedRevision: 2,
+      context: 'Mục tiêu: giúp người học xây dựng API an toàn và dễ bảo trì.',
+      targets: [{ field: 'courseTitle' }],
+      brief: { topic: 'API', audience: 'Người mới học', outcomes: 'Xây dựng được API an toàn', language: 'vi', instructions: '' },
+    };
+    expect(createMetadataProposalSchema.safeParse({ ...base, providerConsent: { accepted: true, termsVersion: 'terms-v2', profileVersion: 'profile-v2' } }).success).toBe(true);
+    expect(createMetadataProposalSchema.safeParse({ ...base, providerConsent: true }).success).toBe(false);
+    expect(createMetadataProposalSchema.safeParse({ ...base, providerConsent: { accepted: true, termsVersion: 'terms-v2' } }).success).toBe(false);
+  });
+
   it.each([
     { extra: 'field', targets: [{ field: 'publishState' }] },
     { extra: 'section id', targets: [{ field: 'sectionTitle', sectionId: 'unknown-section' }] },

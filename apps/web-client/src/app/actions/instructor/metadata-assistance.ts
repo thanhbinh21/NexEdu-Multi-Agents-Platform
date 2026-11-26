@@ -50,7 +50,7 @@ const metadataAssistancePath = (courseId: string) =>
   `/course/api/creator/courses/${encodeURIComponent(courseId)}/metadata-assistance`;
 
 export async function getCreatorMetadataAssistanceCapabilityAction(courseId: string) {
-  return callApi<{ enabled: boolean; mode: 'disabled' | 'mock' | 'gemini'; mockOnly: boolean; message: string }>(
+  return callApi<{ enabled: boolean; mode: 'disabled' | 'mock' | 'gemini'; mockOnly: boolean; message: string; termsVersion?: string; profileVersion?: string; disclosure?: string }>(
     `${metadataAssistancePath(courseId)}/capability`, { method: 'GET' }, true,
   );
 }
@@ -73,7 +73,7 @@ export async function createCreatorMetadataProposalAction(courseId: string, inpu
   context: string;
   targets: CreatorMetadataTarget[];
   brief?: CreatorMetadataBrief;
-  providerConsent?: true;
+  providerConsent?: { accepted: true; termsVersion: string; profileVersion: string };
 }) {
   return callApi<{ proposalId: string; courseId: string; status: CreatorMetadataProposalDto['status']; draftRevision: number; replayed: boolean }>(
     `${metadataAssistancePath(courseId)}/proposals`, { method: 'POST', body: JSON.stringify(input), signal: AbortSignal.timeout(40_000) }, true,

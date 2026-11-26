@@ -9,7 +9,8 @@ import { LoadingState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { createAdminCommercialPolicyAction, getAdminCommercialPolicyAction, getAdminSystemConfigsAction, type AdminCommercialPolicyDto } from '@/app/actions/admin/ops';
+import { createAdminCommercialPolicyAction, getAdminAiRuntimeStatusAction, getAdminCommercialPolicyAction, getAdminSystemConfigsAction, type AdminAiRuntimeStatusDto, type AdminCommercialPolicyDto } from '@/app/actions/admin/ops';
+import { AdminAiRuntimePanel } from './ai-runtime-panel';
 import type { AdminSystemConfigDto } from '@/app/actions/admin';
 
 type StoredSetting = { key: string; label: string };
@@ -47,6 +48,8 @@ function formatStoredValue(value: unknown): string {
 export default function AdminSystemConfigPage() {
   const [configs, setConfigs] = useState<AdminSystemConfigDto[]>([]);
   const [commercialPolicy, setCommercialPolicy] = useState<AdminCommercialPolicyDto | null>(null);
+  const [aiRuntime, setAiRuntime] = useState<AdminAiRuntimeStatusDto | null>(null);
+  const [aiRuntimeError, setAiRuntimeError] = useState('');
   const [loading, setLoading] = useState(true);
   const [configError, setConfigError] = useState('');
   const [policyError, setPolicyError] = useState('');
@@ -66,15 +69,20 @@ export default function AdminSystemConfigPage() {
     setPolicyError('');
     setConfigs([]);
     setCommercialPolicy(null);
+    setAiRuntime(null);
+    setAiRuntimeError('');
     try {
-      const [configResult, policyResult] = await Promise.all([
+      const [configResult, policyResult, aiResult] = await Promise.all([
         getAdminSystemConfigsAction(),
         getAdminCommercialPolicyAction(),
+        getAdminAiRuntimeStatusAction(),
       ]);
       if (configResult.success && configResult.data) setConfigs(configResult.data);
       else setConfigError('Không thể tải các bản ghi cấu hình đã lưu. Hãy thử tải lại.');
       if (policyResult.success) setCommercialPolicy(policyResult.data ?? null);
       else setPolicyError('Không thể tải chính sách doanh thu Creator. Hãy thử lại.');
+      if (aiResult.success && aiResult.data) setAiRuntime(aiResult.data);
+      else setAiRuntimeError('unavailable');
     } catch {
       setConfigError('Không thể kết nối để tải trạng thái cấu hình.');
       setPolicyError('Không thể kết nối tới Payment owner.');
@@ -173,6 +181,7 @@ export default function AdminSystemConfigPage() {
           </Card>
 
           {configError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{configError}</p>}
+          <AdminAiRuntimePanel status={aiRuntime} error={aiRuntimeError} />
           {STORED_GROUPS.map((group) => (
             <Card key={group.id} className="glass-panel rounded-2xl border-white/70">
               <CardHeader className="border-b border-white/50 pb-4">

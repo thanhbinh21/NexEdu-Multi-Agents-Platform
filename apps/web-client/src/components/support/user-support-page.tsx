@@ -7,7 +7,7 @@ import { CheckCircle2, Clock3, Headphones, Loader2, MessageSquarePlus, Send } fr
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 import { PageHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
@@ -394,9 +394,9 @@ export default function DashboardSupportPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        eyebrow="Hỗ trợ"
-        title="Hỗ trợ hệ thống"
-        description="Gửi yêu cầu về thanh toán, khóa học, tài khoản hoặc lỗi hệ thống và theo dõi phản hồi trực tiếp từ ban quản trị."
+        eyebrow="Hỗ trợ nền tảng"
+        title="Hỗ trợ nền tảng (Admin)"
+        description="Gửi yêu cầu về tài khoản, thanh toán, đơn hàng hoặc sự cố kỹ thuật tới Ban quản trị. Để hỏi về kiến thức bài giảng, hãy dùng Hỏi đáp bài học với Creator."
         variant="workspace"
       />
 
@@ -426,7 +426,7 @@ export default function DashboardSupportPage() {
         />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
+      <div className="space-y-6">
         <Card className="glass-panel rounded-2xl border-white/70">
           <CardHeader className="border-b border-white/50 pb-4">
             <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
@@ -434,7 +434,7 @@ export default function DashboardSupportPage() {
               Tạo yêu cầu mới
             </CardTitle>
             <CardDescription className="text-xs text-muted-foreground">
-              Mô tả rõ vấn đề để admin hỗ trợ nhanh hơn.
+              Mô tả rõ vấn đề để ban quản trị hỗ trợ nhanh hơn.
             </CardDescription>
             {(ticketContext.courseId || ticketContext.orderId) && (
               <p className="mt-2 rounded-xl border border-primary/20 bg-primary/10 p-2.5 text-xs font-semibold text-primary">
@@ -444,9 +444,9 @@ export default function DashboardSupportPage() {
             )}
           </CardHeader>
           <CardContent className="pt-5">
-            <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void submitTicket(); }}>
+            <form className="grid gap-4 md:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void submitTicket(); }}>
             {unknownSubmissionForOwner && (
-              <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
+              <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 md:col-span-2" role="status">
                 <p>Gửi ticket chưa có kết quả xác nhận. Giữ nội dung này và tải danh sách trước khi thử lại.</p>
                 <p className="text-xs">Đang đối chiếu: {unknownSubmissionForOwner.subject} · {CATEGORY_LABEL[unknownSubmissionForOwner.category]} · {new Date(unknownSubmissionForOwner.startedAt).toLocaleString('vi-VN')}</p>
                 {unknownSubmissionForOwner.reviewed ? (
@@ -488,24 +488,24 @@ export default function DashboardSupportPage() {
               <label htmlFor="support-category" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                 Nhóm vấn đề
               </label>
-              <Select
+              <SoftSelect
                 id="support-category"
                 value={currentForm.category}
                 disabled={submitting || Boolean(unknownSubmissionForOwner)}
-                onChange={(event) => setForm((prev) => ({ ...prev, category: event.target.value as SupportTicketCategory }))}
+                onValueChange={(value) => setForm((prev) => ({ ...prev, category: value as SupportTicketCategory }))}
                 options={Object.entries(CATEGORY_LABEL).map(([val, lbl]) => ({
                   label: lbl,
                   value: val,
                 }))}
               />
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 md:col-span-2">
               <label htmlFor="support-description" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                 Mô tả chi tiết
               </label>
               <Textarea
                 id="support-description"
-                className="min-h-28"
+                className="min-h-24"
                 value={currentForm.description}
                 required
                 minLength={10}
@@ -520,14 +520,16 @@ export default function DashboardSupportPage() {
                 {descriptionTooShort ? 'Mô tả cần ít nhất 10 ký tự.' : 'Mô tả cần tối thiểu 10 ký tự.'}
               </p>
             </div>
-            <Button
-              className="w-full rounded-xl font-bold shadow-xs"
-              type="submit"
-              disabled={submitting || Boolean(unknownSubmissionForOwner) || ticketSubmissionNeedsReview || currentForm.subject.trim().length < 6 || currentForm.description.trim().length < 10}
-            >
-              {submitting ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Send className="mr-2 size-4" />}
-              Gửi yêu cầu
-            </Button>
+            <div className="md:col-span-2 flex justify-end">
+              <Button
+                className="rounded-xl font-bold shadow-xs px-6"
+                type="submit"
+                disabled={submitting || Boolean(unknownSubmissionForOwner) || ticketSubmissionNeedsReview || currentForm.subject.trim().length < 6 || currentForm.description.trim().length < 10}
+              >
+                {submitting ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Send className="mr-2 size-4" />}
+                Gửi yêu cầu
+              </Button>
+            </div>
             </form>
           </CardContent>
         </Card>
@@ -536,7 +538,7 @@ export default function DashboardSupportPage() {
           <CardHeader className="border-b border-white/50 pb-4">
             <CardTitle className="text-base font-bold text-foreground">Yêu cầu của tôi</CardTitle>
             <CardDescription className="text-xs text-muted-foreground">
-              Theo dõi phản hồi từ admin trong từng ticket.
+              Theo dõi phản hồi từ ban quản trị trong từng ticket.
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-6">
@@ -555,7 +557,7 @@ export default function DashboardSupportPage() {
                 description="Tạo ticket mới nếu cần hỗ trợ về thanh toán, khóa học hoặc tài khoản."
               />
             ) : (
-              <div className="grid gap-4 xl:grid-cols-[280px_1fr]">
+              <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
                 <div className="space-y-2" role="group" aria-label="Danh sách ticket của tôi">
                   {currentTickets.map((ticket) => (
                     <button

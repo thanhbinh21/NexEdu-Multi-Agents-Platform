@@ -12,16 +12,18 @@ import {
 } from '@/components/ui/breadcrumb';
 
 const ROUTE_LABELS: Record<string, string> = {
-  '/dashboard': 'Tổng quan học tập',
-  '/dashboard/overview': 'Tổng quan học tập',
+  '/dashboard': 'Tổng quan',
+  '/dashboard/overview': 'Tổng quan',
+  '/my-roadmaps': 'Lộ trình của tôi',
   '/dashboard/roadmaps': 'Khám phá lộ trình',
   '/dashboard/my-roadmaps': 'Lộ trình của tôi',
-  '/dashboard/creator-paths': 'Lộ trình Creator đã mở khóa',
-  '/dashboard/activity': 'Tiến trình & hoạt động',
+  '/dashboard/creator-paths': 'Nội dung Creator',
+  '/dashboard/activity': 'Hoạt động học tập',
   '/dashboard/certificates': 'Chứng chỉ của tôi',
-  '/dashboard/qa': 'Hỏi đáp học tập',
-  '/dashboard/orders': 'Lịch sử đơn hàng',
-  '/dashboard/support': 'Hỗ trợ hệ thống',
+  '/dashboard/qa': 'Hỏi đáp bài học',
+  '/dashboard/orders': 'Đơn hàng',
+  '/dashboard/support': 'Hỗ trợ nền tảng',
+  '/profile': 'Hồ sơ & Cài đặt',
 };
 
 export function DashboardBreadcrumb() {
@@ -31,15 +33,17 @@ export function DashboardBreadcrumb() {
   const currentLabel = ROUTE_LABELS[pathname] || (
     pathname.startsWith('/dashboard/roadmaps')
       ? 'Khám phá lộ trình'
-      : pathname.startsWith('/dashboard/my-roadmaps')
+      : pathname.startsWith('/my-roadmaps') || pathname.startsWith('/dashboard/my-roadmaps')
       ? 'Lộ trình của tôi'
       : pathname.startsWith('/dashboard/creator-paths')
-      ? 'Lộ trình Creator đã mở khóa'
-      : pathname.startsWith('/dashboard/qa')
-      ? 'Hỏi đáp học tập'
+      ? 'Nội dung Creator'
+      : pathname.startsWith('/dashboard/qa') || pathname.startsWith('/qa/')
+      ? 'Hỏi đáp bài học'
       : pathname.startsWith('/dashboard/support')
-      ? 'Hỗ trợ hệ thống'
-      : 'Dashboard'
+      ? 'Hỗ trợ nền tảng'
+      : pathname.startsWith('/profile')
+      ? 'Hồ sơ & Cài đặt'
+      : 'Không gian học tập'
   );
 
   return (

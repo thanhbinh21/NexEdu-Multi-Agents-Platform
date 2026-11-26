@@ -13,6 +13,7 @@ import {
   Route,
   Sparkles,
 } from 'lucide-react';
+import { Agent1Avatar } from '@/components/ai/agent-identities';
 import type {
   CompanionActionDecision,
   CompanionConversationView,
@@ -23,6 +24,7 @@ import type {
 } from '@lms/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { personalApi, newPersonalCommandId, notifyPersonalRoadmapMutation } from '../personal-client';
 import { verifyWorkflowLinkage, canRecoverRoadmapAction } from './agent-workspace-state';
@@ -202,6 +204,7 @@ function InlineTurnWorkflowLoader({
       <RoadmapWorkflowCard
         embedded
         task={task}
+        actorId={actorId}
         capabilities={capabilities}
         catalog={catalog ?? null}
         busy={usingShared ? sharedOperatorHandlers!.busy : actionBusy}
@@ -329,6 +332,19 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const isAtBottomRef = useRef(true);
   const [isAtBottom, setIsAtBottom] = useState(true);
+  const [cloneAction, setCloneAction] = useState<{
+    kind: 'save' | 'cancel';
+    conversationId: string;
+    turnId: string;
+    flow: CompanionClonePending;
+  } | null>(null);
+  const currentClone = cloneAction && cloneFlows[cloneAction.turnId];
+  const canConfirmClone = !!cloneAction && !busy && conversation?.conversationId === cloneAction.conversationId
+    && currentClone?.kind === 'PENDING' && currentClone.status === 'READY' && !currentClone.lookupOnly
+    && currentClone.proposalId === cloneAction.flow.proposalId && currentClone.previewHash === cloneAction.flow.previewHash
+    && currentClone.command?.commandId === cloneAction.flow.command?.commandId
+    && currentClone.command?.sourceFingerprint === cloneAction.flow.command?.sourceFingerprint
+    && currentClone.command?.title === cloneAction.flow.command?.title;
 
   const handleScroll = useCallback(() => {
     const el = containerRef.current;
@@ -419,9 +435,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
 
           {isEmpty && (
             <div className="my-auto flex flex-col items-center justify-center px-2 py-6 text-center sm:py-12">
-              <div className="mb-4 flex size-14 items-center justify-center rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/20 to-primary/5 text-primary shadow-sm">
-                <Sparkles className="size-7" aria-hidden="true" />
-              </div>
+              <Agent1Avatar className="mb-4 size-14" />
               <h2 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
                 Hôm nay bạn muốn học hay lập lộ trình nào?
               </h2>
@@ -629,11 +643,11 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                               type="button" size="sm"
                               disabled={busy || !cloneFlow.command.title.trim() || cloneFlow.lookupOnly}
                               loading={busy}
-                              onClick={() => onConfirmClone(conversation.conversationId, turn.turnId, cloneFlow)}
+                              onClick={() => setCloneAction({ kind: 'save', conversationId: conversation.conversationId, turnId: turn.turnId, flow: cloneFlow })}
                             >
                               {companionCloneCopy.confirm}
                             </Button>
-                            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => onCancelClone(conversation.conversationId, turn.turnId, cloneFlow)}>
+                            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCloneAction({ kind: 'cancel', conversationId: conversation.conversationId, turnId: turn.turnId, flow: cloneFlow })}>
                               {companionCloneCopy.cancel}
                             </Button>
                           </>
@@ -716,15 +730,13 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                 {safeResult && (
                   <div className="mr-auto w-full rounded-2xl border border-border/70 bg-card/85 p-4 shadow-xs backdrop-blur-md sm:p-5">
                     <div className="mb-3 flex items-center gap-2 border-b border-border/40 pb-2.5">
-                      <div className="flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
-                        <Sparkles className="size-3.5" aria-hidden="true" />
-                      </div>
+                      <Agent1Avatar className="size-6" />
                       <h2 className="text-xs font-semibold text-foreground">
                         {turn.answerPurpose === 'CATALOG_LOOKUP'
                           ? 'Kết quả tra cứu NexEdu'
                           : turn.contextSummary?.some((c) => c.providerDisposition === 'LOCAL_ONLY')
                             ? 'NexEdu · Ngữ cảnh cục bộ'
-                            : 'NexEdu AI'}
+                            : 'Trợ lý học tập NexEdu'}
                       </h2>
                     </div>
 
@@ -912,6 +924,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
               {operatorWorkflowHandlers && (
                 <RoadmapWorkflowCard
                   task={operatorTask}
+                  actorId={actorId}
                   capabilities={operatorCapabilities}
                   catalog={catalog ?? null}
                   {...operatorWorkflowHandlers}
@@ -924,6 +937,22 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
           <div ref={bottomRef} />
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={!!cloneAction}
+        onClose={() => setCloneAction(null)}
+        title={cloneAction?.kind === 'cancel' ? 'Hủy đề xuất sao chép?' : 'Lưu bản sao lộ trình?'}
+        message={!canConfirmClone ? 'Đề xuất đã thay đổi hoặc đang được xử lý. Hãy mở lại bản xem trước.'
+          : cloneAction?.kind === 'cancel' ? 'Bản xem trước này sẽ bị hủy.'
+            : `“${cloneAction?.flow.command?.title.trim()}” sẽ được thêm vào Lộ trình của tôi.`}
+        confirmLabel={cloneAction?.kind === 'cancel' ? 'Xác nhận hủy' : 'Xác nhận lưu'}
+        confirmDisabled={!canConfirmClone}
+        onConfirm={() => {
+          if (!cloneAction || !canConfirmClone) return false;
+          const act = cloneAction.kind === 'cancel' ? onCancelClone : onConfirmClone;
+          act(cloneAction.conversationId, cloneAction.turnId, cloneAction.flow);
+        }}
+      />
 
       {/* Scroll to latest */}
       {!isAtBottom && (conversation?.turns.length || activeTurnPending || operatorTask) && (
