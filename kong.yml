@@ -471,7 +471,7 @@ services:
     url: http://host.docker.internal:3006
     connect_timeout: 2000
     # Grading and completion reconcile evidence across owner APIs before replying.
-    read_timeout: 30000
+    read_timeout: 45000
     write_timeout: 5000
     retries: 0
     routes:

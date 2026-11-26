@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { BookOpen, Compass, Target } from 'lucide-react';
 import {
   getCurrentGoalPlanAction,
@@ -13,8 +14,10 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { catalogPathHref } from '@/lib/learning/learning-path-catalog-ui';
 import { PersonalPathEditor } from './personal-path-editor';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { learningGoalLabel, learningLifecycleLabel } from '@/lib/learning/learning-labels';
 import { normalizeReturnIntent } from '@/lib/return-intent';
+import { guardUnsavedNavigation } from '@/lib/learning/unsaved-navigation';
 
 type GoalHistory = GoalPlanDto[];
 
@@ -68,9 +71,22 @@ export function GoalOnboarding({ userId, returnTo, onPlanChange }: {
   const [ownerLoaded, setOwnerLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{ title: string; message: string; confirmLabel: string; variant?: 'danger'; onConfirm: () => void | Promise<void> } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const pendingResumeRef = useRef<{ planId: string; expectedActivePlanId: string | null; key: string } | null>(null);
   const requestRef = useRef(0);
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!personalPathDirty) return;
+    return guardUnsavedNavigation((target) => setConfirmation({
+      title: 'Bỏ thay đổi chưa lưu?',
+      message: 'Rời trang sẽ bỏ bản nháp lộ trình riêng.',
+      confirmLabel: 'Rời trang',
+      variant: 'danger',
+      onConfirm: () => router.push(target),
+    }));
+  }, [personalPathDirty, router]);
 
   useEffect(() => {
     let active = true;
@@ -116,10 +132,20 @@ export function GoalOnboarding({ userId, returnTo, onPlanChange }: {
       : item));
   }, []);
 
-  const resumeSelection = async (historical: GoalPlanDto) => {
+  const resumeSelection = async (historical: GoalPlanDto, confirmed = false) => {
     const activePlanId = plan?.id ?? null;
     if (saving || personalPathSaving || !ownerLoaded || historical.id === activePlanId || historical.resumeAllowed !== true) return;
-    if (personalPathDirty && !window.confirm('Bản nháp lộ trình riêng chưa lưu. Tiếp tục sẽ bỏ thay đổi này.')) return;
+    if (!confirmed) {
+      setConfirmation({
+        title: 'Tiếp tục lộ trình đã lưu?',
+        message: personalPathDirty ? 'Lộ trình này sẽ được chọn để học tiếp. Bản nháp lộ trình riêng hiện tại sẽ bị bỏ.'
+          : 'Lộ trình này sẽ được chọn để học tiếp.',
+        confirmLabel: 'Tiếp tục lộ trình',
+        variant: personalPathDirty ? 'danger' : undefined,
+        onConfirm: () => resumeSelection(historical, true),
+      });
+      return;
+    }
     if (pendingResumeRef.current?.planId !== historical.id) {
       pendingResumeRef.current = { planId: historical.id, expectedActivePlanId: activePlanId, key: crypto.randomUUID() };
     }
@@ -186,6 +212,15 @@ export function GoalOnboarding({ userId, returnTo, onPlanChange }: {
     {history.length > 0 && <details className="rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-sm font-semibold">Lịch sử lộ trình ({history.length})</summary><HistoryList history={history} activePlanId={activePlanId} saving={saving || personalPathSaving} onResume={resumeSelection} /></details>}
     {historyError && <div className="flex flex-wrap items-center gap-2 text-xs text-amber-800" role="status"><span>{historyError}</span><Button type="button" size="sm" variant="outline" onClick={() => setReloadKey((current) => current + 1)}>Thử tải lịch sử</Button></div>}
     {message && <p className="text-sm text-muted-foreground" role="status">{message}</p>}
+    <ConfirmDialog
+      isOpen={Boolean(confirmation)}
+      onClose={() => setConfirmation(null)}
+      onConfirm={() => confirmation?.onConfirm()}
+      title={confirmation?.title ?? ''}
+      message={confirmation?.message ?? ''}
+      confirmLabel={confirmation?.confirmLabel ?? 'Xác nhận'}
+      variant={confirmation?.variant ?? 'default'}
+    />
   </div>;
 }
 

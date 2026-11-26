@@ -3,12 +3,15 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Route, Sparkles } from 'lucide-react';
+import { ArrowLeft, Check, Route } from 'lucide-react';
 import type { PersonalRoadmapCommandAck, PersonalRoadmapListEntry, PersonalRoadmapListResult, PersonalRoadmapPreview, RoadmapDataset } from '@lms/types';
 import { normalizePersonalRoadmapTitle } from '@lms/types';
 import { Button } from '@/components/ui/button';
+import { CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { Card, CardContent } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { PersonalRoadmapWarnings } from '../learning/personal-learning-summary';
 import { SoftSelect } from '@/components/ui/soft-select';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { usePersonalActorId } from './personal-draft-provider';
@@ -39,6 +42,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
   const [existingPlansMayContinue, setExistingPlansMayContinue] = useState(false);
   const [existingPlansError, setExistingPlansError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [message, setMessage] = useState('');
   const [titleConflictSuggestion, setTitleConflictSuggestion] = useState<string | null>(null);
   const pendingCreate = draft.state.actorId === actorId ? draft.state.pendingCreate : null;
@@ -54,6 +58,12 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
   const selectedTemplate = templates.find((item) => item.id === sourceId || item.slug === sourceId);
   const followChoices = useMemo(() => readPersonalFollowChoices(new URLSearchParams(choiceParams), selectedTemplate?.choiceSets ?? []), [choiceParams, selectedTemplate]);
   const loginHref = buildPersonalFollowLoginHref(sourceId, choiceParams);
+  const choiceLabels = selectedTemplate?.choiceSets.flatMap((choice) => {
+    const candidate = choice.candidates.find(({ id }) => id === previewChoices[choice.id]);
+    const title = candidate?.kind === 'BRANCH' ? selectedTemplate.branches.find(({ id }) => id === candidate.branchId)?.title
+      : candidate?.kind === 'ITEM' ? dataset?.items.find(({ id }) => id === candidate.itemId)?.title : undefined;
+    return title ? [title] : [];
+  }) ?? [];
 
   useEffect(() => {
     const roadmapId = selectedTemplate?.id;
@@ -149,7 +159,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
   }
 
   return <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8">
-    <PublicPageHeader title="Theo dõi roadmap" description="Chọn roadmap chuẩn để thêm vào danh sách học của bạn. Tiến độ cá nhân được lưu riêng và tiếp tục dùng cùng Item chuẩn." actions={<><Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><Sparkles aria-hidden="true" />Tạo từ CV/JD</Link></Button><Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps"><ArrowLeft aria-hidden="true" />Roadmap đang theo dõi</Link></Button></>} />
+    <PublicPageHeader title="Theo dõi roadmap" description="Chọn roadmap chuẩn để thêm vào danh sách học của bạn. Tiến độ cá nhân được lưu riêng và tiếp tục dùng cùng Item chuẩn." actions={<><Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5" />Tạo từ CV/JD</Link></Button><Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps"><ArrowLeft aria-hidden="true" />Roadmap đang theo dõi</Link></Button></>} />
     {dirtyDraft && !pendingCreate && <aside id="personal-draft-navigation-status" role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/70 bg-amber-50 p-4 text-sm text-amber-950"><span>Bạn còn thay đổi đang chờ lưu ở một roadmap. Hãy xử lý trước khi theo dõi roadmap khác.</span><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(draft.state.planId!)}`}>Mở roadmap đang giữ bản nháp</Link></Button></aside>}
     {!hydrated || authLoading ? <PublicState variant="loading" title="Đang kiểm tra phiên đăng nhập" /> : !actorId ? <PublicState variant="error" title="Cần đăng nhập" description="Đăng nhập để theo dõi roadmap và lưu tiến độ cá nhân." action={<Button asChild><Link href={loginHref}>Đăng nhập</Link></Button>} /> : <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.8fr)]">
       <Card className="glass-panel"><CardContent className="space-y-5 p-5">
@@ -169,8 +179,8 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
         </section>}
         {!preview ? <p className="text-sm text-muted-foreground">Chọn roadmap để xem số mục học và các lưu ý trước khi theo dõi.</p> : <>
           <p className="text-sm"><strong>{preview.title}</strong> · {preview.document.placements.length} mục học</p>
-          {Object.keys(previewChoices).length > 0 && <p className="text-sm text-muted-foreground">Nhánh đã chọn: {Object.entries(previewChoices).map(([choiceId, candidateId]) => `${choiceId}: ${candidateId}`).join(', ')}</p>}
-          {preview.warnings.map((warning, index) => <p key={`${warning.reason}:${index}`} className="rounded-lg bg-muted p-3 text-sm">{warning.reason}</p>)}
+          {choiceLabels.length > 0 && <p className="text-sm text-muted-foreground">Nhánh đã chọn: {choiceLabels.join(', ')}</p>}
+          <PersonalRoadmapWarnings document={preview.document} warnings={preview.warnings} items={dataset?.items ?? []} />
           <div className="space-y-1.5">
             <label className="text-sm font-medium" htmlFor="personal-create-title">Tên lộ trình của bạn</label>
             <Input
@@ -194,9 +204,9 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
               </div>
             )}
           </div>
-          <Button type="button" disabled={busy || anotherPendingCommand && !pendingCreate} onClick={() => void confirmCreate()}><Check aria-hidden="true" />{pendingCreate ? 'Thử lại cùng yêu cầu đang chờ' : existingPlans.length > 0 ? 'Tạo thêm một bản cá nhân' : 'Theo dõi roadmap này'}</Button>
+          <Button type="button" disabled={busy || anotherPendingCommand && !pendingCreate} onClick={() => setConfirmOpen(true)}><Check aria-hidden="true" />{pendingCreate ? 'Thử lại cùng yêu cầu đang chờ' : existingPlans.length > 0 ? 'Tạo thêm một bản cá nhân' : 'Theo dõi roadmap này'}</Button>
         </>}
-        {pendingCreate && !preview && <div role="status" className="space-y-2 rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950"><p>Một yêu cầu tạo trước chưa được xác nhận. Thử lại cùng yêu cầu để kiểm tra kết quả.</p><Button type="button" disabled={busy} onClick={() => void confirmCreate()}>{busy ? 'Đang thử lại…' : 'Thử lại cùng yêu cầu tạo'}</Button></div>}
+        {pendingCreate && !preview && <div role="status" className="space-y-2 rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950"><p>Một yêu cầu tạo trước chưa được xác nhận. Thử lại cùng yêu cầu để kiểm tra kết quả.</p><Button type="button" disabled={busy} onClick={() => setConfirmOpen(true)}>{busy ? 'Đang thử lại…' : 'Thử lại cùng yêu cầu tạo'}</Button></div>}
         {message && (
           <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm space-y-2">
             <p>{message}</p>
@@ -205,5 +215,10 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
         )}
       </CardContent></Card>
     </div>}
+    <ConfirmDialog isOpen={confirmOpen} onClose={() => setConfirmOpen(false)}
+      title={pendingCreate ? 'Kiểm tra yêu cầu đang chờ?' : 'Thêm vào Lộ trình của tôi?'}
+      message={pendingCreate ? 'NexEdu sẽ gửi lại đúng yêu cầu trước để kiểm tra kết quả và tránh tạo trùng.'
+        : `NexEdu sẽ tạo bản cá nhân “${customTitle.trim() || preview?.title || 'Lộ trình mới'}” để bạn theo dõi và chỉnh sửa.`}
+      confirmLabel={pendingCreate ? 'Gửi lại yêu cầu' : 'Xác nhận theo dõi'} onConfirm={confirmCreate} />
   </PublicPageShell>;
 }

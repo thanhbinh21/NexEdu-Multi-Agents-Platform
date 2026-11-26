@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyLocalEnvDefaults, canConsumeAiJobs, canDispatchAiJobs, canRunAiInlinePumps,
-  applyProviderDispatchForRole, resolveAiProcessRole, resolveAiServiceConfig } from '../src/config.js';
+  applyAiDevelopmentDefaults, applyProviderDispatchForRole, resolveAiProcessRole, resolveAiServiceConfig } from '../src/config.js';
 
 const databaseUrl = (host: string) => `postgresql://user:password@${host}/neondb?sslmode=require&schema=public`;
 
@@ -22,6 +22,23 @@ describe('AI service runtime configuration', () => {
     const env: NodeJS.ProcessEnv = { AI_PROCESS_ROLE: 'worker', AI_PROVIDER_DISPATCH_ENABLED: 'false' };
     applyLocalEnvDefaults('AI_PROCESS_ROLE=combined\nAI_PROVIDER_DISPATCH_ENABLED=true\nLOCAL_DEFAULT=loaded', env);
     expect(env).toEqual({ AI_PROCESS_ROLE: 'worker', AI_PROVIDER_DISPATCH_ENABLED: 'false', LOCAL_DEFAULT: 'loaded' });
+  });
+
+  it('fills stable local service URL defaults while preserving explicit overrides', () => {
+    const env: NodeJS.ProcessEnv = { NODE_ENV: 'development', COURSE_SERVICE_URL: 'http://catalog.test' };
+    applyAiDevelopmentDefaults(env);
+    expect(env).toMatchObject({
+      AUTH_SERVICE_URL: 'http://localhost:3001',
+      COURSE_SERVICE_URL: 'http://catalog.test',
+      LEARNING_SERVICE_URL: 'http://localhost:3006',
+      MEDIA_SERVICE_URL: 'http://localhost:3004',
+    });
+  });
+
+  it('does not add local service URL defaults outside Development', () => {
+    const env: NodeJS.ProcessEnv = { NODE_ENV: 'test' };
+    applyAiDevelopmentDefaults(env);
+    expect(env).toEqual({ NODE_ENV: 'test' });
   });
 
   it('preserves an explicit provider dispatch stop for API and workers while fencing dispatchers off', () => {

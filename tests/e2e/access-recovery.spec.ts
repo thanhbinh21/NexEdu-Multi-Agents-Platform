@@ -69,7 +69,7 @@ test.describe('Access and recovery acceptance', () => {
 
   test('Scenario 2: Reviewer queue authorization and reviewer effort heartbeat', async ({ page, context }) => {
     await context.clearCookies();
-    await login(page, instructorEmail, /\/instructor/);
+    await login(page, instructorEmail, /\/(?:creator\/studio|instructor)/);
 
     // Access practical review queue through gateway
     const queue = await gatewayRequest(page, 'GET', '/learning/api/instructor/practical-reviews/queue?limit=10');

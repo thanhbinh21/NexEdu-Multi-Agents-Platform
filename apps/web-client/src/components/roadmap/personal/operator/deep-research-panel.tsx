@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { Globe, ShieldAlert, X } from 'lucide-react';
+import { ShieldAlert, X } from 'lucide-react';
 import type { ResearchCapabilityViewV1, ResearchViewV1 } from '@lms/types';
+import { Agent2Avatar } from '@/components/ai/agent-identities';
 import { Button } from '@/components/ui/button';
 import type { StartDeepResearchParams } from './use-deep-research';
 import { ResearchForm } from './research/research-form';
@@ -81,7 +82,7 @@ export function DeepResearchPanel({
       <div className="mx-auto max-w-4xl space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <Globe className="size-4 text-primary" aria-hidden="true" />
+            <Agent2Avatar className="size-5" />
             <h2 className="text-sm font-semibold text-foreground">
               Tư vấn Nghiên cứu Ứng dụng &amp; Công nghệ
             </h2>

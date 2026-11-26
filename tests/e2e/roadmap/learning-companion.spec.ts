@@ -209,6 +209,7 @@ test('Phase 2 functional grant verifies Companion continuity, Catalog comparison
     await page.goto(`/my-roadmaps/operator?view=tasks&task=${taskId}`);
     await expect(page.getByRole('button', { name: 'Xác nhận và lưu lộ trình', exact: true })).toBeEnabled({ timeout: 25_000 });
     await page.getByRole('button', { name: 'Hủy đề xuất', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Dừng tác vụ' }).click();
     await expect.poll(async () => (await api(taskPath, 200)).status, { timeout: 25_000 }).toBe('CANCELLED');
     return;
   }
@@ -1021,6 +1022,7 @@ test('A1 scripted CLONE turn uses real Owner preview, confirmation, readback rec
     const cloneCreateResponsePromise = page.waitForResponse(response => response.request().method() === 'POST'
       && new URL(response.url()).pathname === '/api/my-roadmaps', { timeout: 30_000 });
     await preview.getByRole('button', { name: 'Xác nhận sao chép vào My Roadmap', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Lưu bản sao lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
     const cloneCreateResponse = await cloneCreateResponsePromise;
     cloneCreateHttpStatus = cloneCreateResponse.status();
     const cloneCreateEnvelope = await cloneCreateResponse.json().catch(() => null);
@@ -2022,7 +2024,7 @@ test(process.env.E2E_A3_CREATE_LIVE === 'true'
     await send.click();
     const consent = page.getByRole('dialog', { name: 'Bắt đầu trò chuyện với NexEdu AI' });
     await expect(consent).toBeVisible();
-    await expect(consent).toContainText('Google');
+    await expect(consent).toContainText('dịch vụ AI bên ngoài');
     await page.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true }).click();
     const admitted = await admission;
     expect(companionConsentBound).toBe(true);
@@ -2115,6 +2117,7 @@ test(process.env.E2E_A3_CREATE_LIVE === 'true'
     const confirmation = page.waitForResponse(response => response.url().endsWith(`/api/learning-operator/tasks/${taskId}/confirm`)
       && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Xác nhận và lưu lộ trình', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: /Xác nhận/ }).click();
     const confirmAck = await confirmation;
     expect(confirmAck.status()).toBe(202);
     expect(confirmAck.request().postDataJSON()).toMatchObject({ expectedTaskRevision: task.revision,
@@ -2275,7 +2278,7 @@ test('scripted development Java journey preserves consent, real resources, refre
     await page.getByRole('button', { name: 'Gửi', exact: true }).click();
     const consent = page.getByRole('dialog', { name: 'Bắt đầu trò chuyện với NexEdu AI' });
     await expect(consent).toBeVisible();
-    await expect(consent).toContainText('Không gửi dữ liệu đến Gemini');
+    await expect(consent).toContainText('NexEdu dùng câu hỏi và mục tiêu học tập');
     await page.getByRole('button', { name: 'Để sau', exact: true }).click();
     await expect(composer).toHaveValue('Java là gì?');
     expect(turnPosts).toBe(0);
@@ -2517,7 +2520,7 @@ test('approved Gemini development answers technology questions with real sources
       await page.getByRole('button', { name: 'Gửi', exact: true }).click();
       if (needsConsent) {
         const consent = page.getByRole('dialog', { name: 'Bắt đầu trò chuyện với NexEdu AI' });
-        await expect(consent).toContainText('Google');
+        await expect(consent).toContainText('dịch vụ AI bên ngoài');
         await page.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true }).click();
         needsConsent = false;
       }

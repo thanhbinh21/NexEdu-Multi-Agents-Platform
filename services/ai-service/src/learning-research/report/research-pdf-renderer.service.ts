@@ -580,7 +580,11 @@ export class ResearchPdfRendererService {
             { text: lang === 'vi' ? 'Nguồn' : 'Ref', style: 'tableHeader' },
           ],
           ...res.findings.map((f) => [
-            { text: FINDING_LABELS[lang][f.status], style: 'tableCellBold' },
+            {
+              text: FINDING_LABELS[lang][f.status],
+              style: 'tableCellBold',
+              color: f.status === 'SUPPORTED' ? '#15803d' : f.status === 'CONFLICTING' ? '#b45309' : '#b91c1c',
+            },
             { text: f.scopeOrVersion, style: 'tableCell' },
             { text: f.claim, style: 'tableCell' },
             { text: formatCitations(f.evidenceIds, sourceIndexMap), style: 'tableCell' },

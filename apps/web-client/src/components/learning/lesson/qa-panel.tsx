@@ -199,7 +199,7 @@ export function QaPanel({ courseId, lessonId, supportEnabled, contentMode = fals
   if (!contentMode) return panel;
 
   return (
-    <details className="mx-auto w-full max-w-5xl px-4">
+    <details className="w-full">
       <summary className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         Hỏi đáp{faqs.length > 0 ? ` · ${faqs.length} FAQ` : ''}{supportEnabled ? ' · Q&A' : ''}
       </summary>

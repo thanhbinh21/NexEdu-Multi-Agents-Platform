@@ -4,7 +4,7 @@ import type { PersonalRoadmapListEntry, PersonalRoadmapView } from '@lms/types';
 vi.mock('../personal-client', () => ({ personalApi: vi.fn() }));
 
 import { personalApi } from '../personal-client';
-import { filterPersonalRoadmapEntries, hasPersonalRoadmapTitleConflict, loadPersonalSummaries } from './personal-roadmap-list';
+import { filterPersonalRoadmapEntries, hasPersonalRoadmapTitleConflict, loadPersonalSummaries, resolveEntryOrigin } from './personal-roadmap-list';
 import * as personalRoadmapList from './personal-roadmap-list';
 
 const entries = Array.from({ length: 13 }, (_, index) => ({
@@ -101,5 +101,17 @@ describe('hasPersonalRoadmapTitleConflict', () => {
 
   it('ignores archived titles when checking active conflict', () => {
     expect(hasPersonalRoadmapTitleConflict('DevOps Engineer', existingEntries)).toBe(false);
+  });
+});
+
+describe('resolveEntryOrigin', () => {
+  it('classifies entries accurately by backend origin or fallback signals', () => {
+    const base = { id: 'p-1', title: 'Test', status: 'ACTIVE' as const, sourceRoadmapId: null, revision: 1, createdAt: '', updatedAt: '', archivedAt: null };
+    expect(resolveEntryOrigin({ ...base, origin: 'AI_ASSISTANT', sourceRoadmapId: 'roadmap.backend' })).toBe('AI_ASSISTANT');
+    expect(resolveEntryOrigin({ ...base, sourceRoadmapId: 'roadmap.backend' })).toBe('LIBRARY');
+    expect(resolveEntryOrigin(base, {
+      document: { planNote: '', groups: [], placements: [], relations: [], branches: [], choiceSets: [], privateItems: [], skillSources: [{ id: 's1', label: 'SQL', support: 'FULL_ROADMAP', itemIds: [] }] },
+    } as unknown as PersonalRoadmapView)).toBe('CV_JD');
+    expect(resolveEntryOrigin(base)).toBe('MANUAL');
   });
 });

@@ -278,6 +278,20 @@ export function useOperatorWorkflow(params: {
     if (!actorId) { setCapabilities(null); setLoading(false); return; }
     void loadCapabilities();
     void loadActiveTasks();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void loadCapabilities();
+    };
+    const onFocus = () => { void loadCapabilities(); };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onFocus);
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onFocus);
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [actorId, loadActiveTasks, loadCapabilities]);
 
   const loadTask = useCallback(async (id: string, targetActor = actorId, runGen = generation.current) => {

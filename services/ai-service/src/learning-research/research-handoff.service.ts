@@ -63,7 +63,7 @@ const FINDING_STATUS_LABELS: Record<string, { vi: string; en: string }> = {
   INSUFFICIENT: { vi: 'Chưa đủ dữ liệu', en: 'Insufficient data' },
 };
 
-function formatReplySummary(result: ResearchResultV1, language: 'vi' | 'en'): string {
+export function formatReplySummary(result: ResearchResultV1, language: 'vi' | 'en'): string {
   const lines: string[] = [result.summary];
   if (result.blueprint) {
     const bp = result.blueprint;
@@ -120,21 +120,34 @@ function formatReplySummary(result: ResearchResultV1, language: 'vi' | 'en'): st
       lines.push(`- ${limit}`);
     }
   }
+  const tailLines: string[] = [];
   if (result.sources.length > 0) {
-    lines.push('');
-    lines.push(language === 'vi' ? '**Nguồn đã kiểm chứng:**' : '**Verified Sources:**');
+    tailLines.push(language === 'vi' ? '**Nguồn đã kiểm chứng:**' : '**Verified Sources:**');
     for (const src of result.sources.slice(0, 8)) {
       const versionNote = src.publishedAtOrVersion && !['SUPPORTED', 'PREVIEW'].includes(src.publishedAtOrVersion)
         ? ` (${src.publishedAtOrVersion})`
         : '';
-      lines.push(src.url ? `- [${src.title}](${src.url})${versionNote}` : `- ${src.title}${versionNote}`);
+      tailLines.push(src.url ? `- [${src.title}](${src.url})${versionNote}` : `- ${src.title}${versionNote}`);
     }
   }
   if (result.nextCheck) {
-    lines.push('');
-    lines.push(language === 'vi' ? `**Đề xuất tiếp theo:** ${result.nextCheck}` : `**Next step:** ${result.nextCheck}`);
+    if (tailLines.length > 0) tailLines.push('');
+    tailLines.push(language === 'vi' ? `**Đề xuất tiếp theo:** ${result.nextCheck}` : `**Next step:** ${result.nextCheck}`);
   }
-  return lines.join('\n').slice(0, 4_000);
+  const body = lines.join('\n').trimEnd();
+  const tail = tailLines.join('\n').trim();
+  if (!tail) {
+    return body.length <= 4_000 ? body : `${body.slice(0, 3_997).trimEnd()}...`;
+  }
+  const maxBodyLen = Math.max(0, 4_000 - tail.length - 2);
+  if (body.length <= maxBodyLen) {
+    return body ? `${body}\n\n${tail}` : tail.slice(0, 4_000);
+  }
+  if (maxBodyLen <= 3) {
+    return tail.slice(0, 4_000);
+  }
+  const clippedBody = `${body.slice(0, maxBodyLen - 3).trimEnd()}...`;
+  return `${clippedBody}\n\n${tail}`;
 }
 
 function buildCatalogRelatedLearning(result: ResearchResultV1): CompanionRelatedLearningCard[] {

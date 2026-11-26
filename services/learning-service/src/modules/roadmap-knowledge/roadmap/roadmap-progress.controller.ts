@@ -43,7 +43,7 @@ export class RoadmapProgressController {
   private async run<T>(req: Request, res: Response, operation: () => Promise<T>, message: string): Promise<Response> {
     try { return reply(res, traceId(req), 200, await operation(), message); }
     catch (error) {
-      if (error instanceof RoadmapProgressError) return reply(res, traceId(req), error.statusCode, null, `${error.code}: ${error.message}`);
+      if (error instanceof RoadmapProgressError) return reply(res, traceId(req), error.statusCode, null, error.message);
       return reply(res, traceId(req), 503, null, 'Tiến độ lộ trình hiện chưa khả dụng');
     }
   }

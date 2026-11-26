@@ -128,8 +128,8 @@ export function LoginShowcase() {
             <Flame className="size-4" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-xs font-bold text-slate-900">12 ngày streak</p>
-            <p className="text-[10.5px] text-slate-600">Học tập đều đặn</p>
+            <p className="text-xs font-bold text-slate-900">Học theo nhịp riêng</p>
+            <p className="text-[10.5px] text-slate-600">Không ép lịch trình</p>
           </div>
         </div>
 

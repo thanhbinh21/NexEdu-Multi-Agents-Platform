@@ -1,5 +1,6 @@
-import { buildCareerSkillComposition, isCareerSkillSelections, personalPlacementId, validatePersonalRoadmapDocument } from '@lms/types';
-import type { CareerSkillComposition, CareerSkillSelection, PersonalRoadmapDocument, RoadmapCatalogSnapshot, RoadmapDataset } from '@lms/types';
+import { buildCareerSkillComposition, careerNativeDraftFingerprint, careerNativeDraftSchema, careerScopeReference, careerSkillIdentity, isCareerSkillSelections, personalPlacementId,
+  resolveCareerSkillItems, validCareerSkillLabel, validatePersonalRoadmapDocument } from '@lms/types';
+import type { CareerNativeDraft, CareerSkillComposition, CareerSkillSelection, PersonalRoadmapDocument, RoadmapCatalogSnapshot, RoadmapDataset } from '@lms/types';
 import { PersonalRoadmapError, personalFingerprint, PERSONAL_UUID } from './personal-roadmap-command.js';
 import { personalOrigin } from './personal-roadmap-structure.js';
 
@@ -55,6 +56,235 @@ export function composePersonalSkills(catalog: RoadmapCatalogSnapshot, compositi
   }
   // Independent templates can prescribe conflicting order; retain prerequisite advice in each origin instead of inventing a merged DAG.
   return document;
+}
+
+const STAGE_TITLE_BY_CATEGORY: Record<string, string> = {
+  LANGUAGE: 'Nền tảng & Ngôn ngữ cốt lõi',
+  KNOWLEDGE: 'Kiến thức nền & Thiết kế hệ thống',
+  FRAMEWORK_RUNTIME: 'Framework & Phát triển ứng dụng',
+  DATABASE: 'Cơ sở dữ liệu & Lưu trữ',
+  CLOUD_DEVOPS: 'Hạ tầng, Cloud & Vận hành',
+  AI_DATA: 'Dữ liệu & AI / Machine Learning',
+  TOOLS: 'Công cụ & Quy trình phát triển',
+  OTHER: 'Kỹ năng bổ trợ',
+};
+
+const UNSUPPORTED_STAGE_TITLE = 'Kỹ năng cần bổ sung / Tự tìm hiểu';
+
+function normalizeStageLookup(value: string): string {
+  return value.normalize('NFKC').trim().toLocaleLowerCase().replace(/\s+/gu, ' ');
+}
+
+function resolveStageTitle(
+  label: string,
+  category: string,
+  hasContent: boolean,
+  suggestions: Array<{ title: string; skillLabels: string[] }> | undefined,
+): string {
+  if (!hasContent) return UNSUPPORTED_STAGE_TITLE;
+  const normalizedLabel = normalizeStageLookup(label);
+  const canonicalKey = careerSkillIdentity(label).skillKey;
+  const matched = suggestions?.find((stage) =>
+    stage.title.trim() && stage.skillLabels.some((candidate) => {
+      const candidateNorm = normalizeStageLookup(candidate);
+      return candidateNorm === normalizedLabel || careerSkillIdentity(candidate).skillKey === canonicalKey;
+    }),
+  );
+  if (matched) return matched.title.trim().slice(0, 200);
+  return STAGE_TITLE_BY_CATEGORY[category] ?? STAGE_TITLE_BY_CATEGORY.OTHER!;
+}
+
+export async function prepareCareerDraft(catalog: RoadmapCatalogSnapshot, actor: string, title: string, skills: CareerSkillSelection[], draft: CareerNativeDraft) {
+  if (!careerNativeDraftSchema.safeParse(draft).success || !isCareerSkillSelections(skills) || !skills.length
+    || !skills.every(({ label }) => validCareerSkillLabel(label))) fail('INVALID_INPUT', 400, 'Invalid reviewed skills');
+  const skillIds = new Set(skills.map(({ id }) => id));
+  const canonicalSkillKeys = new Set(skills.map(({ label }) => careerSkillIdentity(label).skillKey));
+  if (canonicalSkillKeys.size !== skills.length || [...Object.keys(draft.itemPreferences ?? {}), ...Object.keys(draft.scopeReferences ?? {}),
+    ...(draft.reviewSkillIds ?? [])].some((id) => !skillIds.has(id))) {
+    fail('INVALID_INPUT', 400, 'Invalid reviewed skill references');
+  }
+  const dataset = catalog.dataset;
+  const publicRoutes = dataset.roadmaps.filter(({ status }) => status === 'SUPPORTED' || status === 'PREVIEW')
+    .sort((a, b) => Number(b.status === 'SUPPORTED') - Number(a.status === 'SUPPORTED') || a.id.localeCompare(b.id));
+  const items = new Map(dataset.items.map((item) => [item.id, item]));
+  const exposures = publicRoutes.flatMap((roadmap) => roadmap.placements.filter((placement) => !placement.branchId
+    || roadmap.branches.some(({ id, status }) => id === placement.branchId && (status === 'SUPPORTED' || status === 'PREVIEW')))
+    .map((placement) => ({ roadmap, placement })));
+  const document: PersonalRoadmapDocument = {
+    planNote: '', groups: [], placements: [], relations: [], branches: [], choiceSets: [], privateItems: [], skillSources: [],
+    careerSource: { version: 2, sourceKinds: [...draft.sourceKinds].sort() },
+  };
+  const stageGroups = new Map<string, { id: string; title: string; itemIds: Set<string>; order: number }>();
+  const outcomes: CareerSkillComposition['outcomes'] = [];
+  const canonical = new Map<string, CareerSkillComposition['canonicalItems'][number]>();
+  const originFacts = new Map<string, unknown>();
+
+  function ensureStageGroup(stageTitle: string) {
+    const normalizedKey = normalizeStageLookup(stageTitle);
+    const existing = stageGroups.get(normalizedKey);
+    if (existing) return existing;
+    const id = `stage.${personalFingerprint(['career.stage', normalizedKey]).slice(0, 24)}`;
+    const entry = { id, title: stageTitle.slice(0, 200), itemIds: new Set<string>(), order: document.groups.length };
+    document.groups.push({ id, title: entry.title, order: entry.order });
+    stageGroups.set(normalizedKey, entry);
+    return entry;
+  }
+
+  for (const skill of skills) {
+    const identity = careerSkillIdentity(skill.label);
+    const key = personalFingerprint(['career.skill', identity.skillKey]);
+    const unscoped = resolveCareerSkillItems(dataset, skill.label);
+    const allowed = resolveCareerSkillItems(dataset, skill.label, undefined, true);
+    const scopeReferences = draft.scopeReferences?.[skill.id] ?? [];
+    const scoped = scopeReferences.map((scope) => {
+      const text = [scope.level?.toLowerCase(), ...scope.terms].filter(Boolean).join(' ');
+      const current = careerScopeReference(dataset, skill.label, text);
+      if (current.terms.length !== scope.terms.length) fail('SOURCE_CHANGED', 409, 'The reviewed scope changed');
+      if (!text) return { status: 'UNSUPPORTED', itemIds: [] as string[] };
+      const mapping = resolveCareerSkillItems(dataset, skill.label, text);
+      return scope.unmapped && mapping.status === 'EXACT' ? { ...mapping, status: 'PARTIAL' } : mapping;
+    });
+    const mapping = scoped.length ? { status: scoped.every(({ status }) => status === 'EXACT') ? 'EXACT' : 'PARTIAL',
+      itemIds: [...new Set(scoped.flatMap(({ itemIds }) => itemIds))] } : unscoped;
+    const preferred = draft.itemPreferences?.[skill.id];
+    const selectedRoute = skill.catalogRef?.kind === 'ROADMAP' ? publicRoutes.find(({ id }) => id === skill.catalogRef!.id) : undefined;
+    if (skill.catalogRef?.kind === 'ROADMAP' && (!selectedRoute || selectedRoute.kind !== 'SKILL_BASED'
+      || careerSkillIdentity(selectedRoute.title).skillKey !== identity.skillKey)) fail('SOURCE_CHANGED', 409, 'The reviewed skill roadmap changed');
+    const explicitItem = skill.catalogRef?.kind === 'ITEM' ? skill.catalogRef.id : undefined;
+    const itemIds = [...(preferred ?? (explicitItem ? [explicitItem] : mapping.itemIds))];
+    if (itemIds.some((id) => !allowed.itemIds.includes(id) || scoped.length > 0 && !mapping.itemIds.includes(id)) || explicitItem && !allowed.itemIds.includes(explicitItem)) {
+      fail('SOURCE_CHANGED', 409, 'The selected catalog item changed');
+    }
+    const coverage = itemIds.length === 0 ? 'UNSUPPORTED'
+      : mapping.status === 'EXACT' && itemIds.every((id) => mapping.itemIds.includes(id)) && !preferred ? 'FULL' : 'PARTIAL';
+    const status = itemIds.length ? 'ITEM_ONLY' : 'UNSUPPORTED';
+    const importance = skill.priority === 'MUST' ? 'REQUIRED' : skill.priority === 'NICE' ? 'OPTIONAL' : 'RECOMMENDED';
+    const context = draft.reviewSkillIds?.includes(skill.id) ? 'Ôn tập theo lựa chọn của bạn.' : '';
+    outcomes.push({ skillId: skill.id, label: identity.label, priority: skill.priority, status, scopeCoverage: coverage, itemIds,
+      ...(selectedRoute ? { roadmapId: selectedRoute.id } : {}),
+      reason: coverage === 'FULL' ? 'Có nội dung cho kỹ năng này.' : coverage === 'PARTIAL' ? 'Có nội dung phù hợp một phần với lựa chọn.' : 'Chưa có nội dung phù hợp.' });
+    document.skillSources!.push({ id: skill.id, label: identity.label, support: status, itemIds, ...(selectedRoute ? { roadmapId: selectedRoute.id } : {}) });
+
+    const stageTitle = resolveStageTitle(identity.label, identity.category, itemIds.length > 0, draft.stageSuggestions);
+
+    if (!itemIds.length) {
+      const stageGroup = ensureStageGroup(stageTitle);
+      const id = `${key.slice(0, 8)}-${key.slice(8, 12)}-5${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
+      const ref = { kind: 'PRIVATE' as const, privateItemId: id };
+      document.privateItems.push({ id, title: identity.label, description: '', purpose: 'UNSUPPORTED_SKILL' });
+      document.placements.push({
+        id: personalPlacementId(ref),
+        ref,
+        groupId: stageGroup.id,
+        order: document.placements.filter((entry) => entry.groupId === stageGroup.id).length,
+        importance,
+        context: '',
+      });
+      continue;
+    }
+
+    const origins = itemIds.flatMap((itemId) => {
+      const available = exposures.filter(({ placement }) => placement.itemId === itemId);
+      const primary = available.find(({ roadmap }) => roadmap.id === selectedRoute?.id)
+        ?? available.find(({ roadmap }) => roadmap.kind === 'SKILL_BASED' && careerSkillIdentity(roadmap.title).skillKey === identity.skillKey)
+        ?? available[0];
+      return primary ? [{ ...primary, itemId, available }] : [];
+    }).sort((a, b) => (a.roadmap.groups.find(({ id }) => id === a.placement.groupId)?.order ?? 0)
+      - (b.roadmap.groups.find(({ id }) => id === b.placement.groupId)?.order ?? 0) || a.placement.order - b.placement.order || a.itemId.localeCompare(b.itemId));
+
+    for (const { roadmap, placement, itemId, available } of origins) {
+      const sourceRoadmapIds = [...new Set(available.map((entry) => entry.roadmap.id))].sort();
+      const prior = canonical.get(itemId);
+      if (prior) {
+        prior.sourceSkillIds.push(skill.id);
+        continue;
+      }
+      const sourceGroup = roadmap.groups.find(({ id }) => id === placement.groupId);
+      const stageGroup = ensureStageGroup(stageTitle);
+      stageGroup.itemIds.add(itemId);
+      canonical.set(itemId, { itemId, groupId: stageGroup.id, importance, intent: 'LEARN', sourceSkillIds: [skill.id], sourceRoadmapIds });
+      const ref = { kind: 'CANONICAL' as const, itemId };
+      const origin = personalOrigin(roadmap, placement.id);
+      document.placements.push({
+        id: personalPlacementId(ref),
+        ref,
+        groupId: stageGroup.id,
+        order: document.placements.filter((entry) => entry.groupId === stageGroup.id).length,
+        importance,
+        context,
+        origin,
+      });
+      const mappings = dataset.itemResourceMappings.filter((mapping) => mapping.itemId === itemId && mapping.status === 'REVIEWED');
+      const relevantResources = new Set(mappings.map(({ resourceId }) => resourceId));
+      originFacts.set(itemId, { item: items.get(itemId), origin, sourceRoadmapIds, group: sourceGroup, mappings,
+        resources: dataset.resources.filter(({ id }) => relevantResources.has(id)) });
+    }
+  }
+  const groups: CareerSkillComposition['groups'] = [...stageGroups.values()].map((entry) => ({
+    id: entry.id,
+    title: entry.title,
+    itemIds: [...entry.itemIds],
+  }));
+
+  const canonicalPlacements = new Map(document.placements.flatMap((entry) => entry.ref.kind === 'CANONICAL' ? [[entry.ref.itemId, entry]] : []));
+  const outgoing = new Map<string, Set<string>>();
+  function reaches(from: string, to: string, seen = new Set<string>()): boolean {
+    if (from === to) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return [...(outgoing.get(from) ?? [])].some((id) => reaches(id, to, seen));
+  }
+  for (const entry of document.placements) {
+    for (const prerequisite of entry.origin?.prerequisites ?? []) {
+      const prior = canonicalPlacements.get(prerequisite.itemId);
+      if (!prior || reaches(entry.id, prior.id) || outgoing.get(prior.id)?.has(entry.id)) continue;
+      const next = outgoing.get(prior.id) ?? new Set<string>();
+      next.add(entry.id);
+      outgoing.set(prior.id, next);
+      document.relations.push({ id: `career.edge.${personalFingerprint([prior.id, entry.id]).slice(0, 24)}`, type: 'RECOMMENDED_BEFORE',
+        fromPlacementId: prior.id, toPlacementId: entry.id, reason: prerequisite.reason });
+    }
+  }
+  const sourceFingerprint = personalFingerprint({ policy: 2, outcomes, origins: [...originFacts], relations: document.relations });
+  const removed = new Set(draft.removedPlacements ?? []);
+  const placementIds = new Set(document.placements.map(({ id }) => id));
+  const groupIds = new Set(document.groups.map(({ id }) => id));
+  if ([...removed, ...(draft.placementOrder ?? [])].some((id) => !placementIds.has(id)) || (draft.sectionOrder ?? []).some((id) => !groupIds.has(id))) {
+    fail('SOURCE_CHANGED', 409, 'The reviewed roadmap items changed');
+  }
+  document.placements = document.placements.filter(({ id }) => !removed.has(id));
+  const usedGroupIds = new Set(document.placements.map(({ groupId }) => groupId));
+  document.groups = document.groups.filter((group) => usedGroupIds.has(group.id));
+  document.relations = document.relations.filter((edge) => !removed.has(edge.fromPlacementId) && !removed.has(edge.toPlacementId));
+  const privateIds = new Set(document.placements.flatMap(({ ref }) => ref.kind === 'PRIVATE' ? [ref.privateItemId] : []));
+  document.privateItems = document.privateItems.filter(({ id }) => privateIds.has(id));
+  for (const source of document.skillSources!) source.itemIds = source.itemIds.filter((id) => !removed.has(canonicalPlacements.get(id)?.id ?? ''));
+
+  function orderBy<T extends { id: string; order: number }>(values: T[], manual: string[] = [], bucket: (value: T) => string) {
+    const positions = new Map(manual.map((id, index) => [id, index]));
+    values.sort((a, b) => (positions.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (positions.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+    const counts = new Map<string, number>();
+    for (const entry of values) {
+      const id = bucket(entry);
+      entry.order = counts.get(id) ?? 0;
+      counts.set(id, entry.order + 1);
+    }
+  }
+  if (!draft.sectionOrder?.length) {
+    document.groups.sort((a, b) => Number(a.title === UNSUPPORTED_STAGE_TITLE) - Number(b.title === UNSUPPORTED_STAGE_TITLE));
+  }
+  orderBy(document.groups, draft.sectionOrder, (entry) => entry.parentId ?? '');
+  orderBy(document.placements, draft.placementOrder, () => '');
+  const notes: Record<string, string> = {};
+  const placeholders = new Set(document.placements.filter(({ ref }) => ref.kind === 'PRIVATE').map(({ id }) => id));
+  for (const [id, note] of Object.entries(draft.placeholderNotes ?? {})) {
+    if (!placeholders.has(id)) fail('SOURCE_CHANGED', 409, 'The skill placeholder changed');
+    if (note.trim()) notes[id] = note.trim();
+  }
+  const validation = validatePersonalRoadmapDocument(document);
+  if (validation.errors.length) fail(validation.errors.some((error) => error.reason === 'DOCUMENT_TOO_LARGE') ? 'DOCUMENT_TOO_LARGE' : 'INVALID_GRAPH', 400, validation.errors[0]!.reason);
+  return { document, notes, sourceFingerprint, draftFingerprint: await careerNativeDraftFingerprint(actor, sourceFingerprint, title, document, notes),
+    skillComposition: { fingerprint: sourceFingerprint, groups, outcomes, canonicalItems: [...canonical.values()] } satisfies CareerSkillComposition };
 }
 
 export function appendSkillRoadmapDocument(base: PersonalRoadmapDocument, addition: PersonalRoadmapDocument,

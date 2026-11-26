@@ -196,7 +196,6 @@ export function researchStudyGrant(
     env.NEXEDU_DEV_LOOPBACK_ONLY !== 'true' ||
     env.NEXEDU_OPERATOR_ALLOW_APPLY !== 'false' ||
     env.NEXEDU_INFERENCE_FALLBACK_ENABLED !== 'false' ||
-    env.NEXEDU_OPENROUTER_QUALIFIED !== 'false' ||
     env.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON !== undefined ||
     env.NEXEDU_AGENT_BROWSER_LIVE_JSON !== undefined ||
     env.NEXEDU_AGENT_RESEARCH_DEMO_GRANT_JSON !== undefined ||

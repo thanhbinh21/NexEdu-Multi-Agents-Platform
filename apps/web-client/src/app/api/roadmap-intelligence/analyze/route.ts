@@ -9,5 +9,5 @@ export async function POST(request: NextRequest) {
   if (invalid) return invalid;
   const parsed = await readPersonalJson<CareerAnalysisInput>(request, MAX_CAREER_BODY_BYTES);
   if ('response' in parsed) return parsed.response;
-  return proxyPersonalApi<CareerAnalysisResult>(request, '/learning/api/roadmap-intelligence/analyze', 'POST', parsed.data);
+  return proxyPersonalApi<CareerAnalysisResult>(request, '/learning/api/roadmap-intelligence/analyze', 'POST', parsed.data, 45_000);
 }

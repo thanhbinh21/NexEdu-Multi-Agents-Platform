@@ -3,6 +3,7 @@ import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { createCompanionConversationRequestSchema, createCompanionTurnRequestSchema, startOperatorTaskInputSchema,
   type CompanionContextRef } from '@lms/types';
 import { QualificationCallBudget, QUALIFICATION_CALL_BUDGET, type QualificationBudgetUsageSnapshot } from '../capabilities/qualification-call-budget.js';
+import { groqBenchmarkWorkloads } from './groq-benchmark.js';
 
 const wpR4BudgetSnapshotSchema = z.object({
   calls: z.number().int().min(0).max(180),
@@ -19,8 +20,10 @@ const wpR4BudgetSnapshotSchema = z.object({
   seenRequestPhases: z.array(z.string().min(1).max(200)).max(500),
   windowDeadlineMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   providerPhaseCalls: z.object({ geminiCountTokensCalls: z.number().int().min(0).max(180),
-    geminiGenerateCalls: z.number().int().min(0).max(180), openRouterGenerateCalls: z.number().int().min(0).max(180) }).strict().optional(),
+    geminiGenerateCalls: z.number().int().min(0).max(180), openRouterGenerateCalls: z.number().int().min(0).max(180),
+    groqGenerateCalls: z.number().int().min(0).max(180).optional() }).strict().optional(),
   openRouterCostAnomaly: z.boolean().optional(),
+  freeProviderCostAnomaly: z.boolean().optional(),
 }).strict();
 
 export function parseQualificationBudgetUsageSnapshot(value: unknown, requireOpenRouter = false): QualificationBudgetUsageSnapshot {
@@ -35,6 +38,16 @@ export const QUALIFICATION_ARMS = ['B0', 'P', 'Q', 'PQ'] as const;
 export const qualificationArmSchema = z.enum(QUALIFICATION_ARMS);
 
 const uuid = z.string().uuid();
+const groqBenchmarkCaseSchema = z.object({ caseId: z.enum(['CHATBOT', 'STRUCTURED', 'AGENT1_TOOL_READ', 'AGENT2', 'RESEARCH_ADVISOR', 'CV_JD', 'ACTION_PREPARATION']),
+  repetition: z.union([z.literal(1), z.literal(2)]), model: z.literal('openai/gpt-oss-120b'), requestId: uuid,
+  requestHash: z.string().regex(/^[a-f0-9]{64}$/u) }).strict();
+const groqBenchmarkSchema = z.object({ campaignId: uuid, actorId: z.string().trim().min(1).max(120), boundAt: z.string().datetime(),
+  expiresAt: z.string().datetime(), profileVersion: z.literal('groq-free-v1'), corpusSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  sourceSha256: z.string().regex(/^[a-f0-9]{64}$/u), maxPhysicalCalls: z.union([z.literal(2), z.literal(4), z.literal(14)]),
+  maxInputTokens: z.union([z.literal(8_000), z.literal(28_000)]), maxOutputTokens: z.union([z.literal(4_000), z.literal(14_000)]),
+  maxUsdMicros: z.literal(0), maxInputTokensPerCall: z.union([z.literal(2_000), z.literal(4_000)]),
+  maxOutputTokensPerCall: z.union([z.literal(1_000), z.literal(2_000)]), concurrency: z.literal(1), noRetry: z.literal(true), ownerEffects: z.literal(false),
+  cases: z.array(groqBenchmarkCaseSchema).min(2).max(14) }).strict();
 function validUtf8(value: unknown): boolean {
   if (typeof value === 'string') return !value.includes('\uFFFD') && Buffer.from(value, 'utf8').toString('utf8') === value;
   return value === null || typeof value !== 'object' || Object.values(value).every(validUtf8);
@@ -51,7 +64,8 @@ const manifestSchema = z.object({
   draftOnlyIntegration: z.literal(true).optional(),
   wpR4Study: z.literal(true).optional(),
   qualificationArm: qualificationArmSchema.optional(),
-  qualificationProvider: z.enum(['GEMINI', 'OPENROUTER']).optional(),
+  qualificationProvider: z.enum(['GEMINI', 'OPENROUTER', 'GROQ']).optional(),
+  groqBenchmark: groqBenchmarkSchema.optional(),
   qualificationFault: z.object({ caseId: z.enum(['GEMINI_503_SENT_UNKNOWN', 'GEMINI_429_SENT_UNKNOWN']), lane: z.enum(['COMPANION', 'OPERATOR']),
     stage: z.enum(['companion:0', 'companion:1', 'operator']), requestId: uuid }).strict().optional(),
   freeTierOnly: z.boolean().optional(),
@@ -107,7 +121,7 @@ const manifestSchema = z.object({
   allowance: z.object({ id: z.string().trim().min(1).max(120), maxPhysicalCalls: z.number().int().min(1).max(72),
     maxInputTokens: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
     maxOutputTokens: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
-    maxUsdMicros: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional() }).strict().optional(),
+    maxUsdMicros: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }).strict().optional(),
 }).strict().superRefine((manifest, ctx) => {
   if (manifest.openRouterRoute) {
     const window = manifest.openRouterRoute.quotaWindow;
@@ -164,6 +178,26 @@ const manifestSchema = z.object({
   const maxInputCap = manifest.openRouterRoute ? 24_000 : companionOnly || !manifest.scope ? 12_000 : 5_000;
   const maxOutputCap = manifest.openRouterRoute ? 3_000 : companionOnly || !manifest.scope ? 3_000 : 1_000;
   const corpusBound = manifest.mode === 'LIVE' && manifest.scope !== undefined && manifest.authorizationRef !== undefined;
+  const groq = manifest.groqBenchmark;
+  const groqBenchmarkInvalid = groq !== undefined && (
+    manifest.mode !== 'LIVE' || manifest.runId !== groq.campaignId || manifest.actorId !== groq.actorId
+    || manifest.scope !== undefined || manifest.ownerApply === true || manifest.draftOnlyIntegration === true
+    || manifest.qualificationProvider !== 'GROQ' || manifest.freeTierOnly !== true || manifest.noRetry !== true
+    || manifest.usdAccountingBasis !== 'GENERATION_LEDGER' || manifest.expiresAt !== groq.expiresAt
+    || manifest.allowance?.maxUsdMicros !== 0
+    || manifest.maxWindowMs !== 45 * 60_000 || manifest.maxGenerateCalls !== groq.maxPhysicalCalls || manifest.maxCountTokensCalls !== undefined
+    || manifest.maxDecisionInputTokens !== groq.maxInputTokensPerCall || manifest.maxDecisionOutputTokens !== groq.maxOutputTokensPerCall
+    || groq.maxInputTokensPerCall !== (groq.maxPhysicalCalls === 2 ? 4_000 : 2_000)
+    || groq.maxOutputTokensPerCall !== (groq.maxPhysicalCalls === 2 ? 2_000 : 1_000)
+    || manifest.limits.maxPhysicalCalls !== groq.maxPhysicalCalls || manifest.allowance?.id !== groq.campaignId
+    || manifest.allowance.maxPhysicalCalls !== groq.maxPhysicalCalls || manifest.allowance.maxInputTokens !== groq.maxInputTokens
+    || manifest.allowance.maxOutputTokens !== groq.maxOutputTokens || groq.cases.length !== groq.maxPhysicalCalls
+    || groq.maxInputTokens !== groq.maxPhysicalCalls * groq.maxInputTokensPerCall
+    || groq.maxOutputTokens !== groq.maxPhysicalCalls * groq.maxOutputTokensPerCall
+    || groq.cases.some((entry, index) => entry.caseId !== groqBenchmarkWorkloads(groq.maxPhysicalCalls)[Math.floor(index / 2)]?.id
+      || entry.repetition !== index % 2 + 1 || Object.values(manifest.requestIds).flat().includes(entry.requestId))
+    || new Set(groq.cases.map(entry => entry.requestId)).size !== groq.maxPhysicalCalls
+  );
   const wpR4Invalid = manifest.wpR4Study ? (
     Boolean(manifest.ownerApply)
     || manifest.scope !== 'OPERATOR_ONLY'
@@ -194,23 +228,24 @@ const manifestSchema = z.object({
       ))
     ))
   ) : (
-    (!manifest.openRouterRoute && !corpusBound && manifest.limits.maxPhysicalCalls > 12)
+    (!manifest.openRouterRoute && !corpusBound && !groq && manifest.limits.maxPhysicalCalls > 12)
       || (manifest.openRouterRoute && (manifest.authorizationRef === undefined || manifest.scope === undefined || manifest.limits.maxPhysicalCalls > 48
       || (manifest.allowance?.maxPhysicalCalls ?? 49) > 48 || manifest.maxGenerateCalls === undefined || manifest.maxGenerateCalls > 42
       || manifest.maxCountTokensCalls === undefined || manifest.maxCountTokensCalls > 6 || (manifest.maxDecisionInputTokens ?? 24_001) > 24_000
       || (manifest.maxDecisionOutputTokens ?? 3_001) > 3_000 || (manifest.allowance?.maxInputTokens ?? 1_008_001) > 1_008_000
       || (manifest.allowance?.maxOutputTokens ?? 126_001) > 126_000))
-    || (!manifest.openRouterRoute && !corpusBound && (manifest.allowance?.maxPhysicalCalls ?? 0) > 12)
+    || (!manifest.openRouterRoute && !corpusBound && !groq && (manifest.allowance?.maxPhysicalCalls ?? 0) > 12)
     || manifest.freeTierOnly === false
     || manifest.noRetry === false
       || (manifest.maxCountTokensCalls !== undefined && manifest.maxCountTokensCalls > (corpusBound ? 48 : 12))
-      || (!manifest.openRouterRoute && !corpusBound && manifest.maxGenerateCalls !== undefined && manifest.maxGenerateCalls > 12)
+      || (!manifest.openRouterRoute && !corpusBound && !groq && manifest.maxGenerateCalls !== undefined && manifest.maxGenerateCalls > 12)
     || (manifest.maxDecisionInputTokens !== undefined && manifest.maxDecisionInputTokens > maxInputCap)
     || (manifest.maxDecisionOutputTokens !== undefined && manifest.maxDecisionOutputTokens > maxOutputCap)
     || (manifest.maxWindowMs !== undefined && manifest.maxWindowMs > 45 * 60_000)
     || (manifest.expiresAt !== undefined && Number.isNaN(Date.parse(manifest.expiresAt)))
   );
-  if (wpR4Invalid || directOpenRouterInvalid || qualificationFaultInvalid
+  if (wpR4Invalid || directOpenRouterInvalid || qualificationFaultInvalid || groqBenchmarkInvalid
+    || manifest.allowance?.maxUsdMicros === 0 && !manifest.groqBenchmark
     || manifest.publicRoadmapIds && !operatorOnly
     || manifest.ownerApply && (manifest.mode !== 'LIVE' || manifest.scope !== 'OPERATOR_ONLY' || !manifest.operatorDialogue
       || manifest.resources?.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator))
@@ -224,7 +259,7 @@ const manifestSchema = z.object({
       || manifest.resources?.conversationId !== undefined || manifest.resources?.turnIds !== undefined)
     || companionOnly && (manifest.operatorDialogue || manifest.draftCancel || manifest.ownerApply)
     || manifest.operatorDialogue && (manifest.scope !== 'OPERATOR_ONLY' || !validUtf8(manifest.operatorDialogue))
-    || !manifest.operatorDialogue && !companionOnly && !manifest.wpR4Study
+    || !manifest.operatorDialogue && !companionOnly && !manifest.wpR4Study && !groq
       && manifest.qualificationProvider !== 'OPENROUTER' && !manifest.qualificationFault
       && (manifest.limits.maxOperatorCalls !== 1 || manifest.limits.maxPhysicalCalls > 6 || (manifest.allowance?.maxPhysicalCalls ?? 0) > 6)
     || manifest.limits.maxCompanionGenerationsPerTurn > 1 && !companionOnly
@@ -291,6 +326,7 @@ export function resolveQualificationCommand(argv: readonly string[], manifest: Q
 
 export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.env): AiQualificationRuntimeConfig | undefined {
   const mode = env.AI_QUALIFICATION_MODE;
+  if (mode === 'VIBI' && env.NODE_ENV === 'development' && env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON === undefined) return undefined;
   if (mode === undefined) {
     if (env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON !== undefined) throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
     return undefined;
@@ -298,6 +334,9 @@ export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.e
   if (env.NODE_ENV !== 'development' || mode !== 'CHECK' && mode !== 'LIVE') throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
   const manifest = parseQualificationManifest(env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON ?? '');
   if (manifest.mode !== mode) throw new TypeError('AI_QUALIFICATION_MODE_MISMATCH');
+  if (isOpenRouterExecutionRetired(manifest)) {
+    throw new TypeError('OPENROUTER_QUALIFICATION_RETIRED');
+  }
   let initialBudgetSnapshot: QualificationBudgetUsageSnapshot | undefined;
   const rawSnapshot = env.NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON?.trim();
   if (rawSnapshot) {
@@ -322,6 +361,9 @@ export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.e
   ...(manifest.openRouterRoute ? { maxGeminiCountTokensCalls: manifest.openRouterRoute.providerCallLimits.geminiCountTokensCalls,
     maxGeminiGenerateCalls: manifest.openRouterRoute.providerCallLimits.geminiGenerateCalls,
     maxOpenRouterGenerateCalls: manifest.openRouterRoute.providerCallLimits.openRouterGenerateCalls } : {}),
+  ...(manifest.groqBenchmark ? { maxGroqGenerateCalls: manifest.groqBenchmark.maxPhysicalCalls,
+    maxInputTokens: manifest.groqBenchmark.maxInputTokens, maxOutputTokens: manifest.groqBenchmark.maxOutputTokens,
+    maxUsdMicros: manifest.groqBenchmark.maxUsdMicros } : {}),
   ...(manifest.maxDecisionInputTokens !== undefined ? { maxDecisionInputTokens: manifest.maxDecisionInputTokens } : {}),
   ...(manifest.maxDecisionOutputTokens !== undefined ? { maxDecisionOutputTokens: manifest.maxDecisionOutputTokens } : {}),
   ...(manifest.noRetry !== undefined ? { noRetry: manifest.noRetry } : {}),
@@ -350,4 +392,8 @@ export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.e
     && !expired
     && (manifest.usdAccountingBasis !== 'ALL_PHASES' || finiteAllPhasesBounded);
   return { manifest, mode, budget: new QualificationCallBudget(limits, providerDispatchAllowed, initialBudgetSnapshot) };
+}
+
+function isOpenRouterExecutionRetired(manifest: z.infer<typeof manifestSchema>): boolean {
+  return manifest.qualificationProvider === 'OPENROUTER' || manifest.openRouterRoute !== undefined;
 }

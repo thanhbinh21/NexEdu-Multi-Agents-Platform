@@ -47,7 +47,7 @@ export function PersonalContinue({ view, onCustomize }: { view: PersonalRoadmapV
         {/* Left: Journey Status and Next Milestone */}
         <div className="space-y-3 min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary" className="bg-primary/10 text-primary border-primary/20 font-bold text-xs py-1 px-2.5 rounded-lg">
+            <Badge variant="secondary" className="bg-primary/10 text-blue-700 border-primary/20 font-bold text-xs py-1 px-2.5 rounded-lg">
               <Compass className="mr-1.5 size-3.5" /> Hành trình cá nhân hóa
             </Badge>
             {view.summary.requiredTotal > 0 && completed > 0 && completed === total && !view.summary.unresolvedRequiredChoices.length ? (

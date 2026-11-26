@@ -36,7 +36,7 @@ const importanceVariants: Record<'REQUIRED' | 'RECOMMENDED' | 'OPTIONAL', string
   OPTIONAL: 'border-slate-300 bg-slate-50 text-slate-800 font-normal',
 };
 
-type ImportanceFilter = 'ALL' | 'REQUIRED' | 'RECOMMENDED' | 'OPTIONAL';
+type ImportanceFilter = 'ALL' | 'CORE' | 'SUPPLEMENTAL';
 
 export function RoadmapGraph({
   roadmap,
@@ -161,19 +161,28 @@ export function RoadmapGraph({
 
           if (isRoughlySameRow) {
             // Horizontal relation
-            if (to.left >= from.right - 10) {
+            const span = Math.abs(to.left - from.left);
+            if (span > 220) {
+              // Arc cleanly above intermediate cards in the same row
+              x1 = (from.left + from.width / 2 - rect.left) / zoom;
+              y1 = (from.top - rect.top) / zoom;
+              x2 = (to.left + to.width / 2 - rect.left) / zoom;
+              y2 = (to.top - rect.top) / zoom;
+              const arch = Math.min(34, Math.max(20, span * 0.06));
+              d = `M${x1},${y1} C${x1},${y1 - arch} ${x2},${y2 - arch} ${x2},${y2}`;
+            } else if (to.left >= from.right - 10) {
               x1 = (from.right - rect.left) / zoom;
               y1 = (from.top + from.height / 2 - rect.top) / zoom;
               x2 = (to.left - rect.left) / zoom;
               y2 = (to.top + to.height / 2 - rect.top) / zoom;
-              const curve = Math.max(16, (x2 - x1) * 0.4);
+              const curve = Math.max(18, (x2 - x1) * 0.42);
               d = `M${x1},${y1} C${x1 + curve},${y1} ${x2 - curve},${y2} ${x2},${y2}`;
             } else {
               x1 = (from.left - rect.left) / zoom;
               y1 = (from.top + from.height / 2 - rect.top) / zoom;
               x2 = (to.right - rect.left) / zoom;
               y2 = (to.top + to.height / 2 - rect.top) / zoom;
-              const curve = Math.max(16, (x1 - x2) * 0.4);
+              const curve = Math.max(18, (x1 - x2) * 0.42);
               d = `M${x1},${y1} C${x1 - curve},${y1} ${x2 + curve},${y2} ${x2},${y2}`;
             }
           } else if (dy >= 40) {
@@ -186,7 +195,7 @@ export function RoadmapGraph({
             if (Math.abs(x1 - x2) < 8) {
               d = `M${x1},${y1} L${x2},${y2}`;
             } else {
-              const gutterDrop = Math.min(24, Math.abs(y2 - y1) * 0.4);
+              const gutterDrop = Math.min(36, Math.max(20, Math.abs(y2 - y1) * 0.42));
               d = `M${x1},${y1} C${x1},${y1 + gutterDrop} ${x2},${y2 - gutterDrop} ${x2},${y2}`;
             }
           } else {
@@ -196,7 +205,7 @@ export function RoadmapGraph({
             x2 = (to.left + to.width / 2 - rect.left) / zoom;
             y2 = (to.bottom - rect.top) / zoom;
 
-            const gutterRise = Math.min(24, Math.abs(y1 - y2) * 0.4);
+            const gutterRise = Math.min(36, Math.max(20, Math.abs(y1 - y2) * 0.42));
             d = `M${x1},${y1} C${x1},${y1 - gutterRise} ${x2},${y2 + gutterRise} ${x2},${y2}`;
           }
 
@@ -265,20 +274,24 @@ export function RoadmapGraph({
       {/* Interactive Controls & Legend Bar */}
       <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-background/85 p-3.5 shadow-2xs backdrop-blur-md sm:gap-4 md:p-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          {/* Importance Filter */}
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {/* Importance Highlight Filter */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Làm nổi bật theo mức độ">
             <span className="mr-1 flex items-center gap-1 font-semibold text-muted-foreground">
               <Filter className="size-3.5" aria-hidden="true" />
-              Mức độ:
+              Làm nổi bật:
             </span>
-            {(['ALL', 'REQUIRED', 'RECOMMENDED', 'OPTIONAL'] as const).map((level) => {
-              const isCurrent = importanceFilter === level;
-              const label = level === 'ALL' ? 'Tất cả' : importanceLabels[level];
+            {([
+              { id: 'ALL', label: 'Tất cả' },
+              { id: 'CORE', label: 'Cốt lõi' },
+              { id: 'SUPPLEMENTAL', label: 'Bổ sung' },
+            ] as const).map((level) => {
+              const isCurrent = importanceFilter === level.id;
               return (
                 <button
-                  key={level}
+                  key={level.id}
                   type="button"
-                  onClick={() => setImportanceFilter(level)}
+                  aria-pressed={isCurrent}
+                  onClick={() => setImportanceFilter(level.id)}
                   className={cn(
                     'rounded-lg px-2.5 py-1 font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
                     isCurrent
@@ -286,7 +299,7 @@ export function RoadmapGraph({
                       : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground',
                   )}
                 >
-                  {label}
+                  {level.label}
                 </button>
               );
             })}
@@ -402,7 +415,7 @@ export function RoadmapGraph({
         <div
           ref={root}
           style={{ transform: zoom !== 1 ? `scale(${zoom})` : undefined, transformOrigin: 'top center' }}
-          className="relative flex flex-col gap-16 transition-transform duration-150 min-w-[340px]"
+          className="relative flex flex-col gap-12 transition-transform duration-150 min-w-[340px]"
         >
           {/* SVG Connectors overlay (at z-0 so lines stay strictly underneath cards) */}
           <svg
@@ -417,8 +430,8 @@ export function RoadmapGraph({
                 viewBox="0 0 10 10"
                 refX="9"
                 refY="5"
-                markerWidth="6"
-                markerHeight="6"
+                markerWidth="7"
+                markerHeight="7"
                 orient="auto-start-reverse"
               >
                 <path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb" />
@@ -428,8 +441,8 @@ export function RoadmapGraph({
                 viewBox="0 0 10 10"
                 refX="9"
                 refY="5"
-                markerWidth="6"
-                markerHeight="6"
+                markerWidth="7"
+                markerHeight="7"
                 orient="auto-start-reverse"
               >
                 <path d="M 0 0 L 10 5 L 0 10 z" fill="#0284c7" opacity="0.85" />
@@ -439,8 +452,8 @@ export function RoadmapGraph({
                 viewBox="0 0 10 10"
                 refX="9"
                 refY="5"
-                markerWidth="6"
-                markerHeight="6"
+                markerWidth="7"
+                markerHeight="7"
                 orient="auto-start-reverse"
               >
                 <path d="M 0 0 L 10 5 L 0 10 z" fill="#059669" />
@@ -449,7 +462,7 @@ export function RoadmapGraph({
             {paths.map((path) => {
               let stroke = '#2563eb';
               let strokeWidth = path.recommended ? 1.5 : 1.75;
-              let strokeOpacity = 0.35;
+              let strokeOpacity = 0.42;
               let marker = path.recommended ? markerRecId : markerPrereqId;
 
               if (selected) {
@@ -464,7 +477,7 @@ export function RoadmapGraph({
                   strokeOpacity = 1;
                   marker = markerDepId;
                 } else {
-                  strokeOpacity = 0.04;
+                  strokeOpacity = 0.05;
                   strokeWidth = 1;
                 }
               }
@@ -478,6 +491,7 @@ export function RoadmapGraph({
                   stroke={stroke}
                   strokeWidth={strokeWidth}
                   strokeOpacity={strokeOpacity}
+                  strokeLinecap="round"
                   strokeDasharray={path.recommended ? '5 5' : undefined}
                   markerEnd={`url(#${marker})`}
                   className="transition-all duration-200"
@@ -525,7 +539,7 @@ export function RoadmapGraph({
                       <span className="rounded-md bg-muted/60 px-2 py-0.5 font-medium text-foreground/80">
                         {groupPlacements.length} chủ đề
                       </span>
-                      {groupBranches.length > 0 && (
+                      {groupBranches.length > 1 && (
                         <span className="flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 font-medium text-primary">
                           <GitBranch className="size-3" aria-hidden="true" />
                           {groupBranches.length} nhánh lựa chọn
@@ -558,7 +572,7 @@ export function RoadmapGraph({
                             (!branchBucket || branchCount === 1) && 'md:col-span-2',
                           )}
                         >
-                          {roadmap.branches.length > 0 && (
+                          {roadmap.branches.length > 1 && (
                             <div className="flex items-center gap-2 rounded-lg bg-muted/30 px-3 py-1.5 text-xs">
                               {branchBucket ? (
                                 <GitBranch className="size-4 text-primary shrink-0" aria-hidden="true" />
@@ -582,7 +596,7 @@ export function RoadmapGraph({
                           {/* Node Cards Grid */}
                           <ol
                             className={cn(
-                              'grid gap-5',
+                              'grid gap-x-7 gap-y-8',
                               (!branchBucket || branchCount === 1)
                                 ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
                                 : 'grid-cols-1 xl:grid-cols-2',
@@ -596,8 +610,13 @@ export function RoadmapGraph({
                                 choices[placement.choiceMembership.choiceSetId] ===
                                   placement.choiceMembership.candidateId;
                               const isItemSelected = selected === placement.itemId;
+                              const isImportanceHighlighted =
+                                importanceFilter !== 'ALL' &&
+                                (importanceFilter === 'CORE'
+                                  ? placement.importance === 'REQUIRED'
+                                  : placement.importance !== 'REQUIRED');
                               const isImportanceFiltered =
-                                importanceFilter !== 'ALL' && placement.importance !== importanceFilter;
+                                importanceFilter !== 'ALL' && !isImportanceHighlighted;
 
                               // Tech domain styling
                               const techTheme = getTechTheme(placement.itemId, item?.title, placement.context);
@@ -627,13 +646,14 @@ export function RoadmapGraph({
                                   id={`roadmap-item-${placement.itemId}`}
                                   data-placement-id={placement.id}
                                   className={cn(
-                                    'group relative z-10 flex min-w-0 flex-col justify-between rounded-2xl border p-4 shadow-2xs backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm bg-card/95',
+                                    'group relative z-10 flex min-w-0 flex-col justify-between rounded-2xl border p-3.5 shadow-2xs backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm bg-card/95',
                                     techTheme.cardStyles,
                                     chosen && 'ring-1 ring-primary/40',
+                                    isImportanceHighlighted && 'ring-2 ring-primary/45 border-primary/50 shadow-sm',
                                     isItemSelected && cn('ring-2 ring-primary ring-offset-2 z-20 shadow-md', techTheme.cardActiveStyles),
                                     isPrereq && 'ring-2 ring-blue-500 ring-offset-1 border-blue-400 bg-blue-50/50 shadow-xs z-15',
                                     isDependent && 'ring-2 ring-emerald-500 ring-offset-1 border-emerald-400 bg-emerald-50/50 shadow-xs z-15',
-                                    isDimmed && 'grayscale-[35%] hover:grayscale-0',
+                                    isDimmed && 'grayscale-[45%] border-border/50 hover:grayscale-0',
                                   )}
                                   onMouseEnter={() => setFocused(placement.itemId)}
                                   onMouseLeave={() => setFocused(null)}
@@ -643,7 +663,7 @@ export function RoadmapGraph({
                                   }}
                                 >
                                   {/* Top Row: Tech Icon + Step Order + Importance Badge + Status */}
-                                  <div className="flex flex-col gap-3">
+                                  <div className="flex flex-col gap-2.5">
                                     <div className="flex items-center justify-between gap-2">
                                       <div className="flex items-center gap-2">
                                         <div
@@ -691,7 +711,7 @@ export function RoadmapGraph({
                                             {itemStatusLabel}
                                           </span>
                                         )}
-                                        {informational ? <span className="text-[11px] font-medium text-muted-foreground">Chưa được hỗ trợ</span> : progress && itemStatus === 'NOT_STARTED' && <span className="text-[11px] font-medium text-muted-foreground">{itemStatusLabel}</span>}
+                                        {informational ? <span className="text-[11px] font-medium text-muted-foreground">Chưa được hỗ trợ</span> : null}
                                         <Badge
                                           variant="outline"
                                           className={cn('text-xs py-0 px-2', importanceVariants[placement.importance])}
@@ -711,7 +731,7 @@ export function RoadmapGraph({
                                       data-item-link
                                       href={itemHref?.(placement.itemId) ?? `/roadmaps/${roadmap.slug}/items/${placement.itemId}`}
                                       onClick={(event) => onOpen(event, placement.itemId)}
-                                      className="min-h-11 font-bold text-base leading-snug text-foreground group-hover:text-primary transition-colors underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm line-clamp-2"
+                                      className="min-h-[2.6rem] font-bold text-[15px] leading-snug text-foreground group-hover:text-primary transition-colors underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm line-clamp-2"
                                     >
                                       {item?.title ?? itemLabels?.[placement.itemId] ?? placement.itemId}
                                     </a>
@@ -725,8 +745,8 @@ export function RoadmapGraph({
                                   </div>
 
                                   {/* Card Footer: Branch Indicator & Action Affordance */}
-                                  <div className="mt-3.5 flex items-center justify-between border-t border-border/50 pt-2.5 text-xs text-muted-foreground">
-                                    {branch ? (
+                                  <div className="mt-2.5 flex items-center justify-between border-t border-border/50 pt-2 text-xs text-muted-foreground">
+                                    {branch && roadmap.branches.length > 1 ? (
                                       <div className="flex items-center gap-1.5 font-medium">
                                         <GitBranch className="size-3 text-primary shrink-0" aria-hidden="true" />
                                         <span className="line-clamp-1">{branch.title}</span>

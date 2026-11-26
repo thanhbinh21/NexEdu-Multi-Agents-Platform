@@ -7,6 +7,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   BookOpen,
   Award,
+  ChevronDown,
   Clapperboard,
   LayoutDashboard,
   LogOut,
@@ -20,6 +21,7 @@ import {
   Headphones,
   Activity,
 } from 'lucide-react';
+import { Agent1Avatar, Agent2Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { logoutAction } from '@/app/actions/auth';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -32,12 +34,36 @@ import { useHydrated } from '@/hooks/use-hydrated';
 import { withReturnIntent } from '@/lib/return-intent';
 import { AuthSessionLockUnavailable, withAuthSessionLock } from '@/components/auth/auth-session-restore';
 
-const primaryNavItems: { label: string; href: string; icon?: typeof Sparkles }[] = [
+const primaryNavItems: { label: string; href: string }[] = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Lộ trình', href: '/roadmaps' },
   { label: 'Nội dung Creator', href: '/creator-paths' },
-  { label: 'Trợ lý AI', href: '/my-roadmaps/operator', icon: Sparkles },
 ];
+
+const aiNavItems = [
+  {
+    label: 'Trợ lý học tập',
+    description: 'Hỏi đáp kiến thức & lập My Roadmap',
+    href: '/my-roadmaps/operator',
+    kind: 'agent1' as const,
+  },
+  {
+    label: 'Nghiên cứu công nghệ',
+    description: 'Phân tích chuyên sâu, so sánh & kiến trúc',
+    href: '/research',
+    kind: 'agent2' as const,
+  },
+  {
+    label: 'Lộ trình từ CV / JD',
+    description: 'Trích xuất kỹ năng từ CV/JD tạo lộ trình',
+    href: '/my-roadmaps/intelligence',
+    kind: 'cvjd' as const,
+  },
+];
+
+function isAiRouteActive(pathname: string) {
+  return aiNavItems.some((item) => isActive(pathname, item.href));
+}
 
 function isActive(pathname: string, href: string) {
   if (href === '/') return pathname === '/';
@@ -65,6 +91,7 @@ export function SharedNavbar() {
   const { isAuthenticated, user } = useAppSelector((state) => state.auth);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const mounted = useHydrated();
 
@@ -78,24 +105,16 @@ export function SharedNavbar() {
   const isCreator = normalizedRole === 'CREATOR';
   const isLearner = normalizedRole === 'STUDENT' || normalizedRole === 'LEARNER';
   const primaryHref = normalizedRole === 'ADMIN' ? '/admin' : isCreator ? '/creator/studio' : '/dashboard';
-  const primaryLabel = normalizedRole === 'ADMIN' ? 'Admin' : isCreator ? 'Creator Studio' : 'Tổng quan học tập';
+  const primaryLabel = normalizedRole === 'ADMIN' ? 'Admin' : isCreator ? 'Creator Studio' : 'Không gian học tập';
   const PrimaryIcon = isCreator ? Clapperboard : LayoutDashboard;
 
   const accountLinks = useMemo(() => {
     const links = [
       { label: primaryLabel, href: primaryHref, icon: PrimaryIcon },
-      { label: 'Lộ trình của tôi', href: '/my-roadmaps', icon: Route },
       { label: 'Hồ sơ & cài đặt', href: '/profile', icon: Settings },
     ];
     if (isLearner) {
-      links.splice(1, 0, { label: 'Lộ trình Creator của tôi', href: '/dashboard/creator-paths', icon: BookOpen });
-      links.splice(3, 0,
-        { label: 'Chứng chỉ', href: '/dashboard/certificates', icon: Award },
-        { label: 'Lịch sử đơn hàng', href: '/dashboard/orders', icon: Wallet },
-      );
       links.push({ label: 'Đăng ký trở thành Creator', href: '/contribute', icon: Clapperboard });
-      links.push({ label: 'Tiến trình & hoạt động', href: '/dashboard/activity', icon: Activity });
-      links.push({ label: 'Yêu cầu hỗ trợ', href: '/dashboard/support', icon: Headphones });
     }
     if (normalizedRole === 'ADMIN') {
       links.push({ label: 'Quản trị hệ thống', href: '/admin/system', icon: ShieldCheck });
@@ -151,24 +170,68 @@ export function SharedNavbar() {
         </Link>
 
         <nav className="hidden items-center gap-2 text-sm font-semibold text-muted-foreground lg:flex" aria-label="Điều hướng chính">
-          {primaryNavItems.map((item) => {
-            const ItemIcon = item.icon;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
+          {primaryNavItems.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                isActive(pathname, item.href) && 'bg-primary/10 text-primary font-bold shadow-xs',
+              )}
+              aria-current={isActive(pathname, item.href) ? 'page' : undefined}
+            >
+              {item.label}
+            </Link>
+          ))}
+
+          <Popover open={aiMenuOpen} onOpenChange={setAiMenuOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-expanded={aiMenuOpen}
+                aria-haspopup="true"
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                  isActive(pathname, item.href) && 'bg-primary/10 text-primary font-bold shadow-xs',
-                  ItemIcon && !isActive(pathname, item.href) && 'text-primary/90 hover:text-primary',
+                  isAiRouteActive(pathname) ? 'bg-primary/10 text-primary font-bold shadow-xs' : 'text-primary/90',
                 )}
-                aria-current={isActive(pathname, item.href) ? 'page' : undefined}
               >
-                {ItemIcon ? <ItemIcon className="size-4 shrink-0 text-primary" aria-hidden="true" /> : null}
-                {item.label}
-              </Link>
-            );
-          })}
+                <Sparkles className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                <span>Trợ lý AI</span>
+                <ChevronDown className={cn('size-3.5 transition-transform', aiMenuOpen && 'rotate-180')} aria-hidden="true" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-80 rounded-2xl border-white/60 p-2 shadow-glass backdrop-blur-xl">
+              <div className="space-y-1">
+                {aiNavItems.map((item) => {
+                  const active = isActive(pathname, item.href);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setAiMenuOpen(false)}
+                      aria-current={active ? 'page' : undefined}
+                      className={cn(
+                        'flex items-start gap-3 rounded-xl px-2.5 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                        active ? 'bg-primary/10 text-primary' : 'text-foreground/85 hover:bg-primary/5 hover:text-primary',
+                      )}
+                    >
+                      {item.kind === 'agent1' ? (
+                        <Agent1Avatar className="mt-0.5 size-8" />
+                      ) : item.kind === 'agent2' ? (
+                        <Agent2Avatar className="mt-0.5 size-8" />
+                      ) : (
+                        <CareerRoadmapAvatar className="mt-0.5 size-8" />
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-bold leading-snug">{item.label}</span>
+                        <span className="mt-0.5 block text-[11px] font-normal leading-snug text-muted-foreground">{item.description}</span>
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </PopoverContent>
+          </Popover>
         </nav>
 
         <div className="hidden items-center gap-3 lg:flex">
@@ -268,24 +331,45 @@ export function SharedNavbar() {
       {mobileOpen ? (
         <div className="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-white/80 bg-white/95 px-4 py-5 shadow-2xl backdrop-blur-2xl lg:hidden">
           <nav id="mobile-navigation" aria-label="Điều hướng chính trên thiết bị nhỏ" className="flex flex-col gap-1">
-            {primaryNavItems.map((item) => {
-              const ItemIcon = item.icon;
-              return (
+            {primaryNavItems.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={closeMobileMenu}
+                className={cn(
+                  'inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground',
+                  isActive(pathname, item.href) && 'bg-primary/10 text-primary',
+                )}
+              >
+                {item.label}
+              </Link>
+            ))}
+            <div className="mt-1 border-t border-border/40 pt-2">
+              <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Trợ lý AI</p>
+              {aiNavItems.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
                   onClick={closeMobileMenu}
                   className={cn(
-                    'inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground',
+                    'flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold text-foreground/85',
                     isActive(pathname, item.href) && 'bg-primary/10 text-primary',
-                    ItemIcon && !isActive(pathname, item.href) && 'text-primary/90',
                   )}
                 >
-                  {ItemIcon ? <ItemIcon className="size-4 shrink-0 text-primary" aria-hidden="true" /> : null}
-                  {item.label}
+                  {item.kind === 'agent1' ? (
+                    <Agent1Avatar className="size-6" />
+                  ) : item.kind === 'agent2' ? (
+                    <Agent2Avatar className="size-6" />
+                  ) : (
+                    <CareerRoadmapAvatar className="size-6" />
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs font-bold">{item.label}</span>
+                    <span className="block truncate text-[11px] font-normal text-muted-foreground">{item.description}</span>
+                  </span>
                 </Link>
-              );
-            })}
+              ))}
+            </div>
           </nav>
           <div className="mt-4 grid gap-2">
             {showRoleAware ? (

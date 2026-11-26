@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appendSkillRoadmapDocument, prepareSkillsCreate } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.js';
+import { appendSkillRoadmapDocument, prepareCareerDraft, prepareSkillsCreate } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.js';
 import { countPublicCanonicalItems, projectAgentRoadmapDetail } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap.service.js';
 
 const item = { id: 'item.sql', title: 'SQL', aliases: [], tags: [], summary: '', content: { scope: '', inScope: [], outOfScope: [], outcomes: [] } };
@@ -10,6 +10,38 @@ const dataset: any = { id: 'catalog', items: [item], sources: [], resources: [],
 }] };
 
 describe('prepareSkillsCreate', () => {
+  it('builds an editable native career projection with flat thematic stage groups and a stable informational placeholder', async () => {
+    const skills = [{ id: 'skill.sql', label: 'SQL', priority: 'MUST' }, { id: 'skill.fixture', label: 'NexEdu Fixture Language', priority: 'NICE' }] as const;
+    const source = { version: 2 as const, sourceKinds: ['CV', 'JD'] as const };
+    const first = await prepareCareerDraft({ dataset }, 'actor', 'CV + JD — Backend Developer', [...skills], { ...source, sourceKinds: [...source.sourceKinds] });
+    expect(first.document.groups.every(({ parentId }) => !parentId)).toBe(true);
+    expect(first.document.groups.map(({ title }) => title)).toEqual(['Nền tảng & Ngôn ngữ cốt lõi', 'Kỹ năng cần bổ sung / Tự tìm hiểu']);
+    expect(first.document.careerSource).toMatchObject({ version: 2, sourceKinds: ['CV', 'JD'] });
+    expect(first.document.privateItems).toEqual([expect.objectContaining({ purpose: 'UNSUPPORTED_SKILL', title: 'NexEdu Fixture Language', description: '' })]);
+    const placeholder = first.document.placements.find(({ ref }) => ref.kind === 'PRIVATE')!;
+    const edited = await prepareCareerDraft({ dataset }, 'actor', 'Edited title', [...skills], {
+      version: 2, sourceKinds: ['CV', 'JD'], removedPlacements: ['canonical.item.sql'], placeholderNotes: { [placeholder.id]: 'Tìm hiểu thêm' },
+    });
+    expect(edited.document.placements).toEqual([expect.objectContaining({ id: placeholder.id })]);
+    expect(edited.document.groups.map(({ title }) => title)).toEqual(['Kỹ năng cần bổ sung / Tự tìm hiểu']);
+    expect(edited.notes).toEqual({ [placeholder.id]: 'Tìm hiểu thêm' });
+    expect(edited.sourceFingerprint).toBe(first.sourceFingerprint);
+    expect(edited.draftFingerprint).not.toBe(first.draftFingerprint);
+    await expect(prepareCareerDraft({ dataset }, 'actor', 'Title', [...skills], {
+      version: 2, sourceKinds: ['JD'], itemPreferences: { 'skill.fixture': ['item.sql'] },
+    })).rejects.toMatchObject({ code: 'SOURCE_CHANGED' });
+  });
+
+  it('revalidates normalized scope references and separates exact scoped coverage from missing scope', async () => {
+    const sql = { ...item, content: { ...item.content, scope: 'Query performance tuning and indexes' } };
+    const source = { dataset: { ...dataset, items: [sql] } };
+    const skills = [{ id: 'scope.sql', label: 'SQL', priority: 'MUST' as const }];
+    const draft = { version: 2 as const, sourceKinds: ['JD' as const], scopeReferences: { 'scope.sql': [{ terms: ['index', 'tune'], unmapped: false }] } };
+    const approved = await prepareCareerDraft(source, 'actor', 'SQL performance', skills, draft);
+    expect(approved.skillComposition.outcomes[0]).toMatchObject({ scopeCoverage: 'FULL', itemIds: ['item.sql'] });
+    const narrower = { dataset: { ...dataset, items: [{ ...sql, content: { ...sql.content, scope: 'Read and write SQL queries' } }] } };
+    await expect(prepareCareerDraft(narrower, 'actor', 'SQL performance', skills, draft)).rejects.toMatchObject({ code: 'SOURCE_CHANGED' });
+  });
   it('creates a deterministic complete effective projection while excluding owner metadata', async () => {
     const input = { commandId: 'f159aa8a-56e8-4493-844c-ce4736133e56', skills: [{ id: 'skill.sql', label: 'SQL', priority: 'MUST' }] as const };
     const first = await prepareSkillsCreate({ dataset }, input);

@@ -20,9 +20,9 @@ export function PersonalRoadmapWarnings({ document, warnings, items }: {
   const label = (id: string) => {
     const placement = document.placements.find(p => p.id === id);
     const ref = placement?.ref;
-    return ref?.kind === 'PRIVATE' ? document.privateItems.find(item => item.id === ref.privateItemId)?.title ?? placement?.context ?? id
+    return ref?.kind === 'PRIVATE' ? document.privateItems.find(item => item.id === ref.privateItemId)?.title ?? placement?.context ?? 'Mục học'
       : items.find(item => item.id === (ref?.kind === 'CANONICAL' ? ref.itemId : id))?.title
-        ?? document.choiceSets.find(choice => choice.id === id)?.title ?? placement?.context ?? id;
+        ?? document.choiceSets.find(choice => choice.id === id)?.title ?? placement?.context ?? 'Mục học';
   };
   return (
     <details className="group rounded-2xl border border-amber-300/80 bg-amber-50/70 p-4 shadow-2xs backdrop-blur-xs transition-all duration-200 open:bg-amber-50/90">
@@ -40,7 +40,7 @@ export function PersonalRoadmapWarnings({ document, warnings, items }: {
               <span className="mt-1 size-1.5 shrink-0 rounded-full bg-amber-600" />
               <span>
                 {warning.placementId ? <strong className="font-semibold">{label(warning.placementId)}: </strong> : ''}
-                {warningLabels[warning.reason]}
+                {warningLabels[warning.reason] ?? 'Cần kiểm tra nội dung'}
                 {warning.relatedId ? ` · ${label(warning.relatedId)}` : ''}.
               </span>
             </li>

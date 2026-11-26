@@ -35,7 +35,7 @@ interface Props {
 
 type CreateAttempt = {
   brief?: CreatorMetadataBrief;
-  providerConsent?: true;
+  providerConsent?: { accepted: true; termsVersion: string; profileVersion: string };
   commandId: string;
   expectedRevision: number;
   context: string;
@@ -79,7 +79,7 @@ export function CreatorMetadataAssistancePanel({
   blocked,
   onApplied,
 }: Props) {
-  const [capability, setCapability] = useState<{ enabled: boolean; mode: 'disabled' | 'mock' | 'gemini'; mockOnly: boolean; message: string } | null>(null);
+  const [capability, setCapability] = useState<{ enabled: boolean; mode: 'disabled' | 'mock' | 'gemini'; mockOnly: boolean; message: string; termsVersion?: string; profileVersion?: string; disclosure?: string } | null>(null);
   const [proposals, setProposals] = useState<CreatorMetadataProposalDto[]>([]);
   const [proposal, setProposal] = useState<CreatorMetadataProposalDto | null>(null);
   const [hiddenProposalId, setHiddenProposalId] = useState('');
@@ -191,7 +191,10 @@ export function CreatorMetadataAssistancePanel({
       expectedRevision: draftRevision,
       context: context.trim(),
       targets: createTargets,
-      ...(capability?.mode === 'gemini' ? { brief, providerConsent: true as const } : {}),
+      ...(capability?.mode === 'gemini' && capability.termsVersion && capability.profileVersion ? {
+        brief,
+        providerConsent: { accepted: true as const, termsVersion: capability.termsVersion, profileVersion: capability.profileVersion },
+      } : {}),
     };
     setCreateAttempt(attempt);
     void sendCreate(attempt);
@@ -295,7 +298,7 @@ export function CreatorMetadataAssistancePanel({
             </CardDescription>
           </div>
           <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900">
-            {capability?.mode === 'gemini' ? 'Gemini · Free Tier' : 'Mock development · không gọi AI provider'}
+            {capability?.mode === 'gemini' ? 'NexEdu AI · provider được ủy quyền' : 'Mock development · không gọi AI provider'}
           </span>
         </div>
       </CardHeader>
@@ -338,7 +341,7 @@ export function CreatorMetadataAssistancePanel({
               <p className="whitespace-pre-wrap break-words">{displayedProposal.context || 'Không thêm nội dung nguồn.'}</p>
             </div>
 
-            {displayedProposal.status === 'FAILED' && <div role="alert" className="text-sm text-destructive">{displayedProposal.usage.errorCode === 'PROVIDER_RATE_LIMIT' ? 'Gemini đã hết quota hoặc đang giới hạn lượt gọi.' : displayedProposal.usage.errorCode === 'GENERATION_INTERRUPTED' ? 'Lượt tạo bị gián đoạn và không được tự gọi lại.' : 'AI chưa trả về nội dung hợp lệ trong thời gian cho phép.'} Bản nháp không đổi. Đóng phần xem để chỉnh đầu vào hoặc chủ động tạo lượt mới; soạn thủ công vẫn dùng được.</div>}
+            {displayedProposal.status === 'FAILED' && <div role="alert" className="text-sm text-destructive">AI hiện tạm thời không khả dụng. Vui lòng thử lại sau. Bản nháp không đổi. Đóng phần xem để chỉnh đầu vào hoặc chủ động tạo lượt mới; soạn thủ công vẫn dùng được.</div>}
             {displayedProposal.status === 'GENERATING' && <div role="status" className="flex flex-wrap items-center gap-3 text-sm"><span>AI đang xử lý. Nếu yêu cầu bị gián đoạn, kết quả sẽ báo lỗi sau một phút; không tự gọi lại.</span><Button type="button" variant="outline" onClick={() => void refreshProposals(displayedProposal.id)}>Kiểm tra kết quả</Button></div>}
             {displayedProposal.stale && (
               <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
@@ -455,12 +458,18 @@ export function CreatorMetadataAssistancePanel({
                   placeholder="Mục tiêu khóa học, đối tượng học và nội dung bạn muốn làm rõ…"
                   aria-describedby="creator-metadata-context-help"
                 />
-                <p id="creator-metadata-context-help" className="mt-1 text-xs text-muted-foreground">Không nhập dữ liệu cá nhân, secret hoặc nội dung chưa có quyền sử dụng. {capability?.mode === 'gemini' ? 'Chỉ brief, nguồn ở đây và các giá trị trường đã chọn được gửi tới Google; không tự đọc toàn bộ khóa học. Dữ liệu Free Tier có thể được Google dùng cải thiện sản phẩm.' : 'Hiện chỉ chạy deterministic mock; context cần tối thiểu 20 ký tự.'}</p>
+                <p id="creator-metadata-context-help" className="mt-1 text-xs text-muted-foreground">Không nhập dữ liệu cá nhân, secret hoặc nội dung chưa có quyền sử dụng. {capability?.mode === 'gemini' ? 'Chỉ brief, nguồn ở đây và giá trị của trường đã chọn được gửi để tạo đề xuất; không tự đọc toàn bộ khóa học.' : 'Hiện chỉ chạy deterministic mock; context cần tối thiểu 20 ký tự.'}</p>
                 <p className="mt-1 text-right text-xs text-muted-foreground">{context.length}/8.000</p>
               </div>
+              {capability?.mode === 'gemini' && capability.disclosure && (
+                <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm" role="note">
+                  <p>{capability.disclosure}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">Điều khoản {capability.termsVersion} · cấu hình {capability.profileVersion}</p>
+                </div>
+              )}
               <label className="flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={contextConfirmed} onChange={(event) => { setContextConfirmed(event.target.checked); setCreateAttempt(null); }} disabled={!generationAllowed || Boolean(createAttempt)} />
-                <span>{capability?.mode === 'gemini' ? 'Tôi có quyền sử dụng brief, nội dung nguồn và các trường đã chọn; tôi xác nhận gửi chúng tới Gemini Free Tier.' : 'Tôi đã chọn nội dung context ở trên và xác nhận gửi nội dung đó để tạo proposal. Khi bật, development chỉ dùng mock, không gọi AI provider.'}</span>
+                <span>{capability?.mode === 'gemini' ? 'Tôi có quyền sử dụng brief, nguồn và các trường đã chọn. Tôi đã đọc thông tin trên và đồng ý gửi nội dung đó theo phiên bản điều khoản đang hiển thị.' : 'Tôi đã chọn nội dung context ở trên và xác nhận gửi nội dung đó để tạo proposal. Khi bật, development chỉ dùng mock, không gọi AI provider.'}</span>
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" onClick={handleCreate} disabled={!createAttempt && (!generationAllowed || (capability?.mode === 'gemini' ? brief.topic.trim().length < 3 || brief.audience.trim().length < 5 || brief.outcomes.trim().length < 10 : context.trim().length < 20) || context.trim().length > 8_000 || createTargets.length === 0 || !contextConfirmed)}>

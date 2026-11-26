@@ -47,16 +47,16 @@ export const visibleCompanionTurnStatus = (turn: CompanionTurnView) => turn.stat
 
 export const companionTurnReasons: Record<string, string> = {
   UNKNOWN_OUTCOME: 'Chưa xác định được kết quả từ AI. Hệ thống không tự gửi lại lượt này.',
-  QUOTA_EXCEEDED: 'AI tạm thời chưa khả dụng. Bạn có thể quay lại sau hoặc tiếp tục học qua các nguồn NexEdu.',
+  QUOTA_EXCEEDED: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.',
   PROVIDER_TIMEOUT: 'AI chưa trả lời trong thời gian cho phép. Hãy kiểm tra trạng thái trước khi gửi câu hỏi mới.',
   PROVIDER_TIMEOUT_UNKNOWN: 'Chưa xác định được kết quả của lượt hỏi này. Hệ thống không tự gửi lại; hãy kiểm tra trạng thái trước khi tiếp tục.',
-  PROVIDER_QUOTA_EXCEEDED: 'AI tạm thời chưa khả dụng. Bạn có thể quay lại sau hoặc tiếp tục học qua các nguồn NexEdu.',
-  BUSY: 'Hệ thống đang xử lý một yêu cầu khác. Hãy chờ lượt hiện tại hoàn tất rồi gửi lại.',
-  UNAVAILABLE: 'AI tạm thời không khả dụng. Bạn có thể thử lại sau hoặc mở nguồn học NexEdu.',
+  PROVIDER_QUOTA_EXCEEDED: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.',
+  BUSY: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.',
+  UNAVAILABLE: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.',
   PROVIDER_RESPONSE_INVALID: 'Câu trả lời chưa thể hiển thị đầy đủ. Hãy thử lại sau hoặc mở nguồn học NexEdu.',
   CONSENT_STALE: 'Điều khoản đã thay đổi. Hãy đồng ý lại trước khi tiếp tục.',
   SOURCE_UNAVAILABLE: 'Nguồn NexEdu đang tạm thời không khả dụng.',
-  LOCAL_QUOTA_DENIED: 'AI tạm thời chưa khả dụng. Bạn có thể quay lại sau hoặc tiếp tục học qua các nguồn NexEdu.',
+  LOCAL_QUOTA_DENIED: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.',
   INPUT_TOO_LARGE: 'Câu hỏi và ngữ cảnh vượt giới hạn xử lý. Hãy rút gọn hoặc bắt đầu hội thoại mới.',
   PROVIDER_DISABLED: 'Trợ lý AI hiện chưa thể xử lý yêu cầu. Bạn vẫn có thể mở nguồn học NexEdu.',
 };

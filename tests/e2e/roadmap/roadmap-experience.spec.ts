@@ -41,27 +41,36 @@ test('R2 guest graph, drawer and browser history preserve exploration', async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+async function requestGetWithRetry(request: Page['request'], url: string) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const response = await request.get(url);
+    if (response.status() !== 429) return response;
+    const retryAfter = Number(response.headers()['retry-after'] ?? '10');
+    await new Promise(resolve => setTimeout(resolve, Math.max(retryAfter, 5) * 1000));
+  }
+  return request.get(url);
+}
+
 test('R2 all offered routes and alternatives resolve every public Item', async ({ page, request }) => {
-  test.setTimeout(300000);
-  const catalog = (await (await request.get('http://localhost:8000/course/api/public/roadmaps')).json()).data.dataset;
+  test.setTimeout(600000);
+  const catalog = (await (await requestGetWithRetry(request, 'http://localhost:8000/course/api/public/roadmaps')).json()).data.dataset;
   const verifiedItems = new Set<string>();
   for (const { slug } of catalog.roadmaps) {
-    // Keep the whole-catalog crawl within Kong's normal 100 requests/minute;
-    // each page also requests its catalog/detail through the gateway.
-    await new Promise(resolve => setTimeout(resolve, 3_000));
-    const response = await request.get(`http://localhost:8000/course/api/public/roadmaps/${slug}`);
+    // Keep the whole-catalog crawl within Kong's normal 100 requests/minute (~55 req/min).
+    await new Promise(resolve => setTimeout(resolve, 2_000));
+    const response = await requestGetWithRetry(request, `http://localhost:8000/course/api/public/roadmaps/${slug}`);
     expect(response.ok()).toBe(true);
     const { data } = await response.json();
     await page.goto(`/roadmaps/${slug}`);
     await expect(page.getByRole('heading', { name: data.roadmap.title, exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sơ đồ', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sơ đồ lộ trình (Graph)', exact: true })).toBeVisible();
     await expect(page.locator('svg [data-relation-id]')).toHaveCount(data.roadmap.relations.length);
     for (const placement of data.roadmap.placements) {
       await expect(page.locator(`[data-placement-id="${placement.id}"] a[data-item-link]`)).toHaveAttribute('href', `/roadmaps/${slug}/items/${placement.itemId}`);
       if (verifiedItems.has(placement.itemId)) continue;
       verifiedItems.add(placement.itemId);
-      await new Promise(resolve => setTimeout(resolve, 900));
-      const item = await request.get(`http://localhost:8000/course/api/public/roadmap-items/${placement.itemId}`);
+      await new Promise(resolve => setTimeout(resolve, 750));
+      const item = await requestGetWithRetry(request, `http://localhost:8000/course/api/public/roadmap-items/${placement.itemId}`);
       expect(item.ok()).toBe(true);
       expect((await item.json()).data.item.id).toBe(placement.itemId);
     }
@@ -78,32 +87,32 @@ test('R2 drawer retains recovery and ignores obsolete Item responses', async ({ 
   await expect(dialog.getByRole('heading', { name: 'Chưa tải được Item' })).toBeVisible();
   await page.unroute('**/roadmaps/backend**');
   await dialog.getByRole('button', { name: 'Thử tải lại Item' }).click();
-  await expect(dialog.getByRole('heading', { name: 'Nội dung cốt lõi', exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Chủ đề tiếp', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Kiến thức cốt lõi', exact: true })).toBeVisible();
+  await dialog.getByRole('navigation', { name: 'Chuyển chủ đề', exact: true }).getByRole('button').last().click();
   await expect(dialog.getByRole('heading', { name: 'Danh tính phiên và quyền trên API', exact: true })).toBeVisible();
-  await expect(dialog.getByRole('heading', { name: 'Nội dung cốt lõi', exact: true })).toBeVisible();
-  await dialog.getByRole('link', { name: 'Mở trang đầy đủ', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Kiến thức cốt lõi', exact: true })).toBeVisible();
+  await dialog.getByRole('link', { name: 'Mở trong trang toàn màn hình', exact: true }).click();
   await expect(page).toHaveURL(/view=sections/);
   await page.getByRole('link', { name: 'Quay lại roadmap', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Theo phần', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Danh sách theo phần', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('R2 discovery is public, deterministic and preserves query filters', async ({ page }) => {
   await page.goto('/roadmaps');
-  await expect(page.getByRole('heading', { name: 'Role-based', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Skill-based', exact: true })).toBeVisible();
-  await page.getByLabel('Bạn muốn học gì?', { exact: true }).fill('http');
+  await expect(page.getByRole('heading', { name: 'Lộ trình nghề nghiệp (Role-based)', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Lộ trình kỹ năng chuyên sâu (Skill-based)', exact: true })).toBeVisible();
+  await page.getByLabel('Bạn muốn tìm lộ trình nghề nghiệp hay công nghệ nào?', { exact: true }).fill('http');
   await page.getByRole('button', { name: 'Tìm kiếm', exact: true }).click();
   await expect(page).toHaveURL(/q=http/);
-  await expect(page.getByRole('heading', { name: 'Chủ đề kiến thức', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Skill-based · Kỹ năng', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Chủ đề kiến thức khớp trực tiếp', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: /^Kỹ năng \(Skill-based\)/ }).click();
   await expect(page).toHaveURL(/q=http.*kind=SKILL_BASED/);
-  await expect(page.getByLabel('Bạn muốn học gì?', { exact: true })).toHaveValue('http');
-  await page.getByLabel('Bạn muốn học gì?', { exact: true }).fill('development-no-match-999');
+  await expect(page.getByLabel('Bạn muốn tìm lộ trình nghề nghiệp hay công nghệ nào?', { exact: true })).toHaveValue('http');
+  await page.getByLabel('Bạn muốn tìm lộ trình nghề nghiệp hay công nghệ nào?', { exact: true }).fill('development-no-match-999');
   await page.getByRole('button', { name: 'Tìm kiếm', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chưa có nội dung phù hợp' })).toBeVisible();
-  await page.getByRole('link', { name: 'Xóa bộ lọc', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Role-based', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Không tìm thấy lộ trình phù hợp', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Xóa bộ lọc & xem tất cả', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Lộ trình nghề nghiệp (Role-based)', exact: true })).toBeVisible();
 });
 
 
@@ -125,10 +134,10 @@ test('R2 slow Item response cannot replace the newly selected subject', async ({
   const dialog = page.getByRole('dialog');
   try {
     await expect.poll(() => waiting).toBe(true);
-    await dialog.getByRole('button', { name: 'Chủ đề tiếp', exact: true }).click();
+    await dialog.getByRole('navigation', { name: 'Chuyển chủ đề', exact: true }).getByRole('button').last().click();
     await expect(dialog.getByRole('heading', { name: 'Danh tính phiên và quyền trên API', exact: true })).toBeVisible();
     release();
-    await expect(dialog.getByRole('heading', { name: 'Nội dung cốt lõi', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Kiến thức cốt lõi', exact: true })).toBeVisible();
     await expect(dialog.getByRole('heading', { name: 'HTTP và API', exact: true })).toHaveCount(0);
     await expect(dialog).toContainText('authentication');
   } finally { release(); }
@@ -139,23 +148,30 @@ test('R2 changed reading journeys meet serious/critical accessibility checks @a1
   test.setTimeout(90000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/roadmaps');
-  await expect(page.getByRole('heading', { name: 'Skill-based', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Lộ trình kỹ năng chuyên sâu (Skill-based)', exact: true })).toBeVisible();
   expect((await new AxeBuilder({ page }).include('main').analyze()).violations.filter(v => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
   await page.goto('/roadmaps/java?view=sections');
   await expect(page.getByRole('link', { name: 'Nền tảng Java', exact: true }).first()).toBeVisible();
   expect((await new AxeBuilder({ page }).include('main').analyze()).violations.filter(v => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
   await page.getByRole('link', { name: 'Nền tảng Java', exact: true }).first().click();
-  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Tài nguyên miễn phí tuyển chọn', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Tài liệu đọc thêm', exact: true })).toBeVisible();
   expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations.filter(v => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole('button', { name: 'Sơ đồ', exact: true }).click();
+  await page.getByRole('button', { name: 'Sơ đồ lộ trình (Graph)', exact: true }).click();
   expect((await new AxeBuilder({ page }).include('main').analyze()).violations.filter(v => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
 });
 
 
 test('R2 account choice made during loading remains explicitly saveable', async ({ page }) => {
   test.setTimeout(180000);
+  const catalogResponse = await requestGetWithRetry(page.request, 'http://localhost:8000/course/api/public/roadmaps');
+  expect(catalogResponse.status()).toBe(200);
+  const roadmaps = (await catalogResponse.json()).data.dataset.roadmaps as Array<{
+    id: string; slug: string; choiceSets: Array<{ id: string; candidates: Array<{ id: string }> }>;
+  }>;
+  const multiChoice = roadmaps.find(roadmap => roadmap.choiceSets.some(choiceSet => choiceSet.candidates.length >= 2));
+  test.skip(!multiChoice, 'Requires a public canonical roadmap with >= 2 published choice candidates in catalog.');
   await page.goto('/login?returnTo=%2Froadmaps%2Fjava');
   await page.getByLabel('Email', { exact: true }).fill(process.env.E2E_STUDENT_FREE_EMAIL!);
   await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
@@ -202,11 +218,11 @@ test('R2 account choice made during loading remains explicitly saveable', async 
 
 test('Home landing page and authentication recovery flows render correctly', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Định hướng sự nghiệp với lộ trình chuẩn hóa');
-  await expect(page.getByRole('heading', { name: 'Hành trình 4 bước chinh phục mục tiêu công nghệ' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng mục tiêu' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Học kinh nghiệm thực tế từ các chuyên gia' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Học tập thực chất, không ngộ nhận' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Làm chủ sự nghiệp công nghệ qua lộ trình chuẩn hóa');
+  await expect(page.getByRole('heading', { name: 'Hành trình chuẩn hóa giúp bạn tự chủ năng lực công nghệ' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng chuyên sâu' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Học kinh nghiệm thực chiến cùng các chuyên gia' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Học tập thực chất, tôn trọng người học' })).toBeVisible();
 
   // Mobile viewport responsiveness check
   await page.setViewportSize({ width: 390, height: 844 });
@@ -247,7 +263,7 @@ async function readPlan(page: Page, id: string): Promise<PersonalRoadmapView> {
 
 test('public discovery clears only the query, hides draft branches, and numbers placements consistently', async ({ page }) => {
   test.setTimeout(90_000);
-  const publicResponse = await page.request.get(`${gateway}/course/api/public/roadmaps`);
+  const publicResponse = await requestGetWithRetry(page.request, `${gateway}/course/api/public/roadmaps`);
   expect(publicResponse.status()).toBe(200);
   const dataset = (await publicResponse.json()).data.dataset as RoadmapDataset;
   expect(dataset.roadmaps.length).toBeGreaterThan(0);
@@ -258,6 +274,10 @@ test('public discovery clears only the query, hides draft branches, and numbers 
   await page.getByRole('link', { name: 'Xóa từ khóa tìm kiếm' }).click();
   await page.waitForURL(url => url.pathname === '/roadmaps' && url.searchParams.get('domain') === 'backend' && !url.searchParams.has('q'));
   await expect(page.getByRole('textbox', { name: /Bạn muốn tìm lộ trình nghề nghiệp/ })).toHaveValue('');
+  if ((await page.locator('a[href="/roadmaps/redis"]').count()) === 0) {
+    const viewAll = page.getByRole('link', { name: /Xem tất cả/ });
+    if ((await viewAll.count()) > 0) await viewAll.first().click();
+  }
   await expect(page.locator('a[href="/roadmaps/redis"]').first()).toBeVisible();
 
   await page.goto('/roadmaps/frontend');
@@ -334,7 +354,7 @@ test.describe('owner-scoped learner workspace journey', () => {
   test.afterEach(async () => {
     if (!actorId || !ownedActors.has(actorId)) return;
     const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href);
-    const targets = await resolveAndVerifyDevelopmentTargets(['learning', 'auth']);
+    const targets = await resolveAndVerifyDevelopmentTargets(['learning', 'auth'], { includeGenericOverrides: false });
     for (const service of ['learning', 'auth']) {
       const target = targets.find((entry: { service: string }) => entry.service === service);
       if (!target) throw new Error(`Missing verified ${service} development database target.`);
@@ -383,6 +403,7 @@ test.describe('owner-scoped learner workspace journey', () => {
     await page.keyboard.press('Escape');
     const saving = page.waitForResponse(response => response.url().endsWith(`/api/my-roadmaps/${planId}`) && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Lưu thay đổi lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
     expect((await saving).status()).toBe(200);
     const saved = await readPlan(page, planId);
     expect(saved.title).toBe(title);
@@ -404,10 +425,12 @@ test.describe('owner-scoped learner workspace journey', () => {
     const renamed = page.getByRole('article', { name: newTitle });
     await expect(renamed).toBeVisible();
     await renamed.getByRole('button', { name: 'Lưu trữ', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Lưu trữ lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu trữ' }).click();
     await page.getByRole('button', { name: 'Đã lưu trữ' }).click();
     const archived = page.getByRole('article', { name: newTitle });
     await expect(archived).toBeVisible();
     await archived.getByRole('button', { name: 'Khôi phục', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Khôi phục lộ trình?' }).getByRole('button', { name: 'Xác nhận khôi phục' }).click();
     await page.getByRole('button', { name: 'Đã chọn theo học' }).click();
     await expect(page.getByRole('article', { name: newTitle })).toBeVisible();
     expect((await readPlan(page, planId)).status).toBe('ACTIVE');
@@ -452,7 +475,7 @@ test.describe('owner-scoped learner workspace journey', () => {
       })),
     ];
     const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href);
-    const learningTarget = (await resolveAndVerifyDevelopmentTargets(['learning'])).find((entry: { service: string }) => entry.service === 'learning');
+    const learningTarget = (await resolveAndVerifyDevelopmentTargets(['learning'], { includeGenericOverrides: false })).find((entry: { service: string }) => entry.service === 'learning');
     if (!learningTarget) throw new Error('Missing verified Learning development database target.');
     const db = new pg.Client({ connectionString: learningTarget.connectionString, connectionTimeoutMillis: 15_000 });
     await db.connect();
@@ -492,14 +515,16 @@ test.describe('owner-scoped learner workspace journey', () => {
     await titleField.fill(graphqlRoadmap!.title);
     const conflictResponse = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST' && response.status() === 409);
     await page.getByRole('button', { name: /Theo dõi roadmap này|Tạo thêm một bản cá nhân/ }).click();
+    await page.getByRole('dialog', { name: 'Thêm vào Lộ trình của tôi?' }).getByRole('button', { name: 'Xác nhận theo dõi' }).click();
     const conflict = await conflictResponse;
     const conflictBody = await conflict.json();
     expect(conflictBody.data).toEqual({ suggestedTitle: `${graphqlRoadmap!.title} (1)` });
-    await expect(page.getByRole('alert').filter({ hasText: 'TITLE_CONFLICT' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Tên My Roadmap đã được dùng' })).toBeVisible();
     await page.getByRole('button', { name: `Dùng tên gợi ý: ${graphqlRoadmap!.title} (1)`, exact: true }).click();
     await expect(titleField).toHaveValue(`${graphqlRoadmap!.title} (1)`);
     const successfulCreate = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST' && response.status() === 201);
     await page.getByRole('button', { name: /Theo dõi roadmap này|Tạo thêm một bản cá nhân/ }).click();
+    await page.getByRole('dialog', { name: 'Thêm vào Lộ trình của tôi?' }).getByRole('button', { name: 'Xác nhận theo dõi' }).click();
     expect((await successfulCreate).status()).toBe(201);
     await page.waitForURL(url => /^\/my-roadmaps\/[0-9a-f-]{36}$/.test(url.pathname), { waitUntil: 'domcontentloaded' });
     const finalPlan = await readPlan(page, page.url().split('/').at(-1)!);
@@ -508,10 +533,9 @@ test.describe('owner-scoped learner workspace journey', () => {
   });
 });
 
-test('career review keeps select-all controls and adds manual skills only from the catalog', async ({ page }) => {
+test('career review keeps select-all controls and preserves an explicit Catalog selection', async ({ page }) => {
   test.setTimeout(90_000);
   await login(page, 'student', '/my-roadmaps/intelligence');
-  await page.getByTestId('career-source-tab-JD').click();
   const jdText = 'Required: Docker and Kubernetes. Nice to have: SQL.';
   await page.getByTestId('career-source-jd').fill(jdText);
   await page.locator('input[type="checkbox"][aria-label]').check();
@@ -546,9 +570,29 @@ test('career review keeps select-all controls and adds manual skills only from t
   await expect(graphQlResult).toBeVisible();
   await graphQlResult.click();
   await page.locator('section[aria-labelledby="career-catalog-title"] button').filter({ hasText: /Th.m v.o danh s.ch/ }).click();
-  await expect(page.getByText('GraphQL', { exact: true })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Bỏ chọn GraphQL', exact: true })).toBeChecked();
+
+  const reviewSearch = page.getByLabel('Tìm trong kỹ năng đã nhận diện');
+  await reviewSearch.fill('Docker');
+  await expect(page.getByTestId('career-skill-row')).toHaveCount(1);
+  await page.getByTestId('career-select-all').click();
+  await reviewSearch.clear();
+  await expect(page.getByRole('checkbox', { name: 'Chọn SQL', exact: true })).not.toBeChecked();
+
+  await page.getByRole('button', { name: 'Thêm kỹ năng', exact: true }).click();
+  await page.getByLabel('Tên kỹ năng mới').fill('NexEdu Review Fixture');
+  await page.getByRole('button', { name: 'Xác nhận', exact: true }).click();
+  await page.getByRole('button', { name: 'Sửa NexEdu Review Fixture', exact: true }).click();
+  await page.getByLabel('Sửa tên hoặc hợp nhất kỹ năng').fill('Docker');
+  await page.getByRole('button', { name: 'Xác nhận', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Bỏ chọn Docker', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Sửa NexEdu Review Fixture', exact: true })).toHaveCount(0);
 
   await page.getByTestId('career-select-all').click();
+  await page.getByRole('combobox', { name: 'Mục đích cho SQL', exact: true }).click();
+  await page.getByRole('option', { name: 'Ôn tập', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Ưu tiên học SQL', exact: true }).click();
+  await page.getByRole('option', { name: 'Ưu tiên cao', exact: true }).click();
   const previewWait = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps/preview') && response.request().method() === 'POST');
   await page.getByTestId('career-match').click();
   const previewResponse = await previewWait;
@@ -558,7 +602,9 @@ test('career review keeps select-all controls and adds manual skills only from t
   expect(previewRequest.skills).toEqual(expect.arrayContaining([
     expect.objectContaining({ label: 'GraphQL', catalogRef: { kind: 'ROADMAP', id: 'roadmap.graphql' } }),
   ]));
-  expect(previewRequest.skills.some((skill: { label: string }) => skill.label.toLowerCase() === 'sql')).toBe(true);
+  const reviewedSql = previewRequest.skills.find((skill: { label: string }) => skill.label.toLowerCase() === 'sql');
+  expect(reviewedSql).toMatchObject({ label: 'SQL', priority: 'MUST' });
+  expect(previewRequest.careerDraft.reviewSkillIds).toContain(reviewedSql.id);
 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

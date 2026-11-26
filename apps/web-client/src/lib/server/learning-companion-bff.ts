@@ -113,6 +113,54 @@ export async function companionResearchCancel(request: NextRequest, conversation
   return proxy(request, `${prefix}/conversations/${conversationId}/research/${researchTaskId}/cancel`, 'POST', parsed.data);
 }
 
+export async function standaloneResearchList(request: NextRequest) {
+  const cursor = request.nextUrl.searchParams.get('cursor');
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return proxy(request, `${prefix}/research/tasks${query}`, 'GET');
+}
+
+export async function standaloneResearchStart(request: NextRequest) {
+  const parsed = await parseOperatorBody(request, startResearchInputV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/research/tasks`, 'POST', parsed.data);
+}
+
+export async function standaloneResearchDetail(request: NextRequest, researchTaskId: string) {
+  if (!uuid.safeParse(researchTaskId).success) return invalid();
+  return proxy(request, `${prefix}/research/tasks/${researchTaskId}`, 'GET');
+}
+
+export async function standaloneResearchCancel(request: NextRequest, researchTaskId: string) {
+  if (!uuid.safeParse(researchTaskId).success) return invalid();
+  const parsed = await parseOperatorBody(request, researchCancelInputV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/research/tasks/${researchTaskId}/cancel`, 'POST', parsed.data);
+}
+
+export async function standaloneResearchReportPdf(request: NextRequest, researchTaskId: string) {
+  if (!uuid.safeParse(researchTaskId).success) return invalid();
+  const response = await fetchAuthenticatedResearchReportPdf(
+    null,
+    researchTaskId,
+    request.signal,
+    request.headers.get('x-expected-user-id') ?? undefined,
+  );
+  const responseHeaders = new Headers({
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    Vary: 'Cookie, Origin',
+  });
+  const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+  if (contentType && ['application/pdf', 'application/json'].includes(contentType)) {
+    responseHeaders.set('Content-Type', contentType);
+  }
+  const disposition = response.headers.get('content-disposition');
+  if (disposition && contentType === 'application/pdf') {
+    responseHeaders.set('Content-Disposition', disposition);
+  }
+  return new Response(response.body, { status: response.status, headers: responseHeaders });
+}
+
 export async function companionResearchReportPdf(request: NextRequest, conversationId: string, researchTaskId: string) {
   if (!uuid.safeParse(conversationId).success || !uuid.safeParse(researchTaskId).success) return invalid();
   const response = await fetchAuthenticatedResearchReportPdf(

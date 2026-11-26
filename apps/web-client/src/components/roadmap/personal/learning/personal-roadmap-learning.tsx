@@ -50,7 +50,7 @@ function PersonalLearningPage({ planId, dataset, actorId }: { planId: string; da
     const result = await personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(planId)}`, undefined, actorId);
     if (!active.current || request !== sequence.current) return false;
     if (result.success && result.data) { setView(result.data); loadDraft(result.data); setError(''); setMustRefresh(false); }
-    else setError(result.message);
+    else setError('Hãy kiểm tra quyền truy cập hoặc thử tải lại.');
     setLoading(false);
     return !!result.success && !!result.data;
   }, [actorId, loadDraft, planId]);
@@ -87,7 +87,7 @@ function PersonalLearningPage({ planId, dataset, actorId }: { planId: string; da
       setMustRefresh(true);
       const refreshed = await refresh();
       if (!active.current) return;
-      setMessage(result.success ? refreshed ? 'Đã lưu tuyến học.' : 'Đã lưu nhưng chưa tải được trạng thái mới. Thử tải lại trước khi đổi tuyến.' : result.message);
+      setMessage(result.success ? refreshed ? 'Đã lưu tuyến học.' : 'Đã lưu nhưng chưa tải được trạng thái mới. Thử tải lại trước khi đổi tuyến.' : 'Chưa lưu được tuyến học. Hãy kiểm tra rồi thử lại.');
     } else setMessage('Chưa xác nhận kết quả. Thử lại cùng yêu cầu trước khi đổi tuyến khác.');
     setBusy(false);
   }
@@ -101,8 +101,9 @@ function PersonalLearningPage({ planId, dataset, actorId }: { planId: string; da
     const result = await personalApi<PersonalRoadmapCommandAck>(command.path, { method: command.method, body: JSON.stringify(command.body) }, actorId);
     if (!active.current) return;
     if (result.success && result.data) { draft.acknowledge(command.commandId, result.data.revision); await refresh(); }
-    else if (result.code >= 400 && result.code < 500) { draft.reject(command.commandId, result.message); await refresh(); }
-    setMessage(result.message); setBusy(false);
+    else if (result.code >= 400 && result.code < 500) { draft.reject(command.commandId, 'Chưa lưu được lộ trình. Bản nháp vẫn được giữ để bạn kiểm tra.'); await refresh(); }
+    setMessage(result.success && result.data ? 'Đã xác nhận lưu lộ trình.' : 'Chưa xác nhận được lần lưu. Hãy kiểm tra lộ trình rồi thử lại.');
+    setBusy(false);
   }
   if (!hydrated || authLoading || loading && actorId) return <PublicPageShell mainClassName="py-6"><PublicState variant="loading" title="Đang mở lộ trình học" /></PublicPageShell>;
   if (!actorId) return <PublicPageShell mainClassName="py-6"><PublicState title="Đăng nhập để tiếp tục" action={<Button asChild><Link href={`/login?returnTo=${encodeURIComponent(`/my-roadmaps/${planId}`)}`}>Đăng nhập</Link></Button>} /></PublicPageShell>;

@@ -10,7 +10,7 @@ import {
   type ResearchResultV1,
 } from '@lms/types';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
-import { OpenRouterProviderAdapter } from '../../src/infrastructure/llm/openrouter-provider.js';
+import { GroqProviderAdapter } from '../../src/infrastructure/llm/groq-provider.js';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import { isResearchBackupEnabled, type ProviderProfile } from '../../src/agent-core/policies/ai-policy.js';
 import {
@@ -65,16 +65,16 @@ function makeProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile 
   };
 }
 
-function makeOpenRouterProfile(): ProviderProfile {
+function makeGroqProfile(): ProviderProfile {
   return makeProfile({
-    provider: 'openrouter',
-    endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-    endpointTag: 'google-ai-studio',
-    accountAlias: 'dev-free-backup',
-    model: 'google/gemini-2.0-flash-exp:free',
+    provider: 'groq',
+    endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+
+    accountAlias: 'dev-groq-backup',
+    model: 'openai/gpt-oss-120b',
     projectId: null,
     apiKey: 'fake-or-key',
-    profileVersion: 'research-openrouter-free-backup-v1',
+    profileVersion: 'research-groq-free-backup-v1',
   });
 }
 
@@ -137,7 +137,7 @@ function makeLease(taskId: string, overrides: Partial<ResearchLease> = {}): Rese
 }
 
 describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backup (T2.1–T2.3)', () => {
-  describe('T2.1: CP0 graph hardening + ProviderRegistry v2/next-action + OpenRouter extract', () => {
+  describe('T2.1: CP0 graph hardening + ProviderRegistry v2/next-action + Groq extract', () => {
     it('re-checks runtime fence before each tool in act loop, propagates UNAVAILABLE catalogStatus, and preserves VALIDATE resume with 0 remaining calls', async () => {
       const graphSvc = new ResearchGraphService();
       const ev = makeEvidence();
@@ -410,11 +410,11 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect(out.terminalStatus).toBe('COMPLETED');
     });
 
-    it('supports research.plan.v2 and research.next-action.v1 in ProviderRegistry and OpenRouterProviderAdapter', () => {
+    it('supports research.plan.v2 and research.next-action.v1 in ProviderRegistry and GroqProviderAdapter', () => {
       const registry = new AiProviderRegistry();
-      const orAdapter = new OpenRouterProviderAdapter(registry);
+      const groqAdapter = new GroqProviderAdapter(registry);
       const profile = makeProfile();
-      const orProfile = makeOpenRouterProfile();
+      const groqProfile = makeGroqProfile();
       const consent = { termsVersion: 'research-free-20261122-v1', profileVersion: 'research-gemini-free-v1', accepted: true };
 
       const planReq = {
@@ -458,28 +458,28 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect((extractedPlan.result as { plan: { version: number }; providerCalls: number }).plan.version).toBe(2);
       expect((extractedPlan.result as { providerCalls: number }).providerCalls).toBe(2);
 
-      // OpenRouterAdapter.prepare must emit lowercase OpenAI/OpenRouter-compliant JSON schema (no Gemini uppercase OBJECT/STRING)
-      const orPreparedPlan = orAdapter.prepare(
+      // Groq requests use a lowercase JSON schema rather than Gemini's uppercase schema types.
+      const groqPreparedPlan = groqAdapter.prepare(
         {
           ...planReq,
-          consent: { termsVersion: 'or-terms', profileVersion: 'or-prof', accepted: true },
+          consent: { termsVersion: 'groq-terms', profileVersion: 'or-prof', accepted: true },
         } as never,
-        orProfile,
+        groqProfile,
       );
-      const orGenBody = JSON.parse(orPreparedPlan.generationBody) as {
+      const groqGenBody = JSON.parse(groqPreparedPlan.generationBody) as {
         response_format?: { json_schema?: { strict?: boolean; schema?: Record<string, unknown> } };
       };
-      expect(orGenBody.response_format?.json_schema?.schema?.type).toBe('object');
-      expect(orGenBody.response_format?.json_schema?.schema?.additionalProperties).toBe(false);
+      expect(groqGenBody.response_format?.json_schema?.schema?.type).toBe('object');
+      expect(groqGenBody.response_format?.json_schema?.schema?.additionalProperties).toBe(false);
 
-      const orExtractedPlan = orAdapter.extract(planReq as never, orProfile, preparedPlan, {
+      const groqExtractedPlan = groqAdapter.extract(planReq as never, groqProfile, groqPreparedPlan, {
         id: 'gen-1',
-        model: orProfile.model,
+        model: groqProfile.model,
         usage: { prompt_tokens: 150, completion_tokens: 90, cost: '0' },
         choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(validPlanPayload) } }],
       });
-      expect((orExtractedPlan.result as { plan: { version: number }; providerCalls: number }).plan.version).toBe(2);
-      expect((orExtractedPlan.result as { providerCalls: number }).providerCalls).toBe(1);
+      expect((groqExtractedPlan.result as { plan: { version: number }; providerCalls: number }).plan.version).toBe(2);
+      expect((groqExtractedPlan.result as { providerCalls: number }).providerCalls).toBe(1);
 
       const decideReq = {
         ...planReq,
@@ -521,7 +521,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
 
     it('normalizes flat-schema discriminated action/decide/catalog-url noise without weakening security checks', () => {
       const registry = new AiProviderRegistry();
-      const orAdapter = new OpenRouterProviderAdapter(registry);
+      const groqAdapter = new GroqProviderAdapter(registry);
       const profile = {
         capability: 'research-text' as const, enabled: true, configured: true, provider: 'gemini' as const,
         model: 'gemini-3.5-flash-lite', projectId: 'project-a', apiKey: 'test-key',
@@ -532,10 +532,10 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
           actorDailyUsdMicros: 0n, projectDailyUsdMicros: 0n, globalDailyUsdMicros: 0n },
         disclosure: 'd',
       };
-      const orProfile = {
-        ...profile, provider: 'openrouter' as const, model: 'inclusionai/ling-3.2-flash:free',
-        endpoint: 'https://openrouter.ai/api/v1/chat/completions', endpointTag: 'antdigital/fp8',
-        accountAlias: 'nexedu-dev-openrouter', maxOutputTokens: 3_000,
+      const groqProfile = {
+        ...profile, provider: 'groq' as const, model: 'openai/gpt-oss-120b',
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        accountAlias: 'nexedu-dev-groq', maxOutputTokens: 3_000,
       };
       const consent = { termsVersion: 't1', profileVersion: 'p1', accepted: true as const };
 
@@ -567,7 +567,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         ['kind', 'candidateIds', 'questionIds'],
         ['kind', 'query', 'questionIds'],
       ]);
-      const orPlanPrepared = orAdapter.prepare(planReq as never, orProfile);
+      const orPlanPrepared = groqAdapter.prepare(planReq as never, groqProfile);
       const orPlanSchema = JSON.parse(orPlanPrepared.generationBody).response_format.json_schema.schema;
       expect(orPlanSchema.properties.initialActions.items.anyOf).toHaveLength(3);
       expect(orPlanSchema.properties.initialActions.items.anyOf.every((variant: any) => variant.additionalProperties === false)).toBe(true);
@@ -594,8 +594,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         { kind: 'SEARCH_INDEX', query: 'postgresql 16 exclude constraint', publisherFamilies: ['postgresql-docs', 'owasp-cheatsheets'], questionIds: ['q1'] },
         { kind: 'READ_CATALOG', query: 'NexEdu public backend skills', questionIds: ['q2'] },
       ]);
-      const orPlan = orAdapter.extract(planReq as never, orProfile, prepPlan, {
-        id: 'gen-plan', model: orProfile.model, usage: { prompt_tokens: 100, completion_tokens: 80, cost: '0' },
+      const orPlan = groqAdapter.extract(planReq as never, groqProfile, prepPlan, {
+        id: 'gen-plan', model: groqProfile.model, usage: { prompt_tokens: 100, completion_tokens: 80, cost: '0' },
         choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(noisyPlan) } }],
       });
       expect((orPlan.result as any).plan.initialActions).toHaveLength(2);
@@ -699,8 +699,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 120 },
       });
       expect((gemSynth.result as any).result.sources[0].url).toBeUndefined();
-      const orSynth = orAdapter.extract(synthReq as never, orProfile, prepSynth, {
-        id: 'gen-catalog', model: orProfile.model, usage: { prompt_tokens: 150, completion_tokens: 120, cost: '0' },
+      const orSynth = groqAdapter.extract(synthReq as never, groqProfile, prepSynth, {
+        id: 'gen-catalog', model: groqProfile.model, usage: { prompt_tokens: 150, completion_tokens: 120, cost: '0' },
         choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(baseResult) } }],
       });
       expect((orSynth.result as any).result.sources[0].url).toBeUndefined();
@@ -988,7 +988,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock)),
       };
 
-      const openRouterSpy = vi.fn();
+      const groqSpy = vi.fn();
       const capabilityMock = {
         submitCapability: vi.fn(async () => ({ status: 'FAILED', reason: 'UNAVAILABLE' })),
         getUsageProjection: vi.fn(async () => ({
@@ -1001,7 +1001,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
             providerStatus: 503,
           },
         })),
-        submitOpenRouterCapability: openRouterSpy,
+        submitBackupCapability: groqSpy,
       };
 
       const runner = new ResearchRunnerService(prismaMock as never, capabilityMock as never, undefined, new ResearchGraphService());
@@ -1018,7 +1018,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         collectCatalog: async () => [],
       });
 
-      expect(openRouterSpy).not.toHaveBeenCalled();
+      expect(groqSpy).not.toHaveBeenCalled();
     });
 
     it('performs one-shot activeInferenceEpoch 1 -> 2 switch when explicitly enabled and blocks 2nd switch or switch after UNKNOWN', async () => {
@@ -1065,7 +1065,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock)),
       };
 
-      const openRouterCalls: string[] = [];
+      const groqCalls: string[] = [];
       const primaryCalls: string[] = [];
       const capabilityMock = {
         submitCapability: vi.fn(async (_c: string, req: { requestId: string; inputSchema: string }) => {
@@ -1082,8 +1082,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
             providerStatus: 503,
           },
         })),
-        submitOpenRouterCapability: vi.fn(async (_c: string, req: { requestId: string; inputSchema: string }) => {
-          openRouterCalls.push(req.requestId);
+        submitBackupCapability: vi.fn(async (_c: string, req: { requestId: string; inputSchema: string }) => {
+          groqCalls.push(req.requestId);
           if (req.inputSchema === 'research.plan.v2') {
             return {
               status: 'SETTLED',
@@ -1146,7 +1146,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect(out).toBe('COMPLETED');
       expect(activeEpoch).toBe(2);
       expect(primaryCalls).toHaveLength(1);
-      expect(openRouterCalls).toEqual([
+      expect(groqCalls).toEqual([
         deriveResearchCapabilityRequestIdV2(taskId, 'PLAN', 1, 2, 0, 'BACKUP'),
         deriveResearchCapabilityRequestIdV2(taskId, 'DECIDE', 1, 2, 2, 'BACKUP'),
         deriveResearchCapabilityRequestIdV2(taskId, 'SYNTH', 1, 2, 3, 'BACKUP'),
@@ -1192,7 +1192,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         } as never,
         {
           submitCapability: vi.fn(async () => ({ status: 'UNKNOWN' })),
-          submitOpenRouterCapability: orAfterUnknown,
+          submitBackupCapability: orAfterUnknown,
         } as never,
         undefined,
         new ResearchGraphService(),
@@ -1437,7 +1437,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect(debitsBeforeReads).toEqual([3]);
     });
 
-    it('passes backupConsent as consent for OpenRouter Backup, checkpoints decide(FINISH) before SYNTH crash, and enforces pre-CAS budgetReady', async () => {
+    it('passes backupConsent as consent for Groq Backup, checkpoints decide(FINISH) before SYNTH crash, and enforces pre-CAS budgetReady', async () => {
       const taskId = randomUUID();
       let journal: ResearchExecutionJournalV1 = researchExecutionJournalV1Schema.parse({
         version: 1,
@@ -1477,7 +1477,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       };
 
       const decideCountBeforeCrash = { count: 0 };
-      const openRouterReqs: Array<{ consent: unknown; backupConsent: unknown; inputSchema: string }> = [];
+      const groqReqs: Array<{ consent: unknown; backupConsent: unknown; inputSchema: string }> = [];
       let crashOnSynth = true;
       const capabilityMock = {
         submitCapability: vi.fn(async (_c: string, req: { inputSchema: string }) => {
@@ -1519,8 +1519,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
             providerStatus: 503,
           },
         })),
-        submitOpenRouterCapability: vi.fn(async (_c: string, req: { consent: unknown; backupConsent: unknown; inputSchema: string }) => {
-          openRouterReqs.push({ consent: req.consent, backupConsent: req.backupConsent, inputSchema: req.inputSchema });
+        submitBackupCapability: vi.fn(async (_c: string, req: { consent: unknown; backupConsent: unknown; inputSchema: string }) => {
+          groqReqs.push({ consent: req.consent, backupConsent: req.backupConsent, inputSchema: req.inputSchema });
           if (crashOnSynth) return { status: 'UNKNOWN' };
           return {
             status: 'SETTLED',
@@ -1534,7 +1534,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       const lease = makeLease(taskId, {
         input: {
           ...makeLease(taskId).input,
-          backupConsent: { termsVersion: 'or-terms-v1', profileVersion: 'or-profile@abc', accepted: true },
+          backupConsent: { termsVersion: 'groq-terms-v1', profileVersion: 'or-profile@abc', accepted: true },
         },
       });
       const deps = {
@@ -1557,19 +1557,19 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       // Epoch 1 settles PLAN + DECIDE(FINISH), checkpoints cursor='SYNTHESIZE', switches to Backup at SYNTH, hits UNKNOWN!
       expect(await runner.runClaimed(lease, new AbortController().signal, deps)).toBe('UNCERTAIN');
       expect(journal.cursor).toBe('SYNTHESIZE');
-      expect(openRouterReqs).toHaveLength(1);
-      // Backup call must send OpenRouter backupConsent profile/terms as request.consent too (CPM consent check)
-      expect(openRouterReqs[0]!.consent).toEqual({
-        termsVersion: 'or-terms-v1',
+      expect(groqReqs).toHaveLength(1);
+      // Backup call must send Groq backupConsent profile/terms as request.consent too (CPM consent check)
+      expect(groqReqs[0]!.consent).toEqual({
+        termsVersion: 'groq-terms-v1',
         profileVersion: 'or-profile@abc',
         accepted: true,
       });
 
-      // Resume in Epoch 2: MUST resume directly at SYNTHESIZE without re-calling DECIDE on OpenRouter!
+      // Resume in Epoch 2: MUST resume directly at SYNTHESIZE without re-calling DECIDE on Groq!
       crashOnSynth = false;
       expect(await runner.runClaimed(lease, new AbortController().signal, deps)).toBe('COMPLETED');
       expect(decideCountBeforeCrash.count).toBe(1);
-      expect(openRouterReqs.map((r) => r.inputSchema)).toEqual(['research.synthesize.v1', 'research.synthesize.v1']);
+      expect(groqReqs.map((r) => r.inputSchema)).toEqual(['research.synthesize.v1', 'research.synthesize.v1']);
     });
 
     it('AiCapabilityService.assertOperationalBackup allows Epoch 2 steps when backupClaims["1->2"].state is SETTLED and blocks FAILED', async () => {
@@ -1626,7 +1626,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         acceptedAt: new Date(),
         status: 'SYNTHESIZING',
         input: {
-          backupConsent: { termsVersion: 'or-terms-v1', profileVersion: 'or-profile@abc', accepted: true },
+          backupConsent: { termsVersion: 'groq-terms-v1', profileVersion: 'or-profile@abc', accepted: true },
         },
         usageJournal: {
           version: 1,
@@ -1658,7 +1658,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
               toInferenceEpoch: 2,
               sourceRequestId: sourceReqId,
               backupRootRequestId: planBackupReqId,
-              provider: 'openrouter',
+              provider: 'groq',
               reasonCode: 'PROVIDER_UNAVAILABLE',
               state: claimState,
               claimedAt: '2026-11-22T00:00:00Z',
@@ -1673,7 +1673,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         purpose: 'research-text',
         resource: { kind: 'RESEARCH_TASK', id: taskId, revision: 2 },
         provenance: { source: 'SYSTEM', actorId, taskId, traceId: 't-op' },
-        backupConsent: { termsVersion: 'or-terms-v1', profileVersion: 'or-profile@abc', accepted: true },
+        backupConsent: { termsVersion: 'groq-terms-v1', profileVersion: 'or-profile@abc', accepted: true },
       };
 
       const settledCase = makeSvc('SETTLED');
@@ -1735,7 +1735,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock)),
       };
 
-      const openRouterReqs: Array<{ requestId: string; inputSchema: string; maxOutputTokens: number }> = [];
+      const groqReqs: Array<{ requestId: string; inputSchema: string; maxOutputTokens: number }> = [];
       const primaryReqId = deriveResearchCapabilityRequestIdV2(taskId, 'PLAN', 1, 1, 0, 'PRIMARY');
       const capabilityMock = {
         submitCapability: vi.fn(async () => ({ status: 'UNKNOWN', reason: 'UNAVAILABLE' })),
@@ -1756,8 +1756,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
             providerStatus: 503,
           },
         })),
-        submitOpenRouterCapability: vi.fn(async (_c: string, req: { requestId: string; inputSchema: string; options: { maxOutputTokens: number } }) => {
-          openRouterReqs.push({ requestId: req.requestId, inputSchema: req.inputSchema, maxOutputTokens: req.options.maxOutputTokens });
+        submitBackupCapability: vi.fn(async (_c: string, req: { requestId: string; inputSchema: string; options: { maxOutputTokens: number } }) => {
+          groqReqs.push({ requestId: req.requestId, inputSchema: req.inputSchema, maxOutputTokens: req.options.maxOutputTokens });
           if (req.inputSchema === 'research.plan.v2') {
             return {
               status: 'SETTLED',
@@ -1821,12 +1821,12 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect(journalState.activeInferenceEpoch).toBe(2);
       expect(journalState.backupClaims['1->2']?.sourceRequestId).toBe(primaryReqId);
       expect(journalState.backupClaims['1->2']?.state).toBe('SETTLED');
-      expect(openRouterReqs).toEqual([
+      expect(groqReqs).toEqual([
         { requestId: deriveResearchCapabilityRequestIdV2(taskId, 'PLAN', 1, 2, 0, 'BACKUP'), inputSchema: 'research.plan.v2', maxOutputTokens: 1_000 },
         { requestId: deriveResearchCapabilityRequestIdV2(taskId, 'DECIDE', 1, 2, 2, 'BACKUP'), inputSchema: 'research.next-action.v1', maxOutputTokens: 300 },
         { requestId: deriveResearchCapabilityRequestIdV2(taskId, 'SYNTH', 1, 2, 3, 'BACKUP'), inputSchema: 'research.synthesize.v1', maxOutputTokens: 3_000 },
       ]);
-      // Gemini 2 calls + 1,200 output + 150 input + OpenRouter 3 calls + 280 output + 400 input deducted accurately
+      // Gemini 2 calls + 1,200 output + 150 input + Groq 3 calls + 280 output + 400 input deducted accurately
       expect(journalState.budget?.remainingPhysicalCalls).toBe(1);
       expect(journalState.budget?.remainingOutputTokens).toBe(6_000 - 1_200 - 100 - 30 - 150);
     });
@@ -1921,7 +1921,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
                   toInferenceEpoch: 2,
                   sourceRequestId: sourceReqId,
                   backupRootRequestId: backupPlanReqId,
-                  provider: 'openrouter',
+                  provider: 'groq',
                   reasonCode: 'PROVIDER_TRANSPORT_UNCERTAIN',
                   state: 'CLAIMED',
                   claimedAt: '2026-11-22T00:00:00Z',
@@ -1992,7 +1992,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
           dispatchCertainty: 'UNKNOWN',
           providerFailure: { provider: 'gemini', phase: 'GENERATE', errorOrigin: 'NETWORK', category: 'TRANSPORT_FAILURE' },
         })),
-        submitOpenRouterCapability: orMock,
+        submitBackupCapability: orMock,
       } as never, undefined, new ResearchGraphService());
       const lease = makeLease(taskId, {
         input: { ...makeLease(taskId).input, backupConsent: { termsVersion: 'or-v1', profileVersion: 'or-p1', accepted: true } },
@@ -2046,7 +2046,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
           dispatchCertainty: 'NOT_SENT',
           providerFailure: { provider: 'gemini', phase: 'GENERATE', errorOrigin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', providerStatus: 503 },
         })),
-        submitOpenRouterCapability: orSpy,
+        submitBackupCapability: orSpy,
       } as never, undefined, new ResearchGraphService());
 
       // Missing backupConsent even when allowResearchTextBackup=true
@@ -2100,7 +2100,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
           dispatchCertainty: 'SENT',
           providerFailure: { provider: 'gemini', phase: 'GENERATE', errorOrigin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', providerStatus: 503 },
         })),
-        submitOpenRouterCapability: orSpy,
+        submitBackupCapability: orSpy,
       } as never, undefined, new ResearchGraphService());
       const lease = makeLease(taskId, {
         input: { ...makeLease(taskId).input, backupConsent: { termsVersion: 'or-v1', profileVersion: 'or-p1', accepted: true } },
@@ -2228,7 +2228,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect(out).toBe('COMPLETED');
       const terminalUpdate = taskUpdates.at(-1);
       expect(terminalUpdate?.status).toBe('PARTIAL');
-      expect(terminalUpdate?.reason).toBe('SYNTHESIS_FALLBACK');
+      expect(terminalUpdate?.reason).toBe('PROVIDER_TEMPORARILY_UNAVAILABLE');
       expect((terminalUpdate?.result as ResearchResultV1)?.sources).toHaveLength(1);
     });
 
@@ -2349,10 +2349,10 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect(out).toBe('COMPLETED');
       const terminalUpdate = taskUpdates.at(-1);
       expect(terminalUpdate?.status).toBe('PARTIAL');
-      expect(terminalUpdate?.reason).toBe('SYNTHESIS_FALLBACK');
+      expect(terminalUpdate?.reason).toBe('PROVIDER_TEMPORARILY_UNAVAILABLE');
       const result = terminalUpdate?.result as ResearchResultV1;
       expect(result.sources).toHaveLength(1);
-      expect(result.limitations.join(' ')).not.toMatch(/PROVIDER_UNAVAILABLE|SYNTHESIS_FALLBACK|UNAVAILABLE/u);
+      expect(result.limitations.join(' ')).not.toMatch(/PROVIDER_UNAVAILABLE|SYNTHESIS_FALLBACK|PROVIDER_TEMPORARILY_UNAVAILABLE|UNAVAILABLE/u);
     });
 
     it('supports Gemini 4 Hydrogen thinkingConfig (LOW across COMPANION/PLAN/DECIDE/SYNTH) while keeping MINIMAL on gemini-3.5-flash-lite and structured output', async () => {
@@ -2511,7 +2511,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect(researchDecisionV1Schema.safeParse(readAction).success).toBe(true);
     });
 
-    it('fails over in-task from Primary (gemini-4-hydrogen) to Secondary (gemini-3.5-flash-lite) on 503/rate-limit when safe, and preserves SENT/UNKNOWN', async () => {
+    it('does not issue a second Gemini model request after a definitive upstream failure', async () => {
       const taskId = randomUUID();
       const taskUpdates: Array<Record<string, unknown>> = [];
       let currentRow: Record<string, unknown> = {
@@ -2545,28 +2545,17 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock)),
       };
 
-      const submittedRequests: Array<{ requestId: string; preferredModel?: string }> = [];
+      const submittedRequests: Array<{ requestId: string; inputSchema: string; preferredModel?: string }> = [];
       const submitCapability = vi.fn(async (_caller: string, req: { requestId: string; inputSchema: string; options: { preferredModel?: string } }) => {
-        submittedRequests.push({ requestId: req.requestId, preferredModel: req.options.preferredModel });
-        if (req.inputSchema === 'research.plan.v2' && !req.options.preferredModel) {
+        submittedRequests.push({ requestId: req.requestId, inputSchema: req.inputSchema, preferredModel: req.options.preferredModel });
+        if (req.inputSchema === 'research.plan.v2') {
           return { status: 'FAILED', reason: 'UNAVAILABLE' };
         }
-        if (req.inputSchema === 'research.plan.v2' && req.options.preferredModel === 'gemini-3.5-flash-lite') {
-          return {
-            status: 'SETTLED',
-            usage: { inputTokens: 100, outputTokens: 80 },
-            result: {
-              plan: {
-                version: 2, researchMode: 'GENERAL_RESEARCH',
-                subQuestions: [{ questionId: 'q1', question: 'Check PG 16', desiredEvidenceKind: 'MANUAL' }],
-                queries: ['postgresql 16'], publisherFamilies: ['postgresql-docs'], initialActions: [], clarificationNeeded: false,
-              },
-              providerCalls: 1,
-            },
-          };
-        }
         if (req.inputSchema === 'research.next-action.v1') {
-          return { status: 'SETTLED', usage: { inputTokens: 60, outputTokens: 30 }, result: { decision: { kind: 'FINISH', reason: 'Done' }, providerCalls: 1 } };
+          return {
+            status: 'SETTLED', usage: { inputTokens: 60, outputTokens: 30 },
+            result: { decision: { kind: 'FINISH', reason: 'Done' }, providerCalls: 1 },
+          };
         }
         return {
           status: 'SETTLED',
@@ -2595,15 +2584,17 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         collectCatalog: vi.fn(async () => []),
       });
       expect(out).toBe('COMPLETED');
-      expect(submittedRequests[0]?.preferredModel).toBeUndefined();
-      expect(submittedRequests[1]?.preferredModel).toBe('gemini-3.5-flash-lite');
-      expect(submittedRequests[1]?.requestId).not.toBe(submittedRequests[0]?.requestId);
+      expect(submittedRequests.every(({ preferredModel }) => preferredModel === undefined)).toBe(true);
+      expect(submittedRequests.filter(({ inputSchema }) => inputSchema === 'research.plan.v2')).toHaveLength(1);
 
       // Must NOT failover when SENT/UNKNOWN without definitive failure
       submittedRequests.length = 0;
       const unknownTaskId = randomUUID();
       const unknownUpdates: Array<Record<string, unknown>> = [];
-      let unknownRow = { ...currentRow, id: unknownTaskId, status: 'PLANNING', phase: 'PLANNING',
+      let unknownRow = { id: unknownTaskId, ownerId: 'user-1', requestId: randomUUID(), status: 'PLANNING', phase: 'PLANNING',
+        workflowEpoch: 1, leaseToken: 1, acceptedAt: new Date(), leaseUntil: new Date(Date.now() + 120_000), revision: 2,
+        handoffStatus: 'PENDING', conversationId: null, parentRequestId: null, writerGeneration: 1,
+        profileVersion: 'research-gemini-free-v1', deadlineAt: new Date(Date.now() + 180_000), plan: null, evidence: [],
         usageJournal: {
           version: 1, engine: 'LANGGRAPH_V1', boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
           cursor: 'PLAN', logicalStepOrdinal: 0, taskWorkflowEpoch: 1, activeInferenceEpoch: 1, evidenceRefs: [],
@@ -2631,7 +2622,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect(submittedRequests).toHaveLength(1);
       expect(unknownRow.status).toBe('PLANNING');
 
-      // When both Primary and Secondary fail definitively with backup off, terminalizes immediately (FAILED)
+      // A definitive Gemini failure does not spend another generation on a model switch.
       submittedRequests.length = 0;
       const bothFailTaskId = randomUUID();
       const bothFailUpdates: Array<Record<string, unknown>> = [];
@@ -2672,19 +2663,18 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       } as never, undefined, new ResearchGraphService());
       const bothFailOut = await bothFailRunner.runClaimed(makeLease(bothFailTaskId), new AbortController().signal, { allowResearchTextBackup: false });
       expect(bothFailOut).toBe('COMPLETED');
-      expect(submittedRequests).toHaveLength(2);
-      expect(submittedRequests[1]?.preferredModel).toBe('gemini-3.5-flash-lite');
+      expect(submittedRequests).toHaveLength(1);
       expect(bothFailUpdates.at(-1)?.status).toBe('FAILED');
       const finalJournal = (bothFailRow.usageJournal as { budget?: { remainingPhysicalCalls: number; remainingInputTokens: number; remainingOutputTokens: number } });
-      // Primary (2 calls, 120 in, 45 out) + Secondary (2 calls, 120 in, 45 out) = 4 calls, 240 in, 90 out deducted
-      expect(finalJournal.budget?.remainingPhysicalCalls).toBe(4);
-      expect(finalJournal.budget?.remainingInputTokens).toBe(40_000 - 240);
-      expect(finalJournal.budget?.remainingOutputTokens).toBe(8_000 - 90);
+      // The original Gemini request still accounts for its physical calls and usage.
+      expect(finalJournal.budget?.remainingPhysicalCalls).toBe(6);
+      expect(finalJournal.budget?.remainingInputTokens).toBe(40_000 - 120);
+      expect(finalJournal.budget?.remainingOutputTokens).toBe(8_000 - 45);
 
       // Must NOT failover when dispatchCertainty === 'UNKNOWN' even with TRANSPORT_FAILURE / errorOrigin: 'PROVIDER'
       submittedRequests.length = 0;
       const transportUnknownTaskId = randomUUID();
-      let transportUnknownRow = { ...currentRow, id: transportUnknownTaskId, status: 'PLANNING', phase: 'PLANNING',
+      let transportUnknownRow = { ...unknownRow, id: transportUnknownTaskId, requestId: randomUUID(), status: 'PLANNING', phase: 'PLANNING',
         usageJournal: {
           version: 1, engine: 'LANGGRAPH_V1', boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
           cursor: 'PLAN', logicalStepOrdinal: 0, taskWorkflowEpoch: 1, activeInferenceEpoch: 1, evidenceRefs: [],

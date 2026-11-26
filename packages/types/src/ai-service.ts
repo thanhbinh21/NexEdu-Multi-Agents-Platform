@@ -115,7 +115,7 @@ export const agentRuntimeErrorReasonSchema = z.enum([
 ]);
 export type AgentRuntimeErrorReason = z.infer<typeof agentRuntimeErrorReasonSchema>;
 
-export const DEFAULT_AGENT_ERROR_MESSAGE = 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.';
+export const DEFAULT_AGENT_ERROR_MESSAGE = 'AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.';
 
 /** Approved public copy and failure status for Agent runtime reason codes. */
 export const AGENT_RUNTIME_ERROR_MESSAGES: Record<AgentRuntimeErrorReason, { statusCode: number; message: string }> = {
@@ -134,13 +134,13 @@ export const AGENT_RUNTIME_ERROR_MESSAGES: Record<AgentRuntimeErrorReason, { sta
   EXPIRED: { statusCode: 410, message: 'Yêu cầu đã hết hạn. Vui lòng tạo yêu cầu mới.' },
   REPORT_EXPIRED: { statusCode: 410, message: 'Báo cáo chi tiết đã hết thời hạn lưu trữ 7 ngày.' },
   REPORT_NOT_READY: { statusCode: 409, message: 'Báo cáo chưa sẵn sàng để tải xuống.' },
-  BUSY: { statusCode: 429, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
+  BUSY: { statusCode: 429, message: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.' },
   QUOTA_EXCEEDED: { statusCode: 429, message: DEFAULT_AGENT_ERROR_MESSAGE },
-  PROVIDER_RATE_LIMITED: { statusCode: 429, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
-  LOCAL_QUOTA_DENIED: { statusCode: 429, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
-  SOURCE_UNAVAILABLE: { statusCode: 503, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
-  OWNER_UNAVAILABLE: { statusCode: 503, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
-  CAPACITY_UNAVAILABLE: { statusCode: 503, message: 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' },
+  PROVIDER_RATE_LIMITED: { statusCode: 429, message: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.' },
+  LOCAL_QUOTA_DENIED: { statusCode: 429, message: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.' },
+  SOURCE_UNAVAILABLE: { statusCode: 503, message: 'Nguồn học liệu hiện tạm thời không khả dụng. Vui lòng thử lại sau.' },
+  OWNER_UNAVAILABLE: { statusCode: 503, message: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.' },
+  CAPACITY_UNAVAILABLE: { statusCode: 503, message: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.' },
   RECOVERY_UNAVAILABLE: { statusCode: 503, message: 'Chưa thể khôi phục trạng thái vào lúc này. Vui lòng thử lại sau.' },
   UNAVAILABLE: { statusCode: 503, message: DEFAULT_AGENT_ERROR_MESSAGE },
   CANCELLED: { statusCode: 409, message: 'Yêu cầu đã được dừng.' },
@@ -154,7 +154,12 @@ export const aiRequestViewSchema = z.object({
   status: aiRequestStatusSchema,
   reason: aiRequestReasonSchema.optional(),
   harness: aiHarnessProjectionSchema.optional(),
-  usage: z.object({ inputTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative() }).strict().optional(),
+  usage: z.object({
+    inputTokens: z.number().int().nonnegative(),
+    outputTokens: z.number().int().nonnegative(),
+    cachedTokens: z.number().int().nonnegative().optional(),
+    reasoningTokens: z.number().int().nonnegative().optional(),
+  }).strict().optional(),
   result: boundedJsonObject.optional(),
   expiresAt: z.string().datetime({ offset: true }),
 }).strict();

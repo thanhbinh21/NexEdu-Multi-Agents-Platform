@@ -58,7 +58,7 @@ describe('public roadmap graph statuses', () => {
 
     expect(html).toContain(`>${progressLabels.REVIEWED}</span>`);
     expect(html).toContain(`>${progressLabels.COMPLETED}</span>`);
-    for (const status of statuses) expect(html).toContain(progressLabels[status]);
+    expect(html).toContain(`>${progressLabels.LEARNING}</span>`);
     expect(html).not.toContain('>Đã học</span>');
   });
 

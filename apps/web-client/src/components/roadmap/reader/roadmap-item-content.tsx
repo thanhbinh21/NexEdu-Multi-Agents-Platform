@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { RoadmapItemView } from '@lms/types';
 import { Badge } from '@/components/ui/badge';
+import { CodeCopyButton } from '@/components/shared/code-copy-button';
 import { CreatorResourceList, type ReturnContext } from './creator-resource-list';
 
 const resourceKinds = {
@@ -26,6 +27,11 @@ const resourceKinds = {
   DOCUMENTATION: 'Tài liệu',
   COURSE: 'Khóa học',
 };
+
+function formatResourceLevel(level: string): string {
+  if (/^Direct technical reference\b/i.test(level)) return 'Tài liệu kỹ thuật gốc';
+  return level;
+}
 
 export function getCoreSources<T extends { id: string }>(sources: T[], sourceIds: string[]) {
   const coreSourceIds = new Set(sourceIds);
@@ -76,7 +82,7 @@ export function RoadmapItemContent({
       {/* =========================================================================
           TẦNG 1: NỘI DUNG CHÍNH (Core Knowledge & Examples)
          ========================================================================= */}
-      <section className="flex flex-col gap-6" aria-label="Tầng 1: Nội dung chính">
+      <section id="tang-1-cot-loi" className="flex flex-col gap-6 scroll-mt-24" aria-label="Tầng 1: Nội dung chính">
         {/* Section Header */}
         <div className="flex items-center gap-3 border-b border-border/70 pb-3.5">
           <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary shadow-2xs">
@@ -121,7 +127,7 @@ export function RoadmapItemContent({
           {item.content.coreIdeas.map((idea, idx) => (
             <article
               key={idea.id}
-              className="flex flex-col gap-3.5 rounded-2xl border border-border/80 bg-card/90 p-5 md:p-6 shadow-2xs transition-all duration-200 hover:border-primary/40 hover:shadow-xs border-l-4 border-l-primary"
+              className="flex flex-col gap-3.5 rounded-2xl border border-border/80 bg-card/90 p-5 md:p-6 shadow-2xs transition-all duration-200 hover:border-primary/50 hover:ring-2 hover:ring-primary/10 hover:shadow-sm focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15"
             >
               <div className="flex items-center justify-between gap-2 border-b border-border/40 pb-2.5">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold font-mono text-primary uppercase tracking-wider">
@@ -163,7 +169,7 @@ export function RoadmapItemContent({
 
         {/* Practical Code Examples */}
         {!!item.content.examples?.length && (
-          <div className="flex flex-col gap-4 pt-3">
+          <div id="vi-du-minh-hoa" className="flex flex-col gap-4 pt-3 scroll-mt-24">
             <div className="flex items-center gap-2.5 text-foreground font-bold">
               <div className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
                 <Code2 className="size-4 shrink-0" aria-hidden="true" />
@@ -206,9 +212,12 @@ export function RoadmapItemContent({
                             <span>Code snippet</span>
                           </span>
                         </div>
-                        {example.language && (
-                          <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">{example.language}</span>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {example.language && (
+                            <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">{example.language}</span>
+                          )}
+                          <CodeCopyButton code={example.code} />
+                        </div>
                       </div>
                       <pre
                         tabIndex={0}
@@ -238,7 +247,7 @@ export function RoadmapItemContent({
       {/* =========================================================================
           TẦNG 2: TÀI NGUYÊN HỌC TẬP (Free & Creator Resources)
          ========================================================================= */}
-      <section className="flex flex-col gap-6 border-t border-border/70 pt-8" aria-label="Tầng 2: Tài nguyên học tập">
+      <section id="tang-2-tai-lieu" className="flex flex-col gap-6 border-t border-border/70 pt-8 scroll-mt-24" aria-label="Tầng 2: Tài nguyên học tập">
         <div className="flex items-center gap-3 border-b border-border/70 pb-3.5">
           <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary shadow-2xs">
             <Library className="size-5" aria-hidden="true" />
@@ -256,7 +265,7 @@ export function RoadmapItemContent({
               <FileText className="size-4 text-emerald-600 shrink-0" aria-hidden="true" />
               <span>Tài liệu nền tảng tuyển chọn</span>
             </div>
-            <span className="text-xs font-semibold text-muted-foreground bg-muted/50 px-2.5 py-1 rounded-full">
+            <span className="text-xs font-semibold text-foreground/80 bg-muted/60 px-2.5 py-1 rounded-full">
               {free.length + readingSources.length} tài liệu
             </span>
           </div>
@@ -320,7 +329,7 @@ export function RoadmapItemContent({
                           {resource.language}
                         </Badge>
                         <Badge variant="outline" className="text-xs py-0.5 px-2 font-normal text-muted-foreground">
-                          {resource.level}
+                          {formatResourceLevel(resource.level)}
                         </Badge>
                       </div>
 
@@ -347,11 +356,7 @@ export function RoadmapItemContent({
 
         {/* Reusable Creator Resources (Free & Premium) */}
         {creatorResources.length > 0 && (
-          <div className="flex flex-col gap-3.5 pt-3">
-            <div className="flex items-center gap-2 font-bold text-sm text-foreground">
-              <Sparkles className="size-4 text-purple-600 shrink-0" aria-hidden="true" />
-              <span>Khóa học & Tài nguyên từ Creator / Chuyên gia</span>
-            </div>
+          <div className="pt-2">
             <CreatorResourceList
               resources={creatorResources}
               mappings={resourceMappings}
@@ -370,7 +375,7 @@ export function RoadmapItemContent({
       {/* =========================================================================
           TẦNG 3: KIỂM TRA KIẾN THỨC & THỰC HÀNH (Review & Practice)
          ========================================================================= */}
-      <section className="flex flex-col gap-6 border-t border-border/70 pt-8" aria-label="Tầng 3: Kiểm tra kiến thức">
+      <section id="tang-3-on-tap" className="flex flex-col gap-6 border-t border-border/70 pt-8 scroll-mt-24" aria-label="Tầng 3: Kiểm tra kiến thức">
         <div className="flex items-center gap-3 border-b border-border/70 pb-3.5">
           <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary shadow-2xs">
             <CheckSquare className="size-5" aria-hidden="true" />
@@ -389,7 +394,7 @@ export function RoadmapItemContent({
                 <HelpCircle className="size-4 text-primary shrink-0" aria-hidden="true" />
                 <h3>Tự suy nghĩ trước khi xem đáp án ({item.content.reviewQuestions.length})</h3>
               </div>
-              <span className="text-xs font-semibold text-muted-foreground bg-muted/50 px-2.5 py-0.5 rounded-full">
+              <span className="text-xs font-semibold text-foreground/80 bg-muted/60 px-2.5 py-0.5 rounded-full">
                 {item.content.reviewQuestions.length} câu hỏi
               </span>
             </div>
@@ -405,13 +410,13 @@ export function RoadmapItemContent({
                   <summary className="flex cursor-pointer list-none items-start sm:items-center justify-between gap-3 p-4 sm:p-5 select-none font-semibold text-sm sm:text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-2xl">
                     <div className="flex items-start gap-3">
                       <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-mono font-bold text-primary">
-                        0{qIdx + 1}
+                        {String(qIdx + 1).padStart(2, '0')}
                       </span>
                       <span className="leading-relaxed pt-0.5">
                         <KnowledgeText text={question.prompt} />
                       </span>
                     </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold text-primary group-open:bg-muted group-open:text-muted-foreground group-open:border-border transition-all">
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold text-blue-700 group-open:bg-muted group-open:text-foreground/80 group-open:border-border transition-all">
                       <span className="group-open:hidden">Xem đáp án →</span>
                       <span className="hidden group-open:inline">Đóng lại</span>
                     </span>
@@ -453,7 +458,7 @@ export function RoadmapItemContent({
                     <span>{p.title}</span>
                   </h4>
                   <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-foreground/90 font-medium">
-                    {p.instructions}
+                    <KnowledgeText text={p.instructions} />
                   </p>
                 </article>
               ))}
@@ -462,7 +467,7 @@ export function RoadmapItemContent({
         )}
 
         {/* Provenance & Scope */}
-        <details className="mt-2 rounded-2xl border border-border/60 bg-muted/20 p-4 transition-all">
+        <details className="group mt-2 rounded-2xl border border-border/60 bg-muted/20 p-4 transition-all">
           <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors select-none">
             <span>Phạm vi & nguồn gốc biên soạn của chủ đề</span>
             <ChevronDown className="size-4 transition-transform duration-200 group-open:rotate-180" aria-hidden="true" />

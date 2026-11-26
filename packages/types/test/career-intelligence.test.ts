@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   careerCatalogFingerprint,
+  groupCareerSkills,
   extractCareerMentions,
   matchCareerRoadmaps,
+  setCareerRequirementsIncluded,
   type CareerRequirement,
 } from '../src/career-intelligence.js';
 import { publicRoadmapDataset } from '../src/roadmap.js';
@@ -53,6 +55,94 @@ const requirement = (
 });
 
 describe('career intelligence contracts', () => {
+  it('keeps explicitly reviewed learning intent when bulk selecting eligible evidence', () => {
+    const reviewed = { ...requirement('java', 'Java'), intent: 'REVIEW' as const };
+    expect(setCareerRequirementsIncluded([reviewed], true)).toEqual([reviewed]);
+  });
+
+  it.each(['Node.js Fundamentals', 'Nền tảng Node.js'])('maps an unqualified skill to %s when advanced content also exists', async (title) => {
+    const source = dataset();
+    source.roadmaps = source.roadmaps.map((roadmap) => ({ ...roadmap, kind: 'ROLE_BASED' }));
+    source.items.find(({ id }) => id === 'node')!.title = title;
+    source.items.find(({ id }) => id === 'java')!.title = 'Node.js Streaming and Backpressure';
+    const result = await matchCareerRoadmaps(source, { version: 2, requirements: [requirement('node', 'NodeJS')] });
+    expect(result.mappings).toEqual([expect.objectContaining({ status: 'EXACT', itemIds: ['node'] })]);
+    expect(result.recommendations.find(({ roadmapId }) => roadmapId === 'backend')).toMatchObject({ matchedWeight: 1, totalWeight: 2 });
+  });
+
+  it('keeps canonical technology identities and conflicting CV evidence in one V2 row', () => {
+    const cv = 'Backend Developer\nNode.js, NodeJS, JavaScript, React Native, React. We go beyond. No experience with Redis. Redis used in a lab. Kafka and Apache Kafka. Docker, Docker.';
+    const jd = 'Java and Apache Kafka required, Redis preferred. Rust.';
+    const mentions = extractCareerMentions([{ kind: 'CV', text: cv }, { kind: 'JD', text: jd }], publicCatalog(), 2);
+    const skills = groupCareerSkills(mentions);
+    expect(skills.map(({ label }) => label)).toEqual(['Node.js', 'JavaScript', 'React Native', 'React', 'Redis', 'Kafka', 'Docker', 'Java', 'Rust']);
+    expect(skills.filter(({ label }) => label === 'Kafka')).toHaveLength(1);
+    expect(skills.find(({ label }) => label === 'Redis')).toMatchObject({
+      category: 'DATABASE', gap: 'REVIEW', evidence: [
+        { sourceKind: 'CV', evidenceState: 'UNKNOWN' }, { sourceKind: 'CV', evidenceState: 'ASSERTED' },
+        { sourceKind: 'JD', priority: 'NICE' },
+      ],
+    });
+    expect(skills.find(({ label }) => label === 'Kafka')).toMatchObject({ gap: 'EVIDENCED' });
+    expect(skills.find(({ label }) => label === 'Java')).toMatchObject({ gap: 'MISSING' });
+    expect(mentions.every((mention) => (mention.sourceKind === 'CV' ? cv : jd).slice(mention.start, mention.end) === mention.sourceText)).toBe(true);
+  });
+
+  it('keeps unfamiliar labels in an explicit skills list for review and evaluates JD alternatives together', () => {
+    const skills = groupCareerSkills(extractCareerMentions([
+      { kind: 'CV', text: 'Skills: Java, Java, NexEdu Fixture Language.\nContact: someone@example.invalid' },
+      { kind: 'JD', text: 'Java or Kotlin required.' },
+    ], undefined, 2));
+    expect(skills.find(({ label }) => label === 'NexEdu Fixture Language')).toMatchObject({ confidence: 'REVIEW_REQUIRED', gap: 'CV_ONLY' });
+    expect(skills.find(({ label }) => label === 'Kotlin')).toMatchObject({ gap: 'EVIDENCED' });
+    expect(skills).toHaveLength(3);
+  });
+
+  it('keeps comma-separated requirements distinct and flags conflicting CV-only experience', () => {
+    const jd = extractCareerMentions([{ kind: 'JD', text: 'Redis is not required, Kafka is required.' }], undefined, 2);
+    expect(jd.map(({ label, evidenceState, priority }) => [label, evidenceState, priority])).toEqual([
+      ['Redis', 'NOT_REQUIRED', 'UNSPECIFIED'], ['Kafka', 'ASSERTED', 'MUST'],
+    ]);
+    const cv = groupCareerSkills(extractCareerMentions([{ kind: 'CV', text: 'No experience with Redis. Redis used in a lab.' }], undefined, 2));
+    expect(cv[0]?.gap).toBe('REVIEW');
+  });
+
+  it('uses explicit JD section priority and keeps planned CV work out of evidence', () => {
+    const mentions = extractCareerMentions([
+      { kind: 'CV', text: 'Planning to learn Kafka next month. Built APIs with Java.' },
+      { kind: 'JD', text: 'Minimum qualifications\n- Kafka workloads\nPreferred qualifications\n- Java experience\nBenefits:\nDocker workshops' },
+    ], undefined, 2);
+    expect(mentions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceKind: 'CV', label: 'Kafka', evidenceState: 'UNKNOWN' }),
+      expect.objectContaining({ sourceKind: 'JD', label: 'Kafka', priority: 'MUST' }),
+      expect.objectContaining({ sourceKind: 'JD', label: 'Java', priority: 'NICE' }),
+      expect.objectContaining({ sourceKind: 'JD', label: 'Docker', priority: 'UNSPECIFIED' }),
+    ]));
+    expect(groupCareerSkills(mentions).find(({ label }) => label === 'Kafka')).toMatchObject({ gap: 'REVIEW' });
+  });
+
+  it('scores only the reviewed demand on a single public Role route and explains weighted coverage', async () => {
+    const source = dataset();
+    const role = source.roadmaps[0]!;
+    role.kind = 'ROLE_BASED';
+    const [sql, java] = source.items;
+    java!.title = 'Kafka Consumer Groups';
+    java!.content.scope = 'Kafka consumer offsets';
+    sql!.title = 'Node.js';
+    const result = await matchCareerRoadmaps(source, {
+      version: 2, requirements: [requirement('node', 'NodeJS'), requirement('kafka', 'Apache Kafka'), requirement('redis', 'Redis', 'NICE'),
+        { ...requirement('sql', 'SQL'), evidenceState: 'NOT_REQUIRED' }],
+    });
+    expect(result.recommendations).toHaveLength(1);
+    expect(result.recommendations[0]).toMatchObject({ slug: 'backend', matchedWeight: 3, totalWeight: 5, breakdown: [
+      { labels: ['Node.js'], status: 'EXACT', points: 2 }, { labels: ['Kafka'], status: 'PARTIAL', points: 1 },
+      { labels: ['Redis'], status: 'UNSUPPORTED', points: 0 },
+    ] });
+    await expect(matchCareerRoadmaps(source, {
+      version: 2, requirements: [requirement('mobile', 'React Native')],
+      mappings: [{ requirementId: 'mobile', status: 'EXACT', itemIds: ['sql'] }],
+    })).rejects.toThrow();
+  });
   it('extracts bounded source spans, negation, priorities, and OR groups', () => {
     const text = 'Yêu cầu SQL bắt buộc. Redis không yêu cầu; Java hoặc Kotlin là lợi thế.';
     const result = extractCareerMentions([{ kind: 'JD', text }]);

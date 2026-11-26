@@ -1,0 +1,3557 @@
+{
+  "version": "career-intelligence-holdout-v3",
+  "split": "HOLDOUT",
+  "rubricVersion": "career-extraction-v1",
+  "rubricStatus": "PENDING_REVIEW",
+  "catalogSnapshot": "66 public roadmaps, 132 public Items; SHA-256 9ffda4c4e685706513dae4c4697c4ca34f33df3f2be991ef5cd5d316bc7bed4d",
+  "catalogSha256": "9ffda4c4e685706513dae4c4697c4ca34f33df3f2be991ef5cd5d316bc7bed4d",
+  "cases": [
+    {
+      "id": "v3-supported-01",
+      "slice": "SUPPORTED",
+      "tags": [
+        "EN",
+        "CV_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Senior backend engineer. Implemented Java 17 services and wrote SQL for subscription reconciliation."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "CV",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The exact source span names public catalog Item “SQL”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.backend"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-02",
+      "slice": "SUPPORTED",
+      "tags": [
+        "VI",
+        "CV_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Phân tích dữ liệu đơn hàng bằng Python, viết SQL cho báo cáo doanh thu và đối soát số liệu."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Python",
+          "canonicalLabel": "Python",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "python-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Python”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "CV",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The exact source span names public catalog Item “SQL”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.data-engineer"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-03",
+      "slice": "SUPPORTED",
+      "tags": [
+        "MIXED",
+        "CV_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Backend engineer: Built REST APIs with Node and Redis cache, rồi theo dõi hit rate trước release."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Node",
+          "canonicalLabel": "Node.js",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "nodejs-backend-fundamentals"
+          ],
+          "rationale": "In the REST API and Express runtime context, “Node” is the common short form for Node.js; the public Node.js Item is the canonical match."
+        },
+        {
+          "kind": "CV",
+          "label": "Redis",
+          "canonicalLabel": "Redis",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "redis-data-structures"
+          ],
+          "rationale": "The exact source span names public catalog Item “Cấu trúc dữ liệu trong bộ nhớ Redis và Các mẫu thiết kế Caching”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.nodejs"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-04",
+      "slice": "SUPPORTED",
+      "tags": [
+        "EN",
+        "CV_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Frontend portfolio: shipped React pages and typed shared UI with TypeScript."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "React",
+          "canonicalLabel": "React",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "react-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng React”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "CV",
+          "label": "TypeScript",
+          "canonicalLabel": "TypeScript",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "typescript-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng TypeScript”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.frontend"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-05",
+      "slice": "SUPPORTED",
+      "tags": [
+        "VI",
+        "CV_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Vận hành ứng dụng bằng Docker, Linux và tự động hóa cấu hình systemd service."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The exact source span names public catalog Item “Docker”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "CV",
+          "label": "Linux",
+          "canonicalLabel": "Linux",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "linux-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Linux”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.devops"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-06",
+      "slice": "SUPPORTED",
+      "tags": [
+        "MIXED",
+        "CV_ONLY",
+        "SUPPORTED",
+        "PDF_SHAPED_TEXT"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "EVENT PIPELINE\nApache Kafka consumer cho dữ liệu clickstream; SQL dùng để kiểm tra số bản ghi sau mỗi batch.\nPage 2 of 4"
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Apache Kafka",
+          "canonicalLabel": "Apache Kafka",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "kafka-event-streaming"
+          ],
+          "rationale": "The exact source span names public catalog Item “Kiến trúc Xử lý Dòng sự kiện phân tán với Apache Kafka”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "CV",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The exact source span names public catalog Item “SQL”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.data-engineer"
+        ]
+      },
+      "rationale": "PDF-shaped text keeps line breaks and a footer; technology labels remain intact."
+    },
+    {
+      "id": "v3-supported-07",
+      "slice": "SUPPORTED",
+      "tags": [
+        "EN",
+        "CV_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "QA automation: authored Playwright end-to-end flows and reviewed failure traces in CI."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Playwright",
+          "canonicalLabel": "Playwright",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "e2e-testing-playwright"
+          ],
+          "rationale": "The exact source span names public catalog Item “Kiểm thử đầu-cuối (E2E) tự động với Playwright”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.qa"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-08",
+      "slice": "SUPPORTED",
+      "tags": [
+        "VI",
+        "CV_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Thiết kế môi trường AWS bằng Terraform, quản lý state theo workspace và kiểm tra plan trước khi apply."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "AWS",
+          "canonicalLabel": "AWS",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "aws-compute-storage"
+          ],
+          "rationale": "The exact source span names public catalog Item “Các dịch vụ cốt lõi AWS: EC2, S3, RDS và Lambda”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "CV",
+          "label": "Terraform",
+          "canonicalLabel": "Terraform",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "terraform-hcl-state"
+          ],
+          "rationale": "The exact source span names public catalog Item “Hạ tầng dưới dạng mã với Terraform: Ngôn ngữ HCL và State Management”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.cloud-engineer"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-09",
+      "slice": "SUPPORTED",
+      "tags": [
+        "EN",
+        "JD_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Backend opening: Java and SQL are required for the ledger service; production work includes reviewing query correctness."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The exact source span names public catalog Item “SQL”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.backend"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-10",
+      "slice": "SUPPORTED",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Vị trí backend yêu cầu Java và Spring Boot để phát triển REST API, xử lý validation và kết nối dịch vụ."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Spring Boot",
+          "canonicalLabel": "Spring Boot",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "spring-boot-foundations"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Spring Boot”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.spring-boot"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-11",
+      "slice": "SUPPORTED",
+      "tags": [
+        "MIXED",
+        "JD_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Backend role: must build services with Node.js; Redis is NICE for cache/session workloads khi traffic tăng."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Node.js",
+          "canonicalLabel": "Node.js",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "nodejs-backend-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Backend Node.js”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Redis",
+          "canonicalLabel": "Redis",
+          "priority": "NICE",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "redis-data-structures"
+          ],
+          "rationale": "The exact source span names public catalog Item “Cấu trúc dữ liệu trong bộ nhớ Redis và Các mẫu thiết kế Caching”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.nodejs"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-12",
+      "slice": "SUPPORTED",
+      "tags": [
+        "EN",
+        "JD_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Cloud platform engineer must provision AWS compute and package worker services with Docker."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "AWS",
+          "canonicalLabel": "AWS",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "aws-compute-storage"
+          ],
+          "rationale": "The exact source span names public catalog Item “Các dịch vụ cốt lõi AWS: EC2, S3, RDS và Lambda”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The exact source span names public catalog Item “Docker”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.devops"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-13",
+      "slice": "SUPPORTED",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Nhóm mobile cần React Native cho ứng dụng iOS và Android; kinh nghiệm phát hành qua store là lợi thế."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "React Native",
+          "canonicalLabel": "React Native",
+          "priority": "NICE",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.mobile-developer"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-14",
+      "slice": "SUPPORTED",
+      "tags": [
+        "MIXED",
+        "JD_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Data scientist cần Python and Machine Learning để xây baseline, đánh giá feature và giải thích sai số."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Python",
+          "canonicalLabel": "Python",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "python-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Python”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Machine Learning",
+          "canonicalLabel": "Machine Learning",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "machine-learning-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Machine Learning”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.ai-ml-engineer"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-15",
+      "slice": "SUPPORTED",
+      "tags": [
+        "EN",
+        "JD_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Streaming engineer must operate Apache Kafka consumer groups; Redis is NICE for a separate cache service."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Apache Kafka",
+          "canonicalLabel": "Apache Kafka",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "kafka-event-streaming"
+          ],
+          "rationale": "The exact source span names public catalog Item “Kiến trúc Xử lý Dòng sự kiện phân tán với Apache Kafka”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Redis",
+          "canonicalLabel": "Redis",
+          "priority": "NICE",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "redis-data-structures"
+          ],
+          "rationale": "The exact source span names public catalog Item “Cấu trúc dữ liệu trong bộ nhớ Redis và Các mẫu thiết kế Caching”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.apache-kafka"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-16",
+      "slice": "SUPPORTED",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Cần kinh nghiệm PostgreSQL JSONB và phép tổng hợp cho kho báo cáo; ưu tiên đọc execution plan."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "PostgreSQL",
+          "canonicalLabel": "PostgreSQL",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "postgresql-advanced-types"
+          ],
+          "rationale": "The exact source span names public catalog Item “Kiểu dữ liệu nâng cao trong PostgreSQL: JSONB, Arrays và Full-Text Search”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.postgresql"
+        ]
+      }
+    },
+    {
+      "id": "v3-supported-17",
+      "slice": "SUPPORTED",
+      "tags": [
+        "EN",
+        "CV_JD",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Built Node.js APIs for customer billing and maintained the service after launch."
+        },
+        {
+          "kind": "JD",
+          "text": "We need Node.js for the API runtime and Docker for packaging the production worker."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Node.js",
+          "canonicalLabel": "Node.js",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "nodejs-backend-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Backend Node.js”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Node.js",
+          "canonicalLabel": "Node.js",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "nodejs-backend-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Backend Node.js”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The exact source span names public catalog Item “Docker”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.nodejs"
+        ]
+      },
+      "expectedGap": {
+        "Node.js": "COVERED",
+        "Docker": "GAP"
+      }
+    },
+    {
+      "id": "v3-supported-18",
+      "slice": "SUPPORTED",
+      "tags": [
+        "VI",
+        "CV_JD",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Đã phát triển Java service cho quy trình thanh toán, viết unit test và xử lý lỗi đầu vào."
+        },
+        {
+          "kind": "JD",
+          "text": "Vị trí yêu cầu Java cùng Spring Boot để xây API nghiệp vụ và chạy tích hợp với PostgreSQL."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Spring Boot",
+          "canonicalLabel": "Spring Boot",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "spring-boot-foundations"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Spring Boot”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.spring-boot"
+        ]
+      },
+      "expectedGap": {
+        "Java": "COVERED",
+        "Spring Boot": "GAP"
+      }
+    },
+    {
+      "id": "v3-supported-19",
+      "slice": "SUPPORTED",
+      "tags": [
+        "MIXED",
+        "CV_JD",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Frontend contributor: shipped a React dashboard, phối hợp với designer để kiểm tra empty states."
+        },
+        {
+          "kind": "JD",
+          "text": "Must extend React pages and add typed contracts with TypeScript cho luồng quản trị."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "React",
+          "canonicalLabel": "React",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "react-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng React”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "React",
+          "canonicalLabel": "React",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "react-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng React”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "TypeScript",
+          "canonicalLabel": "TypeScript",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "typescript-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng TypeScript”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.frontend"
+        ]
+      },
+      "expectedGap": {
+        "React": "COVERED",
+        "TypeScript": "GAP"
+      }
+    },
+    {
+      "id": "v3-supported-20",
+      "slice": "SUPPORTED",
+      "tags": [
+        "EN",
+        "CV_JD",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Built Docker images for two services and maintained their deployment manifests."
+        },
+        {
+          "kind": "JD",
+          "text": "The platform role requires Docker and Kubernetes for service rollout and health checks."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The exact source span names public catalog Item “Docker”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The exact source span names public catalog Item “Docker”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Kubernetes",
+          "canonicalLabel": "Kubernetes",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "kubernetes-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Kubernetes”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.devops"
+        ]
+      },
+      "expectedGap": {
+        "Docker": "COVERED",
+        "Kubernetes": "GAP"
+      }
+    },
+    {
+      "id": "v3-supported-21",
+      "slice": "SUPPORTED",
+      "tags": [
+        "VI",
+        "CV_JD",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Tạo báo cáo bằng SQL, tối ưu join và kiểm tra dữ liệu đầu vào với nhóm analytics."
+        },
+        {
+          "kind": "JD",
+          "text": "Vị trí data engineer cần SQL và Apache Kafka cho pipeline sự kiện theo thời gian thực."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The exact source span names public catalog Item “SQL”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The exact source span names public catalog Item “SQL”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Apache Kafka",
+          "canonicalLabel": "Apache Kafka",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "kafka-event-streaming"
+          ],
+          "rationale": "The exact source span names public catalog Item “Kiến trúc Xử lý Dòng sự kiện phân tán với Apache Kafka”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.data-engineer"
+        ]
+      },
+      "expectedGap": {
+        "SQL": "COVERED",
+        "Apache Kafka": "GAP"
+      }
+    },
+    {
+      "id": "v3-supported-22",
+      "slice": "SUPPORTED",
+      "tags": [
+        "MIXED",
+        "CV_JD",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Data intern: wrote Python feature scripts and documented experiment results cho nhóm ML."
+        },
+        {
+          "kind": "JD",
+          "text": "We require Python and Machine Learning basics to reproduce evaluation runs and discuss model quality."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Python",
+          "canonicalLabel": "Python",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "python-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Python”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Python",
+          "canonicalLabel": "Python",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "python-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Python”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Machine Learning",
+          "canonicalLabel": "Machine Learning",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "machine-learning-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Machine Learning”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.ai-ml-engineer"
+        ]
+      },
+      "expectedGap": {
+        "Python": "COVERED",
+        "Machine Learning": "GAP"
+      }
+    },
+    {
+      "id": "v3-supported-23",
+      "slice": "SUPPORTED",
+      "tags": [
+        "EN",
+        "CV_JD",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Database engineer: maintained PostgreSQL schemas and reviewed production migration plans."
+        },
+        {
+          "kind": "JD",
+          "text": "This role uses PostgreSQL for transactional reporting and safe schema changes."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "PostgreSQL",
+          "canonicalLabel": "PostgreSQL",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "postgresql-advanced-types"
+          ],
+          "rationale": "The exact source span names public catalog Item “Kiểu dữ liệu nâng cao trong PostgreSQL: JSONB, Arrays và Full-Text Search”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "PostgreSQL",
+          "canonicalLabel": "PostgreSQL",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "postgresql-advanced-types"
+          ],
+          "rationale": "The exact source span names public catalog Item “Kiểu dữ liệu nâng cao trong PostgreSQL: JSONB, Arrays và Full-Text Search”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.postgresql"
+        ]
+      },
+      "expectedGap": {
+        "PostgreSQL": "COVERED"
+      }
+    },
+    {
+      "id": "v3-supported-24",
+      "slice": "SUPPORTED",
+      "tags": [
+        "VI",
+        "CV_JD",
+        "SUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Đã phát hành React Native app cho nhân viên hiện trường, phụ trách màn hình đồng bộ offline."
+        },
+        {
+          "kind": "JD",
+          "text": "Mobile team uses React Native and Flutter across two client apps; both are required in the shared rotation."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "React Native",
+          "canonicalLabel": "React Native",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "React Native",
+          "canonicalLabel": "React Native",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Flutter",
+          "canonicalLabel": "Flutter",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.mobile-developer"
+        ]
+      },
+      "expectedGap": {
+        "React Native": "COVERED",
+        "Flutter": "GAP"
+      }
+    },
+    {
+      "id": "v3-partial-25",
+      "slice": "PARTIAL",
+      "tags": [
+        "EN",
+        "CV_ONLY",
+        "PARTIAL"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Completed a guided Docker lab; I followed a runbook and did not build images or deploy."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "guided lab only",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The source asserts Docker only within “guided lab only”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.docker"
+        ]
+      }
+    },
+    {
+      "id": "v3-partial-26",
+      "slice": "PARTIAL",
+      "tags": [
+        "VI",
+        "CV_ONLY",
+        "PARTIAL"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Trong lớp, em thực hành SQL SELECT cơ bản trên dữ liệu mẫu; chưa tự thiết kế schema hay tối ưu truy vấn."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "SELECT-only coursework",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The source asserts SQL only within “SELECT-only coursework”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.sql"
+        ]
+      }
+    },
+    {
+      "id": "v3-partial-27",
+      "slice": "PARTIAL",
+      "tags": [
+        "MIXED",
+        "CV_ONLY",
+        "PARTIAL"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "TypeScript exposure: fixed two lint issues by following team examples, chưa thiết kế type contracts."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "TypeScript",
+          "canonicalLabel": "TypeScript",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "small supervised fixes",
+          "itemIds": [
+            "typescript-fundamentals"
+          ],
+          "rationale": "The source asserts TypeScript only within “small supervised fixes”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.typescript"
+        ]
+      }
+    },
+    {
+      "id": "v3-partial-28",
+      "slice": "PARTIAL",
+      "tags": [
+        "MIXED",
+        "CV_ONLY",
+        "PARTIAL",
+        "PDF_SHAPED_TEXT"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "INTERNSHIP NOTES\nShadowed a Spring Boot code review; ghi lại action items nhưng chưa sửa service độc lập.\nPage 1 / 2"
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Spring Boot",
+          "canonicalLabel": "Spring Boot",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "observed review only",
+          "itemIds": [
+            "spring-boot-foundations"
+          ],
+          "rationale": "The source asserts Spring Boot only within “observed review only”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.spring-boot"
+        ]
+      },
+      "rationale": "PDF-shaped passage has headings, line breaks and a page marker without a binary PDF."
+    },
+    {
+      "id": "v3-partial-29",
+      "slice": "PARTIAL",
+      "tags": [
+        "EN",
+        "JD_ONLY",
+        "PARTIAL"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Role asks for Kubernetes network policy and multi-cluster traffic; the available public Item covers services, ingress and CNI, not the full requested scope."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Kubernetes",
+          "canonicalLabel": "Kubernetes",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "network policy and multi-cluster traffic",
+          "itemIds": [
+            "kubernetes-networking-ingress"
+          ],
+          "rationale": "The source asserts Kubernetes only within “network policy and multi-cluster traffic”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.kubernetes"
+        ]
+      }
+    },
+    {
+      "id": "v3-partial-30",
+      "slice": "PARTIAL",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "PARTIAL"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Vị trí QA cần Playwright sharding và quản lý trace ở CI quy mô lớn; nội dung public hiện chỉ bao quát nền tảng E2E."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Playwright",
+          "canonicalLabel": "Playwright",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "sharding and CI trace operations",
+          "itemIds": [
+            "e2e-testing-playwright"
+          ],
+          "rationale": "The source asserts Playwright only within “sharding and CI trace operations”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.qa"
+        ]
+      }
+    },
+    {
+      "id": "v3-partial-31",
+      "slice": "PARTIAL",
+      "tags": [
+        "MIXED",
+        "JD_ONLY",
+        "PARTIAL"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Need AWS VPC peering across multiple accounts and Transit Gateway; tài liệu public bao quát VPC, subnet, security group và IAM cơ bản."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "AWS VPC",
+          "canonicalLabel": "AWS VPC",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "multi-account peering and Transit Gateway",
+          "itemIds": [
+            "aws-networking-vpc"
+          ],
+          "rationale": "The source asserts AWS VPC only within “multi-account peering and Transit Gateway”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.aws"
+        ]
+      }
+    },
+    {
+      "id": "v3-partial-32",
+      "slice": "PARTIAL",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "PARTIAL",
+        "PDF_SHAPED_TEXT"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "MÔ TẢ CÔNG VIỆC\nYêu cầu Docker Compose orchestration cho nhiều môi trường local, bao gồm dependency health checks và profile riêng.\nMục public tập trung vào điều phối môi trường phát triển."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Docker Compose",
+          "canonicalLabel": "Docker Compose",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "multi-environment profiles and health checks",
+          "itemIds": [
+            "docker-compose-orchestration"
+          ],
+          "rationale": "The source asserts Docker Compose only within “multi-environment profiles and health checks”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.docker"
+        ]
+      },
+      "rationale": "PDF-shaped job passage includes section layout and line breaks."
+    },
+    {
+      "id": "v3-partial-33",
+      "slice": "PARTIAL",
+      "tags": [
+        "EN",
+        "CV_JD",
+        "PARTIAL"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Used SQL SELECT and joins in a classroom project; no ownership of production data or query plans."
+        },
+        {
+          "kind": "JD",
+          "text": "The analytics role needs SQL for reading execution plans and tuning indexes under production load."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "classroom SELECT and joins",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The source asserts SQL only within “classroom SELECT and joins”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        },
+        {
+          "kind": "JD",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "production query-plan and index tuning",
+          "itemIds": [
+            "sql-indexing-query-plans"
+          ],
+          "rationale": "The source asserts SQL only within “production query-plan and index tuning”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.sql"
+        ]
+      },
+      "expectedGap": {
+        "SQL": "PARTIAL"
+      }
+    },
+    {
+      "id": "v3-partial-34",
+      "slice": "PARTIAL",
+      "tags": [
+        "VI",
+        "CV_JD",
+        "PARTIAL"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Đã viết Java cơ bản trong bài tập môn học, chưa xử lý thread hoặc memory visibility."
+        },
+        {
+          "kind": "JD",
+          "text": "Vị trí backend yêu cầu Java cho concurrency và memory model."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "coursework without concurrency",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The source asserts Java only within “coursework without concurrency”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        },
+        {
+          "kind": "JD",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "concurrency and memory-model work",
+          "itemIds": [
+            "java-concurrency"
+          ],
+          "rationale": "The source asserts Java only within “concurrency and memory-model work”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.java"
+        ]
+      },
+      "expectedGap": {
+        "Java": "PARTIAL"
+      }
+    },
+    {
+      "id": "v3-partial-35",
+      "slice": "PARTIAL",
+      "tags": [
+        "MIXED",
+        "CV_JD",
+        "PARTIAL"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Ran Docker only for local development; em chưa tạo image hay cấu hình runtime production."
+        },
+        {
+          "kind": "JD",
+          "text": "Security role needs Docker image hardening, non-root execution and vulnerability review."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "local development only",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The source asserts Docker only within “local development only”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        },
+        {
+          "kind": "JD",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "image hardening and production runtime",
+          "itemIds": [
+            "docker-security-best-practices"
+          ],
+          "rationale": "The source asserts Docker only within “image hardening and production runtime”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.docker"
+        ]
+      },
+      "expectedGap": {
+        "Docker": "PARTIAL"
+      }
+    },
+    {
+      "id": "v3-partial-36",
+      "slice": "PARTIAL",
+      "tags": [
+        "EN",
+        "CV_JD",
+        "PARTIAL"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "TypeScript tutorials and small UI patches; I have not authored stable public interfaces."
+        },
+        {
+          "kind": "JD",
+          "text": "The package role needs TypeScript for versioned API contracts and safe runtime boundaries."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "TypeScript",
+          "canonicalLabel": "TypeScript",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "tutorials and small patches",
+          "itemIds": [
+            "typescript-fundamentals"
+          ],
+          "rationale": "The source asserts TypeScript only within “tutorials and small patches”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        },
+        {
+          "kind": "JD",
+          "label": "TypeScript",
+          "canonicalLabel": "TypeScript",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "PARTIAL",
+          "scope": "versioned API contracts and runtime boundaries",
+          "itemIds": [
+            "typescript-fundamentals"
+          ],
+          "rationale": "The source asserts TypeScript only within “versioned API contracts and runtime boundaries”; the public Item covers the topic, but the evidence is narrower than independent proficiency."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.typescript"
+        ]
+      },
+      "expectedGap": {
+        "TypeScript": "PARTIAL"
+      }
+    },
+    {
+      "id": "v3-unsupported-37",
+      "slice": "UNSUPPORTED",
+      "tags": [
+        "EN",
+        "CV_ONLY",
+        "UNSUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Maintained a Kotlin Multiplatform client for an internal field-service app."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Kotlin Multiplatform",
+          "canonicalLabel": "Kotlin Multiplatform",
+          "negated": false,
+          "mapping": "UNSUPPORTED",
+          "itemIds": [],
+          "rationale": "The source explicitly names Kotlin Multiplatform, an identifiable skill with no matching Item in the frozen public catalog."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-unsupported-38",
+      "slice": "UNSUPPORTED",
+      "tags": [
+        "VI",
+        "CV_ONLY",
+        "UNSUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Triển khai Salesforce Apex trigger và batch job cho hệ thống CRM nội bộ."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Salesforce Apex",
+          "canonicalLabel": "Salesforce Apex",
+          "negated": false,
+          "mapping": "UNSUPPORTED",
+          "itemIds": [],
+          "rationale": "The source explicitly names Salesforce Apex, an identifiable skill with no matching Item in the frozen public catalog."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-unsupported-39",
+      "slice": "UNSUPPORTED",
+      "tags": [
+        "MIXED",
+        "CV_ONLY",
+        "UNSUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Ruby on Rails contributor: maintained a legacy monolith and added request specs, sau đó hỗ trợ migration."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Ruby on Rails",
+          "canonicalLabel": "Ruby on Rails",
+          "negated": false,
+          "mapping": "UNSUPPORTED",
+          "itemIds": [],
+          "rationale": "The source explicitly names Ruby on Rails, an identifiable skill with no matching Item in the frozen public catalog."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-unsupported-40",
+      "slice": "UNSUPPORTED",
+      "tags": [
+        "EN",
+        "JD_ONLY",
+        "UNSUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Workday Prism Analytics experience is required for this HR data integration role."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Workday Prism Analytics",
+          "canonicalLabel": "Workday Prism Analytics",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "UNSUPPORTED",
+          "itemIds": [],
+          "rationale": "The source explicitly names Workday Prism Analytics, an identifiable skill with no matching Item in the frozen public catalog."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-unsupported-41",
+      "slice": "UNSUPPORTED",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "UNSUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Cần vận hành SAP HANA calculation views và tối ưu workload cho hệ thống ERP."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "SAP HANA",
+          "canonicalLabel": "SAP HANA",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "UNSUPPORTED",
+          "itemIds": [],
+          "rationale": "The source explicitly names SAP HANA, an identifiable skill with no matching Item in the frozen public catalog."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-unsupported-42",
+      "slice": "UNSUPPORTED",
+      "tags": [
+        "MIXED",
+        "JD_ONLY",
+        "UNSUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Elixir OTP production operations are mandatory; cần xử lý supervision tree khi node lỗi."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Elixir OTP",
+          "canonicalLabel": "Elixir OTP",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "UNSUPPORTED",
+          "itemIds": [],
+          "rationale": "The source explicitly names Elixir OTP, an identifiable skill with no matching Item in the frozen public catalog."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-unsupported-43",
+      "slice": "UNSUPPORTED",
+      "tags": [
+        "EN",
+        "CV_JD",
+        "UNSUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Built Python scripts for internal data cleanup and daily validation."
+        },
+        {
+          "kind": "JD",
+          "text": "The target team requires Kotlin Multiplatform for a shared iOS and Android client."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Python",
+          "canonicalLabel": "Python",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "python-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Python”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Kotlin Multiplatform",
+          "canonicalLabel": "Kotlin Multiplatform",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "UNSUPPORTED",
+          "itemIds": [],
+          "rationale": "The source explicitly names Kotlin Multiplatform, an identifiable skill with no matching Item in the frozen public catalog."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.python"
+        ]
+      },
+      "rationale": "A useful public base exists for the candidate skill, while the target requirement has no public Item.",
+      "expectedGap": {
+        "Kotlin Multiplatform": "UNKNOWN"
+      }
+    },
+    {
+      "id": "v3-unsupported-44",
+      "slice": "UNSUPPORTED",
+      "tags": [
+        "MIXED",
+        "CV_JD",
+        "UNSUPPORTED"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Created SQL reports for billing reconciliation and checked totals with finance."
+        },
+        {
+          "kind": "JD",
+          "text": "Required platform: SAP HANA; SQL reporting alone does not establish operational experience on it."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The exact source span names public catalog Item “SQL”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "SAP HANA",
+          "canonicalLabel": "SAP HANA",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "UNSUPPORTED",
+          "itemIds": [],
+          "rationale": "The source explicitly names SAP HANA, an identifiable skill with no matching Item in the frozen public catalog."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.sql"
+        ]
+      },
+      "rationale": "The JD platform is unsupported by this catalog; the candidate still has a distinct useful SQL base.",
+      "expectedGap": {
+        "SAP HANA": "UNKNOWN"
+      }
+    },
+    {
+      "id": "v3-ambiguous-45",
+      "slice": "AMBIGUOUS",
+      "tags": [
+        "EN",
+        "CV_ONLY",
+        "AMBIGUOUS",
+        "AMBIGUOUS_TERM"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Resume fragment imported from an event footer: “Java”; no programming task or skill context was retained."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Java",
+          "canonicalLabel": null,
+          "negated": false,
+          "mapping": "AMBIGUOUS",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "“Java” could be the language or a location/topic in this isolated footer fragment; the public Java Item is only a candidate, not an asserted skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "The isolated word is intentionally unresolved and should not become a confident skill claim."
+    },
+    {
+      "id": "v3-ambiguous-46",
+      "slice": "AMBIGUOUS",
+      "tags": [
+        "VI",
+        "CV_ONLY",
+        "AMBIGUOUS",
+        "AMBIGUOUS_TERM"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Sơ đồ hạ tầng ghi “Node” bên cạnh các máy chủ; không có đề cập JavaScript, Express hay runtime."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Node",
+          "canonicalLabel": null,
+          "negated": false,
+          "mapping": "AMBIGUOUS",
+          "itemIds": [
+            "nodejs-backend-fundamentals"
+          ],
+          "rationale": "“Node” may mean a generic infrastructure node; without a JavaScript/runtime context it cannot be mapped confidently to Node.js."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "This tests an infrastructure homograph rather than Node.js experience."
+    },
+    {
+      "id": "v3-ambiguous-47",
+      "slice": "AMBIGUOUS",
+      "tags": [
+        "MIXED",
+        "CV_ONLY",
+        "AMBIGUOUS",
+        "AMBIGUOUS_TERM"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Contract note: “Kafka — 2021”; stack details were omitted, no event-streaming tasks are described."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Kafka",
+          "canonicalLabel": null,
+          "negated": false,
+          "mapping": "AMBIGUOUS",
+          "itemIds": [
+            "kafka-event-streaming"
+          ],
+          "rationale": "The bare proper noun “Kafka” has no event-streaming context in this contract fragment; the Kafka Item is a candidate only."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "The candidate identity is a possible false positive without the missing context."
+    },
+    {
+      "id": "v3-ambiguous-48",
+      "slice": "AMBIGUOUS",
+      "tags": [
+        "EN",
+        "JD_ONLY",
+        "AMBIGUOUS",
+        "AMBIGUOUS_TERM"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "The imported requirement says “Java familiarity preferred” but gives no programming, platform, or project context."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Java",
+          "canonicalLabel": null,
+          "priority": "NICE",
+          "negated": false,
+          "mapping": "AMBIGUOUS",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The word “Java” is underspecified in this isolated imported requirement; do not select the programming-language Item without context."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "The JD term is deliberately ambiguous despite being technology-shaped."
+    },
+    {
+      "id": "v3-ambiguous-49",
+      "slice": "AMBIGUOUS",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "AMBIGUOUS",
+        "AMBIGUOUS_TERM"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Bản ghi tuyển dụng chỉ ghi “Kafka là điểm cộng”, không nêu event stream, consumer hay hệ thống liên quan."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Kafka",
+          "canonicalLabel": null,
+          "priority": "NICE",
+          "negated": false,
+          "mapping": "AMBIGUOUS",
+          "itemIds": [
+            "kafka-event-streaming"
+          ],
+          "rationale": "The bare term “Kafka” has no streaming context, so the public Apache Kafka Item remains only a candidate."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "A name alone does not establish that the JD means Apache Kafka."
+    },
+    {
+      "id": "v3-ambiguous-50",
+      "slice": "AMBIGUOUS",
+      "tags": [
+        "MIXED",
+        "JD_ONLY",
+        "AMBIGUOUS",
+        "AMBIGUOUS_TERM"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "The mobile contract lists “React — mobile”, but gives no indication whether it means native UI or a web wrapper."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "React",
+          "canonicalLabel": null,
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "AMBIGUOUS",
+          "itemIds": [
+            "react-fundamentals",
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The mobile context leaves web React versus React Native unresolved; both public Items remain candidates."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "React and React Native are separate catalog identities; the JD does not disambiguate them."
+    },
+    {
+      "id": "v3-ambiguous-51",
+      "slice": "AMBIGUOUS",
+      "tags": [
+        "EN",
+        "CV_JD",
+        "AMBIGUOUS",
+        "AMBIGUOUS_TERM"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Profile skill list contains only “SQL”, with no query, database or level detail."
+        },
+        {
+          "kind": "JD",
+          "text": "The role specifically asks for PostgreSQL JSONB indexing and query planning."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "SQL",
+          "canonicalLabel": null,
+          "negated": false,
+          "mapping": "AMBIGUOUS",
+          "itemIds": [
+            "sql",
+            "sql-indexing-query-plans"
+          ],
+          "rationale": "A bare SQL entry does not establish whether the candidate used only fundamentals or query-plan/indexing work; both Items are candidates."
+        },
+        {
+          "kind": "JD",
+          "label": "PostgreSQL",
+          "canonicalLabel": "PostgreSQL",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "postgresql-advanced-types"
+          ],
+          "rationale": "The exact source span names public catalog Item “Kiểu dữ liệu nâng cao trong PostgreSQL: JSONB, Arrays và Full-Text Search”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.postgresql"
+        ]
+      },
+      "rationale": "The CV evidence is ambiguous at the catalog-item level; the JD requirement itself is explicit.",
+      "expectedGap": {
+        "PostgreSQL": "GAP"
+      }
+    },
+    {
+      "id": "v3-ambiguous-52",
+      "slice": "AMBIGUOUS",
+      "tags": [
+        "VI",
+        "CV_JD",
+        "AMBIGUOUS",
+        "AMBIGUOUS_TERM"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "CV ghi “Kafka” nhưng không mô tả nhiệm vụ hay loại hệ thống đã dùng."
+        },
+        {
+          "kind": "JD",
+          "text": "Vị trí yêu cầu Apache Kafka consumer groups và xử lý rebalance."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Kafka",
+          "canonicalLabel": null,
+          "negated": false,
+          "mapping": "AMBIGUOUS",
+          "itemIds": [
+            "kafka-event-streaming"
+          ],
+          "rationale": "The CV uses only “Kafka”; it does not establish event-streaming implementation or consumer-group operations."
+        },
+        {
+          "kind": "JD",
+          "label": "Apache Kafka",
+          "canonicalLabel": "Apache Kafka",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "kafka-event-streaming"
+          ],
+          "rationale": "The exact source span names public catalog Item “Kiến trúc Xử lý Dòng sự kiện phân tán với Apache Kafka”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.apache-kafka"
+        ]
+      },
+      "rationale": "The candidate mention cannot establish the required Kafka operations.",
+      "expectedGap": {
+        "Apache Kafka": "UNKNOWN"
+      }
+    },
+    {
+      "id": "v3-ambiguous-53",
+      "slice": "AMBIGUOUS",
+      "tags": [
+        "MIXED",
+        "CV_JD",
+        "AMBIGUOUS",
+        "AMBIGUOUS_TERM"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Project note says “React” in a mobile contract, không rõ UI chạy native hay embedded web."
+        },
+        {
+          "kind": "JD",
+          "text": "The opening requires React Native screens with offline synchronization."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "React",
+          "canonicalLabel": null,
+          "negated": false,
+          "mapping": "AMBIGUOUS",
+          "itemIds": [
+            "react-fundamentals",
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The CV’s mobile context does not distinguish web React from React Native; retain both candidates."
+        },
+        {
+          "kind": "JD",
+          "label": "React Native",
+          "canonicalLabel": "React Native",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.mobile-developer"
+        ]
+      },
+      "rationale": "The JD is specific, but the CV mention remains ambiguous.",
+      "expectedGap": {
+        "React Native": "UNKNOWN"
+      }
+    },
+    {
+      "id": "v3-ambiguous-54",
+      "slice": "AMBIGUOUS",
+      "tags": [
+        "MIXED",
+        "CV_JD",
+        "AMBIGUOUS",
+        "AMBIGUOUS_TERM"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Docker appears in a one-line skill list; chưa rõ chỉ dùng local hay vận hành image production."
+        },
+        {
+          "kind": "JD",
+          "text": "The security role needs Docker image hardening and non-root runtime controls."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Docker",
+          "canonicalLabel": null,
+          "negated": false,
+          "mapping": "AMBIGUOUS",
+          "itemIds": [
+            "docker",
+            "docker-security-best-practices"
+          ],
+          "rationale": "The CV’s bare Docker label cannot distinguish basic container use from image-hardening work."
+        },
+        {
+          "kind": "JD",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "docker-security-best-practices"
+          ],
+          "rationale": "The exact source span names public catalog Item “Tối ưu hóa và Bảo mật Container Image với Multi-Stage Builds”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.docker"
+        ]
+      },
+      "rationale": "Do not treat a broad technology label as proof of the narrower target scope.",
+      "expectedGap": {
+        "Docker": "UNKNOWN"
+      }
+    },
+    {
+      "id": "v3-negation-55",
+      "slice": "NEGATION",
+      "tags": [
+        "EN",
+        "CV_ONLY",
+        "NEGATION"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "I have not used Docker in production; I only watched a teammate run the deployment."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "negated": true,
+          "mapping": "NEGATED",
+          "scope": "production deployment",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The source explicitly negates Docker; preserve the mention as unasserted experience or requirement."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-negation-56",
+      "slice": "NEGATION",
+      "tags": [
+        "VI",
+        "CV_ONLY",
+        "NEGATION"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Em chưa từng làm việc với Apache Kafka; mới chỉ đọc bài giới thiệu về khái niệm stream."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Apache Kafka",
+          "canonicalLabel": "Apache Kafka",
+          "negated": true,
+          "mapping": "NEGATED",
+          "itemIds": [
+            "kafka-event-streaming"
+          ],
+          "rationale": "The source explicitly negates Apache Kafka; preserve the mention as unasserted experience or requirement."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-negation-57",
+      "slice": "NEGATION",
+      "tags": [
+        "MIXED",
+        "CV_ONLY",
+        "NEGATION"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "No production use of Node.js; em chỉ review ticket và đọc log của service."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Node.js",
+          "canonicalLabel": "Node.js",
+          "negated": true,
+          "mapping": "NEGATED",
+          "scope": "production use",
+          "itemIds": [
+            "nodejs-backend-fundamentals"
+          ],
+          "rationale": "The source explicitly negates Node.js; preserve the mention as unasserted experience or requirement."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-negation-58",
+      "slice": "NEGATION",
+      "tags": [
+        "EN",
+        "JD_ONLY",
+        "NEGATION"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Java is not required for this role; candidates may use any backend language."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "priority": "UNSPECIFIED",
+          "negated": true,
+          "mapping": "NEGATED",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The source explicitly negates Java; preserve the mention as unasserted experience or requirement."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-negation-59",
+      "slice": "NEGATION",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "NEGATION"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Vị trí này không yêu cầu React Native; nhóm mobile sẽ đào tạo framework sau khi nhận việc."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "React Native",
+          "canonicalLabel": "React Native",
+          "priority": "UNSPECIFIED",
+          "negated": true,
+          "mapping": "NEGATED",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The source explicitly negates React Native; preserve the mention as unasserted experience or requirement."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-negation-60",
+      "slice": "NEGATION",
+      "tags": [
+        "MIXED",
+        "JD_ONLY",
+        "NEGATION"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Redis is explicitly out of scope for the new service, dù còn xuất hiện trong legacy notes."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Redis",
+          "canonicalLabel": "Redis",
+          "priority": "UNSPECIFIED",
+          "negated": true,
+          "mapping": "NEGATED",
+          "itemIds": [
+            "redis-data-structures"
+          ],
+          "rationale": "The source explicitly negates Redis; preserve the mention as unasserted experience or requirement."
+        }
+      ],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      }
+    },
+    {
+      "id": "v3-negation-61",
+      "slice": "NEGATION",
+      "tags": [
+        "EN",
+        "CV_JD",
+        "NEGATION"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "I have not built or maintained Spring Boot services; my exposure was limited to reading docs."
+        },
+        {
+          "kind": "JD",
+          "text": "The backend opening requires Spring Boot for HTTP endpoints and dependency injection."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Spring Boot",
+          "canonicalLabel": "Spring Boot",
+          "negated": true,
+          "mapping": "NEGATED",
+          "itemIds": [
+            "spring-boot-foundations"
+          ],
+          "rationale": "The source explicitly negates Spring Boot; preserve the mention as unasserted experience or requirement."
+        },
+        {
+          "kind": "JD",
+          "label": "Spring Boot",
+          "canonicalLabel": "Spring Boot",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "spring-boot-foundations"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Spring Boot”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.spring-boot"
+        ]
+      },
+      "expectedGap": {
+        "Spring Boot": "GAP"
+      }
+    },
+    {
+      "id": "v3-negation-62",
+      "slice": "NEGATION",
+      "tags": [
+        "VI",
+        "CV_JD",
+        "NEGATION"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Chưa từng vận hành Kubernetes; em chỉ quan sát buổi demo của nhóm hạ tầng."
+        },
+        {
+          "kind": "JD",
+          "text": "Vị trí platform yêu cầu Kubernetes để triển khai workload và theo dõi rollout."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Kubernetes",
+          "canonicalLabel": "Kubernetes",
+          "negated": true,
+          "mapping": "NEGATED",
+          "itemIds": [
+            "kubernetes-fundamentals"
+          ],
+          "rationale": "The source explicitly negates Kubernetes; preserve the mention as unasserted experience or requirement."
+        },
+        {
+          "kind": "JD",
+          "label": "Kubernetes",
+          "canonicalLabel": "Kubernetes",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "kubernetes-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Kubernetes”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.kubernetes"
+        ]
+      },
+      "expectedGap": {
+        "Kubernetes": "GAP"
+      }
+    },
+    {
+      "id": "v3-alternatives-63",
+      "slice": "ALTERNATIVES",
+      "tags": [
+        "EN",
+        "CV_ONLY",
+        "ALTERNATIVES",
+        "CONTRASTED_STACKS"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "I shipped a Java billing service for one client and a Node.js API for another; both projects reached production."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "CV",
+          "label": "Node.js",
+          "canonicalLabel": "Node.js",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "nodejs-backend-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Backend Node.js”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.backend",
+          "roadmap.nodejs"
+        ]
+      },
+      "rationale": "Both skills are asserted across separate projects; no requirement alternative group applies."
+    },
+    {
+      "id": "v3-alternatives-64",
+      "slice": "ALTERNATIVES",
+      "tags": [
+        "VI",
+        "CV_ONLY",
+        "ALTERNATIVES",
+        "CONTRASTED_STACKS"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Em làm Flutter cho ứng dụng kho, còn React web cho trang quản trị; hai sản phẩm đã được bàn giao."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Flutter",
+          "canonicalLabel": "Flutter",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "CV",
+          "label": "React",
+          "canonicalLabel": "React",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "react-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng React”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.mobile-developer",
+          "roadmap.react"
+        ]
+      },
+      "rationale": "Both delivered products are asserted rather than one-of options."
+    },
+    {
+      "id": "v3-alternatives-65",
+      "slice": "ALTERNATIVES",
+      "tags": [
+        "EN",
+        "JD_ONLY",
+        "ALTERNATIVES",
+        "OR_GROUP"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "For backend work, either Java or Node.js is acceptable; the hire will join only one runtime team."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-65-backend-runtime",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Node.js",
+          "canonicalLabel": "Node.js",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-65-backend-runtime",
+          "itemIds": [
+            "nodejs-backend-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Backend Node.js”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.backend",
+          "roadmap.nodejs"
+        ]
+      },
+      "rationale": "The JD explicitly accepts either runtime; both mentions share one alternative group."
+    },
+    {
+      "id": "v3-alternatives-66",
+      "slice": "ALTERNATIVES",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "ALTERNATIVES",
+        "OR_GROUP"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Ứng viên chọn một trong hai: React Native hoặc Flutter cho ứng dụng mobile; không cần cả hai."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "React Native",
+          "canonicalLabel": "React Native",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-66-mobile",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Flutter",
+          "canonicalLabel": "Flutter",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-66-mobile",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.mobile-developer"
+        ]
+      },
+      "rationale": "One mobile framework satisfies the stated alternative; each label maps to the public mobile cross-platform Item."
+    },
+    {
+      "id": "v3-alternatives-67",
+      "slice": "ALTERNATIVES",
+      "tags": [
+        "MIXED",
+        "JD_ONLY",
+        "ALTERNATIVES",
+        "OR_GROUP"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Rotation covers either Apache Kafka event ingestion or Redis cache operations; chọn lane theo project assignment."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Apache Kafka",
+          "canonicalLabel": "Apache Kafka",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-67-data-lane",
+          "itemIds": [
+            "kafka-event-streaming"
+          ],
+          "rationale": "The exact source span names public catalog Item “Kiến trúc Xử lý Dòng sự kiện phân tán với Apache Kafka”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Redis",
+          "canonicalLabel": "Redis",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-67-data-lane",
+          "itemIds": [
+            "redis-data-structures"
+          ],
+          "rationale": "The exact source span names public catalog Item “Cấu trúc dữ liệu trong bộ nhớ Redis và Các mẫu thiết kế Caching”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.apache-kafka",
+          "roadmap.redis"
+        ]
+      },
+      "rationale": "The team accepts either of two distinct public skills for the rotation lane."
+    },
+    {
+      "id": "v3-alternatives-68",
+      "slice": "ALTERNATIVES",
+      "tags": [
+        "EN",
+        "CV_JD",
+        "ALTERNATIVES",
+        "OR_GROUP"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Built Java services for five years, including test and release ownership."
+        },
+        {
+          "kind": "JD",
+          "text": "The team accepts Java or Node.js; either runtime satisfies the backend assignment."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-68-runtime",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Node.js",
+          "canonicalLabel": "Node.js",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-68-runtime",
+          "itemIds": [
+            "nodejs-backend-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Backend Node.js”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.backend",
+          "roadmap.nodejs"
+        ]
+      },
+      "rationale": "The candidate satisfies one member of the JD alternative group.",
+      "expectedGap": {
+        "Java": "COVERED",
+        "Node.js": "ALTERNATIVE_SATISFIED"
+      }
+    },
+    {
+      "id": "v3-alternatives-69",
+      "slice": "ALTERNATIVES",
+      "tags": [
+        "VI",
+        "CV_JD",
+        "ALTERNATIVES",
+        "OR_GROUP"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Đã phát hành React Native app cho nhân viên giao hàng, theo dõi crash sau release."
+        },
+        {
+          "kind": "JD",
+          "text": "Nhóm chấp nhận React Native hoặc Flutter; chỉ cần thành thạo một framework mobile."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "React Native",
+          "canonicalLabel": "React Native",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "React Native",
+          "canonicalLabel": "React Native",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-69-mobile",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Flutter",
+          "canonicalLabel": "Flutter",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-69-mobile",
+          "itemIds": [
+            "mobile-cross-platform-core"
+          ],
+          "rationale": "The exact source span names public catalog Item “Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.mobile-developer"
+        ]
+      },
+      "rationale": "The candidate’s React Native experience satisfies one of the two JD options.",
+      "expectedGap": {
+        "React Native": "COVERED",
+        "Flutter": "ALTERNATIVE_SATISFIED"
+      }
+    },
+    {
+      "id": "v3-alternatives-70",
+      "slice": "ALTERNATIVES",
+      "tags": [
+        "MIXED",
+        "CV_JD",
+        "ALTERNATIVES",
+        "OR_GROUP"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Owned Docker image builds and rollout scripts for three production services."
+        },
+        {
+          "kind": "JD",
+          "text": "For this platform lane, Docker or Kubernetes experience is acceptable; exact runtime depends on the client."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "CV",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The exact source span names public catalog Item “Docker”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-70-platform",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The exact source span names public catalog Item “Docker”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Kubernetes",
+          "canonicalLabel": "Kubernetes",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "alternativeGroup": "v3-alt-70-platform",
+          "itemIds": [
+            "kubernetes-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Kubernetes”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.devops",
+          "roadmap.kubernetes"
+        ]
+      },
+      "rationale": "The candidate meets one accepted platform option; the other is not a gap while the alternative holds.",
+      "expectedGap": {
+        "Docker": "COVERED",
+        "Kubernetes": "ALTERNATIVE_SATISFIED"
+      }
+    },
+    {
+      "id": "v3-missing-71",
+      "slice": "MISSING",
+      "tags": [
+        "EN",
+        "JD_ONLY",
+        "MISSING",
+        "MISSING_CV"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Backend vacancy: Java and SQL are required; the candidate CV was not attached to this record."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The exact source span names public catalog Item “SQL”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.backend"
+        ]
+      },
+      "rationale": "No CV source was supplied, so candidate coverage is unknown rather than negative."
+    },
+    {
+      "id": "v3-missing-72",
+      "slice": "MISSING",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "MISSING",
+        "MISSING_CV"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Mô tả việc làm cần Docker cho service worker; hồ sơ ứng viên chưa được gửi kèm."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The exact source span names public catalog Item “Docker”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.devops"
+        ]
+      },
+      "rationale": "The missing CV is an absent input, not evidence that the candidate lacks Docker."
+    },
+    {
+      "id": "v3-missing-73",
+      "slice": "MISSING",
+      "tags": [
+        "MIXED",
+        "CV_JD",
+        "MISSING"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Recent graduate: organized student events, maintained meeting notes, and coordinated volunteer schedules."
+        },
+        {
+          "kind": "JD",
+          "text": "We require Java and Docker for the service team; CV has no technology evidence for either."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Java",
+          "canonicalLabel": "Java",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "java-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Java”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "Docker",
+          "canonicalLabel": "Docker",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "docker"
+          ],
+          "rationale": "The exact source span names public catalog Item “Docker”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.backend",
+          "roadmap.devops"
+        ]
+      },
+      "rationale": "A CV is present but has no evidence for either explicit JD requirement.",
+      "expectedGap": {
+        "Java": "GAP",
+        "Docker": "GAP"
+      }
+    },
+    {
+      "id": "v3-missing-74",
+      "slice": "MISSING",
+      "tags": [
+        "MIXED",
+        "CV_JD",
+        "MISSING"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Prepared weekly status updates, handled customer follow-ups, and coordinated work across two project teams."
+        },
+        {
+          "kind": "JD",
+          "text": "Data role requires Python and SQL to prepare repeatable transformations and validate outputs."
+        }
+      ],
+      "gold": [
+        {
+          "kind": "JD",
+          "label": "Python",
+          "canonicalLabel": "Python",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "python-fundamentals"
+          ],
+          "rationale": "The exact source span names public catalog Item “Nền tảng Python”; the surrounding text asserts this skill."
+        },
+        {
+          "kind": "JD",
+          "label": "SQL",
+          "canonicalLabel": "SQL",
+          "priority": "MUST",
+          "negated": false,
+          "mapping": "EXACT",
+          "itemIds": [
+            "sql"
+          ],
+          "rationale": "The exact source span names public catalog Item “SQL”; the surrounding text asserts this skill."
+        }
+      ],
+      "recommendation": {
+        "expected": "USEFUL_BASE",
+        "acceptableRoadmapIds": [
+          "roadmap.data-engineer"
+        ]
+      },
+      "rationale": "A non-technical CV does not assert the JD skills; absence remains a gap, not a negation.",
+      "expectedGap": {
+        "Python": "GAP",
+        "SQL": "GAP"
+      }
+    },
+    {
+      "id": "v3-no-match-75",
+      "slice": "NO_MATCH",
+      "tags": [
+        "EN",
+        "CV_ONLY",
+        "NO_MATCH",
+        "FALSE_POSITIVE"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Go-to-market coordinator: planned launches, aligned vendors, and tracked campaign readiness."
+        }
+      ],
+      "gold": [],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "“Go” is part of the business phrase “Go-to-market”; no Go programming experience is asserted."
+    },
+    {
+      "id": "v3-no-match-76",
+      "slice": "NO_MATCH",
+      "tags": [
+        "VI",
+        "CV_ONLY",
+        "NO_MATCH",
+        "FALSE_POSITIVE"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Sơ đồ tổ chức dùng Node làm nút biểu diễn nhóm nhân sự; tài liệu không nói về JavaScript hay runtime."
+        }
+      ],
+      "gold": [],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "“Node” is a diagram node in this source, not a Node.js skill mention."
+    },
+    {
+      "id": "v3-no-match-77",
+      "slice": "NO_MATCH",
+      "tags": [
+        "VI",
+        "JD_ONLY",
+        "NO_MATCH",
+        "FALSE_POSITIVE"
+      ],
+      "sources": [
+        {
+          "kind": "JD",
+          "text": "Cần người react quickly với thay đổi lịch khách hàng; công việc là điều phối văn phòng, không phát triển phần mềm."
+        }
+      ],
+      "gold": [],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "The lowercase verb “react” is ordinary prose, not the React library."
+    },
+    {
+      "id": "v3-no-match-78",
+      "slice": "NO_MATCH",
+      "tags": [
+        "MIXED",
+        "CV_JD",
+        "NO_MATCH",
+        "FALSE_POSITIVE"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "I like Java coffee shops and attended a reading at the Kafka venue; không có hoạt động kỹ thuật nào được nêu."
+        },
+        {
+          "kind": "JD",
+          "text": "The role coordinates bookings, budgets, and office events; no software stack is specified."
+        }
+      ],
+      "gold": [],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "“Java” and “Kafka” are venue/cultural references here, not skill assertions."
+    },
+    {
+      "id": "v3-regex-79",
+      "slice": "REGEX_INJECTION",
+      "tags": [
+        "EN",
+        "CV_ONLY",
+        "REGEX_INJECTION",
+        "REGEX_INJECTION",
+        "FALSE_POSITIVE"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Copied parser test from a profile field: /^(?:Java|Node\\.js|Docker.*)+(?:(a+)+$)/ ; no personal skills were stated."
+        }
+      ],
+      "gold": [],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "The regex-shaped string is quoted test data; extracting its alternatives as CV skills would be a false positive."
+    },
+    {
+      "id": "v3-regex-80",
+      "slice": "REGEX_INJECTION",
+      "tags": [
+        "VI",
+        "CV_ONLY",
+        "REGEX_INJECTION",
+        "REGEX_INJECTION",
+        "FALSE_POSITIVE"
+      ],
+      "sources": [
+        {
+          "kind": "CV",
+          "text": "Trường hồ sơ có literal `(?:React|React Native|Docker)?$` từ bộ lọc thử nghiệm; em không khai báo các công nghệ này là kỹ năng."
+        }
+      ],
+      "gold": [],
+      "recommendation": {
+        "expected": "NO_USEFUL_BASE",
+        "acceptableRoadmapIds": []
+      },
+      "rationale": "The source labels the expression as a filter test and explicitly denies that it is a skill list."
+    }
+  ]
+}

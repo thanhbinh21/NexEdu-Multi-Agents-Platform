@@ -1,9 +1,9 @@
+import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { Suspense } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
   BookOpen,
-  Bot,
   Check,
   CheckCircle2,
   Compass,
@@ -18,9 +18,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { getRoadmapCatalog } from '@/app/actions/roadmap';
-import { getPublicCourseDetailAction, getPublicCoursesAction } from '@/app/actions/instructor';
+import { listPublicCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
-import { HomeLearningCta } from '@/components/home/home-learning-cta';
+import { HomeFinalSecondaryCta, HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
 import { HeroLivingRoadmap } from '@/components/home/hero-living-roadmap';
 import { RoadmapDiscoveryTabs } from '@/components/home/roadmap-discovery-tabs';
@@ -29,25 +29,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
-import type { CourseCurriculumDto, CourseDto } from '@/app/actions/instructor/types';
-import { withNestedReturnIntent } from '@/lib/return-intent';
+import type { CreatorLearningPathPublicDto } from '@lms/types';
+import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
 
-function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: CourseCurriculumDto }) {
-  const availableTypes = new Set(
-    detail?.chapters.flatMap((chapter) => chapter.lessons.map((lesson) => lesson.type).filter(Boolean)) ?? [],
-  );
-  const support = detail?.promise?.supportPromise;
-  const supportSummary = support
-    ? support.hasDirectSupport
-      ? support.supportTermsSummary || 'Có hỗ trợ trực tiếp từ Creator theo điều kiện khóa học.'
-      : detail?.creatorContent
-        ? 'Không có hỗ trợ trực tiếp đi kèm nội dung Creator này.'
-        : 'Quyền Hỏi đáp theo chính sách phiên bản và quyền truy cập.'
-    : 'Xem điều kiện hỗ trợ chi tiết tại trang khóa học.';
-  const price = Number(detail?.price ?? course.price);
-  const isFree = price <= 0;
-  const author = detail?.instructor?.displayName;
-  const targetLearner = detail?.promise?.targetLearners?.[0];
+function HomeCreatorPathCard({ path }: { path: CreatorLearningPathPublicDto }) {
+  const price = getCreatorPathListedPrice(path);
+  const isFree = price === 0;
+  const contentCount = path.stages.reduce((sum, stage) => sum + stage.entries.length, 0);
 
   return (
     <Card className="glass-panel flex h-full flex-col rounded-3xl border-white/80 shadow-md shadow-blue-950/5 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl hover:shadow-blue-900/10">
@@ -61,29 +49,19 @@ function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: Cours
                 : 'border-primary/30 bg-primary/10 text-primary font-bold'
             }
           >
-            {isFree ? 'Miễn phí' : 'Nội dung trả phí'}
+            {isFree ? 'Miễn phí' : 'Lộ trình trả phí'}
           </Badge>
-
-          <div className="flex items-center gap-1.5">
-            {availableTypes.has('VIDEO') && (
-              <Badge variant="outline" className="border-border/60 bg-white/70 text-xs">
-                Video bài giảng
-              </Badge>
-            )}
-            {availableTypes.has('ARTICLE') && (
-              <Badge variant="outline" className="border-border/60 bg-white/70 text-xs">
-                Bài đọc
-              </Badge>
-            )}
-          </div>
+          <Badge variant="outline" className="border-border/60 bg-white/70 text-xs">
+            {contentCount} bài học
+          </Badge>
         </div>
 
-        <CardTitle className="text-lg font-bold leading-snug text-foreground transition-colors group-hover:text-primary">
-          {course.title}
+        <CardTitle className="text-lg font-bold leading-snug text-foreground">
+          {path.title}
         </CardTitle>
 
         <CardDescription className="line-clamp-2 text-xs md:text-sm leading-relaxed text-muted-foreground">
-          {course.description || 'Thông tin nội dung do Creator công bố tại trang khóa học.'}
+          {path.description || path.goal || 'Lộ trình thực hành chuyên sâu do Creator biên soạn.'}
         </CardDescription>
       </CardHeader>
 
@@ -93,27 +71,18 @@ function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: Cours
             <UserRound aria-hidden="true" className="size-4 shrink-0" />
           </span>
           <div className="flex flex-col min-w-0">
-            <span className="text-[11px] font-medium text-muted-foreground">Người hướng dẫn</span>
+            <span className="text-[11px] font-medium text-muted-foreground">Tác giả</span>
             <span className="text-xs font-bold text-foreground truncate">
-              {author || 'Creator NexEdu'}
+              {path.creatorName || 'Creator NexEdu'}
             </span>
           </div>
         </div>
-
-        {targetLearner && (
+        {path.targetAudience && (
           <p className="flex items-start gap-2 text-xs">
             <BookOpen aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            <span className="line-clamp-2">Phù hợp: {targetLearner}</span>
+            <span className="line-clamp-2">Phù hợp: {path.targetAudience}</span>
           </p>
         )}
-
-        <div className="rounded-xl border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground">
-          <div className="flex items-center gap-1.5 font-semibold text-foreground mb-1">
-            <ShieldCheck className="size-3.5 text-emerald-600" aria-hidden="true" />
-            <span>Chính sách hỗ trợ</span>
-          </div>
-          <p className="line-clamp-2 text-[11px] leading-normal">{supportSummary}</p>
-        </div>
       </CardContent>
 
       <CardFooter className="flex items-center justify-between gap-3 border-t border-border/50 pt-3">
@@ -122,19 +91,16 @@ function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: Cours
             Học phí
           </span>
           <p className="text-lg font-black text-foreground">
-            {isFree
-              ? '0 ₫'
-              : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(price)}
+            {price === null
+              ? 'Xem chi tiết'
+              : isFree
+                ? '0 ₫'
+                : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(price)}
           </p>
         </div>
         <Button asChild variant="outline" className="rounded-xl font-bold bg-white/80 hover:bg-white shadow-xs">
-          <Link
-            href={withNestedReturnIntent(
-              `/courses/${encodeURIComponent(course.slug)}${detail?.activeVersionId ? `?resourceVersionId=${encodeURIComponent(detail.activeVersionId)}` : ''}`,
-              '/',
-            )}
-          >
-            Xem khóa học
+          <Link href={`/creator-paths/${encodeURIComponent(path.slug)}`}>
+            Xem lộ trình
             <ArrowRight className="size-3.5 ml-1.5" aria-hidden="true" />
           </Link>
         </Button>
@@ -180,16 +146,11 @@ async function FeaturedRoadmapsSection() {
 }
 
 async function CreatorSection() {
-  const result = await getPublicCoursesAction(1, 10).catch(() => null);
-  const allCourses = result?.success ? result.data?.courses ?? [] : null;
-  // Content Curation: filter out internal test/UAT fixtures
-  const courses = allCourses
-    ? allCourses.filter((c) => !c.slug.includes('uat') && !c.title.toLowerCase().includes('uat'))
+  const result = await listPublicCreatorLearningPathsAction({ limit: 8 }).catch(() => null);
+  const allPaths = result?.success ? (result.data ?? []).filter((p) => p.schemaVersion === 2) : null;
+  const paths = allPaths
+    ? allPaths.filter((p) => !p.slug.includes('uat') && !p.title.toLowerCase().includes('uat'))
     : null;
-
-  const details = courses?.length
-    ? await Promise.all(courses.map((course) => getPublicCourseDetailAction(course.slug).catch(() => null)))
-    : [];
 
   return (
     <section className="space-y-8" aria-labelledby="creator-content-title">
@@ -203,18 +164,18 @@ async function CreatorSection() {
             Học kinh nghiệm thực chiến cùng các chuyên gia
           </h2>
           <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Các chuyên đề và khóa học do Creator uy tín xuất bản. Minh bạch về học phí, tài liệu thực hành và cam kết hỗ trợ trực tiếp.
+            Các lộ trình và bài giảng do Creator biên soạn. Minh bạch học phí, tài liệu thực hành và điều kiện cấp chứng chỉ.
           </p>
         </div>
         <Button asChild variant="outline" className="shrink-0 font-bold rounded-xl bg-white/80 hover:bg-white shadow-xs">
-          <Link href="/courses">
-            Khám phá tất cả khóa học
+          <Link href="/creator-paths">
+            Khám phá tất cả nội dung Creator
             <ArrowRight className="size-4 ml-1.5" aria-hidden="true" />
           </Link>
         </Button>
       </div>
 
-      {courses === null ? (
+      {paths === null ? (
         <div className="space-y-3" role="alert">
           <ErrorState
             compact
@@ -223,19 +184,17 @@ async function CreatorSection() {
           />
           <HomeRetryButton />
         </div>
-      ) : courses.length === 0 ? (
+      ) : paths.length === 0 ? (
         <EmptyState
           compact
           title="Chưa có nội dung Creator công khai"
-          description="Khi Creator xuất bản nội dung, thông tin chủ đề và điều kiện sẽ xuất hiện tại đây."
+          description="Khi Creator xuất bản lộ trình mới, thông tin chủ đề và học phí sẽ xuất hiện tại đây."
         />
       ) : (
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {courses.slice(0, 2).map((course, index) => {
-            const detailResult = details[index];
-            const detail = detailResult?.success ? detailResult.data ?? undefined : undefined;
-            return <HomeCreatorCard key={course.id} course={course} detail={detail} />;
-          })}
+          {paths.slice(0, 2).map((path) => (
+            <HomeCreatorPathCard key={path.id} path={path} />
+          ))}
 
           {/* Become Creator Invitation Card */}
           <div className="relative flex flex-col justify-between overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-white/90 via-blue-50/40 to-white/85 p-6 shadow-md shadow-blue-900/5 backdrop-blur-md">
@@ -325,7 +284,7 @@ export default function Home() {
                 size="lg"
                 className="rounded-xl border-border/80 bg-white/80 font-bold shadow-xs hover:bg-white"
               >
-                <Link href="/courses">
+                <Link href="/creator-paths">
                   <BookOpen className="size-4 mr-2" aria-hidden="true" />
                   Nội dung từ Creator
                 </Link>
@@ -356,7 +315,7 @@ export default function Home() {
                 <span className="flex size-4.5 items-center justify-center rounded-full bg-sky-500/15 text-sky-700">
                   <CheckCircle2 className="size-3" aria-hidden="true" />
                 </span>
-                <span>Đánh giá thực chất</span>
+                <span>Học tự do theo nhịp riêng</span>
               </div>
             </div>
           </div>
@@ -383,58 +342,58 @@ export default function Home() {
 
         {/* Asymmetric Bento Grid (Rich visual contrast to eliminate Card Fatigue) */}
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {/* Bento Card 1: 3-Tier Visual Tree on Luminous Blueprint Dark Surface (Col-span 2 on lg) */}
-          <div className="lg:col-span-2 relative flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 p-6 md:p-8 shadow-2xl text-white">
+          {/* Bento Card 1: 3-Tier Visual Tree on Light Blue-Glass Blueprint Surface (Col-span 2 on lg) */}
+          <div className="lg:col-span-2 relative flex flex-col justify-between overflow-hidden rounded-3xl border border-primary/25 bg-gradient-to-br from-blue-50/95 via-white/95 to-indigo-50/85 p-6 md:p-8 shadow-lg shadow-blue-900/5 backdrop-blur-xl text-foreground">
             {/* Subtle background blueprint grid */}
             <div
-              className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(59,130,246,0.15)_1px,transparent_1px)] bg-[size:24px_24px] opacity-40"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(37,99,235,0.12)_1px,transparent_1px)] bg-[size:24px_24px] opacity-60"
               aria-hidden="true"
             />
 
             <div className="relative z-10 space-y-4">
               <div className="flex items-center justify-between">
-                <span className="flex size-10 items-center justify-center rounded-2xl bg-blue-500/20 text-blue-400 border border-blue-400/30">
+                <span className="flex size-10 items-center justify-center rounded-2xl bg-primary/10 text-primary border border-primary/20">
                   <Network className="size-5" aria-hidden="true" />
                 </span>
-                <span className="inline-flex items-center rounded-full border border-blue-400/40 bg-blue-500/15 px-3 py-1 text-xs font-bold text-blue-300">
+                <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
                   Phân cấp 3 tầng chuẩn hóa
                 </span>
               </div>
 
               <div className="space-y-2">
-                <h3 className="text-xl md:text-2xl font-bold tracking-tight text-white">
+                <h3 className="text-xl md:text-2xl font-bold tracking-tight text-foreground">
                   Bản đồ tri thức hình cây phân cấp 3 tầng rõ ràng
                 </h3>
-                <p className="text-sm leading-relaxed text-slate-300 max-w-xl">
+                <p className="text-sm leading-relaxed text-muted-foreground max-w-xl">
                   Không còn cảm giác ngụp lặn giữa hàng trăm video ngẫu nhiên. Mọi chủ đề được phân định mức độ ưu tiên khoa học:
                 </p>
               </div>
             </div>
 
             {/* Visual 3-Tier Architecture Display */}
-            <div className="relative z-10 mt-6 pt-5 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-2xl border border-blue-500/40 bg-blue-950/60 p-4 shadow-inner">
-                <span className="inline-block rounded-md bg-blue-500 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
+            <div className="relative z-10 mt-6 pt-5 border-t border-primary/15 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-2xl border border-blue-200 bg-blue-50/85 p-4 shadow-2xs">
+                <span className="inline-block rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
                   01. Required
                 </span>
-                <h4 className="text-xs font-bold text-blue-200">Kiến thức Cốt lõi</h4>
-                <p className="text-[11px] text-blue-300/80 mt-1">HTTP, REST, Git CLI, Cấu trúc dữ liệu & Linux</p>
+                <h4 className="text-xs font-bold text-blue-950">Kiến thức Cốt lõi</h4>
+                <p className="text-[11px] text-blue-900/80 mt-1">HTTP, REST, Git CLI, Cấu trúc dữ liệu & Linux</p>
               </div>
 
-              <div className="rounded-2xl border border-indigo-500/40 bg-indigo-950/60 p-4 shadow-inner">
-                <span className="inline-block rounded-md bg-indigo-500 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/85 p-4 shadow-2xs">
+                <span className="inline-block rounded-md bg-indigo-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
                   02. Recommended
                 </span>
-                <h4 className="text-xs font-bold text-indigo-200">Chuyên môn Khuyến nghị</h4>
-                <p className="text-[11px] text-indigo-300/80 mt-1">Java / Spring Boot, React 19, SQL & CSDL Quan hệ</p>
+                <h4 className="text-xs font-bold text-indigo-950">Chuyên môn Khuyến nghị</h4>
+                <p className="text-[11px] text-indigo-900/80 mt-1">Java / Spring Boot, React 19, SQL & CSDL Quan hệ</p>
               </div>
 
-              <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/60 p-4 shadow-inner">
-                <span className="inline-block rounded-md bg-emerald-500 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/85 p-4 shadow-2xs">
+                <span className="inline-block rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
                   03. Optional
                 </span>
-                <h4 className="text-xs font-bold text-emerald-200">Thực chiến & Mở rộng</h4>
-                <p className="text-[11px] text-emerald-300/80 mt-1">Docker Container, CI/CD Pipeline, Cloud AWS</p>
+                <h4 className="text-xs font-bold text-emerald-950">Thực chiến & Mở rộng</h4>
+                <p className="text-[11px] text-emerald-900/80 mt-1">Docker Container, CI/CD Pipeline, Cloud AWS</p>
               </div>
             </div>
           </div>
@@ -479,7 +438,7 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Bento Card 3: Checkpoint củng cố năng lực thực chất (Integrated Bottom Tile) */}
+          {/* Bento Card 3: Theo dõi tiến độ học thực chất (Integrated Bottom Tile) */}
           <div className="lg:col-span-3 flex flex-col md:flex-row md:items-center justify-between gap-6 rounded-3xl border border-white/85 bg-white/80 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
             <div className="space-y-2 max-w-2xl">
               <div className="flex items-center gap-2">
@@ -487,14 +446,14 @@ export default function Home() {
                   <CheckCircle2 className="size-4.5" aria-hidden="true" />
                 </span>
                 <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-900">
-                  Kiểm chứng thực chất
+                  Theo dõi tiến độ
                 </Badge>
               </div>
               <h3 className="text-xl font-bold text-foreground">
-                Đo lường năng lực qua Checkpoint củng cố
+                Tự theo dõi tiến độ & ghi chú từng chủ đề
               </h3>
               <p className="text-sm leading-relaxed text-muted-foreground">
-                Đánh giá mức độ hiểu sâu ngay sau mỗi khái niệm bằng các câu hỏi trắc nghiệm khách quan, giúp bạn củng cố kiến thức trước khi bước sang nhánh tiếp theo.
+                Đánh dấu trạng thái học, lưu ghi chú cá nhân và luyện tập củng cố trên từng chủ đề để biết rõ mình đang ở đâu trên toàn bộ lộ trình.
               </p>
             </div>
 
@@ -561,16 +520,16 @@ export default function Home() {
               {
                 step: '03',
                 actionTag: 'Tri thức bản chất',
-                title: 'Học sâu & Checkpoint',
-                desc: 'Nghiên cứu tài liệu gốc chuẩn mực, đọc tóm lược tiếng Việt súc tích và củng cố bằng trắc nghiệm khách quan.',
+                title: 'Học sâu & Tự luyện',
+                desc: 'Nghiên cứu tài liệu gốc chuẩn mực, đọc tóm lược tiếng Việt súc tích và tự đánh dấu tiến độ cùng ghi chú cá nhân.',
                 highlight: 'Hiểu sâu, nhớ lâu',
                 badgeColor: 'bg-teal-600 text-white',
               },
               {
                 step: '04',
                 actionTag: 'Tự chủ tiến độ',
-                title: 'Kiểm chứng & Bứt phá',
-                desc: 'Đánh dấu tiến độ cá nhân, tham gia các chuyên đề thực chiến cùng Creator và nhận chứng nhận năng lực.',
+                title: 'Thực hành & Bứt phá',
+                desc: 'Lưu lộ trình cá nhân, học chuyên sâu các bài giảng cùng Creator và nhận chứng chỉ khi hoàn thành lộ trình Creator đủ điều kiện.',
                 highlight: 'Đạt chuẩn năng lực',
                 badgeColor: 'bg-emerald-600 text-white',
               },
@@ -615,17 +574,12 @@ export default function Home() {
       <section className="relative overflow-hidden rounded-3xl border border-primary/25 bg-gradient-to-r from-white/90 via-blue-50/40 to-indigo-50/30 p-8 shadow-xl shadow-blue-900/10 backdrop-blur-xl md:p-10 lg:p-12">
         <div className="grid gap-8 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
           <div className="space-y-5">
-            <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
-              <Bot className="size-3.5" aria-hidden="true" />
-              Tính năng nổi bật
-            </div>
-
             <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight text-foreground leading-tight">
-              Trợ lý AI Learning Operator đồng hành theo ngữ cảnh lộ trình
+              Trợ lý học tập theo ngữ cảnh lộ trình
             </h2>
 
             <p className="text-sm md:text-base leading-relaxed text-muted-foreground max-w-xl">
-              Không chỉ trả lời kiến thức chung chung, Trợ lý AI hiểu chính xác vị trí node bạn đang xem, giải thích bản chất kỹ thuật và gợi ý các bước học tiếp theo phù hợp.
+              Đặt câu hỏi ngay tại mục đang học để được giải thích kiến thức và gợi ý bước tiếp theo.
             </p>
 
             <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-muted-foreground pt-1">
@@ -653,18 +607,16 @@ export default function Home() {
           {/* Interactive Chat Prompt Preview Mock */}
           <div className="rounded-2xl border border-white/90 bg-white/90 p-5 shadow-lg shadow-blue-950/5 backdrop-blur-md space-y-3.5">
             <div className="flex items-center gap-2 border-b border-border/50 pb-2.5">
-              <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Bot className="size-4" aria-hidden="true" />
-              </span>
+              <Agent1Avatar className="size-7" />
               <div>
-                <p className="text-xs font-bold text-foreground">NexEdu AI Assistant</p>
+                <p className="text-xs font-bold text-foreground">Trợ lý học tập NexEdu</p>
                 <p className="text-[10px] text-muted-foreground">Sẵn sàng hỗ trợ theo ngữ cảnh lộ trình</p>
               </div>
             </div>
 
             <div className="space-y-2.5 text-xs">
               <div className="rounded-xl bg-muted/50 p-3 text-foreground/90 font-medium ml-4">
-                "Cần nắm vững kiến thức gì trước khi bắt đầu học Docker Container?"
+                &ldquo;Cần nắm vững kiến thức gì trước khi bắt đầu học Docker Container?&rdquo;
               </div>
 
               <div className="rounded-xl border border-primary/20 bg-blue-50/70 p-3 text-foreground leading-relaxed mr-4 space-y-1.5">
@@ -712,8 +664,8 @@ export default function Home() {
                 desc: 'Khóa học từ Creator ghi rõ phạm vi hỗ trợ: có giải đáp trực tiếp hay chỉ cung cấp tài liệu tự học.',
               },
               {
-                title: 'Đánh giá năng lực khách quan',
-                desc: 'Tiến độ được đo lường trung thực qua trắc nghiệm củng cố và bài tập thực hành, không thổi phồng thành tích.',
+                title: 'Theo dõi tiến độ trung thực',
+                desc: 'Trạng thái hoàn thành được tách bạch giữa tự đánh dấu trên Roadmap cá nhân và hoàn thành lộ trình Creator, không thổi phồng thành tích.',
               },
               {
                 title: 'Nguồn tài liệu chuẩn mực',
@@ -758,15 +710,8 @@ export default function Home() {
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3.5 pt-2">
-            <Button asChild size="lg" className="rounded-xl font-bold shadow-lg shadow-primary/25 hover:shadow-primary/35">
-              <Link href="/roadmaps">
-                Khám phá lộ trình ngay
-                <ArrowRight className="size-4 ml-2" aria-hidden="true" />
-              </Link>
-            </Button>
-            <Button asChild variant="outline" size="lg" className="rounded-xl font-bold bg-white/90 hover:bg-white border-border/80 shadow-xs">
-              <Link href="/register">Tạo tài khoản miễn phí</Link>
-            </Button>
+            <HomeLearningCta className="rounded-xl font-bold shadow-lg shadow-primary/25 hover:shadow-primary/35" />
+            <HomeFinalSecondaryCta />
           </div>
 
           <p className="text-xs text-muted-foreground font-medium pt-2">

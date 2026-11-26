@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { extractCareerMentions, matchCareerRoadmaps } from '@lms/types';
 import { aggregate, assertCorpus, createHoldoutAccessTokenProvider, hasApprovedRubric, loadProviderCorpus, matchRequirements, runOfflineEvaluation, scoreHoldoutCase, selectOfflineEvaluationModule, sameSha256 } from '../../scripts/evaluate-career-intelligence-holdout.ts';
@@ -27,6 +28,31 @@ const independentFixtureUrl = new URL('./fixtures/career-intelligence-holdout-v2
 const independentHashUrl = new URL('./fixtures/career-intelligence-holdout-v2.sha256', import.meta.url);
 
 describe('career intelligence holdout corpus', () => {
+  it('verifies independent v3 gold against a frozen Course public projection', () => {
+    const fixture = (suffix: string) => readFileSync(new URL(`./fixtures/career-intelligence-holdout-v3.${suffix}`, import.meta.url));
+    const bytes = fixture('json');
+    const catalogBytes = gunzipSync(fixture('catalog.json.gz'));
+    const catalog = JSON.parse(catalogBytes.toString('utf8')) as {
+      roadmaps: Array<{ id: string; kind: string; status: string }>; items: Array<{ id: string }>;
+    };
+    const holdout = JSON.parse(bytes.toString('utf8')) as typeof manifest & { catalogSha256: string; cases: HoldoutFixtureCase[] };
+    const caseIds = new Set(holdout.cases.map(({ id }) => id));
+    const itemIds = new Set(catalog.items.map(({ id }) => id));
+    const publicRoadmapIds = new Set(catalog.roadmaps.map(({ id }) => id));
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(fixture('sha256').toString('utf8').trim());
+    expect(createHash('sha256').update(catalogBytes).digest('hex')).toBe(holdout.catalogSha256);
+    expect(holdout).toMatchObject({ version: 'career-intelligence-holdout-v3', split: 'HOLDOUT' });
+    expect(caseIds.size).toBe(80);
+    expect(holdout.cases).toHaveLength(80);
+    expect(catalog.roadmaps.every(({ status }) => ['PREVIEW', 'SUPPORTED'].includes(status))).toBe(true);
+    for (const testCase of holdout.cases) {
+      expect(testCase.sources.every(({ kind }) => kind === 'CV' || kind === 'JD'), testCase.id).toBe(true);
+      expect(testCase.gold.every((gold) => Object.hasOwn(gold, 'canonicalLabel') && (gold.itemIds ?? []).every((id) => itemIds.has(id))
+        && testCase.sources.some(({ kind, text }) => kind === gold.kind && text.includes(gold.label))), testCase.id).toBe(true);
+      expect(testCase.recommendation?.acceptableRoadmapIds.every((id) => publicRoadmapIds.has(id)), testCase.id).toBe(true);
+    }
+  });
+
   it('keeps the approved eighty-case corpus aligned with its frozen hash', () => {
     expect(manifest).toMatchObject({ version: 'career-intelligence-holdout-v1', split: 'HOLDOUT', rubricVersion: 'career-extraction-v1', rubricStatus: 'APPROVED' });
     expect(manifest.cases).toHaveLength(80);
@@ -61,7 +87,7 @@ describe('career intelligence holdout corpus', () => {
     expect(existsSync(independentHashUrl)).toBe(true);
     const bytes = readFileSync(independentFixtureUrl);
     const independent = JSON.parse(bytes.toString('utf8')) as typeof manifest & { catalogSha256: string };
-    const catalogBytes = readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url));
+    const catalogBytes = gunzipSync(readFileSync(new URL('./fixtures/career-intelligence-holdout-v2.catalog.json.gz', import.meta.url)));
     const catalog = JSON.parse(catalogBytes.toString('utf8')) as {
       roadmaps: Array<{ id: string; status: string; placements: Array<{ itemId: string }> }>;
       items: Array<{ id: string }>;

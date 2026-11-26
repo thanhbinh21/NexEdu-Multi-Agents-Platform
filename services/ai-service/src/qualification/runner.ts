@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ import { AI_QUALIFICATION_RUNTIME, QUALIFICATION_CALL_BUDGET, parseQualification
 import { configureAiRuntimeEnvironment, loadLocalEnv } from '../runtime-bootstrap.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../learning-operator/providers/ai-decision.provider.js';
-import { AiCompanionProvider, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../learning-companion/providers/ai-companion.provider.js';
+import { AiCompanionProvider, deriveCompanionCapabilityRequestId } from '../learning-companion/providers/ai-companion.provider.js';
 import { CompanionGrounding } from '../learning-companion/companion-grounding.js';
 import { projectOperatorProviderDeclarations } from '../agent-core/tools/capability-definitions.js';
 import { maskOperatorGoal, OperatorTaskService, projectOperatorCheckpointSkills, type TaskActor } from '../learning-operator/operator-task.service.js';
@@ -35,7 +35,10 @@ import { assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarg
   qualificationCaseExitCode, requireQualificationCorpusApprovalBinding, runQualificationChildProcess,
   runQualificationCorpus } from './corpus.js';
 import type { QualificationCaseSummary } from './corpus.js';
+import { buildGroqBenchmarkCorpus, buildGroqBenchmarkQualificationManifest, parseGroqBenchmarkCorpus,
+  groqRollingTpmWaitMs, requireGroqBenchmarkApprovalBinding, scoreGroqBenchmarkCase } from './groq-benchmark.js';
 import type { QualificationBudgetUsageSnapshot } from '../capabilities/qualification-call-budget.js';
+import { createVibiUsageReconciler, loadVibiQualificationGrant, readVibiQualificationCases, runVibiQualificationCases } from './vibi-qualification.js';
 import { parseWpR4StudySchedule, requireWpR4ApprovalBinding, resolveWpR4AccessToken, runWpR4QualificationStudy, wpR4MinutePacingWaitMs } from './wp-r4-study.js';
 import type { DevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 
@@ -190,104 +193,6 @@ async function runCheck(app: Awaited<ReturnType<typeof NestFactory.createApplica
 
 type QualificationApp = Awaited<ReturnType<typeof NestFactory.createApplicationContext>>;
 
-function replaceQualificationMethod(target: object, key: string, replacement: (...args: any[]) => Promise<unknown>): () => void {
-  const descriptor = Object.getOwnPropertyDescriptor(target, key);
-  Object.defineProperty(target, key, { configurable: true, writable: true, value: replacement });
-  return () => descriptor ? Object.defineProperty(target, key, descriptor) : Reflect.deleteProperty(target, key);
-}
-
-type BackupConsentGrant = { accepted: true; profileVersion: string; termsVersion: string };
-function backupGrantFromManifest(manifest: ReturnType<typeof parseQualificationManifest>, turnIndex?: number): BackupConsentGrant {
-  const admission = turnIndex === undefined ? manifest.admissions?.operator : manifest.admissions?.companion?.[turnIndex];
-  const grant = admission && 'backupConsent' in admission ? admission.backupConsent : undefined;
-  if (!grant || grant.accepted !== true) throw new TypeError('QUALIFICATION_BACKUP_CONSENT_REQUIRED');
-  return { accepted: true, profileVersion: grant.profileVersion, termsVersion: grant.termsVersion };
-}
-
-async function withDirectOpenRouterQualification<T>(app: QualificationApp, manifest: ReturnType<typeof parseQualificationManifest>,
-  kind: 'RUN_COMPANION' | 'RUN_OPERATOR', targetId: string, run: () => Promise<T>): Promise<T> {
-  if (manifest.qualificationProvider !== 'OPENROUTER') return run();
-  if (kind === 'RUN_OPERATOR') {
-    if (manifest.scope !== 'OPERATOR_ONLY' || targetId !== manifest.resources?.taskId) throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
-    const grant = backupGrantFromManifest(manifest);
-    const provider = app.get(AiDecisionProvider, { strict: false });
-    const task = await app.get(PrismaService, { strict: false }).learningOperatorTask.findUnique({ where: { id: targetId },
-      select: { id: true, ownerId: true, decisionCount: true, status: true } });
-    if (!task || task.id !== targetId || task.ownerId !== manifest.actorId || !Number.isSafeInteger(task.decisionCount)
-      || !['QUEUED', 'RUNNING', 'WAITING_INPUT'].includes(task.status)) throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
-    const original = provider.decide.bind(provider);
-    const context = new AsyncLocalStorage<{ nextDecision: number }>();
-    const state = { nextDecision: task.decisionCount + 1 };
-    const restore = replaceQualificationMethod(provider, 'decide', async (input: Record<string, any>, signal?: AbortSignal) => {
-      if (!context.getStore()) return original(input as never, signal);
-      if (input.actorId !== manifest.actorId || input.taskId !== targetId
-        || input.requestId !== deriveOperatorCapabilityRequestId(targetId, state.nextDecision)
-        || state.nextDecision > manifest.limits.maxOperatorCalls
-        || input.backupConsent && (input.backupConsent.accepted !== grant.accepted
-          || input.backupConsent.profileVersion !== grant.profileVersion || input.backupConsent.termsVersion !== grant.termsVersion)) {
-        throw new TypeError('QUALIFICATION_OPENROUTER_SCOPE_MISMATCH');
-      }
-      state.nextDecision += 1;
-      return original({ ...input, backupConsent: grant } as never, signal);
-    });
-    try {
-      const result = await context.run(state, run);
-      if (state.nextDecision === 1) throw new TypeError('QUALIFICATION_OPENROUTER_NOT_USED');
-      return result;
-    } finally { restore(); }
-  }
-
-  if (manifest.scope !== 'COMPANION_ONLY') {
-    throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
-  }
-  const turnIndex = manifest.resources?.turnIds?.indexOf(targetId) ?? -1;
-  if (turnIndex < 0 || turnIndex > 1 || targetId !== manifest.resources?.turnIds?.[turnIndex]) {
-    throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
-  }
-  const grant = backupGrantFromManifest(manifest, turnIndex);
-  const provider = app.get(AiCompanionProvider, { strict: false });
-  const originalGenerate = provider.generateCompanionAnswer.bind(provider);
-  const originalRead = provider.generateReadDecision.bind(provider);
-  const context = new AsyncLocalStorage<Set<string>>();
-  const requestIds = new Set<string>();
-  const assertTurnContext = (capability: Record<string, any>, requestId: string) => {
-    if (capability.actorId !== manifest.actorId || capability.turnId !== targetId
-      || capability.conversationId !== manifest.resources?.conversationId || capability.requestId !== requestId
-      || capability.backupConsent && (capability.backupConsent.accepted !== grant.accepted
-        || capability.backupConsent.profileVersion !== grant.profileVersion || capability.backupConsent.termsVersion !== grant.termsVersion)
-      || requestIds.has(requestId)) throw new TypeError('QUALIFICATION_OPENROUTER_SCOPE_MISMATCH');
-    requestIds.add(requestId);
-  };
-  const restoreGenerate = replaceQualificationMethod(provider, 'generateCompanionAnswer', async (input: unknown, signal: AbortSignal,
-    imagePart: unknown, rawContext: Record<string, any>) => {
-    const active = context.getStore();
-    if (!active) return originalGenerate(input as never, signal, imagePart as never, rawContext as never);
-    const requestId = rawContext?.phase === 'INITIAL_ADVANCED'
-      ? deriveCompanionReadRequestId(manifest.actorId, targetId, 'INITIAL_ADVANCED')
-      : deriveCompanionCapabilityRequestId(manifest.actorId, targetId);
-    assertTurnContext(rawContext, requestId);
-    return originalGenerate(input as never, signal, imagePart as never, { ...rawContext, provider: 'openrouter',
-      backupConsent: grant, qualificationOnly: true } as never);
-  });
-  const restoreRead = replaceQualificationMethod(provider, 'generateReadDecision', async (input: Record<string, any>, signal: AbortSignal,
-    rawContext: Record<string, any>) => {
-    const active = context.getStore();
-    if (!active) return originalRead(input as never, signal, rawContext as never);
-    const phases = { DECIDE: 'DECIDE', REFINE: 'REFINE', SYNTHESIZE: 'SYNTHESIZE' } as const;
-    const phase = phases[input?.phase as keyof typeof phases];
-    if (!phase) throw new TypeError('QUALIFICATION_OPENROUTER_SCOPE_MISMATCH');
-    const requestId = deriveCompanionReadRequestId(manifest.actorId, targetId, phase);
-    assertTurnContext(rawContext, requestId);
-    return originalRead(input as never, signal, { ...rawContext, provider: 'openrouter', backupConsent: grant,
-      qualificationOnly: true } as never);
-  });
-  try {
-    const result = await context.run(requestIds, run);
-    if (requestIds.size === 0) throw new TypeError('QUALIFICATION_OPENROUTER_NOT_USED');
-    return result;
-  } finally { restoreRead(); restoreGenerate(); }
-}
-
 async function executeQualificationWorker(app: QualificationApp, manifest: ReturnType<typeof parseQualificationManifest>, stage: string,
   kind: 'RUN_COMPANION' | 'RUN_OPERATOR', targetId: string, job: ReturnType<typeof aiBackgroundJobSchema.parse>,
   faultState: { consumed: boolean }, signal?: AbortSignal): Promise<void> {
@@ -299,10 +204,6 @@ async function executeQualificationWorker(app: QualificationApp, manifest: Retur
   const run = () => deliverBoundBackgroundJob(dispatcher, job, manifest.runId,
     async (boundJob, source, abort) => { await worker.executeExactQualificationJob(boundJob, abort, source.heartbeat); },
     deliverySignal);
-  if (manifest.qualificationProvider === 'OPENROUTER') {
-    await withDirectOpenRouterQualification(app, manifest, kind, targetId, run);
-    return;
-  }
   const fault = manifest.qualificationFault;
   if (!faultState.consumed && fault && (fault.lane === (kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION')) && fault.stage === stage) {
     if (!manifest.pinnedRoute) throw new TypeError('QUALIFICATION_GEMINI_ROUTE_REQUIRED');
@@ -752,6 +653,164 @@ async function runCorpusSupervisor(corpusPath: string, baseEnvironment: NodeJS.P
   if (result.status === 'STOPPED') process.exitCode = 1;
 }
 
+function groqAttemptMetadata(outcome: string | null | undefined) {
+  const value = outcome ?? '';
+  const httpStatus = /(?:^|\|)HTTP_(\d{3})(?:\||$)/u.exec(value)?.[1];
+  const category = /^GENERATE_GROQ_([A-Z_]+)_HTTP_(?:NONE|\d{3})/u.exec(value)?.[1] ?? (value.startsWith('SETTLED|GROQ|') ? 'SETTLED' : undefined);
+  const quotaHeaders: Record<string, string> = {};
+  for (const part of value.split('|')) {
+    const match = /^(limit-requests|limit-tokens|remaining-requests|remaining-tokens|reset-requests|reset-tokens)=([A-Za-z0-9.+:-]{1,64})$/u.exec(part);
+    if (match) quotaHeaders[match[1]!] = match[2]!;
+  }
+  return { ...(httpStatus ? { httpStatus: Number(httpStatus) } : {}), ...(category ? { category } : {}), quotaHeaders };
+}
+
+async function runGroqBenchmarkSupervisor(corpusPath: string): Promise<void> {
+  if (process.argv.slice(2).length !== 2 || !corpusPath.trim() || process.env.NODE_ENV !== 'development') {
+    throw new TypeError('INVALID_GROQ_BENCHMARK_COMMAND');
+  }
+  const corpus = parseGroqBenchmarkCorpus(await readFile(corpusPath, 'utf8'));
+  requireGroqBenchmarkApprovalBinding(corpus, process.env.NEXEDU_GROQ_BENCHMARK_APPROVAL_JSON);
+  if ((process.env.AI_PROCESS_ROLE ?? 'api') !== 'api') throw new TypeError('AI_QUALIFICATION_HTTP_ROLE_REQUIRED');
+
+  const manifest = buildGroqBenchmarkQualificationManifest(corpus);
+  parseQualificationManifest(JSON.stringify(manifest));
+  const previous = { role: process.env.AI_PROCESS_ROLE, mode: process.env.AI_QUALIFICATION_MODE,
+    manifest: process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON };
+  process.env.AI_PROCESS_ROLE ??= 'api';
+  process.env.AI_QUALIFICATION_MODE = 'LIVE';
+  process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON = JSON.stringify(manifest);
+  configureAiRuntimeEnvironment();
+  const { resolveAiServiceConfig } = await import('../config.js');
+  const config = resolveAiServiceConfig();
+  const runtime = resolveAiQualificationRuntime(process.env);
+  if (!runtime || runtime.mode !== 'LIVE' || runtime.manifest.groqBenchmark?.corpusSha256 !== corpus.corpusSha256) {
+    throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
+  }
+  const { resolveDevelopmentTarget, verifyDevelopmentTarget } = await import('../../../../scripts/lib/development-targets.mjs');
+  const aiTarget = resolveDevelopmentTarget('ai', { env: process.env, includeGenericOverrides: false });
+  assertQualificationAiRuntimeTarget(aiTarget, process.env);
+  await verifyDevelopmentTarget(aiTarget);
+  const app = await NestFactory.createApplicationContext(AppModule, { logger: false });
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  process.once('SIGINT', abort);
+  process.once('SIGTERM', abort);
+  const expiryTimer = setTimeout(abort, Math.max(0, Date.parse(corpus.expiresAt) - Date.now()));
+  expiryTimer.unref();
+  const outcomes: Array<Record<string, unknown>> = [];
+  let stopReason: string | undefined;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let usdMicros = 0;
+  let physicalCalls = 0;
+  let accountingKnown = true;
+  try {
+    await assertPrismaAiTarget(app, aiTarget);
+    const capability = app.get(AiCapabilityService, { strict: false });
+    const budget = app.get(QUALIFICATION_CALL_BUDGET, { strict: false });
+    if (capability.qualificationRuntime?.manifest.groqBenchmark?.corpusSha256 !== corpus.corpusSha256
+      || capability.qualificationRuntime.budget !== budget || capability.qualificationBudget !== budget) {
+      throw new TypeError('QUALIFICATION_DI_BUDGET_MISMATCH');
+    }
+    const prisma = app.get(PrismaService, { strict: false });
+    const priorRequests = await prisma.aiProviderRequest.findMany({ where: { callerService: 'ai-qualification',
+      requestId: { in: corpus.cases.map(entry => entry.request.requestId) } }, select: { requestId: true } });
+    if (priorRequests.length > 0) throw new TypeError('GROQ_BENCHMARK_CORPUS_ALREADY_USED');
+    for (const entry of corpus.cases) {
+      if (controller.signal.aborted) { stopReason = 'AUTHORIZATION_EXPIRED_OR_ABORTED'; break; }
+      while (true) {
+        const pacingNow = Date.now();
+        const recentAttempts = await prisma.aiProviderAttempt.findMany({ where: { phase: 'GENERATE', dispatchState: 'SETTLED',
+          settledAt: { gt: new Date(pacingNow - 60_000) }, request: { provider: 'groq' } },
+          select: { settledAt: true, observedInputTokens: true, observedOutputTokens: true } });
+        const waitMs = groqRollingTpmWaitMs(recentAttempts, pacingNow, 8_000,
+          corpus.limits.maxInputTokensPerCall + corpus.limits.maxOutputTokensPerCall);
+        if (waitMs === 0) break;
+        if (Date.now() + waitMs >= Date.parse(corpus.expiresAt)) { stopReason = 'AUTHORIZATION_EXPIRED'; break; }
+        try { await sleepAbortable(waitMs, controller.signal); }
+        catch { stopReason = 'AUTHORIZATION_EXPIRED_OR_ABORTED'; break; }
+      }
+      if (stopReason || controller.signal.aborted) { stopReason ??= 'AUTHORIZATION_EXPIRED_OR_ABORTED'; break; }
+      const startedAt = Date.now();
+      let view;
+      try { view = await capability.submitQualificationBenchmarkCase(entry.request, entry.model, controller.signal); }
+      catch { /* Read back the exact request before deciding whether dispatch was certain. */ }
+      const row = await prisma.aiProviderRequest.findUnique({ where: { callerService_requestId: {
+        callerService: 'ai-qualification', requestId: entry.request.requestId,
+      } }, select: { status: true, provider: true, model: true, attempts: { orderBy: { attemptNumber: 'asc' }, select: {
+        attemptId: true, phase: true, dispatchState: true, observedInputTokens: true, observedOutputTokens: true,
+        observedUsdMicros: true, outcome: true,
+      } } } });
+      const attempts = row?.attempts ?? [];
+      const generateAttempts = attempts.filter(attempt => attempt.phase === 'GENERATE');
+      const settledAttempt = generateAttempts.length === 1 && generateAttempts[0]!.dispatchState === 'SETTLED'
+        ? generateAttempts[0] : undefined;
+      const dispatchedCalls = generateAttempts.filter(attempt => ['DISPATCHING', 'UNKNOWN', 'SETTLED'].includes(attempt.dispatchState)).length;
+      const metadata = groqAttemptMetadata(generateAttempts.at(-1)?.outcome);
+      const usage = view?.usage;
+      const settledInput = usage?.inputTokens ?? settledAttempt?.observedInputTokens ?? null;
+      const settledOutput = usage?.outputTokens ?? settledAttempt?.observedOutputTokens ?? null;
+      const settledUsd = settledAttempt?.observedUsdMicros?.toString();
+      const certainty = settledAttempt ? 'SENT' : generateAttempts.some(attempt => attempt.dispatchState === 'UNKNOWN')
+        ? 'UNKNOWN' : view?.harness?.dispatchCertainty ?? 'NOT_SENT';
+      const score = row?.status === 'SETTLED' && view?.status === 'SETTLED'
+        ? scoreGroqBenchmarkCase(entry.caseId, view.result, entry.request.inputSchema === 'research.synthesize.v1') : undefined;
+      const caseResult = { caseId: entry.caseId, repetition: entry.repetition, model: entry.model,
+        requestId: entry.request.requestId, status: view?.status ?? row?.status ?? 'NOT_SENT',
+        dispatchCertainty: certainty, physicalCalls: dispatchedCalls, attemptIds: attempts.map(attempt => attempt.attemptId),
+        inputTokens: settledInput, outputTokens: settledOutput, usdMicros: settledUsd ?? null,
+        wallMs: Date.now() - startedAt, timeToFirstTokenMs: null, ...metadata,
+        ...(score ? { score } : {}) };
+      outcomes.push(caseResult);
+      if (!settledAttempt) {
+        physicalCalls += dispatchedCalls;
+        if (dispatchedCalls > 0) accountingKnown = false;
+        stopReason = certainty === 'UNKNOWN' ? 'DISPATCH_UNKNOWN' : 'PROVIDER_OR_ADMISSION_FAILURE';
+        break;
+      }
+      physicalCalls += dispatchedCalls;
+      if (row?.provider !== 'groq' || row.model !== entry.model || view?.status !== 'SETTLED'
+        || dispatchedCalls !== 1 || generateAttempts.length !== 1 || settledInput === null || settledOutput === null || settledUsd !== '0'
+        || settledInput > corpus.limits.maxInputTokensPerCall || settledOutput > corpus.limits.maxOutputTokensPerCall || !score) {
+        accountingKnown = false;
+        stopReason = settledUsd !== '0' ? 'ACCOUNTING_OR_QUALITY_RESULT_INCOMPLETE' : 'SETTLEMENT_OR_PROFILE_MISMATCH';
+        break;
+      }
+      inputTokens += settledInput;
+      outputTokens += settledOutput;
+      usdMicros += Number(settledUsd);
+      if (inputTokens > corpus.limits.inputTokens || outputTokens > corpus.limits.outputTokens || budget.snapshot().usdMicros !== 0
+        || budget.snapshot().generateCalls !== physicalCalls || budget.snapshot().calls !== physicalCalls) {
+        stopReason = 'BUDGET_OR_ACCOUNTING_MISMATCH';
+        break;
+      }
+    }
+    const budgetSnapshot = budget.snapshot();
+    const completed = outcomes.length === corpus.cases.length && !stopReason;
+    process.stdout.write(`${JSON.stringify({ event: 'GROQ_BENCHMARK_SUMMARY', campaignId: corpus.campaignId,
+      actorId: corpus.actorId, model: corpus.cases[0]!.model, corpusSha256: corpus.corpusSha256,
+      sourceSha256: corpus.sourceSha256, profileVersion: corpus.profileVersion, status: completed ? 'COMPLETED' : 'STOPPED',
+      ...(stopReason ? { stopReason } : {}), calls: physicalCalls,
+      inputTokens: accountingKnown ? inputTokens : null, outputTokens: accountingKnown ? outputTokens : null,
+      usdMicros: accountingKnown ? usdMicros : null,
+      noRetry: true, concurrency: 1, timeToFirstTokenObserved: false, cases: outcomes,
+      notRunCaseIds: corpus.cases.slice(outcomes.length).map(({ caseId, repetition }) => ({ caseId, repetition })),
+      budget: { calls: budgetSnapshot.calls, generateCalls: budgetSnapshot.generateCalls,
+        groqGenerateCalls: budgetSnapshot.providerPhaseCalls?.groqGenerateCalls ?? 0, usdMicros: budgetSnapshot.usdMicros } })}\n`);
+    if (!completed) process.exitCode = 1;
+  } finally {
+    clearTimeout(expiryTimer);
+    process.off('SIGINT', abort);
+    process.off('SIGTERM', abort);
+    await app.close();
+    if (previous.role === undefined) delete process.env.AI_PROCESS_ROLE; else process.env.AI_PROCESS_ROLE = previous.role;
+    if (previous.mode === undefined) delete process.env.AI_QUALIFICATION_MODE; else process.env.AI_QUALIFICATION_MODE = previous.mode;
+    if (previous.manifest === undefined) delete process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON;
+    else process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON = previous.manifest;
+  }
+}
+
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -810,6 +869,24 @@ async function main(): Promise<void> {
   const baseEnvironment = { ...process.env };
   loadLocalEnv();
   const args = process.argv.slice(2);
+  if (args[0] === '--vibi-qualification') {
+    if (args.length !== 2) throw new TypeError('INVALID_VIBI_QUALIFICATION_COMMAND');
+    await runVibiQualificationSupervisor(args[1]!, baseEnvironment);
+    return;
+  }
+  if (args[0] === '--prepare-groq-benchmark') {
+    const retest = args.length === 4 && (args[3] === '--agent2-price' ? 'agent2-price' : args[3] === '--retest');
+    if (args.length !== 3 && !retest) throw new TypeError('INVALID_GROQ_BENCHMARK_COMMAND');
+    const now = new Date();
+    const corpus = buildGroqBenchmarkCorpus({ actorId: args[1]!, campaignId: randomUUID(), boundAt: now.toISOString(), expiresAt: args[2]!, retest });
+    process.stdout.write(`${JSON.stringify(corpus)}\n`);
+    return;
+  }
+  if (args[0] === '--groq-benchmark') {
+    if (args.length !== 2) throw new TypeError('INVALID_GROQ_BENCHMARK_COMMAND');
+    await runGroqBenchmarkSupervisor(args[1]!);
+    return;
+  }
   if (args[0] === '--corpus') {
     if (args.length !== 2) throw new TypeError('INVALID_AI_QUALIFICATION_CORPUS_COMMAND');
     await runCorpusSupervisor(args[1], baseEnvironment);
@@ -882,10 +959,59 @@ async function main(): Promise<void> {
   }
 }
 
+async function runVibiQualificationSupervisor(casePath: string, baseEnvironment: NodeJS.ProcessEnv): Promise<void> {
+  if (!casePath.trim() || process.env.NODE_ENV !== 'development' || process.env.AI_PROCESS_ROLE !== 'api'
+    || baseEnvironment.AI_QUALIFICATION_MODE !== undefined || process.env.AI_QUALIFICATION_MODE !== undefined
+    || process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON !== undefined
+    || ['NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON', 'NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON',
+      'NEXEDU_AGENT_BROWSER_LIVE_JSON', 'NEXEDU_AGENT_RESEARCH_STUDY_GRANT_JSON',
+      'NEXEDU_AGENT_RESEARCH_DEMO_GRANT_JSON', 'NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON']
+      .some((name) => process.env[name] !== undefined)) throw new TypeError('VIBI_QUALIFICATION_RUNTIME_NOT_ISOLATED');
+  const grant = loadVibiQualificationGrant(process.env);
+  const cases = await readVibiQualificationCases(casePath, grant);
+  process.env.AI_QUALIFICATION_MODE = 'VIBI';
+  configureAiRuntimeEnvironment();
+  const { resolveAiServiceConfig } = await import('../config.js');
+  if (resolveAiServiceConfig().processRole !== 'api') throw new TypeError('VIBI_QUALIFICATION_API_ROLE_REQUIRED');
+  const developmentTargets = await import('../../../../scripts/lib/development-targets.mjs');
+  const aiTarget = developmentTargets.resolveDevelopmentTarget('ai', { env: process.env, includeGenericOverrides: false });
+  assertQualificationAiRuntimeTarget(aiTarget, process.env);
+  await developmentTargets.verifyDevelopmentTarget(aiTarget);
+  const app = await NestFactory.createApplicationContext(AppModule, { logger: false });
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  process.once('SIGINT', abort);
+  process.once('SIGTERM', abort);
+  const expiryTimer = setTimeout(abort, Math.max(0, grant.expiresAt - Date.now()));
+  expiryTimer.unref();
+  try {
+    await assertPrismaAiTarget(app, aiTarget);
+    const capability = app.get(AiCapabilityService);
+    const reconcile = await createVibiUsageReconciler(grant, controller.signal);
+    const outcome = await runVibiQualificationCases(cases,
+      ({ request, model }) => capability.submitVibiQualificationCase(request, model, controller.signal),
+      (requestId) => capability.getUsageProjection('ai-vibi-qualification', requestId), grant, reconcile);
+    process.stdout.write(`${JSON.stringify({ event: 'VIBI_QUALIFICATION_SUMMARY', grantId: grant.definition.grantId,
+      accountAlias: grant.definition.accountAlias, ...outcome })}\n`);
+    if (outcome.status !== 'COMPLETE') process.exitCode = 1;
+  } finally {
+    clearTimeout(expiryTimer);
+    process.off('SIGINT', abort);
+    process.off('SIGTERM', abort);
+    await app.close();
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   void main().catch((error: unknown) => {
-    const code = error instanceof TypeError && error.message === 'G_L_APPROVAL_BINDING_REQUIRED'
-      ? 'G_L_APPROVAL_BINDING_REQUIRED' : 'AI_QUALIFICATION_CHECK_FAILED';
+    const safeCodes = ['G_L_APPROVAL_BINDING_REQUIRED', 'GROQ_BENCHMARK_APPROVAL_BINDING_REQUIRED', 'GROQ_BENCHMARK_CORPUS_ALREADY_USED',
+      'INVALID_GROQ_BENCHMARK_COMMAND', 'INVALID_GROQ_BENCHMARK_CORPUS', 'AI_QUALIFICATION_HTTP_ROLE_REQUIRED',
+      'QUALIFICATION_DI_BUDGET_MISMATCH', 'OPENROUTER_QUALIFICATION_RETIRED', 'INVALID_VIBI_QUALIFICATION_COMMAND',
+      'VIBI_QUALIFICATION_RUNTIME_NOT_ISOLATED', 'VIBI_QUALIFICATION_API_ROLE_REQUIRED', 'VIBI_QUALIFICATION_GRANT_REQUIRED',
+      'INVALID_VIBI_QUALIFICATION_GRANT', 'VIBI_QUALIFICATION_CASE_ORDER_MISMATCH', 'VIBI_QUALIFICATION_CASE_NOT_AUTHORIZED',
+      'VIBI_QUALIFICATION_CASE_FILE_TOO_LARGE'];
+    const code = error instanceof TypeError && safeCodes.includes(error.message)
+      ? error.message : 'AI_QUALIFICATION_CHECK_FAILED';
     process.stderr.write(`[ai-service] Qualification check failed (${code}).\n`);
     process.exitCode = 1;
   });

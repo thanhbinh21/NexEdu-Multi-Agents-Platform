@@ -30,6 +30,7 @@ import { NotificationsPanel } from './panels/NotificationsPanel';
 import { DisplayPanel } from './panels/DisplayPanel';
 import { withReturnIntent } from '@/lib/return-intent';
 import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
+import { LearnerWorkspaceShell } from '@/components/dashboard/learner-workspace-shell';
 import { authToast } from '@/components/ui/toast';
 import { AuthSessionLockUnavailable, withAuthSessionLock } from '@/components/auth/auth-session-restore';
 
@@ -301,11 +302,9 @@ export function ProfileSettings() {
 
   const sidebarItems = useMemo(() => {
     const base: { id: TabId; label: string; icon: typeof User }[] = [
-      { id: 'personal', label: 'Hồ sơ cá nhân', icon: User },
-      { id: 'security', label: 'Bảo mật & Mật khẩu', icon: Shield },
-      { id: 'notifications', label: 'Thông báo', icon: Bell },
-      { id: 'payments', label: 'Lịch sử đơn hàng', icon: Wallet },
-      { id: 'display', label: 'Tùy chọn hiển thị', icon: Settings },
+      { id: 'personal', label: 'Tài khoản & Hồ sơ', icon: User },
+      { id: 'security', label: 'Bảo mật & Phiên', icon: Shield },
+      { id: 'notifications', label: 'Thông báo & Nhắc học', icon: Bell },
     ];
     if (!isAdmin) return base;
     const adminEntry = { id: 'creator-applications' as const, label: 'Đơn đăng ký Creator', icon: ClipboardList };
@@ -320,57 +319,47 @@ export function ProfileSettings() {
     );
   }
 
-  return (
-    <PublicPageShell withFooter={false} mainClassName="py-6 md:py-8">
-      <div className="space-y-6">
-        <ScrollReveal>
-          <PublicPageHeader
-            title="Hồ sơ & cài đặt"
-            description={<>Quản lý thông tin tài khoản, bảo mật và thông báo.{isAdmin && ' Duyệt đơn đăng ký Creator trong mục Quản lý đơn.'}</>}
-            actions={isAdmin ? <Button variant="outline" onClick={() => router.push('/admin')}>Đi tới Admin</Button> : undefined}
-          />
-        </ScrollReveal>
+  const profileContent = (
+    <div className="space-y-6">
+      <ScrollReveal>
+        <PublicPageHeader
+          title="Hồ sơ & cài đặt"
+          description={<>Quản lý tài khoản, bảo mật và thông báo học tập.{isAdmin && ' Duyệt đơn đăng ký Creator trong mục Quản lý đơn.'}</>}
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && <Button variant="outline" onClick={() => router.push('/admin')}>Đi tới Admin</Button>}
+              <Button variant="outline" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={handleLogout}>
+                <LogOut className="mr-2 h-4 w-4" />
+                Đăng xuất tài khoản
+              </Button>
+            </div>
+          }
+        />
+      </ScrollReveal>
 
-        <div className="flex min-w-0 flex-col gap-5 md:flex-row md:gap-6">
-          <ScrollReveal delay={100} className="w-full shrink-0 md:w-64">
-            <nav aria-label="Mục cài đặt tài khoản" className="flex gap-2 overflow-x-auto pb-2 md:flex-col md:overflow-visible md:pb-0">
+      <div className="space-y-5">
+        <ScrollReveal delay={80}>
+          <nav aria-label="Mục cài đặt tài khoản" className="flex flex-wrap gap-2 rounded-2xl border border-white/70 bg-white/50 p-1.5 backdrop-blur-sm">
             {sidebarItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  if (item.id === 'payments') {
-                    router.push('/dashboard/orders');
-                    return;
-                  }
-                  goToTab(item.id);
-                }}
+                onClick={() => goToTab(item.id)}
                 aria-current={activeTab === item.id ? 'page' : undefined}
-                className={`flex min-h-11 min-w-fit shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 md:w-full ${
+                className={`flex min-h-10 items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
                   activeTab === item.id
                     ? 'bg-primary text-white shadow-sm hover:bg-primary/90'
-                    : 'text-muted-foreground hover:bg-white/60 hover:text-foreground'
+                    : 'text-muted-foreground hover:bg-white/70 hover:text-foreground'
                 }`}
               >
-                <item.icon className="h-5 w-5 shrink-0" />
+                <item.icon className="h-4 w-4 shrink-0" />
                 {item.label}
               </button>
             ))}
+          </nav>
+        </ScrollReveal>
 
-            <div className="shrink-0 md:mt-2 md:border-t md:border-border/50 md:pt-3">
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="flex min-h-11 min-w-fit items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40 md:w-full"
-              >
-                <LogOut className="h-5 w-5 shrink-0" />
-                Đăng xuất tài khoản
-              </button>
-            </div>
-            </nav>
-          </ScrollReveal>
-
-          <ScrollReveal delay={150} className="min-w-0 flex-1">
+        <ScrollReveal delay={120} className="min-w-0">
             {activeTab === 'creator-applications' && isAdmin ? (
               <AdminInstructorRequestsPanel
                 requestId={requestId}
@@ -448,12 +437,12 @@ export function ProfileSettings() {
                           <Button asChild variant="outline" className="gap-2 rounded-xl border-primary/30 font-bold">
                             <Link href="/contribute">
                               <Clapperboard className="size-4 shrink-0" />
-                              Gửi hồ sơ Creator bằng tài khoản này
+                              Đăng ký tài khoản Creator
                             </Link>
                           </Button>
                         )}
                       </div>
-                      {isLearner && <p className="text-sm text-muted-foreground">Duyệt hồ sơ chỉ cấp quyền đóng góp; danh tính, lịch sử học và quyền truy cập vẫn thuộc tài khoản hiện tại.</p>}
+                      {isLearner && <p className="text-sm text-muted-foreground">Hồ sơ được duyệt sẽ gửi lời mời kích hoạt tài khoản Creator riêng bằng email chưa đăng ký. Tài khoản Học viên và lịch sử học hiện tại của bạn được giữ nguyên.</p>}
                     </div>
                     <div className="space-y-2">
                       <label htmlFor="profile-name" className="text-sm font-bold text-foreground">Họ và tên</label>
@@ -503,6 +492,15 @@ export function ProfileSettings() {
           </ScrollReveal>
         </div>
       </div>
-    </PublicPageShell>
   );
+
+  if (isAdmin) {
+    return (
+      <PublicPageShell withFooter={false} mainClassName="py-6 md:py-8">
+        {profileContent}
+      </PublicPageShell>
+    );
+  }
+
+  return <LearnerWorkspaceShell>{profileContent}</LearnerWorkspaceShell>;
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import {
   AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL,
@@ -17,6 +17,9 @@ import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-regist
 import { isResearchBackupEnabled, type ProviderProfile } from '../../src/agent-core/policies/ai-policy.js';
 import * as developmentSessionMod from '../../src/agent-core/policies/development-session.js';
 import * as browserLiveSessionMod from '../../src/qualification/browser-live-session.js';
+
+beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
+afterEach(() => vi.unstubAllEnvs());
 
 describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
   it('projects an overdue Research task as expired with a rejected pending handoff', () => {
@@ -928,23 +931,13 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
     const onEnv: NodeJS.ProcessEnv = {
       NODE_ENV: 'development',
       CACHE_REDIS_URL: 'redis://localhost:6379',
-      NEXEDU_RESEARCH_BACKUP_ENABLED: 'true',
-      NEXEDU_INFERENCE_FALLBACK_ENABLED: 'true',
-      NEXEDU_OPENROUTER_QUALIFIED: 'true',
-      NEXEDU_OPENROUTER_OPERATIONAL_BINDING: 'a'.repeat(64),
-      NEXEDU_OPENROUTER_ACCOUNT_ALIAS: 'nexedu-dev-openrouter',
-      NEXEDU_OPENROUTER_MODEL: 'particle-ai/particle-1:free',
-      NEXEDU_OPENROUTER_ENDPOINT: 'https://openrouter.ai/api/v1/chat/completions',
-      NEXEDU_OPENROUTER_ENDPOINT_TAG: 'particle-ai/us',
-      NEXEDU_OPENROUTER_PROFILE_VERSION: 'agent-openrouter-public-dev-v1',
-      NEXEDU_OPENROUTER_TERMS_VERSION: 'agent-openrouter-public-zdr-20261117-v1',
-      NEXEDU_OPENROUTER_PROFILE_APPROVED: 'true',
-      NEXEDU_OPENROUTER_TERMS_APPROVED: 'true',
-      NEXEDU_OPENROUTER_DATA_EXPORT_APPROVED: 'true',
-      NEXEDU_OPENROUTER_ZERO_PRICE_APPROVED: 'true',
-      NEXEDU_OPENROUTER_ZDR_APPROVED: 'true',
-      NEXEDU_OPENROUTER_RPM: '5',
-      OPENROUTER_API_KEY: 'sk-or-secret-should-never-leak',
+      NEXEDU_AI_HYDROGEN_ROUTING: 'true',
+      NEXEDU_GROQ_FREE_TIER_VERIFIED: 'true',
+      NEXEDU_GROQ_ZDR_VERIFIED: 'true',
+      NEXEDU_GROQ_QUALIFIED_MODEL: 'openai/gpt-oss-120b',
+      NEXEDU_GROQ_RESEARCH_QUALIFIED: 'true',
+      NEXEDU_GROQ_ACCOUNT_ALIAS: 'nexedu-dev-groq',
+      GROQ_API_KEY: 'fixture-groq-key-should-never-leak',
       GEMINI_API_KEY_2: 'fake-gemini-key-2',
       NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify([
         {
@@ -962,6 +955,7 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
           verified: true,
           authorized: true,
           freeTier: true,
+          modelLimits: { 'gemini-4-hydrogen': { rpm: 5, tpm: 250_000, rpd: 20 } },
         },
       ]),
     };
@@ -985,14 +979,14 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
       const parsedOn = researchCapabilityViewV1Schema.parse(onView);
       expect(parsedOn.primary.available).toBe(true); // Multi-project [0] disabled, [1] enabled
       expect(parsedOn.backup.available).toBe(true);
-      expect(parsedOn.backup.profileVersion).toMatch(/^agent-openrouter-public-dev-v1@[a-f0-9]{32}$/u);
-      expect(parsedOn.backup.termsVersion).toBe('agent-openrouter-public-zdr-20261117-v1');
+      expect(parsedOn.backup.profileVersion).toMatch(/^groq-free-v1@[a-f0-9]{32}$/u);
+      expect(parsedOn.backup.termsVersion).toBe('groq-zdr-general-v1');
       expect(parsedOn.backup.disclosure).toBeTruthy();
       const serialized = JSON.stringify(parsedOn);
-      expect(serialized).not.toContain('sk-or-secret-should-never-leak');
-      expect(serialized).not.toContain('nexedu-dev-openrouter');
-      expect(serialized).not.toContain('particle-ai/us');
-      expect(serialized).not.toContain('openrouter.ai');
+      expect(serialized).not.toContain('fixture-groq-key-should-never-leak');
+      expect(serialized).not.toContain('nexedu-dev-groq');
+      expect(serialized).not.toContain('openai/gpt-oss-120b');
+      expect(serialized).not.toContain('api.groq.com');
 
       // Actor denied by developmentSession -> both primary & backup unavailable
       const deniedActorView = await (svc as any).getCapabilities('other-user', onEnv);
@@ -1018,8 +1012,8 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
       devSpy.mockRestore();
     }
 
-    // Without operational developmentSession (non-operational or missing session), operational OpenRouter binding stays unavailable
-    devSpy.mockReturnValueOnce({
+    // Non-operational developmentSession keeps backup unavailable while missing devSession allows Groq ZDR serving backup.
+    const nonOpSpy = vi.spyOn(developmentSessionMod, 'developmentSession').mockReturnValueOnce({
       startsAt: Date.now() - 60_000,
       expiresAt: Date.now() + 300_000,
       isStopped: () => false,
@@ -1027,8 +1021,14 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
       allows: () => true,
       definition: { id: 'non-operational-id' },
     } as any);
-    const nonOpView = await (svc as any).getCapabilities('user-1', onEnv);
-    expect(nonOpView.backup.available).toBe(false);
+    try {
+      const nonOpView = await (svc as any).getCapabilities('user-1', onEnv);
+      expect(nonOpView.backup.available).toBe(false);
+    } finally {
+      nonOpSpy.mockRestore();
+    }
+    const localGroqView = await (svc as any).getCapabilities('user-1', onEnv);
+    expect(localGroqView.backup.available).toBe(true);
 
     const ctrlRes = await (controller as any).getResearchCapabilities({ headers: { 'x-user-id': 'user-1' } });
     expect(ctrlRes.success).toBe(true);
@@ -1687,5 +1687,76 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
     expect(resHeaders['x-content-type-options']).toBe('nosniff');
     expect(resHeaders['content-disposition']).toContain(`nexedu-research-${taskId.slice(0, 8)}.pdf`);
     expect(sentBuffer?.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+  });
+
+  it('keeps initial V2 journal taskWorkflowEpoch aligned with workflowEpoch=1 even when writerGeneration > 1', async () => {
+    let capturedCreateData: any;
+    let capturedOutbox: any;
+    const prismaMock = {
+      $transaction: vi.fn(async (fn: any) => fn(prismaMock)),
+      $executeRaw: vi.fn(async () => 1),
+      researchTask: {
+        findUnique: vi.fn(async () => null),
+        findFirst: vi.fn(async () => null),
+        create: vi.fn(async ({ data }: any) => {
+          capturedCreateData = data;
+          return {
+            id: randomUUID(),
+            ...data,
+            reason: null,
+            result: null,
+            handoff: null,
+            acceptedAt: new Date(),
+            updatedAt: new Date(),
+          };
+        }),
+      },
+      aiRuntimeAuthority: {
+        findUnique: vi.fn(async () => ({ generation: 7, state: 'ACTIVE' })),
+      },
+      aiAgentJobOutbox: {
+        create: vi.fn(async ({ data }: any) => ({ id: randomUUID(), ...data })),
+        createMany: vi.fn(async ({ data }: any) => {
+          capturedOutbox = Array.isArray(data) ? data[0] : data;
+          return { count: 1 };
+        }),
+        findUnique: vi.fn(async () => capturedOutbox ?? { id: randomUUID(), job: {} }),
+      },
+    };
+    const prevV2 = process.env.NEXEDU_RESEARCH_V2_ENABLED;
+    const prevGraph = process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
+    const prevActors = process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
+    process.env.NEXEDU_RESEARCH_V2_ENABLED = 'true';
+    process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
+    process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = 'user-v2-epoch';
+    try {
+      const svc = new ResearchTaskService(prismaMock as never);
+      await svc.startResearch(
+        'user-v2-epoch',
+        {
+          requestId: randomUUID(),
+          goal: 'Verify PostgreSQL 16 indexing performance against official documentation.',
+          seeds: [],
+          language: 'en',
+          consent: {
+            accepted: true,
+            termsVersion: 'research-free-20261122-v1',
+            profileVersion: 'research-gemini-free-v1',
+          },
+        },
+        { traceId: 'trace-v2-epoch' },
+      );
+      expect(capturedCreateData.writerGeneration).toBe(7);
+      expect(capturedCreateData.workflowEpoch).toBe(1);
+      expect(capturedCreateData.usageJournal.engine).toBe('LANGGRAPH_V2');
+      expect(capturedCreateData.usageJournal.taskWorkflowEpoch).toBe(1);
+    } finally {
+      if (prevV2 === undefined) delete process.env.NEXEDU_RESEARCH_V2_ENABLED;
+      else process.env.NEXEDU_RESEARCH_V2_ENABLED = prevV2;
+      if (prevGraph === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
+      else process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = prevGraph;
+      if (prevActors === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
+      else process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = prevActors;
+    }
   });
 });
