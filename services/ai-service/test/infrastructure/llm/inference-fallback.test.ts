@@ -29,6 +29,21 @@ describe('one-way independent inference policy', () => {
     ]) expect(classifyInferenceFallback({ ...evidence, failure })).toBe('BLOCKED');
   });
 
+  it('allows only project-scoped Gemini auth/quota NOT_SENT and uncertain count failures', () => {
+    expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'PROVIDER', category: 'AUTH_FAILED',
+      httpStatus: 403, phase: 'GENERATE', dispatchCertainty: 'NOT_SENT' } })).toBe('ELIGIBLE');
+    expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'PROVIDER', category: 'RATE_LIMIT_EXCEEDED',
+      httpStatus: 429, phase: 'GENERATE', dispatchCertainty: 'NOT_SENT' } })).toBe('ELIGIBLE');
+    expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR',
+      httpStatus: 503, phase: 'COUNT_TOKENS', dispatchCertainty: 'UNKNOWN' } })).toBe('ELIGIBLE');
+    expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'LOCAL_RUNTIME', category: 'LOCAL_DEADLINE_EXCEEDED',
+      phase: 'GENERATE', dispatchCertainty: 'UNKNOWN' } })).toBe('ELIGIBLE');
+    for (const failure of [
+      { provider: 'gemini', origin: 'PROVIDER', category: 'AUTH_FAILED', httpStatus: 403, phase: 'GENERATE', dispatchCertainty: 'SENT' },
+      { provider: 'groq', origin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', httpStatus: 503, phase: 'GENERATE', dispatchCertainty: 'NOT_SENT' },
+    ]) expect(classifyInferenceFallback({ ...evidence, failure })).toBe('BLOCKED');
+  });
+
   it('derives stable independent IDs bound to lane, task, phase and decision', () => {
     const id = deriveFallbackCapabilityRequestId('COMPANION', 'turn-1', 'DECIDE', 1);
     expect(id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u);
@@ -48,6 +63,7 @@ describe('one-way independent inference policy', () => {
       sourceRevision: 1, claimedAt: '2026-11-17T01:00:00.000Z', reasonCode: 'PROVIDER_UNAVAILABLE',
       state: 'RUNNING', sourceRequestIds: [sourceRequestId], backupRequestIds: [backupRootRequestId] };
     expect(inferenceFallbackV1Schema.safeParse(claim).success).toBe(true);
+    expect(inferenceFallbackV1Schema.safeParse({ ...claim, activeProvider: 'groq' }).success).toBe(true);
     expect(inferenceFallbackV1Schema.safeParse({ ...claim, backupRootRequestId: sourceRequestId }).success).toBe(false);
     expect(inferenceFallbackV1Schema.safeParse({ ...claim, backupRequestIds: [sourceRequestId] }).success).toBe(false);
     expect(inferenceFallbackV1Schema.safeParse({ ...claim, prompt: 'must not be retained here' }).success).toBe(false);

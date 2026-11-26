@@ -19,6 +19,7 @@ import { InstructorAvatar } from '@/components/creator-directory/instructor-avat
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { PublicPageShell } from '@/components/shared/public-page';
 import type { CreatorPathPurchaseQuoteDto } from '@lms/types';
 import { getCreatorPathContentLessonHref, withCreatorPathReturnContext } from '@/lib/creator/creator-path-reader-navigation';
 import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
@@ -477,8 +478,8 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   }, [path, searchParams]);
 
   return (
-    <main className={cn('glass-page min-h-screen px-4 py-8 text-foreground sm:px-6 lg:px-8', path?.schemaVersion === 2 && 'pb-28 md:pb-8')}>
-      <div className="mx-auto max-w-5xl space-y-6">
+    <PublicPageShell withFooter={path?.schemaVersion !== 2} mainClassName={cn('max-w-5xl py-8', path?.schemaVersion === 2 && 'pb-28 md:pb-8')}>
+      <div className="space-y-6">
         <Button asChild variant="ghost" size="sm"><Link href="/creator-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình Creator</Link></Button>
         {!path ? (
           <div role="alert" className="space-y-3 rounded-xl border border-destructive/30 bg-white/65 p-6"><h1 className="text-xl font-semibold">Chưa tải được lộ trình</h1><p className="text-sm text-muted-foreground">{pathError || 'Lộ trình này không còn công khai.'}</p><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={refreshing} onClick={refreshPage}><RefreshCw className="mr-2 size-4" aria-hidden="true" />{refreshing ? 'Đang tải lại…' : 'Thử lại'}</Button><Button asChild variant="ghost"><Link href="/creator-paths">Quay lại Lộ trình Creator</Link></Button></div></div>
@@ -714,6 +715,6 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
           </div>}
         </DialogContent>
       </Dialog>
-    </main>
+    </PublicPageShell>
   );
 }

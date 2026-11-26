@@ -181,3 +181,67 @@ export async function upsertAdminSystemConfigAction(payload: {
   }
   return result;
 }
+
+export interface AdminAiCapabilityRuntimeDto {
+  capability: string;
+  configured: boolean;
+  enabled: boolean;
+  health?: 'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE';
+  capacity?: 'AVAILABLE' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN';
+  availabilityReason?: string;
+  provider: string | null;
+  model: string | null;
+}
+
+export interface AdminAiRuntimeStatusDto {
+  providerDispatchEnabled: boolean;
+  capabilities: AdminAiCapabilityRuntimeDto[];
+  backup?: {
+    provider: string;
+    model: string;
+    configured: boolean;
+    enabled: boolean;
+    health?: 'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE';
+    capacity?: 'AVAILABLE' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN';
+  };
+}
+
+export async function getAdminAiRuntimeStatusAction(): Promise<ApiResponse<AdminAiRuntimeStatusDto>> {
+  const adminCheck = await callApi<unknown>('/auth/admin/system-configs', { method: 'GET' }, true);
+  if (!adminCheck.success) {
+    return {
+      success: false,
+      code: adminCheck.code,
+      message: adminCheck.message || 'Không có quyền truy cập trạng thái AI runtime.',
+      data: null as unknown as AdminAiRuntimeStatusDto,
+      trace_id: adminCheck.trace_id,
+    };
+  }
+  const base = (process.env.AI_SERVICE_URL?.trim() || 'http://localhost:3007').replace(/\/+$/u, '');
+  try {
+    const res = await fetch(`${base}/capabilities`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(3_000),
+    });
+    const json = (await res.json()) as ApiResponse<AdminAiRuntimeStatusDto>;
+    if (!res.ok || !json?.success || !json.data) {
+      return {
+        success: false,
+        code: res.status || 503,
+        message: 'Không thể đọc trạng thái runtime từ AI Service.',
+        data: null as unknown as AdminAiRuntimeStatusDto,
+        trace_id: adminCheck.trace_id,
+      };
+    }
+    return { ...json, trace_id: json.trace_id || adminCheck.trace_id };
+  } catch {
+    return {
+      success: false,
+      code: 503,
+      message: 'Không kết nối được tới AI Service.',
+      data: null as unknown as AdminAiRuntimeStatusDto,
+      trace_id: adminCheck.trace_id,
+    };
+  }
+}

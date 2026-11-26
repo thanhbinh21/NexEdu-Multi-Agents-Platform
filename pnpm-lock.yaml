@@ -370,6 +370,9 @@ importers:
       ipaddr.js:
         specifier: 2.2.0
         version: 2.2.0
+      js-tiktoken:
+        specifier: 1.0.21
+        version: 1.0.21
       pdfmake:
         specifier: ^0.3.15
         version: 0.3.15

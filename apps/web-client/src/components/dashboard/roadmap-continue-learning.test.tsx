@@ -38,35 +38,34 @@ const progress = (statuses: RoadmapProgressView['statuses']): RoadmapProgressVie
 });
 
 describe('learner dashboard roadmap continuation', () => {
-  it('does not treat a saved cursor or history percentage as proof of learning', () => {
+  it('renders recent cursor anchor without progress percentage pressure', () => {
     const html = renderToStaticMarkup(<RoadmapContinueLearningContent entries={[entry]} progressByRoadmap={{ [entry.roadmapId]: progress({}) }} />);
 
-    expect(html).toContain('Đã xem gần đây');
-    expect(html).not.toContain('Đang học');
+    expect(html).toContain('Vị trí đọc gần nhất');
     expect(html).not.toContain('role="progressbar"');
+    expect(html).not.toContain('%');
     expect(html).toContain('item=http-api');
     expect(html).toContain('choice.track=java');
-    expect(html).not.toContain('item=sql');
   });
 
-  it('shows learning and percentage only when a persisted learning status exists', () => {
+  it('keeps cursor anchor and omits percentage bars even when statuses exist', () => {
     const html = renderToStaticMarkup(<RoadmapContinueLearningContent entries={[entry]} progressByRoadmap={{ [entry.roadmapId]: progress({ 'http-api': 'LEARNING' }) }} />);
 
-    expect(html).toContain('Đang học');
-    expect(html).toContain('0%');
-    expect(html).toContain('aria-valuenow="0"');
-    expect(html).toContain('item=sql');
-    expect(html).toContain('Quay lại vị trí đã lưu');
+    expect(html).toContain('Vị trí đọc gần nhất');
+    expect(html).toContain('Tiếp tục đọc');
+    expect(html).not.toContain('role="progressbar"');
+    expect(html).not.toContain('0%');
+    expect(html).toContain('item=http-api');
   });
 
-  it('keeps an unresolved summary percentage null', () => {
-    const unresolved = { ...entry, summary: { ...entry.summary, requiredCompleted: 2, percent: null, unresolvedRequiredChoices: ['track'] } };
+  it('links to roadmap without branch-percent nagging when choices are unresolved', () => {
+    const unresolved = { ...entry, cursorItemId: null, nextItemId: null, summary: { ...entry.summary, requiredCompleted: 2, percent: null, unresolvedRequiredChoices: ['track'] } };
     const html = renderToStaticMarkup(<RoadmapContinueLearningContent entries={[unresolved]} progressByRoadmap={{ [entry.roadmapId]: progress({ sql: 'COMPLETED' }) }} />);
 
-    expect(html).toContain('2/10');
-    expect(html).toContain('Chưa chọn đủ nhánh');
+    expect(html).toContain('Đã xem gần đây');
+    expect(html).toContain('Xem lộ trình');
     expect(html).not.toContain('role="progressbar"');
-    expect(html).not.toContain('20%');
+    expect(html).not.toContain('2/10');
   });
 
   it('offers roadmap discovery when history is empty and retry when history fails', () => {
@@ -74,7 +73,6 @@ describe('learner dashboard roadmap continuation', () => {
     const failedHtml = renderToStaticMarkup(<RoadmapContinueLearningContent entries={[]} progressByRoadmap={{}} failed />);
 
     expect(emptyHtml).toContain('href="/roadmaps"');
-    expect(emptyHtml).not.toContain('Đang học');
     expect(failedHtml).toContain('role="alert"');
     expect(failedHtml).toContain('Tải lại lịch sử');
   });

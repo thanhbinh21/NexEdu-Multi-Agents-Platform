@@ -55,9 +55,10 @@ async function registerActor(page: Page, name: string) {
 }
 
 test.afterEach(async () => {
+  if (process.env.E2E_PRESERVE_CAREER_FIXTURES === 'true') return;
   if (!plans.size && !supportRequests.size && !actors.size) return;
   const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href);
-  const targets = await resolveAndVerifyDevelopmentTargets(actors.size ? ['learning', 'auth'] : ['learning']);
+  const targets = await resolveAndVerifyDevelopmentTargets(actors.size ? ['learning', 'auth'] : ['learning'], { includeGenericOverrides: false });
   const learning = new pg.Client({ connectionString: targets.find((target: { service: string }) => target.service === 'learning').connectionString, connectionTimeoutMillis: 15_000 });
   await learning.connect();
   try {
@@ -212,12 +213,12 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   await page.goto('/my-roadmaps/intelligence');
 
   const marker = `SyntheticCVMarker${randomUUID()}`;
-  const pdfText = `TypeScript SQL Docker RabbitMQ ${marker}`;
+  const pdfText = `TypeScript SQL Docker Elixir ${marker}`;
   const upload = page.getByTestId('career-upload-cv');
   await upload.setInputFiles({ name: 'nexedu-synthetic-cv.pdf', mimeType: 'application/pdf', buffer: pdfFixture(pdfText) });
   const cv = page.getByTestId('career-source-cv');
-  await expect(cv).toHaveValue(/TypeScript SQL Docker RabbitMQ/, { timeout: 30_000 });
-  await page.locator('input[type="checkbox"][aria-label]').check();
+  await expect(cv).toHaveValue(/TypeScript SQL Docker Elixir/, { timeout: 30_000 });
+  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
 
   const analysisRequest = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
   await page.getByTestId('career-analyze').click();
@@ -228,7 +229,7 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   expect(analysis.provider.used).toBe(false);
   const extracted = analysis.requirements as Array<{ id: string; label: string; sourceKind: string; sourceText: string; start: number; end: number }>;
   const labels = extracted.map(requirement => requirement.label.toLowerCase());
-  expect(labels).toEqual(expect.arrayContaining(['typescript', 'sql', 'docker', 'rabbitmq']));
+  expect(labels).toEqual(expect.arrayContaining(['typescript', 'sql', 'docker', 'elixir']));
   expect(extracted.every(requirement => requirement.sourceKind === 'CV')).toBe(true);
   for (const requirement of extracted) {
     expect(requirement.start).toBeGreaterThanOrEqual(0);
@@ -238,15 +239,15 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   }
   const typeScript = extracted.find(requirement => requirement.label.toLowerCase() === 'typescript');
   const sql = extracted.find(requirement => requirement.label.toLowerCase() === 'sql');
-  const rabbitMq = extracted.find(requirement => requirement.label.toLowerCase() === 'rabbitmq');
-  if (!typeScript || !sql || !rabbitMq) throw new Error('Synthetic CV did not yield the expected review requirements.');
+  const elixir = extracted.find(requirement => requirement.label.toLowerCase() === 'elixir');
+  if (!typeScript || !sql || !elixir) throw new Error('Synthetic CV did not yield the expected review requirements.');
 
   await page.getByTestId('career-select-all').click();
   const skippedCheckbox = page.getByTestId(`career-requirement-${typeScript.id}`);
   await expect(skippedCheckbox).toBeChecked();
   await skippedCheckbox.uncheck();
   await expect(page.getByTestId(`career-requirement-${sql.id}`)).toBeChecked();
-  await expect(page.getByTestId(`career-requirement-${rabbitMq.id}`)).toBeChecked();
+  await expect(page.getByTestId(`career-requirement-${elixir.id}`)).toBeChecked();
 
   const catalogSearch = page.getByTestId('career-catalog-search');
   await catalogSearch.fill('UncataloguedQuantumWidget');
@@ -260,7 +261,7 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   await expect(mysqlResult).toHaveAttribute('aria-pressed', 'true');
   await addCatalogSkill.click();
   await expect(page.getByText('MySQL', { exact: true })).toBeVisible();
-  await expect(page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'MySQL', exact: true }) })).toHaveCount(1);
+  await expect(page.getByTestId('career-skill-row').filter({ has: page.getByText('MySQL', { exact: true }) })).toHaveCount(1);
 
   const catalogResponse = await page.request.get('http://localhost:8000/course/api/public/roadmaps');
   expect(catalogResponse.status()).toBe(200);
@@ -271,11 +272,7 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   expect(sqlRoute?.placements).toHaveLength(7);
   expect(dockerRoute?.placements.length).toBeGreaterThan(0);
   expect(mysqlRoute?.placements).toHaveLength(3);
-  const expectedItems = new Set([
-    ...sqlRoute.placements.map((placement: { itemId: string }) => placement.itemId),
-    ...dockerRoute.placements.map((placement: { itemId: string }) => placement.itemId),
-    ...mysqlRoute.placements.map((placement: { itemId: string }) => placement.itemId),
-  ]);
+  const expectedItems = new Set(['sql', 'docker', 'mysql-innodb-engine']);
 
   const previewWait = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps/preview') && response.request().method() === 'POST');
   await page.getByTestId('career-match').click();
@@ -291,23 +288,24 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   const sqlOutcome = outcomes.find(outcome => outcome.label.toLowerCase() === 'sql');
   const dockerOutcome = outcomes.find(outcome => outcome.label.toLowerCase() === 'docker');
   const mysqlOutcome = outcomes.find(outcome => outcome.label.toLowerCase() === 'mysql');
-  const rabbitOutcome = outcomes.find(outcome => outcome.label.toLowerCase() === 'rabbitmq');
-  expect(sqlOutcome).toMatchObject({ status: 'FULL_ROADMAP', itemIds: expect.arrayContaining(sqlRoute.placements.map((placement: { itemId: string }) => placement.itemId)) });
-  expect(dockerOutcome).toMatchObject({ status: 'FULL_ROADMAP', itemIds: expect.arrayContaining(dockerRoute.placements.map((placement: { itemId: string }) => placement.itemId)) });
-  expect(mysqlOutcome).toMatchObject({ status: 'FULL_ROADMAP', itemIds: expect.arrayContaining(mysqlRoute.placements.map((placement: { itemId: string }) => placement.itemId)) });
-  expect(rabbitOutcome).toMatchObject({ status: 'UNSUPPORTED', itemIds: [] });
-  expect(preview.document.privateItems).toEqual([]);
-  expect(new Set(preview.document.placements.map((placement: { ref: { kind: string; itemId?: string } }) => placement.ref.kind === 'CANONICAL' ? placement.ref.itemId : `private:${placement.ref.kind}`))).toEqual(expectedItems);
+  const elixirOutcome = outcomes.find(outcome => outcome.label.toLowerCase() === 'elixir');
+  expect(sqlOutcome).toMatchObject({ status: 'ITEM_ONLY', scopeCoverage: 'FULL', itemIds: ['sql'] });
+  expect(dockerOutcome).toMatchObject({ status: 'ITEM_ONLY', scopeCoverage: 'FULL', itemIds: ['docker'] });
+  expect(mysqlOutcome).toMatchObject({ status: 'ITEM_ONLY', scopeCoverage: 'PARTIAL', itemIds: ['mysql-innodb-engine'] });
+  expect(elixirOutcome).toMatchObject({ status: 'UNSUPPORTED', itemIds: [] });
+  expect(preview.document.privateItems).toEqual([expect.objectContaining({ purpose: 'UNSUPPORTED_SKILL', title: 'Elixir' })]);
+  expect(new Set(preview.document.placements.flatMap((placement: { ref: { kind: string; itemId?: string } }) => placement.ref.kind === 'CANONICAL' ? [placement.ref.itemId] : []))).toEqual(expectedItems);
   expect(preview.document.placements.filter((placement: { ref: { kind: string; itemId?: string } }) => placement.ref.kind === 'CANONICAL' && placement.ref.itemId === 'sql')).toHaveLength(1);
-  expect(preview.document.skillSources.find((source: { id: string }) => source.id === rabbitOutcome.skillId)).toMatchObject({ support: 'UNSUPPORTED', itemIds: [] });
+  expect(preview.document.skillSources.find((source: { id: string }) => source.id === elixirOutcome.skillId)).toMatchObject({ support: 'UNSUPPORTED', itemIds: [] });
   expect(await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }))).not.toContain(marker);
 
-  await expect(page.getByTestId(`career-skill-outcome-${rabbitOutcome.skillId}`)).toContainText(/Ch.a c. n.i dung/);
+  await page.getByText('Nội dung theo kỹ năng', { exact: false }).click();
+  await expect(page.getByTestId(`career-skill-outcome-${elixirOutcome.skillId}`)).toContainText(/Ch.a c. n.i dung/);
   await page.getByTestId('career-back-to-skills').click();
   await expect(skippedCheckbox).not.toBeChecked();
   await expect(page.getByTestId(`career-requirement-${sql.id}`)).toBeChecked();
-  await expect(page.getByTestId(`career-requirement-${rabbitMq.id}`)).toBeChecked();
-  await expect(page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'MySQL', exact: true }) })).toHaveCount(1);
+  await expect(page.getByTestId(`career-requirement-${elixir.id}`)).toBeChecked();
+  await expect(page.getByTestId('career-skill-row').filter({ has: page.getByText('MySQL', { exact: true }) })).toHaveCount(1);
 
   const again = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps/preview') && response.request().method() === 'POST');
   await page.getByTestId('career-match').click();
@@ -321,14 +319,15 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   expect(createdResponse.status()).toBe(201);
   const planId = (await createdResponse.json()).data.planId as string;
   plans.add(planId);
-  await page.waitForURL(url => url.pathname === `/my-roadmaps/${planId}` && url.searchParams.get('edit') === '1');
-  await expect(page.locator('[data-personal-graph-placement]').first()).toBeVisible({ timeout: 30_000 });
+  await page.waitForURL(url => url.pathname === `/my-roadmaps/${planId}` && !url.searchParams.has('edit'));
+  await expect(page.locator('a[href*="/items/"]').first()).toBeVisible({ timeout: 30_000 });
   const saved = (await (await page.request.get(`/api/my-roadmaps/${planId}`)).json()).data as PersonalRoadmapView;
   expect(saved.title).toBe(title);
   expect(saved.sourceRoadmapId).toBeNull();
-  expect(saved.document.privateItems).toEqual([]);
-  expect(new Set(saved.document.placements.map(placement => placement.ref.kind === 'CANONICAL' ? placement.ref.itemId : `private:${placement.ref.kind}`))).toEqual(expectedItems);
-  expect(saved.document.skillSources?.find(source => source.id === rabbitOutcome.skillId)).toMatchObject({ support: 'UNSUPPORTED', itemIds: [] });
+  expect(saved.document.privateItems).toEqual(preview.document.privateItems);
+  expect(saved.document.careerSource).toEqual({ version: 2, sourceKinds: ['CV'] });
+  expect(new Set(saved.document.placements.flatMap(placement => placement.ref.kind === 'CANONICAL' ? [placement.ref.itemId] : []))).toEqual(expectedItems);
+  expect(saved.document.skillSources?.find(source => source.id === elixirOutcome.skillId)).toMatchObject({ support: 'UNSUPPORTED', itemIds: [] });
   expect(JSON.stringify(saved)).not.toContain(marker);
 
   await page.goto(`/my-roadmaps/${planId}`);
@@ -336,26 +335,27 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   if (!sqlPlacement) throw new Error('The aggregated My Roadmap did not include canonical SQL.');
   await page.goto(`/my-roadmaps/${planId}/items/${encodeURIComponent(sqlPlacement.id)}`);
   await expect(page.getByRole('heading').filter({ hasText: /Ki.n th.c c.t l.i/ })).toBeVisible();
-  await page.locator('#personal-progress-status').selectOption('LEARNING');
+  await page.getByRole('combobox', { name: 'Trạng thái' }).click();
+  await page.getByRole('option', { name: 'Đang học', exact: true }).click();
   const progress = page.waitForResponse(response => response.url().endsWith('/progress') && response.request().method() === 'PUT');
-  await page.locator('section').filter({ has: page.locator('#personal-progress-status') }).locator('button').first().click();
+  await page.getByRole('button', { name: 'Lưu tiến độ', exact: true }).click();
   expect((await progress).status()).toBe(200);
   await page.reload();
-  await expect(page.locator('#personal-progress-status')).toHaveValue('LEARNING');
+  await expect(page.getByRole('combobox', { name: 'Trạng thái' })).toHaveText('Đang học');
   const axe = await new AxeBuilder({ page }).include('main').analyze();
   expect(axe.violations.filter(issue => ['serious', 'critical'].includes(issue.impact ?? '')).map(issue => issue.id)).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('unsupported-only skills stay out of Learning, support requests are idempotent, and adding catalog SQL enables saving', async ({ page }) => {
+test('placeholder-only V2 roadmap saves notes and remains information-only, with idempotent support', async ({ page }) => {
   test.setTimeout(120_000);
   const actor = await registerActor(page, 'Career unsupported-only browser fixture');
   await loginAs(page, actor.email, actor.password, '/my-roadmaps');
   await page.goto('/my-roadmaps/intelligence');
-  await page.getByTestId('career-source-tab-GOAL').click();
-  await page.getByTestId('career-source-goal').fill('RabbitMQ');
-  await page.locator('input[type="checkbox"][aria-label]').check();
+  const label = 'NexEdu Fixture Language';
+  await page.getByTestId('career-source-jd').fill('Skills: ' + label);
+  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
 
   const analysisWait = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
   await page.getByTestId('career-analyze').click();
@@ -363,9 +363,9 @@ test('unsupported-only skills stay out of Learning, support requests are idempot
   expect(analysisResponse.status()).toBe(200);
   expect(analysisResponse.request().postDataJSON().useAi).toBe(false);
   const requirements = (await analysisResponse.json()).data.requirements as Array<{ id: string; label: string }>;
-  const rabbit = requirements.find(requirement => requirement.label.toLowerCase() === 'rabbitmq');
-  expect(rabbit).toBeTruthy();
-  await page.getByTestId('career-select-all').click();
+  const unknown = requirements.find(requirement => requirement.label === label);
+  expect(unknown).toBeTruthy();
+  await page.getByRole('checkbox', { name: 'Chọn ' + label, exact: true }).check();
 
   const unsupportedPreviewWait = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps/preview') && response.request().method() === 'POST');
   await page.getByTestId('career-match').click();
@@ -373,12 +373,13 @@ test('unsupported-only skills stay out of Learning, support requests are idempot
   expect(unsupportedPreviewResponse.status()).toBe(200);
   const unsupportedPreview = (await unsupportedPreviewResponse.json()).data;
   expect(unsupportedPreview.skillComposition.canonicalItems).toHaveLength(0);
-  expect(unsupportedPreview.document.placements).toHaveLength(0);
-  expect(unsupportedPreview.document.privateItems).toEqual([]);
-  const outcome = unsupportedPreview.skillComposition.outcomes.find((item: { label: string }) => item.label.toLowerCase() === 'rabbitmq');
+  expect(unsupportedPreview.document.placements).toHaveLength(1);
+  expect(unsupportedPreview.document.privateItems).toEqual([expect.objectContaining({ purpose: 'UNSUPPORTED_SKILL', title: label })]);
+  const outcome = unsupportedPreview.skillComposition.outcomes.find((item: { label: string }) => item.label === label);
   expect(outcome).toMatchObject({ status: 'UNSUPPORTED', itemIds: [] });
+  await page.getByText('Nội dung theo kỹ năng', { exact: false }).click();
   await expect(page.getByTestId('career-skill-outcome-' + outcome.skillId)).toContainText(/Ch.a c. n.i dung/);
-  await expect(page.getByTestId('career-create-my-roadmap')).toBeDisabled();
+  await expect(page.getByTestId('career-create-my-roadmap')).toBeEnabled();
 
   await page.getByTestId('career-skill-outcome-' + outcome.skillId).getByRole('button', { name: /Y.u c.u b. sung/ }).click();
   const supportSubmit = page.waitForResponse(response => response.url().endsWith('/api/skill-support-requests') && response.request().method() === 'POST');
@@ -388,56 +389,106 @@ test('unsupported-only skills stay out of Learning, support requests are idempot
   const supportCommand = supportResponse.request().postDataJSON();
   const firstRequest = (await supportResponse.json()).data as SkillSupportRequestView;
   supportRequests.add(firstRequest.id);
-  expect(firstRequest).toMatchObject({ label: 'RabbitMQ', status: 'OPEN' });
+  expect(firstRequest).toMatchObject({ label, status: 'OPEN' });
   const replay = await page.request.post('/api/skill-support-requests', { headers: { Origin: origin }, data: supportCommand });
   expect(replay.status()).toBe(201);
   expect((await replay.json()).data.id).toBe(firstRequest.id);
   const listedRequests = (await (await page.request.get('/api/skill-support-requests')).json()).data as SkillSupportRequestView[];
-  expect(listedRequests.filter(item => item.label.toLowerCase() === 'rabbitmq')).toHaveLength(1);
+  expect(listedRequests.filter((item) => item.label === label)).toHaveLength(1);
   const emptyPlans = (await (await page.request.get('/api/my-roadmaps')).json()).data;
   expect(emptyPlans.entries).toEqual([]);
 
-  await page.getByTestId('career-back-to-skills').click();
-  const catalogSearch = page.getByTestId('career-catalog-search');
-  await catalogSearch.fill('SQL');
-  const sqlResult = page.getByTestId('career-catalog-result-roadmap.sql');
-  await expect(sqlResult).toBeVisible();
-  await sqlResult.click();
-  await page.locator('section[aria-labelledby="career-catalog-title"] button').filter({ hasText: /Th.m v.o danh s.ch/ }).click();
-
-  const supportedPreviewWait = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps/preview') && response.request().method() === 'POST');
-  await page.getByTestId('career-match').click();
-  const supportedPreviewResponse = await supportedPreviewWait;
-  expect(supportedPreviewResponse.status()).toBe(200);
-  const supportedPreview = (await supportedPreviewResponse.json()).data;
-  expect(supportedPreview.skillComposition.outcomes.find((item: { label: string }) => item.label.toLowerCase() === 'sql')).toMatchObject({ status: 'FULL_ROADMAP', itemIds: expect.arrayContaining(['sql']) });
-  expect(supportedPreview.skillComposition.outcomes.find((item: { label: string }) => item.label.toLowerCase() === 'rabbitmq')).toMatchObject({ status: 'UNSUPPORTED', itemIds: [] });
-  expect(supportedPreview.document.privateItems).toEqual([]);
-  expect(new Set(supportedPreview.document.placements.map((item: { ref: { kind: string; itemId?: string } }) => item.ref.kind === 'CANONICAL' ? item.ref.itemId : 'private')).size).toBe(7);
-  await expect(page.getByTestId('career-create-my-roadmap')).toBeEnabled();
-  expect(((await (await page.request.get('/api/my-roadmaps')).json()).data).entries).toEqual([]);
+  await page.getByRole('button', { name: 'Tùy chỉnh ' + label }).click();
+  const note = 'Ghi chú tổng hợp để bổ sung sau';
+  await page.getByLabel('Ghi chú riêng').fill(note);
+  await page.getByTestId('career-roadmap-title').fill('My Roadmap cho kỹ năng đang bổ sung');
+  await page.getByTestId('career-refresh-preview').click();
+  const create = page.waitForResponse((response) => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST');
+  await page.getByTestId('career-create-my-roadmap').click();
+  const response = await create;
+  expect(response.status()).toBe(201);
+  const planId = (await response.json()).data.planId as string;
+  plans.add(planId);
+  await page.waitForURL((url) => url.pathname === '/my-roadmaps/' + planId);
+  const readback = (await (await page.request.get('/api/my-roadmaps/' + planId)).json()).data as PersonalRoadmapView;
+  expect(readback.title).toBe('My Roadmap cho kỹ năng đang bổ sung');
+  const placement = readback.document.placements[0]!;
+  expect(readback.progress.notes?.[placement.id]).toBe(note);
+  expect(readback.progress.statuses?.[placement.id]).toBeUndefined();
+  expect(readback.summary.percent).toBeNull();
+  await page.reload();
+  expect((await (await page.request.get('/api/my-roadmaps/' + planId)).json()).data.document).toEqual(readback.document);
 });
 
-test('source tabs expose the selected input and support keyboard navigation @a11y', async ({ page }) => {
-  await login(page);
-  const cv = page.getByTestId('career-source-tab-CV');
-  const jd = page.getByTestId('career-source-tab-JD');
-  const goal = page.getByTestId('career-source-tab-GOAL');
+test('V2 reviews both sources together and opens a system roadmap before any save @a11y', async ({ page }) => {
+  const actor = await registerActor(page, 'Career review screenshot fixture');
+  await loginAs(page, actor.email, actor.password);
+  const count = (await (await page.request.get('/api/my-roadmaps')).json()).data.total;
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const capture = async (name: string) => {
+    if (process.env.CV_JD_SCREENSHOT_DIR) await page.getByRole('main').screenshot({
+      path: path.join(process.env.CV_JD_SCREENSHOT_DIR, name), animations: 'disabled',
+      style: '.glass-navbar, [aria-label="Thông báo xác thực"], nextjs-portal { visibility: hidden }',
+    });
+  };
+  const cv = page.getByTestId('career-source-cv');
+  const jd = page.getByTestId('career-source-jd');
+  await expect(cv).toBeVisible();
+  await expect(jd).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Mục tiêu' })).toHaveCount(0);
   await cv.focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(jd).toBeFocused();
-  await expect(jd).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('End');
-  await expect(goal).toBeFocused();
-  await expect(goal).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('Home');
   await expect(cv).toBeFocused();
-  for (const [kind, tab] of [['CV', cv], ['JD', jd], ['GOAL', goal]] as const) {
-    await tab.click();
-    await expect(page.getByTestId(`career-source-${kind.toLowerCase()}`)).toBeVisible();
-  }
+  await cv.fill('Backend Developer\nSkills: Node.js, NodeJS, Docker, Redis, Redis.');
+  await jd.fill('Role: Backend Developer at FPT\nJava and SQL required. Docker preferred. React Native is a plus.\nSkills: NexEdu Fixture Language.');
+  await capture('01-cv-jd.png');
+  await expect(page.getByTestId('career-analyze')).toBeDisabled();
+  await page.getByRole('checkbox', { name: 'Đồng ý gửi nội dung để phân tích' }).check();
+  const analysis = page.waitForResponse((response) => response.url().endsWith('/roadmap-intelligence/analyze'));
+  await page.getByTestId('career-analyze').click();
+  const analyzed = await analysis;
+  expect(analyzed.status()).toBe(200);
+  expect(analyzed.request().postDataJSON()).toMatchObject({ version: 2, useAi: false, sources: [{ kind: 'CV' }, { kind: 'JD' }] });
+  await expect(page.getByRole('heading', { name: 'Rà soát kỹ năng' })).toBeFocused();
+  const rows = page.getByTestId('career-skill-row');
+  const row = (label: string) => rows.filter({ has: page.getByRole('checkbox', { name: 'Chọn ' + label, exact: true }) });
+  await expect(row('Node.js')).toHaveCount(1);
+  await expect(row('React Native')).toHaveCount(1);
+  await expect(row('Docker')).toContainText('Có bằng chứng từ CV');
+  await expect(row('Java')).toContainText('Chưa thấy bằng chứng trong CV');
+  await page.getByRole('checkbox', { name: 'Chọn NexEdu Fixture Language', exact: true }).check();
+  await page.getByTestId('career-select-all').click();
+  await capture('02-skill-review.png');
+
+  await page.route('**/api/my-roadmaps/preview', (route) => route.fulfill({
+    status: 503, contentType: 'application/json', body: JSON.stringify({ success: false, code: 503, message: 'Unavailable', data: null, trace_id: 'career-preview-retry' }),
+  }), { times: 1 });
+  await page.getByTestId('career-match').click();
+  await expect(page.getByRole('heading', { name: 'My Roadmap cá nhân hóa' })).toBeVisible();
+  const recommendation = page.getByRole('link', { name: /Mở lộ trình NexEdu/ }).first();
+  await expect(recommendation).toHaveAttribute('href', /^\/roadmaps\//);
+  await expect(page.getByRole('link', { name: 'Mở trình tạo lộ trình thủ công' })).toBeVisible();
+  const retryPreview = page.getByRole('button', { name: 'Thử lại bản xem trước' });
+  await expect(retryPreview).toBeEnabled();
+  await retryPreview.click();
+  await expect(page.getByTestId('career-create-my-roadmap')).toBeEnabled();
+  const previewGraph = page.getByRole('region', { name: 'Kỹ năng và các phần trong bản xem trước' });
+  await expect(previewGraph.getByText('Chủ đề sql', { exact: true })).toHaveCount(0);
+  await expect(previewGraph.getByText('Nhóm chưa có mục.')).toHaveCount(0);
+  await expect(previewGraph.getByText('NexEdu Fixture Language', { exact: true }).first()).toBeVisible();
+  await capture('03-my-roadmap-preview.png');
+  const [publicRoadmap] = await Promise.all([page.waitForEvent('popup'), recommendation.click()]);
+  await publicRoadmap.waitForLoadState('domcontentloaded');
+  await expect(publicRoadmap).toHaveURL(/\/roadmaps\//);
+  await publicRoadmap.close();
+  expect((await (await page.request.get('/api/my-roadmaps')).json()).data.total).toBe(count);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await capture('03-my-roadmap-preview-mobile.png');
   const axe = await new AxeBuilder({ page }).include('main').analyze();
   expect(axe.violations.filter(issue => ['serious', 'critical'].includes(issue.impact ?? '')).map(issue => issue.id)).toEqual([]);
+  await page.setViewportSize({ width: 320, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
 test('Admin triages a learner skill request without publishing content @a11y', async ({ page, browser }) => {
@@ -457,7 +508,8 @@ test('Admin triages a learner skill request without publishing content @a11y', a
     await login(adminPage, true);
     await adminPage.goto('/admin/skill-support-requests');
     await adminPage.getByRole('button', { name: label, exact: true }).click();
-    await adminPage.getByLabel('Trạng thái xử lý', { exact: true }).selectOption('CLOSED');
+    await adminPage.getByLabel('Trạng thái xử lý', { exact: true }).click();
+    await adminPage.getByRole('option', { name: /Đã đóng|CLOSED/i }).click();
     await adminPage.getByLabel('Ghi chú nội bộ', { exact: true }).fill('Technical development fixture; no editorial promise.');
     await adminPage.getByRole('button', { name: 'Lưu xử lý', exact: true }).click();
     await expect(adminPage.getByRole('status').filter({ hasText: 'Đã lưu xử lý' })).toBeVisible();
@@ -478,17 +530,14 @@ test('extracts CV and JD PDF locally and gives truthful fallback for scan-only o
   const cv = page.getByTestId('career-source-cv');
   await expect(cv).toHaveValue(/Java SQL/, { timeout: 30_000 });
   await expect(cvUpload).toBeEnabled();
-  await page.getByTestId('career-source-tab-JD').click();
   await jdUpload.setInputFiles({ name: 'synthetic-jd.pdf', mimeType: 'application/pdf', buffer: pdfFixture('Required Java SQL REST API development') });
   const jd = page.getByTestId('career-source-jd');
   await expect(jd).toHaveValue(/Required Java SQL/, { timeout: 30_000 });
   await expect(jdUpload).toBeEnabled();
-  const cvFileLabel = page.locator('label').filter({ has: cvUpload });
-  const jdFileLabel = page.locator('label').filter({ has: jdUpload });
-  await page.getByTestId('career-source-tab-CV').click();
+  const cvFileLabel = page.getByRole('region', { name: 'CV của bạn' });
+  const jdFileLabel = page.getByRole('region', { name: 'Mô tả công việc (JD)' });
   await expect(cvFileLabel).toContainText('synthetic-cv.pdf');
   await expect(cvFileLabel).not.toContainText('synthetic-jd.pdf');
-  await page.getByTestId('career-source-tab-JD').click();
   await expect(jdFileLabel).toContainText('synthetic-jd.pdf');
   await expect(jdFileLabel).not.toContainText('synthetic-cv.pdf');
 
@@ -514,21 +563,18 @@ test('extracts CV and JD PDF locally and gives truthful fallback for scan-only o
     vietnameseJdPdf = await renderTwoColumnPdf('Mô tả công việc', { heading: 'Yêu cầu', paragraphs: ['Phát triển dịch vụ backend bằng Java.', 'Thiết kế API REST có thể mở rộng.'] }, { heading: 'Kỹ năng', paragraphs: ['Truy vấn SQL và tối ưu dữ liệu.', 'Giao tiếp hiệu quả với nhóm kỹ thuật.'] });
   } finally { await pdfContext.close(); }
 
-  await page.getByTestId('career-source-tab-CV').click();
   await cvUpload.setInputFiles({ name: 'vietnamese-two-column.pdf', mimeType: 'application/pdf', buffer: vietnameseCvPdf });
   await expect(cv).toHaveValue(/Phát triển ứng dụng/, { timeout: 30_000 });
   await expect(cvUpload).toBeEnabled();
   const vietnameseCvText = await cv.inputValue();
   for (const text of ['Java', 'SQL', 'API REST', 'Kinh nghiệm', 'Kỹ năng', 'Phát triển ứng dụng']) expect(vietnameseCvText).toContain(text);
 
-  await page.getByTestId('career-source-tab-JD').click();
   await jdUpload.setInputFiles({ name: 'vietnamese-jd-two-column.pdf', mimeType: 'application/pdf', buffer: vietnameseJdPdf });
   await expect(jd).toHaveValue(/Phát triển dịch vụ backend/, { timeout: 30_000 });
   await expect(jdUpload).toBeEnabled();
   const vietnameseJdText = await jd.inputValue();
   for (const text of ['Java', 'SQL', 'API REST', 'Yêu cầu', 'Kỹ năng', 'Phát triển dịch vụ backend']) expect(vietnameseJdText).toContain(text);
 
-  await page.getByTestId('career-source-tab-CV').click();
   await expect(cvUpload).toBeEnabled();
   await cvUpload.setInputFiles({ name: 'malformed.pdf', mimeType: 'application/pdf', buffer: Buffer.from('not a PDF') });
   await expect(page.getByText(/Tệp không có chữ ký PDF hợp lệ/)).toBeVisible({ timeout: 30_000 });
@@ -544,10 +590,9 @@ test('extracts CV and JD PDF locally and gives truthful fallback for scan-only o
   await cvUpload.setInputFiles({ name: 'too-large.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
   await expect(page.getByText(/PDF vượt quá giới hạn 5 MiB/)).toBeVisible({ timeout: 30_000 });
   await expect(cv).toHaveValue(vietnameseCvText);
-  await page.getByTestId('career-source-tab-JD').click();
   await expect(jd).toHaveValue(vietnameseJdText);
   await expect(page.getByTestId('career-analyze')).toBeDisabled();
-  await page.locator('input[type="checkbox"][aria-label]').check();
+  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
   await expect(page.getByTestId('career-analyze')).toBeEnabled();
 });
 
@@ -578,9 +623,9 @@ test('unsupported node opens as information with no lesson, quiz or completion',
 test('public JD URL import preserves reviewed text on failure and can retry', async ({ page }) => {
   await login(page);
   await page.goto('/my-roadmaps/intelligence');
-  await page.getByTestId('career-source-tab-JD').click();
   const jd = page.getByTestId('career-source-jd');
   await jd.fill('Required Java and SQL. Keep this reviewed text after import failure.');
+  await page.getByText('Nạp từ liên kết JD công khai', { exact: true }).click();
   const url = page.locator('input[type="url"]');
   const importButton = page.locator('button').filter({ hasText: /N.p JD/ });
   await url.fill('https://127.0.0.1/private');
@@ -591,17 +636,17 @@ test('public JD URL import preserves reviewed text on failure and can retry', as
   await importButton.click();
   await expect(jd).toHaveValue(/Example Domain/, { timeout: 15_000 });
   await expect(page.getByTestId('career-analyze')).toBeDisabled();
-  await page.locator('input[type="checkbox"][aria-label]').check();
+  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
   await expect(page.getByTestId('career-analyze')).toBeEnabled();
 });
 
 test('lost career create ACK survives reload and retries the same aggregate command', async ({ page }) => {
-  await login(page);
+  const actor = await registerActor(page, 'Career lost ACK fixture');
+  await loginAs(page, actor.email, actor.password);
   await page.goto('/my-roadmaps/intelligence');
-  await page.getByTestId('career-source-tab-JD').click();
   const marker = 'private-source-marker-' + Date.now();
-  await page.getByTestId('career-source-jd').fill('Required SQL and MySQL. RabbitMQ is also required. ' + marker);
-  await page.locator('input[type="checkbox"][aria-label]').check();
+  await page.getByTestId('career-source-jd').fill('Required SQL and MySQL. Elixir is also required. ' + marker);
+  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
   const analysisWait = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
   await page.getByTestId('career-analyze').click();
   const analysis = await analysisWait;
@@ -629,18 +674,18 @@ test('lost career create ACK survives reload and retries the same aggregate comm
   const committed = (await (await page.request.get('/api/my-roadmaps/' + createdId)).json()).data;
   expect(committed.revision).toBe(1);
   expect(committed.sourceRoadmapId).toBeNull();
-  expect(committed.document.privateItems).toEqual([]);
-  expect(committed.document.skillSources.some((source: { label: string; support: string; itemIds: string[] }) => source.label === 'RabbitMQ' && source.support === 'UNSUPPORTED' && source.itemIds.length === 0)).toBe(true);
+  expect(committed.document.privateItems).toEqual([expect.objectContaining({ purpose: 'UNSUPPORTED_SKILL', title: 'Elixir' })]);
+  expect(committed.document.skillSources.some((source: { label: string; support: string; itemIds: string[] }) => source.label === 'Elixir' && source.support === 'UNSUPPORTED' && source.itemIds.length === 0)).toBe(true);
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain(marker);
   page.once('dialog', dialog => dialog.accept());
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('button', { name: /G.i l.i y.u c.u/ })).toBeVisible();
   await page.getByRole('button', { name: /G.i l.i y.u c.u/ }).click();
-  await page.waitForURL(url => url.pathname === '/my-roadmaps/' + createdId && url.searchParams.get('edit') === '1');
+  await page.waitForURL(url => url.pathname === '/my-roadmaps/' + createdId && !url.searchParams.has('edit'));
   expect(bodies).toHaveLength(2);
   expect(bodies[1]).toBe(bodies[0]);
   expect(bodies[0]).not.toContain(marker);
-  await expect(page.locator('[data-personal-graph-placement]').first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('a[href*="/items/"]').first()).toBeVisible({ timeout: 30_000 });
 });
 
 import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';

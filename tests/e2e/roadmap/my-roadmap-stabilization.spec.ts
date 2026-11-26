@@ -21,8 +21,11 @@ async function saveStatus(page: Page, status: 'LEARNING' | 'COMPLETED') {
   await page.getByRole('option', { name: status === 'LEARNING' ? 'Đang học' : 'Đã hoàn thành', exact: true }).click();
   const saved = page.waitForResponse(r => r.url().endsWith('/progress') && r.request().method() === 'PUT');
   await page.getByRole('button', { name: 'Lưu tiến độ', exact: true }).click();
-  expect((await saved).status()).toBe(200);
-  await expect(page.getByRole('button', { name: 'Lưu tiến độ', exact: true })).toBeEnabled();
+  const result = await saved;
+  expect(result.status()).toBe(200);
+  const planId = new URL(result.url()).pathname.split('/').at(-2)!;
+  const { cursorPlacementId } = result.request().postDataJSON();
+  await expect.poll(async () => (await read(page, planId)).progress.statuses?.[cursorPlacementId]).toBe(status);
 }
 async function accessibility(page: Page) {
   const result = await new AxeBuilder({ page }).include('main').analyze();
@@ -42,6 +45,7 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(async () => {
   if (!actorId) return;
+  if (process.env.E2E_PRESERVE_CAREER_FIXTURES === 'true') { actorId = undefined; return; }
   const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href);
   const targets = await resolveAndVerifyDevelopmentTargets(['learning', 'auth'], { includeGenericOverrides: false });
   for (const service of ['learning', 'auth']) {
@@ -143,7 +147,8 @@ test('B support resolution relinks once, preserves learner context and recovers 
     await admin.getByRole('textbox', { name: 'Tìm yêu cầu', exact: true }).fill(requestId);
     await admin.getByRole('button', { name: 'Tìm kiếm', exact: true }).click();
     await admin.getByRole('button', { name: label, exact: true }).click();
-    await admin.getByLabel('Trạng thái xử lý', { exact: true }).selectOption('RESOLVED');
+    await admin.getByLabel('Trạng thái xử lý', { exact: true }).click();
+    await admin.getByRole('option', { name: 'Đã có nội dung', exact: true }).click();
     await expect(admin.getByRole('button', { name: 'Lưu xử lý', exact: true })).toBeDisabled();
     await admin.getByLabel('Tìm Item', { exact: true }).fill('Docker');
     await admin.getByRole('checkbox', { name: 'Docker', exact: true }).check();
@@ -199,7 +204,7 @@ test('B aggregate JD skills preserve shared progress, private notes, resume and 
   expect(baselinePreviewResponse.status()).toBe(200);
   const baselinePreview = (await baselinePreviewResponse.json()).data;
   const baselineCreate = await page.request.post('/api/my-roadmaps', { headers: { Origin: origin }, data: {
-    commandId: randomUUID(), title: 'Docker baseline for shared progress', mode: 'CLONE', sourceRoadmapId: dockerSource.id, sourceFingerprint: baselinePreview.sourceFingerprint,
+    commandId: randomUUID(), title: 'Docker baseline for shared progress', mode: 'CLONE', sourceRoadmapId: dockerSource.id, sourceFingerprint: baselinePreview.sourceFingerprint, proposalId: baselinePreview.proposalId,
   } });
   expect(baselineCreate.status()).toBe(201);
   const baselineId = (await baselineCreate.json()).data.planId;
@@ -210,23 +215,20 @@ test('B aggregate JD skills preserve shared progress, private notes, resume and 
   } })).status()).toBe(200);
 
   await page.goto('/my-roadmaps/intelligence');
-  await page.getByTestId('career-source-tab-JD').click();
-  await page.getByTestId('career-source-jd').fill('Required: TypeScript. Nice to have: Docker and RabbitMQ.');
-  await page.getByRole('checkbox').click();
-  const analyze = page.waitForResponse(response => response.url().endsWith('/analyze') && response.request().method() === 'POST');
+  await page.getByTestId('career-source-jd').fill('Required: TypeScript. Nice to have: Docker and Elixir.');
+  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
   await page.getByTestId('career-analyze').click();
-  expect((await analyze).status()).toBe(200);
+  await expect(page.getByRole('heading', { name: 'Rà soát kỹ năng', exact: true })).toBeVisible();
   await page.getByTestId('career-select-all').click();
-  const previewResponse = page.waitForResponse(response => response.url().endsWith('/my-roadmaps/preview') && response.request().method() === 'POST');
+  const previewPromise = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps/preview') && response.request().method() === 'POST');
   await page.getByTestId('career-match').click();
-  const previewEnvelope = await previewResponse;
+  const previewEnvelope = await previewPromise;
   expect(previewEnvelope.status()).toBe(200);
   const preview = (await previewEnvelope.json()).data;
-  const sourceRoutes = dataset.roadmaps.filter(roadmap => ['roadmap.typescript', 'roadmap.docker'].includes(roadmap.id));
-  const expectedItems = new Set(sourceRoutes.flatMap(roadmap => roadmap.placements.map(placement => placement.itemId)));
+  const expectedItems = new Set(['typescript-fundamentals', 'docker']);
   expect(new Set(preview.skillComposition.canonicalItems.map((item: { itemId: string }) => item.itemId))).toEqual(expectedItems);
-  expect(preview.skillComposition.outcomes.find((outcome: { label: string }) => outcome.label === 'RabbitMQ')).toMatchObject({ status: 'UNSUPPORTED', itemIds: [] });
-  expect(preview.document.privateItems).toEqual([]);
+  expect(preview.skillComposition.outcomes.find((outcome: { label: string }) => outcome.label === 'Elixir')).toMatchObject({ status: 'UNSUPPORTED', itemIds: [] });
+  expect(preview.document.privateItems).toEqual([expect.objectContaining({ purpose: 'UNSUPPORTED_SKILL', title: 'Elixir' })]);
   const create = page.waitForResponse(response => response.url().endsWith('/api/my-roadmaps') && response.request().method() === 'POST');
   await page.getByTestId('career-create-my-roadmap').click();
   const created = await create;
@@ -237,7 +239,7 @@ test('B aggregate JD skills preserve shared progress, private notes, resume and 
   expect(composed.revision).toBe(1);
   expect(composed.sourceRoadmapId).toBeNull();
   expect(new Set(composed.document.placements.flatMap(placement => placement.ref.kind === 'CANONICAL' ? [placement.ref.itemId] : []))).toEqual(expectedItems);
-  expect(composed.document.privateItems).toEqual([]);
+  expect(composed.document.privateItems).toEqual(preview.document.privateItems);
   const docker = composed.document.placements.find(placement => placement.ref.kind === 'CANONICAL' && placement.ref.itemId === 'docker');
   expect(docker).toMatchObject({ importance: 'OPTIONAL', origin: { roadmapId: dockerSource.id } });
   expect(composed.progress.statuses?.['canonical.docker']).toBe('REVIEWED');

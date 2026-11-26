@@ -53,9 +53,9 @@ describe('Companion Gemini tool routing', () => {
     expect(submitCapability).not.toHaveBeenCalled();
   });
 
-  it('binds an OpenRouter Companion request to the exact persisted backup grant and independent branch ID', async () => {
-    const backupConsentProfile = { profileVersion: `openrouter-dev@${'c'.repeat(32)}`,
-      termsVersion: 'or-terms-v1', disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' };
+  it('binds an Groq Companion request to the exact persisted backup grant and independent branch ID', async () => {
+    const backupConsentProfile = { profileVersion: `groq-free-v2@${'c'.repeat(32)}`,
+      termsVersion: 'groq-zdr-general-v1', disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' };
     const provider = new AiCompanionProvider({
       getCapabilityProfile: async () => ({ enabled: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }),
       getBackupConsentProfile: async () => backupConsentProfile,
@@ -63,7 +63,7 @@ describe('Companion Gemini tool routing', () => {
     const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
     const requestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
     const context = { actorId: 'learner-1', conversationId: turnId, turnId, requestId, turnRevision: 2,
-      provider: 'openrouter' as const, backupConsent: { accepted: true as const,
+      provider: 'groq' as const, backupConsent: { accepted: true as const,
         profileVersion: backupConsentProfile.profileVersion, termsVersion: backupConsentProfile.termsVersion } };
 
     const built = await provider.buildCapabilityRequest(request.input as any, new AbortController().signal, undefined, context);
@@ -73,9 +73,9 @@ describe('Companion Gemini tool routing', () => {
       backupConsent: context.backupConsent, resource: { id: turnId, revision: 2 } });
   });
 
-  it('keeps the manifest-canonical ID for explicitly marked qualification-only OpenRouter requests', async () => {
-    const backupConsentProfile = { profileVersion: `openrouter-dev@${'e'.repeat(32)}`,
-      termsVersion: 'or-terms-v1', disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' };
+  it('keeps the manifest-canonical ID for explicitly marked qualification-only Groq requests', async () => {
+    const backupConsentProfile = { profileVersion: `groq-free-v2@${'e'.repeat(32)}`,
+      termsVersion: 'groq-zdr-general-v1', disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' };
     const provider = new AiCompanionProvider({
       getCapabilityProfile: async () => ({ enabled: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }),
       getBackupConsentProfile: async () => backupConsentProfile,
@@ -83,7 +83,7 @@ describe('Companion Gemini tool routing', () => {
     const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
     const context = { actorId: 'learner-1', conversationId: turnId, turnId,
       requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 2,
-      provider: 'openrouter' as const, qualificationOnly: true as const,
+      provider: 'groq' as const, qualificationOnly: true as const,
       backupConsent: { accepted: true as const, profileVersion: backupConsentProfile.profileVersion,
         termsVersion: backupConsentProfile.termsVersion } };
 
@@ -739,7 +739,7 @@ describe('Companion Gemini tool routing', () => {
 
     expect(capabilities.getCapabilityRequest).toHaveBeenCalledWith('ai-service', 'companion-text', requestId, ['ai:companion:use']);
     expect(result).toEqual({ state: 'SETTLED', result: { decision, usage: { inputTokens: 12, outputTokens: 6 },
-      dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' } } });
+      dispatch: { provider: 'groq', model: 'fixture-openrouter', state: 'SENT' } } });
   });
 
   it('records bounded routing requirements and returns REQUEST_ADVANCED as a strict control result', async () => {
@@ -1180,9 +1180,9 @@ describe('Companion Gemini tool routing', () => {
     ]);
   });
 
-  it('accepts INITIAL_MODEL_FALLBACK requestId with preferredModel and forwards preferredModel in submitCapability', async () => {
+  it('submits a capability request without a caller-selected Gemini model', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
-    const fallbackRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL_MODEL_FALLBACK', 1);
+    const requestId = deriveCompanionCapabilityRequestId('learner-1', turnId);
     const capabilities = {
       getCapabilityProfile: async () => ({
         enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite',
@@ -1206,16 +1206,38 @@ describe('Companion Gemini tool routing', () => {
         actorId: 'learner-1',
         conversationId: 'f395a798-da34-4623-801c-6eca4166183c',
         turnId,
-        requestId: fallbackRequestId,
+        requestId,
         turnRevision: 1,
-        preferredModel: 'gemini-4-hydrogen',
       },
     );
 
     expect(result.dispatch).toMatchObject({ provider: 'gemini', model: 'gemini-4-hydrogen', state: 'SENT' });
     expect(capabilities.submitCapability).toHaveBeenCalledOnce();
     const submitted = capabilities.submitCapability.mock.calls[0]?.[1] as AiCapabilityRequest;
-    expect(submitted.requestId).toBe(fallbackRequestId);
-    expect(submitted.options.preferredModel).toBe('gemini-4-hydrogen');
+    expect(submitted.requestId).toBe(requestId);
+    expect(submitted.options).not.toHaveProperty('preferredModel');
+  });
+
+  it('uses the shared backup route for Groq-bound Companion work', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_AI_HYDROGEN_ROUTING', 'true');
+    const turnId = 'f395a798-da34-4623-801c-6eca4166183c';
+    const profileVersion = `groq-backup-v2@${'a'.repeat(32)}`;
+    const submitBackupCapability = vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 20, outputTokens: 10 },
+      result: { functionCall: { name: 'answer_learning', args: { blocks: [{ text: 'A grounded answer.', evidence: 'GENERAL', citationRefs: [] }] } },
+        model: 'openai/gpt-oss-120b' } }));
+    const provider = new AiCompanionProvider({
+      getCapabilityProfile: async () => ({ enabled: false, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
+      getBackupConsentProfile: async () => ({ profileVersion, termsVersion: 'groq-terms-v2', disclosure: 'Backup' }),
+      submitBackupCapability,
+    } as any);
+    const result = await provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, {
+      actorId: 'learner-1', conversationId: turnId, turnId,
+      requestId: deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1), turnRevision: 2,
+      provider: 'groq', backupConsent: { accepted: true, profileVersion, termsVersion: 'groq-terms-v2' },
+    });
+
+    expect(submitBackupCapability).toHaveBeenCalledOnce();
+    expect(result.dispatch).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b', state: 'SENT' });
   });
 });

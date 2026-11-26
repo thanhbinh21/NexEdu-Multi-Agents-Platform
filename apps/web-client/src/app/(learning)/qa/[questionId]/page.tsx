@@ -8,6 +8,7 @@ import { answerQuestionAction, getQuestionAction, type QaQuestion } from '@/app/
 import { useAppSelector } from '@/lib/redux/hooks';
 import { withReturnIntent } from '@/lib/return-intent';
 import { PublicPageShell } from '@/components/shared/public-page';
+import { LearnerWorkspaceShell } from '@/components/dashboard/learner-workspace-shell';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
@@ -141,14 +142,15 @@ function QuestionThreadForOwner({
   const backHref = '/dashboard/qa';
 
   return (
-    <PublicPageShell mainClassName="max-w-4xl space-y-5 py-8 md:py-10">
+    <LearnerWorkspaceShell>
+      <div className="max-w-4xl space-y-5">
       <PageHeader
-        title={currentQuestion?.title || 'Thread Hỏi đáp'}
-        description={currentQuestion ? [currentQuestion.courseTitle, currentQuestion.lessonTitle].filter(Boolean).join(' · ') : 'Xem câu hỏi và tiếp tục trao đổi trong khóa học.'}
-        variant="public"
+        title={currentQuestion?.title || 'Chi tiết hỏi đáp bài học'}
+        description={currentQuestion ? [currentQuestion.courseTitle, currentQuestion.lessonTitle].filter(Boolean).join(' · ') : 'Trao đổi với Creator trong ngữ cảnh bài giảng.'}
+        variant="workspace"
         breadcrumb={(
           <Link href={backHref} className="inline-flex min-h-9 items-center gap-2 rounded-md text-sm font-semibold text-muted-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-            <ArrowLeft aria-hidden="true" className="size-4" /> Hỏi đáp của tôi
+            <ArrowLeft aria-hidden="true" className="size-4" /> Quay lại Hỏi đáp bài học
           </Link>
         )}
       />
@@ -219,6 +221,7 @@ function QuestionThreadForOwner({
       ) : (
         <ErrorState title="Không tìm thấy thread" description="Thread có thể đã bị ẩn hoặc tài khoản hiện tại không có quyền xem." />
       )}
-    </PublicPageShell>
+      </div>
+    </LearnerWorkspaceShell>
   );
 }

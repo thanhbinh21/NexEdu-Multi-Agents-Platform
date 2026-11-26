@@ -251,17 +251,17 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
     ]);
     if (!activeRef.current || actorRef.current !== actorId || requestScope.current.actorId !== actorId || requestScope.current.planId !== planId || requestScope.current.generation !== generation || sequence !== readSequence.current) return;
     if (!latestView.success || !latestView.data || !latestProgress.success || !latestProgress.data) {
-      draft.setMessage('ChÆ°a táº£i Ä‘Æ°á»£c tráº¡ng thÃ¡i má»›i. Ã Ä‘á»‹nh chá»n nhÃ¡nh váº«n Ä‘Æ°á»£c giá»¯; thá»­ táº£i láº¡i.');
+      draft.setMessage('Chưa tải được trạng thái mới. Ý định chọn nhánh vẫn được giữ; thử tải lại.');
       return;
     }
     const stillAvailable = latestView.data.document.choiceSets.some((choice) => choice.id === intent.choiceSetId && (intent.candidateId === null || choice.candidates.some((candidate) => candidate.id === intent.candidateId)));
     setView(latestView.data); draft.load(latestView.data); setProgress(latestProgress.data);
     if (stillAvailable) {
       setChoiceIntent({ ...intent, ready: true });
-      draft.setMessage('PhiÃ£n báº£n má»›i Ä‘Ã£ táº£i. Kiá»ƒm tra tráº¡ng thÃ¡i rá»“i Ã¡p dá»¥ng lá»±a chá»n Ä‘ang giá»¯.');
+      draft.setMessage('Phiên bản mới đã tải. Kiểm tra trạng thái rồi áp dụng lựa chọn đang giữ.');
     } else {
       setChoiceIntent(null);
-      draft.setMessage('Lá»±a chá»n nÃ y Ä‘Ã£ Ä‘á»•i hoáº·c bá»‹ bá» á»Ÿ nÆ¡i khÃ¡c. Kiá»ƒm tra cáº¥u trÃºc má»›i trÆ°á»›c khi chá»n láº¡i.');
+      draft.setMessage('Lựa chọn này đã đổi hoặc bị bỏ ở nơi khác. Kiểm tra cấu trúc mới trước khi chọn lại.');
     }
   }
 
@@ -334,14 +334,14 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
   const warnings = personalRoadmapWarnings(document, progress ?? view.progress, view.resolutions, view.currentPrerequisites).filter(warning => warning.reason !== 'UNRESOLVED_REQUIRED_CHOICE');
   const orderedGroups = orderedRoadmapGroups(document.groups);
   return <PublicPageShell mainClassName="flex flex-col gap-4 py-5 md:py-6">
-    <PageHeader variant="workspace" className="py-1 md:py-2" title={view.title} description="Học theo bản đồ của bạn. Chọn một mục để đọc, hoặc tùy chỉnh lộ trình khi cần." actions={<div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở chế độ học</Link></Button>{view.status !== 'ARCHIVED' && <Button type="button" variant="outline" onClick={() => void archive()} disabled={dirty || archiveBusy}><Archive aria-hidden="true" />{pendingArchive ? archiveBusy ? 'Đang thử lại…' : 'Thử lại lưu trữ' : 'Lưu trữ'}</Button>}<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps"><ArrowLeft aria-hidden="true" />Lộ trình của tôi</Link></Button></div>} />
+    <PageHeader variant="workspace" className="py-1 md:py-2" title={view.title} description="Học theo bản đồ của bạn. Chọn một mục để đọc, hoặc tùy chỉnh lộ trình khi cần." actions={<div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở chế độ học</Link></Button>{view.status !== 'ARCHIVED' && <Button type="button" variant="outline" onClick={() => void archive()} disabled={dirty || archiveBusy}><Archive aria-hidden="true" />{archiveBusy ? 'Đang lưu trữ…' : pendingArchive ? 'Thử lại lưu trữ' : 'Lưu trữ'}</Button>}<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps"><ArrowLeft aria-hidden="true" />Lộ trình của tôi</Link></Button></div>} />
     {view.status === 'ARCHIVED' && <p role="status" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-900">Lộ trình đã lưu trữ và chỉ xem được.</p>}
     <PersonalContinue view={{ ...view, progress: progress ?? view.progress }} onCustomize={() => setEditMode(true)} />
     {document.planNote && <details className="rounded-xl border border-border bg-card/70 p-3"><summary className="cursor-pointer rounded-lg py-1 text-sm font-medium">Ghi chú lộ trình</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{document.planNote}</p></details>}
     <PersonalRecovery state={draft.state} onRetry={() => void executeCommand()} onReapply={reapply} onDismiss={discard} />
     {draft.state.message && !draft.state.remote && !draft.state.pending && <p role="status" className="text-sm text-muted-foreground">{draft.state.message}</p>}
     {restoredResourceSelectionCount > 0 && <p role="status" className="text-sm text-muted-foreground">Đã khôi phục {restoredResourceSelectionCount} lựa chọn tài nguyên đã lưu cho mục vừa thêm lại.</p>}
-    {pendingArchive && <p role="status" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">Kết quả lưu trữ chưa xác nhận. Nội dung đang bị khóa; chọn “Thử lại lưu trữ” để gửi đúng yêu cầu cũ.</p>}
+    {pendingArchive && !archiveBusy && <p role="status" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">Kết quả lưu trữ chưa xác nhận. Nội dung đang bị khóa; chọn “Thử lại lưu trữ” để gửi đúng yêu cầu cũ.</p>}
     <div role="group" aria-label="Cách xem lộ trình" className="flex flex-wrap gap-2">
       <Button type="button" variant={structureView === 'sections' ? 'default' : 'outline'} aria-pressed={structureView === 'sections'} onClick={() => setStructureView('sections')}>Theo phần</Button>
       <Button type="button" variant={structureView === 'graph' ? 'default' : 'outline'} aria-pressed={structureView === 'graph'} onClick={() => setStructureView('graph')}>Sơ đồ</Button>

@@ -3,12 +3,14 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BookOpen, CircleHelp, ExternalLink, StickyNote } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, CircleHelp, ExternalLink, Sparkles } from 'lucide-react';
 import type { PersonalProgressView, PersonalRoadmapCommandAck, PersonalRoadmapItemView, PersonalRoadmapView } from '@lms/types';
 import { getCreatorResourceCardsAction } from '@/app/actions/creator-course';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
+import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { RoadmapItemContent } from '@/components/roadmap/reader/roadmap-item-content';
+import { getTechTheme } from '@/components/roadmap/reader/roadmap-tech-theme';
 import { PersonalProgressControls } from './personal-progress-controls';
 import { personalApi, newPersonalCommandId } from '../personal-client';
 import { usePersonalActorId, usePersonalDraft } from '../editor/personal-draft-provider';
@@ -163,75 +165,296 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
   const privateItem = itemView.kind === 'PRIVATE' ? itemView.item : null;
   const unsupported = privateItem?.purpose === 'UNSUPPORTED_SKILL';
   const title = itemView.kind === 'CANONICAL' ? itemView.view.item.title : privateItem?.title ?? placement?.context ?? 'Chủ đề không khả dụng';
-  const personalNote = progress.notes?.[placementId] ?? '';
+  const summary = unsupported
+    ? 'Kỹ năng chưa được hỗ trợ trong danh mục NexEdu.'
+    : itemView.kind === 'CANONICAL'
+      ? itemView.view.item.summary
+      : privateItem?.description || 'Mục riêng tư chỉ hiển thị trong lộ trình này.';
   const ordered = personalSelectedPlacements({ ...plan, progress });
   const currentIndex = ordered.findIndex(p => p.id === placementId);
+  const prev = currentIndex > 0 ? ordered[currentIndex - 1] : null;
   const next = currentIndex >= 0 ? ordered.slice(currentIndex + 1).find(p => !progress.skippedPlacementIds.includes(p.id) && (p.ref.kind === 'PRIVATE' ? plan.document.privateItems.some(item => p.ref.kind === 'PRIVATE' && item.id === p.ref.privateItemId && item.purpose !== 'UNSUPPORTED_SKILL') : plan.resolutions.some(r => r.itemId === (p.ref.kind === 'CANONICAL' ? p.ref.itemId : '') && r.state === 'AVAILABLE'))) : null;
-  return <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8">
-    <PublicPageHeader title={title} description={unsupported ? 'Kỹ năng chưa được hỗ trợ trong catalog NexEdu.' : itemView.kind === 'PRIVATE' ? 'Mục riêng tư chỉ hiển thị trong lộ trình này.' : 'Nội dung chuẩn được giữ nguyên. Tiến độ học dùng chung với các roadmap khác.'} actions={<div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}`}><ArrowLeft aria-hidden="true" />Về lộ trình</Link></Button><Button asChild variant="ghost"><Link prefetch={false} href="/dashboard">Dashboard</Link></Button></div>} />
-    {error && <p role="status" className="rounded-lg border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">Chưa tải được trạng thái mới nhất. Bản sửa đang nhập vẫn được giữ. <Button type="button" variant="outline" size="sm" onClick={() => void refresh(true)}>Thử tải lại</Button></p>}
-    {unsupported ? (
-      <UnsupportedSkillInfo
-        label={title}
-        actorId={actorId}
-        plan={plan}
-        placementId={placementId}
-        onPlacementReplaced={async (newPlacementId) => {
-          await refresh(true);
-          router.replace(`/my-roadmaps/${encodeURIComponent(planId)}/items/${encodeURIComponent(newPlacementId)}`);
-        }}
-        onPlanConflict={async () => { await refresh(true); }}
-      />
-    ) : itemView.kind === 'CANONICAL' ? <RoadmapItemContent view={itemView.view} returnContext={{ planId, placementId }} isPersonalReader savedSelectionIds={(plan.document.resourceSelections ?? []).filter(selection => selection.placementId === placementId).map(selection => selection.resourceId)} onToggleSaveSelection={plan.status === 'ARCHIVED' ? undefined : toggleSelection} savingSelectionId={savingSelectionId} /> : itemView.kind === 'PRIVATE' ? <article className="space-y-5 rounded-2xl border border-border bg-card p-5"><p className="whitespace-pre-wrap break-words leading-7">{privateItem?.description || 'Chưa có mô tả.'}</p>{privateItem?.link?.kind === 'EXTERNAL' && <a href={privateItem.link.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline"><ExternalLink aria-hidden="true" />Mở liên kết riêng</a>}{privateItem?.link?.kind === 'HISTORICAL' && <Link href={privateItem.link.path} className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">Liên kết lịch sử: {privateItem.link.path}</Link>}</article> : <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">Chủ đề này hiện không còn trong catalog. ID và tiến độ lịch sử được giữ lại. Bạn vẫn có thể xem các mục khả dụng khác trong lộ trình.</div>}
-    {!unsupported && (
-      <nav
-        aria-label="Học và ôn tập Item"
-        className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl border border-border/70 bg-card/80 shadow-2xs backdrop-blur-xs"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline" size="sm" className="rounded-xl font-medium shadow-2xs">
-            <Link prefetch={false} href={`/my-roadmaps/${planId}?tab=questions&node=${encodeURIComponent(placementId)}`}>
-              <CircleHelp aria-hidden="true" className="mr-1.5 size-4" />
-              Ôn câu hỏi Node này
+
+  const group = placement ? plan.document.groups.find((g) => g.id === placement.groupId) : null;
+  const sameGroupPlacements = group
+    ? ordered.filter((p) => p.groupId === group.id)
+    : ordered.slice(0, 12);
+  const resolvePlacementTitle = (p: (typeof ordered)[number]) => {
+    const ref = p.ref;
+    if (ref.kind === 'PRIVATE') {
+      return plan.document.privateItems.find((item) => item.id === ref.privateItemId)?.title ?? p.context ?? 'Mục riêng';
+    }
+    return plan.resolutions.find((r) => r.itemId === ref.itemId)?.title ?? p.context ?? ref.itemId;
+  };
+
+  const canonicalItemId = itemView.kind === 'CANONICAL' ? itemView.view.item.id : placementId;
+  const theme = getTechTheme(canonicalItemId, title, summary);
+  const DomainIcon = theme.icon;
+  const importanceLabel =
+    placement?.importance === 'REQUIRED'
+      ? 'Kiến thức cốt lõi'
+      : placement?.importance === 'RECOMMENDED'
+        ? 'Khuyến nghị'
+        : 'Tùy chọn';
+  const placementNumber = currentIndex >= 0 ? currentIndex + 1 : 1;
+  const hasExamples = itemView.kind === 'CANONICAL' && Boolean(itemView.view.item.content?.examples?.length);
+
+  return (
+    <PublicPageShell mainClassName="mx-auto max-w-7xl py-4 md:py-8">
+      <div className="grid gap-8 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">
+        <aside className="space-y-4 lg:sticky lg:top-24" aria-label="Điều hướng chủ đề">
+          <div className="glass-panel space-y-4 rounded-2xl border-white/75 p-4 shadow-xs">
+            <Link
+              prefetch={false}
+              href={`/my-roadmaps/${planId}`}
+              className="inline-flex w-full items-center gap-2 rounded-xl border border-border/80 bg-white/80 px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-white hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Về {plan.title}</span>
             </Link>
-          </Button>
-          <Button asChild variant="outline" size="sm" className="rounded-xl font-medium shadow-2xs">
-            <Link prefetch={false} href={`/my-roadmaps/${planId}?tab=knowledge&node=${encodeURIComponent(placementId)}`}>
-              <BookOpen aria-hidden="true" className="mr-1.5 size-4" />
-              Kiến thức trọng tâm
-            </Link>
-          </Button>
-          {itemView.kind === 'CANONICAL' ? (
-            <Button asChild variant="outline" size="sm" className="rounded-xl font-medium shadow-2xs">
-              <Link prefetch={false} href={`/my-roadmaps/operator?${new URLSearchParams({ contextKind: 'ITEM', id: itemView.view.item.id, returnTo: `/my-roadmaps/${planId}/items/${placementId}` })}`}>
-                <BookOpen aria-hidden="true" className="mr-1.5 size-4" />
-                Hỏi AI về mục này
+
+            {group && (
+              <div className="space-y-2 border-t border-white/50 pt-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Giai đoạn {String(group.order + 1).padStart(2, '0')}: {group.title}
+                </p>
+                <ul className="max-h-56 space-y-1 overflow-y-auto pr-1 [scrollbar-width:thin]">
+                  {sameGroupPlacements.map((p) => {
+                    const isCurrent = p.id === placementId;
+                    return (
+                      <li key={p.id}>
+                        <Link
+                          prefetch={false}
+                          href={personalItemHref(planId, p.id)}
+                          aria-current={isCurrent ? 'page' : undefined}
+                          className={`block truncate rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            isCurrent
+                              ? 'bg-primary/12 font-bold text-primary'
+                              : 'text-foreground/80 hover:bg-white/70 hover:text-primary'
+                          }`}
+                        >
+                          {resolvePlacementTitle(p)}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {!unsupported && itemView.kind === 'CANONICAL' && (
+              <nav aria-label="Mục lục bài học" className="hidden space-y-1 border-t border-white/50 pt-3 lg:block">
+                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Trong mục này</p>
+                <a href="#tang-1-cot-loi" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Kiến thức cốt lõi</a>
+                {hasExamples && (
+                  <a href="#vi-du-minh-hoa" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Ví dụ minh họa</a>
+                )}
+                <a href="#tang-2-tai-lieu" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Tài liệu đọc thêm</a>
+                <a href="#tang-3-on-tap" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Câu hỏi ôn tập</a>
+                <a href="#ghi-chu-ca-nhan" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Vị trí đọc &amp; Ghi chú</a>
+              </nav>
+            )}
+
+            {!unsupported && (
+              <div className="space-y-2 border-t border-white/50 pt-3">
+                <Link
+                  prefetch={false}
+                  href={`/my-roadmaps/${planId}?tab=questions&node=${encodeURIComponent(placementId)}`}
+                  className="inline-flex w-full items-center gap-2 rounded-xl border border-border/70 bg-white/70 px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-white hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <CircleHelp className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  <span>Ôn câu hỏi Node này</span>
+                </Link>
+                <Link
+                  prefetch={false}
+                  href={`/my-roadmaps/${planId}?tab=knowledge&node=${encodeURIComponent(placementId)}`}
+                  className="inline-flex w-full items-center gap-2 rounded-xl border border-border/70 bg-white/70 px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-white hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <BookOpen className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  <span>Kiến thức trọng tâm</span>
+                </Link>
+                {itemView.kind === 'CANONICAL' && (
+                  <Link
+                    prefetch={false}
+                    href={`/my-roadmaps/operator?${new URLSearchParams({ contextKind: 'ITEM', id: itemView.view.item.id, returnTo: `/my-roadmaps/${planId}/items/${placementId}` })}`}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary transition-colors hover:border-primary/40 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>Hỏi AI về mục này</span>
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+        </aside>
+
+        <div className="flex min-w-0 max-w-4xl flex-col gap-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <Link href="/" className="hover:text-primary transition-colors">
+                Trang chủ
               </Link>
-            </Button>
-          ) : null}
-        </div>
-        {next && (
-          <Button asChild size="sm" className="rounded-xl font-bold shadow-xs">
-            <Link prefetch={false} href={personalItemHref(planId, next.id)}>
-              Học mục tiếp theo
-              <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
+              <span aria-hidden="true">/</span>
+              <Link prefetch={false} href="/my-roadmaps" className="hover:text-primary transition-colors">
+                Lộ trình của tôi
+              </Link>
+              <span aria-hidden="true">/</span>
+              <Link prefetch={false} href={`/my-roadmaps/${planId}`} className="hover:text-primary transition-colors font-medium text-foreground/80 truncate max-w-[180px] sm:max-w-xs">
+                {plan.title}
+              </Link>
+              <span aria-hidden="true">/</span>
+              <span className="font-semibold text-foreground truncate max-w-[200px] sm:max-w-md">
+                {title}
+              </span>
+            </nav>
+            <Link
+              prefetch={false}
+              href={`/my-roadmaps/${planId}`}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+            >
+              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              Về lộ trình
             </Link>
-          </Button>
-        )}
-      </nav>
-    )}
-    {personalNote && (
-      <aside className="rounded-2xl border border-border/80 bg-card/90 p-5 shadow-2xs">
-        <h2 className="font-bold text-sm text-foreground flex items-center gap-2">
-          <StickyNote className="size-4 text-primary" aria-hidden="true" />
-          <span>Ghi chú riêng</span>
-        </h2>
-        <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/85">
-          {personalNote}
-        </p>
-      </aside>
-    )}
-    {selectionMessage && <p role="status" className="text-sm text-muted-foreground">{selectionMessage}</p>}
-    {placement && !unsupported && <PersonalProgressControls planId={plan.id} planRevision={plan.revision} progress={progress} placementId={placementId} archived={plan.status === 'ARCHIVED'} onSaved={() => refresh(true)} />}
-  </PublicPageShell>;
+          </div>
+
+          <header className={`flex flex-col gap-4 rounded-3xl border ${theme.cardStyles} p-6 shadow-xs backdrop-blur-md md:p-8 relative overflow-hidden`}>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${theme.badgeStyles}`}>
+                <DomainIcon className="size-3.5" aria-hidden="true" />
+                <span>{theme.domainLabel}</span>
+              </div>
+              <span className="inline-flex items-center rounded-md border border-border/60 bg-background/80 px-2 py-0.5 text-xs font-mono font-semibold text-muted-foreground">
+                #{String(placementNumber).padStart(2, '0')}
+              </span>
+              {placement && (
+                <Badge
+                  variant="outline"
+                  className={
+                    placement.importance === 'REQUIRED'
+                      ? 'border-primary/30 bg-primary/10 text-blue-700 font-semibold text-xs'
+                      : 'border-border/80 bg-muted/40 text-muted-foreground text-xs'
+                  }
+                >
+                  {importanceLabel}
+                </Badge>
+              )}
+              {group && (
+                <span className="text-xs font-medium text-muted-foreground">
+                  Giai đoạn {String(group.order + 1).padStart(2, '0')}: {group.title}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              <h1 className="text-2xl md:text-3xl lg:text-4xl font-extrabold tracking-tight text-foreground">
+                {title}
+              </h1>
+              {summary && (
+                <p className="text-base leading-relaxed text-foreground/85 font-medium">
+                  {summary}
+                </p>
+              )}
+            </div>
+          </header>
+
+          {error && (
+            <p role="status" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">
+              Chưa tải được trạng thái mới nhất. Bản sửa đang nhập vẫn được giữ.{' '}
+              <Button type="button" variant="outline" size="sm" onClick={() => void refresh(true)}>Thử tải lại</Button>
+            </p>
+          )}
+
+          {unsupported ? (
+            <UnsupportedSkillInfo
+              label={title}
+              actorId={actorId}
+              plan={plan}
+              placementId={placementId}
+              onPlacementReplaced={async (newPlacementId) => {
+                await refresh(true);
+                router.replace(`/my-roadmaps/${encodeURIComponent(planId)}/items/${encodeURIComponent(newPlacementId)}`);
+              }}
+              onPlanConflict={async () => { await refresh(true); }}
+            />
+          ) : itemView.kind === 'CANONICAL' ? (
+            <div className="rounded-3xl border border-white/85 bg-white/85 p-5 shadow-xs backdrop-blur-md md:p-9">
+              <RoadmapItemContent
+                view={itemView.view}
+                returnContext={{ planId, placementId }}
+                isPersonalReader
+                savedSelectionIds={(plan.document.resourceSelections ?? []).filter(selection => selection.placementId === placementId).map(selection => selection.resourceId)}
+                onToggleSaveSelection={plan.status === 'ARCHIVED' ? undefined : toggleSelection}
+                savingSelectionId={savingSelectionId}
+              />
+            </div>
+          ) : itemView.kind === 'PRIVATE' ? (
+            <article className="space-y-5 rounded-3xl border border-white/85 bg-white/85 p-6 shadow-xs backdrop-blur-md">
+              <p className="whitespace-pre-wrap break-words leading-7">{privateItem?.description || 'Chưa có mô tả.'}</p>
+              {privateItem?.link?.kind === 'EXTERNAL' && (
+                <a href={privateItem.link.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">
+                  <ExternalLink aria-hidden="true" />
+                  Mở liên kết riêng
+                </a>
+              )}
+              {privateItem?.link?.kind === 'HISTORICAL' && (
+                <Link href={privateItem.link.path} className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">
+                  Liên kết lịch sử: {privateItem.link.path}
+                </Link>
+              )}
+            </article>
+          ) : (
+            <div role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+              Chủ đề này hiện không còn trong catalog. ID và tiến độ lịch sử được giữ lại. Bạn vẫn có thể xem các mục khả dụng khác trong lộ trình.
+            </div>
+          )}
+
+          {selectionMessage && <p role="status" className="text-sm text-muted-foreground">{selectionMessage}</p>}
+
+          {placement && !unsupported && (
+            <div id="ghi-chu-ca-nhan" className="scroll-mt-24">
+              <PersonalProgressControls
+                planId={plan.id}
+                planRevision={plan.revision}
+                progress={progress}
+                placementId={placementId}
+                archived={plan.status === 'ARCHIVED'}
+                onSaved={() => refresh(true)}
+              />
+            </div>
+          )}
+
+          {(prev || next) && !unsupported && (
+            <nav aria-label="Điều hướng chủ đề trước sau" className="grid gap-3 sm:grid-cols-2">
+              {prev ? (
+                <Link
+                  prefetch={false}
+                  href={personalItemHref(planId, prev.id)}
+                  className="glass-panel flex items-center gap-3 rounded-2xl border-white/75 p-4 transition-all hover:-translate-y-0.5 hover:shadow-md"
+                >
+                  <ArrowLeft className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Chủ đề trước</p>
+                    <p className="truncate text-sm font-bold text-foreground">{resolvePlacementTitle(prev)}</p>
+                  </div>
+                </Link>
+              ) : <div />}
+              {next && (
+                <Link
+                  prefetch={false}
+                  href={personalItemHref(planId, next.id)}
+                  className="glass-panel flex items-center justify-end gap-3 rounded-2xl border-white/75 p-4 text-right transition-all hover:-translate-y-0.5 hover:shadow-md"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Học mục tiếp theo</p>
+                    <p className="truncate text-sm font-bold text-foreground">{resolvePlacementTitle(next)}</p>
+                  </div>
+                  <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                </Link>
+              )}
+            </nav>
+          )}
+        </div>
+      </div>
+    </PublicPageShell>
+  );
 }

@@ -63,12 +63,12 @@ describe('runtime environment ownership', () => {
   });
 
   it('keeps the Career AI gate with both callers while centralizing provider credentials in AI', () => {
-    const env = { GEMINI_API_KEY: 'learning-fixture', GROQ_API_KEY: 'retired-fixture', OPENAI_API_KEY: 'retired-fixture', DEEPGRAM_API_KEY: 'retired-fixture',
+    const env = { GEMINI_API_KEY: 'gemini-fixture', GROQ_API_KEY: 'groq-fixture', OPENAI_API_KEY: 'retired-fixture', DEEPGRAM_API_KEY: 'transcription-fixture',
       GOOGLE_CLIENT_SECRET: 'auth-fixture', SMTP_PASS: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false', CAREER_AI_ENABLED: 'true' };
     expect(ownerCommandEnvironment('learning', env)).toEqual({ CAREER_AI_ENABLED: 'true' });
     expect(ownerCommandEnvironment('ai', env).CAREER_AI_ENABLED).toBe('true');
     expect(ownerCommandEnvironment('ai', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY, CAREER_AI_ENABLED: 'true',
-      OPENAI_API_KEY: env.OPENAI_API_KEY, DEEPGRAM_API_KEY: env.DEEPGRAM_API_KEY, TRANSCRIPT_WORKER_ENABLED: 'false' });
+      DEEPGRAM_API_KEY: env.DEEPGRAM_API_KEY, TRANSCRIPT_WORKER_ENABLED: 'false' });
     expect(ownerCommandEnvironment('course', env)).toEqual({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'false' });
   });
 
@@ -76,24 +76,22 @@ describe('runtime environment ownership', () => {
     const env = {
       GEMINI_API_KEY: 'fixture-key',
       NEXEDU_GEMINI_PROJECTS_JSON: '[]',
+      GROQ_API_KEY: 'fixture-groq-key',
+      NEXEDU_GROQ_ACCOUNT_ALIAS: 'fixture-account',
+      NEXEDU_AI_HYDROGEN_ROUTING: 'true',
       OPENROUTER_API_KEY: 'fixture-openrouter-key',
       NEXEDU_OPENROUTER_MODEL: 'inclusionai/ling-3.2-flash:free',
       NEXEDU_INFERENCE_FALLBACK_POLICY: 'fixture-policy',
       DATABASE_URL_AI: 'ai-db-fixture',
     };
     const learningEnv = ownerCommandEnvironment('learning', env);
-    expect(learningEnv).not.toHaveProperty('GEMINI_API_KEY');
-    expect(learningEnv).not.toHaveProperty('NEXEDU_GEMINI_PROJECTS_JSON');
-    expect(learningEnv).not.toHaveProperty('OPENROUTER_API_KEY');
-    expect(learningEnv).not.toHaveProperty('NEXEDU_OPENROUTER_MODEL');
-    expect(learningEnv).not.toHaveProperty('NEXEDU_INFERENCE_FALLBACK_POLICY');
-    expect(learningEnv).not.toHaveProperty('DATABASE_URL_AI');
-    expect(ownerCommandEnvironment('ai', env)).toMatchObject({
+    expect(learningEnv).toEqual({});
+    expect(ownerCommandEnvironment('ai', env)).toEqual({
       GEMINI_API_KEY: env.GEMINI_API_KEY,
       NEXEDU_GEMINI_PROJECTS_JSON: env.NEXEDU_GEMINI_PROJECTS_JSON,
-      OPENROUTER_API_KEY: env.OPENROUTER_API_KEY,
-      NEXEDU_OPENROUTER_MODEL: env.NEXEDU_OPENROUTER_MODEL,
-      NEXEDU_INFERENCE_FALLBACK_POLICY: env.NEXEDU_INFERENCE_FALLBACK_POLICY,
+      GROQ_API_KEY: env.GROQ_API_KEY,
+      NEXEDU_GROQ_ACCOUNT_ALIAS: env.NEXEDU_GROQ_ACCOUNT_ALIAS,
+      NEXEDU_AI_HYDROGEN_ROUTING: 'true',
       DATABASE_URL_AI: env.DATABASE_URL_AI,
     });
     expect(ownerCommandEnvironment('ai', env).DIRECT_URL_AI).toBeUndefined();

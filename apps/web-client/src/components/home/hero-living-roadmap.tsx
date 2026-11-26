@@ -96,18 +96,18 @@ const LIVING_TRACKS: LivingTrack[] = [
         step: '04',
         phaseLabel: 'Đạt chuẩn',
         importance: 'Thực chiến',
-        title: 'Docker & Kiểm chứng năng lực',
-        focus: 'Đóng gói container, kiểm thử tự động và bài đánh giá năng lực',
+        title: 'Docker & Thực hành hệ thống',
+        focus: 'Đóng gói container, kiểm thử tự động và luyện tập củng cố',
         topics: [
           { name: 'Docker', tech: 'docker' },
           { name: 'CI/CD' },
-          { name: 'Checkpoint' },
+          { name: 'Tự luyện' },
         ],
         node: { x: 510, y: 175 },
       },
     ],
     branch: {
-      title: 'Tối ưu Cache & Message Queue',
+      title: 'Cache & Message Queue',
       tag: 'Optional',
       focus: 'Xử lý tải cao với Redis và phân tán message qua Apache Kafka',
       topics: [
@@ -165,17 +165,17 @@ const LIVING_TRACKS: LivingTrack[] = [
         phaseLabel: 'Đạt chuẩn',
         importance: 'Thực chiến',
         title: 'Kiểm thử, Web Vitals & Đóng gói',
-        focus: 'Tối ưu hiệu năng LCP/CLS, viết E2E test và bài kiểm chứng năng lực',
+        focus: 'Tối ưu hiệu năng LCP/CLS, viết E2E test và rà soát chất lượng',
         topics: [
           { name: 'Playwright' },
           { name: 'Web Vitals' },
-          { name: 'Checkpoint' },
+          { name: 'Tự luyện' },
         ],
         node: { x: 510, y: 175 },
       },
     ],
     branch: {
-      title: 'Fullstack Next.js & Server Components',
+      title: 'Next.js & Server Components',
       tag: 'Optional',
       focus: 'Xây dựng ứng dụng kết hợp SSR, Streaming và API route tối ưu',
       topics: [
@@ -232,18 +232,18 @@ const LIVING_TRACKS: LivingTrack[] = [
         step: '04',
         phaseLabel: 'Đạt chuẩn',
         importance: 'Thực chiến',
-        title: 'Giám sát Prometheus & Đánh giá năng lực',
-        focus: 'Thu thập Metrics/Logs, phản ứng sự cố và bài đánh giá năng lực',
+        title: 'Giám sát Prometheus & Tự luyện',
+        focus: 'Thu thập Metrics/Logs, phản ứng sự cố và luyện tập tình huống',
         topics: [
           { name: 'Prometheus' },
           { name: 'Grafana' },
-          { name: 'Checkpoint' },
+          { name: 'Tự luyện' },
         ],
         node: { x: 510, y: 175 },
       },
     ],
     branch: {
-      title: 'DevSecOps & Cloud Governance',
+      title: 'DevSecOps & Cloud',
       tag: 'Optional',
       focus: 'Quản lý secret bằng HashiCorp Vault và bảo mật hạ tầng đám mây',
       topics: [
@@ -300,17 +300,17 @@ const LIVING_TRACKS: LivingTrack[] = [
         phaseLabel: 'Đạt chuẩn',
         importance: 'Thực chiến',
         title: 'Ứng dụng LLM, RAG & Đóng gói Docker',
-        focus: 'Xây dựng hệ thống RAG thông minh, đóng gói service và kiểm chứng',
+        focus: 'Xây dựng hệ thống RAG thông minh, đóng gói service và kiểm thử',
         topics: [
           { name: 'LLM & RAG' },
           { name: 'Docker', tech: 'docker' },
-          { name: 'Checkpoint' },
+          { name: 'Tự luyện' },
         ],
         node: { x: 510, y: 175 },
       },
     ],
     branch: {
-      title: 'MLOps Pipeline & Vector Search',
+      title: 'MLOps & Vector Search',
       tag: 'Optional',
       focus: 'Tự động hóa huấn luyện mô hình và lập chỉ mục tìm kiếm ngữ nghĩa',
       topics: [
@@ -549,9 +549,9 @@ export function HeroLivingRoadmap() {
           {/* Branch Node Tag (Optional Skill Branch) */}
           <g transform={`translate(${branch.node.x}, ${branch.node.y})`}>
             <rect
-              x="-75"
+              x="-106"
               y="-18"
-              width="150"
+              width="212"
               height="36"
               rx="18"
               fill="#ffffff"
@@ -559,9 +559,9 @@ export function HeroLivingRoadmap() {
               strokeWidth="1.5"
               filter="url(#living-node-shadow)"
             />
-            <circle cx="-56" cy="0" r="5" fill="#f59e0b" />
+            <circle cx="-90" cy="0" r="5" fill="#f59e0b" />
             <text
-              x="-44"
+              x="-78"
               y="4"
               fontSize="10.5"
               fontWeight="700"

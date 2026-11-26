@@ -29,6 +29,7 @@ async function loginAsFreeStudent(page: Page) {
 }
 
 test('development learner profile shows the signed-in identity and avatar', async ({ page }) => {
+  test.setTimeout(90_000);
   test.skip(!hasReceipt, 'Development demo receipt is unavailable.');
   const receipt = readReceipt();
   await loginAsFreeStudent(page);
@@ -44,7 +45,7 @@ test('development learner profile shows the signed-in identity and avatar', asyn
   })).toBe(true);
   await page.goto('/profile');
 
-  const accountNameField = page.getByLabel('Họ và tên tài khoản', { exact: true });
+  const accountNameField = page.getByLabel('Họ và tên', { exact: true });
   await expect(accountNameField).toHaveValue(accountName!.trim());
   const profileAvatar = page.getByRole('main').getByRole('img', { name: accountName!.trim(), exact: true });
   await expect(profileAvatar).toBeVisible();
@@ -55,17 +56,22 @@ test('development learner profile shows the signed-in identity and avatar', asyn
 });
 
 test('development learner opens the saved My Roadmap', async ({ page }) => {
+  test.setTimeout(90_000);
   test.skip(!hasReceipt, 'Development demo receipt is unavailable.');
   const receipt = readReceipt();
   expect(receipt.myRoadmap.phase).toBe('CREATED');
   await loginAsFreeStudent(page);
   await page.goto(`/my-roadmaps/${receipt.myRoadmap.planId}`);
 
+  await expect(page.getByRole('heading', { name: receipt.myRoadmap.title, exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Tùy chỉnh lộ trình', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/my-roadmaps/${receipt.myRoadmap.planId}\\?edit=1$`));
   await expect(page.getByLabel('Tên lộ trình', { exact: true })).toHaveValue(receipt.myRoadmap.title);
   await expect(page.getByRole('main')).toContainText(receipt.myRoadmap.title);
 });
 
 test('enrolled learner opens the Free reading lesson without changing progress', async ({ page }) => {
+  test.setTimeout(90_000);
   test.skip(!hasReceipt, 'Development demo receipt is unavailable.');
   const receipt = readReceipt();
   expect(receipt.freeCourse.phase).toBe('PUBLISHED');

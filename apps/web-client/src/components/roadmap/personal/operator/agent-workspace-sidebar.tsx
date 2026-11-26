@@ -11,9 +11,9 @@ import {
   PanelLeft,
   Plus,
   Route,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
+import { Agent1Avatar, Agent2Avatar } from '@/components/ai/agent-identities';
 import type { CompanionConversationSummary, OperatorTaskList } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -102,11 +102,9 @@ export function AgentWorkspaceSidebar({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border/50 pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-primary/80 text-primary-foreground shadow-sm">
-              <Sparkles className="size-4" aria-hidden="true" />
-            </div>
+            <Agent1Avatar className="size-8 shadow-sm" />
             <div>
-              <p className="text-sm font-bold tracking-tight text-foreground">NexEdu AI</p>
+              <p className="text-sm font-bold tracking-tight text-foreground">Trợ lý học tập</p>
               <p className="text-[11px] font-medium text-muted-foreground">Hỏi đáp &amp; Lập lộ trình</p>
             </div>
           </div>
@@ -341,6 +339,13 @@ export function AgentWorkspaceSidebar({
 
         {/* Footer links & privacy trigger */}
         <div className="space-y-1 border-t border-border/50 pt-2.5 text-xs">
+          <Link
+            href="/research"
+            className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
+          >
+            <Agent2Avatar className="size-4 rounded-sm" />
+            <span>Nghiên cứu công nghệ</span>
+          </Link>
           <Link
             href="/my-roadmaps"
             className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"

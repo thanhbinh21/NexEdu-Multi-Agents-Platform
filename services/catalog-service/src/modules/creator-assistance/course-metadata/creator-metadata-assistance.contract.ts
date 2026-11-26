@@ -57,7 +57,11 @@ export const createMetadataProposalSchema = z.object({
   context: z.string().trim().max(8_000),
   targets: metadataTargetsSchema,
   brief: creatorMetadataBriefSchema.optional(),
-  providerConsent: z.literal(true).optional(),
+  providerConsent: z.object({
+    accepted: z.literal(true),
+    termsVersion: z.string().min(1).max(160),
+    profileVersion: z.string().min(1).max(120),
+  }).strict().optional(),
 }).strict().refine((input) => input.brief || input.context.length >= 20, { path: ['context'], message: 'Provide a structured brief or at least 20 characters of context.' });
 
 export const metadataTextPatchSchema = z.object({

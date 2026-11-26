@@ -615,7 +615,7 @@ describe('Companion observation-driven READ', () => {
   it('persists the exact route-bound backup consent on a newly admitted turn', async () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Explain event loops.');
-    const backupConsentProfile = { profileVersion: 'openrouter-dev@' + 'a'.repeat(32), termsVersion: 'or-terms-v1',
+    const backupConsentProfile = { profileVersion: 'groq-free-v2@' + 'a'.repeat(32), termsVersion: 'groq-zdr-general-v1',
       disclosure: 'Câu hỏi sẽ được gửi đến dịch vụ dự phòng bên ngoài.' };
     const request = { requestId: 'ea35829e-aab1-41ec-8fc6-2e813bbd312c', expectedRevision: 1,
       text: 'Explain event loops.', backupConsent: { accepted: true as const,
@@ -651,7 +651,7 @@ describe('Companion observation-driven READ', () => {
     test.tx.learningCompanionTurn.create = vi.fn();
     const request = { requestId: '9293f70b-3f77-4cb7-9a6a-5d383af29212', expectedRevision: 1,
       text: 'Explain event loops.', backupConsent: { accepted: true as const,
-        profileVersion: 'openrouter-dev@' + 'a'.repeat(32), termsVersion: 'or-terms-v1' } };
+        profileVersion: 'groq-free-v2@' + 'a'.repeat(32), termsVersion: 'groq-zdr-general-v1' } };
 
     await expect(test.service.createTurn({ userId: ownerId, userRole: 'student' }, conversationId, request))
       .rejects.toMatchObject({ code: 'CONSENT_STALE' });
@@ -661,10 +661,10 @@ describe('Companion observation-driven READ', () => {
   it.each(['SENT', 'UNKNOWN'] as const)('claims one independent fallback for an INITIAL 503 dispatched as %s and keeps source UNKNOWN', async physicalCertainty => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Explain event loops.');
-    const profileVersion = `openrouter-dev@${'d'.repeat(32)}`;
+    const profileVersion = `groq-free-v2@${'d'.repeat(32)}`;
     const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
     const backupRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
-    const backupConsent = { accepted: true as const, profileVersion, termsVersion: 'or-terms-v1' };
+    const backupConsent = { accepted: true as const, profileVersion, termsVersion: 'groq-zdr-general-v1' };
     test.row.input.backupConsent = backupConsent;
     test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...backupConsent,
       disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
@@ -685,7 +685,7 @@ describe('Companion observation-driven READ', () => {
       return {
         answer: { blocks: [{ text: 'A backup response.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
         actionDecision: { kind: 'CHAT' }, usage: { inputTokens: 12, outputTokens: 6 },
-        dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' },
+        dispatch: { provider: 'groq', model: 'fixture-groq', state: 'SENT' },
       } as any;
     });
 
@@ -697,7 +697,7 @@ describe('Companion observation-driven READ', () => {
     const backupDeadlineMs = Date.parse(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]?.deadlineAt ?? '');
     expect(backupDeadlineMs - primaryDeadlineMs).toBeGreaterThanOrEqual(3_000);
     expect(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]).toMatchObject({
-      requestId: backupRequestId, provider: 'openrouter', backupConsent,
+      requestId: backupRequestId, provider: 'groq', backupConsent,
     });
     expect(test.row.status).toBe('COMPLETED');
     expect(test.row.dispatchState).toBe('UNKNOWN');
@@ -708,18 +708,18 @@ describe('Companion observation-driven READ', () => {
     backupRequests: [{ dispatchCertainty: 'SENT', actualUsdMicros: '90' }],
     totals: { reservedUsdMicros: '290', actualUsdMicros: '90' } });
     const view = await test.service.turnView(test.row, 'ACTIVE', new AbortController().signal);
-    expect(view).toMatchObject({ status: 'COMPLETED', answerOrigin: 'OPENROUTER', harness: {
+    expect(view).toMatchObject({ status: 'COMPLETED', answerOrigin: 'GROQ', harness: {
       dispatchCertainty: 'UNKNOWN', inferenceRecovery: { mode: 'BACKUP', state: 'COMPLETED' }, resultStatus: 'ANSWER',
     } });
   });
 
-  it('switches to OpenRouter backup on Gemini HTTP 429 RATE_LIMIT_EXCEEDED without replaying the Gemini request', async () => {
+  it('switches to Groq backup on Gemini HTTP 429 RATE_LIMIT_EXCEEDED without replaying the Gemini request', async () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Explain event loops.');
-    const profileVersion = `openrouter-dev@${'d'.repeat(32)}`;
+    const profileVersion = `groq-free-v2@${'d'.repeat(32)}`;
     const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
     const backupRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
-    const backupConsent = { accepted: true as const, profileVersion, termsVersion: 'or-terms-v1' };
+    const backupConsent = { accepted: true as const, profileVersion, termsVersion: 'groq-zdr-general-v1' };
     test.row.input.backupConsent = backupConsent;
     test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...backupConsent,
       disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
@@ -737,14 +737,14 @@ describe('Companion observation-driven READ', () => {
     test.provider.generateCompanionAnswer.mockResolvedValueOnce({
       answer: { blocks: [{ text: 'Backup on 429.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
       actionDecision: { kind: 'CHAT' }, usage: { inputTokens: 12, outputTokens: 6 },
-      dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' },
+      dispatch: { provider: 'groq', model: 'fixture-groq', state: 'SENT' },
     } as any);
 
     await test.service.processTurn(test.lease, new AbortController().signal);
 
     expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
     expect(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]).toMatchObject({
-      requestId: backupRequestId, provider: 'openrouter', backupConsent,
+      requestId: backupRequestId, provider: 'groq', backupConsent,
     });
     expect(test.row.status).toBe('COMPLETED');
     expect(test.row.usageJournal).toMatchObject({ version: 3, inferenceFallback: {
@@ -756,10 +756,10 @@ describe('Companion observation-driven READ', () => {
   it('keeps a typed pre-send provider hold distinct when the backup is known NOT_SENT', async () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Explain event loops.');
-    const profileVersion = `openrouter-dev@${'f'.repeat(32)}`;
+    const profileVersion = `groq-free-v2@${'f'.repeat(32)}`;
     const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
-    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'or-terms-v1' };
-    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'or-terms-v1',
+    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'groq-zdr-general-v1' };
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'groq-zdr-general-v1',
       disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
     test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'FAILED' as const, dispatchState: 'NOT_SENT' as const }));
     test.provider.getUsageProjection = vi.fn(async (requestId: string) => requestId === sourceRequestId
@@ -784,10 +784,10 @@ describe('Companion observation-driven READ', () => {
   it('does not switch on a generic internal 503 even when the turn carries backup consent', async () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Explain event loops.');
-    const profileVersion = `openrouter-dev@${'8'.repeat(32)}`;
+    const profileVersion = `groq-free-v2@${'8'.repeat(32)}`;
     const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
-    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'or-terms-v1' };
-    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'or-terms-v1',
+    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'groq-zdr-general-v1' };
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'groq-zdr-general-v1',
       disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
     test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
     test.provider.getUsageProjection = vi.fn(async () => ({ attemptIds: ['11111111-1111-4111-8111-111111111111'],
@@ -809,17 +809,17 @@ describe('Companion observation-driven READ', () => {
   it('retains both failed provider attempts and never starts a third workflow', async () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Explain event loops.');
-    const grant = { accepted: true as const, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1' };
+    const grant = { accepted: true as const, profileVersion: 'or-profile-v1', termsVersion: 'groq-zdr-general-v1' };
     test.row.input.backupConsent = grant;
     const sourceId = deriveCompanionCapabilityRequestId(ownerId, turnId);
     const backupId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
-    test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...grant, disclosure: 'OpenRouter' }));
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...grant, disclosure: 'Groq' }));
     test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
     test.provider.getUsageProjection = vi.fn(async (id: string) => ({
       attemptIds: [id === sourceId ? '11111111-1111-4111-8111-111111111111' : '22222222-2222-4222-8222-222222222222'],
       reservedUsdMicros: id === sourceId ? '6' : '0', actualUsdMicros: '0', generateOutcomeUnknown: true as const,
       dispatchCertainty: 'SENT' as const, generateDispatchState: 'SENT' as const,
-      providerFailure: { provider: id === sourceId ? 'gemini' as const : 'openrouter' as const, phase: 'GENERATE' as const,
+      providerFailure: { provider: id === sourceId ? 'gemini' as const : 'groq' as const, phase: 'GENERATE' as const,
         category: 'TRANSIENT_SERVER_ERROR', errorOrigin: 'PROVIDER' as const, providerStatus: 503 },
     }));
     test.provider.generateCompanionAnswer.mockRejectedValue(Object.assign(new Error('provider unavailable'), { notDispatched: false }));
@@ -937,6 +937,20 @@ describe('Companion observation-driven READ', () => {
     expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
   });
 
+  it('does not launch the legacy advanced generation after Hydrogen routing is enabled', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_AI_HYDROGEN_ROUTING', 'true');
+    const test = harness('Analyze the trade-offs across several constraints');
+    test.provider.generateCompanionAnswer.mockResolvedValueOnce({ kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING',
+      usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' } } as any);
+
+    await test.service.processTurn(test.lease, new AbortController().signal);
+
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+    expect(test.row.status).toBe('FAILED');
+    expect(test.row.reason).toBe('PROVIDER_RESPONSE_INVALID');
+  });
+
   it('does not escalate an uncertain initial request', async () => {
     const test = harness('Analyze the trade-offs');
     test.provider.generateCompanionAnswer.mockResolvedValueOnce({ kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING',
@@ -953,15 +967,15 @@ describe('Companion observation-driven READ', () => {
       const test = harness('Find the public Java Skill in NexEdu', {
         publicPages: [readPage('OK', [publicCandidate('skill.java', 'Java Foundations', 'SKILL_BASED')])],
       });
-      const consent = { accepted: true as const, profileVersion: 'or-profile-v1', termsVersion: 'or-terms-v1' };
+      const consent = { accepted: true as const, profileVersion: 'or-profile-v1', termsVersion: 'groq-zdr-general-v1' };
       test.row.input.backupConsent = consent;
-      test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...consent, disclosure: 'OpenRouter' }));
+      test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...consent, disclosure: 'Groq' }));
       test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
       const sourceId = deriveCompanionReadRequestId(ownerId, turnId, 'DECIDE');
       const decideId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'DECIDE', 1);
       const refineId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'REFINE', 2);
       const result = { decision: { kind: 'READ', calls: [{ name: 'search_public_roadmaps', args: { limit: 10, query: 'Java' } }] },
-        usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'openrouter', model: 'fixture-model', state: 'SENT' } };
+        usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'groq', model: 'fixture-model', state: 'SENT' } };
       let decided = false;
       test.provider.lookupBackupReadRequest = vi.fn(async (id: string) => id === decideId && decided
         ? { state: 'SETTLED' as const, result } : { state: 'ABSENT' as const });
@@ -1743,12 +1757,12 @@ describe('Companion observation-driven READ', () => {
         itemRef: { kind: 'ITEM', id: 'item.java' }, itemTitle: 'Java', itemSummary: 'Language fundamentals', order: 0,
         importance: 'REQUIRED', relations: [] }], 'COURSE', { entityRefs: [{ kind: 'SKILL_ROADMAP', id: 'skill.java' }] })],
     });
-    const profileVersion = `openrouter-dev@${'a'.repeat(32)}`;
+    const profileVersion = `groq-free-v2@${'a'.repeat(32)}`;
     const sourceRequestId = deriveCompanionReadRequestId(ownerId, turnId, 'SYNTHESIZE');
     const backupRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'SYNTHESIZE', 3);
-    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'or-terms-v1' };
+    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'groq-zdr-general-v1' };
     const admittedInput = structuredClone(test.row.input);
-    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'or-terms-v1',
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'groq-zdr-general-v1',
       disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
     test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
     test.provider.lookupBackupReadRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
@@ -1764,10 +1778,10 @@ describe('Companion observation-driven READ', () => {
     let readCalls = 0;
     test.provider.generateReadDecision.mockImplementation(async (input: any, _signal: AbortSignal, context: any) => {
       readCalls += 1;
-      if (context?.provider === 'openrouter') return { decision: { kind: 'ANSWER', answer: {
+      if (context?.provider === 'groq') return { decision: { kind: 'ANSWER', answer: {
         groundingStatus: 'GROUNDED', blocks: [{ text: 'Java starts with variables and types.', evidence: 'GROUNDED',
           citationRefs: input.generation.passages.map((passage: any) => passage.refId) }],
-      } }, usage: { inputTokens: 12, outputTokens: 6 }, dispatch: { provider: 'openrouter', model: 'fixture-openrouter', state: 'SENT' } };
+      } }, usage: { inputTokens: 12, outputTokens: 6 }, dispatch: { provider: 'groq', model: 'fixture-groq', state: 'SENT' } };
       if (readCalls === 1) return { decision: { kind: 'READ', calls: [{ name: 'read_public_roadmap', args: { roadmapId: 'skill.java', limit: 10 } }] },
         usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' } };
       throw Object.assign(new Error('provider unavailable'), { notDispatched: false });
@@ -1785,7 +1799,7 @@ describe('Companion observation-driven READ', () => {
 
     expect(test.provider.generateReadDecision).toHaveBeenCalledTimes(3);
     expect(test.provider.generateReadDecision.mock.calls[2]?.[2]).toMatchObject({ requestId: backupRequestId,
-      provider: 'openrouter', backupConsent: { accepted: true, profileVersion, termsVersion: 'or-terms-v1' } });
+      provider: 'groq', backupConsent: { accepted: true, profileVersion, termsVersion: 'groq-zdr-general-v1' } });
     expect(test.row.status).toBe('COMPLETED');
     expect(test.row.result.answer.groundingStatus).toBe('GROUNDED');
     expect(test.row.usageJournal).toMatchObject({ version: 3, inferenceFallback: { sourceRequestId,
@@ -2136,25 +2150,17 @@ describe('Companion MVP safe-off', () => {
     expect(test.row.conversation.revision).toBe(1);
   });
 
-  it('fails over in-task from Primary (gemini-3.5-flash-lite) to Secondary (gemini-4-hydrogen) on UNAVAILABLE when safe, and preserves SENT/UNKNOWN', async () => {
+  it('does not make a second Gemini generation after the shared route reports unavailable', async () => {
     const test = harness('Explain PostgreSQL indexes.');
     const sourceId = deriveCompanionCapabilityRequestId(ownerId, turnId);
-    const modelFallbackId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL_MODEL_FALLBACK', 1);
-    test.provider.generateCompanionAnswer
-      .mockRejectedValueOnce(new OperatorProviderError('UNAVAILABLE', undefined, 503, undefined, undefined, true))
-      .mockResolvedValueOnce({
-        answer: { blocks: [{ text: 'Indexes speed up lookups.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
-        actionDecision: { kind: 'CHAT' },
-        usage: { inputTokens: 15, outputTokens: 12 },
-        dispatch: { provider: 'gemini', model: 'gemini-4-hydrogen', state: 'SENT' },
-      });
+    test.provider.generateCompanionAnswer.mockRejectedValueOnce(
+      new OperatorProviderError('UNAVAILABLE', undefined, 503, undefined, undefined, true),
+    );
 
     await test.service.processTurn(test.lease, new AbortController().signal);
-    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
     expect(test.provider.generateCompanionAnswer.mock.calls[0]?.[3]?.requestId).toBe(sourceId);
-    expect(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]?.requestId).toBe(modelFallbackId);
-    expect(test.provider.generateCompanionAnswer.mock.calls[1]?.[3]?.preferredModel).toBe('gemini-4-hydrogen');
-    expect(test.row.status).toBe('COMPLETED');
+    expect(test.row.status).toBe('FAILED');
 
     // Must NOT failover when SENT/UNKNOWN outcome (PROVIDER_TIMEOUT with definitelyNotSent=false)
     const unknownTest = harness('Explain PostgreSQL indexes.');

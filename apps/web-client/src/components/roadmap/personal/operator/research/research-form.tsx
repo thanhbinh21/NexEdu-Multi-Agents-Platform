@@ -98,6 +98,12 @@ export function ResearchForm({
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [backupConsentAccepted, setBackupConsentAccepted] = useState(false);
   const [validation, setValidation] = useState<ResearchFormValidationResult | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(
+    Boolean(
+      prefillDraft &&
+        (prefillDraft.versionConstraint || prefillDraft.customFields.length > 0 || prefillDraft.seeds.length > 0),
+    ),
+  );
 
   const customFieldLabelRefs = useRef<Array<HTMLInputElement | null>>([]);
   const addCustomFieldBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -206,7 +212,17 @@ export function ResearchForm({
       consentAccepted,
     });
     setValidation(check);
-    if (!check.valid) return;
+    if (!check.valid) {
+      if (
+        check.customFieldsGlobalError ||
+        check.seedsGlobalError ||
+        Object.keys(check.customFieldErrors).length > 0 ||
+        Object.keys(check.seedErrors).length > 0
+      ) {
+        setAdvancedOpen(true);
+      }
+      return;
+    }
 
     const cleanedCustomFields = customFields
       .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
@@ -398,21 +414,42 @@ export function ResearchForm({
         </div>
       )}
 
-      <div>
-        <label htmlFor="research-version-input" className="mb-1 block text-[11px] font-medium text-muted-foreground">
-          Ràng buộc phiên bản (tuỳ chọn)
-        </label>
-        <Input
-          id="research-version-input"
-          value={versionConstraint}
-          onChange={(e) => setVersionConstraint(e.target.value)}
-          placeholder="Ví dụ: PostgreSQL 16, WCAG 2.2, Node 22"
-          maxLength={120}
-          className="h-8 text-xs"
-        />
-      </div>
+      {/* Collapsible Advanced Options */}
+      <div className="rounded-xl border border-border/60 bg-background/60 px-2.5 py-2">
+        <button
+          type="button"
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((prev) => !prev)}
+          className="flex w-full items-center justify-between text-left text-xs font-medium text-foreground"
+        >
+          <span>
+            Tùy chọn nâng cao (phiên bản, tiêu chí riêng, URL nguồn)
+            {(versionConstraint.trim() || customFields.length > 0 || seeds.length > 0) && (
+              <span className="ml-1.5 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                Đã cấu hình
+              </span>
+            )}
+          </span>
+          {advancedOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+        </button>
 
-      {/* Dynamic Custom Fields */}
+        {advancedOpen && (
+          <div className="mt-2.5 space-y-2.5">
+            <div>
+              <label htmlFor="research-version-input" className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                Ràng buộc phiên bản (tuỳ chọn)
+              </label>
+              <Input
+                id="research-version-input"
+                value={versionConstraint}
+                onChange={(e) => setVersionConstraint(e.target.value)}
+                placeholder="Ví dụ: PostgreSQL 16, WCAG 2.2, Node 22"
+                maxLength={120}
+                className="h-8 text-xs"
+              />
+            </div>
+
+            {/* Dynamic Custom Fields */}
       <div className="space-y-2 rounded-xl border border-border/60 bg-background/60 p-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-medium text-foreground">
@@ -629,6 +666,9 @@ export function ResearchForm({
             </div>
           );
         })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Capabilities / Consent */}

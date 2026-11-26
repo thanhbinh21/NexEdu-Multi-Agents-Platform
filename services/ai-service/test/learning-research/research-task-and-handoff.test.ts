@@ -928,23 +928,13 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
     const onEnv: NodeJS.ProcessEnv = {
       NODE_ENV: 'development',
       CACHE_REDIS_URL: 'redis://localhost:6379',
-      NEXEDU_RESEARCH_BACKUP_ENABLED: 'true',
-      NEXEDU_INFERENCE_FALLBACK_ENABLED: 'true',
-      NEXEDU_OPENROUTER_QUALIFIED: 'true',
-      NEXEDU_OPENROUTER_OPERATIONAL_BINDING: 'a'.repeat(64),
-      NEXEDU_OPENROUTER_ACCOUNT_ALIAS: 'nexedu-dev-openrouter',
-      NEXEDU_OPENROUTER_MODEL: 'particle-ai/particle-1:free',
-      NEXEDU_OPENROUTER_ENDPOINT: 'https://openrouter.ai/api/v1/chat/completions',
-      NEXEDU_OPENROUTER_ENDPOINT_TAG: 'particle-ai/us',
-      NEXEDU_OPENROUTER_PROFILE_VERSION: 'agent-openrouter-public-dev-v1',
-      NEXEDU_OPENROUTER_TERMS_VERSION: 'agent-openrouter-public-zdr-20261117-v1',
-      NEXEDU_OPENROUTER_PROFILE_APPROVED: 'true',
-      NEXEDU_OPENROUTER_TERMS_APPROVED: 'true',
-      NEXEDU_OPENROUTER_DATA_EXPORT_APPROVED: 'true',
-      NEXEDU_OPENROUTER_ZERO_PRICE_APPROVED: 'true',
-      NEXEDU_OPENROUTER_ZDR_APPROVED: 'true',
-      NEXEDU_OPENROUTER_RPM: '5',
-      OPENROUTER_API_KEY: 'sk-or-secret-should-never-leak',
+      NEXEDU_AI_HYDROGEN_ROUTING: 'true',
+      NEXEDU_GROQ_FREE_TIER_VERIFIED: 'true',
+      NEXEDU_GROQ_ZDR_VERIFIED: 'true',
+      NEXEDU_GROQ_QUALIFIED_MODEL: 'openai/gpt-oss-120b',
+      NEXEDU_GROQ_RESEARCH_QUALIFIED: 'true',
+      NEXEDU_GROQ_ACCOUNT_ALIAS: 'nexedu-dev-groq',
+      GROQ_API_KEY: 'fixture-groq-key-should-never-leak',
       GEMINI_API_KEY_2: 'fake-gemini-key-2',
       NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify([
         {
@@ -962,6 +952,7 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
           verified: true,
           authorized: true,
           freeTier: true,
+          modelLimits: { 'gemini-4-hydrogen': { rpm: 5, tpm: 250_000, rpd: 20 } },
         },
       ]),
     };
@@ -985,14 +976,14 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
       const parsedOn = researchCapabilityViewV1Schema.parse(onView);
       expect(parsedOn.primary.available).toBe(true); // Multi-project [0] disabled, [1] enabled
       expect(parsedOn.backup.available).toBe(true);
-      expect(parsedOn.backup.profileVersion).toMatch(/^agent-openrouter-public-dev-v1@[a-f0-9]{32}$/u);
-      expect(parsedOn.backup.termsVersion).toBe('agent-openrouter-public-zdr-20261117-v1');
+      expect(parsedOn.backup.profileVersion).toMatch(/^groq-free-v1@[a-f0-9]{32}$/u);
+      expect(parsedOn.backup.termsVersion).toBe('groq-zdr-general-v1');
       expect(parsedOn.backup.disclosure).toBeTruthy();
       const serialized = JSON.stringify(parsedOn);
-      expect(serialized).not.toContain('sk-or-secret-should-never-leak');
-      expect(serialized).not.toContain('nexedu-dev-openrouter');
-      expect(serialized).not.toContain('particle-ai/us');
-      expect(serialized).not.toContain('openrouter.ai');
+      expect(serialized).not.toContain('fixture-groq-key-should-never-leak');
+      expect(serialized).not.toContain('nexedu-dev-groq');
+      expect(serialized).not.toContain('openai/gpt-oss-120b');
+      expect(serialized).not.toContain('api.groq.com');
 
       // Actor denied by developmentSession -> both primary & backup unavailable
       const deniedActorView = await (svc as any).getCapabilities('other-user', onEnv);

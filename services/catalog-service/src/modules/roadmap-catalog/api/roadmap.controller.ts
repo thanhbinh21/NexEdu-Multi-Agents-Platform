@@ -24,6 +24,30 @@ function object(value: unknown): Record<string, unknown> | null {
 export class RoadmapController {
   constructor(private readonly roadmaps: RoadmapService) {}
 
+  @Get('api/public/roadmaps/summaries')
+  async listPublicSummaries(
+    @Query('kind') kind: string,
+    @Query('q') q: string,
+    @Query('page') page: string,
+    @Query('limit') limit: string,
+    @Query('featured') featured: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<Response> {
+    return this.run(
+      req,
+      res,
+      () => this.roadmaps.listPublicSummaries({
+        kind: kind || undefined,
+        q: q || undefined,
+        page: page ? Number(page) : undefined,
+        limit: limit ? Number(limit) : undefined,
+        featured: featured === 'true' ? true : featured === 'false' ? false : undefined,
+      }),
+      'Đã tải danh sách tóm tắt lộ trình',
+    );
+  }
+
   @Get('api/public/roadmaps')
   async listPublic(@Query('kind') kind: string, @Query('q') q: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     return this.run(req, res, () => this.roadmaps.listPublic({ kind: kind || undefined, q: q || undefined }), 'Đã tải danh sách lộ trình');
@@ -98,7 +122,7 @@ export class RoadmapController {
   private async run<T>(req: Request, res: Response, operation: () => Promise<T>, message: string): Promise<Response> {
     try { return reply(res, traceId(req), 200, await operation(), message); }
     catch (error) {
-      if (error instanceof RoadmapError) return reply(res, traceId(req), error.statusCode, null, `${error.code}: ${error.message}`);
+      if (error instanceof RoadmapError) return reply(res, traceId(req), error.statusCode, null, error.message);
       return reply(res, traceId(req), 503, null, 'Danh mục lộ trình hiện chưa khả dụng');
     }
   }

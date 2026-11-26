@@ -18,7 +18,7 @@ test('removed canonical Item restores its historical Resource selection after sa
   const session = await createDevelopmentSession({ email, password, name: 'Resource retention technical fixture' });
   const actorId = session.user.id as string;
   const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href);
-  const targets = await resolveAndVerifyDevelopmentTargets(['learning', 'auth']);
+  const targets = await resolveAndVerifyDevelopmentTargets(['learning', 'auth'], { includeGenericOverrides: false });
   const learningDb = new pg.Client({ connectionString: targets.find((target: { service: string }) => target.service === 'learning').connectionString });
   await learningDb.connect();
   try {
@@ -133,7 +133,7 @@ async function savedPlan(page: Page, id: string): Promise<PersonalRoadmapView> {
 test.afterAll(async () => {
   if (!plans.size) return;
   const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href);
-  const [target] = await resolveAndVerifyDevelopmentTargets(['learning']);
+  const [target] = await resolveAndVerifyDevelopmentTargets(['learning'], { includeGenericOverrides: false });
   const db = new pg.Client({ connectionString: target.connectionString });
   await db.connect();
   try {
@@ -144,6 +144,11 @@ test.afterAll(async () => {
   } catch (error) { await db.query('ROLLBACK'); throw error; }
   finally { await db.end(); }
 });
+
+async function chooseSoftOption(page: Page, trigger: ReturnType<Page['locator']>, optionName: string) {
+  await trigger.click();
+  await page.getByRole('option', { name: optionName, exact: true }).click();
+}
 
 test('composer reuses canonical Items and edits groups, relations and choices from keyboard controls', async ({ page }) => {
   await login(page);
@@ -173,14 +178,14 @@ test('composer reuses canonical Items and edits groups, relations and choices fr
 
   await page.getByText(/Tùy chỉnh nâng cao: (?:tên, )?các phần và quan hệ/, { exact: false }).click();
   await page.getByLabel('Tên nhóm mới', { exact: true }).fill('Nhánh thực hành');
-  await page.getByLabel('Nhóm cha', { exact: true }).selectOption(initial.document.groups[0].id);
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Nhóm cha', exact: true }), initial.document.groups[0].title);
   await page.getByRole('button', { name: 'Thêm nhóm', exact: true }).click();
 
   await page.getByRole('button', { name: `Tùy chỉnh ${thirdTitle}`, exact: true }).click();
   const nodeDialog = page.getByRole('dialog');
   await expect(nodeDialog).toBeVisible();
   await expect(nodeDialog.locator('#personal-node-group')).toBeVisible();
-  await nodeDialog.locator('#personal-node-group').selectOption({ label: 'Nhánh thực hành' });
+  await chooseSoftOption(page, nodeDialog.locator('#personal-node-group'), 'Nhánh thực hành');
   await nodeDialog.getByRole('button', { name: 'Đóng', exact: true }).click();
 
   const order = () => page.locator('[data-personal-graph-placement]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-personal-graph-placement')));
@@ -192,14 +197,14 @@ test('composer reuses canonical Items and edits groups, relations and choices fr
   await page.keyboard.press('Space');
   await expect.poll(order).not.toEqual(originalOrder);
 
-  await page.getByRole('combobox', { name: 'Mục cần học trước', exact: true }).selectOption({ label: firstTitle });
-  await page.getByRole('combobox', { name: 'Mục tiếp theo', exact: true }).selectOption({ label: secondTitle });
-  await page.getByRole('combobox', { name: 'Loại quan hệ', exact: true }).selectOption('RECOMMENDED_BEFORE');
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Mục cần học trước', exact: true }), firstTitle);
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Mục tiếp theo', exact: true }), secondTitle);
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Loại quan hệ', exact: true }), 'Khuyến nghị trước');
   await page.getByRole('button', { name: 'Thêm quan hệ', exact: true }).click();
 
   await page.getByLabel('Tên lựa chọn', { exact: true }).fill('Chọn hướng thực hành');
-  await page.getByRole('combobox', { name: 'Nhánh thứ nhất', exact: true }).selectOption({ label: firstTitle });
-  await page.getByRole('combobox', { name: 'Nhánh thứ hai', exact: true }).selectOption({ label: secondTitle });
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Nhánh thứ nhất', exact: true }), firstTitle);
+  await chooseSoftOption(page, page.getByRole('combobox', { name: 'Nhánh thứ hai', exact: true }), secondTitle);
   await page.getByLabel('Tên nhánh thứ nhất', { exact: true }).fill('Thực hành nền tảng');
   await page.getByLabel('Tên nhánh thứ hai', { exact: true }).fill('Thực hành ứng dụng');
   await page.getByRole('button', { name: 'Tạo hai nhánh từ mục đã chọn', exact: true }).click();

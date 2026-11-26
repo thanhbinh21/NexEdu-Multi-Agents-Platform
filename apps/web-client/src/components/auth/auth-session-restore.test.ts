@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { refreshAuthSessionIfCurrent, restoreSessionIfCurrent, withAuthSessionLock, withVerifiedAuthSession } from './auth-session-restore';
 import { logout, setUser } from '@/lib/redux/authSlice';
 import { makeStore } from '@/lib/redux/store';
@@ -44,6 +44,7 @@ const restored = {
   sessionRevision: 'stale-revision',
 };
 
+beforeEach(() => vi.stubGlobal('navigator', { locks: createSerialWebLocks() }));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('auth session bootstrap restore races', () => {

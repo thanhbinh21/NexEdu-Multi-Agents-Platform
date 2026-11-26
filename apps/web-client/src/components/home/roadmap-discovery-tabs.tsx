@@ -137,70 +137,75 @@ export function RoadmapDiscoveryTabs({
             <article key={roadmap.id} className="flex h-full">
               <Link
                 href={`/roadmaps/${roadmap.slug}`}
-                className={`group relative flex w-full flex-col justify-between rounded-3xl border ${theme.borderClass} bg-white/80 p-5.5 shadow-sm shadow-blue-900/5 backdrop-blur-md transition-all duration-300 hover:-translate-y-1.5 hover:bg-white/95 hover:shadow-xl hover:shadow-blue-900/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+                className={`group relative flex w-full flex-col justify-between overflow-hidden rounded-3xl border ${theme.borderClass} bg-white/85 shadow-sm shadow-blue-900/5 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:bg-white/95 hover:shadow-xl hover:shadow-blue-900/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:-translate-y-1 focus-visible:shadow-xl motion-reduce:transform-none`}
               >
-                <div className="flex flex-col gap-3.5">
-                  {/* Header: Tech Logo, Kind Badge, Status Badge */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="flex size-9.5 items-center justify-center rounded-2xl border border-white/90 bg-white shadow-xs ring-1 ring-black/5">
-                        <ThemeIcon className="size-5 shrink-0" aria-hidden="true" />
-                      </span>
-                      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold ${theme.badgeClass}`}>
-                        {isRole ? 'Nghề nghiệp' : 'Kỹ năng'}
-                      </span>
-                    </div>
-
-                    {isSupported && (
-                      <Badge variant="outline" className="border-emerald-600/30 bg-emerald-50 text-emerald-900 text-[11px] font-bold">
-                        <span className="mr-1.5 size-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
-                        Đã hỗ trợ
-                      </Badge>
-                    )}
+                {/* Top Full-Frame Visual Banner */}
+                <div
+                  className="relative flex h-24 items-center justify-between overflow-hidden border-b border-border/50 px-5"
+                  style={{ background: theme.quarterCircleBg }}
+                >
+                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(37,99,235,0.12)_1px,transparent_1px)] bg-[size:16px_16px] opacity-60" aria-hidden="true" />
+                  <div className="relative z-10 flex items-center gap-3">
+                    <span className="flex size-13 items-center justify-center rounded-2xl border border-white/90 bg-white/95 shadow-sm transition-transform duration-300 group-hover:scale-105 group-focus-visible:scale-105">
+                      <ThemeIcon size={32} className="shrink-0" aria-hidden="true" />
+                    </span>
+                    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold ${theme.badgeClass}`}>
+                      {isRole ? 'Nghề nghiệp' : 'Kỹ năng'}
+                    </span>
                   </div>
-
-                  <h3 className="text-lg font-bold text-foreground transition-colors group-hover:text-primary">
-                    {roadmap.title}
-                  </h3>
-
-                  <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                    {roadmap.description}
-                  </p>
-
-                  {/* Scope topic tags */}
-                  <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {roadmap.scope.inScope.slice(0, 3).map((topic) => (
-                      <span
-                        key={topic}
-                        className="inline-flex items-center gap-1 rounded-lg border border-border/50 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-foreground/85"
-                      >
-                        <span className="size-1 rounded-full bg-primary/60" aria-hidden="true" />
-                        {topic}
-                      </span>
-                    ))}
-                    {roadmap.scope.inScope.length > 3 && (
-                      <span className="rounded-lg bg-muted/30 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                        +{roadmap.scope.inScope.length - 3}
-                      </span>
-                    )}
-                  </div>
+                  {isSupported && (
+                    <Badge variant="outline" className="relative z-10 border-emerald-600/30 bg-emerald-50/95 text-emerald-900 text-[11px] font-bold">
+                      <span className="mr-1.5 size-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
+                      Đã hỗ trợ
+                    </Badge>
+                  )}
                 </div>
 
-                {/* Footer metrics & CTA */}
-                <div className="mt-4 flex items-center justify-between border-t border-border/50 pt-3 text-xs text-muted-foreground">
-                  <span className="flex items-center gap-1.5 font-medium">
-                    <span className="font-bold text-foreground">{roadmap.placements.length}</span> chủ đề
-                    {roadmap.branches.length > 0 && (
-                      <>
-                        <span>·</span>
-                        <span className="font-bold text-foreground">{roadmap.branches.length}</span> nhánh
-                      </>
-                    )}
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-bold text-primary transition-transform group-hover:translate-x-1">
-                    Xem chi tiết
-                    <ArrowRight className="size-3.5" aria-hidden="true" />
-                  </span>
+                <div className="flex flex-1 flex-col justify-between p-5.5">
+                  <div className="flex flex-col gap-3">
+                    <h3 className="text-lg font-bold text-foreground transition-colors group-hover:text-primary group-focus-visible:text-primary">
+                      {roadmap.title}
+                    </h3>
+
+                    <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                      {roadmap.description}
+                    </p>
+
+                    {/* Scope topic tags */}
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {roadmap.scope.inScope.slice(0, 3).map((topic) => (
+                        <span
+                          key={topic}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border/50 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-foreground/85"
+                        >
+                          <span className="size-1 rounded-full bg-primary/60" aria-hidden="true" />
+                          {topic}
+                        </span>
+                      ))}
+                      {roadmap.scope.inScope.length > 3 && (
+                        <span className="rounded-lg bg-muted/30 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          +{roadmap.scope.inScope.length - 3}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Footer metrics & CTA */}
+                  <div className="mt-4 flex items-center justify-between border-t border-border/50 pt-3 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <span className="font-bold text-foreground">{roadmap.placements.length}</span> chủ đề
+                      {roadmap.branches.length > 0 && (
+                        <>
+                          <span>·</span>
+                          <span className="font-bold text-foreground">{roadmap.branches.length}</span> nhánh
+                        </>
+                      )}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-bold text-primary transition-transform group-hover:translate-x-1 group-focus-visible:translate-x-1">
+                      Xem chi tiết
+                      <ArrowRight className="size-3.5" aria-hidden="true" />
+                    </span>
+                  </div>
                 </div>
               </Link>
             </article>

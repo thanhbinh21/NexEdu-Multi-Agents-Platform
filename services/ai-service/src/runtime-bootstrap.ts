@@ -23,7 +23,7 @@ export function configureAiRuntimeEnvironment() {
   if (processRole === 'dispatcher') {
     for (const key of Object.keys(process.env)) if (/^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(key)) delete process.env[key];
     delete process.env.NEXEDU_GEMINI_PROJECTS_JSON;
-    delete process.env.OPENROUTER_API_KEY;
+    delete process.env.GROQ_API_KEY;
   }
   return processRole;
 }

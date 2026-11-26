@@ -125,6 +125,20 @@ describe('admitted handler tracking and request context', () => {
     response.emit('finish');
   });
 
+  it('gives POST /api/roadmap-intelligence/analyze a 45s dependency budget instead of clamping at 10s', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const tracker = new DrainTracker();
+    const { request, response, execution } = requestContext();
+    request.path = '/api/roadmap-intelligence/analyze';
+    request.method = 'POST';
+    createDrainMiddleware(tracker)(request as any, response as any, vi.fn());
+    const current = await firstValueFrom(new lifecycle.DrainInterceptor(tracker).intercept(execution, {
+      handle: () => defer(async () => lifecycle.getDependencyRequestContext()),
+    }));
+    expect(current?.deadlineAt).toBe(1_045_000);
+    response.emit('finish');
+  });
+
   it.each([[1_001_000, 1_001_000], [1_060_000, 1_005_000]])('only allows an unsigned deadline to shorten the ingress budget (%s)', async (advisory, expected) => {
     vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
     const tracker = new DrainTracker();

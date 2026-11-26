@@ -26,7 +26,7 @@ import {
 } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCapabilityError, AiCapabilityService } from '../../capabilities/ai-capability.service.js';
-import { AI_POLICY, deriveAgentRoutingRequirements, loadAgentRoutingQualification, resolveAgentRouting } from '../../agent-core/policies/ai-policy.js';
+import { AI_POLICY, deriveAgentRoutingRequirements, hydrogenRoutingEnabled, loadAgentRoutingQualification, resolveAgentRouting } from '../../agent-core/policies/ai-policy.js';
 import { unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
 import { OperatorProviderError } from '../../agent-core/tools/operator-provider-protocol.js';
 import { cleanCompanionAnswerText } from '../../infrastructure/llm/provider-registry.js';
@@ -41,8 +41,7 @@ export type CompanionCapabilityContext = {
   traceId?: string;
   deadlineAt?: string;
   phase?: 'INITIAL' | 'INITIAL_ADVANCED';
-  provider?: 'openrouter';
-  preferredModel?: string;
+  provider?: 'groq';
   backupConsent?: { accepted: true; profileVersion: string; termsVersion: string };
   qualificationOnly?: true;
 };
@@ -89,7 +88,7 @@ export const companionAdvancedRequestSchema = z.object({
   kind: z.literal('REQUEST_ADVANCED'), reason: z.literal('MULTI_CONSTRAINT_REASONING'),
   usage: z.object({ inputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.inputTokens),
     outputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.answerTokens) }).strict(),
-  dispatch: z.object({ provider: z.enum(['gemini', 'openrouter']), model: z.string().trim().min(1).max(120), state: z.literal('SENT') }).strict(),
+  dispatch: z.object({ provider: z.enum(['gemini', 'openrouter', 'groq']), model: z.string().trim().min(1).max(120), state: z.literal('SENT') }).strict(),
 }).strict();
 export type CompanionAdvancedRequest = z.infer<typeof companionAdvancedRequestSchema>;
 export type CompanionProviderResult = CompanionGenerationResult | CompanionAdvancedRequest;
@@ -152,7 +151,7 @@ export class AiCompanionProvider {
       const usage = safeUsage(view.usage ?? raw?.usage);
       if (view.status === 'SETTLED' && decision.success && usage && raw) return { state: 'SETTLED', result: {
         decision: decision.data, usage,
-        dispatch: { provider: 'openrouter', model: typeof raw.model === 'string' ? raw.model : '', state: 'SENT' },
+        dispatch: { provider: 'groq', model: typeof raw.model === 'string' ? raw.model : '', state: 'SENT' },
       } };
       if (view.status === 'FAILED') return { state: 'FAILED', dispatchState: view.harness?.dispatchCertainty ?? 'UNKNOWN' };
       return { state: 'EXISTS' };
@@ -179,16 +178,14 @@ export class AiCompanionProvider {
     const parsed = companionGenerationInputSchema.safeParse(input);
     if (!parsed.success || !context || imagePart
       || context.phase !== undefined && context.phase !== 'INITIAL' && context.phase !== 'INITIAL_ADVANCED'
-      || context.requestId !== (context.provider === 'openrouter' && context.qualificationOnly === true
+      || context.requestId !== (context.provider && context.qualificationOnly === true
         ? context.phase === 'INITIAL_ADVANCED' ? deriveCompanionReadRequestId(context.actorId, context.turnId, 'INITIAL_ADVANCED')
           : deriveCompanionCapabilityRequestId(context.actorId, context.turnId)
-        : context.provider === 'openrouter'
+        : context.provider
           ? deriveFallbackCapabilityRequestId('COMPANION', context.turnId, context.phase ?? 'INITIAL', 1)
         : context.phase === 'INITIAL_ADVANCED'
           ? deriveCompanionReadRequestId(context.actorId, context.turnId, 'INITIAL_ADVANCED')
-        : context.preferredModel
-          ? deriveFallbackCapabilityRequestId('COMPANION', context.turnId, 'INITIAL_MODEL_FALLBACK', 1)
-          : deriveCompanionCapabilityRequestId(context.actorId, context.turnId))) {
+        : deriveCompanionCapabilityRequestId(context.actorId, context.turnId))) {
       throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
     }
     if (signal.aborted) throw new OperatorProviderError('PROVIDER_TIMEOUT', undefined, undefined, undefined, undefined, true);
@@ -197,15 +194,15 @@ export class AiCompanionProvider {
     if (!profile.termsVersion || profile.profileVersion !== parsed.data.approvedProfile.version) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
-    const backupProfile = context.provider === 'openrouter' ? await this.getBackupConsentProfile() : undefined;
-    if (context.provider === 'openrouter' && (!backupProfile || !context.backupConsent?.accepted
+    const backupProfile = context.provider ? await this.getBackupConsentProfile() : undefined;
+    if (context.provider && (!backupProfile || !context.backupConsent?.accepted
       || context.backupConsent.profileVersion !== backupProfile.profileVersion
       || context.backupConsent.termsVersion !== backupProfile.termsVersion)) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
     const qualification = profile.agentRoutingEnabled ? loadAgentRoutingQualification() : undefined;
     const actorQualification = qualification?.allowedActors.includes(context.actorId) ? qualification : undefined;
-    if (!profile.enabled && context.provider !== 'openrouter') {
+    if (!profile.enabled && !context.provider) {
       let priorExists = false;
       try {
         await this.capabilities.getCapabilityRequest('ai-service', 'companion-text', context.requestId, ['ai:companion:use']);
@@ -225,7 +222,8 @@ export class AiCompanionProvider {
       retrievalReason: parsed.data.retrievalReason,
     });
     const routingRequirements = profile.agentRoutingEnabled
-      ? deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', safeInput, context.phase === 'INITIAL_ADVANCED')
+      ? deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', safeInput,
+        !hydrogenRoutingEnabled() && context.phase === 'INITIAL_ADVANCED')
       : undefined;
     const routingQualificationV1 = routingRequirements && actorQualification
       ? { version: 1 as const, runId: actorQualification.runId } : undefined;
@@ -248,13 +246,12 @@ export class AiCompanionProvider {
       dataPolicy: 'GENERAL',
       consent: { termsVersion: backupProfile?.termsVersion ?? profile.termsVersion,
         profileVersion: backupProfile?.profileVersion ?? profile.profileVersion, accepted: true },
-      ...(context.provider === 'openrouter' ? { backupConsent: context.backupConsent } : {}),
+      ...(context.provider ? { backupConsent: context.backupConsent } : {}),
       ...(routingRequirements ? { routingRequirements } : {}),
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
       options: {
         maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
-        ...(context.preferredModel ? { preferredModel: context.preferredModel } : {}),
       },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
@@ -266,8 +263,8 @@ export class AiCompanionProvider {
     if (!context) throw new OperatorProviderError('INPUT_TOO_LARGE', undefined, undefined, undefined, undefined, true);
     const { request, profile, safeInput, routingRequirements } = await this.buildCapabilityRequest(input, signal, imagePart, context);
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
-    try { view = context.provider === 'openrouter'
-      ? await this.capabilities.submitOpenRouterCapability('ai-service', request, ['ai:companion:use'], signal)
+    try { view = context.provider
+      ? await this.capabilities.submitBackupCapability('ai-service', request, ['ai:companion:use'], signal)
       : await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }
     catch (error) {
       if (error instanceof AiCapabilityError && error.code === 'QUOTA_EXCEEDED') {
@@ -448,15 +445,15 @@ export class AiCompanionProvider {
       ...(researchUseSelection ? { researchUseSelection } : {}),
       ...(result.truncated === true ? { truncated: true } : {}), usage,
       dispatch: { provider: context.provider ?? 'gemini', model: typeof result.model === 'string' ? result.model
-        : context.provider === 'openrouter' ? '' : profile.model ?? 'gemini', state: 'SENT' } });
+        : context.provider ? '' : profile.model ?? 'gemini', state: 'SENT' } });
   }
 
   async generateReadDecision(input: CompanionReadDecisionInputV1, signal: AbortSignal,
     context: CompanionReadCapabilityContext): Promise<CompanionReadDecisionResult> {
     const parsed = companionReadDecisionInputV1Schema.safeParse(input);
-    if (!parsed.success || !context || context.requestId !== (context.provider === 'openrouter' && context.qualificationOnly === true
+    if (!parsed.success || !context || context.requestId !== (context.provider && context.qualificationOnly === true
       ? deriveCompanionReadRequestId(context.actorId, context.turnId, parsed.data.phase)
-      : context.provider === 'openrouter'
+      : context.provider
         ? deriveFallbackCapabilityRequestId('COMPANION', context.turnId, parsed.data.phase, context.generation)
       : deriveCompanionReadRequestId(context.actorId, context.turnId, parsed.data.phase))
       || context.generation !== ({ DECIDE: 1, REFINE: 2, SYNTHESIZE: 3 } as const)[parsed.data.phase]
@@ -478,15 +475,15 @@ export class AiCompanionProvider {
     if (!profile.termsVersion || profile.profileVersion !== parsed.data.generation.approvedProfile.version) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
-    const backupProfile = context.provider === 'openrouter' ? await this.getBackupConsentProfile() : undefined;
-    if (context.provider === 'openrouter' && (!backupProfile || context.dataPolicy !== 'GENERAL' || ownerPages.length > 0 || ownerReadView
+    const backupProfile = context.provider ? await this.getBackupConsentProfile() : undefined;
+    if (context.provider && (!backupProfile || context.dataPolicy !== 'GENERAL' || ownerPages.length > 0 || ownerReadView
       || !context.backupConsent?.accepted || context.backupConsent.profileVersion !== backupProfile.profileVersion
       || context.backupConsent.termsVersion !== backupProfile.termsVersion)) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
     const qualification = profile.agentRoutingEnabled ? loadAgentRoutingQualification() : undefined;
     const actorQualification = qualification?.allowedActors.includes(context.actorId) ? qualification : undefined;
-    if (!profile.enabled && context.provider !== 'openrouter') {
+    if (!profile.enabled && !context.provider) {
       let priorExists = false;
       try {
         await this.capabilities.getCapabilityRequest('ai-service', 'companion-text', context.requestId, ['ai:companion:use']);
@@ -521,19 +518,18 @@ export class AiCompanionProvider {
       dataPolicy: context.dataPolicy,
       consent: { termsVersion: backupProfile?.termsVersion ?? profile.termsVersion,
         profileVersion: backupProfile?.profileVersion ?? profile.profileVersion, accepted: true },
-      ...(context.provider === 'openrouter' ? { backupConsent: context.backupConsent } : {}),
+      ...(context.provider ? { backupConsent: context.backupConsent } : {}),
       ...(routingRequirements ? { routingRequirements } : {}),
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
       options: {
         maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
-        ...(context.preferredModel ? { preferredModel: context.preferredModel } : {}),
       },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
-    try { view = context.provider === 'openrouter'
-      ? await this.capabilities.submitOpenRouterCapability('ai-service', request, ['ai:companion:use'], signal)
+    try { view = context.provider
+      ? await this.capabilities.submitBackupCapability('ai-service', request, ['ai:companion:use'], signal)
       : await this.capabilities.submitCapability('ai-service', request, ['ai:companion:use'], signal); }
     catch (error) {
       if (error instanceof AiCapabilityError && error.code === 'QUOTA_EXCEEDED') {
@@ -580,7 +576,7 @@ export class AiCompanionProvider {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
     }
     return { decision: decision.data, usage, dispatch: { provider: context.provider ?? 'gemini', model: typeof result.model === 'string' ? result.model
-      : context.provider === 'openrouter' ? '' : profile.model ?? 'gemini', state: 'SENT' } };
+        : context.provider ? '' : profile.model ?? 'gemini', state: 'SENT' } };
   }
 
   async getUsageProjection(requestId: string) {

@@ -29,7 +29,7 @@ function roadmap(status: 'PREVIEW' | 'SUPPORTED') {
 }
 
 describe('public roadmap detail status', () => {
-  it('hides PREVIEW status text and keeps SUPPORTED status text', async () => {
+  it('hides technical status badges (PREVIEW and SUPPORTED) from public detail header', async () => {
     getRoadmap.mockResolvedValue({ success: true, data: { roadmap: roadmap('PREVIEW'), items: [] } });
     getRoadmapCatalog.mockResolvedValue({ success: true, data: { dataset: { roadmaps: [] } } });
 
@@ -37,10 +37,13 @@ describe('public roadmap detail status', () => {
     const html = renderToStaticMarkup(element);
 
     expect(html).not.toContain('Bản xem trước');
+    expect(html).not.toContain('Đã hỗ trợ đầy đủ');
 
     getRoadmap.mockResolvedValue({ success: true, data: { roadmap: roadmap('SUPPORTED'), items: [] } });
     const supportedElement = await RoadmapPage({ params: Promise.resolve({ slug: 'sql' }) });
+    const supportedHtml = renderToStaticMarkup(supportedElement);
 
-    expect(renderToStaticMarkup(supportedElement)).toContain('Đã hỗ trợ đầy đủ');
+    expect(supportedHtml).not.toContain('Bản xem trước');
+    expect(supportedHtml).not.toContain('Đã hỗ trợ đầy đủ');
   });
 });

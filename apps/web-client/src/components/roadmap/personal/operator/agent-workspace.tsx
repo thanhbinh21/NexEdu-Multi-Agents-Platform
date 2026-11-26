@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BookOpen, ChevronDown, Globe, Loader2, PanelLeft, PencilLine, Plus, Sparkles, X } from 'lucide-react';
+import { BookOpen, ChevronDown, Loader2, PanelLeft, PencilLine, Plus, X } from 'lucide-react';
 import type { CompanionContextRef, OwnerEditOperationV1, RoadmapCatalogSnapshot } from '@lms/types';
 import { companionContextRefSchema } from '@lms/types';
+import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { AppShell } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -30,8 +31,6 @@ import { describeWorkspaceAvailability } from './companion-workspace-helpers';
 import { canEditOwnedRoadmap } from './learning-operator-state';
 import { useCompanionSession } from './use-companion-session';
 import { useOperatorWorkflow } from './use-operator-workflow';
-import { useDeepResearch } from './use-deep-research';
-import { DeepResearchPanel } from './deep-research-panel';
 
 type WorkspaceParsedUrl = {
   taskId?: string;
@@ -81,7 +80,6 @@ function AgentWorkspaceForActor({
   const [privacyExpanded, setPrivacyExpanded] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState('');
   const [operatorConsentChecked, setOperatorConsentChecked] = useState(false);
-  const [researchOpen, setResearchOpen] = useState(false);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
@@ -123,44 +121,6 @@ function AgentWorkspaceForActor({
     onNavigateToTask: (taskId) => {
       operatorWorkflow.selectTask(taskId);
     },
-  });
-
-  const deepResearch = useDeepResearch({
-    enabled: Boolean(actorId),
-    conversationId: companion.conversationId || null,
-    ensureConversation: async () => {
-      if (companion.conversationId) return companion.conversationId;
-      let termsVersion = companion.capabilities?.termsVersion ?? null;
-      let profileVersion = companion.capabilities?.profileVersion ?? null;
-      if (!termsVersion || !profileVersion) {
-        const capRes = await fetch('/api/learning-companion/capabilities', { cache: 'no-store' });
-        const capJson = await capRes.json().catch(() => null);
-        termsVersion = capJson?.data?.termsVersion ?? termsVersion;
-        profileVersion = capJson?.data?.profileVersion ?? profileVersion;
-      }
-      if (!termsVersion || !profileVersion) return null;
-      const res = await fetch('/api/learning-companion/conversations', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(actorId ? { 'x-expected-user-id': actorId } : {}),
-        },
-        body: JSON.stringify({
-          requestId: newPersonalCommandId(),
-          consent: { termsVersion, profileVersion, accepted: true },
-        }),
-      });
-      const json = await res.json();
-      const createdId = json?.success && typeof json?.data?.conversationId === 'string' ? json.data.conversationId : null;
-      if (createdId) {
-        companion.markConversationConsentAccepted();
-        companion.selectConversation(createdId, false);
-        void companion.refreshConversation(true);
-        void companion.loadHistory();
-      }
-      return createdId;
-    },
-    onTerminalOrJoined: () => companion.refreshConversation(true),
   });
 
   useEffect(() => {
@@ -436,32 +396,35 @@ function AgentWorkspaceForActor({
                   <PanelLeft className="size-4" />
                 </Button>
               )}
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Sparkles className="size-3.5" aria-hidden="true" />
-              </div>
+              <Agent1Avatar className="size-8 rounded-lg" />
               <div className="min-w-0">
                 <h1 className="truncate text-sm font-semibold text-foreground">
-                  {activeWorkflowTask?.proposal?.title || (companion.conversation?.turns.length ? 'Hội thoại cùng NexEdu AI' : 'NexEdu AI Workspace')}
+                  {activeWorkflowTask?.proposal?.title || (companion.conversation?.turns.length ? 'Trợ lý học tập NexEdu' : 'Trợ lý học tập')}
                 </h1>
                 <p className="truncate text-[11px] text-muted-foreground">
-                  {companion.conversation?.turns.length
-                    ? `${companion.conversation.turns.length} lượt trao đổi`
-                    : 'Hỏi đáp kiến thức & lập My Roadmap thống nhất'}
+                  {companion.selectedContext
+                    ? `Ngữ cảnh: ${companion.selectedContext.title}`
+                    : companion.conversation?.turns.length
+                      ? `${companion.conversation.turns.length} lượt trao đổi`
+                      : 'Hỏi đáp kiến thức & lập My Roadmap'}
                 </p>
               </div>
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                type="button"
-                variant={researchOpen || deepResearch.activeTask ? 'secondary' : 'outline'}
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                onClick={() => setResearchOpen((prev) => !prev)}
-              >
-                <Globe className="size-3.5 text-primary" aria-hidden="true" />
-                <span>Nghiên cứu công nghệ</span>
-              </Button>
+              {companion.selectedContext && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="inline-flex h-8 max-w-36 gap-1.5 px-2 text-xs sm:max-w-52 sm:px-2.5"
+                  title={`Đang hỏi theo ngữ cảnh: ${companion.selectedContext.title}`}
+                  onClick={() => setContextDrawerOpen(true)}
+                >
+                  <BookOpen className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="truncate">{companion.selectedContext.title}</span>
+                </Button>
+              )}
               {returnTo && (
                 <Link href={returnTo} className="hidden text-xs font-medium text-primary underline sm:inline-flex">
                   Quay lại
@@ -473,6 +436,7 @@ function AgentWorkspaceForActor({
                   variant="outline"
                   size="sm"
                   className="h-8 gap-1.5 text-xs"
+                  title="Chỉnh sửa My Roadmap hiện có"
                   onClick={() => {
                     operatorWorkflow.setEditFormOpen(true);
                     if (!operatorWorkflow.ownedEditPlansLoaded) void operatorWorkflow.loadOwnedEditPlans();
@@ -488,6 +452,7 @@ function AgentWorkspaceForActor({
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Hội thoại mới"
+                  title="Hội thoại mới"
                   className="size-8"
                   onClick={() => {
                     setIntentKind('chat');
@@ -500,31 +465,6 @@ function AgentWorkspaceForActor({
               )}
             </div>
           </header>
-
-          <DeepResearchPanel
-            open={researchOpen}
-            onClose={() => setResearchOpen(false)}
-            tasks={deepResearch.tasks}
-            activeTask={deepResearch.activeTask}
-            displayedTask={deepResearch.displayedTask}
-            selectedTaskId={deepResearch.selectedTaskId}
-            onSelectTask={deepResearch.setSelectedTaskId}
-            capabilities={deepResearch.capabilities}
-            capabilitiesLoading={deepResearch.capabilitiesLoading}
-            capabilitiesError={deepResearch.capabilitiesError}
-            onReloadCapabilities={deepResearch.reloadCapabilities}
-            submitting={deepResearch.submitting}
-            cancelling={deepResearch.cancelling}
-            downloadingPdf={deepResearch.downloadingPdf}
-            error={deepResearch.error}
-            onStart={deepResearch.startResearch}
-            onCancel={deepResearch.cancelResearch}
-            onDownloadPdf={deepResearch.downloadPdf}
-            onAskFollowUp={() => {
-              setResearchOpen(false);
-              setTimeout(() => composerRef.current?.focus(), 0);
-            }}
-          />
 
           {/* Timeline */}
           <AgentChatTimeline

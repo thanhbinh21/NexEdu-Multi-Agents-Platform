@@ -812,6 +812,140 @@ export class LearningCompanionFacadeController {
     }
   }
 
+  @Post('research/tasks')
+  @Header('Cache-Control', 'private, no-store')
+  async startStandaloneResearch(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const input = startResearchInputV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: '/internal/learning-research/tasks',
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã tiếp nhận yêu cầu nghiên cứu công nghệ.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('research/tasks')
+  @Header('Cache-Control', 'private, no-store')
+  async listStandaloneResearch(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query('cursor') cursor?: string,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-research/tasks${query}`,
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải danh sách nghiên cứu công nghệ.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('research/tasks/:researchTaskId/report.pdf')
+  async getStandaloneResearchPdf(
+    @Param('researchTaskId') researchTaskId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedTaskId = z.string().uuid().parse(researchTaskId);
+      const pdf = await this.ai.requestBinary({
+        method: 'GET',
+        path: `/internal/learning-research/tasks/${encodeURIComponent(parsedTaskId)}/report.pdf`,
+        requestId: parsedTaskId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      const binaryRes = res as unknown as {
+        setHeader(name: string, value: string): unknown;
+        status(code: number): { send(body: Buffer): unknown };
+      };
+      binaryRes.setHeader('Content-Type', 'application/pdf');
+      binaryRes.setHeader('Cache-Control', 'private, no-store');
+      binaryRes.setHeader('X-Content-Type-Options', 'nosniff');
+      binaryRes.setHeader(
+        'Content-Disposition',
+        pdf.contentDisposition ?? `attachment; filename="nexedu-research-${parsedTaskId.slice(0, 8)}.pdf"`,
+      );
+      return binaryRes.status(200).send(pdf.buffer);
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('research/tasks/:researchTaskId')
+  @Header('Cache-Control', 'private, no-store')
+  async getStandaloneResearch(
+    @Param('researchTaskId') researchTaskId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedTaskId = z.string().uuid().parse(researchTaskId);
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-research/tasks/${encodeURIComponent(parsedTaskId)}`,
+        requestId: parsedTaskId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải trạng thái nghiên cứu công nghệ.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('research/tasks/:researchTaskId/cancel')
+  @Header('Cache-Control', 'private, no-store')
+  async cancelStandaloneResearch(
+    @Param('researchTaskId') researchTaskId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedTaskId = z.string().uuid().parse(researchTaskId);
+      const input = researchCancelInputV1Schema.parse(body ?? {});
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-research/tasks/${encodeURIComponent(parsedTaskId)}/cancel`,
+        requestId: parsedTaskId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã cập nhật trạng thái dừng nghiên cứu công nghệ.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
   @Post('conversations/:conversationId/research')
   @Header('Cache-Control', 'private, no-store')
   async startResearch(

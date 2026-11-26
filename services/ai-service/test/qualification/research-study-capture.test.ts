@@ -102,9 +102,9 @@ describe('WP2 packet preparation, ASSESS wrapper, and provider-off capture (synt
 
     expect(prepared1.generationBody).toBe(prepared2.generationBody);
     expect(prepared1.countTokensBody).toBe(prepared2.countTokensBody);
-    // Prepared by the original registry at bdcff7c2 with this same request and profile.
-    expect(sha256Hex(prepared1.generationBody)).toBe('110f6b6406ce5a7fdf6ab8b3fa267e281582c259a1f37889235a1d0ef237df5e');
-    expect(sha256Hex(prepared1.countTokensBody)).toBe('688d80b6f00605460659b5e6a5a42655a86ad8378c624ef382b919b6ed2bd7bf');
+    // Freeze the native wire after the shared synthesis cost-grounding update.
+    expect(sha256Hex(prepared1.generationBody)).toBe('d6b9b9bf9fb2d8f30c400924c97f58236fb6fdb9c4b48dea6e56808fea21e3a5');
+    expect(sha256Hex(prepared1.countTokensBody)).toBe('8c95562c1c05042887f3b06ca986dbbbfd559ca07835f8e3ca745cdcad0c9b48');
     expect(prepared1.studyMeta?.armVariant).toBe('NATIVE');
     expect(prepared1.generationBody).not.toContain('criterionStudy');
     expect(prepared1.generationBody).not.toContain('ResearchCriterionAssessment');

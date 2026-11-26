@@ -10,6 +10,7 @@ export interface AppShellProps {
   children: React.ReactNode;
   sidebar?: React.ReactNode;
   header?: React.ReactNode;
+  topHeader?: React.ReactNode;
   breadcrumb?: React.ReactNode;
   pageHeader?: React.ReactNode;
   bottomActions?: React.ReactNode;
@@ -24,6 +25,7 @@ export function AppShell({
   children,
   sidebar,
   header,
+  topHeader,
   breadcrumb,
   pageHeader,
   bottomActions,
@@ -34,18 +36,21 @@ export function AppShell({
 }: AppShellProps) {
   if (variant === 'workspace') {
     return (
-      <div className={cn('glass-page flex min-h-screen text-foreground', className)}>
-        {sidebar}
-        <div className="flex min-h-screen flex-1 flex-col overflow-x-hidden">
-          {header}
-          <main className={cn('workspace-page flex-1 pb-20 pt-16 md:pt-4', mainClassName)}>
-            <div className="workspace-shell relative z-10 w-full space-y-6">
-              {breadcrumb && <div className="mb-2">{breadcrumb}</div>}
-              {pageHeader && <div className="mb-4">{pageHeader}</div>}
-              {children}
-              {bottomActions && <div className="mt-8 border-t border-white/50 pt-4">{bottomActions}</div>}
-            </div>
-          </main>
+      <div className={cn('glass-page flex min-h-screen flex-col text-foreground', className)}>
+        {topHeader}
+        <div className="flex flex-1">
+          {sidebar}
+          <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
+            {header}
+            <main className={cn('workspace-page flex-1 pb-20 pt-16 md:pt-4', mainClassName)}>
+              <div className="workspace-shell relative z-10 w-full space-y-6">
+                {breadcrumb && <div className="mb-2">{breadcrumb}</div>}
+                {pageHeader && <div className="mb-4">{pageHeader}</div>}
+                {children}
+                {bottomActions && <div className="mt-8 border-t border-white/50 pt-4">{bottomActions}</div>}
+              </div>
+            </main>
+          </div>
         </div>
       </div>
     );

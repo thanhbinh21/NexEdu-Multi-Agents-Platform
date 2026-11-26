@@ -105,7 +105,7 @@ export class AiDecisionProvider {
     const request = input.backupConsent ? await this.buildBackupRequest(input) : await this.buildCapabilityRequest(input);
     let view: Awaited<ReturnType<AiCapabilityService['submitCapability']>>;
     try { view = input.backupConsent
-      ? await this.capabilities.submitOpenRouterCapability('ai-service', request, ['ai:operator:use'], signal)
+      ? await this.capabilities.submitBackupCapability('ai-service', request, ['ai:operator:use'], signal)
       : await this.capabilities.submitCapability('ai-service', request, ['ai:operator:use'], signal); }
     catch (error) {
       if (!(error instanceof AiCapabilityError) || !['QUOTA_EXCEEDED', 'UNAVAILABLE'].includes(error.code)) throw error;

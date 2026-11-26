@@ -147,16 +147,16 @@ export function formatTerminalReasonMessage(task: ResearchViewV1): string | null
     return 'Yêu cầu đã quá thời hạn xử lý. Bạn có thể thử lại với cùng cấu hình.';
   }
   if (task.status === 'PARTIAL') {
+    if (task.reason === 'PROVIDER_TEMPORARILY_UNAVAILABLE' || task.reason === 'PROVIDER_QUOTA_EXHAUSTED') {
+      return 'Đã lưu các nguồn đã xác minh. Trợ lý AI hiện đang bận. Vui lòng thử lại sau.';
+    }
     return 'Hệ thống đã tổng hợp được một phần kết quả có bằng chứng xác minh. Bạn có thể xem phần đã hoàn tất hoặc thử lại.';
   }
   if (task.status === 'FAILED') {
-    if (task.reason === 'PROVIDER_TEMPORARILY_UNAVAILABLE') {
-      return 'Nhà cung cấp AI đang tạm thời quá tải hoặc gián đoạn. Bạn có thể thử lại ngay.';
+    if (task.reason === 'PROVIDER_TEMPORARILY_UNAVAILABLE' || task.reason === 'PROVIDER_QUOTA_EXHAUSTED') {
+      return 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.';
     }
-    if (task.reason === 'PROVIDER_QUOTA_EXHAUSTED') {
-      return 'Hệ thống AI tạm thời đạt giới hạn xử lý. Vui lòng thử lại sau ít phút.';
-    }
-    return 'Không thể hoàn tất nghiên cứu công nghệ vào lúc này. Bạn có thể thử lại với cùng cấu hình.';
+    return 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.';
   }
   return null;
 }

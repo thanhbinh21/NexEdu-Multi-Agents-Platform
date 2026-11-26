@@ -396,15 +396,13 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
       Date.parse('2026-11-20T10:00:00.000Z'),
     )).toThrow('INVALID_AGENT_DEV_PROFILE_ACTORS');
 
-    // Forces NEXEDU_OPENROUTER_QUALIFIED='false' when OpenRouter fallback is not explicitly allowed
+    // Finite evaluation profiles cannot inherit serving fallback.
     const leakyBaseEnv = {
       ...baseEnv,
-      NEXEDU_OPENROUTER_QUALIFIED: 'true',
       NEXEDU_INFERENCE_FALLBACK_ENABLED: 'true',
     };
     const isolatedEnv = deriveAgentProfileEnvironment(parsed, leakyBaseEnv);
     expect(isolatedEnv.NEXEDU_INFERENCE_FALLBACK_ENABLED).toBe('false');
-    expect(isolatedEnv.NEXEDU_OPENROUTER_QUALIFIED).toBe('false');
 
     // dev-services.mjs falls back to SAFE_OFF cleanly instead of crashing on invalid/expired profile
     const devServicesSource = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
