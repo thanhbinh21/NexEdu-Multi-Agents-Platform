@@ -38,6 +38,7 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
   const retryCommand = useRef<{ body: SaveDraftInput; text: string } | null>(null);
   const deleteCommand = useRef<DeleteDraftInput | null>(null);
   const mutationChain = useRef<Promise<boolean>>(Promise.resolve(true));
+  const suppressBeforeUnloadRef = useRef(false);
 
   const enqueueMutation = useCallback((fn: () => Promise<boolean>) => {
     const next = mutationChain.current.catch(() => false).then(fn);
@@ -46,7 +47,8 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
   }, []);
 
   useEffect(() => {
-    if (!actorId || status === 'saved' || status === 'loading') return;
+    if (!actorId || status === 'saved' || status === 'loading' || suppressBeforeUnloadRef.current) return;
+    if (!['unsaved', 'saving', 'conflict'].includes(status)) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
@@ -84,15 +86,21 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
 
   const save = useCallback((content: T, retry = false) => enqueueMutation(async () => {
     if (!actorId) return false;
+    suppressBeforeUnloadRef.current = false;
     const run = generation.current;
     const body: SaveDraftInput = retry && retryCommand.current
       ? retryCommand.current.body
       : { expectedDraftId: latestView.current?.id ?? null, expectedRevision: latestView.current?.revision ?? 0, requestId: newPersonalCommandId(), content };
     if (!retry) retryCommand.current = { body, text: JSON.stringify(content) };
     setStatus('saving');
-    const result = await personalApi<WorkspaceDraftView>(`/api/agent-workspace/drafts/${mode.toLowerCase()}`, {
+    let result = await personalApi<WorkspaceDraftView>(`/api/agent-workspace/drafts/${mode.toLowerCase()}`, {
       method: 'POST', body: JSON.stringify(body),
     }, actorId);
+    if (!result.success && [502, 503, 504].includes(result.code) && generation.current === run) {
+      result = await personalApi<WorkspaceDraftView>(`/api/agent-workspace/drafts/${mode.toLowerCase()}`, {
+        method: 'POST', body: JSON.stringify(body),
+      }, actorId);
+    }
     if (generation.current !== run) return false;
     const savedView = result.success ? agentWorkspaceDraftViewSchema.safeParse(result.data) : null;
     if (savedView?.success && savedView.data.mode === mode && savedView.data.content?.mode === mode) {
@@ -125,42 +133,97 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
 
   const retrySave = useCallback((content: T) => save(content, true), [save]);
 
-  const clear = useCallback((expectedEditVersion = editVersion, acceptedRequestId?: string) => enqueueMutation(async () => {
-    if (!actorId) return false;
-    const run = generation.current;
-    if (latestEditVersion.current !== expectedEditVersion
-      || acceptedRequestId && latestView.current?.content?.pendingSubmit?.requestId !== acceptedRequestId) return false;
-    const body = deleteCommand.current ?? { expectedDraftId: latestView.current?.id ?? null, expectedRevision: latestView.current?.revision ?? 0, requestId: newPersonalCommandId() };
-    deleteCommand.current = body;
-    setStatus('saving');
-    const result = await personalApi<WorkspaceDraftView>(`/api/agent-workspace/drafts/${mode.toLowerCase()}`, {
-      method: 'DELETE', body: JSON.stringify(body),
-    }, actorId);
-    if (generation.current !== run) return false;
-    const deletedView = result.success ? agentWorkspaceDraftViewSchema.safeParse(result.data) : null;
-    if (!deletedView?.success || deletedView.data.mode !== mode || deletedView.data.content !== null) {
-      if (result.code === 409) {
+  const clear = useCallback((expectedEditVersion: number | null = editVersion, acceptedRequestId?: string) => {
+    const manualDiscard = expectedEditVersion === null;
+    if (manualDiscard) {
+      suppressBeforeUnloadRef.current = true;
+      latestEditVersion.current += 1;
+      setEditVersion(latestEditVersion.current);
+    }
+    return enqueueMutation(async () => {
+      if (!actorId) return false;
+      const run = generation.current;
+      if (!manualDiscard && (latestEditVersion.current !== expectedEditVersion
+        || acceptedRequestId && latestView.current?.content?.pendingSubmit?.requestId !== acceptedRequestId)) {
+        return false;
+      }
+      if (manualDiscard && (!latestView.current || latestView.current.content === null)) {
+        retryCommand.current = null;
+        deleteCommand.current = null;
+        setRemoteView(null);
+        restore.current(null);
+        setStatus('saved');
+        return true;
+      }
+      const makeBody = () => ({
+        expectedDraftId: latestView.current?.id ?? null,
+        expectedRevision: latestView.current?.revision ?? 0,
+        requestId: newPersonalCommandId(),
+      });
+      const body = !manualDiscard && deleteCommand.current ? deleteCommand.current : makeBody();
+      deleteCommand.current = body;
+      setStatus('saving');
+      let result = await personalApi<WorkspaceDraftView>(`/api/agent-workspace/drafts/${mode.toLowerCase()}`, {
+        method: 'DELETE', body: JSON.stringify(body),
+      }, actorId);
+      if (!result.success && [502, 503, 504].includes(result.code) && generation.current === run) {
+        result = await personalApi<WorkspaceDraftView>(`/api/agent-workspace/drafts/${mode.toLowerCase()}`, {
+          method: 'DELETE', body: JSON.stringify(body),
+        }, actorId);
+      }
+      if (generation.current !== run) return false;
+      if (manualDiscard && result.code === 409) {
         deleteCommand.current = null;
         try {
-          const current = await read();
+          const latest = await read();
           if (generation.current !== run) return false;
-          setRemoteView(current);
+          latestView.current = latest;
+          if (!latest || latest.content === null) {
+            setView(latest);
+            setRemoteView(null);
+            restore.current(null);
+            setStatus('saved');
+            return true;
+          }
+          const retryBody = { expectedDraftId: latest.id, expectedRevision: latest.revision, requestId: newPersonalCommandId() };
+          result = await personalApi<WorkspaceDraftView>(`/api/agent-workspace/drafts/${mode.toLowerCase()}`, {
+            method: 'DELETE', body: JSON.stringify(retryBody),
+          }, actorId);
+          if (generation.current !== run) return false;
         } catch {
           if (generation.current !== run) return false;
-          setRemoteView(null);
         }
-        setStatus('conflict');
-      } else setStatus('error');
-      return false;
-    }
-    deleteCommand.current = null;
-    latestView.current = deletedView.data; setView(deletedView.data); setRemoteView(null); retryCommand.current = null;
-    if (latestEditVersion.current === expectedEditVersion) { restore.current(null); setStatus('saved'); }
-    else setStatus('unsaved');
-    return true;
-  }), [actorId, editVersion, enqueueMutation, mode, read]);
+      }
+      const deletedView = result.success ? agentWorkspaceDraftViewSchema.safeParse(result.data) : null;
+      if (!deletedView?.success || deletedView.data.mode !== mode || deletedView.data.content !== null) {
+        if (result.code === 409) {
+          deleteCommand.current = null;
+          try {
+            const current = await read();
+            if (generation.current !== run) return false;
+            setRemoteView(current);
+          } catch {
+            if (generation.current !== run) return false;
+            setRemoteView(null);
+          }
+          setStatus('conflict');
+        } else setStatus('error');
+        return false;
+      }
+      deleteCommand.current = null;
+      latestView.current = deletedView.data; setView(deletedView.data); setRemoteView(null); retryCommand.current = null;
+      if (manualDiscard || latestEditVersion.current === expectedEditVersion) {
+        restore.current(null);
+        setStatus('saved');
+      } else {
+        setStatus('unsaved');
+      }
+      return true;
+    });
+  }, [actorId, editVersion, enqueueMutation, mode, read]);
 
   const markEdited = useCallback(() => {
+    suppressBeforeUnloadRef.current = false;
     latestEditVersion.current += 1;
     setEditVersion(latestEditVersion.current);
     setStatus('unsaved');

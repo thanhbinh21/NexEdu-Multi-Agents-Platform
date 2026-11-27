@@ -11,6 +11,7 @@ import {
   type PaymentInfo,
 } from '@/app/actions/payment';
 import { Button } from '@/components/ui/button';
+import { formatDateTimeVi, formatVnd } from '@/lib/format';
 
 const POLL_INTERVAL_MS = 5_000;
 const POLL_TIMEOUT_MS = 2 * 60_000;
@@ -254,7 +255,7 @@ export function PaymentStatusPanel({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="text-sm font-bold text-slate-900">{courseTitle || 'Trạng thái khóa học'}</p>
-              <p className="mt-1 text-xs text-slate-500">Đơn #{activeOrderId.slice(0, 8)} · {Number(amount).toLocaleString('vi-VN')} {currency === 'VND' ? 'đ' : currency}</p>
+              <p className="mt-1 text-xs text-slate-500">Đơn hàng · {currency === 'VND' || !currency ? formatVnd(amount) : `${Number.isFinite(Number(amount)) ? Number(amount).toLocaleString('vi-VN') : '—'} ${currency}`}</p>
             </div>
             <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
               {status === 'COMPLETED' ? <CheckCircle2 className="size-3.5" /> : status === 'FAILED' || status === 'EXPIRED' || status === 'REFUNDED' ? <XCircle className="size-3.5" /> : <Clock3 className="size-3.5" />}
@@ -272,7 +273,7 @@ export function PaymentStatusPanel({
                 </div>
                 <dl className="grid gap-2 @sm/payment:grid-cols-[auto_1fr]">
                   <dt>Số tiền</dt>
-                  <dd className="font-semibold">{Number(paymentInfo.amount).toLocaleString('vi-VN')}đ</dd>
+                  <dd className="font-semibold">{formatVnd(paymentInfo.amount)}</dd>
                   <dt>Nội dung chuyển khoản</dt>
                   <dd className="break-all font-mono font-bold">{paymentInfo.paymentCode}</dd>
                 </dl>
@@ -282,7 +283,7 @@ export function PaymentStatusPanel({
                   <li>Nhập đúng số tiền và nội dung ở trên rồi gửi giao dịch thử.</li>
                 </ol>
                 <p className="text-xs">Sau khi SePay gửi webhook, đơn sẽ được xác nhận và quyền học cập nhật. Không quét QR hoặc chuyển khoản từ ngân hàng thật.</p>
-                {expiresAt ? <p className="text-xs text-slate-500">Hạn thanh toán: {new Date(expiresAt).toLocaleString('vi-VN')}</p> : null}
+                {expiresAt ? <p className="text-xs text-slate-500">Hạn thanh toán: {formatDateTimeVi(expiresAt)}</p> : null}
               </div>
             ) : (
               <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 @sm/payment:grid-cols-[160px_minmax(0,1fr)] @sm/payment:items-center">
@@ -297,9 +298,9 @@ export function PaymentStatusPanel({
                 <div className="min-w-0 space-y-1 break-words text-sm">
                   {paymentInfo.bankName && paymentInfo.accountNumber ? <p className="font-semibold">{paymentInfo.bankName} · {paymentInfo.accountNumber}</p> : null}
                   {paymentInfo.accountName ? <p>{paymentInfo.accountName}</p> : null}
-                  <p>Số tiền: <strong>{Number(paymentInfo.amount).toLocaleString('vi-VN')}đ</strong></p>
+                  <p>Số tiền: <strong>{formatVnd(paymentInfo.amount)}</strong></p>
                   <p>Nội dung: <span className="break-all font-mono font-bold">{paymentInfo.paymentCode}</span></p>
-                  {expiresAt ? <p className="text-xs text-slate-500">Hạn thanh toán: {new Date(expiresAt).toLocaleString('vi-VN')}</p> : null}
+                  {expiresAt ? <p className="text-xs text-slate-500">Hạn thanh toán: {formatDateTimeVi(expiresAt)}</p> : null}
                   {!qrExpired && status === 'PENDING' ? <p className="text-xs text-slate-500">Trạng thái đơn và quyền học sẽ được cập nhật sau khi hệ thống xác nhận giao dịch.</p> : null}
                 </div>
               </div>

@@ -11,7 +11,7 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
-import { AdminGuard, AuthGuard, CreatorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, CreatorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole, readSupportTicketStatus } from '@lms/nestjs-common';
 import { createErrorResponse, createSuccessResponse } from '@lms/types';
 import { AssessmentService } from './assessment.service.js';
 import { AssessmentAttemptService } from './assessment-attempt.service.js';
@@ -336,7 +336,19 @@ export class AdminAssessmentSupportController {
     @UserId() actorId: string,
     @TraceId() traceId: string,
   ) {
-    const { attemptId, reason, idempotencyKey } = body || {};
+    const { attemptId, reason, idempotencyKey, ticketId } = body || {};
+    if (typeof ticketId === 'string' && ticketId.trim()) {
+      const ticket = await readSupportTicketStatus({ caller: 'learning-service', ticketId: ticketId.trim(), traceId });
+      if (ticket.unavailable) {
+        throw new HttpException(createErrorResponse('Chưa thể xác minh trạng thái yêu cầu hỗ trợ.', 503, traceId), HttpStatus.SERVICE_UNAVAILABLE);
+      }
+      if (ticket.found && ticket.status === 'CLOSED') {
+        throw new HttpException(
+          createErrorResponse('Yêu cầu hỗ trợ đã đóng ở chế độ chỉ đọc nên không thể chấm lại bài qua hồ sơ này.', 409, traceId),
+          HttpStatus.CONFLICT,
+        );
+      }
+    }
     if (!attemptId || !idempotencyKey || typeof reason !== 'string' || reason.trim().length < 5) {
       throw new HttpException(
         createErrorResponse('attemptId, idempotencyKey and reason are required for regrading', 400, traceId),

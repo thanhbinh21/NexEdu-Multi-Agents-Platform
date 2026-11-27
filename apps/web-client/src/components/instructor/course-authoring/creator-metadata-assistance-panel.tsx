@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
 import { SoftSelect } from '@/components/ui/soft-select';
+import { formatDateTimeVi } from '@/lib/format';
 import {
   applyCreatorMetadataProposalAction,
   createCreatorMetadataProposalAction,
@@ -422,8 +423,11 @@ export function CreatorMetadataAssistancePanel({
                     if (next) { setProposal(next); setApplyTargets([]); setApplyAttempt(null); setHiddenProposalId(''); }
                   }}
                   options={[
-                    { value: '', label: 'Mở proposal cần đối chiếu…' },
-                    ...proposals.map((item) => ({ value: item.id, label: `${item.status} · r${item.baseDraftRevision} · ${new Date(item.createdAt).toLocaleString('vi-VN')}` })),
+                    { value: '', label: 'Mở đề xuất cần đối chiếu…' },
+                    ...proposals.map((item) => {
+                      const statusLabel = item.status === 'APPLIED' ? 'Đã áp dụng' : item.status === 'REJECTED' ? 'Đã từ chối' : item.status === 'FAILED' ? 'Thất bại' : item.status === 'GENERATING' ? 'Đang tạo' : 'Đề xuất';
+                      return { value: item.id, label: `${statusLabel} · bản ${item.baseDraftRevision} · ${formatDateTimeVi(item.createdAt)}` };
+                    }),
                   ]}
                 />
               </div>

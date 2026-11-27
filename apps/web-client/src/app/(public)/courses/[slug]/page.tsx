@@ -12,6 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 import { isDevelopmentDemoCourse } from '@/lib/development-demo';
+import { formatDateVi, formatVnd } from '@/lib/format';
+import { UserAvatar } from '@/components/ui/user-avatar';
 import { EnrollButton, CourseReviewPanel } from './enroll-button';
 import { CreatorResourceFocus } from '@/components/learning/lesson/creator-content-panel';
 import { ClientRedirect } from '@/components/shared/client-redirect';
@@ -102,13 +104,11 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
   const declaredVideoDuration = course.chapters.flatMap((chapter) => chapter.lessons)
     .filter((lesson) => lesson.type === 'VIDEO')
     .reduce((total, lesson) => total + lesson.duration, 0);
-  const instructorDisplayName = course.instructor?.displayName || `Creator #${(course.instructorId || '').slice(0, 8)}`;
+  const instructorDisplayName = course.instructor?.displayName || 'Giảng viên NexEdu';
   const price = Number(course.price || 0);
-  const formattedPrice = price > 0 ? `${price.toLocaleString('vi-VN')}đ` : 'Miễn phí';
+  const formattedPrice = price > 0 && Number.isFinite(price) ? formatVnd(price, { freeLabel: 'Miễn phí' }) : 'Miễn phí';
   const dateSource = course.updatedAt || course.createdAt;
-  const updatedLabel = dateSource
-    ? new Date(dateSource).toLocaleDateString('vi-VN')
-    : 'Cập nhật';
+  const updatedLabel = formatDateVi(dateSource, 'Mới cập nhật');
 
   const [progressRes, creatorProfileRes, enrollmentStatusRes, ordersRes] = await Promise.all([
     getCourseProgressAction(course.id),
@@ -252,7 +252,11 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
               </div>
               <div className="grid gap-3 text-sm">
                 <div className="flex items-center gap-2 font-semibold">
-                  <UserCircle className="size-4 text-primary" />
+                  <UserAvatar
+                    src={creatorProfileRes?.success ? creatorProfileRes.data?.profile.avatar : null}
+                    alt={instructorDisplayName}
+                    size="xs"
+                  />
                   {course.instructor?.slug ? (
                     <Link href={withNestedReturnIntent(`/creators/${course.instructor.slug}`, courseReturnPath)} className="text-primary hover:underline">
                       {instructorDisplayName}
@@ -507,7 +511,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
               {creatorCredibility ? (
                 <>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="secondary">Hồ sơ Creator đã duyệt{creatorCredibility.reviewedAt ? ` · ${new Date(creatorCredibility.reviewedAt).toLocaleDateString('vi-VN')}` : ''}</Badge>
+                    <Badge variant="secondary">Hồ sơ Creator đã duyệt{creatorCredibility.reviewedAt ? ` · ${formatDateVi(creatorCredibility.reviewedAt)}` : ''}</Badge>
                     <span className="text-xs text-muted-foreground">Duyệt hồ sơ cấp quyền publish; thông tin chuyên môn là tự khai và không được xác minh độc lập.</span>
                   </div>
                   <dl className="grid gap-3 sm:grid-cols-2">

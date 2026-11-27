@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
-import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, readHeaderValue } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, readHeaderValue, verifyAdminCapability } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
@@ -17,6 +17,9 @@ export class DlqReplayController {
   @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async listFailedPaymentOutbox(@Req() request: Request, @Res() response: Response) {
     const traceId = readHeaderValue(request.headers['x-trace-id']);
+    const actorId = (response.locals?.userId as string) || readHeaderValue(request.headers['x-user-id']);
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'ops.recovery', traceId });
+    if (!cap.allowed) return response.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
     try {
       const items = await this.prisma.outboxEvent.findMany({
         where: { status: 'FAILED' },
@@ -49,9 +52,11 @@ export class DlqReplayController {
   @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async adminRequeueOutbox(@Req() request: Request, @Res() response: Response) {
     const traceId = readHeaderValue(request.headers['x-trace-id']);
+    const actorId = (response.locals?.userId as string) || readHeaderValue(request.headers['x-user-id']);
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'ops.recovery', traceId });
+    if (!cap.allowed) return response.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
     const parsed = z.object({ reason: z.string().trim().min(10).max(500) }).safeParse(request.body);
     if (!parsed.success) return response.status(400).json({ success: false, code: 400, message: 'Nhập lý do khôi phục từ 10 đến 500 ký tự.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
-    const actorId = response.locals.userId as string;
     const id = request.params.id;
     try {
       const result = await requeuePaymentOutbox(this.prisma, id, actorId, parsed.data.reason);

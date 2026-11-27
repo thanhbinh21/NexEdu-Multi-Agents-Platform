@@ -52,9 +52,9 @@ describe('AdminService Creator role policy', () => {
     expect(auditMock.writeAuditLog).not.toHaveBeenCalled();
   });
 
-  it('rejects an Admin promotion when the target email is outside the configured allowlist', async () => {
+  it('rejects any Admin promotion via role endpoint even when the target email is in the allowlist', async () => {
     vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test');
-    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'blocked@example.test', role: 'LEARNER', status: 'ACTIVE' });
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'allowed@example.test', role: 'LEARNER', status: 'ACTIVE' });
 
     await expect(service.updateUserRole(
       'user-1', { role: 'ADMIN', reason: 'Development admin access' }, 'admin-1', 'trace-admin-promotion',

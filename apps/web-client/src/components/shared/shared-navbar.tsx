@@ -23,6 +23,7 @@ import {
   Activity,
 } from 'lucide-react';
 import { Agent1Avatar, Agent2Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
+import { UserAvatar } from '@/components/ui/user-avatar';
 import { logoutAction } from '@/app/actions/auth';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -355,15 +356,7 @@ export function SharedNavbar() {
               <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
                 <PopoverTrigger asChild>
                   <Button variant="ghost" className="h-10 gap-2 rounded-full pl-2 pr-3 hover:bg-white/70" aria-label="Mở menu tài khoản">
-                    {user.avatar ? (
-                      <span className="relative size-8 overflow-hidden rounded-full border border-primary/20 bg-primary/10">
-                        <Image src={user.avatar} alt={user.name || 'Ảnh đại diện'} width={32} height={32} unoptimized className="size-full object-cover" />
-                      </span>
-                    ) : (
-                      <span className="flex size-8 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-bold text-primary">
-                        {user.name?.charAt(0) || 'U'}
-                      </span>
-                    )}
+                    <UserAvatar src={user.avatar} alt={user.name || 'Ảnh đại diện'} size="sm" />
                     <span className="max-w-36 truncate text-sm font-semibold">{user.name}</span>
                   </Button>
                 </PopoverTrigger>
@@ -504,15 +497,7 @@ export function SharedNavbar() {
             {showRoleAware ? (
               <>
                 <div className="flex items-center gap-3 rounded-2xl border border-white/60 bg-white/60 p-3 shadow-xs">
-                  {user.avatar ? (
-                    <span className="relative size-10 shrink-0 overflow-hidden rounded-full border border-primary/20 bg-primary/10">
-                      <Image src={user.avatar} alt={user.name || 'Ảnh đại diện'} width={40} height={40} unoptimized className="size-full object-cover" />
-                    </span>
-                  ) : (
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-sm font-bold text-primary">
-                      {user.name?.charAt(0) || 'U'}
-                    </span>
-                  )}
+                  <UserAvatar src={user.avatar} alt={user.name || 'Ảnh đại diện'} size="md" className="size-10" />
                   <div className="min-w-0">
                     <p className="truncate text-sm font-bold text-foreground">{user.name}</p>
                     <p className="truncate text-xs text-muted-foreground">{user.email}</p>

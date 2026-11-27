@@ -206,10 +206,17 @@ model CommercialPolicy {
   earningHoldHours Int      @default(168) @map("earning_hold_hours")
   payoutMinimum   Decimal   @default(50000) @map("payout_minimum") @db.Decimal(12, 2)
   payoutMaximum   Decimal   @default(10000000) @map("payout_maximum") @db.Decimal(12, 2)
-  reason          String
-  actorId         String    @map("actor_id")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  reason           String
+  actorId          String    @map("actor_id")
+  basePolicyId     String?   @map("base_policy_id")
+  proposedBy       String?   @map("proposed_by")
+  approvedBy       String?   @map("approved_by")
+  approvedAt       DateTime? @map("approved_at")
+  rejectedBy       String?   @map("rejected_by")
+  rejectedAt       DateTime? @map("rejected_at")
+  rejectedReason   String?   @map("rejected_reason")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
   orders Order[]
 

@@ -47,6 +47,12 @@ export interface AdminCommercialPolicyDto {
   payoutMinimum: number;
   payoutMaximum: number;
   reason?: string;
+  basePolicyId?: string | null;
+  proposedBy?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  rejectedBy?: string | null;
+  rejectedReason?: string | null;
 }
 
 export async function createAdminCommercialPolicyAction(input: {
@@ -79,6 +85,87 @@ export async function getAdminCommercialPolicyAction(): Promise<ApiResponse<Admi
     { method: 'GET' },
     true,
   );
+}
+
+export async function getAdminCommercialPolicyHistoryAction(): Promise<
+  ApiResponse<{
+    active: AdminCommercialPolicyDto | null;
+    pendingProposals: AdminCommercialPolicyDto[];
+    history: AdminCommercialPolicyDto[];
+  }>
+> {
+  return callApi<{
+    active: AdminCommercialPolicyDto | null;
+    pendingProposals: AdminCommercialPolicyDto[];
+    history: AdminCommercialPolicyDto[];
+  }>(
+    '/payment/api/admin/commercial-policy/history',
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function proposeAdminCommercialPolicyAction(input: {
+  version: string;
+  creatorSharePct: number;
+  earningHoldHours: number;
+  payoutMinimum: number;
+  payoutMaximum: number;
+  reason: string;
+  basePolicyId?: string | null;
+}): Promise<ApiResponse<AdminCommercialPolicyDto>> {
+  const res = await callApi<AdminCommercialPolicyDto>('/payment/api/admin/commercial-policy/proposals', {
+    method: 'POST',
+    body: JSON.stringify({
+      version: input.version,
+      revenueSharePct: input.creatorSharePct / 100,
+      platformFeePct: (100 - input.creatorSharePct) / 100,
+      currency: 'VND',
+      earningHoldHours: input.earningHoldHours,
+      payoutMinimum: input.payoutMinimum,
+      payoutMaximum: input.payoutMaximum,
+      reason: input.reason,
+      effectiveFrom: new Date().toISOString(),
+      ...(input.basePolicyId ? { basePolicyId: input.basePolicyId } : {}),
+    }),
+  }, true);
+  if (res.success) {
+    revalidatePath('/admin/settings');
+    revalidatePath('/admin/system-config');
+  }
+  return res;
+}
+
+export async function approveAdminCommercialPolicyAction(
+  proposalId: string,
+  reauthToken: string,
+): Promise<ApiResponse<AdminCommercialPolicyDto>> {
+  const res = await callApi<AdminCommercialPolicyDto>(
+    `/payment/api/admin/commercial-policy/proposals/${encodeURIComponent(proposalId)}/approve`,
+    { method: 'POST', body: JSON.stringify({ reauthToken }) },
+    true,
+  );
+  if (res.success) {
+    revalidatePath('/admin/settings');
+    revalidatePath('/admin/system-config');
+  }
+  return res;
+}
+
+export async function rejectAdminCommercialPolicyAction(
+  proposalId: string,
+  reason: string,
+): Promise<ApiResponse<AdminCommercialPolicyDto>> {
+  const res = await callApi<AdminCommercialPolicyDto>(
+    `/payment/api/admin/commercial-policy/proposals/${encodeURIComponent(proposalId)}/reject`,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+    true,
+  );
+  if (res.success) {
+    revalidatePath('/admin/settings');
+    revalidatePath('/admin/system-config');
+  }
+  return res;
 }
 
 export async function getAdminNotificationHistoryAction(params?: {
@@ -117,21 +204,75 @@ function safeBroadcastResponse<T>(response: ApiResponse<T>): ApiResponse<T> {
   return { ...response, message, data: null };
 }
 
-export async function getAdminNotificationAudienceCountAction(audience: NotificationAudience): Promise<ApiResponse<{ audience: NotificationAudience; recipientCount: number }>> {
+export async function getAdminNotificationAudienceCountAction(
+  audience: NotificationAudience,
+): Promise<ApiResponse<{ audience: NotificationAudience; recipientCount: number; snapshotHash: string }>> {
   const query = new URLSearchParams({ audience });
-  return safeBroadcastResponse(await callApi<{ audience: NotificationAudience; recipientCount: number }>(
-    `/auth/admin/notification-audience?${query.toString()}`,
-    { method: 'GET' },
-    true,
-  ));
+  return safeBroadcastResponse(
+    await callApi<{ audience: NotificationAudience; recipientCount: number; snapshotHash: string }>(
+      `/auth/admin/notification-audience?${query.toString()}`,
+      { method: 'GET' },
+      true,
+    ),
+  );
 }
 
-export async function createNotificationBroadcastAction(payload: CreateNotificationBroadcast): Promise<ApiResponse<NotificationBroadcastDto>> {
-  return safeBroadcastResponse(await callApi<NotificationBroadcastDto>(
+export async function createNotificationBroadcastAction(
+  payload: CreateNotificationBroadcast,
+): Promise<ApiResponse<NotificationBroadcastDto>> {
+  const res = await callApi<NotificationBroadcastDto>(
     '/notification/api/admin/broadcasts',
     { method: 'POST', body: JSON.stringify(payload) },
     true,
-  ));
+  );
+  if (!res.success && res.code === 409) {
+    return {
+      ...res,
+      message: res.message || 'Danh sách người nhận vừa thay đổi so với snapshot đã xác nhận (409).',
+    };
+  }
+  return safeBroadcastResponse(res);
+}
+
+export type DirectNotificationEmailOutcome = 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'SENT' | 'DELIVERY_FAILED';
+
+function safeDirectNotificationResponse<T>(response: ApiResponse<T>): ApiResponse<T> {
+  if (response.success) return response;
+  const message = response.code === 400
+    ? 'Vui lòng kiểm tra lại tiêu đề, nội dung hoặc lý do gửi thông báo.'
+    : response.code === 401
+      ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử tiếp.'
+      : response.code === 403
+        ? 'Bạn không có quyền gửi thông báo trực tiếp tới tài khoản này.'
+        : response.code === 404
+          ? 'Không tìm thấy tài khoản người nhận.'
+          : response.code === 409
+            ? 'Tài khoản người nhận không đủ điều kiện nhận thông báo hoặc lệnh gửi bị trùng.'
+            : 'Dịch vụ thông báo hiện tạm thời không phản hồi. Hãy thử lại sau.';
+  return { ...response, message, data: null };
+}
+
+export async function sendDirectAdminNotificationAction(input: {
+  recipientUserId: string;
+  title: string;
+  body: string;
+  channel: 'IN_APP' | 'EMAIL' | 'BOTH';
+  reason?: string;
+}): Promise<ApiResponse<{ notification: { id: string; userId: string }; emailOutcome: DirectNotificationEmailOutcome }>> {
+  const payload = {
+    commandId: crypto.randomUUID(),
+    recipientUserId: input.recipientUserId,
+    title: input.title,
+    body: input.body,
+    sendEmail: input.channel !== 'IN_APP',
+    ...(input.reason ? { reason: input.reason } : {}),
+  };
+  const res = await callApi<{ notification: { id: string; userId: string }; emailOutcome: DirectNotificationEmailOutcome }>(
+    '/notification/api/admin/notifications/direct',
+    { method: 'POST', body: JSON.stringify(payload) },
+    true,
+  );
+  return safeDirectNotificationResponse(res);
 }
 
 export async function getNotificationBroadcastsAction(params?: { page?: number; limit?: number }): Promise<ApiResponse<{
@@ -204,44 +345,153 @@ export interface AdminAiRuntimeStatusDto {
     health?: 'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE';
     capacity?: 'AVAILABLE' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN';
   };
+  authority?: {
+    state: string;
+    generation: number;
+    epoch: number;
+    backgroundTransportLane: string;
+    updatedAt: string;
+  } | null;
+  activeTasks?: number;
+  heldUnknownAttempts?: number;
+  alwaysEnabledPolicy?: boolean;
+  asOf?: string;
 }
 
 export async function getAdminAiRuntimeStatusAction(): Promise<ApiResponse<AdminAiRuntimeStatusDto>> {
-  const adminCheck = await callApi<unknown>('/auth/admin/system-configs', { method: 'GET' }, true);
-  if (!adminCheck.success) {
-    return {
-      success: false,
-      code: adminCheck.code,
-      message: adminCheck.message || 'Không có quyền truy cập trạng thái AI runtime.',
-      data: null as unknown as AdminAiRuntimeStatusDto,
-      trace_id: adminCheck.trace_id,
-    };
-  }
-  const base = (process.env.AI_SERVICE_URL?.trim() || 'http://localhost:3007').replace(/\/+$/u, '');
-  try {
-    const res = await fetch(`${base}/capabilities`, {
-      method: 'GET',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(3_000),
-    });
-    const json = (await res.json()) as ApiResponse<AdminAiRuntimeStatusDto>;
-    if (!res.ok || !json?.success || !json.data) {
-      return {
-        success: false,
-        code: res.status || 503,
-        message: 'Không thể đọc trạng thái runtime từ AI Service.',
-        data: null as unknown as AdminAiRuntimeStatusDto,
-        trace_id: adminCheck.trace_id,
-      };
-    }
-    return { ...json, trace_id: json.trace_id || adminCheck.trace_id };
-  } catch {
-    return {
-      success: false,
-      code: 503,
-      message: 'Không kết nối được tới AI Service.',
-      data: null as unknown as AdminAiRuntimeStatusDto,
-      trace_id: adminCheck.trace_id,
-    };
-  }
+  return callApi<AdminAiRuntimeStatusDto>('/ai/api/admin/runtime', { method: 'GET' }, true);
+}
+
+export async function getAdminAiProvidersAction() {
+  return callApi<{
+    providerDispatchEnabled: boolean;
+    capabilities: AdminAiCapabilityRuntimeDto[];
+    backup: AdminAiRuntimeStatusDto['backup'] | null;
+    dailyUsage: Array<{
+      id: string;
+      scopeKey: string;
+      day: string;
+      reservedUsdMicros: string;
+      actualUsdMicros: string;
+      updatedAt: string;
+    }>;
+    asOf: string;
+  }>('/ai/api/admin/providers', { method: 'GET' }, true);
+}
+
+export async function getAdminAiUsageAction(params?: { limit?: number; capability?: string }) {
+  const q = new URLSearchParams();
+  if (params?.limit) q.set('limit', String(params.limit));
+  if (params?.capability) q.set('capability', params.capability);
+  const suffix = q.toString() ? `?${q.toString()}` : '';
+  return callApi<{
+    totalRequests: number;
+    unknownAttemptCount: number;
+    items: Array<{
+      id: string;
+      callerService: string;
+      requestId: string;
+      capability: string;
+      purpose: string;
+      profileVersion: string;
+      provider: string | null;
+      model: string | null;
+      status: string;
+      dispatchGeneration: number;
+      createdAt: string;
+      updatedAt: string;
+      attempts: Array<{
+        id: string;
+        attemptNumber: number;
+        attemptId: string;
+        phase: string;
+        dispatchState: string;
+        outcome: string | null;
+        observedInputTokens: number | null;
+        observedOutputTokens: number | null;
+        reservedUsdMicros: string;
+        observedUsdMicros: string | null;
+        createdAt: string;
+        settledAt: string | null;
+      }>;
+    }>;
+    asOf: string;
+  }>(`/ai/api/admin/usage${suffix}`, { method: 'GET' }, true);
+}
+
+export async function getAdminAiTasksAction(params?: { status?: string; limit?: number }) {
+  const q = new URLSearchParams();
+  if (params?.status) q.set('status', params.status);
+  if (params?.limit) q.set('limit', String(params.limit));
+  const suffix = q.toString() ? `?${q.toString()}` : '';
+  return callApi<{
+    total: number;
+    items: Array<{
+      id: string;
+      ownerId: string;
+      kind: string;
+      status: string;
+      executionMode: string;
+      taskRevision: number;
+      consentVersion: string;
+      acceptedAt: string;
+      updatedAt: string;
+      deadlineAt: string;
+    }>;
+    asOf: string;
+  }>(`/ai/api/admin/tasks${suffix}`, { method: 'GET' }, true);
+}
+
+export async function getAdminAiResearchAction(limit = 25) {
+  return callApi<{
+    total: number;
+    items: Array<{
+      id: string;
+      ownerId: string;
+      requestId: string;
+      status: string;
+      phase: string;
+      revision: number;
+      profileVersion: string;
+      handoffStatus: string;
+      reason: string | null;
+      acceptedAt: string;
+      updatedAt: string;
+      deadlineAt: string;
+    }>;
+    asOf: string;
+  }>(`/ai/api/admin/research?limit=${encodeURIComponent(String(limit))}`, { method: 'GET' }, true);
+}
+
+export async function getAdminAiIncidentsAction() {
+  return callApi<{
+    unknownAttempts: Array<{
+      id: string;
+      attemptId: string;
+      phase: string;
+      dispatchState: string;
+      outcome: string | null;
+      quotaPool: string | null;
+      createdAt: string;
+      request: { id: string; requestId: string; capability: string; provider: string | null; model: string | null };
+    }>;
+    failedRequests: Array<{
+      id: string;
+      requestId: string;
+      capability: string;
+      provider: string | null;
+      model: string | null;
+      status: string;
+      updatedAt: string;
+    }>;
+    deadJobs: Array<{
+      id: string;
+      dedupeKey: string;
+      status: string;
+      lastErrorCode: string | null;
+      deadLetteredAt: string | null;
+      executionAttempts: number;
+    }>;
+    asOf: string;
+  }>('/ai/api/admin/incidents', { method: 'GET' }, true);
 }

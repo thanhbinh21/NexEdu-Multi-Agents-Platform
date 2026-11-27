@@ -58,12 +58,12 @@ async function main() {
     const isHidden = index > 0;
     const isDeleted = index === 17;
     const replyCount = replyCounts[index];
-    const title = index === 0 ? mappedQuestion.title : `${contextType === 'NEWS' ? 'Tech News' : 'Community'}: ${topics[index % topics.length]} discussion ${index + 1}`;
-    const content = index === 0 ? mappedQuestion.content : `Development fixture ${index + 1}: chia sẻ bối cảnh, điều đã thử và câu hỏi cần trao đổi về ${topics[index % topics.length]}.`;
+    const title = index === 0 ? mappedQuestion.title : `${contextType === 'NEWS' ? 'Tin công nghệ' : 'Cộng đồng'}: Thảo luận ${topics[index % topics.length]} #${index + 1}`;
+    const content = index === 0 ? mappedQuestion.content : `Chủ đề trao đổi ${index + 1}: tổng hợp tình huống thực tế, phương án đã thử và câu hỏi thảo luận về ${topics[index % topics.length]}.`;
     const topicKey = index === 0 ? mappedQuestion.topicKey : topics[index % topics.length];
-    const tags = index === 0 ? mappedQuestion.tags : [topics[index % topics.length], 'development'];
-    const hiddenReason = index === 16 ? 'Development moderation fixture' : index === 17 ? 'Development soft-delete fixture' : isRetiredPlaceholder ? 'Retired generic development discussion fixture' : null;
-    const lockedReason = index === 16 || index === 17 ? 'Development moderation fixture' : isRetiredPlaceholder ? 'Retired placeholder fixture' : null;
+    const tags = index === 0 ? mappedQuestion.tags : [topics[index % topics.length], 'nexedu'];
+    const hiddenReason = index === 16 ? 'Tạm ẩn để kiểm duyệt nội dung' : index === 17 ? 'Bài viết đã được tác giả thu hồi' : isRetiredPlaceholder ? 'Chủ đề thảo luận cũ đã lưu trữ' : null;
+    const lockedReason = index === 16 || index === 17 ? 'Đã khóa phản hồi để kiểm duyệt' : isRetiredPlaceholder ? 'Chủ đề cũ đã đóng phản hồi' : null;
     await learning.question.upsert({
       where: { id: id(`thread-${String(index + 1).padStart(2, '0')}`) },
       update: {
@@ -83,7 +83,7 @@ async function main() {
         isHidden,
         hiddenReason,
         deletedAt: isDeleted ? day(1) : null,
-        deletedReason: isDeleted ? 'Development soft-delete fixture' : null,
+        deletedReason: isDeleted ? 'Nội dung đã được thu hồi' : null,
         lockedAt: isHidden ? day(2) : null,
         lockedReason,
         createdAt: day(20 - index),
@@ -107,7 +107,7 @@ async function main() {
         isHidden,
         hiddenReason,
         deletedAt: isDeleted ? day(1) : null,
-        deletedReason: isDeleted ? 'Development soft-delete fixture' : null,
+        deletedReason: isDeleted ? 'Nội dung đã được thu hồi' : null,
         lockedAt: isHidden ? day(2) : null,
         lockedReason,
         createdAt: day(20 - index),
@@ -117,7 +117,7 @@ async function main() {
 
     for (let replyIndex = 0; replyIndex < replyCount; replyIndex += 1) {
       const replyAuthor = replyIndex % 3 === 0 ? creators[replyIndex % creators.length] : learners[(index + replyIndex) % learners.length];
-      const replyContent = index === 0 ? mappedReplies[replyIndex]! : `Development reply ${replyIndex + 1} cho thread ${index + 1}.`;
+      const replyContent = index === 0 ? mappedReplies[replyIndex]! : `Góp ý #${replyIndex + 1} cho thảo luận về ${topics[index % topics.length]}.`;
       await learning.answer.upsert({
         where: { id: id(`reply-${String(index + 1).padStart(2, '0')}-${replyIndex + 1}`) },
         update: { questionId: id(`thread-${String(index + 1).padStart(2, '0')}`), enrollmentId: null, userId: replyAuthor.id, userRole: replyAuthor.role, content: replyContent, isInstructor: replyAuthor.role === 'CREATOR', isHidden: false, deletedAt: null, deletedReason: null, createdAt: day(18 - index, replyIndex), updatedAt: day(18 - index, replyIndex) },
@@ -131,13 +131,13 @@ async function main() {
   const reportReplyId = id('reply-03-1');
   await learning.communityReport.upsert({
     where: { id: id('report-open') },
-    update: { questionId: reportThreadId, answerId: reportReplyId, reporterId: learners[0].id, reason: 'Development moderation report fixture', status: 'OPEN', resolvedById: null, resolvedAt: null },
-    create: { id: id('report-open'), questionId: reportThreadId, answerId: reportReplyId, reporterId: learners[0].id, reason: 'Development moderation report fixture', status: 'OPEN' },
+    update: { questionId: reportThreadId, answerId: reportReplyId, reporterId: learners[0].id, reason: 'Nội dung thảo luận cần rà soát lại thông tin kỹ thuật.', status: 'OPEN', resolvedById: null, resolvedAt: null },
+    create: { id: id('report-open'), questionId: reportThreadId, answerId: reportReplyId, reporterId: learners[0].id, reason: 'Nội dung thảo luận cần rà soát lại thông tin kỹ thuật.', status: 'OPEN' },
   });
   await learning.communityModerationAction.upsert({
     where: { id: id('moderation-hide') },
-    update: { questionId: id('thread-17'), actorId: `${PREFIX}-admin`, action: 'HIDE', reason: 'Development moderation fixture' },
-    create: { id: id('moderation-hide'), questionId: id('thread-17'), actorId: `${PREFIX}-admin`, action: 'HIDE', reason: 'Development moderation fixture' },
+    update: { questionId: id('thread-17'), actorId: `${PREFIX}-admin`, action: 'HIDE', reason: 'Ẩn tạm thời trong lúc kiểm duyệt cộng đồng.' },
+    create: { id: id('moderation-hide'), questionId: id('thread-17'), actorId: `${PREFIX}-admin`, action: 'HIDE', reason: 'Ẩn tạm thời trong lúc kiểm duyệt cộng đồng.' },
   });
   console.log(JSON.stringify({ seed: id('v1'), seededThreads: 18, publicLearningThreads: 1, retiredPlaceholderThreads: 15, replies, topics: topics.length, standaloneContexts: 5, courseContexts: 6, newsContexts: 7, moderationFixtures: 2 }, null, 2));
 }

@@ -163,6 +163,47 @@ export function operatorAutoPollDelay(task: OperatorTaskView | null, attempt: nu
   return null;
 }
 
+const operatorOutcomeMessages: Record<string, string> = {
+  COMPLETE: 'Đã lưu và kiểm tra lộ trình mới.',
+  APPLIED_THEN_CHANGED: 'Lộ trình đã được lưu vào My Roadmap, nhưng nội dung hoặc cấu trúc đã được cập nhật sau khi xác nhận.',
+  APPLIED_THEN_LEARNING_CHANGED: 'Lộ trình đã được lưu vào My Roadmap, và tiến độ học tập đã được cập nhật sau thao tác này.',
+  OUTSIDE_SCOPE: 'Mục tiêu chưa nằm trong catalog Skill công khai của NexEdu.',
+  NO_MATCHING_SKILL: 'Chưa tìm thấy Skill công khai phù hợp trong catalog NexEdu.',
+  UNSUPPORTED_COVERAGE: 'Phạm vi yêu cầu hiện chưa được hỗ trợ tự động; bạn có thể điều chỉnh mục tiêu hoặc thao tác thủ công.',
+  PROVIDER_DISABLED: 'Trợ lý chưa được bật trên môi trường này.',
+  PROVIDER_QUOTA_EXCEEDED: 'Hệ thống đang bận tạm thời. Bạn có thể tạo lộ trình thủ công.',
+  QUOTA_EXCEEDED: 'Hệ thống đang bận tạm thời. Bạn có thể tạo lộ trình thủ công.',
+  PROVIDER_TIMEOUT: 'Quá thời gian phản hồi từ AI. Hệ thống giữ yêu cầu an toàn; bạn có thể kiểm tra lại trạng thái.',
+  PROVIDER_RESPONSE_INVALID: 'Đề xuất từ AI chưa đạt chuẩn an toàn để hiển thị.',
+  APPLY_UNVERIFIED: 'Chưa xác minh được thao tác lưu lộ trình. Hãy kiểm tra danh sách lộ trình trước khi thử lại.',
+  APPLIED_UNVERIFIED: 'Chưa xác minh được thao tác lưu lộ trình. Hãy kiểm tra danh sách lộ trình trước khi thử lại.',
+  STALE_PROPOSAL: 'Đề xuất đã hết hiệu lực hoặc có phiên bản mới. Vui lòng xem lại bản mới nhất.',
+  NO_EFFECT_FENCED: 'Thao tác trước chưa tạo thay đổi. Bạn có thể tiếp tục đúng thao tác đã xác nhận.',
+  UNKNOWN: 'Chưa xác định đầy đủ kết quả thao tác. Hãy kiểm tra trạng thái để xác minh an toàn.',
+  UNKNOWN_OUTCOME: 'Chưa xác định đầy đủ kết quả thao tác. Hãy kiểm tra trạng thái để xác minh an toàn.',
+  INTEGRITY_FAILURE: 'Dữ liệu xác minh có sai lệch ngoài dự kiến. Hãy kiểm tra trạng thái trước khi tiếp tục.',
+  EXPIRED: 'Yêu cầu đã hết hạn trước khi được xác nhận lưu.',
+};
+
+/** Returns single authoritative Vietnamese outcome summary synced with task kind and persisted outcome. */
+export function operatorOutcomeMessage(task: OperatorTaskView | null | undefined): string {
+  const outcome = task?.outcome;
+  const label = outcome && 'kind' in outcome && typeof outcome.kind === 'string'
+    ? outcome.kind
+    : outcome && 'status' in outcome && typeof outcome.status === 'string'
+      ? outcome.status
+      : outcome && 'reason' in outcome && typeof outcome.reason === 'string'
+        ? outcome.reason
+        : '';
+  const key = label.toUpperCase();
+  if (key === 'COMPLETE') {
+    if (task?.kind === 'ARCHIVE_CREATED_PLAN') return 'Đã lưu trữ lộ trình an toàn.';
+    if (task?.kind === 'EDIT_OWNED_ROADMAP') return 'Đã cập nhật và kiểm tra My Roadmap.';
+  }
+  return operatorOutcomeMessages[key]
+    ?? (label ? 'Yêu cầu đã kết thúc mà chưa có lộ trình nào được xác minh là đã lưu.' : 'Kiểm tra trạng thái trước khi tiếp tục.');
+}
+
 export function operatorCommandRejectionMessage(code: number, data: unknown): string | null {
   if (code < 400 || code >= 500) return null;
   const reason = typeof data === 'object' && data !== null && 'reason' in data && typeof data.reason === 'string'

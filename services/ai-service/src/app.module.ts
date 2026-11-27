@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { DrainModule, LoggingMiddleware } from '@lms/nestjs-common';
 import { HealthController } from './health/health.controller.js';
+import { AdminAiController } from './admin/admin-ai.controller.js';
 import { PrismaModule } from './infrastructure/prisma/prisma.module.js';
 import { CapabilitiesModule } from './capabilities/capabilities.module.js';
 import { OperatorModule } from './learning-operator/operator.module.js';
@@ -14,7 +15,7 @@ import { LearningResearchModule } from './learning-research/learning-research.mo
 @Module({
   imports: [DrainModule, PrismaModule, CapabilitiesModule, OperatorModule, CompanionModule, BackgroundJobsModule, TranscriptionModule,
     AgentWorkspaceModule, LearningResearchModule],
-  controllers: [HealthController],
+  controllers: [HealthController, AdminAiController],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

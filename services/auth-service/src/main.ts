@@ -12,6 +12,7 @@ import { initRedis, closeRedis } from './lib/redis';
 import { PrismaService } from './prisma/prisma.service';
 import { startAuthNotificationOutboxWorker, stopAuthNotificationOutboxWorker } from './notification-outbox/notification-outbox';
 import { startCreatorInvitationOutboxWorker, stopCreatorInvitationOutboxWorker } from './auth/creator-invitation-outbox';
+import { AdminSyncService } from './auth/admin-sync.service';
 
 async function bootstrap() {
   const env = initEnv();
@@ -37,6 +38,7 @@ async function bootstrap() {
   app.useGlobalFilters(new HttpExceptionFilter());
 
   await initRedis(env.REDIS_URL);
+  await app.get(AdminSyncService).syncFromEnv();
 
   const port = process.env.PORT || 3001;
   if (process.env.NEXEDU_DEV_LOOPBACK_ONLY === 'true') await app.listen(port, '127.0.0.1');

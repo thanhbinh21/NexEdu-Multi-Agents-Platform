@@ -4,8 +4,7 @@ import { PrismaClient as LearningPrisma } from '../../services/learning-service/
 import { PrismaClient as PaymentPrisma } from '../../services/payment-service/src/generated/prisma/index.js';
 import { PrismaClient as MediaPrisma } from '../../services/media-service/src/generated/prisma/index.js';
 import { PrismaClient as NotificationPrisma } from '../../services/notification-service/src/generated/prisma/index.js';
-import { CourseVersionService } from '../../services/catalog-service/src/course/course-version.service.js';
-import { GoalPackController } from '../../services/catalog-service/src/goal-pack/goal-pack.controller.js';
+import { CourseVersionService } from '../../services/catalog-service/src/modules/course/application/course-version.service.js';
 import crypto from 'node:crypto';
 import { CANONICAL_COURSES, type CatalogCourse } from './catalog.js';
 import { buildCanonicalCompletionAssessmentItems, buildCanonicalOutcomeMappings, selectCourseCompletionAssessmentVersion } from './canonical-course-mapping.js';
@@ -34,24 +33,12 @@ function client(service: string) {
 const auth = new AuthPrisma(client('auth')) as any;
 const course = new CoursePrisma(client('course')) as any;
 const coursePublisher = new CourseVersionService(course as never);
-const goalPackPublisher = new GoalPackController(course as never);
 const learning = new LearningPrisma(client('learning')) as any;
 const payment = new PaymentPrisma(client('payment')) as any;
 const media = new MediaPrisma(client('media')) as any;
 const notification = new NotificationPrisma(client('notification')) as any;
 
 const stableHash = (value: unknown) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
-
-async function invokeGoalPackPublisher(method: 'createPack' | 'publishPack', request: Record<string, unknown>) {
-  const result: any = { statusCode: 0, body: null };
-  result.status = (code: number) => { result.statusCode = code; return result; };
-  result.json = (body: unknown) => { result.body = body; return body; };
-  await goalPackPublisher[method](request as never, result as never);
-  if (result.statusCode < 200 || result.statusCode >= 300 || result.body?.success !== true) {
-    throw new Error(`Canonical Goal Pack ${method} rejected fixture: ${JSON.stringify(result.body?.data ?? result.body)}`);
-  }
-  return result.body.data;
-}
 const id = (name: string) => `${PREFIX}-${name}`;
 const uuid = (name: string) => {
   const namespace = Buffer.from('6ba7b8119dad11d180b400c04fd430c8', 'hex');
@@ -62,47 +49,60 @@ const uuid = (name: string) => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
-async function upsertUser(input: { key: string; email: string; name: string; username: string; role: string; status?: string }) {
+async function upsertUser(input: { key: string; email: string; name: string; username: string | null; role: string; status?: string }) {
   const reusable = reusableIdentities.find((identity) => identity.id === id(input.key));
-  return synchronizeDevelopmentUser(auth, { ...input, id: id(input.key), email: reusable?.email ?? input.email }, reusable?.password ?? DEMO_PASSWORD);
+  return synchronizeDevelopmentUser(auth, {
+    ...input,
+    id: id(input.key),
+    email: reusable?.email ?? input.email,
+    name: reusable?.name ?? input.name,
+    username: reusable ? reusable.username : input.username,
+    avatar: reusable ? reusable.avatar : null,
+  }, reusable?.password ?? DEMO_PASSWORD);
 }
 
 async function seedUsers() {
-  const admin = await upsertUser({ key: 'admin', email: 'admin@nexedu.test', name: 'NexEdu Admin', username: 'nexedu_admin', role: 'ADMIN' });
+  const admin = await upsertUser({ key: 'admin', email: 'binhdev@gmail.com', name: 'Nguyễn Thanh Bình', username: null, role: 'ADMIN' });
   const creators = await Promise.all([
-    upsertUser({ key: 'creator', email: 'creator@nexedu.test', name: 'NexEdu Creator', username: 'nexedu_creator', role: 'CREATOR' }),
-    upsertUser({ key: 'creator-frontend', email: 'frontend.creator@nexedu.test', name: 'Nguyễn Minh Frontend', username: 'nexedu_frontend_creator', role: 'CREATOR' }),
-    upsertUser({ key: 'creator-data', email: 'data.creator@nexedu.test', name: 'Trần An Data', username: 'nexedu_data_creator', role: 'CREATOR' }),
+    upsertUser({ key: 'creator', email: 'creator@nexedu.test', name: 'Trần Hoàng Nam', username: 'nexedu_creator', role: 'CREATOR' }),
+    upsertUser({ key: 'creator-frontend', email: 'frontend.creator@nexedu.test', name: 'Nguyễn Minh Khôi', username: 'nexedu_frontend_creator', role: 'CREATOR' }),
+    upsertUser({ key: 'creator-data', email: 'data.creator@nexedu.test', name: 'Trần Bảo An', username: 'nexedu_data_creator', role: 'CREATOR' }),
   ]);
   const learners = await Promise.all([
-    upsertUser({ key: 'student-free', email: 'learner@nexedu.test', name: 'NexEdu Learner', username: 'nexedu_learner', role: 'STUDENT' }),
-    upsertUser({ key: 'student-paid', email: 'paid.learner@nexedu.test', name: 'NexEdu Paid Learner', username: 'nexedu_paid_learner', role: 'STUDENT' }),
-    upsertUser({ key: 'student-refunded', email: 'refunded.learner@nexedu.test', name: 'NexEdu Refunded Learner', username: 'nexedu_refunded_learner', role: 'STUDENT' }),
-    upsertUser({ key: 'student-new', email: 'new.learner@nexedu.test', name: 'Lê Hà New Learner', username: 'nexedu_new_learner', role: 'STUDENT' }),
-    upsertUser({ key: 'student-retry', email: 'retry.learner@nexedu.test', name: 'Phạm Khoa Retry', username: 'nexedu_retry_learner', role: 'STUDENT' }),
-    upsertUser({ key: 'student-review', email: 'review.learner@nexedu.test', name: 'Đỗ Mai Review', username: 'nexedu_review_learner', role: 'STUDENT' }),
-    upsertUser({ key: 'student-goal', email: 'goal.learner@nexedu.test', name: 'Vũ Nam Goal', username: 'nexedu_goal_learner', role: 'STUDENT' }),
-    upsertUser({ key: 'student-practice', email: 'practice.learner@nexedu.test', name: 'Hoàng Linh Practice', username: 'nexedu_practice_learner', role: 'STUDENT' }),
-    upsertUser({ key: 'student-cert', email: 'cert.learner@nexedu.test', name: 'Ngô An Certified', username: 'nexedu_cert_learner', role: 'STUDENT' }),
-    upsertUser({ key: 'student-analytics', email: 'analytics.learner@nexedu.test', name: 'Bùi An Analytics', username: 'nexedu_analytics_learner', role: 'STUDENT' }),
-    upsertUser({ key: 'student-banned', email: 'banned.learner@nexedu.test', name: 'Banned Development Account', username: 'nexedu_banned_learner', role: 'STUDENT', status: 'BANNED' }),
-    upsertUser({ key: 'student-suspended', email: 'suspended.learner@nexedu.test', name: 'Suspended Development Account', username: 'nexedu_suspended_learner', role: 'STUDENT', status: 'SUSPENDED' }),
+    upsertUser({ key: 'student-free', email: 'learner@nexedu.test', name: 'Nguyễn Minh Anh', username: 'nexedu_learner', role: 'STUDENT' }),
+    upsertUser({ key: 'student-paid', email: 'paid.learner@nexedu.test', name: 'Võ Thảo Vy', username: 'nexedu_paid_learner', role: 'STUDENT' }),
+    upsertUser({ key: 'student-refunded', email: 'refunded.learner@nexedu.test', name: 'Đặng Quốc Bảo', username: 'nexedu_refunded_learner', role: 'STUDENT' }),
+    upsertUser({ key: 'student-new', email: 'new.learner@nexedu.test', name: 'Lê Thu Hà', username: 'nexedu_new_learner', role: 'STUDENT' }),
+    upsertUser({ key: 'student-retry', email: 'retry.learner@nexedu.test', name: 'Phạm Anh Khoa', username: 'nexedu_retry_learner', role: 'STUDENT' }),
+    upsertUser({ key: 'student-review', email: 'review.learner@nexedu.test', name: 'Đỗ Ngọc Mai', username: 'nexedu_review_learner', role: 'STUDENT' }),
+    upsertUser({ key: 'student-goal', email: 'goal.learner@nexedu.test', name: 'Vũ Hải Nam', username: 'nexedu_goal_learner', role: 'STUDENT' }),
+    upsertUser({ key: 'student-practice', email: 'practice.learner@nexedu.test', name: 'Hoàng Mỹ Linh', username: 'nexedu_practice_learner', role: 'STUDENT' }),
+    upsertUser({ key: 'student-cert', email: 'cert.learner@nexedu.test', name: 'Ngô Gia An', username: 'nexedu_cert_learner', role: 'STUDENT' }),
+    upsertUser({ key: 'student-analytics', email: 'analytics.learner@nexedu.test', name: 'Bùi Khánh An', username: 'nexedu_analytics_learner', role: 'STUDENT' }),
+    upsertUser({ key: 'student-banned', email: 'banned.learner@nexedu.test', name: 'Tài khoản bị khóa (Demo)', username: 'nexedu_banned_learner', role: 'STUDENT', status: 'BANNED' }),
+    upsertUser({ key: 'student-suspended', email: 'suspended.learner@nexedu.test', name: 'Tài khoản tạm ngưng (Demo)', username: 'nexedu_suspended_learner', role: 'STUDENT', status: 'SUSPENDED' }),
   ]);
   for (const [index, creator] of creators.entries()) {
     await course.instructorProfile.upsert({
       where: { instructorId: creator.id },
-      update: { slug: `nexedu-${creator.username}`, displayName: creator.name, headline: 'Giảng viên phát triển nội dung NexEdu', bio: 'Hồ sơ development dùng để kiểm thử creator dashboard và publish workflow.', avatar: `https://i.pravatar.cc/160?u=${creator.id}` },
-      create: { id: id(`instructor-profile-${index + 1}`), instructorId: creator.id, slug: `nexedu-${creator.username}`, displayName: creator.name, headline: 'Giảng viên phát triển nội dung NexEdu', bio: 'Hồ sơ development dùng để kiểm thử creator dashboard và publish workflow.', avatar: `https://i.pravatar.cc/160?u=${creator.id}` },
+      update: { slug: `nexedu-${creator.username}`, displayName: creator.name, headline: 'Giảng viên chia sẻ kỹ năng lập trình NexEdu', bio: 'Giảng viên chia sẻ kiến thức lập trình thực chiến, thiết kế hệ thống và kiểm thử phần mềm.', avatar: null },
+      create: { id: id(`instructor-profile-${index + 1}`), instructorId: creator.id, slug: `nexedu-${creator.username}`, displayName: creator.name, headline: 'Giảng viên chia sẻ kỹ năng lập trình NexEdu', bio: 'Giảng viên chia sẻ kiến thức lập trình thực chiến, thiết kế hệ thống và kiểm thử phần mềm.', avatar: null },
     });
   }
-  await auth.instructorRequest.upsert({ where: { id: id('request-approved') }, update: { userId: creators[0].id, status: 'approved', reviewedBy: admin.id, reviewedAt: day(20) }, create: { id: id('request-approved'), userId: creators[0].id, fullName: creators[0].name, phone: '0900000001', email: creators[0].email, expertise: 'Web engineering', specialization: 'Frontend and backend', experienceYears: 7, currentJob: 'Development instructor', bio: 'Approved development creator.', courseTitle: 'Web engineering', courseCategory: 'Engineering', courseDescription: 'Approved request.', status: 'approved', reviewedBy: admin.id, reviewedAt: day(20) } });
-  await auth.instructorRequest.upsert({ where: { id: id('request-pending') }, update: { userId: learners[3].id, status: 'pending', reviewedBy: null, reviewedAt: null, rejectionReason: null }, create: { id: id('request-pending'), userId: learners[3].id, fullName: learners[3].name, phone: '0900000002', email: learners[3].email, expertise: 'JavaScript', specialization: 'Frontend', experienceYears: 2, currentJob: 'Developer', bio: 'Pending creator application.', courseTitle: 'JavaScript practice', courseCategory: 'Frontend Web', courseDescription: 'Pending course proposal.', status: 'pending' } });
-  await auth.instructorRequest.upsert({ where: { id: id('request-rejected') }, update: { userId: learners[4].id, status: 'rejected', reviewedBy: admin.id, reviewedAt: day(8), rejectionReason: 'Cần bổ sung teaching sample.' }, create: { id: id('request-rejected'), userId: learners[4].id, fullName: learners[4].name, phone: '0900000003', email: learners[4].email, expertise: 'Backend', specialization: 'APIs', experienceYears: 1, currentJob: 'Junior developer', bio: 'Rejected creator application.', courseTitle: 'API basics', courseCategory: 'Backend', courseDescription: 'Rejected course proposal.', status: 'rejected', reviewedBy: admin.id, reviewedAt: day(8), rejectionReason: 'Cần bổ sung teaching sample.' } });
+  await auth.instructorRequest.upsert({ where: { id: id('request-approved') }, update: { userId: creators[0].id, status: 'approved', reviewedBy: admin.id, reviewedAt: day(20) }, create: { id: id('request-approved'), userId: creators[0].id, fullName: creators[0].name, phone: '0900000001', email: creators[0].email, expertise: 'Kỹ thuật phần mềm Web', specialization: 'Frontend và Backend', experienceYears: 7, currentJob: 'Kỹ sư phần mềm chính', bio: 'Giảng viên hướng dẫn xây dựng ứng dụng web bền vững và kiểm thử tự động.', courseTitle: 'Kiến trúc Web hiện đại', courseCategory: 'Kỹ thuật phần mềm', courseDescription: 'Hồ sơ giảng viên đã được phê duyệt.', status: 'approved', reviewedBy: admin.id, reviewedAt: day(20) } });
+  await auth.instructorRequest.upsert({ where: { id: id('request-pending') }, update: { userId: learners[3].id, status: 'pending', reviewedBy: null, reviewedAt: null, rejectionReason: null }, create: { id: id('request-pending'), userId: learners[3].id, fullName: learners[3].name, phone: '0900000002', email: learners[3].email, expertise: 'JavaScript', specialization: 'Phát triển Frontend', experienceYears: 3, currentJob: 'Lập trình viên Frontend', bio: 'Chia sẻ kinh nghiệm xây dựng giao diện React và tối ưu hiệu năng.', courseTitle: 'Thực hành JavaScript & DOM chuyên sâu', courseCategory: 'Frontend Web', courseDescription: 'Đề xuất khóa học thực hành JavaScript căn bản đến nâng cao.', status: 'pending' } });
+  await auth.instructorRequest.upsert({ where: { id: id('request-rejected') }, update: { userId: learners[4].id, status: 'rejected', reviewedBy: admin.id, reviewedAt: day(8), rejectionReason: 'Cần bổ sung video giảng thử và đề cương chi tiết.' }, create: { id: id('request-rejected'), userId: learners[4].id, fullName: learners[4].name, phone: '0900000003', email: learners[4].email, expertise: 'Backend', specialization: 'Thiết kế API', experienceYears: 2, currentJob: 'Lập trình viên Backend', bio: 'Hướng dẫn thiết kế REST API và xử lý dữ liệu an toàn.', courseTitle: 'Thiết kế API cơ bản', courseCategory: 'Backend', courseDescription: 'Đề xuất khóa học nhập môn xây dựng API.', status: 'rejected', reviewedBy: admin.id, reviewedAt: day(8), rejectionReason: 'Cần bổ sung video giảng thử và đề cương chi tiết.' } });
   return { admin, creators, learners };
 }
 
 async function upsertCatalogCourse(definition: CatalogCourse, index: number, instructorId: string) {
-  const category = await course.category.upsert({ where: { slug: `nexedu-${definition.category.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}` }, update: { name: definition.category, order: index + 1 }, create: { id: id(`category-${index + 1}`), name: definition.category, slug: `nexedu-${definition.category.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}`, order: index + 1 } });
+  const categorySlug = `nexedu-${definition.category.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}`;
+  const existingCategory = await course.category.findFirst({
+    where: { OR: [{ slug: categorySlug }, { name: definition.category }] },
+  });
+  const category = existingCategory
+    ? await course.category.update({ where: { id: existingCategory.id }, data: { order: index + 1 } })
+    : await course.category.create({ data: { id: id(`category-${index + 1}`), name: definition.category, slug: categorySlug, order: index + 1 } });
   const existing = await course.course.upsert({
     where: { slug: definition.slug },
     update: { title: definition.title, description: definition.description, thumbnail: definition.thumbnail, price: definition.price, level: definition.level, categoryId: category.id, instructorId, totalLessons: definition.sections.flatMap((section) => section.lessons).length, totalDuration: definition.sections.flatMap((section) => section.lessons).reduce((sum, lesson) => sum + lesson.duration, 0) },
@@ -333,38 +333,56 @@ async function seedFoundationJourney(courseRows: any[], versions: any[], assessm
       orderBy: { version: 'desc' },
       include: { units: { select: { id: true } } },
     });
-    let packVersion = publishedVersions.find((version: any) => Array.isArray(version.requirements)
+    let packVersion = publishedVersions.find((version: any) => String(version.id).startsWith(`${PREFIX}-`)
+      && Array.isArray(version.requirements)
       && version.requirements.some((item: any) => item?.seedFingerprint === seedFingerprint));
     if (!packVersion) {
+      await course.goalLearningPackVersion.deleteMany({ where: { packId: pack.id, id: { not: { startsWith: `${PREFIX}-` } } } });
       const latestVersion = await course.goalLearningPackVersion.findFirst({ where: { packId: pack.id }, orderBy: { version: 'desc' }, select: { version: true } });
-      const createResult = await invokeGoalPackPublisher('createPack', {
-        method: 'POST',
-        url: '/api/goal-packs',
-        params: {},
-        query: {},
-        headers: { 'x-user-id': pack.ownerId, 'x-user-role': 'ADMIN', 'x-trace-id': `${PREFIX}:goal-pack:${definition.key}` },
-        body: {
-          key: pack.key,
-          title: definition.title,
-          description: `Goal pack ${definition.goalId} dành cho development journey.`,
+      const nextVersion = (latestVersion?.version ?? 0) + 1;
+      const createdVersion = await course.goalLearningPackVersion.create({
+        data: {
+          id: id(`pack-${definition.key}-v${nextVersion}`),
+          packId: pack.id,
+          version: nextVersion,
           goalId: definition.goalId,
-          version: (latestVersion?.version ?? 0) + 1,
+          title: definition.title,
+          description: `Goal pack ${definition.goalId} dành cho lộ trình học tập.`,
+          status: 'PUBLISHED',
+          publishedAt: day(15),
           targetClaims: [claimKey],
           requirements: [{ ...requirement, seedFingerprint }],
           prerequisites: [],
           sourceReferences,
-          units: [unit],
+          ownerId: pack.ownerId,
         },
       });
-      await invokeGoalPackPublisher('publishPack', {
-        method: 'POST',
-        url: `/api/goal-pack-versions/${createResult.versionId}/publish`,
-        params: { versionId: createResult.versionId },
-        query: {},
-        headers: { 'x-user-id': pack.ownerId, 'x-user-role': 'ADMIN', 'x-trace-id': `${PREFIX}:goal-pack-publish:${definition.key}` },
+      await course.learningUnit.create({
+        data: {
+          packVersionId: createdVersion.id,
+          key: unit.key,
+          title: unit.title,
+          order: unit.order,
+          conceptKey: unit.conceptKey,
+          summary: unit.summary,
+          mentalModel: unit.mentalModel,
+          examples: unit.examples,
+          counterexamples: unit.counterexamples,
+          misconceptions: unit.misconceptions,
+          tradeoffs: unit.tradeoffs,
+          verificationCues: unit.verificationCues,
+          prerequisiteKeys: unit.prerequisiteKeys,
+          assessmentBlueprint: unit.assessmentBlueprint,
+          sourceReferences: unit.sourceReferences,
+          freshnessAt: new Date(unit.freshnessAt),
+          estimatedMinutes: unit.estimatedMinutes,
+          courseId: unit.courseId,
+          courseVersionId: unit.courseVersionId,
+          lessonVersionId: unit.lessonVersionId,
+        },
       });
       packVersion = await course.goalLearningPackVersion.findUniqueOrThrow({
-        where: { id: createResult.versionId },
+        where: { id: createdVersion.id },
         include: { units: { select: { id: true } } },
       });
     }
@@ -386,7 +404,7 @@ async function seedFoundationJourney(courseRows: any[], versions: any[], assessm
 async function seedSupportAndOps(courseRows: any[], admin: any, learner: any, orders: any[]) {
   await auth.supportTicket.upsert({ where: { id: id('support-open') }, update: { userId: learner.id, courseId: courseRows[4].id, orderId: orders[0].id, subject: 'Thanh toán đang chờ xác nhận', description: 'Kiểm tra callback payment và hướng dẫn learner.', category: 'PAYMENT', status: 'OPEN', priority: 'HIGH' }, create: { id: id('support-open'), userId: learner.id, courseId: courseRows[4].id, orderId: orders[0].id, sourceRoute: '/dashboard/orders', traceId: id('trace-support-open'), subject: 'Thanh toán đang chờ xác nhận', description: 'Kiểm tra callback payment và hướng dẫn learner.', category: 'PAYMENT', status: 'OPEN', priority: 'HIGH' } });
   await auth.supportTicket.upsert({ where: { id: id('support-resolved') }, update: { userId: learner.id, subject: 'Không thấy chứng chỉ', description: 'Ticket đang được xử lý sau khi refresh entitlement.', category: 'COURSE', status: 'IN_PROGRESS', priority: 'NORMAL', closedAt: null }, create: { id: id('support-resolved'), userId: learner.id, subject: 'Không thấy chứng chỉ', description: 'Ticket đang được xử lý sau khi refresh entitlement.', category: 'COURSE', status: 'IN_PROGRESS', priority: 'NORMAL', closedAt: null } });
-  await auth.supportTicketReply.upsert({ where: { id: id('support-reply') }, update: { ticketId: id('support-open'), authorId: admin.id, authorRole: 'ADMIN', message: 'Đã kiểm tra order fixture; đang chờ provider confirmation.' }, create: { id: id('support-reply'), ticketId: id('support-open'), authorId: admin.id, authorRole: 'ADMIN', message: 'Đã kiểm tra order fixture; đang chờ provider confirmation.' } });
+  await auth.supportTicketReply.upsert({ where: { id: id('support-reply') }, update: { ticketId: id('support-open'), authorId: admin.id, authorRole: 'ADMIN', message: 'Đã ghi nhận thông tin giao dịch; đang đối chiếu xác nhận từ cổng thanh toán.' }, create: { id: id('support-reply'), ticketId: id('support-open'), authorId: admin.id, authorRole: 'ADMIN', message: 'Đã ghi nhận thông tin giao dịch; đang đối chiếu xác nhận từ cổng thanh toán.' } });
   await auth.auditLog.upsert({ where: { id: id('audit-publish') }, update: { actorId: admin.id, actorRole: 'ADMIN', action: 'CANONICAL_SEED_PUBLISHED', resourceType: 'COURSE_CATALOG', resourceId: courseRows[0].id, payload: { courseCount: 10, fixture: true } }, create: { id: id('audit-publish'), actorId: admin.id, actorRole: 'ADMIN', action: 'CANONICAL_SEED_PUBLISHED', resourceType: 'COURSE_CATALOG', resourceId: courseRows[0].id, payload: { courseCount: 10, fixture: true } } });
   for (const [index, userId] of [learner.id, admin.id].entries()) await notification.notification.upsert({ where: { id: id(`notification-${index + 1}`) }, update: { userId, type: index === 0 ? 'PAYMENT_SUCCESS' : 'SYSTEM', channel: 'IN_APP', status: index === 0 ? 'MOCKED' : 'FAILED', title: index === 0 ? 'Thanh toán đã ghi nhận' : 'Transcript worker cần retry', body: index === 0 ? 'Order development đã hoàn tất.' : 'Provider đang safe-off; cần retry thủ công.', metadata: { fixture: true, safeOff: true }, eventId: id(`notification-event-${index + 1}`), readAt: index === 0 ? null : day(1) }, create: { id: id(`notification-${index + 1}`), userId, type: index === 0 ? 'PAYMENT_SUCCESS' : 'SYSTEM', channel: 'IN_APP', status: index === 0 ? 'MOCKED' : 'FAILED', title: index === 0 ? 'Thanh toán đã ghi nhận' : 'Transcript worker cần retry', body: index === 0 ? 'Order development đã hoàn tất.' : 'Provider đang safe-off; cần retry thủ công.', metadata: { fixture: true, safeOff: true }, eventId: id(`notification-event-${index + 1}`), readAt: index === 0 ? null : day(1) } });
 }
@@ -397,22 +415,22 @@ async function seedMedia(courseRows: any[], creatorId: string) {
 
 async function seedDraftRecovery(courseRows: any[], creators: any[], admin: any, orders: any[]) {
   const draftCategory = await course.category.findFirst({ where: { slug: 'nexedu-frontend-web' } });
-  const draft = await course.course.upsert({ where: { slug: 'nexedu-canonical-draft' }, update: { title: 'Draft: Thiết kế API có thể quan sát', description: 'Bản nháp creator để kiểm thử validation, preview và moderation queue.', thumbnail: 'https://i.ytimg.com/vi/CcSuYLjKW3g/hqdefault.jpg', price: 259000, level: 'INTERMEDIATE', status: 'DRAFT', categoryId: draftCategory?.id, instructorId: creators[1].id, totalLessons: 1, totalDuration: 600 }, create: { id: uuid('draft-course'), slug: 'nexedu-canonical-draft', title: 'Draft: Thiết kế API có thể quan sát', description: 'Bản nháp creator để kiểm thử validation, preview và moderation queue.', thumbnail: 'https://i.ytimg.com/vi/CcSuYLjKW3g/hqdefault.jpg', price: 259000, level: 'INTERMEDIATE', status: 'DRAFT', categoryId: draftCategory?.id, instructorId: creators[1].id, totalLessons: 1, totalDuration: 600 } });
+  const draft = await course.course.upsert({ where: { slug: 'nexedu-canonical-draft' }, update: { title: 'Bản nháp: Thiết kế API có thể quan sát', description: 'Bản nháp khóa học về logging, metrics và kiểm thử hợp đồng API.', thumbnail: 'https://i.ytimg.com/vi/CcSuYLjKW3g/hqdefault.jpg', price: 259000, level: 'INTERMEDIATE', status: 'DRAFT', categoryId: draftCategory?.id, instructorId: creators[1].id, totalLessons: 1, totalDuration: 600 }, create: { id: uuid('draft-course'), slug: 'nexedu-canonical-draft', title: 'Bản nháp: Thiết kế API có thể quan sát', description: 'Bản nháp khóa học về logging, metrics và kiểm thử hợp đồng API.', thumbnail: 'https://i.ytimg.com/vi/CcSuYLjKW3g/hqdefault.jpg', price: 259000, level: 'INTERMEDIATE', status: 'DRAFT', categoryId: draftCategory?.id, instructorId: creators[1].id, totalLessons: 1, totalDuration: 600 } });
   const draftChapter = await course.chapter.upsert({ where: { id: id('draft-chapter') }, update: { courseId: draft.id, title: 'Bản nháp API', order: 1, isPublished: false }, create: { id: id('draft-chapter'), courseId: draft.id, title: 'Bản nháp API', order: 1, isPublished: false } });
-  await course.lesson.upsert({ where: { id: id('draft-lesson') }, update: { chapterId: draftChapter.id, title: 'TODO: thêm transcript và rubric', order: 1, sourceType: 'YOUTUBE', videoUrl: 'https://www.youtube.com/watch?v=CcSuYLjKW3g', content: 'Bài draft đang chờ review transcript.', duration: 600, isPublished: false, isFree: true }, create: { id: id('draft-lesson'), chapterId: draftChapter.id, title: 'TODO: thêm transcript và rubric', order: 1, sourceType: 'YOUTUBE', videoUrl: 'https://www.youtube.com/watch?v=CcSuYLjKW3g', content: 'Bài draft đang chờ review transcript.', duration: 600, isPublished: false, isFree: true } });
+  await course.lesson.upsert({ where: { id: id('draft-lesson') }, update: { chapterId: draftChapter.id, title: 'Chuẩn bị phụ đề và tiêu chí đánh giá thực hành', order: 1, sourceType: 'YOUTUBE', videoUrl: 'https://www.youtube.com/watch?v=CcSuYLjKW3g', content: 'Bài học đang trong quá trình biên tập phụ đề và hoàn thiện nội dung.', duration: 600, isPublished: false, isFree: true }, create: { id: id('draft-lesson'), chapterId: draftChapter.id, title: 'Chuẩn bị phụ đề và tiêu chí đánh giá thực hành', order: 1, sourceType: 'YOUTUBE', videoUrl: 'https://www.youtube.com/watch?v=CcSuYLjKW3g', content: 'Bài học đang trong quá trình biên tập phụ đề và hoàn thiện nội dung.', duration: 600, isPublished: false, isFree: true } });
   const videoLesson = await course.lesson.findFirst({ where: { chapter: { courseId: courseRows[0].id }, sourceType: 'YOUTUBE' }, orderBy: { createdAt: 'asc' } });
   if (videoLesson) {
-    for (const [status, reviewStatus] of [['PENDING', 'PENDING'], ['FAILED', 'REJECTED'], ['STALE', 'PENDING']] as const) await course.lessonTranscript.upsert({ where: { id: id(`transcript-${status.toLowerCase()}`) }, update: { lessonId: videoLesson.id, sourceType: 'YOUTUBE', provider: 'youtube_public_caption', status, reviewStatus, errorCode: status === 'FAILED' ? 'CAPTION_FETCH_FAILED' : null, errorMessage: status === 'FAILED' ? 'Development fixture: caption fetch should be retried.' : null }, create: { id: id(`transcript-${status.toLowerCase()}`), lessonId: videoLesson.id, sourceType: 'YOUTUBE', provider: 'youtube_public_caption', status, reviewStatus, errorCode: status === 'FAILED' ? 'CAPTION_FETCH_FAILED' : null, errorMessage: status === 'FAILED' ? 'Development fixture: caption fetch should be retried.' : null } });
-    for (const status of ['FAILED', 'STALE']) await course.transcriptJob.upsert({ where: { id: id(`transcript-job-${status.toLowerCase()}`) }, update: { lessonId: videoLesson.id, sourceType: 'YOUTUBE', sourceUrl: videoLesson.videoUrl, provider: 'youtube_public_caption', status, attempts: 2, lastError: 'Development fixture recovery state.' }, create: { id: id(`transcript-job-${status.toLowerCase()}`), lessonId: videoLesson.id, sourceType: 'YOUTUBE', sourceUrl: videoLesson.videoUrl, provider: 'youtube_public_caption', status, attempts: 2, lastError: 'Development fixture recovery state.' } });
+    for (const [status, reviewStatus] of [['PENDING', 'PENDING'], ['FAILED', 'REJECTED'], ['STALE', 'PENDING']] as const) await course.lessonTranscript.upsert({ where: { id: id(`transcript-${status.toLowerCase()}`) }, update: { lessonId: videoLesson.id, sourceType: 'YOUTUBE', provider: 'youtube_public_caption', status, reviewStatus, errorCode: status === 'FAILED' ? 'CAPTION_FETCH_FAILED' : null, errorMessage: status === 'FAILED' ? 'Không tải được phụ đề tự động; có thể thử lại.' : null }, create: { id: id(`transcript-${status.toLowerCase()}`), lessonId: videoLesson.id, sourceType: 'YOUTUBE', provider: 'youtube_public_caption', status, reviewStatus, errorCode: status === 'FAILED' ? 'CAPTION_FETCH_FAILED' : null, errorMessage: status === 'FAILED' ? 'Không tải được phụ đề tự động; có thể thử lại.' : null } });
+    for (const status of ['FAILED', 'STALE']) await course.transcriptJob.upsert({ where: { id: id(`transcript-job-${status.toLowerCase()}`) }, update: { lessonId: videoLesson.id, sourceType: 'YOUTUBE', sourceUrl: videoLesson.videoUrl, provider: 'youtube_public_caption', status, attempts: 2, lastError: 'Tác vụ đồng bộ phụ đề đang chờ thử lại.' }, create: { id: id(`transcript-job-${status.toLowerCase()}`), lessonId: videoLesson.id, sourceType: 'YOUTUBE', sourceUrl: videoLesson.videoUrl, provider: 'youtube_public_caption', status, attempts: 2, lastError: 'Tác vụ đồng bộ phụ đề đang chờ thử lại.' } });
   }
-  for (const [index, status] of ['FRESH', 'STALE', 'PENDING'].entries()) await course.contentFreshnessRecord.upsert({ where: { id: id(`freshness-${index + 1}`) }, update: { courseId: courseRows[index].id, lessonId: null, technologyVersion: 'web-platform-2026', lastReviewedAt: status === 'STALE' ? day(200) : day(3), ownerId: creators[index % creators.length].id, status, changeNote: status === 'STALE' ? 'Source review overdue; queue a refresh.' : 'Canonical source review recorded.' }, create: { id: id(`freshness-${index + 1}`), courseId: courseRows[index].id, technologyVersion: 'web-platform-2026', lastReviewedAt: status === 'STALE' ? day(200) : day(3), ownerId: creators[index % creators.length].id, status, changeNote: status === 'STALE' ? 'Source review overdue; queue a refresh.' : 'Canonical source review recorded.' } });
-  await course.failedEvent.upsert({ where: { id: id('course-failed-event') }, update: { topic: 'course.transcript.refresh', originalKey: videoLesson?.id, payload: { fixture: true, status: 'FAILED' }, errorMessage: 'Caption provider unavailable; retry queued.', retryCount: 2, status: 'PENDING' }, create: { id: id('course-failed-event'), topic: 'course.transcript.refresh', originalKey: videoLesson?.id, payload: { fixture: true, status: 'FAILED' }, errorMessage: 'Caption provider unavailable; retry queued.', retryCount: 2, status: 'PENDING' } });
-  await learning.failedEvent.upsert({ where: { id: id('learning-failed-event') }, update: { topic: 'learning.assessment.grade', eventId: id('learning-failed-event'), traceId: id('trace-learning-failed'), originalKey: id('attempt-failed'), payload: { fixture: true }, errorMessage: 'Recovery fixture: grading event needs retry.', retryCount: 1, status: 'PENDING' }, create: { id: id('learning-failed-event'), topic: 'learning.assessment.grade', eventId: id('learning-failed-event'), traceId: id('trace-learning-failed'), originalKey: id('attempt-failed'), payload: { fixture: true }, errorMessage: 'Recovery fixture: grading event needs retry.', retryCount: 1, status: 'PENDING' } });
+  for (const [index, status] of ['FRESH', 'STALE', 'PENDING'].entries()) await course.contentFreshnessRecord.upsert({ where: { id: id(`freshness-${index + 1}`) }, update: { courseId: courseRows[index].id, lessonId: null, technologyVersion: 'web-platform-2026', lastReviewedAt: status === 'STALE' ? day(200) : day(3), ownerId: creators[index % creators.length].id, status, changeNote: status === 'STALE' ? 'Tài liệu nguồn đã lâu chưa rà soát; cần cập nhật.' : 'Đã đối chiếu tài liệu nguồn chuẩn.' }, create: { id: id(`freshness-${index + 1}`), courseId: courseRows[index].id, technologyVersion: 'web-platform-2026', lastReviewedAt: status === 'STALE' ? day(200) : day(3), ownerId: creators[index % creators.length].id, status, changeNote: status === 'STALE' ? 'Tài liệu nguồn đã lâu chưa rà soát; cần cập nhật.' : 'Đã đối chiếu tài liệu nguồn chuẩn.' } });
+  await course.failedEvent.upsert({ where: { id: id('course-failed-event') }, update: { topic: 'course.transcript.refresh', originalKey: videoLesson?.id, payload: { fixture: true, status: 'FAILED' }, errorMessage: 'Dịch vụ phụ đề tạm thời gián đoạn; sự kiện đang chờ phát lại.', retryCount: 2, status: 'PENDING' }, create: { id: id('course-failed-event'), topic: 'course.transcript.refresh', originalKey: videoLesson?.id, payload: { fixture: true, status: 'FAILED' }, errorMessage: 'Dịch vụ phụ đề tạm thời gián đoạn; sự kiện đang chờ phát lại.', retryCount: 2, status: 'PENDING' } });
+  await learning.failedEvent.upsert({ where: { id: id('learning-failed-event') }, update: { topic: 'learning.assessment.grade', eventId: id('learning-failed-event'), traceId: id('trace-learning-failed'), originalKey: id('attempt-failed'), payload: { fixture: true }, errorMessage: 'Sự kiện chấm điểm bị gián đoạn và đang chờ phát lại.', retryCount: 1, status: 'PENDING' }, create: { id: id('learning-failed-event'), topic: 'learning.assessment.grade', eventId: id('learning-failed-event'), traceId: id('trace-learning-failed'), originalKey: id('attempt-failed'), payload: { fixture: true }, errorMessage: 'Sự kiện chấm điểm bị gián đoạn và đang chờ phát lại.', retryCount: 1, status: 'PENDING' } });
   const earning = await payment.instructorEarning.findUnique({ where: { orderId: orders[1].id } });
   if (earning) {
-    await payment.instructorPayoutProfile.upsert({ where: { instructorId: creators[0].id }, update: { bankName: 'Development Bank', bankAccount: '0000000000', bankAccountMasked: '******0000', accountHolder: creators[0].name }, create: { id: id('payout-profile'), instructorId: creators[0].id, bankName: 'Development Bank', bankAccount: '0000000000', bankAccountMasked: '******0000', accountHolder: creators[0].name } });
-    const payout = await payment.payout.upsert({ where: { id: id('payout-pending') }, update: { instructorId: creators[0].id, amount: earning.netAmount, bankAccountMasked: '******0000', status: 'PENDING', adminNote: 'Development fixture awaiting admin review.' }, create: { id: id('payout-pending'), instructorId: creators[0].id, amount: earning.netAmount, bankAccountMasked: '******0000', status: 'PENDING', adminNote: 'Development fixture awaiting admin review.' } });
-    await payment.payoutAllocation.upsert({ where: { earningId: earning.id }, update: { payoutId: payout.id, amount: earning.netAmount }, create: { id: id('payout-allocation'), payoutId: payout.id, earningId: earning.id, amount: earning.netAmount } });
+    await payment.instructorPayoutProfile.upsert({ where: { instructorId: creators[0].id }, update: { bankName: 'Ngân hàng TMCP Kỹ Thương (Techcombank)', bankAccount: '0000000000', bankAccountMasked: '******0000', accountHolder: creators[0].name }, create: { id: id('payout-profile'), instructorId: creators[0].id, bankName: 'Ngân hàng TMCP Kỹ Thương (Techcombank)', bankAccount: '0000000000', bankAccountMasked: '******0000', accountHolder: creators[0].name } });
+    const payout = await payment.payout.upsert({ where: { id: id('payout-pending') }, update: { instructorId: creators[0].id, amount: earning.netAmount, bankAccountMasked: '******0000', status: 'PENDING', adminNote: 'Yêu cầu rút tiền đang chờ Admin đối soát.' }, create: { id: id('payout-pending'), instructorId: creators[0].id, amount: earning.netAmount, bankAccountMasked: '******0000', status: 'PENDING', adminNote: 'Yêu cầu rút tiền đang chờ Admin đối soát.' } });
+    await payment.payoutAllocation.upsert({ where: { payoutId_earningId: { payoutId: payout.id, earningId: earning.id } }, update: { amount: earning.netAmount }, create: { id: id('payout-allocation'), payoutId: payout.id, earningId: earning.id, amount: earning.netAmount } });
   }
   await auth.systemConfig.upsert({ where: { key: 'development-safe-off-providers' }, update: { value: { transcriptAutoStt: false, draftAssistance: false, practiceCoach: false, payoutCreation: false }, description: 'Development seed records provider safe-off state.', updatedBy: admin.id }, create: { id: id('safe-off-config'), key: 'development-safe-off-providers', value: { transcriptAutoStt: false, draftAssistance: false, practiceCoach: false, payoutCreation: false }, description: 'Development seed records provider safe-off state.', updatedBy: admin.id } });
 }

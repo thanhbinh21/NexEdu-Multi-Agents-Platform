@@ -36,7 +36,7 @@ async function main() {
   if (!draft || draft.status !== 'DRAFT' || !uuidPattern.test(draft.id)) fail('Creator draft fixture is missing or has an invalid Course ID');
   const courses = await course.course.findMany({ where: { slug: { in: ['nexedu-demo-free-course', 'nexedu-javascript-foundations', 'nexedu-react-hooks', 'nexedu-typescript-modeling', 'nexedu-node-express-api', 'nexedu-fullstack-jwt', 'nexedu-postgresql-querying', 'nexedu-mysql-sql', 'nexedu-git-collaboration', 'nexedu-web-security'] } }, include: { versions: { orderBy: { versionNumber: 'desc' }, include: { sections: { include: { lessons: true } } } } } });
   if (courses.length !== 10) fail(`Expected 10 canonical courses, got ${courses.length}`);
-  const assessmentVersions = await learning.assessmentVersion.findMany({ where: { id: { startsWith: 'nexedu-canonical-' }, status: 'PUBLISHED' }, include: { items: true } });
+  const assessmentVersions = await learning.assessmentVersion.findMany({ where: { id: { startsWith: 'nexedu-canonical-' }, status: 'PUBLISHED' }, include: { items: true, assessment: { select: { courseId: true } } } });
   const assessmentById = new Map<string, any>(assessmentVersions.map((version: any) => [version.id, version]));
   for (const item of courses) {
     if (!uuidPattern.test(item.id)) fail(`${item.slug} has a non-UUID Course ID`);
@@ -57,7 +57,7 @@ async function main() {
     const publishedLessonKeys = new Set(lessons.map((lesson: any) => lesson.stableLessonKey));
     const requiredAssessmentKeys = Array.isArray(policy?.requiredAssessmentKeys) ? policy.requiredAssessmentKeys as string[] : [];
     if (requiredAssessmentKeys.length !== 1 || assessmentById.get(requiredAssessmentKeys[0])?.purpose !== 'COURSE_COMPLETION'
-      || assessmentById.get(requiredAssessmentKeys[0])?.courseId !== item.id) {
+      || assessmentById.get(requiredAssessmentKeys[0])?.assessment?.courseId !== item.id) {
       fail(`${item.slug} must require only its published course-completion assessment`);
     }
     for (const mapping of outcomeMappings) {

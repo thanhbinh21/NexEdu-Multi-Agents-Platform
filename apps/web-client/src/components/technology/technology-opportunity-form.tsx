@@ -137,7 +137,7 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
   return (
     <div className="space-y-5 rounded-3xl border border-border/70 bg-card/80 p-6 shadow-sm">
       <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">{audience === 'admin' ? 'Biên tập discovery' : 'Creator discovery'}</p><h2 className="mt-2 text-xl font-bold">Chia sẻ nguồn công nghệ đáng khám phá</h2><p className="mt-1 text-sm text-muted-foreground">Cần nguồn thật và tác động rõ. Tham chiếu kiến thức là tùy chọn; Tech News không phải Foundation, không tự vào Goal hoặc thay đổi evidence.</p></div>
-      {draftList.length > 0 ? <label className="space-y-2"><span className="block text-sm font-semibold">Bản nháp của bạn</span><SoftSelect size="sm" className="w-full" value={selectedId} onValueChange={chooseDraft} options={[{ value: 'new', label: 'Tạo opportunity mới' }, ...draftList.map((draft) => ({ value: draft.id, label: `${draft.title} · ${draft.status}` }))]} /></label> : null}
+      {draftList.length > 0 ? <label className="space-y-2"><span className="block text-sm font-semibold">Bản nháp của bạn</span><SoftSelect size="sm" className="w-full" value={selectedId} onValueChange={chooseDraft} options={[{ value: 'new', label: 'Tạo đề xuất mới' }, ...draftList.map((draft) => ({ value: draft.id, label: `${draft.title} · ${draft.status === 'PUBLISHED' ? 'Đã xuất bản' : draft.status === 'ARCHIVED' ? 'Đã lưu trữ' : 'Bản nháp'}` }))]} /></label> : null}
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Slug" value={form.slug} onChange={(value) => set('slug', value)} placeholder="retry-idempotency-update" />
         <Field label="Tiêu đề" value={form.title} onChange={(value) => set('title', value)} />

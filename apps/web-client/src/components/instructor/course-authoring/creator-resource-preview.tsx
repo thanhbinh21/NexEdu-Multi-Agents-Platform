@@ -14,6 +14,7 @@ import { LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { PdfLessonViewer } from '@/components/learning/lesson/pdf-lesson-viewer';
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
+import { formatDateTimeVi, formatVnd } from '@/lib/format';
 import { getCreatorResourcePaths } from './creator-resource-paths';
 import {
   getCourseByIdAction,
@@ -352,7 +353,7 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
               </div>
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Giá</p>
-                <p className="mt-1 font-bold text-foreground">{Number(course.price).toLocaleString('vi-VN')} đ</p>
+                <p className="mt-1 font-bold text-foreground">{formatVnd(course.price, { freeLabel: 'Miễn phí' })}</p>
               </div>
               {isContent ? (
                 <div>
@@ -367,11 +368,11 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
               )}
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Ngày tạo</p>
-                <p className="mt-1 font-bold text-foreground">{new Date(course.createdAt).toLocaleString('vi-VN')}</p>
+                <p className="mt-1 font-bold text-foreground">{formatDateTimeVi(course.createdAt)}</p>
               </div>
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Cập nhật gần nhất</p>
-                <p className="mt-1 font-bold text-foreground">{course.updatedAt ? new Date(course.updatedAt).toLocaleString('vi-VN') : '-'}</p>
+                <p className="mt-1 font-bold text-foreground">{formatDateTimeVi(course.updatedAt)}</p>
               </div>
             </div>
 

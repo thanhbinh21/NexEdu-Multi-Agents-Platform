@@ -105,7 +105,10 @@ describe('support Nest services', () => {
     expect(supportResponse.status).toHaveBeenCalledWith(200);
 
     const adminResponse = { status: vi.fn().mockReturnThis() };
-    const adminController = new AdminController({ replySupportTicket: vi.fn().mockResolvedValue({ code: 201 }) } as any);
+    const adminController = new AdminController(
+      { replySupportTicket: vi.fn().mockResolvedValue({ code: 201 }) } as any,
+      { checkCapability: vi.fn().mockResolvedValue({ data: { allowed: true } }) } as any,
+    );
     await adminController.replySupportTicket('ticket-1', {}, 'admin-1', 'trace-2', adminResponse as any);
     expect(adminResponse.status).toHaveBeenCalledWith(201);
   });
@@ -461,13 +464,21 @@ describe('support Nest services', () => {
   });
 
   it('counts only active Learner and Creator accounts for announcement audiences', async () => {
-    prismaMock.user.count.mockResolvedValue(4);
+    prismaMock.user.findMany.mockResolvedValue([{ id: 'learner-1' }, { id: 'learner-2' }, { id: 'creator-1' }]);
 
     const response = await adminService.getNotificationAudienceCount('ALL_USERS', 'trace-audience-count');
 
-    expect(response.data).toEqual({ audience: 'ALL_USERS', recipientCount: 4 });
-    expect(prismaMock.user.count).toHaveBeenCalledWith({
+    expect(response.data).toMatchObject({
+      audience: 'ALL_USERS',
+      recipientCount: 3,
+      snapshotHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      generatedAt: expect.any(String),
+      expiresAt: expect.any(String),
+    });
+    expect(prismaMock.user.findMany).toHaveBeenCalledWith({
       where: { status: 'ACTIVE', role: { in: ['LEARNER', 'STUDENT', 'CREATOR'] } },
+      orderBy: { id: 'asc' },
+      select: { id: true },
     });
   });
 

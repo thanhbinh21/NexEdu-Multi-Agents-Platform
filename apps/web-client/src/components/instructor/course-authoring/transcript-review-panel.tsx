@@ -9,6 +9,7 @@ import { Select } from '@/components/ui/select';
 import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 import { scheduleTask } from '@/lib/schedule-task';
+import { formatDateTimeVi } from '@/lib/format';
 
 const phases: Record<string, string> = { QUEUED: 'Đang chờ xử lý', READING_MEDIA: 'Đang đọc video', EXTRACTING_AUDIO: 'Đang tách audio', TRANSCRIBING: 'Đang chép lời', COMPLETED: 'Đã tạo bản nháp', FAILED: 'Xử lý thất bại', STALE: 'Video nguồn đã thay đổi' };
 const errors: Record<string, string> = { VIDEO_TOO_LONG: 'Video dài hơn 30 phút. Bạn vẫn có thể nhập transcript thủ công.', NO_AUDIO_TRACK: 'Video không có audio.',
@@ -156,10 +157,14 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
           placeholder="Chọn bản để xem"
           options={[
             { value: '', label: 'Chọn bản để xem' },
-            ...data.transcripts.map(row => ({
-              value: row.id,
-              label: `${row.sourceType} · ${row.language} · ${row.reviewStatus}${row.segments.length ? ' · Có timestamp' : ' · Văn bản'}${row.selected ? ' · Đang chọn' : ''}${row.stale ? ' · Nguồn cũ' : ''} · ${new Date(row.createdAt).toLocaleTimeString('vi-VN')}`,
-            })),
+            ...data.transcripts.map((row) => {
+              const sourceLabel = row.sourceType === 'MANUAL' ? 'Thủ công' : 'Tự động';
+              const reviewLabel = row.reviewStatus === 'APPROVED' ? 'Đã duyệt' : row.reviewStatus === 'REJECTED' ? 'Từ chối' : row.reviewStatus === 'REVIEWED' ? 'Đã rà soát' : 'Bản nháp';
+              return {
+                value: row.id,
+                label: `${sourceLabel} · ${row.language} · ${reviewLabel}${row.segments.length ? ' · Có timestamp' : ' · Văn bản'}${row.selected ? ' · Đang chọn' : ''}${row.stale ? ' · Nguồn cũ' : ''} · ${formatDateTimeVi(row.createdAt)}`,
+              };
+            }),
           ]}
         />
       </label>

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { logger } from '@lms/logger';
 import { notificationAudienceSchema, type ApiResponse } from '@lms/types';
@@ -54,7 +55,73 @@ export class InternalService {
       orderBy: { id: 'asc' },
       select: { id: true },
     });
-    return { success: true, code: 200, message: 'Notification audience resolved', data: { userIds: users.map((user) => user.id) }, trace_id: traceId } as ApiResponse<{ userIds: string[] }>;
+    const userIds = users.map((user) => user.id);
+    const snapshotHash = crypto.createHash('sha256').update(`${parsed.data}:${userIds.join(',')}`).digest('hex');
+    return { success: true, code: 200, message: 'Notification audience resolved', data: { userIds, snapshotHash }, trace_id: traceId } as ApiResponse<{ userIds: string[]; snapshotHash: string }>;
+  }
+
+  async listSystemConfigs(traceId: string) {
+    const items = await this.prisma.systemConfig.findMany({
+      orderBy: { updatedAt: 'desc' },
+      select: { key: true, value: true, updatedAt: true, updatedBy: true },
+    });
+    return {
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: items.map((item) => ({
+        key: item.key,
+        value: item.value,
+        updatedAt: item.updatedAt.toISOString(),
+        updatedBy: item.updatedBy,
+      })),
+      trace_id: traceId,
+    };
+  }
+
+  async getSystemConfig(key: string, traceId: string) {
+    const cleanKey = String(key || '').trim();
+    if (!cleanKey) {
+      return { success: true, code: 200, message: 'OK', data: { found: false, value: null, updatedAt: null, updatedBy: null }, trace_id: traceId };
+    }
+    const item = await this.prisma.systemConfig.findUnique({
+      where: { key: cleanKey },
+      select: { key: true, value: true, updatedAt: true, updatedBy: true },
+    });
+    return {
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: item
+        ? { found: true, value: item.value, updatedAt: item.updatedAt.toISOString(), updatedBy: item.updatedBy }
+        : { found: false, value: null, updatedAt: null, updatedBy: null },
+      trace_id: traceId,
+    };
+  }
+
+  async getSupportTicketStatus(id: string, traceId: string) {
+    const ticket = await this.prisma.supportTicket.findUnique({
+      where: { id },
+      select: { id: true, status: true, caseVersion: true, closedAt: true },
+    });
+    if (!ticket) {
+      throw new HttpException(
+        { success: false, code: 404, message: 'Support ticket not found', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return {
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: {
+        id: ticket.id,
+        status: ticket.status,
+        caseVersion: ticket.caseVersion,
+        closedAt: ticket.closedAt?.toISOString() ?? null,
+      },
+      trace_id: traceId,
+    };
   }
 
   async getAgentAccountEligibility(id: string, traceId: string) {

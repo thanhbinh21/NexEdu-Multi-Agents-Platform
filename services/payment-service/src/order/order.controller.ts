@@ -12,10 +12,19 @@ import { checkEnrollmentStatus } from '../lib/learning-client.js';
 import { appendOrderEvents, lockOrderForEventAppend, lockUserCreatorContentCheckout, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 import { enqueueCreatorPathOrderRefundedOutbox, enqueuePaymentRefundedOutbox } from '../lib/outbox.js';
 import { ensureActiveCommercialPolicy, validateCommercialPolicyRatios } from '../lib/commercial-policy.js';
-import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence } from '@lms/nestjs-common';
+import {
+  AdminGuard,
+  AuthGuard,
+  InternalGuard,
+  InternalScopes,
+  consumeAdminReauthProof,
+  hashEvidence,
+  readRuntimeSystemConfig,
+  verifyAdminCapability,
+} from '@lms/nestjs-common';
 import { recordPaymentReconciliationItem } from '../lib/payment-reconciliation.js';
 import { writeAuditLog } from '../lib/audit.js';
-import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchUsersByIds } from '../lib/auth-client.js';
 import { canonicalRole } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
@@ -602,6 +611,22 @@ export class OrderController {
       return apiError(res, 400, 'A Creator Path and a server-issued quote are required', traceId);
     }
     if (!isPricedCheckoutEnabled()) return apiError(res, 503, DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE, traceId);
+    const sepayConfigFlag = await readRuntimeSystemConfig({
+      caller: 'payment-service',
+      key: 'sepay_enabled',
+      fallback: true,
+      validate: (value): value is boolean => typeof value === 'boolean',
+      traceId,
+    });
+    if (!sepayConfigFlag.value) {
+      return res.status(503).json({
+        success: false,
+        code: 503,
+        message: 'Cổng thanh toán SePay hiện đang tạm tắt theo cấu hình hệ thống.',
+        data: null,
+        trace_id: traceId,
+      });
+    }
 
     try {
       const quote = await this.prisma.creatorPathPurchaseQuote.findUnique({ where: { id: quoteId } });
@@ -778,6 +803,23 @@ export class OrderController {
       return apiError(res, 400, parsed.error.errors.map((e) => e.message).join(', '), traceId);
     }
 
+    const sepayConfigFlag = await readRuntimeSystemConfig({
+      caller: 'payment-service',
+      key: 'sepay_enabled',
+      fallback: true,
+      validate: (value): value is boolean => typeof value === 'boolean',
+      traceId,
+    });
+    if (!sepayConfigFlag.value) {
+      return res.status(503).json({
+        success: false,
+        code: 503,
+        message: 'Cổng thanh toán SePay hiện đang tạm tắt theo cấu hình hệ thống.',
+        data: null,
+        trace_id: traceId,
+      });
+    }
+
     const { courseId, expectedCourseVersionId, expectedPriceVnd } = parsed.data;
 
     try {
@@ -938,6 +980,23 @@ export class OrderController {
     const parsed = continuePaymentSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return apiError(res, 400, parsed.error.errors.map((e) => e.message).join(', '), traceId);
+    }
+
+    const sepayConfigFlag = await readRuntimeSystemConfig({
+      caller: 'payment-service',
+      key: 'sepay_enabled',
+      fallback: true,
+      validate: (value): value is boolean => typeof value === 'boolean',
+      traceId,
+    });
+    if (!sepayConfigFlag.value) {
+      return res.status(503).json({
+        success: false,
+        code: 503,
+        message: 'Cổng thanh toán SePay hiện đang tạm tắt theo cấu hình hệ thống.',
+        data: null,
+        trace_id: traceId,
+      });
     }
 
     const { expectedCourseVersionId, expectedPriceVnd } = parsed.data;
@@ -1468,6 +1527,25 @@ export class OrderController {
       ]);
       const platformFeeRevenue = seriesRows.reduce((total, row) => total + toNumberAmount(row.platformFeeRevenue), 0);
       const instructorNetRevenue = seriesRows.reduce((total, row) => total + toNumberAmount(row.creatorAccruedRevenue), 0);
+      const topCourseIds = topCourses.flatMap((item) => item.courseId ? [item.courseId] : []);
+      const topInstructorIds = topInstructors.map((item) => item.instructorId).filter(Boolean);
+      const [courseTitleRows, instructorUserMap] = await Promise.all([
+        topCourseIds.length > 0 && typeof this.prisma.order.findMany === 'function'
+          ? this.prisma.order.findMany({
+              where: { courseId: { in: topCourseIds }, courseTitle: { not: null } },
+              distinct: ['courseId'],
+              select: { courseId: true, courseTitle: true },
+            }).catch(() => [])
+          : Promise.resolve([]),
+        topInstructorIds.length > 0
+          ? fetchUsersByIds(topInstructorIds, traceId).catch(() => ({}))
+          : Promise.resolve({}),
+      ]);
+      const courseTitleById = new Map(
+        (courseTitleRows as Array<{ courseId: string | null; courseTitle: string | null }>)
+          .filter((r) => r.courseId && r.courseTitle)
+          .map((r) => [r.courseId!, r.courseTitle!]),
+      );
 
       const response: ApiResponse<{
         from: string;
@@ -1488,8 +1566,8 @@ export class OrderController {
           creatorAccruedRevenue: number;
           completedOrders: number;
         }>;
-        topCourses: Array<{ courseId: string; grossRevenue: number; completedOrders: number }>;
-        topInstructors: Array<{ instructorId: string; grossRevenue: number; completedOrders: number }>;
+        topCourses: Array<{ courseId: string; courseTitle?: string; grossRevenue: number; completedOrders: number }>;
+        topInstructors: Array<{ instructorId: string; instructorName?: string; grossRevenue: number; completedOrders: number }>;
       }> = {
         success: true,
         code: 200,
@@ -1520,14 +1598,19 @@ export class OrderController {
           })),
           topCourses: topCourses.flatMap((item) => item.courseId === null ? [] : [{
             courseId: item.courseId,
+            ...(courseTitleById.get(item.courseId) ? { courseTitle: courseTitleById.get(item.courseId) } : {}),
             grossRevenue: toNumberAmount(item._sum?.amount ?? 0),
             completedOrders: item._count._all,
           }]),
-          topInstructors: topInstructors.map((item) => ({
-            instructorId: item.instructorId,
-            grossRevenue: toNumberAmount(item._sum?.amount ?? 0),
-            completedOrders: item._count._all,
-          })),
+          topInstructors: topInstructors.map((item) => {
+            const name = (instructorUserMap as Record<string, { name?: string }>)[item.instructorId]?.name;
+            return {
+              instructorId: item.instructorId,
+              ...(name ? { instructorName: name } : {}),
+              grossRevenue: toNumberAmount(item._sum?.amount ?? 0),
+              completedOrders: item._count._all,
+            };
+          }),
         },
         trace_id: traceId,
       };
@@ -1730,42 +1813,252 @@ export class OrderController {
     }
   }
 
+  @Get('api/admin/commercial-policy/history')
+  @UseGuards(AdminGuard, ActiveAccountGuard)
+  async getCommercialPolicyHistory(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    try {
+      const rows = await this.prisma.commercialPolicy.findMany({
+        orderBy: [{ createdAt: 'desc' }],
+        take: 50,
+      });
+      const active = rows.find((r) => r.status === 'ACTIVE') ?? null;
+      const pendingProposals = rows.filter((r) => r.status === 'PENDING_APPROVAL');
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Đã tải lịch sử và đề xuất chính sách thương mại.',
+        data: { active, pendingProposals, history: rows },
+        trace_id: traceId,
+      });
+    } catch {
+      return apiError(res, 500, 'Commercial policy history unavailable', traceId);
+    }
+  }
+
+  @Post('api/admin/commercial-policy/proposals')
+  @UseGuards(AdminGuard, ActiveAccountGuard)
+  async proposeCommercialPolicy(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const actorId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'config.edit', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
+    }
+
+    const parsed = commercialPolicySchema.safeParse(req.body);
+    if (!parsed.success) return apiError(res, 400, parsed.error.issues[0]?.message || 'Thông tin đề xuất chính sách chưa hợp lệ.', traceId);
+    if (!validateCommercialPolicyRatios(parsed.data.revenueSharePct, parsed.data.platformFeePct)) {
+      return res.status(400).json({ success: false, code: 400, message: 'Tỷ lệ phần Creator và phí nền tảng phải cộng đúng 100%.', data: null, trace_id: traceId });
+    }
+
+    const basePolicyId = typeof req.body?.basePolicyId === 'string' && req.body.basePolicyId.trim() ? req.body.basePolicyId.trim() : null;
+    try {
+      const currentActive = await this.prisma.commercialPolicy.findFirst({
+        where: { status: 'ACTIVE', effectiveFrom: { lte: new Date() }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] },
+        orderBy: { effectiveFrom: 'desc' },
+        select: { id: true },
+      });
+      if (currentActive && (!basePolicyId || currentActive.id !== basePolicyId)) {
+        return res.status(409).json({
+          success: false,
+          code: 409,
+          message: basePolicyId
+            ? 'Chính sách hiện hành đã thay đổi. Vui lòng tải lại bản mới trước khi tạo đề xuất.'
+            : 'Thiếu mã chính sách nền (basePolicyId) để kiểm tra xung đột sửa đổi.',
+          data: { currentActiveId: currentActive.id },
+          trace_id: traceId,
+        });
+      }
+
+      const proposal = await this.prisma.commercialPolicy.create({
+        data: {
+          version: parsed.data.version,
+          status: 'PENDING_APPROVAL',
+          revenueSharePct: parsed.data.revenueSharePct,
+          platformFeePct: parsed.data.platformFeePct,
+          currency: parsed.data.currency,
+          earningHoldHours: parsed.data.earningHoldHours,
+          payoutMinimum: parsed.data.payoutMinimum,
+          payoutMaximum: parsed.data.payoutMaximum,
+          effectiveFrom: parsed.data.effectiveFrom || new Date(),
+          reason: parsed.data.reason,
+          actorId,
+          proposedBy: actorId,
+          basePolicyId: currentActive?.id ?? basePolicyId,
+        },
+      });
+      await writeAuditLog({
+        actorId,
+        actorRole: 'ADMIN',
+        action: 'COMMERCIAL_POLICY_PROPOSED',
+        resourceType: 'COMMERCIAL_POLICY',
+        resourceId: proposal.id,
+        targetLabel: proposal.version,
+        payload: { basePolicyId: proposal.basePolicyId, reason: proposal.reason },
+        traceId,
+      });
+      return res.status(201).json({ success: true, code: 201, message: 'Đã tạo đề xuất chính sách mới. Cần một Admin khác phê duyệt để áp dụng.', data: proposal, trace_id: traceId });
+    } catch {
+      return res.status(409).json({ success: false, code: 409, message: 'Mã phiên bản chính sách đã tồn tại hoặc không hợp lệ.', data: null, trace_id: traceId });
+    }
+  }
+
+  @Post('api/admin/commercial-policy/proposals/:id/approve')
+  @UseGuards(AdminGuard, ActiveAccountGuard)
+  async approveCommercialPolicyProposal(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const actorId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'config.approve', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
+    }
+
+    const reauthToken = typeof req.body?.reauthToken === 'string' ? req.body.reauthToken : '';
+    try {
+      const outcome = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "commercial_policies" WHERE status = 'ACTIVE' OR id = ${id} FOR UPDATE`;
+        const proposal = await tx.commercialPolicy.findUnique({ where: { id } });
+        if (!proposal) return { kind: 'NOT_FOUND' as const };
+        if (proposal.status !== 'PENDING_APPROVAL') return { kind: 'NOT_PENDING' as const };
+        const proposer = proposal.proposedBy || proposal.actorId;
+        if (proposer === actorId) return { kind: 'SAME_ACTOR_FORBIDDEN' as const };
+
+        const now = new Date();
+        const currentActive = await tx.commercialPolicy.findFirst({
+          where: { status: 'ACTIVE', effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }] },
+          orderBy: { effectiveFrom: 'desc' },
+        });
+        if (proposal.basePolicyId && currentActive && currentActive.id !== proposal.basePolicyId) {
+          return { kind: 'STALE_BASE' as const };
+        }
+
+        const reauth = await consumeAdminReauthProof({
+          caller: 'payment-service',
+          actorId,
+          operation: 'COMMERCIAL_POLICY_APPROVE',
+          targetId: proposal.id,
+          payloadHash: hashEvidence({ version: proposal.version, basePolicyId: proposal.basePolicyId ?? null }),
+          reauthToken,
+          traceId,
+        });
+        if (!reauth.valid) {
+          return { kind: 'REAUTH_FAILED' as const, code: reauth.code, message: reauth.message };
+        }
+
+        if (currentActive) {
+          await tx.commercialPolicy.update({
+            where: { id: currentActive.id },
+            data: { status: 'SUPERSEDED', effectiveTo: now },
+          });
+        }
+        const activated = await tx.commercialPolicy.update({
+          where: { id: proposal.id, status: 'PENDING_APPROVAL' },
+          data: { status: 'ACTIVE', approvedBy: actorId, approvedAt: now, effectiveFrom: now },
+        });
+        return { kind: 'ACTIVATED' as const, policy: activated, proposer, basePolicyId: proposal.basePolicyId };
+      });
+      if (outcome.kind === 'NOT_FOUND') {
+        return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy đề xuất chính sách.', data: null, trace_id: traceId });
+      }
+      if (outcome.kind === 'NOT_PENDING') {
+        return res.status(409).json({ success: false, code: 409, message: 'Đề xuất này không còn ở trạng thái chờ phê duyệt.', data: null, trace_id: traceId });
+      }
+      if (outcome.kind === 'SAME_ACTOR_FORBIDDEN') {
+        return res.status(403).json({
+          success: false,
+          code: 403,
+          message: 'Người đề xuất không thể tự phê duyệt chính sách thương mại của chính mình.',
+          data: null,
+          trace_id: traceId,
+        });
+      }
+      if (outcome.kind === 'REAUTH_FAILED') {
+        return res.status(outcome.code).json({ success: false, code: outcome.code, message: outcome.message, data: null, trace_id: traceId });
+      }
+      if (outcome.kind === 'STALE_BASE') {
+        return res.status(409).json({
+          success: false,
+          code: 409,
+          message: 'Chính sách nền đã thay đổi trước khi phê duyệt. Hãy tạo đề xuất mới từ phiên bản hiện hành.',
+          data: null,
+          trace_id: traceId,
+        });
+      }
+      await writeAuditLog({
+        actorId,
+        actorRole: 'ADMIN',
+        action: 'COMMERCIAL_POLICY_APPROVED',
+        resourceType: 'COMMERCIAL_POLICY',
+        resourceId: outcome.policy.id,
+        targetLabel: outcome.policy.version,
+        payload: { proposedBy: outcome.proposer, approvedBy: actorId, basePolicyId: outcome.basePolicyId },
+        traceId,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã phê duyệt và kích hoạt chính sách thương mại mới.', data: outcome.policy, trace_id: traceId });
+    } catch {
+      return res.status(409).json({ success: false, code: 409, message: 'Không thể kích hoạt đề xuất vào lúc này.', data: null, trace_id: traceId });
+    }
+  }
+
+  @Post('api/admin/commercial-policy/proposals/:id/reject')
+  @UseGuards(AdminGuard, ActiveAccountGuard)
+  async rejectCommercialPolicyProposal(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const actorId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'config.approve', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (reason.length < 5) {
+      return res.status(400).json({ success: false, code: 400, message: 'Cần nhập lý do từ chối hoặc hủy đề xuất (tối thiểu 5 ký tự).', data: null, trace_id: traceId });
+    }
+    try {
+      const outcome = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "commercial_policies" WHERE id = ${id} FOR UPDATE`;
+        const proposal = await tx.commercialPolicy.findUnique({ where: { id } });
+        if (!proposal) return { kind: 'NOT_FOUND' as const };
+        if (proposal.status !== 'PENDING_APPROVAL') return { kind: 'NOT_PENDING' as const };
+        const updated = await tx.commercialPolicy.update({
+          where: { id, status: 'PENDING_APPROVAL' },
+          data: { status: 'REJECTED', rejectedBy: actorId, rejectedAt: new Date(), rejectedReason: reason },
+        });
+        return { kind: 'REJECTED' as const, updated };
+      });
+      if (outcome.kind === 'NOT_FOUND') {
+        return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy đề xuất chính sách.', data: null, trace_id: traceId });
+      }
+      if (outcome.kind === 'NOT_PENDING') {
+        return res.status(409).json({ success: false, code: 409, message: 'Đề xuất không ở trạng thái chờ duyệt.', data: null, trace_id: traceId });
+      }
+      await writeAuditLog({
+        actorId,
+        actorRole: 'ADMIN',
+        action: 'COMMERCIAL_POLICY_REJECTED',
+        resourceType: 'COMMERCIAL_POLICY',
+        resourceId: id,
+        targetLabel: outcome.updated.version,
+        payload: { reason },
+        traceId,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã từ chối đề xuất chính sách.', data: outcome.updated, trace_id: traceId });
+    } catch {
+      return res.status(409).json({ success: false, code: 409, message: 'Không thể từ chối đề xuất vào lúc này.', data: null, trace_id: traceId });
+    }
+  }
+
   @Post('api/admin/commercial-policy')
   @UseGuards(AdminGuard, ActiveAccountGuard)
   async createCommercialPolicy(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const parsed = commercialPolicySchema.safeParse(req.body);
-    if (!parsed.success) return apiError(res, 400, parsed.error.issues[0]?.message || 'Invalid commercial policy', traceId);
-    if (!validateCommercialPolicyRatios(parsed.data.revenueSharePct, parsed.data.platformFeePct)) {
-      return apiError(res, 400, 'Revenue share and platform fee must add up to 1', traceId);
-    }
-
-    const actorId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || 'admin';
-    try {
-      const policy = await this.prisma.$transaction(async (tx) => {
-        const now = new Date();
-        await tx.commercialPolicy.updateMany({ where: { status: 'ACTIVE', effectiveTo: null }, data: { effectiveTo: parsed.data.effectiveFrom || now, status: 'SUPERSEDED' } });
-        return tx.commercialPolicy.create({
-          data: {
-            version: parsed.data.version,
-            status: 'ACTIVE',
-            revenueSharePct: parsed.data.revenueSharePct,
-            platformFeePct: parsed.data.platformFeePct,
-            currency: parsed.data.currency,
-            earningHoldHours: parsed.data.earningHoldHours,
-            payoutMinimum: parsed.data.payoutMinimum,
-            payoutMaximum: parsed.data.payoutMaximum,
-            effectiveFrom: parsed.data.effectiveFrom || now,
-            reason: parsed.data.reason,
-            actorId,
-          },
-        });
-      });
-      return res.status(201).json({ success: true, code: 201, message: 'Commercial policy created', data: policy, trace_id: traceId });
-    } catch (err) {
-      logger.error({ errorCode: 'COMMERCIAL_POLICY_CREATE_FAILED', traceId }, 'Commercial policy creation failed');
-      return apiError(res, 409, 'Commercial policy version already exists or is invalid', traceId);
-    }
+    return res.status(409).json({
+      success: false,
+      code: 409,
+      message: 'Thay đổi chính sách thương mại yêu cầu tạo đề xuất và được Admin độc lập phê duyệt qua quy trình dual-control.',
+      data: null,
+      trace_id: traceId,
+    });
   }
 
   @Get('api/admin/payment-reconciliation')
@@ -1801,9 +2094,13 @@ export class OrderController {
   @UseGuards(AdminGuard, ActiveAccountGuard)
   async importPaymentReconciliation(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
+    const actorId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'finance.reconcile', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
+    }
     const parsed = reconciliationImportSchema.safeParse(req.body);
     if (!parsed.success) return apiError(res, 400, parsed.error.issues[0]?.message || 'Invalid reconciliation import', traceId);
-    const actorId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || 'admin';
     try {
       const existing = await this.prisma.paymentReconciliationItem.findUnique({ where: { idempotencyKey: parsed.data.idempotencyKey } });
       if (existing) return res.status(200).json({ success: true, code: 200, message: 'Reconciliation import already recorded', data: { ...existing, amount: existing.amount.toNumber() }, trace_id: traceId });
@@ -1855,9 +2152,13 @@ export class OrderController {
   @UseGuards(AdminGuard, ActiveAccountGuard)
   async resolvePaymentReconciliation(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
+    const actorId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'finance.reconcile', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
+    }
     const parsed = reconciliationResolveSchema.safeParse(req.body);
     if (!parsed.success) return apiError(res, 400, parsed.error.issues[0]?.message || 'Invalid reconciliation resolution', traceId);
-    const actorId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || 'admin';
     try {
       const item = await this.prisma.paymentReconciliationItem.findUnique({ where: { id } });
       if (!item) return apiError(res, 404, 'Payment reconciliation item not found', traceId);
@@ -1882,7 +2183,11 @@ export class OrderController {
     @Res() res: Response,
   ): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const adminId = ((req as any).user?.userId as string) || (req.headers['x-user-id'] as string) || (res.locals.userId as string) || 'admin';
+    const adminId = ((req as any).user?.userId as string) || (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: adminId, capability: 'finance.refund', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
+    }
     const { refundReason } = (req.body ?? {}) as {
       refundReason?: string;
     };
@@ -2013,7 +2318,11 @@ export class OrderController {
     if (!isDevelopmentRefundConfirmationEnabled()) {
       return apiError(res, 503, DEVELOPMENT_REFUND_CONFIRM_DISABLED_MESSAGE, traceId);
     }
-    const adminId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || 'admin';
+    const adminId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: adminId, capability: 'finance.refund', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
+    }
     const reference = typeof req.body?.settlementReference === 'string' ? req.body.settlementReference.trim() : '';
     if (!reference) return apiError(res, 400, 'A provider settlement reference is required', traceId);
 
@@ -2136,6 +2445,10 @@ export class OrderController {
   async failRefund(@Param('refundId') refundId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const adminId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || 'admin';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: adminId, capability: 'finance.refund', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
+    }
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
     if (reason.length < 5) return apiError(res, 400, 'A refund failure reason is required', traceId);
     try {

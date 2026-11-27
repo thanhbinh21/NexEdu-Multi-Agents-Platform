@@ -153,8 +153,8 @@ export interface AdminRevenueAnalyticsDto {
     creatorAccruedRevenue: number;
     completedOrders: number;
   }>;
-  topCourses: Array<{ courseId: string; grossRevenue: number; completedOrders: number }>;
-  topInstructors: Array<{ instructorId: string; grossRevenue: number; completedOrders: number }>;
+  topCourses: Array<{ courseId: string; courseTitle?: string; grossRevenue: number; completedOrders: number }>;
+  topInstructors: Array<{ instructorId: string; instructorName?: string; grossRevenue: number; completedOrders: number }>;
 }
 
 export interface AdminNotificationHistoryDto {

@@ -18,6 +18,7 @@ import type {
   CreatorPathThumbnailInput,
 } from '@lms/types';
 import { parseCreatorContentDocument } from '@lms/types';
+import { readRuntimeSystemConfig } from '@lms/nestjs-common';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { fetchInternalUsersBatch, fetchPublicCreators, checkCreatorMutationEligibility, resolveCreatorAvatar } from '../../../infrastructure/clients/auth-client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
@@ -423,21 +424,30 @@ export class CreatorLearningPathService {
         pathId, submittedBy: actor.id, draftRevision: current.draftRevision, fingerprint,
         snapshot: snapshot as unknown as Prisma.InputJsonValue, status: 'SUBMITTED',
       } });
-      await enqueueCourseNotificationIntent(tx, {
-        eventId: `creator-path-submission:${submission.id}`,
-        type: 'CREATOR_PATH_SUBMITTED',
-        title: 'CREATOR_PATH_SUBMITTED',
-        body: '',
-        metadata: {
-          route: '/admin/creator-learning-paths',
-          pathId,
-          submissionId: submission.id,
-          revision: submission.revision,
-        },
-        sourceResourceType: 'CREATOR_LEARNING_PATH_SUBMISSION',
-        sourceResourceId: submission.id,
+      const noticeFlag = await readRuntimeSystemConfig({
+        caller: 'course-service',
+        key: 'feature_creator_self_publish_notices',
+        fallback: true,
+        validate: (value): value is boolean => typeof value === 'boolean',
         traceId: actor.traceId,
       });
+      if (noticeFlag.value) {
+        await enqueueCourseNotificationIntent(tx, {
+          eventId: `creator-path-submission:${submission.id}`,
+          type: 'CREATOR_PATH_SUBMITTED',
+          title: 'CREATOR_PATH_SUBMITTED',
+          body: '',
+          metadata: {
+            route: '/admin/creator-learning-paths',
+            pathId,
+            submissionId: submission.id,
+            revision: submission.revision,
+          },
+          sourceResourceType: 'CREATOR_LEARNING_PATH_SUBMISSION',
+          sourceResourceId: submission.id,
+          traceId: actor.traceId,
+        });
+      }
       await tx.creatorLearningPath.update({ where: { id: pathId }, data: { status: 'SUBMITTED' } });
       const result = { pathId, submissionId: submission.id, status: 'SUBMITTED', draftRevision: current.draftRevision, fingerprint };
       await tx.creatorLearningPathAudit.create({ data: { pathId, actorId: actor.id, action: 'SUBMIT', fromState: current.status, toState: 'SUBMITTED', revision: submission.revision, fingerprint, traceId: actor.traceId } });
