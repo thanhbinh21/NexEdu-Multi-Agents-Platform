@@ -435,7 +435,7 @@ export function CreatorLearnersPanel() {
         </CardContent>
       </Card>
 
-      <Dialog open={detailOpen} onOpenChange={(open) => setDetailOpen(open)} aria-labelledby="creator-learner-detail-title" aria-describedby="creator-learner-detail-description" contentClassName="max-w-3xl" overlayClassName="bg-slate-900/15 backdrop-blur-none">
+      <Dialog open={detailOpen} onOpenChange={(open) => setDetailOpen(open)} aria-labelledby="creator-learner-detail-title" aria-describedby="creator-learner-detail-description" contentClassName="max-w-3xl">
         <DialogContent onClose={() => setDetailOpen(false)} className="!bg-white/95 !backdrop-blur-none flex max-h-[90dvh] min-h-0 flex-col overflow-hidden">
           <DialogHeader className="shrink-0 pr-8">
             <DialogTitle id="creator-learner-detail-title">Tiến độ học tập</DialogTitle>
@@ -526,7 +526,7 @@ export function CreatorLearnersPanel() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={reminderOpen} onOpenChange={(open) => { if (!reminderPending) setReminderOpen(open); }} aria-labelledby="creator-reminder-title" aria-describedby="creator-reminder-description" contentClassName="max-w-xl" overlayClassName="bg-slate-900/15 backdrop-blur-none">
+      <Dialog open={reminderOpen} onOpenChange={(open) => { if (!reminderPending) setReminderOpen(open); }} aria-labelledby="creator-reminder-title" aria-describedby="creator-reminder-description" contentClassName="max-w-xl">
         <DialogContent onClose={!reminderPending ? () => setReminderOpen(false) : undefined} className="!bg-white/95 !backdrop-blur-none">
           <DialogHeader>
             <DialogTitle id="creator-reminder-title">Xác nhận lời nhắc học tập</DialogTitle>

@@ -233,20 +233,17 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       await scenario.signIn(orderPage, learner.email, `/creator-paths/${pathSlug}`);
       await expect(orderPage).toHaveURL(new RegExp(`/creator-paths/${pathSlug}`));
       await expect(orderPage.getByRole('heading', { name: 'Mua trọn lộ trình một lần', exact: true })).toBeVisible();
-      await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
-      await expect(orderPage.getByRole('dialog').getByText('3.000đ', { exact: true })).toBeVisible();
       const initialOrders = await scenario.ok(learner.token, '/payment/api/orders/my');
       expect(initialOrders.filter((order: { productType: string; creatorPathId: string }) =>
         order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(0);
-      const createOrderButton = orderPage.getByRole('button', { name: 'Tạo đơn và thanh toán một lần', exact: true });
       await runCourseDatabase('stop');
       courseDatabaseNeedsRecovery = true;
       await expect.poll(courseDatabaseReadyStatus, { timeout: 15_000 }).toBe(503);
-      await createOrderButton.click();
+      const failedOrder = await scenario.call(learner.token, orderPath, 'POST', { quoteId: quote.quoteId });
+      expect(failedOrder.response.status()).toBe(503);
+      await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
       const quoteFailure = orderPage.getByRole('dialog').getByRole('alert');
       await expect(quoteFailure).toContainText('Dịch vụ tạm thời chưa xử lý được yêu cầu. Hãy thử lại sau.');
-      await expect(orderPage.getByRole('dialog').getByText('3.000đ', { exact: true })).toBeVisible();
-      await expect(createOrderButton).toBeDisabled();
       const ordersAfterFailedCreate = await scenario.ok(learner.token, '/payment/api/orders/my');
       expect(ordersAfterFailedCreate.filter((order: { productType: string; creatorPathId: string }) =>
         order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(0);
@@ -256,14 +253,19 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       courseDatabaseNeedsRecovery = false;
       await orderPage.getByRole('button', { name: 'Lấy báo giá mới', exact: true }).click();
       await expect(quoteFailure).toHaveCount(0);
-      await expect(orderPage.getByRole('dialog').getByText('3.000đ', { exact: true })).toBeVisible();
-      await createOrderButton.click();
       if (paymentConfig!.sandboxQrEnabled) {
         await expect(orderPage.getByRole('dialog').getByRole('img', { name: 'Mã QR thanh toán lộ trình' })).toBeVisible();
       } else {
         await expect(orderPage.getByRole('dialog').getByText('Thanh toán kiểm thử · Không chuyển tiền thật', { exact: true })).toBeVisible();
         await expect(orderPage.getByRole('dialog').locator('img')).toHaveCount(0);
       }
+      await orderPage.getByRole('button', { name: 'Thoát', exact: true }).click();
+      await expect(orderPage.getByRole('dialog')).toHaveCount(0);
+      await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
+      await expect(orderPage.getByRole('dialog').getByText('Đang chờ xác nhận thanh toán.', { exact: true })).toBeVisible();
+      await orderPage.getByRole('button', { name: 'Đóng', exact: true }).click();
+      await expect(orderPage.getByRole('dialog')).toHaveCount(0);
+      await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
       const pathOrders = await scenario.ok(learner.token, '/payment/api/orders/my');
       const matchingPathOrders = pathOrders.filter((order: { productType: string; creatorPathId: string }) =>
         order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id);

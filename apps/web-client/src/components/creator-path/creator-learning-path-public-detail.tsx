@@ -2,7 +2,7 @@
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, ExternalLink, List, LockKeyhole, Network, RefreshCw } from 'lucide-react';
 import type { CreatorLearningPathPublicDto, CreatorLearningPathPublicEntryView } from '@lms/types';
@@ -127,6 +127,8 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   const [sectionsView, setSectionsView] = useState(false);
   const [refreshing, startRefresh] = useTransition();
   const [quote, setQuote] = useState<CreatorPathPurchaseQuoteDto | null>(null);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const checkoutPending = useRef(false);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutRequiresLogin, setCheckoutRequiresLogin] = useState(false);
@@ -244,6 +246,10 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
 
   async function prepareCheckout() {
     if (!path || path.schemaVersion !== 2 || !canPurchase) return;
+    setCheckoutOpen(true);
+    if (checkoutPending.current) return;
+    if (activeOrder && (orderStatus === 'PENDING' || orderStatus === 'COMPLETED')) return;
+    checkoutPending.current = true;
     setCheckoutLoading(true);
     setCheckoutError(null);
     setCheckoutRequiresLogin(false);
@@ -274,9 +280,11 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
         return;
       }
       setQuote(result.data);
+      await createOrder(result.data);
     } catch {
       setCheckoutError('Không thể kết nối để kiểm tra giá lộ trình.');
     } finally {
+      checkoutPending.current = false;
       setCheckoutLoading(false);
     }
   }
@@ -393,13 +401,13 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
     }
   }
 
-  async function createOrder() {
-    if (!path || !quote?.quoteId) return;
+  async function createOrder(currentQuote = quote) {
+    if (!path || !currentQuote?.quoteId) return;
     setCheckoutLoading(true);
     setCheckoutError(null);
     setCheckoutRequiresLogin(false);
     try {
-      const result = await createCreatorPathOrderAction(path.id, quote.quoteId);
+      const result = await createCreatorPathOrderAction(path.id, currentQuote.quoteId);
       if (!result.success || !result.data) {
         const maybeQuote = (result.data as unknown as { quote?: CreatorPathPurchaseQuoteDto } | null)?.quote;
         if (maybeQuote) setQuote(maybeQuote);
@@ -523,7 +531,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 </div>
                 <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row">
                   {learningHref && <Button asChild className="w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button>}
-                  {!hasFullPathAccess && <Button variant={learningHref ? 'outline' : 'default'} className="w-full sm:w-auto" onClick={() => { void prepareCheckout(); }}>{learningHref ? 'Mở khóa phần còn lại' : purchaseLabel}</Button>}
+                  {!hasFullPathAccess && <Button loading={checkoutLoading} aria-busy={checkoutLoading} variant={learningHref ? 'outline' : 'default'} className="w-full sm:w-auto" onClick={() => { void prepareCheckout(); }}>{learningHref ? 'Mở khóa phần còn lại' : purchaseLabel}</Button>}
                 </div>
               </div>}
           {canPurchase && freeContent?.href && <Button
@@ -630,23 +638,22 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 {listedPrice === null ? 'Kiểm tra giá' : listedPrice === 0 ? 'Miễn phí' : listedPrice.toLocaleString('vi-VN') + 'đ'}
               </p>
             </div>
-            <Button className="shrink-0" onClick={() => { void prepareCheckout(); }}>{purchaseLabel}</Button>
+            <Button loading={checkoutLoading} aria-busy={checkoutLoading} className="shrink-0" onClick={() => { void prepareCheckout(); }}>{purchaseLabel}</Button>
           </div>
         </div>
       )}
-      <Dialog open={checkoutLoading || Boolean(quote) || Boolean(activeOrder) || registered || checkoutRequiresLogin || Boolean(checkoutError)} onOpenChange={(open) => { if (!open && !checkoutLoading) { setQuote(null); setActiveOrder(null); setCheckoutError(null); setCheckoutRequiresLogin(false); setRegistered(false); } }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>{registered ? 'Đã ghi danh lộ trình' : checkoutAccessReady ? 'Đã mở khóa lộ trình' : activeOrder ? 'Thanh toán lộ trình' : 'Báo giá lộ trình'}</DialogTitle>
-            <DialogDescription>{path?.title || 'Creator Path'}</DialogDescription>
+      <Dialog open={checkoutOpen && !checkoutLoading} onOpenChange={setCheckoutOpen} aria-labelledby="creator-path-checkout-title" aria-describedby="creator-path-checkout-description">
+        <DialogContent onClose={() => setCheckoutOpen(false)} className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader className="pr-6">
+            <DialogTitle id="creator-path-checkout-title">{registered ? 'Đã ghi danh lộ trình' : checkoutAccessReady ? 'Đã mở khóa lộ trình' : 'Thanh toán lộ trình'}</DialogTitle>
+            <DialogDescription id="creator-path-checkout-description">{path?.title || 'Creator Path'}</DialogDescription>
           </DialogHeader>
-          {checkoutLoading && <p role="status" className="text-sm text-muted-foreground">Đang kiểm tra quyền sở hữu và tính giá từ máy chủ…</p>}
           {checkoutRequiresLogin
             ? <DialogFooter className="border-t-0 pt-4"><Button asChild className="w-full sm:w-auto"><Link href={loginHref}>Đăng nhập để tiếp tục</Link></Button></DialogFooter>
             : checkoutError && <div role="alert" className="space-y-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"><p>{checkoutError}</p><Button variant="outline" size="sm" onClick={() => { void prepareCheckout(); }}>Lấy báo giá mới</Button></div>}
           {registered && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Lộ trình miễn phí đã được ghi danh. Bạn có thể mở từng Content theo thứ tự gợi ý.</p>}
           {checkoutAccessReady && learningHref && <DialogFooter className="border-t-0 pt-2"><Button asChild className="w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button></DialogFooter>}
-          {quote && !activeOrder && <div className="space-y-4">
+          {quote && !activeOrder && !checkoutLoading && <div className="space-y-4">
             <div className="flex items-end justify-between border-b pb-3"><div><p className="text-sm text-muted-foreground">Cần thanh toán</p><p className="text-3xl font-bold">{quote.amount.toLocaleString('vi-VN')}đ</p></div><p className="text-xs text-muted-foreground">Báo giá có hiệu lực đến {quote.expiresAt ? new Date(quote.expiresAt).toLocaleTimeString('vi-VN') : '—'}</p></div>
             <ul className="max-h-64 space-y-2 overflow-y-auto">{quote.contents.map((content) => <li key={content.contentId} className="flex items-center justify-between gap-3 rounded-lg border bg-white p-3 text-sm"><span className="min-w-0"><span className="block truncate font-medium">{content.title}</span><span className="text-xs text-muted-foreground">{content.accessAtQuote === 'ALREADY_OWNED' ? 'Đã sở hữu' : 'Content trong lộ trình'}</span></span><span className="shrink-0 font-medium">{content.chargedAmountVnd === 0 ? '0đ' : `${content.chargedAmountVnd.toLocaleString('vi-VN')}đ`}</span></li>)}</ul>
             <p className="text-xs text-muted-foreground">Nội dung và giá được lưu tại thời điểm tạo đơn. Nếu giá hoặc quyền sở hữu thay đổi, máy chủ sẽ yêu cầu xác nhận báo giá mới.</p>
@@ -713,6 +720,9 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                   ? 'Chưa kiểm tra được trạng thái đơn hàng. Hệ thống sẽ tự thử lại.' : 'Đang chờ xác nhận thanh toán.'}
             </p>
           </div>}
+          <DialogFooter className="mt-4">
+            <Button type="button" variant="outline" onClick={() => setCheckoutOpen(false)}>Thoát</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </PublicPageShell>
