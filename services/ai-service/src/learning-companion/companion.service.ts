@@ -113,6 +113,7 @@ import type { LearningCompanionConversation, LearningCompanionTurn, LearningOper
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { operatorAdmissionLock, lockCompanionTurn, operatorError, operatorJson, maskOperatorGoal, operatorRequestHash,
   lockOperatorTask, OperatorTaskService, type CompositionChildBudgetV1, type CompanionTaskBinding, type TaskActor } from '../learning-operator/operator-task.service.js';
+import { operatorOperationProofMatches } from '../learning-operator/operator-task-view.js';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { ownerAdmissionSchema } from '@lms/types';
 import { companionAdvancedRequestSchema, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId,
@@ -892,11 +893,9 @@ function compositionProgress(composition: AgentCompositionV1) {
 
 function compositionAfterOperatorChild(composition: AgentCompositionV1, task: Record<string, unknown>, operation?: Record<string, unknown>, actorId?: string) {
   const outcome = record(task.outcome) ? task.outcome : {};
-  const proof = operation && record(operation.proof) ? operation.proof : undefined;
-  const verified = task.status === 'COMPLETED' && outcome.kind === 'COMPLETE' && operation?.status === 'COMMITTED'
-    && proof?.actorId === actorId && proof?.taskId === task.id && proof?.operationId === operation.id
-    && proof?.recipeHash === operation.recipeHash && proof?.effectiveHash === operation.effectiveHash
-    && outcome.planId === operation.planId && outcome.committedRevision === proof?.committedRevision;
+  const verified = task.status === 'COMPLETED'
+    && ['COMPLETE', 'APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'].includes(String(outcome.kind ?? ''))
+    && operatorOperationProofMatches({ ownerId: actorId, taskId: task.id, operation, outcome });
   const uncertain = operation?.status === 'UNKNOWN' || operation?.status === 'APPLYING'
     || outcome.reason === 'UNKNOWN_OUTCOME' || task.status === 'PARTIAL' && operation?.status === 'COMMITTED' && !verified;
   let status: AgentCompositionV1['status'];
@@ -4604,11 +4603,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           where: { id: task.currentOperationId, taskId: task.id, ownerId: turn.ownerId },
         }) : null;
         const outcome = record(task.outcome) ? task.outcome : {};
-        const proof = operation && record(operation.proof) ? operation.proof : undefined;
-        const verified = task.status === 'COMPLETED' && outcome.kind === 'COMPLETE' && operation?.status === 'COMMITTED'
-          && proof?.actorId === turn.ownerId && proof?.taskId === task.id && proof?.operationId === operation.id
-          && proof?.recipeHash === operation.recipeHash && proof?.effectiveHash === operation.effectiveHash
-          && outcome.planId === operation.planId && outcome.committedRevision === proof?.committedRevision;
+        const verified = task.status === 'COMPLETED'
+          && ['COMPLETE', 'APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'].includes(String(outcome.kind ?? ''))
+          && operatorOperationProofMatches({ ownerId: turn.ownerId, taskId: task.id, operation: operation ?? undefined, outcome });
         unresolved = ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING', 'PARTIAL', 'UNKNOWN'].includes(task.status)
           || ['UNKNOWN', 'APPLYING', 'COMMITTED'].includes(operation?.status ?? '') && !verified
           || task.status === 'COMPLETED' && Boolean(task.currentOperationId) && !verified;

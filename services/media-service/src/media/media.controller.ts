@@ -777,6 +777,56 @@ export class MediaController {
     return res.status(result.code).json(result);
   }
 
+  @Get('api/admin/assets')
+  @Roles('admin')
+  @UseGuards(AuthGuard, RolesGuard)
+  async listAdminAssets(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    this.setPrivateNoStore(res);
+    const account = await this.courseAuthorization.authorizeActiveAccount(
+      String(res.locals.userId || ''),
+      String(res.locals.userRole || ''),
+      traceId,
+    );
+    if (!account.allowed) {
+      return res.status(account.status!).json({
+        success: false,
+        code: account.status!,
+        message: account.message!,
+        data: null,
+        trace_id: traceId,
+      } satisfies ApiResponse<null>);
+    }
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
+    const type = typeof req.query.type === 'string' && ['VIDEO', 'IMAGE', 'DOCUMENT'].includes(req.query.type)
+      ? (req.query.type as 'VIDEO' | 'IMAGE' | 'DOCUMENT')
+      : undefined;
+    const accessClass =
+      typeof req.query.accessClass === 'string' &&
+      ['PUBLIC_CATALOG', 'COURSE_CONTENT', 'PRIVATE_DRAFT', 'CREATOR_APPLICATION_EVIDENCE', 'COMPANION_PRIVATE'].includes(req.query.accessClass)
+        ? (req.query.accessClass as 'PUBLIC_CATALOG' | 'COURSE_CONTENT' | 'PRIVATE_DRAFT' | 'CREATOR_APPLICATION_EVIDENCE' | 'COMPANION_PRIVATE')
+        : undefined;
+    const status =
+      typeof req.query.status === 'string' && ['PENDING', 'UPLOADED', 'PROCESSED', 'FAILED'].includes(req.query.status)
+        ? (req.query.status as 'PENDING' | 'UPLOADED' | 'PROCESSED' | 'FAILED')
+        : undefined;
+
+    try {
+      const data = await this.mediaService.listAdminAssets({ page, limit, type, accessClass, status });
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Đã tải danh sách tài sản Media.',
+        data,
+        trace_id: traceId,
+      });
+    } catch (err) {
+      return handlePrismaError(err, res, traceId, 'listAdminAssets');
+    }
+  }
+
   @Delete('api/media/:id')
   @Roles('creator', 'admin')
   @UseGuards(AuthGuard, RolesGuard)

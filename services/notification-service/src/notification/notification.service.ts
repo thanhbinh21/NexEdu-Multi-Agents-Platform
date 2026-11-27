@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { canonicalRole } from '@lms/nestjs-common';
+import type { CreateDirectAdminNotification } from '@lms/types';
+import { canonicalRole, readRuntimeSystemConfig } from '@lms/nestjs-common';
 import { withRetry } from '@lms/db-prisma';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getUserData, getUserStatus } from '../lib/user.js';
@@ -485,6 +486,73 @@ export class NotificationService {
       });
     });
     return { ok: true, notification };
+  }
+
+  async sendDirectAdminNotification(
+    input: CreateDirectAdminNotification,
+    adminId: string,
+    traceId: string,
+    sendMailFn: (to: string, subject: string, html: string) => Promise<void>,
+  ): Promise<
+    | { ok: true; notification: unknown; emailOutcome: 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'SENT' | 'DELIVERY_FAILED' }
+    | { ok: false; code: 404 | 409 | 503; message: string }
+  > {
+    const recipient = await getUserData(input.recipientUserId, traceId);
+    if (!recipient) {
+      return { ok: false, code: 404, message: 'Không tìm thấy tài khoản người nhận.' };
+    }
+    const eventId = `admin-direct:${input.commandId}`;
+    const existing = await this.prisma.notification.findUnique({ where: { eventId } });
+    if (existing) {
+      if (existing.userId !== input.recipientUserId || existing.title !== input.title || existing.body !== input.body) {
+        return { ok: false, code: 409, message: 'Mã lệnh đã được dùng cho thông báo khác.' };
+      }
+      return { ok: true, notification: existing, emailOutcome: 'NOT_REQUESTED' };
+    }
+    const notification = await withRetry(() =>
+      this.prisma.notification.create({
+        data: {
+          userId: input.recipientUserId,
+          type: 'SYSTEM',
+          channel: 'IN_APP',
+          status: 'SENT',
+          title: input.title,
+          body: input.body,
+          metadata: { adminId, reason: input.reason ?? null, directMessage: true },
+          eventId,
+          traceId,
+          sourceService: 'notification-service',
+          sourceResourceType: 'ADMIN_DIRECT',
+          sourceResourceId: input.recipientUserId,
+          sentAt: new Date(),
+        },
+      }),
+    );
+
+    let emailOutcome: 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'SENT' | 'DELIVERY_FAILED' = 'NOT_REQUESTED';
+    if (input.sendEmail && recipient.email) {
+      const emailFlag = await readRuntimeSystemConfig({
+        caller: 'notification-service',
+        key: 'email_notifications_enabled',
+        fallback: true,
+        validate: (v): v is boolean => typeof v === 'boolean',
+        traceId,
+      });
+      if (!emailFlag.value) {
+        emailOutcome = 'DISABLED_BY_CONFIG';
+      } else {
+        try {
+          const safeTitle = input.title.replace(/[<>&"]/g, '');
+          const safeBody = input.body.replace(/[<>&"]/g, '').replace(/\n/g, '<br/>');
+          await sendMailFn(recipient.email, `[NexEdu] ${safeTitle}`, `<p>${safeBody}</p>`);
+          emailOutcome = 'SENT';
+        } catch {
+          emailOutcome = 'DELIVERY_FAILED';
+        }
+      }
+    }
+
+    return { ok: true, notification, emailOutcome };
   }
 
   async cleanupAuthSecurityNotifications(): Promise<number> {

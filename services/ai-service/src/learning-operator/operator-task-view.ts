@@ -83,6 +83,48 @@ function safeOutcome(value: unknown): OperatorTaskOutcome | undefined {
   return undefined;
 }
 
+/** Verifies persisted Learning Owner proof across canonical ack and journal proof shapes. */
+export function operatorOperationProofMatches(input: {
+  ownerId?: unknown;
+  taskId?: unknown;
+  operation?: Record<string, unknown> | null;
+  outcome?: Record<string, unknown> | null;
+}): boolean {
+  const op = input.operation ?? undefined;
+  const outcome = input.outcome ?? undefined;
+  const receiptRef = typeof op?.receiptKey === 'string' && op.receiptKey.length > 0 ? op.receiptKey : undefined;
+  const proof = op && record(op.proof) ? op.proof : undefined;
+  const outcomePlanId = typeof outcome?.planId === 'string' && outcome.planId.length > 0 ? outcome.planId : undefined;
+  const committedRevision = typeof outcome?.committedRevision === 'number' && Number.isSafeInteger(outcome.committedRevision)
+    ? outcome.committedRevision : undefined;
+  if (!op || op.status !== 'COMMITTED' || !receiptRef || !proof || !outcome || !outcomePlanId || committedRevision === undefined) {
+    return false;
+  }
+  if (typeof op.planId === 'string' && op.planId !== outcomePlanId) return false;
+  const isOwnerCommandAck = Object.hasOwn(proof, 'proofLocator')
+    || (Object.hasOwn(proof, 'commandId') && !Object.hasOwn(proof, 'taskId') && !Object.hasOwn(proof, 'operationId'));
+  if (isOwnerCommandAck) {
+    const readback = record(proof.readback) ? proof.readback : undefined;
+    return typeof op.commandId === 'string' && proof.commandId === op.commandId
+      && proof.proofLocator === receiptRef
+      && proof.planId === outcomePlanId
+      && proof.revision === committedRevision
+      && typeof proof.ownerEpoch === 'number' && Number.isSafeInteger(proof.ownerEpoch) && proof.ownerEpoch >= 1
+      && (!readback || (readback.planId === outcomePlanId && readback.kind === outcome.kind
+        && readback.committedRevision === committedRevision));
+  }
+  const proofOwnerId = proof.ownerId ?? proof.actorId;
+  const proofRevision = proof.planRevision ?? proof.committedRevision;
+  return (input.ownerId === undefined || proofOwnerId === input.ownerId)
+    && (input.taskId === undefined || proof.taskId === input.taskId)
+    && proof.operationId === op.id
+    && proof.planId === outcomePlanId
+    && proofRevision === committedRevision
+    && (!Object.hasOwn(proof, 'commandId') || proof.commandId === undefined || proof.commandId === op.commandId)
+    && (!Object.hasOwn(proof, 'recipeHash') || proof.recipeHash === undefined || proof.recipeHash === op.recipeHash)
+    && (!Object.hasOwn(proof, 'effectiveHash') || proof.effectiveHash === undefined || proof.effectiveHash === op.effectiveHash);
+}
+
 export function operatorTaskView(
   task: LearningOperatorTask,
   op?: LearningOperatorOperation | null,
@@ -168,14 +210,23 @@ export function operatorTaskView(
     })() : {}),
   } : undefined;
   const outcome = safeOutcome(readback ?? task.outcome);
+  const outcomeRecord = record(outcome) ? outcome as Record<string, unknown> : undefined;
   const inferenceFallback = inferenceFallbackV1Schema.safeParse(checkpoint?.inferenceFallback);
   const backupAnswered = inferenceFallback.success && inferenceFallback.data.state === 'COMPLETED';
+  const ownerReceiptRef = typeof op?.receiptKey === 'string' && op.receiptKey.length > 0 ? op.receiptKey : undefined;
+  const ownerProofMatches = operatorOperationProofMatches({
+    ownerId: task.ownerId,
+    taskId: task.id,
+    operation: op ?? undefined,
+    outcome: outcomeRecord,
+  });
+  const ownerDefinitiveVerified = op?.status === 'COMMITTED' && ownerProofMatches
+    && (outcome?.kind === 'COMPLETE' || outcome?.kind === 'APPLIED_THEN_CHANGED' || outcome?.kind === 'APPLIED_THEN_LEARNING_CHANGED');
   const state: AiHarnessProjection['state'] = op?.status === 'UNKNOWN' || outcome?.kind === 'UNKNOWN'
-    || dispatch.certainty === 'UNKNOWN' && !backupAnswered && ['COMPLETED', 'PARTIAL', 'FAILED'].includes(status)
+    || (dispatch.certainty === 'UNKNOWN' && !backupAnswered && !ownerDefinitiveVerified && ['COMPLETED', 'PARTIAL', 'FAILED'].includes(status))
     || status === 'PARTIAL' && outcome?.reason === 'UNKNOWN_OUTCOME' ? 'UNKNOWN'
     : status === 'APPLY_QUEUED' ? 'EXECUTING' : status;
   const rawReason = record(outcome) ? outcome.reason : undefined;
-  const outcomeRecord = record(outcome) ? outcome as Record<string, unknown> : undefined;
   const projectedReason = rawReason === 'CAPACITY_UNAVAILABLE' ? 'UNAVAILABLE'
     : rawReason === 'LOCAL_QUOTA_DENIED' || rawReason === 'PROVIDER_RATE_LIMITED' ? 'QUOTA_EXCEEDED' : rawReason;
   const reason = aiHarnessReasonSchema.safeParse(projectedReason);
@@ -192,12 +243,6 @@ export function operatorTaskView(
       truncated: latestObservation.sourceRefs.length > 20 }) : undefined;
   const ownerVerified = status === 'COMPLETED' && outcome?.kind === 'COMPLETE';
   const ownerUnverified = outcome?.kind === 'APPLIED_UNVERIFIED' || outcomeRecord?.status === 'APPLIED_UNVERIFIED';
-  const ownerReceiptRef = typeof op?.receiptKey === 'string' && op.receiptKey.length > 0 ? op.receiptKey : undefined;
-  const ownerProof = record(op?.proof) ? op.proof : undefined;
-  const ownerProofMatches = Boolean(op?.status === 'COMMITTED' && ownerReceiptRef && ownerProof && outcomeRecord && op
-    && ownerProof.actorId === task.ownerId && ownerProof.taskId === task.id && ownerProof.operationId === op.id
-    && ownerProof.recipeHash === op.recipeHash && ownerProof.effectiveHash === op.effectiveHash
-    && ownerProof.planId === outcomeRecord.planId && ownerProof.committedRevision === outcomeRecord.committedRevision);
   const harness = aiHarnessProjectionSchema.parse({ version: 1, runId: task.id,
     ...(dispatch.requestId ? { requestId: dispatch.requestId } : {}),
     phase: op?.status === 'COMMITTED' || op?.status === 'UNKNOWN' ? 'OWNER_VERIFY'

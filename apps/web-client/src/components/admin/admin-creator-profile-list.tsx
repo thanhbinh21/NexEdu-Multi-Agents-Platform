@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { StatusBadge } from '@/components/ui/status-badge';
+import { UserAvatar } from '@/components/ui/user-avatar';
+import { maskEmail } from '@/lib/format';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 
@@ -27,9 +29,9 @@ export function AdminCreatorProfileList({ requests, total, totalPages, page, lim
             const name = request.fullName.trim().split(/\s+/);
             const initials = `${name[0]?.[0] ?? '?'}${name.length > 1 ? name.at(-1)?.[0] ?? '' : ''}`.toLocaleUpperCase('vi-VN');
             return <TableRow key={request.id} className="hover:bg-primary/[0.03]">
-              <TableCell className="min-w-44 py-3"><div className="flex items-center gap-3"><span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-xs font-bold text-primary">{initials}</span><div><p className="max-w-48 break-words text-xs font-semibold">{request.fullName}</p><p className="mt-0.5 text-xs text-muted-foreground" title={request.id}>ID: {request.id.length > 8 ? '…' : ''}{request.id.slice(-8)}</p></div></div></TableCell>
+              <TableCell className="min-w-44 py-3"><div className="flex items-center gap-3"><UserAvatar alt={request.fullName} size="md" /><div><p className="max-w-48 break-words text-xs font-semibold">{request.fullName}</p></div></div></TableCell>
               <TableCell className="py-3 text-xs">{request.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật hồ sơ' : 'Đăng ký Creator'}</TableCell>
-              <TableCell className="max-w-60 break-all py-3 text-xs text-muted-foreground">{request.email}</TableCell>
+              <TableCell className="max-w-60 break-all py-3 text-xs text-muted-foreground">{maskEmail(request.email)}</TableCell>
               <TableCell className="max-w-52 break-words py-3 text-xs">{request.expertise}</TableCell>
               <TableCell className="py-3"><StatusBadge status={request.status} customLabel={STATUS_LABELS[request.status.toUpperCase()] || 'Chưa xác định'} size="sm" className="whitespace-nowrap text-xs normal-case tracking-normal" /></TableCell>
               <TableCell className="whitespace-nowrap py-3 text-xs text-muted-foreground">{RECEIVED_AT.format(new Date(request.createdAt))}</TableCell>

@@ -80,7 +80,7 @@ export function MyUnlockedCreatorPaths({
         manifest,
         pathSlug,
         versions,
-        title: manifest.pathTitle || order?.productTitle || `Lộ trình Creator · ${manifest.pathId.slice(0, 8)}`,
+        title: manifest.pathTitle || order?.productTitle || 'Lộ trình Creator đã mở khóa',
         entries,
         completedCount,
         progress: entries.length > 0 ? Math.round((completedCount / entries.length) * 100) : 0,

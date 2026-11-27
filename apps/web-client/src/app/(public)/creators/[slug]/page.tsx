@@ -8,8 +8,10 @@ import { getPublicCommunityUserAction } from '@/app/actions/community';
 import { listPublicCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
 import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
+import { UserAvatar } from '@/components/ui/user-avatar';
 import { Button } from '@/components/ui/button';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
+import { formatDateVi } from '@/lib/format';
 
 export default async function InstructorProfilePublicPage({
   params,
@@ -79,11 +81,7 @@ export default async function InstructorProfilePublicPage({
         <div className="flex flex-col gap-6 md:flex-row md:items-start">
           <div className="flex shrink-0 flex-col items-center gap-3 md:items-start">
             <div className="relative size-32 overflow-hidden rounded-full border-4 border-white bg-white shadow-sm md:size-40">
-              {profile.avatar ? (
-                <Image src={profile.avatar} alt={profile.displayName} fill sizes="(min-width: 768px) 160px, 128px" unoptimized className="object-cover" />
-              ) : (
-                <UserCircle className="size-full text-primary/30" />
-              )}
+              <UserAvatar src={profile.avatar} alt={profile.displayName} className="size-full border-0" />
             </div>
           </div>
 
@@ -209,7 +207,7 @@ export default async function InstructorProfilePublicPage({
                     Mở nội dung <ExternalLink className="size-3.5" />
                   </Link>
                 </div>
-                <p className="mt-2 text-xs text-muted-foreground">{contribution.publishedAt ? `Xuất bản ${new Date(contribution.publishedAt).toLocaleDateString('vi-VN')}` : 'Ngày xuất bản chưa có trong hồ sơ.'}</p>
+                <p className="mt-2 text-xs text-muted-foreground">{contribution.publishedAt ? `Xuất bản ${formatDateVi(contribution.publishedAt)}` : 'Ngày xuất bản chưa có trong hồ sơ.'}</p>
                 {contribution.metadata ? (
                   <div className="mt-4 space-y-2 border-t border-border/50 pt-3 text-sm">
                     <p><span className="font-semibold">Tác giả:</span> {contribution.metadata.author.displayName} <span className="text-xs text-muted-foreground">({contribution.metadata.author.kind === 'CREATOR' ? 'Creator' : 'NEXEDU'})</span></p>
@@ -239,7 +237,7 @@ export default async function InstructorProfilePublicPage({
                   <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">{thread.kind === 'QUESTION' ? 'Câu hỏi' : 'Thảo luận'}</p>
                   <h3 className="mt-2 font-bold">{thread.title}</h3>
                   <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">{thread.content}</p>
-                  <p className="mt-3 text-xs font-semibold text-muted-foreground">{thread.replyCount} phản hồi · {new Date(thread.createdAt).toLocaleDateString('vi-VN')}</p>
+                  <p className="mt-3 text-xs font-semibold text-muted-foreground">{thread.replyCount} phản hồi · {formatDateVi(thread.createdAt)}</p>
                 </Link>
               ))}
             </div>

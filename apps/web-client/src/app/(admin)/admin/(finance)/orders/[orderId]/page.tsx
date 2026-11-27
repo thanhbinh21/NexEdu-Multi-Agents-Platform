@@ -98,12 +98,45 @@ function formatMoney(value: number, currency = 'VND') {
   return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 20 })} ${currency === 'VND' ? 'đ' : currency}`;
 }
 
+function sanitizeOrderMetaValue(value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (Array.isArray(value)) return value.map(sanitizeOrderMetaValue);
+  if (typeof value === 'object') {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (/(token|secret|signature|apiKey|password|authorization|rawHeaders|webhookBody|cookie)/i.test(k)) {
+        clean[k] = '[REDACTED]';
+      } else {
+        clean[k] = sanitizeOrderMetaValue(v);
+      }
+    }
+    return clean;
+  }
+  return value;
+}
+
 function JsonBlock({ data }: { data: unknown }) {
   const [open, setOpen] = useState(false);
   const contentId = useId();
-  const json = JSON.stringify(data, null, 2);
+  const safe = sanitizeOrderMetaValue(data);
+  const json = JSON.stringify(safe, null, 2);
+  const entries = safe && typeof safe === 'object' && !Array.isArray(safe)
+    ? Object.entries(safe as Record<string, unknown>)
+    : null;
   return (
-    <div className="mt-2">
+    <div className="mt-2 space-y-2">
+      {entries && entries.length > 0 && (
+        <dl className="grid gap-1.5 text-[11px] sm:grid-cols-2">
+          {entries.slice(0, 6).map(([key, val]) => (
+            <div key={key} className="truncate">
+              <dt className="inline font-semibold text-muted-foreground">{key}: </dt>
+              <dd className="inline font-mono text-foreground">
+                {typeof val === 'object' ? JSON.stringify(val) : String(val ?? '—')}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <button
         type="button"
         aria-expanded={open}
@@ -112,7 +145,7 @@ function JsonBlock({ data }: { data: unknown }) {
         className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
       >
         {open ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
-        {open ? 'Ẩn' : 'Xem'} dữ liệu sự kiện
+        {open ? 'Ẩn' : 'Xem'} dữ liệu JSON đã lọc
       </button>
       {open && (
         <pre id={contentId} className="mt-1.5 max-w-full overflow-x-auto rounded-xl border border-white/70 bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-100 shadow-xs">
@@ -279,7 +312,7 @@ export default function AdminOrderEventPage({ params }: PageProps) {
         className="py-2 md:py-2 [&_h1]:text-2xl [&_p]:break-all [&_p]:text-sm"
       />
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[
           {
             title: 'Lịch sử đơn hàng',
@@ -287,16 +320,22 @@ export default function AdminOrderEventPage({ params }: PageProps) {
             active: true,
           },
           {
+            title: 'Sổ phát sinh',
+            desc: 'Đối chiếu giao dịch tiền vào & nghĩa vụ Creator.',
+            active: false,
+            href: `/admin/transactions?search=${encodeURIComponent(orderId)}`,
+          },
+          {
             title: 'Lịch sử quản trị',
-            desc: 'Theo dõi người thực hiện và các thay đổi đã được ghi nhận.',
+            desc: 'Theo dõi người thực hiện và các thay đổi đã ghi nhận.',
             active: false,
             href: '/admin/audit-log',
           },
           {
-            title: 'Sự kiện cần xử lý',
-            desc: 'Tra cứu các sự kiện chưa xử lý và kiểm tra kết quả.',
+            title: 'Sự kiện lỗi (DLQ)',
+            desc: 'Tra cứu sự kiện hỏng liên quan và xử lý replay.',
             active: false,
-            href: '/admin/system',
+            href: '/admin/dlq',
           },
         ].map((item) => (
           <div

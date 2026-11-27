@@ -120,8 +120,14 @@ function constantTimeEqual(actual: string, expected: string): boolean {
 }
 
 function defaultCallerScopes(caller: string): Set<InternalScope> {
+  const sharedAdminScopes: InternalScope[] = [
+    'auth:admin-grants:read',
+    'auth:admin-reauth:consume',
+    'auth:config:read',
+    'auth:support:read',
+  ];
   const map: Record<string, InternalScope[]> = {
-    'auth-service': ['notification:write', 'auth:audit:write', 'payment:order:read', 'learning:enrollment:check', 'course:read'],
+    'auth-service': ['notification:write', 'auth:audit:write', 'payment:order:read', 'learning:enrollment:check', 'course:read', ...sharedAdminScopes],
     'course-service': [
       'auth:user:read', 'auth:creator:read', 'auth:audit:write', 'notification:write',
       'learning:read', 'learning:assessment:read', 'learning:producer:preflight',
@@ -130,14 +136,15 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
       'ai:creator-path-thumbnail:generate',
       'learning:completion:read', 'learning:enrollment:check',
       'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read',
+      ...sharedAdminScopes,
     ],
-    'learning-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read', 'payment:order:read', 'notification:write', 'dlq:replay', 'learning:reconciliation:read', 'learning:ops-metrics:read', 'media:companion-attachment:manage', 'ai:operator:use', 'ai:companion:use'],
-    'payment-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'course:read', 'course:creator-path:manifest:read', 'learning:creator-path:grant', 'payment:order:read', 'payment:ops-metrics:read', 'learning:enrollment:check', 'learning:enrollment:reconcile', 'learning:reconciliation:read', 'course:reconciliation:read', 'course:reconciliation:repair', 'notification:write', 'dlq:replay'],
-    'media-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'learning:enrollment:check', 'media:storage:remediate', 'learning:companion-attachment:authorize'],
-    'notification-service': ['auth:user:read', 'auth:user:broadcast-read'],
+    'learning-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read', 'payment:order:read', 'notification:write', 'dlq:replay', 'learning:reconciliation:read', 'learning:ops-metrics:read', 'media:companion-attachment:manage', 'ai:operator:use', 'ai:companion:use', ...sharedAdminScopes],
+    'payment-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'course:read', 'course:creator-path:manifest:read', 'learning:creator-path:grant', 'payment:order:read', 'payment:ops-metrics:read', 'learning:enrollment:check', 'learning:enrollment:reconcile', 'learning:reconciliation:read', 'course:reconciliation:read', 'course:reconciliation:repair', 'notification:write', 'dlq:replay', ...sharedAdminScopes],
+    'media-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'learning:enrollment:check', 'media:storage:remediate', 'learning:companion-attachment:authorize', ...sharedAdminScopes],
+    'notification-service': ['auth:user:read', 'auth:user:broadcast-read', ...sharedAdminScopes],
     'ai-service': ['agent-owner:admit', 'agent-owner:prepare', 'agent-owner:confirm', 'agent-owner:execute',
       'agent-owner:receipt', 'agent-owner:readback', 'agent-owner:invalidate', 'agent-owner:clone-cancel', 'agent-owner:context',
-      'auth:admin-actor:verify', 'media:companion-attachment:manage'],
+      'auth:admin-actor:verify', 'media:companion-attachment:manage', ...sharedAdminScopes],
     'ai-replay-operator': ['ai:jobs:replay'],
   };
   return new Set(map[caller] || []);

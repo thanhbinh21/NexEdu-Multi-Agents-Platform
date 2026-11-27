@@ -5,7 +5,7 @@ import { scheduleTask } from '@/lib/schedule-task';
 import { Edit3, FolderTree, Plus, Search, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
-import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import {
   Table,
   TableBody,
@@ -208,6 +208,8 @@ export default function AdminCategoriesPage() {
           <CardContent className="pt-5">
             {loading ? (
               <LoadingState title="Đang tải danh mục..." />
+            ) : error && filtered.length === 0 ? (
+              <ErrorState title="Chưa thể tải danh mục" description={error} onRetry={() => void fetchCategories()} />
             ) : filtered.length === 0 ? (
               <EmptyState
                 icon={FolderTree}

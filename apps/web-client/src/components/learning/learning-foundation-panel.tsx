@@ -21,6 +21,7 @@ import {
 } from '@/app/actions/learning';
 import type { ApiResponse } from '@/lib/server/api-client';
 import { Button } from '@/components/ui/button';
+import { formatDateTimeVi } from '@/lib/format';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { SoftSelect } from '@/components/ui/soft-select';
 import type { LearningGoalId } from './goal-onboarding';
@@ -336,7 +337,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
         const grading = result.data?.grading;
         setMessage(grading
           ? grading.serverGraded
-            ? `${grading.isCorrect ? 'Đúng' : 'Chưa đúng'} · ${grading.nextDueAt ? `lần ôn tiếp theo: ${new Date(grading.nextDueAt).toLocaleString()}` : 'đã ghi nhận kết quả'}`
+            ? `${grading.isCorrect ? 'Đúng' : 'Chưa đúng'} · ${grading.nextDueAt ? `lần ôn tiếp theo: ${formatDateTimeVi(grading.nextDueAt)}` : 'đã ghi nhận kết quả'}`
             : 'Câu trả lời đã được ghi nhận; phần này sẽ được kiểm tra lại khi có đủ thông tin.'
           : 'Đã cập nhật lịch ôn tập.');
         setJourneyReloadKey((current) => current + 1);
@@ -455,7 +456,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
       <CardContent className="grid gap-4 lg:grid-cols-3">
         {!journey && !journeyError && <p className="text-sm text-slate-600 lg:col-span-3" role="status">Đang tải hành trình từ Learning owner…</p>}
         {journey && <div className="rounded-xl border border-primary/20 bg-primary/[0.04] p-4 lg:col-span-3" data-testid="goal-journey">
-          {journey.recentExploration && <Link className="mb-3 block text-sm underline" href={buildLearningUnitHref(journey.recentExploration.unitId)}>Tiếp tục phần tự luyện gần nhất · {new Date(journey.recentExploration.attemptedAt).toLocaleString('vi-VN')}</Link>}
+          {journey.recentExploration && <Link className="mb-3 block text-sm underline" href={buildLearningUnitHref(journey.recentExploration.unitId)}>Tiếp tục phần tự luyện gần nhất · {formatDateTimeVi(journey.recentExploration.attemptedAt)}</Link>}
           {journey.progression && <p className="mb-3 text-sm" role="status">Đã tự luyện {journey.progression.recorded}/{journey.progression.total} phần. Tự kiểm tra ảnh hưởng bước học tiếp theo, không tạo mastery hoặc VERIFIED.</p>}
           {packLifecycle && ['RETIRED', 'WITHDRAWN'].includes(packLifecycle.status) && <div className={`mb-4 rounded-lg border p-3 text-xs ${packLifecycle.status === 'WITHDRAWN' ? 'border-rose-200 bg-rose-50 text-rose-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`} role="status">
             <p className="font-semibold">{packLifecycle.title} · v{packLifecycle.version} · {packLifecycle.status === 'WITHDRAWN' ? 'Đã bị rút' : 'Đã ngừng nhận người học mới'}</p>

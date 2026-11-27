@@ -1,0 +1,474 @@
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { CompanionConversationView, OperatorCapabilities, OperatorTaskView, RoadmapCatalogSnapshot } from '@lms/types';
+import { AgentChatTimeline } from './agent-chat-timeline';
+import { RoadmapWorkflowCard } from './roadmap-workflow-card';
+import { operatorOutcomeMessage, operatorTaskNeedsRecovery, operatorVisibleStatus } from './learning-operator-state';
+import {
+  resolveWorkspaceHeaderTitle,
+  shouldPersistOperatorTaskDraft,
+  shouldRenderStandaloneOperatorTask,
+  shouldRestoreOperatorDraftTask,
+} from './agent-workspace-state';
+import {
+  computeScrollTopAfterPrepend,
+  isTimelineNearBottom,
+  resolveNextStickToBottomState,
+  shouldShowScrollToLatestButton,
+} from './agent-timeline-scroll';
+
+vi.mock('next/link', () => ({
+  default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
+}));
+
+const fullCapabilities = {
+  enabled: true,
+  executionMode: 'OPERATOR',
+  allowApply: true,
+  createAuthorized: true,
+  bounds: { skills: 3, calls: 2, tools: 4, activeMs: 60000 },
+  supportedKinds: ['GOAL_TO_SKILLS', 'EDIT_OWNED_ROADMAP'],
+} as unknown as OperatorCapabilities;
+
+const sampleCatalog = {
+  dataset: {
+    roadmaps: [
+      {
+        id: 'roadmap.sql',
+        title: 'SQL',
+        kind: 'SKILL_BASED',
+        slug: 'sql',
+        description: 'Học SQL từ cơ bản đến nâng cao',
+        scope: {
+          audience: 'Người mới bắt đầu SQL',
+          inScope: ['SELECT', 'JOIN'],
+          outOfScope: [],
+          entryAssumptions: [],
+        },
+        coverageManifest: { requirements: [] },
+      },
+    ],
+    items: [],
+  },
+} as unknown as RoadmapCatalogSnapshot;
+
+function makeCompletedOperatorTask(overrides: Partial<OperatorTaskView> = {}): OperatorTaskView {
+  const taskId = 'ad2fb431-5e04-89e5-ba19-97fce436b6ef';
+  const operationId = '552b3ae6-b357-8411-bdc5-edb7066fb131';
+  const planId = 'fa1662c1-a9e1-444d-b9cc-ed54fff9f58c';
+  const recipeHash = 'b'.repeat(64);
+  const effectiveHash = 'c'.repeat(64);
+  const receiptRef = '8'.repeat(64);
+  return {
+    taskId,
+    revision: 6,
+    kind: 'GOAL_TO_SKILLS',
+    executionMode: 'OPERATOR',
+    status: 'COMPLETED',
+    reviewedGoal: 'tạo cho tôi 1 lộ trình chỉ học về database thôi',
+    budget: { reservedUsdMicros: '0', actualUsdMicros: '0' },
+    counters: { decisions: 1, tools: 1 },
+    messages: [
+      { id: 'm-1', role: 'user', text: 'tạo cho tôi 1 lộ trình chỉ học về database thôi', createdAt: '2026-11-25T23:42:00.000Z' },
+      { id: 'm-2', role: 'assistant', text: 'Mình đã chuẩn bị các Skill liên quan có trong Catalog.', createdAt: '2026-11-25T23:43:00.000Z' },
+    ],
+    proposal: {
+      operationId,
+      revision: 1,
+      operationStatus: 'COMMITTED',
+      title: 'Lộ trình học Database',
+      skillRoadmapIds: ['roadmap.sql'],
+      document: {
+        planNote: '',
+        groups: [{ id: 'g1', title: 'Nền tảng SQL', order: 0 }],
+        branches: [],
+        placements: [],
+        privateItems: [],
+        relations: [],
+        choiceSets: [],
+      },
+      recipeHash,
+      effectiveHash,
+    },
+    outcome: {
+      kind: 'COMPLETE',
+      planId,
+      reason: 'OWNER_READBACK_VERIFIED',
+      committedRevision: 1,
+      currentRevision: 1,
+    },
+    pendingAction: {
+      version: 1,
+      lane: 'OPERATOR',
+      operation: 'CREATE',
+      origin: {
+        conversationId: 'dc85d5c2-5737-4457-8ea7-f9e6e43fca48',
+        turnId: '51922a12-d4fd-4360-b833-606e37856986',
+      },
+      targetRefs: [{ kind: 'SKILL_ROADMAP', id: 'roadmap.sql' }],
+      expiresAt: '2026-11-27T06:42:22.103Z',
+      state: 'COMPLETED',
+      taskId,
+      taskRevision: 6,
+      operationId,
+      proposalRevision: 1,
+      recipeHash,
+      effectiveHash,
+      verification: {
+        status: 'VERIFIED',
+        receiptRef,
+        proofRef: operationId,
+        appliedRevision: 1,
+      },
+    },
+    harness: {
+      version: 1,
+      runId: taskId,
+      phase: 'OWNER_VERIFY',
+      state: 'COMPLETED',
+      availability: 'AVAILABLE',
+      dispatchCertainty: 'SENT',
+      resultStatus: 'OWNER_VERIFIED',
+    },
+    toolTrace: [{ name: 'search_skills', status: 'data', sourceRefs: ['ROADMAP:roadmap.sql'] }],
+    ...overrides,
+  };
+}
+
+function makeConversation(conversationId: string): CompanionConversationView {
+  return {
+    conversationId,
+    status: 'ACTIVE',
+    revision: 2,
+    nextCursor: null,
+    turns: [
+      {
+        turnId: 'turn-sql-1',
+        sequence: 1,
+        status: 'COMPLETED',
+        revision: 1,
+        createdAt: '2026-11-26T05:00:00.000Z',
+        inputText: 'Giải thích khi nào dùng LEFT JOIN trong SQL.',
+        result: {
+          groundingStatus: 'GENERAL',
+          blocks: [
+            { text: 'LEFT JOIN lấy tất cả bản ghi từ bảng bên trái.', evidence: 'GENERAL', citationRefs: [] },
+          ],
+          supportingSources: [],
+          relatedResources: [],
+        },
+      },
+    ],
+  };
+}
+
+const noopHandlers = {
+  busy: false,
+  pending: false,
+  proposalTitle: '',
+  selectedSkills: [],
+  proposalEdited: false,
+  previewLabels: {} as Record<string, string>,
+  previewResolutions: undefined,
+  previewCatalogComplete: true,
+  outcomeMessage: '',
+  onEditProposal: vi.fn(),
+  onReviseProposal: vi.fn(),
+  onConfirm: vi.fn(),
+  onCancel: vi.fn(),
+  onRecover: vi.fn(),
+  onRefresh: vi.fn(),
+  onArchive: vi.fn(),
+};
+
+describe('RoadmapWorkflowCard status consistency (Bug #4)', () => {
+  it('renders single verified COMPLETE status without UNKNOWN or APPLIED_THEN_CHANGED warnings', () => {
+    const task = makeCompletedOperatorTask();
+    const html = renderToStaticMarkup(
+      <RoadmapWorkflowCard
+        task={task}
+        actorId="learner-1"
+        capabilities={fullCapabilities}
+        catalog={sampleCatalog}
+        {...noopHandlers}
+        outcomeMessage={operatorOutcomeMessage(task)}
+      />,
+    );
+
+    expect(html).toContain('Đã hoàn tất');
+    expect(html).toContain('Đã lưu và xác minh My Roadmap mới.');
+    expect(html).not.toContain('Chưa xác định được kết quả');
+    expect(html).not.toContain('Đã áp dụng nhưng dữ liệu đã thay đổi sau đó');
+    expect(html).not.toContain('Đang kiểm tra kết quả để xác minh an toàn.');
+    expect(html).not.toContain('Kiểm tra trạng thái lại');
+  });
+
+  it('never shows COMPLETE verified green card together with APPLIED_THEN_CHANGED recovery alert even if pendingAction is UNKNOWN', () => {
+    const task = makeCompletedOperatorTask({
+      pendingAction: {
+        ...makeCompletedOperatorTask().pendingAction!,
+        state: 'UNKNOWN',
+        verification: { status: 'UNKNOWN', receiptRef: '8'.repeat(64), appliedRevision: 1 },
+      },
+    });
+    const html = renderToStaticMarkup(
+      <RoadmapWorkflowCard
+        task={task}
+        actorId="learner-1"
+        capabilities={fullCapabilities}
+        catalog={sampleCatalog}
+        {...noopHandlers}
+        outcomeMessage={operatorOutcomeMessage(task)}
+      />,
+    );
+
+    expect(html).not.toContain('Đã áp dụng nhưng dữ liệu đã thay đổi sau đó');
+    const hasGreenSaved = html.includes('Đã lưu và xác minh My Roadmap mới.');
+    const hasRecoveryAlert = html.includes('Chưa xác minh đầy đủ kết quả');
+    expect(hasGreenSaved && hasRecoveryAlert).toBe(false);
+  });
+
+  it('renders APPLIED_THEN_CHANGED and APPLIED_THEN_LEARNING_CHANGED with single post-apply notice and no UNKNOWN/recovery conflict', () => {
+    for (const kind of ['APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'] as const) {
+      const task = makeCompletedOperatorTask({
+        outcome: {
+          kind,
+          planId: 'fa1662c1-a9e1-444d-b9cc-ed54fff9f58c',
+          reason: 'OWNER_REVISION_CHANGED',
+          committedRevision: 1,
+          currentRevision: 2,
+        },
+        pendingAction: {
+          ...makeCompletedOperatorTask().pendingAction!,
+          state: 'PARTIAL',
+          verification: {
+            status: 'APPLIED_THEN_CHANGED',
+            receiptRef: '8'.repeat(64),
+            proofRef: '552b3ae6-b357-8411-bdc5-edb7066fb131',
+            appliedRevision: 1,
+          },
+        },
+      });
+      expect(operatorTaskNeedsRecovery(task)).toBe(false);
+      expect(operatorVisibleStatus(task)).not.toBe('UNKNOWN');
+
+      const html = renderToStaticMarkup(
+        <RoadmapWorkflowCard
+          task={task}
+          actorId="learner-1"
+          capabilities={fullCapabilities}
+          catalog={sampleCatalog}
+          {...noopHandlers}
+          outcomeMessage={operatorOutcomeMessage(task)}
+        />,
+      );
+
+      expect(html).toContain('Mở lộ trình đã lưu');
+      expect(html).not.toContain('Đã lưu và xác minh My Roadmap mới.');
+      expect(html).not.toContain('Chưa xác định được kết quả');
+      expect(html).not.toContain('Đang kiểm tra kết quả để xác minh an toàn.');
+      expect(html).not.toContain('chưa có lộ trình nào được xác minh là đã lưu');
+    }
+  });
+
+  it('renders genuine UNKNOWN / APPLIED_UNVERIFIED recovery without verified or applied-then-changed contradictions', () => {
+    const unknownTask = makeCompletedOperatorTask({
+      status: 'UNKNOWN',
+      outcome: { kind: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME' },
+      pendingAction: {
+        ...makeCompletedOperatorTask().pendingAction!,
+        state: 'UNKNOWN',
+        verification: { status: 'UNKNOWN' },
+      },
+      harness: {
+        ...makeCompletedOperatorTask().harness!,
+        state: 'UNKNOWN',
+        resultStatus: 'UNKNOWN',
+      },
+    });
+    const html = renderToStaticMarkup(
+      <RoadmapWorkflowCard
+        task={unknownTask}
+        actorId="learner-1"
+        capabilities={fullCapabilities}
+        catalog={sampleCatalog}
+        {...noopHandlers}
+        outcomeMessage={operatorOutcomeMessage(unknownTask)}
+      />,
+    );
+    expect(html).toContain('Chưa xác định được kết quả');
+    expect(html).toContain('Chưa xác minh đầy đủ kết quả');
+    expect(html).toContain('Kiểm tra trạng thái lại');
+    expect(html).not.toContain('Đã lưu và xác minh My Roadmap mới.');
+    expect(html).not.toContain('Đã áp dụng nhưng dữ liệu đã thay đổi sau đó');
+  });
+});
+
+describe('Conversation / Draft / Task isolation & Scroll state (Bugs #1, #2, #3)', () => {
+  it('never renders an unrelated standalone operatorTask inside an active Companion conversation', () => {
+    const convAId = 'ab1d8645-0e99-477d-ab6b-89b3717c2b16';
+    const unrelatedTask = makeCompletedOperatorTask(); // belongs to dc85d5c2-...
+    const html = renderToStaticMarkup(
+      <AgentChatTimeline
+        actorId="learner-1"
+        authReady={true}
+        loading={false}
+        conversation={makeConversation(convAId)}
+        conversationId={convAId}
+        catalog={sampleCatalog}
+        companionEnabled={true}
+        companionActionsEnabled={true}
+        operatorCapabilities={fullCapabilities}
+        cloneFlows={{}}
+        busy={false}
+        actionPending={false}
+        activeTurnPending={false}
+        hasPending={false}
+        hasPendingFeedback={false}
+        unavailableImages={new Set()}
+        turnsLoading={false}
+        actionRead={0}
+        error=""
+        operatorTask={unrelatedTask}
+        operatorWorkflowHandlers={noopHandlers}
+        operatorCommandError=""
+        operatorRecoveryNotFound={false}
+        onRetryRecoveryLookup={vi.fn()}
+        onRetryCapabilities={vi.fn()}
+        onLoadOlderTurns={vi.fn()}
+        onQuickPrompt={vi.fn()}
+        onSetUnavailableImage={vi.fn()}
+        onSaveCloneFlow={vi.fn()}
+        onConfirmClone={vi.fn()}
+        onCancelClone={vi.fn()}
+        onCheckClone={vi.fn()}
+        onPrepareClone={vi.fn()}
+        onSelectComposedClone={vi.fn()}
+        onOpenComposedOperatorSelection={vi.fn()}
+        onPrepareRoadmapRecovery={vi.fn()}
+        onOpenRoadmapDecision={vi.fn()}
+        onSelectFeedbackTask={vi.fn()}
+        onPracticeReveal={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('LEFT JOIN');
+    expect(html).not.toContain('Lộ trình học Database');
+    expect(html).not.toContain('tạo cho tôi 1 lộ trình chỉ học về database thôi');
+    expect(html).not.toContain('Tiến trình lập lộ trình');
+    expect(html).not.toContain('Xuống mới nhất');
+  });
+
+  it('prevents OPERATOR draft hydration into Companion conversations and protects header title', () => {
+    const unrelatedTask = makeCompletedOperatorTask();
+    expect(shouldRestoreOperatorDraftTask({
+      requestedTaskId: undefined,
+      requestedConversationId: 'ab1d8645-0e99-477d-ab6b-89b3717c2b16',
+      activeConversationId: 'ab1d8645-0e99-477d-ab6b-89b3717c2b16',
+      draftTaskId: unrelatedTask.taskId,
+      currentTaskId: '',
+    })).toBe(false);
+
+    expect(shouldRestoreOperatorDraftTask({
+      requestedTaskId: undefined,
+      requestedConversationId: undefined,
+      activeConversationId: 'ab1d8645-0e99-477d-ab6b-89b3717c2b16',
+      draftTaskId: unrelatedTask.taskId,
+      currentTaskId: '',
+    })).toBe(false);
+
+    expect(shouldRestoreOperatorDraftTask({
+      requestedTaskId: undefined,
+      requestedConversationId: undefined,
+      activeConversationId: '',
+      draftTaskId: unrelatedTask.taskId,
+      currentTaskId: '',
+    })).toBe(true);
+
+    expect(shouldRenderStandaloneOperatorTask({
+      operatorTask: unrelatedTask,
+      conversationId: 'ab1d8645-0e99-477d-ab6b-89b3717c2b16',
+      linkedInConversation: false,
+    })).toBe(false);
+
+    expect(shouldRenderStandaloneOperatorTask({
+      operatorTask: unrelatedTask,
+      conversationId: '',
+      linkedInConversation: false,
+    })).toBe(true);
+
+    expect(resolveWorkspaceHeaderTitle({
+      conversation: makeConversation('ab1d8645-0e99-477d-ab6b-89b3717c2b16'),
+      operatorTask: unrelatedTask,
+      showStandaloneOperator: false,
+    })).toBe('Trợ lý học tập NexEdu');
+
+    expect(shouldPersistOperatorTaskDraft(unrelatedTask.taskId, unrelatedTask, false)).toBe(false);
+    expect(shouldPersistOperatorTaskDraft(unrelatedTask.taskId, unrelatedTask, true)).toBe(true);
+    expect(shouldPersistOperatorTaskDraft(unrelatedTask.taskId, { status: 'WAITING_CONFIRMATION' }, false)).toBe(true);
+  });
+
+  it('keeps "Xuống mới nhất" deterministic and preserves scroll position when prepending older history', () => {
+    expect(isTimelineNearBottom({ scrollHeight: 1200, scrollTop: 700, clientHeight: 400 }, 120)).toBe(true);
+    expect(isTimelineNearBottom({ scrollHeight: 1200, scrollTop: 500, clientHeight: 400 }, 120)).toBe(false);
+
+    expect(shouldShowScrollToLatestButton({
+      isAtBottom: false,
+      stickToBottom: true,
+      loading: false,
+      hasContent: true,
+      isOverflowing: true,
+      programmaticScrollActive: false,
+    })).toBe(false);
+
+    expect(shouldShowScrollToLatestButton({
+      isAtBottom: false,
+      stickToBottom: false,
+      loading: false,
+      hasContent: true,
+      isOverflowing: true,
+      programmaticScrollActive: true,
+    })).toBe(false);
+
+    expect(shouldShowScrollToLatestButton({
+      isAtBottom: false,
+      stickToBottom: false,
+      loading: false,
+      hasContent: true,
+      isOverflowing: true,
+      programmaticScrollActive: false,
+    })).toBe(true);
+
+    expect(computeScrollTopAfterPrepend({
+      previousScrollHeight: 1000,
+      previousScrollTop: 60,
+      nextScrollHeight: 1650,
+    })).toBe(710);
+
+    expect(resolveNextStickToBottomState({
+      currentStickToBottom: true,
+      nearBottom: false,
+      scrollTop: 451,
+      previousScrollTop: 429,
+    })).toBe(true);
+    expect(resolveNextStickToBottomState({
+      currentStickToBottom: true,
+      nearBottom: false,
+      scrollTop: 320,
+      previousScrollTop: 429,
+    })).toBe(false);
+    expect(resolveNextStickToBottomState({
+      currentStickToBottom: false,
+      nearBottom: true,
+      scrollTop: 700,
+      previousScrollTop: 500,
+    })).toBe(true);
+    expect(resolveNextStickToBottomState({
+      currentStickToBottom: false,
+      nearBottom: false,
+      scrollTop: 350,
+      previousScrollTop: 300,
+    })).toBe(false);
+  });
+});

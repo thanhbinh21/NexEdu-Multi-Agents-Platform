@@ -4,8 +4,8 @@ import { isAdminEmailAllowed } from '../../src/auth/admin-email-allowlist';
 describe('Admin email allowlist', () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it('preserves Admin access when no allowlist is configured', () => {
-    expect(isAdminEmailAllowed('admin@example.test', undefined)).toBe(true);
+  it('fails closed when no allowlist is configured', () => {
+    expect(isAdminEmailAllowed('admin@example.test', undefined)).toBe(false);
   });
 
   it('matches configured emails case-insensitively after trimming whitespace', () => {
