@@ -90,6 +90,28 @@ describe('MediaController', () => {
   });
 
   describe('transcription source boundary', () => {
+    it('rejects excess delivery requests before metadata and authorization work, then recovers slots', async () => {
+      let finish!: (value: null) => void;
+      const lookup = new Promise<null>(resolve => { finish = resolve; });
+      prismaMock.mediaAsset.findUnique.mockReturnValue(lookup);
+      const response = (): any => ({ setHeader: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn() });
+      const request: any = { headers: {}, params: { id: 'media-fixture' } };
+      const active = Array.from({ length: 4 }, () => mediaController.getMediaContent(request, response()));
+      try {
+        await vi.waitFor(() => expect(prismaMock.mediaAsset.findUnique).toHaveBeenCalledTimes(4));
+        const busy = response();
+        const excess = mediaController.getMediaContent(request, busy);
+        await Promise.race([excess, new Promise(resolve => setTimeout(resolve, 50))]);
+        expect(busy.status).toHaveBeenCalledWith(503);
+        expect(prismaMock.mediaAsset.findUnique).toHaveBeenCalledTimes(4);
+        expect(courseAuthorizationMock.authorizeRead).not.toHaveBeenCalled();
+      } finally {
+        finish(null); await Promise.all(active);
+      }
+      const recovered = response();
+      await mediaController.getMediaContent(request, recovered);
+      expect(recovered.status).toHaveBeenCalledWith(404);
+    });
     const actorId = '11111111-1111-4111-8111-111111111111', courseId = '22222222-2222-4222-8222-222222222222', lessonId = '33333333-3333-4333-8333-333333333333';
     const binding = { actorId, courseId, lessonId };
     const source = () => ({ id: '44444444-4444-4444-8444-444444444444', uploaderId: actorId, courseId, lessonId,

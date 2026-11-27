@@ -133,7 +133,7 @@ AI giữ conversation/turn/task/checkpoint, provider request/attempt/usage ledge
 
 **Khi áp dụng:** mọi thay đổi notification/delivery phải giữ callers/templates/backlog/retention/security email. **Lợi ích/kiểm chứng:** Auth verification/reset/manual flows không phụ thuộc AI; email lỗi không rollback order/enrollment; inbox/read/retry/replay không mất dữ liệu.
 
-**Rủi ro:** eventId unique/upsert không bảo đảm exactly-once email. SMTP gửi rồi crash trước SENT có thể gửi lại; attempt/UNKNOWN/provider lookup hoặc idempotency nếu hỗ trợ, không chạy hai sender cho cùng delivery.
+**Rủi ro:** eventId unique/upsert không bảo đảm exactly-once email. Resend chấp nhận rồi crash trước SENT vẫn cần giữ attempt/UNKNOWN, idempotency key và provider reconciliation; không chạy hai sender cho cùng delivery. SMTP/Nodemailer đã được loại bỏ; Development bắt buộc redirect tới mailbox cấu hình, production từ chối sandbox sender và redirect.
 
 ### 3.4. Target architecture thống nhất — topology và trách nhiệm
 

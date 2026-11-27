@@ -21,8 +21,8 @@
     "build:shared": "pnpm --filter @lms/types build && pnpm --filter @lms/logger build && pnpm --filter @lms/env-validator build && pnpm --filter @lms/db-prisma build && pnpm --filter @lms/cache build && pnpm --filter @lms/kafka-client build && pnpm --filter @lms/nestjs-common build",
     "build": "turbo run build",
     "test": "pnpm test:unit && pnpm test:architecture && pnpm test:smoke && pnpm test:e2e",
-    "test:unit": "turbo run test",
-    "test:architecture": "vitest run tests/architecture tests/seed tests/tooling",
+    "test:unit": "turbo run test --concurrency=2 -- --maxWorkers=2",
+    "test:architecture": "vitest run tests/architecture tests/seed tests/tooling --maxWorkers=2",
     "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "test:e2e": "playwright test --config tests/e2e/playwright.config.ts",
     "test:creator:ui": "playwright test --config tests/e2e/playwright.creator.config.ts",
@@ -79,7 +79,7 @@
     "redis": "^4.6.13",
     "supertest": "^7.2.2",
     "tsx": "^4.21.0",
-    "turbo": "^2.0.0",
+    "turbo": "2.9.14",
     "typescript": "^5.7.2",
     "vitest": "^4.1.0"
   },
@@ -102,7 +102,23 @@
       "effect@^3": "3.22.1",
       "sharp": "0.35.5",
       "deepmerge-ts": "8.0.2",
-      "zod": "4.6.7"
+      "zod": "4.6.7",
+      "qs": "6.16.1",
+      "brace-expansion@^1": "1.1.21",
+      "brace-expansion@^5": "5.0.12",
+      "esbuild@^0.27": "0.28.1",
+      "vite@^8": "8.1.6",
+      "vitest": "4.1.12",
+      "js-yaml@^4": "4.3.2",
+      "@babel/core@^7": "7.29.6",
+      "fast-uri@^3": "3.1.9",
+      "postcss@^8": "8.5.23",
+      "nanoid@^3": "3.3.18",
+      "baseline-browser-mapping": "2.11.0",
+      "fast-copy@^3": "3.1.0",
+      "fast-xml-parser@^5": "5.12.0",
+      "glob@^13": "14.0.2",
+      "minimatch@^10": "11.0.9"
     }
   }
 }

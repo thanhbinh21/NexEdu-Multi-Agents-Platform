@@ -47,6 +47,8 @@ logs
 *.log
 
 # Testing
+**/*.test.*
+**/*.spec.*
 coverage
 .nyc_output
 test-results

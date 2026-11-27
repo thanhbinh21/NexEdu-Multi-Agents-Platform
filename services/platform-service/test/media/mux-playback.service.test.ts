@@ -1,6 +1,6 @@
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MuxPlaybackService, signMuxToken } from '../../src/media/mux-playback.service.js';
 import { parsePrivateDeliveryProvenance } from '../../src/storage/storage.interface.js';
 
@@ -9,6 +9,29 @@ function decodePart(value: string) {
 }
 
 describe('Mux signed playback', () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+  it('bounds video provisioning and playback lookups independently and releases slots after provider failure', async () => {
+    const service = new MuxPlaybackService();
+    vi.spyOn(service as any, 'config').mockReturnValue({ tokenId: 'test', tokenSecret: 'test' });
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal('fetch', async () => { await blocked; throw new Error('Synthetic provider failure'); });
+    const resolveInput = { mediaId: 'media-1', state: { status: 'PROCESSING' as const, assetId: 'asset_id_12345678' }, checkpoint: async () => {} };
+    const lookups = Array.from({ length: 2 }, () => service.resolveReady(resolveInput).catch(() => null));
+    const provisionInput = { mediaId: 'media-1', source: async () => Readable.from(['video']), size: 5, mimeType: 'video/mp4', checkpoint: async () => { await blocked; } };
+    const provision = service.provision(provisionInput).catch(() => null);
+    const extraLookup = service.resolveReady(resolveInput).catch(error => error.message);
+    const extraProvision = service.provision(provisionInput).catch(error => error.message);
+    try {
+      const probe = (work: Promise<unknown>) => Promise.race([work, new Promise(resolve => setTimeout(() => resolve('NOT_REJECTED'), 50))]);
+      expect(await probe(extraLookup)).toBe('Signed playback is busy');
+      expect(await probe(extraProvision)).toBe('Signed playback is busy');
+    } finally {
+      release(); await Promise.allSettled([...lookups, provision, extraLookup, extraProvision]);
+    }
+    await expect(service.resolveReady({ ...resolveInput, state: undefined })).resolves.toBeNull();
+    await expect(service.provision({ ...provisionInput, state: { status: 'READY' } })).resolves.toEqual({ status: 'READY' });
+  });
   it('signs JWT claims for one playback ID without embedding account identity', () => {
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();

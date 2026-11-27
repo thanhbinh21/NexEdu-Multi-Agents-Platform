@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CompanionContextResolver } from '../../src/modules/agent-owner/companion/companion-context.js';
-import type { TaskActor } from '../../src/modules/agent-owner/operator/operator-task.service.js';
+import type { TaskActor } from '../../src/modules/agent-owner/operator/operator-boundary.js';
 
 const actor: TaskActor = { userId: 'b4b1a1a2-1111-4000-8000-000000000001', userRole: 'learner', traceId: 'trace-1' };
 const signal = new AbortController().signal;

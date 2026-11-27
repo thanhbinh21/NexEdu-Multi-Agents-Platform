@@ -18,6 +18,7 @@ import {
   type ResearchGraphExecutionContext,
 } from '../../src/learning-research/research-graph.js';
 import { ResearchRunnerService } from '../../src/learning-research/research-runner.service.js';
+import { validateResearchResult } from '../../src/learning-research/research-validator.js';
 import {
   deriveResearchCapabilityRequestIdV2,
   type ResearchLease,
@@ -663,7 +664,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         publisherKey: 'nexedu-catalog',
         entityId: 'roadmap.backend-ts',
         title: 'Backend TS',
-        locator: '/roadmaps/roadmap.backend-ts',
+        locator: 'catalog:roadmap:roadmap.backend-ts',
+        normalizedUrl: '/roadmaps/roadmap.backend-ts',
         retrievedAt: '2026-11-23T05:45:00.000Z',
         contentHash: 'a'.repeat(64),
         rightsRef: 'NEXEDU_PUBLIC_CATALOG',
@@ -713,6 +715,19 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 120 },
       });
       expect((spoofedSynth.result as any).result.sources[0].url).toBe('https://evil.example.com/spoofed');
+      expect(validateResearchResult((spoofedSynth.result as any).result, [catEv], {
+        allowedQuestionIds: ['q1'],
+      }).errors).toContain('Source URL mismatch for ev-cat-1');
+      const spoofedGroq = groqAdapter.extract(synthReq as never, groqProfile, prepSynth, {
+        id: 'gen-spoofed-catalog', model: groqProfile.model,
+        usage: { prompt_tokens: 150, completion_tokens: 120, cost: '0' },
+        choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+          ...baseResult, sources: [{ ...baseResult.sources[0], url: 'https://evil.example.com/spoofed' }],
+        }) } }],
+      });
+      expect(validateResearchResult((spoofedGroq.result as any).result, [catEv], {
+        allowedQuestionIds: ['q1'],
+      }).errors).toContain('Source URL mismatch for ev-cat-1');
     });
   });
 
