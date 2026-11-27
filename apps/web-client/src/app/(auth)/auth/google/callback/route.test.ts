@@ -29,7 +29,7 @@ describe('Google handoff callback recovery', () => {
       handoff: 'spent-handoff',
       oauthCookieName: 'oauth_google_pkce_state-1',
       oauthOrigin: 'REGISTER',
-      returnTo: '/learning-packs/java?catalogVersion=2',
+      returnTo: '/roadmaps/java?view=graph',
     });
 
     const response = await GET(new NextRequest(`http://localhost:3000/auth/google/callback?${query}`));
@@ -37,7 +37,7 @@ describe('Google handoff callback recovery', () => {
 
     expect(destination.pathname).toBe('/register');
     expect(destination.searchParams.get('oauthError')).toBe('callback_failed');
-    expect(destination.searchParams.get('returnTo')).toBe('/learning-packs/java?catalogVersion=2');
+    expect(destination.searchParams.get('returnTo')).toBe('/roadmaps/java?view=graph');
     expect(response.headers.get('set-cookie')).toContain('oauth_google_pkce_state-1=');
     expect(response.headers.get('cache-control')).toContain('no-store');
     expect(response.headers.get('referrer-policy')).toBe('no-referrer');

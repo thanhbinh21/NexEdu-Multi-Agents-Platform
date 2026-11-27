@@ -9,7 +9,6 @@ import { deleteSession } from '../lib/redis';
 import { writeAuditLog } from '../lib/audit';
 import { canonicalRole, createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
-import { storedContributionContext, verifyContributionSupportContext } from '../support/contribution-context';
 import { lockUserSessions, revokeAuthSessions, updatePasswordAndRevokeSessions } from '../auth/session-security';
 import { isAdminEmailAllowed } from '../auth/admin-email-allowlist';
 import { authException } from '../auth/auth-errors';
@@ -123,8 +122,7 @@ const updateTicketSchema = z.object({
   priority: z.enum(['LOW', 'NORMAL', 'HIGH']).optional(),
   reason: z.string().trim().min(5).max(1000).optional(),
   expectedCaseVersion: z.coerce.number().int().positive().optional(),
-  refreshContributionContext: z.literal(true).optional(),
-});
+}).strict();
 
 const configValidators: Record<string, (value: unknown) => string | null> = {
   platform_fee_pct: (value) => validateNumber(value, 0, 100),
@@ -817,7 +815,7 @@ export class AdminService {
   async precheckPasswordResetTarget(id: string, body: any, traceId: string) {
     const validated = updatePasswordSchema.safeParse(body);
     if (!validated.success) {
-      throw authException(400, 'PASSWORD_POLICY_VIOLATION', validated.error.errors[0]?.message || 'Invalid password', traceId);
+      throw authException(400, 'PASSWORD_POLICY_VIOLATION', validated.error.issues[0]?.message || 'Invalid password', traceId);
     }
     const existing = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
     if (!existing) {
@@ -831,7 +829,7 @@ export class AdminService {
   async updateUserPassword(id: string, body: any, adminId: string, traceId: string) {
     const validated = updatePasswordSchema.safeParse(body);
     if (!validated.success) {
-      throw authException(400, 'PASSWORD_POLICY_VIOLATION', validated.error.errors[0]?.message || 'Invalid password', traceId);
+      throw authException(400, 'PASSWORD_POLICY_VIOLATION', validated.error.issues[0]?.message || 'Invalid password', traceId);
     }
     const hashedPassword = await bcrypt.hash(validated.data.password, BCRYPT_SALT_ROUNDS);
     const updated = await this.prisma.$transaction(async (tx) => updatePasswordAndRevokeSessions(tx, {
@@ -1049,7 +1047,7 @@ export class AdminService {
     if (parsed.data.expectedCaseVersion !== undefined && parsed.data.expectedCaseVersion !== ticket.caseVersion) {
       throw new HttpException({ success: false, code: 409, message: 'Support case changed; reload evidence before retrying', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
-    if (!status && !parsed.data.priority && !parsed.data.refreshContributionContext) {
+    if (!status && !parsed.data.priority) {
       throw new HttpException({ success: false, code: 400, message: 'A case status or priority change is required', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
     if (ticket.status === 'CLOSED') {
@@ -1062,22 +1060,8 @@ export class AdminService {
       } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
     const nextStatus = status ?? ticket.status;
-    const contributionContext = storedContributionContext(ticket.caseEvents, traceId);
-    if (contributionContext && parsed.data.expectedCaseVersion === undefined) throw new HttpException({success:false,code:400,message:'Contribution case changes require the exact case version',data:null,trace_id:traceId},400);
-    if (parsed.data.refreshContributionContext && (!contributionContext || status || parsed.data.priority)) throw new HttpException({success:false,code:400,message:'Contribution context refresh is a separate reasoned case command',data:null,trace_id:traceId},400);
-    let contributionVerification: Awaited<ReturnType<typeof verifyContributionSupportContext>> | null = null;
-    if (contributionContext && (parsed.data.refreshContributionContext || nextStatus === 'CLOSED')) {
-      if (parsed.data.expectedCaseVersion === undefined || !parsed.data.reason) throw new HttpException({success:false,code:400,message:'Contribution disposition requires the exact case version and a review reason',data:null,trace_id:traceId},400);
-      contributionVerification = await verifyContributionSupportContext(contributionContext, ticket.userId, traceId);
-      if (!parsed.data.refreshContributionContext && contributionContext.classification === 'RIGHTS_DISPUTE'
-        && contributionVerification.evidence.author?.id === adminId) throw new HttpException({success:false,code:403,message:'An author cannot adjudicate their own rights complaint',data:null,trace_id:traceId},403);
-      if (!parsed.data.refreshContributionContext && contributionVerification.evidenceHash !== ticket.contextEvidenceHash) throw new HttpException({success:false,code:409,message:'Contribution facts changed; refresh and review the exact case context before disposition',data:null,trace_id:traceId},409);
-    }
     const closedAt = nextStatus === 'CLOSED' ? (ticket.closedAt || new Date()) : null;
-    const eventType = parsed.data.refreshContributionContext ? 'CONTRIBUTION_CONTEXT_REVERIFIED'
-      : status && status !== ticket.status
-        ? 'STATUS_CHANGED'
-        : 'PRIORITY_CHANGED';
+    const eventType = status && status !== ticket.status ? 'STATUS_CHANGED' : 'PRIORITY_CHANGED';
     const updated = await this.prisma.$transaction(async (tx) => {
       if (nextStatus === 'CLOSED') {
         await tx.$queryRaw`SELECT id FROM support_tickets WHERE id = ${id} FOR UPDATE`;
@@ -1105,7 +1089,6 @@ export class AdminService {
           priority: parsed.data.priority ?? ticket.priority,
           closedAt,
           caseVersion: { increment: 1 },
-          ...(parsed.data.refreshContributionContext && contributionVerification ? { contextEvidenceHash: contributionVerification.evidenceHash, contextVerifiedAt: new Date() } : {}),
         },
       });
       if (changed.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Support case changed; reload evidence before retrying', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
@@ -1117,22 +1100,9 @@ export class AdminService {
           actorRole: 'ADMIN',
           reason: parsed.data.reason || `Case ${eventType.toLowerCase()}`,
           evidenceHash: hashEvidence({ ticketId: id, previousVersion: ticket.caseVersion, nextStatus, nextPriority: parsed.data.priority ?? ticket.priority }),
-          metadata: JSON.parse(JSON.stringify({ previousStatus: ticket.status, nextStatus, previousPriority: ticket.priority, nextPriority: parsed.data.priority ?? ticket.priority, traceId,
-            ...(contributionVerification ? { contributionContext: contributionVerification.context, contributionEvidence: contributionVerification.evidence, contributionEvidenceHash: contributionVerification.evidenceHash } : {}) })),
+          metadata: { previousStatus: ticket.status, nextStatus, previousPriority: ticket.priority, nextPriority: parsed.data.priority ?? ticket.priority, traceId },
         },
       });
-      if (contributionVerification && !parsed.data.refreshContributionContext && status && status !== ticket.status) {
-        await enqueueAuthNotificationIntent(tx, {
-          recipientUserId: ticket.userId, type: 'SUPPORT_CASE_UPDATED',
-          title: 'Yêu cầu về đóng góp đã có quyết định',
-          body: parsed.data.reason!,
-          eventId: `support-disposition:${id}:${ticket.caseVersion + 1}`,
-          metadata: { ticketId: id, route: `/support/${id}`, caseVersion: ticket.caseVersion + 1,
-            packVersionId: contributionVerification.context.packVersionId, unitId: contributionVerification.context.unitId,
-            contentHash: contributionVerification.evidence.contentHash, status: nextStatus },
-          sourceResourceType: 'SUPPORT_TICKET', sourceResourceId: id, traceId,
-        });
-      }
       return tx.supportTicket.findUniqueOrThrow({ where: { id }, select: SUPPORT_TICKET_SELECT });
     });
     await writeAuditLog({

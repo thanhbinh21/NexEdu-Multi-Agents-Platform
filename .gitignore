@@ -77,8 +77,8 @@ playwright-report
 **/src/generated/
 
 # Local media uploads (dev fallback storage — do not commit binaries)
-services/media-service/uploads/**
-!services/media-service/uploads/.gitkeep
+services/platform-service/uploads/**
+!services/platform-service/uploads/.gitkeep
 
 # Secrets & Keys
 *.pem
@@ -117,6 +117,7 @@ Thumbs.db
 .playwright-mcp/
 /.tmp/
 /artifacts/playwright/
+/artifacts/release/
 # Agent evaluation preparation/checkpoints stay local; executed manifests and raw runs remain reviewable.
 /docs/evidence/agent1/**/manifest.preflight.json
 /docs/evidence/agent1/**/preflight-status.json
@@ -146,7 +147,5 @@ Thumbs.db
 !/services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v*.catalog.json.gz
 !/services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v3.json
 !/services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v3.sha256
-# Local thesis report assets
-/docs/report/
-
+/archive/
 /docs/diagrams/

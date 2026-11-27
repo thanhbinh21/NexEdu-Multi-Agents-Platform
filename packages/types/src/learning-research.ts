@@ -812,7 +812,7 @@ export const researchExecutionJournalV2Schema = z.object({
   discoveryRound: z.number().int().nonnegative().default(0),
   triedActionFingerprints: z.array(z.string().max(400)).max(24).default([]),
   waitState: researchWaitStateV2Schema.optional(),
-  metrics: researchMetricsV2Schema.default({}),
+  metrics: researchMetricsV2Schema.prefault({}),
   lastStopReason: z.string().trim().max(120).optional(),
   resultCandidate: researchResultV1Schema.nullable().default(null),
 }).strict();

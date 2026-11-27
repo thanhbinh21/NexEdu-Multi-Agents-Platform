@@ -167,11 +167,11 @@ async function deliver(prisma: PrismaService, event: InvitationDelivery, leaseTo
   }
 
   const env = getEnv();
-  const notificationUrl = (env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/u, '');
+  const notificationUrl = (env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/u, '');
   const idempotencyKey = `creator-invitation/${event.requestId}/${event.invitationVersion}`;
   let response: Response;
   try {
-    response = await fetchWithTimeout(`${notificationUrl}/internal/creator-invitation`, {
+    response = await fetchWithTimeout(`${notificationUrl}/internal/notification/creator-invitation`, {
       method: 'POST',
       headers: {
         ...internalHeaders('auth-service', event.traceId || '', env.INTERNAL_SERVICE_SECRET),

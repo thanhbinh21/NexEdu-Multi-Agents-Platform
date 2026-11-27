@@ -20,7 +20,6 @@ function userRole(req: Request): string {
 const heartbeatSchema = z.object({
   targetType: z.enum(['UNIT', 'PRACTICAL_TASK', 'RETRIEVAL', 'PRACTICAL_REVIEW']),
   targetId: z.string().trim().min(1).max(160),
-  goalPlanId: z.string().trim().min(1).max(160).optional(),
   activeSeconds: z.number().int().min(1).max(60).default(30),
   visible: z.boolean(),
   interacted: z.boolean(),
@@ -32,8 +31,6 @@ const heartbeatSchema = z.object({
 const exposureSchema = z.object({
   targetType: z.enum(['UNIT', 'PRACTICAL_TASK', 'RETRIEVAL']),
   targetId: z.string().trim().min(1).max(160),
-  goalPlanId: z.string().trim().min(1).max(160).optional(),
-  packVersionId: z.string().trim().min(1).max(160).optional(),
   unitKey: z.string().trim().min(1).max(160).optional(),
   renderedAt: z.string().datetime().optional(),
 });
@@ -80,15 +77,6 @@ export class ObservationController {
     const isReviewerRole = role === 'CREATOR' || role === 'ADMIN';
 
     try {
-      let goalPlanId = parsed.data.goalPlanId;
-      if (!goalPlanId && !isReviewerRole) {
-        const activePlan = await this.prisma.goalPlan.findFirst({
-          where: { userId: actorId, status: 'ACTIVE' },
-          select: { id: true },
-        });
-        goalPlanId = activePlan?.id;
-      }
-
       // 1. Authorization & Target Validation (18-A2, M17-03)
       // A. Reviewer authorization check
       if (targetType === 'PRACTICAL_REVIEW') {
@@ -125,43 +113,17 @@ export class ObservationController {
           });
         }
       } else {
-        // B. Creator preview check: Finding 14 - check activePlan before deciding preview mode
-        if (isReviewerRole && !goalPlanId) {
-          const activePlan = await this.prisma.goalPlan.findFirst({
-            where: { userId: actorId, status: 'ACTIVE' },
-            select: { id: true },
+        if (isReviewerRole) {
+          return res.status(200).json({
+            success: true,
+            code: 200,
+            message: 'Creator preview mode acknowledged without recording learner effort',
+            data: { recorded: false, reason: 'CREATOR_PREVIEW' },
+            trace_id: trace,
           });
-          if (activePlan) {
-            goalPlanId = activePlan.id;
-          } else {
-            return res.status(200).json({
-              success: true,
-              code: 200,
-              message: 'Creator preview mode acknowledged without recording learner effort',
-              data: { recorded: false, reason: 'CREATOR_PREVIEW' },
-              trace_id: trace,
-            });
-          }
         }
 
-        // C. Learner goal plan ownership check
-        if (goalPlanId) {
-          const goalPlan = await this.prisma.goalPlan.findUnique({
-            where: { id: goalPlanId },
-            select: { id: true, userId: true },
-          });
-          if (!goalPlan || goalPlan.userId !== actorId) {
-            return res.status(403).json({
-              success: false,
-              code: 403,
-              message: 'Forbidden: Goal plan does not belong to actor',
-              data: null,
-              trace_id: trace,
-            });
-          }
-        }
-
-        // D. Spaced retrieval ownership check
+        // Spaced retrieval ownership check
         if (targetType === 'RETRIEVAL') {
           const retrievalItem = await this.prisma.spacedReviewItem.findUnique({
             where: { id: targetId },
@@ -182,16 +144,21 @@ export class ObservationController {
       const now = new Date();
       // Clamped active time: max 30s per interval
       const activeSeconds = Math.min(MAX_HEARTBEAT_INTERVAL_SECONDS, parsed.data.activeSeconds);
+      const personalRoadmap = !isReviewerRole && this.prisma.personalRoadmap?.findFirst
+        ? await this.prisma.personalRoadmap.findFirst({
+          where: { ownerId: actorId, status: 'ACTIVE' },
+          orderBy: { updatedAt: 'desc' },
+          select: { id: true },
+        })
+        : null;
 
       // 2. Server-derived 30-second time bucket (18-A2, M17-03):
       // Client cannot dictate bucketIndex. Dedupe key binds to actor and time bucket to coalesce multi-tab inflation!
       const timeBucket = Math.floor(now.getTime() / (MAX_HEARTBEAT_INTERVAL_SECONDS * 1000));
       const isReviewer = isReviewerRole && targetType === 'PRACTICAL_REVIEW';
       const eventType = isReviewer ? 'REVIEW_EFFORT_HEARTBEAT' : 'EFFORT_HEARTBEAT';
-      // Scope the replay guard to the active goal. A learner switching goals
-      // during one server bucket must not have the second context discarded.
-      const goalScope = goalPlanId || 'none';
-      const dedupeKey = `effort:${actorId}:${goalScope}:${eventType}:${timeBucket}`;
+      const roadmapScope = personalRoadmap?.id || 'none';
+      const dedupeKey = `effort:${actorId}:${roadmapScope}:${eventType}:${timeBucket}`;
 
       // Replay / duplicate does NOT overwrite historical observation (18-A2, M17-03)
       const event = await this.prisma.learningJourneyEvent.upsert({
@@ -199,7 +166,6 @@ export class ObservationController {
         update: {},
         create: {
           userId: actorId,
-          goalPlanId: goalPlanId ?? null,
           eventType,
           entityType: targetType,
           entityId: targetId,
@@ -210,6 +176,7 @@ export class ObservationController {
             targetType,
             targetId,
             activeSeconds,
+            ...(personalRoadmap?.id ? { personalRoadmapId: personalRoadmap.id } : {}),
             clientReportedVisibility: true,
             clientReportedInteraction: true,
             clientTimestamp: clientTimestamp ?? null,
@@ -261,45 +228,18 @@ export class ObservationController {
       });
     }
 
-    const { targetType, targetId, unitKey, packVersionId, renderedAt } = parsed.data;
+    const { targetType, targetId, unitKey, renderedAt } = parsed.data;
 
     try {
-      // Finding 11: Resolve goalPlanId before generating dedupeKey
-      let goalPlanId = parsed.data.goalPlanId;
-      if (!goalPlanId) {
-        const activePlan = await this.prisma.goalPlan.findFirst({
-          where: { userId: actorId, status: 'ACTIVE' },
-          select: { id: true },
-        });
-        goalPlanId = activePlan?.id;
-      } else {
-        // Verify goal plan ownership (18-A2, R18-05)
-        const goalPlan = await this.prisma.goalPlan.findUnique({
-          where: { id: goalPlanId },
-          select: { id: true, userId: true },
-        });
-        if (!goalPlan || goalPlan.userId !== actorId) {
-          return res.status(403).json({
-            success: false,
-            code: 403,
-            message: 'Forbidden: Goal plan does not belong to actor',
-            data: null,
-            trace_id: trace,
-          });
-        }
-      }
-
       const now = new Date();
       const hourBucket = Math.floor(now.getTime() / (3600 * 1000));
-      const goalScope = goalPlanId || 'none';
-      const dedupeKey = `exposure:${actorId}:${goalScope}:${targetType}:${targetId}:${hourBucket}`;
+      const dedupeKey = `exposure:${actorId}:none:${targetType}:${targetId}:${hourBucket}`;
 
       const event = await this.prisma.learningJourneyEvent.upsert({
         where: { dedupeKey },
         update: {},
         create: {
           userId: actorId,
-          goalPlanId: goalPlanId ?? null,
           eventType: 'CONTENT_EXPOSURE',
           entityType: targetType,
           entityId: targetId,
@@ -307,7 +247,6 @@ export class ObservationController {
           occurredAt: now,
           metadata: {
             unitKey: unitKey ?? null,
-            packVersionId: packVersionId ?? null,
             renderedAt: renderedAt ?? now.toISOString(),
           },
         },

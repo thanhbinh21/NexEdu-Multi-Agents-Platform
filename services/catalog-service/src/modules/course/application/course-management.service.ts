@@ -242,7 +242,6 @@ export class CourseManagementService {
           enrollmentSignals: { take: 1, select: { id: true } },
           reviews: { take: 1, select: { id: true } },
           certificateTemplates: { take: 1, select: { id: true } },
-          learningPathVersionItems: { take: 1, select: { id: true } },
           reviewSubmissions: { take: 1, select: { id: true } },
           workflowCommands: { take: 1, select: { id: true } },
         },
@@ -252,7 +251,7 @@ export class CourseManagementService {
       if (current.status !== 'DRAFT'
         || (current.versions?.length ?? 0) > 0 || (current.enrollmentSignals?.length ?? 0) > 0
         || (current.reviews?.length ?? 0) > 0 || (current.certificateTemplates?.length ?? 0) > 0
-        || (current.learningPathVersionItems?.length ?? 0) > 0 || (current.reviewSubmissions?.length ?? 0) > 0
+        || (current.reviewSubmissions?.length ?? 0) > 0
         || (current.workflowCommands?.length ?? 0) > 0) return 'RETAINED' as const;
       await tx.course.delete({ where: { id: courseId } });
       return 'DELETED' as const;

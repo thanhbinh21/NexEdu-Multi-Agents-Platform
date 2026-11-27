@@ -8,7 +8,6 @@ import { ActiveAccountGuard } from '../../../common/auth/active-account.guard.js
 const retrievalDefinitionSchema = z.object({
   key: z.string().trim().regex(/^[A-Z0-9_:-]{3,160}$/),
   version: z.string().trim().min(1).max(120),
-  goalId: z.enum(['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE']).optional(),
   claimKey: z.string().trim().min(2).max(160).optional(),
   skillKey: z.string().trim().min(2).max(160),
   prompt: z.string().trim().min(5).max(5000),
@@ -39,12 +38,12 @@ export class RetrievalDefinitionController {
   @UseGuards(AuthGuard, ActiveAccountGuard, CreatorGuard)
   async create(@Body() body: unknown, @UserId() userId: string, @TraceId() traceId: string) {
     const parsed = retrievalDefinitionSchema.safeParse(body);
-    if (!parsed.success) throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid retrieval definition', 400, traceId), 400);
+    if (!parsed.success) throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid retrieval definition', 400, traceId), 400);
     const input = parsed.data;
     const existing = await this.prisma.retrievalDefinition.findUnique({ where: { key_version: { key: input.key, version: input.version } } });
     if (existing) throw new HttpException(createErrorResponse('Retrieval definition key/version đã tồn tại; hãy tạo version mới', 409, traceId), 409);
     const definition = await this.prisma.retrievalDefinition.create({
-      data: { ...input, sourceType: 'GOAL_PACK', itemVersion: input.version, purpose: 'DELAYED_RECALL', status: 'DRAFT', createdBy: userId },
+      data: { ...input, sourceType: 'COURSE', itemVersion: input.version, purpose: 'DELAYED_RECALL', status: 'DRAFT', createdBy: userId },
     });
     return createSuccessResponse(definition, 'Retrieval definition draft created', traceId, 201);
   }

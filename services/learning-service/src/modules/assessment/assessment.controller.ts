@@ -11,7 +11,7 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
-import { AdminGuard, AuthGuard, CreatorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole, readSupportTicketStatus } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, CreatorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole, readSupportTicketStatus, verifyAdminCapability } from '@lms/nestjs-common';
 import { createErrorResponse, createSuccessResponse } from '@lms/types';
 import { AssessmentService } from './assessment.service.js';
 import { AssessmentAttemptService } from './assessment-attempt.service.js';
@@ -25,7 +25,6 @@ import {
   type CheckQuizPassedInternalQuery,
   AssessmentReferenceQuerySchema,
   CreateAssessmentSchema,
-  GoalPackProducerPreflightSchema,
   SaveAssessmentAnswerSchema,
   StartAssessmentAttemptSchema,
   KnowledgeCheckQuerySchema,
@@ -46,7 +45,7 @@ export class AssessmentAttemptController {
   ) {
     const parsed = KnowledgeCheckQuerySchema.safeParse(query);
     if (!parsed.success) {
-      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid knowledge-check query', 400, traceId), 400);
+      throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid knowledge-check query', 400, traceId), 400);
     }
     return createSuccessResponse(
       await this.attemptService.listKnowledgeChecks(userId, parsed.data.courseId, parsed.data.contentUnitKey),
@@ -59,7 +58,7 @@ export class AssessmentAttemptController {
   async start(@Body() body: unknown, @UserId() userId: string, @TraceId() traceId: string) {
     const parsed = StartAssessmentAttemptSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid start body', 400, traceId), 400);
+      throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid start body', 400, traceId), 400);
     }
     return createSuccessResponse(
       await this.attemptService.startAttempt(userId, parsed.data.assessmentVersionId),
@@ -78,7 +77,7 @@ export class AssessmentAttemptController {
   ) {
     const parsed = SaveAssessmentAnswerSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid answer body', 400, traceId), 400);
+      throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid answer body', 400, traceId), 400);
     }
     return createSuccessResponse(await this.attemptService.saveAnswer(userId, attemptId, parsed.data), 'Answer saved', traceId, 201);
   }
@@ -108,7 +107,7 @@ export class AssessmentAuthoringController {
   ) {
     const parsed = AssessmentReferenceQuerySchema.safeParse(query);
     if (!parsed.success) {
-      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment reference query', 400, traceId), 400);
+      throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid assessment reference query', 400, traceId), 400);
     }
     return createSuccessResponse(
       await this.attemptService.listPublishedAssessmentReferences(userId, userRole, parsed.data.courseId),
@@ -126,7 +125,7 @@ export class AssessmentAuthoringController {
   ) {
     const parsed = AssessmentReferenceQuerySchema.safeParse(query);
     if (!parsed.success) {
-      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment authoring query', 400, traceId), 400);
+      throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid assessment authoring query', 400, traceId), 400);
     }
     return createSuccessResponse(
       await this.attemptService.listAssessmentDrafts(userId, userRole, parsed.data.courseId),
@@ -144,7 +143,7 @@ export class AssessmentAuthoringController {
   ) {
     const parsed = CreateAssessmentSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment body', 400, traceId), 400);
+      throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid assessment body', 400, traceId), 400);
     }
     return createSuccessResponse(await this.attemptService.createAssessment(userId, userRole, parsed.data), 'Assessment draft created', traceId, 201);
   }
@@ -159,7 +158,7 @@ export class AssessmentAuthoringController {
   ) {
     const parsed = UpdateAssessmentDraftSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment draft body', 400, traceId), 400);
+      throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid assessment draft body', 400, traceId), 400);
     }
     return createSuccessResponse(
       await this.attemptService.updateAssessmentDraft(userId, userRole, assessmentId, parsed.data),
@@ -178,7 +177,7 @@ export class AssessmentAuthoringController {
   ) {
     const parsed = PublishAssessmentSchema.safeParse(body ?? {});
     if (!parsed.success) {
-      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid publish body', 400, traceId), 400);
+      throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid publish body', 400, traceId), 400);
     }
     return createSuccessResponse(
       await this.attemptService.publishAssessment(userId, userRole, assessmentId, parsed.data.expectedUpdatedAt),
@@ -204,7 +203,7 @@ export class AssessmentQuizController {
     const parsed = SubmitQuizDtoSchema.safeParse(body);
     if (!parsed.success) {
       throw new HttpException(
-        createErrorResponse(parsed.error.errors[0]?.message || 'Invalid submit body', 400, traceId),
+        createErrorResponse(parsed.error.issues[0]?.message || 'Invalid submit body', 400, traceId),
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -220,7 +219,7 @@ export class AssessmentQuizController {
     const parsed = QuizHistoryQuerySchema.safeParse(query);
     if (!parsed.success) {
       throw new HttpException(
-        createErrorResponse(parsed.error.errors[0]?.message || 'Invalid history query', 400, traceId),
+        createErrorResponse(parsed.error.issues[0]?.message || 'Invalid history query', 400, traceId),
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -262,22 +261,6 @@ export class InternalAssessmentVersionController {
   }
 }
 
-@Controller('internal/goal-pack-producers')
-@UseGuards(InternalGuard)
-export class InternalGoalPackProducerController {
-  constructor(private readonly attemptService: AssessmentAttemptService) {}
-
-  @Post('preflight')
-  @InternalScopes('learning:producer:preflight')
-  async preflight(@Body() body: unknown, @TraceId() traceId: string) {
-    const parsed = GoalPackProducerPreflightSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid producer preflight body', 400, traceId), 400);
-    }
-    return createSuccessResponse(await this.attemptService.preflightGoalPackProducers(parsed.data), 'Goal pack producer preflight completed', traceId);
-  }
-}
-
 @Controller(['internal/quiz', 'ai/internal/quiz'])
 @UseGuards(InternalGuard)
 export class InternalAssessmentQuizController {
@@ -292,7 +275,7 @@ export class InternalAssessmentQuizController {
     const parsed = CheckQuizPassedInternalQuerySchema.safeParse(query);
     if (!parsed.success) {
       throw new HttpException(
-        createErrorResponse(parsed.error.errors[0]?.message || 'Invalid internal query', 400, traceId),
+        createErrorResponse(parsed.error.issues[0]?.message || 'Invalid internal query', 400, traceId),
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -355,6 +338,8 @@ export class AdminAssessmentSupportController {
         HttpStatus.BAD_REQUEST,
       );
     }
+    const capability = await verifyAdminCapability({ caller: 'learning-service', userId: actorId, capability: 'learning.evidence', traceId });
+    if (!capability.allowed) throw new HttpException(createErrorResponse(capability.message, capability.code, traceId), capability.code);
     return this.assessmentService.regradeAttemptInternal(attemptId, traceId, {
       actorId,
       reason: reason.trim(),

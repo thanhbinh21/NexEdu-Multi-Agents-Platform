@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_AGENT_ERROR_MESSAGE } from '@lms/types';
 import {
   LearningCompanionFacadeController,
   LearningOperatorFacadeController,
@@ -93,7 +94,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     })).rejects.toMatchObject({ status: 409, response: { code: 409, trace_id: 'trace-1',
       data: { reason: code === 'NO_CHANGES' ? 'NO_CHANGES' : 'UNAVAILABLE' },
       message: code === 'NO_CHANGES' ? 'Nội dung đã giống đề xuất. Không cần lưu thay đổi.'
-        : 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.' } });
+        : DEFAULT_AGENT_ERROR_MESSAGE } });
   });
 
   it('operator capabilities forwards to AI service', async () => {
@@ -499,7 +500,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
 
   it.each([
     ['CONSENT_STALE', 409, 'Database connection failed to ep-red-resonance', 'CONSENT_STALE', 'Thông tin đồng ý AI đã thay đổi. Vui lòng tải lại trước khi tiếp tục.'],
-    ['INTERNAL_DB_ERROR', 503, 'Database connection failed to ep-red-resonance', 'UNAVAILABLE', 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.'],
+    ['INTERNAL_DB_ERROR', 503, 'Database connection failed to ep-red-resonance', 'UNAVAILABLE', DEFAULT_AGENT_ERROR_MESSAGE],
   ])('forwards only safe Agent errors for %s with the original status and trace', async (code, status, message, expectedReason, expectedMessage) => {
     const error = new AgentAiClientError(code, status);
     error.message = message;

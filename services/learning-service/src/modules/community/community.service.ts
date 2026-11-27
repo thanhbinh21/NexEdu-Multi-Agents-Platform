@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { GOVERNANCE_POLICY_VERSION, hashEvidence } from '@lms/nestjs-common';
 import { getUsersBatch, type UserSummary } from '../../infrastructure/clients/auth-client.js';
-import { getCourseById, getTechnologyOpportunityById } from '../../infrastructure/clients/course-client.js';
+import { getCourseById } from '../../infrastructure/clients/course-client.js';
 import {
   normalizeCommunityTags,
   normalizeCommunityText,
@@ -142,10 +142,6 @@ export class CommunityService {
     if (normalized.contextType === 'COURSE') {
       const course = await getCourseById(normalized.contextId || '');
       if (!course || course.status !== 'PUBLISHED') return { error: 'CONTEXT_NOT_FOUND' as const };
-    }
-    if (normalized.contextType === 'NEWS') {
-      const news = await getTechnologyOpportunityById(normalized.contextId || '');
-      if (!news || news.status !== 'PUBLISHED' || news.availableForNewContext === false) return { error: 'CONTEXT_NOT_FOUND' as const };
     }
 
     const row = await this.prisma.question.create({
@@ -375,7 +371,7 @@ export class CommunityService {
     const kind = typeof input.kind === 'string' && ['QUESTION', 'DISCUSSION'].includes(input.kind.toUpperCase()) ? input.kind.toUpperCase() as CommunityPostType : 'DISCUSSION';
     const topicKey = input.topicKey === undefined && partial ? undefined : normalizeCommunityText(input.topicKey, 80);
     const tags = input.tags === undefined && partial ? undefined : normalizeCommunityTags(input.tags);
-    const contextType = input.contextType === undefined && partial ? undefined : (input.contextType === 'COURSE' || input.contextType === 'NEWS' ? input.contextType : null);
+    const contextType = input.contextType === undefined && partial ? undefined : (input.contextType === 'COURSE' ? input.contextType : null);
     const contextId = input.contextId === undefined && partial ? undefined : normalizeCommunityText(input.contextId, 160);
     if (!title || !content || (contextType && !contextId)) return null;
     return { title, content, kind, topicKey, tags, contextType, contextId };

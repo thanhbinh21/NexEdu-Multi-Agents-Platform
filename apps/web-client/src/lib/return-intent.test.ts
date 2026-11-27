@@ -11,18 +11,14 @@ describe('safe authentication return intent', () => {
     expect(normalizeReturnIntent('/community/threads/thread-123?reply=1')).toBe('/community/threads/thread-123?reply=1');
     expect(normalizeReturnIntent('/profile')).toBe('/profile');
     expect(normalizeReturnIntent('/contribute')).toBe('/contribute');
-    expect(normalizeReturnIntent('/technology?window=24h')).toBe('/technology?window=24h');
-    expect(normalizeReturnIntent('/technology/react-query-v5')).toBe('/technology/react-query-v5');
-    expect(normalizeReturnIntent('/learning-packs/foundation-pack')).toBe('/learning-packs/foundation-pack');
-    expect(normalizeReturnIntent('/learn/unit/12345678-1234-1234-1234-123456789012?returnTo=%2Ftechnology')).toBe('/learn/unit/12345678-1234-1234-1234-123456789012?returnTo=%2Ftechnology');
-    expect(normalizeReturnIntent('/learning-packs/GOAL_PUBLIC_WEB_API_FOUNDATION')).toBe('/learning-packs/GOAL_PUBLIC_WEB_API_FOUNDATION');
+    expect(normalizeReturnIntent('/technology?window=24h')).toBeNull();
+    expect(normalizeReturnIntent('/technology/react-query-v5')).toBeNull();
+    expect(normalizeReturnIntent('/learning-packs/foundation-pack')).toBeNull();
+    expect(normalizeReturnIntent('/learn/unit/12345678-1234-1234-1234-123456789012?returnTo=%2Ftechnology')).toBeNull();
+    expect(normalizeReturnIntent('/learning-packs/GOAL_PUBLIC_WEB_API_FOUNDATION')).toBeNull();
     const nestedCourse = withNestedReturnIntent('/courses/react-fundamentals', '/dashboard?resume=goal');
     const nestedLesson = withNestedReturnIntent('/learn/12345678-1234-1234-1234-123456789012/lesson/22345678-1234-1234-1234-123456789012', nestedCourse);
-    const technologyList = withNestedReturnIntent('/technology?tab=latest', nestedCourse);
-    const technologyDetail = withNestedReturnIntent('/technology/react-query-v5', technologyList);
     expect(normalizeReturnIntent(nestedLesson)).toBe(nestedLesson);
-    expect(normalizeReturnIntent(technologyDetail)).toBe(technologyDetail);
-    expect(new URL(technologyDetail, 'https://nexedu.invalid').searchParams.get('returnTo')).toBe(technologyList);
     expect(normalizeReturnIntent('/learn/unit/12345678-1234-1234-1234-123456789012?returnTo=%2F%2Fattacker.example')).toBeNull();
   });
 
@@ -42,15 +38,11 @@ describe('safe authentication return intent', () => {
     const origin = '/community/threads/thread-123?reply=1';
     const course = withNestedReturnIntent('/courses/react-fundamentals', origin);
     const lesson = withNestedReturnIntent('/learn/12345678-1234-1234-1234-123456789012/lesson/22345678-1234-1234-1234-123456789012', course);
-    const exactPack = withNestedReturnIntent('/learning-packs/foundation-pack?versionId=pack-v6-id', '/dashboard?resume=goal');
     const exactCourse = withNestedReturnIntent('/courses/react-fundamentals?resourceVersionId=course-v4-id', '/dashboard?resume=goal');
     const canonicalLesson = withNestedReturnIntent('/learn/12345678-1234-1234-1234-123456789012/lesson/nexedu-canonical-course-3-lesson-react-hooks-overview', '/dashboard?resume=goal');
 
     expect(normalizeReturnIntent(lesson)).toBe(lesson);
     expect(new URL(lesson, 'https://nexedu.invalid').searchParams.get('returnTo')).toBe(course);
-    expect(normalizeReturnIntent(exactPack)).toBe(exactPack);
-    expect(new URL(exactPack, 'https://nexedu.invalid').searchParams.get('versionId')).toBe('pack-v6-id');
-    expect(new URL(exactPack, 'https://nexedu.invalid').searchParams.get('returnTo')).toBe('/dashboard?resume=goal');
     expect(normalizeReturnIntent(exactCourse)).toBe(exactCourse);
     expect(new URL(exactCourse, 'https://nexedu.invalid').searchParams.get('resourceVersionId')).toBe('course-v4-id');
     expect(new URL(exactCourse, 'https://nexedu.invalid').searchParams.get('returnTo')).toBe('/dashboard?resume=goal');

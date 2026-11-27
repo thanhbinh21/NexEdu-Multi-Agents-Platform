@@ -285,9 +285,9 @@ async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired') {
   const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {});
   const launcherPath = path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs');
   const { AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment } = await import('../../scripts/lib/agent-dev-profile.mjs');
-  const launcherProcess = profile ? Object.create(process, {
-    argv: { value: ['node', launcherPath, '--agent-profile', 'fixture.json'] },
-  }) : process;
+  const launcherProcess = Object.create(process, {
+    argv: { value: ['node', launcherPath, ...(profile ? ['--agent-profile', 'fixture.json'] : [])] },
+  });
   const loadAgentDevProfileFromFile = () => {
     if (profile === 'expired') throw new Error('EXPIRED_AGENT_DEV_PROFILE');
     return { mode: 'SAFE_OFF' };
@@ -300,9 +300,8 @@ async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired') {
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   await new AsyncFunction('spawn', 'spawnSync', 'fs', 'path', 'fileURLToPath', 'pathToFileURL',
     'ownerCommandEnvironment', 'serviceOrchestrationEnvironment', 'webRuntimeEnvironment', 'moduleUrl', 'process',
-    'AGENT_SUBSET_SERVICES', 'deriveAgentProfileEnvironment', 'loadAgentDevProfileFromFile',
-    'createAuthDevelopmentSupervisor', 'createAuthProcessRuntime', source)(
-    spawnChild, spawnSyncMock, fs, path, fileURLToPath, pathToFileURL,
+    'AGENT_SUBSET_SERVICES', 'deriveAgentProfileEnvironment', 'loadAgentDevProfileFromFile', source)(
+    spawnChild, spawnSyncMock, { existsSync: () => false }, path, fileURLToPath, pathToFileURL,
     ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment, pathToFileURL(launcherPath).href, launcherProcess,
     AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment, loadAgentDevProfileFromFile,
     createAuthDevelopmentSupervisorForTest, createAuthProcessRuntime,
@@ -357,7 +356,7 @@ describe('development service failure isolation (launcher unit)', () => {
   });
 });
 
-const servicePorts = [3001, 3002, 3003, 3004, 3005, 3006, 3007];
+const servicePorts = [3001, 3002, 3003, 3004, 3006, 3007];
 const m64FixtureEnvNames = [
   'M6_4_CREATOR_COURSE_ID',
   'M6_4_EXISTING_LEARNER_ID',
@@ -422,7 +421,7 @@ describe('development startup process ownership', () => {
     expect(source).toContain("process.argv.filter((arg) => arg.startsWith('--ai-role='))");
     expect(source).toContain('...aiRoles.map(() => \'@lms/ai-service\')');
     expect(source).toContain('AI_PROCESS_ROLE: currentAiRole');
-    expect(source).toContain('(withWeb ? 8 : 7) + aiRoles.length - 1');
+    expect(source).toContain('(withWeb ? 7 : 6) + aiRoles.length - 1');
     expect(source).not.toContain("childEnv.AI_PROVIDER_DISPATCH_ENABLED = 'true';");
     expect(source).toContain("if (owner === 'ai' && currentAiRole === 'dispatcher') {");
     const aiManifest = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../services/ai-service/package.json'), 'utf8')) as {

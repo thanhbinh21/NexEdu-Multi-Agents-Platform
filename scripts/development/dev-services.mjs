@@ -133,7 +133,7 @@ if (roleCounts.has('combined')) console.log('[dev:services] combined AI role is 
 
 function concurrency() {
   const cliValue = process.argv.find((arg) => arg.startsWith('--concurrency='))?.split('=')[1];
-  const fallback = Math.min(16, (withWeb ? 8 : 7) + aiRoles.length - 1);
+  const fallback = Math.min(16, (withWeb ? 7 : 6) + aiRoles.length - 1);
   const value = Number(cliValue ?? process.env.NEXEDU_DEV_CONCURRENCY ?? fallback);
   if (!Number.isInteger(value) || value <= 0 || value > 16) return fallback;
   if (value < fallback) {
@@ -195,8 +195,7 @@ const baseServices = agentProfilePath
       ...aiRoles.map(() => '@lms/ai-service'),
       '@lms/catalog-service',
       '@lms/learning-service',
-      '@lms/media-service',
-      '@lms/notification-service',
+      '@lms/platform-service',
       '@lms/payment-service',
     ];
 const services = baseServices;

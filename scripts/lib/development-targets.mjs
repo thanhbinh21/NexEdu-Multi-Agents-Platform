@@ -10,16 +10,26 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 // Retained only as recovery identities; active Course commands use the authorized local development database.
 export const COURSE_V1_RECOVERY_TARGET = Object.freeze({ projectId: 'dawn-tooth-70396865', branchId: 'br-raspy-shadow-a1pugygt', endpointId: 'ep-nameless-star-a1z0mm2l', database: 'neondb', schema: 'public' });
 export const COURSE_V2_RECOVERY_TARGET = Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-quiet-smoke-b3mectpw', database: 'neondb', schema: 'public' });
-export const COURSE_LOCAL_TARGET = Object.freeze({ kind: 'local', host: '127.0.0.1', port: '5433', database: 'course_db', schema: 'public' });
+export const COURSE_LOCAL_TARGET = Object.freeze({ kind: 'local', host: '127.0.0.1', port: '5433', database: 'nexedu_catalog', schema: 'public' });
 
-export const DEVELOPMENT_SERVICE_TARGETS = Object.freeze({
+// Retained as recovery/source identities after Phase 1 & Phase 2 single-pass reconstruction (legacy neondb / course_db).
+export const LEGACY_SOURCE_TARGETS = Object.freeze({
   auth: Object.freeze({ projectId: 'square-violet-23854542', branchId: 'br-flat-night-a1du0npf', endpointId: 'ep-odd-dew-a1dd5hjf', database: 'neondb', schema: 'public' }),
   ai: Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-red-resonance-a1s78pyx', database: 'neondb', schema: 'public' }),
-  course: COURSE_LOCAL_TARGET,
+  course: Object.freeze({ kind: 'local', host: '127.0.0.1', port: '5433', database: 'course_db', schema: 'public' }),
   learning: Object.freeze({ projectId: 'purple-silence-92746698', branchId: 'br-cool-wave-aomwg864', endpointId: 'ep-delicate-recipe-aofisngl', database: 'neondb', schema: 'public' }),
   payment: Object.freeze({ projectId: 'twilight-silence-40516889', branchId: 'br-steep-night-a1z3qqaq', endpointId: 'ep-wandering-voice-a1z3qqaq', database: 'neondb', schema: 'public' }),
   media: Object.freeze({ projectId: 'falling-king-59735451', branchId: 'br-bitter-cell-a1os48o3', endpointId: 'ep-crimson-cake-a1f3018y', database: 'neondb', schema: 'public' }),
   notification: Object.freeze({ projectId: 'spring-night-94402267', branchId: 'br-gentle-wind-a1rem290', endpointId: 'ep-winter-frost-a1bhgaxo', database: 'neondb', schema: 'public' }),
+});
+
+export const DEVELOPMENT_SERVICE_TARGETS = Object.freeze({
+  auth: Object.freeze({ projectId: 'square-violet-23854542', branchId: 'br-flat-night-a1du0npf', endpointId: 'ep-odd-dew-a1dd5hjf', database: 'nexedu_auth', schema: 'public' }),
+  ai: Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-red-resonance-a1s78pyx', database: 'nexedu_ai', schema: 'public' }),
+  course: COURSE_LOCAL_TARGET,
+  learning: Object.freeze({ projectId: 'purple-silence-92746698', branchId: 'br-cool-wave-aomwg864', endpointId: 'ep-delicate-recipe-aofisngl', database: 'nexedu_learning', schema: 'public' }),
+  payment: Object.freeze({ projectId: 'twilight-silence-40516889', branchId: 'br-steep-night-a1z3qqaq', endpointId: 'ep-wandering-voice-a1z3qqaq', database: 'nexedu_payment', schema: 'public' }),
+  platform: Object.freeze({ projectId: 'spring-night-94402267', branchId: 'br-gentle-wind-a1rem290', endpointId: 'ep-winter-frost-a1bhgaxo', database: 'nexedu_platform', schema: 'public' }),
 });
 
 export const DEVELOPMENT_SERVICES = Object.freeze(Object.keys(DEVELOPMENT_SERVICE_TARGETS));
@@ -113,31 +123,41 @@ export function resolveDevelopmentTarget(service, { env = process.env, projectRo
     throw new Error(`Refusing development workflow: ${service}-service must use NODE_ENV=development.`);
   }
 
+  if (useMigrationTarget) {
+    const migrationEnvPath = path.join(projectRoot, 'services', serviceDirectory, '.env.migration.local');
+    const migrationEnv = parseEnvFile(migrationEnvPath);
+    const key = service === 'ai' ? 'DIRECT_URL_AI' : 'DIRECT_URL';
+    const connectionString = migrationEnv[key];
+    if (!connectionString?.trim()) {
+      throw new Error(`Refusing ${service}-service migration target: ${key} is required in ${serviceDirectory}/.env.migration.local.`);
+    }
+    const target = assertDevelopmentTargetUrl(service, connectionString.trim(), { projectRoot });
+    if (target.kind !== 'local' && target.endpointType !== 'direct') {
+      throw new Error(`Refusing ${service}-service migration target: ${key} must use the approved direct database target.`);
+    }
+    const runtimeTarget = resolveDevelopmentTarget(service, {
+      env, projectRoot, includeGenericOverrides, includeServiceOverride, useMigrationTarget: false,
+    });
+    const runtimeUrls = [runtimeTarget.connectionString, serviceEnv.DATABASE_URL, serviceEnv.DIRECT_URL,
+      serviceEnv.DATABASE_URL_AI, serviceEnv.DIRECT_URL_AI].filter(Boolean);
+    const runtimeUsers = new Set(runtimeUrls.map(url => decodeURIComponent(new URL(url).username)));
+    const migrationUser = decodeURIComponent(new URL(target.connectionString).username);
+    if (!migrationUser || !runtimeUsers.size || runtimeUsers.has(migrationUser)) {
+      throw new Error(`Refusing ${service}-service migration target: ${key} must use a distinct named database role from runtime.`);
+    }
+    return target;
+  }
+
   if (service === 'course' && serviceEnv.DATABASE_TARGET_MODE === 'local') {
-    const connectionString = [serviceEnv.DIRECT_URL, serviceEnv.DATABASE_URL]
-      .find((value) => typeof value === 'string' && value.trim());
-    if (!connectionString) throw new Error('Refusing development workflow: course-service local database URL is missing.');
-    return assertDevelopmentTargetUrl(service, connectionString.trim(), { projectRoot });
+    const urls = [serviceEnv.DIRECT_URL, serviceEnv.DATABASE_URL];
+    if (urls.some((value) => typeof value !== 'string' || !value.trim())) {
+      throw new Error('Refusing development workflow: course-service requires local DATABASE_URL and DIRECT_URL.');
+    }
+    return urls.map((value) => assertDevelopmentTargetUrl(service, value.trim(), { projectRoot }))[0];
   }
 
   const expected = expectedFor(service, projectRoot);
   if (service === 'ai') {
-    if (useMigrationTarget) {
-      const migrationEnv = parseEnvFile(path.join(projectRoot, 'services', 'ai-service', '.env.migration.local'));
-      const connectionString = migrationEnv.DIRECT_URL_AI;
-      if (!connectionString?.trim()) {
-        throw new Error('Refusing ai-service migration target: DIRECT_URL_AI is required in .env.migration.local.');
-      }
-      const target = assertDevelopmentTargetUrl('ai', connectionString.trim(), { projectRoot });
-      if (target.endpointType !== 'direct') {
-        throw new Error('Refusing ai-service migration target: DIRECT_URL_AI must use the approved direct Neon endpoint.');
-      }
-      if (decodeURIComponent(new URL(target.connectionString).username) === 'nexedu_ai_runtime') {
-        throw new Error('Refusing ai-service migration target: a migration owner credential is required.');
-      }
-      return target;
-    }
-
     const urls = [serviceEnv.DATABASE_URL_AI, serviceEnv.DIRECT_URL_AI]
       .filter((value) => typeof value === 'string' && value.trim());
     if (urls.length !== 2) {
@@ -164,8 +184,8 @@ export function resolveDevelopmentTarget(service, { env = process.env, projectRo
 
   const target = assertDevelopmentTargetUrl(service, connectionString.trim(), { projectRoot });
   const metadata = {
-    project: env.NEON_PROJECT_ID ?? serviceEnv.NEON_PROJECT_ID,
-    branch: env.NEON_BRANCH_ID ?? serviceEnv.NEON_BRANCH_ID,
+    project: (includeGenericOverrides ? env.NEON_PROJECT_ID : undefined) ?? serviceEnv.NEON_PROJECT_ID,
+    branch: (includeGenericOverrides ? env.NEON_BRANCH_ID : undefined) ?? serviceEnv.NEON_BRANCH_ID,
   };
   if ((metadata.project && target.projectId && metadata.project !== target.projectId) || (metadata.branch && target.branchId && metadata.branch !== target.branchId)) {
     throw new Error(`Refusing ${service}-service database target: configured Neon project or branch metadata does not match the verified baseline.`);
@@ -186,7 +206,7 @@ export async function resolveAndVerifyDevelopmentTargets(services, options = {})
   if (!Array.isArray(services) || services.length === 0) {
     throw new Error('At least one owner service is required for a development database workflow.');
   }
-  const targets = services.map((service) => resolveDevelopmentTarget(service, options));
+  const targets = services.map((service) => resolveDevelopmentTarget(service, { includeGenericOverrides: false, ...options }));
   await verifyDevelopmentTargets(targets);
   return targets;
 }

@@ -21,7 +21,7 @@ import {
   InvalidPaymentOrderCompletedEventError,
   InvalidPaymentOrderRefundedEventError,
 } from '../messaging/kafka-consumer.js';
-import { AuthGuard, hashEvidence, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, hashEvidence, internalHeaders, RoleGuard, Roles, verifyAdminCapability } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../../common/http.js';
 import { requeueLearningOutbox } from '../messaging/outbox.js';
 import { ActiveAccountGuard } from '../../common/auth/active-account.guard.js';
@@ -88,7 +88,7 @@ function remoteOwnerUrl(consumerId: string, topic: string): string | null {
     TOPICS.PAYOUT_REQUESTED,
     TOPICS.PAYOUT_STATUS_CHANGED,
   ].includes(topic as never)) {
-    return (process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
+    return (process.env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
   }
   return null;
 }
@@ -96,7 +96,7 @@ function remoteOwnerUrl(consumerId: string, topic: string): string | null {
 async function replayAtConsumerOwner(url: string, event: { consumerId: string; topic: string; payload: unknown; traceId: string }): Promise<unknown> {
   let response: globalThis.Response;
   try {
-    response = await fetchWithTimeout(`${url}/internal/dlq/replay`, {
+    response = await fetchWithTimeout(`${url}/internal/${event.consumerId === 'notification-service.events.v1' ? 'notification/' : ''}dlq/replay`, {
       method: 'POST',
       headers: {
         ...internalHeaders('learning-service', event.traceId),
@@ -322,6 +322,9 @@ export class DlqController {
       return res.status(400).json({ success: false, code: 400, message: 'Chưa xác nhận được thao tác. Hãy tải lại trang rồi thử lại.', data: null, trace_id: traceId });
     }
 
+    const capability = await verifyAdminCapability({ caller: 'learning-service', userId: actorId, capability: 'ops.recovery', traceId });
+    if (!capability.allowed) return res.status(capability.code).json({ success: false, code: capability.code, message: capability.message, data: null, trace_id: traceId });
+
     try {
       const event = await this.prisma.failedEvent.findUnique({ where: { id } });
       if (!event) {
@@ -543,6 +546,9 @@ export class DlqController {
       return res.status(400).json(response);
     }
 
+    const capability = await verifyAdminCapability({ caller: 'learning-service', userId: actorId, capability: 'ops.recovery', traceId });
+    if (!capability.allowed) return res.status(capability.code).json({ success: false, code: capability.code, message: capability.message, data: null, trace_id: traceId });
+
     try {
       const changed = await this.prisma.failedEvent.updateMany({
         where: { id, status: { in: ['PENDING', 'FAILED_AGAIN'] } },
@@ -600,6 +606,9 @@ export class DlqController {
       ? String((req.body as { reason: string }).reason).trim()
       : '';
     if (!actorId || reason.length < 10 || reason.length > 500) return res.status(400).json({ success: false, code: 400, message: 'Nhập lý do khôi phục từ 10 đến 500 ký tự.', data: null, trace_id: traceId });
+    const capability = await verifyAdminCapability({ caller: 'learning-service', userId: actorId, capability: 'ops.recovery', traceId });
+    if (!capability.allowed) return res.status(capability.code).json({ success: false, code: capability.code, message: capability.message, data: null, trace_id: traceId });
+
     try {
       const result = await requeueLearningOutbox(this.prisma, req.params.id, actorId, reason);
       await this.prisma.supportActionAudit.create({
@@ -713,7 +722,7 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
     TOPICS.PAYOUT_REQUESTED,
     TOPICS.PAYOUT_STATUS_CHANGED,
   ].includes(event.topic as never)) {
-    const url = `${(process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '')}/internal/dlq/verify`;
+    const url = `${(process.env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '')}/internal/notification/dlq/verify`;
     try {
       const response = await fetchWithTimeout(url, {
         method: 'POST',

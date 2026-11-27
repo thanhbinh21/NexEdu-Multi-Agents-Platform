@@ -84,7 +84,7 @@ describe('18-A6: End-to-End CLI Pipeline Verification with Fixture', () => {
       outputDir: bundleDir,
     });
 
-    expect(bundle.records.goalPlansCount).toBe(1);
+    expect(bundle.records.goalPlansCount).toBe(0);
 
     // Step 3: Verify bundle integrity
     const integrity = await verifyBundleIntegrity(bundleDir);

@@ -389,7 +389,7 @@ export class AuthService {
       if (!currentRecord || currentRecord.usedAt || currentRecord.expiresAt <= new Date()) {
         return;
       }
-      const responseData = await postAuthEmailNotification('/internal/password-reset-email', {
+      const responseData = await postAuthEmailNotification('/internal/notification/password-reset-email', {
         email: params.email,
         token: params.token,
         expiresInMinutes: RESET_TOKEN_MINUTES,
@@ -470,6 +470,7 @@ export class AuthService {
     const configuredWebUrl = getEnv().WEB_APP_URL;
     let trustedOrigin: string;
     try {
+      if (!configuredWebUrl) throw new Error('missing web url');
       trustedOrigin = new URL(configuredWebUrl).origin;
       if (new URL(origin).origin !== origin || origin !== trustedOrigin) throw new Error('origin mismatch');
     } catch {

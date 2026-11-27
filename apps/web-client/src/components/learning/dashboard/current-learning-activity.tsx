@@ -19,7 +19,6 @@ import { personalApi } from '@/components/roadmap/personal/personal-client';
 import { Button } from '@/components/ui/button';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { SoftSelect } from '@/components/ui/soft-select';
-import { LegacyLearningActivity } from './learning-activity';
 
 type ActivityFilter = 'all' | 'roadmaps' | 'creator';
 type ActivityRange = 7 | 30 | 90;
@@ -60,7 +59,6 @@ function toRoadmapEvent(entry: RoadmapResumeEntry): ActivityRow {
 function ActivityForActor({ userId }: { userId: string }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [legacyOpen, setLegacyOpen] = useState(false);
   const [filter, setFilter] = useState<ActivityFilter>('all');
   const [days, setDays] = useState<ActivityRange>(30);
   const [page, setPage] = useState(1);
@@ -266,12 +264,5 @@ function ActivityForActor({ userId }: { userId: string }) {
       </ul>
     </section>}
 
-    <section className="rounded-2xl border border-border bg-white/50 p-5">
-      <Button variant="ghost" aria-expanded={legacyOpen} aria-controls="legacy-learning-history" onClick={() => setLegacyOpen((value) => !value)}>
-        <Activity className="size-4" aria-hidden="true" />{legacyOpen ? 'Ẩn lịch sử trước đây' : 'Xem lịch sử mục tiêu & tự luyện trước đây'}
-      </Button>
-      <p className="mt-2 text-sm text-muted-foreground">Giữ các mục tiêu và phản hồi tự luyện cũ. Tự luyện không phải điểm Assessment hoặc chứng chỉ.</p>
-      {legacyOpen && <div id="legacy-learning-history" className="mt-6"><LegacyLearningActivity userId={userId} /></div>}
-    </section>
   </div>;
 }

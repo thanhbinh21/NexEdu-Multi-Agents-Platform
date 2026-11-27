@@ -1,5 +1,7 @@
 # NestJS module conventions
 
+**Current owner topology.** Platform hosts the Media and Notification modules. Use the [owner map](SERVICE-OWNERSHIP.md) and [Platform ADR](../decisions/ADR-019-platform-service-ownership.md) for release contracts. Historical deployment references identify the pre-cutover release.
+
 These conventions support behavior-preserving backend refactors. Keep each service's established adapters and contracts while moving modules.
 
 ## Composition and ownership

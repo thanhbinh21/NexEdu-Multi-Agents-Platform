@@ -159,9 +159,9 @@ describe('18-B: Product Readiness Rehearsal (Novice Journey, Reviewer Correction
 
   it('Scenario 3 (Context & Cross-Owner Isolation): blocks unauthorized cross-user heartbeat forgery', async () => {
     const mockPrisma = {
-      goalPlan: {
+      spacedReviewItem: {
         findUnique: async ({ where }: any) => {
-          if (where.id === 'gp-victim') return { id: 'gp-victim', userId: 'user-victim' };
+          if (where.id === 'item-victim') return { id: 'item-victim', userId: 'user-victim' };
           return null;
         },
       },
@@ -175,9 +175,8 @@ describe('18-B: Product Readiness Rehearsal (Novice Journey, Reviewer Correction
         headers: { 'x-trace-id': 'trace-test' },
         user: { userId: 'user-attacker', userRole: 'STUDENT' },
         body: {
-          targetType: 'UNIT',
-          targetId: 'unit-1',
-          goalPlanId: 'gp-victim', // Forged goal plan
+          targetType: 'RETRIEVAL',
+          targetId: 'item-victim',
           visible: true,
           interacted: true,
           activeSeconds: 30,

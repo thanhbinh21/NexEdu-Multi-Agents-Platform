@@ -182,30 +182,15 @@ export interface PaymentInfo {
 
 export * from './reconciliation.js';
 export * from './phase2.js';
-export * from './learning-foundation.js';
-export * from './foundation-practice.js';
-export * from './personal-learning-path.js';
-export * from './knowledge-learning.js';
-export * from './knowledge-state.js';
-export * from './goal-journey.js';
-export * from './goal-resource-discovery.js';
 export * from './measurement.js';
 export * from './retry-lab.js';
 export * from './engineering-evaluation.js';
 export * from './practice-coach.js';
-export * from './creator-contribution.js';
 
 
 export * from './public-discovery.js';
 export * from './return-intent.js';
 export * from './google-oauth.js';
-export * from './learning-path-catalog.js';
-export * from './product-simplification.js';
-export * from './knowledge-foundation.js';
-export * from './knowledge-foundation-validation.js';
-export * from './knowledge-foundation-expansion.js';
-export * from './knowledge-resource-mapping.js';
-export * from './knowledge-foundation.js';
 export * from './roadmap.js';
 export * from './personal-roadmap.js';
 export * from './career-intelligence.js';

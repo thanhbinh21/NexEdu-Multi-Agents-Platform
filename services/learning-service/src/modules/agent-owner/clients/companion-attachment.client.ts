@@ -2,11 +2,11 @@ import { fetchWithTimeout } from '../../../infrastructure/clients/http.js';
 import { internalHeaders } from '@lms/nestjs-common';
 import { companionAttachmentViewSchema, type CompanionAttachmentView, type InitCompanionAttachmentRequest, type InitCompanionAttachmentResponse } from '@lms/types';
 import { z } from 'zod';
-import { operatorError } from '../operator/operator-task.service.js';
+import { operatorError } from '../operator/operator-boundary.js';
 import { Transform, type Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
 
-const mediaUrl = () => (process.env.MEDIA_SERVICE_URL || 'http://localhost:3006').replace(/\/$/u, '');
+const mediaUrl = () => (process.env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/u, '');
 const bytesLimit = 5 * 1024 * 1024;
 const mediaAttachmentViewSchema = companionAttachmentViewSchema.extend({ sha256: z.string().regex(/^[a-f0-9]{64}$/u).optional() })
   .superRefine((view, context) => {
@@ -32,7 +32,7 @@ export class CompanionAttachmentClient {
 
   initialize(ownerId: string, conversationId: string, requestId: string, requestHash: string,
     descriptor: Pick<InitCompanionAttachmentRequest, 'filename' | 'mimeType' | 'size'>, traceId: string) {
-    return this.json<InitCompanionAttachmentResponse>('/internal/companion-attachments/initialize', 'POST',
+    return this.json<InitCompanionAttachmentResponse>('/internal/media/companion-attachments/initialize', 'POST',
       { ownerId, conversationId, requestId, requestHash, filename: descriptor.filename, mimeType: descriptor.mimeType, size: descriptor.size }, traceId);
   }
 
@@ -59,7 +59,7 @@ export class CompanionAttachmentClient {
     uploadSignal.addEventListener('abort', abort, { once: true });
     source.pipe(limited);
     try {
-      const response = await fetch(`${mediaUrl()}/internal/companion-attachments/${encodeURIComponent(attachmentId)}/upload`, {
+      const response = await fetch(`${mediaUrl()}/internal/media/companion-attachments/${encodeURIComponent(attachmentId)}/upload`, {
         method: 'PUT', headers: { ...internalHeaders('learning-service', traceId), 'content-type': 'application/octet-stream',
           ...(expectedLength !== undefined ? { 'content-length': String(expectedLength) } : {}),
           'x-companion-owner-id': ownerId, 'x-companion-conversation-id': conversationId },
@@ -82,18 +82,18 @@ export class CompanionAttachmentClient {
   }
 
   async complete(ownerId: string, conversationId: string, attachmentId: string, traceId: string): Promise<InternalCompanionAttachmentView> {
-    return mediaAttachmentViewSchema.parse(await this.json<unknown>(`/internal/companion-attachments/${encodeURIComponent(attachmentId)}/complete`, 'POST',
+    return mediaAttachmentViewSchema.parse(await this.json<unknown>(`/internal/media/companion-attachments/${encodeURIComponent(attachmentId)}/complete`, 'POST',
       { ownerId, conversationId }, traceId));
   }
 
   get(ownerId: string, conversationId: string, attachmentId: string, traceId: string): Promise<InternalCompanionAttachmentView> {
-    return this.json<unknown>(`/internal/companion-attachments/${encodeURIComponent(attachmentId)}?ownerId=${encodeURIComponent(ownerId)}&conversationId=${encodeURIComponent(conversationId)}`,
+    return this.json<unknown>(`/internal/media/companion-attachments/${encodeURIComponent(attachmentId)}?ownerId=${encodeURIComponent(ownerId)}&conversationId=${encodeURIComponent(conversationId)}`,
       'GET', undefined, traceId).then(value => mediaAttachmentViewSchema.parse(value));
   }
 
   async content(ownerId: string, conversationId: string, attachmentId: string, purpose: 'READ' | 'INFER', traceId: string): Promise<{bytes: Buffer; mimeType: string; sha256: string}> {
     const query = new URLSearchParams({ ownerId, conversationId });
-    const response = await fetch(`${mediaUrl()}/internal/companion-attachments/${encodeURIComponent(attachmentId)}/content?${query}`, {
+    const response = await fetch(`${mediaUrl()}/internal/media/companion-attachments/${encodeURIComponent(attachmentId)}/content?${query}`, {
       headers: { ...internalHeaders('learning-service', traceId), 'x-companion-owner-id': ownerId,
         'x-companion-conversation-id': conversationId, 'x-companion-purpose': purpose },
       signal: AbortSignal.timeout(8_000),
@@ -124,11 +124,11 @@ export class CompanionAttachmentClient {
 
   revoke(ownerId: string, conversationId: string, attachmentId: string, traceId: string) {
     return this.json<{attachmentId: string; status: 'REVOKED'; purgePending: boolean}>(
-      `/internal/companion-attachments/${encodeURIComponent(attachmentId)}`, 'DELETE', { ownerId, conversationId }, traceId);
+      `/internal/media/companion-attachments/${encodeURIComponent(attachmentId)}`, 'DELETE', { ownerId, conversationId }, traceId);
   }
 
   revokeConversation(ownerId: string, conversationId: string, traceId: string) {
     return this.json<{conversationId: string; revokedCount: number; purgePendingCount: number}>(
-      `/internal/companion-attachments/conversations/${encodeURIComponent(conversationId)}`, 'DELETE', { ownerId }, traceId);
+      `/internal/media/companion-attachments/conversations/${encodeURIComponent(conversationId)}`, 'DELETE', { ownerId }, traceId);
   }
 }

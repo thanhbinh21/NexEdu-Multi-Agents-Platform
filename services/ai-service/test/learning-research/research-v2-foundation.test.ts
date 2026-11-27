@@ -1256,6 +1256,17 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     }
   });
 
+  it.each(['https://evil.example.com/spoofed', 'https://www.postgresql.org/docs/16/queries-1.html'])
+  ('preserves an explicit synthesis URL for evidence validation: %s', (url) => {
+    const normalized = normalizeResearchSynthesisProviderOutput({
+      status: 'PARTIAL', summary: 'Source validation', findings: [],
+      sources: [{ evidenceId: 'ev-1', url }],
+    }, [{ evidenceId: 'ev-1', sourceKind: 'EXTERNAL', publisherKey: 'postgresql-docs',
+      title: 'PostgreSQL', normalizedUrl: 'https://www.postgresql.org/docs/16/queries-1.html',
+      retrievedAt: '2026-11-26T14:00:00Z', rightsRef: 'POSTGRESQL_DOC_LICENSE' }]);
+    expect((normalized as any).sources[0].url).toBe(url);
+  });
+
   it('normalizes messy RESEARCH_SYNTH payloads with raw sources extra keys and invalid findingId into strict schema', () => {
     const packet: ResearchEvidenceV1[] = Array.from({ length: 10 }, (_, idx) => ({
       evidenceId: `ev-${idx + 1}`,

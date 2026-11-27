@@ -52,7 +52,11 @@ export async function companionLookupTurn(request: NextRequest, conversationId: 
 }
 export async function companionCommand(request: NextRequest, kind: 'create' | 'turn' | 'cancel', conversationId?: string, turnId?: string) {
   if (kind !== 'create' && !uuid.safeParse(conversationId).success || kind === 'cancel' && !uuid.safeParse(turnId).success) return invalid();
-  const schema = kind === 'create' ? createCompanionConversationRequestSchema : kind === 'turn' ? createCompanionTurnRequestSchema : cancelCompanionTurnRequestSchema;
+  const schema: z.ZodType<unknown> = kind === 'create'
+    ? createCompanionConversationRequestSchema
+    : kind === 'turn'
+      ? createCompanionTurnRequestSchema
+      : cancelCompanionTurnRequestSchema;
   const parsed = await parseOperatorBody(request, schema);
   if ('response' in parsed) return parsed.response;
   const path = kind === 'create' ? '/conversations' : `/conversations/${conversationId}/turns${kind === 'cancel' ? `/${turnId}/cancel` : ''}`;

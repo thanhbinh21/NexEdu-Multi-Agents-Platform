@@ -11,9 +11,9 @@
     "test": "vitest run --exclude \"dist/**\"",
     "prisma:generate": "prisma generate",
     "prisma:push": "node ../../scripts/with-development-database.mjs --service auth -- prisma db push",
-    "prisma:migrate": "node ../../scripts/with-development-database.mjs --service auth -- prisma migrate dev",
+    "prisma:migrate": "node ../../scripts/with-development-database.mjs --service auth --migration-target -- prisma migrate dev",
     "prisma:migrate:deploy": "node ../../scripts/prisma-migrate-retry.js",
-    "prisma:migrate:status": "node ../../scripts/with-development-database.mjs --service auth -- prisma migrate status",
+    "prisma:migrate:status": "node ../../scripts/with-development-database.mjs --service auth --migration-target -- prisma migrate status",
     "prisma:studio": "node ../../scripts/with-development-database.mjs --service auth -- prisma studio"
   },
   "dependencies": {

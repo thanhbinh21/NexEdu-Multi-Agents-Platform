@@ -11,7 +11,7 @@ import { loadDevelopmentIdentityEnv } from '../../scripts/lib/development-identi
 loadDevelopmentIdentityEnv();
 
 const gateway = process.env.KONG_BASE_URL || 'http://localhost:8000';
-const notificationService = process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005';
+const notificationService = process.env.PLATFORM_SERVICE_URL || 'http://localhost:3004';
 const fixturePath = resolve('scripts/fixtures/nextedu-simplification-local.json');
 
 type CatalogCheckpoint = { key: string; versionId: string; version: number };
@@ -75,7 +75,7 @@ async function loginInBrowser(page: Page, email: string) {
 }
 
 async function createSystemNotification(request: APIRequestContext, userId: string, title: string, body: string) {
-  const response = await request.post(`${notificationService}/internal/notifications`, {
+  const response = await request.post(`${notificationService}/internal/notification/notifications`, {
     headers: internalHeaders('auth-service'),
     data: { userId, type: 'SYSTEM', title, body },
   });
@@ -178,26 +178,6 @@ async function expectPrivatePdfContent(request: APIRequestContext, identity: Ide
   expect(bytes.byteLength).toBeGreaterThan(0);
   expect(bytes.subarray(0, 5).toString('ascii')).toBe('%PDF-');
 }
-
-test('Goal/Pack authoring is retired while catalog discovery remains readable', async ({ request }) => {
-  const data = fixture();
-  const learner = await login(request, data.learner.email);
-  expect(learner.id).toBe(data.learner.id);
-  const historyBefore = await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history');
-  expect(historyBefore.response.status()).toBe(200);
-  const retired = await api<any>(request, learner, 'post', '/learning/api/goal-plans', {
-    goalId: 'FOUNDATION',
-    topicKey: 'java',
-    targetOutcome: 'A retired authoring request must not create history.',
-    idempotencyKey: `policy-retired-${learner.id}`,
-  });
-  expect(retired.response.status()).toBe(410);
-  expect(retired.body).toMatchObject({ success: false, code: 410, message: 'LEGACY_AUTHORING_RETIRED', data: null });
-  const historyAfter = await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history');
-  expect(historyAfter.response.status()).toBe(200);
-  expect(historyAfter.body.data).toEqual(historyBefore.body.data);
-});
-
 test('Retired Community thread and reply authoring preserve existing owner rows', async ({ request }) => {
   test.setTimeout(90000);
   const learner = await login(request, process.env.E2E_STUDENT_FREE_EMAIL!);
@@ -229,221 +209,6 @@ test('Retired Community thread and reply authoring preserve existing owner rows'
     await db.end();
   }
 });
-
-test('Unit pending self-check stays scoped to its personal-path revision', async ({ page, request }) => {
-  test.setTimeout(90_000);
-  const learner = await registerLearner(request, 'unit-revision');
-  try {
-    const unitId = 'f8e8fa88-dcbf-4bc3-8501-0ae9aa9a4b0a';
-    const unitResponse = await request.get(`${gateway}/course/api/public/learning-units/${encodeURIComponent(unitId)}`);
-    expect(unitResponse.status()).toBe(200);
-    const unit = (await unitResponse.json()).data;
-    const practice = unit.practiceItems?.[0];
-    expect(practice?.choices?.length).toBeGreaterThanOrEqual(2);
-
-    await page.goto('/login');
-    await page.getByLabel('Email', { exact: true }).fill(learner.email);
-    await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
-    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-    await page.waitForURL(url => url.pathname.startsWith('/dashboard'), { timeout: 60_000 });
-
-    const goalPlanId = randomUUID();
-    const draftKey = `nexedu.self-check.pending:${learner.id}:${unitId}:${goalPlanId}`;
-    const pending = {
-      [practice.key]: {
-        goalPlanId,
-        expectedPersonalPathRevision: 1,
-        packVersionId: unit.packVersionId,
-        unitId,
-        unitKey: unit.key,
-        practiceKey: practice.key,
-        response: practice.choices[0].key,
-        selfReportedCorrect: false,
-        idempotencyKey: randomUUID(),
-      },
-    };
-    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, JSON.stringify(value)), { key: draftKey, value: pending });
-
-    const route = (revision: number) => `/learn/unit/${unitId}?goalPlanId=${goalPlanId}&personalPathRevision=${revision}&returnTo=%2Flearning-packs`;
-    await page.goto(route(1));
-    await expect(page.getByRole('radio').first()).toBeChecked();
-    await expect(page.getByRole('status').filter({ hasText: 'đang chờ xác nhận lưu' })).toBeVisible();
-
-    await page.evaluate((url) => window.history.pushState({}, '', url), route(2));
-    await expect(page).toHaveURL(new RegExp('personalPathRevision=2'));
-    await expect(page.getByRole('radio').first()).not.toBeChecked();
-    await expect(page.getByRole('status').filter({ hasText: 'đang chờ xác nhận lưu' })).toHaveCount(0);
-    await expect(page.getByRole('link', { name: 'Mở đúng ngữ cảnh để thử lưu lại' })).toHaveAttribute('href', /personalPathRevision=1/);
-    const retainedRevisions = await page.evaluate((key) => {
-      const raw = sessionStorage.getItem(key);
-      return raw ? Object.values(JSON.parse(raw) as Record<string, { expectedPersonalPathRevision?: number }>).map(value => value.expectedPersonalPathRevision).sort() : [];
-    }, draftKey);
-    expect(retainedRevisions).toEqual([1]);
-
-    await page.evaluate((url) => window.history.pushState({}, '', url), route(1));
-    await expect(page).toHaveURL(new RegExp('personalPathRevision=1'));
-    await expect(page.getByRole('radio').first()).toBeChecked();
-    await expect(page.getByRole('status').filter({ hasText: 'đang chờ xác nhận lưu' })).toBeVisible();
-  } finally {
-    await cleanupIdentity(learner);
-  }
-});
-
-test('configured legacy GoalPlan and personal-path history stay readable after authoring retirement', async ({ request }) => {
-  const email = process.env.E2E_LEGACY_GOAL_PLAN_EMAIL;
-  const planId = process.env.E2E_LEGACY_GOAL_PLAN_ID;
-  test.skip(!email || !planId, 'NOT RUN: configure a read-only existing GoalPlan actor and ID; no history fixture is available.');
-  const learner = await login(request, email!);
-  const history = await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history');
-  expect(history.response.status()).toBe(200);
-  const plan = history.body.data.find((item: any) => item.id === planId && item.personalPath);
-  expect(plan, 'The configured GoalPlan must contain a retained personal-path snapshot').toBeTruthy();
-
-  const personalPath = await api<any>(request, learner, 'get', `/learning/api/goal-plans/${encodeURIComponent(planId!)}/personal-path`);
-  expect(personalPath.response.status()).toBe(200);
-  expect(personalPath.body.data).toMatchObject({ revision: expect.any(Number), items: expect.any(Array) });
-  const revisions = await api<any>(request, learner, 'get', `/learning/api/goal-plans/${encodeURIComponent(planId!)}/personal-path/history?page=1&pageSize=10`);
-  expect(revisions.response.status()).toBe(200);
-  expect(revisions.body.data).toMatchObject({ items: expect.any(Array), page: 1, pageSize: 10 });
-  const attempts = await api<any[]>(request, learner, 'get', `/learning/api/foundation/practice-attempts?goalPlanId=${encodeURIComponent(planId!)}`);
-  expect(attempts.response.status()).toBe(200);
-  expect(attempts.body.data.every((attempt: any) => attempt.goalPlanId === planId)).toBe(true);
-});
-
-test('Admin Foundation StudyGuide create, edit and reload retains its saved content', async ({ page }) => {
-  test.setTimeout(120_000);
-  page.setDefaultTimeout(8_000);
-  page.setDefaultNavigationTimeout(15_000);
-  let packKey: string | undefined;
-  let courseDb: Awaited<ReturnType<typeof ownerDb>> | undefined;
-  try {
-    await page.goto('/login');
-    await page.getByLabel('Email', { exact: true }).fill(process.env.E2E_ADMIN_EMAIL!);
-    await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
-    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-    await page.waitForURL(url => url.pathname.startsWith('/admin'), { timeout: 60_000 });
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/admin/learning-foundation');
-    await expect(page.getByRole('heading', { name: 'Nền tảng học tập', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Tạo nội dung Foundation', exact: true }).click();
-    packKey = await page.getByLabel('Pack key', { exact: true }).inputValue();
-    expect(packKey).toMatch(/^FOUNDATION_[A-F0-9]{10}$/);
-    courseDb = await ownerDb('course');
-    const readStoredCoreIdeas = async () => {
-      const result = await courseDb!.query<{ coreIdeas: string[] | null }>(
-        `SELECT u.study_guide -> 'coreIdeas' AS "coreIdeas"
-         FROM learning_units u
-         JOIN goal_learning_pack_versions v ON v.id = u.pack_version_id
-         JOIN goal_learning_packs p ON p.id = v.pack_id
-         WHERE p.key = $1
-         LIMIT 1`,
-        [packKey],
-      );
-      return result.rows[0]?.coreIdeas ?? null;
-    };
-    const title = 'Technical StudyGuide persistence check';
-    await page.getByLabel('Tiêu đề', { exact: true }).fill(title);
-    await page.getByLabel('Mô tả', { exact: true }).fill('Development-only Foundation draft used to verify StudyGuide editor persistence.');
-    await page.getByRole('textbox', { name: 'Change summary', exact: true }).fill('Verify StudyGuide editor create, edit and reload.');
-    await page.getByRole('button', { name: 'Thêm unit', exact: true }).click();
-    await expect(page.getByPlaceholder('Ví dụ: Khi nào nên thử lại request?')).toBeVisible({ timeout: 5_000 });
-
-    await page.getByPlaceholder('Ví dụ: Khi nào nên thử lại request?').fill('StudyGuide persistence boundary');
-    await page.getByRole('button', { name: 'Lưu draft', exact: true }).focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByText('Unit 1: mở Ánh xạ kỹ thuật và nhập Concept key (ít nhất 2 ký tự).', { exact: true })).toBeVisible();
-    const conceptKey = page.getByLabel('Concept key (bắt buộc)', { exact: true });
-    await expect(conceptKey).toBeFocused();
-    await page.keyboard.type('study-guide.persistence');
-    await expect(conceptKey).toHaveValue('study-guide.persistence');
-    await page.getByPlaceholder('Giải thích ý chính và điều người đọc sẽ hiểu.').fill('This technical scenario checks that Admin-authored StudyGuide content remains attached to the exact Foundation draft revision.');
-    await page.getByPlaceholder('Mô hình tư duy giúp người đọc hiểu chủ đề.').fill('Persist authored study material in the owner revision and confirm it through a fresh read after reload.');
-    await page.getByPlaceholder('Mỗi dòng một ví dụ').fill('A draft saved through the Admin editor can be reopened with its StudyGuide intact.');
-    await page.getByPlaceholder('Mỗi dòng một trường hợp không áp dụng').fill('Do not treat a local editor state as persisted content.');
-    await page.getByPlaceholder('Mỗi dòng một hiểu lầm').fill('Seeing a field before navigation does not prove it was saved.');
-    await page.getByPlaceholder('Mỗi dòng một đánh đổi').fill('An owner readback verifies persistence at the cost of one reload.');
-    await page.getByPlaceholder('Mỗi dòng một câu hỏi/cách kiểm tra').fill('Reopen the saved revision and compare its authored fields.');
-    const guideRegion = page.getByRole('region', { name: 'Hướng dẫn học tập cho unit 1' });
-    await guideRegion.getByRole('button', { name: 'Tạo hướng dẫn', exact: true }).click();
-    const originalCoreIdeas = 'Reliable StudyGuide field survives an Admin draft reload.';
-    await page.getByPlaceholder('Mỗi dòng một ý chính được giải thích trong bài').fill([
-      originalCoreIdeas,
-      'Use owner readback to validate saved content.',
-      'Keep StudyGuide data in the versioned Unit.',
-      'Reopen drafts before making the next edit.',
-    ].join('\n'));
-    await page.getByPlaceholder('Mỗi dòng một câu hỏi giúp người học tự kiểm tra cách hiểu').fill('Which read proves this guide belongs to the saved revision?');
-    await page.getByPlaceholder('Giải thích khi bài có ít hơn 5 hoặc nhiều hơn 10 câu tự kiểm tra.').fill('This small development draft omits quiz items because its purpose is to exercise StudyGuide persistence.');
-    await page.getByRole('button', { name: 'Thêm nguồn', exact: true }).last().click();
-    await page.getByLabel('Tên nguồn', { exact: true }).last().fill('NexEdu StudyGuide persistence fixture');
-    await page.getByLabel('URI nguồn', { exact: true }).last().fill('https://example.org/nexedu-studyguide-persistence');
-    await page.getByLabel('Version nguồn', { exact: true }).last().fill('development-fixture-v1');
-
-    const mainWidth = await page.locator('main').evaluate(element => ({ clientWidth: element.clientWidth, scrollWidth: element.scrollWidth }));
-    expect(mainWidth.scrollWidth).toBeLessThanOrEqual(mainWidth.clientWidth);
-    const accessibility = await new AxeBuilder({ page }).include('main').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
-    expect(accessibility.violations
-      .filter(violation => violation.impact === 'serious' || violation.impact === 'critical')
-      .map(violation => ({ id: violation.id, impact: violation.impact, targets: violation.nodes.map(node => ({ target: node.target, failureSummary: node.failureSummary })) })))
-      .toEqual([]);
-
-    await page.getByRole('button', { name: 'Lưu draft', exact: true }).click();
-    await expect(page.getByText(`Biên tập ${packKey} · v1`, { exact: true })).toBeVisible({ timeout: 30_000 });
-    await expect.poll(readStoredCoreIdeas, { timeout: 30_000, intervals: [500, 1_000, 2_000] }).toEqual([
-      originalCoreIdeas,
-      'Use owner readback to validate saved content.',
-      'Keep StudyGuide data in the versioned Unit.',
-      'Reopen drafts before making the next edit.',
-    ]);
-
-    await page.reload();
-    const packRow = page.locator('section').filter({ hasText: `${packKey} · 1 phiên bản · Owner NEXEDU Foundation` });
-    await expect(packRow.getByRole('button', { name: 'Sửa draft', exact: true })).toBeVisible();
-    await packRow.getByRole('button', { name: 'Sửa draft', exact: true }).click();
-    const persistedCoreIdeas = page.getByPlaceholder('Mỗi dòng một ý chính được giải thích trong bài');
-    await expect(persistedCoreIdeas).toHaveValue(new RegExp(originalCoreIdeas));
-    const updatedCoreIdea = 'Edited StudyGuide field survives a second owner readback.';
-    await persistedCoreIdeas.fill([
-      updatedCoreIdea,
-      'Use owner readback to validate saved content.',
-      'Keep StudyGuide data in the versioned Unit.',
-      'Reopen drafts before making the next edit.',
-    ].join('\n'));
-    await page.getByRole('button', { name: 'Lưu draft', exact: true }).click();
-    await expect.poll(readStoredCoreIdeas, { timeout: 30_000, intervals: [500, 1_000, 2_000] }).toEqual([
-      updatedCoreIdea,
-      'Use owner readback to validate saved content.',
-      'Keep StudyGuide data in the versioned Unit.',
-      'Reopen drafts before making the next edit.',
-    ]);
-    await page.reload();
-    const updatedPackRow = page.locator('section').filter({ hasText: `${packKey} · 1 phiên bản · Owner NEXEDU Foundation` });
-    await updatedPackRow.getByRole('button', { name: 'Sửa draft', exact: true }).click();
-    await expect(page.getByPlaceholder('Mỗi dòng một ý chính được giải thích trong bài')).toHaveValue(new RegExp(updatedCoreIdea));
-  } finally {
-    if (packKey) {
-      const course = courseDb ?? await ownerDb('course');
-      try {
-        const versions = await course.query<{ id: string; packId: string; status: string }>(
-          'SELECT v.id, v.pack_id AS "packId", v.status FROM goal_learning_pack_versions v JOIN goal_learning_packs p ON p.id = v.pack_id WHERE p.key = $1',
-          [packKey],
-        );
-        for (const version of versions.rows) {
-          await course.query('DELETE FROM goal_learning_pack_versions WHERE id = $1 AND pack_id = $2 AND status = \'DRAFT\'', [version.id, version.packId]);
-        }
-        await course.query('DELETE FROM goal_learning_packs p WHERE p.key = $1 AND NOT EXISTS (SELECT 1 FROM goal_learning_pack_versions v WHERE v.pack_id = p.id)', [packKey]);
-      } finally {
-        await course.end();
-        courseDb = undefined;
-      }
-    } else if (courseDb) {
-      await courseDb.end();
-    }
-    await page.context().clearCookies();
-  }
-});
-
 test('A10-A12 NONE support stays separate from safe-off paid access', async ({ request }) => {
   test.setTimeout(120_000);
   const data = fixture();
@@ -637,9 +402,9 @@ test('A17 a separate Creator credential exit leaves the Learner identity and his
   const creator = await registerCreator(request, 'creator-exit');
   let applicationId: string | undefined;
   try {
-    const historyBefore = await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history');
+    const historyBefore = await api<any[]>(request, learner, 'get', '/learning/api/my-roadmaps');
     expect(historyBefore.response.status()).toBe(200);
-    expect(historyBefore.body.data).toEqual([]);
+    expect(historyBefore.body.data.items).toEqual([]);
 
     const duplicateCreatorRegistration = await request.post(`${gateway}/auth/register`, { data: {
       accountType: 'CREATOR', email: learner.email, name: 'Must not replace the existing Learner', password: `Development ${randomUUID()}`,
@@ -673,8 +438,8 @@ test('A17 a separate Creator credential exit leaves the Learner identity and his
     expect(approvedCreator.id).toBe(creator.id);
     expect(approvedCreator.id).not.toBe(learner.id);
     expect(approvedCreator.role).toBe('CREATOR');
-    expect((await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history')).body.data).toEqual(historyBefore.body.data);
-    expect((await api<any>(request, creator, 'get', '/course/api/creator/goal-packs')).response.status()).toBe(200);
+    expect((await api<any[]>(request, learner, 'get', '/learning/api/my-roadmaps')).body.data).toEqual(historyBefore.body.data);
+    expect((await api<any>(request, creator, 'get', '/course/api/creator/courses')).response.status()).toBe(200);
 
     const auth = await ownerDb('auth');
     let currentCredential: { status: string; version: number };
@@ -695,7 +460,7 @@ test('A17 a separate Creator credential exit leaves the Learner identity and his
 
     const afterExit = await login(request, creator.email);
     expect(afterExit.id).toBe(creator.id);
-    const historyAfter = await api<any[]>(request, afterExit, 'get', '/learning/api/goal-plans/history');
+    const historyAfter = await api<any[]>(request, afterExit, 'get', '/learning/api/my-roadmaps');
     expect(historyAfter.response.status()).toBe(200);
     expect(historyAfter.body.data).toEqual(historyBefore.body.data);
     const directAuthoring = await api<any>(request, afterExit, 'post', '/course/api/courses', {
@@ -703,7 +468,7 @@ test('A17 a separate Creator credential exit leaves the Learner identity and his
     });
     expect(directAuthoring.response.status()).toBe(403);
     // Credential exit denies new mutations while keeping the Creator identity active.
-    expect((await api<any>(request, afterExit, 'get', '/course/api/creator/goal-packs')).response.status()).toBe(200);
+    expect((await api<any>(request, afterExit, 'get', '/course/api/creator/courses')).response.status()).toBe(200);
   } finally {
     await cleanupIdentity(learner);
     await cleanupIdentity(creator, { applicationId });

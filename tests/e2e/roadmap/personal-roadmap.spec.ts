@@ -193,7 +193,9 @@ test('R4 canonical preview does not create; lost successful follow response retr
   expect(after.entries.filter((entry: { id: string }) => entry.id === committedId)).toHaveLength(1);
   expect(beforeIds.has(committedId!)).toBe(false);
   const followed = await read(page, committedId!);
-  expect(followed.title).toBe(source.title);
+  expect(followed.title.startsWith(source.title)).toBe(true);
+  const collisionSuffix = followed.title.slice(source.title.length);
+  expect(collisionSuffix === '' || /^ \([1-9]\d*\)$/.test(collisionSuffix)).toBe(true);
   expect(followed.summary.percent).toBeNull();
 });
 
@@ -206,11 +208,9 @@ test('R4 editor preserves private stable IDs across keyboard reorder, Undo, read
   await expect(page.locator('[data-personal-graph-placement]')).toHaveCount(2);
   const order = () => page.locator('[data-personal-graph-placement]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-personal-graph-placement')));
   const originalOrder = await order();
-  const move = page.getByRole('button', { name: 'Kéo để sắp xếp R4 private 1', exact: true });
+  const move = page.getByRole('button', { name: 'Chuyển R4 private 1 lên', exact: true });
   await move.focus();
-  await page.keyboard.press('Space');
-  await page.keyboard.press('ArrowUp');
-  await page.keyboard.press('Space');
+  await page.keyboard.press('Enter');
   await expect.poll(order).not.toEqual(originalOrder);
   await expect(page.getByRole('button', { name: 'Hoàn tác', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Hoàn tác', exact: true }).click();
@@ -226,13 +226,13 @@ test('R4 editor preserves private stable IDs across keyboard reorder, Undo, read
   expect(current.document.privateItems[0].id).toBe(plan.document.privateItems[0].id);
   expect(current.document.privateItems[0].title).toBe('R4 edited private');
   await page.goto(`/my-roadmaps/${plan.id}/items/${encodeURIComponent(current.document.placements[0].id)}`);
-  await page.getByRole('textbox', { name: 'Ghi chú riêng cho vị trí', exact: true }).fill('R4 development note');
+  await page.getByRole('textbox', { name: 'Ghi chú cá nhân', exact: true }).fill('R4 development note');
   await chooseSoftOption(page, page.getByRole('combobox', { name: 'Trạng thái', exact: true }), 'Đã hoàn thành');
   const progress = page.waitForResponse(r => r.url().endsWith('/progress') && r.request().method() === 'PUT');
   await page.getByRole('button', { name: 'Lưu tiến độ', exact: true }).click();
   expect((await progress).status()).toBe(200);
   await page.reload();
-  await expect(page.getByRole('textbox', { name: 'Ghi chú riêng cho vị trí', exact: true })).toHaveValue('R4 development note');
+  await expect(page.getByRole('textbox', { name: 'Ghi chú cá nhân', exact: true })).toHaveValue('R4 development note');
   await expect(page.getByRole('combobox', { name: 'Trạng thái', exact: true })).toContainText('Đã hoàn thành');
   await page.getByRole('link', { name: 'Về lộ trình', exact: true }).click();
   await page.waitForURL(url => url.pathname === `/my-roadmaps/${plan.id}` && url.searchParams.get('edit') !== '1');
@@ -272,7 +272,7 @@ test('R4 progress conflict and failed refresh retain intent for explicit reapply
   const plan = await privateFixture(page, 1);
   const placementId = plan.document.placements[0].id;
   await page.goto(`/my-roadmaps/${plan.id}/items/${encodeURIComponent(placementId)}`);
-  const note = page.getByRole('textbox', { name: 'Ghi chú riêng cho vị trí', exact: true });
+  const note = page.getByRole('textbox', { name: 'Ghi chú cá nhân', exact: true });
   await note.fill('R4 local note survives failed conflict refresh');
   const remote = await page.request.put(`${api}/${plan.id}/progress`, { headers: { Origin: origin }, data: {
     commandId: randomUUID(), expectedPlanRevision: plan.revision, expectedProgressRevision: plan.progress.progressRevision,

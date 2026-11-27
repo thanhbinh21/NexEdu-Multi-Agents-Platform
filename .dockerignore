@@ -47,12 +47,55 @@ logs
 *.log
 
 # Testing
+**/*.test.*
+**/*.spec.*
 coverage
 .nyc_output
 test-results
 playwright-report
 .playwright-mcp
 artifacts/playwright
+/archive
+/archive/**
+/artifacts
+/artifacts/**
+**/test
+**/test/**
+**/tests
+**/tests/**
+**/__tests__
+**/__tests__/**
+
+# Production images contain owner code and schema only.
+/scripts/seed
+/scripts/seed/**
+/scripts/research
+/scripts/research/**
+/scripts/verification
+/scripts/verification/**
+/scripts/operations/release
+/scripts/operations/release/**
+/apps/web-client/public/demo
+/apps/web-client/public/demo/**
+/services/platform-service/uploads
+/services/platform-service/uploads/**
+/secrets
+/secrets/**
+**/secrets
+**/secrets/**
+/credentials
+/credentials/**
+**/credentials
+**/credentials/**
+*.pem
+*.key
+*.cert
+*.crt
+*.p12
+*.pfx
+*.p8
+*.credentials.json
+*.secret.json
 
 # Root datasets and evidence are not copied by Dockerfile.service.
 data

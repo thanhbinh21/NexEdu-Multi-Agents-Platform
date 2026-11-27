@@ -182,10 +182,9 @@ export class CreatorItemMappingService {
     creatorId: string,
     courseVersionId?: string,
   ): Promise<{ catalogRevision: number; items: CreatorItemMappingDto[]; mappings: CreatorItemMappingDto[] }> {
-    const rows = await this.prisma.knowledgeResourceMapping.findMany({
+    const rows = await this.prisma.creatorItemResourceProposal.findMany({
       where: {
         creatorId,
-        targetKind: 'ITEM',
         ...(courseVersionId ? { courseVersionId } : {}),
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
@@ -317,7 +316,7 @@ export class CreatorItemMappingService {
       };
     }
 
-    const existing = await this.prisma.knowledgeResourceMapping.findFirst({
+    const existing = await this.prisma.creatorItemResourceProposal.findFirst({
       where: {
         targetItemId: input.targetItemId,
         sourceKey: sKey,
@@ -331,7 +330,7 @@ export class CreatorItemMappingService {
       );
     }
 
-    const existingSourceMapping = await this.prisma.knowledgeResourceMapping.findFirst({
+    const existingSourceMapping = await this.prisma.creatorItemResourceProposal.findFirst({
       where: {
         sourceKey: sKey,
         targetItemId: { not: input.targetItemId },
@@ -378,7 +377,7 @@ export class CreatorItemMappingService {
 
         // C10: Recheck source-scoped rights after taking the shared Course lock.
         // Preflight checks improve error latency, but cannot protect concurrent proposals.
-        const lockedSourceMapping = await tx.knowledgeResourceMapping.findFirst({
+        const lockedSourceMapping = await tx.creatorItemResourceProposal.findFirst({
           where: {
             sourceKey: sKey,
             targetItemId: { not: input.targetItemId },
@@ -396,7 +395,7 @@ export class CreatorItemMappingService {
           );
         }
 
-        const row = await tx.knowledgeResourceMapping.create({
+        const row = await tx.creatorItemResourceProposal.create({
           data: {
             courseId: version.courseId,
             courseVersionId: version.id,
@@ -407,7 +406,6 @@ export class CreatorItemMappingService {
             lessonVersionId: input.source.kind === 'LESSON' ? input.source.lessonVersionId : null,
             resourceKey: input.source.kind === 'RESOURCE' ? input.source.resourceKey : null,
             targetItemId: input.targetItemId,
-            targetKind: 'ITEM',
             coverage: 'CONTEXT',
             context: input.context,
             outcomeIds: input.outcomeIds,
@@ -460,10 +458,10 @@ export class CreatorItemMappingService {
       throw new CreatorItemMappingError('OUTCOME_IDS_INVALID', 400, 'outcomeIds must be a non-empty array');
     }
 
-    const current = await this.prisma.knowledgeResourceMapping.findUnique({
+    const current = await this.prisma.creatorItemResourceProposal.findUnique({
       where: { id },
     });
-    if (!current || current.targetKind !== 'ITEM') {
+    if (!current) {
       throw new CreatorItemMappingError('MAPPING_NOT_FOUND', 404, 'Item mapping not found');
     }
 
@@ -561,13 +559,13 @@ export class CreatorItemMappingService {
       },
       async (tx: Prisma.TransactionClient) => {
         await tx.$queryRaw`SELECT id FROM courses WHERE id = ${current.courseId} FOR UPDATE`;
-        await tx.$queryRaw`SELECT id FROM knowledge_resource_mappings WHERE id = ${id} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM creator_item_resource_proposals WHERE id = ${id} FOR UPDATE`;
 
         // C03: Re-read mapping under lock and enforce revisions/state
-        const lockedMapping = await tx.knowledgeResourceMapping.findUnique({
+        const lockedMapping = await tx.creatorItemResourceProposal.findUnique({
           where: { id },
         });
-        if (!lockedMapping || lockedMapping.targetKind !== 'ITEM') {
+        if (!lockedMapping) {
           throw new CreatorItemMappingError('MAPPING_NOT_FOUND', 404, 'Item mapping not found');
         }
         if (lockedMapping.creatorId !== actorId) {
@@ -598,7 +596,7 @@ export class CreatorItemMappingService {
         }
 
         // C10: Check sibling rightsBasis consistency
-        const sibling = await tx.knowledgeResourceMapping.findFirst({
+        const sibling = await tx.creatorItemResourceProposal.findFirst({
           where: {
             sourceKey: lockedMapping.sourceKey,
             id: { not: id },
@@ -616,7 +614,7 @@ export class CreatorItemMappingService {
         const existingEditors = Array.isArray(lockedMapping.editorIds) ? (lockedMapping.editorIds as string[]) : [];
         const nextEditorIds = existingEditors.includes(actorId) ? existingEditors : [...existingEditors, actorId];
 
-        const updated = await tx.knowledgeResourceMapping.update({
+        const updated = await tx.creatorItemResourceProposal.update({
           where: { id },
           data: {
             context: body.context.trim(),
@@ -665,10 +663,10 @@ export class CreatorItemMappingService {
       throw new CreatorItemMappingError('INVALID_CATALOG_REVISION', 400, 'expectedCatalogRevision is required');
     }
 
-    const current = await this.prisma.knowledgeResourceMapping.findUnique({
+    const current = await this.prisma.creatorItemResourceProposal.findUnique({
       where: { id },
     });
-    if (!current || current.targetKind !== 'ITEM') {
+    if (!current) {
       throw new CreatorItemMappingError('MAPPING_NOT_FOUND', 404, 'Item mapping not found');
     }
 
@@ -744,13 +742,13 @@ export class CreatorItemMappingService {
       },
       async (tx: Prisma.TransactionClient) => {
         await tx.$queryRaw`SELECT id FROM courses WHERE id = ${current.courseId} FOR UPDATE`;
-        await tx.$queryRaw`SELECT id FROM knowledge_resource_mappings WHERE id = ${id} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM creator_item_resource_proposals WHERE id = ${id} FOR UPDATE`;
 
         // C03: Re-read mapping under lock and enforce revisions/state
-        const lockedMapping = await tx.knowledgeResourceMapping.findUnique({
+        const lockedMapping = await tx.creatorItemResourceProposal.findUnique({
           where: { id },
         });
-        if (!lockedMapping || lockedMapping.targetKind !== 'ITEM') {
+        if (!lockedMapping) {
           throw new CreatorItemMappingError('MAPPING_NOT_FOUND', 404, 'Item mapping not found');
         }
         if (!isAdmin && lockedMapping.creatorId !== actorId) {
@@ -792,7 +790,7 @@ export class CreatorItemMappingService {
           nextCatalogRevision = unmat.newCatalogRevision;
         }
 
-        const updated = await tx.knowledgeResourceMapping.update({
+        const updated = await tx.creatorItemResourceProposal.update({
           where: { id },
           data: {
             status: 'WITHDRAWN',
@@ -817,9 +815,8 @@ export class CreatorItemMappingService {
   }
 
   async listAdmin(status?: string): Promise<{ catalogRevision: number; items: CreatorItemMappingDto[]; mappings: CreatorItemMappingDto[] }> {
-    const rows = await this.prisma.knowledgeResourceMapping.findMany({
+    const rows = await this.prisma.creatorItemResourceProposal.findMany({
       where: {
-        targetKind: 'ITEM',
         ...(status ? { status } : {}),
       },
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
@@ -863,10 +860,10 @@ export class CreatorItemMappingService {
       );
     }
 
-    const current = await this.prisma.knowledgeResourceMapping.findUnique({
+    const current = await this.prisma.creatorItemResourceProposal.findUnique({
       where: { id },
     });
-    if (!current || current.targetKind !== 'ITEM') {
+    if (!current) {
       throw new CreatorItemMappingError('MAPPING_NOT_FOUND', 404, 'Item mapping not found');
     }
 
@@ -950,13 +947,13 @@ export class CreatorItemMappingService {
       },
       async (tx: Prisma.TransactionClient) => {
         await tx.$queryRaw`SELECT id FROM courses WHERE id = ${current.courseId} FOR UPDATE`;
-        await tx.$queryRaw`SELECT id FROM knowledge_resource_mappings WHERE id = ${id} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM creator_item_resource_proposals WHERE id = ${id} FOR UPDATE`;
 
         // C03: Re-read mapping under lock and enforce revisions/state/separation of duties
-        const lockedMapping = await tx.knowledgeResourceMapping.findUnique({
+        const lockedMapping = await tx.creatorItemResourceProposal.findUnique({
           where: { id },
         });
-        if (!lockedMapping || lockedMapping.targetKind !== 'ITEM') {
+        if (!lockedMapping) {
           throw new CreatorItemMappingError('MAPPING_NOT_FOUND', 404, 'Item mapping not found');
         }
 
@@ -1138,7 +1135,7 @@ export class CreatorItemMappingService {
           );
           nextCatalogRevision = mat.newCatalogRevision;
 
-          const updated = await tx.knowledgeResourceMapping.update({
+          const updated = await tx.creatorItemResourceProposal.update({
             where: { id },
             data: {
               status: 'APPROVED',
@@ -1163,7 +1160,7 @@ export class CreatorItemMappingService {
         }
 
         const nextStatus = body.decision === 'REQUEST_CHANGES' ? 'CHANGES_REQUESTED' : 'REJECTED';
-        const updated = await tx.knowledgeResourceMapping.update({
+        const updated = await tx.creatorItemResourceProposal.update({
           where: { id },
           data: {
             status: nextStatus,

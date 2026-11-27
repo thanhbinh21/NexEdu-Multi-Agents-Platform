@@ -126,10 +126,14 @@ describe('personal roadmap shared contract', () => {
     expect(validatePersonalRoadmapDocument(choices).errors.map(e => e.reason)).toContain('NO_CANDIDATE_ROUTE');
     expect(validatePersonalRoadmapDocument({ ...doc, legacyImport: { kind: 'FAKE', sourceId: 's', sourceFingerprint: 'hash', rows: [] } }).errors.length).toBeGreaterThan(0);
   });
-  it('accepts source-verified historical route grammar and rejects private network links and excessive active definitions', () => {
+  it('keeps the grammar of immutable historical references and rejects private network links and excessive active definitions', () => {
     const id = '01000000-0000-4000-8000-000000000001';
-    const item = { id, title: 'History', description: '', link: { kind: 'HISTORICAL', path: `/dashboard/knowledge-paths/${id}?unit=node.html` } };
-    expect(validatePersonalRoadmapDocument({ ...blank, privateItems: [item] }).errors).toEqual([]);
+    const item = { id, title: 'History', description: '' };
+    const retiredLink = { kind: 'HISTORICAL', path: `/dashboard/knowledge-paths/${id}?unit=node.html` };
+    expect(validatePersonalRoadmapDocument({ ...blank, privateItems: [{ ...item, link: retiredLink }] }).errors).toEqual([]);
+    const forgedLink = { ...retiredLink, path: '//example.com' };
+    expect(validatePersonalRoadmapDocument({ ...blank, privateItems: [{ ...item, link: forgedLink }] }).errors)
+      .toContainEqual({ path: 'privateItems[0].link', reason: 'UNSAFE_LINK' });
     for (const url of ['https://[::ffff:127.0.0.1]/', 'https://[::ffff:7f00:1]/', 'https://[::ffff:c0a8:1]/', 'https://[::7f00:1]/', 'https://[fc00::1]/', 'https://[fe80::1]/', 'https://127.1/', 'https://user:pass@example.com/']) {
       expect(validatePersonalRoadmapDocument({ ...blank, privateItems: [{ ...item, link: { kind: 'EXTERNAL', url } }] }).errors.length).toBeGreaterThan(0);
     }

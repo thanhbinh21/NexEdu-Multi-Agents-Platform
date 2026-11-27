@@ -3,18 +3,18 @@ import { spawnSync } from 'node:child_process';
 import { ownerCommandEnvironment, webRuntimeEnvironment, serviceOrchestrationEnvironment } from '../../scripts/lib/runtime-environment.mjs';
 
 describe('runtime environment ownership', () => {
-  it('keeps Creator Gmail configuration inside Notification Service', () => {
-    const env = { CREATOR_GMAIL_USER: 'sender@example.test', CREATOR_GMAIL_APP_PASSWORD: 'fixture' };
-    expect(ownerCommandEnvironment('notification', env)).toEqual(env);
+  it('keeps Resend redirect configuration inside Platform Service', () => {
+    const env = { RESEND_FROM: 'NexEdu <onboarding@resend.dev>', EMAIL_DEV_REDIRECT: 'dev-mailbox@gmail.com' };
+    expect(ownerCommandEnvironment('platform', env)).toEqual(env);
     expect(ownerCommandEnvironment('auth', env)).toEqual({});
     expect(webRuntimeEnvironment(env)).toEqual({});
   });
 
-  it('keeps OTP signing and SMTP delivery config with the owning services', () => {
-    const env = { AUTH_OTP_SECRET: 'otp-fixture', AUTH_EMAIL_MODE: 'smtp', SMTP_PASS: 'mail-fixture' };
+  it('keeps OTP signing and Resend delivery config with the owning services', () => {
+    const env = { AUTH_OTP_SECRET: 'otp-fixture', AUTH_EMAIL_MODE: 'resend', RESEND_API_KEY: 'mail-fixture' };
     expect(ownerCommandEnvironment('auth', env)).toEqual({ AUTH_OTP_SECRET: env.AUTH_OTP_SECRET });
-    expect(ownerCommandEnvironment('notification', env)).toEqual({ AUTH_EMAIL_MODE: 'smtp', SMTP_PASS: env.SMTP_PASS });
-    for (const owner of ['course', 'learning', 'payment', 'media']) expect(ownerCommandEnvironment(owner, env)).toEqual({});
+    expect(ownerCommandEnvironment('platform', env)).toEqual({ AUTH_EMAIL_MODE: 'resend', RESEND_API_KEY: env.RESEND_API_KEY });
+    for (const owner of ['course', 'learning', 'payment']) expect(ownerCommandEnvironment(owner, env)).toEqual({});
     expect(webRuntimeEnvironment(env)).toEqual({});
   });
 
@@ -43,7 +43,7 @@ describe('runtime environment ownership', () => {
     const env = { REDIS_URL: 'auth-session-fixture', CACHE_REDIS_URL: 'course-media-cache-fixture', JWT_SECRET: 'auth-signing-fixture', KONG_JWT_SECRET: 'gateway-fixture' };
     expect(ownerCommandEnvironment('auth', env)).toEqual({ REDIS_URL: env.REDIS_URL, JWT_SECRET: env.JWT_SECRET });
     expect(ownerCommandEnvironment('course', env)).toEqual({ CACHE_REDIS_URL: env.CACHE_REDIS_URL });
-    expect(ownerCommandEnvironment('media', env)).toEqual({});
+    expect(ownerCommandEnvironment('platform', env)).toEqual({});
     expect(ownerCommandEnvironment('learning', env)).toEqual({});
     expect(ownerCommandEnvironment('payment', env)).toEqual({});
     expect(ownerCommandEnvironment('ai', env)).toEqual({ CACHE_REDIS_URL: env.CACHE_REDIS_URL });
@@ -57,14 +57,14 @@ describe('runtime environment ownership', () => {
     expect(ownerCommandEnvironment('learning', env)).toEqual({ NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true',
       NEXEDU_OPERATOR_APPROVED_POLICY: 'approved-policy-fixture' });
     expect(ownerCommandEnvironment('ai', env)).toEqual(env);
-    for (const owner of ['auth', 'course', 'payment', 'media', 'notification']) {
+    for (const owner of ['auth', 'course', 'payment', 'platform']) {
       expect(ownerCommandEnvironment(owner, env)).toEqual({});
     }
   });
 
   it('keeps the Career AI gate with both callers while centralizing provider credentials in AI', () => {
     const env = { GEMINI_API_KEY: 'gemini-fixture', GROQ_API_KEY: 'groq-fixture', OPENAI_API_KEY: 'retired-fixture', DEEPGRAM_API_KEY: 'transcription-fixture',
-      GOOGLE_CLIENT_SECRET: 'auth-fixture', SMTP_PASS: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false', CAREER_AI_ENABLED: 'true' };
+      GOOGLE_CLIENT_SECRET: 'auth-fixture', RESEND_API_KEY: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false', CAREER_AI_ENABLED: 'true' };
     expect(ownerCommandEnvironment('learning', env)).toEqual({ CAREER_AI_ENABLED: 'true' });
     expect(ownerCommandEnvironment('ai', env).CAREER_AI_ENABLED).toBe('true');
     expect(ownerCommandEnvironment('ai', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY, CAREER_AI_ENABLED: 'true',

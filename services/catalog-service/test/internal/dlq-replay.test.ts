@@ -5,7 +5,7 @@ vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: v
 
 describe('InternalController DLQ replay responses', () => {
   it('returns a safe Vietnamese message for unsupported owner or topic', async () => {
-    const controller = new InternalController({} as never, {} as never, undefined as never, undefined as never, undefined as never, undefined as never);
+    const controller = new InternalController({} as never, {} as never, undefined as never, undefined as never, undefined as never);
     const response = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
 
     await controller.replayDlqEvent({
@@ -24,7 +24,7 @@ describe('InternalController DLQ replay responses', () => {
   });
 
   it('returns a safe Vietnamese message when event replay fails', async () => {
-    const controller = new InternalController({} as never, {} as never, undefined as never, undefined as never, undefined as never, undefined as never);
+    const controller = new InternalController({} as never, {} as never, undefined as never, undefined as never, undefined as never);
     const response = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
 
     await controller.replayDlqEvent({
@@ -48,7 +48,7 @@ describe('InternalController DLQ replay responses', () => {
       enrollmentSignal: { create: vi.fn().mockResolvedValue({}) },
       course: { update: vi.fn().mockResolvedValue({}) },
     };
-    const controller = new InternalController(prisma as never, {} as never, undefined as never, undefined as never, undefined as never, undefined as never);
+    const controller = new InternalController(prisma as never, {} as never, undefined as never, undefined as never, undefined as never);
     const response = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
 
     await controller.replayDlqEvent({

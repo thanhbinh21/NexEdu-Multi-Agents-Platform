@@ -39,8 +39,8 @@ describe('sanitizeGoogleSignupDraft', () => {
 
 describe('googleOAuthFailureHref', () => {
   it('returns Register recovery with a validated continuation and whitelisted origin', () => {
-    expect(googleOAuthFailureHref('REGISTER', 'cancelled', '/learning-packs/java?catalogVersion=2'))
-      .toBe('/register?oauthError=cancelled&returnTo=%2Flearning-packs%2Fjava%3FcatalogVersion%3D2');
+    expect(googleOAuthFailureHref('REGISTER', 'cancelled', '/roadmaps/java?view=graph'))
+      .toBe('/register?oauthError=cancelled&returnTo=%2Froadmaps%2Fjava%3Fview%3Dgraph');
   });
 
   it('rejects arbitrary callback origins and unsafe continuations', () => {

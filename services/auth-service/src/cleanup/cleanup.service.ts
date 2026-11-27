@@ -59,8 +59,8 @@ export class CleanupService {
       ]);
       const env = getEnv();
       if (!env.INTERNAL_SERVICE_SECRET) throw new Error('Auth internal service credential is unavailable');
-      const notificationUrl = (env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
-      const response = await fetchWithTimeout(`${notificationUrl}/internal/auth-security/cleanup`, {
+      const notificationUrl = (env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
+      const response = await fetchWithTimeout(`${notificationUrl}/internal/notification/auth-security/cleanup`, {
         method: 'POST', body: '{}',
         headers: { ...internalHeaders('auth-service', `auth-cleanup-${randomUUID()}`, env.INTERNAL_SERVICE_SECRET), 'Content-Type': 'application/json' },
       }, 5_000);

@@ -4,7 +4,7 @@ import { logger } from '@lms/logger';
 import { internalHeaders } from '@lms/nestjs-common';
 import { fetchWithTimeout } from './http.js';
 
-const NOTIFICATION_SERVICE_URL = (process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
+const PLATFORM_SERVICE_URL = (process.env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
 
 export interface CreatorLearningReminderCommand {
   commandId: string;
@@ -28,7 +28,7 @@ export async function sendCreatorLearningReminder(
   traceId = '',
 ): Promise<{ outcome: CreatorLearningReminderOutcome }> {
   try {
-    const response = await fetchWithTimeout(`${NOTIFICATION_SERVICE_URL}/internal/creator-learning-reminders`, {
+    const response = await fetchWithTimeout(`${PLATFORM_SERVICE_URL}/internal/notification/creator-learning-reminders`, {
       method: 'POST',
       headers: {
         ...internalHeaders('learning-service', traceId),

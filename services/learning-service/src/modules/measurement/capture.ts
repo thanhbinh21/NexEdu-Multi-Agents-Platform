@@ -257,24 +257,6 @@ export async function executeCapture(prisma: any, options: CaptureOptions): Prom
 
   // Perform scoped database extraction inside consistent read transaction (18-A3, M17-04)
   const readTx = async (tx: any) => {
-    const goalPlans = await tx.goalPlan.findMany({
-      where: {
-        id: { in: [...allowedGoalPlanIds] },
-        userId: { in: [...allowedUserIds] },
-        createdAt: { lte: cutoff },
-      },
-      select: {
-        id: true,
-        userId: true,
-        goalId: true,
-        requirementVersion: true,
-        packVersionId: true,
-        pathVersionId: true,
-        createdAt: true,
-      },
-      orderBy: { createdAt: 'asc' },
-    });
-
     const rawObjectiveEvidences = await tx.objectiveAssessmentEvidence.findMany({
       where: {
         userId: { in: [...allowedUserIds] },
@@ -301,7 +283,7 @@ export async function executeCapture(prisma: any, options: CaptureOptions): Prom
           orderBy: { reviewedAt: 'asc' },
         },
         task: {
-          select: { id: true, goalId: true, definitionVersion: true, rubricVersion: true, skillKeys: true, rubric: true },
+          select: { id: true, definitionVersion: true, rubricVersion: true, skillKeys: true, rubric: true },
         },
       },
       orderBy: { submittedAt: 'asc' },
@@ -334,7 +316,7 @@ export async function executeCapture(prisma: any, options: CaptureOptions): Prom
     });
 
     return {
-      goalPlans,
+      goalPlans: [] as any[],
       objectiveEvidences,
       practicalSubmissions,
       spacedReviewItems,
@@ -357,8 +339,9 @@ export async function executeCapture(prisma: any, options: CaptureOptions): Prom
   // Build lookup maps to resolve evidence context across multiple goal plans (Finding 6)
   const entityToGoalPlan = new Map<string, string>();
   for (const evt of journeyEvents) {
-    if (evt.goalPlanId && evt.entityId) {
-      entityToGoalPlan.set(evt.entityId, evt.goalPlanId);
+    const evtGoalPlanId = (evt as { goalPlanId?: string | null }).goalPlanId;
+    if (evtGoalPlanId && evt.entityId) {
+      entityToGoalPlan.set(evt.entityId, evtGoalPlanId);
     }
   }
 
@@ -384,7 +367,7 @@ export async function executeCapture(prisma: any, options: CaptureOptions): Prom
     const matchedGoalPlanId = entityToGoalPlan.get(obj.id) || entityToGoalPlan.get(obj.attemptId) || null;
     const reqVersion = matchedGoalPlanId
       ? goalPlanMap.get(matchedGoalPlanId)?.requirementVersion ?? subject.requirementVersion ?? null
-      : null;
+      : subject.requirementVersion ?? null;
 
     evidenceRecords.push({
       evidenceId: obj.id,
@@ -418,14 +401,13 @@ export async function executeCapture(prisma: any, options: CaptureOptions): Prom
     const standingReviews = resolveEffectiveReviewsAtCutoff(sub.reviews, cutoff);
     const latestStandingReview = standingReviews[0];
 
-    // Finding 6: resolve goal plan by entity or task goal ID
+    // Finding 6: resolve goal plan by entity
     const matchedGoalPlanId = entityToGoalPlan.get(sub.id)
       || entityToGoalPlan.get(sub.taskId)
-      || (sub.task?.goalId ? goalIdToGoalPlan.get(`${sub.userId}:${sub.task.goalId}`) : null)
       || null;
     const reqVersion = matchedGoalPlanId
       ? goalPlanMap.get(matchedGoalPlanId)?.requirementVersion ?? subject.requirementVersion ?? null
-      : null;
+      : subject.requirementVersion ?? null;
 
     // 18-A3, M17-04: If no review stood at cutoff, score is null and observedAt is submittedAt.
     // A practical aggregate score is never a claim proof. Emit one record per pinned rubric
@@ -514,7 +496,7 @@ export async function executeCapture(prisma: any, options: CaptureOptions): Prom
     const matchedGoalPlanId = entityToGoalPlan.get(item.id) || null;
     const reqVersion = matchedGoalPlanId
       ? goalPlanMap.get(matchedGoalPlanId)?.requirementVersion ?? subject.requirementVersion ?? null
-      : null;
+      : subject.requirementVersion ?? null;
 
     for (const att of item.attempts) {
       evidenceRecords.push({
@@ -560,7 +542,8 @@ export async function executeCapture(prisma: any, options: CaptureOptions): Prom
       const subject = userToSubject.get(event.userId);
       if (!subject) continue;
       // Isolate goal plan if specified
-      if (event.goalPlanId && !allowedGoalPlanIds.has(event.goalPlanId)) continue;
+      const eventGoalPlanId = (event as { goalPlanId?: string | null }).goalPlanId;
+      if (eventGoalPlanId && !allowedGoalPlanIds.has(eventGoalPlanId)) continue;
       subjectId = subject.subjectId;
     }
 
@@ -573,7 +556,7 @@ export async function executeCapture(prisma: any, options: CaptureOptions): Prom
       actorRole: isReviewerEvent ? 'REVIEWER' : 'LEARNER',
       targetType: (event.entityType as any) || 'UNIT',
       targetId: event.entityId || 'UNKNOWN',
-      goalPlanId: event.goalPlanId ?? undefined,
+      goalPlanId: (event as { goalPlanId?: string | null }).goalPlanId ?? undefined,
       startTime: startTime.toISOString(),
       endTime: endTime.toISOString(),
       estimatedActiveSeconds: activeSeconds,
@@ -587,12 +570,13 @@ export async function executeCapture(prisma: any, options: CaptureOptions): Prom
   for (const evt of journeyEvents) {
     const subject = userToSubject.get(evt.userId);
     if (!subject) continue;
-    if (evt.goalPlanId && !allowedGoalPlanIds.has(evt.goalPlanId)) continue;
+    const evtGoalPlanId = (evt as { goalPlanId?: string | null }).goalPlanId ?? null;
+    if (evtGoalPlanId && !allowedGoalPlanIds.has(evtGoalPlanId)) continue;
 
     sanitizedJourneyEvents.push({
       eventId: evt.id,
       subjectId: subject.subjectId,
-      goalPlanId: evt.goalPlanId,
+      goalPlanId: evtGoalPlanId,
       eventType: evt.eventType,
       entityType: evt.entityType,
       entityId: evt.entityId,

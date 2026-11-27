@@ -100,6 +100,30 @@ describe('InternalGuard', () => {
   const prevCallers = process.env.INTERNAL_SERVICE_CALLERS;
   const prevCallerSecrets = process.env.INTERNAL_SERVICE_CALLER_SECRETS;
 
+  it.each([
+    ['platform-media', 'learning:companion-attachment:authorize', 'auth:user:broadcast-read'],
+    ['platform-notification', 'auth:user:broadcast-read', 'learning:companion-attachment:authorize'],
+    ['auth-service', 'notification:security:deliver', 'media:transcription:read'],
+    ['course-service', 'media:transcription:read', 'notification:security:deliver'],
+    ['learning-service', 'notification:delivery:recover', 'notification:security:deliver'],
+    ['payment-service', 'auth:admin-reauth:consume', 'auth:support:read'],
+    ['course-service', 'auth:admin-grants:read', 'auth:admin-reauth:consume'],
+    ['ai-service', 'auth:admin-grants:read', 'auth:admin-reauth:consume'],
+  ])('isolates caller %s between %s and %s', (caller, allow, deny) => {
+    delete process.env.INTERNAL_SERVICE_CALLERS;
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    delete process.env.INTERNAL_SERVICE_CALLER_SECRETS;
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    const headers = {
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': caller,
+      'x-internal-token': createInternalToken(caller, 'test-internal-secret'),
+    };
+    const scopedGuard = (scope: string) => new InternalGuard({ getAllAndOverride: () => [scope] } as any);
+    expect(scopedGuard(allow).canActivate(createHttpContext(headers).context)).toBe(true);
+    expect(() => scopedGuard(deny).canActivate(createHttpContext(headers).context)).toThrow();
+  });
+
   afterEach(() => {
     if (prevSecret === undefined) delete process.env.INTERNAL_SERVICE_SECRET;
     else process.env.INTERNAL_SERVICE_SECRET = prevSecret;
@@ -128,15 +152,15 @@ describe('InternalGuard', () => {
     expect(req.userId).toBe('svc-user');
   });
 
-  it('allows media-service to read account status for private-media authorization', () => {
+  it('allows platform-media to read account status for private-media authorization', () => {
     process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
     delete process.env.INTERNAL_SERVICE_SCOPES;
     const authUserReadReflector = { getAllAndOverride: () => ['auth:user:read'] } as any;
     const mediaGuard = new InternalGuard(authUserReadReflector);
     const { context, req } = createHttpContext({
       'x-internal-secret': 'test-internal-secret',
-      'x-internal-call': 'media-service',
-      'x-internal-token': createInternalToken('media-service', 'test-internal-secret'),
+      'x-internal-call': 'platform-media',
+      'x-internal-token': createInternalToken('platform-media', 'test-internal-secret'),
     });
 
     expect(mediaGuard.canActivate(context)).toBe(true);
@@ -144,7 +168,7 @@ describe('InternalGuard', () => {
   });
 
   it.each([
-    ['media-service', 'learning:companion-attachment:authorize'],
+    ['platform-media', 'learning:companion-attachment:authorize'],
     ['ai-service', 'media:companion-attachment:manage'],
     ['learning-service', 'media:companion-attachment:manage'],
     ['learning-service', 'notification:write'],
@@ -156,7 +180,7 @@ describe('InternalGuard', () => {
     ['learning-service', 'course:creator-path:manifest:read'],
     ['payment-service', 'course:creator-path:manifest:read'],
     ['payment-service', 'learning:creator-path:grant'],
-    ['notification-service', 'auth:user:broadcast-read'],
+    ['platform-notification', 'auth:user:broadcast-read'],
     ['ai-service', 'agent-owner:context'],
     ['ai-service', 'agent-owner:clone-cancel'],
   ] as const)('grants %s its required internal scope %s', (caller, scope) => {

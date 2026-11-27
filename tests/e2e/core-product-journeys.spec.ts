@@ -21,30 +21,6 @@ async function login(page: Page, email: string, destination: string) {
 
 test.describe('Core product journeys', () => {
   test.describe.configure({ mode: 'serial', timeout: 120_000 });
-  test('Guest keeps an out-of-coverage goal as intent until login and scope selection', async ({ page }) => {
-    const targetOutcome = 'Đi làm Fullstack trong một tháng bằng Kubernetes';
-    await page.goto('/');
-
-    const outcomeIds = await page.locator('dialog textarea').evaluateAll((fields) => fields.map((field) => field.id));
-    expect(outcomeIds).toHaveLength(2);
-    expect(new Set(outcomeIds).size).toBe(outcomeIds.length);
-
-    await page.getByRole('button', { name: 'Bắt đầu từ mục tiêu' }).click();
-    const outcome = page.getByRole('textbox', { name: 'Mục tiêu ngắn của bạn' });
-    await expect(outcome).toBeVisible();
-    await outcome.fill(targetOutcome);
-    await page.getByRole('button', { name: 'Tiếp tục đăng nhập' }).last().click();
-    await page.waitForURL((url: URL) => url.pathname === '/login');
-
-    const draft = await page.evaluate(() => {
-      const value = sessionStorage.getItem('nexedu.guest-goal-draft.v1');
-      sessionStorage.removeItem('nexedu.guest-goal-draft.v1');
-      return value ? JSON.parse(value) as { targetOutcome?: string } : null;
-    });
-    expect(draft?.targetOutcome).toBe(targetOutcome);
-    expect(new URL(page.url()).searchParams.get('returnTo')).toBe('/dashboard?resume=goal');
-  });
-
   test('S1 student resumes and persists free-course lesson completion', async ({ page }) => {
     await login(page, freeStudent, '/dashboard');
     await page.goto(`/courses/${freeCourseSlug}`);

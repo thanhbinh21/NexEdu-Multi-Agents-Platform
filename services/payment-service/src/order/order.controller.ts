@@ -105,7 +105,7 @@ const reconciliationImportSchema = z.object({
   amount: z.coerce.number().finite().nonnegative(),
   currency: z.string().trim().length(3).default('VND'),
   idempotencyKey: z.string().trim().min(8).max(200),
-  payload: z.record(z.unknown()).default({}),
+  payload: z.record(z.string(), z.unknown()).default({}),
 });
 const reconciliationResolveSchema = z.object({
   resolution: z.enum(['EXPECTED_DUPLICATE', 'OWNER_REVIEWED', 'MANUAL_ESCALATION']),
@@ -800,7 +800,7 @@ export class OrderController {
 
     const parsed = createOrderSchema.safeParse(req.body);
     if (!parsed.success) {
-      return apiError(res, 400, parsed.error.errors.map((e) => e.message).join(', '), traceId);
+      return apiError(res, 400, parsed.error.issues.map((e) => e.message).join(', '), traceId);
     }
 
     const sepayConfigFlag = await readRuntimeSystemConfig({
@@ -979,7 +979,7 @@ export class OrderController {
     const userId = res.locals.userId as string;
     const parsed = continuePaymentSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      return apiError(res, 400, parsed.error.errors.map((e) => e.message).join(', '), traceId);
+      return apiError(res, 400, parsed.error.issues.map((e) => e.message).join(', '), traceId);
     }
 
     const sepayConfigFlag = await readRuntimeSystemConfig({

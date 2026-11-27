@@ -6,7 +6,6 @@ import type {
   RoadmapOrderingRelation,
   RoadmapProgressStatus,
 } from './roadmap.js';
-import { normalizeReturnIntent } from './return-intent.js';
 import { orderedRoadmapGroups } from './roadmap.js';
 import type { PersonalCreatorResourceSelection } from './creator-resource.js';
 import type { CareerSkillComposition, CareerSkillSelection } from './career-skill-composition.js';
@@ -148,7 +147,7 @@ export interface PersonalRoadmapProgressSummary {
 }
 
 export interface PersonalRoadmapPreview {
-  mode: 'BLANK' | 'CLONE' | 'LEGACY' | 'SKILLS';
+  mode: 'BLANK' | 'CLONE' | 'SKILLS';
   title: string;
   document: PersonalRoadmapDocument;
   initialSelectedChoices: Record<string, string>;
@@ -158,14 +157,12 @@ export interface PersonalRoadmapPreview {
   proposalId?: string;
   warnings: PersonalRoadmapWarning[];
   skillComposition?: CareerSkillComposition;
-  unmapped?: { legacyRefKey: string; title: string; legacyPath?: string; resolution: 'UNMAPPED' }[];
 }
 
 export type PersonalRoadmapPreviewInput =
   | { mode: 'BLANK' }
   | { mode: 'SKILLS'; skills: CareerSkillSelection[]; title?: string; careerDraft?: CareerNativeDraft }
-  | { mode: 'CLONE'; sourceRoadmapId: string; selectedChoices?: Record<string, string>; originatingTurnId?: string }
-  | { mode: 'LEGACY'; source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string } };
+  | { mode: 'CLONE'; sourceRoadmapId: string; selectedChoices?: Record<string, string>; originatingTurnId?: string };
 
 export interface PersonalRoadmapCommandAck {
   planId: string;
@@ -326,18 +323,10 @@ interface PersonalRoadmapCreateInputBase {
   composition?: PersonalRoadmapCreateComposition;
 }
 
-type PersonalRoadmapLegacyCreateInput = {
-  source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string };
-  mappings: { legacyRefKey: string; canonicalItemId: string }[];
-  includeHistoricalLinks: string[];
-  copyNotes?: boolean;
-};
-
 export type PersonalRoadmapCreateInput =
-  | (PersonalRoadmapCreateInputBase & { mode: 'BLANK'; proposalId?: never; legacy?: never })
-  | (PersonalRoadmapCreateInputBase & { mode: 'CLONE'; sourceRoadmapId: string; sourceFingerprint: string; proposalId: string; legacy?: never })
-  | (PersonalRoadmapCreateInputBase & { mode: 'LEGACY'; sourceFingerprint: string; legacy: PersonalRoadmapLegacyCreateInput; proposalId?: never })
-  | (PersonalRoadmapCreateInputBase & { mode: 'SKILLS'; sourceFingerprint: string; skills: CareerSkillSelection[]; careerDraft?: CareerNativeDraft; draftFingerprint?: string; sourceRoadmapId?: never; selectedChoices?: never; proposalId?: never; expectedMapping?: never; composition?: never; legacy?: never });
+  | (PersonalRoadmapCreateInputBase & { mode: 'BLANK'; proposalId?: never })
+  | (PersonalRoadmapCreateInputBase & { mode: 'CLONE'; sourceRoadmapId: string; sourceFingerprint: string; proposalId: string })
+  | (PersonalRoadmapCreateInputBase & { mode: 'SKILLS'; sourceFingerprint: string; skills: CareerSkillSelection[]; careerDraft?: CareerNativeDraft; draftFingerprint?: string; sourceRoadmapId?: never; selectedChoices?: never; proposalId?: never; expectedMapping?: never; composition?: never });
 
 export interface PersonalRoadmapCreateCanonicalItem {
   itemId: string;
@@ -474,26 +463,6 @@ export interface PersonalRoadmapProgressInput {
   placementContext?: { placementId: string; skipped?: boolean; note?: string };
 }
 
-export interface PersonalRoadmapLegacySource {
-  kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH';
-  id: string;
-  title: string;
-  revision: number;
-}
-
-export interface PersonalRoadmapLegacyPreviewRow {
-  legacyRefKey: string;
-  title: string;
-  legacyPath?: string;
-  resolution: 'UNMAPPED';
-}
-
-export interface PersonalRoadmapLegacyPreview {
-  source: PersonalRoadmapLegacySource;
-  sourceFingerprint: string;
-  rows: PersonalRoadmapLegacyPreviewRow[];
-}
-
 const CANONICAL_ID = /^[a-z0-9][a-z0-9._-]{1,119}$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const own = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -611,8 +580,9 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
     if (item.purpose === 'UNSUPPORTED_SKILL' && (item.description !== '' || item.link !== undefined)) fail(path, 'UNSUPPORTED_PRIVATE_CONTENT');
     if (item.link !== undefined) {
       const safeExternal = own(item.link) && item.link.kind === 'EXTERNAL' && exactKeys(item.link, ['kind', 'url']) && typeof item.link.url === 'string' && item.link.url.length <= 2048 && safeExternalUrl(item.link.url);
+      // Retained references are immutable provenance; the reader does not navigate them.
       const safeHistorical = own(item.link) && item.link.kind === 'HISTORICAL' && exactKeys(item.link, ['kind', 'path']) && typeof item.link.path === 'string'
-        && normalizeReturnIntent(item.link.path) === item.link.path && /^\/(?:dashboard\/knowledge-paths\/[0-9a-f-]{36}(?:\?unit=[a-z0-9._-]+)?|learn\/unit\/[0-9a-f-]{36}\?goalPlanId=[0-9a-f-]{36}&versionId=[0-9a-f-]{36})$/i.test(item.link.path);
+        && /^\/(?:dashboard\/knowledge-paths\/[0-9a-f-]{36}(?:\?unit=[a-z0-9._-]+)?|learn\/unit\/[0-9a-f-]{36}\?goalPlanId=[0-9a-f-]{36}&versionId=[0-9a-f-]{36})$/i.test(item.link.path);
       if (!safeExternal && !safeHistorical) fail(`${path}.link`, 'UNSAFE_LINK');
     }
   });

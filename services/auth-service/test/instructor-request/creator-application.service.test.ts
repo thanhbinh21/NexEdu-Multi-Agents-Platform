@@ -135,7 +135,7 @@ describe('Creator application lifecycle', () => {
   });
 
   it('persists private Media IDs only after Media confirms ownership, type, status and access class', async () => {
-    vi.stubEnv('MEDIA_SERVICE_URL', 'http://media.test');
+    vi.stubEnv('PLATFORM_SERVICE_URL', 'http://media.test');
     vi.stubEnv('INTERNAL_SERVICE_SECRET', 'internal-test-secret');
     const supportingDocumentMediaIds = [
       '11111111-1111-4111-8111-111111111111',
@@ -165,7 +165,7 @@ describe('Creator application lifecycle', () => {
     expect(Object.fromEntries(new Headers(fetchMock.mock.calls[0][1].headers))).toMatchObject({
       'x-internal-call': 'auth-service', 'x-internal-secret': 'internal-test-secret', 'x-trace-id': 'trace-creator-media-evidence',
     });
-    expect(fetchMock).toHaveBeenCalledWith('http://media.test/internal/media-assets/readiness', expect.objectContaining({
+    expect(fetchMock).toHaveBeenCalledWith('http://media.test/internal/media/media-assets/readiness', expect.objectContaining({
       method: 'POST',
       headers: expect.any(Headers),
       body: JSON.stringify({ mediaAssetIds: supportingDocumentMediaIds }),
@@ -180,7 +180,7 @@ describe('Creator application lifecycle', () => {
     ['unconfirmed upload', { status: 'PENDING' }],
     ['wrong Media access class', { accessClass: 'PRIVATE_DRAFT' }],
   ])('rejects Creator evidence with %s before persisting the application', async (_label, changed) => {
-    vi.stubEnv('MEDIA_SERVICE_URL', 'http://media.test');
+    vi.stubEnv('PLATFORM_SERVICE_URL', 'http://media.test');
     vi.stubEnv('INTERNAL_SERVICE_SECRET', 'internal-test-secret');
     const cvMediaId = '11111111-1111-4111-8111-111111111111';
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
@@ -201,7 +201,7 @@ describe('Creator application lifecycle', () => {
   });
 
   it('keeps an application unsent when Media cannot validate the selected file', async () => {
-    vi.stubEnv('MEDIA_SERVICE_URL', 'http://media.test');
+    vi.stubEnv('PLATFORM_SERVICE_URL', 'http://media.test');
     vi.stubEnv('INTERNAL_SERVICE_SECRET', 'internal-test-secret');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Media unavailable')));
     const prisma = prismaMock();

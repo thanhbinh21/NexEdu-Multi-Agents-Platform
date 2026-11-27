@@ -12,7 +12,7 @@ vi.mock('@lms/nestjs-common', () => ({ internalHeaders: vi.fn(() => ({ 'x-intern
 vi.mock('../../src/lib/env', () => ({ getEnv: () => ({
   AUTH_OTP_SECRET: OTP_SECRET,
   INTERNAL_SERVICE_SECRET: 'internal-test-secret',
-  NOTIFICATION_SERVICE_URL: 'http://localhost:3005',
+  PLATFORM_SERVICE_URL: 'http://localhost:3004',
 }) }));
 vi.mock('../../src/lib/audit', () => ({ writeAuditLog: mocks.writeAuditLog }));
 vi.mock('../../src/auth/auth-rate-limit', () => ({ consumeEmailActionBudget: mocks.emailBudget }));

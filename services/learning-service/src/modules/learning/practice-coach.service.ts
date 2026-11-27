@@ -106,7 +106,6 @@ type CoachTask = {
   definitionVersion: string;
   status: string;
   courseId: string | null;
-  goalId: string | null;
   createdBy: string;
 };
 
@@ -141,7 +140,6 @@ export class PracticeCoachService {
         definitionVersion: true,
         status: true,
         courseId: true,
-        goalId: true,
         createdBy: true,
       },
     }) as (Omit<CoachTask, 'description'> & { brief?: string; description?: string }) | null;
@@ -164,12 +162,6 @@ export class PracticeCoachService {
           select: { id: true },
         });
         entitled = Boolean(enrollment);
-      } else if (task.goalId && this.prisma.goalPlan?.findFirst) {
-        const goalPlan = await this.prisma.goalPlan.findFirst({
-          where: { userId: actor.userId, goalId: task.goalId, status: 'ACTIVE' },
-          select: { id: true },
-        });
-        entitled = Boolean(goalPlan);
       }
       if (!entitled) throw new PracticeCoachError(404, 'TASK_NOT_FOUND', 'Practical task not found');
     }

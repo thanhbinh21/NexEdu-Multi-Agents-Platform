@@ -135,7 +135,6 @@ export default function AdminSupportPage() {
   const currentListQuery = useRef(listQuery);
   const currentFilters = useRef<SupportListFilters>(listFilters);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [caseReason, setCaseReason] = useState('');
   const [caseBusy, setCaseBusy] = useState(false);
   const [reconciliationTicketId, setReconciliationTicketId] = useState<string | null>(null);
   const mutationInFlight = useRef<object | null>(null);
@@ -164,7 +163,6 @@ export default function AdminSupportPage() {
     }
     const cancel = scheduleTask(() => {
       if (!mutationInFlight.current) setCaseBusy(false);
-      setCaseReason('');
     });
     return () => { mutationGeneration.current += 1; cancel(); };
   }, [selectedId, requestedTicketQuery, userId]);
@@ -289,8 +287,6 @@ export default function AdminSupportPage() {
   const hasAdminReply = selectedTicket?.replies.some((reply) => reply.authorRole === 'ADMIN') ?? false;
   const closedTicketCannotReopen = selectedTicket?.status === 'CLOSED';
 
-  const contributionContext = selectedTicket?.caseEvents?.find((event) => event.eventType === 'CASE_CREATED')?.metadata?.contributionContext;
-  const contributionEvidence = selectedTicket?.caseEvents?.slice().reverse().find((event) => event.metadata?.contributionEvidence)?.metadata?.contributionEvidence;
 
   function setReplyCommand(ticketId: string, attempt: { commandId: string; actorId: string; message: string } | null) {
     const next = { ...replyCommandsRef.current };
@@ -337,7 +333,7 @@ export default function AdminSupportPage() {
     return true;
   }
 
-  async function updateTicket(status?: SupportTicketStatus, refresh = false) {
+  async function updateTicket(status: SupportTicketStatus) {
     if (!selectedTicket || caseBusy || mutationInFlight.current || reconciliationTicketId === selectedTicket.id
       || (closedTicketCannotReopen && status !== undefined && status !== 'CLOSED')) return;
     const ticketId = selectedTicket.id;
@@ -351,8 +347,8 @@ export default function AdminSupportPage() {
     if (!mutationToken) return;
     try {
     const result = await updateAdminSupportTicketAction(ticketId, {
-      ...(refresh ? { refreshContributionContext: true as const } : { status }),
-      ...(contributionContext ? { expectedCaseVersion: selectedTicket.caseVersion, ...(caseReason.trim() ? { reason: caseReason.trim() } : {}) } : {}),
+      status,
+      expectedCaseVersion: selectedTicket.caseVersion,
     }, requestUserId);
     if (result.success && result.data) {
       if (!isWorkspaceCurrent()) {
@@ -367,7 +363,7 @@ export default function AdminSupportPage() {
       setLoading(false);
       setReconciliationTicketId(ticketId);
       if (await reconcileTicket(ticketId, requestUserId)) await loadTickets();
-      if (isCurrent()) setMessage({ type: 'success', text: refresh ? 'Đã xác minh lại context. Đọc lại revision trước khi quyết định.' : 'Đã cập nhật trạng thái ticket.' });
+      if (isCurrent()) setMessage({ type: 'success', text: 'Đã cập nhật trạng thái ticket.' });
     } else {
       if (result.code >= 500 || result.code === 409) {
         if (currentUserId.current === requestUserId) setReconciliationTicketId(ticketId);
@@ -659,7 +655,7 @@ export default function AdminSupportPage() {
                               : status === 'CLOSED' && !hasAdminReply
                                 ? 'support-close-requirement'
                                 : undefined}
-                            disabled={caseBusy || reconciliationTicketId === selectedTicket.id || (closedTicketCannotReopen && status !== 'CLOSED') || (status === 'CLOSED' && !hasAdminReply) || Boolean(contributionContext && (selectedTicket.caseVersion === undefined || (status !== 'IN_PROGRESS' && caseReason.trim().length < 5)))}
+                            disabled={caseBusy || reconciliationTicketId === selectedTicket.id || (closedTicketCannotReopen && status !== 'CLOSED') || (status === 'CLOSED' && !hasAdminReply)}
                           >
                             {STATUS_LABEL[status]}
                           </Button>
@@ -682,21 +678,6 @@ export default function AdminSupportPage() {
                   <div className="whitespace-pre-wrap break-words rounded-xl border border-border/60 bg-muted/30 p-4 text-sm leading-relaxed text-foreground">
                     {selectedTicket.description}
                   </div>
-
-                  {Boolean(contributionContext) && (
-                    <div className="min-w-0 space-y-3 rounded-xl border border-border/70 bg-muted/25 p-4 text-sm">
-                      <p>Contribution context · case version {selectedTicket.caseVersion}</p>
-                      <pre className="overflow-x-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(contributionContext, null, 2)}</pre>
-                      <p className="break-all text-xs">Evidence hash: {selectedTicket.contextEvidenceHash || 'Chưa xác minh'}</p>
-                      <p>Owner snapshot của revision được kiểm tra:</p>
-                      <pre className="overflow-x-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(contributionEvidence, null, 2)}</pre>
-                      <p className="text-xs text-muted-foreground">Snapshot này không chứa body hoặc quyết định chuyên môn. Rights/relation dispute cần đối chiếu nội dung và quyền dùng của exact revision trước khi adjudicate.</p>
-                      <label htmlFor="contribution-case-reason">Lý do quyết định hoặc xác minh lại</label>
-                      <Textarea id="contribution-case-reason" value={caseReason} disabled={caseBusy} onChange={(event) => setCaseReason(event.target.value)} />
-                      <Button variant="outline" disabled={caseBusy || reconciliationTicketId === selectedTicket.id || selectedTicket.caseVersion === undefined || caseReason.trim().length < 5} onClick={() => updateTicket(undefined, true)}>Xác minh lại exact context</Button>
-                      <p className="text-xs text-muted-foreground">Xác minh lại không đóng case và không thay đổi publication. Khi outcome chưa rõ, tải lại case trước khi gửi tiếp.</p>
-                    </div>
-                  )}
 
                   <div className="space-y-3">
                     <h3 className="text-sm font-semibold text-foreground">Lịch sử phản hồi</h3>

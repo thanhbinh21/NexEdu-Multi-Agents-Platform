@@ -111,6 +111,13 @@ export async function consumeAdminReauthProof(params: {
         message: 'Mã xác thực lại không hợp lệ, đã hết hạn hoặc không khớp thao tác.',
       };
     }
+    if (response.ok && body?.success && body.data?.valid === false) {
+      return {
+        valid: false,
+        code: 403,
+        message: 'Mã xác thực lại không hợp lệ, đã hết hạn hoặc không khớp thao tác.',
+      };
+    }
     if (!response.ok || !body?.success || !body.data?.valid) {
       return { valid: false, code: 503, message: 'Không thể kiểm tra xác thực lại vào lúc này.' };
     }
