@@ -72,7 +72,7 @@ function storedTargets(value: unknown): CreatorMetadataTarget[] {
 }
 
 function storedBaseValues(value: unknown, targets: CreatorMetadataTarget[]): Record<string, string> {
-  const parsed = z.record(z.string()).safeParse(value);
+  const parsed = z.record(z.string(), z.string()).safeParse(value);
   if (!parsed.success) throw new ConflictException('Metadata proposal baseline is no longer valid.');
   const expectedKeys = canonicalMetadataTargets(targets).map(metadataTargetKey);
   if (stableJsonStringify(Object.keys(parsed.data).sort()) !== stableJsonStringify([...expectedKeys].sort())) {

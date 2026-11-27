@@ -34,7 +34,7 @@ import {
   type TopicConsumerRoute,
 } from '@lms/kafka-client';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { EmailDeliveryError, getEnrollmentCreatedTemplate, getPaymentSuccessTemplate } from './smtp.adapter.js';
+import { EmailDeliveryError, getEnrollmentCreatedTemplate, getPaymentSuccessTemplate } from './resend.adapter.js';
 import { EmailDeliveryService } from './email-delivery.service.js';
 import { getAdminIds, getUserData } from '../lib/user.js';
 
@@ -196,14 +196,14 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
         logger.warn({ attempt }, 'Demo transient email failure');
         throw new EmailDeliveryError();
       }
-      await this.emailDelivery.sendNotificationEmail(params.to, params.subject, params.html);
+      await this.emailDelivery.sendNotificationEmail(params.to, params.subject, params.html, params.eventId);
       const sent = await withRetry(() => this.prisma.notification.updateMany({
         where: { id: params.notificationId, status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNCERTAIN' },
         data: { status: 'SENT', sentAt: new Date(), lastError: null },
       }));
       if (!sent.count) throw new EmailDeliveryError();
     } catch (error) {
-      // Retry known pre-delivery failures; keep unconfirmed SMTP outcomes terminal to prevent duplicate sends.
+      // Retry known pre-delivery failures; keep unconfirmed provider outcomes terminal to prevent duplicate sends.
       const code = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNCERTAIN';
       if (code !== 'EMAIL_DELIVERY_UNCERTAIN') {
         await withRetry(() => this.prisma.notification.updateMany({

@@ -110,7 +110,7 @@ export class LessonController {
       return res.status(201).json({ success: true, code: 201, message: 'Lesson created successfully', data: lesson, trace_id: traceId } satisfies ApiResponse<typeof lesson>);
     } catch (err) {
       if (err instanceof z.ZodError) {
-        return res.status(400).json({ success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+        return res.status(400).json({ success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
       return handlePrismaError(err, res, traceId, 'createLesson');
     }
@@ -134,7 +134,7 @@ export class LessonController {
       return res.status(200).json({ success: true, code: 200, message: 'Lessons reordered successfully', data: null, trace_id: traceId } satisfies ApiResponse<null>);
     } catch (err) {
       if (err instanceof z.ZodError) {
-        return res.status(400).json({ success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+        return res.status(400).json({ success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
       return handlePrismaError(err, res, traceId, 'reorderLessons');
     }
@@ -162,7 +162,7 @@ export class LessonController {
       return res.status(200).json({ success: true, code: 200, message: 'Lesson updated successfully', data: lessonResponse, trace_id: traceId } satisfies ApiResponse<typeof lessonResponse>);
     } catch (err) {
       if (err instanceof z.ZodError) {
-        return res.status(400).json({ success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+        return res.status(400).json({ success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
       return handlePrismaError(err, res, traceId, 'updateLesson');
     }

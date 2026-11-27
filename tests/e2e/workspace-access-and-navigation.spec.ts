@@ -9,12 +9,12 @@ const actors = {
     email: process.env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test',
     path: '/creator/studio/courses',
     sidebar: 'Điều hướng Creator Studio',
-    otherSidebar: 'Điều hướng quản trị',
+    otherSidebar: 'Thanh điều hướng quản trị',
   },
   admin: {
     email: process.env.E2E_ADMIN_EMAIL || 'admin@nexedu.test',
     path: '/admin/courses',
-    sidebar: 'Điều hướng quản trị',
+    sidebar: 'Thanh điều hướng quản trị',
     otherSidebar: 'Điều hướng Creator Studio',
   },
 } as const;
@@ -114,14 +114,15 @@ test('Admin settings and its legacy alias expose the same read-only Auth configu
   expect(response.status()).toBe(200);
   for (const path of ['/admin/settings', '/admin/system-config', '/admin/settings']) {
     await page.goto(path);
-    await expect(page.getByRole('heading', { name: 'Trạng thái cấu hình', exact: true })).toBeVisible();
-    await expect(page.getByText('Cấu hình Auth có thể chỉnh tại đây', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Cấu hình & Feature Flags', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Tham chiếu & Runtime', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Tham chiếu & Runtime', exact: true })).toHaveAttribute('aria-current', 'page', { timeout: 30_000 });
     await expect(page.getByText('Danh sách IP admin', { exact: true })).toBeVisible();
     await expect(page.getByText('Email nhận cảnh báo admin', { exact: true })).toBeVisible();
   }
   await expect(page.getByText('Trạng thái AI', { exact: true })).toBeVisible();
   await expect(page.getByText('Hệ thống thực thi AI:', { exact: false })).toBeVisible();
-  await expect(page.getByText('Dung lượng runtime', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Dung lượng khả dụng', { exact: true }).first()).toBeVisible();
 });
 
 test('Creator reaches practical reviews after the retired Pack route returns 404', async ({ page }) => {
@@ -166,7 +167,7 @@ test('Admin dashboard reports unavailable statistics and offers recovery', async
   page.on('pageerror', error => pageErrors.push(error.message));
   await login(page, actors.admin);
   await page.goto('/admin');
-  await expect(page.getByRole('heading', { name: 'Tổng quan hệ thống', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bảng điều khiển quản trị', exact: true })).toBeVisible();
   await expect(page.locator('main').getByText('Đang tải', { exact: true })).toHaveCount(0, { timeout: 20_000 });
   await page.locator('main a[href="/admin/support"]').first().click();
   await page.waitForURL(url => url.pathname === '/admin/support');
@@ -183,12 +184,12 @@ test('Admin dashboard reports unavailable statistics and offers recovery', async
   // rather than the auth restoration action of a fresh document load.
   await page.getByRole('navigation', { name: 'Điều hướng quản trị', exact: true })
     .getByRole('link', { name: /Bảng điều khiển/ }).click();
-  await expect(page.getByRole('heading', { name: 'Tổng quan hệ thống', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bảng điều khiển quản trị', exact: true })).toBeVisible();
   await expect.poll(() => interruptions).toBeGreaterThan(0);
   try {
-    await expect(page.locator('main').getByRole('alert'), 'Statistics transport failure needs a visible error instead of indefinite loading').toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('main').getByRole('status').filter({ hasText: 'Chưa tải được số liệu.' }).first(), 'Statistics transport failure needs a visible error instead of indefinite loading').toBeVisible({ timeout: 10_000 });
   } catch {
     throw new Error(`Statistics actions interrupted: ${interruptions}; no recovery UI; loading markers: ${await page.locator('main').getByText('Đang tải', { exact: true }).count()}; client errors: ${JSON.stringify(pageErrors)}`);
   }
-  await expect(page.locator('main').getByRole('button', { name: /Thử lại|Tải lại/ })).toBeVisible();
+  await expect(page.locator('main').getByRole('button', { name: /Thử lại|Tải lại/ }).first()).toBeVisible();
 });

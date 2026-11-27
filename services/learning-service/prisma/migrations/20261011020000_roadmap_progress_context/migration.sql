@@ -1,1 +1,0 @@
-ALTER TABLE "roadmap_cursors" ADD COLUMN "context" JSONB NOT NULL DEFAULT '{}'::jsonb;

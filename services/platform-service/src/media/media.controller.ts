@@ -22,7 +22,7 @@ import { validatePlatformMediaEnv } from '@lms/env-validator';
 const MEDIA_READ_CONCURRENCY = 4;
 
 const mediaReadinessSchema = z.object({
-  mediaAssetIds: z.array(z.string().uuid()).min(1).max(500),
+  mediaAssetIds: z.array(z.guid()).min(1).max(500),
 });
 
 const privateDeliveryRemediationSchema = z.object({

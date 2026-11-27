@@ -1,8 +1,8 @@
 // Process boundaries supplement service-local loaders; shell overrides within an owner remain valid.
 const providerOwners = [
   [/^AUTH_OTP_SECRET$/, ['auth']],
-  [/^(AUTH_EMAIL_MODE|DEMO_NOTIFICATION_FAIL_ATTEMPTS)$/, ['platform']],
-  [/^CREATOR_GMAIL_(?:USER|APP_PASSWORD)$/i, ['platform']],
+  [/^(AUTH_EMAIL_MODE|EMAIL_DEV_REDIRECT|AUTH_DEV_EMAIL_REDIRECT|DEMO_NOTIFICATION_FAIL_ATTEMPTS)$/, ['platform']],
+  [/^RESEND_/, ['platform']],
   [/^REDIS_URL$/, ['auth']],
   [/^CACHE_REDIS_URL$/, ['course', 'ai']],
   [/^JWT_SECRET$/, ['auth']],
@@ -25,7 +25,6 @@ const providerOwners = [
   [/^COURSE_TRANSCRIPTION_(ENABLED|MODE|ACTOR_DAILY_SECONDS|PROJECT_DAILY_SECONDS|FFMPEG_PATH|FFPROBE_PATH|WORKER_MODE)$/, ['course']],
   [/^COURSE_TRANSCRIPTION_(?!(ENABLED|MODE|ACTOR_DAILY_SECONDS|PROJECT_DAILY_SECONDS|FFMPEG_PATH|FFPROBE_PATH|WORKER_MODE)$)/, []],
   [/^SEPAY_/, ['payment']],
-  [/^SMTP_/, ['platform']],
   [/^(CLOUDINARY_URL|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|S3_.*|MEDIA_DELIVERY_SECRET|MUX_.*)$/, ['platform']],
 ];
 const genericServiceCredentials = /^SERVICE_(AUTH|INTENT)_(KEYS|AUDIENCE)$/;

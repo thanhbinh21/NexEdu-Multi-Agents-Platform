@@ -137,7 +137,7 @@ export class AdminController {
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId,
+          success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId,
         });
       }
       if (err instanceof HttpException) {

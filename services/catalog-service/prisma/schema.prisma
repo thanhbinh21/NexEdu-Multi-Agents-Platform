@@ -1,5 +1,5 @@
 // Prisma Schema for Course Service
-// Database: course_db (Neon Serverless PostgreSQL)
+// Development database: nexedu_catalog (persistent Docker PostgreSQL).
 
 generator client {
   provider = "prisma-client-js"

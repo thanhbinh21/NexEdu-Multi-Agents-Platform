@@ -5,6 +5,8 @@ import { from } from 'rxjs';
 
 const harness = vi.hoisted(() => ({ app: null as any, signals: new Map<string, (...args: any[]) => void>(), order: [] as string[], create: vi.fn(), validateEnv: vi.fn() }));
 vi.mock('../src/lib/load-env.js', () => ({}));
+vi.mock('../src/generated/prisma/index.js', () => ({ Prisma: {}, PrismaClient: class {} }));
+vi.mock('../src/prisma/prisma.service.js', () => ({ PrismaService: class {} }));
 vi.mock('node:fs/promises', () => ({ default: { mkdir: async () => {} }, mkdir: async () => {} }));
 vi.mock('../src/app.module.js', () => ({ AppModule: class AppModule {} }));
 vi.mock('@lms/env-validator', () => ({ validatePlatformServiceEnv: harness.validateEnv }));

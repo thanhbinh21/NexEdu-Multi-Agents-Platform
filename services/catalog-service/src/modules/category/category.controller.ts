@@ -159,7 +159,7 @@ export class CategoryController {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
-          message: err.errors[0].message,
+          message: err.issues[0].message,
           data: null,
           trace_id: traceId,
         };
@@ -244,7 +244,7 @@ export class CategoryController {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
-          message: err.errors[0].message,
+          message: err.issues[0].message,
           data: null,
           trace_id: traceId,
         };

@@ -23,7 +23,7 @@ function authFor(mode: DraftMode) {
 export class AgentWorkspaceDraftFacadeController {
   constructor(private readonly ai: AgentAiClient) {}
 
-  private async relay(req: Request, mode: DraftMode, method: 'GET' | 'POST' | 'DELETE', body?: unknown, requestId = randomUUID()) {
+  private async relay(req: Request, mode: DraftMode, method: 'GET' | 'POST' | 'DELETE', body?: unknown, requestId: string = randomUUID()) {
     const userId = req.user?.userId ?? readHeaderValue(req.headers['x-user-id']);
     const userRole = req.user?.userRole ?? readHeaderValue(req.headers['x-user-role']);
     if (!userId) throw new Error('UNAUTHENTICATED');

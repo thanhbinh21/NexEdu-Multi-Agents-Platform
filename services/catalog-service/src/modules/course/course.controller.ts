@@ -42,7 +42,7 @@ const draftSaveSchema = z.object({
     thumbnail: z.string().url().optional(),
     categoryId: z.string().min(1).nullable().optional(),
   }).optional(),
-  authoringDraft: z.record(z.unknown()).optional(),
+  authoringDraft: z.record(z.string(), z.unknown()).optional(),
   primaryLessonPatch: z.object({
     title: z.string().min(2).optional(),
     videoUrl: z.string().url().nullable().optional(),
@@ -676,7 +676,7 @@ export class CourseController {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
-          message: err.errors[0]?.message || 'Invalid review payload',
+          message: err.issues[0]?.message || 'Invalid review payload',
           data: null,
           trace_id: traceId,
         };
@@ -801,7 +801,7 @@ export class CourseController {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
-          message: err.errors[0]?.message || 'Du lieu khong hop le',
+          message: err.issues[0]?.message || 'Du lieu khong hop le',
           data: null,
           trace_id: traceId,
         };
@@ -870,7 +870,7 @@ export class CourseController {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
-          message: err.errors[0]?.message || 'Du lieu khong hop le',
+          message: err.issues[0]?.message || 'Du lieu khong hop le',
           data: null,
           trace_id: traceId,
         };
@@ -1078,7 +1078,7 @@ export class CourseController {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
-          message: err.errors[0]?.message || 'Du lieu khong hop le',
+          message: err.issues[0]?.message || 'Du lieu khong hop le',
           data: null,
           trace_id: traceId,
         };
@@ -1149,7 +1149,7 @@ export class CourseController {
       };
       return res.status(200).json(response);
     } catch (err) {
-      if (err instanceof z.ZodError) return respondWithBlocker('PUBLISH_INPUT_INVALID', err.errors[0]?.message || 'Course publish input is invalid.');
+      if (err instanceof z.ZodError) return respondWithBlocker('PUBLISH_INPUT_INVALID', err.issues[0]?.message || 'Course publish input is invalid.');
       if (err instanceof HttpException) return respondWithBlocker('PUBLISH_CONTRACT_INVALID', err.message);
       return handlePrismaError(err, res, traceId, 'preflightCoursePublish');
     }
@@ -1262,7 +1262,7 @@ export class CourseController {
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId,
+          success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
       return handlePrismaError(err, res, traceId, 'createCourse');
@@ -1318,7 +1318,7 @@ export class CourseController {
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId,
+          success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
       if (err instanceof HttpException) {
@@ -1486,7 +1486,7 @@ export class CourseController {
       } satisfies ApiResponse<typeof commandResult>);
     } catch (err) {
       if (err instanceof z.ZodError) {
-        return res.status(400).json({ success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId });
+        return res.status(400).json({ success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId });
       }
       return handlePrismaError(err, res, traceId, 'saveInstructorCourseDraft');
     }
@@ -1712,7 +1712,7 @@ export class CourseController {
       } satisfies ApiResponse<typeof result>);
     } catch (err) {
       if (err instanceof z.ZodError) {
-        return res.status(400).json({ success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+        return res.status(400).json({ success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
       if (err instanceof CreatorContractError) {
         return res.status(400).json({ success: false, code: 400, message: err.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
@@ -1803,7 +1803,7 @@ export class CourseController {
       });
     } catch (err) {
       if (err instanceof z.ZodError) {
-        return res.status(400).json({ success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId });
+        return res.status(400).json({ success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId });
       }
       return handlePrismaError(err, res, traceId, 'archiveInstructorCourseDraft');
     }
@@ -1885,7 +1885,7 @@ export class CourseController {
       });
     } catch (err) {
       if (err instanceof z.ZodError) {
-        return res.status(400).json({ success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId });
+        return res.status(400).json({ success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId });
       }
       return handlePrismaError(err, res, traceId, 'restoreInstructorCourseDraft');
     }
@@ -2038,7 +2038,7 @@ export class CourseController {
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId,
+          success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId,
         });
       }
       if (err instanceof HttpException) {
@@ -2077,7 +2077,7 @@ export class CourseController {
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId,
+          success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId,
         });
       }
       if (err instanceof HttpException) {
@@ -2117,7 +2117,7 @@ export class CourseController {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
-          message: err.errors[0].message,
+          message: err.issues[0].message,
           data: null,
           trace_id: traceId,
         };

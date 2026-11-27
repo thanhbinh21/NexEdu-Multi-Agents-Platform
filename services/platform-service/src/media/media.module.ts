@@ -15,5 +15,6 @@ import { PrivateDeliveryService } from './private-delivery.service.js';
 @Module({
   controllers: [MediaController, UploadController, CompanionAttachmentController],
   providers: [AuthGuard, InternalGuard, RolesGuard, LocalUploadRoutesGuard, CourseAttachmentAuthorizationService, CompanionAttachmentService, CompanionAttachmentAuthorizationService, MuxPlaybackService, UploadService, MediaService, PrivateDeliveryService],
+  exports: [CompanionAttachmentService],
 })
 export class MediaModule {}

@@ -47,7 +47,7 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/auth-service" }
-    env_file: ${AUTH_ENV_FILE:-./services/auth-service/.env}
+    env_file: ${AUTH_ENV_FILE:-./services/auth-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: auth-service
@@ -68,7 +68,7 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/catalog-service" }
-    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env}
+    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: catalog-service
@@ -96,7 +96,7 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/catalog-service" }
-    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env}
+    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: catalog-enrollment-worker
@@ -105,7 +105,7 @@ services:
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
-    command: ["sh", "-c", "pnpm --filter @lms/catalog-service start:enrollment-consumer"]
+    command: ["node", "/app/services/catalog-service/dist/infrastructure/jobs/enrollment.worker.js"]
     depends_on:
       kafka:
         condition: service_healthy
@@ -118,7 +118,7 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/payment-service" }
-    env_file: ${PAYMENT_ENV_FILE:-./services/payment-service/.env}
+    env_file: ${PAYMENT_ENV_FILE:-./services/payment-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: payment-service
@@ -146,7 +146,7 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/platform-service" }
-    env_file: ${PLATFORM_ENV_FILE:-./services/platform-service/.env}
+    env_file: ${PLATFORM_ENV_FILE:-./services/platform-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: platform-service
@@ -173,7 +173,7 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/learning-service" }
-    env_file: ${LEARNING_ENV_FILE:-./services/learning-service/.env}
+    env_file: ${LEARNING_ENV_FILE:-./services/learning-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: learning-service

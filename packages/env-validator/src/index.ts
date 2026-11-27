@@ -111,17 +111,18 @@ const storageEnvSchema = z.object({
   CLOUDINARY_URL: z.string().url('CLOUDINARY_URL must be valid URL').optional(),
 });
 
-// Platform Notification delivery.
-const smtpEnvSchema = z.object({
-  AUTH_EMAIL_MODE: z.enum(['smtp', 'mock']),
-  SMTP_HOST: z.string().optional(),
-  SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
-  SMTP_USER: z.string().optional(),
-  SMTP_PASS: z.string().optional(),
-  SMTP_FROM: z.string().optional(),
-  AUTH_DEV_EMAIL_REDIRECT: z.string().email().optional(),
-  CREATOR_GMAIL_USER: z.preprocess((value) => typeof value === 'string' && !value.trim() ? undefined : value, z.string().trim().email().optional()),
-  CREATOR_GMAIL_APP_PASSWORD: z.preprocess((value) => typeof value === 'string' && !value.trim() ? undefined : value, z.string().min(1).optional()),
+// Platform Notification delivery (unified Resend API).
+const optionalRedirectEmail = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : typeof value === 'string' ? value.trim() : value),
+  z.string().email().optional(),
+);
+
+const resendEnvSchema = z.object({
+  AUTH_EMAIL_MODE: z.enum(['resend', 'mock']),
+  RESEND_API_KEY: z.string().optional(),
+  RESEND_FROM: z.string().optional(),
+  EMAIL_DEV_REDIRECT: optionalRedirectEmail,
+  AUTH_DEV_EMAIL_REDIRECT: optionalRedirectEmail,
 });
 
 function normalizedHostname(value: string): string | null {
@@ -159,14 +160,16 @@ export function isDevelopmentLoopbackWebAppUrl(value: string, nodeEnv: string): 
   }
 }
 
+type UnionToIntersection<U> = (U extends unknown ? (arg: U) => void : never) extends (arg: infer I) => void ? I : never;
+
 /**
  * Xac thuc env vars voi cac schema Zod da merge
  * @throws {Error} Neu xac thuc that bai
  */
-export function validateEnv<T extends z.ZodRawShape>(
-  ...schemas: z.ZodObject<any>[]
-): z.infer<z.ZodObject<T>> {
-  const mergedSchema = schemas.reduce((acc, schema) => acc.merge(schema), z.object({}));
+export function validateEnv<const S extends readonly z.ZodObject<any>[]>(
+  ...schemas: S
+): UnionToIntersection<z.infer<S[number]>> {
+  const mergedSchema = schemas.reduce((acc, schema) => acc.extend(schema.shape), z.object({}));
 
   const parsed = mergedSchema.safeParse(process.env);
 
@@ -175,7 +178,7 @@ export function validateEnv<T extends z.ZodRawShape>(
     throw new Error('ENV_VALIDATION_FAILED');
   }
 
-  return parsed.data as z.infer<z.ZodObject<T>>;
+  return parsed.data as UnionToIntersection<z.infer<S[number]>>;
 }
 
 // Export schemas de tai su dung
@@ -267,22 +270,31 @@ function validateNotificationDeliveryEnv(requireKafka: boolean) {
     databaseEnvSchema,
     requireKafka ? kafkaEnvSchema : kafkaEnvSchema.partial(),
     internalServiceEnvSchema,
-    smtpEnvSchema,
+    resendEnvSchema,
   );
   if (env.AUTH_EMAIL_MODE === 'mock' && env.NODE_ENV === 'production') {
     throw new Error('AUTH_EMAIL_MODE=mock is forbidden in production');
   }
-  if (env.AUTH_DEV_EMAIL_REDIRECT && env.NODE_ENV === 'production') {
-    throw new Error('AUTH_DEV_EMAIL_REDIRECT is forbidden in production');
+  const devRedirect = env.EMAIL_DEV_REDIRECT?.trim() || env.AUTH_DEV_EMAIL_REDIRECT?.trim();
+  if (devRedirect && env.NODE_ENV === 'production') {
+    throw new Error('EMAIL_DEV_REDIRECT is forbidden in production');
   }
-  if (env.AUTH_EMAIL_MODE === 'smtp') {
-    for (const key of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'WEB_APP_URL'] as const) {
+  if (env.AUTH_EMAIL_MODE === 'resend') {
+    for (const key of ['RESEND_API_KEY', 'RESEND_FROM', 'WEB_APP_URL'] as const) {
       if (!env[key] || (typeof env[key] === 'string' && !env[key].trim())) {
-        throw new Error(`${key} is required when AUTH_EMAIL_MODE=smtp`);
+        throw new Error(`${key} is required when AUTH_EMAIL_MODE=resend`);
       }
     }
-    if (/[\r\n]/.test(env.SMTP_FROM!) || !/^(?:[^<>]+<)?[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>?$/.test(env.SMTP_FROM!)) {
-      throw new Error('SMTP_FROM must be a single mailbox');
+    if (/[\r\n]/.test(env.RESEND_FROM!) || !/^(?:[^<>]+<)?([^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>?$/.test(env.RESEND_FROM!)) {
+      throw new Error('RESEND_FROM must be a single mailbox');
+    }
+    if (env.NODE_ENV === 'production') {
+      const fromMatch = /^(?:[^<>]+<)?([^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>?$/.exec(env.RESEND_FROM!.trim());
+      if (fromMatch?.[1]?.toLowerCase().endsWith('@resend.dev')) {
+        throw new Error('RESEND_FROM must use a verified production domain');
+      }
+    } else if (!devRedirect) {
+      throw new Error('EMAIL_DEV_REDIRECT is required when AUTH_EMAIL_MODE=resend outside production');
     }
     const webUrl = new URL(env.WEB_APP_URL!);
     if (!['http:', 'https:'].includes(webUrl.protocol) || webUrl.username || webUrl.password) {

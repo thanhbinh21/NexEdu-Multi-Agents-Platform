@@ -815,7 +815,7 @@ export class AdminService {
   async precheckPasswordResetTarget(id: string, body: any, traceId: string) {
     const validated = updatePasswordSchema.safeParse(body);
     if (!validated.success) {
-      throw authException(400, 'PASSWORD_POLICY_VIOLATION', validated.error.errors[0]?.message || 'Invalid password', traceId);
+      throw authException(400, 'PASSWORD_POLICY_VIOLATION', validated.error.issues[0]?.message || 'Invalid password', traceId);
     }
     const existing = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
     if (!existing) {
@@ -829,7 +829,7 @@ export class AdminService {
   async updateUserPassword(id: string, body: any, adminId: string, traceId: string) {
     const validated = updatePasswordSchema.safeParse(body);
     if (!validated.success) {
-      throw authException(400, 'PASSWORD_POLICY_VIOLATION', validated.error.errors[0]?.message || 'Invalid password', traceId);
+      throw authException(400, 'PASSWORD_POLICY_VIOLATION', validated.error.issues[0]?.message || 'Invalid password', traceId);
     }
     const hashedPassword = await bcrypt.hash(validated.data.password, BCRYPT_SALT_ROUNDS);
     const updated = await this.prisma.$transaction(async (tx) => updatePasswordAndRevokeSessions(tx, {

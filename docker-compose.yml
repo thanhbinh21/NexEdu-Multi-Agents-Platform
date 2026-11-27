@@ -56,7 +56,7 @@ services:
       default:
         aliases: [course-db]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U course_user -d course_db"]
+      test: ["CMD-SHELL", "pg_isready -U course_user -d nexedu_catalog"]
       interval: 5s
       timeout: 5s
       retries: 12

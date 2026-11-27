@@ -219,7 +219,7 @@ export class InstructorRequestService {
   async create(body: any, userId: string, traceId: string) {
     const parsed = createRequestSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException({ success: false, code: 400, message: parsed.error.errors[0]?.message || 'Dữ liệu không hợp lệ', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+      throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Dữ liệu không hợp lệ', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
     const v = parsed.data;
 
@@ -492,7 +492,7 @@ export class InstructorRequestService {
   async reject(id: string, body: any, adminId: string, traceId: string) {
     const parsed = rejectRequestSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException({ success: false, code: 400, message: parsed.error.errors[0]?.message || 'Dữ liệu không hợp lệ', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+      throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Dữ liệu không hợp lệ', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
 
     const found = await this.prisma.instructorRequest.findUnique({ where: { id } });

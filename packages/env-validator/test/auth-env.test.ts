@@ -102,55 +102,58 @@ describe('Auth email environment validation', () => {
   function stubMailEnv(overrides: Record<string, string | undefined> = {}) {
     for (const [key, value] of Object.entries({
       ...base, NODE_ENV: 'development', KAFKA_BROKER: 'localhost:9092',
-      AUTH_EMAIL_MODE: 'smtp', SMTP_HOST: 'smtp.resend.com', SMTP_PORT: '465',
-      SMTP_USER: 'resend', SMTP_PASS: 'fixture-smtp-password',
-      SMTP_FROM: 'NexEdu <onboarding@resend.dev>', WEB_APP_URL: 'http://localhost:3000',
+      AUTH_EMAIL_MODE: 'resend', RESEND_API_KEY: 're_test_placeholder_key',
+      RESEND_FROM: 'NexEdu <onboarding@resend.dev>',
+      EMAIL_DEV_REDIRECT: 'dev-mailbox@gmail.com',
+      WEB_APP_URL: 'http://localhost:3000',
       ...overrides,
     })) vi.stubEnv(key, value);
   }
 
-  it('requires complete delivery configuration in SMTP mode', () => {
+  it('requires complete Resend configuration and dev redirect in resend mode', () => {
     stubMailEnv();
-    expect(validatePlatformNotificationEnv().AUTH_EMAIL_MODE).toBe('smtp');
-    for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'WEB_APP_URL']) {
+    expect(validatePlatformNotificationEnv().AUTH_EMAIL_MODE).toBe('resend');
+    for (const key of ['RESEND_API_KEY', 'RESEND_FROM', 'EMAIL_DEV_REDIRECT', 'WEB_APP_URL']) {
       stubMailEnv({ [key]: undefined });
       expect(() => validatePlatformNotificationEnv(), key).toThrow();
     }
-    stubMailEnv({ SMTP_PORT: '0' });
-    expect(() => validatePlatformNotificationEnv()).toThrow();
     stubMailEnv({ AUTH_EMAIL_MODE: undefined });
     expect(() => validatePlatformNotificationEnv()).toThrow();
   });
 
   it('permits explicit mock delivery only outside production', () => {
-    stubMailEnv({ AUTH_EMAIL_MODE: 'mock', SMTP_PASS: undefined });
+    stubMailEnv({ AUTH_EMAIL_MODE: 'mock', RESEND_API_KEY: undefined, EMAIL_DEV_REDIRECT: '', AUTH_DEV_EMAIL_REDIRECT: '   ' });
     expect(validatePlatformNotificationEnv().AUTH_EMAIL_MODE).toBe('mock');
     stubMailEnv({ AUTH_EMAIL_MODE: 'mock', NODE_ENV: 'production' });
     expect(() => validatePlatformNotificationEnv()).toThrow();
   });
 
   it('permits development email redirect only outside production', () => {
-    stubMailEnv({ AUTH_DEV_EMAIL_REDIRECT: 'dev-mailbox@example.test' });
-    expect(validatePlatformNotificationEnv().AUTH_DEV_EMAIL_REDIRECT).toBe('dev-mailbox@example.test');
-    stubMailEnv({ AUTH_DEV_EMAIL_REDIRECT: 'dev-mailbox@example.test', NODE_ENV: 'production' });
+    stubMailEnv({ EMAIL_DEV_REDIRECT: '   ', AUTH_DEV_EMAIL_REDIRECT: 'dev-mailbox@gmail.com' });
+    expect(validatePlatformNotificationEnv().AUTH_DEV_EMAIL_REDIRECT).toBe('dev-mailbox@gmail.com');
+    stubMailEnv({ EMAIL_DEV_REDIRECT: 'dev-mailbox@gmail.com' });
+    expect(validatePlatformNotificationEnv().EMAIL_DEV_REDIRECT).toBe('dev-mailbox@gmail.com');
+    stubMailEnv({ EMAIL_DEV_REDIRECT: 'dev-mailbox@gmail.com', NODE_ENV: 'production', RESEND_FROM: 'NexEdu <no-reply@nexedu.vn>' });
     expect(() => validatePlatformNotificationEnv()).toThrow('forbidden in production');
   });
 
-  it('allows a partial Creator Gmail sender configuration without preventing Notification startup', () => {
-    stubMailEnv({ CREATOR_GMAIL_USER: 'creator-sender@gmail.com', CREATOR_GMAIL_APP_PASSWORD: undefined });
+  it('rejects resend.dev sandbox sender in production and accepts a verified production domain', () => {
+    stubMailEnv({ NODE_ENV: 'production', EMAIL_DEV_REDIRECT: undefined, RESEND_FROM: 'NexEdu <onboarding@resend.dev>' });
+    expect(() => validatePlatformNotificationEnv()).toThrow('verified production domain');
 
-    expect(validatePlatformNotificationEnv()).toMatchObject({ CREATOR_GMAIL_USER: 'creator-sender@gmail.com' });
+    stubMailEnv({ NODE_ENV: 'production', EMAIL_DEV_REDIRECT: undefined, RESEND_FROM: 'NexEdu <no-reply@nexedu.vn>', WEB_APP_URL: 'https://app.nexedu.vn' });
+    expect(validatePlatformNotificationEnv().RESEND_FROM).toBe('NexEdu <no-reply@nexedu.vn>');
   });
 
   it('requires Kafka only for the enabled Notification consumer lane', () => {
     stubMailEnv({ KAFKA_BROKER: undefined, PLATFORM_NOTIFICATION_EVENTS_ENABLED: 'false' });
-    expect(validatePlatformNotificationEnv().AUTH_EMAIL_MODE).toBe('smtp');
+    expect(validatePlatformNotificationEnv().AUTH_EMAIL_MODE).toBe('resend');
     vi.stubEnv('PLATFORM_NOTIFICATION_EVENTS_ENABLED', 'true');
     expect(() => validatePlatformNotificationEnv()).toThrow();
   });
 
   it('refuses nonzero Development delivery fault injection in production', () => {
-    stubMailEnv({ NODE_ENV: 'production', DEMO_NOTIFICATION_FAIL_ATTEMPTS: '1' });
+    stubMailEnv({ NODE_ENV: 'production', EMAIL_DEV_REDIRECT: undefined, RESEND_FROM: 'NexEdu <no-reply@nexedu.vn>', DEMO_NOTIFICATION_FAIL_ATTEMPTS: '1' });
     expect(() => validatePlatformNotificationEnv()).toThrow('fault injection is forbidden');
   });
 

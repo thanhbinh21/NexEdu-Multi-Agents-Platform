@@ -89,7 +89,7 @@ export class AuthSessionService {
   async login(body: any, traceId: string, req?: Request) {
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
-      throw authException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', parsed.error.errors[0].message, traceId);
+      throw authException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', parsed.error.issues[0].message, traceId);
     }
 
     await reserveLoginAttempt(parsed.data.email, traceId);
@@ -177,7 +177,7 @@ export class AuthSessionService {
   async refresh(body: any, traceId: string) {
     const parsed = refreshSchema.safeParse(body);
     if (!parsed.success) {
-      throw authException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', parsed.error.errors[0].message, traceId);
+      throw authException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', parsed.error.issues[0].message, traceId);
     }
 
     const tokenHash = hashOAuthSecret(parsed.data.refreshToken);
@@ -712,6 +712,7 @@ export class AuthSessionService {
     const configuredWebUrl = getEnv().WEB_APP_URL;
     let trustedOrigin: string;
     try {
+      if (!configuredWebUrl) throw new Error('missing web url');
       trustedOrigin = new URL(configuredWebUrl).origin;
       if (new URL(origin).origin !== origin || origin !== trustedOrigin) throw new Error('origin mismatch');
     } catch {

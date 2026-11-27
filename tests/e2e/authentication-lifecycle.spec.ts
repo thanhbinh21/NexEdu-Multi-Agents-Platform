@@ -62,7 +62,7 @@ test.beforeAll(async () => {
   const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(
     pathToFileURL(resolve('scripts/lib/development-targets.mjs')).href,
   );
-  const [target, notificationTarget] = await resolveAndVerifyDevelopmentTargets(['auth', 'notification'], { includeGenericOverrides: false });
+  const [target, notificationTarget] = await resolveAndVerifyDevelopmentTargets(['auth', 'platform'], { includeGenericOverrides: false });
   db = new pg.Client({ connectionString: target.connectionString, connectionTimeoutMillis: 15_000 });
   await db.connect();
   notificationDb = new pg.Client({ connectionString: notificationTarget.connectionString, connectionTimeoutMillis: 15_000 });

@@ -10,5 +10,6 @@ import { EmailDeliveryService } from './email-delivery.service.js';
 @Module({
   controllers: [NotificationController],
   providers: [NotificationService, AuthSecurityEmailService, EmailDeliveryService, NotificationEventsService, NotificationBroadcastService, AuthGuard, AdminGuard, InternalGuard],
+  exports: [EmailDeliveryService, NotificationEventsService, NotificationBroadcastService],
 })
 export class NotificationModule {}

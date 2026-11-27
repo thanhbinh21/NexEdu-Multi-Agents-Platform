@@ -14,7 +14,7 @@ const mail = vi.hoisted(() => ({
     }
   },
 }));
-vi.mock('../../src/notification/smtp.adapter.js', () => mail);
+vi.mock('../../src/notification/resend.adapter.js', () => mail);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

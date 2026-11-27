@@ -121,13 +121,17 @@ pnpm --filter @lms/learning-service test
 pnpm --filter web-client build
 ```
 
-Prisma generation có thể chạy với URL placeholder hợp lệ cho mục đích generate. Agent được phép kiểm tra và chạy migration trên Neon development database hiện tại, kể cả reset development data hoặc dựng lại migration baseline khi task cần. Không chạy thao tác này trên production/shared database nếu chưa được yêu cầu rõ.
+Prisma generation accepts valid placeholder URLs. Development uses five Neon databases (Auth, Learning, Payment, AI and Platform on the former Notification project) and Docker PostgreSQL for Catalog. Verify owner targets with `node scripts/assert-development-env.mjs --connect`; preserve the existing volume and source databases. Schema corrections after cutover use forward migrations. Database reset or reseeding is prohibited for this completion task.
 
 Payment can run locally while SePay setup is deferred: set `SEPAY_ENABLED=false` in `services/payment-service/.env`. This mode is development-only; priced checkout and SePay webhooks return 503 while the remaining Payment APIs and database readiness stay available. The API token may be stored now without enabling the provider. To enable SePay later, remove this flag or set it to `true` and provide the complete confirmed sandbox configuration. Production cannot use the disabled mode.
 
 ### Machine-specific development database targets
 
-When an explicitly authorized development setup uses different Neon endpoints, create the ignored root `development-targets.local.json`. Each owner (`auth`, `learning`, `payment`, `media`, `notification`) may pin `endpointId` (without `-pooler`), `projectId` and `branchId`; use `null` for unknown project/branch metadata. Do not put credentials or URLs in this file. Unlisted owners retain the repository defaults. The guard still checks the exact endpoint, Neon hostname, database, schema and read-only connectivity before database commands. Course cannot be overridden and must use `127.0.0.1:5433/course_db` with `DATABASE_TARGET_MODE=local`.
+Runtime credentials use an owner-specific restricted role in both `DATABASE_URL` and `DIRECT_URL`. Keep the original migration-owner credential separately in the ignored `services/<owner>-service/.env.migration.local` as `DIRECT_URL` (AI uses `DIRECT_URL_AI`). Guarded migration dev/deploy/status commands read that file, require the same approved database and a distinct role, and never pass migration credentials to the service launcher. Runtime roles have business-table DML, no schema CREATE and no migration-ledger access. Preserve these local migration credentials and their protected recovery copies.
+
+Build the schema-only production release with `pnpm schema:release:package`; verify its manifest with `node scripts/operations/package-schema-release.mjs --verify`. Baselines are included by default; later forward migrations require an explicit reviewed `--allow-forward=<owner-service>/<timestamp_name>`. Production owner env files use `.env.production`; never copy Development connections into them. Production launch remains blocked by `scripts/operations/deploy-lightsail.sh` until the migration/target and release acceptance gates are complete. Cold local rehearsal is separate from permission to deploy.
+
+When an explicitly authorized development setup uses different Neon endpoints, create the ignored root `development-targets.local.json`. Each owner (`auth`, `learning`, `payment`, `platform`, `ai`) may pin `endpointId` (without `-pooler`), `projectId` and `branchId`; use `null` for unknown project/branch metadata. Do not put credentials or URLs in this file. Unlisted owners retain the repository defaults. The guard still checks the exact endpoint, Neon hostname, database, schema and read-only connectivity before database commands. Course cannot be overridden and must use `127.0.0.1:5433/nexedu_catalog` with `DATABASE_TARGET_MODE=local`.
 
 ```json
 {
@@ -139,7 +143,7 @@ When an explicitly authorized development setup uses different Neon endpoints, c
 }
 ```
 
-For a fresh local Course volume, set `POSTGRES_USER=course_user`, `POSTGRES_DB=course_db` and a matching development-only `POSTGRES_PASSWORD` under `services.catalog-postgres.environment` in the ignored `docker-compose.override.yml`. If an older override uses `services.course-db`, rename that key to `catalog-postgres` and keep its values. The PostgreSQL volume name is declared in `docker-compose.yml`. For an existing Kafka broker on a different volume, set `NEXEDU_KAFKA_DATA_VOLUME` in the local root `.env` to the volume already mounted at `/var/lib/kafka/data` before switching Compose projects. Stop the legacy PostgreSQL, Kafka, and Kong containers before starting the replacement containers on the same ports and volumes. Preserve existing development data before applying migrations.
+For a fresh local Course volume, set `POSTGRES_USER=course_user`, `POSTGRES_DB=nexedu_catalog` and a matching development-only `POSTGRES_PASSWORD` under `services.catalog-postgres.environment` in the ignored `docker-compose.override.yml`. If an older override uses `services.course-db`, rename that key to `catalog-postgres` and keep its values. The PostgreSQL volume name is declared in `docker-compose.yml`. For an existing Kafka broker on a different volume, set `NEXEDU_KAFKA_DATA_VOLUME` in the local root `.env` to the volume already mounted at `/var/lib/kafka/data` before switching Compose projects. Stop the legacy PostgreSQL, Kafka, and Kong containers before starting the replacement containers on the same ports and volumes. Preserve existing development data before applying migrations.
 
 ## Documentation
 

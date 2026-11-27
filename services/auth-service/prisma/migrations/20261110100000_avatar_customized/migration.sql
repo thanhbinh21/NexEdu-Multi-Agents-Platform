@@ -1,2 +1,0 @@
-ALTER TABLE "users"
-ADD COLUMN "avatar_customized" BOOLEAN NOT NULL DEFAULT false;

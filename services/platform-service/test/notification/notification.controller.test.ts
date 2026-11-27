@@ -15,7 +15,7 @@ const mailerMocks = vi.hoisted(() => ({
   getPasswordResetTemplate: vi.fn(),
   getAuthSecurityAlertTemplate: vi.fn(),
 }));
-vi.mock('../../src/notification/smtp.adapter.js', () => ({
+vi.mock('../../src/notification/resend.adapter.js', () => ({
   sendEmail: mailerMocks.sendEmail,
   sendAuthEmail: mailerMocks.sendAuthEmail,
   sendCreatorInvitationEmail: mailerMocks.sendCreatorInvitationEmail,

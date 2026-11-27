@@ -47,7 +47,7 @@ const submissionSchema = z.object({
 const reviewSchema = z.object({
   score: z.number().int().min(0).max(100),
   reviewNotes: z.string().trim().max(10000).optional(),
-  rubricResult: z.record(z.object({ score: z.number().int().min(0).max(100), note: z.string().max(2000).optional() })).default({}),
+  rubricResult: z.record(z.string(), z.object({ score: z.number().int().min(0).max(100), note: z.string().max(2000).optional() })).default({}),
 });
 const disputeSchema = z.object({
   reason: z.string().trim().min(5).max(5000),

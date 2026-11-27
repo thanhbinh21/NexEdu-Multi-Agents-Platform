@@ -111,21 +111,21 @@ const presignedUploadSchema = z.object({
   size: z.number().int().min(1, 'Kich thuoc file phai > 0').max(100 * 1024 * 1024, 'File vuot qua 100MB'),
   type: z.enum(['VIDEO', 'IMAGE', 'DOCUMENT']).default('VIDEO'),
   accessClass: z.enum(['PUBLIC_CATALOG', 'CREATOR_APPLICATION_EVIDENCE']).optional(),
-  courseId: z.string().uuid('Course ID khong hop le').optional(),
-  lessonId: z.string().uuid('Lesson ID khong hop le').optional(),
-  creatorPathId: z.string().uuid('Creator Path ID khong hop le').optional(),
+  courseId: z.guid('Course ID khong hop le').optional(),
+  lessonId: z.guid('Lesson ID khong hop le').optional(),
+  creatorPathId: z.guid('Creator Path ID khong hop le').optional(),
 });
 
 const confirmUploadSchema = z.object({
-  mediaId: z.string().uuid('Media ID khong hop le'),
+  mediaId: z.guid('Media ID khong hop le'),
 });
 
 const externalMediaSchema = z.object({
   filename: z.string().min(1, 'Ten file la bat buoc'),
   sourceType: z.enum(['YOUTUBE']),
   externalUrl: z.string().url('External URL khong hop le'),
-  courseId: z.string().uuid('Course ID khong hop le').optional(),
-  lessonId: z.string().uuid('Lesson ID khong hop le').optional(),
+  courseId: z.guid('Course ID khong hop le').optional(),
+  lessonId: z.guid('Lesson ID khong hop le').optional(),
 });
 
 const MAX_LOCAL_UPLOAD_BYTES = 100 * 1024 * 1024;
@@ -164,7 +164,7 @@ export class UploadController {
       if (!parsed.success) {
         const bad: ApiResponse<null> = {
           success: false, code: 400,
-          message: parsed.error.errors[0].message,
+          message: parsed.error.issues[0].message,
           data: null, trace_id: traceId,
         };
         return res.status(400).json(bad);
@@ -207,7 +207,7 @@ export class UploadController {
       if (err instanceof z.ZodError) {
         const bad: ApiResponse<null> = {
           success: false, code: 400,
-          message: err.errors[0].message,
+          message: err.issues[0].message,
           data: null, trace_id: traceId,
         };
         return res.status(400).json(bad);
@@ -307,7 +307,7 @@ export class UploadController {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
-          message: parsed.error.errors[0].message,
+          message: parsed.error.issues[0].message,
           data: null,
           trace_id: traceId,
         };
@@ -358,7 +358,7 @@ export class UploadController {
       if (!parsed.success) {
         const bad: ApiResponse<null> = {
           success: false, code: 400,
-          message: parsed.error.errors[0].message,
+          message: parsed.error.issues[0].message,
           data: null, trace_id: traceId,
         };
         return res.status(400).json(bad);

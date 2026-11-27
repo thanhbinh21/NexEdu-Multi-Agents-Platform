@@ -6,7 +6,7 @@ import {
   getAuthSecurityAlertTemplate,
   type AuthEmailFailureReason,
   type AuthSecurityAlertEventType,
-} from './smtp.adapter.js';
+} from './resend.adapter.js';
 import { EmailDeliveryService } from './email-delivery.service.js';
 
 const AUTH_SECURITY_ALERT_TYPES = new Set<AuthSecurityAlertEventType>([
@@ -106,12 +106,7 @@ function authEmailFailureReason(error: unknown): AuthEmailFailureReason {
   if (!(error instanceof Error)) return 'AUTH_EMAIL_DELIVERY_UNCERTAIN';
   if (error.message === 'AUTH_EMAIL_REJECTED') return 'AUTH_EMAIL_REJECTED';
   if (error.message === 'AUTH_EMAIL_DELIVERY_UNCERTAIN') return 'AUTH_EMAIL_DELIVERY_UNCERTAIN';
-  if (
-    error.message === 'AUTH_EMAIL_UNAVAILABLE'
-    || error.message === 'AUTH_EMAIL_SMTP_CONFIG_INVALID'
-    || error.message === 'AUTH_EMAIL_MODE_INVALID'
-    || error.message === 'AUTH_EMAIL_MOCK_FORBIDDEN'
-  ) return 'AUTH_EMAIL_UNAVAILABLE';
+  if (error.message === 'AUTH_EMAIL_UNAVAILABLE') return 'AUTH_EMAIL_UNAVAILABLE';
   return 'AUTH_EMAIL_DELIVERY_UNCERTAIN';
 }
 

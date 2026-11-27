@@ -470,6 +470,7 @@ export class AuthService {
     const configuredWebUrl = getEnv().WEB_APP_URL;
     let trustedOrigin: string;
     try {
+      if (!configuredWebUrl) throw new Error('missing web url');
       trustedOrigin = new URL(configuredWebUrl).origin;
       if (new URL(origin).origin !== origin || origin !== trustedOrigin) throw new Error('origin mismatch');
     } catch {

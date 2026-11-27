@@ -3218,7 +3218,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     let practice;
     if (isPractice && payloadAvailable && status === 'COMPLETED' && record(turn.result)) {
       try { practice = projectCompanionPractice(parseStoredCompanionPractice(turn.result.practice),
-        z.record(z.enum(['HINT', 'EXPLANATION'])).parse(turn.result.reveals ?? {})); } catch { /* Invalid stored payload is withheld. */ }
+        z.record(z.string(), z.enum(['HINT', 'EXPLANATION'])).parse(turn.result.reveals ?? {})); } catch { /* Invalid stored payload is withheld. */ }
     }
     const usageJournal = record(turn.usageJournal) ? turn.usageJournal : undefined;
     const parsedJournal = parseBudgetJournal(usageJournal);
@@ -3539,8 +3539,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
     let imageExpiresAt: Date | undefined;
     let imageMetadata: InternalCompanionAttachmentView | undefined;
-    if (request.imageRefs) {
-      const attachmentId = request.imageRefs[0]!.attachmentId;
+    const pendingImageRefs = (request as { imageRefs?: Array<{ attachmentId: string }> }).imageRefs;
+    if (pendingImageRefs) {
+      const attachmentId = pendingImageRefs[0]!.attachmentId;
       imageMetadata = await this.attachments.get(actor.userId, conversationId, attachmentId, actor.traceId);
       imageExpiresAt = new Date(imageMetadata.expiresAt);
       if (imageMetadata.status !== 'READY' || !imageMetadata.sha256 || !Number.isFinite(imageExpiresAt.getTime()) || imageExpiresAt <= new Date()) {
