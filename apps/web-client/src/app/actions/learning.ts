@@ -13,7 +13,7 @@ import type {
   LearnerActivityFeedDto,
   CourseSupportPromise,
 } from '@lms/types';
-import { callApi, type ApiResponse } from '@/lib/server/api-client';
+import { callApi, readRequestAccountId, type ApiResponse } from '@/lib/server/api-client';
 import type { MediaDeliveryPayload } from '@/lib/learning/lesson-media-delivery';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
@@ -239,12 +239,44 @@ export async function getCreatorPracticeSolutionAction(input: {
   );
 }
 
-export async function registerFreeCreatorPathAction(pathId: string, requestKey: string) {
-  return callApi<Record<string, unknown>>(
+export async function registerFreeCreatorPathAction(pathId: string, requestKey: string): Promise<ApiResponse<LearnerCreatorPathManifestDto>> {
+  const expectedUserId = (await readRequestAccountId()) ?? undefined;
+  const registration = await callApi<Record<string, unknown>>(
     `${LEARNING_API_PREFIX}/creator-paths/${encodeURIComponent(pathId)}/register`,
     { method: 'POST', body: JSON.stringify({ requestKey }) },
     true,
+    undefined,
+    expectedUserId,
   );
+
+  if (!registration.success) {
+    return registration as unknown as ApiResponse<LearnerCreatorPathManifestDto>;
+  }
+
+  const pathRevision = registration.data?.pathRevision;
+  if (typeof pathRevision !== 'number' || !Number.isSafeInteger(pathRevision) || pathRevision < 0) {
+    return {
+      success: false,
+      code: 502,
+      message: 'Không thể xác nhận việc ghi danh. Hãy tải lại lộ trình rồi thử lại.',
+      data: null,
+      trace_id: registration.trace_id,
+    };
+  }
+
+  const manifest = await getLearnerCreatorPathManifestAction(pathId, pathRevision, expectedUserId);
+  if (!manifest.success) return manifest;
+  if (!manifest.data || manifest.data.pathId !== pathId || manifest.data.pathRevision !== pathRevision) {
+    return {
+      success: false,
+      code: 502,
+      message: 'Không thể xác nhận việc ghi danh. Hãy tải lại lộ trình rồi thử lại.',
+      data: null,
+      trace_id: manifest.trace_id,
+    };
+  }
+
+  return manifest;
 }
 
 export interface LearnerCreatorPathManifestDto {

@@ -8,10 +8,89 @@ import pg from 'pg';
 import { AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment, loadAgentDevProfileFromFile } from '../lib/agent-dev-profile.mjs';
 import { resolveDevelopmentTarget } from '../lib/development-targets.mjs';
 import { ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment } from '../lib/runtime-environment.mjs';
+import { createAuthDevelopmentSupervisor, createAuthProcessRuntime } from './auth-process-runtime.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 const cliArgs = new Set(process.argv.slice(2));
+const authOnly = cliArgs.has('--auth-only');
+
+function run(command, args) {
+  console.log(`[dev:services] ${command} ${args.join(' ')}`);
+  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', env: process.env, shell: process.platform === 'win32' && command.endsWith('.cmd') });
+  if (result.error) {
+    console.error(`[dev:services] ${result.error.message}`);
+  }
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+function logAuthSupervisorEvent(event, metadata) {
+  const failed = ['SERVICE_START_FAILED', 'SERVICE_EXITED', 'SERVICE_LIVENESS_LOST', 'SERVICE_RECOVERY_BLOCKED', 'SERVICE_RECOVERY_EXHAUSTED', 'SERVICE_STOP_INCOMPLETE'].includes(event);
+  (failed ? console.error : console.log)(`[dev:services] ${event}`, metadata);
+}
+
+async function runAuthOnly() {
+  const args = process.argv.slice(2);
+  const profileRequested = args.some((arg) => arg === '--agent-profile' || arg.startsWith('--agent-profile='));
+  const unsupportedFlags = args.filter((arg) => [
+    '--bootstrap', '--setup', '--with-web', '--without-ai', '--with-observability',
+  ].includes(arg) || arg.startsWith('--ai-role=') || arg.startsWith('--concurrency='));
+  if (profileRequested || unsupportedFlags.length > 0) {
+    const flags = [...unsupportedFlags, ...(profileRequested ? ['--agent-profile'] : [])];
+    console.error('[dev:auth] AUTH_ONLY_INCOMPATIBLE_FLAGS', { flags });
+    return 2;
+  }
+
+  run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'auth', '--connect']);
+  run(process.execPath, ['scripts/development/kill-dev-ports.mjs', '--check', '--port=3001']);
+
+  const useBuiltAuth = cliArgs.has('--built');
+  const authDirectory = path.join(root, 'services', 'auth-service');
+  const runtime = createAuthProcessRuntime({
+    root,
+    command: useBuiltAuth ? process.execPath : pnpm,
+    args: useBuiltAuth ? [path.join(authDirectory, 'dist', 'main.js')] : ['--filter', '@lms/auth-service', 'dev'],
+    cwd: useBuiltAuth ? authDirectory : root,
+    env: ownerCommandEnvironment('auth', serviceOrchestrationEnvironment()),
+    port: 3001,
+  });
+
+  let supervisor;
+  let complete;
+  const completion = new Promise((resolve) => { complete = resolve; });
+  let stoppingAuthOnly = false;
+  const stopAuthOnly = async (signal, code) => {
+    if (stoppingAuthOnly) return;
+    stoppingAuthOnly = true;
+    try { await supervisor.stop(signal); } catch {
+      logAuthSupervisorEvent('SERVICE_STOP_INCOMPLETE', { reasonCode: 'AUTH_SUPERVISOR_STOP_FAILED' });
+    }
+    complete(supervisor.getStatus() === 'stopped' ? code : 1);
+  };
+  supervisor = createAuthDevelopmentSupervisor({
+    ...runtime,
+    onEvent: (event, metadata) => {
+      logAuthSupervisorEvent(event, metadata);
+      if (['SERVICE_RECOVERY_BLOCKED', 'SERVICE_RECOVERY_EXHAUSTED', 'SERVICE_STOP_INCOMPLETE'].includes(event)) {
+        void stopAuthOnly('SIGTERM', 1);
+      }
+    },
+  });
+  process.once('SIGINT', async () => { await stopAuthOnly('SIGINT', 0); });
+  process.once('SIGTERM', async () => { await stopAuthOnly('SIGTERM', 0); });
+  await supervisor.start();
+  if (['blocked', 'exhausted', 'stop-incomplete'].includes(supervisor.getStatus())) {
+    await stopAuthOnly('SIGTERM', 1);
+  }
+  return completion;
+}
+
+if (authOnly) {
+  const authOnlyExitCode = await runAuthOnly();
+  await new Promise((resolve) => process.stdout.write('', resolve));
+  process.exit(authOnlyExitCode);
+}
+
 const agentProfileArgIndex = process.argv.findIndex((arg) => arg === '--agent-profile' || arg.startsWith('--agent-profile='));
 const agentProfilePath = agentProfileArgIndex >= 0
   ? (process.argv[agentProfileArgIndex].includes('=')
@@ -62,15 +141,6 @@ function concurrency() {
     return fallback;
   }
   return value;
-}
-
-function run(command, args) {
-  console.log(`[dev:services] ${command} ${args.join(' ')}`);
-  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', env: process.env, shell: process.platform === 'win32' && command.endsWith('.cmd') });
-  if (result.error) {
-    console.error(`[dev:services] ${result.error.message}`);
-  }
-  if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
 if (agentProfilePath) {
@@ -144,10 +214,21 @@ if (withObservability) {
 const children = new Set();
 let stopping = false;
 let exitCode = 0;
+let authSupervisor;
+let stopPromise;
 const stop = (signal) => {
-  if (stopping) return;
+  if (stopPromise) return stopPromise;
   stopping = true;
-  for (const child of children) if (!child.killed) child.kill(signal);
+  stopPromise = (async () => {
+    for (const child of children) if (!child.killed) child.kill(signal);
+    if (authSupervisor) {
+      try { await authSupervisor.stop(signal); } catch {
+        exitCode = 1;
+        console.error('[dev:services] SERVICE_STOP_INCOMPLETE', { service: '@lms/auth-service', role: 'api', reasonCode: 'AUTH_SUPERVISOR_STOP_FAILED' });
+      }
+    }
+  })();
+  return stopPromise;
 };
 
 let nextAiRole = 0;
@@ -169,6 +250,27 @@ for (const filter of selectedServices.slice(0, concurrency())) {
     childEnv.AI_PROVIDER_DISPATCH_ENABLED = 'false';
   }
   const serviceDirName = filter.replace(/^@lms\//, '');
+  if (owner === 'auth') {
+    const authDirectory = path.join(root, 'services', serviceDirName);
+    const runtime = createAuthProcessRuntime({
+      root,
+      command: useBuilt ? process.execPath : pnpm,
+      args: useBuilt ? [path.join(authDirectory, 'dist', 'main.js')] : ['--filter', filter, 'dev'],
+      cwd: useBuilt ? authDirectory : root,
+      env: childEnv,
+      port: 3001,
+    });
+    authSupervisor = createAuthDevelopmentSupervisor({
+      ...runtime,
+      onEvent: (event, metadata) => {
+        logAuthSupervisorEvent(event, metadata);
+        if (['SERVICE_RECOVERY_BLOCKED', 'SERVICE_RECOVERY_EXHAUSTED', 'SERVICE_STOP_INCOMPLETE'].includes(event)) exitCode = 1;
+      },
+    });
+    void authSupervisor.start();
+    continue;
+  }
+
   const child = useBuilt && filter !== 'web-client'
     ? spawn(process.execPath, [path.join(root, 'services', serviceDirName, 'dist/main.js')], {
         cwd: path.join(root, 'services', serviceDirName),
@@ -201,6 +303,6 @@ for (const filter of selectedServices.slice(0, concurrency())) {
   });
 }
 
-process.once('SIGINT', () => stop('SIGINT'));
-process.once('SIGTERM', () => stop('SIGTERM'));
+process.once('SIGINT', async () => { await stop('SIGINT'); });
+process.once('SIGTERM', async () => { await stop('SIGTERM'); });
 process.on('exit', () => { process.exitCode = exitCode; });

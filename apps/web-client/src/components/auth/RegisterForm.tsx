@@ -142,14 +142,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
   };
 
   if (isCreator && (!isHydrated || isAuthLoading)) {
-    return (
-      <Card className="glass-panel w-full rounded-2xl border border-white/80 bg-white/85 p-6 shadow-lg backdrop-blur-2xl sm:rounded-3xl">
-        <CardContent className="py-12 text-center text-sm text-slate-500" role="status">
-          <Loader2 className="mx-auto mb-2 size-6 animate-spin text-blue-600" />
-          Đang kiểm tra phiên đăng nhập…
-        </CardContent>
-      </Card>
-    );
+    return <div className="flex min-h-64 items-center justify-center" role="status" aria-label="Đang tải"><Loader2 className="size-6 animate-spin text-primary" aria-hidden="true" /></div>;
   }
 
   if (isCreator && isAuthenticated) {
@@ -172,9 +165,10 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
             type="button"
             className="h-10 w-full rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-xs font-bold text-white shadow-md transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.99]"
             disabled={isLoading}
+            aria-label={isLoading ? 'Đang tải' : undefined}
             onClick={() => void signOutToCreateCreator()}
           >
-            {isLoading ? <><Loader2 className="mr-2 size-3.5 animate-spin" />Đang đăng xuất…</> : 'Đăng xuất để tạo tài khoản Creator'}
+            {isLoading ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : 'Đăng xuất để tạo tài khoản Creator'}
           </Button>
           <Button asChild variant="outline" className="h-10 w-full rounded-xl border-slate-200 bg-white/80 text-xs font-semibold hover:bg-slate-50">
             <Link href="/profile">Quay lại tài khoản hiện tại</Link>

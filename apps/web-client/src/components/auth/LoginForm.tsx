@@ -43,6 +43,7 @@ export default function LoginForm() {
   const queryReturnTo = normalizeReturnIntent(searchParams.get('returnTo'));
   const [returnTo, setReturnTo] = useState<string | null>(queryReturnTo);
   const oauthError = searchParams.get('oauthError');
+  const localLogout = searchParams.get('logout') === 'local';
 
   useEffect(() => {
     if (queryReturnTo) {
@@ -63,13 +64,19 @@ export default function LoginForm() {
   }, [queryReturnTo]);
 
   useEffect(() => {
-    if (!oauthError) return;
-    const message = googleOAuthErrorMessage(oauthError);
-    if (message) authToast('error', 'Đăng nhập Google chưa hoàn tất', message);
+    if (localLogout) {
+      authToast('warning', 'Đã đăng xuất', 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
+    }
+    if (!oauthError && !localLogout) return;
+    if (oauthError) {
+      const message = googleOAuthErrorMessage(oauthError);
+      if (message) authToast('error', 'Đăng nhập Google chưa hoàn tất', message);
+    }
     const params = new URLSearchParams(searchParams.toString());
-    params.delete('oauthError');
+    if (oauthError) params.delete('oauthError');
+    if (localLogout) params.delete('logout');
     router.replace(`${window.location.pathname}${params.size ? `?${params.toString()}` : ''}`, { scroll: false });
-  }, [oauthError, router, searchParams]);
+  }, [localLogout, oauthError, router, searchParams]);
 
   const form = useForm<LoginFormInput, unknown, LoginInput>({
     resolver: zodResolver(loginSchema),
@@ -222,12 +229,10 @@ export default function LoginForm() {
               type="submit"
               className="h-10 w-full rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-xs font-bold text-white shadow-md shadow-blue-500/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.99] flex items-center justify-center gap-1.5 mt-1"
               disabled={isLoading || !isHydrated}
+              aria-label={isLoading ? 'Đang tải' : undefined}
             >
               {isLoading ? (
-                <>
-                  <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-                  Đang xử lý…
-                </>
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
               ) : (
                 <>
                   Đăng nhập

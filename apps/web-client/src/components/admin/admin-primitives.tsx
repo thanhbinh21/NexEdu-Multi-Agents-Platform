@@ -434,7 +434,7 @@ export function AdminDrawer({
           className="fixed inset-0 z-50 flex justify-end"
         >
           <div
-            className="fixed inset-0 bg-slate-900/30 backdrop-blur-[2px] transition-opacity"
+            className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] transition-opacity"
             onClick={() => onOpenChange(false)}
             aria-hidden="true"
           />

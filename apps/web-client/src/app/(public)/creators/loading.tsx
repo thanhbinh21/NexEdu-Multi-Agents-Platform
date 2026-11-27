@@ -1,4 +1,5 @@
-import { SlidersHorizontal } from 'lucide-react';
+import Link from 'next/link';
+import { Button } from '@/components/ui/button';
 import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 
 export default function InstructorsLoading() {
@@ -7,8 +8,13 @@ export default function InstructorsLoading() {
       <PublicPageHeader
         centered
         eyebrow="Creator"
-        title={<><span className="text-primary">Chuyên gia</span> đồng hành cùng bạn</>}
-        description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NEXEDU."
+        title={<><span className="text-primary">Danh sách</span> Creator</>}
+        description="Khám phá hồ sơ và lĩnh vực chuyên môn của các Creator trên NexEdu."
+        actions={
+          <Button asChild variant="outline" className="rounded-xl font-semibold">
+            <Link href="/creator-paths">Khám phá nội dung Creator</Link>
+          </Button>
+        }
       />
 
       {/* Placeholder bộ lọc */}
