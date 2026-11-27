@@ -216,7 +216,7 @@ function CreateCategoryModal({ open, onClose, onSuccess }: CreateCategoryModalPr
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/15 backdrop-blur-none" role="presentation">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 backdrop-blur-[1px]" role="presentation">
       <FocusTrap>
         <div role="dialog" aria-modal="true" aria-labelledby="modal-cat-title" className="w-full max-w-md rounded-2xl border border-white/20 bg-white p-6 shadow-2xl">
           <div className="mb-4 flex items-center justify-between">
@@ -292,7 +292,7 @@ function CreateCertificateModal({ open, onClose, onSuccess }: CreateCertificateM
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/15 backdrop-blur-none" role="presentation">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 backdrop-blur-[1px]" role="presentation">
       <FocusTrap>
         <div
           role="dialog"

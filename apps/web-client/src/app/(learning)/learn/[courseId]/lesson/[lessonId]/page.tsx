@@ -26,6 +26,7 @@ import { CreatorContentPanel } from '@/components/learning/lesson/creator-conten
 import { LessonReading } from '@/components/learning/lesson/lesson-reading';
 import { PdfLessonViewer } from '@/components/learning/lesson/pdf-lesson-viewer';
 import { CreatorPracticePanel } from '@/components/learning/lesson/creator-practice-panel';
+import { CreatorPathLessonWorkspace } from '@/components/learning/lesson/creator-path-lesson-workspace';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
@@ -451,6 +452,12 @@ export default function LessonPage() {
     && creatorPathContext.unlockedContentIds
     && !creatorPathContext.unlockedContentIds.includes(nextNavigation.contentId),
   );
+  const previousContentIsLocked = Boolean(
+    creatorPathContext?.learningMode === 'SEQUENTIAL'
+    && creatorPathContext.unlockedContentIds
+    && previousNavigation
+    && !creatorPathContext.unlockedContentIds.includes(previousNavigation.contentId),
+  );
 
   const closeContentReader = () => router.push(readerReturnHref);
 
@@ -533,11 +540,24 @@ export default function LessonPage() {
   const hasTextContent = Boolean((lesson.contentType === 'TEXT' || primaryDocumentLesson?.format === 'ARTICLE') && articleBody);
   const isVideoLesson = lesson.contentType === 'VIDEO' || lesson.contentType === 'YOUTUBE' || !!lesson.videoUrl || !!lesson.mediaAssetId;
   const isCompleted = lesson.progress?.isCompleted || false;
+  const isCreatorPathReader = Boolean(
+    isNewCreatorContent
+    && !isCreatorPathPreview
+    && (creatorPathId || creatorPathReturnContext || creatorPathContext?.manifest),
+  );
   const creatorContent = data.course.creatorContent?.format === 'SINGLE_VIDEO' ? data.course.creatorContent : null;
   const hasDedicatedCreatorQa = creatorAllowsDedicatedQa(
     data.course.creatorContent,
     data.course.completionPolicy?.supportPromise,
   );
+  const creatorPathReaderSections = [
+    ...(isVideoLesson ? [{ id: 'creator-path-video', label: 'Video bài học' }] : []),
+    ...(hasTextContent ? [{ id: 'creator-path-reading', label: 'Nội dung bài học' }] : []),
+    ...(pdfMediaAssetId && data.course.courseVersionId ? [{ id: 'creator-path-pdf', label: 'Tài liệu PDF' }] : []),
+    ...(contentPractices.length > 0 && lesson.lessonVersionId && data.course.courseVersionId ? [{ id: 'creator-path-practice', label: 'Bài tập tự luyện' }] : []),
+    ...(data.enrolled && hasDedicatedCreatorQa ? [{ id: 'creator-path-qa', label: 'Hỏi đáp' }] : []),
+    ...(contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? [{ id: 'creator-path-attachments', label: 'PDF đính kèm' }] : []),
+  ];
   const lessonReturnQuery = new URLSearchParams();
   if (requestedCreatorResourceKey) lessonReturnQuery.set('creatorResourceKey', requestedCreatorResourceKey);
   if (requestedCreatorVersionId) lessonReturnQuery.set('creatorVersionId', requestedCreatorVersionId);
@@ -547,7 +567,7 @@ export default function LessonPage() {
   })}`;
 
   const lessonExperience = (
-    <div className={isNewCreatorContent ? 'glass-page flex min-h-screen flex-col pb-10' : 'min-h-screen bg-slate-50/60 pb-24'}>
+    <div className={isNewCreatorContent ? 'glass-page flex min-h-screen flex-col' : 'min-h-screen bg-slate-50/60 pb-24'}>
       {isNewCreatorContent && (
         <header className="glass-navbar sticky top-0 z-30 border-b border-white/70">
           <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-3">
@@ -569,6 +589,17 @@ export default function LessonPage() {
           </div>
         </header>
       )}
+      <CreatorPathLessonWorkspace
+        enabled={isCreatorPathReader}
+        pathTitle={creatorPathContext?.data?.title || 'Lộ trình Creator'}
+        returnHref={readerReturnHref}
+        currentTitle={lesson.title}
+        previous={previousNavigation}
+        next={nextNavigation}
+        previousLocked={previousContentIsLocked}
+        nextLocked={nextContentIsLocked}
+        sections={creatorPathReaderSections}
+      >
       {/* Video / Content Area */}
       <div key={lesson.id} className={`mx-auto w-full max-w-5xl space-y-4 px-4 pt-4 animate-in fade-in duration-200 motion-reduce:animate-none ${isNewCreatorContent ? 'flex-1' : ''}`}>
         {/* Meta Bar */}
@@ -619,6 +650,7 @@ export default function LessonPage() {
 
         {/* Video */}
         {hasVideo && visibleMediaDelivery.status === 'ready' ? (
+          <div id={isCreatorPathReader ? 'creator-path-video' : undefined} className={isCreatorPathReader ? 'scroll-mt-24' : undefined}>
           <VideoPlayer
             lessonId={lesson.id}
             courseId={courseId}
@@ -638,8 +670,9 @@ export default function LessonPage() {
             onComplete={handleComplete}
             onPositionChange={setCurrentTimeSec}
           />
+          </div>
         ) : isVideoLesson ? (
-          <div className="flex aspect-video flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white px-6 text-center">
+          <div id={isCreatorPathReader ? 'creator-path-video' : undefined} className={`flex aspect-video flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white px-6 text-center ${isCreatorPathReader ? 'scroll-mt-24' : ''}`}>
             {visibleMediaDelivery.status === 'loading' ? (
               <div role="status" aria-live="polite" className="flex flex-col items-center gap-3 text-slate-600">
                 <Loader2 className="size-8 animate-spin text-primary" />
@@ -670,12 +703,14 @@ export default function LessonPage() {
         ) : null}
 
         {pdfMediaAssetId && data.course.courseVersionId ? (
-          <PdfLessonViewer mediaAssetId={pdfMediaAssetId} courseVersionId={data.course.courseVersionId} title={lesson.title} />
+          <div id={isCreatorPathReader ? 'creator-path-pdf' : undefined} className={isCreatorPathReader ? 'scroll-mt-24' : undefined}>
+            <PdfLessonViewer mediaAssetId={pdfMediaAssetId} courseVersionId={data.course.courseVersionId} title={lesson.title} />
+          </div>
         ) : null}
 
         {/* Text Content */}
         {hasTextContent && (
-          <div className="rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-sm">
+          <div id={isCreatorPathReader ? 'creator-path-reading' : undefined} className={`rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-sm ${isCreatorPathReader ? 'scroll-mt-24' : ''}`}>
             <h2 className="mb-4 text-base font-bold text-slate-800">Nội dung bài học</h2>
             <LessonReading content={articleBody!} />
           </div>
@@ -706,6 +741,7 @@ export default function LessonPage() {
         ) : null}
 
         {contentPractices.length > 0 && lesson.lessonVersionId && data.course.courseVersionId ? (
+          <div id={isCreatorPathReader ? 'creator-path-practice' : undefined} className={isCreatorPathReader ? 'scroll-mt-24' : undefined}>
           <CreatorPracticePanel
             courseId={courseId}
             courseVersionId={data.course.courseVersionId}
@@ -713,6 +749,7 @@ export default function LessonPage() {
             practices={contentPractices}
             canSelfCheck={data.enrolled}
           />
+          </div>
         ) : null}
 
         {!isCreatorContent ? <section className="rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm" aria-labelledby="completion-checklist-title">
@@ -763,10 +800,14 @@ export default function LessonPage() {
           </div>
         )}
 
-        {data.enrolled ? <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} contentMode={isNewCreatorContent} /> : null}
+        {data.enrolled ? (
+          <div id={isCreatorPathReader ? 'creator-path-qa' : undefined} className={isCreatorPathReader ? 'scroll-mt-24' : undefined}>
+            <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} contentMode={isNewCreatorContent} />
+          </div>
+        ) : null}
 
         {contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? (
-          <section className="space-y-4" aria-labelledby="creator-content-attachments-title">
+          <section id={isCreatorPathReader ? 'creator-path-attachments' : undefined} className={`space-y-4 ${isCreatorPathReader ? 'scroll-mt-24' : ''}`} aria-labelledby="creator-content-attachments-title">
             <div>
               <h2 id="creator-content-attachments-title" className="text-base font-bold text-slate-800">PDF đính kèm</h2>
               <p className="mt-1 text-sm text-slate-600">Tài liệu thuộc phiên bản Content đang học.</p>
@@ -853,6 +894,7 @@ export default function LessonPage() {
           )}
         </div>
       </div>
+      </CreatorPathLessonWorkspace>
 
       {/* Keyboard shortcut hint */}
       <button

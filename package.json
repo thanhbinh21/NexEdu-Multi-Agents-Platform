@@ -14,6 +14,7 @@
     "dev:services": "node scripts/development/dev-services.mjs",
     "dev:services:bootstrap": "node scripts/development/dev-services.mjs --bootstrap",
     "dev:services:daily": "node scripts/development/dev-services.mjs",
+    "dev:auth": "node scripts/development/dev-services.mjs --auth-only",
     "dev:all": "node scripts/development/dev-services.mjs --bootstrap --with-web",
     "dev:agent": "node scripts/development/dev-services.mjs --agent-profile .agent-dev-profile.local.json --with-web",
     "dev:agent:profile": "node scripts/development/agent-dev-profile-cli.mjs",

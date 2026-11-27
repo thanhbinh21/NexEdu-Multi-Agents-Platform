@@ -146,5 +146,7 @@ Thumbs.db
 !/services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v*.catalog.json.gz
 !/services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v3.json
 !/services/learning-service/test/career-intelligence/fixtures/career-intelligence-holdout-v3.sha256
+# Local thesis report assets
+/docs/report/
 
 /docs/diagrams/

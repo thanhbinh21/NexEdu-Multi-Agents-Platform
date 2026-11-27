@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment } from '../../scripts/lib/runtime-environment.mjs';
+import { createAuthDevelopmentSupervisor } from '../../scripts/development/auth-supervisor.mjs';
 
 const { spawnSyncMock } = vi.hoisted(() => ({ spawnSyncMock: vi.fn() }));
 
@@ -15,19 +16,258 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.useRealTimers();
   spawnSyncMock.mockReset();
   vi.restoreAllMocks();
 });
 
+function createAuthChild(pid: number) {
+  return Object.assign(new EventEmitter(), {
+    pid,
+    killed: false,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    kill: vi.fn(),
+  });
+}
+
+async function advanceAuthTimers(ms: number) {
+  await vi.advanceTimersByTimeAsync(ms);
+  for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+}
+
+describe('Auth development recovery supervisor', () => {
+  it('waits for Auth port release before a bounded restart after an outer exit', async () => {
+    vi.useFakeTimers();
+    const fixtures = [createAuthChild(101), createAuthChild(102)];
+    let nextChild = 0;
+    const operationOrder: string[] = [];
+    const spawnAuth = vi.fn(() => {
+      operationOrder.push('spawn');
+      return fixtures[nextChild++]!;
+    });
+    const verifyAuthTarget = vi.fn().mockImplementation(() => { operationOrder.push('verify-target'); });
+    const events: Array<{ event: string; metadata: Record<string, unknown> }> = [];
+    let releasePort!: (released: boolean) => void;
+    const waitForPortRelease = vi.fn()
+      .mockImplementationOnce(() => {
+        operationOrder.push('port-release-check');
+        return new Promise<boolean>(resolve => { releasePort = resolve; });
+      })
+      .mockResolvedValue(true);
+    const stopOwnedTree = vi.fn().mockImplementation(async (child) => {
+      operationOrder.push('stop-owned-tree');
+      child.exitCode = 0;
+      child.emit('exit', 0, 'SIGINT');
+    });
+    const waitForProcessExit = vi.fn().mockImplementation(async () => { operationOrder.push('wait-process-exit'); });
+    const supervisor = createAuthDevelopmentSupervisor({
+      spawnAuth,
+      probeLiveness: vi.fn().mockResolvedValue(true),
+      verifyAuthTarget,
+      stopOwnedTree,
+      waitForProcessExit,
+      waitForPortRelease,
+      onEvent: (event, metadata) => events.push({ event, metadata }),
+      policy: { startupGraceMs: 1_000, pollIntervalMs: 10, unhealthyGraceMs: 30, restartDelaysMs: [20], maxRestarts: 1, stableForMs: 60_000 },
+    });
+
+    await supervisor.start();
+    fixtures[0]!.exitCode = 0;
+    fixtures[0]!.emit('exit', 0, null);
+    await advanceAuthTimers(0);
+    expect(waitForPortRelease).toHaveBeenCalledOnce();
+    expect(spawnAuth).toHaveBeenCalledOnce();
+
+    releasePort(true);
+    await advanceAuthTimers(20);
+    expect(spawnAuth).toHaveBeenCalledTimes(2);
+    expect(verifyAuthTarget).toHaveBeenCalledTimes(2);
+    expect(operationOrder.slice(2, 5)).toEqual(['stop-owned-tree', 'wait-process-exit', 'port-release-check']);
+    expect(operationOrder.slice(5, 7)).toEqual(['verify-target', 'spawn']);
+    expect(events).toContainEqual({
+      event: 'SERVICE_RECOVERY_SCHEDULED',
+      metadata: expect.objectContaining({ service: '@lms/auth-service', role: 'api', attempt: 1, delayMs: 20 }),
+    });
+    expect(stopOwnedTree).toHaveBeenCalledOnce();
+    await supervisor.stop('SIGINT');
+  });
+
+  it('does not recycle a live watcher for a brief compile outage, but recovers a sustained liveness loss', async () => {
+    vi.useFakeTimers();
+    const fixtures = [createAuthChild(201), createAuthChild(202)];
+    let nextChild = 0;
+    let live = true;
+    const spawnAuth = vi.fn(() => fixtures[nextChild++]!);
+    const events: string[] = [];
+    const stopOwnedTree = vi.fn().mockImplementation(async (child) => {
+      child.exitCode = 1;
+      child.emit('exit', 1, null);
+    });
+    const supervisor = createAuthDevelopmentSupervisor({
+      spawnAuth,
+      probeLiveness: vi.fn(async () => live),
+      verifyAuthTarget: vi.fn().mockResolvedValue(undefined),
+      stopOwnedTree,
+      waitForProcessExit: vi.fn().mockResolvedValue(undefined),
+      waitForPortRelease: vi.fn().mockResolvedValue(true),
+      onEvent: event => events.push(event),
+      policy: { startupGraceMs: 100, pollIntervalMs: 5, unhealthyGraceMs: 40, restartDelaysMs: [5], maxRestarts: 1, stableForMs: 60_000 },
+    });
+
+    await supervisor.start();
+    await advanceAuthTimers(5);
+    expect(supervisor.getStatus()).toBe('live');
+    live = false;
+    await advanceAuthTimers(15);
+    live = true;
+    await advanceAuthTimers(15);
+    expect(stopOwnedTree).not.toHaveBeenCalled();
+    expect(spawnAuth).toHaveBeenCalledOnce();
+
+    live = false;
+    await advanceAuthTimers(45);
+    if (spawnAuth.mock.calls.length < 2) await advanceAuthTimers(10);
+    expect(spawnAuth.mock.calls.length, `${supervisor.getStatus()} events=${events.join(',')}`).toBe(2);
+    expect(stopOwnedTree).toHaveBeenCalledOnce();
+    await supervisor.stop('SIGINT');
+  });
+
+  it('cancels retry on explicit stop and caps permanent outer-command failures', async () => {
+    vi.useFakeTimers();
+    const pendingFixtures = [createAuthChild(301), createAuthChild(302)];
+    let pendingIndex = 0;
+    const pendingSpawn = vi.fn(() => pendingFixtures[pendingIndex++]!);
+    const pendingEvents: string[] = [];
+    const pendingSupervisor = createAuthDevelopmentSupervisor({
+      spawnAuth: pendingSpawn,
+      probeLiveness: vi.fn().mockResolvedValue(true),
+      verifyAuthTarget: vi.fn().mockResolvedValue(undefined),
+      stopOwnedTree: vi.fn(),
+      waitForProcessExit: vi.fn().mockResolvedValue(undefined),
+      waitForPortRelease: vi.fn().mockResolvedValue(true),
+      onEvent: event => pendingEvents.push(event),
+      policy: { startupGraceMs: 1_000, pollIntervalMs: 10, unhealthyGraceMs: 30, restartDelaysMs: [50], maxRestarts: 1, stableForMs: 60_000 },
+    });
+    await pendingSupervisor.start();
+    pendingFixtures[0]!.exitCode = 1;
+    pendingFixtures[0]!.emit('exit', 1, null);
+    await advanceAuthTimers(0);
+    expect(pendingEvents).toContain('SERVICE_RECOVERY_SCHEDULED');
+    await pendingSupervisor.stop('SIGTERM');
+    await vi.advanceTimersByTimeAsync(60);
+    expect(pendingSpawn).toHaveBeenCalledOnce();
+    expect(pendingEvents).not.toContain('SERVICE_RECOVERY_EXHAUSTED');
+
+    const cappedFixtures = [createAuthChild(401), createAuthChild(402), createAuthChild(403), createAuthChild(404)];
+    let cappedIndex = 0;
+    const cappedSpawn = vi.fn(() => cappedFixtures[cappedIndex++]!);
+    const cappedEvents: string[] = [];
+    const cappedSupervisor = createAuthDevelopmentSupervisor({
+      spawnAuth: cappedSpawn,
+      probeLiveness: vi.fn().mockResolvedValue(true),
+      verifyAuthTarget: vi.fn().mockResolvedValue(undefined),
+      stopOwnedTree: vi.fn(),
+      waitForProcessExit: vi.fn().mockResolvedValue(undefined),
+      waitForPortRelease: vi.fn().mockResolvedValue(true),
+      onEvent: event => cappedEvents.push(event),
+      policy: { startupGraceMs: 1_000, pollIntervalMs: 10, unhealthyGraceMs: 30, restartDelaysMs: [5, 10], maxRestarts: 2, stableForMs: 60_000 },
+    });
+    await cappedSupervisor.start();
+    for (let generation = 1; generation <= 3; generation += 1) {
+      cappedFixtures[generation - 1]!.exitCode = 1;
+      cappedFixtures[generation - 1]!.emit('exit', 1, null);
+      await advanceAuthTimers(generation === 1 ? 5 : generation === 2 ? 10 : 0);
+      if (generation < 3) expect(cappedSpawn).toHaveBeenCalledTimes(generation + 1);
+    }
+    expect(cappedEvents, `${cappedSupervisor.getStatus()} events=${cappedEvents.join(',')}`).toContain('SERVICE_RECOVERY_EXHAUSTED');
+    expect(cappedSpawn).toHaveBeenCalledTimes(3);
+    await cappedSupervisor.stop('SIGINT');
+  });
+
+  it('deduplicates spawn error and exit events and fails closed when port release is uncertain', async () => {
+    vi.useFakeTimers();
+    const fixtures = [createAuthChild(501), createAuthChild(502)];
+    let nextChild = 0;
+    const events: string[] = [];
+    const supervisor = createAuthDevelopmentSupervisor({
+      spawnAuth: vi.fn(() => fixtures[nextChild++]!),
+      probeLiveness: vi.fn().mockResolvedValue(false),
+      verifyAuthTarget: vi.fn().mockResolvedValue(undefined),
+      stopOwnedTree: vi.fn().mockImplementation(async (child) => {
+        child.exitCode = 1;
+        child.emit('exit', 1, null);
+      }),
+      waitForProcessExit: vi.fn().mockResolvedValue(undefined),
+      waitForPortRelease: vi.fn().mockResolvedValue(false),
+      onEvent: event => events.push(event),
+      policy: { startupGraceMs: 1_000, pollIntervalMs: 10, unhealthyGraceMs: 30, restartDelaysMs: [5], maxRestarts: 1, stableForMs: 60_000 },
+    });
+
+    await supervisor.start();
+    fixtures[0]!.emit('error', Object.assign(new Error('private diagnostic'), { code: 'EIO' }));
+    fixtures[0]!.emit('exit', 1, null);
+    await advanceAuthTimers(0);
+
+    expect(events.filter(event => event === 'SERVICE_RECOVERY_BLOCKED')).toHaveLength(1);
+    expect(supervisor.getStatus()).toBe('blocked');
+    expect(events).not.toContain('SERVICE_RECOVERY_SCHEDULED');
+    await supervisor.stop('SIGTERM');
+    expect(supervisor.getStatus()).toBe('stop-incomplete');
+    expect(events).not.toContain('SERVICE_STOPPED');
+  });
+});
+
 // Launcher lifecycle unit boundary: no service, database, or preflight command is started.
 async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired') {
-  const children: Array<EventEmitter & { killed: boolean; kill: ReturnType<typeof vi.fn> }> = [];
-  const handlers = new Map<string, (...args: unknown[]) => void>();
+  const children: Array<EventEmitter & { pid: number; killed: boolean; exitCode: number | null; signalCode: NodeJS.Signals | null; kill: ReturnType<typeof vi.fn> }> = [];
+  const authChildren: typeof children = [];
+  const authRuntimeRecords: Array<{ options: Record<string, unknown>; runtime: { stopOwnedTree: ReturnType<typeof vi.fn> } }> = [];
+  const authSupervisors: Array<{ start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; getStatus: () => string }> = [];
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
   spawnSyncMock.mockReturnValue({ status: 0 });
   const spawnChild = vi.fn((_command: string, _args: string[], _options: { env: NodeJS.ProcessEnv }) => {
-    const child = Object.assign(new EventEmitter(), { killed: false, kill: vi.fn() });
+    const child = Object.assign(new EventEmitter(), {
+      pid: 30_000 + children.length,
+      killed: false,
+      exitCode: null as number | null,
+      signalCode: null as NodeJS.Signals | null,
+      kill: vi.fn((signal?: NodeJS.Signals) => { child.killed = true; return true; }),
+    });
     children.push(child);
     return child;
+  });
+  const createAuthProcessRuntime = vi.fn((options: Record<string, unknown>) => {
+    const runtime = {
+      spawnAuth: vi.fn(() => {
+        const child = spawnChild(String(options.command), options.args as string[], { env: options.env as NodeJS.ProcessEnv });
+        authChildren.push(child);
+        return child;
+      }),
+      probeLiveness: vi.fn().mockResolvedValue(true),
+      verifyAuthTarget: vi.fn().mockResolvedValue(undefined),
+      stopOwnedTree: vi.fn().mockImplementation(async (child: typeof children[number], signal: NodeJS.Signals) => {
+        child.kill(signal);
+        child.exitCode = signal === 'SIGINT' ? 0 : 1;
+        child.signalCode = signal;
+        child.emit('exit', child.exitCode, signal);
+      }),
+      waitForProcessExit: vi.fn().mockResolvedValue(undefined),
+      waitForPortRelease: vi.fn().mockResolvedValue(true),
+      policy: { startupGraceMs: 60_000, pollIntervalMs: 60_000, unhealthyGraceMs: 15_000, stableForMs: 60_000, maxRestarts: 1, restartDelaysMs: [60_000] },
+    };
+    authRuntimeRecords.push({ options, runtime });
+    return runtime;
+  });
+  const createAuthDevelopmentSupervisorForTest = vi.fn((options: Parameters<typeof createAuthDevelopmentSupervisor>[0]) => {
+    const supervisor = createAuthDevelopmentSupervisor(options);
+    const wrapped = {
+      start: vi.fn(supervisor.start),
+      stop: vi.fn(supervisor.stop),
+      getStatus: supervisor.getStatus,
+    };
+    authSupervisors.push(wrapped);
+    return wrapped;
   });
   const originalOn = process.on;
   const originalOnce = process.once;
@@ -41,6 +281,7 @@ async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired') {
   });
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const activity = vi.spyOn(console, 'log');
   const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {});
   const launcherPath = path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs');
   const { AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment } = await import('../../scripts/lib/agent-dev-profile.mjs');
@@ -57,47 +298,61 @@ async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired') {
     .replaceAll('import.meta.url', 'moduleUrl');
   // Inject process-launch boundaries while executing the actual launcher lifecycle.
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  await new AsyncFunction('spawn', 'spawnSync', 'path', 'fileURLToPath', 'pathToFileURL',
+  await new AsyncFunction('spawn', 'spawnSync', 'fs', 'path', 'fileURLToPath', 'pathToFileURL',
     'ownerCommandEnvironment', 'serviceOrchestrationEnvironment', 'webRuntimeEnvironment', 'moduleUrl', 'process',
-    'AGENT_SUBSET_SERVICES', 'deriveAgentProfileEnvironment', 'loadAgentDevProfileFromFile', source)(
-    spawnChild, spawnSyncMock, path, fileURLToPath, pathToFileURL,
+    'AGENT_SUBSET_SERVICES', 'deriveAgentProfileEnvironment', 'loadAgentDevProfileFromFile',
+    'createAuthDevelopmentSupervisor', 'createAuthProcessRuntime', source)(
+    spawnChild, spawnSyncMock, fs, path, fileURLToPath, pathToFileURL,
     ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment, pathToFileURL(launcherPath).href, launcherProcess,
     AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment, loadAgentDevProfileFromFile,
+    createAuthDevelopmentSupervisorForTest, createAuthProcessRuntime,
   );
-  return { children, handlers, diagnostics, spawnChild };
+  await vi.waitFor(() => expect(authChildren).toHaveLength(1));
+  return { children, authChildren, authRuntimeRecords, authSupervisors, handlers, diagnostics, activity, spawnChild };
 }
 
 describe('development service failure isolation (launcher unit)', () => {
   it.each([{ code: 7, signal: null }, { code: 0, signal: null }, { code: null, signal: 'SIGTERM' }, { code: 4294967295, signal: null }])('keeps siblings alive after an unexpected exit ($code, $signal)', async ({ code, signal }) => {
-    const { children, diagnostics, handlers } = await loadLauncherLifecycle();
+    const { children, authChildren, authRuntimeRecords, authSupervisors, diagnostics, activity, handlers } = await loadLauncherLifecycle();
     expect(children.length).toBeGreaterThan(1);
-    children[0].emit('exit', code, signal);
-    for (const sibling of children.slice(1)) expect(sibling.kill).not.toHaveBeenCalled();
+    const authChild = authChildren[0]!;
+    authChild.exitCode = code;
+    authChild.signalCode = signal as NodeJS.Signals | null;
+    authChild.emit('exit', code, signal);
+    await vi.waitFor(() => expect(activity).toHaveBeenCalledWith('[dev:services] SERVICE_RECOVERY_SCHEDULED', expect.objectContaining({ service: '@lms/auth-service', attempt: 1 })));
+    const siblings = children.filter(child => child !== authChild);
+    for (const sibling of siblings) expect(sibling.kill).not.toHaveBeenCalled();
     expect(diagnostics).toHaveBeenCalledWith('[dev:services] SERVICE_EXITED', expect.objectContaining({ service: '@lms/auth-service', code, signal }));
     const previousExitCode = process.exitCode;
     try {
       handlers.get('exit')!(0);
-      expect(process.exitCode).toBe(1);
+      expect(process.exitCode).toBe(0);
     } finally { process.exitCode = previousExitCode; }
-    handlers.get('SIGTERM')!();
-    expect(children[0].kill).not.toHaveBeenCalled();
-    for (const sibling of children.slice(1)) expect(sibling.kill).toHaveBeenCalledOnce();
+    await handlers.get('SIGTERM')!();
+    expect(authSupervisors[0]!.stop).toHaveBeenCalledWith('SIGTERM');
+    expect(authRuntimeRecords[0]!.runtime.stopOwnedTree).toHaveBeenCalledWith(authChild, 'SIGTERM');
+    for (const sibling of siblings) expect(sibling.kill).toHaveBeenCalledOnce();
   });
 
   it('keeps siblings alive on spawn failure without logging raw exception details', async () => {
-    const { children, diagnostics } = await loadLauncherLifecycle();
-    children[0].emit('error', new Error('sensitive fixture diagnostic'));
-    for (const sibling of children.slice(1)) expect(sibling.kill).not.toHaveBeenCalled();
+    const { children, authChildren, authSupervisors, diagnostics, activity, handlers } = await loadLauncherLifecycle();
+    const authChild = authChildren[0]!;
+    authChild.emit('error', Object.assign(new Error('sensitive fixture diagnostic'), { code: 'EIO' }));
+    await vi.waitFor(() => expect(activity).toHaveBeenCalledWith('[dev:services] SERVICE_RECOVERY_SCHEDULED', expect.objectContaining({ service: '@lms/auth-service', attempt: 1 })));
+    for (const sibling of children.filter(child => child !== authChild)) expect(sibling.kill).not.toHaveBeenCalled();
     expect(diagnostics).toHaveBeenCalledWith('[dev:services] SERVICE_START_FAILED', expect.objectContaining({ service: '@lms/auth-service' }));
     expect(JSON.stringify(diagnostics.mock.calls)).not.toContain('sensitive fixture diagnostic');
+    await handlers.get('SIGTERM')!();
+    expect(authSupervisors[0]!.stop).toHaveBeenCalledWith('SIGTERM');
   });
 
   it.each(['SIGINT', 'SIGTERM'])('still stops the owned group on explicit %s', async (signal) => {
-    const { children, handlers, diagnostics } = await loadLauncherLifecycle();
-    handlers.get(signal)!();
+    const { children, authChildren, authSupervisors, handlers, diagnostics } = await loadLauncherLifecycle();
+    await handlers.get(signal)!();
+    expect(authSupervisors[0]!.stop).toHaveBeenCalledWith(signal);
     for (const child of children) expect(child.kill).toHaveBeenCalledWith(signal);
     const failureCount = diagnostics.mock.calls.length;
-    children[0].emit('exit', null, signal);
+    authChildren[0]!.emit('exit', null, signal);
     expect(diagnostics.mock.calls).toHaveLength(failureCount);
   });
 });
