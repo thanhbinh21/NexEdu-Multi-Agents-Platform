@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
+import { formatDateVi, formatVnd } from '@/lib/format';
 import {
   createInstructorPayoutAction,
   getInstructorEarningsAction,
@@ -46,7 +47,7 @@ import {
 } from '@/app/actions/instructor';
 
 function formatVND(value: number) {
-  return `${Math.round(value).toLocaleString('vi-VN')} đ`;
+  return formatVnd(value);
 }
 
 function validateBankProfile(params: { bankAccount: string; bankName: string; accountHolder: string }) {
@@ -155,8 +156,8 @@ export default function InstructorChannelSettingsPage() {
     if (payouts === null) return 'Không thể xác minh yêu cầu rút tiền đang chờ. Tải lại trước khi gửi yêu cầu mới.';
     if (hasPendingPayout) return 'Bạn đang có một yêu cầu rút tiền chờ xử lý.';
     if (!Number.isFinite(parsedPayoutAmount) || !Number.isInteger(parsedPayoutAmount)) return 'Số tiền rút phải là số VND nguyên.';
-    if (parsedPayoutAmount < (payoutCapability?.minimumAmount ?? 50_000)) return `Số tiền rút tối thiểu là ${(payoutCapability?.minimumAmount ?? 50_000).toLocaleString('vi-VN')}đ.`;
-    if (parsedPayoutAmount > (payoutCapability?.maximumAmount ?? 10_000_000)) return `Số tiền rút tối đa là ${(payoutCapability?.maximumAmount ?? 10_000_000).toLocaleString('vi-VN')}đ.`;
+    if (parsedPayoutAmount < (payoutCapability?.minimumAmount ?? 50_000)) return `Số tiền rút tối thiểu là ${formatVnd(payoutCapability?.minimumAmount ?? 50_000)}.`;
+    if (parsedPayoutAmount > (payoutCapability?.maximumAmount ?? 10_000_000)) return `Số tiền rút tối đa là ${formatVnd(payoutCapability?.maximumAmount ?? 10_000_000)}.`;
     if (parsedPayoutAmount > summary.availableBalance) return 'Số tiền rút không được vượt quá số dư khả dụng.';
     return '';
   }, [bankAccountMasked, hasPendingPayout, parsedPayoutAmount, payoutCapability, payoutProfileLoaded, payouts, summary]);
@@ -405,7 +406,7 @@ export default function InstructorChannelSettingsPage() {
               <CardTitle className="text-base font-bold text-foreground">Yêu cầu rút tiền</CardTitle>
               </div>
               <CardDescription className="text-xs text-muted-foreground">
-                Mỗi yêu cầu từ {(payoutCapability?.minimumAmount ?? 50_000).toLocaleString('vi-VN')}đ đến {(payoutCapability?.maximumAmount ?? 10_000_000).toLocaleString('vi-VN')}đ. Có thể rút một phần số dư khả dụng.
+                Mỗi yêu cầu từ {formatVnd(payoutCapability?.minimumAmount ?? 50_000)} đến {formatVnd(payoutCapability?.maximumAmount ?? 10_000_000)}. Có thể rút một phần số dư khả dụng.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 pt-5">
@@ -495,7 +496,7 @@ export default function InstructorChannelSettingsPage() {
                             <p className="text-[11px] text-muted-foreground">{item.bankAccountMasked}</p>
                             {item.adminNote && <p className="mt-1 text-[11px] font-medium text-rose-600">Lý do/Ghi chú: {item.adminNote}</p>}
                           </TableCell>
-                          <TableCell className="align-top text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleDateString('vi-VN')}</TableCell>
+                          <TableCell className="align-top text-xs text-muted-foreground">{formatDateVi(item.createdAt)}</TableCell>
                           <TableCell className="align-top">
                             <StatusBadge status={item.status} size="sm" />
                           </TableCell>
@@ -533,7 +534,7 @@ export default function InstructorChannelSettingsPage() {
                       <StatusBadge status={earning.status} size="sm" />
                     </div>
                     <p className="mt-1 text-xs font-semibold text-muted-foreground">
-                      Đơn {earning.orderId.slice(0, 8)} · Phí nền tảng {formatVND(earning.platformFee)} ({Math.round(earning.platformFeePct * 100)}%)
+                      Mã đơn #{earning.orderId.slice(0, 8).toUpperCase()} · Phí nền tảng {formatVND(earning.platformFee)} ({Math.round(earning.platformFeePct * 100)}%)
                     </p>
                     {earning.orderStatus === 'REFUNDED' && earning.status === 'WITHDRAWN' && (
                       <p role="status" className="mt-2 text-xs font-semibold text-amber-800">
@@ -542,7 +543,7 @@ export default function InstructorChannelSettingsPage() {
                     )}
                     {earning.status === 'HELD' && earning.availableAt && (
                       <p className="mt-2 text-xs font-semibold text-amber-800">
-                        Khoản thu đang được giữ đến {new Date(earning.availableAt).toLocaleDateString('vi-VN')}.
+                        Khoản thu đang được giữ đến {formatDateVi(earning.availableAt)}.
                       </p>
                     )}
                   </div>

@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import { logger } from '@lms/logger';
+import { readRuntimeSystemConfig } from '@lms/nestjs-common';
 
 // Notification email fails closed when SMTP credentials are unavailable.
 const host = process.env.SMTP_HOST || 'smtp.ethereal.email';
@@ -61,6 +62,17 @@ export class EmailDeliveryError extends Error {
 }
 
 export const sendEmail = async (to: string, subject: string, html: string) => {
+  const emailFlag = await readRuntimeSystemConfig({
+    caller: 'notification-service',
+    key: 'email_notifications_enabled',
+    fallback: true,
+    validate: (value): value is boolean => typeof value === 'boolean',
+  });
+  if (!emailFlag.value) {
+    logger.info({ errorCode: 'EMAIL_DISABLED_BY_CONFIG', provenance: emailFlag.provenance }, 'Outbound notification email skipped by SystemConfig flag');
+    return;
+  }
+
   const from = process.env.SMTP_FROM || 'LMS Platform <noreply@lms.local>';
   
   if (!user || !pass) {

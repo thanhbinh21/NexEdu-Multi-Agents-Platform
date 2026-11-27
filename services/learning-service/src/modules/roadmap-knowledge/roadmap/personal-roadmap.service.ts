@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readRuntimeSystemConfig } from '@lms/nestjs-common';
 import { careerNativeDraftSchema, isCareerSkillSelections } from '@lms/types';
 import { Injectable } from '@nestjs/common';
 import { ownerEditRecipeV1Schema, personalRoadmapCloneProposalViewSchema, personalRoadmapCommandAckSchema } from '@lms/types';
@@ -861,6 +862,15 @@ export class PersonalRoadmapService {
 
   async requestSkillSupport(actor: string, raw: unknown): Promise<SkillSupportRequestView> {
     this.requireActor(actor);
+    const intakeFlag = await readRuntimeSystemConfig({
+      caller: 'learning-service',
+      key: 'feature_skill_support_intake',
+      fallback: true,
+      validate: (value): value is boolean => typeof value === 'boolean',
+    });
+    if (!intakeFlag.value) {
+      throw err('SKILL_SUPPORT_INTAKE_DISABLED', 503, 'Chức năng gửi yêu cầu kỹ năng mới hiện đang tạm tắt.');
+    }
     if (!object(raw) || !exact(raw, ['commandId', 'skillLabel']) || typeof raw.commandId !== 'string' || !PERSONAL_UUID.test(raw.commandId)) {
       throw err('INVALID_INPUT', 400, 'The request could not be completed');
     }

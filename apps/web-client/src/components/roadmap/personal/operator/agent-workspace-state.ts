@@ -150,3 +150,50 @@ export function resetWorkspaceStateForActorSwitch() {
     error: '',
   };
 }
+
+/** Avoids rehydrating a standalone OPERATOR draft task whenever viewing a Companion conversation. */
+export function shouldRestoreOperatorDraftTask(input: {
+  requestedTaskId?: string;
+  requestedConversationId?: string;
+  activeConversationId?: string;
+  draftTaskId?: string;
+  currentTaskId?: string;
+}): boolean {
+  if (!input.draftTaskId || input.requestedTaskId || input.currentTaskId) return false;
+  if (input.requestedConversationId || input.activeConversationId) return false;
+  return true;
+}
+
+/** Only persists an active or recovery-pending Operator task in the OPERATOR draft slot. */
+export function shouldPersistOperatorTaskDraft(
+  taskId: string,
+  task: { status: string; outcome?: unknown; harness?: unknown; pendingAction?: unknown; kind?: string; proposal?: unknown } | null | undefined,
+  needsRecovery: boolean,
+): boolean {
+  if (!taskId || !task) return false;
+  if (needsRecovery) return true;
+  return ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'APPLY_QUEUED', 'VERIFYING'].includes(task.status);
+}
+
+/** Ensures a standalone Operator task never leaks into an unrelated Companion conversation timeline. */
+export function shouldRenderStandaloneOperatorTask(input: {
+  operatorTask: Pick<import('@lms/types').OperatorTaskView, 'pendingAction'> | null | undefined;
+  conversationId: string;
+  linkedInConversation: boolean;
+}): boolean {
+  if (!input.operatorTask || input.linkedInConversation) return false;
+  if (!input.conversationId) return true;
+  return input.operatorTask.pendingAction?.origin?.conversationId === input.conversationId;
+}
+
+/** Resolves header title strictly from owned workflow task or active conversation. */
+export function resolveWorkspaceHeaderTitle(input: {
+  conversation: { turns: readonly unknown[] } | null | undefined;
+  operatorTask: { proposal?: { title?: string } } | null | undefined;
+  showStandaloneOperator: boolean;
+}): string {
+  if (input.showStandaloneOperator && input.operatorTask?.proposal?.title) {
+    return input.operatorTask.proposal.title;
+  }
+  return input.conversation?.turns.length ? 'Trợ lý học tập NexEdu' : 'Trợ lý học tập';
+}

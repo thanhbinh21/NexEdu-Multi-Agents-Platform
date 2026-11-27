@@ -7,6 +7,7 @@ import { Select } from '@/components/ui/select';
 import { Pagination } from '@/components/ui/pagination';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 import { communityTopicLabel, isDemoThread } from '@/lib/community-labels';
+import { formatDateVi } from '@/lib/format';
 
 function buildHref(params: { search?: string; topic?: string; type?: string; sort?: string; contextType?: string; contextId?: string; page?: number; returnTo?: string | null }) {
   const query = new URLSearchParams();
@@ -157,7 +158,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
                 {item.topicKey ? <span>{communityTopicLabel(item.topicKey)}</span> : null}
                 {isDemoThread(item) ? <span>Dữ liệu demo phát triển</span> : null}
                 <span>•</span>
-                <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString('vi-VN')}</time>
+                <time dateTime={item.createdAt}>{formatDateVi(item.createdAt)}</time>
                 <span>•</span>
                 <span>{item.replyCount} phản hồi</span>
               </div>

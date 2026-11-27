@@ -8,6 +8,7 @@ import {
   getAdminNotificationAudienceCountAction,
   getNotificationBroadcastsAction,
   retryNotificationBroadcastAction,
+  sendDirectAdminNotificationAction,
 } from '@/app/actions/admin';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -38,12 +39,20 @@ export function AdminNotificationBroadcastPanel() {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [recipientCount, setRecipientCount] = useState<number | null>(null);
+  const [snapshotHash, setSnapshotHash] = useState<string>('');
+  const [driftNotice, setDriftNotice] = useState<string | null>(null);
   const [countLoading, setCountLoading] = useState(true);
   const [countError, setCountError] = useState('');
   const [countRequest, setCountRequest] = useState(0);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [directUserId, setDirectUserId] = useState('');
+  const [directChannel, setDirectChannel] = useState<'IN_APP' | 'EMAIL' | 'BOTH'>('BOTH');
+  const [directTitle, setDirectTitle] = useState('');
+  const [directBody, setDirectBody] = useState('');
+  const [directSending, setDirectSending] = useState(false);
+  const [directMsg, setDirectMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [pendingCommand, setPendingCommand] = useState<{ fingerprint: string; commandId: string } | null>(null);
   const sendingRef = useRef(false);
   const [history, setHistory] = useState<NotificationBroadcastDto[]>([]);
@@ -60,8 +69,12 @@ export function AdminNotificationBroadcastPanel() {
     setCountError('');
     void getAdminNotificationAudienceCountAction(audience).then((result) => {
       if (!current) return;
-      if (result.success && result.data) setRecipientCount(result.data.recipientCount);
-      else setCountError(result.message || 'Chưa thể xác định số người nhận. Hãy thử tải lại.');
+      if (result.success && result.data) {
+        setRecipientCount(result.data.recipientCount);
+        setSnapshotHash(result.data.snapshotHash || '');
+      } else {
+        setCountError(result.message || 'Chưa thể xác định số người nhận. Hãy thử tải lại.');
+      }
     }).catch(() => {
       if (current) setCountError('Chưa thể xác định số người nhận. Hãy thử tải lại.');
     }).finally(() => {
@@ -109,8 +122,15 @@ export function AdminNotificationBroadcastPanel() {
       ? pendingCommand.commandId
       : globalThis.crypto.randomUUID();
     setPendingCommand({ fingerprint, commandId });
+    setDriftNotice(null);
     try {
-      const result = await createNotificationBroadcastAction({ commandId, audience, title: normalizedTitle, body: normalizedBody });
+      const result = await createNotificationBroadcastAction({
+        commandId,
+        audience,
+        title: normalizedTitle,
+        body: normalizedBody,
+        ...(snapshotHash ? { expectedSnapshotHash: snapshotHash } : {}),
+      });
       if (result.success && result.data) {
         setMessage({ kind: 'success', text: `Đợt phát đã được ghi nhận cho ${result.data.recipientCount.toLocaleString('vi-VN')} người dùng.` });
         setPendingCommand(null);
@@ -119,6 +139,12 @@ export function AdminNotificationBroadcastPanel() {
         setHistoryPage(1);
         setConfirmOpen(false);
         await loadHistory();
+      } else if (result.code === 409) {
+        setConfirmOpen(false);
+        setPendingCommand(null);
+        setCountRequest((v) => v + 1);
+        setDriftNotice('Danh sách người nhận vừa thay đổi so với snapshot ban đầu (409 AUDIENCE_DRIFT). Số lượng mới đã được cập nhật lại để bạn xác nhận trước khi phát.');
+        setMessage({ kind: 'error', text: result.message || 'Số người nhận vừa thay đổi, vui lòng xem lại rồi xác nhận gửi lại.' });
       } else {
         setMessage({ kind: 'error', text: result.message || 'Chưa thể phát thông báo. Nội dung vẫn được giữ lại.' });
         if (result.code < 500 && result.code !== 409) setPendingCommand(null);
@@ -189,12 +215,69 @@ export function AdminNotificationBroadcastPanel() {
               <Textarea value={body} maxLength={5000} onChange={(event) => setBody(event.target.value)} className="min-h-32 resize-y" placeholder="Nhập thông tin cần gửi đến người dùng…" />
               <span className="block text-right text-xs font-normal text-muted-foreground">{body.length}/5000</span>
             </label>
+            {driftNotice && <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">{driftNotice}</p>}
             {message && <p role={message.kind === 'error' ? 'alert' : 'status'} className={`rounded-xl border px-3 py-2 text-sm ${message.kind === 'error' ? 'border-destructive/30 bg-destructive/5 text-destructive' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>{message.text}</p>}
             <div className="flex flex-wrap items-center gap-3">
               <Button onClick={() => setConfirmOpen(true)} disabled={!canOpenConfirmation} className="gap-2 rounded-xl font-bold">
                 <Send className="size-4" /> Xem trước và xác nhận
               </Button>
-              {pendingCommand?.fingerprint === fingerprint && <span className="text-xs text-muted-foreground">Có thể thử lại an toàn với cùng mã lệnh.</span>}
+              {snapshotHash && <span className="font-mono text-[11px] text-muted-foreground">Snapshot: {snapshotHash.slice(0, 12)}…</span>}
+            </div>
+
+            <div className="mt-6 space-y-3 rounded-2xl border border-border/70 bg-background/60 p-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-primary">Gửi thông báo trực tiếp tới 1 tài khoản</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input value={directUserId} onChange={(e) => setDirectUserId(e.target.value)} placeholder="User ID người nhận..." />
+                <SoftSelect
+                  aria-label="Kênh gửi trực tiếp"
+                  size="sm"
+                  value={directChannel}
+                  onValueChange={(v) => setDirectChannel(v as 'IN_APP' | 'EMAIL' | 'BOTH')}
+                  options={[
+                    { value: 'BOTH', label: 'In-App & Email' },
+                    { value: 'EMAIL', label: 'Chỉ Email' },
+                    { value: 'IN_APP', label: 'Chỉ In-App' },
+                  ]}
+                />
+              </div>
+              <Input value={directTitle} onChange={(e) => setDirectTitle(e.target.value)} placeholder="Tiêu đề thông báo cá nhân..." />
+              <Textarea value={directBody} onChange={(e) => setDirectBody(e.target.value)} placeholder="Nội dung thông báo..." className="min-h-20" />
+              {directMsg && <p className={`text-xs font-medium ${directMsg.kind === 'error' ? 'text-destructive' : 'text-emerald-700'}`}>{directMsg.text}</p>}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={directSending || !directUserId.trim() || !directTitle.trim() || !directBody.trim()}
+                onClick={async () => {
+                  setDirectSending(true);
+                  setDirectMsg(null);
+                  const res = await sendDirectAdminNotificationAction({
+                    recipientUserId: directUserId.trim(),
+                    title: directTitle.trim(),
+                    body: directBody.trim(),
+                    channel: directChannel,
+                  });
+                  setDirectSending(false);
+                  if (!res.success) {
+                    setDirectMsg({ kind: 'error', text: res.message || 'Không gửi được thông báo trực tiếp.' });
+                  } else {
+                    const outcome = res.data?.emailOutcome;
+                    if (outcome === 'DELIVERY_FAILED') {
+                      setDirectMsg({ kind: 'error', text: 'Đã lưu thông báo trong ứng dụng, nhưng gửi email thất bại.' });
+                    } else if (outcome === 'DISABLED_BY_CONFIG') {
+                      setDirectMsg({ kind: 'success', text: 'Đã gửi trong ứng dụng (gửi email đang tắt theo cấu hình hệ thống).' });
+                    } else if (outcome === 'SENT') {
+                      setDirectMsg({ kind: 'success', text: 'Đã gửi thành công (trong ứng dụng và email).' });
+                    } else {
+                      setDirectMsg({ kind: 'success', text: 'Đã gửi thông báo trong ứng dụng thành công.' });
+                    }
+                    setDirectTitle('');
+                    setDirectBody('');
+                  }
+                }}
+              >
+                {directSending ? 'Đang gửi...' : 'Gửi cá nhân'}
+              </Button>
             </div>
           </div>
 

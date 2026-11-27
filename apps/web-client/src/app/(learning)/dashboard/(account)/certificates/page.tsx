@@ -61,7 +61,7 @@ function CertificateCard({ certificate }: { certificate: MyCertificateSummary })
                 <div><dt className="inline">Phiên bản lộ trình: </dt><dd className="inline font-medium text-foreground">{certificate.creatorPathRevision}</dd></div>
               )}
               {certificate.status === 'REVOKED' && certificate.revokedAt && (
-                <div><dt className="inline">Thu hồi: </dt><dd className="inline font-medium text-foreground">{new Date(certificate.revokedAt).toLocaleDateString('vi-VN')}</dd></div>
+                <div><dt className="inline">Thu hồi: </dt><dd className="inline font-medium text-foreground">{(() => { const d = new Date(certificate.revokedAt); return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('vi-VN'); })()}</dd></div>
               )}
             </dl>
           </div>

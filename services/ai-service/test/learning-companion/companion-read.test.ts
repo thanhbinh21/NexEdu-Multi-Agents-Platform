@@ -65,6 +65,41 @@ describe('Companion composition projection', () => {
     expect(test.row.status).toBe('COMPLETED');
   });
 
+  it('accepts OwnerCommandAck and OwnerJournalProof when projecting and retaining a committed child operation', async () => {
+    const childId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '33333333-3333-4333-8333-333333333333';
+    const commandId = '44444444-4444-4444-8444-444444444444';
+    const planId = '55555555-5555-4555-8555-555555555555';
+    const proofLocator = 'c'.repeat(64);
+    const readback = { kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED', planId, committedRevision: 2, currentRevision: 2 };
+    const test = harness('Compare roadmaps', {
+      operatorChild: {
+        id: childId, ownerId, taskRevision: 3, status: 'COMPLETED', currentOperationId: operationId, outcome: readback,
+        controls: {
+          compositionChild: {
+            version: 1, parentTurnId: turnId, stepId: 'prepare', compositionRevision: 1,
+            remaining: { generationSlots: 1, readSlots: 2, toolSlots: 3, activeMs: 5000 },
+          },
+        },
+      },
+      operatorUsage: { taskId: childId, parentTurnId: turnId, stepId: 'prepare', compositionRevision: 1,
+        used: { generationSlots: 0, readSlots: 0, toolSlots: 0, activeMs: 0 }, attempts: [] },
+      operatorOperation: {
+        id: operationId, commandId, planId, status: 'COMMITTED', proposalRevision: 1,
+        recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), receiptKey: proofLocator,
+        proof: { planId, commandId, revision: 2, replayed: false, ownerEpoch: 1, proofLocator, readback },
+      },
+      ownerReadback: readback,
+    });
+    test.row.status = 'COMPLETED';
+    test.row.result = { composition: { ...createAgentComposition({ conversationId, turnId, conversationRevision: 1 }), status: 'CANCELLED' } };
+    test.row.usageJournal = { recoveryLocator: { version: 1, originTurnId: turnId, childTaskId: childId, operationId, commandId } };
+    const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
+
+    await expect(test.service.loadComposition(actor, conversationId, turnId)).resolves.toMatchObject({ status: 'COMPLETED' });
+    await expect((test.service as any).compositionRecoveryRetention(test.row)).resolves.toMatchObject({ unresolved: false });
+  });
+
   it('merges the original child usage once and discards a snapshot that loses origin CAS', async () => {
     const childId = '11111111-1111-4111-8111-111111111111';
     const child = { id: childId, ownerId, taskRevision: 2, status: 'WAITING_INPUT', currentOperationId: null };

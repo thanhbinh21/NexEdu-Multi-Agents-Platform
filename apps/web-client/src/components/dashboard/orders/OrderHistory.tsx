@@ -10,17 +10,20 @@ import { EmptyState, ErrorState } from '@/components/ui/empty-state';
 import { withReturnIntent } from '@/lib/return-intent';
 import { ContinuePaymentButton } from './ContinuePaymentButton';
 import { PageRetry } from '@/components/ui/page-retry';
+import { formatDateTimeVi, formatVnd } from '@/lib/format';
 
 function formatCurrency(amount: number, currency: string) {
-  return `${Number(amount).toLocaleString('vi-VN')} ${currency === 'VND' ? 'đ' : currency}`;
+  if (currency === 'VND' || !currency) return formatVnd(amount);
+  const num = Number(amount);
+  return Number.isFinite(num) ? `${num.toLocaleString('vi-VN')} ${currency}` : '—';
 }
 
 function formatDate(value: string) {
-  return new Date(value).toLocaleString('vi-VN');
+  return formatDateTimeVi(value);
 }
 
 function courseLabel(order: OrderDto) {
-  return order.productTitle || order.courseTitle || (order.courseId ? `Khóa học ${order.courseId.slice(0, 8)}...` : 'Lộ trình Creator');
+  return order.productTitle || order.courseTitle || (order.productType === 'CREATOR_PATH' ? 'Lộ trình Creator' : 'Khóa học đã đăng ký');
 }
 
 export async function OrderHistory() {

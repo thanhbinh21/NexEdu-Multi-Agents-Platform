@@ -427,8 +427,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         </section>}
 
         {conflict && <Card className="border-amber-700/30 bg-amber-50/85"><CardHeader><CardTitle className="text-lg">Có bản mới hơn trên máy chủ</CardTitle></CardHeader><CardContent className="space-y-3">
-          <p className="text-sm">Bản trên máy chủ là revision {conflict.draftRevision}. Nội dung đang nhập của bạn vẫn được giữ để so sánh.</p>
-          <details><summary className="cursor-pointer font-medium">Xem bản máy chủ</summary><pre className="mt-3 max-h-72 overflow-auto rounded bg-white/80 p-3 text-xs">{JSON.stringify(conflict.document, null, 2)}</pre></details>
+          <p className="text-sm">Bản trên máy chủ là phiên bản #{conflict.draftRevision} ({conflict.document.title} · {conflict.document.stages.length} chặng). Nội dung đang nhập của bạn vẫn được giữ lại.</p>
           <Button variant="outline" onClick={() => {
             titleRef.current = conflict.document.title;
             invalidateThumbnailRequest();

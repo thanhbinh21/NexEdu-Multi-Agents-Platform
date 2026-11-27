@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 import { scheduleTask } from '@/lib/schedule-task';
+import { formatDateVi } from '@/lib/format';
 
 export function CreatorQuestionInsights() {
   const [data, setData] = useState<CreatorContentLearningAnalyticsDto | null>(null);
@@ -83,7 +84,7 @@ export function CreatorQuestionInsights() {
           {error ? <p role="alert" className="text-sm text-muted-foreground">Chưa tải được câu hỏi. Vui lòng thử lại.</p> : !data ? <p className="text-sm text-muted-foreground">Đang tải câu hỏi...</p> : questions.length ? questions.map((question) => (
             <article key={question.id} className="rounded-xl border border-border/70 bg-white/70 p-4">
               <h3 className="font-semibold text-foreground">{question.title}</h3>
-              <p className="mt-1 text-xs text-muted-foreground">{question.topic} · {new Date(question.createdAt).toLocaleDateString('vi-VN')} · {question.isAnswered ? 'Đã trả lời' : 'Chưa trả lời'}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{question.topic || 'Chung'} · {formatDateVi(question.createdAt)} · {question.isAnswered ? 'Đã trả lời' : 'Chưa trả lời'}</p>
               <Link className="mt-1 inline-flex items-center text-xs font-medium text-primary hover:underline" href={`/creator/studio/contents/${encodeURIComponent(question.contentId)}`}>
                 {data.contents.find((content) => content.contentId === question.contentId)?.title ?? 'Mở Content'} <ArrowUpRight className="ml-1 size-3.5" />
               </Link>

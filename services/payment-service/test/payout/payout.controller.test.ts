@@ -41,6 +41,20 @@ const auditMock = vi.hoisted(() => ({
 const eligibilityMock = vi.hoisted(() => ({
   checkCreatorMutationEligibility: vi.fn(),
 }));
+const authorityMock = vi.hoisted(() => ({
+  verifyAdminCapability: vi.fn().mockResolvedValue({ allowed: true, code: 200, message: 'OK', grantId: 'grant-1' }),
+  consumeAdminReauthProof: vi.fn().mockResolvedValue({ valid: true, code: 200, message: 'OK', proofId: 'proof-1' }),
+  readRuntimeSystemConfig: vi.fn().mockResolvedValue({ value: false, provenance: 'FALLBACK_DEFAULT', updatedAt: null, updatedBy: null }),
+}));
+vi.mock('@lms/nestjs-common', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@lms/nestjs-common')>();
+  return {
+    ...actual,
+    verifyAdminCapability: authorityMock.verifyAdminCapability,
+    consumeAdminReauthProof: authorityMock.consumeAdminReauthProof,
+    readRuntimeSystemConfig: authorityMock.readRuntimeSystemConfig,
+  };
+});
 vi.mock('../../src/lib/audit.js', () => auditMock);
 vi.mock('../../src/lib/auth-client.js', () => ({
   createInternalNotification: vi.fn().mockResolvedValue(undefined),
@@ -96,7 +110,9 @@ function setupSettlementMocks(attemptUpdateCount = 1) {
       }),
     },
     payoutAttempt: {
-      findFirst: vi.fn().mockResolvedValue({ id: 'attempt-settle-1', payoutId: 'payout-settle-1', status: 'IN_PROGRESS' }),
+      findFirst: vi.fn(async ({ where }: { where?: { status?: string } }) =>
+        where?.status === 'UNKNOWN' ? null : { id: 'attempt-settle-1', payoutId: 'payout-settle-1', status: 'IN_PROGRESS' },
+      ),
       updateMany: vi.fn().mockResolvedValue({ count: attemptUpdateCount }),
     },
     payoutAllocation: {

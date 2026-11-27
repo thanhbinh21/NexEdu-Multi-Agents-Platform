@@ -176,7 +176,7 @@ export default function AdminOrdersPage() {
   const totalPages = Math.max(1, pagination.totalPages);
 
   return (
-    <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
+    <div className="min-w-0 space-y-5 pb-2">
       <PageHeader
         title="Quản lý đơn thanh toán"
         description="Theo dõi đơn thanh toán theo ngày tạo và trạng thái hiện tại."

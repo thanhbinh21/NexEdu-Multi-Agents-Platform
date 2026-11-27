@@ -45,6 +45,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/creator\/status$/, query: new Set() },
   { path: /^\/admin\/instructor-requests(?:\/[a-z0-9_-]{1,128})?$/i, query: new Set() },
   { path: /^\/admin\/creator-applications(?:\/[a-z0-9_-]{1,128})?$/i, query: new Set() },
+  { path: /^\/admin(?:\/[a-z0-9._-]+)*$/i, query: new Set(['tab', 'search', 'q', 'status', 'role', 'page', 'id', 'ticketId', 'orderId', 'collection', 'from', 'to', 'currency', 'type', 'owner', 'priority', 'cursor']) },
   { path: /^\/dashboard$/, query: new Set(['resume', 'returnTo']) },
   { path: /^\/dashboard\/knowledge-paths$/, query: new Set(['entryNodeId']) },
   { path: /^\/dashboard\/knowledge-paths\/[0-9a-f-]{36}(?:\/review)?$/i, query: new Set(['unit']) },
@@ -171,8 +172,7 @@ export function loginDestination(role: string | undefined, returnTo: string | nu
   const normalizedRole = role?.toUpperCase();
   const safeReturnTo = normalizeReturnIntent(returnTo);
   const isAdminDestination = safeReturnTo !== null && /^\/admin(?:\/|$)/i.test(safeReturnTo);
-  const isSupportedAdminContinuation = safeReturnTo !== null
-    && /^\/admin\/(?:roadmaps|creator-applications(?:\/[a-z0-9_-]{1,128})?|instructor-requests(?:\/[a-z0-9_-]{1,128})?|courses|courses\/submissions\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(safeReturnTo);
+  const isSupportedAdminContinuation = safeReturnTo !== null && /^\/admin(?:\/[a-z0-9._-]+)*(?:\?.*)?$/i.test(safeReturnTo);
   const isCreatorContinuation = safeReturnTo !== null && /^\/(?:creator\/studio\/courses|instructor\/courses)(?:\/|$)/i.test(safeReturnTo);
   const isCreatorRole = normalizedRole === 'CREATOR';
   const isCreatorApplicationDestination = safeReturnTo !== null

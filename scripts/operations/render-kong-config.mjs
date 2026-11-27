@@ -61,6 +61,7 @@ if (mode === 'production') {
     ['http://host.docker.internal:3004', 'http://media-service:3004'],
     ['http://host.docker.internal:3005', 'http://notification-service:3005'],
     ['http://host.docker.internal:3006', 'http://learning-service:3006'],
+    ['http://host.docker.internal:3007', 'http://ai-service:3007'],
   ]);
   for (const [source, target] of upstreams) {
     rendered = rendered.replaceAll(source, target);

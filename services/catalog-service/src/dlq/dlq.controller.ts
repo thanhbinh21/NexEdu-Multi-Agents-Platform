@@ -5,11 +5,12 @@ import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, RoleGuard, Roles, verifyAdminCapability } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 @Controller('api/admin/failed-events')
 @Roles('admin')
-@UseGuards(AuthGuard, RoleGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
 export class DlqController {
   constructor(private readonly prisma: PrismaService) {}
 
@@ -159,6 +160,11 @@ export class DlqController {
   @Patch(':id/resolve')
   async resolveFailedEvent(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const actorId = (req.headers['x-user-id'] as string) || (res.locals?.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'catalog-service', userId: actorId, capability: 'ops.recovery', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
     try {
       const { id } = req.params;
       const { status } = req.body as { status?: string };

@@ -17,10 +17,10 @@ describe('AdminAiRuntimePanel', () => {
     }));
 
     expect(markup).toContain('Cấu hình');
-    expect(markup).toContain('ENABLED');
+    expect(markup).toContain('Đang bật');
     expect(markup).toContain('Sức khỏe');
     expect(markup).toContain('DEGRADED');
-    expect(markup).toContain('Dung lượng runtime');
+    expect(markup).toContain('Dung lượng khả dụng');
     expect(markup).toContain('UNAVAILABLE');
     expect(markup).toContain('AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.');
     expect(markup).not.toContain('secret-provider');
