@@ -19,7 +19,7 @@ const actors = {
   },
 } as const;
 
-async function login(page: Page, actor: (typeof actors)[keyof typeof actors]) {
+async function login(page: Page, actor: { email: string; path: string; sidebar: string; otherSidebar: string }) {
   await page.goto(`/login?returnTo=${encodeURIComponent(actor.path)}`);
   await page.getByLabel('Email', { exact: true }).fill(actor.email);
   await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
@@ -46,6 +46,41 @@ test.afterEach(async ({ page }) => {
       headers: { Authorization: `Bearer ${token}` },
     }).catch(() => undefined);
   }
+});
+
+test('Creator navbar logout reaches login, keeps the workspace closed, and allows a fresh login', async ({ page }) => {
+  test.setTimeout(90_000);
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  const studioActor = { ...actors.creator, path: '/creator/studio' };
+
+  await page.goto('/');
+  await login(page, studioActor);
+  const closeLoginNotice = page.getByRole('button', { name: 'Đóng thông báo', exact: true }).first();
+  if (await closeLoginNotice.isVisible().catch(() => false)) {
+    await closeLoginNotice.click();
+    await expect(closeLoginNotice).toBeHidden();
+  }
+  await page.getByRole('button', { name: 'Mở menu tài khoản', exact: true }).click();
+  await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
+  await page.waitForURL(url => url.pathname === '/login', { timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible();
+  const cookieNames = (await page.context().cookies()).map(cookie => cookie.name);
+  expect(cookieNames).not.toContain('accessToken');
+  expect(cookieNames).not.toContain('refreshToken');
+
+  await page.goBack();
+  await page.waitForURL(url => url.pathname === '/');
+  await expect(page.getByRole('complementary', { name: studioActor.sidebar, exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('complementary', { name: studioActor.sidebar, exact: true })).toHaveCount(0);
+  await page.goto(studioActor.path);
+  await page.waitForURL(url => url.pathname === '/login');
+  expect(new URL(page.url()).searchParams.get('returnTo')).toBe(studioActor.path);
+
+  await login(page, studioActor);
+  await expect(page.getByRole('complementary', { name: studioActor.sidebar, exact: true })).toBeVisible();
+  expect(pageErrors).toEqual([]);
 });
 
 for (const [role, actor] of Object.entries(actors)) {

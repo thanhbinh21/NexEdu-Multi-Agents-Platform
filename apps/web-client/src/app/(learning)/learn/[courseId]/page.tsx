@@ -101,10 +101,9 @@ export default function LearnCoursePage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-[50vh] items-center justify-center">
+      <div role="status" aria-label="Đang tải bài học" className="flex min-h-[50vh] items-center justify-center">
         <div className="flex flex-col items-center gap-3">
-          <Loader2 className="size-8 animate-spin text-primary" />
-          <p className="text-sm font-medium text-muted-foreground">Đang chuyển đến bài học phù hợp...</p>
+          <Loader2 className="size-8 animate-spin text-primary" aria-hidden="true" />
         </div>
       </div>
     );

@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import {
   BookOpen,
   Award,
@@ -18,6 +18,7 @@ import {
   Sparkles,
   X,
   Wallet,
+  Users,
   Headphones,
   Activity,
 } from 'lucide-react';
@@ -37,7 +38,11 @@ import { AuthSessionLockUnavailable, withAuthSessionLock } from '@/components/au
 const primaryNavItems: { label: string; href: string }[] = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Lộ trình', href: '/roadmaps' },
-  { label: 'Nội dung Creator', href: '/creator-paths' },
+];
+
+const creatorNavItems = [
+  { label: 'Nội dung Creator', href: '/creator-paths', icon: Clapperboard },
+  { label: 'Danh sách Creator', href: '/creators', icon: Users },
 ];
 
 const aiNavItems = [
@@ -65,6 +70,10 @@ function isAiRouteActive(pathname: string) {
   return aiNavItems.some((item) => isActive(pathname, item.href));
 }
 
+function isCreatorRouteActive(pathname: string) {
+  return creatorNavItems.some((item) => isActive(pathname, item.href));
+}
+
 function isActive(pathname: string, href: string) {
   if (href === '/') return pathname === '/';
   return pathname === href || pathname.startsWith(`${href}/`);
@@ -86,13 +95,16 @@ function roleLabel(role?: string) {
 export function SharedNavbar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const router = useRouter();
   const dispatch = useAppDispatch();
   const { isAuthenticated, user } = useAppSelector((state) => state.auth);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [aiMenuOpen, setAiMenuOpen] = useState(false);
+  const [creatorMenuOpen, setCreatorMenuOpen] = useState(false);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const creatorMenuRef = useRef<HTMLDivElement>(null);
+  const creatorMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const creatorMenuLinksRef = useRef<HTMLElement>(null);
   const mounted = useHydrated();
 
   // Tránh hydration mismatch bằng cách chỉ render role-aware menu sau khi component đã mount trên client.
@@ -136,6 +148,37 @@ export function SharedNavbar() {
     return () => window.removeEventListener('keydown', handleKey);
   }, [closeMobileMenu, mobileOpen]);
 
+  useEffect(() => {
+    if (!creatorMenuOpen) return;
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      if (!creatorMenuRef.current?.contains(event.target as Node)) {
+        setCreatorMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutsidePointerDown);
+    return () => document.removeEventListener('pointerdown', handleOutsidePointerDown);
+  }, [creatorMenuOpen]);
+
+  const handleCreatorMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setCreatorMenuOpen(false);
+      creatorMenuTriggerRef.current?.focus();
+      return;
+    }
+
+    if (event.target !== creatorMenuTriggerRef.current || !creatorMenuOpen) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      creatorMenuLinksRef.current?.querySelector<HTMLElement>('a')?.focus();
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      creatorMenuLinksRef.current?.querySelectorAll<HTMLElement>('a').item(creatorNavItems.length - 1)?.focus();
+    }
+  };
+
   const handleLogout = async () => {
     try {
       const result = await withAuthSessionLock(async () => {
@@ -146,7 +189,7 @@ export function SharedNavbar() {
       authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
         ? 'Phiên đăng nhập đã được kết thúc.'
         : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
-      router.push('/login');
+      window.location.replace(result.serverRevoked ? '/login' : '/login?logout=local');
     } catch (error) {
       if (error instanceof AuthSessionLockUnavailable) {
         const result = await logoutAction();
@@ -154,7 +197,7 @@ export function SharedNavbar() {
         authToast(result.serverRevoked ? 'success' : 'warning', 'Đã đăng xuất', result.serverRevoked
           ? 'Phiên đăng nhập đã được kết thúc.'
           : 'Phiên đã được xóa trên thiết bị này. Máy chủ chưa xác nhận thu hồi phiên.');
-        router.push('/login');
+        window.location.replace(result.serverRevoked ? '/login' : '/login?logout=local');
         return;
       }
       authToast('error', 'Chưa thể đăng xuất an toàn', 'Đã xảy ra lỗi khi đăng xuất. Vui lòng thử lại.');
@@ -183,6 +226,71 @@ export function SharedNavbar() {
               {item.label}
             </Link>
           ))}
+
+          <div
+            ref={creatorMenuRef}
+            className="relative"
+            onMouseEnter={() => setCreatorMenuOpen(true)}
+            onMouseLeave={() => {
+              if (!creatorMenuRef.current?.contains(document.activeElement)) setCreatorMenuOpen(false);
+            }}
+            onFocusCapture={(event) => {
+              const previousTarget = event.relatedTarget;
+              if (!(previousTarget instanceof Node) || !event.currentTarget.contains(previousTarget)) {
+                setCreatorMenuOpen(true);
+              }
+            }}
+            onBlurCapture={(event) => {
+              const nextTarget = event.relatedTarget;
+              if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) setCreatorMenuOpen(false);
+            }}
+            onKeyDown={handleCreatorMenuKeyDown}
+          >
+            <button
+              ref={creatorMenuTriggerRef}
+              type="button"
+              aria-expanded={creatorMenuOpen}
+              aria-controls="creator-discovery-links"
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                isCreatorRouteActive(pathname) ? 'bg-primary/10 text-primary font-bold shadow-xs' : 'text-primary/90',
+              )}
+              onClick={() => setCreatorMenuOpen(true)}
+            >
+              <Clapperboard className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              <span>Creator</span>
+              <ChevronDown className={cn('size-3.5 transition-transform', creatorMenuOpen && 'rotate-180')} aria-hidden="true" />
+            </button>
+            {creatorMenuOpen ? (
+              <div className="absolute left-0 top-full z-50 w-56 pt-1">
+                <nav
+                  ref={creatorMenuLinksRef}
+                  id="creator-discovery-links"
+                  aria-label="Khám phá Creator"
+                  className="rounded-2xl border border-white/60 bg-white/95 p-2 shadow-glass backdrop-blur-xl"
+                >
+                  {creatorNavItems.map((item) => {
+                    const active = isActive(pathname, item.href);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        onClick={() => setCreatorMenuOpen(false)}
+                        aria-current={active ? 'page' : undefined}
+                        className={cn(
+                          'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                          active ? 'bg-primary/10 text-primary' : 'text-foreground/85 hover:bg-primary/5 hover:text-primary',
+                        )}
+                      >
+                        <item.icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
+                        {item.label}
+                      </Link>
+                    );
+                  })}
+                </nav>
+              </div>
+            ) : null}
+          </div>
 
           <Popover open={aiMenuOpen} onOpenChange={setAiMenuOpen}>
             <PopoverTrigger asChild>
@@ -344,6 +452,27 @@ export function SharedNavbar() {
                 {item.label}
               </Link>
             ))}
+            <div className="mt-1 border-t border-border/40 pt-2">
+              <p className="inline-flex items-center gap-2 px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                <Clapperboard className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                Creator
+              </p>
+              {creatorNavItems.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={closeMobileMenu}
+                  aria-current={isActive(pathname, item.href) ? 'page' : undefined}
+                  className={cn(
+                    'inline-flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-semibold text-foreground/85',
+                    isActive(pathname, item.href) && 'bg-primary/10 text-primary',
+                  )}
+                >
+                  <item.icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
+                  {item.label}
+                </Link>
+              ))}
+            </div>
             <div className="mt-1 border-t border-border/40 pt-2">
               <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Trợ lý AI</p>
               {aiNavItems.map((item) => (
