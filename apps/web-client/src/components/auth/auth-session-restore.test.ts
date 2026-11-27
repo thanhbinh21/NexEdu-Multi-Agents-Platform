@@ -1,7 +1,21 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { refreshAuthSessionIfCurrent, restoreSessionIfCurrent, withAuthSessionLock, withVerifiedAuthSession } from './auth-session-restore';
 import { logout, setUser } from '@/lib/redux/authSlice';
 import { makeStore } from '@/lib/redux/store';
+import CreatorLayout from '@/app/(creator)/creator/(workspace)/layout';
+
+const mockAuthState = vi.hoisted(() => ({ current: { auth: {} as unknown } }));
+
+vi.mock('@/lib/redux/hooks', () => ({
+  useAppSelector: (selector: (state: typeof mockAuthState.current) => unknown) => selector(mockAuthState.current),
+}));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/creator/studio',
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+}));
+vi.mock('@/hooks/use-hydrated', () => ({ useHydrated: () => true }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -48,6 +62,31 @@ beforeEach(() => vi.stubGlobal('navigator', { locks: createSerialWebLocks() }));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('auth session bootstrap restore races', () => {
+  it('does not keep the Creator Studio bootstrap spinner after logout has settled', () => {
+    const store = makeStore();
+    store.dispatch(setUser({ user: { ...learner('creator-account'), role: 'CREATOR' }, sessionRevision: 'creator-revision' }));
+    store.dispatch(logout());
+    mockAuthState.current = { auth: store.getState().auth };
+
+    const markup = renderToStaticMarkup(createElement(CreatorLayout, null, null));
+    mockAuthState.current = { auth: {} };
+
+    expect(markup).not.toContain('Đang tải Creator Studio...');
+  });
+
+  it('shows only a generic accessible spinner while Creator access is verified', () => {
+    const store = makeStore();
+    store.dispatch(setUser({ user: { ...learner('creator-account'), role: 'CREATOR' }, sessionRevision: 'creator-revision' }));
+    mockAuthState.current = { auth: store.getState().auth };
+
+    const markup = renderToStaticMarkup(createElement(CreatorLayout, null, null));
+    mockAuthState.current = { auth: {} };
+
+    expect(markup).toContain('role="status"');
+    expect(markup).toContain('aria-label="Đang tải"');
+    expect(markup).not.toMatch(/Creator|credential|Role|workspace/);
+  });
+
   it('keeps a login cookie write after an in-flight restore response', async () => {
     vi.stubGlobal('navigator', { locks: createSerialWebLocks() });
     const store = makeStore();

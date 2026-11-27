@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const callApiMock = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/server/api-client', () => ({ callApi: callApiMock }));
+const readRequestAccountIdMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/server/api-client', () => ({ callApi: callApiMock, readRequestAccountId: readRequestAccountIdMock }));
 
-import { updateLessonProgressAction } from './learning';
+import { registerFreeCreatorPathAction, updateLessonProgressAction } from './learning';
 
 describe('updateLessonProgressAction', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -25,5 +26,117 @@ describe('updateLessonProgressAction', () => {
       }),
       true,
     );
+  });
+});
+
+describe('registerFreeCreatorPathAction', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    callApiMock.mockReset();
+    readRequestAccountIdMock.mockReset();
+    readRequestAccountIdMock.mockResolvedValue('learner-1');
+  });
+
+  it('returns the authenticated manifest read back at the registration receipt revision', async () => {
+    const manifest = {
+      id: 'grant-1',
+      pathId: 'path-1',
+      pathRevision: 7,
+      pathFingerprint: 'fingerprint-1',
+      sourceOrderId: null,
+      manifest: { entries: [] },
+      learningMode: 'FREE',
+      contentOrder: ['content-1'],
+      completedContentIds: [],
+      unlockedContentIds: ['content-1'],
+      createdAt: '2026-11-27T00:00:00.000Z',
+    };
+    callApiMock
+      .mockResolvedValueOnce({ success: true, code: 201, message: 'Created', data: { pathRevision: 7 }, trace_id: 'register-trace' })
+      .mockResolvedValueOnce({ success: true, code: 200, message: 'OK', data: manifest, trace_id: 'manifest-trace' });
+
+    const result = await registerFreeCreatorPathAction('path-1', 'request-key-1');
+
+    expect(result).toEqual({ success: true, code: 200, message: 'OK', data: manifest, trace_id: 'manifest-trace' });
+    expect(callApiMock).toHaveBeenNthCalledWith(
+      1,
+      '/learning/api/creator-paths/path-1/register',
+      { method: 'POST', body: JSON.stringify({ requestKey: 'request-key-1' }) },
+      true,
+      undefined,
+      'learner-1',
+    );
+    expect(callApiMock).toHaveBeenNthCalledWith(
+      2,
+      '/learning/api/creator-paths/path-1/manifest?pathRevision=7',
+      { method: 'GET' },
+      true,
+      undefined,
+      'learner-1',
+    );
+  });
+
+  it('returns a registration failure without reading a manifest', async () => {
+    const failure = { success: false, code: 409, message: 'Registration failed', data: null, trace_id: 'register-trace' };
+    callApiMock.mockResolvedValueOnce(failure);
+
+    const result = await registerFreeCreatorPathAction('path-1', 'request-key-1');
+
+    expect(result).toEqual(failure);
+    expect(callApiMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns a readback failure without replaying registration', async () => {
+    const readbackFailure = { success: false, code: 503, message: 'Unavailable', data: null, trace_id: 'manifest-trace' };
+    callApiMock
+      .mockResolvedValueOnce({ success: true, code: 201, message: 'Created', data: { pathRevision: 7 }, trace_id: 'register-trace' })
+      .mockResolvedValueOnce(readbackFailure);
+
+    const result = await registerFreeCreatorPathAction('path-1', 'request-key-1');
+
+    expect(result).toEqual(readbackFailure);
+    expect(callApiMock).toHaveBeenCalledTimes(2);
+    expect(callApiMock.mock.calls[0][1]?.method).toBe('POST');
+    expect(callApiMock.mock.calls[1][1]?.method).toBe('GET');
+  });
+
+  it('fails closed when the receipt revision is malformed', async () => {
+    callApiMock.mockResolvedValueOnce({ success: true, code: 201, message: 'Created', data: { pathRevision: -1 }, trace_id: 'register-trace' });
+
+    const result = await registerFreeCreatorPathAction('path-1', 'request-key-1');
+
+    expect(result.success).toBe(false);
+    expect(result.data).toBeNull();
+    expect(callApiMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed when the readback does not match the requested path revision', async () => {
+    callApiMock
+      .mockResolvedValueOnce({ success: true, code: 201, message: 'Created', data: { pathRevision: 7 }, trace_id: 'register-trace' })
+      .mockResolvedValueOnce({
+        success: true,
+        code: 200,
+        message: 'OK',
+        data: { id: 'grant-1', pathId: 'path-1', pathRevision: 6 },
+        trace_id: 'manifest-trace',
+      });
+
+    const result = await registerFreeCreatorPathAction('path-1', 'request-key-1');
+
+    expect(result.success).toBe(false);
+    expect(result.data).toBeNull();
+    expect(callApiMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails closed when a successful readback has no manifest data', async () => {
+    callApiMock
+      .mockResolvedValueOnce({ success: true, code: 201, message: 'Created', data: { pathRevision: 7 }, trace_id: 'register-trace' })
+      .mockResolvedValueOnce({ success: true, code: 200, message: 'OK', data: null, trace_id: 'manifest-trace' });
+
+    const result = await registerFreeCreatorPathAction('path-1', 'request-key-1');
+
+    expect(result.success).toBe(false);
+    expect(result.data).toBeNull();
+    expect(callApiMock).toHaveBeenCalledTimes(2);
   });
 });

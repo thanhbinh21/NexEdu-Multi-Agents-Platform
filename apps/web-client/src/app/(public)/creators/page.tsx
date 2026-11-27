@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
 import { InstructorFilters } from '@/components/creator-directory/instructor-filters';
-import { ErrorState } from '@/components/ui/empty-state';
+import { CreatorDirectoryError } from '@/components/creator-directory/creator-directory-error';
 import { withNestedReturnIntent, normalizeReturnIntent } from '@/lib/return-intent';
 
 export default async function InstructorsPage({
@@ -27,8 +27,13 @@ export default async function InstructorsPage({
       <PublicPageHeader
         centered
         eyebrow="Creator"
-        title={<><span className="text-primary">Chuyên gia</span> đồng hành cùng bạn</>}
-        description="Khám phá hồ sơ Creator và các lĩnh vực chuyên môn được chia sẻ trên NexEdu."
+        title={<><span className="text-primary">Danh sách</span> Creator</>}
+        description="Khám phá hồ sơ và lĩnh vực chuyên môn của các Creator trên NexEdu."
+        actions={
+          <Button asChild variant="outline" className="rounded-xl font-semibold">
+            <Link href="/creator-paths">Khám phá nội dung Creator</Link>
+          </Button>
+        }
       />
 
       {/* Bộ lọc tìm kiếm và sắp xếp */}
@@ -42,11 +47,7 @@ export default async function InstructorsPage({
 
       {/* Lỗi gọi API kết nối hệ thống */}
       {!result.success ? (
-        <ErrorState
-          title="Không thể tải danh sách Creator"
-          description={result.message || 'Đã xảy ra sự cố kết nối tới máy chủ. Vui lòng tải lại hoặc thử lại sau.'}
-          retryLabel="Tải lại trang"
-        />
+        <CreatorDirectoryError />
       ) : null}
 
       {/* Không có dữ liệu Creator */}

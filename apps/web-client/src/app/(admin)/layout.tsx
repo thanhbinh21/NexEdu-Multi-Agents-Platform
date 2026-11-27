@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ComponentType } from 'react';
-import Image from 'next/image';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -26,11 +25,13 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { FocusTrap } from 'focus-trap-react';
 
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
+import { SharedNavbar } from '@/components/shared/shared-navbar';
 import { withReturnIntent } from '@/lib/return-intent';
 
 interface NavLink {
@@ -167,32 +168,31 @@ function isLinkActive(pathname: string, link: NavLink) {
 function AdminNav({ pathname, onNavigate }: { pathname: string; onNavigate: () => void }) {
   return (
     <nav
-      className="flex-1 space-y-5 overflow-y-auto pr-1 [scrollbar-width:thin] [scrollbar-color:hsl(var(--muted-foreground)/0.35)_transparent]"
+      className="flex-1 space-y-1 overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin] [scrollbar-color:hsl(var(--muted-foreground)/0.25)_transparent]"
       aria-label="Điều hướng quản trị"
     >
       {navGroups.map((group) => (
-        <section key={group.label} className="space-y-1.5">
-          <p className="px-3 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">{group.label}</p>
+        <section key={group.label} className="space-y-1 pt-3 first:pt-0">
+          <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/75">{group.label}</p>
           {group.links.map((link) => {
             const active = isLinkActive(pathname, link);
             return (
-              <Link key={link.href} href={link.href} onClick={onNavigate}>
-                <div
-                  className={`group flex gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors ${
+              <Link
+                key={link.href}
+                href={link.href}
+                onClick={onNavigate}
+                title={link.description}
+                aria-current={active ? 'page' : undefined}
+                className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
                     active
-                      ? 'bg-primary/10 text-primary ring-1 ring-primary/15'
-                      : 'text-muted-foreground hover:bg-primary/10 hover:text-primary'
+                      ? 'border-primary/25 bg-primary/12 text-primary shadow-xs'
+                      : 'border-transparent text-muted-foreground hover:border-white/50 hover:bg-white/50 hover:text-foreground'
                   }`}
-                  aria-current={active ? 'page' : undefined}
-                >
-                  <link.icon className="mt-0.5 size-5 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold">{link.label}</p>
-                    <p className={`line-clamp-1 text-xs ${active ? 'text-primary/75' : 'text-muted-foreground'}`}>
-                      {link.description}
-                    </p>
-                  </div>
-                </div>
+              >
+                <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-primary/15 text-primary' : 'bg-black/5 text-muted-foreground'}`}>
+                  <link.icon className="size-4" aria-hidden="true" />
+                </span>
+                <span className="truncate">{link.label}</span>
               </Link>
             );
           })}
@@ -208,6 +208,29 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
   const mounted = useHydrated();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(false);
+  const navigationRef = useRef<HTMLElement>(null);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 768px)');
+    const update = () => {
+      setIsDesktop(media.matches);
+      if (media.matches) setMobileOpen(false);
+    };
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileOpen || isDesktop) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isDesktop, mobileOpen]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -227,54 +250,68 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   return (
     <AppShell
       variant="workspace"
+      topHeader={<SharedNavbar />}
+      mainClassName="pt-14! md:pt-6!"
       sidebar={
         <>
-          <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
-            <Link href="/" className="flex items-center gap-2">
-              <Image src="/nexedu-logo.svg" alt="NEXEDU Logo" width={28} height={28} />
-              <span className="text-sm font-bold">NEXEDU Admin</span>
-            </Link>
-            <Button variant="ghost" size="icon" aria-label="Mở menu quản trị" aria-expanded={mobileOpen} aria-controls="admin-navigation" onClick={() => setMobileOpen((prev) => !prev)}>
-              {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+          <div className="fixed left-4 top-[72px] z-30 md:hidden">
+            <Button ref={mobileMenuButtonRef} variant="outline" size="sm" className="gap-2 rounded-xl border-white/80 bg-white/85 font-semibold shadow-sm backdrop-blur-md" aria-label="Mở menu quản trị" aria-expanded={mobileOpen} aria-controls="admin-navigation" onClick={() => setMobileOpen(true)}>
+              <Menu className="size-4" aria-hidden="true" />
+              Menu quản trị
             </Button>
           </div>
 
-          {mobileOpen && <div className="fixed inset-0 z-30 bg-black/30 md:hidden" role="button" tabIndex={0} aria-label="Đóng menu quản trị" onClick={() => setMobileOpen(false)} onKeyDown={(event) => { if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') setMobileOpen(false); }} />}
+          {mobileOpen && !isDesktop && <button type="button" data-admin-sidebar-backdrop className="fixed inset-0 z-40 bg-slate-900/30 backdrop-blur-xs md:hidden" onClick={() => setMobileOpen(false)} aria-label="Đóng menu quản trị" tabIndex={-1} />}
 
+          <FocusTrap
+            active={mobileOpen && !isDesktop}
+            focusTrapOptions={{
+              initialFocus: '#admin-navigation-close',
+              fallbackFocus: () => navigationRef.current ?? document.body,
+              escapeDeactivates: false,
+              clickOutsideDeactivates: false,
+              allowOutsideClick: (event) => event.target instanceof Element && event.target.closest('[data-admin-sidebar-backdrop]') !== null,
+              returnFocusOnDeactivate: true,
+              setReturnFocus: () => (window.matchMedia('(min-width: 768px)').matches ? navigationRef.current : mobileMenuButtonRef.current) ?? false,
+            }}
+          >
           <aside
             id="admin-navigation"
-            aria-label="Điều hướng quản trị"
-            className={`glass-panel glass-shell-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:w-72 md:translate-x-0 ${
-              mobileOpen ? 'translate-x-0' : '-translate-x-full'
+            ref={navigationRef}
+            tabIndex={-1}
+            role={mobileOpen && !isDesktop ? 'dialog' : undefined}
+            aria-modal={mobileOpen && !isDesktop ? true : undefined}
+            aria-labelledby={mobileOpen && !isDesktop ? 'admin-navigation-title' : undefined}
+            aria-label={!mobileOpen || isDesktop ? 'Điều hướng quản trị' : undefined}
+            aria-hidden={!mobileOpen && !isDesktop}
+            inert={!mobileOpen && !isDesktop}
+            className={`glass-panel glass-shell-panel fixed left-0 top-0 z-50 h-dvh w-64 shrink-0 border-r border-white/60 transition-transform duration-200 md:sticky md:top-16 md:z-20 md:h-[calc(100dvh-4rem)] md:translate-x-0 ${
+              mobileOpen && !isDesktop ? 'visible translate-x-0' : 'invisible -translate-x-full md:visible'
             }`}
           >
-            <div className="flex h-full flex-col p-5 pt-20 md:pt-5">
-              <Link href="/" className="mb-6 flex items-center gap-2" onClick={() => setMobileOpen(false)}>
-                <Image src="/nexedu-logo.svg" alt="NEXEDU Logo" width={32} height={32} />
-                <div className="min-w-0">
-                  <p className="truncate text-base font-bold">NEXEDU Admin</p>
-                  <p className="text-xs text-muted-foreground">Bảng vận hành LMS</p>
+            <div className="flex h-full flex-col p-4">
+              <div className="mb-4 flex items-center justify-between gap-2 border-b border-white/40 pb-3">
+                <div>
+                  <h2 id="admin-navigation-title" className="text-sm font-bold text-foreground">NEXEDU Admin</h2>
+                  <p className="text-[11px] text-muted-foreground">Bảng vận hành LMS</p>
                 </div>
-              </Link>
+                <Button id="admin-navigation-close" type="button" variant="ghost" size="icon" className="-mr-1 md:hidden" onClick={() => setMobileOpen(false)} aria-label="Đóng menu quản trị"><X className="size-4" /></Button>
+              </div>
 
               <AdminNav pathname={pathname} onNavigate={() => setMobileOpen(false)} />
 
-              <div className="mt-4 space-y-4 border-t border-border pt-4">
-                <Button variant="outline" className="w-full justify-start gap-2 font-bold" onClick={() => router.push('/dashboard')}>
+              <div className="mt-3 flex flex-col gap-3 border-t border-white/40 pt-3">
+                <Button variant="outline" className="w-full justify-start gap-2 rounded-xl font-semibold" onClick={() => { setMobileOpen(false); router.push('/dashboard'); }}>
                   <ArrowLeft className="size-4" /> Thoát Admin
                 </Button>
-                <div className="flex items-center gap-3 rounded-xl bg-white/40 p-3">
-                  <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/20 font-bold text-primary">
-                    {user.name?.charAt(0) || 'A'}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold">{user.name}</p>
-                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{user.role}</p>
-                  </div>
-                </div>
+                <Link href="/profile" onClick={() => setMobileOpen(false)} aria-label={`Hồ sơ & cài đặt ${user.name ?? ''}`} className={`flex min-w-0 items-center gap-2.5 rounded-xl border p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${pathname === '/profile' || pathname.startsWith('/profile/') ? 'border-primary/30 bg-primary/10 text-primary shadow-xs' : 'border-white/50 bg-white/45 hover:bg-white/75'}`}>
+                  <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/20 text-xs font-bold text-primary">{user.name?.charAt(0) || 'A'}</div>
+                  <div className="min-w-0 overflow-hidden"><p className="truncate text-xs font-bold text-foreground">{user.name}</p><p className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Quản trị viên · Cài đặt</p></div>
+                </Link>
               </div>
             </div>
           </aside>
+          </FocusTrap>
         </>
       }
     >
