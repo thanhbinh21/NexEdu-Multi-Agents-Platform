@@ -105,7 +105,7 @@ describe('18-A2: ObservationController Authorization & Validation (M17-03)', () 
     // Verify server-derived bucket is used in dedupeKey, NOT the client bucketIndex
     const upsertCall = prisma.learningJourneyEvent.upsert.mock.calls[0][0];
     expect(upsertCall.where.dedupeKey).not.toContain('9999999');
-    expect(upsertCall.where.dedupeKey).toMatch(/^effort:student-1:plan-active-1:EFFORT_HEARTBEAT:\d+$/);
+    expect(upsertCall.where.dedupeKey).toMatch(/^effort:student-1:none:EFFORT_HEARTBEAT:\d+$/);
     expect(upsertCall.update).toEqual({}); // Duplicate does not mutate historic record
     expect(upsertCall.create.metadata.clientReportedVisibility).toBe(true);
     expect(upsertCall.create.metadata.clientReportedInteraction).toBe(true);
@@ -211,35 +211,14 @@ describe('18-A2: ObservationController Authorization & Validation (M17-03)', () 
     expect(prisma.learningJourneyEvent.upsert).not.toHaveBeenCalled();
   });
 
-  it('rejects learner heartbeat with forged goalPlanId belonging to another user', async () => {
-    const res = response();
-    await controller.recordHeartbeat(
-      request({
-        targetType: 'UNIT',
-        targetId: 'unit-1',
-        goalPlanId: 'plan-foreign',
-        visible: true,
-        interacted: true,
-        activeSeconds: 30,
-      }),
-      res,
-    );
-
-    expect(res.statusCode).toBe(403);
-    expect(res.body.message).toMatch(/does not belong to actor/i);
-    expect(prisma.learningJourneyEvent.upsert).not.toHaveBeenCalled();
-  });
-
-  it('records content exposure with goalScope in dedupeKey to avoid cross-goal swallowing', async () => {
+  it('records content exposure with server-derived hour bucket', async () => {
     const res = response();
     await controller.recordExposure(
       request(
         {
           targetType: 'UNIT',
           targetId: 'unit-retry-01',
-          goalPlanId: 'gp-goal-123',
           unitKey: 'RETRY_MENTAL_MODEL',
-          packVersionId: 'pack-v4',
           renderedAt: '2026-09-09T10:00:00.000Z',
         },
         'STUDENT',
@@ -251,6 +230,6 @@ describe('18-A2: ObservationController Authorization & Validation (M17-03)', () 
     expect(res.statusCode).toBe(200);
     expect(res.body.data.recorded).toBe(true);
     const upsertCall = prisma.learningJourneyEvent.upsert.mock.calls[0][0];
-    expect(upsertCall.where.dedupeKey).toContain('gp-goal-123');
+    expect(upsertCall.where.dedupeKey).toMatch(/^exposure:student-1:none:UNIT:unit-retry-01:\d+$/);
   });
 });

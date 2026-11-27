@@ -13,7 +13,6 @@ export type LearningJourneyEventType = typeof LEARNING_JOURNEY_EVENT_TYPES[numbe
 
 export type LearningJourneyEventInput = {
   userId: string;
-  goalPlanId?: string | null;
   eventType: LearningJourneyEventType;
   entityType?: string | null;
   entityId?: string | null;
@@ -28,7 +27,6 @@ export async function recordLearningJourneyEvent(client: any, input: LearningJou
     update: {},
     create: {
       userId: input.userId,
-      goalPlanId: input.goalPlanId ?? null,
       eventType: input.eventType,
       entityType: input.entityType ?? null,
       entityId: input.entityId ?? null,

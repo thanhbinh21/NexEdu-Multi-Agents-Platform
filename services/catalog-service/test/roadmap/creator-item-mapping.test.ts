@@ -109,7 +109,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         findUnique: vi.fn(),
         findFirst: vi.fn(),
       },
-      knowledgeResourceMapping: {
+      creatorItemResourceProposal: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
@@ -212,8 +212,8 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
           },
         ],
       });
-      prisma.knowledgeResourceMapping.findFirst.mockResolvedValue(null);
-      prisma.knowledgeResourceMapping.create.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findFirst.mockResolvedValue(null);
+      prisma.creatorItemResourceProposal.create.mockResolvedValue({
         id: 'map-new-1',
         courseId: 'course-1',
         courseVersionId: '11111111-1111-4111-8111-111111111111',
@@ -222,7 +222,6 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         sourceKey: 'sample-source-key',
         lessonVersionId: '33333333-3333-4333-8333-333333333333',
         targetItemId: 'item-react-hooks',
-        targetKind: 'ITEM',
         coverage: 'CONTEXT',
         context: 'Supplemental detailed video explaining useState mechanics and common traps.',
         outcomeIds: ['outcome-use-state'],
@@ -261,7 +260,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
       expect(state.body.data.targetItemId).toBe('item-react-hooks');
       expect(state.body.data.status).toBe('PROPOSED');
       expect(state.body.data.catalogRevision).toBe(5);
-      expect(prisma.knowledgeResourceMapping.create).toHaveBeenCalled();
+      expect(prisma.creatorItemResourceProposal.create).toHaveBeenCalled();
     });
 
     it('rechecks source rights under the Course lock before creating a sibling proposal', async () => {
@@ -277,7 +276,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         }],
       });
       // Preflight sees no sibling. A concurrent proposal commits one while this command waits for the Course lock.
-      prisma.knowledgeResourceMapping.findFirst
+      prisma.creatorItemResourceProposal.findFirst
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce({ rightsBasis: 'Different source rights granted to NexEdu' });
@@ -295,8 +294,8 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         rightsBasis: 'Original author rights granted to NexEdu',
       })).rejects.toMatchObject({ code: 'RIGHTS_BASIS_CONFLICT', statusCode: 409 });
 
-      expect(prisma.knowledgeResourceMapping.findFirst).toHaveBeenCalledTimes(3);
-      expect(prisma.knowledgeResourceMapping.create).not.toHaveBeenCalled();
+      expect(prisma.creatorItemResourceProposal.findFirst).toHaveBeenCalledTimes(3);
+      expect(prisma.creatorItemResourceProposal.create).not.toHaveBeenCalled();
     });
 
     it('rejects with 409 MAPPING_EXISTS if exact (targetItemId, sourceKey) exists', async () => {
@@ -322,7 +321,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
           },
         ],
       });
-      prisma.knowledgeResourceMapping.findFirst.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findFirst.mockResolvedValue({
         id: 'existing-map-1',
       });
 
@@ -350,7 +349,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
 
       expect(state.status).toBe(409);
       expect(state.body.message).toContain('MAPPING_EXISTS');
-      expect(prisma.knowledgeResourceMapping.create).not.toHaveBeenCalled();
+      expect(prisma.creatorItemResourceProposal.create).not.toHaveBeenCalled();
     });
 
     it('rejects with 400 if outcomeId does not belong to targetItem', async () => {
@@ -405,7 +404,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
 
   describe('Update Item Mapping (PUT /api/creator/roadmap/mappings/:id)', () => {
     it('allows proposal creator to update context and accumulates editorIds', async () => {
-      prisma.knowledgeResourceMapping.findUnique.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findUnique.mockResolvedValue({
         id: 'map-1',
         courseId: 'course-1',
         courseVersionId: '11111111-1111-4111-8111-111111111111',
@@ -414,7 +413,6 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         sourceKey: 'sample-key',
         lessonVersionId: '33333333-3333-4333-8333-333333333333',
         targetItemId: 'item-react-hooks',
-        targetKind: 'ITEM',
         coverage: 'CONTEXT',
         context: 'Initial context explanation',
         outcomeIds: ['outcome-use-state'],
@@ -423,7 +421,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         revision: 1,
         status: 'PROPOSED',
       });
-      prisma.knowledgeResourceMapping.update.mockResolvedValue({
+      prisma.creatorItemResourceProposal.update.mockResolvedValue({
         id: 'map-1',
         courseId: 'course-1',
         courseVersionId: '11111111-1111-4111-8111-111111111111',
@@ -432,7 +430,6 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         sourceKey: 'sample-key',
         lessonVersionId: '33333333-3333-4333-8333-333333333333',
         targetItemId: 'item-react-hooks',
-        targetKind: 'ITEM',
         coverage: 'CONTEXT',
         context: 'Updated expanded context explanation for useState.',
         outcomeIds: ['outcome-use-state', 'outcome-use-effect'],
@@ -462,13 +459,12 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
 
       expect(state.status).toBe(200);
       expect(state.body.data.revision).toBe(2);
-      expect(prisma.knowledgeResourceMapping.update).toHaveBeenCalled();
+      expect(prisma.creatorItemResourceProposal.update).toHaveBeenCalled();
     });
 
     it('rejects a non-owner attempting to update a proposal with 403 FORBIDDEN', async () => {
-      prisma.knowledgeResourceMapping.findUnique.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findUnique.mockResolvedValue({
         id: 'map-owned',
-        targetKind: 'ITEM',
         creatorId: 'original-creator',
         status: 'PROPOSED',
         revision: 1,
@@ -484,13 +480,12 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
       })).rejects.toMatchObject({ code: 'FORBIDDEN', statusCode: 403 });
 
       expect(prisma.creatorWorkflowCommand.findUnique).not.toHaveBeenCalled();
-      expect(prisma.knowledgeResourceMapping.update).not.toHaveBeenCalled();
+      expect(prisma.creatorItemResourceProposal.update).not.toHaveBeenCalled();
     });
 
     it('rejects with 409 REVISION_CONFLICT if expectedRevision is stale', async () => {
-      prisma.knowledgeResourceMapping.findUnique.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findUnique.mockResolvedValue({
         id: 'map-1',
-        targetKind: 'ITEM',
         creatorId: 'creator-1',
         status: 'PROPOSED',
         revision: 3,
@@ -519,9 +514,8 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
     });
 
     it('rejects with 409 REVISION_CONFLICT if expectedCatalogRevision is stale', async () => {
-      prisma.knowledgeResourceMapping.findUnique.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findUnique.mockResolvedValue({
         id: 'map-1',
-        targetKind: 'ITEM',
         creatorId: 'creator-1',
         status: 'PROPOSED',
         revision: 1,
@@ -559,7 +553,6 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         sourceKey: 'source-key-hooks',
         lessonVersionId: '33333333-3333-4333-8333-333333333333',
         targetItemId: 'item-react-hooks',
-        targetKind: 'ITEM',
         context: 'Current approved context',
         outcomeIds: ['outcome-use-state'],
         rightsBasis: 'Original author rights granted to NexEdu',
@@ -567,7 +560,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         revision: 2,
         status: 'APPROVED',
       };
-      prisma.knowledgeResourceMapping.findUnique
+      prisma.creatorItemResourceProposal.findUnique
         .mockResolvedValueOnce({ ...proposal, revision: 1, status: 'PROPOSED' })
         .mockResolvedValueOnce(proposal);
 
@@ -580,7 +573,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         rightsBasis: 'Original author rights granted to NexEdu',
       })).rejects.toMatchObject({ code: 'INVALID_STATE', statusCode: 409 });
 
-      expect(prisma.knowledgeResourceMapping.update).not.toHaveBeenCalled();
+      expect(prisma.creatorItemResourceProposal.update).not.toHaveBeenCalled();
     });
   });
 
@@ -592,11 +585,10 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         courseVersionId: '11111111-1111-4111-8111-111111111111',
         creatorId: 'creator-1',
         targetItemId: 'item-react-hooks',
-        targetKind: 'ITEM',
         sourceKind: 'LESSON',
         sourceKey: 'source-key-1',
       };
-      prisma.knowledgeResourceMapping.findUnique
+      prisma.creatorItemResourceProposal.findUnique
         .mockResolvedValueOnce({ ...proposal, status: 'PROPOSED', revision: 1 })
         .mockResolvedValueOnce({ ...proposal, status: 'WITHDRAWN', revision: 2 });
 
@@ -607,24 +599,23 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         reason: 'No longer aligned with the Item outcomes',
       })).rejects.toMatchObject({ code: 'INVALID_STATE', statusCode: 409 });
 
-      expect(prisma.knowledgeResourceMapping.update).not.toHaveBeenCalled();
+      expect(prisma.creatorItemResourceProposal.update).not.toHaveBeenCalled();
     });
 
     it('allows creator to withdraw PROPOSED mapping', async () => {
-      prisma.knowledgeResourceMapping.findUnique.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findUnique.mockResolvedValue({
         id: 'map-1',
         courseId: 'course-1',
         courseVersionId: '11111111-1111-4111-8111-111111111111',
         lessonVersionId: '33333333-3333-4333-8333-333333333333',
         creatorId: 'creator-1',
         targetItemId: 'item-react-hooks',
-        targetKind: 'ITEM',
         sourceKind: 'LESSON',
         sourceKey: 'source-key-1',
         status: 'PROPOSED',
         revision: 1,
       });
-      prisma.knowledgeResourceMapping.update.mockResolvedValue({
+      prisma.creatorItemResourceProposal.update.mockResolvedValue({
         id: 'map-1',
         status: 'WITHDRAWN',
         revision: 2,
@@ -648,7 +639,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
 
       expect(state.status).toBe(200);
       expect(state.body.data.result.status).toBe('WITHDRAWN');
-      expect(prisma.knowledgeResourceMapping.update).toHaveBeenCalledWith(
+      expect(prisma.creatorItemResourceProposal.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'map-1' },
           data: expect.objectContaining({ status: 'WITHDRAWN' }),
@@ -657,20 +648,19 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
     });
 
     it('unmaterializes mapping from catalog if withdrawing an APPROVED mapping', async () => {
-      prisma.knowledgeResourceMapping.findUnique.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findUnique.mockResolvedValue({
         id: 'map-approved-1',
         courseId: 'course-1',
         courseVersionId: '11111111-1111-4111-8111-111111111111',
         lessonVersionId: '33333333-3333-4333-8333-333333333333',
         creatorId: 'creator-1',
         targetItemId: 'item-react-hooks',
-        targetKind: 'ITEM',
         sourceKind: 'LESSON',
         sourceKey: 'source-key-1',
         status: 'APPROVED',
         revision: 2,
       });
-      prisma.knowledgeResourceMapping.update.mockResolvedValue({
+      prisma.creatorItemResourceProposal.update.mockResolvedValue({
         id: 'map-approved-1',
         status: 'WITHDRAWN',
         revision: 3,
@@ -736,13 +726,12 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
 
   describe('Admin Review Item Mapping (POST /api/admin/roadmap-mappings/:id/review)', () => {
     it('blocks self-review with 403 FORBIDDEN_SELF_REVIEW if admin is creator or editor', async () => {
-      prisma.knowledgeResourceMapping.findUnique.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findUnique.mockResolvedValue({
         id: 'map-1',
         courseId: 'course-1',
         creatorId: 'admin-author',
         editorIds: ['admin-author', 'collaborator-1'],
         targetItemId: 'item-react-hooks',
-        targetKind: 'ITEM',
         status: 'PROPOSED',
         revision: 1,
       });
@@ -765,11 +754,11 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
 
       expect(state.status).toBe(403);
       expect(state.body.message).toContain('FORBIDDEN_SELF_REVIEW');
-      expect(prisma.knowledgeResourceMapping.update).not.toHaveBeenCalled();
+      expect(prisma.creatorItemResourceProposal.update).not.toHaveBeenCalled();
     });
 
     it('allows independent admin to APPROVE and materializes into canonical draft dataset', async () => {
-      prisma.knowledgeResourceMapping.findUnique.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findUnique.mockResolvedValue({
         id: 'map-1',
         courseId: 'course-1',
         courseVersionId: '11111111-1111-4111-8111-111111111111',
@@ -779,7 +768,6 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         sourceKey: 'source-key-hooks',
         lessonVersionId: '33333333-3333-4333-8333-333333333333',
         targetItemId: 'item-react-hooks',
-        targetKind: 'ITEM',
         coverage: 'CONTEXT',
         context: 'Supplemental detailed video explaining useState mechanics.',
         outcomeIds: ['outcome-use-state'],
@@ -820,7 +808,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         ],
       });
 
-      prisma.knowledgeResourceMapping.update.mockResolvedValue({
+      prisma.creatorItemResourceProposal.update.mockResolvedValue({
         id: 'map-1',
         status: 'APPROVED',
         revision: 2,
@@ -854,7 +842,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
         language: 'fr',
         level: 'ADVANCED',
       });
-      expect(prisma.knowledgeResourceMapping.update).toHaveBeenCalledWith(
+      expect(prisma.creatorItemResourceProposal.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'map-1' },
           data: expect.objectContaining({
@@ -866,13 +854,12 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
     });
 
     it('requires reason for REQUEST_CHANGES decision', async () => {
-      prisma.knowledgeResourceMapping.findUnique.mockResolvedValue({
+      prisma.creatorItemResourceProposal.findUnique.mockResolvedValue({
         id: 'map-1',
         courseId: 'course-1',
         creatorId: 'creator-1',
         editorIds: ['creator-1'],
         targetItemId: 'item-react-hooks',
-        targetKind: 'ITEM',
         status: 'PROPOSED',
         revision: 1,
       });
@@ -896,7 +883,7 @@ describe('Canonical Item Mapping Proposal & Catalog Materialization (WP04)', () 
 
       expect(state.status).toBe(400);
       expect(state.body.message).toContain('INVALID_REASON');
-      expect(prisma.knowledgeResourceMapping.update).not.toHaveBeenCalled();
+      expect(prisma.creatorItemResourceProposal.update).not.toHaveBeenCalled();
     });
   });
 });

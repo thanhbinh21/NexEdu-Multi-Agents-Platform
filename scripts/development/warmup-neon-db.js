@@ -41,7 +41,8 @@ function parseEnvFile(filePath) {
 }
 
 function hasPrismaSchema(serviceDir) {
-  return fs.existsSync(path.join(serviceDir, "prisma", "schema.prisma"));
+  return fs.existsSync(path.join(serviceDir, "package.json"))
+    && fs.existsSync(path.join(serviceDir, "prisma", "schema.prisma"));
 }
 
 function getServiceDirs() {

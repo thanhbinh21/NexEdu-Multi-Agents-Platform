@@ -35,8 +35,8 @@ jobs:
           pnpm --filter @lms/catalog-service exec prisma validate
           pnpm --filter @lms/learning-service exec prisma validate
           pnpm --filter @lms/payment-service exec prisma validate
-          pnpm --filter @lms/media-service exec prisma validate
-          pnpm --filter @lms/notification-service exec prisma validate
+          pnpm --filter @lms/platform-service exec prisma validate
+          pnpm --filter @lms/payment-service exec prisma validate
           pnpm --filter @lms/ai-service exec prisma validate
 
       - name: Typecheck backend owners
@@ -45,8 +45,7 @@ jobs:
           pnpm exec tsc -p services/catalog-service/tsconfig.json --noEmit
           pnpm exec tsc -p services/learning-service/tsconfig.json --noEmit
           pnpm exec tsc -p services/payment-service/tsconfig.json --noEmit
-          pnpm exec tsc -p services/media-service/tsconfig.json --noEmit
-          pnpm exec tsc -p services/notification-service/tsconfig.json --noEmit
+          pnpm exec tsc -p services/platform-service/tsconfig.json --noEmit
           pnpm exec tsc -p services/ai-service/tsconfig.json --noEmit
 
       - name: Lint backend service source

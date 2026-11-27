@@ -173,7 +173,7 @@ export async function getAdminSupportTicketsAction(params?: {
 
 export async function updateAdminSupportTicketAction(
   ticketId: string,
-  payload: { status?: SupportTicketStatus; priority?: SupportTicketPriority; expectedCaseVersion?: number; reason?: string; refreshContributionContext?: true },
+  payload: { status?: SupportTicketStatus; priority?: SupportTicketPriority; expectedCaseVersion?: number; reason?: string },
   expectedUserId?: string,
 ): Promise<ApiResponse<SupportTicketDto>> {
   const result = safeSupportResponse(await callApi<SupportTicketDto>(

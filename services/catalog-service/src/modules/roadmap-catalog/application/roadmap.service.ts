@@ -14,9 +14,11 @@ import {
   type RoadmapSource,
   type RoadmapResource,
   type RoadmapItemResourceMapping,
+  type RoadmapPremiumResourceSelector,
 } from '@lms/types';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
-import { KnowledgeResourceMappingService } from '../../editorial-mapping/knowledge-compat/resource-mapping.service.js';
+import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
+import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
 export class RoadmapError extends Error { constructor(readonly code:string, readonly statusCode:number, message:string){super(message);} }
 export function roadmapDraftHash(dataset:RoadmapDataset):string {
   const canonical=(v:unknown):string=>Array.isArray(v)?`[${v.map(canonical).join(',')}]`:v&&typeof v==='object'?`{${Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>`${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`:JSON.stringify(v);
@@ -34,7 +36,7 @@ export class RoadmapService {
   private publishedDatasetCache:{fingerprint:string;dataset:RoadmapDataset}|null=null;
   private publishedPublicCache:{fingerprint:string;dataset:RoadmapDataset}|null=null;
   private readonly publishedDatasetLoads=new Map<string,Promise<RoadmapDataset>>();
-  constructor(private readonly prisma:PrismaService, private readonly resourceMappings:KnowledgeResourceMappingService){}
+  constructor(private readonly prisma:PrismaService){}
   private async state(tx:any){
     return tx.roadmapCatalogState.upsert({
       where:{id:'canonical'},
@@ -215,7 +217,20 @@ export class RoadmapService {
     try{return await this.prisma.$transaction(async tx=>{const state=await this.state(tx);if(state.revision!==expectedRevision)throw new RoadmapError('REVISION_CONFLICT',409,'Bản nháp đã thay đổi; giữ bản sửa và tải lại để đối chiếu');return operation(tx,state);},{isolationLevel:'Serializable',maxWait:10000,timeout:30000});}
     catch(error){if(error&&typeof error==='object'&&'code' in error&&['P2034','P2002'].includes(String(error.code)))throw new RoadmapError('REVISION_CONFLICT',409,'Bản nháp vừa thay đổi; tải lại để đối chiếu');throw error;}
   }
-  private async validatePremium(data:RoadmapDataset){for(const resource of data.resources)if(resource.access==='PREMIUM'){const option=await this.resourceMappings.resolvePublishedResource(resource.premiumSelector,resource.creatorId);if(!option)throw new RoadmapError('INVALID_PREMIUM_RESOURCE',400,`Unavailable Course resource: ${resource.id}`);}}
+  private async resolvePublishedResource(selector:RoadmapPremiumResourceSelector,creatorId:string):Promise<{courseSlug:string}|null>{
+    const version=await this.prisma.courseVersion.findUnique({where:{id:selector.courseVersionId},select:{id:true,status:true,creatorContent:true,sections:{select:{id:true,lessons:{select:{id:true}}}},course:{select:{slug:true,instructorId:true,status:true,discoveryStatus:true,servingStatus:true}}}});
+    if(!version)throw new RoadmapError('COURSE_VERSION_NOT_FOUND',404,'CourseVersion not found');
+    if(version.course.instructorId!==creatorId||version.status!=='PUBLISHED'||version.course.status!=='PUBLISHED'||version.course.discoveryStatus!=='VISIBLE'||version.course.servingStatus!=='AVAILABLE')return null;
+    let selectorExists=false;
+    if(selector.kind==='SECTION')selectorExists=version.sections.some(section=>section.id===selector.sectionVersionId);
+    else if(selector.kind==='LESSON')selectorExists=version.sections.some(section=>section.lessons.some(lesson=>lesson.id===selector.lessonVersionId));
+    else {const content=CreatorContentSnapshotSchema.safeParse(version.creatorContent);selectorExists=content.success&&content.data.resources.some(resource=>resource.key===selector.resourceKey);}
+    if(!selectorExists)throw new RoadmapError('SOURCE_NOT_FOUND',404,'Source does not belong to the pinned CourseVersion');
+    const eligibility=await checkCreatorMutationEligibility(creatorId,'CREATOR');
+    if(!eligibility.allowed){if(eligibility.statusCode===503)throw new RoadmapError('CREATOR_ELIGIBILITY_UNAVAILABLE',503,eligibility.message);return null;}
+    return {courseSlug:version.course.slug};
+  }
+  private async validatePremium(data:RoadmapDataset){for(const resource of data.resources)if(resource.access==='PREMIUM'){const option=await this.resolvePublishedResource(resource.premiumSelector,resource.creatorId);if(!option)throw new RoadmapError('INVALID_PREMIUM_RESOURCE',400,`Unavailable Course resource: ${resource.id}`);}}
   private async protectPublishedItemIds(tx:any,dataset:RoadmapDataset):Promise<void>{
     const published=await tx.roadmapCatalogState.findUnique({where:{id:'canonical'},select:{publishedDataset:true}});
     const publishedIds=new Set(((published?.publishedDataset as RoadmapDataset|null)?.items??[]).map(item=>item.id));
@@ -320,7 +335,7 @@ export class RoadmapService {
     const resources:RoadmapItemView['resources']=[];
     for(const resource of dataset.resources.filter(r=>ids.has(r.id)&&r.reviewStatus==='REVIEWED')) {
       if(resource.access==='FREE'){resources.push(resource);continue;}
-      try {const resolved=await this.resourceMappings.resolvePublishedResource(resource.premiumSelector,resource.creatorId);if(resolved)resources.push({...resource,courseSlug:resolved.courseSlug});}
+      try {const resolved=await this.resolvePublishedResource(resource.premiumSelector,resource.creatorId);if(resolved)resources.push({...resource,courseSlug:resolved.courseSlug});}
       catch { /* Unavailable optional Course resource does not block free core. */ }
     }
     const available=new Set(resources.map(r=>r.id));

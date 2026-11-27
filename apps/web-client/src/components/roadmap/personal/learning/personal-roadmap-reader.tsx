@@ -397,11 +397,6 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                   Mở liên kết riêng
                 </a>
               )}
-              {privateItem?.link?.kind === 'HISTORICAL' && (
-                <Link href={privateItem.link.path} className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">
-                  Liên kết lịch sử: {privateItem.link.path}
-                </Link>
-              )}
             </article>
           ) : (
             <div role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950">

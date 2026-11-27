@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import type { PublicDiscoveryKind, PublicDiscoveryPage } from '@lms/types';
-import { isDevelopmentOnlyGoalPackKey } from '../../legacy-compat/goal-pack/goal-pack-visibility.js';
 import { fetchPublicCreators, type PublicCreatorProjection } from '../../../infrastructure/clients/auth-client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { publicCourseCatalogWhere, isPublicCourseVisible } from '../../../course/public-course-visibility.js';
@@ -12,16 +11,6 @@ import {
 
 const CANDIDATE_LIMIT = 500;
 const CREATOR_UNAVAILABLE_REASON = 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE' as const;
-const DEVELOPMENT_ONLY_PACK_KEYS = [
-  'nexedu-canonical-pack-foundation',
-  'nexedu-canonical-pack-interview',
-  'nexedu-canonical-pack-technology-update',
-  'P2_CREATOR_PUBLIC_HTTP_RETRY',
-  'CREATOR_MUTATION_OUTCOME_COMPANION',
-  'M3_LIFECYCLE_ACCEPTANCE',
-  'M5_AI_ACCEPTANCE',
-] as const;
-
 type SearchableKind = SearchKind;
 
 interface SearchInput {
@@ -48,29 +37,6 @@ interface CourseSearchCandidate {
   versions: Array<{ id: string; status: string; title: string; description: string | null }>;
 }
 
-interface PackSearchCandidate {
-  id: string;
-  version: number;
-  goalId: string;
-  title: string;
-  description: string | null;
-  status: string;
-  targetClaims: unknown;
-  prerequisites: unknown;
-  pack: { key: string };
-}
-
-interface UnitSearchCandidate {
-  id: string;
-  key: string;
-  title: string;
-  summary: string;
-  conceptKey: string;
-  courseId: string | null;
-  packVersionId: string;
-  packVersion: { id: string; status: string; version: number; pack: { key: string } };
-}
-
 interface CreatorSearchCandidate {
   instructorId: string;
   slug: string;
@@ -90,29 +56,8 @@ function publicCourseWhere() {
   };
 }
 
-function publicPackWhere() {
-  return {
-    status: 'PUBLISHED',
-    pack: { key: { notIn: [...DEVELOPMENT_ONLY_PACK_KEYS] } },
-  };
-}
-
-function publicUnitWhere() {
-  return {
-    courseId: null,
-    packVersion: {
-      status: 'PUBLISHED',
-      pack: { key: { notIn: [...DEVELOPMENT_ONLY_PACK_KEYS] } },
-    },
-  };
-}
-
 function clipped(value: unknown, maxLength = 4_000): string {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
-}
-
-function jsonStrings(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
 function isPublicCourse(candidate: CourseSearchCandidate): boolean {
@@ -128,12 +73,10 @@ export class PublicDiscoveryService {
   async search(input: SearchInput): Promise<PublicDiscoveryPage> {
     const kinds: SearchableKind[] = input.kind
       ? [input.kind]
-      : ['COURSE', 'PACK', 'UNIT', 'CREATOR'];
+      : ['COURSE', 'CREATOR'];
 
-    const [courses, packs, units, initialCreatorProjection] = await Promise.all([
+    const [courses, initialCreatorProjection] = await Promise.all([
       kinds.includes('COURSE') ? this.readCourses() : Promise.resolve(null),
-      kinds.includes('PACK') ? this.readPacks() : Promise.resolve(null),
-      kinds.includes('UNIT') ? this.readUnits() : Promise.resolve(null),
       kinds.includes('CREATOR') ? fetchPublicCreators(input.traceId) : Promise.resolve(null),
     ]);
     let currentCreatorProjection: PublicCreatorProjection | null = initialCreatorProjection?.available ? null : initialCreatorProjection;
@@ -164,36 +107,6 @@ export class PublicDiscoveryService {
           href: `/courses/${encodeURIComponent(course.slug)}?resourceVersionId=${encodeURIComponent(version.id)}`,
           snippet: description,
           searchFields: [description],
-        }];
-      }) ?? []),
-      ...(packs?.rows.flatMap((pack) => {
-        if (pack.status !== 'PUBLISHED' || isDevelopmentOnlyGoalPackKey(pack.pack.key)) return [];
-        const description = clipped(pack.description);
-        const claims = jsonStrings(pack.targetClaims);
-        const prerequisites = jsonStrings(pack.prerequisites);
-        return [{
-          kind: 'PACK' as const,
-          id: pack.id,
-          versionId: pack.id,
-          title: clipped(pack.title, 240),
-          href: `/learning-packs/${encodeURIComponent(pack.pack.key)}?versionId=${encodeURIComponent(pack.id)}`,
-          snippet: description,
-          searchFields: [description, pack.goalId, ...claims, ...prerequisites],
-        }];
-      }) ?? []),
-      ...(units?.rows.flatMap((unit) => {
-        if (unit.courseId !== null
-          || unit.packVersion.status !== 'PUBLISHED'
-          || isDevelopmentOnlyGoalPackKey(unit.packVersion.pack.key)) return [];
-        const summary = clipped(unit.summary);
-        return [{
-          kind: 'UNIT' as const,
-          id: unit.id,
-          versionId: unit.packVersionId,
-          title: clipped(unit.title, 240),
-          href: `/learn/unit/${encodeURIComponent(unit.id)}`,
-          snippet: summary,
-          searchFields: [summary, unit.conceptKey],
         }];
       }) ?? []),
       ...(creators?.rows.map((creator) => {
@@ -243,10 +156,8 @@ export class PublicDiscoveryService {
         candidateLimitPerKind: CANDIDATE_LIMIT,
         byKind: {
           COURSE: this.coverage(courses),
-          PACK: this.coverage(packs),
-          UNIT: this.coverage(units),
           CREATOR: this.creatorCoverage(initialCreatorProjection, currentCreatorProjection, creators),
-        },
+        } as PublicDiscoveryPage['coverage']['byKind'],
         unavailableKinds: currentCreatorProjection === null || !kinds.includes('CREATOR')
           ? []
           : currentCreatorProjection.available ? [] : [{ kind: 'CREATOR', reason: CREATOR_UNAVAILABLE_REASON }],
@@ -368,102 +279,6 @@ export class PublicDiscoveryService {
           orderBy: { versionNumber: 'desc' },
           take: 1,
           select: { id: true, status: true, title: true, description: true },
-        },
-      },
-    });
-    return { rows: current, scanned: candidates.length, candidateCount };
-  }
-
-  private async readPacks(): Promise<CandidateSet<PackSearchCandidate>> {
-    const where = publicPackWhere();
-    const [candidateCount, candidates] = await Promise.all([
-      this.prisma.goalLearningPackVersion.count({ where }),
-      this.prisma.goalLearningPackVersion.findMany({
-        where,
-        orderBy: [{ id: 'asc' }],
-        take: CANDIDATE_LIMIT,
-        select: {
-          id: true,
-          version: true,
-          goalId: true,
-          title: true,
-          description: true,
-          status: true,
-          targetClaims: true,
-          prerequisites: true,
-          pack: { select: { key: true } },
-        },
-      }),
-    ]);
-    if (candidates.length === 0) return { rows: [], scanned: 0, candidateCount };
-
-    const current = await this.prisma.goalLearningPackVersion.findMany({
-      where: { ...where, id: { in: candidates.map((candidate) => candidate.id) } },
-      orderBy: [{ id: 'asc' }],
-      take: CANDIDATE_LIMIT,
-      select: {
-        id: true,
-        version: true,
-        goalId: true,
-        title: true,
-        description: true,
-        status: true,
-        targetClaims: true,
-        prerequisites: true,
-        pack: { select: { key: true } },
-      },
-    });
-    return { rows: current, scanned: candidates.length, candidateCount };
-  }
-
-  private async readUnits(): Promise<CandidateSet<UnitSearchCandidate>> {
-    const where = publicUnitWhere();
-    const [candidateCount, candidates] = await Promise.all([
-      this.prisma.learningUnit.count({ where }),
-      this.prisma.learningUnit.findMany({
-        where,
-        orderBy: { id: 'asc' },
-        take: CANDIDATE_LIMIT,
-        select: {
-          id: true,
-          key: true,
-          title: true,
-          summary: true,
-          conceptKey: true,
-          courseId: true,
-          packVersionId: true,
-          packVersion: {
-            select: {
-              id: true,
-              status: true,
-              version: true,
-              pack: { select: { key: true } },
-            },
-          },
-        },
-      }),
-    ]);
-    if (candidates.length === 0) return { rows: [], scanned: 0, candidateCount };
-
-    const current = await this.prisma.learningUnit.findMany({
-      where: { ...where, id: { in: candidates.map((candidate) => candidate.id) } },
-      orderBy: { id: 'asc' },
-      take: CANDIDATE_LIMIT,
-      select: {
-        id: true,
-        key: true,
-        title: true,
-        summary: true,
-        conceptKey: true,
-        courseId: true,
-        packVersionId: true,
-        packVersion: {
-          select: {
-            id: true,
-            status: true,
-            version: true,
-            pack: { select: { key: true } },
-          },
         },
       },
     });

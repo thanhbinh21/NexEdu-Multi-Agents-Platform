@@ -5,7 +5,6 @@ import {
   AssessmentQuizController,
   InternalAssessmentQuizController,
   InternalAssessmentVersionController,
-  InternalGoalPackProducerController,
 } from './assessment.controller.js';
 import { AdminGuard } from '@lms/nestjs-common';
 import { AssessmentAttemptController, AssessmentAuthoringController } from './assessment.controller.js';
@@ -20,8 +19,7 @@ import { DeterministicGradingService } from './deterministic-grading.service.js'
     AssessmentQuizController,
     InternalAssessmentQuizController,
     InternalAssessmentVersionController,
-    InternalGoalPackProducerController,
-    AssessmentAttemptController,
+      AssessmentAttemptController,
     AssessmentAuthoringController,
     AdminAssessmentSupportController,
   ],

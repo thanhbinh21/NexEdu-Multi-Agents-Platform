@@ -28,7 +28,6 @@ enum OrderProductType {
 }
 
 enum PaymentMethod {
-  VNPAY
   SEPAY
 }
 
@@ -79,13 +78,12 @@ model Order {
   status                   OrderStatus      @default(PENDING)
   paymentMethod            PaymentMethod    @default(SEPAY) @map("payment_method")
 
-  // Map legacy physical columns during the live-provider transition. New runtime
-  // code must use these provider-neutral names; historical migrations stay intact.
-  paymentCode           String  @unique @map("vnp_txn_ref")
-  paymentQrUrl          String? @map("vnp_pay_url") @db.Text
-  providerTransactionId String? @map("vnp_transaction_no")
-  providerBankCode      String? @map("vnp_bank_code")
-  providerResponseCode  String? @map("vnp_response_code")
+  // Provider-neutral columns in the clean owner schema.
+  paymentCode           String  @unique @map("payment_code")
+  paymentQrUrl          String? @map("payment_qr_url") @db.Text
+  providerTransactionId String? @map("provider_transaction_id")
+  providerBankCode      String? @map("provider_bank_code")
+  providerResponseCode  String? @map("provider_response_code")
   failureReason         String? @map("failure_reason")
 
   paidAt    DateTime? @map("paid_at")
@@ -310,7 +308,7 @@ model InstructorEarning {
   platformFeePct  Decimal       @default(0.3000) @map("platform_fee_pct") @db.Decimal(5, 4)
   netAmount       Decimal       @map("net_amount") @db.Decimal(12, 2)
   status          EarningStatus @default(PENDING)
-  availableAt     DateTime?     @map("available_at")
+  availableAt     DateTime?     @map("available_at") @db.Timestamptz(6)
   createdAt       DateTime      @default(now()) @map("created_at")
 
   payoutAllocations PayoutAllocation[]
@@ -352,7 +350,7 @@ model Payout {
   settlementReference String?      @unique @map("settlement_reference")
   settlementIdempotencyKey String? @unique @map("settlement_idempotency_key")
   settlementRequestHash String?    @map("settlement_request_hash")
-  transferStartedAt   DateTime?    @map("transfer_started_at")
+  transferStartedAt   DateTime?    @map("transfer_started_at") @db.Timestamptz(6)
   transferStartedBy   String?      @map("transfer_started_by")
   settledAt           DateTime?    @map("settled_at")
   attemptCount        Int          @default(0) @map("attempt_count")

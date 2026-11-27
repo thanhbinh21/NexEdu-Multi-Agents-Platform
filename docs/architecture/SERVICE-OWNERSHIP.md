@@ -1,6 +1,6 @@
 # NexEdu Backend Service Ownership
 
-This is the Stage 1 refactor ownership baseline. Source `AppModule` registration is the AS-IS module evidence; the table states the intended boundary and does not claim the current implementation already conforms.
+This is the six-owner release contract. The pre-cutover Development release keeps separate Media and Notification owners for serving and recovery until WP06. [Database execution checkpoint](../roadmap/NEXEDU-DATABASE-ARCHITECTURE-AND-DATA-LIFECYCLE-MASTER-PLAN.md#64-execution-ledger)
 
 | Owner | Current source / composition root | Owns | Must not own |
 |---|---|---|---|
@@ -9,8 +9,7 @@ This is the Stage 1 refactor ownership baseline. Source `AppModule` registration
 | **AI** | `services/ai-service/src/app.module.ts` | AI conversations/tasks/leases, Companion and Operator execution, capability/provider registry and credentials, quota/usage accounting | Learning grading/mastery, Course publication, payment/entitlement/certificate truth, direct owner database access |
 | **Payment** | `services/payment-service/src/app.module.ts` | Orders, verified provider receipts, refund, Creator earnings/payout, financial audit/reconciliation and Payment outbox dispatch | Learning enrollment/entitlement decision or Course access rules |
 | **Auth** | `services/auth-service/src/app.module.ts` | Accounts, sessions, OAuth, roles, Creator applications/credentials, account security state | Course or Learning domain decisions; notification delivery implementation |
-| **Media** | `services/media-service/src/app.module.ts` | Asset metadata and bytes, storage adapters, upload, protected delivery and asset lifecycle | Course content/version authority or Learning entitlement authority |
-| **Notification** | `services/notification-service/src/app.module.ts` | Notification inbox/read state, delivery/template/email handling, broadcast delivery and notification event consumption | Recomputing Auth, Course, Learning, or Payment decisions |
+| **Platform** | `services/platform-service/src/app.module.ts` | Media module owns asset metadata/bytes, uploads and protected delivery. Notification module owns inbox, templates, email/OTP, durable delivery, broadcast and its consumer. One Platform owner database. | Catalog publication, Learning entitlement, Auth challenge and session authority, Payment settlement, AI execution. |
 
 ## Allowed dependency direction
 
@@ -25,9 +24,9 @@ Kong supplies authenticated identity headers. The receiving owner performs resou
 
 ## Current composition roots and transition notes
 
-- The seven owners above are retained; the Course source tree moved from `services/course-service` to `services/catalog-service`. Keep Course domain names, routes, database/schema, event contracts, and data unchanged.
-- Course's current root registers both canonical modules and legacy `FoundationModule`, `GoalPackModule`, `CatalogModule`, and `KnowledgeModule`. Their registration is not a reason to delete them now; use the disposition register and caller gates.
-- Learning's root currently registers `CommunityModule` and `CareerIntelligenceModule`, along with Learning, enrollment, assessment, roadmap, knowledge, and Agent owner modules. Preserve Career behavior while its product scope remains unresolved; no retirement is implied by structural refactoring.
+- Catalog retains Course domain wire identity and owns canonical and Creator publication. The Product Owner retired the six legacy product slices.
+- Learning keeps Community, Career Intelligence, grading/evidence and native owner commands alongside Roadmaps.
+- Platform serves `/media` and `/notification`, with authenticated service ingress `/internal/media/*` and `/internal/notification/*`. The modules use separate outbound identities. [Platform ADR](../decisions/ADR-019-platform-service-ownership.md)
 - AI's root registers current capabilities, Operator, Companion, transcription, and Prisma modules. Learning remains the native owner boundary for owner actions.
 - Each service keeps its own Prisma schema and migration history. Existing duplicate/legacy models and procedural clients are not permission for cross-owner access or schema cleanup.
 
@@ -57,7 +56,7 @@ These maps are target boundaries for the later Catalog and Learning WPs. They ar
 | `admin/`, `internal/`, `reconciliation/` | `modules/admin`, `modules/internal`, and owner reconciliation commands; preserve current authorization and routes |
 | `roadmap/`, `catalog/`, `knowledge/`, `discovery/` | `modules/roadmap-catalog`, `modules/editorial-mapping`, and `modules/discovery`; canonical published dataset stays in Course |
 | `draft-assistance/` | `modules/creator-assistance`; keep its proposal workflow distinct from publish decisions |
-| `transcription/`, `technology/` | `modules/transcription` and `infrastructure/jobs`; preserve worker opt-in and transcript provenance |
+| `transcription/` | `modules/transcription` and `infrastructure/jobs`; preserve worker opt-in and transcript provenance |
 | `foundation/`, `goal-pack/`, legacy `catalog/` / `knowledge/` compatibility | `modules/legacy-compat` only where callers prove it is needed; otherwise retire active code under the disposition gate; retain obligated history |
 | `prisma/`, `notification-outbox/`, `dlq/` | `infrastructure/database`, `infrastructure/messaging`, and owner-local worker lifecycle; keep retry/outbox ownership |
 

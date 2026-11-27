@@ -9,7 +9,7 @@ const execFileAsync = promisify(execFile);
 
 describe('18-A6: Real CLI Process Invocation (metrics-learning.ts)', () => {
   it('fails with clear error when --manifest or --population is omitted (R18-02 / M17-01)', async () => {
-    const scriptPath = path.resolve(__dirname, '../../src/scripts/metrics-learning.ts');
+    const scriptPath = path.resolve(__dirname, '../../src/scripts/measurement/metrics-learning.ts');
     const tsxBin = path.resolve(__dirname, '../../node_modules/.bin/tsx.cmd');
 
     try {
@@ -85,7 +85,7 @@ describe('18-A6: Real CLI Process Invocation (metrics-learning.ts)', () => {
 
     await fs.writeFile(path.join(bundleDir, 'bundle-validation.json'), JSON.stringify(validation, null, 2), 'utf-8');
 
-    const scriptPath = path.resolve(__dirname, '../../src/scripts/metrics-learning.ts');
+    const scriptPath = path.resolve(__dirname, '../../src/scripts/measurement/metrics-learning.ts');
     const tsxBin = path.resolve(__dirname, '../../node_modules/.bin/tsx.cmd');
 
     const { stdout } = await execFileAsync(

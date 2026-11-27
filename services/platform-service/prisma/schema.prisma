@@ -1,0 +1,254 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+enum MediaType {
+  VIDEO
+  IMAGE
+  DOCUMENT
+}
+
+enum UploadStatus {
+  PENDING    // Presigned URL generated, awaiting upload
+  UPLOADED   // Upload confirmed by client
+  PROCESSED  // Post-processing done (thumbnail, transcode, etc.)
+  FAILED     // Upload or processing failed
+}
+
+enum MediaAccessClass {
+  PUBLIC_CATALOG
+  COURSE_CONTENT
+  PRIVATE_DRAFT
+  CREATOR_APPLICATION_EVIDENCE
+  COMPANION_PRIVATE
+}
+
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+model MediaAsset {
+  id            String       @id @default(uuid())
+  filename      String                           // Original filename from client
+  storageKey    String       @unique @map("storage_key") // Key in S3 or local path
+  mimeType      String       @map("mime_type")
+  size          Int          @default(0)          // Bytes
+  type          MediaType    @default(VIDEO)
+  status        UploadStatus @default(PENDING)
+  accessClass   MediaAccessClass @default(PRIVATE_DRAFT) @map("access_class")
+
+  // Ownership — cross-service reference (no FK to course_db)
+  uploaderId    String       @map("uploader_id")  // x-user-id from Gateway
+  courseId      String?      @map("course_id")     // Referenced, not FK
+  lessonId      String?      @map("lesson_id")     // Referenced, not FK
+  creatorPathId String?      @map("creator_path_id") // Referenced, not FK; Course-owned Creator Path thumbnail
+
+  // Storage URLs
+  url           String?                            // Public/CDN URL after upload completes
+  presignedUrl  String?      @map("presigned_url") // Temporary presigned URL for upload
+  presignedExp  DateTime?    @map("presigned_exp") // Presigned URL expiry
+  privateDeliveryProvenance Json? @map("private_delivery_provenance") // Owner-only provider capability checkpoint; never return in API DTOs
+
+  companionConversationId String?  @map("companion_conversation_id")
+  companionRequestId      String?  @map("companion_request_id")
+  companionRequestHash    String?  @map("companion_request_hash")
+  companionValidation     Json?    @map("companion_validation")
+  payloadExpiresAt        DateTime? @map("payload_expires_at")
+  revokedAt               DateTime? @map("revoked_at")
+  purgedAt                DateTime? @map("purged_at")
+
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  @@index([uploaderId])
+  @@index([courseId])
+  @@index([lessonId])
+  @@index([creatorPathId])
+  @@index([status])
+  @@index([accessClass])
+  @@unique([uploaderId, companionRequestId])
+  @@index([accessClass, payloadExpiresAt])
+  @@index([accessClass, revokedAt, purgedAt])
+  @@map("media_assets")
+}
+
+
+enum NotificationType {
+  PAYMENT_SUCCESS
+  ENROLLMENT_CREATED
+  COURSE_COMPLETED
+  CERTIFICATE_ISSUED
+  QA_QUESTION_CREATED
+  QA_ANSWER_CREATED
+  LESSON_COMPLETED
+  CREATOR_APPLICATION
+  CREATOR_CREDENTIAL
+  CREATOR_PATH_SUBMITTED
+  EARNING_AVAILABLE
+  EARNING_HELD
+  PAYOUT_UPDATED
+  SUPPORT_CASE_UPDATED
+  MODERATION_DECISION
+  CREATOR_LEARNING_REMINDER
+  ADMIN_BROADCAST
+  SYSTEM
+}
+
+enum CreatorLearningReminderOutcome {
+  SENT
+  OPTED_OUT
+  COOLDOWN
+}
+
+enum NotificationBroadcastAudience {
+  ALL_USERS
+  LEARNERS
+  CREATORS
+}
+
+enum NotificationBroadcastStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIAL_FAILURE
+}
+
+enum NotificationBroadcastRecipientStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+}
+
+enum DeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  MOCKED
+}
+
+// ─── Models ───────────────────────────────────────────────────────────────────
+
+/// Notification cho hoc vien/giang vien.
+/// Phase 11 stub: chanel=IN_APP, status=MOCKED (log console).
+/// Phase 11 full: channel=EMAIL, status=SENT/FAILED (Nodemailer/Resend).
+model Notification {
+  id        String              @id @default(uuid())
+  userId    String              @map("user_id")
+  type      NotificationType
+  channel   NotificationChannel @default(IN_APP)
+  status    DeliveryStatus      @default(MOCKED)
+
+  title     String
+  body      String              @db.Text
+
+  /// Payload goc tu Kafka event (order_id, course_id, amount, ...)
+  metadata  Json                @default("{}") @db.JsonB
+
+  /// Idempotency key — dung event_id tu Kafka envelope de chong duplicate.
+  eventId   String?             @unique @map("event_id")
+  traceId   String?             @map("trace_id")
+  sourceService      String?     @map("source_service")
+  sourceResourceType String?     @map("source_resource_type")
+  sourceResourceId   String?     @map("source_resource_id")
+  attemptCount       Int         @default(0) @map("attempt_count")
+  lastError          String?     @map("last_error")
+
+  readAt    DateTime?           @map("read_at")
+  sentAt    DateTime?           @map("sent_at")
+  createdAt DateTime            @default(now()) @map("created_at")
+  updatedAt DateTime            @default(now()) @updatedAt @map("updated_at")
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, readAt])
+  @@index([type])
+  @@index([status, createdAt])
+  @@index([sourceService, sourceResourceType, sourceResourceId], map: "notifications_source_service_source_resource_type_source_resour")
+  @@map("notifications")
+}
+
+model CreatorLearningReminderPreference {
+  learnerId String   @id @map("learner_id")
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("creator_learning_reminder_preferences")
+}
+
+model CreatorLearningReminderCommand {
+  commandId      String                           @id @map("command_id")
+  payloadHash    String                           @map("payload_hash") @db.Char(64)
+  outcome        CreatorLearningReminderOutcome
+  notificationId String?                          @map("notification_id")
+  createdAt      DateTime                         @default(now()) @map("created_at")
+
+  @@index([createdAt(sort: Desc)])
+  @@map("creator_learning_reminder_commands")
+}
+
+model CreatorLearningReminderCooldown {
+  creatorId  String    @map("creator_id")
+  learnerId  String    @map("learner_id")
+  lastSentAt DateTime? @map("last_sent_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@id([creatorId, learnerId])
+  @@index([lastSentAt])
+  @@map("creator_learning_reminder_cooldowns")
+}
+
+model NotificationBroadcast {
+  id             String                       @id @default(uuid())
+  commandId      String                       @unique @map("command_id")
+  audience       NotificationBroadcastAudience
+  title          String                       @db.VarChar(120)
+  body           String                       @db.Text
+  status         NotificationBroadcastStatus  @default(QUEUED)
+  createdBy      String                       @map("created_by")
+  recipientCount Int                          @default(0) @map("recipient_count")
+  traceId        String?                      @map("trace_id")
+  completedAt    DateTime?                    @map("completed_at")
+  createdAt      DateTime                     @default(now()) @map("created_at")
+  updatedAt      DateTime                     @updatedAt @map("updated_at")
+  recipients     NotificationBroadcastRecipient[]
+
+  @@index([createdAt(sort: Desc)])
+  @@index([status, updatedAt])
+  @@map("notification_broadcasts")
+}
+
+model NotificationBroadcastRecipient {
+  id            String                                 @id @default(uuid())
+  broadcastId   String                                 @map("broadcast_id")
+  userId        String                                 @map("user_id")
+  status        NotificationBroadcastRecipientStatus  @default(PENDING)
+  attemptCount  Int                                    @default(0) @map("attempt_count")
+  nextAttemptAt DateTime                               @default(now()) @map("next_attempt_at")
+  claimToken    String?                                @map("claim_token")
+  claimedAt     DateTime?                              @map("claimed_at")
+  deliveredAt   DateTime?                              @map("delivered_at")
+  lastErrorCode String?                                @map("last_error_code")
+  createdAt     DateTime                               @default(now()) @map("created_at")
+  updatedAt     DateTime                               @updatedAt @map("updated_at")
+  broadcast     NotificationBroadcast                 @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+
+  @@unique([broadcastId, userId])
+  @@index([status, nextAttemptAt, createdAt], map: "notification_broadcast_recipients_status_next_attempt_at_create")
+  @@index([claimToken])
+  @@index([broadcastId, status])
+  @@map("notification_broadcast_recipients")
+}
+
+

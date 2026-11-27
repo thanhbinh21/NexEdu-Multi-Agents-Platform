@@ -36,8 +36,8 @@ import { CompletionService } from '../../modules/learning/completion.service.js'
  * Flow:
  *   payment.order.completed → tao Enrollment (idempotent by orderId)
  *                           → publish enrollment.created
- *   enrollment.created → notification-service (email)
- *                      → course-service (increment enrollmentCount)
+ *   enrollment.created → platform-service (email)
+ *                      → catalog-service (increment enrollmentCount)
  */
 
 const HANDLER_GROUP = 'learning-service.enrollment-creator';

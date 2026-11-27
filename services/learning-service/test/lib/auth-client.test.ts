@@ -215,7 +215,7 @@ describe('Learning Notification client for Creator reminders', () => {
 
     await expect(sendCreatorLearningReminder(command, 'trace-reminder')).resolves.toEqual({ outcome: 'SENT' });
     const [url, init] = authHttpMock.fetchWithTimeout.mock.calls[0];
-    expect(url).toContain('/internal/creator-learning-reminders');
+    expect(url).toContain('/internal/notification/creator-learning-reminders');
     expect(init).toMatchObject({
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': command.commandId },

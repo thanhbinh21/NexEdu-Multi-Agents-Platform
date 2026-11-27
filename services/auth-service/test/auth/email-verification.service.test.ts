@@ -22,7 +22,7 @@ vi.mock('@lms/db-prisma', () => ({ withRetry: (operation: () => unknown) => oper
 vi.mock('../../src/lib/env', () => ({ getEnv: () => ({
   AUTH_OTP_SECRET: OTP_SECRET,
   JWT_SECRET: 'test-secret',
-  NOTIFICATION_SERVICE_URL: 'http://localhost:3005',
+  PLATFORM_SERVICE_URL: 'http://localhost:3004',
   INTERNAL_SERVICE_SECRET: 'internal-test-secret',
 }) }));
 vi.mock('../../src/lib/jwt', () => ({ generateTokenPair: mocks.generateTokenPair }));

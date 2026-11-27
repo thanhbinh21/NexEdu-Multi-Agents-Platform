@@ -11,6 +11,72 @@ describe('AdminSyncService', () => {
     auditMock.writeAuditLog.mockResolvedValue({ id: 'audit-sync-1' });
   });
 
+  const validAdminEnv = {
+    NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'admin-one@gmail.com,admin-two@gmail.com',
+    NEXEDU_ADMIN_1_EMAIL: 'admin-one@gmail.com',
+    NEXEDU_ADMIN_1_NAME: 'Admin One',
+    NEXEDU_ADMIN_1_PASSWORD: 'LocalFixturePassword1',
+    NEXEDU_ADMIN_2_EMAIL: 'admin-two@gmail.com',
+    NEXEDU_ADMIN_2_NAME: 'Admin Two',
+    NEXEDU_ADMIN_2_PASSWORD: 'LocalFixturePassword2',
+  };
+
+  it.each([
+    { NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'admin-one@gmail.com,admin-two@gmail.com,other@gmail.com' },
+    { NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'admin-one@gmail.com,admin-one@gmail.com' },
+    { NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'admin-one@gmail.com,invalid' },
+    { NEXEDU_ADMIN_2_EMAIL: undefined },
+    { NEXEDU_ADMIN_3_NAME: 'Unexpected slot' },
+  ])('rejects conflicting configuration before touching Auth data (%j)', async (override) => {
+    const transaction = vi.fn();
+    const service = new AdminSyncService({ $transaction: transaction } as never);
+    await expect(service.syncFromEnv({ ...validAdminEnv, ...override })).rejects.toThrow();
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('leaves stored security state alone when the allowlist is blank', async () => {
+    const transaction = vi.fn();
+    const service = new AdminSyncService({ $transaction: transaction } as never);
+    await expect(service.syncFromEnv({ ...validAdminEnv, NEXEDU_ADMIN_EMAIL_ALLOWLIST: '' }))
+      .resolves.toEqual({ syncedCount: 0, revokedCount: 0 });
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects a malformed nonblank allowlist with zero slots before touching Auth data', async () => {
+    const transaction = vi.fn();
+    const service = new AdminSyncService({ $transaction: transaction } as never);
+    await expect(service.syncFromEnv({ NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'only-one@gmail.com' }))
+      .rejects.toThrow('NEXEDU_ADMIN_EMAIL_ALLOWLIST');
+    await expect(service.syncFromEnv({ NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'not-an-email,also-invalid' }))
+      .rejects.toThrow('NEXEDU_ADMIN_EMAIL_ALLOWLIST');
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('preserves revoked and expired grants across restart for existing allowlisted Admins', async () => {
+    const existingPasswordHash = await bcrypt.hash('LocalFixturePassword1', 4);
+    const secondPasswordHash = await bcrypt.hash('LocalFixturePassword2', 4);
+    const grantCreateMany = vi.fn();
+    const tx: any = {
+      user: {
+        findFirst: vi.fn(async ({ where }: any) => {
+          if (where.email.equals === 'admin-one@gmail.com') {
+            return { id: 'nexedu-canonical-admin', email: 'admin-one@gmail.com', name: 'Admin One', role: 'ADMIN', status: 'ACTIVE', password: existingPasswordHash };
+          }
+          return { id: 'nexedu-knowledge-reviewer', email: 'admin-two@gmail.com', name: 'Admin Two', role: 'ADMIN', status: 'ACTIVE', password: secondPasswordHash };
+        }),
+        findUnique: vi.fn(async () => null),
+        update: vi.fn(async ({ where, data }: any) => ({ id: where.id, ...data })),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      adminCapabilityGrant: { createMany: grantCreateMany, updateMany: vi.fn() },
+      authSession: { updateMany: vi.fn() },
+      refreshToken: { deleteMany: vi.fn(), updateMany: vi.fn() },
+    };
+    const service = new AdminSyncService({ $transaction: vi.fn(async (fn: any) => fn(tx)) } as never);
+    await expect(service.syncFromEnv(validAdminEnv)).resolves.toEqual({ syncedCount: 2, revokedCount: 0 });
+    expect(grantCreateMany).not.toHaveBeenCalled();
+  });
+
   it('parses configured Gmail Admin accounts and validates allowlist membership', () => {
     const accounts = parseConfiguredAdminAccounts({
       NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'admin1@example.invalid, admin2@example.invalid',
@@ -38,7 +104,7 @@ describe('AdminSyncService', () => {
 
     expect(() =>
       parseConfiguredAdminAccounts({
-        NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'admin1@example.invalid',
+      NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'admin1@example.invalid,admin2@example.invalid',
         NEXEDU_ADMIN_1_EMAIL: 'outside@gmail.com',
         NEXEDU_ADMIN_1_NAME: 'Outside',
         NEXEDU_ADMIN_1_PASSWORD: 'StrongDevPassword#1',
@@ -118,6 +184,13 @@ describe('AdminSyncService', () => {
     expect(users['nexedu-knowledge-reviewer'].email).toBe('admin2@example.invalid');
     expect(users['nexedu-knowledge-reviewer'].password).not.toBe('StrongDevPassword#2');
     expect(await bcrypt.compare('StrongDevPassword#2', users['nexedu-knowledge-reviewer'].password)).toBe(true);
+    expect(tx.adminCapabilityGrant.createMany).toHaveBeenCalledTimes(1);
+    expect(tx.adminCapabilityGrant.createMany).toHaveBeenCalledWith({
+      data: expect.arrayContaining([expect.objectContaining({
+        granteeId: 'nexedu-knowledge-reviewer',
+        grantedBy: 'system:env-admin-sync',
+      })]),
+    });
     expect(users['obsolete-admin'].role).toBe('LEARNER');
     expect(users['obsolete-admin'].status).toBe('SUSPENDED');
     expect(tx.adminCapabilityGrant.updateMany).toHaveBeenCalledWith(expect.objectContaining({

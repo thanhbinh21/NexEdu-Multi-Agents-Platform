@@ -36,11 +36,11 @@ describe('PublicDiscoveryController', () => {
 
     await controller.search({
       headers: { 'x-trace-id': 'trace-discovery-search' },
-      query: { q: '  HTTP recovery  ', kind: 'UNIT', page: '2', limit: '17' },
+      query: { q: '  HTTP recovery  ', kind: 'COURSE', page: '2', limit: '17' },
     } as any, res);
 
     expect(res.statusCode).toBe(200);
-    expect(service.search).toHaveBeenCalledWith({ query: 'HTTP recovery', kind: 'UNIT', page: 2, limit: 17, traceId: 'trace-discovery-search' });
+    expect(service.search).toHaveBeenCalledWith({ query: 'HTTP recovery', kind: 'COURSE', page: 2, limit: 17, traceId: 'trace-discovery-search' });
     expect(res.body).toMatchObject({ success: true, code: 200, trace_id: 'trace-discovery-search', data: { items: [], total: 0 } });
   });
 
@@ -54,26 +54,26 @@ describe('PublicDiscoveryController', () => {
     expect(service.search).not.toHaveBeenCalled();
   });
 
-  it('validates and forwards catalog selection filters on v2 without changing v1', async () => {
+  it('validates and forwards current Course discovery filters on v2 without changing v1', async () => {
     const discoveryV2 = { search: vi.fn().mockResolvedValue({ items: [], total: 0 }) };
     controller = new PublicDiscoveryController(service as any, discoveryV2 as any);
     const res = response();
 
     await controller.searchV2({
       headers: { 'x-trace-id': 'trace-discovery-v2' },
-      query: { q: 'Java backend', mode: 'INTERVIEW', roleKey: 'java-backend', page: '2', limit: '7' },
+      query: { q: 'Java backend', kind: 'COURSE', level: 'INTERMEDIATE', price: 'PAID', page: '2', limit: '7' },
     } as any, res);
 
     expect(res.statusCode).toBe(200);
-    expect(discoveryV2.search).toHaveBeenCalledWith({ query: 'Java backend', mode: 'INTERVIEW', roleKey: 'java-backend', page: 2, limit: 7, traceId: 'trace-discovery-v2' });
+    expect(discoveryV2.search).toHaveBeenCalledWith({ query: 'Java backend', kind: 'COURSE', level: 'INTERMEDIATE', price: 'PAID', page: 2, limit: 7, traceId: 'trace-discovery-v2' });
   });
 
-  it('rejects malformed v2 taxonomy filters before owner reads', async () => {
+  it('rejects retired discovery kinds and filters before candidate reads', async () => {
     const discoveryV2 = { search: vi.fn() };
     controller = new PublicDiscoveryController(service as any, discoveryV2 as any);
     const res = response();
 
-    await controller.searchV2({ headers: {}, query: { mode: 'INTERVIEW', roleKey: ' ' } } as any, res);
+    await controller.searchV2({ headers: {}, query: { kind: 'PATH', roleKey: 'java-backend' } } as any, res);
 
     expect(res.statusCode).toBe(400);
     expect(res.body).toMatchObject({ success: false, code: 400, data: null });

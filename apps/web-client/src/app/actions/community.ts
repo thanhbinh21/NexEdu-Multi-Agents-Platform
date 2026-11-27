@@ -40,7 +40,7 @@ export type CommunityThread = {
 export type CommunityQuery = {
   search?: string;
   topic?: string;
-  contextType?: 'COURSE' | 'NEWS';
+  contextType?: 'COURSE';
   contextId?: string;
   type?: 'QUESTION' | 'DISCUSSION';
   sort?: 'latest' | 'active' | 'unanswered';
@@ -54,7 +54,7 @@ export type CommunityThreadInput = {
   kind: 'QUESTION' | 'DISCUSSION';
   topicKey?: string;
   tags?: string[];
-  contextType?: 'COURSE' | 'NEWS';
+  contextType?: 'COURSE';
   contextId?: string;
 };
 

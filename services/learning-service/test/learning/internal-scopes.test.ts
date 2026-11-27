@@ -6,7 +6,6 @@ import { createInternalToken, InternalGuard, INTERNAL_SCOPES_METADATA_KEY, Servi
 import {
   InternalAssessmentQuizController,
   InternalAssessmentVersionController,
-  InternalGoalPackProducerController,
 } from '../../src/modules/assessment/assessment.controller.js';
 import { RetrievalDefinitionController } from '../../src/modules/roadmap-knowledge/knowledge/retrieval-definition.controller.js';
 import { LearningController } from '../../src/modules/learning/learning.controller.js';
@@ -15,7 +14,6 @@ import { AgentOwnerController } from '../../src/modules/agent-owner/agent-owner.
 
 const uncoveredInternalHandlers = [
   ['assessment version read', InternalAssessmentVersionController, 'getAssessmentVersion', 'learning:assessment:read'],
-  ['goal-pack producer preflight', InternalGoalPackProducerController, 'preflight', 'learning:producer:preflight'],
   ['quiz status read', InternalAssessmentQuizController, 'checkQuizPassed', 'learning:quiz:check'],
   ['quiz regrade', InternalAssessmentQuizController, 'regradeAttempt', 'learning:quiz:regrade'],
   ['retrieval definition read', RetrievalDefinitionController, 'getInternal', 'learning:retrieval-definition:read'],

@@ -34,7 +34,7 @@ test('Admin repairs a missing Creator earning through the real reconciliation UI
     await payment.query(
       `INSERT INTO orders
         (id, user_id, product_type, instructor_id, product_title, amount, revenue_share_pct,
-         platform_fee_pct, currency, status, payment_method, vnp_txn_ref, paid_at, created_at, updated_at)
+         platform_fee_pct, currency, status, payment_method, payment_code, paid_at, created_at, updated_at)
        VALUES ($1, $2, 'COURSE', $3, 'Synthetic reconciliation UI fixture', 1000, 0.70,
          0.30, 'VND', 'COMPLETED', 'SEPAY', $4, $5, $5, $5)`,
       [orderId, actorId, actorId, paymentCode, paidAt],

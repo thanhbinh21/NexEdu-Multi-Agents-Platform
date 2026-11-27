@@ -10,7 +10,7 @@ const cleanupMocks = vi.hoisted(() => ({
   loggerError: vi.fn(),
 }));
 vi.mock('../../src/lib/http', () => ({ fetchWithTimeout: cleanupMocks.fetchWithTimeout }));
-vi.mock('../../src/lib/env', () => ({ getEnv: () => ({ NOTIFICATION_SERVICE_URL: 'http://localhost:3005', INTERNAL_SERVICE_SECRET: 'test-internal-secret' }) }));
+vi.mock('../../src/lib/env', () => ({ getEnv: () => ({ PLATFORM_SERVICE_URL: 'http://localhost:3004', INTERNAL_SERVICE_SECRET: 'test-internal-secret' }) }));
 vi.mock('@lms/nestjs-common', async (importOriginal) => ({ ...await importOriginal<object>(), internalHeaders: cleanupMocks.internalHeaders }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), error: cleanupMocks.loggerError } }));
 
@@ -103,7 +103,7 @@ describe('Auth lifecycle maintenance', () => {
       where: expect.objectContaining({ sourceService: 'auth-service', type: 'SYSTEM', createdAt: { lt: expect.any(Date) } }),
     }));
     expect(cleanupMocks.fetchWithTimeout).toHaveBeenCalledWith(
-      'http://localhost:3005/internal/auth-security/cleanup',
+      'http://localhost:3004/internal/notification/auth-security/cleanup',
       expect.objectContaining({ method: 'POST', body: '{}', headers: expect.objectContaining({ 'x-internal-service': 'auth-service' }) }), 5_000,
     );
   });

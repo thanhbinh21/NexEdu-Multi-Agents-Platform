@@ -1,8 +1,8 @@
-export type PublicDiscoveryKind = 'COURSE' | 'PACK' | 'UNIT' | 'CREATOR';
+export type PublicDiscoveryKind = 'COURSE' | 'CREATOR';
 export type PublicDiscoveryAvailableKind = PublicDiscoveryKind;
 
-/** Additive catalog discovery; v1 clients retain their original kinds and envelope. */
-export type PublicDiscoveryV2Kind = PublicDiscoveryKind | 'PATH' | 'TECHNOLOGY';
+/** Catalog discovery v2 preserves the result envelope with the current public kinds. */
+export type PublicDiscoveryV2Kind = PublicDiscoveryKind;
 export interface PublicDiscoveryV2Page {
   sourceVersion: 'course-public-discovery.catalog.v2';
   query: string;

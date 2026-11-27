@@ -336,7 +336,7 @@ describe('AuthService Google OAuth boundary', () => {
   it('returns a cancelled Register attempt to Register with its safe continuation', async () => {
     prisma.googleOAuthState.findUnique.mockResolvedValue({
       id: 'state-register', stateHash: 'state-hash', intent: 'LOGIN', origin: 'REGISTER', userId: null,
-      returnTo: '/learning-packs/java?catalogVersion=2', expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+      returnTo: '/roadmaps/java?view=graph', expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
     });
     prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
 
@@ -344,7 +344,7 @@ describe('AuthService Google OAuth boundary', () => {
 
     expect(new URL(destination).pathname).toBe('/register');
     expect(new URL(destination).searchParams.get('oauthError')).toBe('cancelled');
-    expect(new URL(destination).searchParams.get('returnTo')).toBe('/learning-packs/java?catalogVersion=2');
+    expect(new URL(destination).searchParams.get('returnTo')).toBe('/roadmaps/java?view=graph');
   });
 
   it('aggregates callback diagnostics for unknown attacker-controlled state values', async () => {
@@ -452,7 +452,7 @@ describe('AuthService Google OAuth boundary', () => {
   it('carries only a validated continuation through the callback for recovery after handoff failure', async () => {
     prisma.googleOAuthState.findUnique.mockResolvedValue({
       id: 'state-register', nonceHash: 'nonce-hash', codeVerifierHash: hashOAuthSecret('raw-code-verifier'),
-      intent: 'LOGIN', origin: 'REGISTER', userId: null, returnTo: '/learning-packs/java?catalogVersion=2',
+      intent: 'LOGIN', origin: 'REGISTER', userId: null, returnTo: '/roadmaps/java?view=graph',
       expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
     });
     prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
@@ -473,9 +473,9 @@ describe('AuthService Google OAuth boundary', () => {
 
     const callbackUrl = new URL(result.redirectUrl);
     expect(callbackUrl.searchParams.get('oauthOrigin')).toBe('REGISTER');
-    expect(callbackUrl.searchParams.get('returnTo')).toBe('/learning-packs/java?catalogVersion=2');
+    expect(callbackUrl.searchParams.get('returnTo')).toBe('/roadmaps/java?view=graph');
     expect(prisma.googleOAuthHandoff.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ returnTo: '/learning-packs/java?catalogVersion=2' }),
+      data: expect.objectContaining({ returnTo: '/roadmaps/java?view=graph' }),
     });
   });
 

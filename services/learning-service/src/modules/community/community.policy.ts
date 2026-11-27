@@ -6,7 +6,7 @@ export type CommunityPostType = (typeof COMMUNITY_POST_TYPES)[number];
 const querySchema = z.object({
   search: z.string().trim().max(120).optional(),
   topic: z.string().trim().min(1).max(80).optional(),
-  contextType: z.enum(['COURSE', 'NEWS']).optional(),
+  contextType: z.enum(['COURSE']).optional(),
   contextId: z.string().trim().min(1).max(120).optional(),
   type: z.enum(COMMUNITY_POST_TYPES).optional(),
   sort: z.enum(['latest', 'active', 'unanswered']).default('latest'),

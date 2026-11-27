@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadLocalEnv } from '../../src/infrastructure/runtime/load-env.js';
-import { validateAiEnvironment } from '../../src/modules/agent-owner/policies/ai-policy.js';
 
 const testKey = `NEXEDU_LOAD_LOCAL_ENV_${process.pid}`;
 let originalCwd: string;
@@ -27,20 +26,6 @@ afterEach(() => {
 });
 
 describe('loadLocalEnv', () => {
-  it('rejects retired configuration without including credential values in errors', () => {
-    let message = '';
-    try { validateAiEnvironment({ NEXEDU_OPERATOR_API_KEY: 'never-print-this-fixture-key' }); }
-    catch (error) { message = (error as Error).message; }
-    expect(message).toContain('NEXEDU_OPERATOR_API_KEY');
-    expect(message).not.toContain('never-print-this-fixture-key');
-  });
-
-  it('validates Learning owner policy while leaving provider config to AI Service', () => {
-    expect(() => validateAiEnvironment({ NEXEDU_OPERATOR_ENABLED: 'false' })).not.toThrow();
-    expect(() => validateAiEnvironment({ NEXEDU_OPERATOR_ALLOW_APPLY: 'yes' })).toThrow('NEXEDU_OPERATOR_ALLOW_APPLY');
-    expect(() => validateAiEnvironment({ NEXEDU_COMPANION_APPROVED_POLICY: 'unapproved', NEXEDU_COMPANION_PROVIDER: 'groq' })).not.toThrow();
-  });
-
   it('loads service-local .env values without overriding shell values', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexedu-env-'));
     temporaryDirectories.push(tempDir);

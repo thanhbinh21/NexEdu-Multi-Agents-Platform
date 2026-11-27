@@ -10,7 +10,7 @@ import { CreatorLearningPathCards } from '@/components/creator-path/creator-lear
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { Button } from '@/components/ui/button';
-import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
+import { normalizeReturnIntent } from '@/lib/return-intent';
 import { formatDateVi } from '@/lib/format';
 
 export default async function InstructorProfilePublicPage({
@@ -23,7 +23,6 @@ export default async function InstructorProfilePublicPage({
   const { slug } = await params;
   const query = await searchParams;
   const returnTo = normalizeReturnIntent(typeof query.returnTo === 'string' ? query.returnTo : null);
-  const creatorContext = withNestedReturnIntent(`/creators/${encodeURIComponent(slug)}`, returnTo);
   const result = await getInstructorBySlugAction(slug);
 
   if (!result.success || !result.data) {
@@ -40,7 +39,7 @@ export default async function InstructorProfilePublicPage({
     );
   }
 
-  const { profile, contributions = [] } = result.data;
+  const { profile } = result.data;
   const isDemo = /demo phát triển/i.test(`${profile.bio ?? ''} ${profile.headline ?? ''}`);
   const [activity, pathsResult] = await Promise.all([
     getPublicCommunityUserAction(profile.instructorId),
@@ -184,41 +183,6 @@ export default async function InstructorProfilePublicPage({
               </Link>
             </div>
           </>
-        )}
-      </section>
-
-      <section className="space-y-4" aria-labelledby="creator-contributions-title">
-        <div>
-          <h2 id="creator-contributions-title" className="text-xl font-bold">Đóng góp kiến thức public</h2>
-          <p className="text-sm font-medium text-muted-foreground">Các version được công bố và gắn với tác giả trong hồ sơ này.</p>
-        </div>
-        {contributions.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border/70 bg-white/45 p-5 text-sm text-muted-foreground">Chưa có đóng góp kiến thức public.</div>
-        ) : (
-          <div className="grid gap-4 md:grid-cols-2">
-            {contributions.map((contribution) => (
-              <article key={contribution.versionId} className="glass-panel rounded-2xl border-white/70 p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Phiên bản {contribution.version}</p>
-                    <h3 className="mt-1 font-bold">{contribution.title}</h3>
-                  </div>
-                  <Link href={withNestedReturnIntent(`/learning-packs/${encodeURIComponent(contribution.key)}?versionId=${encodeURIComponent(contribution.versionId)}`, creatorContext)} className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
-                    Mở nội dung <ExternalLink className="size-3.5" />
-                  </Link>
-                </div>
-                <p className="mt-2 text-xs text-muted-foreground">{contribution.publishedAt ? `Xuất bản ${formatDateVi(contribution.publishedAt)}` : 'Ngày xuất bản chưa có trong hồ sơ.'}</p>
-                {contribution.metadata ? (
-                  <div className="mt-4 space-y-2 border-t border-border/50 pt-3 text-sm">
-                    <p><span className="font-semibold">Tác giả:</span> {contribution.metadata.author.displayName} <span className="text-xs text-muted-foreground">({contribution.metadata.author.kind === 'CREATOR' ? 'Creator' : 'NEXEDU'})</span></p>
-                    <p className="whitespace-pre-wrap text-muted-foreground"><span className="font-semibold text-foreground">Phạm vi đóng góp:</span> {contribution.metadata.scopeSummary || 'Chưa có tóm tắt phạm vi.'}</p>
-                  </div>
-                ) : (
-                  <p className="mt-4 border-t border-border/50 pt-3 text-xs text-muted-foreground">Thông tin tác giả và quyền sử dụng chưa được xác minh cho version lưu trữ này.</p>
-                )}
-              </article>
-            ))}
-          </div>
         )}
       </section>
 

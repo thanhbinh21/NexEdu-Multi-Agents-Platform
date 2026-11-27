@@ -16,7 +16,7 @@ describe('CompanionAttachmentClient JSON dependency policy', () => {
   });
 
   it('bounds internal media writes and classifies them as unsafe writes', async () => {
-    vi.stubEnv('MEDIA_SERVICE_URL', 'http://localhost:3004');
+    vi.stubEnv('PLATFORM_SERVICE_URL', 'http://localhost:3004');
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: true, code: 200, data: { attachmentId: 'attachment-1' } }), { status: 200 })));
 
     await expect(new CompanionAttachmentClient().initialize('owner-1', 'conversation-1', 'request-1', 'hash-1',
@@ -27,7 +27,7 @@ describe('CompanionAttachmentClient JSON dependency policy', () => {
   });
 
   it.each(['upload', 'content'] as const)('rejects media %s redirects before forwarding internal credentials', async (operation) => {
-    vi.stubEnv('MEDIA_SERVICE_URL', 'http://localhost:3004');
+    vi.stubEnv('PLATFORM_SERVICE_URL', 'http://localhost:3004');
     const fetchMock = vi.fn(async () => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/private' } }));
     vi.stubGlobal('fetch', fetchMock);
     const client = new CompanionAttachmentClient();

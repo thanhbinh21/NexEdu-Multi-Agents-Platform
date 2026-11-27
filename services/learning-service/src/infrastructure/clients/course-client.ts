@@ -2,7 +2,7 @@ import { fetchWithTimeout } from './http.js';
 import { logger } from '@lms/logger';
 import { internalHeaders } from '@lms/nestjs-common';
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { CatalogSelectionSnapshot, CourseSupportPromise, CourseVersionResourceManifest, CreatorContentDocument, CreatorContentSnapshot, CreatorLearningPathPurchaseCatalog, CreatorResourceManifest, GoalPackLifecycleDto } from '@lms/types';
+import type { CourseSupportPromise, CourseVersionResourceManifest, CreatorContentDocument, CreatorContentSnapshot, CreatorLearningPathPurchaseCatalog, CreatorResourceManifest } from '@lms/types';
 
 const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
 const TIMEOUT_MS = 8000;
@@ -102,17 +102,6 @@ function isCourseVersionWithSafeCurriculum(value: unknown, versionId: string): v
     && section.lessons.every((lesson) => isRecord(lesson) && typeof lesson.id === 'string'));
 }
 
-export interface TechnologyOpportunityInfo {
-  id: string;
-  slug: string;
-  title: string;
-  sourceUrl: string;
-  contentType: string;
-  status: string;
-  archived: boolean;
-  availableForNewContext: boolean;
-}
-
 export interface LessonBasicInfo {
   id: string;
   courseId: string;
@@ -177,74 +166,6 @@ export interface CourseVersionInfo {
       completionRule: { type: 'WATCH_THRESHOLD' | 'ACKNOWLEDGE'; thresholdPercent?: number };
     }>;
   }>;
-}
-
-export interface LearningPathVersionSnapshot {
-  id: string;
-  pathKey: string;
-  version: number;
-  goalId: string;
-  topicKey: string | null;
-  status: string;
-  frameworkVersionId: string;
-  frameworkVersion: number;
-  items: Array<{
-    id: string;
-    courseId: string;
-    courseVersionId: string | null;
-    order: number;
-    purpose: string | null;
-    skillKeys: unknown;
-    prerequisiteKeys: unknown;
-    outcomes: unknown;
-    evidenceMapping: unknown;
-    estimatedMinutes: number;
-    courseVersion: { id: string; versionNumber: number; status: string; title: string } | null;
-  }>;
-}
-
-export interface SkillFrameworkSnapshot {
-  id: string;
-  version: number;
-  status: string;
-  skills: Array<{ key: string }>;
-}
-
-export interface GoalPackRequirementSnapshot {
-  claimKey: string;
-  description: string;
-  conceptKeys: string[];
-  skillKeys: string[];
-  unitKeys: string[];
-  criteria: Array<{
-    key: string;
-    source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL';
-    producerVersionId?: string;
-    minScore?: number;
-    itemKeys?: string[];
-    rubricKeys?: string[];
-    retrievalItemIds?: string[];
-  }>;
-  verification?: { requiresDelayedRecall?: boolean };
-  freshnessWindowDays?: number | null;
-  definitionVersion?: string;
-}
-
-export interface GoalLearningPackVersionSnapshot {
-  id: string;
-  packKey: string;
-  isFoundation?: boolean;
-  title: string;
-  description: string | null;
-  goalId: string;
-  version: number;
-  status: string;
-  publishedAt: string | null;
-  targetClaims: unknown;
-  requirements: GoalPackRequirementSnapshot[];
-  prerequisites: unknown;
-  sourceReferences: unknown;
-  units: Array<Record<string, unknown>>;
 }
 
 // ─── Functions ────────────────────────────────────────────────────────────────
@@ -321,21 +242,6 @@ export async function getCourseById(courseId: string, options: CourseLookupOptio
         ? err
         : new ServiceUnavailableException('Course dependency unavailable; retry the current version');
     }
-    return null;
-  }
-}
-
-export async function getTechnologyOpportunityById(id: string): Promise<TechnologyOpportunityInfo | null> {
-  try {
-    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/technology-opportunities/${encodeURIComponent(id)}`, {
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: internalHeaders('learning-service'),
-    });
-    if (!res.ok) return null;
-    const json = await res.json() as { data?: TechnologyOpportunityInfo };
-    return json.data ?? null;
-  } catch (err) {
-    logger.warn({ err, id }, '[learning-service] getTechnologyOpportunityById failed');
     return null;
   }
 }
@@ -509,81 +415,6 @@ export async function getCourseVersionResourceManifest(
   }
 }
 
-export async function getLearningPathVersionSnapshot(pathVersionId: string): Promise<LearningPathVersionSnapshot | null> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/learning-path-versions/${encodeURIComponent(pathVersionId)}/snapshot`, {
-      signal: controller.signal,
-      headers: internalHeaders('learning-service'),
-    });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const json = (await res.json()) as { data?: LearningPathVersionSnapshot };
-    return json.data ?? null;
-  } catch (err) {
-    logger.warn({ err, pathVersionId }, '[learning-service] getLearningPathVersionSnapshot failed');
-    return null;
-  }
-}
-
-export async function getCurrentSkillFrameworkSnapshot(): Promise<SkillFrameworkSnapshot | null> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/skill-frameworks/current`, {
-      signal: controller.signal,
-      headers: internalHeaders('learning-service'),
-    });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const json = (await res.json()) as { data?: SkillFrameworkSnapshot | null };
-    return json.data ?? null;
-  } catch (err) {
-    logger.warn({ err }, '[learning-service] getCurrentSkillFrameworkSnapshot failed');
-    return null;
-  }
-}
-
-export async function getGoalLearningPackVersionSnapshot(versionId: string): Promise<GoalLearningPackVersionSnapshot | null> {
-  try {
-    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/goal-pack-versions/${encodeURIComponent(versionId)}/snapshot`, {
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: internalHeaders('learning-service'),
-    });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new ServiceUnavailableException('Course dependency unavailable; retry the current version');
-    const json = (await res.json()) as { data?: GoalLearningPackVersionSnapshot };
-    if (!json.data) throw new ServiceUnavailableException('Course snapshot unavailable');
-    return json.data;
-  } catch (err) {
-    logger.warn({ err, versionId }, '[learning-service] getGoalLearningPackVersionSnapshot failed');
-    throw new ServiceUnavailableException('Course dependency unavailable; retry the current version');
-  }
-}
-
-/** Exact owner resolution. A 404 is a missing pin; outages remain dependency failures. */
-export async function getCatalogSelectionSnapshot(
-  versionId: string,
-  options: CatalogSnapshotLookupOptions = {},
-): Promise<CatalogSelectionSnapshot | null> {
-  try {
-    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/learning-path-catalog/versions/${encodeURIComponent(versionId)}/snapshot`, {
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: internalHeaders('learning-service'),
-    });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error('Owner unavailable');
-    const json = await res.json() as { success?: boolean; data?: unknown };
-    if (!json.success || !isCatalogSelectionSnapshot(json.data, versionId)) throw new Error('Invalid catalog snapshot');
-    return json.data;
-  } catch (error) {
-    logger.warn({ err: error, versionId }, '[learning-service] getCatalogSelectionSnapshot failed');
-    if (options.throwOnUnavailable) throw new ServiceUnavailableException('Catalog dependency unavailable; retry without changing the saved selection');
-    return null;
-  }
-}
-
 /** Exact Creator metadata only; URLs and media asset IDs never cross this boundary. */
 export async function getCreatorResourceManifest(courseId: string, versionId: string): Promise<CreatorResourceManifestLookup> {
   try {
@@ -633,48 +464,6 @@ function isCreatorResourceManifest(value: unknown, courseId: string, versionId: 
     && typeof resource.title === 'string' && resource.title.trim().length > 0 && resource.title.length <= 300
     && (resource.summary === null || typeof resource.summary === 'string' && resource.summary.length <= 2_000)
     && !('uri' in resource) && !('mediaAssetId' in resource));
-}
-
-function isCatalogSelectionSnapshot(value: unknown, versionId: string): value is CatalogSelectionSnapshot {
-  if (!isRecord(value) || value.schemaVersion !== 1 || value.catalogVersionId !== versionId
-    || typeof value.catalogKey !== 'string' || typeof value.catalogVersion !== 'number'
-    || typeof value.title !== 'string' || !['KNOWLEDGE', 'INTERVIEW'].includes(String(value.mode))
-    || typeof value.compositionHash !== 'string' || !value.compositionHash
-    || !['PUBLISHED', 'RETIRED', 'WITHDRAWN'].includes(String(value.status))
-    || !(value.notice === null || value.notice === undefined || typeof value.notice === 'string')
-    || !Array.isArray(value.modules)) return false;
-  return value.modules.every((module) => isRecord(module)
-    && typeof module.key === 'string' && typeof module.title === 'string'
-    && typeof module.order === 'number' && Array.isArray(module.prerequisites)
-    && module.prerequisites.every((item) => typeof item === 'string')
-    && typeof module.canStart === 'boolean' && Array.isArray(module.references)
-    && module.references.every((reference) => isRecord(reference)
-      && typeof reference.packVersionId === 'string' && typeof reference.unitId === 'string' && typeof reference.unitKey === 'string'));
-}
-
-/** A withdrawn version remains traceable without exposing its withdrawn content. */
-export async function getGoalPackVersionLifecycle(versionId: string): Promise<GoalPackLifecycleDto | null> {
-  try {
-    const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/goal-pack-versions/${encodeURIComponent(versionId)}/lifecycle`, {
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: internalHeaders('learning-service'),
-    });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error('Owner unavailable');
-    const json = await res.json() as { data?: GoalPackLifecycleDto; success?: boolean };
-    const data = json.data;
-    if (!json.success || !data || data.id !== versionId || !['DRAFT', 'PUBLISHED', 'RETIRED', 'WITHDRAWN'].includes(data.status)
-      || typeof data.packKey !== 'string' || typeof data.title !== 'string' || !Number.isInteger(data.version)
-      || data.contentAvailable !== ['PUBLISHED', 'RETIRED'].includes(data.status)
-      || !(data.reason === null || typeof data.reason === 'string')
-      || !(data.replacement === null || (typeof data.replacement.id === 'string' && Number.isInteger(data.replacement.version)
-        && typeof data.replacement.title === 'string' && data.replacement.packKey === data.packKey
-        && ['DRAFT', 'PUBLISHED', 'RETIRED', 'WITHDRAWN'].includes(data.replacement.status)
-        && data.replacement.contentAvailable === ['PUBLISHED', 'RETIRED'].includes(data.replacement.status)))) throw new Error('Invalid owner lifecycle');
-    return data;
-  } catch {
-    throw new ServiceUnavailableException('Course lifecycle unavailable; retry without changing the saved goal');
-  }
 }
 
 /**

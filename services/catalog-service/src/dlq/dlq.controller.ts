@@ -161,7 +161,7 @@ export class DlqController {
   async resolveFailedEvent(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const actorId = (req.headers['x-user-id'] as string) || (res.locals?.userId as string) || '';
-    const cap = await verifyAdminCapability({ caller: 'catalog-service', userId: actorId, capability: 'ops.recovery', traceId });
+    const cap = await verifyAdminCapability({ caller: 'course-service', userId: actorId, capability: 'ops.recovery', traceId });
     if (!cap.allowed) {
       return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }

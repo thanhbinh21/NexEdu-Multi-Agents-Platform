@@ -4,10 +4,9 @@ import { describe, expect, it } from 'vitest';
 const gatewayUrl = process.env.GATEWAY_BASE_URL || 'http://localhost:8000';
 const authServiceUrl = process.env.AUTH_SERVICE_BASE_URL || 'http://localhost:3001';
 const courseServiceUrl = process.env.COURSE_SERVICE_BASE_URL || 'http://localhost:3002';
-const mediaServiceUrl = process.env.MEDIA_SERVICE_BASE_URL || 'http://localhost:3004';
+const platformServiceUrl = process.env.PLATFORM_SERVICE_BASE_URL || 'http://localhost:3004';
 const paymentServiceUrl = process.env.PAYMENT_SERVICE_BASE_URL || 'http://localhost:3003';
 const learningServiceUrl = process.env.LEARNING_SERVICE_BASE_URL || 'http://localhost:3006';
-const notificationServiceUrl = process.env.NOTIFICATION_SERVICE_BASE_URL || 'http://localhost:3005';
 const runServiceHealthChecks = process.env.RUN_SERVICE_SMOKE === 'true';
 
 function expectApiFailure(body: Record<string, unknown>) {
@@ -40,7 +39,7 @@ describe('Gateway and service smoke tests', () => {
   });
 
   it.skipIf(!runServiceHealthChecks)('media service health should return ApiResponse success', async () => {
-    const response = await request(mediaServiceUrl).get('/health');
+    const response = await request(platformServiceUrl).get('/media/health');
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
   });
@@ -109,7 +108,7 @@ describe('Gateway and service smoke tests', () => {
   });
 
   it.skipIf(!runServiceHealthChecks)('notification service health should return ApiResponse success', async () => {
-    const response = await request(notificationServiceUrl).get('/health');
+    const response = await request(platformServiceUrl).get('/notification/health');
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
   });

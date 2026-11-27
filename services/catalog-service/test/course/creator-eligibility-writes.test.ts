@@ -6,6 +6,7 @@ vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   fetchCreatorEligibility: vi.fn(async () => null),
   fetchInternalInstructors: vi.fn(async () => []),
   fetchInternalUsersBatch: vi.fn(async () => ({})),
+  resolveCreatorAvatar: vi.fn((account: any, legacyAvatar: any) => account?.avatar || (account && !account.avatarCustomized ? legacyAvatar ?? null : null)),
 }));
 
 const { CourseController } = await import('../../src/modules/course/course.controller.js');
@@ -88,7 +89,7 @@ describe('selected Creator writes require current eligibility', () => {
     } as any, res);
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.data).toEqual(profile);
+    expect(res.body.data).toEqual({ ...profile, effectiveAvatar: null });
     expect(checkCreatorMutationEligibility).not.toHaveBeenCalled();
   });
 });

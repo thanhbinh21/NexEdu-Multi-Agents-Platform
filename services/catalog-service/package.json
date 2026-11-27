@@ -14,7 +14,6 @@
     "start:enrollment-consumer": "node dist/infrastructure/jobs/enrollment.worker.js",
     "test": "node ../../scripts/with-development-database.mjs --service course -- vitest run --exclude \"dist/**\"",
     "backfill:course-versions": "node ../../scripts/with-development-database.mjs --service course -- tsx src/scripts/backfill-phase2-course-versions.ts",
-    "verify:content-readiness": "node ../../scripts/with-development-database.mjs --service course -- tsx src/scripts/verify-phase20-content-readiness.ts",
     "prisma:generate": "prisma generate",
     "prisma:push": "node ../../scripts/with-development-database.mjs --service course -- prisma db push",
     "prisma:migrate": "node ../../scripts/with-development-database.mjs --service course -- prisma migrate dev",

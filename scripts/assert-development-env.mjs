@@ -6,6 +6,10 @@ const args = process.argv.slice(2);
 const connect = args.includes('--connect');
 const serviceIndex = args.indexOf('--service');
 const service = serviceIndex >= 0 ? args[serviceIndex + 1] : undefined;
+if (service === 'platform') {
+  process.stderr.write('[development-env] Platform release target and baseline are pending Phase 2 binding. Use the existing serving release for Development.\n');
+  process.exit(1);
+}
 if (serviceIndex >= 0 && (!service || !DEVELOPMENT_SERVICES.includes(service))) {
   process.stderr.write('Usage: node scripts/assert-development-env.mjs [--service <owner>] [--connect]\n');
   process.exit(2);

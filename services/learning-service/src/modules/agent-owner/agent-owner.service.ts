@@ -60,8 +60,7 @@ import type { AiCapabilityProfile } from '@lms/nestjs-common';
 import type { Prisma, AgentOwnerCommand, AgentOwnerTaskFence } from '../../generated/prisma/index.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CompanionContextResolver } from './companion/companion-context.js';
-import { operatorError, operatorJson, type TaskActor } from './operator/operator-task.service.js';
-import { verifyOperatorSnapshot, type OperatorProof } from './operator/operator-write-boundary.js';
+import { operatorError, operatorJson, verifyOperatorSnapshot, type OperatorProof, type TaskActor } from './operator/operator-boundary.js';
 import {
   personalCommandHash,
   personalFingerprint,
@@ -73,7 +72,7 @@ import type { PreparedSkillsCreate, SkillsCreateRecipe } from '../roadmap-knowle
 
 type ServiceActor = { traceId: string };
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-export type AgentOwnerPolicy = Pick<import('./operator/operator-task.service.js').TaskPolicy,
+export type AgentOwnerPolicy = Pick<import('./operator/operator-boundary.js').TaskPolicy,
   'enabled' | 'allowApply' | 'version' | 'manifestVersion' | 'profileVersion' | 'taskTtlMs'>
   & {
     createGrant?: import('./policies/agent-owner.policy.js').AgentOwnerCreateGrant;

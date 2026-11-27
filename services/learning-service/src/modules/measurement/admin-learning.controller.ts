@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { ActiveAccountGuard } from '../../common/auth/active-account.guard.js';
 import { readHeaderValue, type Request, type Response } from '../../common/http.js';
+import { AdminAiOverviewClient, AdminAiOverviewClientError } from './admin-ai-overview.client.js';
 
 const paginationQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(1000).default(1),
@@ -17,7 +18,7 @@ const paginationQuerySchema = z.object({
 @Controller('api/admin/learning')
 @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
 export class AdminLearningController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly aiOverview: AdminAiOverviewClient) {}
 
   @Get('summary')
   async getSummary(@Req() req: Request, @Res() res: Response) {
@@ -727,87 +728,25 @@ export class AdminLearningController {
   async getAiOverview(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']);
     try {
-      const [
-        totalOperatorTasks,
-        activeOperatorTasks,
-        completedOperatorTasks,
-        failedOperatorTasks,
-        totalUsageAttempts,
-        unknownUsageAttempts,
-        totalCompanionConversations,
-        recentTasks,
-        recentUsageRaw,
-      ] = await Promise.all([
-        this.prisma.learningOperatorTask.count(),
-        this.prisma.learningOperatorTask.count({ where: { status: { in: ['QUEUED', 'RUNNING'] } } }),
-        this.prisma.learningOperatorTask.count({ where: { status: 'COMPLETED' } }),
-        this.prisma.learningOperatorTask.count({ where: { status: { in: ['FAILED', 'CANCELLED', 'HELD'] } } }),
-        this.prisma.learningOperatorUsageAttempt.count(),
-        this.prisma.learningOperatorUsageAttempt.count({ where: { status: 'UNKNOWN' } }),
-        this.prisma.learningCompanionConversation.count(),
-        this.prisma.learningOperatorTask.findMany({
-          orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-          take: 20,
-          select: {
-            id: true,
-            ownerId: true,
-            kind: true,
-            status: true,
-            executionMode: true,
-            taskRevision: true,
-            consentVersion: true,
-            acceptedAt: true,
-            updatedAt: true,
-          },
-        }),
-        this.prisma.learningOperatorUsageAttempt.findMany({
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          take: 20,
-          select: {
-            id: true,
-            taskId: true,
-            attemptNumber: true,
-            profileVersion: true,
-            status: true,
-            outcome: true,
-            reservedUsdMicros: true,
-            actualUsdMicros: true,
-            createdAt: true,
-            settledAt: true,
-          },
-        }),
-      ]);
-
-      const recentUsage = recentUsageRaw.map((row) => ({
-        ...row,
-        reservedUsdMicros: row.reservedUsdMicros.toString(),
-        actualUsdMicros: row.actualUsdMicros !== null ? row.actualUsdMicros.toString() : null,
-      }));
-
+      const data = await this.aiOverview.get({
+        userId: req.user?.userId || readHeaderValue(req.headers['x-user-id']),
+        userRole: req.user?.userRole || readHeaderValue(req.headers['x-user-role']),
+        traceId,
+      });
       return res.status(200).json({
         success: true,
         code: 200,
-        message: 'Đã tải tổng quan AI & Agents.',
-        data: {
-          totalOperatorTasks,
-          activeOperatorTasks,
-          completedOperatorTasks,
-          failedOperatorTasks,
-          totalUsageAttempts,
-          unknownUsageAttempts,
-          totalCompanionConversations,
-          recentTasks,
-          recentUsage,
-          capturedAt: new Date().toISOString(),
-        },
+        message: 'Loaded AI and Agent overview.',
+        data,
         trace_id: traceId,
       });
-    } catch {
+    } catch (error) {
       logger.warn({ event: 'admin.learning_ai_overview_unavailable', traceId }, 'AI overview query failed');
-      return res.status(503).json({
+      const status = error instanceof AdminAiOverviewClientError && error.statusCode === 403 ? 403 : 503;
+      return res.status(status).json({
         success: false,
-        code: 503,
-        message: 'Chưa thể tải tổng quan AI & Agents. Vui lòng thử lại.',
+        code: status,
+        message: status === 403 ? 'Account cannot read the AI overview.' : 'AI overview is temporarily unavailable.',
         data: null,
         trace_id: traceId,
       });

@@ -389,7 +389,7 @@ export class AuthService {
       if (!currentRecord || currentRecord.usedAt || currentRecord.expiresAt <= new Date()) {
         return;
       }
-      const responseData = await postAuthEmailNotification('/internal/password-reset-email', {
+      const responseData = await postAuthEmailNotification('/internal/notification/password-reset-email', {
         email: params.email,
         token: params.token,
         expiresInMinutes: RESET_TOKEN_MINUTES,

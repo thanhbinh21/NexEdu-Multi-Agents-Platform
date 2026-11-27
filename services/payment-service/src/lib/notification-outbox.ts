@@ -79,7 +79,7 @@ async function deliverBatch(prisma: PrismaService): Promise<void> {
 
       try {
         const response = await fetchWithTimeout(
-          `${(process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '')}/internal/notifications`,
+          `${(process.env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '')}/internal/notification/notifications`,
           {
             method: 'POST',
             headers: { ...internalHeaders('payment-service', event.traceId || ''), 'Content-Type': 'application/json' },

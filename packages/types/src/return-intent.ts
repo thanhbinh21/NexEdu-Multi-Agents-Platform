@@ -22,14 +22,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/courses$/, query: new Set(['q', 'category', 'sortBy', 'minPrice', 'maxPrice', 'minRating', 'level', 'page']) },
   { path: /^\/courses\/[a-z0-9_-]+$/i, query: new Set(['resourceVersionId', 'resourceKey', 'returnTo']) },
   { path: /^\/courses\/[a-z0-9_-]+\/resources\/[a-z0-9][a-z0-9._:-]{0,159}$/i, query: new Set(['lessonId', 'sectionId', 'resourceKey', 'returnTo']) },
-  { path: /^\/knowledge$/, query: new Set(['q', 'kind', 'technology', 'language']) },
-  { path: /^\/knowledge\/[a-z0-9._-]+$/i, query: new Set(['returnTo']) },
-  { path: /^\/learning-packs$/, query: new Set(['returnTo', 'page', 'topic', 'catalogVersion', 'mode', 'role', 'focus', 'focusModuleKey']) },
-  { path: /^\/learning-packs\/[a-z0-9_-]+$/i, query: new Set(['versionId', 'catalogVersion', 'returnTo', 'mode', 'topic', 'role', 'focus', 'focusModuleKey']) },
   { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo', 'creatorResourceKey', 'creatorVersionId', 'creatorPathId', 'creatorPathRevision', 'resourceVersionId']) },
-  { path: /^\/learn\/unit\/[0-9a-f-]{36}$/i, query: new Set(['goalPlanId', 'versionId', 'personalPathRevision', 'returnTo']) },
-  { path: /^\/technology$/, query: new Set(['page', 'tab', 'topic', 'type', 'window', 'returnTo']) },
-  { path: /^\/technology\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
   { path: /^\/instructors$/, query: new Set(['page', 'q', 'returnTo']) },
   { path: /^\/instructors\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
   { path: /^\/creators$/, query: new Set(['page', 'q', 'returnTo']) },
@@ -47,12 +40,10 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/admin\/creator-applications(?:\/[a-z0-9_-]{1,128})?$/i, query: new Set() },
   { path: /^\/admin(?:\/[a-z0-9._-]+)*$/i, query: new Set(['tab', 'search', 'q', 'status', 'role', 'page', 'id', 'ticketId', 'orderId', 'collection', 'from', 'to', 'currency', 'type', 'owner', 'priority', 'cursor']) },
   { path: /^\/dashboard$/, query: new Set(['resume', 'returnTo']) },
-  { path: /^\/dashboard\/knowledge-paths$/, query: new Set(['entryNodeId']) },
-  { path: /^\/dashboard\/knowledge-paths\/[0-9a-f-]{36}(?:\/review)?$/i, query: new Set(['unit']) },
   { path: /^\/dashboard\/courses$/, query: new Set(['tab', 'page', 'returnTo']) },
   { path: /^\/dashboard\/support$/, query: new Set(['ticketId', 'courseId', 'orderId', 'returnTo']) },
   { path: /^\/dashboard\/qa$/, query: new Set(['ticketId', 'courseId', 'orderId', 'page', 'returnTo']) },
-  { path: /^\/dashboard\/(?:overview|paths|community|certificates|activity)$/, query: new Set(['tab', 'page', 'returnTo']) },
+  { path: /^\/dashboard\/(?:overview|creator-paths|community|certificates|activity)$/, query: new Set(['tab', 'page', 'returnTo']) },
   { path: /^\/dashboard\/orders(?:\/[0-9a-f-]{36})?$/i, query: new Set(['returnTo']) },
   { path: /^\/support$/, query: new Set(['subject', 'message', 'sourceRoute', 'returnTo']) },
   { path: /^\/profile$/, query: new Set(['tab', 'requestId', 'oauthError', 'oauthStatus', 'returnTo']) },
@@ -79,8 +70,11 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
   if (parsed.origin !== 'https://nexedu.invalid' || parsed.hash || parsed.pathname.includes('%')) return null;
   if (/[\u0000-\u001f\u007f]/.test(parsed.pathname)) return null;
 
+  if (/^\/(?:admin\/(?:archive|knowledge|learning-foundation|learning-path-catalog|technology)|creator\/studio\/(?:learning-packs|knowledge-mappings|technology))(?:\/|$)/i.test(parsed.pathname)) return null;
   const rule = routeRules.find((candidate) => candidate.path.test(parsed.pathname));
   if (!rule) return null;
+  if (parsed.pathname.startsWith('/admin/courses/submissions/')
+    && !/^\/admin\/courses\/submissions\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.pathname)) return null;
 
   const rawQuery = value.includes('?') ? value.slice(value.indexOf('?') + 1) : '';
   for (const segment of rawQuery.split('&')) {
@@ -94,8 +88,8 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     }
     const rawValue = separator < 0 ? '' : segment.slice(separator + 1);
     const isCreatorResourceKey = rawKey === 'resourceKey' || rawKey === 'creatorResourceKey';
-    const isKnowledgeQuery = rawKey === 'q' && (parsed.pathname === '/search' || parsed.pathname === '/knowledge');
-    if (isKnowledgeQuery ? /%(?:5c|2e)/i.test(rawValue) : rawKey !== 'returnTo' && rawKey !== 'focus' && !isCreatorResourceKey && /%(?:2f|5c|2e)/i.test(rawValue)) return null;
+    const isSearchQuery = rawKey === 'q' && parsed.pathname === '/search';
+    if (isSearchQuery ? /%(?:5c|2e)/i.test(rawValue) : rawKey !== 'returnTo' && !isCreatorResourceKey && /%(?:2f|5c|2e)/i.test(rawValue)) return null;
   }
 
   const counts = new Map<string, number>();
@@ -108,7 +102,7 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     if (!(rule.query.has(key) || isRoadmapContext && ['view', 'item'].includes(key) || isRoadmapChoice) || queryValue.length > MAX_RETURN_INTENT_LENGTH || /[\u0000-\u001f\u007f]/.test(queryValue)) return null;
     const isCreatorResourceKey = key === 'resourceKey' || key === 'creatorResourceKey';
     if (isVersionedCourseResourceRoute && resourceSelectorKeys.has(key)) resourceSelectorCount += 1;
-    if (key !== 'focus' && !isCreatorResourceKey && (queryValue.includes('\\') || queryValue.includes('..') || queryValue.startsWith('//'))) return null;
+    if (!isCreatorResourceKey && (queryValue.includes('\\') || queryValue.includes('..') || queryValue.startsWith('//'))) return null;
     const count = (counts.get(key) ?? 0) + 1;
     counts.set(key, count);
     if (key !== 'ticketId' && count > 1) return null;
@@ -136,29 +130,22 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     if (key === 'tab' && parsed.pathname === '/profile' && !['personal', 'security', 'notifications', 'payments', 'display'].includes(queryValue)) return null;
     if (key === 'reply' && (!/^\/community\/threads\/[a-z0-9_-]+$/i.test(parsed.pathname) || queryValue !== '1')) return null;
     if (key === 'resume' && (parsed.pathname !== '/dashboard' || queryValue !== 'goal')) return null;
-    if (key === 'kind' && parsed.pathname === '/search' && queryValue !== '' && !['PATH', 'COURSE', 'PACK', 'UNIT', 'CREATOR', 'TECHNOLOGY'].includes(queryValue)) return null;
-    if (key === 'kind' && parsed.pathname === '/knowledge' && queryValue !== '' && !['ROLE', 'SKILL', 'MODULE', 'UNIT'].includes(queryValue)) return null;
+    if (key === 'kind' && parsed.pathname === '/search' && queryValue !== '' && !['COURSE', 'CREATOR'].includes(queryValue)) return null;
     if (key === 'kind' && parsed.pathname === '/roadmaps' && !['ROLE_BASED', 'SKILL_BASED'].includes(queryValue)) return null;
-    if ((key === 'entryNodeId' || key === 'unit') && parsed.pathname.startsWith('/dashboard/knowledge-paths') && !/^[a-z0-9][a-z0-9._-]{2,119}$/.test(queryValue)) return null;
     if (key === 'level' && parsed.pathname === '/search' && queryValue !== '' && !['BEGINNER', 'INTERMEDIATE', 'ADVANCED'].includes(queryValue)) return null;
     if (key === 'price' && parsed.pathname === '/search' && queryValue !== '' && !['FREE', 'PAID'].includes(queryValue)) return null;
     if (key === 'availability' && parsed.pathname === '/search' && queryValue !== '' && !['SUPPORTED', 'EXPLORATION'].includes(queryValue)) return null;
-    if (key === 'catalogVersion' && parsed.pathname.startsWith('/learning-packs') && !/^[1-9]\d{0,8}$/.test(queryValue)) return null;
     if (key === 'mode' && queryValue !== '' && !['KNOWLEDGE', 'INTERVIEW'].includes(queryValue)) return null;
     if (key === 'role' && queryValue !== '' && !/^[a-z0-9][a-z0-9-]{0,79}$/.test(queryValue)) return null;
-    if (key === 'focus' && (!parsed.pathname.startsWith('/learning-packs') || queryValue.trim().length === 0 || queryValue.trim().length > 300)) return null;
-    if (key === 'focusModuleKey' && (!parsed.pathname.startsWith('/learning-packs') || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(queryValue))) return null;
     if (isCreatorResourceKey && (queryValue.trim() !== queryValue || queryValue.length < 1 || queryValue.length > 120)) return null;
     if (key === 'creatorVersionId' && !/^[A-Za-z0-9._:-]{1,160}$/.test(queryValue)) return null;
     if (/^\/courses\/[a-z0-9_-]+\/resources\//i.test(parsed.pathname)
       && ['lessonId', 'sectionId'].includes(key)
       && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(queryValue)) return null;
-    if (key === 'personalPathRevision' && (!/^\/learn\/unit\//i.test(parsed.pathname) || !/^(0|[1-9]\d{0,8})$/.test(queryValue))) return null;
     if (key === 'step' && (!/^\/(?:instructor\/courses|creator\/studio\/courses)\/[0-9a-f-]{36}$/i.test(parsed.pathname) || !/^[1-5]$/.test(queryValue))) return null;
-    if (key === 'topic' && (parsed.pathname === '/search' || parsed.pathname.startsWith('/learning-packs')) && queryValue !== '' && !/^[a-z0-9][a-z0-9-]{0,79}$/.test(queryValue)) return null;
+    if (key === 'topic' && (parsed.pathname === '/search') && queryValue !== '' && !/^[a-z0-9][a-z0-9-]{0,79}$/.test(queryValue)) return null;
     if (key === 'oauthStatus' && (parsed.pathname !== '/profile' || queryValue !== 'google_linked')) return null;
     if (key === 'oauthError' && parsed.pathname === '/profile' && !['google_link_cancelled', 'google_link_failed', 'google_link_conflict'].includes(queryValue)) return null;
-    if (key === 'type' && parsed.pathname === '/technology' && !['ARTICLE', 'MODEL_RELEASE', 'PAPER', 'LIBRARY_RELEASE', 'REPOSITORY'].includes(queryValue)) return null;
   }
 
   if (isVersionedCourseResourceRoute && resourceSelectorCount !== 1) return null;

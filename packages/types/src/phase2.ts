@@ -90,7 +90,7 @@ export interface SectionVersionSnapshot {
 }
 
 export interface CourseVersionDto {
-  creatorContent?: import('./product-simplification.js').CreatorContentSnapshot | null;
+  creatorContent?: import('./creator-content.js').CreatorContentSnapshot | null;
   id: string;
   courseId: string;
   versionNumber: number;

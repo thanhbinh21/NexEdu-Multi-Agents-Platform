@@ -1,4 +1,3 @@
-import type { PublicCreatorContributionSummary } from '@lms/types';
 
 export interface BecomeInstructorInput {
   submissionType?: 'APPLICATION' | 'EVIDENCE_UPDATE';
@@ -317,7 +316,6 @@ export interface InstructorPublicProfileDto {
   courseCount: number;
   averageRating: number;
   courses: InstructorCourseSummaryDto[];
-  contributions?: PublicCreatorContributionSummary[];
 }
 
 export interface CertificateTemplateDto {

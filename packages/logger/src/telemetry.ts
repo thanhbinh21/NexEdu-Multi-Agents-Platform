@@ -8,7 +8,7 @@ import { createAllowListAttributesProcessor, PeriodicExportingMetricReader } fro
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { BatchSpanProcessor, ParentBasedSampler, TraceIdRatioBasedSampler } from '@opentelemetry/sdk-trace';
 
-const SERVICES = new Set(['auth-service', 'catalog-service', 'learning-service', 'payment-service', 'media-service', 'notification-service', 'ai-service', 'catalog-enrollment-worker', 'catalog-transcription-worker', 'ai-dispatcher', 'ai-worker']);
+const SERVICES = new Set(['auth-service', 'catalog-service', 'learning-service', 'payment-service', 'platform-service', 'ai-service', 'catalog-enrollment-worker', 'catalog-transcription-worker', 'ai-dispatcher', 'ai-worker']);
 const ROLES = new Set(['api', 'combined', 'enrollment-worker', 'transcription-worker', 'dispatcher', 'worker']);
 let failureReported = false;
 function exportFailure(): void {
