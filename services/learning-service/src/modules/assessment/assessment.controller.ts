@@ -11,7 +11,7 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
-import { AdminGuard, AuthGuard, CreatorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole, readSupportTicketStatus } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, CreatorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole, readSupportTicketStatus, verifyAdminCapability } from '@lms/nestjs-common';
 import { createErrorResponse, createSuccessResponse } from '@lms/types';
 import { AssessmentService } from './assessment.service.js';
 import { AssessmentAttemptService } from './assessment-attempt.service.js';
@@ -25,7 +25,6 @@ import {
   type CheckQuizPassedInternalQuery,
   AssessmentReferenceQuerySchema,
   CreateAssessmentSchema,
-  GoalPackProducerPreflightSchema,
   SaveAssessmentAnswerSchema,
   StartAssessmentAttemptSchema,
   KnowledgeCheckQuerySchema,
@@ -262,22 +261,6 @@ export class InternalAssessmentVersionController {
   }
 }
 
-@Controller('internal/goal-pack-producers')
-@UseGuards(InternalGuard)
-export class InternalGoalPackProducerController {
-  constructor(private readonly attemptService: AssessmentAttemptService) {}
-
-  @Post('preflight')
-  @InternalScopes('learning:producer:preflight')
-  async preflight(@Body() body: unknown, @TraceId() traceId: string) {
-    const parsed = GoalPackProducerPreflightSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid producer preflight body', 400, traceId), 400);
-    }
-    return createSuccessResponse(await this.attemptService.preflightGoalPackProducers(parsed.data), 'Goal pack producer preflight completed', traceId);
-  }
-}
-
 @Controller(['internal/quiz', 'ai/internal/quiz'])
 @UseGuards(InternalGuard)
 export class InternalAssessmentQuizController {
@@ -355,6 +338,8 @@ export class AdminAssessmentSupportController {
         HttpStatus.BAD_REQUEST,
       );
     }
+    const capability = await verifyAdminCapability({ caller: 'learning-service', userId: actorId, capability: 'learning.evidence', traceId });
+    if (!capability.allowed) throw new HttpException(createErrorResponse(capability.message, capability.code, traceId), capability.code);
     return this.assessmentService.regradeAttemptInternal(attemptId, traceId, {
       actorId,
       reason: reason.trim(),

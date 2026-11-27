@@ -2,38 +2,39 @@ import { describe, expect, it } from 'vitest';
 import { normalizeDiscoveryText, rankPublicDiscoveryRecords } from '../../src/modules/discovery/domain/public-discovery.query.js';
 
 describe('public discovery lexical query', () => {
-  it('browses deterministically and maps Java intent without promising readiness', () => {
+  it('browses current Course and Creator results deterministically', () => {
     const records = [
+      { kind: 'CREATOR' as const, id: 'creator', versionId: null, title: 'Java Creator', href: '/instructors/java', snippet: 'Java' },
       { kind: 'COURSE' as const, id: 'course', versionId: 'c1', title: 'Java Collections', href: '/courses/java', snippet: 'Java' },
-      { kind: 'PATH' as const, id: 'path', versionId: 'p1', title: 'Java Foundations', href: '/learning-packs/java?catalogVersion=1', snippet: 'Java Core' },
     ];
-    expect(rankPublicDiscoveryRecords(records, '').map(item => item.record.id)).toEqual(['path', 'course']);
-    expect(rankPublicDiscoveryRecords(records, 'tôi muốn phỏng vấn Java').map(item => item.record.id)).toEqual(['path', 'course']);
+    expect(rankPublicDiscoveryRecords(records, '').map(item => item.record.id)).toEqual(['course', 'creator']);
+    expect(rankPublicDiscoveryRecords(records, 'toi muon hoc Java').map(item => item.record.id)).toEqual(['course', 'creator']);
   });
+
   it('folds Vietnamese accents, đ, case and whitespace without losing entity punctuation', () => {
-    expect(normalizeDiscoveryText('  LẬP   Trình ĐẸP  ')).toBe('lap trinh dep');
+    expect(normalizeDiscoveryText('  L\u1eadP   Tr\u00ecnh \u0110\u1eb8P  ')).toBe('lap trinh dep');
     expect(normalizeDiscoveryText('C# / .NET')).toBe('c# / .net');
   });
 
   it('ranks exact entity names above prefix, substring and curated Vietnamese aliases', () => {
     const ranked = rankPublicDiscoveryRecords([
-      { kind: 'COURSE', id: 'course-prefix', versionId: 'v1', title: 'Lập trình React căn bản', href: '/courses/react', snippet: 'React course' },
-      { kind: 'UNIT', id: 'unit-exact', versionId: 'v2', title: 'HTTP Recovery', href: '/learn/unit/http', snippet: 'HTTP request recovery' },
-      { kind: 'COURSE', id: 'course-alias', versionId: 'v3', title: 'Programming with React', href: '/courses/programming', snippet: 'A course about coding' },
+      { kind: 'COURSE', id: 'course-prefix', versionId: 'v1', title: 'L\u1eadp tr\u00ecnh React c\u0103n b\u1ea3n', href: '/courses/react', snippet: 'React course' },
+      { kind: 'COURSE', id: 'course-exact', versionId: 'v2', title: 'HTTP Recovery', href: '/courses/http', snippet: 'HTTP request recovery' },
+      { kind: 'CREATOR', id: 'creator-alias', versionId: null, title: 'Programming with React', href: '/instructors/programming', snippet: 'A Creator about coding' },
     ], 'http recovery');
 
-    expect(ranked.map(({ record }) => record.id)).toEqual(['unit-exact']);
+    expect(ranked.map(({ record }) => record.id)).toEqual(['course-exact']);
     expect(rankPublicDiscoveryRecords([
       { kind: 'COURSE', id: 'course-alias', versionId: 'v3', title: 'Programming with React', href: '/courses/programming', snippet: 'A course about coding' },
-    ], 'lập trình')[0]?.record.id).toBe('course-alias');
+    ], 'lap trinh')[0]?.record.id).toBe('course-alias');
   });
 
-  it('uses type keywords as deterministic kind aliases and breaks equal scores by kind then ID', () => {
+  it('uses current result kinds as deterministic aliases and breaks equal scores by kind then ID', () => {
     const ranked = rankPublicDiscoveryRecords([
-      { kind: 'UNIT', id: 'unit-2', versionId: 'v1', title: 'Web basics', href: '/learn/unit/web-2', snippet: 'web' },
+      { kind: 'CREATOR', id: 'creator', versionId: null, title: 'Web basics', href: '/instructors/web', snippet: 'web' },
       { kind: 'COURSE', id: 'course-2', versionId: 'v1', title: 'Web basics', href: '/courses/web-2', snippet: 'web' },
       { kind: 'COURSE', id: 'course-1', versionId: 'v1', title: 'Web basics', href: '/courses/web-1', snippet: 'web' },
-    ], 'khóa học');
+    ], 'khoa hoc');
 
     expect(ranked.map(({ record }) => record.id)).toEqual(['course-1', 'course-2']);
   });

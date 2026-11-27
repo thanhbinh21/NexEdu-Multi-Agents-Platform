@@ -58,8 +58,7 @@ if (mode === 'production') {
     ['http://host.docker.internal:3001', 'http://auth-service:3001'],
     ['http://host.docker.internal:3002', 'http://catalog-service:3002'],
     ['http://host.docker.internal:3003', 'http://payment-service:3003'],
-    ['http://host.docker.internal:3004', 'http://media-service:3004'],
-    ['http://host.docker.internal:3005', 'http://notification-service:3005'],
+    ['http://host.docker.internal:3004', 'http://platform-service:3004'],
     ['http://host.docker.internal:3006', 'http://learning-service:3006'],
     ['http://host.docker.internal:3007', 'http://ai-service:3007'],
   ]);

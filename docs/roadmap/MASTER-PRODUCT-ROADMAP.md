@@ -1,5 +1,7 @@
 # MASTER-PRODUCT-ROADMAP - archived redirect
 
+**Authority update (2026-11-27).** The active database and Platform scope is tracked in the [Database and Data Lifecycle Master Plan](NEXEDU-DATABASE-ARCHITECTURE-AND-DATA-LIFECYCLE-MASTER-PLAN.md). Earlier milestones below are historical.
+
 > **SUPERSEDED FOR PRODUCT DIRECTION / HISTORICAL ONLY - 2026-10-10.**
 
 [NexEdu Master Plan](MASTER-PRODUCT-PLAN.md) is the sole authority for product direction, model, coverage, phases and acceptance. Read its current authorization and status before starting work; do not resume the old model or backlog.

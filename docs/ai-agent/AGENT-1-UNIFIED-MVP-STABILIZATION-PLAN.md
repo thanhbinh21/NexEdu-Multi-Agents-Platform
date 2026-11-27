@@ -1,5 +1,7 @@
 # Agent 1 — Unified MVP Stabilization Implementation Plan
 
+**Owner topology (2026-11-27).** Media and Notification move into Platform in the database consolidation release. AI remains the provider execution and accounting owner, and Learning remains the native effect owner. Existing attachment authorization and exact receipt boundaries remain required. [Platform ADR](../decisions/ADR-019-platform-service-ownership.md)
+
 > **AI Provider Simplification · 2026-11-26 · RESEARCH / PLANNING.** [§22](#22-ai-provider-simplification-implementation-plan-2026-11-26) là thiết kế đích dùng chung cho AI Service theo quyết định BO mới nhất. Các checkpoint trước giữ bằng chứng của routing cũ. Việc chuyển active routing cần đợt triển khai và nghiệm thu riêng.
 
 > **Agent 1 v1 · 2026-11-18 · PO APPROVED — DEVELOPMENT V1 FROZEN:** [Final Closure Report](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#agent-1-v1-final-closure-report). §20, §21.2 và §21.4 giữ evidence. §21.3 còn BLOCKED / SAFE-OFF, optional backup. Các checkpoint và prompt cũ là provenance.

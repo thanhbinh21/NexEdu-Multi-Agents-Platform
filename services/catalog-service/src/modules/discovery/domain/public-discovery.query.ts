@@ -1,4 +1,4 @@
-export type PublicDiscoveryKind = 'COURSE' | 'PACK' | 'UNIT' | 'CREATOR' | 'PATH' | 'TECHNOLOGY';
+export type PublicDiscoveryKind = 'COURSE' | 'CREATOR';
 
 export interface PublicDiscoverySearchRecord {
   kind: PublicDiscoveryKind;
@@ -20,11 +20,7 @@ const MAX_FUZZY_TITLE_TOKENS = 64;
 const FUZZY_TITLE_SCORE = 3_500;
 
 const TYPE_ALIASES: Record<PublicDiscoveryKind, readonly string[]> = {
-  PATH: ['lo trinh', 'lo trinh hoc', 'learning path'],
-  TECHNOLOGY: ['cong nghe', 'cap nhat cong nghe', 'tech news'],
   COURSE: ['khoa hoc', 'course', 'courses'],
-  PACK: ['goi kien thuc', 'knowledge pack', 'learning pack', 'foundation pack'],
-  UNIT: ['phan hoc', 'bai hoc', 'learning unit', 'unit'],
   CREATOR: ['giang vien', 'creator', 'instructor'],
 };
 
@@ -122,8 +118,7 @@ export function rankPublicDiscoveryRecords<T extends PublicDiscoverySearchRecord
     ? 'java' : normalized;
   if (!query) return records.filter(record => !kinds || kinds.includes(record.kind))
     .map(record => ({ record, score: 0 }))
-    .sort((left, right) => Number(right.record.kind === 'PATH') - Number(left.record.kind === 'PATH')
-      || left.record.kind.localeCompare(right.record.kind) || left.record.id.localeCompare(right.record.id));
+    .sort((left, right) => left.record.kind.localeCompare(right.record.kind) || left.record.id.localeCompare(right.record.id));
 
   const typeQuery = typeForQuery(query);
   const variants = queryVariants(query);
@@ -165,8 +160,7 @@ export function rankPublicDiscoveryRecords<T extends PublicDiscoverySearchRecord
   }
 
   return ranked.sort((left, right) =>
-    Number(right.record.kind === 'PATH') - Number(left.record.kind === 'PATH')
-    || right.score - left.score
+    right.score - left.score
     || left.record.kind.localeCompare(right.record.kind)
     || left.record.id.localeCompare(right.record.id)
     || (left.record.versionId ?? '').localeCompare(right.record.versionId ?? ''));

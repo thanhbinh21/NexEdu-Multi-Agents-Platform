@@ -110,14 +110,6 @@ export const SaveAssessmentAnswerSchema = z.object({
   revision: z.number().int().min(0),
 });
 
-const GoalPackObjectiveReferenceSchema = z.object({
-  versionId: z.string().trim().min(1).max(160),
-  courseId: z.string().trim().min(1).max(160),
-  courseVersionId: z.string().trim().min(1).max(160),
-  unitKeys: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
-  itemKeys: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
-});
-
 export const UpdateAssessmentDraftSchema = z.object({
   expectedUpdatedAt: z.string().datetime(),
   purpose: z.enum(['COURSE_COMPLETION', 'KNOWLEDGE_CHECK']).default('COURSE_COMPLETION'),
@@ -165,25 +157,6 @@ export const UpdateAssessmentDraftSchema = z.object({
 export const PublishAssessmentSchema = z.object({
   expectedUpdatedAt: z.string().datetime(),
 });
-
-const GoalPackPracticalReferenceSchema = z.object({
-  definitionId: z.string().trim().min(1).max(160),
-  rubricKeys: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
-  goalId: z.string().trim().min(1).max(80).optional(),
-});
-
-const GoalPackRetrievalReferenceSchema = z.object({
-  definitionId: z.string().trim().min(1).max(160),
-  itemIds: z.array(z.string().trim().min(1).max(160)).min(1).max(50),
-});
-
-export const GoalPackProducerPreflightSchema = z.object({
-  objective: z.array(GoalPackObjectiveReferenceSchema).max(200).default([]),
-  practical: z.array(GoalPackPracticalReferenceSchema).max(200).default([]),
-  retrieval: z.array(GoalPackRetrievalReferenceSchema).max(200).default([]),
-});
-
-export type GoalPackProducerPreflightDto = z.infer<typeof GoalPackProducerPreflightSchema>;
 
 export type CreateAssessmentDto = z.infer<typeof CreateAssessmentSchema>;
 export type UpdateAssessmentDraftDto = z.infer<typeof UpdateAssessmentDraftSchema>;

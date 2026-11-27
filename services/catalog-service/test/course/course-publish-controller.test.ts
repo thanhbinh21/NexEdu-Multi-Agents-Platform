@@ -612,7 +612,7 @@ describe('Course publish command', () => {
         findUnique: vi.fn().mockResolvedValue({
           id: 'course-1', instructorId: 'owner-1', status: 'DRAFT',
           versions: [{ id: 'retired-version-1' }], enrollmentSignals: [], reviews: [],
-          certificateTemplates: [], learningPathVersionItems: [],
+          certificateTemplates: [],
         }),
         delete: courseDelete,
       },
@@ -642,7 +642,7 @@ describe('Course publish command', () => {
       course: {
         findUnique: vi.fn().mockResolvedValue({
           id: 'course-1', instructorId: 'owner-1', status: 'DRAFT', versions: [], enrollmentSignals: [],
-          reviews: [], certificateTemplates: [], learningPathVersionItems: [],
+          reviews: [], certificateTemplates: [],
         }),
         delete: courseDelete,
       },

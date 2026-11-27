@@ -40,7 +40,7 @@ async function gatewayRequest(page: Page, method: string, path: string, data?: u
 test.describe.configure({ mode: 'serial', timeout: 60_000 });
 
 test.describe('Core learning browser and Kong evidence', () => {
-  test('retires GoalPlan creation and redirects legacy learner entry through Kong', async ({ page }) => {
+  test('removes legacy GoalPlan and browse entrypoints while keeping canonical Roadmaps', async ({ page }) => {
     await login(page, studentEmail, /\/dashboard/);
     const token = await accessToken(page);
     expect(token).toBeTruthy();
@@ -49,15 +49,11 @@ test.describe('Core learning browser and Kong evidence', () => {
       headers: { Authorization: `Bearer ${token}` },
       data: { goalId: 'FOUNDATION', topicKey: 'web-foundations', idempotencyKey: `retired-${Date.now()}` },
     });
-    expect(retired.status()).toBe(410);
-    expect(await retired.json()).toMatchObject({ success: false, code: 410, message: 'LEGACY_AUTHORING_RETIRED', data: null });
-
-    await page.goto('/dashboard/paths?topic=web-foundations&returnTo=%2Froadmaps%2Fjava');
-    await expect.poll(() => new URL(page.url()).pathname).toBe('/learning-packs');
-    const catalogUrl = new URL(page.url());
-    expect(catalogUrl.searchParams.get('topic')).toBe('web-foundations');
-    expect(catalogUrl.searchParams.get('returnTo')).toBe('/roadmaps/java');
-    await expect(page.getByRole('heading', { name: 'Tra cứu lộ trình cũ', exact: true })).toBeVisible();
+    expect(retired.status()).toBe(404);
+    const retiredPage = await page.goto('/dashboard/paths');
+    expect(retiredPage?.status()).toBe(404);
+    const currentRoadmaps = await page.goto('/roadmaps');
+    expect(currentRoadmaps?.status()).toBe(200);
   });
 
   test('renders role-complete Student, Instructor and Admin surfaces', async ({ page, context }) => {

@@ -8,9 +8,9 @@ NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế t
 | `auth-service` | Identity, role, session | 3001 |
 | `catalog-service` | Catalog, course và lesson | 3002 |
 | `payment-service` | Order, SePay, earnings, payout | 3003 |
-| `media-service` | Upload và protected media delivery | 3004 |
-| `notification-service` | Notification | 3005 |
-| `learning-service` | Enrollment, progress, assessment, learning foundation and certificates | 3006 |
+| `platform-service` | Media upload and private delivery, Notification and OTP | 3004 |
+| `learning-service` | Enrollment, progress, assessment, certificates and learner Roadmaps | 3006 |
+| `ai-service` | Agent capabilities, AI providers and accounting | 3007 |
 
 Client chỉ gọi backend qua Kong Gateway. Các service không truy cập database của nhau; internal HTTP cần `x-internal-secret`. Public và protected response dùng `ApiResponse<T>` với đủ `success`, `code`, `message`, `data`, `trace_id`.
 
@@ -91,41 +91,22 @@ Startup validates AI ENV and rejects retired/unknown Operator/Companion settings
 
 ## Local development
 
-Tạo các file local từ `.env.example` và `services/*/.env.example`; không commit secret. Sau đó dùng đúng workflow hằng ngày:
+The six-owner candidate requires a separate approved Platform target and clean schema binding in Phase 2. Keep the existing serving release running against its original seven owners until coordinated cutover. The candidate launcher and database setup commands stop before starting infrastructure or issuing mutations. See the [checkpoint](docs/roadmap/NEXEDU-DATABASE-ARCHITECTURE-AND-DATA-LIFECYCLE-MASTER-PLAN.md#64-execution-ledger) for source provenance and verification.
 
-```bash
-# Terminal 1: infrastructure, database readiness, migrations, shared packages and backend services
-pnpm dev:services
-pnpm dev:services:bootstrap   # first setup or after schema/dependency changes
-pnpm dev:services:daily       # daily start with lower RAM pressure
+Validate the candidate from this checkout with the existing local toolchain.
 
-# Terminal 2: Web
-pnpm dev:web
+\`\`\`bash
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm prisma:generate:all
+pnpm build:shared
+pnpm data:verify
+pnpm seed:demo -- --dry-run
+pnpm test:architecture
+\`\`\`
 
-# Optional development data (idempotent)
-pnpm dev:seed
-pnpm dev:seed:accounts       # synchronize only stable verification accounts; keep learning fixtures
+Demo datasets are available for validation. Auth administers scoped identity and Admin credentials from server configuration. The pre-cutover data recipes remain accessible in the base Git revision identified by the checkpoint. Production authorization remains separate.
 
-# Optional clean development reset (development targets only)
-pnpm dev:reset
-
-# Tests verify development targets; runtime suites use their own bounded fixtures
-pnpm test
-```
-
-`pnpm dev:services` chạy daily mode: khởi động PostgreSQL, Kafka và Kong qua Docker Compose, kiểm tra target development rồi chạy các backend service. Dùng `pnpm dev:services:bootstrap` sau khi pull migration/dependency. Trên Windows, chạy `start-dev.bat` để khởi động cả backend và web trong cùng terminal, hoặc `start-dev.bat --bootstrap` để chạy thêm bước bootstrap.
-
-Nếu một service không khởi động được hoặc tự thoát, launcher ghi `SERVICE_START_FAILED`/`SERVICE_EXITED` cùng service, role và exit code/signal; các service còn lại tiếp tục chạy. Launcher không tự restart service bị lỗi hoặc báo cả hệ thống đã sẵn sàng. Chỉ Ctrl+C/SIGTERM gửi tới launcher mới dừng cả nhóm do nó quản lý. Khi các service khác còn chạy, khởi động lại riêng owner bị lỗi qua wrapper kiểm tra Development DB, ví dụ Auth: `node scripts/with-development-database.mjs --service auth -- pnpm --filter @lms/auth-service dev`; Course dùng `--service course -- pnpm --filter @lms/catalog-service dev`. Sau đó kiểm tra `/readyz` và tải lại trang bị ảnh hưởng. Nếu Auth hoặc Course tự lỗi thì editor vẫn có thể tạm thời không dùng được; failure isolation ngăn lỗi đó kéo các owner khác xuống, không thay thế việc khôi phục dependency đang lỗi.
-
-Nghiệm thu Agent cần [Real-Execution Parity & Usability Policy](AGENT-POLICY.md#real-execution-parity--usability-policy). Lượt finite LIVE dùng qualification runner để bind actor, provider profile, ngân sách và fixtures. Runner đưa outbox job của từng stage qua dispatcher, Kafka và worker hiện có. Giữ consumer chung dừng nếu queue còn job lịch sử ngoài scope. Chỉ bật Owner Apply khi có quyền operation riêng và exact learner confirmation.
-
-`pnpm dev:seed` và `pnpm dev:reset` là công cụ bootstrap/reset development lịch sử, không phải bước chuẩn bị Manual UAT R1–R7. `dev:reset` xóa application tables của sáu owner rồi reseed; không chạy khi cần bảo toàn canonical data, CourseVersion, enrollment, payment hoặc progress. Task stabilization hiện tại chỉ dùng account synchronization và demo updates có phạm vi rõ, không broad seed/reset. Product direction hiện tại theo Master Plan; Goal/Pack creation đã retired.
-
-Bộ demo R1–R7 đã được chuẩn bị tại runtime hiện tại. `node scripts/seed/development-demo.mjs` chỉ xem kế hoạch, không ghi dữ liệu; thêm `--apply` để chạy scoped updates qua owner API trên development targets đã xác minh. Giữ ignored `tmp/uat-development-demo/receipt.json` khi chạy lại: receipt giữ provenance và IDs, seed từ chối đoán khi trạng thái không khớp. Công cụ này không publish shared Roadmap draft, tạo order/settlement hoặc cấp quyền Premium. Không cần chạy lại để đăng nhập hay làm Manual UAT.
-
-Roadmap dùng một canonical model tại `packages/types/src/roadmap.ts`. `pnpm exec tsx scripts/roadmap-centric/export-catalog.ts` validate và xuất corpus/coverage hiện tại; `pnpm exec tsx scripts/roadmap-centric/import.ts` chỉ validate theo mặc định, thêm `--apply` để seed bản nháp qua Kong. Development publish cần `--publish --reviewed-hash <hash> --review-note "<review note>"` và reviewer actor độc lập; `--check-published` đối chiếu draft/publication với dataset. CAS chống ghi đè; Roadmap không có content version, conversion adapter hoặc pinning. Course/enrollment/payment giữ versioning riêng.
-
-Khi kết thúc phiên local, dùng `pnpm docker:down` và `pnpm dev:kill-ports` để dọn process/infrastructure.
+Roadmap uses one canonical model at \`packages/types/src/roadmap.ts\`. \`pnpm data:export\` validates and exports the current corpus and coverage. Course, enrollment and Payment retain their exact version contracts. Agent acceptance follows the [Real-Execution Parity & Usability Policy](AGENT-POLICY.md#real-execution-parity--usability-policy).
 
 ## Baseline runtime verification commands
 
@@ -134,7 +115,7 @@ Reusable Learner/Creator/Admin/Independent Admin Reviewer identities use the ign
 ```bash
 pnpm test:architecture
 pnpm --filter @lms/auth-service test
-pnpm --filter @lms/media-service test
+pnpm --filter @lms/platform-service test
 pnpm --filter @lms/payment-service test
 pnpm --filter @lms/learning-service test
 pnpm --filter web-client build

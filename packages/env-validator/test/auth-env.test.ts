@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isDevelopmentLoopbackWebAppUrl, isPublicHttpsWebAppUrl, validateAuthServiceEnv, validateNotificationServiceEnv, validatePaymentServiceEnv } from '../src/index.js';
+import { isDevelopmentLoopbackWebAppUrl, isPublicHttpsWebAppUrl, validateAuthServiceEnv, validatePlatformNotificationEnv, validatePaymentServiceEnv } from '../src/index.js';
 
 const base = {
   DATABASE_URL: 'postgresql://user:password@example.test/db',
@@ -111,35 +111,47 @@ describe('Auth email environment validation', () => {
 
   it('requires complete delivery configuration in SMTP mode', () => {
     stubMailEnv();
-    expect(validateNotificationServiceEnv().AUTH_EMAIL_MODE).toBe('smtp');
+    expect(validatePlatformNotificationEnv().AUTH_EMAIL_MODE).toBe('smtp');
     for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'WEB_APP_URL']) {
       stubMailEnv({ [key]: undefined });
-      expect(() => validateNotificationServiceEnv(), key).toThrow();
+      expect(() => validatePlatformNotificationEnv(), key).toThrow();
     }
     stubMailEnv({ SMTP_PORT: '0' });
-    expect(() => validateNotificationServiceEnv()).toThrow();
+    expect(() => validatePlatformNotificationEnv()).toThrow();
     stubMailEnv({ AUTH_EMAIL_MODE: undefined });
-    expect(() => validateNotificationServiceEnv()).toThrow();
+    expect(() => validatePlatformNotificationEnv()).toThrow();
   });
 
   it('permits explicit mock delivery only outside production', () => {
     stubMailEnv({ AUTH_EMAIL_MODE: 'mock', SMTP_PASS: undefined });
-    expect(validateNotificationServiceEnv().AUTH_EMAIL_MODE).toBe('mock');
+    expect(validatePlatformNotificationEnv().AUTH_EMAIL_MODE).toBe('mock');
     stubMailEnv({ AUTH_EMAIL_MODE: 'mock', NODE_ENV: 'production' });
-    expect(() => validateNotificationServiceEnv()).toThrow();
+    expect(() => validatePlatformNotificationEnv()).toThrow();
   });
 
   it('permits development email redirect only outside production', () => {
     stubMailEnv({ AUTH_DEV_EMAIL_REDIRECT: 'dev-mailbox@example.test' });
-    expect(validateNotificationServiceEnv().AUTH_DEV_EMAIL_REDIRECT).toBe('dev-mailbox@example.test');
+    expect(validatePlatformNotificationEnv().AUTH_DEV_EMAIL_REDIRECT).toBe('dev-mailbox@example.test');
     stubMailEnv({ AUTH_DEV_EMAIL_REDIRECT: 'dev-mailbox@example.test', NODE_ENV: 'production' });
-    expect(() => validateNotificationServiceEnv()).toThrow('forbidden in production');
+    expect(() => validatePlatformNotificationEnv()).toThrow('forbidden in production');
   });
 
   it('allows a partial Creator Gmail sender configuration without preventing Notification startup', () => {
     stubMailEnv({ CREATOR_GMAIL_USER: 'creator-sender@gmail.com', CREATOR_GMAIL_APP_PASSWORD: undefined });
 
-    expect(validateNotificationServiceEnv()).toMatchObject({ CREATOR_GMAIL_USER: 'creator-sender@gmail.com' });
+    expect(validatePlatformNotificationEnv()).toMatchObject({ CREATOR_GMAIL_USER: 'creator-sender@gmail.com' });
+  });
+
+  it('requires Kafka only for the enabled Notification consumer lane', () => {
+    stubMailEnv({ KAFKA_BROKER: undefined, PLATFORM_NOTIFICATION_EVENTS_ENABLED: 'false' });
+    expect(validatePlatformNotificationEnv().AUTH_EMAIL_MODE).toBe('smtp');
+    vi.stubEnv('PLATFORM_NOTIFICATION_EVENTS_ENABLED', 'true');
+    expect(() => validatePlatformNotificationEnv()).toThrow();
+  });
+
+  it('refuses nonzero Development delivery fault injection in production', () => {
+    stubMailEnv({ NODE_ENV: 'production', DEMO_NOTIFICATION_FAIL_ATTEMPTS: '1' });
+    expect(() => validatePlatformNotificationEnv()).toThrow('fault injection is forbidden');
   });
 
   it('distinguishes public HTTPS Creator URLs from development-only loopback URLs', () => {

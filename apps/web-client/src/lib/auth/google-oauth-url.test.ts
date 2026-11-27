@@ -3,12 +3,12 @@ import { buildGoogleOAuthAuthorizationUrl } from './google-oauth-url';
 
 describe('buildGoogleOAuthAuthorizationUrl', () => {
   it('marks Register as its recovery origin and keeps only a safe return intent', () => {
-    const url = new URL(buildGoogleOAuthAuthorizationUrl('https://gateway.example', 'register', '/learning-packs/java?catalogVersion=2'));
+    const url = new URL(buildGoogleOAuthAuthorizationUrl('https://gateway.example', 'register', '/roadmaps/java?view=graph'));
 
     expect(url.origin).toBe('https://gateway.example');
     expect(url.pathname).toBe('/auth/google');
     expect(url.searchParams.get('origin')).toBe('REGISTER');
-    expect(url.searchParams.get('returnTo')).toBe('/learning-packs/java?catalogVersion=2');
+    expect(url.searchParams.get('returnTo')).toBe('/roadmaps/java?view=graph');
   });
 
   it('does not label a Login attempt as Register', () => {

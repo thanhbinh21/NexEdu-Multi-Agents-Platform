@@ -7,7 +7,6 @@ import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
 import { canonicalRole, hashEvidence, internalHeaders } from '@lms/nestjs-common';
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
-import { contributionSupportContextSchema, verifyContributionSupportContext } from './contribution-context';
 
 export const SUPPORT_TICKET_SELECT = {
   id: true, userId: true, courseId: true, orderId: true, sourceRoute: true, traceId: true,
@@ -31,8 +30,7 @@ const createTicketSchema = z.object({
   orderId: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9_-]+$/).optional(),
   sourceRoute: z.string().trim().max(200).regex(/^\/(dashboard|learn|courses|qa|support|profile|settings|creator\/studio)(\/|\?|$)/).optional(),
   traceId: z.string().trim().max(128).optional(),
-  contributionContext: contributionSupportContextSchema.optional(),
-});
+}).strict();
 
 const replySchema = z.object({
   commandId: z.string().uuid().optional(),
@@ -315,16 +313,14 @@ export class SupportService {
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    const { commandId, subject, description, category, priority, courseId, orderId, sourceRoute, traceId: contextTraceId, contributionContext } = parsed.data;
+    const { commandId, subject, description, category, priority, courseId, orderId, sourceRoute, traceId: contextTraceId } = parsed.data;
     const actorRole = canonicalRole(actor.role).toUpperCase() || 'LEARNER';
     if (commandId) {
       const existing = await this.prisma.supportTicket.findUnique({ where: { id: commandId }, select: SUPPORT_TICKET_SELECT });
       if (existing) return this.replayCreate(existing, { userId, subject, description, category, priority, courseId, orderId, sourceRoute }, traceId);
     }
-    if (contributionContext && (courseId || orderId)) throw new HttpException({success:false,code:400,message:'Contribution context cannot be combined with Course or Order context',data:null,trace_id:traceId},400);
     const verified = await this.verifyContext({ userId, courseId, orderId, traceId });
-    const contribution = contributionContext ? await verifyContributionSupportContext(contributionContext, userId, traceId) : null;
-    const evidenceHash = contribution?.evidenceHash ?? verified.evidenceHash;
+    const evidenceHash = verified.evidenceHash;
     const [ticket, replayed] = await this.prisma.$transaction(async (tx) => {
       if (commandId) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${commandId}, 0))`;
       if (commandId) {
@@ -338,14 +334,13 @@ export class SupportService {
         data: {
           ...(commandId ? { id: commandId } : {}),
           userId, courseId, orderId, sourceRoute, traceId: contextTraceId || traceId, subject, description, category, priority,
-          contextVerifiedAt: courseId || orderId || contribution ? new Date() : null,
+          contextVerifiedAt: courseId || orderId ? new Date() : null,
           contextEvidenceHash: evidenceHash,
           caseEvents: {
             create: {
               eventType: 'CASE_CREATED', actorId: userId, actorRole,
               evidenceHash,
-              metadata: JSON.parse(JSON.stringify({ courseId: courseId || null, orderId: orderId || null, courseVersionId: verified.courseVersionId,
-                ...(contribution ? { contributionContext: contribution.context, contributionEvidence: contribution.evidence } : {}) })),
+              metadata: { courseId: courseId ?? null, orderId: orderId ?? null, courseVersionId: verified.courseVersionId ?? null },
             },
           },
         },

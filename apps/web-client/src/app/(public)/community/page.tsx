@@ -28,7 +28,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
     topic: params.topic,
     type: params.type === 'QUESTION' ? 'QUESTION' : params.type === 'DISCUSSION' ? 'DISCUSSION' : undefined,
     sort: params.sort === 'active' || params.sort === 'unanswered' ? params.sort : 'latest',
-    contextType: params.contextType === 'COURSE' ? 'COURSE' : params.contextType === 'NEWS' ? 'NEWS' : undefined,
+    contextType: params.contextType === 'COURSE' ? 'COURSE' : undefined,
     contextId: params.contextId,
     page: Math.max(1, Number(params.page) || 1),
     returnTo,

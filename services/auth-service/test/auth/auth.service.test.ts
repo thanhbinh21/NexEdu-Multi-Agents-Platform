@@ -53,7 +53,7 @@ vi.mock('../../src/lib/env', () => ({
   getEnv: () => ({
     JWT_SECRET: 'test-secret',
     INTERNAL_SERVICE_SECRET: 'internal-test-secret',
-    NOTIFICATION_SERVICE_URL: 'http://localhost:3005',
+    PLATFORM_SERVICE_URL: 'http://localhost:3004',
     AUTH_OTP_SECRET: 'development-test-secret-at-least-32-bytes',
   }),
 }));
@@ -948,7 +948,7 @@ describe('AuthService containment policy', () => {
       expect(authMocks.postAuthEmailNotification).not.toHaveBeenCalled();
       await vi.runAllTimersAsync();
       expect(authMocks.postAuthEmailNotification).toHaveBeenCalledWith(
-        '/internal/password-reset-email',
+        '/internal/notification/password-reset-email',
         expect.objectContaining({ email: 'user@example.test', token: expect.stringMatching(/^[a-f0-9]{64}$/), expiresInMinutes: 15, purpose: 'PASSWORD_RESET' }),
         'auth-password-reset/pr-1',
         'trace-reset',

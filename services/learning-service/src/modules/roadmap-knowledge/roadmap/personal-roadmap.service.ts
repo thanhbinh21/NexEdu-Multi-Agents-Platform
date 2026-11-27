@@ -4,7 +4,7 @@ import { careerNativeDraftSchema, isCareerSkillSelections } from '@lms/types';
 import { Injectable } from '@nestjs/common';
 import { ownerEditRecipeV1Schema, personalRoadmapCloneProposalViewSchema, personalRoadmapCommandAckSchema } from '@lms/types';
 import { agentOwnedRoadmapReadQueryV1Schema, agentReadPageV1Schema, agentRoadmapDetailQueryV1Schema, agentRoadmapReadDetailRowV1Schema, agentRoadmapReadSummaryV1Schema, careerCatalogFingerprint, creatorSelectorKey, hasRoadmapSearchWholePhrase, normalizePersonalRoadmapTitle, normalizeRoadmapSearchText, normalizeSkillSupportLabel, personalPlacementId, personalRoadmapProgressSummary, personalRoadmapWarnings, resolveRoadmapSearchTargets, roadmapIdentityPhrases, suggestPersonalRoadmapTitle, validatePersonalResourceSelections, validatePersonalRoadmapDocument } from '@lms/types';
-import type { AgentOwnedRoadmapReadQueryV1, AgentReadPageV1, AgentRoadmapDetailQueryV1, AgentRoadmapReadDetailRowV1, AgentRoadmapReadSummaryV1, AdminSkillSupportRequestPage, AdminSkillSupportRequestView, OwnerEditRecipeV1, OwnerPreparedProposal, OwnerRecipe, PersonalItemRef, PersonalProgressView, PersonalRoadmapCloneProposalView, PersonalRoadmapCommandAck, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapExpectedMapping, PersonalRoadmapItemView, PersonalRoadmapLegacyPreview, PersonalRoadmapLegacySource, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapOrigin, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, Roadmap, RoadmapCatalogSnapshot, RoadmapProgressStatus, SkillSupportRequestInput, SkillSupportRequestListQuery, SkillSupportRequestStatus, SkillSupportRequestTriageInput, SkillSupportRequestView } from '@lms/types';
+import type { AgentOwnedRoadmapReadQueryV1, AgentReadPageV1, AgentRoadmapDetailQueryV1, AgentRoadmapReadDetailRowV1, AgentRoadmapReadSummaryV1, AdminSkillSupportRequestPage, AdminSkillSupportRequestView, OwnerEditRecipeV1, OwnerPreparedProposal, OwnerRecipe, PersonalItemRef, PersonalProgressView, PersonalRoadmapCloneProposalView, PersonalRoadmapCommandAck, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapExpectedMapping, PersonalRoadmapItemView, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapOrigin, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, Roadmap, RoadmapCatalogSnapshot, RoadmapProgressStatus, SkillSupportRequestInput, SkillSupportRequestListQuery, SkillSupportRequestStatus, SkillSupportRequestTriageInput, SkillSupportRequestView } from '@lms/types';
 import { z } from 'zod';
 import type { PersonalRoadmap, Prisma as PrismaTypes } from '../../../generated/prisma/index.js';
 import { Prisma } from '../../../generated/prisma/index.js';
@@ -13,9 +13,9 @@ import type { PreparedSkillsCreate, SkillsCreateRecipe, SkillsCreateDraftInput }
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from '../clients/course-roadmap-client.js';
 import { MAX_REVISION, PERSONAL_UUID, PersonalRoadmapError, lockPersonalPlan, personalCommandHash, personalFingerprint, personalRecord, requirePersonalRevision, runPersonalCommand } from './personal-roadmap-command.js';
-import { composePersonalLegacy, personalLegacyPreview, readPersonalLegacy, type PersonalLegacyKind } from './personal-roadmap-legacy.js';
 import { blankPersonalDocument, clonePersonalTemplate, personalOrigin, preparePersonalRoadmapEditV1, reconcilePersonalDocument } from './personal-roadmap-structure.js';
 import { appendSkillRoadmapDocument, composePersonalSkills, prepareCareerDraft, resolvePersonalSkills, prepareSkillsCreate } from './personal-roadmap-skills.js';
+import { verifiedAgentCreatedPlanIds } from './personal-roadmap-origin.js';
 
 type Row = Record<string, any>;
 export interface OwnerArchivePreparation { planId: string; title: string; revision: number; status: string }
@@ -308,9 +308,7 @@ export class PersonalRoadmapService {
       return { mode: 'CLONE', title: source.title, document: clone.document, initialSelectedChoices: clone.initialSelectedChoices,
         sourceRoadmapId: source.id, sourceFingerprint, proposalId: proposal!.id, warnings: [] };
     }
-    const source = await this.readLegacy(actor, input.source);
-    return { mode: 'LEGACY', title: source.source.title, document: blankPersonalDocument(), initialSelectedChoices: {},
-      sourceFingerprint: source.sourceFingerprint, warnings: [], unmapped: source.rows };
+    throw err('INVALID_INPUT', 400, 'The request could not be completed');
   }
 
   async create(actor: string, raw: unknown): Promise<PersonalRoadmapCommandAck> {
@@ -575,11 +573,7 @@ export class PersonalRoadmapService {
           ? this.composeCareerCreate(clone.document, prepared.catalog, input.composition)
           : clone.document;
         initialChoices = clone.initialSelectedChoices; sourceRoadmapId = source.id;
-      } else {
-        const legacy = input.legacy!; const current = await readPersonalLegacy(tx, actor, legacy.source);
-        if (current.sourceFingerprint !== input.sourceFingerprint) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
-        document = composePersonalLegacy(current, legacy.mappings, legacy.includeHistoricalLinks, prepared!.visibleItems);
-      }
+      } else throw err('INVALID_INPUT', 400, 'The request could not be completed');
       validateDocument(document);
       const row = await tx.personalRoadmap.create({ data: { ownerId: actor, title, sourceRoadmapId, status: 'ACTIVE', revision: 1,
         document: json(document), learningState: json({ cursorPlacementId: null, selectedChoices: initialChoices, skippedPlacementIds: [], notes, privateStatuses: {} }) } });
@@ -594,11 +588,6 @@ export class PersonalRoadmapService {
           effective: boundary ? await prepareSkillsCreate(catalog, { commandId, title, skills: input.skills! }) : undefined };
       }
       if (input.mode === 'CLONE') return { catalog: await getPublicRoadmapCatalog(), visibleItems: new Set<string>() };
-      if (input.mode === 'LEGACY') {
-        const [catalog, legacy] = await Promise.all([getPublicRoadmapCatalog(), this.readLegacy(actor, input.legacy!.source)]);
-        if (legacy.sourceFingerprint !== input.sourceFingerprint) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
-        return { catalog, visibleItems: new Set(catalog.dataset.items.map(item => item.id)) };
-      }
       return undefined;
     }, boundary || input.mode === 'CLONE' ? {
       beforeTransaction: boundary?.beforeTransaction,
@@ -846,18 +835,6 @@ export class PersonalRoadmapService {
       lastOrder: last.order, lastPlacementId: last.id, hadMatches }), 'utf8').toString('base64url') : undefined;
     return parsePage({ version: 1, status: 'OK', data, provenance, omissions,
       ...(nextCursor ? { nextCursor } : {}), complete });
-  }
-
-  async listLegacySources(actor: string): Promise<PersonalRoadmapLegacySource[]> {
-    this.requireActor(actor);
-    const [goals, knowledge] = await Promise.all([
-      this.prisma.goalPlan.findMany({ where: { userId: actor }, orderBy: { updatedAt: 'desc' }, take: 25,
-        select: { id: true, userId: true, personalPath: true, personalPathRevision: true } }),
-      this.prisma.knowledgeLearningPath.findMany({ where: { ownerId: actor }, orderBy: { updatedAt: 'desc' }, take: 25,
-        select: { id: true, ownerId: true, title: true, revision: true, unitRefs: true } }),
-    ]);
-    return [...goals.flatMap(row => row.personalPath ? [personalLegacyPreview(actor, 'GOAL_PERSONAL_PATH', row).source] : []),
-      ...knowledge.map(row => personalLegacyPreview(actor, 'KNOWLEDGE_PATH', row).source)];
   }
 
   async requestSkillSupport(actor: string, raw: unknown): Promise<SkillSupportRequestView> {
@@ -1437,17 +1414,22 @@ export class PersonalRoadmapService {
     const aiPlanIds = new Set<string>();
     const cvJdPlanIds = new Set<string>();
     if (!planIds.length) return { aiPlanIds, cvJdPlanIds };
-    const [proposals, operatorOps, cvJdRows] = await Promise.all([
+    const [proposals, ownerCommands, cvJdRows] = await Promise.all([
       typeof this.prisma.personalRoadmapProposal?.findMany === 'function'
         ? this.prisma.personalRoadmapProposal.findMany({
             where: { ownerId: actor, planId: { in: planIds }, originatingTurnId: { not: null } },
             select: { planId: true },
           })
         : Promise.resolve([]),
-      typeof this.prisma.learningOperatorOperation?.findMany === 'function'
-        ? this.prisma.learningOperatorOperation.findMany({
-            where: { ownerId: actor, planId: { in: planIds } },
-            select: { planId: true },
+      typeof this.prisma.agentOwnerCommand?.findMany === 'function'
+        ? this.prisma.agentOwnerCommand.findMany({
+            where: {
+              ownerId: actor,
+              kind: 'SKILLS',
+              state: 'COMMITTED',
+              OR: planIds.map((planId) => ({ commitProof: { path: ['planId'], equals: planId } })),
+            },
+            select: { state: true, kind: true, commitProof: true, readback: true },
           })
         : Promise.resolve([]),
       typeof this.prisma.$queryRaw === 'function'
@@ -1470,7 +1452,7 @@ export class PersonalRoadmapService {
         : Promise.resolve([]),
     ]);
     for (const p of proposals) if (typeof p.planId === 'string') aiPlanIds.add(p.planId);
-    for (const op of operatorOps) if (typeof op.planId === 'string') aiPlanIds.add(op.planId);
+    for (const planId of verifiedAgentCreatedPlanIds(actor, planIds, ownerCommands)) aiPlanIds.add(planId);
     for (const row of cvJdRows) if (typeof row.id === 'string') cvJdPlanIds.add(row.id);
     return { aiPlanIds, cvJdPlanIds };
   }
@@ -1485,9 +1467,6 @@ export class PersonalRoadmapService {
   private listEntry(row: Row, origin?: PersonalRoadmapOrigin) { return { id: row.id, title: row.title, status: row.status, sourceRoadmapId: row.sourceRoadmapId, ...(origin ? { origin } : {}), revision: row.revision,
     createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), archivedAt: row.archivedAt?.toISOString() ?? null }; }
   private async ownedPlan(id: string, actor: string): Promise<Row> { const row = await this.prisma.personalRoadmap.findFirst({ where: { id, ownerId: actor } }); if (!row) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed'); return row; }
-  private async readLegacy(actor: string, source: { kind: PersonalLegacyKind; id: string }): Promise<PersonalRoadmapLegacyPreview> {
-    return this.prisma.$transaction(tx => readPersonalLegacy(tx, actor, source), { isolationLevel: 'RepeatableRead' });
-  }
   private composeCareerCreate(base: PersonalRoadmapDocument, catalog: RoadmapCatalogSnapshot, composition: PersonalRoadmapCreateComposition): PersonalRoadmapDocument {
     const document = structuredClone(base);
     const baseItemIds = new Set(document.placements.flatMap(placement => placement.ref.kind === 'CANONICAL' ? [placement.ref.itemId] : []));
@@ -1539,7 +1518,6 @@ export class PersonalRoadmapService {
     if (value.mode === 'CLONE' && exact(value, ['mode', 'sourceRoadmapId', 'selectedChoices', 'originatingTurnId']) && typeof value.sourceRoadmapId === 'string' &&
       (value.originatingTurnId === undefined || typeof value.originatingTurnId === 'string' && PERSONAL_UUID.test(value.originatingTurnId)) &&
       (value.selectedChoices === undefined || object(value.selectedChoices) && Object.entries(value.selectedChoices).every(([key, val]) => !!key && typeof val === 'string'))) return;
-    if (value.mode === 'LEGACY' && exact(value, ['mode', 'source']) && object(value.source) && exact(value.source, ['kind', 'id']) && ['GOAL_PERSONAL_PATH','KNOWLEDGE_PATH'].includes(String(value.source.kind)) && typeof value.source.id === 'string') return;
     throw err('INVALID_INPUT', 400, 'The request could not be completed');
   }
   private parseCreate(value: unknown): PersonalRoadmapCreateInput {
@@ -1551,19 +1529,15 @@ export class PersonalRoadmapService {
           || typeof value.draftFingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(value.draftFingerprint))) throw err('INVALID_INPUT', 400, 'Invalid skill composition');
       return value as unknown as PersonalRoadmapCreateInput;
     }
-    if (!object(value) || !exact(value, ['commandId', 'title', 'mode', 'sourceRoadmapId', 'selectedChoices', 'sourceFingerprint', 'expectedMapping', 'composition', 'legacy', 'proposalId']) || typeof value.commandId !== 'string' || typeof value.title !== 'string' || !['BLANK','CLONE','LEGACY'].includes(String(value.mode))) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+    if (!object(value) || !exact(value, ['commandId', 'title', 'mode', 'sourceRoadmapId', 'selectedChoices', 'sourceFingerprint', 'expectedMapping', 'composition', 'proposalId']) || typeof value.commandId !== 'string' || typeof value.title !== 'string' || !['BLANK','CLONE'].includes(String(value.mode))) throw err('INVALID_INPUT', 400, 'The request could not be completed');
     const mapping = parseExpectedMapping(value.expectedMapping);
     if (mapping && value.mode !== 'CLONE') throw err('INVALID_INPUT', 400, 'Expected mapping requires a clone source');
     const composition = value.composition === undefined ? undefined : parseCreateComposition(value.composition);
     if (composition && (value.mode !== 'CLONE' || !mapping || mapping.itemIds.length !== composition.canonicalItems.length
       || mapping.itemIds.some(itemId => !composition.canonicalItems.some(item => item.itemId === itemId)))) throw err('INVALID_INPUT', 400, 'Career composition must match its expected mapping');
-    if (value.mode === 'CLONE' && (typeof value.sourceRoadmapId !== 'string' || typeof value.sourceFingerprint !== 'string' || typeof value.proposalId !== 'string' || !PERSONAL_UUID.test(value.proposalId) || value.legacy !== undefined
+    if (value.mode === 'CLONE' && (typeof value.sourceRoadmapId !== 'string' || typeof value.sourceFingerprint !== 'string' || typeof value.proposalId !== 'string' || !PERSONAL_UUID.test(value.proposalId)
       || value.selectedChoices !== undefined && (!object(value.selectedChoices) || Object.entries(value.selectedChoices).some(([key, choice]) => !key || typeof choice !== 'string')))) throw err('INVALID_INPUT', 400, 'Invalid clone choices or source fingerprint');
-    if (value.mode === 'LEGACY' && (!object(value.legacy) || !exact(value.legacy, ['source', 'mappings', 'includeHistoricalLinks', 'copyNotes']) || !object(value.legacy.source)
-      || !exact(value.legacy.source, ['kind', 'id']) || !['GOAL_PERSONAL_PATH', 'KNOWLEDGE_PATH'].includes(String(value.legacy.source.kind)) || typeof value.legacy.source.id !== 'string'
-      || !Array.isArray(value.legacy.mappings) || !Array.isArray(value.legacy.includeHistoricalLinks) || typeof value.sourceFingerprint !== 'string'
-      || value.legacy.copyNotes !== undefined && typeof value.legacy.copyNotes !== 'boolean' || value.legacy.copyNotes === true || value.sourceRoadmapId !== undefined || value.selectedChoices !== undefined)) throw err('INVALID_INPUT', 400, 'Legacy sources contain no portable user notes');
-    if (value.mode === 'BLANK' && ['sourceRoadmapId','sourceFingerprint','selectedChoices','legacy'].some(k => value[k] !== undefined)) throw err('INVALID_INPUT', 400, 'Blank plans cannot include source data');
+    if (value.mode === 'BLANK' && ['sourceRoadmapId','sourceFingerprint','selectedChoices'].some(k => value[k] !== undefined)) throw err('INVALID_INPUT', 400, 'Blank plans cannot include source data');
     if (value.mode !== 'CLONE' && value.proposalId !== undefined) throw err('INVALID_INPUT', 400, 'Proposal requires a clone source');
     return { ...value, ...(composition ? { composition } : {}) } as unknown as PersonalRoadmapCreateInput;
   }

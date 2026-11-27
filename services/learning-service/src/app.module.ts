@@ -10,13 +10,12 @@ import { OperationsMetricsModule } from './infrastructure/observability/operatio
 import { FoundationModule } from './modules/roadmap-knowledge/foundation/foundation.module.js';
 import { MetricsModule } from './modules/measurement/metrics.module.js';
 import { CommunityModule } from './modules/community/community.module.js';
-import { KnowledgeLearningModule } from './modules/roadmap-knowledge/knowledge/knowledge-learning.module.js';
 import { RoadmapProgressModule } from './modules/roadmap-knowledge/roadmap/roadmap-progress.module.js';
 import { CareerIntelligenceModule } from './modules/roadmap-knowledge/career-intelligence/career-intelligence.module.js';
 import { AgentFacadeModule } from './modules/agent-owner/facade/agent-facade.module.js';
 
 @Module({
-  imports: [DrainModule,PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, KnowledgeLearningModule, RoadmapProgressModule, CareerIntelligenceModule, AgentFacadeModule, MetricsModule, CommunityModule],
+  imports: [DrainModule,PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, RoadmapProgressModule, CareerIntelligenceModule, AgentFacadeModule, MetricsModule, CommunityModule],
   controllers: [HealthController],
 })
 export class AppModule implements NestModule {

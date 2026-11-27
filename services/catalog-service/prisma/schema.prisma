@@ -101,17 +101,10 @@ model Course {
   certificateTemplates CourseCertificateTemplate[]
   enrollmentSignals EnrollmentSignal[]
   versions    CourseVersion[]
-  courseSkills CourseSkill[]
-  pathItems   LearningPathItem[]
-  freshnessRecords ContentFreshnessRecord[]
-  versionedSkillMappings CourseSkillVersionMapping[]
-  learningPathVersionItems LearningPathVersionItem[]
-  learningUnits LearningUnit[]
   reviewSubmissions CourseReviewSubmission[]
   workflowCommands CreatorWorkflowCommand[]
   metadataProposals CourseMetadataProposal[]
-
-  knowledgeResourceMappings KnowledgeResourceMapping[]
+  creatorItemResourceProposals CreatorItemResourceProposal[]
 
   @@index([instructorId])
   @@index([instructorId, creatorResourceKind, status])
@@ -363,7 +356,6 @@ model Lesson {
   chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   transcripts LessonTranscript[]
   transcriptJobs TranscriptJob[]
-  freshnessRecords ContentFreshnessRecord[]
 
   @@index([chapterId])
   @@index([mediaAssetId])
@@ -407,11 +399,8 @@ model CourseVersion {
 
   course        Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
   sections      SectionVersion[]
-  learningPathVersionItems LearningPathVersionItem[]
-  learningUnits LearningUnit[]
   reviewSubmissions CourseReviewSubmission[]
-
-  knowledgeResourceMappings KnowledgeResourceMapping[]
+  creatorItemResourceProposals CreatorItemResourceProposal[]
 
   @@unique([courseId, versionNumber])
   @@unique([courseId, sourceFingerprint])
@@ -432,7 +421,7 @@ model SectionVersion {
   courseVersion    CourseVersion   @relation(fields: [courseVersionId], references: [id], onDelete: Cascade)
   lessons          LessonVersion[]
 
-  knowledgeResourceMappings KnowledgeResourceMapping[]
+  creatorItemResourceProposals CreatorItemResourceProposal[]
 
   @@index([courseVersionId])
   @@map("section_versions")
@@ -457,9 +446,7 @@ model LessonVersion {
   updatedAt        DateTime        @updatedAt @map("updated_at")
 
   sectionVersion   SectionVersion  @relation(fields: [sectionVersionId], references: [id], onDelete: Cascade)
-  learningUnits    LearningUnit[]
-
-  knowledgeResourceMappings KnowledgeResourceMapping[]
+  creatorItemResourceProposals CreatorItemResourceProposal[]
 
   @@index([sectionVersionId])
   @@map("lesson_versions")
@@ -717,656 +704,6 @@ model InstructorProfile {
   @@map("instructor_profiles")
 }
 
-// Phase 2 shared skill language and curated content composition.
-model SkillDomain {
-  id          String   @id @default(uuid())
-  key         String   @unique
-  name        String
-  description String?
-  order       Int      @default(0)
-  skills      Skill[]
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-
-  @@map("skill_domains")
-}
-
-model Skill {
-  id              String        @id @default(uuid())
-  domainId        String        @map("domain_id")
-  key             String        @unique
-  name            String
-  description     String?
-  prerequisiteKeys Json         @default("[]") @map("prerequisite_keys")
-  order           Int           @default(0)
-  domain          SkillDomain   @relation(fields: [domainId], references: [id], onDelete: Cascade)
-  courseMappings  CourseSkill[]
-  createdAt       DateTime      @default(now()) @map("created_at")
-  updatedAt       DateTime      @updatedAt @map("updated_at")
-
-  @@index([domainId, order])
-  @@map("skills")
-}
-
-model CourseSkill {
-  id             String   @id @default(uuid())
-  courseId       String   @map("course_id")
-  skillId        String   @map("skill_id")
-  relationType   String   @map("relation_type")
-  level          String?
-  evidenceTypes  Json     @default("[]") @map("evidence_types")
-  course         Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  skill          Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
-  createdAt      DateTime @default(now()) @map("created_at")
-
-  @@unique([courseId, skillId, relationType])
-  @@index([skillId, relationType])
-  @@map("course_skills")
-}
-
-model LearningPath {
-  id          String             @id @default(uuid())
-  key         String             @unique
-  goalId      String             @map("goal_id")
-  topicKey    String?            @map("topic_key")
-  title       String
-  description String?
-  status      String             @default("DRAFT")
-  version     Int                @default(1)
-  ownerId     String             @map("owner_id")
-  items       LearningPathItem[]
-  createdAt   DateTime           @default(now()) @map("created_at")
-  updatedAt   DateTime           @updatedAt @map("updated_at")
-
-  @@index([goalId, status])
-  @@index([topicKey, status])
-  @@map("learning_paths")
-}
-
-model LearningPathItem {
-  id              String       @id @default(uuid())
-  pathId          String       @map("path_id")
-  courseId        String       @map("course_id")
-  order           Int          @default(0)
-  purpose         String?
-  skillKeys       Json         @default("[]") @map("skill_keys")
-  prerequisiteKeys Json        @default("[]") @map("prerequisite_keys")
-  outcomes        Json         @default("[]")
-  evidenceMapping Json         @default("[]") @map("evidence_mapping")
-  path            LearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
-  course          Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
-
-  @@unique([pathId, order])
-  @@index([courseId])
-  @@map("learning_path_items")
-}
-
-model ContentFreshnessRecord {
-  id               String    @id @default(uuid())
-  courseId         String?   @map("course_id")
-  lessonId         String?   @map("lesson_id")
-  technologyVersion String?  @map("technology_version")
-  lastReviewedAt   DateTime? @map("last_reviewed_at")
-  ownerId          String    @map("owner_id")
-  status           String    @default("UNKNOWN")
-  changeNote       String?   @db.Text @map("change_note")
-  createdAt        DateTime  @default(now()) @map("created_at")
-  updatedAt        DateTime  @updatedAt @map("updated_at")
-  course           Course?   @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  lesson           Lesson?   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
-
-  @@unique([courseId, lessonId])
-  @@index([status, lastReviewedAt])
-  @@index([ownerId])
-  @@map("content_freshness_records")
-}
-
-/// Curated technology update that can become a learning opportunity.
-/// Mappings are explicit JSON keys so relevance never depends on text matching.
-model TechnologyOpportunity {
-  id               String   @id @default(uuid())
-  slug             String   @unique
-  title            String
-  summary          String   @db.Text
-  sourceName       String   @map("source_name")
-  sourceUrl        String   @map("source_url")
-  publishedAt      DateTime @map("published_at")
-  technologyKeys   Json     @default("[]") @map("technology_keys")
-  goalKeys         Json     @default("[]") @map("goal_keys")
-  conceptKeys      Json     @default("[]") @map("concept_keys")
-  learningUnitIds  Json     @default("[]") @map("learning_unit_ids")
-  impactSummary    String?  @map("impact_summary") @db.Text
-  affectedAudience String?  @map("affected_audience") @db.Text
-  learningNeed     String?  @map("learning_need") @db.Text
-  useCases         Json     @default("[]") @map("use_cases")
-  limitations      Json     @default("[]") @map("limitations")
-  actionLabel      String?  @map("action_label")
-  actionUrl        String?  @map("action_url")
-  editorialLabel   String?  @map("editorial_label")
-  status           String   @default("DRAFT")
-  contentType      String   @default("EDITORIAL") @map("content_type")
-  sourceKind       String   @default("MANUAL") @map("source_kind")
-  externalId       String?  @map("external_id")
-  externalKey      String?  @unique @map("external_key")
-  itemType         String   @default("ARTICLE") @map("item_type")
-  canonicalUrl     String?  @map("canonical_url")
-  contentHash      String?  @map("content_hash")
-  vendor           String?
-  repository       String?
-  stars            Int?     @default(0)
-  starsDelta24h    Int?     @default(0) @map("stars_delta_24h")
-  starsDelta7d     Int?     @default(0) @map("stars_delta_7d")
-  forks            Int?     @default(0)
-  primaryLanguage  String?  @map("primary_language")
-  readmeHash       String?  @map("readme_hash")
-  whatItDoes       String?  @map("what_it_does") @db.Text
-  whyTrending      String?  @map("why_trending") @db.Text
-  keyFeatures      Json     @default("[]") @map("key_features")
-  releaseType      String?  @map("release_type")
-  releaseChannel   String?  @map("release_channel")
-  significance     String   @default("MEDIUM")
-  affectedAreas    Json     @default("[]") @map("affected_areas")
-  notableChanges   Json     @default("[]") @map("notable_changes")
-  primaryFinding   String?  @map("primary_finding") @db.Text
-  sourceTitle      String?  @map("source_title")
-  displayTitle     String?  @map("display_title")
-  sourceSummary    String?  @map("source_summary") @db.Text
-  displaySummary   String?  @map("display_summary") @db.Text
-  releaseGroupKey  String?  @map("release_group_key")
-  aggregatedVersions Json   @default("[]") @map("aggregated_versions")
-  relevanceScore   Float    @default(0) @map("relevance_score")
-  trendScore       Float    @default(0) @map("trend_score")
-  rankScore        Float    @default(0) @map("rank_score")
-  provenance       Json     @default("{}")
-  lastFetchedAt    DateTime? @map("last_fetched_at")
-  lastSeenAt       DateTime? @map("last_seen_at")
-  isHidden         Boolean  @default(false) @map("is_hidden")
-  ingestionError   String?  @map("ingestion_error") @db.Text
-  ownerId          String?  @map("owner_id")
-  createdAt        DateTime @default(now()) @map("created_at")
-  updatedAt        DateTime @updatedAt @map("updated_at")
-  moderationActions TechnologyModerationAction[]
-
-  @@index([status, publishedAt(sort: Desc)])
-  @@index([ownerId, status])
-  @@index([contentType, isHidden, publishedAt(sort: Desc)])
-  @@index([status, isHidden, rankScore(sort: Desc)])
-  @@index([itemType, status, isHidden])
-  @@index([sourceKind, externalId])
-  @@index([canonicalUrl])
-  @@index([lastSeenAt])
-  @@index([releaseGroupKey])
-  @@index([significance])
-  @@map("technology_opportunities")
-}
-
-model TechnologyModerationAction {
-  id             String   @id @default(uuid())
-  opportunityId  String   @map("opportunity_id")
-  commandId      String?  @unique @map("command_id")
-  action         String
-  fromHidden     Boolean  @map("from_hidden")
-  toHidden       Boolean  @map("to_hidden")
-  actorId        String   @map("actor_id")
-  actorRole      String   @map("actor_role")
-  reason         String
-  policyVersion  String   @default("platform-governance.v1") @map("policy_version")
-  evidenceHash   String?  @map("evidence_hash")
-  traceId        String?  @map("trace_id")
-  createdAt      DateTime @default(now()) @map("created_at")
-
-  opportunity TechnologyOpportunity @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
-
-  @@index([opportunityId, createdAt(sort: Desc)])
-  @@map("technology_moderation_actions")
-}
-
-model TechnologySource {
-  id                     String    @id @default(uuid())
-  key                    String    @unique
-  name                   String
-  kind                   String
-  endpoint               String
-  baseUrl                String?   @map("base_url")
-  enabled                Boolean   @default(true)
-  trustLevel             String    @default("SECONDARY") @map("trust_level")
-  refreshIntervalMinutes Int       @default(60) @map("refresh_interval_minutes")
-  config                 Json      @default("{}")
-  lastFetchedAt          DateTime? @map("last_fetched_at")
-  lastSuccessAt          DateTime? @map("last_success_at")
-  lastError              String?   @map("last_error") @db.Text
-  lastErrorCode          String?   @map("last_error_code")
-  consecutiveFailures    Int       @default(0) @map("consecutive_failures")
-  createdAt              DateTime  @default(now()) @map("created_at")
-  updatedAt              DateTime  @updatedAt @map("updated_at")
-
-  @@index([enabled, kind])
-  @@map("technology_sources")
-}
-
-// Phase 7.2: immutable, publishable competency language. Legacy Skill/SkillDomain
-// remain readable for compatibility; new path projections pin these versions.
-model SkillFramework {
-  id          String   @id @default(uuid())
-  key         String   @unique
-  name        String
-  description String?
-  ownerId     String   @map("owner_id")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-
-  versions SkillFrameworkVersion[]
-
-  @@index([ownerId])
-  @@map("skill_frameworks")
-}
-
-model SkillFrameworkVersion {
-  id          String   @id @default(uuid())
-  frameworkId String   @map("framework_id")
-  version     Int
-  status      String   @default("DRAFT")
-  ownerId     String   @map("owner_id")
-  publishedAt DateTime? @map("published_at")
-  createdAt   DateTime @default(now()) @map("created_at")
-
-  framework       SkillFramework @relation(fields: [frameworkId], references: [id], onDelete: Cascade)
-  skills          SkillDefinition[]
-  associations    SkillAssociation[]
-  pathVersions    LearningPathVersion[]
-
-  @@unique([frameworkId, version])
-  @@index([status, publishedAt])
-  @@map("skill_framework_versions")
-}
-
-model SkillDefinition {
-  id                  String   @id @default(uuid())
-  frameworkVersionId  String   @map("framework_version_id")
-  key                 String
-  name                String
-  description         String?
-  externalUri         String?  @map("external_uri")
-  order               Int      @default(0)
-  createdAt           DateTime @default(now()) @map("created_at")
-
-  frameworkVersion SkillFrameworkVersion @relation(fields: [frameworkVersionId], references: [id], onDelete: Cascade)
-  descriptors      SkillLevelDescriptor[]
-  outgoing         SkillAssociation[] @relation("SkillAssociationFrom")
-  incoming         SkillAssociation[] @relation("SkillAssociationTo")
-  courseMappings   CourseSkillVersionMapping[]
-
-  @@unique([frameworkVersionId, key])
-  @@index([key])
-  @@map("skill_definitions")
-}
-
-model SkillLevelDescriptor {
-  id          String   @id @default(uuid())
-  skillId     String   @map("skill_id")
-  level       Int
-  label       String
-  behavior    String   @db.Text
-  createdAt   DateTime @default(now()) @map("created_at")
-
-  skill SkillDefinition @relation(fields: [skillId], references: [id], onDelete: Cascade)
-
-  @@unique([skillId, level])
-  @@map("skill_level_descriptors")
-}
-
-model SkillAssociation {
-  id                 String   @id @default(uuid())
-  frameworkVersionId String   @map("framework_version_id")
-  fromSkillId        String   @map("from_skill_id")
-  toSkillId          String   @map("to_skill_id")
-  relationType       String   @map("relation_type")
-  createdAt          DateTime @default(now()) @map("created_at")
-
-  frameworkVersion SkillFrameworkVersion @relation(fields: [frameworkVersionId], references: [id], onDelete: Cascade)
-  fromSkill        SkillDefinition @relation("SkillAssociationFrom", fields: [fromSkillId], references: [id], onDelete: Cascade)
-  toSkill          SkillDefinition @relation("SkillAssociationTo", fields: [toSkillId], references: [id], onDelete: Cascade)
-
-  @@unique([frameworkVersionId, fromSkillId, toSkillId, relationType])
-  @@index([frameworkVersionId, relationType])
-  @@map("skill_associations")
-}
-
-model CourseSkillVersionMapping {
-  id                  String   @id @default(uuid())
-  courseId            String   @map("course_id")
-  skillDefinitionId   String   @map("skill_definition_id")
-  relationType        String   @map("relation_type")
-  level               Int?
-  evidenceTypes       Json     @default("[]") @map("evidence_types")
-  createdAt           DateTime @default(now()) @map("created_at")
-
-  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  skill  SkillDefinition @relation(fields: [skillDefinitionId], references: [id], onDelete: Cascade)
-
-  @@unique([courseId, skillDefinitionId, relationType])
-  @@index([skillDefinitionId, relationType])
-  @@map("course_skill_version_mappings")
-}
-
-model LearningPathVersion {
-  id                  String   @id @default(uuid())
-  pathKey             String   @map("path_key")
-  frameworkVersionId  String   @map("framework_version_id")
-  version             Int
-  goalId              String   @map("goal_id")
-  topicKey            String?  @map("topic_key")
-  title               String
-  description         String?
-  status              String   @default("DRAFT")
-  ownerId             String   @map("owner_id")
-  publishedAt         DateTime? @map("published_at")
-  createdAt           DateTime @default(now()) @map("created_at")
-
-  frameworkVersion SkillFrameworkVersion @relation(fields: [frameworkVersionId], references: [id], onDelete: Restrict)
-  items LearningPathVersionItem[]
-
-  @@unique([pathKey, version])
-  @@index([goalId, status])
-  @@index([topicKey, status])
-  @@map("learning_path_versions")
-}
-
-model LearningPathVersionItem {
-  id                String   @id @default(uuid())
-  pathVersionId     String   @map("path_version_id")
-  courseId          String   @map("course_id")
-  courseVersionId   String?  @map("course_version_id")
-  order             Int      @default(0)
-  purpose           String?
-  skillKeys         Json     @default("[]") @map("skill_keys")
-  prerequisiteKeys  Json     @default("[]") @map("prerequisite_keys")
-  outcomes          Json     @default("[]")
-  evidenceMapping   Json     @default("[]") @map("evidence_mapping")
-  estimatedMinutes  Int      @default(30) @map("estimated_minutes")
-
-  pathVersion  LearningPathVersion @relation(fields: [pathVersionId], references: [id], onDelete: Cascade)
-  course       Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  courseVersion CourseVersion? @relation(fields: [courseVersionId], references: [id], onDelete: Restrict)
-
-  @@unique([pathVersionId, order])
-  @@index([courseId])
-  @@index([courseVersionId])
-  @@map("learning_path_version_items")
-}
-
-// Phase 9: goal-oriented knowledge packs. Content is versioned independently
-// from course completion so a learner can open one unit without traversing a
-// whole course. Course/lesson references reuse existing entitlement/player
-// contracts; Learning Service remains the owner of learner access state.
-model GoalLearningPack {
-  id          String   @id @default(uuid())
-  key         String   @unique
-  title       String
-  description String?
-  ownerId     String   @map("owner_id")
-  isFoundation Boolean @default(false) @map("is_foundation")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-
-  versions GoalLearningPackVersion[]
-
-  @@index([ownerId])
-  @@map("goal_learning_packs")
-}
-
-model GoalLearningPackVersion {
-  id               String   @id @default(uuid())
-  packId           String   @map("pack_id")
-  version          Int
-  goalId           String   @map("goal_id")
-  title            String
-  description      String?
-  status           String   @default("DRAFT")
-  targetClaims     Json     @default("[]") @map("target_claims")
-  requirements     Json     @default("[]")
-  prerequisites    Json     @default("[]")
-  sourceReferences Json     @default("[]") @map("source_references")
-  contributionMetadata Json? @map("contribution_metadata")
-  changeSummary    String?  @map("change_summary") @db.Text
-  internalReview   Json     @default("{}") @map("internal_review")
-  lifecycleEvents Json     @default("[]") @map("lifecycle_events")
-  replacementVersionId String? @map("replacement_version_id")
-  withdrawalReason String? @map("withdrawal_reason") @db.Text
-  ownerId          String   @map("owner_id")
-  publishedAt      DateTime? @map("published_at")
-  createdAt        DateTime  @default(now()) @map("created_at")
-  updatedAt        DateTime  @updatedAt @map("updated_at")
-
-  pack  GoalLearningPack @relation(fields: [packId], references: [id], onDelete: Cascade)
-  units LearningUnit[]
-  draftAssistanceProposals DraftAssistanceProposal[]
-  replacementVersion GoalLearningPackVersion? @relation("GoalPackReplacement", fields: [replacementVersionId], references: [id], onDelete: Restrict)
-  replacedVersions   GoalLearningPackVersion[] @relation("GoalPackReplacement")
-
-  @@unique([packId, version])
-  @@index([goalId, status])
-  @@index([status, publishedAt])
-  @@index([replacementVersionId])
-  @@map("goal_learning_pack_versions")
-}
-
-model LearningUnit {
-  studyGuide           Json?    @map("study_guide")
-  id                   String   @id @default(uuid())
-  packVersionId        String   @map("pack_version_id")
-  key                  String
-  title                String
-  order                Int      @default(0)
-  conceptKey           String   @map("concept_key")
-  summary              String   @db.Text
-  mentalModel          String   @db.Text @map("mental_model")
-  examples             Json     @default("[]")
-  counterexamples      Json     @default("[]")
-  misconceptions       Json     @default("[]")
-  tradeoffs            Json     @default("[]")
-  verificationCues     Json     @default("[]") @map("verification_cues")
-  prerequisiteKeys     Json     @default("[]") @map("prerequisite_keys")
-  assessmentBlueprint  Json     @default("{}") @map("assessment_blueprint")
-  workedExample        Json?    @map("worked_example")
-  practiceItems        Json     @default("[]") @map("practice_items")
-  sourceReferences     Json     @default("[]") @map("source_references")
-  freshnessAt          DateTime? @map("freshness_at")
-  estimatedMinutes     Int      @default(15) @map("estimated_minutes")
-  courseId             String?  @map("course_id")
-  courseVersionId      String?  @map("course_version_id")
-  lessonVersionId      String?  @map("lesson_version_id")
-  createdAt            DateTime @default(now()) @map("created_at")
-  updatedAt            DateTime @updatedAt @map("updated_at")
-
-  packVersion   GoalLearningPackVersion @relation(fields: [packVersionId], references: [id], onDelete: Cascade)
-  course        Course?                @relation(fields: [courseId], references: [id], onDelete: Restrict)
-  courseVersion CourseVersion?         @relation(fields: [courseVersionId], references: [id], onDelete: Restrict)
-  lessonVersion LessonVersion?         @relation(fields: [lessonVersionId], references: [id], onDelete: Restrict)
-  draftAssistanceProposals DraftAssistanceProposal[]
-
-  @@unique([packVersionId, key])
-  @@unique([packVersionId, order])
-  @@index([courseId])
-  @@index([courseVersionId])
-  @@index([lessonVersionId])
-  @@map("learning_units")
-}
-
-// Platform-managed Learning Path catalog. The path/version composition is
-// immutable after publication and stores exact pack-version/Unit references;
-// learner progression remains owned by Learning Service.
-model PlatformLearningPath {
-  id        String   @id @default(uuid())
-  key       String   @unique
-  ownerId   String   @map("owner_id")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  versions PlatformLearningPathVersion[]
-
-  @@map("platform_learning_paths")
-}
-
-model PlatformLearningPathVersion {
-  id             String   @id @default(uuid())
-  pathId         String   @map("path_id")
-  version        Int
-  status         String   @default("DRAFT")
-  ownerId        String   @map("owner_id")
-  title          String
-  titleVi        String?  @map("title_vi")
-  description    String   @db.Text
-  aliases        Json     @default("[]")
-  audience       Json     @default("[]")
-  prerequisites  Json     @default("[]")
-  outcomes       Json     @default("[]")
-  technologyKeys Json     @default("[]") @map("technology_keys")
-  coverage       Json     @default("{}")
-  composition    Json     @default("{}")
-  contentHash    String?  @map("content_hash")
-  reviewStatus   String   @default("PENDING") @map("review_status")
-  reviewedBy     String?  @map("reviewed_by")
-  reviewedAt     DateTime? @map("reviewed_at")
-  reviewNote     String?  @map("review_note") @db.Text
-  reviewContentHash String? @map("review_content_hash")
-  lifecycleNotice String? @map("lifecycle_notice") @db.Text
-  replacementVersionId String? @map("replacement_version_id")
-  publishedAt    DateTime? @map("published_at")
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
-
-  path PlatformLearningPath @relation(fields: [pathId], references: [id], onDelete: Restrict)
-  replacementVersion PlatformLearningPathVersion? @relation("PlatformLearningPathReplacement", fields: [replacementVersionId], references: [id], onDelete: Restrict)
-  replacedVersions PlatformLearningPathVersion[] @relation("PlatformLearningPathReplacement")
-
-  @@unique([pathId, version])
-  @@index([status, publishedAt])
-  @@index([replacementVersionId])
-  @@map("platform_learning_path_versions")
-}
-
-// Canonical four-tier knowledge registry. Draft graph state is mutable only
-// through the knowledge operations; publications are immutable snapshots.
-model KnowledgeGraphState {
-  id                String   @id @default("canonical")
-  revision          Int      @default(0)
-  publishedRevision Int?     @map("published_revision")
-  reviewedRevision  Int?     @map("reviewed_revision")
-  reviewedBy        String?  @map("reviewed_by")
-  reviewNote        String?  @map("review_note") @db.Text
-  editedBy          Json     @default("[]") @map("edited_by")
-  sources           Json     @default("[]")
-  updatedAt         DateTime @updatedAt @map("updated_at")
-
-  @@map("knowledge_graph_state")
-}
-
-model KnowledgeNode {
-  id            String   @id
-  kind          String
-  document      Json
-  status        String   @default("DRAFT")
-  revision      Int      @default(1)
-  createdBy     String   @map("created_by")
-  updatedBy     String   @map("updated_by")
-  lifecycleNote String?  @map("lifecycle_note") @db.Text
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
-
-  outgoing         KnowledgeRelationship[]    @relation("KnowledgeRelationshipSource")
-  incoming         KnowledgeRelationship[]    @relation("KnowledgeRelationshipTarget")
-  publications     KnowledgeNodePublication[]
-  resourceMappings KnowledgeResourceMapping[]
-
-  @@index([kind, status])
-  @@index([status, updatedAt])
-  @@map("knowledge_nodes")
-}
-
-model KnowledgeRelationship {
-  id                String   @id
-  sourceId          String   @map("source_id")
-  targetId          String   @map("target_id")
-  type              String
-  optional          Boolean  @default(false)
-  alternativeGroup  String?  @map("alternative_group")
-  prerequisiteGroup String?  @map("prerequisite_group")
-  order             Int      @default(0)
-  context           String   @db.Text
-  technologies      Json     @default("[]")
-  createdBy         String   @map("created_by")
-  updatedAt         DateTime @updatedAt @map("updated_at")
-
-  source KnowledgeNode @relation("KnowledgeRelationshipSource", fields: [sourceId], references: [id], onDelete: Restrict)
-  target KnowledgeNode @relation("KnowledgeRelationshipTarget", fields: [targetId], references: [id], onDelete: Restrict)
-
-  @@unique([sourceId, targetId, type])
-  @@index([sourceId, type, order])
-  @@index([targetId, type])
-  @@map("knowledge_relationships")
-}
-
-model KnowledgeNodePublication {
-  id            String   @id @default(uuid())
-  nodeId        String   @map("node_id")
-  revision      Int
-  graphRevision Int      @map("graph_revision")
-  snapshot      Json
-  contentHash   String   @map("content_hash")
-  publishedAt   DateTime @default(now()) @map("published_at")
-
-  node KnowledgeNode @relation(fields: [nodeId], references: [id], onDelete: Restrict)
-
-  @@unique([nodeId, graphRevision])
-  @@index([graphRevision, nodeId])
-  @@index([nodeId, publishedAt(sort: Desc)])
-  @@map("knowledge_node_publications")
-}
-
-// Creator resources complement the canonical graph. Mapping rows cannot
-// mutate canonical content or grant resource access/mastery.
-model KnowledgeResourceMapping {
-  id               String    @id @default(uuid())
-  courseId         String    @map("course_id")
-  courseVersionId  String    @map("course_version_id")
-  creatorId        String    @map("creator_id")
-  sourceKind       String    @map("source_kind")
-  sourceKey        String    @map("source_key")
-  sectionVersionId String?   @map("section_version_id")
-  lessonVersionId  String?   @map("lesson_version_id")
-  resourceKey      String?   @map("resource_key")
-  targetNodeId     String?   @map("target_node_id")
-  targetItemId     String?   @map("target_item_id")
-  targetKind       String    @map("target_kind")
-  coverage         String
-  context          String    @db.Text
-  outcomeIds       Json      @default("[]") @map("outcome_ids")
-  additionalValue  String?   @map("additional_value") @db.Text
-  rightsBasis      String?   @map("rights_basis") @db.Text
-  editorIds        Json      @default("[]") @map("editor_ids")
-  revision         Int       @default(1)
-  status           String    @default("PROPOSED")
-  reviewReason     String?   @map("review_reason") @db.Text
-  reviewedBy       String?   @map("reviewed_by")
-  reviewedAt       DateTime? @map("reviewed_at")
-  createdAt        DateTime  @default(now()) @map("created_at")
-  updatedAt        DateTime  @updatedAt @map("updated_at")
-
-  course         Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  courseVersion  CourseVersion   @relation(fields: [courseVersionId], references: [id], onDelete: Restrict)
-  sectionVersion SectionVersion? @relation(fields: [sectionVersionId], references: [id], onDelete: Restrict)
-  lessonVersion  LessonVersion?  @relation(fields: [lessonVersionId], references: [id], onDelete: Restrict)
-  targetNode     KnowledgeNode?  @relation(fields: [targetNodeId], references: [id], onDelete: Restrict)
-
-  @@unique([targetNodeId, sourceKey])
-  @@unique([targetItemId, sourceKey])
-  @@index([creatorId, courseVersionId, status])
-  @@index([targetNodeId, status])
-  @@index([targetItemId, status])
-  @@map("knowledge_resource_mappings")
-}
-
 model CourseReviewSubmission {
   id                 String        @id @default(uuid())
   courseId           String        @map("course_id")
@@ -1448,9 +785,43 @@ model CourseMetadataProposal {
   @@map("course_metadata_proposals")
 }
 
-// Roadmap catalog owns curriculum composition independently from the older
-// Knowledge registry. Publications are immutable global snapshots so shared
-// Item bodies are stored once per publication.
+// Roadmap catalog owns canonical curriculum composition. Publications are
+// immutable global snapshots so shared Item bodies are stored once per publication.
+model CreatorItemResourceProposal {
+  id               String    @id @default(uuid())
+  courseId         String    @map("course_id")
+  courseVersionId  String    @map("course_version_id")
+  creatorId        String    @map("creator_id")
+  sourceKind       String    @map("source_kind")
+  sourceKey        String    @map("source_key")
+  sectionVersionId String?   @map("section_version_id")
+  lessonVersionId  String?   @map("lesson_version_id")
+  resourceKey      String?   @map("resource_key")
+  targetItemId     String    @map("target_item_id")
+  coverage         String
+  context          String    @db.Text
+  outcomeIds       Json      @default("[]") @map("outcome_ids")
+  additionalValue  String?   @map("additional_value") @db.Text
+  rightsBasis      String?   @map("rights_basis") @db.Text
+  editorIds        Json      @default("[]") @map("editor_ids")
+  revision         Int       @default(1)
+  status           String    @default("PROPOSED")
+  reviewReason     String?   @map("review_reason") @db.Text
+  reviewedBy       String?   @map("reviewed_by")
+  reviewedAt       DateTime? @map("reviewed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  course         Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  courseVersion  CourseVersion   @relation(fields: [courseVersionId], references: [id], onDelete: Restrict)
+  sectionVersion SectionVersion? @relation(fields: [sectionVersionId], references: [id], onDelete: Restrict)
+  lessonVersion  LessonVersion?  @relation(fields: [lessonVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([targetItemId, sourceKey])
+  @@index([creatorId, courseVersionId, status])
+  @@map("creator_item_resource_proposals")
+}
+
 model RoadmapCatalogState {
   id String @id @default("canonical")
   revision Int @default(0)
@@ -1465,48 +836,4 @@ model RoadmapCatalogState {
   publishedAt DateTime? @map("published_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   @@map("roadmap_catalog_state")
-}
-
-model TechnologyIngestionLease {
-  key        String   @id
-  ownerToken String   @map("owner_token")
-  leaseUntil DateTime @map("lease_until")
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
-
-  @@map("technology_ingestion_leases")
-}
-
-// Phase 23: AI draft assistance proposals are isolated from authored content.
-// Applying a proposal still goes through the draft revision check and never
-// mutates a published version directly.
-model DraftAssistanceProposal {
-  id                  String   @id @default(uuid())
-  requestId           String   @unique @map("request_id")
-  packVersionId       String   @map("pack_version_id")
-  unitId              String   @map("unit_id")
-  ownerId             String   @map("owner_id")
-  baseDraftUpdatedAt  DateTime @map("base_draft_updated_at")
-  sourceBundleHash    String   @map("source_bundle_hash")
-  sourceBundle        Json     @map("source_bundle")
-  fields              Json
-  citations           Json     @default("[]")
-  status              String   @default("PROPOSED")
-  provider            String
-  model               String
-  promptVersion       String   @map("prompt_version")
-  schemaVersion       String   @map("schema_version")
-  usage               Json     @default("{}")
-  appliedAt           DateTime? @map("applied_at")
-  appliedUpdatedAt    DateTime? @map("applied_updated_at")
-  createdAt           DateTime @default(now()) @map("created_at")
-  updatedAt           DateTime @updatedAt @map("updated_at")
-
-  packVersion GoalLearningPackVersion @relation(fields: [packVersionId], references: [id], onDelete: Cascade)
-  unit        LearningUnit            @relation(fields: [unitId], references: [id], onDelete: Cascade)
-
-  @@index([packVersionId, createdAt])
-  @@index([unitId, createdAt])
-  @@index([ownerId, status])
-  @@map("draft_assistance_proposals")
 }

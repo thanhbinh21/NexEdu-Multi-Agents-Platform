@@ -1,7 +1,9 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { InternalGuard, InternalScopes, TraceId } from '@lms/nestjs-common';
 import { InternalService } from './internal.service';
 import { AdminGrantsService } from '../admin/admin-grants.service';
+
+const paymentReauthOperations = new Set(['PAYOUT_REVEAL_BANK', 'PAYOUT_SETTLE', 'COMMERCIAL_POLICY_APPROVE']);
 
 @Controller('internal')
 @UseGuards(InternalGuard)
@@ -25,10 +27,10 @@ export class InternalController {
     @Body() body: { actorId: string; operation: string; targetId: string; payloadHash: string; reauthToken: string },
     @TraceId() traceId: string,
   ) {
-    return this.adminGrants.consumeReauthProof(
-      body || { actorId: '', operation: '', targetId: '', payloadHash: '', reauthToken: '' },
-      traceId,
-    );
+    if (!body || !paymentReauthOperations.has(body.operation)) {
+      throw new ForbiddenException({ success: false, code: 403, message: 'Thao tác xác thực lại không được cấp quyền.', data: null, trace_id: traceId });
+    }
+    return this.adminGrants.consumeReauthProof(body, traceId);
   }
 
   @Get('system-configs')

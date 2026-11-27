@@ -77,8 +77,8 @@ playwright-report
 **/src/generated/
 
 # Local media uploads (dev fallback storage — do not commit binaries)
-services/media-service/uploads/**
-!services/media-service/uploads/.gitkeep
+services/platform-service/uploads/**
+!services/platform-service/uploads/.gitkeep
 
 # Secrets & Keys
 *.pem

@@ -15,42 +15,9 @@ function course(id: string, title: string) {
   };
 }
 
-function pack(id: string, key: string, title: string) {
-  return {
-    id,
-    status: 'PUBLISHED',
-    version: 1,
-    title,
-    description: 'HTTP recovery pack',
-    goalId: 'backend',
-    pack: { key, isFoundation: false },
-  };
-}
-
-function unit(id: string, key: string, courseId: string | null = null) {
-  return {
-    id,
-    key,
-    title: 'HTTP Recovery Unit',
-    summary: 'A public explanation of HTTP recovery.',
-    conceptKey: 'http.recovery',
-    courseId,
-    packVersionId: 'pack-version-1',
-    packVersion: {
-      id: 'pack-version-1',
-      status: 'PUBLISHED',
-      title: 'HTTP Recovery Pack',
-      version: 1,
-      pack: { key: 'http-recovery', isFoundation: false },
-    },
-  };
-}
-
 function makePrisma() {
   return {
     course: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
-    goalLearningPackVersion: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
-    learningUnit: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
     instructorProfile: { findMany: vi.fn().mockResolvedValue([]) },
   };
 }
@@ -63,32 +30,17 @@ describe('PublicDiscoveryService', () => {
     });
   });
 
-  it('searches only public Course, Pack and course-free Unit data and reports Creator unavailable', async () => {
+  it('searches public Course data and reports Creator unavailable without retired content kinds', async () => {
     const prisma = makePrisma();
     prisma.course.count.mockResolvedValue(2);
     prisma.course.findMany.mockResolvedValue([
       course('course-1', 'HTTP Recovery Course'),
       course('p2-published-price-acceptance-case', 'HTTP Recovery Acceptance Fixture'),
     ]);
-    prisma.goalLearningPackVersion.count.mockResolvedValue(3);
-    prisma.goalLearningPackVersion.findMany.mockResolvedValue([
-      pack('pack-version-1', 'http-recovery', 'HTTP Recovery Pack'),
-      pack('dev-version', 'M5_AI_ACCEPTANCE', 'HTTP Recovery Acceptance Pack'),
-      pack('creator-outcome-version', 'CREATOR_MUTATION_OUTCOME_COMPANION', 'NexEdu M4 Development Creator'),
-    ]);
-    prisma.learningUnit.count.mockResolvedValue(2);
-    prisma.learningUnit.findMany.mockResolvedValue([
-      unit('unit-public', 'HTTP_RECOVERY'),
-      unit('unit-attached', 'HTTP_RECOVERY_COURSE', 'course-1'),
-    ]);
 
     const result = await new PublicDiscoveryService(prisma as any).search({ query: 'HTTP recovery', page: 1, limit: 20 });
 
-    expect(result.items.map(({ kind, id }) => `${kind}:${id}`)).toEqual([
-      'COURSE:course-1',
-      'PACK:pack-version-1',
-      'UNIT:unit-public',
-    ]);
+    expect(result.items.map(({ kind, id }) => `${kind}:${id}`)).toEqual(['COURSE:course-1']);
     expect(result.items[0]).toEqual({
       kind: 'COURSE', id: 'course-1', versionId: 'course-1-v1', title: 'HTTP Recovery Course',
       href: '/courses/course-1?resourceVersionId=course-1-v1', snippet: 'HTTP recovery course', score: 8_000,
@@ -110,23 +62,8 @@ describe('PublicDiscoveryService', () => {
       }),
       take: 500,
     }));
-    expect(prisma.goalLearningPackVersion.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        status: 'PUBLISHED',
-        pack: { key: { notIn: expect.arrayContaining(['CREATOR_MUTATION_OUTCOME_COMPANION']) } },
-      }),
-      take: 500,
-    }));
-    expect(prisma.learningUnit.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        courseId: null,
-        packVersion: expect.objectContaining({
-          status: 'PUBLISHED',
-          pack: { key: { notIn: expect.arrayContaining(['CREATOR_MUTATION_OUTCOME_COMPANION']) } },
-        }),
-      }),
-      take: 500,
-    }));
+    expect(prisma).not.toHaveProperty('goalLearningPackVersion');
+    expect(prisma).not.toHaveProperty('learningUnit');
   });
 
   it('paginates exact results in the scanned pool and reports a capped candidate pool', async () => {
@@ -210,8 +147,6 @@ describe('PublicDiscoveryService', () => {
     expect(result.coverage.unavailableKinds).toEqual([]);
     expect(result.coverage.capabilities.CREATOR).toEqual({ state: 'AVAILABLE_WITH_RESULTS' });
     expect(prisma.course.count).not.toHaveBeenCalled();
-    expect(prisma.goalLearningPackVersion.count).not.toHaveBeenCalled();
-    expect(prisma.learningUnit.count).not.toHaveBeenCalled();
   });
 
   it('reports a valid empty Creator projection as available', async () => {

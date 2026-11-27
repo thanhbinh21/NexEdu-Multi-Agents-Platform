@@ -18,7 +18,6 @@
     "metrics:learning": "tsx src/scripts/measurement/metrics-learning.ts",
     "evaluate:engineering": "tsx src/scripts/measurement/evaluate-phase19.ts",
     "career:holdout": "node --experimental-strip-types scripts/evaluate-career-intelligence-holdout.ts",
-    "rehearse:engineering": "tsx src/scripts/measurement/rehearse-phase18.ts",
     "prisma:studio": "node ../../scripts/with-development-database.mjs --service learning -- prisma studio"
   },
   "dependencies": {

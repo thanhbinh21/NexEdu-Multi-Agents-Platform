@@ -17,10 +17,7 @@ export type ConfiguredAdminAccount = {
   password: string;
 };
 
-const SLOT_STABLE_IDS: Record<number, string> = {
-  1: 'nexedu-canonical-admin',
-  2: 'nexedu-knowledge-reviewer',
-};
+const SLOT_STABLE_IDS = ['nexedu-canonical-admin', 'nexedu-knowledge-reviewer'] as const;
 
 export function parseConfiguredAdminAccounts(env: NodeJS.ProcessEnv = process.env): ConfiguredAdminAccount[] {
   const allowlistRaw = env.NEXEDU_ADMIN_EMAIL_ALLOWLIST;
@@ -28,13 +25,21 @@ export function parseConfiguredAdminAccounts(env: NodeJS.ProcessEnv = process.en
     return [];
   }
 
-  const accounts: ConfiguredAdminAccount[] = [];
-  for (let slot = 1; slot <= 10; slot += 1) {
+  const allowlist = allowlistRaw.split(',').map((entry) => entry.trim().toLowerCase());
+  if (allowlist.length !== 2 || new Set(allowlist).size !== 2
+    || allowlist.some((entry) => !emailSchema.safeParse(entry).success || !entry.endsWith('@gmail.com'))) {
+    throw new Error('NEXEDU_ADMIN_EMAIL_ALLOWLIST must contain exactly two distinct Gmail addresses.');
+  }
+  if (Object.entries(env).some(([key, value]) => value && /^NEXEDU_ADMIN_\d+_(EMAIL|NAME|PASSWORD)$/.test(key)
+    && !/^NEXEDU_ADMIN_[12]_/.test(key))) {
+    throw new Error('Only Admin configuration slots 1 and 2 are supported.');
+  }
+
+  const accounts = SLOT_STABLE_IDS.map((stableId, index): ConfiguredAdminAccount => {
+    const slot = index + 1;
     const rawEmail = env[`NEXEDU_ADMIN_${slot}_EMAIL`];
     const rawName = env[`NEXEDU_ADMIN_${slot}_NAME`];
     const rawPassword = env[`NEXEDU_ADMIN_${slot}_PASSWORD`];
-    if (!rawEmail && !rawName && !rawPassword) continue;
-
     const parsedEmail = emailSchema.safeParse(rawEmail ?? '');
     if (!parsedEmail.success) {
       throw new Error(`NEXEDU_ADMIN_${slot}_EMAIL must be a valid email address.`);
@@ -50,14 +55,14 @@ export function parseConfiguredAdminAccounts(env: NodeJS.ProcessEnv = process.en
       throw new Error(`NEXEDU_ADMIN_${slot}_PASSWORD must be at least 12 characters and not a placeholder.`);
     }
 
-    accounts.push({
+    return {
       slot,
-      stableId: SLOT_STABLE_IDS[slot] ?? `nexedu-admin-slot-${slot}`,
+      stableId,
       email: parsedEmail.data,
       name,
       password: rawPassword,
-    });
-  }
+    };
+  });
 
   const uniqueEmails = new Set(accounts.map((a) => a.email));
   if (uniqueEmails.size !== accounts.length) {
@@ -81,6 +86,7 @@ export class AdminSyncService {
     const configured = parseConfiguredAdminAccounts(env);
     const now = new Date();
     const syncedIds: string[] = [];
+    const createdIds: string[] = [];
 
     const result = await this.prisma.$transaction(async (tx) => {
       for (const account of configured) {
@@ -92,7 +98,9 @@ export class AdminSyncService {
         });
 
         const target = byEmail ?? byStableId;
-        if (byEmail && byStableId && byEmail.id !== byStableId.id) {
+        if ((byStableId && byStableId.email.trim().toLowerCase() !== account.email)
+          || (byEmail && byStableId && byEmail.id !== byStableId.id)
+          || (target && target.role !== 'ADMIN')) {
           throw new Error(`Admin email collision for configured slot ${account.slot}.`);
         }
 
@@ -102,8 +110,6 @@ export class AdminSyncService {
         const authChanged = Boolean(
           target && (
             !passwordUnchanged
-            || target.role !== 'ADMIN'
-            || target.status !== 'ACTIVE'
             || target.email.toLowerCase() !== account.email
           ),
         );
@@ -116,13 +122,11 @@ export class AdminSyncService {
               email: account.email,
               name: account.name,
               username: null,
-              role: 'ADMIN',
-              status: 'ACTIVE',
               avatar: null,
               sourceType: 'CREDENTIALS',
               legacyAuthAllowed: true,
               password: passwordHash,
-              passwordSetAt: target.passwordSetAt ?? target.createdAt ?? now,
+              passwordSetAt: passwordUnchanged ? (target.passwordSetAt ?? target.createdAt ?? now) : now,
               ...(authChanged ? { authVersion: { increment: 1 } } : {}),
             },
             select: { id: true },
@@ -154,35 +158,23 @@ export class AdminSyncService {
             select: { id: true },
           });
           savedId = created.id;
+          createdIds.push(savedId);
         }
         syncedIds.push(savedId);
       }
 
-      // Ensure equal full capabilities for all synced Admins (peer grantedBy preserves dual-control).
-      for (const adminId of syncedIds) {
-        const peerId = syncedIds.find((id) => id !== adminId) ?? 'system:env-admin-sync';
-        const existingGrants = await tx.adminCapabilityGrant.findMany({
-          where: {
+      // Bootstrap grants only with new identity creation. Restarts preserve all owner revocations.
+      for (const adminId of createdIds) {
+        await tx.adminCapabilityGrant.createMany({
+          data: ADMIN_CAPABILITIES.map((capability) => ({
             granteeId: adminId,
-            revokedAt: null,
-            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-          },
-          select: { capability: true },
+            capability,
+            scope: 'GLOBAL',
+            grantedBy: 'system:env-admin-sync',
+            approvalRef: 'SERVER-ENV-ADMIN-SYNC',
+            reason: 'Initial Admin capability grant from server configuration',
+          })),
         });
-        const activeCaps = new Set(existingGrants.map((g) => g.capability));
-        const missing = ADMIN_CAPABILITIES.filter((cap) => !activeCaps.has(cap));
-        if (missing.length > 0) {
-          await tx.adminCapabilityGrant.createMany({
-            data: missing.map((capability) => ({
-              granteeId: adminId,
-              capability,
-              scope: 'GLOBAL',
-              grantedBy: peerId,
-              approvalRef: 'SERVER-ENV-ADMIN-SYNC',
-              reason: 'Synchronized primary Admin capability grant from server configuration',
-            })),
-          });
-        }
       }
 
       // Revoke and deactivate any ADMIN user no longer in NEXEDU_ADMIN_EMAIL_ALLOWLIST without destroying audit history.

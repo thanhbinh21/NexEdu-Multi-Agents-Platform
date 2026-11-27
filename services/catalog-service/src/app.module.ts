@@ -12,12 +12,7 @@ import { InternalModule } from './internal/internal.module.js';
 import { ReconciliationModule } from './modules/reconciliation/reconciliation.module.js';
 import { CurriculumModule } from './modules/curriculum/curriculum.module.js';
 import { PrismaModule } from './infrastructure/database/prisma.module.js';
-import { FoundationModule } from './modules/legacy-compat/foundation/foundation.module.js';
-import { GoalPackModule } from './modules/legacy-compat/goal-pack/goal-pack.module.js';
-import { TechnologyModule } from './modules/technology/technology.module.js';
 import { CreatorAssistanceModule } from './modules/creator-assistance/creator-assistance.module.js';
-import { CatalogModule } from './modules/legacy-compat/learning-path-catalog/catalog.module.js';
-import { KnowledgeModule } from './modules/legacy-compat/knowledge/knowledge.module.js';
 import { EditorialMappingModule } from './modules/editorial-mapping/editorial-mapping.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
 import { TranscriptionModule } from './modules/transcription/transcription.module.js';
@@ -35,13 +30,8 @@ import { TranscriptionModule } from './modules/transcription/transcription.modul
     InternalModule,
     ReconciliationModule,
     DlqModule,
-    FoundationModule,
-    GoalPackModule,
-    TechnologyModule,
     CreatorAssistanceModule,
     DiscoveryModule,
-    CatalogModule,
-    KnowledgeModule,
     EditorialMappingModule,
     ScheduleModule.forRoot(),
   ],

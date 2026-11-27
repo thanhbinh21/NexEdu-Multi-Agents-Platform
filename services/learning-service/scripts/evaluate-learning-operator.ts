@@ -302,8 +302,8 @@ const frozenSourcePaths = ['services/learning-service/scripts/evaluate-learning-
   'services/learning-service/scripts/learning-operator-quota.ts',
   'services/learning-service/src/modules/agent-owner/operator/operator-runner.service.ts',
   'services/learning-service/src/modules/agent-owner/operator/operator-tools.ts', 'services/learning-service/src/modules/agent-owner/policies/operator-policy.ts',
-  'services/learning-service/src/modules/agent-owner/operator/operator-provider.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-write-boundary.ts',
-  'services/learning-service/src/modules/agent-owner/operator/operator-budget.service.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-task.service.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator-provider.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-boundary.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator-budget.service.ts',
   'services/learning-service/src/modules/agent-owner/operator/operator.controller.ts', 'services/learning-service/src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.ts',
   'services/learning-service/src/modules/roadmap-knowledge/clients/course-roadmap-client.ts', 'services/auth-service/src/auth/auth.controller.ts',
   'packages/types/src/learning-operator.ts', 'kong.yml'];

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminController } from '../../src/modules/admin/admin.controller.js';
 import { CourseController } from '../../src/modules/course/course.controller.js';
 
@@ -18,7 +18,7 @@ function request(body: unknown = {}, headers: Record<string, string> = {}) {
   return {
     params: { id: 'review-1', courseId: 'course-1' },
     body,
-    headers: { 'x-trace-id': 'trace-review', ...headers },
+    headers: { 'x-trace-id': 'trace-review', 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN', ...headers },
     query: {},
     method: 'PATCH',
     url: '/api/admin/reviews/review-1/moderation',
@@ -29,7 +29,9 @@ describe('Review moderation authority', () => {
   let prisma: any;
   let admin: AdminController;
 
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, data: { allowed: true } })));
     vi.clearAllMocks();
     prisma = {
       review: {

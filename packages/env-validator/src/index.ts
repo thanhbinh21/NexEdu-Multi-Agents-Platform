@@ -89,11 +89,10 @@ const livePaymentProviderEnvSchema = z.object({
 // Service discovery noi bo (payment -> course de verify price)
 const internalServiceEnvSchema = z.object({
   COURSE_SERVICE_URL: z.string().url('COURSE_SERVICE_URL must be valid URL').optional(),
-  MEDIA_SERVICE_URL: z.string().url('MEDIA_SERVICE_URL must be valid URL').optional(),
+  PLATFORM_SERVICE_URL: z.string().url('PLATFORM_SERVICE_URL must be valid URL').optional(),
   PAYMENT_SERVICE_URL: z.string().url('PAYMENT_SERVICE_URL must be valid URL').optional(),
   LEARNING_SERVICE_URL: z.string().url('LEARNING_SERVICE_URL must be valid URL').optional(),
   AUTH_SERVICE_URL: z.string().url('AUTH_SERVICE_URL must be valid URL').optional(),
-  NOTIFICATION_SERVICE_URL: z.string().url('NOTIFICATION_SERVICE_URL must be valid URL').optional(),
   WEB_APP_URL: z.string().url('WEB_APP_URL must be valid URL').optional(),
   INTERNAL_SERVICE_SECRET: z.string().min(1, 'INTERNAL_SERVICE_SECRET is required'),
 });
@@ -106,13 +105,13 @@ const googleOAuthEnvSchema = z.object({
   GOOGLE_REDIRECT_URL: z.string().url('GOOGLE_REDIRECT_URL must be valid URL').optional(),
 });
 
-// Storage (Phase 6 - media-service)
+// Platform Media storage.
 const storageEnvSchema = z.object({
   STORAGE_PROVIDER: z.enum(['local', 's3', 'cloudinary']).default('local'),
   CLOUDINARY_URL: z.string().url('CLOUDINARY_URL must be valid URL').optional(),
 });
 
-// SMTP (Phase 11.1 - notification-service)
+// Platform Notification delivery.
 const smtpEnvSchema = z.object({
   AUTH_EMAIL_MODE: z.enum(['smtp', 'mock']),
   SMTP_HOST: z.string().optional(),
@@ -262,15 +261,11 @@ export const validatePaymentServiceEnv = () => {
   return env;
 };
 
-// Media-service: Storage provider; service hiện không có cache consumer
-export const validateMediaServiceEnv = () =>
-  validateEnv(baseEnvSchema, databaseEnvSchema, storageEnvSchema);
-
-export const validateNotificationServiceEnv = () => {
+function validateNotificationDeliveryEnv(requireKafka: boolean) {
   const env = validateEnv(
     baseEnvSchema,
     databaseEnvSchema,
-    kafkaEnvSchema,
+    requireKafka ? kafkaEnvSchema : kafkaEnvSchema.partial(),
     internalServiceEnvSchema,
     smtpEnvSchema,
   );
@@ -295,5 +290,17 @@ export const validateNotificationServiceEnv = () => {
     }
   }
   return env;
+}
+
+export const validatePlatformServiceEnv = () => validateEnv(baseEnvSchema, databaseEnvSchema, internalServiceEnvSchema);
+
+export const validatePlatformMediaEnv = () => validateEnv(storageEnvSchema);
+
+export const validatePlatformNotificationEnv = () => {
+  const notificationEnv = validateNotificationDeliveryEnv(process.env.PLATFORM_NOTIFICATION_EVENTS_ENABLED === 'true');
+  if (notificationEnv.NODE_ENV === 'production' && Number(process.env.DEMO_NOTIFICATION_FAIL_ATTEMPTS || '0') !== 0) {
+    throw new Error('Demo notification fault injection is forbidden in production');
+  }
+  return notificationEnv;
 };
 

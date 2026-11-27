@@ -124,16 +124,13 @@ test('Admin settings and its legacy alias expose the same read-only Auth configu
   await expect(page.getByText('Dung lượng runtime', { exact: true }).first()).toBeVisible();
 });
 
-test('Creator legacy pages retain Pack retirement guidance and existing review or mapping entry points', async ({ page }) => {
+test('Creator reaches practical reviews after the retired Pack route returns 404', async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   await login(page, actors.creator);
-  await page.goto('/instructor/learning-packs');
-  await expect(page.getByRole('heading', { name: 'Legacy Creator content', exact: true })).toBeVisible();
-  await expect(page.getByRole('status').filter({ hasText: 'New Pack authoring is retired.' })).toBeVisible();
-  await page.goto('/instructor/knowledge-mappings');
-  await expect(page.getByRole('heading', { name: 'Liên kết tài nguyên với kiến thức', exact: true })).toBeVisible();
+  const retired = await page.goto('/creator/studio/learning-packs');
+  expect(retired?.status()).toBe(404);
   await page.goto('/instructor/reviews');
   await expect(page.getByRole('heading', { name: 'Đánh giá bài thực hành', exact: true })).toBeVisible();
   expect(pageErrors).toEqual([]);

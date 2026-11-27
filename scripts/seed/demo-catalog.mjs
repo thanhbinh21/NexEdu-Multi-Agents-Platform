@@ -37,6 +37,7 @@ if (!args.includes('--apply')) {
   console.log('DRY RUN: no accounts, media, orders or other data changed. Add --apply to seed.');
   process.exit(0);
 }
+await resolveAndVerifyDevelopmentTargets(['platform']);
 const password = process.env.E2E_PASSWORD;
 if (!password || password.length < 12) throw new Error('Set a development E2E_PASSWORD of at least 12 characters in the local .env.');
 const targets = await resolveAndVerifyDevelopmentTargets(['auth', 'course', 'media', 'payment', 'learning']);

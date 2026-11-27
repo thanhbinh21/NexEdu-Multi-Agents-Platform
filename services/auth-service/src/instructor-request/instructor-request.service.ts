@@ -158,7 +158,7 @@ export class InstructorRequestService {
 
   private async validateCreatorEvidenceFiles(mediaIds: string[], userId: string, traceId: string): Promise<void> {
     if (mediaIds.length === 0) return;
-    const mediaServiceUrl = (process.env.MEDIA_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
+    const mediaServiceUrl = (process.env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
     const internalSecret = process.env.INTERNAL_SERVICE_SECRET || '';
     if (!internalSecret) {
       throw new HttpException({
@@ -171,7 +171,7 @@ export class InstructorRequestService {
       id: string; type: string; status: string; uploaderId: string; courseId: string | null; lessonId: string | null; accessClass: string;
     }>> | null;
     try {
-      response = await fetchWithTimeout(`${mediaServiceUrl}/internal/media-assets/readiness`, {
+      response = await fetchWithTimeout(`${mediaServiceUrl}/internal/media/media-assets/readiness`, {
         method: 'POST',
         headers: { ...internalHeaders('auth-service', traceId, internalSecret), 'Content-Type': 'application/json' },
         body: JSON.stringify({ mediaAssetIds: [...new Set(mediaIds)] }),

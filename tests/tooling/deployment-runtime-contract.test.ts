@@ -6,6 +6,17 @@ import { describe, expect, it } from 'vitest';
 const repositoryRoot = path.resolve(import.meta.dirname, '../..');
 
 describe('production deploy runtime contract', () => {
+  it('routes both supporting surfaces to the single disabled-by-default Platform candidate', () => {
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
+    const kong = fs.readFileSync(path.join(repositoryRoot, 'kong.yml'), 'utf8').replace(/\r\n/g, '\n');
+    expect(compose).toMatch(/^  platform-service:/m);
+    expect(compose).not.toMatch(/^  (?:media|notification)-service:/m);
+    expect(compose).toContain('PLATFORM_RUNTIME_ENABLED: ${PLATFORM_RUNTIME_ENABLED:-false}');
+    for (const prefix of ['/media', '/notification', '/media/api/upload/complete']) {
+      expect(kong).toContain(`- ${prefix}\n        strip_path: false`);
+    }
+    expect(kong).not.toContain('host.docker.internal:3005');
+  });
   it('uses the workspace Node engine for service build and runtime images', () => {
     const dockerfile = fs.readFileSync(path.join(repositoryRoot, 'Dockerfile.service'), 'utf8');
 
@@ -77,7 +88,7 @@ describe('production deploy runtime contract', () => {
   it('parses production Compose without an AI env file while AI runtime validation still fails closed', () => {
     const env = { ...process.env };
     delete env.AI_ENV_FILE;
-    for (const name of ['AUTH_ENV_FILE', 'COURSE_ENV_FILE', 'LEARNING_ENV_FILE', 'MEDIA_ENV_FILE', 'NOTIFICATION_ENV_FILE', 'PAYMENT_ENV_FILE']) {
+    for (const name of ['AUTH_ENV_FILE', 'COURSE_ENV_FILE', 'LEARNING_ENV_FILE', 'PLATFORM_ENV_FILE', 'PAYMENT_ENV_FILE']) {
       env[name] = './.env.example';
     }
     const result = spawnSync('docker', [

@@ -1,5 +1,4 @@
 'use client';
-import { scheduleTask } from '@/lib/schedule-task';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -19,8 +18,7 @@ import { MetricCard } from '@/components/ui/metric-card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
-import { getCreatorGoalPacksAction, getInstructorCoursesAction, type CourseDto, type CreatorGoalPackDto } from '@/app/actions/instructor';
-import { getCreatorPackOverview } from '@/lib/creator/creator-content-overview';
+import { getInstructorCoursesAction, type CourseDto } from '@/app/actions/instructor';
 import { listQuestionsAction } from '@/app/actions/qa';
 
 function formatDate(value?: string) {
@@ -30,11 +28,8 @@ function formatDate(value?: string) {
 
 export default function InstructorStudioHomePage() {
   const [courses, setCourses] = useState<CourseDto[] | null>(null);
-  const [creatorPacks, setCreatorPacks] = useState<CreatorGoalPackDto[] | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadingCreatorPacks, setLoadingCreatorPacks] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
-  const [creatorPacksError, setCreatorPacksError] = useState('');
   const [pendingQaCount, setPendingQaCount] = useState<number | null>(null);
   const [loadingQaCount, setLoadingQaCount] = useState(false);
 
@@ -63,25 +58,6 @@ export default function InstructorStudioHomePage() {
     }
   }, []);
 
-  const loadCreatorPacks = useCallback(async () => {
-    setLoadingCreatorPacks(true);
-    setCreatorPacksError('');
-    try {
-      const result = await getCreatorGoalPacksAction();
-      if (!result.success || !result.data) {
-        setCreatorPacks(null);
-        setCreatorPacksError(result.message || 'Không xác minh được nội dung kiến thức đã chia sẻ.');
-        return;
-      }
-      setCreatorPacks(result.data);
-    } catch {
-      setCreatorPacks(null);
-      setCreatorPacksError('Không tải được nội dung kiến thức. Hãy thử lại.');
-    } finally {
-      setLoadingCreatorPacks(false);
-    }
-  }, []);
-
   useEffect(() => {
     const fetchCourses = async () => {
       setLoading(true);
@@ -107,10 +83,6 @@ export default function InstructorStudioHomePage() {
     void fetchCourses();
   }, [loadPendingQaCount]);
 
-  useEffect(() => {
-    return scheduleTask(() => void loadCreatorPacks());
-  }, [loadCreatorPacks]);
-
   const overviewStats = useMemo(() => {
     const availableCourses = courses ?? [];
     const total = availableCourses.length;
@@ -127,8 +99,6 @@ export default function InstructorStudioHomePage() {
         .slice(0, 4),
     [courses],
   );
-
-  const creatorPackOverview = useMemo(() => getCreatorPackOverview(creatorPacks), [creatorPacks]);
 
   return (
     <div className="space-y-8">
@@ -208,7 +178,7 @@ export default function InstructorStudioHomePage() {
         </CardContent>
       </Card>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6">
         <Card className="glass-panel rounded-2xl border-white/70">
           <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-white/50 pb-4">
             <div>
@@ -248,65 +218,6 @@ export default function InstructorStudioHomePage() {
                   </div>
                 </Link>
               ))
-            )}
-          </CardContent>
-        </Card>
-        <Card className="glass-panel rounded-2xl border-white/70">
-          <CardHeader className="flex flex-col gap-3 border-b border-white/50 pb-4 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <CardTitle className="text-base font-bold text-foreground">Pack lịch sử</CardTitle>
-              <CardDescription className="mt-1 text-xs text-muted-foreground">
-                Nội dung Pack hiện có được giữ để phục vụ lịch sử và bảo trì. Tạo nội dung mới trong Content.
-              </CardDescription>
-            </div>
-            <Button asChild variant="outline" size="sm" className="rounded-xl bg-white/70 font-semibold shadow-xs">
-              <Link href="/creator/studio/learning-packs">Quản lý Pack lịch sử</Link>
-            </Button>
-          </CardHeader>
-          <CardContent className="space-y-3 pt-4">
-            {loadingCreatorPacks ? (
-              <LoadingState title="Đang tải nội dung kiến thức..." />
-            ) : creatorPacksError ? (
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <p role="status" className="text-sm text-muted-foreground">{creatorPacksError}</p>
-                <Button type="button" variant="outline" size="sm" onClick={() => void loadCreatorPacks()} disabled={loadingCreatorPacks}>
-                  Thử tải lại
-                </Button>
-              </div>
-            ) : creatorPackOverview.rows.length === 0 ? (
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm text-muted-foreground">
-                  {creatorPackOverview.publishedPackCount === 0
-                    ? 'Chưa có Pack lịch sử hoặc bản nháp cần bảo trì.'
-                    : 'Không có Pack lịch sử hoặc bản nháp đang hoạt động.'}
-                </p>
-                <Button asChild size="sm" className="rounded-xl font-semibold">
-                  <Link href="/creator/studio/contents/create">Tạo Content</Link>
-                </Button>
-              </div>
-            ) : (
-              <>
-                <p className="text-xs font-semibold text-muted-foreground">
-                  {creatorPackOverview.publishedPackCount === null ? 'Chưa xác minh được số pack public.' : `${creatorPackOverview.publishedPackCount} pack đang public`}
-                </p>
-                <ul className="divide-y divide-border/70">
-                  {creatorPackOverview.rows.map((pack) => (
-                    <li key={pack.id}>
-                      <Link
-                        href={pack.status === 'DRAFT'
-                          ? `/creator/studio/learning-packs?versionId=${encodeURIComponent(pack.id)}`
-                          : `/learning-packs/${encodeURIComponent(pack.packKey)}`}
-                        className="flex flex-col gap-1 rounded-lg px-3 py-3 transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <span className="truncate text-sm font-semibold text-foreground">{pack.title}</span>
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          {pack.status === 'PUBLISHED' ? 'Public' : 'Bản nháp'} · {pack.unitCount} Unit{pack.unitCount === 1 ? '' : 's'} · {formatDate(pack.updatedAt)}
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </>
             )}
           </CardContent>
         </Card>

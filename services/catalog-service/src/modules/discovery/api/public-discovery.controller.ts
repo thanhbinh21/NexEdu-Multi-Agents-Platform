@@ -9,30 +9,19 @@ import { PublicDiscoveryV2Service } from '../application/public-discovery-v2.ser
 
 const searchQuerySchema = z.object({
   q: z.string().trim().min(1).max(160),
-  kind: z.enum(['COURSE', 'PACK', 'UNIT', 'CREATOR']).optional(),
+  kind: z.enum(['COURSE', 'CREATOR']).optional(),
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 }).strict();
 
-const taxonomyKeySchema = z.string().trim().min(1).max(80).regex(/^[a-z0-9][a-z0-9-]{0,79}$/);
 const searchV2QuerySchema = z.object({
   q: z.string().trim().max(160).default(''),
-  kind: z.enum(['PATH', 'COURSE', 'PACK', 'UNIT', 'CREATOR', 'TECHNOLOGY']).optional(),
-  mode: z.enum(['KNOWLEDGE', 'INTERVIEW']).optional(),
-  topicKey: taxonomyKeySchema.optional(),
-  roleKey: taxonomyKeySchema.optional(),
-  technology: z.string().trim().max(80).optional(),
+  kind: z.enum(['COURSE', 'CREATOR']).optional(),
   level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']).optional(),
   price: z.enum(['FREE', 'PAID']).optional(),
-  availability: z.enum(['SUPPORTED', 'EXPLORATION']).optional(),
-  prerequisite: z.string().trim().max(120).optional(),
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
-}).strict().superRefine((query, context) => {
-  if (query.topicKey && query.roleKey) context.addIssue({ code: z.ZodIssueCode.custom, path: ['roleKey'], message: 'Topic and role filters cannot be combined' });
-  if (query.mode === 'KNOWLEDGE' && query.roleKey) context.addIssue({ code: z.ZodIssueCode.custom, path: ['roleKey'], message: 'Knowledge paths cannot use an interview role filter' });
-  if (query.mode === 'INTERVIEW' && query.topicKey) context.addIssue({ code: z.ZodIssueCode.custom, path: ['topicKey'], message: 'Interview paths use a role filter' });
-});
+}).strict();
 
 @Controller()
 export class PublicDiscoveryController {

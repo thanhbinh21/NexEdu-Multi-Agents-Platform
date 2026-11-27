@@ -12,14 +12,18 @@ export const COURSE_V1_RECOVERY_TARGET = Object.freeze({ projectId: 'dawn-tooth-
 export const COURSE_V2_RECOVERY_TARGET = Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-quiet-smoke-b3mectpw', database: 'neondb', schema: 'public' });
 export const COURSE_LOCAL_TARGET = Object.freeze({ kind: 'local', host: '127.0.0.1', port: '5433', database: 'course_db', schema: 'public' });
 
+// Retained as recovery/source identities after Phase 1 Media+Notification consolidation into Platform.
+export const LEGACY_SOURCE_TARGETS = Object.freeze({
+  media: Object.freeze({ projectId: 'falling-king-59735451', branchId: 'br-bitter-cell-a1os48o3', endpointId: 'ep-crimson-cake-a1f3018y', database: 'neondb', schema: 'public' }),
+  notification: Object.freeze({ projectId: 'spring-night-94402267', branchId: 'br-gentle-wind-a1rem290', endpointId: 'ep-winter-frost-a1bhgaxo', database: 'neondb', schema: 'public' }),
+});
+
 export const DEVELOPMENT_SERVICE_TARGETS = Object.freeze({
   auth: Object.freeze({ projectId: 'square-violet-23854542', branchId: 'br-flat-night-a1du0npf', endpointId: 'ep-odd-dew-a1dd5hjf', database: 'neondb', schema: 'public' }),
   ai: Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-red-resonance-a1s78pyx', database: 'neondb', schema: 'public' }),
   course: COURSE_LOCAL_TARGET,
   learning: Object.freeze({ projectId: 'purple-silence-92746698', branchId: 'br-cool-wave-aomwg864', endpointId: 'ep-delicate-recipe-aofisngl', database: 'neondb', schema: 'public' }),
   payment: Object.freeze({ projectId: 'twilight-silence-40516889', branchId: 'br-steep-night-a1z3qqaq', endpointId: 'ep-wandering-voice-a1z3qqaq', database: 'neondb', schema: 'public' }),
-  media: Object.freeze({ projectId: 'falling-king-59735451', branchId: 'br-bitter-cell-a1os48o3', endpointId: 'ep-crimson-cake-a1f3018y', database: 'neondb', schema: 'public' }),
-  notification: Object.freeze({ projectId: 'spring-night-94402267', branchId: 'br-gentle-wind-a1rem290', endpointId: 'ep-winter-frost-a1bhgaxo', database: 'neondb', schema: 'public' }),
 });
 
 export const DEVELOPMENT_SERVICES = Object.freeze(Object.keys(DEVELOPMENT_SERVICE_TARGETS));

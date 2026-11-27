@@ -26,7 +26,7 @@ describe('Course exact free preview proof', () => {
       lessonTranscript: { findFirst: vi.fn() },
     };
     media.fetchInternalMediaReadiness.mockReset();
-    controller = new InternalController(prisma, {} as never, undefined as never, new PreviewAccessService(prisma), undefined as never, undefined as never);
+    controller = new InternalController(prisma, {} as never, undefined as never, new PreviewAccessService(prisma), undefined as never);
   });
 
   it('proves only a free selector belonging to the exact current version', async () => {

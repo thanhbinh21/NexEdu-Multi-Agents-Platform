@@ -1,18 +1,15 @@
 import crypto from 'node:crypto';
 import { Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
-import { type ApiResponse, type ContributionSupportEvidence, type GoalPackLifecycleDto } from '@lms/types';
+import { type ApiResponse } from '@lms/types';
 import { PrismaService } from '../infrastructure/database/prisma.service.js';
 import { logger } from '@lms/logger';
 import { AuthGuard, InternalGuard, InternalScopes } from '@lms/nestjs-common';
 import { replayEnrollmentCreatedEvent } from '../lib/kafka-consumer.js';
-import { parseCreatorContributionMetadata } from '../modules/legacy-compat/goal-pack/contribution-metadata.js';
-import { creatorContributionContentHash, validatedPublicContributionEditorialReview } from '../modules/legacy-compat/goal-pack/contribution-review.js';
 import { InternalCourseQueryService } from '../modules/internal/application/internal-course-query.service.js';
 import { TranscriptQueryService } from '../modules/transcription/application/transcript-query.service.js';
 import { PreviewAccessService } from '../modules/transcription/application/preview-access.service.js';
 import { TranscriptCommandService } from '../modules/transcription/application/transcript-command.service.js';
-import { TechnologyContextQueryService } from '../modules/technology/application/technology-context-query.service.js';
 
 @Controller()
 export class InternalController {
@@ -22,7 +19,6 @@ export class InternalController {
     private readonly transcriptQueries: TranscriptQueryService,
     private readonly previewAccess: PreviewAccessService,
     private readonly transcriptCommands: TranscriptCommandService,
-    private readonly technologyContexts: TechnologyContextQueryService,
   ) {}
 
   @Post('internal/dlq/replay')
@@ -62,14 +58,6 @@ export class InternalController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const outcome = await this.courseQueries.getCreatorResourceManifest(req.params.id, req.params.versionId, traceId);
     return res.status(outcome.statusCode).json(outcome.body);
-  }
-  @Get('internal/technology-opportunities/:id')
-  @UseGuards(InternalGuard)
-  async getTechnologyOpportunityInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
-    const traceId = (req.headers['x-trace-id'] as string) || '';
-    const data = await this.technologyContexts.findOpportunity(req.params.id);
-    if (!data) return res.status(404).json({ success: false, code: 404, message: 'Technology opportunity not found', data: null, trace_id: traceId });
-    return res.status(200).json({ success: true, code: 200, message: 'OK', data, trace_id: traceId });
   }
   /** Exact immutable lesson content for local Companion resolution; private provider use stays disabled. */
   @Get('internal/course-versions/:courseVersionId/lessons/:lessonVersionId/companion-context')
@@ -158,132 +146,6 @@ export class InternalController {
     const outcome = await this.previewAccess.verifyResourcePreview(req.params.key, traceId);
     return res.status(outcome.statusCode).json({ success: outcome.statusCode < 400, code: outcome.statusCode, message: outcome.message, data: outcome.data, trace_id: traceId });
   }
-  @Get('internal/goal-pack-versions/:id/lifecycle')
-  @UseGuards(InternalGuard)
-  async getGoalPackVersionLifecycle(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    try {
-      const version = await this.prisma.goalLearningPackVersion.findUnique({
-        where: { id: req.params.id },
-        select: { id: true, packId: true, title: true, version: true, status: true, withdrawalReason: true,
-          changeSummary: true, replacementVersionId: true, pack: { select: { key: true } } },
-      });
-      if (!version) return res.status(404).json({ success: false, code: 404, message: 'Goal pack version not found', data: null, trace_id: traceId });
-      if (!['DRAFT', 'PUBLISHED', 'RETIRED', 'WITHDRAWN'].includes(version.status)) return res.status(503).json({ success: false, code: 503, message: 'Unknown pack lifecycle', data: null, trace_id: traceId });
-      const select = { id: true, title: true, version: true, status: true } as const;
-      const recorded = version.replacementVersionId ? await this.prisma.goalLearningPackVersion.findFirst({
-        where: { id: version.replacementVersionId, packId: version.packId }, select,
-      }) : null;
-      const replacement = ['WITHDRAWN', 'RETIRED'].includes(version.status)
-        && version.replacementVersionId
-        && recorded?.id !== version.id
-        ? recorded
-        : null;
-      const data: GoalPackLifecycleDto = {
-        id: version.id, packKey: version.pack.key, title: version.title, version: version.version, status: version.status as GoalPackLifecycleDto['status'],
-        contentAvailable: ['PUBLISHED', 'RETIRED'].includes(version.status),
-        reason: version.withdrawalReason?.trim() || version.changeSummary?.trim() || (version.status === 'WITHDRAWN' ? 'Nội dung đã được NexEdu rút khỏi phục vụ.' : version.status === 'RETIRED' ? 'Một phiên bản mới đã thay thế nội dung này.' : null),
-        replacement: replacement ? {
-          ...replacement,
-          packKey: version.pack.key,
-          status: replacement.status as GoalPackLifecycleDto['status'],
-          contentAvailable: ['PUBLISHED', 'RETIRED'].includes(replacement.status),
-        } : null,
-      };
-      return res.status(200).json({ success: true, code: 200, message: 'Goal pack lifecycle fetched', data, trace_id: traceId } satisfies ApiResponse<GoalPackLifecycleDto>);
-    } catch {
-      return res.status(503).json({ success: false, code: 503, message: 'Course lifecycle unavailable', data: null, trace_id: traceId });
-    }
-  }
-
-  @Get('internal/contribution-pack-versions/:id/support-evidence')
-  @UseGuards(InternalGuard)
-  @InternalScopes('course:read')
-  async getContributionSupportEvidence(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    const unitId = req.query.unitId;
-    const userId = req.query.userId;
-    const safeId = /^[A-Za-z0-9:_-]{1,160}$/;
-    if (typeof unitId !== 'string' || !safeId.test(unitId) || typeof userId !== 'string' || !safeId.test(userId)
-      || !safeId.test(req.params.id)) return res.status(400).json({ success: false, code: 400, message: 'Exact contribution context is invalid', data: null, trace_id: traceId });
-    try {
-      const version = await this.prisma.goalLearningPackVersion.findUnique({
-        where: { id: req.params.id }, include: { pack: true, units: { orderBy: { order: 'asc' } } },
-      });
-      if (!version || version.pack.isFoundation || !['DRAFT', 'PUBLISHED', 'RETIRED', 'WITHDRAWN'].includes(version.status)) {
-        return res.status(404).json({ success: false, code: 404, message: 'Contribution revision not found', data: null, trace_id: traceId });
-      }
-      if (version.status === 'DRAFT' && version.pack.ownerId !== userId) return res.status(403).json({ success: false, code: 403, message: 'Private contribution context is not owned by the requester', data: null, trace_id: traceId });
-      const unit = version.units.find(candidate => candidate.id === unitId);
-      if (!unit || unit.courseId || unit.courseVersionId || unit.lessonVersionId) return res.status(409).json({ success: false, code: 409, message: 'Unit does not belong to this exact Course-free contribution revision', data: null, trace_id: traceId });
-      const metadata = parseCreatorContributionMetadata(version.contributionMetadata);
-        const data: ContributionSupportEvidence = {
-          metadata,
-        packVersionId: version.id, packKey: version.pack.key, version: version.version,
-        title: version.title, status: version.status as ContributionSupportEvidence['status'], updatedAt: version.updatedAt.toISOString(),
-        unitId: unit.id, unitKey: unit.key, unitTitle: unit.title, author: metadata?.author ?? null,
-        contentHash: metadata ? creatorContributionContentHash(version) : null,
-        contentAvailable: ['PUBLISHED', 'RETIRED'].includes(version.status),
-      };
-      return res.status(200).json({ success: true, code: 200, message: 'Exact contribution context verified', data, trace_id: traceId } satisfies ApiResponse<ContributionSupportEvidence>);
-    } catch {
-      return res.status(503).json({ success: false, code: 503, message: 'Course contribution evidence is unavailable', data: null, trace_id: traceId });
-    }
-  }
-
-  @Get('internal/goal-pack-versions/:id/snapshot')
-  @UseGuards(InternalGuard)
-  async getGoalPackVersionSnapshot(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    const traceId = (req.headers['x-trace-id'] as string) || '';
-    try {
-      const version = await this.prisma.goalLearningPackVersion.findUnique({
-        where: { id: req.params.id },
-        include: {
-          pack: { select: { key: true, title: true, isFoundation: true } },
-          units: { orderBy: { order: 'asc' } },
-        },
-      });
-      // Learning goals pin a pack version at activation time. A newer publish
-      // retires the old version for discovery, but learners already on it must
-      // still be able to finish. Explicit withdrawal is represented by a
-      // missing/unsupported status and remains fail-closed.
-      if (!version || !['PUBLISHED', 'RETIRED'].includes(version.status)) {
-        return res.status(404).json({ success: false, code: 404, message: 'Available goal pack version not found', data: null, trace_id: traceId });
-      }
-      const contributionMetadata = parseCreatorContributionMetadata(version.contributionMetadata);
-      const contributionReview = validatedPublicContributionEditorialReview(version);
-      return res.status(200).json({
-        success: true,
-        code: 200,
-        message: 'OK',
-        data: {
-          id: version.id,
-          packKey: version.pack.key,
-          isFoundation: version.pack.isFoundation,
-          title: version.title,
-          description: version.description,
-          goalId: version.goalId,
-          version: version.version,
-          status: version.status,
-          publishedAt: version.publishedAt,
-          targetClaims: version.targetClaims,
-          requirements: version.requirements,
-          prerequisites: version.prerequisites,
-          sourceReferences: version.sourceReferences,
-          contributionMetadata,
-          contributionReview,
-          units: version.units,
-        },
-        trace_id: traceId,
-      });
-    } catch {
-      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
-    }
-  }
-
-  /**
-   * GET /internal/courses/:id/curriculum
-   */
   @Get('internal/courses/:id/curriculum')
   @UseGuards(InternalGuard)
   async getCourseCurriculumInternal(@Req() req: Request, @Res() res: Response): Promise<Response> {

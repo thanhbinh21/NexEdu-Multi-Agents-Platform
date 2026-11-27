@@ -6,9 +6,7 @@ import { recordHeartbeatAction, recordExposureAction } from '@/app/actions/learn
 export interface UseObservationHeartbeatOptions {
   targetType: 'UNIT' | 'PRACTICAL_TASK' | 'RETRIEVAL' | 'PRACTICAL_REVIEW';
   targetId: string;
-  goalPlanId?: string;
   unitKey?: string;
-  packVersionId?: string;
   enabled?: boolean;
 }
 
@@ -19,9 +17,7 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 export function useObservationHeartbeat({
   targetType,
   targetId,
-  goalPlanId,
   unitKey,
-  packVersionId,
   enabled = true,
 }: UseObservationHeartbeatOptions) {
   const lastInteractedAtRef = useRef<number>(0);
@@ -77,14 +73,12 @@ export function useObservationHeartbeat({
     void recordExposureAction({
       targetType,
       targetId,
-      goalPlanId,
-      packVersionId,
       unitKey,
       renderedAt: new Date().toISOString(),
     }).catch(() => {
       // Non-fatal telemetry error
     });
-  }, [enabled, targetType, targetId, goalPlanId, packVersionId, unitKey]);
+  }, [enabled, targetType, targetId, unitKey]);
 
   // Send periodic 30-second heartbeat
   useEffect(() => {
@@ -107,7 +101,6 @@ export function useObservationHeartbeat({
       void recordHeartbeatAction({
         targetType,
         targetId,
-        goalPlanId,
         activeSeconds: 30,
         visible: isVisible,
         interacted: isInteracted,
@@ -130,5 +123,5 @@ export function useObservationHeartbeat({
     return () => {
       clearInterval(intervalId);
     };
-  }, [enabled, targetType, targetId, goalPlanId]);
+  }, [enabled, targetType, targetId]);
 }
