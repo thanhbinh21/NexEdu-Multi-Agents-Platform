@@ -25,7 +25,7 @@ function deferred<T>() {
 describe('EmailDeliveryService bounded delivery lanes', () => {
   afterEach(() => vi.clearAllMocks());
 
-  it('keeps two critical SMTP slots separate from the one-slot bulk lane', async () => {
+  it('keeps two critical email slots separate from the one-slot bulk lane', async () => {
     const first = deferred<{ simulated: boolean }>();
     const second = deferred<{ simulated: boolean }>();
     mail.sendAuthEmail.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);

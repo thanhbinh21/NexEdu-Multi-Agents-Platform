@@ -1,8 +1,10 @@
 # Phase 3 Independent Recovery Archive & Retirement Manifest
 
-**Status:** WP07/WP08 Verification Complete · Irreversible Retirements `PENDING PO APPROVAL`  
+**Status:** Development verification tracked separately · external backup and dependent irreversible retirements `DEFERRED BY PO` (2026-11-28)
 **Date:** 2026-11-27 / 2026-11-28 ICT  
 **Security Boundary:** Secret-free specification. Never commit `.env*` credentials, database connection strings, logical database dumps, or `secrets/` artifacts into Git.
+
+**Latest PO direction — 2026-11-28:** Keep the verified recovery artifacts at `secrets/phase3-recovery/` and the other recovery sets listed below. Do not establish or upload to an external vault in this task. Defer irreversible retirements that depend on external backup; this does not block Development fixes, tests or safe repository cleanup. The earlier Final Cleanup permission is conditional and is not an execution receipt. No database, Neon project, external Media key or historical migration archive has been retired by this continuation.
 
 ---
 
@@ -62,9 +64,9 @@ The working repository still holds `archive/prisma-migrations-phase1-lineage/` c
 
 ---
 
-## 3. Exact Cleanup & Retirement Manifest (`PENDING PO APPROVAL`)
+## 3. Exact Cleanup & Retirement Manifest (`DEFERRED BY PO`)
 
-Nothing in this section has been destructively retired against external storage providers, Neon control planes, or preserved historical backup sets. All items below await explicit PO approval once retention windows conclude.
+Nothing in this section has been destructively retired against external storage providers, Neon control planes, or preserved historical backup sets. The latest PO direction defers external backup and dependent retirement. Reopen the exact-target, dependency, retention, recovery and custody checks when that work is scheduled; preserve active resources and the last recovery set.
 
 | Category | Exact Resource Identifier | Location / Owner | Current State | Proposed Retirement Action (Needs PO Approval) | Safety Guard / Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -81,3 +83,14 @@ Nothing in this section has been destructively retired against external storage 
 | **Working Repo Migration Archive Dir** | `archive/prisma-migrations-phase1-lineage/` (`193` SQLs + `MANIFEST.json`) | Tracked in Git repo | **RETAINED** pending external archive upload verification | Remove via `git rm -r archive/prisma-migrations-phase1-lineage` after off-repo ZIP upload check passes | Verified ZIP (`f3df4df3...`) matches 193/193 hashes |
 | **Local Recovery & Backup Directories** | `secrets/phase1-env-backup/`, `secrets/phase2-recovery-set/`, `secrets/phase3-env-backup/`, `secrets/phase3-recovery/` (including `platform-env-before-resend.bak` & `pre-hygiene-20261127/`) | Ignored local `secrets/` workspace dirs | **RETAINED** offline | Relocate encrypted backup to external vault; purge local `secrets/` recovery copies post-retention | Contains credentials and backups; never commit |
 | **Superseded Schema Release Bundles** | `artifacts/release/nexedu-schema-v1-1953631b...` and `artifacts/release/nexedu-schema-v1-367936f1...` | Ignored `artifacts/release/` | **RETAINED** as provenance | Remove superseded packages, keeping `nexedu-schema-v1-57d7db5e...` | Only delete superseded hashes |
+
+## 4. Production Launch Readiness — future deployment checklist
+
+These checks are **NOT EXECUTED / NOT PASS** in the Development continuation. They do not block the separately recorded Development fixes.
+
+- [ ] Bind and guard exact production owner databases, least-privilege runtime/migration roles and release digest. Rehearse the six-owner schema/ACL package and restore on approved fresh managed PostgreSQL 17/18 targets; retain the valid local PG16 proof without relabeling it managed-engine evidence.
+- [ ] Configure a verified Resend sending domain and production sender, DNS and delivery readback. Prove redirect/sandbox rejection in production config; synthetic fetch tests do not establish actual delivery.
+- [ ] Approve exact LIVE provider scope/allowance and run required AI, email/storage/payment qualification. Preserve configured providers, consent, accounting, UNKNOWN and receipt fencing; no allowance is renewed by Development unit tests.
+- [ ] Measure production HTTP/Kong workload, object-provider timeouts, DB-pool/queue/CPU/memory saturation and OTP/inbox/private delivery SLOs at the production load profile. Development component tests use real Neon inbox persistence and synthetic adapter faults; they do not measure provider throughput or end-to-end production capacity.
+- [ ] Complete the deployment window, domain/TLS, runtime secret injection, migration/L1-only bootstrap, observability and rollback/recovery handoff on the chosen production target. No production deployment was performed here.
+- [ ] Schedule external backup/custody/retention and exact retirement from §3 separately when PO reopens that work. Keep all active resources and at least one verified recovery set.

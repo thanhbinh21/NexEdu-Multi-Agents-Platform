@@ -1,4 +1,4 @@
-import type { TaskPolicy } from '../../src/modules/agent-owner/operator/operator-task.service.js';
+import type { TaskPolicy } from '../../src/modules/agent-owner/operator/operator-boundary.js';
 
 export const technicalPolicy = (actors: string[]): TaskPolicy => ({ enabled: true, allowApply: true,
   version: 'technical-fixture-v1', manifestVersion: 'fixture-v1', profileVersion: 'scripted-v1',

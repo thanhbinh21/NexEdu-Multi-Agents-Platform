@@ -62,6 +62,7 @@ function formatVttTime(totalSeconds: number): string {
 @Controller()
 export class MediaController {
   private readonly mediaReads = new ConcurrencyGate(MEDIA_READ_CONCURRENCY);
+  private readonly mediaRequests = new ConcurrencyGate(MEDIA_READ_CONCURRENCY);
 
   constructor(
     private readonly storage: StorageService,
@@ -69,6 +70,12 @@ export class MediaController {
     private readonly mediaService: MediaService,
     private readonly privateDelivery: PrivateDeliveryService,
   ) {}
+
+  private async withMediaAdmission(req: Request, res: Response, work: () => Promise<Response | void>): Promise<Response | void> {
+    const release = this.mediaRequests.tryAcquire();
+    if (!release) return this.respondMediaReadBusy(res, (req.headers['x-trace-id'] as string) || crypto.randomUUID());
+    try { return await work(); } finally { release(); }
+  }
 
   private async canReadAsset(asset: { id: string; type: string; uploaderId: string; courseId?: string | null; accessClass?: string | null }, res: Response, traceId: string) {
     return this.courseAuthorization.authorizeRead({
@@ -262,6 +269,10 @@ export class MediaController {
   @UseGuards(InternalGuard)
   @InternalScopes('media:transcription:read')
   async transcriptionSource(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.transcriptionSourceAdmitted(req, res));
+  }
+
+  private async transcriptionSourceAdmitted(req: Request, res: Response): Promise<Response | void> {
     const traceId = String(req.headers['x-trace-id'] || crypto.randomUUID());
     const input = z.object({ actorId: z.string().trim().min(1).max(255), courseId: z.string().uuid(), lessonId: z.string().uuid() }).strict().safeParse(req.body);
     if (!input.success) return res.status(400).json({ success: false, code: 400, message: 'Invalid transcription binding', data: null, trace_id: traceId });
@@ -306,6 +317,10 @@ export class MediaController {
   @Get('media/api/media/file/*storageKey')
   @UseGuards(AuthGuard)
   async getLocalFile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.getLocalFileAdmitted(req, res));
+  }
+
+  private async getLocalFileAdmitted(req: Request, res: Response): Promise<Response | void> {
     this.setPrivateNoStore(res);
     try {
       const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -348,6 +363,10 @@ export class MediaController {
 
   @Get('media/public/media/file/*storageKey')
   async getSignedLocalFile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.getSignedLocalFileAdmitted(req, res));
+  }
+
+  private async getSignedLocalFileAdmitted(req: Request, res: Response): Promise<Response | void> {
     this.setPrivateNoStore(res);
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
@@ -386,6 +405,10 @@ export class MediaController {
 
   @Get('media/api/public/preview/course-versions/:courseVersionId/resources/:key')
   async getPublicResourcePreview(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.getPublicResourcePreviewAdmitted(req, res));
+  }
+
+  private async getPublicResourcePreviewAdmitted(req: Request, res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     this.setPrivateNoStore(res);
     try {
@@ -439,6 +462,10 @@ export class MediaController {
 
   @Get('media/api/public/preview/course-versions/:courseVersionId/lessons/:lessonId/captions/:language')
   async getPublicLessonPreviewCaptions(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.getPublicLessonPreviewCaptionsAdmitted(req, res));
+  }
+
+  private async getPublicLessonPreviewCaptionsAdmitted(req: Request, res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     this.setPrivateNoStore(res);
     try {
@@ -490,6 +517,10 @@ export class MediaController {
 
   @Get('media/api/public/preview/course-versions/:courseVersionId/lessons/:lessonId')
   async getPublicLessonPreview(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.getPublicLessonPreviewAdmitted(req, res));
+  }
+
+  private async getPublicLessonPreviewAdmitted(req: Request, res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     this.setPrivateNoStore(res);
     try {
@@ -548,6 +579,10 @@ export class MediaController {
   @Get('media/api/media/:id/content')
   @UseGuards(AuthGuard)
   async getMediaContent(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.getMediaContentAdmitted(req, res));
+  }
+
+  private async getMediaContentAdmitted(req: Request, res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     this.setPrivateNoStore(res);
     try {
@@ -606,6 +641,10 @@ export class MediaController {
   @Get('media/api/media/lesson/:lessonId')
   @UseGuards(AuthGuard)
   async getMediaByLesson(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.getMediaByLessonAdmitted(req, res));
+  }
+
+  private async getMediaByLessonAdmitted(req: Request, res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
 
     try {
@@ -643,6 +682,10 @@ export class MediaController {
   @Get('media/api/media/course/:courseId')
   @UseGuards(AuthGuard)
   async getMediaByCourse(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.getMediaByCourseAdmitted(req, res));
+  }
+
+  private async getMediaByCourseAdmitted(req: Request, res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const userId = res.locals.userId as string;
 
@@ -680,6 +723,10 @@ export class MediaController {
   @Get('media/api/media/:id')
   @UseGuards(AuthGuard)
   async getMediaAsset(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.getMediaAssetAdmitted(req, res));
+  }
+
+  private async getMediaAssetAdmitted(req: Request, res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
 
     try {
@@ -724,6 +771,10 @@ export class MediaController {
   @Get('media/api/media/:id/delivery')
   @UseGuards(AuthGuard)
   async getMediaDelivery(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.withMediaAdmission(req, res, () => this.getMediaDeliveryAdmitted(req, res));
+  }
+
+  private async getMediaDeliveryAdmitted(req: Request, res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     this.setPrivateNoStore(res);
     try {

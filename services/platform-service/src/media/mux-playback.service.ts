@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { Injectable } from '@nestjs/common';
 import { fetchBounded } from '@lms/nestjs-common';
 import type { PrivateDeliveryProvenance } from '../storage/storage.interface.js';
+import { ConcurrencyGate } from '../lib/concurrency-gate.js';
 
 const MUX_API = 'https://api.mux.com/video/v1';
 const MAX_SOURCE_BYTES = 100 * 1024 * 1024;
@@ -153,6 +154,8 @@ function asObject(value: unknown): Record<string, unknown> | null {
 
 @Injectable()
 export class MuxPlaybackService {
+  private readonly provisions = new ConcurrencyGate(1);
+  private readonly resolutions = new ConcurrencyGate(2);
   private config(): MuxConfig {
     const config = readConfig();
     if (!config) throw new Error('Signed playback is unavailable');
@@ -236,6 +239,12 @@ export class MuxPlaybackService {
     state?: MuxPlaybackState;
     checkpoint: (state: MuxPlaybackState) => Promise<void>;
   }): Promise<MuxPlaybackState> {
+    const release = this.provisions.tryAcquire();
+    if (!release) throw new Error('Signed playback is busy');
+    try { return await this.provisionAdmitted(input); } finally { release(); }
+  }
+
+  private async provisionAdmitted(input: Parameters<MuxPlaybackService['provision']>[0]): Promise<MuxPlaybackState> {
     const config = this.config();
     let state = input.state;
     if (state?.status === 'READY' || (state?.status === 'PROCESSING' && state.assetId)) return state;
@@ -328,6 +337,12 @@ export class MuxPlaybackService {
     state: MuxPlaybackState | undefined;
     checkpoint: (state: MuxPlaybackState) => Promise<void>;
   }): Promise<MuxPlaybackState | null> {
+    const release = this.resolutions.tryAcquire();
+    if (!release) throw new Error('Signed playback is busy');
+    try { return await this.resolveReadyAdmitted(input); } finally { release(); }
+  }
+
+  private async resolveReadyAdmitted(input: Parameters<MuxPlaybackService['resolveReady']>[0]): Promise<MuxPlaybackState | null> {
     const config = this.config();
     let state = input.state;
     if (!state) return null;

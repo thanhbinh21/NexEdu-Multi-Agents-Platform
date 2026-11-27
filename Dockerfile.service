@@ -27,10 +27,12 @@ FROM node:24-alpine AS runtime
 RUN corepack enable
 WORKDIR /app
 
-COPY --from=build /app /app
+COPY --from=build --chown=node:node /app /app
+RUN mkdir -p /app/services/platform-service/uploads && chown node:node /app/services/platform-service/uploads
 
 ARG SERVICE_FILTER
 ENV SERVICE_FILTER="${SERVICE_FILTER}"
 ENV NODE_ENV=production
+USER node
 
 CMD ["sh", "-c", "case \"$SERVICE_FILTER\" in web-client) cd /app/apps/web-client && exec node node_modules/next/dist/bin/next start ;; @lms/*) cd \"/app/services/${SERVICE_FILTER#@lms/}\" && exec node --import /app/packages/logger/dist/telemetry.js dist/main.js ;; *) exit 64 ;; esac"]

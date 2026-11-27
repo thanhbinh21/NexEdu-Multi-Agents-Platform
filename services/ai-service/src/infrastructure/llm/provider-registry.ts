@@ -1196,11 +1196,16 @@ export function normalizeResearchSynthesisProviderOutput(
     const rawId = normalizeSafeRefValue(source.evidenceId);
     const ev = rawId ? evidenceById.get(rawId) : undefined;
     if (ev) {
+      // Preserve mismatches so evidence validation can reject spoofed provider citations.
+      const sourceUrl = typeof source.url === 'string' && source.url.trim()
+        ? source.url : ev.normalizedUrl;
+      const url = ev.sourceKind === 'NEXEDU_PUBLIC'
+        && (sourceUrl === ev.locator || sourceUrl === ev.normalizedUrl) ? undefined : sourceUrl;
       return [{
         evidenceId: String(ev.evidenceId),
         publisherKey: String(ev.publisherKey),
         title: clipStr(ev.title, 300) ?? 'Verified source',
-        ...(ev.sourceKind !== 'NEXEDU_PUBLIC' && clipStr(ev.normalizedUrl, 2048) ? { url: clipStr(ev.normalizedUrl, 2048)! } : {}),
+        ...(url ? { url } : {}),
         ...(clipStr(ev.entityId, 160) ? { entityId: clipStr(ev.entityId, 160)! } : {}),
         retrievedAt: typeof ev.retrievedAt === 'string' ? ev.retrievedAt : validAsOf,
         ...(clipStr(ev.publishedAtOrVersion, 120) ? { publishedAtOrVersion: clipStr(ev.publishedAtOrVersion, 120)! } : {}),
