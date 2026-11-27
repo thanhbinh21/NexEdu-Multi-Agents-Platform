@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { clearPendingImageTurn, readCompanionSessionHint, serializeCompanionSessionHint } from './companion-session-hint';
+import { clearPendingImageTurn, readCompanionSessionHint, serializeCompanionSessionHint, type PendingImageTurn } from './companion-session-hint';
 
 const conversationId = '00000000-0000-4000-8000-000000000001';
-const body = {
+const body: PendingImageTurn = {
   requestId: '00000000-0000-4000-8000-000000000002',
   expectedRevision: 3,
   text: 'Help me understand this code',
   imageRefs: [{ attachmentId: '00000000-0000-4000-8000-000000000003' }],
-  imageConsent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true as const },
+  imageConsent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
 };
 
 describe('companion image turn session hint', () => {

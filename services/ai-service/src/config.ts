@@ -8,7 +8,7 @@ export const AI_DEVELOPMENT_ENV_DEFAULTS = {
   AUTH_SERVICE_URL: 'http://localhost:3001',
   COURSE_SERVICE_URL: 'http://localhost:3002',
   LEARNING_SERVICE_URL: 'http://localhost:3006',
-  MEDIA_SERVICE_URL: 'http://localhost:3004',
+  PLATFORM_SERVICE_URL: 'http://localhost:3004',
 } as const;
 
 export function applyAiDevelopmentDefaults(env: NodeJS.ProcessEnv): void {

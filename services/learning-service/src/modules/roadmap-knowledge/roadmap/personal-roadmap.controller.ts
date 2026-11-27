@@ -24,11 +24,6 @@ export class PersonalRoadmapController {
     return this.run(req, res, () => this.plans.list(actorId(req), { status: status as 'ACTIVE' | 'ARCHIVED' | undefined, page: page === undefined ? undefined : Number(page), pageSize: pageSize === undefined ? undefined : Number(pageSize), search }), 200, 'My Roadmaps loaded');
   }
 
-  @Get('api/my-roadmaps/legacy-sources')
-  async legacySources(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    return this.run(req, res, () => this.plans.listLegacySources(actorId(req)), 200, 'Legacy sources loaded');
-  }
-
   @Post('api/skill-support-requests')
   async requestSkillSupport(@Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
     return this.run(req, res, () => this.plans.requestSkillSupport(actorId(req), body), 201, 'Skill support request submitted');

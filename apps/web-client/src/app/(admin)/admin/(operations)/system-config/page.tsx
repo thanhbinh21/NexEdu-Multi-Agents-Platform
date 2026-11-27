@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   ArrowUpRight,
@@ -127,7 +127,6 @@ function resolveBooleanFlag(stored: AdminSystemConfigDto | undefined, fallback: 
 }
 
 export default function AdminSystemConfigPage() {
-  const router = useRouter();
   const pathname = usePathname() || '/admin/settings';
   const searchParams = useSearchParams();
   const rawTab = searchParams.get('tab');
@@ -254,7 +253,7 @@ export default function AdminSystemConfigPage() {
     if (nextTab === 'flags') next.delete('tab');
     else next.set('tab', nextTab);
     const qs = next.toString();
-    router.replace(`${pathname}${qs ? `?${qs}` : ''}`, { scroll: false });
+    window.history.replaceState(null, '', `${pathname}${qs ? `?${qs}` : ''}`);
   }
 
   const configMap = useMemo(() => new Map(configs.map((item) => [item.key, item])), [configs]);

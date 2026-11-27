@@ -8,7 +8,7 @@ vi.mock('../../src/lib/http', () => ({ fetchWithTimeout: mocks.fetchWithTimeout 
 vi.mock('../../src/lib/env', () => ({ getEnv: () => ({
   AUTH_OTP_SECRET: 'development-test-secret-at-least-32-bytes',
   INTERNAL_SERVICE_SECRET: 'test-internal-secret',
-  NOTIFICATION_SERVICE_URL: 'http://notification.test',
+  PLATFORM_SERVICE_URL: 'http://notification.test',
 }) }));
 
 import {
@@ -79,7 +79,7 @@ describe('Creator invitation durable delivery', () => {
 
     const call = await waitForFetch(prisma);
 
-    expect(call.url).toBe('http://notification.test/internal/creator-invitation');
+    expect(call.url).toBe('http://notification.test/internal/notification/creator-invitation');
     expect(JSON.parse(String(call.init.body))).toMatchObject({ email: request.email, requestId: request.id, code: 'a'.repeat(64), otp: '004207', expiresInDays: 7 });
     expect(prisma.creatorInvitationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'DELIVERED' }) }));
     expect(prisma.creatorAccessRequest.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({

@@ -41,32 +41,6 @@ test.describe('Access and recovery acceptance', () => {
     await expect(page).toHaveURL(/\/login\?returnTo=%2Fdashboard%2Forders$/);
   });
 
-  test('Scenario 1: Learner interacts with learning foundation and triggers heartbeat telemetry', async ({ page }) => {
-    await login(page, studentEmail, /\/dashboard/);
-
-    // Navigate to dashboard where LearningFoundationPanel is mounted
-    await page.goto('/dashboard');
-    await expect(page.locator('body')).toBeVisible();
-
-    // Verify active goal journey endpoint responds through gateway
-    const journey = await gatewayRequest(page, 'GET', '/learning/api/learning-journey/current');
-    expect([200, 404]).toContain(journey.status);
-
-    // Send valid telemetry heartbeat through Kong gateway
-    const heartbeat = await gatewayRequest(page, 'POST', '/learning/api/observations/heartbeat', {
-      targetType: 'UNIT',
-      targetId: 'unit-retry-01',
-      activeSeconds: 30,
-      visible: true,
-      interacted: true,
-      clientSessionId: 'e2e-session-1',
-    });
-    expect([200, 403]).toContain(heartbeat.status);
-    if (heartbeat.status === 200) {
-      expect(heartbeat.body.data.recorded).toBeDefined();
-    }
-  });
-
   test('Scenario 2: Reviewer queue authorization and reviewer effort heartbeat', async ({ page, context }) => {
     await context.clearCookies();
     await login(page, instructorEmail, /\/(?:creator\/studio|instructor)/);
@@ -90,27 +64,12 @@ test.describe('Access and recovery acceptance', () => {
     }
   });
 
-  test('Scenario 3: Cross-user isolation - forged goalPlanId is rejected with HTTP 403', async ({ page }) => {
-    await login(page, studentEmail, /\/dashboard/);
-
-    const forgedHeartbeat = await gatewayRequest(page, 'POST', '/learning/api/observations/heartbeat', {
-      targetType: 'UNIT',
-      targetId: 'unit-1',
-      goalPlanId: 'forged-uuid-not-owned-by-user',
-      activeSeconds: 30,
-      visible: true,
-      interacted: true,
-    });
-    expect(forgedHeartbeat.status).toBe(403);
-    expect(forgedHeartbeat.body.message).toMatch(/forbidden|does not belong to actor/i);
-  });
-
   test('Scenario 4: Responsive viewport rendering and accessibility', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 800 });
-    await page.goto('/technology');
+    await page.goto('/roadmaps');
     await expect(page.locator('body')).toBeVisible();
 
-    // Opportunity cards and main layout render without throwing unhandled exceptions
+    // Canonical Roadmap cards and main layout render without throwing unhandled exceptions
     const main = page.locator('main, [role="main"], article').first();
     await expect(main).toBeVisible();
   });

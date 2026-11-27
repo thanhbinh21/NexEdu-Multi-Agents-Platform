@@ -14,12 +14,11 @@
     "start:enrollment-consumer": "node dist/infrastructure/jobs/enrollment.worker.js",
     "test": "node ../../scripts/with-development-database.mjs --service course -- vitest run --exclude \"dist/**\"",
     "backfill:course-versions": "node ../../scripts/with-development-database.mjs --service course -- tsx src/scripts/backfill-phase2-course-versions.ts",
-    "verify:content-readiness": "node ../../scripts/with-development-database.mjs --service course -- tsx src/scripts/verify-phase20-content-readiness.ts",
     "prisma:generate": "prisma generate",
     "prisma:push": "node ../../scripts/with-development-database.mjs --service course -- prisma db push",
-    "prisma:migrate": "node ../../scripts/with-development-database.mjs --service course -- prisma migrate dev",
+    "prisma:migrate": "node ../../scripts/with-development-database.mjs --service course --migration-target -- prisma migrate dev",
     "prisma:migrate:deploy": "node ../../scripts/prisma-migrate-retry.js",
-    "prisma:migrate:status": "node ../../scripts/with-development-database.mjs --service course -- prisma migrate status",
+    "prisma:migrate:status": "node ../../scripts/with-development-database.mjs --service course --migration-target -- prisma migrate status",
     "prisma:studio": "node ../../scripts/with-development-database.mjs --service course -- prisma studio"
   },
   "dependencies": {

@@ -620,10 +620,10 @@ function compactEvidencePacketForSynth(packet: z.infer<typeof researchEvidenceV1
   }));
 }
 
-const textInputSchema = z.object({ prompt: z.string().trim().min(1), schema: z.record(z.unknown()) }).strict();
+const textInputSchema = z.object({ prompt: z.string().trim().min(1), schema: z.record(z.string(), z.unknown()) }).strict();
 const operatorInputSchema = z.object({
   reviewedGoal: z.string().trim().min(1).max(4_000), checkpoint: z.unknown(),
-  toolSchemas: z.array(z.object({ name: z.string().min(1).max(80), args: z.record(z.unknown()).optional() }).strict()).max(16),
+  toolSchemas: z.array(z.object({ name: z.string().min(1).max(80), args: z.record(z.string(), z.unknown()).optional() }).strict()).max(16),
   sourceRefs: z.array(z.string().min(1).max(200)).max(100), policyVersion: z.string().min(1).max(120),
 }).strict();
 
@@ -1196,11 +1196,16 @@ export function normalizeResearchSynthesisProviderOutput(
     const rawId = normalizeSafeRefValue(source.evidenceId);
     const ev = rawId ? evidenceById.get(rawId) : undefined;
     if (ev) {
+      // Preserve mismatches so evidence validation can reject spoofed provider citations.
+      const sourceUrl = typeof source.url === 'string' && source.url.trim()
+        ? source.url : ev.normalizedUrl;
+      const url = ev.sourceKind === 'NEXEDU_PUBLIC'
+        && (sourceUrl === ev.locator || sourceUrl === ev.normalizedUrl) ? undefined : sourceUrl;
       return [{
         evidenceId: String(ev.evidenceId),
         publisherKey: String(ev.publisherKey),
         title: clipStr(ev.title, 300) ?? 'Verified source',
-        ...(ev.sourceKind !== 'NEXEDU_PUBLIC' && clipStr(ev.normalizedUrl, 2048) ? { url: clipStr(ev.normalizedUrl, 2048)! } : {}),
+        ...(url ? { url } : {}),
         ...(clipStr(ev.entityId, 160) ? { entityId: clipStr(ev.entityId, 160)! } : {}),
         retrievedAt: typeof ev.retrievedAt === 'string' ? ev.retrievedAt : validAsOf,
         ...(clipStr(ev.publishedAtOrVersion, 120) ? { publishedAtOrVersion: clipStr(ev.publishedAtOrVersion, 120)! } : {}),

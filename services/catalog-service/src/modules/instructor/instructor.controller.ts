@@ -3,16 +3,13 @@ import { Controller, Get, Put, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../../common/http.js';
 import { z } from 'zod';
 import type { Prisma } from '../../generated/prisma/index.js';
-import type { ApiResponse, PublicCreatorContributionSummary } from '@lms/types';
+import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
 import { checkCreatorMutationEligibility, fetchInternalInstructors, fetchInternalUsersBatch, fetchPublicCreators, resolveCreatorAvatar } from '../../infrastructure/clients/auth-client.js';
 import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
 import { publicCourseCatalogWhere } from '../../course/public-course-visibility.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
-import { isDevelopmentOnlyGoalPack } from '../legacy-compat/goal-pack/goal-pack-visibility.js';
-import { parseCreatorContributionMetadata } from '../legacy-compat/goal-pack/contribution-metadata.js';
-import { validatedPublicContributionEditorialReview } from '../legacy-compat/goal-pack/contribution-review.js';
 
 const listInstructorsQuerySchema = z.object({
   q: z.string().trim().optional(),
@@ -647,73 +644,11 @@ export class InstructorController {
           },
         }),
       ]);
-      const contributions: PublicCreatorContributionSummary[] = (await this.prisma.goalLearningPackVersion.findMany({
-        where: {
-          status: 'PUBLISHED',
-          pack: { ownerId: profile.instructorId, isFoundation: false },
-          units: { none: { courseId: { not: null } } },
-        },
-        orderBy: [{ publishedAt: 'desc' }, { version: 'desc' }],
-        select: {
-          id: true,
-          version: true,
-          goalId: true,
-          title: true,
-          description: true,
-          targetClaims: true,
-          requirements: true,
-          prerequisites: true,
-          sourceReferences: true,
-          publishedAt: true,
-          contributionMetadata: true,
-          internalReview: true,
-          pack: { select: { key: true } },
-          units: {
-            orderBy: { order: 'asc' },
-            select: {
-              id: true,
-              key: true,
-              title: true,
-              order: true,
-              conceptKey: true,
-              summary: true,
-              mentalModel: true,
-              examples: true,
-              counterexamples: true,
-              misconceptions: true,
-              tradeoffs: true,
-              verificationCues: true,
-              prerequisiteKeys: true,
-              assessmentBlueprint: true,
-              workedExample: true,
-              practiceItems: true,
-              sourceReferences: true,
-              freshnessAt: true,
-              estimatedMinutes: true,
-              courseId: true,
-              courseVersionId: true,
-              lessonVersionId: true,
-            },
-          },
-        },
-      }))
-        .filter((version) => !isDevelopmentOnlyGoalPack(version))
-        .map((version) => ({
-          versionId: version.id,
-          key: version.pack.key,
-          title: version.title,
-          version: version.version,
-          publishedAt: version.publishedAt?.toISOString() ?? null,
-          metadata: parseCreatorContributionMetadata(version.contributionMetadata),
-          review: validatedPublicContributionEditorialReview(version),
-        }));
-
       const response: ApiResponse<{
         profile: typeof enrichedProfile;
         courseCount: number;
         averageRating: number;
         courses: Array<ReturnType<typeof mapCourseSummary>>;
-        contributions: PublicCreatorContributionSummary[];
       }> = {
         success: true,
         code: 200,
@@ -723,7 +658,6 @@ export class InstructorController {
           courseCount: courseStats._count.id,
           averageRating: Number((courseStats._avg.averageRating ?? 0).toFixed(2)),
           courses: courses.map(mapCourseSummary),
-          contributions,
         },
         trace_id: traceId,
       };

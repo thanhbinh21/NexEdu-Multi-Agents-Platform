@@ -23,33 +23,11 @@ async function cleanupScenario(input: { creatorId?: string; creatorEmail?: strin
     if (!input.creatorId || !input.creatorEmail) return;
 
     await auth.$transaction(async (tx) => {
-      const credential = await tx.creatorCredential.findUnique({ where: { userId: input.creatorId! }, select: { id: true } });
-      if (credential) await tx.creatorCredentialDecision.deleteMany({ where: { credentialId: credential.id } });
-      await tx.notificationOutbox.deleteMany({
-        where: {
-          OR: [
-            { recipientUserId: input.creatorId! },
-            ...(input.applicationId ? [{ sourceResourceId: input.applicationId }] : []),
-          ],
-        },
-      });
-      await tx.auditLog.deleteMany({
-        where: {
-          OR: [
-            { actorId: input.creatorId! },
-            ...(input.applicationId ? [{ resourceId: input.applicationId }] : []),
-          ],
-        },
-      });
-      if (input.applicationId) {
-        await tx.instructorRequest.deleteMany({ where: { id: input.applicationId, userId: input.creatorId! } });
-      } else {
-        await tx.instructorRequest.deleteMany({ where: { userId: input.creatorId! } });
-      }
-      await tx.creatorCredential.deleteMany({ where: { userId: input.creatorId! } });
+      // Keep the principal and audit lineage referenced by the archived publication.
+      await tx.user.updateMany({ where: { id: input.creatorId!, email: input.creatorEmail! }, data: { status: 'SUSPENDED', authVersion: { increment: 1 } } });
       await tx.refreshToken.deleteMany({ where: { userId: input.creatorId! } });
-      await tx.user.deleteMany({ where: { id: input.creatorId!, email: input.creatorEmail! } });
     });
+    expect(await auth.user.findUnique({ where: { id: input.creatorId }, select: { status: true } })).toEqual({ status: 'SUSPENDED' });
   } finally {
     await Promise.all([auth.$disconnect(), course.$disconnect()]);
   }

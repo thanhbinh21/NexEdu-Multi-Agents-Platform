@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminController } from '../../src/modules/admin/admin.controller.js';
 
 vi.mock('@lms/cache', () => ({
@@ -19,6 +19,7 @@ describe('Admin course moderation contract', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, data: { allowed: true } })));
     prisma = {
       course: {
         findUnique: vi.fn(),
@@ -36,6 +37,21 @@ describe('Admin course moderation contract', () => {
     };
     prisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<unknown>) => callback(prisma));
     controller = new AdminController(prisma);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('rejects a valid moderator command before owner access when the grant is revoked', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, data: { allowed: false } })));
+    const res = response();
+    await controller.updateCourseStatus({
+      params: { id: 'course-1' },
+      body: { status: 'ARCHIVED', reason: 'Reviewed moderator change' },
+      headers: { 'x-trace-id': 'trace-revoked', 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN' },
+      query: {}, method: 'PATCH', url: '/api/admin/courses/course-1/status',
+    } as any, res);
+    expect(res.statusCode).toBe(403);
+    expect(prisma.course.findUnique).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('rejects a status mutation without a human reason', async () => {

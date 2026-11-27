@@ -1,5 +1,7 @@
 # Nguyên lý hoạt động của luồng thanh toán NexEdu
 
+**Current owner topology.** Platform hosts the Media and Notification modules. Use the [owner map](SERVICE-OWNERSHIP.md) and [Platform ADR](../decisions/ADR-019-platform-service-ownership.md) for release contracts. Historical deployment references identify the pre-cutover release.
+
 *Tài liệu tham khảo kỹ thuật, đối chiếu source ngày 10/11/2026.*
 
 NexEdu ghi nhận hai kết quả riêng. **Payment** xác nhận đơn đã thanh toán và **Learning** xác nhận học viên đã có quyền học. Hai kết quả được ghi vào cơ sở dữ liệu của hai service. Giao diện có thể báo **Đã thanh toán** trong lúc quyền học đang được cấp. [ADR-004 về mô hình Payment](../decisions/ADR-004-payment-model-reframing-reconciliation.md)

@@ -31,7 +31,7 @@ describe('AI service runtime configuration', () => {
       AUTH_SERVICE_URL: 'http://localhost:3001',
       COURSE_SERVICE_URL: 'http://catalog.test',
       LEARNING_SERVICE_URL: 'http://localhost:3006',
-      MEDIA_SERVICE_URL: 'http://localhost:3004',
+      PLATFORM_SERVICE_URL: 'http://localhost:3004',
     });
   });
 

@@ -22,7 +22,6 @@ const nextConfig: NextConfig = {
     return [
       { source: '/admin/creator-learning-paths', destination: '/admin/courses?tab=creatorPaths', permanent: false },
       { source: '/dashboard/courses', destination: '/dashboard/creator-paths', permanent: true },
-      { source: '/dashboard/paths', destination: '/learning-packs', permanent: false },
       { source: '/dashboard/roadmaps', destination: '/roadmaps', permanent: false },
       { source: '/dashboard/my-roadmaps', destination: '/my-roadmaps', permanent: false },
       { source: '/help', destination: '/support', permanent: false },

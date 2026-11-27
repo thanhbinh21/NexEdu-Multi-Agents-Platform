@@ -2,33 +2,22 @@ import { describe, expect, it } from 'vitest';
 import { loginDestination, normalizeReturnIntent, withNestedReturnIntent, withReturnIntent } from '../src/return-intent.js';
 
 describe('return intent policy', () => {
+  it.each(['/technology', '/learning-packs/foundation-pack', '/knowledge', '/dashboard/knowledge-paths', '/dashboard/paths', '/admin/archive', '/creator/studio/learning-packs'])
+    ('does not continue into a retired product slice (%s)', (value) => {
+      expect(normalizeReturnIntent(value)).toBeNull();
+    });
   it.each([
     '/',
-    '/knowledge?kind=UNIT&q=SQL&technology=PostgreSQL&language=en',
-    '/knowledge?kind=UNIT&q=Java%2FSpring',
-    '/search?q=CI%2FCD&kind=UNIT',
-    '/knowledge/unit.sql',
-    '/knowledge/unit.sql?returnTo=%2Fsearch%3Fq%3DSQL',
-    '/dashboard/knowledge-paths?entryNodeId=unit.sql',
-    '/dashboard/knowledge-paths/123e4567-e89b-12d3-a456-426614174000?unit=unit.sql',
-    '/dashboard/knowledge-paths/123e4567-e89b-12d3-a456-426614174000/review?unit=unit.sql',
-    '/learning-packs?mode=INTERVIEW&role=java-backend&focus=testing',
-    '/learning-packs?mode=INTERVIEW&role=java-backend&focus=Thi%E1%BA%BFt%20k%E1%BA%BF%20API%2Ftr%C3%A1nh%20retry',
-    '/learning-packs/java-backend?catalogVersion=2&mode=INTERVIEW&role=java-backend',
-    '/learning-packs/java-backend?catalogVersion=2&mode=KNOWLEDGE&topic=java&focusModuleKey=request-recovery',
+    '/search?q=CI%2FCD&kind=COURSE',
     '/search?q=Java&mode=KNOWLEDGE&topic=java',
-    '/search?q=HTTP&page=2&kind=UNIT',
-    '/search?q=java&kind=PATH&technology=Java&level=BEGINNER&price=FREE&availability=SUPPORTED&prerequisite=HTTP&page=2',
+    '/search?q=HTTP&page=2&kind=COURSE',
+    '/search?q=java&kind=CREATOR&technology=Java&level=BEGINNER&price=FREE&availability=SUPPORTED&prerequisite=HTTP&page=2',
     '/search?kind=&technology=&level=&price=&availability=&prerequisite=',
-    '/learning-packs/GOAL_PUBLIC_WEB_API_FOUNDATION?versionId=foundation-v6&catalogVersion=3',
-    '/learning-packs/java-backend?catalogVersion=3&returnTo=%2Fsearch%3Fkind%3DPATH%26technology%3DJava',
-    '/learn/unit/123e4567-e89b-12d3-a456-426614174000?goalPlanId=goal-1&personalPathRevision=4&returnTo=%2Flearning-packs%2Fjava-backend%3FcatalogVersion%3D3%26focusModuleKey%3Drequest-recovery',
-    '/learn/unit/123e4567-e89b-12d3-a456-426614174000?goalPlanId=goal-1&versionId=foundation-v6',
     '/courses/free-api?resourceVersionId=course-v3',
     '/courses/free-api?resourceVersionId=course-v3&resourceKey=resource-file-1',
     '/courses/free-api?resourceVersionId=course-v3&resourceKey=resource%2Ffile%20%E2%9C%93',
     '/courses/free-api/resources/course-version-v3?lessonId=lesson-v1',
-    '/courses/free-api/resources/course-version-v3?sectionId=section-v1&returnTo=%2Fknowledge%2Funit.sql',
+    '/courses/free-api/resources/course-version-v3?sectionId=section-v1&returnTo=%2Froadmaps%2Fbackend-developer',
     '/courses/free-api/resources/course-version-v3?resourceKey=resource%2Ffile%20%E2%9C%93',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=course-v3',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource%2Ffile%20%E2%9C%93&creatorVersionId=course-v3',
@@ -101,8 +90,6 @@ describe('return intent policy', () => {
     '/search?returnTo=%2Fsearch&returnTo=%2Fsupport',
     '/search?returnTo=https%3A%2F%2Fevil.example',
     '/search?returnTo=%2Fsearch%3FreturnTo%3D%252Fsearch%253FreturnTo%253D%25252Fsearch',
-    '/admin',
-    '/admin/users',
     '/admin/courses/submissions/not-a-uuid',
     '/instructor/courses/123e4567-e89b-12d3-a456-426614174000',
     '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=0',
@@ -144,23 +131,23 @@ describe('return intent policy', () => {
   it('preserves exact Creator resource context when adding a validated return target', () => {
     const learnHref = withNestedReturnIntent(
       '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=course-v3',
-      '/learning-packs',
+      '/roadmaps',
     );
     const learnUrl = new URL(learnHref, 'https://nexedu.test');
     expect(learnUrl.pathname).toBe('/learn/123e4567-e89b-12d3-a456-426614174000');
     expect(learnUrl.searchParams.get('creatorResourceKey')).toBe('resource-file-1');
     expect(learnUrl.searchParams.get('creatorVersionId')).toBe('course-v3');
-    expect(learnUrl.searchParams.get('returnTo')).toBe('/learning-packs');
+    expect(learnUrl.searchParams.get('returnTo')).toBe('/roadmaps');
 
     const courseHref = withNestedReturnIntent(
       '/courses/free-api?resourceVersionId=course-v3&resourceKey=resource-file-1',
-      '/learning-packs',
+      '/roadmaps',
     );
     const courseUrl = new URL(courseHref, 'https://nexedu.test');
     expect(courseUrl.pathname).toBe('/courses/free-api');
     expect(courseUrl.searchParams.get('resourceVersionId')).toBe('course-v3');
     expect(courseUrl.searchParams.get('resourceKey')).toBe('resource-file-1');
-    expect(courseUrl.searchParams.get('returnTo')).toBe('/learning-packs');
+    expect(courseUrl.searchParams.get('returnTo')).toBe('/roadmaps');
   });
 
   it('preserves Creator Path reader view through a nested lesson return target', () => {
@@ -195,13 +182,8 @@ describe('return intent policy', () => {
     expect(new URL(learnHref, 'https://nexedu.test').searchParams.get('returnTo')).toBe(destination);
   });
 
-  it('bounds free-text focus without weakening path or nested return validation', () => {
-    expect(normalizeReturnIntent(`/learning-packs/java-backend?focus=${'a'.repeat(301)}`)).toBeNull();
-    expect(normalizeReturnIntent('/learning-packs/java-backend?focus=%20%20')).toBeNull();
-    expect(normalizeReturnIntent('/learning-packs/java-backend?focus=first&focus=second')).toBeNull();
+  it('bounds Creator resource selectors and unsupported search query keys', () => {
     expect(normalizeReturnIntent('/search?focus=API%2Fdesign')).toBeNull();
-    expect(normalizeReturnIntent('/learning-packs/java-backend?focus=API%2Fdesign&returnTo=%2F%2Fevil.example')).toBeNull();
-    expect(normalizeReturnIntent('/learning-packs/%2e%2e/admin?focus=API%2Fdesign')).toBeNull();
     expect(normalizeReturnIntent(`/courses/free-api?resourceKey=${'a'.repeat(121)}`)).toBeNull();
   });
 });

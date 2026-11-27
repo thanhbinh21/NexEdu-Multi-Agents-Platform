@@ -47,15 +47,14 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/auth-service" }
-    env_file: ${AUTH_ENV_FILE:-./services/auth-service/.env}
+    env_file: ${AUTH_ENV_FILE:-./services/auth-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: auth-service
+      PLATFORM_SERVICE_URL: http://platform-service:3004
       NEXEDU_PROCESS_ROLE: api
       JWT_SECRET: ${KONG_JWT_SECRET:?Set KONG_JWT_SECRET in .env.production}
       REDIS_URL: ${REDIS_URL:?Set REDIS_URL in .env.production}
-      MEDIA_SERVICE_URL: http://media-service:3004
-      NOTIFICATION_SERVICE_URL: http://notification-service:3005
     networks: [default, ai-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3001/readyz"]
@@ -69,14 +68,14 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/catalog-service" }
-    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env}
+    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: catalog-service
+      PLATFORM_SERVICE_URL: http://platform-service:3004
       NEXEDU_PROCESS_ROLE: api
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
-      MEDIA_SERVICE_URL: http://media-service:3004
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
       COURSE_FAULT_DELAY_MS: ${COURSE_FAULT_DELAY_MS:-0}
@@ -97,7 +96,7 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/catalog-service" }
-    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env}
+    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: catalog-enrollment-worker
@@ -106,7 +105,7 @@ services:
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
-    command: ["sh", "-c", "pnpm --filter @lms/catalog-service start:enrollment-consumer"]
+    command: ["node", "/app/services/catalog-service/dist/infrastructure/jobs/enrollment.worker.js"]
     depends_on:
       kafka:
         condition: service_healthy
@@ -119,14 +118,14 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/payment-service" }
-    env_file: ${PAYMENT_ENV_FILE:-./services/payment-service/.env}
+    env_file: ${PAYMENT_ENV_FILE:-./services/payment-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: payment-service
+      PLATFORM_SERVICE_URL: http://platform-service:3004
       NEXEDU_PROCESS_ROLE: api
       COURSE_SERVICE_URL: http://catalog-service:3002
       AUTH_SERVICE_URL: http://auth-service:3001
-      NOTIFICATION_SERVICE_URL: http://notification-service:3005
       COURSE_CIRCUIT_FAILURE_THRESHOLD: ${COURSE_CIRCUIT_FAILURE_THRESHOLD:-3}
       COURSE_CIRCUIT_RESET_MS: ${COURSE_CIRCUIT_RESET_MS:-10000}
       OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-10}
@@ -141,42 +140,29 @@ services:
       timeout: 5s
       retries: 3
 
-  media-service:
+  platform-service:
     <<: *service-defaults
     build:
       context: .
       dockerfile: Dockerfile.service
-      args: { SERVICE_FILTER: "@lms/media-service" }
-    env_file: ${MEDIA_ENV_FILE:-./services/media-service/.env}
+      args: { SERVICE_FILTER: "@lms/platform-service" }
+    env_file: ${PLATFORM_ENV_FILE:-./services/platform-service/.env.production}
     environment:
       <<: *service-environment
-      OTEL_SERVICE_NAME: media-service
+      OTEL_SERVICE_NAME: platform-service
+      PLATFORM_RUNTIME_ENABLED: ${PLATFORM_RUNTIME_ENABLED:-false}
+      PLATFORM_MEDIA_CLEANUP_ENABLED: ${PLATFORM_MEDIA_CLEANUP_ENABLED:-false}
+      PLATFORM_NOTIFICATION_EVENTS_ENABLED: ${PLATFORM_NOTIFICATION_EVENTS_ENABLED:-false}
+      PLATFORM_NOTIFICATION_BROADCAST_ENABLED: ${PLATFORM_NOTIFICATION_BROADCAST_ENABLED:-false}
+      AUTH_SERVICE_URL: http://auth-service:3001
       NEXEDU_PROCESS_ROLE: api
       STORAGE_PROVIDER: ${MEDIA_STORAGE_PROVIDER:?Set MEDIA_STORAGE_PROVIDER in .env.production}
       MEDIA_PUBLIC_BASE_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}/media
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
+    networks: [default, ai-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3004/readyz"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-
-  notification-service:
-    <<: *service-defaults
-    build:
-      context: .
-      dockerfile: Dockerfile.service
-      args: { SERVICE_FILTER: "@lms/notification-service" }
-    env_file: ${NOTIFICATION_ENV_FILE:-./services/notification-service/.env}
-    environment:
-      <<: *service-environment
-      OTEL_SERVICE_NAME: notification-service
-      NEXEDU_PROCESS_ROLE: api
-      AUTH_SERVICE_URL: http://auth-service:3001
-      DEMO_NOTIFICATION_FAIL_ATTEMPTS: ${DEMO_NOTIFICATION_FAIL_ATTEMPTS:-0}
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3005/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -187,15 +173,15 @@ services:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/learning-service" }
-    env_file: ${LEARNING_ENV_FILE:-./services/learning-service/.env}
+    env_file: ${LEARNING_ENV_FILE:-./services/learning-service/.env.production}
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: learning-service
+      PLATFORM_SERVICE_URL: http://platform-service:3004
       NEXEDU_PROCESS_ROLE: api
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       COURSE_SERVICE_URL: http://catalog-service:3002
       PAYMENT_SERVICE_URL: http://payment-service:3003
-      NOTIFICATION_SERVICE_URL: http://notification-service:3005
       OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-10}
       OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
       OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
@@ -222,6 +208,7 @@ services:
       NODE_ENV: production
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-service
+      PLATFORM_SERVICE_URL: http://platform-service:3004
       NEXEDU_PROCESS_ROLE: api
       AI_PROVIDER_DISPATCH_ENABLED: "false"
       AUTH_SERVICE_URL: http://auth-service:3001

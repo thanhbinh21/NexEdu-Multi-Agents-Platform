@@ -119,7 +119,7 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
       if (job.videoHash !== asset.contentSha256) throw new Error('STALE_MEDIA');
       directory = await mkdtemp(path.join(tmpdir(), 'nexedu-transcription-'));
       const source = path.join(directory, 'source'); const audio = path.join(directory, 'audio.flac');
-      const url = new URL(`/internal/media-assets/${encodeURIComponent(job.mediaAssetId!)}/transcription-source`, process.env.MEDIA_SERVICE_URL || 'http://localhost:3004');
+      const url = new URL(`/internal/media/media-assets/${encodeURIComponent(job.mediaAssetId!)}/transcription-source`, process.env.PLATFORM_SERVICE_URL || 'http://localhost:3004');
       const response = await fetch(url, { method: 'POST', headers: { ...internalHeaders('course-service'), 'Content-Type': 'application/json' },
         body: JSON.stringify({ actorId: job.actorId, courseId: lesson.chapter.courseId, lessonId: lesson.id }), signal: control.signal });
       if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error('MEDIA_SOURCE_UNAVAILABLE'); }

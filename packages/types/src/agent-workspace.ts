@@ -25,24 +25,24 @@ export const agentWorkspaceDraftContentSchema = workspaceDraftContentSchema.supe
 });
 export type AgentWorkspaceDraftContent = z.infer<typeof agentWorkspaceDraftContentSchema>;
 
-const requestBytes = <T extends z.ZodTypeAny>(schema: T) => schema.superRefine((value, context) => {
+const checkRequestBytes = (value: unknown, context: z.RefinementCtx) => {
   if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 16 * 1024) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'Request exceeds byte limit' });
   }
-});
-const draftCas = { expectedDraftId: uuid.nullable(), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), requestId: uuid };
-const expectedIdentity = <T extends z.ZodTypeAny>(schema: T) => schema.superRefine((value, context) => {
+};
+const checkExpectedIdentity = (value: { expectedDraftId: string | null; expectedRevision: number }, context: z.RefinementCtx) => {
   if ((value.expectedDraftId === null) !== (value.expectedRevision === 0)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['expectedRevision'], message: 'Draft identity and revision must agree' });
   }
-});
+};
+const draftCas = { expectedDraftId: uuid.nullable(), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), requestId: uuid };
 
-export const saveAgentWorkspaceDraftInputSchema = requestBytes(expectedIdentity(z.object({
+export const saveAgentWorkspaceDraftInputSchema = z.object({
   ...draftCas, content: agentWorkspaceDraftContentSchema,
-}).strict()));
+}).strict().superRefine(checkExpectedIdentity).superRefine(checkRequestBytes);
 export type SaveAgentWorkspaceDraftInput = z.infer<typeof saveAgentWorkspaceDraftInputSchema>;
 
-export const deleteAgentWorkspaceDraftInputSchema = requestBytes(expectedIdentity(z.object(draftCas).strict()));
+export const deleteAgentWorkspaceDraftInputSchema = z.object(draftCas).strict().superRefine(checkExpectedIdentity).superRefine(checkRequestBytes);
 export type DeleteAgentWorkspaceDraftInput = z.infer<typeof deleteAgentWorkspaceDraftInputSchema>;
 
 export const agentWorkspaceDraftViewSchema = z.object({ id: uuid, mode: z.enum(['COMPANION', 'OPERATOR']), revision: z.number().int().positive(),

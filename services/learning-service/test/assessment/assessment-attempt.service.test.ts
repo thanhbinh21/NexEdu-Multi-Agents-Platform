@@ -342,33 +342,4 @@ describe('AssessmentAttemptService', () => {
     expect(result).toBe(publishedVersion);
     expect(prisma.assessmentVersion.updateMany).not.toHaveBeenCalled();
   });
-
-  it('resolves published objective/practical producers and blocks learner-bound retrieval references', async () => {
-    prisma.assessmentVersion.findUnique.mockResolvedValue({
-      id: 'assessment-version-1',
-      status: 'PUBLISHED',
-      purpose: 'KNOWLEDGE_CHECK',
-      contentUnitKey: 'unit-a',
-      assessment: { courseId: 'course-1' },
-      items: [{ itemKey: 'UNIT_A_CHECK' }],
-    });
-    getCourseVersionById.mockResolvedValue({ id: 'course-version-1', courseId: 'course-1' });
-    prisma.practicalTask = {
-      findUnique: vi.fn().mockResolvedValue({
-        id: 'practical-1', status: 'PUBLISHED', goalId: 'FOUNDATION',
-        rubric: [{ key: 'UNIT_A_RUBRIC' }],
-      }),
-    };
-
-    const result = await service.preflightGoalPackProducers({
-      objective: [{ versionId: 'assessment-version-1', courseId: 'course-1', courseVersionId: 'course-version-1', unitKeys: ['unit-a'], itemKeys: ['UNIT_A_CHECK'] }],
-      practical: [{ definitionId: 'practical-1', goalId: 'FOUNDATION', rubricKeys: ['UNIT_A_RUBRIC'] }],
-      retrieval: [{ definitionId: 'retrieval-definition-1' }],
-    });
-
-    expect(result.status).toBe('BLOCKED');
-    expect(result.resolved.objective).toEqual(['assessment-version-1']);
-    expect(result.resolved.practical).toEqual(['practical-1']);
-    expect(result.blockers[0]?.source).toBe('RETRIEVAL');
-  });
 });

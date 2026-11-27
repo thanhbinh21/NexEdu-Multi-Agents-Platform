@@ -37,7 +37,7 @@ export class InternalGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]) || [];
-    const knownCallers = new Set((process.env.INTERNAL_SERVICE_CALLERS || 'auth-service,course-service,learning-service,payment-service,media-service,notification-service,ai-service').split(',').map((item) => item.trim()).filter(Boolean));
+    const knownCallers = new Set((process.env.INTERNAL_SERVICE_CALLERS || 'auth-service,course-service,learning-service,payment-service,platform-media,platform-notification,ai-service').split(',').map((item) => item.trim()).filter(Boolean));
 
     const sharedSecretValid = Boolean(expected && providedSecret && constantTimeEqual(providedSecret, expected));
     const scopedTokenValid = Boolean(caller && providedToken && constantTimeEqual(providedToken, createInternalToken(caller, expected)));
@@ -120,31 +120,26 @@ function constantTimeEqual(actual: string, expected: string): boolean {
 }
 
 function defaultCallerScopes(caller: string): Set<InternalScope> {
-  const sharedAdminScopes: InternalScope[] = [
-    'auth:admin-grants:read',
-    'auth:admin-reauth:consume',
-    'auth:config:read',
-    'auth:support:read',
-  ];
   const map: Record<string, InternalScope[]> = {
-    'auth-service': ['notification:write', 'auth:audit:write', 'payment:order:read', 'learning:enrollment:check', 'course:read', ...sharedAdminScopes],
+    'auth-service': ['media:readiness:read', 'notification:security:deliver', 'notification:write', 'auth:audit:write', 'payment:order:read', 'learning:enrollment:check', 'course:read'],
     'course-service': [
       'auth:user:read', 'auth:creator:read', 'auth:audit:write', 'notification:write',
+      'media:readiness:read', 'media:transcription:read',
       'learning:read', 'learning:assessment:read', 'learning:producer:preflight',
       'learning:ai:metadata',
       'ai:transcription:generate',
       'ai:creator-path-thumbnail:generate',
       'learning:completion:read', 'learning:enrollment:check',
       'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read',
-      ...sharedAdminScopes,
+      'auth:admin-grants:read', 'auth:config:read',
     ],
-    'learning-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read', 'payment:order:read', 'notification:write', 'dlq:replay', 'learning:reconciliation:read', 'learning:ops-metrics:read', 'media:companion-attachment:manage', 'ai:operator:use', 'ai:companion:use', ...sharedAdminScopes],
-    'payment-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'course:read', 'course:creator-path:manifest:read', 'learning:creator-path:grant', 'payment:order:read', 'payment:ops-metrics:read', 'learning:enrollment:check', 'learning:enrollment:reconcile', 'learning:reconciliation:read', 'course:reconciliation:read', 'course:reconciliation:repair', 'notification:write', 'dlq:replay', ...sharedAdminScopes],
-    'media-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'learning:enrollment:check', 'media:storage:remediate', 'learning:companion-attachment:authorize', ...sharedAdminScopes],
-    'notification-service': ['auth:user:read', 'auth:user:broadcast-read', ...sharedAdminScopes],
+    'learning-service': ['ai:admin-learning:read', 'auth:user:read', 'auth:creator:read', 'course:read', 'course:creator-path:manifest:read', 'course:reconciliation:read', 'payment:order:read', 'notification:write', 'notification:reminder:write', 'notification:delivery:recover', 'dlq:replay', 'learning:reconciliation:read', 'learning:ops-metrics:read', 'media:companion-attachment:manage', 'ai:operator:use', 'ai:companion:use', 'auth:admin-grants:read', 'auth:config:read', 'auth:support:read'],
+    'payment-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'course:read', 'course:creator-path:manifest:read', 'learning:creator-path:grant', 'payment:order:read', 'payment:ops-metrics:read', 'learning:enrollment:check', 'learning:enrollment:reconcile', 'learning:reconciliation:read', 'course:reconciliation:read', 'course:reconciliation:repair', 'notification:write', 'dlq:replay', 'auth:admin-grants:read', 'auth:config:read', 'auth:admin-reauth:consume'],
+    'platform-media': ['auth:user:read', 'auth:creator:read', 'course:read', 'learning:enrollment:check', 'learning:companion-attachment:authorize', 'auth:admin-grants:read'],
+    'platform-notification': ['auth:user:read', 'auth:user:broadcast-read', 'auth:admin-grants:read', 'auth:config:read'],
     'ai-service': ['agent-owner:admit', 'agent-owner:prepare', 'agent-owner:confirm', 'agent-owner:execute',
       'agent-owner:receipt', 'agent-owner:readback', 'agent-owner:invalidate', 'agent-owner:clone-cancel', 'agent-owner:context',
-      'auth:admin-actor:verify', 'media:companion-attachment:manage', ...sharedAdminScopes],
+      'auth:admin-actor:verify', 'media:companion-attachment:manage', 'auth:admin-grants:read'],
     'ai-replay-operator': ['ai:jobs:replay'],
   };
   return new Set(map[caller] || []);

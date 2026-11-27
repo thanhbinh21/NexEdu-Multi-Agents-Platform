@@ -583,7 +583,7 @@ export class EmailVerificationService {
       if (!currentChallenge || currentChallenge.codeVersion !== params.codeVersion || currentChallenge.consumedAt || currentChallenge.expiresAt <= new Date()) {
         return;
       }
-      const responseData = await postAuthEmailNotification('/internal/email-verification', {
+      const responseData = await postAuthEmailNotification('/internal/notification/email-verification', {
         email: params.email,
         code: params.code,
         expiresInMinutes: OTP_TTL_MINUTES,

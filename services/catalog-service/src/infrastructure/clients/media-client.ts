@@ -3,7 +3,7 @@ import { internalHeaders } from '@lms/nestjs-common';
 import { fetchWithTimeout } from '../../lib/http.js';
 import { z } from 'zod';
 
-const MEDIA_SERVICE_URL = (process.env.MEDIA_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
+const PLATFORM_SERVICE_URL = (process.env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
 const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
 
 export interface InternalMediaReadiness {
@@ -26,7 +26,7 @@ export async function fetchInternalMediaReadiness(mediaAssetIds: string[], trace
   }
 
   try {
-    const response = await fetchWithTimeout(`${MEDIA_SERVICE_URL}/internal/media-assets/readiness`, {
+    const response = await fetchWithTimeout(`${PLATFORM_SERVICE_URL}/internal/media/media-assets/readiness`, {
       method: 'POST',
       headers: {
         ...internalHeaders('course-service', traceId),

@@ -1,8 +1,8 @@
 // Process boundaries supplement service-local loaders; shell overrides within an owner remain valid.
 const providerOwners = [
   [/^AUTH_OTP_SECRET$/, ['auth']],
-  [/^AUTH_EMAIL_MODE$/, ['notification']],
-  [/^CREATOR_GMAIL_(?:USER|APP_PASSWORD)$/i, ['notification']],
+  [/^(AUTH_EMAIL_MODE|EMAIL_DEV_REDIRECT|AUTH_DEV_EMAIL_REDIRECT|DEMO_NOTIFICATION_FAIL_ATTEMPTS)$/, ['platform']],
+  [/^RESEND_/, ['platform']],
   [/^REDIS_URL$/, ['auth']],
   [/^CACHE_REDIS_URL$/, ['course', 'ai']],
   [/^JWT_SECRET$/, ['auth']],
@@ -18,15 +18,14 @@ const providerOwners = [
   [/^CAREER_AI_/, ['learning', 'ai']],
   [/^AI_SERVICE_AUTH_SECRET_/, ['ai']],
   [/^(GROQ_API_KEY|VIBI_(API_KEY|BASE_URL|MODEL)|DEEPGRAM_API_KEY|TRANSCRIPT_.*)$/, ['ai']],
-  [/^DRAFT_ASSISTANCE_/, ['course']],
+  [/^DRAFT_ASSISTANCE_/, []],
   [/^COURSE_METADATA_/, ['course']],
   [/^AI_TRANSCRIPTION_/, ['ai']],
   [/^(AI_CREATOR_PATH_CLOUDFLARE_FREE_TIER_CONFIRMED|CLOUDFLARE_WORKERS_AI_API_TOKEN)$/, ['ai']],
   [/^COURSE_TRANSCRIPTION_(ENABLED|MODE|ACTOR_DAILY_SECONDS|PROJECT_DAILY_SECONDS|FFMPEG_PATH|FFPROBE_PATH|WORKER_MODE)$/, ['course']],
   [/^COURSE_TRANSCRIPTION_(?!(ENABLED|MODE|ACTOR_DAILY_SECONDS|PROJECT_DAILY_SECONDS|FFMPEG_PATH|FFPROBE_PATH|WORKER_MODE)$)/, []],
   [/^SEPAY_/, ['payment']],
-  [/^SMTP_/, ['notification']],
-  [/^(CLOUDINARY_URL|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|S3_.*|MEDIA_DELIVERY_SECRET)$/, ['media']],
+  [/^(CLOUDINARY_URL|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|S3_.*|MEDIA_DELIVERY_SECRET|MUX_.*)$/, ['platform']],
 ];
 const genericServiceCredentials = /^SERVICE_(AUTH|INTENT)_(KEYS|AUDIENCE)$/;
 const serviceClientCredentialOwners = new Set(['ai', 'learning', 'course']);
@@ -54,7 +53,7 @@ const platformKeys = new Set([
 const webKeys = new Set([
   'NODE_ENV', 'PORT', 'HOSTNAME', 'GATEWAY_URL', 'AUTH_COOKIE_DOMAIN',
   'NEXT_PUBLIC_GATEWAY_URL', 'NEXT_PUBLIC_AUTH_PREFIX', 'NEXT_PUBLIC_COURSE_PREFIX',
-  'NEXT_PUBLIC_LEARNING_PREFIX', 'NEXT_PUBLIC_NOTIFICATION_PREFIX', 'NEXT_PUBLIC_LEARNING_FOUNDATION_ENABLED',
+  'NEXT_PUBLIC_LEARNING_PREFIX', 'NEXT_PUBLIC_NOTIFICATION_PREFIX',
 ]);
 export function webRuntimeEnvironment(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key, value]) =>

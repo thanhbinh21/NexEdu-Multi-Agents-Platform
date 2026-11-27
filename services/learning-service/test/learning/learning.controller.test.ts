@@ -474,7 +474,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     const unlocked = await (controller as any).authorizeCreatorPathContent(
       'learner-1', secondContentId, secondVersionId, pathId, 7,
     );
-    expect(unlocked).toEqual({ allowed: true });
+    expect(unlocked).toMatchObject({ allowed: true });
 
     expect(mockPrisma.creatorPathEnrollmentManifest.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
       where: { userId: 'learner-1', pathId, pathRevision: 7 },
@@ -2029,27 +2029,58 @@ describe('CreatorLearnersController', () => {
   const creatorVersion = (id: string, courseId: string, lessonId: string, lessonKey: string) => ({
     id,
     courseId,
-    title: courseId === 'course-1' ? 'Course one snapshot' : 'Course two snapshot',
+    status: 'PUBLISHED',
+    title: courseId === courseOneId ? 'Course one snapshot' : 'Course two snapshot',
     completionPolicy: { requiredLessonKeys: [lessonKey], requiredAssessmentKeys: [] },
     sections: [{ lessons: [{ id: lessonId, stableLessonKey: lessonKey, title: 'Introduction', order: 1 }] }],
+  });
+
+  const pathOneId = '11111111-1111-4111-8111-111111111111';
+  const courseOneId = '22222222-2222-4222-8222-222222222222';
+  const courseTwoId = '33333333-3333-4333-8333-333333333333';
+  const versionOneId = '44444444-4444-4444-8444-444444444444';
+  const versionTwoId = '55555555-5555-4555-8555-555555555555';
+  const lessonOneId = '66666666-6666-4666-8666-666666666666';
+
+  const makePathRegistration = (userId: string, entries: Array<{ contentId: string; learnedCourseVersionId: string }>, createdAt = new Date()) => ({
+    id: `reg-${userId}`,
+    userId,
+    pathId: pathOneId,
+    pathRevision: 1,
+    pathFingerprint: 'path-fp-1',
+    createdAt,
+    manifest: {
+      pathId: pathOneId,
+      pathRevision: 1,
+      pathFingerprint: 'path-fp-1',
+      pathTitle: 'Lộ trình Backend',
+      contentOrder: entries.map((e) => e.contentId),
+      entries,
+    },
   });
 
   beforeEach(() => {
     vi.clearAllMocks();
     creatorPrisma = {
       $queryRaw: vi.fn().mockResolvedValue([{ total: 0n }]),
+      creatorPathEnrollmentManifest: { findMany: vi.fn().mockResolvedValue([]) },
       enrollment: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null) },
       lessonCompletionEvidence: { findMany: vi.fn().mockResolvedValue([]) },
       lessonResumeState: { findMany: vi.fn().mockResolvedValue([]) },
       completionDecision: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null) },
     };
+    courseClientMock.getCreatorPathPurchaseManifest.mockImplementation(async (id: string) => (
+      id === pathOneId
+        ? { pathId: pathOneId, creatorId: 'creator-1', contents: [{ contentId: courseOneId }, { contentId: courseTwoId }] }
+        : null
+    ));
     courseClientMock.getCreatorCourseCatalog.mockResolvedValue([
-      { id: 'course-1', title: 'Course one' },
-      { id: 'course-2', title: 'Course two' },
+      { id: courseOneId, title: 'Course one' },
+      { id: courseTwoId, title: 'Course two' },
     ]);
     courseClientMock.getCourseVersionById.mockImplementation(async (id: string) => {
-      if (id === 'version-1') return creatorVersion('version-1', 'course-1', 'lesson-version-1', 'lesson:intro');
-      if (id === 'version-2') return creatorVersion('version-2', 'course-2', 'lesson-version-2', 'lesson:advanced');
+      if (id === versionOneId) return creatorVersion(versionOneId, courseOneId, lessonOneId, 'lesson:intro');
+      if (id === versionTwoId) return creatorVersion(versionTwoId, courseTwoId, 'lesson-version-2', 'lesson:advanced');
       return null;
     });
     authClientMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
@@ -2061,24 +2092,32 @@ describe('CreatorLearnersController', () => {
   it('aggregates only owner active enrollments and exact pinned-version evidence', async () => {
     const recent = new Date(Date.now() - 60_000);
     const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    creatorPrisma.enrollment.findMany.mockResolvedValue([
-      { id: 'enrollment-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1', enrolledAt: old },
-      { id: 'enrollment-2', userId: 'learner-1', courseId: 'course-2', courseVersionId: 'version-2', enrolledAt: old },
-      { id: 'enrollment-3', userId: 'learner-2', courseId: 'course-1', courseVersionId: null, enrolledAt: old },
+    creatorPrisma.creatorPathEnrollmentManifest.findMany.mockResolvedValue([
+      makePathRegistration('learner-1', [
+        { contentId: courseOneId, learnedCourseVersionId: versionOneId },
+        { contentId: courseTwoId, learnedCourseVersionId: versionTwoId },
+      ], old),
+      makePathRegistration('learner-2', [
+        { contentId: courseOneId, learnedCourseVersionId: versionOneId },
+        { contentId: courseTwoId, learnedCourseVersionId: versionTwoId },
+      ], old),
     ]);
-    creatorPrisma.$queryRaw.mockResolvedValueOnce([{ total: 2n }]).mockResolvedValueOnce([
-      { userId: 'learner-1' }, { userId: 'learner-2' },
+    creatorPrisma.enrollment.findMany.mockResolvedValue([
+      { id: 'enrollment-1', userId: 'learner-1', courseId: courseOneId, courseVersionId: versionOneId, enrolledAt: old },
+      { id: 'enrollment-2', userId: 'learner-1', courseId: courseTwoId, courseVersionId: versionTwoId, enrolledAt: old },
+      { id: 'enrollment-3', userId: 'learner-2', courseId: courseOneId, courseVersionId: versionOneId, enrolledAt: old },
+      { id: 'enrollment-4', userId: 'learner-2', courseId: courseTwoId, courseVersionId: null, enrolledAt: old },
     ]);
     creatorPrisma.lessonCompletionEvidence.findMany.mockResolvedValue([
-      { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', stableLessonKey: 'lesson:intro', completedAt: recent },
+      { enrollmentId: 'enrollment-1', lessonVersionId: lessonOneId, stableLessonKey: 'lesson:intro', completedAt: recent },
       { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-from-another-pin', stableLessonKey: 'lesson:intro', completedAt: recent },
     ]);
     creatorPrisma.lessonResumeState.findMany.mockResolvedValue([
-      { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', stableLessonKey: 'lesson:intro', positionSec: 42, updatedAt: recent },
+      { enrollmentId: 'enrollment-1', lessonVersionId: lessonOneId, stableLessonKey: 'lesson:intro', positionSec: 42, updatedAt: recent },
       { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-from-another-pin', stableLessonKey: 'lesson:intro', positionSec: 99, updatedAt: recent },
     ]);
     creatorPrisma.completionDecision.findMany.mockResolvedValue([
-      { enrollmentId: 'enrollment-1', courseVersionId: 'version-1', outcome: 'COMPLETED', evaluatedAt: recent },
+      { enrollmentId: 'enrollment-1', courseVersionId: versionOneId, outcome: 'COMPLETED', evaluatedAt: recent },
       { enrollmentId: 'enrollment-2', courseVersionId: 'version-old', outcome: 'COMPLETED', evaluatedAt: recent },
     ]);
     authClientMock.getUsersBatch.mockResolvedValue({
@@ -2086,32 +2125,36 @@ describe('CreatorLearnersController', () => {
       'learner-2': { name: 'Trần Bình', email: 'binh@example.test', username: 'binh', role: 'LEARNER' },
     });
 
-    const response: any = await creatorLearners.listCreatorLearners(creatorRequest({ query: { page: '1', limit: '20' } }));
+    const response: any = await creatorLearners.listCreatorLearners(creatorRequest({ query: { pathId: pathOneId, page: '1', limit: '20' } }));
 
     expect(response).toMatchObject({ success: true, code: 200, data: { pagination: { total: 2 } } });
     expect(creatorPrisma.enrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { courseId: { in: ['course-1', 'course-2'] }, revokedAt: null, userId: { in: ['learner-1', 'learner-2'] } },
+      where: { userId: { in: ['learner-1', 'learner-2'] }, courseId: { in: [courseOneId, courseTwoId] }, revokedAt: null },
     }));
-    expect(creatorPrisma.$queryRaw).toHaveBeenCalledTimes(2);
     expect(response.data.learners).toEqual(expect.arrayContaining([
       expect.objectContaining({
         learnerId: 'learner-1', displayName: 'Nguyễn An', email: 'an@example.test', avatarUrl: 'https://cdn.test/an.png',
-        enrolledCourseCount: 2, completedCourseCount: 1, averageProgressPercent: 50, status: 'STALLED',
+        enrolledPathCount: 1, completedPathCount: 0, averagePathCompletionPercent: 50, status: 'IN_PROGRESS',
       }),
-      expect.objectContaining({ learnerId: 'learner-2', completedCourseCount: 0, averageProgressPercent: null, status: 'STALLED' }),
+      expect.objectContaining({ learnerId: 'learner-2', enrolledPathCount: 1, completedPathCount: 0, averagePathCompletionPercent: null, status: 'STALLED' }),
     ]));
   });
 
   it('keeps Course version reads within the shared eight-request dependency bulkhead', async () => {
-    const courseIds = Array.from({ length: 9 }, (_, index) => `course-${index}`);
+    const courseIds = Array.from({ length: 9 }, (_, index) => `22222222-2222-4222-8222-00000000000${index}`);
+    const versionIds = Array.from({ length: 9 }, (_, index) => `44444444-4444-4444-8444-00000000000${index}`);
     const now = new Date();
-    courseClientMock.getCreatorCourseCatalog.mockResolvedValue(courseIds.map((id) => ({ id, title: id })));
-    creatorPrisma.$queryRaw.mockResolvedValueOnce([{ total: 1n }]).mockResolvedValueOnce([{ userId: 'learner-1' }]);
+    creatorPrisma.creatorPathEnrollmentManifest.findMany.mockResolvedValue([
+      makePathRegistration('learner-1', courseIds.map((contentId, index) => ({
+        contentId,
+        learnedCourseVersionId: versionIds[index]!,
+      })), now),
+    ]);
     creatorPrisma.enrollment.findMany.mockResolvedValue(courseIds.map((courseId, index) => ({
       id: `enrollment-${index}`,
       userId: 'learner-1',
       courseId,
-      courseVersionId: `version-${index}`,
+      courseVersionId: versionIds[index]!,
       enrolledAt: now,
     })));
 
@@ -2122,42 +2165,51 @@ describe('CreatorLearnersController', () => {
       maxConcurrentReads = Math.max(maxConcurrentReads, concurrentReads);
       await new Promise((resolve) => setTimeout(resolve, 1));
       concurrentReads -= 1;
-      const index = Number(versionId.slice('version-'.length));
-      return creatorVersion(versionId, courseIds[index], `lesson-version-${index}`, `lesson:${index}`);
+      const index = Number(versionId.slice(-1));
+      return creatorVersion(versionId, courseIds[index]!, `lesson-version-${index}`, `lesson:${index}`);
     });
 
-    const response: any = await creatorLearners.listCreatorLearners(creatorRequest({ query: { page: '1', limit: '20' } }));
+    const response: any = await creatorLearners.listCreatorLearners(creatorRequest({ query: { pathId: pathOneId, page: '1', limit: '20' } }));
 
     expect(response).toMatchObject({ success: true, code: 200 });
     expect(courseClientMock.getCourseVersionById).toHaveBeenCalledTimes(9);
     expect(maxConcurrentReads).toBe(8);
   });
 
-  it('returns pinned lesson progress and rejects a course outside the Creator catalog', async () => {
+  it('returns pinned lesson progress and rejects a path outside the Creator catalog', async () => {
     const recent = new Date('2026-11-16T10:00:00.000Z');
+    creatorPrisma.creatorPathEnrollmentManifest.findMany.mockResolvedValue([
+      makePathRegistration('learner-1', [{ contentId: courseOneId, learnedCourseVersionId: versionOneId }], recent),
+    ]);
     creatorPrisma.enrollment.findMany.mockResolvedValue([
-      { id: 'enrollment-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1', enrolledAt: recent },
+      { id: 'enrollment-1', userId: 'learner-1', courseId: courseOneId, courseVersionId: versionOneId, enrolledAt: recent },
     ]);
     creatorPrisma.lessonCompletionEvidence.findMany.mockResolvedValue([
-      { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', stableLessonKey: 'lesson:intro', completedAt: recent },
+      { enrollmentId: 'enrollment-1', lessonVersionId: lessonOneId, stableLessonKey: 'lesson:intro', completedAt: recent },
       { enrollmentId: 'enrollment-1', lessonVersionId: 'old-lesson-version', stableLessonKey: 'lesson:intro', completedAt: new Date('2026-11-17T10:00:00.000Z') },
     ]);
     creatorPrisma.lessonResumeState.findMany.mockResolvedValue([
-      { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', stableLessonKey: 'lesson:intro', positionSec: 42, updatedAt: recent },
+      { enrollmentId: 'enrollment-1', lessonVersionId: lessonOneId, stableLessonKey: 'lesson:intro', positionSec: 42, updatedAt: recent },
       { enrollmentId: 'enrollment-1', lessonVersionId: 'old-lesson-version', stableLessonKey: 'lesson:intro', positionSec: 99, updatedAt: new Date('2026-11-17T10:00:00.000Z') },
     ]);
     creatorPrisma.completionDecision.findMany.mockResolvedValue([
-      { enrollmentId: 'enrollment-1', courseVersionId: 'version-1', outcome: 'INELIGIBLE', evaluatedAt: recent },
+      { enrollmentId: 'enrollment-1', courseVersionId: versionOneId, outcome: 'INELIGIBLE', evaluatedAt: recent },
     ]);
 
-    const detail: any = await creatorLearners.getCreatorLearnerDetail(creatorRequest({ params: { learnerId: 'learner-1' } }));
-    expect(detail).toMatchObject({ success: true, data: { courses: [{
-      courseId: 'course-1', courseVersionId: 'version-1', courseTitle: 'Course one snapshot', progressPercent: 100,
-      lessons: [{ lessonId: 'lesson-version-1', status: 'COMPLETED', progressSeconds: 42, completedAt: recent.toISOString() }],
+    const detail: any = await creatorLearners.getCreatorLearnerDetail(creatorRequest({
+      params: { learnerId: 'learner-1' },
+      query: { pathId: pathOneId },
+    }));
+    expect(detail).toMatchObject({ success: true, data: { paths: [{
+      pathId: pathOneId,
+      contents: [{
+        contentId: courseOneId, courseVersionId: versionOneId, progressPercent: 100,
+        lessons: [{ lessonId: lessonOneId, status: 'COMPLETED', progressSeconds: 42, completedAt: recent.toISOString() }],
+      }],
     }] } });
 
     const unowned: any = await creatorLearners.getCreatorLearnerDetail(creatorRequest({
-      params: { learnerId: 'learner-1' }, query: { courseId: 'course-outside-owner' },
+      params: { learnerId: 'learner-1' }, query: { pathId: '99999999-9999-4999-8999-999999999999' },
     }));
     expect(unowned).toMatchObject({ success: false, code: 404 });
     expect(creatorPrisma.enrollment.findMany).toHaveBeenCalledTimes(1);
@@ -2165,10 +2217,10 @@ describe('CreatorLearnersController', () => {
 
   it('validates bounded reminder text, control characters, and stable idempotency before any lookup', async () => {
     const invalidRequests = [
-      { courseId: 'course-1', title: '  ', body: 'Please continue' },
-      { courseId: 'course-1', title: 'a'.repeat(121), body: 'Please continue' },
-      { courseId: 'course-1', title: 'Continue learning', body: 'a'.repeat(1001) },
-      { courseId: 'course-1', title: 'Continue\u0001learning', body: 'Please continue' },
+      { courseId: courseOneId, title: '  ', body: 'Please continue' },
+      { courseId: courseOneId, title: 'a'.repeat(121), body: 'Please continue' },
+      { courseId: courseOneId, title: 'Continue learning', body: 'a'.repeat(1001) },
+      { courseId: courseOneId, title: 'Continue\u0001learning', body: 'Please continue' },
     ];
     for (const body of invalidRequests) {
       const response: any = await creatorLearners.sendCreatorLearnerReminder(creatorRequest({
@@ -2178,7 +2230,7 @@ describe('CreatorLearnersController', () => {
     }
     const invalidKey: any = await creatorLearners.sendCreatorLearnerReminder(creatorRequest({
       params: { learnerId: 'learner-1' },
-      body: { courseId: 'course-1', title: 'Continue learning', body: 'Please continue' },
+      body: { courseId: courseOneId, title: 'Continue learning', body: 'Please continue' },
       idempotencyKey: 'not-a-uuid',
     }));
     expect(invalidKey).toMatchObject({ success: false, code: 400 });
@@ -2188,42 +2240,48 @@ describe('CreatorLearnersController', () => {
 
   it('uses bounded Auth batches when filtering beyond the first hundred learners', async () => {
     const now = new Date();
+    creatorPrisma.creatorPathEnrollmentManifest.findMany.mockResolvedValue(Array.from({ length: 101 }, (_, index) => (
+      makePathRegistration(`learner-${index}`, [{ contentId: courseOneId, learnedCourseVersionId: versionOneId }], now)
+    )));
     creatorPrisma.enrollment.findMany.mockResolvedValue(Array.from({ length: 101 }, (_, index) => ({
-      id: `enrollment-${index}`, userId: `learner-${index}`, courseId: 'course-1', courseVersionId: null, enrolledAt: now,
+      id: `enrollment-${index}`, userId: `learner-${index}`, courseId: courseOneId, courseVersionId: versionOneId, enrolledAt: now,
     })));
     authClientMock.getUsersBatch.mockImplementation(async (userIds: string[]) => Object.fromEntries(
       userIds.map((userId) => [userId, { name: `Learner ${userId.split('-')[1]}`, email: `${userId}@example.test`, username: null, role: 'LEARNER' }]),
     ));
-    const response: any = await creatorLearners.listCreatorLearners(creatorRequest({ query: { search: 'Learner 100' } }));
+    const response: any = await creatorLearners.listCreatorLearners(creatorRequest({ query: { pathId: pathOneId, search: 'Learner 100' } }));
     expect(response).toMatchObject({ success: true, data: { pagination: { total: 1 } } });
     expect(response.data.learners).toMatchObject([{ learnerId: 'learner-100', displayName: 'Learner 100' }]);
     expect(authClientMock.getUsersBatch.mock.calls.map(([userIds]) => userIds.length)).toEqual([100, 1]);
   });
 
   it('returns an explicit capacity response instead of a truncated filtered total', async () => {
-    creatorPrisma.enrollment.findMany.mockResolvedValue(Array.from({ length: 1001 }, (_, index) => ({
-      id: `enrollment-${index}`, userId: `learner-${index}`, courseId: 'course-1', courseVersionId: null, enrolledAt: new Date(),
-    })));
-    const response: any = await creatorLearners.listCreatorLearners(creatorRequest({ query: { search: 'needle' } }));
+    creatorPrisma.creatorPathEnrollmentManifest.findMany.mockResolvedValue(Array.from({ length: 5001 }, (_, index) => (
+      makePathRegistration(`learner-${index}`, [{ contentId: courseOneId, learnedCourseVersionId: versionOneId }])
+    )));
+    const response: any = await creatorLearners.listCreatorLearners(creatorRequest({ query: { pathId: pathOneId, search: 'needle' } }));
     expect(response).toMatchObject({ success: false, code: 422, data: null });
-    expect(creatorPrisma.enrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 1001 }));
+    expect(creatorPrisma.creatorPathEnrollmentManifest.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 5001 }));
     expect(authClientMock.getUsersBatch).not.toHaveBeenCalled();
   });
 
   it('dispatches reminders only for an active owned enrollment with the stable command id', async () => {
-    creatorPrisma.enrollment.findFirst.mockResolvedValue({ id: 'enrollment-1' });
+    creatorPrisma.creatorPathEnrollmentManifest.findMany.mockResolvedValue([
+      makePathRegistration('learner-1', [{ contentId: courseOneId, learnedCourseVersionId: versionOneId }]),
+    ]);
+    creatorPrisma.enrollment.findFirst.mockResolvedValue({ id: 'enrollment-1', courseVersionId: versionOneId });
     notificationClientMock.sendCreatorLearningReminder.mockResolvedValue({ outcome: 'OPTED_OUT' });
     const commandId = '7f9df98d-b065-48c5-9ddd-fc50625243f4';
     const response: any = await creatorLearners.sendCreatorLearnerReminder(creatorRequest({
       params: { learnerId: 'learner-1' },
-      body: { courseId: 'course-1', title: '  Tiếp tục bài học nhé  ', body: '  Mình có thể hỗ trợ nếu bạn cần.  ' },
+      body: { courseId: courseOneId, title: '  Tiếp tục bài học nhé  ', body: '  Mình có thể hỗ trợ nếu bạn cần.  ' },
       idempotencyKey: commandId,
     }));
     expect(creatorPrisma.enrollment.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { userId: 'learner-1', courseId: 'course-1', revokedAt: null },
+      where: { userId: 'learner-1', courseId: courseOneId, revokedAt: null },
     }));
     expect(notificationClientMock.sendCreatorLearningReminder).toHaveBeenCalledWith({
-      commandId, creatorId: 'creator-1', learnerId: 'learner-1', courseId: 'course-1',
+      commandId, creatorId: 'creator-1', learnerId: 'learner-1', courseId: courseOneId,
       title: 'Tiếp tục bài học nhé', body: 'Mình có thể hỗ trợ nếu bạn cần.',
     }, 'trace-creator-learners');
     expect(response).toMatchObject({ success: true, code: 200, data: { outcome: 'OPTED_OUT' } });
@@ -2232,7 +2290,7 @@ describe('CreatorLearnersController', () => {
     creatorPrisma.enrollment.findFirst.mockResolvedValue(null);
     const inactive: any = await creatorLearners.sendCreatorLearnerReminder(creatorRequest({
       params: { learnerId: 'learner-1' },
-      body: { courseId: 'course-1', title: 'Tiếp tục học', body: 'Hãy quay lại khi thuận tiện.' },
+      body: { courseId: courseOneId, title: 'Tiếp tục học', body: 'Hãy quay lại khi thuận tiện.' },
       idempotencyKey: commandId,
     }));
     expect(inactive).toMatchObject({ success: false, code: 404 });
@@ -2240,21 +2298,24 @@ describe('CreatorLearnersController', () => {
   });
 
   it('rejects reminders when the active enrollment completed its pinned course version', async () => {
-    creatorPrisma.enrollment.findFirst.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
+    creatorPrisma.creatorPathEnrollmentManifest.findMany.mockResolvedValue([
+      makePathRegistration('learner-1', [{ contentId: courseOneId, learnedCourseVersionId: versionOneId }]),
+    ]);
+    creatorPrisma.enrollment.findFirst.mockResolvedValue({ id: 'enrollment-1', courseVersionId: versionOneId });
     creatorPrisma.completionDecision.findFirst.mockResolvedValue({ outcome: 'COMPLETED' });
 
     const response: any = await creatorLearners.sendCreatorLearnerReminder(creatorRequest({
       params: { learnerId: 'learner-1' },
-      body: { courseId: 'course-1', title: 'Tiếp tục học', body: 'Hãy quay lại khi thuận tiện.' },
+      body: { courseId: courseOneId, title: 'Tiếp tục học', body: 'Hãy quay lại khi thuận tiện.' },
       idempotencyKey: '7f9df98d-b065-48c5-9ddd-fc50625243f4',
     }));
 
     expect(creatorPrisma.completionDecision.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { enrollmentId: 'enrollment-1', courseVersionId: 'version-1' },
+      where: { enrollmentId: 'enrollment-1', courseVersionId: versionOneId },
       orderBy: { evaluatedAt: 'desc' },
     }));
     expect(response).toMatchObject({ success: false, code: 422, data: null });
-    expect(response.message).toBe('Không thể gửi lời nhắc cho khóa học đã hoàn thành.');
+    expect(response.message).toBe('Không thể gửi lời nhắc cho Content đã hoàn thành.');
     expect(notificationClientMock.sendCreatorLearningReminder).not.toHaveBeenCalled();
   });
 });

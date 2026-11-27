@@ -9,7 +9,7 @@ export async function postAuthEmailNotification(
   traceId: string,
 ): Promise<{ messageId?: string; simulated?: boolean } | undefined> {
   const env = getEnv();
-  const notificationUrl = (env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
+  const notificationUrl = (env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
   const response = await fetchWithTimeout(`${notificationUrl}${path}`, {
     method: 'POST',
     body: JSON.stringify(payload),

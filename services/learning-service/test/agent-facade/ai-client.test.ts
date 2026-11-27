@@ -33,7 +33,7 @@ describe('AgentAiClient internal authentication', () => {
 
   it.each([
     ['CONSENT_STALE', 409, 'Database connection failed to ep-red-resonance', 'CONSENT_STALE', 'Thông tin đồng ý AI đã thay đổi. Vui lòng tải lại trước khi tiếp tục.'],
-    ['INTERNAL_DB_ERROR', 503, 'Database connection failed to ep-red-resonance', 'UNAVAILABLE', 'Trợ lý đang tạm bận. Bạn có thể thử lại sau hoặc tiếp tục học trên lộ trình.'],
+    ['INTERNAL_DB_ERROR', 503, 'Database connection failed to ep-red-resonance', 'UNAVAILABLE', DEFAULT_AGENT_ERROR_MESSAGE],
     [{ toString: null }, 503, 'Database connection failed to ep-red-resonance', 'UNAVAILABLE', DEFAULT_AGENT_ERROR_MESSAGE],
   ])('keeps only an allowlisted reason and its approved message for upstream %s', async (reason, status, message, expectedReason, expectedMessage) => {
     vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([{ keyId: 'test-key', issuer: 'learning-service', audience: 'ai-service',

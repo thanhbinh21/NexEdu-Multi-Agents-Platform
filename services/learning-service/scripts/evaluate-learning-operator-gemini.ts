@@ -8,10 +8,10 @@ import { safeErrorEvidence, safeRow, sha256, taskRecoveryPlan, validateProfileBi
 export const DIAGNOSTIC_CASE_IDS = ['G-037', 'G-025', 'G-013'] as const;
 export const REQUIRED_DIAGNOSTIC_SOURCES = [
   'services/learning-service/src/app.module.ts', 'services/learning-service/src/modules/agent-owner/operator/operator.module.ts',
-  'services/learning-service/src/modules/agent-owner/operator/operator.controller.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-task.service.ts',
+  'services/learning-service/src/modules/agent-owner/operator/operator.controller.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-boundary.ts',
   'services/learning-service/src/modules/agent-owner/operator/operator-runner.service.ts', 'services/learning-service/src/modules/agent-owner/policies/operator-policy.ts',
   'services/learning-service/src/modules/agent-owner/operator/operator-tools.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-provider.ts',
-  'services/learning-service/src/modules/agent-owner/operator/gemini-operator-provider.ts', 'services/learning-service/src/modules/agent-owner/operator/operator-write-boundary.ts',
+  'services/learning-service/src/modules/agent-owner/operator/gemini-operator-provider.ts',
   'services/learning-service/src/modules/agent-owner/operator/operator-budget.service.ts', 'packages/types/src/index.ts', 'packages/types/src/learning-operator.ts',
   'services/learning-service/scripts/evaluate-learning-operator.ts', 'services/learning-service/scripts/evaluate-learning-operator-gemini.ts',
   'services/learning-service/scripts/learning-operator-gemini-quota.ts',

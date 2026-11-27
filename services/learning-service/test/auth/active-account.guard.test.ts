@@ -211,8 +211,6 @@ describe('ActiveAccountGuard', () => {
     for (const method of authenticatedFoundationMethods) {
       expect(Reflect.getMetadata(GUARDS_METADATA, (FoundationController.prototype as any)[method]), method).toContain(ActiveAccountGuard);
     }
-    expect(Reflect.getMetadata(GUARDS_METADATA, (FoundationController.prototype as any).publicLearningJourney) ?? [])
-      .not.toContain(ActiveAccountGuard);
 
     for (const method of ['list', 'create', 'publish']) {
       expect(Reflect.getMetadata(GUARDS_METADATA, (RetrievalDefinitionController.prototype as any)[method]), method).toContain(ActiveAccountGuard);

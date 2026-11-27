@@ -8,9 +8,9 @@ NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế t
 | `auth-service` | Identity, role, session | 3001 |
 | `catalog-service` | Catalog, course và lesson | 3002 |
 | `payment-service` | Order, SePay, earnings, payout | 3003 |
-| `media-service` | Upload và protected media delivery | 3004 |
-| `notification-service` | Notification | 3005 |
-| `learning-service` | Enrollment, progress, assessment, learning foundation and certificates | 3006 |
+| `platform-service` | Media upload and private delivery, Notification and OTP | 3004 |
+| `learning-service` | Enrollment, progress, assessment, certificates and learner Roadmaps | 3006 |
+| `ai-service` | Agent capabilities, AI providers and accounting | 3007 |
 
 Client chỉ gọi backend qua Kong Gateway. Các service không truy cập database của nhau; internal HTTP cần `x-internal-secret`. Public và protected response dùng `ApiResponse<T>` với đủ `success`, `code`, `message`, `data`, `trace_id`.
 
@@ -91,8 +91,18 @@ Startup validates AI ENV and rejects retired/unknown Operator/Companion settings
 
 ## Local development
 
-Tạo các file local từ `.env.example` và `services/*/.env.example`; không commit secret. Sau đó dùng đúng workflow hằng ngày:
+The six-owner candidate requires a separate approved Platform target and clean schema binding in Phase 2. Keep the existing serving release running against its original seven owners until coordinated cutover. The candidate launcher and database setup commands stop before starting infrastructure or issuing mutations. See the [checkpoint](docs/roadmap/NEXEDU-DATABASE-ARCHITECTURE-AND-DATA-LIFECYCLE-MASTER-PLAN.md#64-execution-ledger) for source provenance and verification.
 
+Validate the candidate from this checkout with the existing local toolchain.
+
+\`\`\`bash
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm prisma:generate:all
+pnpm build:shared
+pnpm data:verify
+pnpm seed:demo -- --dry-run
+pnpm test:architecture
+\`\`\`
 ```bash
 # Terminal 1: infrastructure, database readiness, migrations, shared packages and backend services
 pnpm dev:services
@@ -123,9 +133,9 @@ Nghiệm thu Agent cần [Real-Execution Parity & Usability Policy](AGENT-POLICY
 
 Bộ demo R1–R7 đã được chuẩn bị tại runtime hiện tại. `node scripts/seed/development-demo.mjs` chỉ xem kế hoạch, không ghi dữ liệu; thêm `--apply` để chạy scoped updates qua owner API trên development targets đã xác minh. Giữ ignored `tmp/uat-development-demo/receipt.json` khi chạy lại: receipt giữ provenance và IDs, seed từ chối đoán khi trạng thái không khớp. Công cụ này không publish shared Roadmap draft, tạo order/settlement hoặc cấp quyền Premium. Không cần chạy lại để đăng nhập hay làm Manual UAT.
 
-Roadmap dùng một canonical model tại `packages/types/src/roadmap.ts`. `pnpm exec tsx scripts/roadmap-centric/export-catalog.ts` validate và xuất corpus/coverage hiện tại; `pnpm exec tsx scripts/roadmap-centric/import.ts` chỉ validate theo mặc định, thêm `--apply` để seed bản nháp qua Kong. Development publish cần `--publish --reviewed-hash <hash> --review-note "<review note>"` và reviewer actor độc lập; `--check-published` đối chiếu draft/publication với dataset. CAS chống ghi đè; Roadmap không có content version, conversion adapter hoặc pinning. Course/enrollment/payment giữ versioning riêng.
+Demo datasets are available for validation. Auth administers scoped identity and Admin credentials from server configuration. The pre-cutover data recipes remain accessible in the base Git revision identified by the checkpoint. Production authorization remains separate.
 
-Khi kết thúc phiên local, dùng `pnpm docker:down` và `pnpm dev:kill-ports` để dọn process/infrastructure.
+Roadmap uses one canonical model at \`packages/types/src/roadmap.ts\`. \`pnpm data:export\` validates and exports the current corpus and coverage. Course, enrollment and Payment retain their exact version contracts. Agent acceptance follows the [Real-Execution Parity & Usability Policy](AGENT-POLICY.md#real-execution-parity--usability-policy).
 
 ## Baseline runtime verification commands
 
@@ -134,19 +144,23 @@ Reusable Learner/Creator/Admin/Independent Admin Reviewer identities use the ign
 ```bash
 pnpm test:architecture
 pnpm --filter @lms/auth-service test
-pnpm --filter @lms/media-service test
+pnpm --filter @lms/platform-service test
 pnpm --filter @lms/payment-service test
 pnpm --filter @lms/learning-service test
 pnpm --filter web-client build
 ```
 
-Prisma generation có thể chạy với URL placeholder hợp lệ cho mục đích generate. Agent được phép kiểm tra và chạy migration trên Neon development database hiện tại, kể cả reset development data hoặc dựng lại migration baseline khi task cần. Không chạy thao tác này trên production/shared database nếu chưa được yêu cầu rõ.
+Prisma generation accepts valid placeholder URLs. Development uses five Neon databases (Auth, Learning, Payment, AI and Platform on the former Notification project) and Docker PostgreSQL for Catalog. Verify owner targets with `node scripts/assert-development-env.mjs --connect`; preserve the existing volume and source databases. Schema corrections after cutover use forward migrations. Database reset or reseeding is prohibited for this completion task.
 
 Payment can run locally while SePay setup is deferred: set `SEPAY_ENABLED=false` in `services/payment-service/.env`. This mode is development-only; priced checkout and SePay webhooks return 503 while the remaining Payment APIs and database readiness stay available. The API token may be stored now without enabling the provider. To enable SePay later, remove this flag or set it to `true` and provide the complete confirmed sandbox configuration. Production cannot use the disabled mode.
 
 ### Machine-specific development database targets
 
-When an explicitly authorized development setup uses different Neon endpoints, create the ignored root `development-targets.local.json`. Each owner (`auth`, `learning`, `payment`, `media`, `notification`) may pin `endpointId` (without `-pooler`), `projectId` and `branchId`; use `null` for unknown project/branch metadata. Do not put credentials or URLs in this file. Unlisted owners retain the repository defaults. The guard still checks the exact endpoint, Neon hostname, database, schema and read-only connectivity before database commands. Course cannot be overridden and must use `127.0.0.1:5433/course_db` with `DATABASE_TARGET_MODE=local`.
+Runtime credentials use an owner-specific restricted role in both `DATABASE_URL` and `DIRECT_URL`. Keep the original migration-owner credential separately in the ignored `services/<owner>-service/.env.migration.local` as `DIRECT_URL` (AI uses `DIRECT_URL_AI`). Guarded migration dev/deploy/status commands read that file, require the same approved database and a distinct role, and never pass migration credentials to the service launcher. Runtime roles have business-table DML, no schema CREATE and no migration-ledger access. Preserve these local migration credentials and their protected recovery copies.
+
+Build the schema-only production release with `pnpm schema:release:package`; verify its manifest with `node scripts/operations/package-schema-release.mjs --verify`. Baselines are included by default; later forward migrations require an explicit reviewed `--allow-forward=<owner-service>/<timestamp_name>`. Production owner env files use `.env.production`; never copy Development connections into them. Production launch remains blocked by `scripts/operations/deploy-lightsail.sh` until the migration/target and release acceptance gates are complete. Cold local rehearsal is separate from permission to deploy.
+
+When an explicitly authorized development setup uses different Neon endpoints, create the ignored root `development-targets.local.json`. Each owner (`auth`, `learning`, `payment`, `platform`, `ai`) may pin `endpointId` (without `-pooler`), `projectId` and `branchId`; use `null` for unknown project/branch metadata. Do not put credentials or URLs in this file. Unlisted owners retain the repository defaults. The guard still checks the exact endpoint, Neon hostname, database, schema and read-only connectivity before database commands. Course cannot be overridden and must use `127.0.0.1:5433/nexedu_catalog` with `DATABASE_TARGET_MODE=local`.
 
 ```json
 {
@@ -158,7 +172,7 @@ When an explicitly authorized development setup uses different Neon endpoints, c
 }
 ```
 
-For a fresh local Course volume, set `POSTGRES_USER=course_user`, `POSTGRES_DB=course_db` and a matching development-only `POSTGRES_PASSWORD` under `services.catalog-postgres.environment` in the ignored `docker-compose.override.yml`. If an older override uses `services.course-db`, rename that key to `catalog-postgres` and keep its values. The PostgreSQL volume name is declared in `docker-compose.yml`. For an existing Kafka broker on a different volume, set `NEXEDU_KAFKA_DATA_VOLUME` in the local root `.env` to the volume already mounted at `/var/lib/kafka/data` before switching Compose projects. Stop the legacy PostgreSQL, Kafka, and Kong containers before starting the replacement containers on the same ports and volumes. Preserve existing development data before applying migrations.
+For a fresh local Course volume, set `POSTGRES_USER=course_user`, `POSTGRES_DB=nexedu_catalog` and a matching development-only `POSTGRES_PASSWORD` under `services.catalog-postgres.environment` in the ignored `docker-compose.override.yml`. If an older override uses `services.course-db`, rename that key to `catalog-postgres` and keep its values. The PostgreSQL volume name is declared in `docker-compose.yml`. For an existing Kafka broker on a different volume, set `NEXEDU_KAFKA_DATA_VOLUME` in the local root `.env` to the volume already mounted at `/var/lib/kafka/data` before switching Compose projects. Stop the legacy PostgreSQL, Kafka, and Kong containers before starting the replacement containers on the same ports and volumes. Preserve existing development data before applying migrations.
 
 ## Documentation
 

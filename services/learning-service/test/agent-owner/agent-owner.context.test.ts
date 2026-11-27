@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { TaskActor } from '../../src/modules/agent-owner/operator/operator-task.service.js';
+import type { TaskActor } from '../../src/modules/agent-owner/operator/operator-boundary.js';
 import type { ResolvedCompanionContext } from '@lms/types';
 import { AgentOwnerService } from '../../src/modules/agent-owner/agent-owner.service.js';
 import { AgentOwnerController } from '../../src/modules/agent-owner/agent-owner.controller.js';
-import { OperatorTaskService } from '../../src/modules/agent-owner/operator/operator-task.service.js';
 import { LearningOperatorFacadeController } from '../../src/modules/agent-owner/facade/agent-facade.controller.js';
 import { AgentAiClient } from '../../src/modules/agent-owner/clients/ai-service-client.js';
 import { serviceBodyHash } from '@lms/nestjs-common';
@@ -165,30 +164,6 @@ describe('AgentOwnerService retained admission fence', () => {
   });
 });
 
-describe('Learning Operator MVP admission', () => {
-  it('rejects new append, edit, and archive tasks before writing a task or Owner effect', async () => {
-    const actor = { userId: actorId, userRole: 'learner', traceId };
-    const tx = { $executeRaw: vi.fn(async () => undefined), learningOperatorTask: {
-      findUnique: vi.fn(async () => null), create: vi.fn(),
-    } };
-    const transaction = vi.fn(async (work: (value: unknown) => unknown) => work(tx));
-    const tasks = new OperatorTaskService({ $transaction: transaction } as any, technicalPolicy([actorId]));
-    const common = { consent: syntheticConsent };
-    const requestId = '44444444-4444-4444-8444-444444444444';
-
-    await expect(tasks.start(actor, { requestId, kind: 'GOAL_TO_SKILLS', goal: 'SQL', ...common,
-      append: { planId: '22222222-2222-4222-8222-222222222222', expectedRevision: 1, skillRoadmapId: 'roadmap.sql' } }))
-      .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
-    await expect(tasks.start(actor, { requestId, kind: 'EDIT_OWNED_ROADMAP', operations: ['RENAME_TITLE'],
-      recipe: { mode: 'RENAME_TITLE', planId: '22222222-2222-4222-8222-222222222222', expectedRevision: 1, title: 'SQL' }, ...common }))
-      .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
-    await expect(tasks.start(actor, { requestId, kind: 'ARCHIVE_CREATED_PLAN',
-      sourceTaskId: '33333333-3333-4333-8333-333333333333' }))
-      .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
-    expect(tx.learningOperatorTask.create).not.toHaveBeenCalled();
-  });
-});
-
 describe('AgentOwnerService synthetic lifecycle', () => {
   it.each(['enabled', 'disabled', 'exact CREATE grant'] as const)('prepares safely and gates native confirmation/execution (%s)', async mode => {
     const allowApply = mode !== 'disabled';
@@ -347,35 +322,6 @@ describe('AgentOwnerService synthetic lifecycle', () => {
       status: 'COMMITTED', ack: { planId, commandId, readback: { kind: 'COMPLETE' } },
     });
     await expect(service.readback({ traceId }, { taskId, commandId })).resolves.toMatchObject({ kind: 'COMPLETE', planId });
-  });
-});
-
-describe('Owner Operator UNKNOWN recovery', () => {
-  it('looks up the original operation and keeps an inconclusive task UNKNOWN', async () => {
-    const taskId = '11111111-1111-4111-8111-111111111111';
-    const operationId = '22222222-2222-4222-8222-222222222222';
-    const commandId = '33333333-3333-4333-8333-333333333333';
-    const task: any = { id: taskId, ownerId: actorId, taskRevision: 7, status: 'UNKNOWN', currentOperationId: operationId,
-      outcome: { kind: 'UNKNOWN', reason: 'READBACK_UNAVAILABLE' }, controls: {}, payload: { messages: [] } };
-    const operation = { id: operationId, taskId, ownerId: actorId, commandId, status: 'UNKNOWN' };
-    const tx: any = { $queryRaw: vi.fn(async () => []), $executeRaw: vi.fn(async () => 1),
-      learningOperatorTask: { findUnique: vi.fn(async () => task), update: vi.fn(async ({ data }: any) => {
-        Object.assign(task, data, { ...(data.taskRevision?.increment ? { taskRevision: task.taskRevision + data.taskRevision.increment } : {}) });
-        return task;
-      }) } };
-    const prisma: any = { learningOperatorTask: { findFirst: vi.fn(async () => task) },
-      learningOperatorOperation: { findFirst: vi.fn(async () => operation) },
-      $transaction: vi.fn(async (work: (value: unknown) => unknown) => work(tx)) };
-    const service = new OperatorTaskService(prisma, {} as never);
-    const verify = vi.fn(async () => ({ kind: 'UNKNOWN' as const, reason: 'READBACK_UNAVAILABLE' as const }));
-
-    await expect(service.recover({ userId: actorId, userRole: 'learner', traceId }, taskId,
-      { requestId: '44444444-4444-4444-8444-444444444444', expectedTaskRevision: 7 }, verify))
-      .resolves.toMatchObject({ action: 'UNRESOLVED', task: { status: 'UNKNOWN', taskRevision: 8 } });
-    expect(verify).toHaveBeenCalledWith(operationId);
-    expect(prisma.learningOperatorOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: operationId, taskId, ownerId: actorId, status: { in: ['UNKNOWN', 'APPLYING', 'COMMITTED'] } },
-    }));
   });
 });
 

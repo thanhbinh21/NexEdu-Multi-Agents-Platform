@@ -50,7 +50,7 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
     await payment.query(
       `INSERT INTO orders
         (id, user_id, product_type, instructor_id, product_title, amount, revenue_share_pct,
-         platform_fee_pct, currency, status, payment_method, vnp_txn_ref, paid_at, created_at, updated_at)
+         platform_fee_pct, currency, status, payment_method, payment_code, paid_at, created_at, updated_at)
        VALUES ($1, $2, 'COURSE', $3, 'Synthetic finance UI fixture', 20000000, 0.70,
          0.30, 'VND', 'COMPLETED', 'SEPAY', $4, $5, $5, $5)`,
       [orderId, scenario.creator.id, scenario.creator.id, paymentCode, paidAt],

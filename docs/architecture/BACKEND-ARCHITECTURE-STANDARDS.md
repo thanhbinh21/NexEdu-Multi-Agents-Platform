@@ -1,5 +1,7 @@
 # NexEdu Backend Architecture Standards
 
+**Current owner topology.** Platform hosts the Media and Notification modules. Use the [owner map](SERVICE-OWNERSHIP.md) and [Platform ADR](../decisions/ADR-019-platform-service-ownership.md) for release contracts. Historical deployment references identify the pre-cutover release.
+
 **Version:** 0.1 · **Scope:** authorized Stage 1 backend modularization only
 **Authority:** `docs/roadmap/MASTER-PRODUCT-PLAN.md`, accepted ADRs, current source and the scoped refactor plan. This document defines structure; it does not change product or API contracts.
 

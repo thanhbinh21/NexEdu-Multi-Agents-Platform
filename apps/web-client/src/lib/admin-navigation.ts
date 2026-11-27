@@ -5,12 +5,10 @@ export type AdminNavIconKey =
   | 'creator'
   | 'roadmaps'
   | 'skills'
-  | 'archive'
   | 'courses'
   | 'faq'
   | 'reviews'
   | 'categories'
-  | 'technology'
   | 'learning'
   | 'enrollments'
   | 'assets'
@@ -74,13 +72,6 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     items: [
       { id: 'roadmaps', label: 'Roadmap & Item', href: '/admin/roadmaps', icon: 'roadmaps' },
       { id: 'skill-requests', label: 'Yêu cầu kỹ năng', href: '/admin/skill-support-requests', icon: 'skills' },
-      {
-        id: 'archive',
-        label: 'Lưu trữ & Tương thích',
-        href: '/admin/archive',
-        aliases: ['/admin/knowledge', '/admin/learning-foundation', '/admin/learning-path-catalog'],
-        icon: 'archive',
-      },
     ],
   },
   {
@@ -98,7 +89,6 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { id: 'faq-reports', label: 'Báo cáo FAQ', href: '/admin/course-faq-reports', icon: 'faq' },
       { id: 'reviews', label: 'Đánh giá', href: '/admin/reviews', icon: 'reviews' },
       { id: 'categories', label: 'Danh mục', href: '/admin/categories', icon: 'categories' },
-      { id: 'technology', label: 'Cập nhật công nghệ', href: '/admin/technology', icon: 'technology' },
     ],
   },
   {
@@ -174,7 +164,6 @@ const ROUTE_DETAIL_LABELS: Array<{ prefix: string; label: string }> = [
   { prefix: '/admin/creator-applications/', label: 'Chi tiết hồ sơ Creator' },
   { prefix: '/admin/courses/creator-paths/', label: 'Chi tiết lộ trình Creator' },
   { prefix: '/admin/courses/submissions/', label: 'Chi tiết phiên bản gửi duyệt' },
-  { prefix: '/admin/knowledge/mappings', label: 'Mapping tri thức cũ' },
 ];
 
 export function resolveAdminBreadcrumb(pathname: string): AdminBreadcrumbSegment[] {

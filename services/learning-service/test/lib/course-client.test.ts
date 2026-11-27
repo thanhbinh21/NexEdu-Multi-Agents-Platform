@@ -3,12 +3,12 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { resetDependencyBreakers } from '@lms/nestjs-common';
 vi.mock('@lms/logger', () => ({ logger: { warn: vi.fn() } }));
 let scenario = 0;
-let { getCatalogSelectionSnapshot, getCourseById, getCourseCurriculum, getCourseVersionById, getCreatorResourceManifest, getGoalPackVersionLifecycle, getLessonCompanionContext } = await import('../../src/infrastructure/clients/course-client.js');
+let { getCourseById, getCourseCurriculum, getCourseVersionById, getCreatorResourceManifest, getLessonCompanionContext } = await import('../../src/infrastructure/clients/course-client.js');
 beforeEach(async () => {
   resetDependencyBreakers();
   vi.stubEnv('COURSE_SERVICE_URL', `http://course-scenario-${++scenario}.test`);
   vi.resetModules();
-  ({ getCatalogSelectionSnapshot, getCourseById, getCourseCurriculum, getCourseVersionById, getCreatorResourceManifest, getGoalPackVersionLifecycle, getLessonCompanionContext } = await import('../../src/infrastructure/clients/course-client.js'));
+  ({ getCourseById, getCourseCurriculum, getCourseVersionById, getCreatorResourceManifest, getLessonCompanionContext } = await import('../../src/infrastructure/clients/course-client.js'));
 });
 
 function response(status: number, data?: unknown) {
@@ -61,24 +61,6 @@ describe('Course client availability semantics', () => {
     }
   });
 
-  it('loads one exact catalog version and keeps missing distinct from owner outage', async () => {
-    const snapshot = {
-      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java-backend', catalogVersion: 1,
-      title: 'Java Backend', mode: 'INTERVIEW', roleKey: 'java-backend', compositionHash: 'a'.repeat(64),
-      status: 'PUBLISHED', notice: null, modules: [],
-    };
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(response(200, snapshot))
-      .mockResolvedValueOnce(response(404, null))
-      .mockResolvedValueOnce(response(503, null));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await expect(getCatalogSelectionSnapshot('catalog-v1', { throwOnUnavailable: true })).resolves.toEqual(snapshot);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/internal/learning-path-catalog/versions/catalog-v1/snapshot');
-    await expect(getCatalogSelectionSnapshot('missing')).resolves.toBeNull();
-    await expect(getCatalogSelectionSnapshot('catalog-v1', { throwOnUnavailable: true })).rejects.toBeInstanceOf(ServiceUnavailableException);
-  });
-
   it('loads bounded context for one exact CourseVersion and LessonVersion', async () => {
     const data = {
       courseId: 'course-1', courseVersionId: 'version-1', lessonVersionId: 'lesson-version-1',
@@ -118,34 +100,6 @@ describe('Course client availability semantics', () => {
 
     await expect(getLessonCompanionContext('version-1', 'lesson-version-1', new AbortController().signal))
       .rejects.toBeInstanceOf(ServiceUnavailableException);
-  });
-
-  it('keeps lifecycle missing distinct from an owner outage or a foreign version', async () => {
-    vi.stubGlobal('fetch', vi.fn()
-      .mockResolvedValueOnce(response(404, null))
-      .mockResolvedValueOnce(response(503, null))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: {
-        id: 'other-version', packKey: 'PACK', title: 'Pack', version: 2, status: 'WITHDRAWN', contentAvailable: false,
-        reason: 'Withdrawn', replacement: null,
-      } }))));
-    await expect(getGoalPackVersionLifecycle('version-1')).resolves.toBeNull();
-    await expect(getGoalPackVersionLifecycle('version-1')).rejects.toBeInstanceOf(ServiceUnavailableException);
-    await expect(getGoalPackVersionLifecycle('version-1')).rejects.toBeInstanceOf(ServiceUnavailableException);
-  });
-
-  it('reads a withdrawn lifecycle without requiring or returning its content', async () => {
-    const data = { id: 'version-1', packKey: 'PACK', title: 'Pack', version: 1, status: 'WITHDRAWN', contentAvailable: false,
-      reason: 'Correction required', replacement: { id: 'version-2', version: 2, title: 'Corrected Pack', packKey: 'PACK', status: 'WITHDRAWN', contentAvailable: false } };
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, data }))));
-    await expect(getGoalPackVersionLifecycle('version-1')).resolves.toEqual(data);
-  });
-
-  it('rejects lifecycle payloads that omit replacement status or availability', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, data: {
-      id: 'version-1', packKey: 'PACK', title: 'Pack', version: 1, status: 'WITHDRAWN', contentAvailable: false,
-      reason: 'Correction required', replacement: { id: 'version-2', version: 2, title: 'Corrected Pack', packKey: 'PACK' },
-    } }))));
-    await expect(getGoalPackVersionLifecycle('version-1')).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
   it('keeps a Course 404 as missing and exposes a Course 5xx as unavailable', async () => {

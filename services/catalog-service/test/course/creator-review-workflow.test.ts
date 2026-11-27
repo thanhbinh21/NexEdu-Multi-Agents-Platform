@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true, statusCode: 200 })),
@@ -46,7 +46,9 @@ describe('Creator Review & Sole Publish Workflow (WP03)', () => {
   let courseController: InstanceType<typeof CourseController>;
   let adminController: InstanceType<typeof AdminController>;
 
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, data: { allowed: true } })));
     vi.clearAllMocks();
     prisma = {
       course: {

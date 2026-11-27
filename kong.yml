@@ -437,22 +437,14 @@ services:
                       or path == "/course/api/instructors"
                       or path:match("^/course/api/instructors/[^/]+$")
                       or path:match("^/course/api/instructors/[^/]+/courses$")
-                      or path == "/course/api/technology-opportunities"
-                      or path:match("^/course/api/technology%-opportunities/[^/]+$")
-                      or path == "/course/api/public/goal-packs"
+
                       or path == "/course/api/public/discovery"
                       or path == "/course/api/public/discovery/v2"
-                      or path == "/course/api/public/learning-paths"
-                      or path == "/course/api/public/knowledge/nodes"
+
+
                       or path == "/course/api/public/roadmaps"
-                      or path:match("^/course/api/public/knowledge/nodes/[^/]+$")
                       or path:match("^/course/api/public/roadmaps/[^/]+$")
                       or path:match("^/course/api/public/roadmap%-items/[^/]+$")
-                      or path:match("^/course/api/public/knowledge/nodes/[^/]+/expand$")
-                      or path:match("^/course/api/public/knowledge/nodes/[^/]+/resources$")
-                      or path:match("^/course/api/public/learning%-paths/[^/]+$")
-                      or path:match("^/course/api/public/goal%-packs/[^/]+$")
-                      or path:match("^/course/api/public/learning%-units/[^/]+$")
                       or path:match("^/course/api/public/creator%-resources/[^/]+$")
                       or path:match("^/course/api/public/creator%-resources/[^/]+/preview$")
                       or path == "/course/api/creator-learning-paths"
@@ -462,8 +454,7 @@ services:
                     then
                       return
                     end
-                  elseif method == "POST" and path:match("^/course/api/public/learning%-units/[^/]+/practice/[^/]+/answer$") then
-                    return
+
                   end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
@@ -722,7 +713,7 @@ services:
                     end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
-  - name: media-service
+  - name: platform-service
     url: http://host.docker.internal:3004
     connect_timeout: 2000
     read_timeout: 5000
@@ -732,7 +723,7 @@ services:
       - name: media-protected-route
         paths:
           - /media
-        strip_path: true
+        strip_path: false
         methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
         headers:
           authorization:
@@ -807,7 +798,7 @@ services:
       - name: media-public-route
         paths:
           - /media
-        strip_path: true
+        strip_path: false
         methods: [GET, PUT, OPTIONS, HEAD]
         plugins:
           - name: request-transformer
@@ -857,35 +848,10 @@ services:
                   end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
-  - name: media-upload-completion-service
-    url: http://host.docker.internal:3004/api/upload/complete
-    connect_timeout: 2000
-    # Confirmation can upload to Mux for up to five minutes, plus API calls.
-    read_timeout: 420000
-    write_timeout: 5000
-    retries: 0
-    routes:
-      - name: media-upload-completion-route
-        paths:
-          - /media/api/upload/complete
-        strip_path: true
-        methods: [POST]
-        headers:
-          authorization:
-            - "~*.+"
-        plugins: *media-protected-plugins
-
-  - name: notification-service
-    url: http://host.docker.internal:3005
-    connect_timeout: 2000
-    read_timeout: 5000
-    write_timeout: 5000
-    retries: 0
-    routes:
       - name: notification-protected-route
         paths:
           - /notification
-        strip_path: true
+        strip_path: false
         methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
         headers:
           authorization:
@@ -960,7 +926,7 @@ services:
       - name: notification-public-route
         paths:
           - /notification
-        strip_path: true
+        strip_path: false
         methods: [GET, OPTIONS]
         plugins:
           - name: request-transformer
@@ -995,6 +961,24 @@ services:
                     return
                   end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+
+  - name: platform-upload-completion-upstream
+    url: http://host.docker.internal:3004
+    connect_timeout: 2000
+    # Confirmation can upload to Mux for up to five minutes, plus API calls.
+    read_timeout: 420000
+    write_timeout: 5000
+    retries: 0
+    routes:
+      - name: media-upload-completion-route
+        paths:
+          - /media/api/upload/complete
+        strip_path: false
+        methods: [POST]
+        headers:
+          authorization:
+            - "~*.+"
+        plugins: *media-protected-plugins
 
   - name: ai-service
     url: http://host.docker.internal:3007

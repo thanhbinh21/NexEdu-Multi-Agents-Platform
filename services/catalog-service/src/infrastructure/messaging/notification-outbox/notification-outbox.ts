@@ -8,7 +8,7 @@ import { fetchWithTimeout } from '../../../lib/http.js';
 const POLL_INTERVAL_MS = Number(process.env.NOTIFICATION_OUTBOX_POLL_INTERVAL_MS || 5_000);
 const BATCH_SIZE = Number(process.env.NOTIFICATION_OUTBOX_BATCH_SIZE || 20);
 const CLAIM_LEASE_MS = 60_000;
-const NOTIFICATION_SERVICE_URL = (process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
+const PLATFORM_SERVICE_URL = (process.env.PLATFORM_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
 
 class NotificationDeliveryError extends Error {
   constructor(readonly code: string, readonly httpStatus?: number) { super(code); }
@@ -71,7 +71,7 @@ async function deliverToUser(
   recipientRole: string,
 ): Promise<void> {
   const response = await fetchWithTimeout(
-    `${NOTIFICATION_SERVICE_URL}/internal/notifications`,
+    `${PLATFORM_SERVICE_URL}/internal/notification/notifications`,
     {
       method: 'POST',
       headers: { ...internalHeaders('course-service', event.traceId || ''), 'Content-Type': 'application/json' },

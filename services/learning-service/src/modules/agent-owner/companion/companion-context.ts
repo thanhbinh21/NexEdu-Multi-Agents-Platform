@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { AI_POLICY } from '../policies/ai-policy.js';
-import type { TaskActor } from '../operator/operator-task.service.js';
+import type { TaskActor } from '../operator/operator-boundary.js';
 import {
   companionContextRefSchema,
   companionContextResolutionSchema,

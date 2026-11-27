@@ -6,6 +6,9 @@ describe('dependency metrics', () => {
     expect(normalizeDependencyName('http://auth-service:3001')).toBe('auth');
     expect(normalizeDependencyName('http://course-service:3002')).toBe('catalog');
     expect(normalizeDependencyName('http://127.0.0.1:3006')).toBe('learning');
+    expect(normalizeDependencyName('http://platform-service:3004/internal/notification/email-verification')).toBe('notification');
+    expect(normalizeDependencyName('http://localhost:3004/internal/notification/notifications')).toBe('notification');
+    expect(normalizeDependencyName('http://platform-service:3004/internal/media/media-assets/readiness')).toBe('media');
     expect(normalizeDependencyName('https://private-host.example/path?token=secret')).toBe('other');
   });
 

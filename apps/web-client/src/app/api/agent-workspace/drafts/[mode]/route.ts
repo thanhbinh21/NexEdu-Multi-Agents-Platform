@@ -28,9 +28,15 @@ async function mutate(request: NextRequest, context: { params: Promise<{ mode: s
   if (guard) return guard;
   const parsed = await readPersonalJson<unknown>(request, 16 * 1024);
   if ('response' in parsed) return parsed.response;
-  const schema = method === 'POST' ? saveAgentWorkspaceDraftInputSchema : deleteAgentWorkspaceDraftInputSchema;
-  const result = schema.safeParse(parsed.data);
-  if (!result.success || method === 'POST' && result.data.content.mode.toLowerCase() !== mode) return error(400, 'Yêu cầu bản nháp không hợp lệ.');
+  if (method === 'POST') {
+    const result = saveAgentWorkspaceDraftInputSchema.safeParse(parsed.data);
+    if (!result.success || result.data.content.mode.toLowerCase() !== mode) {
+      return error(400, 'Yêu cầu bản nháp không hợp lệ.');
+    }
+    return proxy(request, mode, method, result.data);
+  }
+  const result = deleteAgentWorkspaceDraftInputSchema.safeParse(parsed.data);
+  if (!result.success) return error(400, 'Yêu cầu bản nháp không hợp lệ.');
   return proxy(request, mode, method, result.data);
 }
 

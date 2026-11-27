@@ -8,7 +8,7 @@ import { logger } from '@lms/logger';
 import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
-import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, RoleGuard, Roles, verifyAdminCapability } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
 import { CreatorReviewService } from '../course/application/creator-review.service.js';
 import { AdminModerationService } from './application/admin-moderation.service.js';
@@ -119,6 +119,8 @@ export class AdminController {
     const adminId = String(req.user?.userId || req.headers['x-user-id'] || '');
     try {
       const validated = reviewSubmissionBodySchema.parse(req.body);
+      const capability = await verifyAdminCapability({ caller: 'course-service', userId: adminId, capability: 'catalog.review', traceId });
+      if (!capability.allowed) return res.status(capability.code).json({ success: false, code: capability.code, message: capability.message, data: null, trace_id: traceId });
       const data = await this.reviewService.reviewSubmission(
         req.params.id,
         adminId,
@@ -135,7 +137,7 @@ export class AdminController {
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId,
+          success: false, code: 400, message: err.issues[0].message, data: null, trace_id: traceId,
         });
       }
       if (err instanceof HttpException) {
@@ -231,6 +233,9 @@ export class AdminController {
         };
         return res.status(400).json(bad);
       }
+
+      const capability = await verifyAdminCapability({ caller: 'course-service', userId: String(req.user?.userId || req.headers['x-user-id'] || ''), capability: 'catalog.moderate', traceId });
+      if (!capability.allowed) return res.status(capability.code).json({ success: false, code: capability.code, message: capability.message, data: null, trace_id: traceId });
 
       const existing = await this.prisma.course.findUnique({ where: { id } });
       if (!existing) {
@@ -403,14 +408,16 @@ export class AdminController {
         return res.status(400).json(bad);
       }
 
-      const existing = await this.prisma.review.findUnique({ where: { id } });
-      if (!existing) return res.status(404).json({ success: false, code: 404, message: 'Review not found', data: null, trace_id: traceId });
       const reason = String(body.reason || '').trim();
       if (reason.length < 5 || reason.length > 1000) {
         return res.status(400).json({ success: false, code: 400, message: 'A moderation reason between 5 and 1000 characters is required', data: null, trace_id: traceId });
       }
-      const actorId = String(req.user?.userId || req.headers['x-user-id'] || 'unknown');
+      const actorId = String(req.user?.userId || req.headers['x-user-id'] || '');
       const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || 'ADMIN').toUpperCase();
+      const capability = await verifyAdminCapability({ caller: 'course-service', userId: actorId, capability: 'catalog.moderate', traceId });
+      if (!capability.allowed) return res.status(capability.code).json({ success: false, code: capability.code, message: capability.message, data: null, trace_id: traceId });
+      const existing = await this.prisma.review.findUnique({ where: { id } });
+      if (!existing) return res.status(404).json({ success: false, code: 404, message: 'Review not found', data: null, trace_id: traceId });
       const nextStatus = isFlagged ? 'HIDDEN' : 'VISIBLE';
       const commandId = String(body.commandId || body.idempotencyKey || `review-moderation:${id}:${nextStatus}:v${existing.moderationVersion}`);
       const duplicate = await this.prisma.reviewModerationAction.findUnique({ where: { commandId } });

@@ -17,7 +17,7 @@ describe('registration verification draft', () => {
     const input = {
       maskedEmail: 'n***@example.com',
       accountType: 'CREATOR' as const,
-      returnTo: '/learning-packs/java?catalogVersion=2',
+      returnTo: '/roadmaps/java?view=graph',
       expiresAt: '2026-10-27T12:00:00.000Z',
       resendAvailableAt: '2026-10-27T11:59:00.000Z',
       challengeTicket: 'never-store-this',

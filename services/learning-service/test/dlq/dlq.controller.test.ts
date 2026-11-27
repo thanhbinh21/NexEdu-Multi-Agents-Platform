@@ -12,6 +12,13 @@ const kafkaConsumerMock = vi.hoisted(() => ({
 
 vi.mock('../../src/infrastructure/messaging/outbox.js', () => outboxMock);
 vi.mock('../../src/infrastructure/messaging/kafka-consumer.js', () => kafkaConsumerMock);
+vi.mock('@lms/nestjs-common', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@lms/nestjs-common')>();
+  return {
+    ...actual,
+    verifyAdminCapability: vi.fn().mockResolvedValue({ allowed: true }),
+  };
+});
 
 const { DlqController } = await import('../../src/infrastructure/recovery/dlq.controller.js');
 

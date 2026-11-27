@@ -1,29 +1,30 @@
 import { metrics, type Meter } from '@opentelemetry/api';
 
-const DEPENDENCIES = new Set(['ai', 'auth', 'catalog', 'learning', 'media', 'mux', 'notification', 'payment']);
+const DEPENDENCIES = new Set(['ai', 'auth', 'catalog', 'learning', 'media', 'mux', 'notification', 'payment', 'platform']);
 const SERVICE_HOSTS: Record<string, string> = {
   'ai-service': 'ai',
   'auth-service': 'auth',
   'catalog-service': 'catalog',
   'course-service': 'catalog',
   'learning-service': 'learning',
-  'media-service': 'media',
-  'notification-service': 'notification',
   'payment-service': 'payment',
   'api.mux.com': 'mux',
 };
 const LOCAL_SERVICE_PORTS: Record<string, string> = {
-  '3001': 'auth', '3002': 'catalog', '3003': 'payment', '3004': 'media',
-  '3005': 'notification', '3006': 'learning', '3007': 'ai',
+  '3001': 'auth', '3002': 'catalog', '3003': 'payment', '3006': 'learning', '3007': 'ai',
 };
 
 export function normalizeDependencyName(input: string | URL): string {
   let url: URL;
   try { url = new URL(input); } catch { return 'other'; }
   const hostname = url.hostname.toLowerCase();
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+  if (hostname === 'platform-service' || (loopback && url.port === '3004')) {
+    return /^\/(?:internal\/)?(media|notification)(?:\/|$)/.exec(url.pathname)?.[1] ?? 'platform';
+  }
   return SERVICE_HOSTS[hostname]
     || (DEPENDENCIES.has(hostname) ? hostname : undefined)
-    || (['localhost', '127.0.0.1', '::1'].includes(hostname) ? LOCAL_SERVICE_PORTS[url.port] : undefined)
+    || (loopback ? LOCAL_SERVICE_PORTS[url.port] : undefined)
     || 'other';
 }
 

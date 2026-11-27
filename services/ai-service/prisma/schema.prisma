@@ -28,42 +28,6 @@ enum AiRuntimeAuthorityState {
   FROZEN
 }
 
-model CareerAiUsageReceipt {
-  id               String   @id @default(uuid())
-  ownerId          String   @map("owner_id")
-  requestId        String   @map("request_id")
-  requestHash      String   @map("request_hash")
-  provider         String
-  model            String
-  policyVersion    String   @map("policy_version")
-  status           String
-  reservedUsdMicros BigInt  @map("reserved_usd_micros")
-  actualUsdMicros  BigInt?  @map("actual_usd_micros")
-  outcome          String?
-  deadlineAt       DateTime @map("deadline_at")
-  createdAt        DateTime @default(now()) @map("created_at")
-  updatedAt        DateTime @updatedAt @map("updated_at")
-  settledAt        DateTime? @map("settled_at")
-
-  @@unique([ownerId, requestId])
-  @@index([ownerId, createdAt])
-  @@index([createdAt])
-  @@map("career_ai_usage_receipts")
-}
-
-model CareerAiDailyUsage {
-  id                String   @id @default(uuid())
-  scopeKey          String   @map("scope_key")
-  day               DateTime @db.Date
-  reservedUsdMicros BigInt   @map("reserved_usd_micros")
-  actualUsdMicros   BigInt   @default(0) @map("actual_usd_micros")
-  updatedAt         DateTime @updatedAt @map("updated_at")
-
-  @@unique([scopeKey, day])
-  @@index([day])
-  @@map("career_ai_daily_usage")
-}
-
 model LearningOperatorTask {
   id                 String   @id @default(uuid())
   ownerId            String
@@ -182,19 +146,6 @@ model LearningOperatorUsageAttempt {
   @@unique([taskId, attemptNumber])
   @@index([status, deadlineAt])
   @@map("learning_operator_usage_attempts")
-}
-
-model LearningOperatorDailyUsage {
-  id                String   @id @default(uuid())
-  scopeKey          String
-  day               DateTime @db.Date
-  reservedUsdMicros BigInt   @default(0)
-  actualUsdMicros   BigInt   @default(0)
-  updatedAt         DateTime @updatedAt
-
-  @@unique([scopeKey, day])
-  @@index([day])
-  @@map("learning_operator_daily_usage")
 }
 
 model LearningCompanionConversation {
