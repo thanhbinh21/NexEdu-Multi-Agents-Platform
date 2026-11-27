@@ -37,6 +37,8 @@ model User {
   oauthHandoffs      GoogleOAuthHandoff[]
   creatorCredential  CreatorCredential?
   creatorAccessRequest CreatorAccessRequest?
+  adminCapabilityGrants AdminCapabilityGrant[]
+  adminReauthProofs     AdminReauthProof[]
 
   @@map("users")
 }
@@ -452,6 +454,48 @@ model NotificationOutbox {
   @@index([status, nextAttemptAt])
   @@index([sourceService, sourceResourceType, sourceResourceId])
   @@map("notification_outbox")
+}
+
+/// Scoped Admin capability grants managed by BO/authorized Admin (no self-grant).
+model AdminCapabilityGrant {
+  id          String    @id @default(uuid())
+  granteeId   String    @map("grantee_id")
+  capability  String
+  scope       String    @default("GLOBAL")
+  validFrom   DateTime  @default(now()) @map("valid_from")
+  expiresAt   DateTime? @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  revokedBy   String?   @map("revoked_by")
+  grantedBy   String    @map("granted_by")
+  approvalRef String    @map("approval_ref")
+  reason      String?
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  grantee User @relation(fields: [granteeId], references: [id], onDelete: Cascade)
+
+  @@index([granteeId, capability, revokedAt])
+  @@index([expiresAt])
+  @@map("admin_capability_grants")
+}
+
+/// Single-use fresh re-authentication proof for sensitive Admin operations (TTL 5 minutes).
+model AdminReauthProof {
+  id          String    @id @default(uuid())
+  actorId     String    @map("actor_id")
+  sessionId   String?   @map("session_id")
+  operation   String
+  targetId    String    @map("target_id")
+  payloadHash String    @map("payload_hash")
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at")
+  consumedAt  DateTime? @map("consumed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  actor User @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([actorId, operation, expiresAt])
+  @@map("admin_reauth_proofs")
 }
 
 enum UserRole {

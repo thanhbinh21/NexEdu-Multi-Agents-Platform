@@ -14,7 +14,7 @@ loadDevelopmentIdentityEnv();
 await verifyDevelopmentTargets(resolveDevelopmentTargets());
 
 function run(script) {
-  const args = ['exec', 'tsx', script];
+  const args = ['exec', 'tsx', '--tsconfig', 'services/catalog-service/tsconfig.json', script];
   if (resetRuntime) args.push('--reset-runtime');
   const result = spawnSync(pnpm, args, {
     cwd: root,

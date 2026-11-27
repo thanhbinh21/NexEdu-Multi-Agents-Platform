@@ -129,4 +129,60 @@ export class MediaService {
       },
     });
   }
+
+  async listAdminAssets(params: {
+    page: number;
+    limit: number;
+    type?: 'VIDEO' | 'IMAGE' | 'DOCUMENT';
+    accessClass?: 'PUBLIC_CATALOG' | 'COURSE_CONTENT' | 'PRIVATE_DRAFT' | 'CREATOR_APPLICATION_EVIDENCE' | 'COMPANION_PRIVATE';
+    status?: 'PENDING' | 'UPLOADED' | 'PROCESSED' | 'FAILED';
+  }) {
+    const where: Record<string, unknown> = {};
+    if (params.type) where.type = params.type;
+    if (params.accessClass) where.accessClass = params.accessClass;
+    if (params.status) where.status = params.status;
+
+    const [items, total, aggregate, statusCounts, accessClassCounts] = await Promise.all([
+      this.prisma.mediaAsset.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (params.page - 1) * params.limit,
+        take: params.limit,
+        select: {
+          id: true,
+          filename: true,
+          mimeType: true,
+          size: true,
+          type: true,
+          status: true,
+          accessClass: true,
+          uploaderId: true,
+          courseId: true,
+          lessonId: true,
+          creatorPathId: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      this.prisma.mediaAsset.count({ where }),
+      this.prisma.mediaAsset.aggregate({ _sum: { size: true } }),
+      this.prisma.mediaAsset.groupBy({ by: ['status'], _count: { _all: true } }),
+      this.prisma.mediaAsset.groupBy({ by: ['accessClass'], _count: { _all: true } }),
+    ]);
+
+    return {
+      items,
+      pagination: {
+        page: params.page,
+        limit: params.limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / params.limit)),
+      },
+      summary: {
+        totalBytes: aggregate._sum.size ?? 0,
+        byStatus: Object.fromEntries(statusCounts.map((row) => [row.status, row._count._all])),
+        byAccessClass: Object.fromEntries(accessClassCounts.map((row) => [row.accessClass, row._count._all])),
+      },
+    };
+  }
 }

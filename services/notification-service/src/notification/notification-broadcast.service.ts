@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { ApiResponse, CreateNotificationBroadcast, NotificationBroadcastDto } from '@lms/types';
 import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
-import { randomUUID } from 'node:crypto';
+import crypto, { randomUUID } from 'node:crypto';
 import { fetchWithTimeout } from '../lib/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
@@ -57,8 +57,18 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
     const existing = await this.prisma.notificationBroadcast.findUnique({ where: { commandId: command.commandId } });
     if (existing) return this.replayOrConflict(existing, command, adminId);
 
-    const userIds = await this.fetchAudience(command.audience, traceId);
+    const audienceSnapshot = await this.fetchAudience(command.audience, traceId);
+    const userIds = audienceSnapshot.userIds;
     if (userIds.length === 0) throw new Error('BROADCAST_AUDIENCE_EMPTY');
+    if (command.expectedSnapshotHash && command.expectedSnapshotHash.toLowerCase() !== audienceSnapshot.snapshotHash.toLowerCase()) {
+      const driftError = new Error('BROADCAST_AUDIENCE_DRIFT') as Error & {
+        recipientCount?: number;
+        snapshotHash?: string;
+      };
+      driftError.recipientCount = userIds.length;
+      driftError.snapshotHash = audienceSnapshot.snapshotHash;
+      throw driftError;
+    }
 
     try {
       await this.prisma.$transaction(async (tx: any) => {
@@ -239,7 +249,10 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
     }
   }
 
-  private async fetchAudience(audience: BroadcastCommand['audience'], traceId: string): Promise<string[]> {
+  private async fetchAudience(
+    audience: BroadcastCommand['audience'],
+    traceId: string,
+  ): Promise<{ userIds: string[]; snapshotHash: string }> {
     const baseUrl = (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '');
     let response: Response;
     try {
@@ -257,7 +270,7 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
       this.logger.warn({ errorCode: 'AUTH_AUDIENCE_REJECTED', traceId, status: response.status }, 'Broadcast audience lookup was rejected');
       throw new Error('AUTH_AUDIENCE_UNAVAILABLE');
     }
-    const envelope = await response.json().catch(() => null) as ApiResponse<{ userIds?: unknown }> | null;
+    const envelope = await response.json().catch(() => null) as ApiResponse<{ userIds?: unknown; snapshotHash?: unknown }> | null;
     if (!envelope || envelope.success !== true || envelope.code !== response.status || !Array.isArray(envelope.data?.userIds)) {
       this.logger.warn({ errorCode: 'AUTH_AUDIENCE_RESPONSE_INVALID', traceId }, 'Broadcast audience response was invalid');
       throw new Error('AUTH_AUDIENCE_UNAVAILABLE');
@@ -271,7 +284,11 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
       this.logger.warn({ errorCode: 'AUTH_AUDIENCE_RESPONSE_INVALID', traceId }, 'Broadcast audience response contained invalid identifiers');
       throw new Error('AUTH_AUDIENCE_UNAVAILABLE');
     }
-    return [...new Set(validIds)];
+    const uniqueSorted = [...new Set(validIds)].sort();
+    const snapshotHash = typeof envelope.data.snapshotHash === 'string' && /^[a-f0-9]{64}$/i.test(envelope.data.snapshotHash)
+      ? envelope.data.snapshotHash
+      : crypto.createHash('sha256').update(`${audience}:${uniqueSorted.join(',')}`).digest('hex');
+    return { userIds: uniqueSorted, snapshotHash };
   }
 
   private replayOrConflict(existing: any, command: BroadcastCommand, adminId: string): Promise<NotificationBroadcastDto> {

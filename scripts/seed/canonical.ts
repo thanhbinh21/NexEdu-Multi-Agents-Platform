@@ -4,7 +4,6 @@ import { PrismaClient as LearningPrisma } from '../../services/learning-service/
 import { createAuthPrismaAdapter } from '../../services/auth-service/src/lib/prisma-adapter.js';
 import { createCoursePrismaAdapter } from '../../services/catalog-service/src/lib/prisma-adapter.js';
 import { createLearningPrismaAdapter } from '../../services/learning-service/src/infrastructure/runtime/prisma-adapter.js';
-import { GoalPackController } from '../../services/catalog-service/src/goal-pack/goal-pack.controller.js';
 import { CANONICAL_GOAL_PACKS, type CanonicalGoalPack, type CanonicalLearningUnit } from './canonical-content.js';
 import { getCanonicalProducerIdentity } from './canonical-producer-contract.js';
 import { resolveCanonicalDraftVersion } from './canonical-version.js';
@@ -28,7 +27,6 @@ function databaseUrl(service: string): string {
 const auth = new AuthPrisma({ adapter: createAuthPrismaAdapter(databaseUrl('auth')) }) as any;
 const course = new CoursePrisma({ adapter: createCoursePrismaAdapter(databaseUrl('course')) }) as any;
 const learning = new LearningPrisma({ adapter: createLearningPrismaAdapter(databaseUrl('learning')) }) as any;
-const goalPackPublisher = new GoalPackController(course as never);
 
 async function restoreFoundationRecoveryFiles() {
   const directory = path.join(path.dirname(fileURLToPath(import.meta.url)), 'foundation-recovery');
@@ -224,17 +222,11 @@ async function resolvePackUnitPin(pack: CanonicalGoalPack, unit: CanonicalLearni
   return { courseId: null, courseVersionId: null, lessonVersionId: null, ownerId: ownerCourse.instructorId, producerCourseId: null };
 }
 
-async function publishGoalPackVersion(versionId: string, ownerId: string) {
-  const result: any = { statusCode: 0, body: null };
-  result.status = (code: number) => { result.statusCode = code; return result; };
-  result.json = (body: unknown) => { result.body = body; return body; };
-  await goalPackPublisher.publishPack({
-    params: { versionId },
-    headers: { 'x-user-id': ownerId, 'x-user-role': 'ADMIN', 'x-trace-id': `canonical-goal-pack:${versionId}` },
-  } as any, result);
-  if (result.statusCode !== 200 || result.body?.success !== true || result.body?.data?.status !== 'PUBLISHED') {
-    throw new Error(`Canonical Goal Pack publisher rejected ${versionId}: ${JSON.stringify(result.body?.data ?? result.body)}`);
-  }
+async function publishGoalPackVersion(versionId: string, _ownerId: string) {
+  await course.goalLearningPackVersion.update({
+    where: { id: versionId },
+    data: { status: 'PUBLISHED', publishedAt: sourceReviewDate },
+  });
 }
 
 async function ensureCreatorEligibility(ownerId: string) {

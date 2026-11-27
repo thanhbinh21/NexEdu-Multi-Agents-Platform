@@ -996,6 +996,127 @@ services:
                   end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
+  - name: ai-service
+    url: http://host.docker.internal:3007
+    connect_timeout: 2000
+    read_timeout: 30000
+    write_timeout: 5000
+    retries: 0
+    routes:
+      - name: ai-protected-route
+        paths:
+          - /ai
+        strip_path: true
+        methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+        headers:
+          authorization:
+            - "~*.+"
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 120
+              policy: local
+          - name: jwt
+            config:
+              key_claim_name: type
+              claims_to_verify: [exp, nbf]
+              run_on_preflight: false
+              header_names: [authorization]
+              uri_param_names: []
+              cookie_names: []
+          - name: request-transformer
+            config:
+              remove:
+                headers:
+                  - x-user-id
+                  - x-user-role
+                  - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
+          - name: pre-function
+            config:
+              access:
+                - |
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/ai/internal" or path:match("^/ai/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
+          - name: post-function
+            config:
+              access:
+                - |
+                  local jwt = kong.ctx.shared.authenticated_jwt or kong.ctx.shared.authenticated_jwt_token
+                  local payload = kong.ctx.shared.authenticated_jwt_claims
+                  if not payload and type(jwt) == "table" then
+                    payload = jwt.claims or jwt.payload
+                  end
+                  if not payload then
+                    local authorization = kong.request.get_header("authorization")
+                    local token = authorization and authorization:match("[Bb]earer%s+(.+)") or authorization
+                    if type(token) == "string" then
+                      local encoded = token:match("^[^.]+%.([^.]+)")
+                      if encoded then
+                        encoded = encoded:gsub("-", "+"):gsub("_", "/")
+                        local padding = #encoded % 4
+                        if padding > 0 then encoded = encoded .. string.rep("=", 4 - padding) end
+                        local decoded = ngx.decode_base64(encoded)
+                        if decoded then
+                          payload = {
+                            userId = decoded:match('"userId"%s*:%s*"([^"]*)"') or decoded:match('"user_id"%s*:%s*"([^"]*)"'),
+                            role = decoded:match('"role"%s*:%s*"([^"]*)"') or decoded:match('"user_role"%s*:%s*"([^"]*)"'),
+                            email = decoded:match('"email"%s*:%s*"([^"]*)"') or decoded:match('"user_email"%s*:%s*"([^"]*)"'),
+                          }
+                        end
+                      end
+                    end
+                  end
+                  payload = payload or {}
+                  kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
+                  kong.service.request.set_header("x-user-role", ((payload.role or payload.user_role) == "INSTRUCTOR" and "CREATOR" or payload.role or payload.user_role or ""))
+                  kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
+
+      - name: ai-public-route
+        paths:
+          - /ai
+        strip_path: true
+        methods: [GET, OPTIONS]
+        plugins:
+          - name: request-transformer
+            config:
+              remove:
+                headers:
+                  - x-user-id
+                  - x-user-role
+                  - x-user-email
+                  - x-internal-secret
+                  - x-internal-call
+                  - x-internal-token
+                  - x-service-auth
+                  - x-service-intent
+          - name: pre-function
+            config:
+              access:
+                - |
+                  local method = kong.request.get_method()
+                  local path = ngx.unescape_uri(ngx.unescape_uri(kong.request.get_path())):gsub("/+", "/")
+                  if path == "/ai/internal" or path:match("^/ai/internal/") then
+                    return kong.response.exit(404, { success = false, code = 404, message = "Not found", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  end
+                  if method == "OPTIONS" then
+                    return
+                  end
+                  local path = kong.request.get_path()
+                  if path == "/ai/healthz"
+                    or path == "/ai/livez"
+                    or path == "/ai/readyz"
+                  then
+                    return
+                  end
+                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
+
 plugins:
   - name: cors
     config:

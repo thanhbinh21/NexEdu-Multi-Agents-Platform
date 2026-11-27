@@ -1,7 +1,7 @@
-import { Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
-import { AdminGuard, readHeaderValue } from '@lms/nestjs-common';
+import { Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { AdminGuard, readHeaderValue, verifyAdminCapability } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { ReconciliationCommandError, ReconciliationService } from './reconciliation.service.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
@@ -15,56 +15,72 @@ type ResolveBody = {
 export class ReconciliationController {
   constructor(private readonly reconciliation: ReconciliationService) {}
 
+  private async ensureReconcileCapability(request: Request, response: Response, traceId: string) {
+    const actorId = String((request as Request & { userId?: string }).userId || response.locals?.userId || readHeaderValue(request.headers['x-user-id']));
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'finance.reconcile', traceId });
+    if (!cap.allowed) {
+      response.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
+      return null;
+    }
+    return actorId;
+  }
+
   @Get()
-  async list(@Req() request: Request): Promise<ApiResponse<unknown>> {
+  async list(@Req() request: Request, @Res() response: Response): Promise<Response> {
     const traceId = readHeaderValue(request.headers['x-trace-id']);
+    if (!(await this.ensureReconcileCapability(request, response, traceId))) return response;
     const status = typeof request.query.status === 'string' ? request.query.status : undefined;
     const limit = Number(request.query.limit || 100);
     const findings = await this.reconciliation.list(status, Number.isFinite(limit) ? limit : 100);
-    return { success: true, code: 200, message: 'Đã tải danh sách đối soát.', data: findings, trace_id: traceId };
+    return response.status(200).json({ success: true, code: 200, message: 'Đã tải danh sách đối soát.', data: findings, trace_id: traceId });
   }
 
   @Post('scan')
-  async scan(@Req() request: Request): Promise<ApiResponse<unknown>> {
+  async scan(@Req() request: Request, @Res() response: Response): Promise<Response> {
     const traceId = readHeaderValue(request.headers['x-trace-id']);
+    if (!(await this.ensureReconcileCapability(request, response, traceId))) return response;
     try {
       const limit = Number((request.body as { limit?: unknown } | undefined)?.limit || 1000);
       const result = await this.reconciliation.scan(traceId, Number.isFinite(limit) ? limit : 1000);
-      return { success: true, code: 200, message: 'Đã hoàn tất quét đối soát.', data: result, trace_id: traceId };
+      return response.status(200).json({ success: true, code: 200, message: 'Đã hoàn tất quét đối soát.', data: result, trace_id: traceId });
     } catch (error) {
-      return failure(error, traceId);
+      return response.status(503).json(failure(error, traceId));
     }
   }
 
   @Post(':id/resolve')
-  async resolve(@Req() request: Request): Promise<ApiResponse<unknown>> {
+  async resolve(@Req() request: Request, @Res() response: Response): Promise<Response> {
     const traceId = readHeaderValue(request.headers['x-trace-id']);
+    const actorId = await this.ensureReconcileCapability(request, response, traceId);
+    if (!actorId) return response;
     const body = (request.body || {}) as ResolveBody;
     const action = body.action === 'DOCUMENT_EXPECTED' || body.action === 'REPAIR_OWNER' ? body.action : '';
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
-    const actorId = String((request as Request & { userId?: string }).userId || readHeaderValue(request.headers['x-user-id']));
-    if (!action || reason.length < 5 || !actorId) {
-      return { success: false, code: 400, message: 'Vui lòng kiểm tra thao tác, lý do xử lý và tài khoản quản trị.', data: null, trace_id: traceId };
+    if (!action || reason.length < 5) {
+      return response.status(400).json({ success: false, code: 400, message: 'Vui lòng kiểm tra thao tác, lý do xử lý và tài khoản quản trị.', data: null, trace_id: traceId });
     }
 
     try {
       const result = await this.reconciliation.resolveFinding({ id: request.params.id, action, reason, actorId, traceId });
-      return { success: true, code: 200, message: 'Đã xử lý mục đối soát và kiểm tra lại trạng thái.', data: result, trace_id: traceId };
+      return response.status(200).json({ success: true, code: 200, message: 'Đã xử lý mục đối soát và kiểm tra lại trạng thái.', data: result, trace_id: traceId });
     } catch (error) {
-      return failure(error, traceId);
+      const failed = failure(error, traceId);
+      return response.status(failed.code).json(failed);
     }
   }
 
   @Post(':id/verify')
-  async verify(@Req() request: Request): Promise<ApiResponse<unknown>> {
+  async verify(@Req() request: Request, @Res() response: Response): Promise<Response> {
     const traceId = readHeaderValue(request.headers['x-trace-id']);
+    if (!(await this.ensureReconcileCapability(request, response, traceId))) return response;
     try {
       const result = await this.reconciliation.scan(traceId);
       const finding = await this.reconciliation.list(undefined, 500);
       const current = finding.find((item) => item.id === request.params.id) || null;
-      return { success: true, code: 200, message: 'Đã kiểm tra lại trạng thái đối soát.', data: { current, scan: result.summary }, trace_id: traceId };
+      return response.status(200).json({ success: true, code: 200, message: 'Đã kiểm tra lại trạng thái đối soát.', data: { current, scan: result.summary }, trace_id: traceId });
     } catch (error) {
-      return failure(error, traceId);
+      const failed = failure(error, traceId);
+      return response.status(failed.code).json(failed);
     }
   }
 }

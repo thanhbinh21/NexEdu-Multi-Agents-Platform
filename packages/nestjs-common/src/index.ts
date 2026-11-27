@@ -100,6 +100,16 @@ export {
   ROLES_METADATA_KEY,
   canonicalRole,
 } from './guards/roles.guard';
+export {
+  verifyAdminCapability,
+  consumeAdminReauthProof,
+  readRuntimeSystemConfig,
+  clearRuntimeSystemConfigCache,
+  readSupportTicketStatus,
+  type AdminCapabilityCheckResult,
+  type AdminReauthConsumeResult,
+  type RuntimeSystemConfigValue,
+} from './http/admin-authority-client';
 /** Alias used by course/learning controllers during migration. */
 export { RolesGuard as RoleGuard } from './guards/roles.guard';
 

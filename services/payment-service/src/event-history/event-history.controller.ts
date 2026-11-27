@@ -12,6 +12,37 @@ const paramsSchema = z.object({
   orderId: z.string().min(1),
 });
 
+const ALLOWED_ORDER_EVENT_METADATA_KEYS = [
+  'traceId',
+  'actorId',
+  'source',
+  'productType',
+  'evidenceOrigin',
+  'providerVerified',
+  'reason',
+  'orderCode',
+  'providerCode',
+  'gatewayRef',
+  'reconciliationCaseId',
+  'previousStatus',
+  'nextStatus',
+  'refundId',
+  'currency',
+] as const;
+
+export function sanitizeOrderEventMetadata(raw: unknown): Record<string, string | boolean | number> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const source = raw as Record<string, unknown>;
+  const safe: Record<string, string | boolean | number> = {};
+  for (const key of ALLOWED_ORDER_EVENT_METADATA_KEYS) {
+    const val = source[key];
+    if (typeof val === 'string' || typeof val === 'boolean' || (typeof val === 'number' && Number.isFinite(val))) {
+      safe[key] = typeof val === 'string' ? val.slice(0, 240) : val;
+    }
+  }
+  return Object.keys(safe).length > 0 ? safe : null;
+}
+
 function apiError(res: Response, code: number, message: string, traceId: string): Response {
   const response: ApiResponse<null> = { success: false, code, message, data: null, trace_id: traceId };
   return res.status(code).json(response);
@@ -112,7 +143,7 @@ export class EventHistoryController {
             occurredAt: event.occurredAt.toISOString(),
             createdAt: event.createdAt.toISOString(),
             payload: event.payload,
-            metadata: event.metadata,
+            metadata: sanitizeOrderEventMetadata(event.metadata),
           })),
         },
         trace_id: traceId,

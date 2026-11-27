@@ -13,7 +13,7 @@ import { logger } from '@lms/logger';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { getCourseById, getLessonById, getCourseVersionById, getCreatorPathPurchaseManifest, getCreatorContentCatalog, getCreatorCourseCatalog, type CourseVersionInfo } from '../../infrastructure/clients/course-client.js';
 import { checkCreatorMutationEligibility, getUserDisplayName, getUsersBatch } from '../../infrastructure/clients/auth-client.js';
-import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence, readSupportTicketStatus } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../../common/http.js';
 import { CompletionService } from './completion.service.js';
 import { generateCertificateNumber } from './completion-evaluator.js';
@@ -2763,9 +2763,35 @@ export class LearningController {
     });
   }
 
+  private async rejectIfSupportTicketClosed(body: unknown, traceId: string, res: ReturnType<typeof createResponseAdapter>): Promise<boolean> {
+    const ticketId = body && typeof body === 'object' && typeof (body as { ticketId?: unknown }).ticketId === 'string'
+      ? (body as { ticketId: string }).ticketId.trim()
+      : '';
+    if (!ticketId) return false;
+    const status = await readSupportTicketStatus({ caller: 'learning-service', ticketId, traceId });
+    if (status.unavailable) {
+      res.status(503).json({
+        success: false, code: 503, message: 'Chưa thể xác minh trạng thái yêu cầu hỗ trợ. Vui lòng thử lại.',
+        data: null, trace_id: traceId,
+      });
+      return true;
+    }
+    if (status.found && status.status === 'CLOSED') {
+      res.status(409).json({
+        success: false, code: 409, message: 'Yêu cầu hỗ trợ đã đóng ở chế độ chỉ đọc nên không thể thực hiện khôi phục qua hồ sơ này.',
+        data: null, trace_id: traceId,
+      });
+      return true;
+    }
+    return false;
+  }
+
   @Post('api/admin/support/reconcile-enrollment')
   @UseGuards(AdminGuard, ActiveAccountGuard)
   async adminReconcileEnrollment(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    if (await this.rejectIfSupportTicketClosed(req.body, traceId, res)) return;
     const actorId = (req as Request & { userId?: string }).userId || '';
     req.body = { ...((req.body as Record<string, unknown>) || {}), actorId };
     return this.internalReconcileEnrollment(req);
@@ -2780,6 +2806,7 @@ export class LearningController {
   async adminRestoreEnrollment(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
+    if (await this.rejectIfSupportTicketClosed(req.body, traceId, res)) return;
     const actorId = (req as Request & { userId?: string }).userId || req.user?.userId || '';
     const body = (req.body ?? {}) as Partial<RestoreEnrollmentRequest>;
     const { userId, courseId, courseVersionId, expectedRevokedAt, reason, idempotencyKey } = body;
@@ -2981,6 +3008,9 @@ export class LearningController {
   @Post('api/admin/support/revoke-enrollment')
   @UseGuards(AdminGuard, ActiveAccountGuard)
   async adminRevokeEnrollment(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    if (await this.rejectIfSupportTicketClosed(req.body, traceId, res)) return;
     const actorId = (req as Request & { userId?: string }).userId || req.user?.userId || '';
     req.body = { ...((req.body as Record<string, unknown>) || {}), actorId };
     return this.internalRevokeEnrollment(req);
@@ -2989,6 +3019,9 @@ export class LearningController {
   @Post('api/admin/support/reconcile-completion')
   @UseGuards(AdminGuard, ActiveAccountGuard)
   async adminReconcileCompletion(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    if (await this.rejectIfSupportTicketClosed(req.body, traceId, res)) return;
     const actorId = (req as Request & { userId?: string }).userId || '';
     req.body = { ...((req.body as Record<string, unknown>) || {}), actorId };
     return this.internalReconcileCompletion(req);

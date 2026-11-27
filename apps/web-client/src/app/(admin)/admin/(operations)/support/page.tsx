@@ -108,8 +108,9 @@ export default function AdminSupportPage() {
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replyCommands, setReplyCommands] = useState<Record<string, AdminReplyCommand>>({});
   const replyCommandsRef = useRef(replyCommands);
-  const [search, setSearch] = useState('');
-  const [appliedSearch, setAppliedSearch] = useState('');
+  const initialSearchQuery = searchParams.get('search') ?? '';
+  const [search, setSearch] = useState(initialSearchQuery);
+  const [appliedSearch, setAppliedSearch] = useState(initialSearchQuery);
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
@@ -507,7 +508,7 @@ export default function AdminSupportPage() {
   const visibleAnalytics = listDataFresh ? analytics : null;
 
   return (
-    <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
+    <div className="min-w-0 space-y-5 pb-2">
       <PageHeader
         title="Quản lý yêu cầu hỗ trợ"
         description="Theo dõi, phân loại và phản hồi trực tiếp các thắc mắc từ học viên và Creator."
@@ -762,6 +763,8 @@ export default function AdminSupportPage() {
           selectedUserId={selectedTicket?.userId}
           selectedCourseId={selectedTicket?.courseId}
           selectedOrderId={selectedTicket?.orderId}
+          ticketId={selectedTicket?.id}
+          ticketStatus={selectedTicket?.status}
         />
       </fieldset>
     </div>

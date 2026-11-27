@@ -438,8 +438,9 @@ export default function DashboardSupportPage() {
             </CardDescription>
             {(ticketContext.courseId || ticketContext.orderId) && (
               <p className="mt-2 rounded-xl border border-primary/20 bg-primary/10 p-2.5 text-xs font-semibold text-primary">
-                Ticket tự động đính kèm ngữ cảnh {ticketContext.courseId ? `khóa học ${ticketContext.courseId.slice(0, 8)}` : ''}
-                {ticketContext.orderId ? ` · đơn hàng ${ticketContext.orderId.slice(0, 8)}` : ''}.
+                Yêu cầu sẽ tự động đính kèm ngữ cảnh {ticketContext.courseId ? 'khóa học' : ''}
+                {ticketContext.courseId && ticketContext.orderId ? ' và ' : ''}
+                {ticketContext.orderId ? 'đơn hàng liên quan' : ''}.
               </p>
             )}
           </CardHeader>

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
-import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import {
   Table,
   TableBody,
@@ -151,6 +151,8 @@ export default function AdminReviewsPage() {
         <CardContent className="pt-5">
           {loading ? (
             <LoadingState title="Đang tải danh sách đánh giá..." />
+          ) : error && reviews.length === 0 ? (
+            <ErrorState title="Chưa thể tải danh sách đánh giá" description={error} onRetry={() => void fetchReviews()} />
           ) : reviews.length === 0 ? (
             <EmptyState
               icon={MessageSquare}

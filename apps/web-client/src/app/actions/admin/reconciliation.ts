@@ -1,6 +1,25 @@
 'use server';
 
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
+import { buildAdminQueryString, safeAdminErrorMessage } from '@/lib/admin-api';
+import type { PaginationDto } from './types';
+
+export type AdminTransactionsTab = 'inflow' | 'refund' | 'payout' | 'earning';
+
+export interface AdminTransactionsResultDto {
+  tab: AdminTransactionsTab;
+  asOf?: string;
+  items: Array<Record<string, unknown>>;
+  pagination: PaginationDto;
+  summary: {
+    totalCount: number;
+    totalAmount?: number;
+    currency?: string;
+    totalsByCurrency?: Record<string, { count: number; totalAmountMinor: string; totalAmountDecimal: string }>;
+    basis?: string;
+    asOf?: string;
+  };
+}
 
 export interface AdminReconciliationFindingDto {
   id: string;
@@ -52,4 +71,21 @@ export async function repairAdminReconciliationFindingAction(id: string, reason:
     { method: 'POST', body: JSON.stringify({ action: 'REPAIR_OWNER', reason }) },
     true,
   );
+}
+
+export async function getAdminTransactionsAction(params: {
+  tab: AdminTransactionsTab;
+  page?: number;
+  limit?: number;
+  search?: string;
+}): Promise<ApiResponse<AdminTransactionsResultDto>> {
+  const qs = buildAdminQueryString(params);
+  const res = await callApi<AdminTransactionsResultDto>(
+    `/payment/api/admin/transactions${qs ? `?${qs}` : ''}`,
+    { method: 'GET' },
+    true,
+  );
+  return res.success
+    ? res
+    : { ...res, message: safeAdminErrorMessage(res.code, 'Chưa thể tải sổ phát sinh tài chính.') };
 }

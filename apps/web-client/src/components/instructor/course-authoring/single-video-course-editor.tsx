@@ -27,6 +27,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
+import { formatVnd } from '@/lib/format';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { Select } from '@/components/ui/select';
 
@@ -1018,7 +1019,7 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
       <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="border-b border-white/50 pb-4"><CardTitle className="text-base font-bold text-foreground">Quyền truy cập và Q&A</CardTitle><CardDescription className="text-xs text-muted-foreground">Policy được đóng băng theo CourseVersion và hiển thị trước khi ghi danh.</CardDescription></CardHeader>
         <CardContent className="space-y-3 pt-5 text-sm">
-          <p className="font-semibold">{accessMode === 'FREE' ? 'Miễn phí' : price.trim() ? `Trả phí · ${Number(price).toLocaleString('vi-VN')} ₫` : 'Trả phí · cần nhập giá'}</p>
+          <p className="font-semibold">{accessMode === 'FREE' ? 'Miễn phí' : price.trim() ? `Trả phí · ${formatVnd(price)}` : 'Trả phí · cần nhập giá'}</p>
           <label htmlFor="single-video-qa-enabled" className={`flex items-start gap-3 rounded-xl border border-border bg-background/70 p-3 ${qnaRequired ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
             <input id="single-video-qa-enabled" type="checkbox" checked={qnaIncluded} disabled={qnaRequired} aria-describedby="single-video-qa-policy" onChange={(event) => { setQaSupportIncluded(event.target.checked); markDirty(); }} className="mt-1 size-4 rounded border-slate-300 text-primary focus:ring-primary" />
             <span>

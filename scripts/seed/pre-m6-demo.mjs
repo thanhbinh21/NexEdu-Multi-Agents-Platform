@@ -25,7 +25,7 @@ const demoTag = 'development-demo';
 const MIN_GATEWAY_REQUEST_INTERVAL_MS = 850;
 let nextGatewayRequestAt = 0;
 const sourceReviewAt = '2026-10-06T00:00:00.000Z';
-const baseThumbnail = 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1200&q=80';
+const baseThumbnail = '/demo/courses/http-api-thuc-hanh.svg';
 
 const persona = (key, name) => ({ key, name, email: `pre-m6-demo-${key}@nexedu.test`, accountType: 'LEARNER' });
 const learnerSpecs = [

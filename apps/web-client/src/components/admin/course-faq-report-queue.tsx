@@ -6,23 +6,25 @@ import { getAdminCourseFaqReportsAction, resolveAdminCourseFaqReportAction, type
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
-import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 
 export function CourseFaqReportQueue() {
   const [reports, setReports] = useState<CourseFaqReportDto[]>([]);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     const result = await getAdminCourseFaqReportsAction();
     if (result.success && result.data) {
       setReports(result.data);
       setMessage('');
     } else {
-      setMessage(result.message || 'Không tải được hàng đợi báo cáo.');
+      setLoadError(result.message || 'Không tải được hàng đợi báo cáo.');
     }
     setLoading(false);
   }, []);
@@ -57,7 +59,7 @@ export function CourseFaqReportQueue() {
         <Button type="button" variant="outline" onClick={() => void load()} disabled={loading}>Tải lại</Button>
       </header>
       {message && <p role="status" className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">{message}</p>}
-      {loading ? <LoadingState title="Đang tải báo cáo" description="Đang lấy các trường hợp FAQ đang mở." /> : reports.length === 0 ? <EmptyState title="Không có báo cáo đang mở" description="Báo cáo FAQ mới sẽ xuất hiện tại đây." /> : (
+      {loading ? <LoadingState title="Đang tải báo cáo" description="Đang lấy các trường hợp FAQ đang mở." /> : loadError && reports.length === 0 ? <ErrorState title="Chưa tải được hàng đợi báo cáo" description={loadError} onRetry={() => void load()} /> : reports.length === 0 ? <EmptyState title="Không có báo cáo đang mở" description="Báo cáo FAQ mới sẽ xuất hiện tại đây." /> : (
         <div className="space-y-4">
           {reports.map((report) => (
             <Card key={report.id} className="glass-panel rounded-2xl border-white/70">

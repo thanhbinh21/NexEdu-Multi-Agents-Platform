@@ -24,6 +24,8 @@ import { AgentWorkspaceSidebar } from './agent-workspace-sidebar';
 import {
   normalizeWorkspaceUrlParams,
   parseWorkspaceCommand,
+  resolveWorkspaceHeaderTitle,
+  shouldRenderStandaloneOperatorTask,
   type ComposerIntent,
 } from './agent-workspace-state';
 import { CompanionContextPicker } from './companion-context-picker';
@@ -105,6 +107,7 @@ function AgentWorkspaceForActor({
   const operatorWorkflow = useOperatorWorkflow({
     actorId,
     initialTaskId: urlParams.taskId,
+    suppressDraftTaskRestore: Boolean(urlParams.conversationId),
     requestRecoveryId: urlParams.requestRecoveryId,
     editModeRequested: urlParams.editMode,
     editOperationParam: urlParams.editOperation,
@@ -116,6 +119,9 @@ function AgentWorkspaceForActor({
   const companion = useCompanionSession({
     actorId,
     initialConversationId: urlParams.conversationId,
+    suppressDraftConversationRestore: Boolean(
+      urlParams.taskId || urlParams.requestRecoveryId || urlParams.editMode,
+    ),
     preselect: urlParams.preselect,
     returnTo,
     catalog,
@@ -163,6 +169,42 @@ function AgentWorkspaceForActor({
   );
 
   const activeWorkflowTask = operatorWorkflow.task;
+  const operatorTaskLinkedInConversation = Boolean(
+    activeWorkflowTask && companion.conversation?.turns.some(
+      (turn) => turn.actionRef?.kind === 'ROADMAP' && turn.actionRef.taskId === activeWorkflowTask.taskId,
+    ),
+  );
+  const showStandaloneOperator = shouldRenderStandaloneOperatorTask({
+    operatorTask: activeWorkflowTask,
+    conversationId: companion.conversationId,
+    linkedInConversation: operatorTaskLinkedInConversation,
+  });
+
+  const {
+    restoredFromDraft: operatorRestoredFromDraft,
+    startAnotherTask: clearOperatorWorkflowTask,
+    taskId: operatorTaskId,
+  } = operatorWorkflow;
+
+  useEffect(() => {
+    if (!companion.conversationId || urlParams.taskId || urlParams.requestRecoveryId || !operatorRestoredFromDraft) {
+      return;
+    }
+    const taskOriginConv = activeWorkflowTask?.pendingAction?.origin?.conversationId;
+    if (activeWorkflowTask && taskOriginConv === companion.conversationId) return;
+    if (activeWorkflowTask || !operatorTaskId) {
+      clearOperatorWorkflowTask({ syncUrl: false, clearPersistedDraft: true });
+    }
+  }, [
+    activeWorkflowTask,
+    clearOperatorWorkflowTask,
+    companion.conversationId,
+    operatorRestoredFromDraft,
+    operatorTaskId,
+    urlParams.requestRecoveryId,
+    urlParams.taskId,
+  ]);
+
   const requestStopActiveTurn = () => {
     const conversation = companion.conversation;
     const turn = companion.activeTurn;
@@ -191,7 +233,8 @@ function AgentWorkspaceForActor({
     activeWorkflowTask && (activeWorkflowTask.status === 'UNKNOWN' || activeWorkflowTask.harness?.state === 'UNKNOWN'),
   );
   const inWorkflowReply = Boolean(
-    activeWorkflowTask && activeWorkflowTask.kind === 'GOAL_TO_SKILLS'
+    showStandaloneOperator
+    && activeWorkflowTask && activeWorkflowTask.kind === 'GOAL_TO_SKILLS'
     && ['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(activeWorkflowTask.status),
   );
   const activeValue = inWorkflowReply ? operatorWorkflow.composer : companion.draft;
@@ -346,26 +389,28 @@ function AgentWorkspaceForActor({
     );
   }
 
+  const handleNewChat = () => {
+    void companion.beforeSwitch().then((ok) => {
+      if (!ok) return;
+      setIntentKind('chat');
+      operatorWorkflow.startAnotherTask({ syncUrl: false, clearPersistedDraft: true });
+      companion.resetConversation({ syncUrl: true, clearPersistedDraft: true });
+      composerRef.current?.focus();
+    });
+  };
+
   return (
     <AppShell constrainedViewport withFooter={false}>
       <div className="relative flex h-full min-h-0 w-full flex-1 overflow-hidden rounded-2xl border border-border/60 bg-card/70 shadow-lg backdrop-blur-xl">
         <AgentWorkspaceSidebar
           open={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
-          onNewChat={() => {
-            void companion.beforeSwitch().then((ok) => {
-              if (!ok) return;
-              setIntentKind('chat');
-              operatorWorkflow.startAnotherTask();
-              companion.resetConversation();
-              composerRef.current?.focus();
-            });
-          }}
+          onNewChat={handleNewChat}
           onStartCreateRoadmap={() => {
             void companion.beforeSwitch().then((ok) => {
               if (!ok) return;
               setIntentKind('create-roadmap');
-              operatorWorkflow.startAnotherTask();
+              operatorWorkflow.startAnotherTask({ syncUrl: false, clearPersistedDraft: true });
               composerRef.current?.focus();
             });
           }}
@@ -380,7 +425,8 @@ function AgentWorkspaceForActor({
           onSelectConversation={(id) => {
             void companion.beforeSwitch().then((ok) => {
               if (!ok) return;
-              operatorWorkflow.startAnotherTask();
+              setIntentKind('chat');
+              operatorWorkflow.startAnotherTask({ syncUrl: false, clearPersistedDraft: true });
               companion.selectConversation(id);
             });
           }}
@@ -392,7 +438,8 @@ function AgentWorkspaceForActor({
           onSelectTask={(id) => {
             void operatorWorkflow.beforeSwitch().then((ok) => {
               if (!ok) return;
-              companion.resetConversation();
+              setIntentKind('chat');
+              companion.resetConversation({ syncUrl: false, clearPersistedDraft: true });
               operatorWorkflow.selectTask(id);
             });
           }}
@@ -402,8 +449,8 @@ function AgentWorkspaceForActor({
           companionDraftContent={companion.workspaceDraft.view?.content ?? null}
           operatorDraftContent={operatorWorkflow.workspaceDraft.view?.content ?? null}
           onClearDraftSlot={(slot) => {
-            if (slot === 'COMPANION') void companion.workspaceDraft.clear();
-            else void operatorWorkflow.workspaceDraft.clear();
+            if (slot === 'COMPANION') void companion.workspaceDraft.clear(null);
+            else void operatorWorkflow.workspaceDraft.clear(null);
           }}
           onOpenPrivacy={() => setPrivacyDialogOpen(true)}
         />
@@ -431,7 +478,11 @@ function AgentWorkspaceForActor({
               <Agent1Avatar className="size-8" />
               <div className="min-w-0">
                 <h1 className="truncate text-sm font-semibold text-foreground">
-                  {activeWorkflowTask?.proposal?.title || (companion.conversation?.turns.length ? 'Trợ lý học tập NexEdu' : 'Trợ lý học tập')}
+                  {resolveWorkspaceHeaderTitle({
+                    conversation: companion.conversation,
+                    operatorTask: activeWorkflowTask,
+                    showStandaloneOperator,
+                  })}
                 </h1>
                 <p className="truncate text-[11px] text-muted-foreground">
                   {companion.selectedContext
@@ -486,11 +537,7 @@ function AgentWorkspaceForActor({
                   aria-label="Hội thoại mới"
                   title="Hội thoại mới"
                   className="size-8"
-                  onClick={() => {
-                    setIntentKind('chat');
-                    operatorWorkflow.startAnotherTask();
-                    companion.resetConversation();
-                  }}
+                  onClick={handleNewChat}
                 >
                   <Plus className="size-4" />
                 </Button>
@@ -520,10 +567,10 @@ function AgentWorkspaceForActor({
             turnCursor={companion.turnCursor}
             turnsLoading={companion.turnsLoading}
             actionRead={companion.actionRead}
-            error={companion.error || operatorWorkflow.error}
-            operatorTask={operatorWorkflow.task}
-            operatorWorkflowHandlers={operatorSharedHandlers}
-            operatorCommandError={operatorWorkflow.commandError}
+            error={showStandaloneOperator ? (companion.error || operatorWorkflow.error) : companion.error}
+            operatorTask={showStandaloneOperator || operatorTaskLinkedInConversation ? operatorWorkflow.task : null}
+            operatorWorkflowHandlers={showStandaloneOperator || operatorTaskLinkedInConversation ? operatorSharedHandlers : undefined}
+            operatorCommandError={showStandaloneOperator ? operatorWorkflow.commandError : ''}
             operatorRecoveryNotFound={operatorWorkflow.recoveryNotFound}
             requestRecoveryId={urlParams.requestRecoveryId}
             onRetryRecoveryLookup={operatorWorkflow.retryRecoveryLookup}

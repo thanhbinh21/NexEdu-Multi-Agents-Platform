@@ -1,11 +1,53 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { InternalGuard, InternalScopes, TraceId } from '@lms/nestjs-common';
 import { InternalService } from './internal.service';
+import { AdminGrantsService } from '../admin/admin-grants.service';
 
 @Controller('internal')
 @UseGuards(InternalGuard)
 export class InternalController {
-  constructor(private readonly internalService: InternalService) {}
+  constructor(
+    private readonly internalService: InternalService,
+    private readonly adminGrants: AdminGrantsService,
+  ) {}
+
+  @Post('admin/grants/check')
+  @InternalScopes('auth:admin-grants:read')
+  @HttpCode(200)
+  async checkAdminGrant(@Body() body: { userId: string; capability: string; scope?: string }, @TraceId() traceId: string) {
+    return this.adminGrants.checkCapability(body || { userId: '', capability: '' }, traceId);
+  }
+
+  @Post('admin/reauth/consume')
+  @InternalScopes('auth:admin-reauth:consume')
+  @HttpCode(200)
+  async consumeAdminReauth(
+    @Body() body: { actorId: string; operation: string; targetId: string; payloadHash: string; reauthToken: string },
+    @TraceId() traceId: string,
+  ) {
+    return this.adminGrants.consumeReauthProof(
+      body || { actorId: '', operation: '', targetId: '', payloadHash: '', reauthToken: '' },
+      traceId,
+    );
+  }
+
+  @Get('system-configs')
+  @InternalScopes('auth:config:read')
+  async listSystemConfigs(@TraceId() traceId: string) {
+    return this.internalService.listSystemConfigs(traceId);
+  }
+
+  @Get('system-configs/:key')
+  @InternalScopes('auth:config:read')
+  async getSystemConfig(@Param('key') key: string, @TraceId() traceId: string) {
+    return this.internalService.getSystemConfig(key, traceId);
+  }
+
+  @Get('support/tickets/:id/status')
+  @InternalScopes('auth:support:read')
+  async getSupportTicketStatus(@Param('id') id: string, @TraceId() traceId: string) {
+    return this.internalService.getSupportTicketStatus(id, traceId);
+  }
 
   @Get('users/notification-audience')
   @InternalScopes('auth:user:broadcast-read')

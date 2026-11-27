@@ -11,7 +11,7 @@ import { enqueueFinanceNotificationOutbox } from '../lib/outbox.js';
 import { TOPICS } from '@lms/kafka-client';
 import { writeAuditLog } from '../lib/audit.js';
 import { logger } from '@lms/logger';
-import { AdminGuard, AuthGuard, CreatorGuard } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, CreatorGuard, consumeAdminReauthProof, hashEvidence, readRuntimeSystemConfig, verifyAdminCapability } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 const listPayoutsQuerySchema = z.object({
@@ -82,10 +82,16 @@ const updatePayoutSchema = z.object({
 });
 
 const settlePayoutSchema = z.union([
-  z.object({ manualTransferConfirmed: z.literal(true) }).strict(),
+  z.object({
+    manualTransferConfirmed: z.literal(true),
+    reauthToken: z.string().optional(),
+    bankReference: z.string().trim().max(200).optional(),
+    note: z.string().trim().max(500).optional(),
+  }).strict(),
   z.object({
     settlementReference: z.string().trim().min(3).max(200),
     transferredAt: z.coerce.date().optional(),
+    reauthToken: z.string().optional(),
   }),
 ]);
 
@@ -337,6 +343,15 @@ export class PayoutController {
         })), amount);
         if (selected.total !== amount || selected.selected.length === 0) return { kind: 'INSUFFICIENT_BALANCE' as const };
 
+        const autoApproveFlag = await readRuntimeSystemConfig({
+          caller: 'payment-service',
+          key: 'payout_auto_approve_enabled',
+          fallback: false,
+          validate: (value): value is boolean => typeof value === 'boolean',
+          traceId,
+        });
+        const initialStatus = autoApproveFlag.value ? 'APPROVED' : 'PENDING';
+        const now = new Date();
         const created = await tx.payout.create({
           data: {
             instructorId,
@@ -346,13 +361,15 @@ export class PayoutController {
             idempotencyKey,
             requestHash,
             bankAccountMasked: profile.bankAccountMasked,
-            status: 'PENDING',
+            status: initialStatus,
+            ...(autoApproveFlag.value ? { adminNote: 'Tự động duyệt theo cấu hình hệ thống', processedAt: now } : {}),
             policyVersion: policy?.version || null,
             destinationSnapshot: {
               bankName: profile.bankName,
               bankAccount: profile.bankAccount,
               bankAccountMasked: profile.bankAccountMasked,
               accountHolder: profile.accountHolder,
+              ...(autoApproveFlag.value ? { approvedBy: 'SYSTEM_AUTO_APPROVE', approvedAt: now.toISOString() } : {}),
             },
             allocations: { create: selected.selected.map((earning) => ({ earningId: earning.id, amount: earning.amount })) },
           },
@@ -368,7 +385,7 @@ export class PayoutController {
         }, traceId);
         await enqueueFinanceNotificationOutbox(tx, TOPICS.PAYOUT_STATUS_CHANGED, {
           ...payoutEvent,
-          status: 'PENDING',
+          status: initialStatus,
           changed_at: created.createdAt?.toISOString() || new Date().toISOString(),
         }, traceId);
         return { kind: 'DONE' as const, payout: created, duplicate: false };
@@ -547,6 +564,11 @@ export class PayoutController {
   @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async updatePayout(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
+    const adminId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: adminId, capability: 'finance.payout.review', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
     const parsed = updatePayoutSchema.safeParse(req.body);
     if (!parsed.success) {
       const response: ApiResponse<null> = {
@@ -623,12 +645,24 @@ export class PayoutController {
           });
         }
 
+        const currentSnap = existing.destinationSnapshot && typeof existing.destinationSnapshot === 'object' && !Array.isArray(existing.destinationSnapshot)
+          ? existing.destinationSnapshot as Record<string, unknown>
+          : {};
+        const approverId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+        const now = new Date();
         const updated = await tx.payout.update({
           where: { id },
           data: {
             status: nextStatus,
             adminNote: parsed.data.adminNote ?? existing.adminNote,
-            processedAt: new Date(),
+            processedAt: now,
+            ...(nextStatus === 'APPROVED' ? {
+              destinationSnapshot: {
+                ...currentSnap,
+                approvedBy: approverId,
+                approvedAt: now.toISOString(),
+              } as Prisma.InputJsonValue,
+            } : {}),
           },
         });
         await enqueueFinanceNotificationOutbox(tx, TOPICS.PAYOUT_STATUS_CHANGED, {
@@ -683,38 +717,146 @@ export class PayoutController {
   async getPayoutTransferDetails(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     try {
-      const payout = await this.prisma.payout.findUnique({ where: { id }, select: { id: true, instructorId: true, status: true, amount: true, bankAccountMasked: true, destinationSnapshot: true } });
+      const payout = await this.prisma.payout.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          instructorId: true,
+          status: true,
+          amount: true,
+          bankAccountMasked: true,
+          destinationSnapshot: true,
+          adminNote: true,
+          policyVersion: true,
+          settlementReference: true,
+          transferStartedAt: true,
+          transferStartedBy: true,
+          settledAt: true,
+          processedAt: true,
+          createdAt: true,
+          attempts: {
+            orderBy: { attemptNumber: 'desc' },
+            select: {
+              id: true,
+              attemptNumber: true,
+              status: true,
+              providerReference: true,
+              failureReason: true,
+              actorId: true,
+              createdAt: true,
+              settledAt: true,
+            },
+          },
+        },
+      });
       if (!payout) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy yêu cầu rút tiền.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       const snapshot = payout.destinationSnapshot && typeof payout.destinationSnapshot === 'object' && !Array.isArray(payout.destinationSnapshot)
         ? payout.destinationSnapshot as Record<string, unknown>
         : {};
-      const bankAccount = typeof snapshot.bankAccount === 'string' ? snapshot.bankAccount : null;
-      if (!bankAccount) return res.status(409).json({ success: false, code: 409, message: 'Yêu cầu này cần Creator xác nhận lại thông tin ngân hàng trước khi chuyển.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      const hasBankSnapshot = typeof snapshot.bankAccount === 'string' && snapshot.bankAccount.length > 0;
+      const approvedBy = typeof snapshot.approvedBy === 'string' ? snapshot.approvedBy : null;
       return res.status(200).json({
         success: true,
         code: 200,
-        message: 'Thông tin chuyển khoản đã được tải.',
+        message: 'Thông tin yêu cầu rút tiền đã được tải.',
         data: {
           payoutId: payout.id,
+          instructorId: payout.instructorId,
           status: payout.status,
           amount: toAmount(payout.amount),
           bankName: typeof snapshot.bankName === 'string' ? snapshot.bankName : '',
-          bankAccount,
           bankAccountMasked: typeof snapshot.bankAccountMasked === 'string' ? snapshot.bankAccountMasked : payout.bankAccountMasked,
           accountHolder: typeof snapshot.accountHolder === 'string' ? snapshot.accountHolder : '',
+          hasBankSnapshot,
+          approvedBy,
+          processedBy: payout.transferStartedBy ?? null,
+          adminNote: payout.adminNote,
+          policyVersion: payout.policyVersion,
+          settlementReference: payout.settlementReference,
+          transferStartedAt: payout.transferStartedAt,
+          settledAt: payout.settledAt,
+          processedAt: payout.processedAt,
+          createdAt: payout.createdAt,
+          attempts: payout.attempts,
         },
         trace_id: traceId,
       } satisfies ApiResponse<Record<string, unknown>>);
     } catch {
-      return res.status(500).json({ success: false, code: 500, message: 'Không tải được thông tin chuyển khoản. Hãy thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return res.status(500).json({ success: false, code: 500, message: 'Không tải được thông tin yêu cầu rút tiền. Hãy thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
+  }
+
+  @Post('api/admin/payouts/:id/bank-details/reveal')
+  @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
+  async revealPayoutBankDetails(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
+    const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
+    const actorId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'finance.payout.reveal_bank', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (reason.length < 5 || reason.length > 500) {
+      return res.status(400).json({ success: false, code: 400, message: 'Cần nhập lý do xem số tài khoản đầy đủ (tối thiểu 5 ký tự).', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+
+    const payout = await this.prisma.payout.findUnique({ where: { id }, select: { id: true, instructorId: true, bankAccountMasked: true, destinationSnapshot: true } });
+    if (!payout) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy yêu cầu rút tiền.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    const snapshot = payout.destinationSnapshot && typeof payout.destinationSnapshot === 'object' && !Array.isArray(payout.destinationSnapshot)
+      ? payout.destinationSnapshot as Record<string, unknown>
+      : {};
+    const bankAccount = typeof snapshot.bankAccount === 'string' ? snapshot.bankAccount : null;
+    if (!bankAccount) return res.status(409).json({ success: false, code: 409, message: 'Yêu cầu này chưa có số tài khoản đầy đủ.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+
+    const reauthToken = typeof req.body?.reauthToken === 'string' ? req.body.reauthToken : '';
+    const reauth = await consumeAdminReauthProof({
+      caller: 'payment-service',
+      actorId,
+      operation: 'PAYOUT_REVEAL_BANK',
+      targetId: id,
+      payloadHash: hashEvidence({ payoutId: id, reason }),
+      reauthToken,
+      traceId,
+    });
+    if (!reauth.valid) {
+      return res.status(reauth.code).json({ success: false, code: reauth.code, message: reauth.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+
+    await writeAuditLog({
+      actorId,
+      actorRole: 'ADMIN',
+      action: 'PAYOUT_BANK_REVEALED',
+      resourceType: 'PAYOUT',
+      resourceId: payout.id,
+      targetLabel: payout.instructorId,
+      payload: { reason, proofId: reauth.proofId ?? null, bankAccountMasked: payout.bankAccountMasked },
+      traceId,
+    });
+
+    return res.status(200).json({
+      success: true,
+      code: 200,
+      message: 'Đã mở khóa thông tin ngân hàng theo phiên xác thực.',
+      data: {
+        payoutId: payout.id,
+        bankName: typeof snapshot.bankName === 'string' ? snapshot.bankName : '',
+        bankAccount,
+        bankAccountMasked: typeof snapshot.bankAccountMasked === 'string' ? snapshot.bankAccountMasked : payout.bankAccountMasked,
+        accountHolder: typeof snapshot.accountHolder === 'string' ? snapshot.accountHolder : '',
+      },
+      trace_id: traceId,
+    });
   }
 
   @Post('api/admin/payouts/:id/transfer/start')
   @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async startPayoutTransfer(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
-    const adminId = res.locals.userId as string;
+    const adminId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: adminId, capability: 'finance.payout.settle', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
     const idempotencyKey = readHeaderValue(req.headers['idempotency-key']).trim();
     if (!/^[A-Za-z0-9._:-]{8,200}$/.test(idempotencyKey)) {
       return res.status(400).json({ success: false, code: 400, message: 'Không thể bắt đầu chuyển khoản. Hãy làm mới trang rồi thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
@@ -774,6 +916,11 @@ export class PayoutController {
   @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async markPayoutTransferUncertain(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
+    const adminId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: adminId, capability: 'finance.payout.settle', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
     const attemptId = typeof req.body?.attemptId === 'string' ? req.body.attemptId : '';
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
     if (!attemptId || reason.length < 5 || reason.length > 500) {
@@ -789,6 +936,11 @@ export class PayoutController {
   @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async reconcilePayoutTransferNotSent(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
+    const adminId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: adminId, capability: 'finance.payout.settle', traceId });
+    if (!cap.allowed) {
+      return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
     const attemptId = typeof req.body?.attemptId === 'string' ? req.body.attemptId : '';
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
     if (!attemptId || reason.length < 5 || reason.length > 500) {
@@ -814,7 +966,9 @@ export class PayoutController {
       return res.status(400).json({ success: false, code: 400, message: 'Thông tin xác nhận chi trả chưa hợp lệ.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
     const manual = 'manualTransferConfirmed' in parsed.data;
-    const settlementReference = 'settlementReference' in parsed.data ? parsed.data.settlementReference : null;
+    const bankReference = 'bankReference' in parsed.data && parsed.data.bankReference ? parsed.data.bankReference : null;
+    const settlementNote = 'note' in parsed.data && parsed.data.note ? parsed.data.note : null;
+    const settlementReference = 'settlementReference' in parsed.data ? parsed.data.settlementReference : bankReference;
     const transferredAt = 'transferredAt' in parsed.data ? parsed.data.transferredAt : undefined;
     const idempotencyKey = readHeaderValue(req.headers['idempotency-key']).trim();
     if (!/^[A-Za-z0-9._:-]{8,200}$/.test(idempotencyKey)) {
@@ -828,10 +982,16 @@ export class PayoutController {
     }
 
     try {
-      const adminId = res.locals.userId as string;
+      const adminId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
+      const cap = await verifyAdminCapability({ caller: 'payment-service', userId: adminId, capability: 'finance.payout.settle', traceId });
+      if (!cap.allowed) {
+        return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      }
+
       const requestHash = crypto.createHash('sha256')
         .update(manual ? `manual-approval:${id}` : `${id}:${settlementReference}:${transferredAt?.toISOString() ?? ''}`)
         .digest('hex');
+      const reauthToken = typeof req.body?.reauthToken === 'string' ? req.body.reauthToken : '';
       const result = await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "payouts" WHERE id = ${id} FOR UPDATE`;
         const keyOwner = await tx.payout.findUnique({ where: { settlementIdempotencyKey: idempotencyKey } });
@@ -848,20 +1008,45 @@ export class PayoutController {
             ? { kind: 'DONE' as const, payout: existing, duplicate: true }
             : { kind: 'REFERENCE_CONFLICT' as const };
         }
-        if (existing.status !== 'APPROVED' && !(manual && existing.status === 'PENDING')) {
+        if (existing.status !== 'APPROVED') {
           return { kind: 'INVALID_STATUS' as const };
+        }
+        const snap = existing.destinationSnapshot && typeof existing.destinationSnapshot === 'object' && !Array.isArray(existing.destinationSnapshot)
+          ? existing.destinationSnapshot as Record<string, unknown>
+          : {};
+        if (typeof snap.approvedBy === 'string' && snap.approvedBy !== 'SYSTEM_AUTO_APPROVE' && snap.approvedBy === adminId) {
+          return { kind: 'SAME_ACTOR_FORBIDDEN' as const };
         }
         if (manual && !manualDestinationSchema.safeParse(existing.destinationSnapshot).success) {
           return { kind: 'BANK_SNAPSHOT_REQUIRED' as const };
         }
+        const unknownAttempt = await tx.payoutAttempt.findFirst({
+          where: { payoutId: id, status: 'UNKNOWN' },
+          select: { id: true },
+        });
+        if (unknownAttempt) return { kind: 'UNKNOWN_ATTEMPT_BLOCKED' as const };
         const activeAttempt = await tx.payoutAttempt.findFirst({
-          where: { payoutId: id, status: { in: ['IN_PROGRESS', 'UNKNOWN'] } },
+          where: { payoutId: id, status: 'IN_PROGRESS' },
           orderBy: { attemptNumber: 'desc' },
         });
-        if (!activeAttempt && !manual) return { kind: 'TRANSFER_NOT_STARTED' as const };
+        if (!activeAttempt) return { kind: 'TRANSFER_NOT_STARTED' as const };
         const allocations = await tx.payoutAllocation.findMany({ where: { payoutId: id, status: 'RESERVED' }, select: { id: true, earningId: true, amount: true } });
         const total = allocations.reduce((sum, allocation) => sum + toAmount(allocation.amount), 0);
         if (allocations.length === 0 || total !== toAmount(existing.amount)) return { kind: 'ALLOCATION_MISMATCH' as const };
+
+        const reauth = await consumeAdminReauthProof({
+          caller: 'payment-service',
+          actorId: adminId,
+          operation: 'PAYOUT_SETTLE',
+          targetId: id,
+          payloadHash: hashEvidence({ payoutId: id, settlementReference: settlementReference ?? 'manual' }),
+          reauthToken,
+          traceId,
+        });
+        if (!reauth.valid) {
+          return { kind: 'REAUTH_FAILED' as const, code: reauth.code, message: reauth.message };
+        }
+
         const now = transferredAt ?? new Date();
         const allocationUpdate = await tx.payoutAllocation.updateMany({ where: { payoutId: id, status: 'RESERVED' }, data: { status: 'SETTLED' } });
         if (allocationUpdate.count !== allocations.length) throw new Error('PAYOUT_ALLOCATION_CHANGED');
@@ -896,6 +1081,7 @@ export class PayoutController {
         const settled = await tx.payout.update({ where: { id }, data: {
           status: 'PAID',
           settlementReference,
+          ...(settlementNote ? { adminNote: settlementNote } : {}),
           settlementIdempotencyKey: idempotencyKey,
           settlementRequestHash: requestHash,
           settledAt: now,
@@ -914,16 +1100,23 @@ export class PayoutController {
         return { kind: 'DONE' as const, payout: settled, duplicate: false };
       });
       if (result.kind !== 'DONE') {
-        const code = result.kind === 'NOT_FOUND' ? 404 : 409;
+        if (result.kind === 'REAUTH_FAILED') {
+          return res.status(result.code).json({ success: false, code: result.code, message: result.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+        }
+        const code = result.kind === 'NOT_FOUND' ? 404 : result.kind === 'SAME_ACTOR_FORBIDDEN' ? 403 : 409;
         const message = result.kind === 'NOT_FOUND'
           ? 'Không tìm thấy yêu cầu rút tiền.'
-          : result.kind === 'REFERENCE_CONFLICT'
-            ? 'Yêu cầu rút tiền đã được xác nhận chi trả.'
-            : result.kind === 'BANK_SNAPSHOT_REQUIRED'
-              ? 'Yêu cầu Creator xác nhận lại thông tin ngân hàng trước khi duyệt.'
-              : result.kind === 'TRANSFER_NOT_STARTED'
-                ? 'Hãy bắt đầu lần chuyển và kiểm tra tài khoản trước khi xác nhận chi trả.'
-                : 'Yêu cầu chi trả đã thay đổi hoặc cần được đối soát.';
+          : result.kind === 'SAME_ACTOR_FORBIDDEN'
+            ? 'Người duyệt yêu cầu rút tiền không thể tự ghi nhận đã chuyển khoản cho chính yêu cầu đó.'
+            : result.kind === 'UNKNOWN_ATTEMPT_BLOCKED'
+              ? 'Lần chuyển trước đang ở trạng thái bất định. Cần đối soát trước khi xác nhận chi trả.'
+              : result.kind === 'REFERENCE_CONFLICT'
+                ? 'Yêu cầu rút tiền đã được xác nhận chi trả.'
+                : result.kind === 'BANK_SNAPSHOT_REQUIRED'
+                  ? 'Yêu cầu Creator xác nhận lại thông tin ngân hàng trước khi duyệt.'
+                  : result.kind === 'TRANSFER_NOT_STARTED'
+                    ? 'Hãy bắt đầu lần chuyển và kiểm tra tài khoản trước khi xác nhận chi trả.'
+                    : 'Yêu cầu chi trả đã thay đổi hoặc cần được đối soát.';
         return res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
       if (!result.duplicate) await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'PAYOUT_SETTLED', resourceType: 'PAYOUT', resourceId: result.payout.id, targetLabel: result.payout.instructorId, payload: manual ? { confirmationMethod: 'ADMIN_MANUAL' } : { settlementReference }, traceId });
