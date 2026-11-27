@@ -27,8 +27,10 @@ import {
   moveOperatorSkill,
   operatorAutoPollDelay,
   operatorCommandRejectionMessage,
+  operatorOutcomeMessage,
   operatorTaskNeedsRecovery,
 } from './learning-operator-state';
+import { shouldPersistOperatorTaskDraft, shouldRestoreOperatorDraftTask } from './agent-workspace-state';
 
 function parseOperatorTaskView(data: unknown): OperatorTaskView | null {
   if (!data || typeof data !== 'object') return null;
@@ -36,19 +38,6 @@ function parseOperatorTaskView(data: unknown): OperatorTaskView | null {
   return typeof candidate.taskId === 'string' && typeof candidate.status === 'string' ? (candidate as OperatorTaskView) : null;
 }
 import { useAgentWorkspaceDraft, isDeepLinkWorkspaceDraftDetached, type WorkspaceDraftContent } from './use-agent-workspace-draft';
-
-const outcomeMessages: Record<string, string> = {
-  COMPLETE: 'Đã lưu và kiểm tra lộ trình mới.',
-  OUTSIDE_SCOPE: 'Mục tiêu chưa nằm trong catalog Skill công khai của NexEdu.',
-  PROVIDER_DISABLED: 'Trợ lý chưa được bật trên môi trường này.',
-  PROVIDER_QUOTA_EXCEEDED: 'Hệ thống đang bận tạm thời. Bạn có thể tạo lộ trình thủ công.',
-  QUOTA_EXCEEDED: 'Hệ thống đang bận tạm thời. Bạn có thể tạo lộ trình thủ công.',
-  PROVIDER_TIMEOUT: 'Quá thời gian phản hồi từ AI. Hệ thống giữ yêu cầu an toàn; bạn có thể kiểm tra lại trạng thái.',
-  PROVIDER_RESPONSE_INVALID: 'Đề xuất từ AI chưa đạt chuẩn an toàn để hiển thị.',
-  APPLY_UNVERIFIED: 'Chưa xác minh được thao tác lưu lộ trình. Hãy kiểm tra danh sách lộ trình trước khi thử lại.',
-  STALE_PROPOSAL: 'Đề xuất đã hết hiệu lực hoặc có phiên bản mới. Vui lòng xem lại bản mới nhất.',
-  NO_EFFECT_FENCED: 'Thao tác trước chưa tạo thay đổi. Bạn có thể tiếp tục đúng thao tác đã xác nhận.',
-};
 
 type PendingOperatorCommand = {
   path: string;
@@ -59,6 +48,7 @@ type PendingOperatorCommand = {
 export function useOperatorWorkflow(params: {
   actorId: string | null;
   initialTaskId?: string;
+  suppressDraftTaskRestore?: boolean;
   requestRecoveryId?: string;
   editModeRequested?: boolean;
   editOperationParam?: string | null;
@@ -69,6 +59,7 @@ export function useOperatorWorkflow(params: {
   const {
     actorId,
     initialTaskId,
+    suppressDraftTaskRestore = false,
     requestRecoveryId,
     editModeRequested = false,
     editOperationParam = null,
@@ -94,6 +85,7 @@ export function useOperatorWorkflow(params: {
   const [error, setError] = useState('');
   const [commandError, setCommandError] = useState('');
   const [pending, setPending] = useState<PendingOperatorCommand | null>(null);
+  const [restoredFromDraft, setRestoredFromDraft] = useState(false);
   const [recoveryNotFound, setRecoveryNotFound] = useState(false);
   const [recoveryRetry, setRecoveryRetry] = useState(0);
   const [taskLookupTerminal, setTaskLookupTerminal] = useState(false);
@@ -123,6 +115,7 @@ export function useOperatorWorkflow(params: {
   const actorRef = useRef(actorId);
   actorRef.current = actorId;
   const generation = useRef(0);
+  const taskSelectionGeneration = useRef(0);
   const sessionInvalidated = useRef(false);
   const requests = useRef(new Set<AbortController>());
   const pendingCommandRef = useRef<PendingOperatorCommand | null>(null);
@@ -150,21 +143,43 @@ export function useOperatorWorkflow(params: {
     setTask(next);
     setTitle(next.proposal?.title ?? '');
     setSelectedSkills(next.proposal?.skillRoadmapIds ?? []);
+    if (['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(next.status) && !operatorTaskNeedsRecovery(next)) {
+      pendingCommandRef.current = null;
+      setPending(null);
+      setCommandError('');
+      setError('');
+    }
   }, []);
 
   const taskIdRef = useRef(taskId);
   taskIdRef.current = taskId;
+  const suppressDraftTaskRestoreRef = useRef(suppressDraftTaskRestore);
+  suppressDraftTaskRestoreRef.current = suppressDraftTaskRestore;
 
   const restoreDraft = useCallback((content: Extract<WorkspaceDraftContent, { mode: 'OPERATOR' }> | null) => {
     const activeTargetId = taskIdRef.current || initialTaskId;
     if (activeTargetId && content && content.taskId !== activeTargetId) return;
+    if (suppressDraftTaskRestoreRef.current && !activeTargetId) {
+      setComposer('');
+      setRestoredFromDraft(false);
+      return;
+    }
     setComposer(content?.text ?? '');
     if (content?.selectedSkillRoadmapIds?.length) setSelectedSkills(content.selectedSkillRoadmapIds);
     if (content?.proposalEdit) {
       setTitle(content.proposalEdit.title ?? '');
       if (content.proposalEdit.skillRoadmapIds) setSelectedSkills(content.proposalEdit.skillRoadmapIds);
     }
-    if (content?.taskId && !initialTaskId && !taskIdRef.current) setTaskId(content.taskId);
+    if (shouldRestoreOperatorDraftTask({
+      requestedTaskId: initialTaskId,
+      requestedConversationId: suppressDraftTaskRestoreRef.current ? 'active' : undefined,
+      activeConversationId: undefined,
+      draftTaskId: content?.taskId,
+      currentTaskId: taskIdRef.current,
+    })) {
+      setRestoredFromDraft(true);
+      setTaskId(content!.taskId!);
+    }
   }, [initialTaskId]);
 
   const workspaceDraft = useAgentWorkspaceDraft('OPERATOR', actorId, restoreDraft);
@@ -175,10 +190,11 @@ export function useOperatorWorkflow(params: {
     || selectedSkills.join('|') !== task.proposal.skillRoadmapIds.join('|')
   ));
   const pendingSubmit = workspaceDraft.view?.content?.mode === 'OPERATOR' ? workspaceDraft.view.content.pendingSubmit : undefined;
+  const persistTaskIdInDraft = shouldPersistOperatorTaskDraft(taskId, task, Boolean(task && operatorTaskNeedsRecovery(task)));
   const workspaceContent = useMemo<Extract<WorkspaceDraftContent, { mode: 'OPERATOR' }>>(() => ({
     mode: 'OPERATOR',
     text: composer,
-    ...(taskId ? { taskId } : {}),
+    ...(persistTaskIdInDraft ? { taskId } : {}),
     ...(selectedSkills.length && !task ? { selectedSkillRoadmapIds: selectedSkills } : {}),
     ...(proposalEdited && task?.proposal ? {
       proposalEdit: {
@@ -191,7 +207,7 @@ export function useOperatorWorkflow(params: {
       },
     } : {}),
     ...(pendingSubmit ? { pendingSubmit } : {}),
-  }), [composer, pendingSubmit, proposalEdited, selectedSkills, task, taskId, title]);
+  }), [composer, pendingSubmit, persistTaskIdInDraft, proposalEdited, selectedSkills, task, taskId, title]);
   const savedOperatorDraft = workspaceDraft.view?.content?.mode === 'OPERATOR' ? workspaceDraft.view.content : undefined;
   const deepLinkDetached = isDeepLinkWorkspaceDraftDetached({
     loaded: workspaceDraft.loaded,
@@ -294,13 +310,14 @@ export function useOperatorWorkflow(params: {
     };
   }, [actorId, loadActiveTasks, loadCapabilities]);
 
-  const loadTask = useCallback(async (id: string, targetActor = actorId, runGen = generation.current) => {
+  const loadTask = useCallback(async (id: string, targetActor = actorId, runGen = generation.current, selectionGen = taskSelectionGeneration.current) => {
     if (!targetActor || !isOperatorTaskId(id) || sessionInvalidated.current) return null;
     const req = new AbortController();
     requests.current.add(req);
     try {
       const res = await personalApi<unknown>(`/api/learning-operator/tasks/${encodeURIComponent(id)}`, { signal: req.signal }, targetActor);
-      if (req.signal.aborted || actorRef.current !== targetActor || generation.current !== runGen || sessionInvalidated.current) return null;
+      if (req.signal.aborted || actorRef.current !== targetActor || generation.current !== runGen
+        || taskSelectionGeneration.current !== selectionGen || taskIdRef.current !== id || sessionInvalidated.current) return null;
       if (isOperatorAuthContextChanged(res)) { invalidateSession(); return null; }
       const parsed = res.success ? parseOperatorTaskView(res.data) : null;
       if (parsed) {
@@ -313,7 +330,8 @@ export function useOperatorWorkflow(params: {
       setError(operatorCommandRejectionMessage(res.code, res.data) ?? 'Không tìm thấy yêu cầu lộ trình.');
       return null;
     } catch {
-      if (!req.signal.aborted && actorRef.current === targetActor && generation.current === runGen) {
+      if (!req.signal.aborted && actorRef.current === targetActor && generation.current === runGen
+        && taskSelectionGeneration.current === selectionGen && taskIdRef.current === id) {
         setError('Không thể tải trạng thái yêu cầu.');
       }
       return null;
@@ -430,6 +448,8 @@ export function useOperatorWorkflow(params: {
   }, [actorId, busy, invalidateSession, loadActiveTasks, loadTask, onSyncUrlTask, syncTask, taskId, workspaceDraft]);
 
   const selectTask = useCallback((nextTaskId: string) => {
+    taskSelectionGeneration.current += 1;
+    setRestoredFromDraft(false);
     setEditBaseline(draftEditVersion);
     setTask(null);
     setTaskId(nextTaskId);
@@ -439,18 +459,28 @@ export function useOperatorWorkflow(params: {
     onSyncUrlTask(nextTaskId);
   }, [draftEditVersion, onSyncUrlTask]);
 
-  const startAnotherTask = useCallback(() => {
+  const startAnotherTask = useCallback((options?: { syncUrl?: boolean; clearPersistedDraft?: boolean }) => {
+    taskSelectionGeneration.current += 1;
+    setRestoredFromDraft(false);
+    setEditBaseline(draftEditVersion);
     setTaskId('');
     setTask(null);
     setTitle('');
     setSelectedSkills([]);
     setCommandError('');
     setError('');
+    setTaskLookupTerminal(false);
+    setRecoveryExhausted(false);
     pendingCommandRef.current = null;
     setPending(null);
     try { window.sessionStorage.removeItem(storageKey); } catch {}
-    onSyncUrlTask(null);
-  }, [onSyncUrlTask, storageKey]);
+    if (options?.clearPersistedDraft) {
+      void workspaceDraft.clear(null);
+    }
+    if (options?.syncUrl !== false) {
+      onSyncUrlTask(null);
+    }
+  }, [draftEditVersion, onSyncUrlTask, storageKey, workspaceDraft]);
 
   const editProposal = useCallback((nextTitle: string, nextSkills: string[]) => {
     if (!actorId || !task?.proposal || actorRef.current !== actorId || sessionInvalidated.current) return;
@@ -674,16 +704,13 @@ export function useOperatorWorkflow(params: {
     && previewResolutions.every((resolution) => resolution.state === 'AVAILABLE'),
   );
 
-  const outcome = task?.outcome;
-  const outcomeLabel = outcome && 'kind' in outcome && typeof outcome.kind === 'string'
-    ? outcome.kind : outcome && 'reason' in outcome && typeof outcome.reason === 'string' ? outcome.reason : '';
-  const outcomeMessage = outcomeMessages[outcomeLabel.toUpperCase()]
-    ?? (outcomeLabel ? 'Yêu cầu đã kết thúc mà chưa có lộ trình nào được xác minh là đã lưu.' : 'Kiểm tra trạng thái trước khi tiếp tục.');
+  const outcomeMessage = operatorOutcomeMessage(task);
 
   return {
     capabilities,
     taskId,
     task,
+    restoredFromDraft,
     activeTasks,
     activeTasksLoading,
     activeTasksNextCursor,

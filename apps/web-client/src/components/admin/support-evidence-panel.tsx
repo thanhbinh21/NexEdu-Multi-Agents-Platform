@@ -33,7 +33,16 @@ export function SupportEvidencePanel({
   selectedUserId,
   selectedCourseId,
   selectedOrderId,
-}: { selectedUserId?: string; selectedCourseId?: string | null; selectedOrderId?: string | null }) {
+  ticketId,
+  ticketStatus,
+}: {
+  selectedUserId?: string;
+  selectedCourseId?: string | null;
+  selectedOrderId?: string | null;
+  ticketId?: string;
+  ticketStatus?: string;
+}) {
+  const isClosed = ticketStatus === 'CLOSED';
   const userId = selectedUserId || '';
   const courseId = selectedCourseId || '';
   const [orderId, setOrderId] = useState(selectedOrderId || '');
@@ -91,16 +100,16 @@ export function SupportEvidencePanel({
   }
 
   async function executeCommand() {
-    if (!pendingCommand) return;
+    if (!pendingCommand || isClosed) return;
     setLoading(true);
     const { kind, idempotencyKey } = pendingCommand;
     const result = kind === 'RECONCILE_ENROLLMENT'
-      ? await reconcileEnrollmentAction({ userId: pendingCommand.userId, courseId: pendingCommand.courseId, orderId: pendingCommand.orderId, courseVersionId: pendingCommand.courseVersionId, reason: pendingCommand.reason, idempotencyKey })
+      ? await reconcileEnrollmentAction({ userId: pendingCommand.userId, courseId: pendingCommand.courseId, orderId: pendingCommand.orderId, courseVersionId: pendingCommand.courseVersionId, reason: pendingCommand.reason, idempotencyKey, ticketId })
       : kind === 'RECONCILE_COMPLETION'
-        ? await reconcileCompletionAction({ userId: pendingCommand.userId, courseId: pendingCommand.courseId, reason: pendingCommand.reason, idempotencyKey })
+        ? await reconcileCompletionAction({ userId: pendingCommand.userId, courseId: pendingCommand.courseId, reason: pendingCommand.reason, idempotencyKey, ticketId })
         : kind === 'REGRADE_ATTEMPT'
-          ? await regradeAssessmentAttemptAction({ attemptId: pendingCommand.attemptId, reason: pendingCommand.reason, idempotencyKey })
-          : await revokeEnrollmentAction({ userId: pendingCommand.userId, courseId: pendingCommand.courseId, reason: pendingCommand.reason, idempotencyKey });
+          ? await regradeAssessmentAttemptAction({ attemptId: pendingCommand.attemptId, reason: pendingCommand.reason, idempotencyKey, ticketId })
+          : await revokeEnrollmentAction({ userId: pendingCommand.userId, courseId: pendingCommand.courseId, reason: pendingCommand.reason, idempotencyKey, ticketId });
     setLoading(false);
     if (result.success) setPendingCommand(null);
     setMessage({
@@ -141,13 +150,19 @@ export function SupportEvidencePanel({
           </Button>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => preview('RECONCILE_ENROLLMENT')}>Xem trước khôi phục quyền học</Button>
-          <Button size="sm" variant="outline" onClick={() => preview('RECONCILE_COMPLETION')}>Xem trước cập nhật hoàn thành</Button>
-          <Button size="sm" variant="outline" onClick={() => preview('REGRADE_ATTEMPT')}>Xem trước chấm lại bài</Button>
-          <Button size="sm" variant="outline" onClick={() => preview('REVOKE_ENROLLMENT')}>Xem trước thu hồi quyền học</Button>
-          {orderId && <Button asChild size="sm" variant="ghost"><Link href={`/admin/orders/${encodeURIComponent(orderId)}`}>Xem thông tin thanh toán</Link></Button>}
-        </div>
+        {isClosed ? (
+          <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-950">
+            Ticket hỗ trợ đã đóng (CLOSED). Chế độ chỉ đọc: đã khóa các thao tác khôi phục hoặc thu hồi quyền học trên ticket này.
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => preview('RECONCILE_ENROLLMENT')}>Xem trước khôi phục quyền học</Button>
+            <Button size="sm" variant="outline" onClick={() => preview('RECONCILE_COMPLETION')}>Xem trước cập nhật hoàn thành</Button>
+            <Button size="sm" variant="outline" onClick={() => preview('REGRADE_ATTEMPT')}>Xem trước chấm lại bài</Button>
+            <Button size="sm" variant="outline" onClick={() => preview('REVOKE_ENROLLMENT')}>Xem trước thu hồi quyền học</Button>
+            {orderId && <Button asChild size="sm" variant="ghost"><Link href={`/admin/orders/${encodeURIComponent(orderId)}`}>Xem thông tin thanh toán</Link></Button>}
+          </div>
+        )}
 
         {pendingCommand && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm" role="alert">

@@ -41,6 +41,7 @@ export async function reconcileEnrollmentAction(input: {
   reason: string;
   idempotencyKey: string;
   expectedPaymentEvidenceHash?: string;
+  ticketId?: string;
 }) {
   const result = await callApi<unknown>('/learning/api/admin/support/reconcile-enrollment', {
     method: 'POST', body: JSON.stringify(input),
@@ -54,6 +55,7 @@ export async function revokeEnrollmentAction(input: {
   courseId: string;
   reason: string;
   idempotencyKey: string;
+  ticketId?: string;
 }) {
   const result = await callApi<unknown>('/learning/api/admin/support/revoke-enrollment', {
     method: 'POST', body: JSON.stringify(input),
@@ -67,6 +69,7 @@ export async function reconcileCompletionAction(input: {
   courseId: string;
   reason: string;
   idempotencyKey: string;
+  ticketId?: string;
 }) {
   const result = await callApi<unknown>('/learning/api/admin/support/reconcile-completion', {
     method: 'POST', body: JSON.stringify(input),
@@ -79,6 +82,7 @@ export async function regradeAssessmentAttemptAction(input: {
   attemptId: string;
   reason: string;
   idempotencyKey: string;
+  ticketId?: string;
 }) {
   const result = await callApi<unknown>('/learning/api/admin/support/assessment/regrade', {
     method: 'POST', body: JSON.stringify(input),

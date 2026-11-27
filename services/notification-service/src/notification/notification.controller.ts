@@ -1,9 +1,9 @@
 import { Controller, Get, Post, Put, Req, Res, UseGuards, Param, Body } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { createNotificationBroadcastSchema, type ApiResponse } from '@lms/types';
+import { createDirectAdminNotificationSchema, createNotificationBroadcastSchema, type ApiResponse } from '@lms/types';
 import { isDevelopmentLoopbackWebAppUrl, isPublicHttpsWebAppUrl } from '@lms/env-validator';
 import { logger } from '@lms/logger';
-import { AdminGuard, AuthGuard, InternalGuard, InternalScopes } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, verifyAdminCapability } from '@lms/nestjs-common';
 import {
   getEmailVerificationTemplate,
   getCreatorInvitationTemplate,
@@ -413,16 +413,32 @@ export class NotificationController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const adminId = readUserId(req, res);
     if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
+    const capability = await verifyAdminCapability({ caller: 'notification-service', userId: adminId, capability: 'notify.send', traceId });
+    if (!capability.allowed) {
+      res.status(capability.code).json({ success: false, code: capability.code, message: capability.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
     const parsed = createNotificationBroadcastSchema.safeParse(body);
-    if (!parsed.success) {
-      res.status(400).json({ success: false, code: 400, message: 'Vui lòng kiểm tra nhóm nhận, tiêu đề và nội dung thông báo.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    if (!parsed.success || !parsed.data.expectedSnapshotHash) {
+      res.status(400).json({ success: false, code: 400, message: 'Vui lòng kiểm tra nhóm nhận, xác nhận tập người nhận, tiêu đề và nội dung thông báo.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       return;
     }
     try {
       const data = await this.broadcasts.create(parsed.data, adminId, traceId);
       res.status(202).json({ success: true, code: 202, message: 'Đợt phát đã được ghi nhận và đang xử lý.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
     } catch (error) {
+      const drift = error as Error & { recipientCount?: number; snapshotHash?: string };
       const reason = error instanceof Error ? error.message : '';
+      if (reason === 'BROADCAST_AUDIENCE_DRIFT') {
+        res.status(409).json({
+          success: false,
+          code: 409,
+          message: 'Danh sách người nhận vừa thay đổi sau khi xem trước. Vui lòng xem lại số lượng mới và xác nhận lại.',
+          data: { reason: 'AUDIENCE_DRIFT', recipientCount: drift.recipientCount ?? 0, snapshotHash: drift.snapshotHash ?? null },
+          trace_id: traceId,
+        });
+        return;
+      }
       const code = reason === 'BROADCAST_COMMAND_CONFLICT' ? 409
         : reason === 'BROADCAST_AUDIENCE_EMPTY' ? 422
           : reason === 'AUTH_AUDIENCE_UNAVAILABLE' ? 503
@@ -437,6 +453,38 @@ export class NotificationController {
           : 'Chưa thể phát thông báo lúc này. Vui lòng thử lại.';
       res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
+  }
+
+  @Post('api/admin/notifications/direct')
+  @UseGuards(AdminGuard)
+  async sendDirectAdminNotification(@Body() body: unknown, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const adminId = readUserId(req, res);
+    if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
+    const capability = await verifyAdminCapability({ caller: 'notification-service', userId: adminId, capability: 'notify.send', traceId });
+    if (!capability.allowed) {
+      res.status(capability.code).json({ success: false, code: capability.code, message: capability.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    const parsed = createDirectAdminNotificationSchema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, code: 400, message: 'Thông tin thông báo gửi trực tiếp chưa hợp lệ.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    const result = await this.notifications.sendDirectAdminNotification(parsed.data, adminId, traceId, (to, subject, html) =>
+      this.emailDelivery.sendNotificationEmail(to, subject, html),
+    );
+    if (!result.ok) {
+      res.status(result.code).json({ success: false, code: result.code, message: result.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    res.status(201).json({
+      success: true,
+      code: 201,
+      message: result.emailOutcome === 'SENT' ? 'Đã gửi thông báo và email cho người dùng.' : 'Đã gửi thông báo trong ứng dụng cho người dùng.',
+      data: { notification: result.notification, emailOutcome: result.emailOutcome },
+      trace_id: traceId,
+    });
   }
 
   @Post('api/admin/broadcasts/:id/retry')

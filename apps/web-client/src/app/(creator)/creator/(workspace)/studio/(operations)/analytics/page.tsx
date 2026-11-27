@@ -17,6 +17,7 @@ import {
   type InstructorEarningsSummary,
 } from '@/app/actions/instructor';
 import { getPayoutAvailabilityHint, isIncludedInNetEarnings, type PayoutCapabilityState } from '@/lib/creator/creator-earnings';
+import { formatDateVi, formatVnd } from '@/lib/format';
 
 interface ChartBar {
   label: string;
@@ -24,7 +25,7 @@ interface ChartBar {
 }
 
 function formatVND(value: number) {
-  return `${Math.round(value).toLocaleString('vi-VN')} đ`;
+  return formatVnd(value);
 }
 
 function formatCompactVND(value: number) {
@@ -327,13 +328,13 @@ export default function InstructorAnalyticsPage() {
               <article key={earning.id} className="glass-panel grid min-w-0 gap-3 rounded-xl border-white/70 p-4 sm:grid-cols-[minmax(0,1.25fr)_repeat(4,minmax(0,1fr))] sm:items-center">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-foreground">
-                    {earning.courseTitle || (earning.courseId ? courseNameById.get(earning.courseId) || `Khóa ${earning.courseId.slice(0, 8)}` : earning.creatorPathId ? `Lộ trình ${earning.creatorPathId.slice(0, 8)}` : 'Lộ trình Creator')}
+                    {earning.courseTitle || (earning.courseId ? courseNameById.get(earning.courseId) || `Khóa học #${earning.courseId.slice(0, 8).toUpperCase()}` : earning.creatorPathId ? `Lộ trình #${earning.creatorPathId.slice(0, 8).toUpperCase()}` : 'Lộ trình Creator')}
                   </p>
-                  <p className="mt-1 text-xs text-muted-foreground">{new Date(earning.createdAt).toLocaleDateString('vi-VN')} · {earningStatusLabel(earning)}</p>
-                  <p className="mt-1 break-all text-[10px] text-muted-foreground">Order {earning.orderId}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{formatDateVi(earning.createdAt)} · {earningStatusLabel(earning)}</p>
+                  <p className="mt-1 text-[10px] text-muted-foreground">Mã đơn #{earning.orderId.slice(0, 8).toUpperCase()}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] font-semibold text-muted-foreground">Gross order</p>
+                  <p className="text-[10px] font-semibold text-muted-foreground">Tổng đơn hàng</p>
                   <p className="mt-1 text-sm font-bold text-foreground">{formatVND(earning.orderAmount ?? earning.grossAmount)}</p>
                 </div>
                 <div>
@@ -341,11 +342,11 @@ export default function InstructorAnalyticsPage() {
                   <p className="mt-1 text-sm font-bold text-foreground">{formatVND(earning.platformFee)}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] font-semibold text-muted-foreground">Net theo snapshot</p>
+                  <p className="text-[10px] font-semibold text-muted-foreground">Thực nhận</p>
                   <p className={`mt-1 text-sm font-bold ${earning.orderStatus === 'REFUNDED' || earning.status === 'REFUNDED' ? 'text-amber-700' : 'text-emerald-700'}`}>{formatVND(earning.netAmount)}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] font-semibold text-muted-foreground">Payout</p>
+                  <p className="text-[10px] font-semibold text-muted-foreground">Chi trả</p>
                   <p className="mt-1 break-words text-sm font-semibold text-foreground">{payoutAllocationLabel(earning)}</p>
                 </div>
               </article>
@@ -377,7 +378,7 @@ export default function InstructorAnalyticsPage() {
                 <div key={course.courseId} className="glass-panel rounded-xl border-white/70 p-3.5 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-foreground">{index + 1}. {courseNameById.get(course.courseId) || `Khóa ${course.courseId.slice(0, 8)}`}</p>
+                      <p className="truncate text-sm font-bold text-foreground">{index + 1}. {courseNameById.get(course.courseId) || `Khóa học #${course.courseId.slice(0, 8).toUpperCase()}`}</p>
                       <p className="mt-1 text-xs font-semibold text-muted-foreground">{course.orders} đơn hàng</p>
                     </div>
                     <p className="shrink-0 text-sm font-bold text-emerald-600">{formatVND(course.revenue)}</p>

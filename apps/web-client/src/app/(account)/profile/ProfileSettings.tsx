@@ -7,6 +7,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollReveal } from '@/components/ui/scroll-reveal';
 import { Button } from '@/components/ui/button';
+import { UserAvatar } from '@/components/ui/user-avatar';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
 import {
@@ -378,12 +379,8 @@ export function ProfileSettings() {
                 <CardContent className="space-y-6 p-5 pt-2 md:p-6 md:pt-2">
                   <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:gap-5">
                     <div className="relative">
-                      <div className="relative flex size-28 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-linear-to-br from-primary to-indigo-500 text-4xl font-bold text-white shadow-xl">
-                        {displayAvatarUrl ? (
-                          <Image src={displayAvatarUrl} alt={user.name || 'Ảnh đại diện'} fill className="object-cover" />
-                        ) : (
-                          user.name?.charAt(0) || 'U'
-                        )}
+                      <div className="relative flex size-28 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-sky-50 shadow-xl">
+                        <UserAvatar src={displayAvatarUrl} alt={user.name || 'Ảnh đại diện'} className="size-full border-0" />
                       </div>
                     </div>
                     <div className="min-w-0 space-y-2">

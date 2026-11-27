@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
@@ -254,13 +255,7 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
                   <ArrowLeft className="size-4" /> Thoát Studio
                 </Button>
                 <div className="flex items-center gap-3 rounded-xl border border-white/30 bg-white/25 p-3">
-                  <div className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/20 text-sm font-bold text-primary">
-                    {user.avatar ? (
-                      <Image src={user.avatar} alt="" width={36} height={36} unoptimized className="size-full object-cover" />
-                    ) : (
-                      user.name?.charAt(0) || 'U'
-                    )}
-                  </div>
+                  <UserAvatar src={user.avatar} alt={user.name || 'Creator'} size="md" />
                   <div className="min-w-0 overflow-hidden">
                     <p className="truncate text-[13px] font-bold">{user.name}</p>
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Creator</p>

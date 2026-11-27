@@ -13,6 +13,14 @@ vi.mock('../../src/lib/outbox.js', () => ({ enqueuePaymentRefundedOutbox }));
 vi.mock('../../src/lib/course-client.js', () => ({ fetchCourseById: vi.fn() }));
 vi.mock('../../src/lib/sepay.js', () => ({ buildSePayPaymentInfo: vi.fn(), loadSePayConfig: vi.fn() }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }));
+vi.mock('@lms/nestjs-common', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@lms/nestjs-common')>();
+  return {
+    ...actual,
+    verifyAdminCapability: vi.fn().mockResolvedValue({ allowed: true, code: 200, message: 'OK', grantId: 'grant-1' }),
+    consumeAdminReauthProof: vi.fn().mockResolvedValue({ valid: true, code: 200, message: 'OK', proofId: 'proof-1' }),
+  };
+});
 
 const { OrderController } = await import('../../src/order/order.controller.js');
 
