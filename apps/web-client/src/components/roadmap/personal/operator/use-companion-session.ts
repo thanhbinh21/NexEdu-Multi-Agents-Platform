@@ -103,6 +103,7 @@ export type ComposedOperatorSelection = {
 export function useCompanionSession(params: {
   actorId: string | null;
   initialConversationId?: string;
+  suppressDraftConversationRestore?: boolean;
   preselect?: CompanionContextRef;
   returnTo?: string;
   catalog?: RoadmapCatalogSnapshot | null;
@@ -113,6 +114,7 @@ export function useCompanionSession(params: {
   const {
     actorId,
     initialConversationId,
+    suppressDraftConversationRestore = false,
     preselect,
     catalog,
     operatorCapabilities,
@@ -296,16 +298,23 @@ export function useCompanionSession(params: {
     } finally { requests.current.delete(controller); }
   }, [actorId, replaceCloneFlows, storageKey]);
 
+  const suppressDraftRestoreRef = useRef(suppressDraftConversationRestore);
+  suppressDraftRestoreRef.current = suppressDraftConversationRestore;
+
   const restoreWorkspaceDraft = useCallback((content: Extract<WorkspaceDraftContent, { mode: 'COMPANION' }> | null) => {
     const activeTargetId = currentConversationId.current || initialConversationId;
     if (draftEditVersionRef.current > 0) return;
+    if (suppressDraftRestoreRef.current && !activeTargetId) {
+      setRestoringWorkspaceContext(false);
+      return;
+    }
     if (activeTargetId && content && content.conversationId !== activeTargetId) {
       setRestoringWorkspaceContext(false);
       return;
     }
     setDraft(content?.text ?? '');
     setRestoringWorkspaceContext(Boolean(content?.contextRefs?.length));
-    if (content?.conversationId && !initialConversationId && !currentConversationId.current) {
+    if (content?.conversationId && !initialConversationId && !currentConversationId.current && !suppressDraftRestoreRef.current) {
       currentConversationId.current = content.conversationId;
       setConversationId(content.conversationId);
     }
@@ -402,7 +411,7 @@ export function useCompanionSession(params: {
       }
       setSelectedContext(parsed.data.contexts[0]!);
     } catch {
-      if (alive.current && currentConversationId.current === view.conversationId && contextSelectionVersion.current !== selectionVersion) {
+      if (alive.current && currentConversationId.current === view.conversationId && contextSelectionVersion.current === selectionVersion) {
         setError('Ngữ cảnh trước chưa được xác minh. Hãy chọn lại nguồn nếu muốn tiếp tục.');
       }
     }
@@ -512,9 +521,15 @@ export function useCompanionSession(params: {
       }
       let stored: ReturnType<typeof readCompanionSessionHint> = null;
       try { stored = readCompanionSessionHint(sessionStorage.getItem(storageKey)); } catch { /* Optional hint. */ }
-      if (stored && !initialConversationId && !currentConversationId.current) {
+      if (suppressDraftRestoreRef.current && !initialConversationId) {
+        try { sessionStorage.removeItem(storageKey); } catch { /* Optional hint. */ }
+      } else if (stored && !initialConversationId && !currentConversationId.current) {
         currentConversationId.current = stored.conversationId;
         setConversationId(stored.conversationId);
+      } else if (initialConversationId && stored && stored.conversationId !== initialConversationId) {
+        try {
+          sessionStorage.setItem(storageKey, serializeCompanionSessionHint({ conversationId: initialConversationId }));
+        } catch { /* Optional hint. */ }
       }
       const targetConversationId = initialConversationId ?? currentConversationId.current;
       if (targetConversationId) loadCloneFlows(targetConversationId);
@@ -579,11 +594,14 @@ export function useCompanionSession(params: {
 
   const loadOlderTurns = useCallback(async () => {
     if (!turnCursor || !conversation || turnsLoading) return;
+    const targetConvId = conversation.conversationId;
+    const gen = conversationGeneration.current;
     setTurnsLoading(true);
     try {
-      const result = await api<unknown>(`/conversations/${conversation.conversationId}?limit=50&cursor=${encodeURIComponent(turnCursor)}`);
+      const result = await api<unknown>(`/conversations/${targetConvId}?limit=50&cursor=${encodeURIComponent(turnCursor)}`);
       const parsed = companionConversationViewSchema.safeParse(result.data);
-      if (!result.success || !parsed.success || parsed.data.conversationId !== currentConversationId.current) {
+      if (!alive.current || conversationGeneration.current !== gen || currentConversationId.current !== targetConvId) return;
+      if (!result.success || !parsed.success || parsed.data.conversationId !== targetConvId) {
         setError(result.message || 'Không tải được các tin nhắn cũ hơn.');
         return;
       }
@@ -593,7 +611,9 @@ export function useCompanionSession(params: {
         return { ...previous, turns: [...turns.values()].sort((a, b) => a.sequence - b.sequence) };
       });
       setTurnCursor(parsed.data.nextCursor ?? undefined);
-    } finally { setTurnsLoading(false); }
+    } finally {
+      if (alive.current && conversationGeneration.current === gen) setTurnsLoading(false);
+    }
   }, [api, conversation, turnCursor, turnsLoading]);
 
   const refreshActiveTurn = useCallback(async (id: string, turnId: string) => {
@@ -685,10 +705,19 @@ export function useCompanionSession(params: {
       contextSelectionVersion.current += 1;
       setEditBaseline(draftEditVersionRef.current);
       setFeedbackTask(null);
+      setError('');
       setDraft('');
       setSelectedContext(null);
+      setRestoringWorkspaceContext(false);
       setContextEpoch(value => value + 1);
       setConversation(null);
+      setTurnCursor(undefined);
+      setTurnsLoading(false);
+      turnPaginationConversation.current = id;
+      pending.current = null;
+      setHasPending(false);
+      setPendingImageReplay(false);
+      creationId.current = '';
       setAcceptedTurnId(null);
       setComposedOperatorSelection(null);
       setComposedAppendPlans(null);
@@ -712,8 +741,9 @@ export function useCompanionSession(params: {
     } catch { /* Best-effort session hint. */ }
   }, [acceptedTurnId, clearSelectedImage, loadCloneFlows, onSyncUrlConversation, storageKey]);
 
-  const resetConversation = useCallback(() => {
+  const resetConversation = useCallback((options?: { syncUrl?: boolean; clearPersistedDraft?: boolean }) => {
     if (busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback) return;
+    conversationGeneration.current += 1;
     clearSelectedImage();
     setConversation(null);
     setConversationId('');
@@ -721,6 +751,10 @@ export function useCompanionSession(params: {
     setError('');
     setDraft('');
     setHasPending(false);
+    setTurnsLoading(false);
+    setTurnCursor(undefined);
+    setRestoringWorkspaceContext(false);
+    setEditBaseline(draftEditVersionRef.current);
     setComposedOperatorSelection(null);
     setComposedAppendPlans(null);
     setComposedAppendPlanId('');
@@ -738,8 +772,13 @@ export function useCompanionSession(params: {
     replaceCloneFlows({});
     turnPaginationConversation.current = '';
     try { sessionStorage.removeItem(storageKey); } catch { /* Best effort. */ }
-    onSyncUrlConversation(null);
-  }, [actionPending, activeTurnPending, busy, clearSelectedImage, hasPending, hasPendingFeedback, onSyncUrlConversation, replaceCloneFlows, storageKey]);
+    if (options?.clearPersistedDraft !== false) {
+      void clearWorkspaceDraft(null);
+    }
+    if (options?.syncUrl !== false) {
+      onSyncUrlConversation(null);
+    }
+  }, [actionPending, activeTurnPending, busy, clearSelectedImage, clearWorkspaceDraft, hasPending, hasPendingFeedback, onSyncUrlConversation, replaceCloneFlows, storageKey]);
 
   const revokeCompanionClones = useCallback(async (targetConversationId: string): Promise<{ ok: true; conversation: CompanionConversationView | null } | { ok: false }> => {
     if (!actorId) return { ok: false };

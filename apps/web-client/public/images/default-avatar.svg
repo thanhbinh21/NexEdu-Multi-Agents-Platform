@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="nexedu-default-avatar-title">
+  <title id="nexedu-default-avatar-title">Ảnh đại diện mặc định NexEdu</title>
+  <defs>
+    <linearGradient id="nexedu-avatar-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e0f2fe" />
+      <stop offset="100%" stop-color="#bae6fd" />
+    </linearGradient>
+    <linearGradient id="nexedu-avatar-fg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#0369a1" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="64" fill="url(#nexedu-avatar-bg)" />
+  <circle cx="64" cy="48" r="22" fill="url(#nexedu-avatar-fg)" />
+  <path d="M24 114c4-22 20-34 40-34s36 12 40 34" fill="url(#nexedu-avatar-fg)" />
+</svg>

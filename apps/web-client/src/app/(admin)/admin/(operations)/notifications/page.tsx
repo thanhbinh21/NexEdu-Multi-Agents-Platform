@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Bell, CheckCircle2, Mail, Send } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
-import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import {
   Table,
   TableBody,
@@ -75,6 +75,8 @@ export default function AdminNotificationsPage() {
         <CardContent className="pt-5">
           {loading ? (
             <LoadingState title="Đang tải lịch sử thông báo..." />
+          ) : error && items.length === 0 ? (
+            <ErrorState title="Chưa thể tải lịch sử thông báo" description={error} />
           ) : items.length === 0 ? (
             <EmptyState
               icon={Send}

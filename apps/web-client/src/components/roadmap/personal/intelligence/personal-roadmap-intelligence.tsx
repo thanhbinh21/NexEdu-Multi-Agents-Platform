@@ -1166,7 +1166,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                           )}
                         </div>
                         <p className="mt-1.5 text-sm tabular-nums text-muted-foreground">
-                          Độ phủ học liệu: <strong className="text-foreground">{recommendation.matchedWeight}/{recommendation.totalWeight} điểm</strong> ({recommendation.contentCoveragePercent ?? Math.round(100 * recommendation.matchedWeight / recommendation.totalWeight)}%)
+                          Độ phủ học liệu: <strong className="text-foreground">{recommendation.matchedWeight}/{recommendation.totalWeight} điểm</strong> ({recommendation.contentCoveragePercent ?? (recommendation.totalWeight > 0 ? Math.round(100 * recommendation.matchedWeight / recommendation.totalWeight) : 0)}%)
                         </p>
                         {recommendation.matchReasons && recommendation.matchReasons.length > 0 && (
                           <ul className="mt-1.5 space-y-0.5 text-xs text-emerald-800">

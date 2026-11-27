@@ -24,6 +24,7 @@ type RevenueMetricKey = 'grossRevenue' | 'platformFeeRevenue' | 'creatorAccruedR
 
 interface RevenueRankingItem {
   id: string;
+  label: string;
   grossRevenue: number;
   completedOrders: number;
 }
@@ -70,7 +71,7 @@ function RevenueRankingCard({ title, description, items }: RevenueRankingCardPro
                   {index + 1}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="break-all font-mono text-xs font-semibold text-foreground">{item.id}</p>
+                  <p className="truncate text-xs font-semibold text-foreground" title={item.id}>{item.label}</p>
                   <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <p className="text-xs text-muted-foreground">
                       {item.completedOrders.toLocaleString('vi-VN')} đơn hoàn tất
@@ -168,17 +169,19 @@ export default function AdminRevenuePage() {
 
   const topCourses = (data?.topCourses ?? []).map((item) => ({
     id: item.courseId,
+    label: item.courseTitle || `Khóa học #${item.courseId.slice(0, 8)}`,
     grossRevenue: item.grossRevenue,
     completedOrders: item.completedOrders,
   }));
   const topCreators = (data?.topInstructors ?? []).map((item) => ({
     id: item.instructorId,
+    label: item.instructorName || `Creator #${item.instructorId.slice(0, 8)}`,
     grossRevenue: item.grossRevenue,
     completedOrders: item.completedOrders,
   }));
 
   return (
-    <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
+    <div className="min-w-0 space-y-5 pb-2">
       <PageHeader
         title="Báo cáo doanh thu"
         description="Theo dõi GMV, phí nền tảng và phần ghi nhận của Creator theo thời gian."

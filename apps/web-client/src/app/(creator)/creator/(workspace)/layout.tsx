@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState, type ComponentType } from 'react';
-import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -20,6 +19,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FocusTrap } from 'focus-trap-react';
+import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
@@ -311,13 +311,7 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
                   <ArrowLeft className="size-4" /> Thoát Studio
                 </Button>
                 <Link href="/profile" onClick={() => setMobileOpen(false)} aria-label={`Hồ sơ & cài đặt ${user.name ?? ''}`} className={`flex min-w-0 items-center gap-2.5 rounded-xl border p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${pathname === '/profile' || pathname.startsWith('/profile/') ? 'border-primary/30 bg-primary/10 text-primary shadow-xs' : 'border-white/50 bg-white/45 hover:bg-white/75'}`}>
-                  <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/20 text-xs font-bold text-primary">
-                    {user.avatar ? (
-                      <Image src={user.avatar} alt="" width={32} height={32} unoptimized className="size-full object-cover" />
-                    ) : (
-                      user.name?.charAt(0) || 'U'
-                    )}
-                  </div>
+                  <UserAvatar src={user.avatar} alt={user.name || 'Creator'} size="md" />
                   <div className="min-w-0 overflow-hidden"><p className="truncate text-xs font-bold text-foreground">{user.name}</p><p className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Creator · Cài đặt</p></div>
                 </Link>
               </div>

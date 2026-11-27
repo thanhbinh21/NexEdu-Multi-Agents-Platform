@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
@@ -27,7 +27,20 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { personalApi, newPersonalCommandId, notifyPersonalRoadmapMutation } from '../personal-client';
-import { verifyWorkflowLinkage, canRecoverRoadmapAction } from './agent-workspace-state';
+import {
+  canRecoverRoadmapAction,
+  shouldRenderStandaloneOperatorTask,
+  verifyWorkflowLinkage,
+} from './agent-workspace-state';
+import {
+  TIMELINE_BOTTOM_THRESHOLD_PX,
+  TIMELINE_SETTLED_BOTTOM_THRESHOLD_PX,
+  computeScrollTopAfterPrepend,
+  isTimelineNearBottom,
+  isTimelineOverflowing,
+  resolveNextStickToBottomState,
+  shouldShowScrollToLatestButton,
+} from './agent-timeline-scroll';
 import { companionClonePersistenceMessage, cloneFlowFromPendingAction, type CompanionCloneFlow, type CompanionClonePending } from './companion-clone-state';
 import { CompanionMarkdown, formatCompanionDisplayText } from './companion-markdown';
 import { CompanionPracticeCard } from './companion-practice-card';
@@ -53,6 +66,7 @@ import {
   operatorAutoPollDelay,
   operatorCommandRejectionMessage,
   operatorConfirmationBody,
+  operatorOutcomeMessage,
 } from './learning-operator-state';
 
 function parseOperatorTaskView(data: unknown): OperatorTaskView | null {
@@ -128,8 +142,13 @@ function InlineTurnWorkflowLoader({
           setLocalTask(parsed);
           if (pendingCmd.current && parsed.revision > pendingCmd.current.expectedRevision) {
             pendingCmd.current = null;
-            setError('Trạng thái đã thay đổi. Hãy kiểm tra đề xuất mới.');
-          } else if (!pendingCmd.current) {
+            if (['WAITING_CONFIRMATION', 'WAITING_INPUT'].includes(parsed.status)) {
+              setError('Trạng thái đã thay đổi. Hãy kiểm tra đề xuất mới.');
+            } else {
+              setError('');
+            }
+          } else if (!pendingCmd.current || ['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(parsed.status)) {
+            pendingCmd.current = null;
             setError('');
           }
           const delay = operatorAutoPollDelay(parsed, attempts);
@@ -215,7 +234,7 @@ function InlineTurnWorkflowLoader({
         previewLabels={usingShared ? sharedOperatorHandlers!.previewLabels : undefined}
         previewResolutions={usingShared ? sharedOperatorHandlers!.previewResolutions : undefined}
         previewCatalogComplete={usingShared ? sharedOperatorHandlers!.previewCatalogComplete : true}
-        outcomeMessage={usingShared ? sharedOperatorHandlers!.outcomeMessage : undefined}
+        outcomeMessage={usingShared ? sharedOperatorHandlers!.outcomeMessage : operatorOutcomeMessage(task)}
         onEditProposal={usingShared ? sharedOperatorHandlers!.onEditProposal : undefined}
         onReviseProposal={usingShared ? sharedOperatorHandlers!.onReviseProposal : () => undefined}
         onConfirm={usingShared ? sharedOperatorHandlers!.onConfirm : () => void runLocalAction('confirm')}
@@ -329,9 +348,18 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
   } = props;
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const isAtBottomRef = useRef(true);
+  const stickToBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const programmaticScrollActiveRef = useRef(false);
+  const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingHistoryAnchorRef = useRef<{ previousScrollHeight: number; previousScrollTop: number } | null>(null);
+  const prevTurnsCountRef = useRef(0);
+  const prevFirstTurnIdRef = useRef<string | undefined>(undefined);
+  const prevActiveTurnPendingRef = useRef(activeTurnPending);
   const [isAtBottom, setIsAtBottom] = useState(true);
+  const [isOverflowing, setIsOverflowing] = useState(false);
   const [cloneAction, setCloneAction] = useState<{
     kind: 'save' | 'cancel';
     conversationId: string;
@@ -346,33 +374,95 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     && currentClone.command?.sourceFingerprint === cloneAction.flow.command?.sourceFingerprint
     && currentClone.command?.title === cloneAction.flow.command?.title;
 
+  const clearProgrammaticScroll = useCallback(() => {
+    programmaticScrollActiveRef.current = false;
+    if (programmaticTimerRef.current) {
+      clearTimeout(programmaticTimerRef.current);
+      programmaticTimerRef.current = null;
+    }
+  }, []);
+
+  const syncScrollMetrics = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const atBottom = isTimelineNearBottom(el, TIMELINE_BOTTOM_THRESHOLD_PX);
+    const overflowing = isTimelineOverflowing(el, TIMELINE_BOTTOM_THRESHOLD_PX);
+    setIsAtBottom(atBottom);
+    setIsOverflowing(overflowing);
+  }, []);
+
+  const snapToBottomInstant = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+    setIsAtBottom(true);
+    setIsOverflowing(isTimelineOverflowing(el, TIMELINE_BOTTOM_THRESHOLD_PX));
+  }, []);
+
   const handleScroll = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 120;
-    isAtBottomRef.current = atBottom;
+    const prevScrollTop = lastScrollTopRef.current;
+    const nextScrollTop = el.scrollTop;
+    lastScrollTopRef.current = nextScrollTop;
+    const overflowing = isTimelineOverflowing(el, TIMELINE_BOTTOM_THRESHOLD_PX);
+    setIsOverflowing(overflowing);
+    if (programmaticScrollActiveRef.current) {
+      if (isTimelineNearBottom(el, TIMELINE_SETTLED_BOTTOM_THRESHOLD_PX)) {
+        clearProgrammaticScroll();
+        setIsAtBottom(true);
+      }
+      return;
+    }
+    const atBottom = isTimelineNearBottom(el, TIMELINE_BOTTOM_THRESHOLD_PX);
+    const nextStick = resolveNextStickToBottomState({
+      currentStickToBottom: stickToBottomRef.current,
+      nearBottom: atBottom,
+      scrollTop: nextScrollTop,
+      previousScrollTop: prevScrollTop,
+    });
+    stickToBottomRef.current = nextStick;
+    if (nextStick && !atBottom) {
+      snapToBottomInstant();
+      return;
+    }
     setIsAtBottom(atBottom);
-  }, []);
+  }, [clearProgrammaticScroll, snapToBottomInstant]);
+
+  const handleManualScrollIntent = useCallback(() => {
+    if (programmaticScrollActiveRef.current) {
+      clearProgrammaticScroll();
+      const el = containerRef.current;
+      if (el) {
+        const atBottom = isTimelineNearBottom(el, TIMELINE_BOTTOM_THRESHOLD_PX);
+        stickToBottomRef.current = atBottom;
+        setIsAtBottom(atBottom);
+      }
+    }
+  }, [clearProgrammaticScroll]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     const el = containerRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior });
-    isAtBottomRef.current = true;
+    clearProgrammaticScroll();
+    stickToBottomRef.current = true;
     setIsAtBottom(true);
-  }, []);
-
-  useEffect(() => {
-    if (isAtBottomRef.current && (conversation?.turns.length || activeTurnPending || operatorTask)) {
-      scrollToBottom('smooth');
+    if (behavior === 'auto') {
+      snapToBottomInstant();
+      return;
     }
-  }, [conversation?.turns.length, activeTurnPending, operatorTask, scrollToBottom]);
-
-  useEffect(() => {
-    isAtBottomRef.current = true;
-    const timer = setTimeout(() => scrollToBottom('auto'), 40);
-    return () => clearTimeout(timer);
-  }, [conversationId, operatorTask?.taskId, scrollToBottom]);
+    programmaticScrollActiveRef.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    programmaticTimerRef.current = setTimeout(() => {
+      clearProgrammaticScroll();
+      if (stickToBottomRef.current) {
+        snapToBottomInstant();
+      } else {
+        syncScrollMetrics();
+      }
+    }, 650);
+  }, [clearProgrammaticScroll, snapToBottomInstant, syncScrollMetrics]);
 
   // Check if operatorTask is already linked inside conversation turns
   const operatorTaskLinkedInConversation = Boolean(
@@ -380,17 +470,135 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
       (turn) => !isTaintedCompanionTurn(turn) && turn.actionRef?.kind === 'ROADMAP' && turn.actionRef.taskId === operatorTask.taskId,
     ),
   );
+  const showStandaloneOperator = shouldRenderStandaloneOperatorTask({
+    operatorTask,
+    conversationId,
+    linkedInConversation: operatorTaskLinkedInConversation,
+  });
 
-  const isEmpty = !conversation?.turns.length && !operatorTask && !requestRecoveryId;
+  const isEmpty = !conversation?.turns.length && !showStandaloneOperator && !requestRecoveryId;
+  const standaloneTaskId = showStandaloneOperator ? operatorTask?.taskId : undefined;
+
+  useLayoutEffect(() => {
+    clearProgrammaticScroll();
+    pendingHistoryAnchorRef.current = null;
+    stickToBottomRef.current = true;
+    prevTurnsCountRef.current = 0;
+    prevFirstTurnIdRef.current = undefined;
+    snapToBottomInstant();
+    const frame = typeof requestAnimationFrame === 'function'
+      ? requestAnimationFrame(() => {
+          if (stickToBottomRef.current) snapToBottomInstant();
+        })
+      : undefined;
+    return () => {
+      if (frame !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+    };
+  }, [conversationId, standaloneTaskId, clearProgrammaticScroll, snapToBottomInstant]);
+
+  useEffect(() => {
+    const wasPending = prevActiveTurnPendingRef.current;
+    prevActiveTurnPendingRef.current = activeTurnPending;
+    if (!wasPending && activeTurnPending) {
+      stickToBottomRef.current = true;
+      snapToBottomInstant();
+    }
+  }, [activeTurnPending, snapToBottomInstant]);
+
+  const turnsLength = conversation?.turns.length ?? 0;
+  const firstTurnId = conversation?.turns[0]?.turnId;
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (pendingHistoryAnchorRef.current && turnsLength > prevTurnsCountRef.current && firstTurnId !== prevFirstTurnIdRef.current) {
+      el.scrollTop = computeScrollTopAfterPrepend({
+        ...pendingHistoryAnchorRef.current,
+        nextScrollHeight: el.scrollHeight,
+      });
+      lastScrollTopRef.current = el.scrollTop;
+      pendingHistoryAnchorRef.current = null;
+      stickToBottomRef.current = false;
+      syncScrollMetrics();
+    } else if (stickToBottomRef.current && (turnsLength > 0 || activeTurnPending || showStandaloneOperator)) {
+      snapToBottomInstant();
+    } else {
+      syncScrollMetrics();
+    }
+    prevTurnsCountRef.current = turnsLength;
+    prevFirstTurnIdRef.current = firstTurnId;
+  }, [turnsLength, firstTurnId, activeTurnPending, showStandaloneOperator, snapToBottomInstant, syncScrollMetrics]);
+
+  useEffect(() => {
+    if (!turnsLoading) pendingHistoryAnchorRef.current = null;
+  }, [turnsLoading]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    const contentEl = contentRef.current;
+    if (!el) return;
+    const onScrollEnd = () => {
+      if (!programmaticScrollActiveRef.current) return;
+      clearProgrammaticScroll();
+      if (stickToBottomRef.current) {
+        snapToBottomInstant();
+      } else {
+        syncScrollMetrics();
+      }
+    };
+    el.addEventListener('scrollend', onScrollEnd);
+    const observer = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          if (pendingHistoryAnchorRef.current) return;
+          if (stickToBottomRef.current) {
+            snapToBottomInstant();
+          } else {
+            syncScrollMetrics();
+          }
+        })
+      : null;
+    if (observer) {
+      observer.observe(el);
+      if (contentEl) observer.observe(contentEl);
+    }
+    return () => {
+      el.removeEventListener('scrollend', onScrollEnd);
+      observer?.disconnect();
+      clearProgrammaticScroll();
+    };
+  }, [clearProgrammaticScroll, snapToBottomInstant, syncScrollMetrics]);
+
+  const handleLoadOlderTurns = useCallback(() => {
+    const el = containerRef.current;
+    if (el) {
+      pendingHistoryAnchorRef.current = {
+        previousScrollHeight: el.scrollHeight,
+        previousScrollTop: el.scrollTop,
+      };
+    }
+    stickToBottomRef.current = false;
+    onLoadOlderTurns();
+  }, [onLoadOlderTurns]);
+
+  const showScrollToLatest = shouldShowScrollToLatestButton({
+    isAtBottom,
+    stickToBottom: stickToBottomRef.current,
+    loading,
+    hasContent: !isEmpty || activeTurnPending,
+    isOverflowing,
+    programmaticScrollActive: programmaticScrollActiveRef.current,
+  });
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={containerRef}
         onScroll={handleScroll}
+        onWheel={handleManualScrollIntent}
+        onTouchMove={handleManualScrollIntent}
         className="min-h-0 flex-1 overflow-y-auto px-3.5 py-4 sm:px-6"
       >
-        <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col gap-4">
+        <div ref={contentRef} className="mx-auto flex min-h-full w-full max-w-4xl flex-col gap-4">
           {loading && (
             <p role="status" className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
               <Loader2 className="size-4 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
@@ -467,7 +675,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
 
           {turnCursor && (
             <div className="flex justify-center">
-              <Button type="button" variant="outline" size="sm" disabled={turnsLoading} loading={turnsLoading} onClick={onLoadOlderTurns}>
+              <Button type="button" variant="outline" size="sm" disabled={turnsLoading} loading={turnsLoading} onClick={handleLoadOlderTurns}>
                 {turnsLoading ? 'Đang tải tin nhắn...' : 'Tải thêm tin nhắn cũ'}
               </Button>
             </div>
@@ -905,8 +1113,8 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
             );
           })}
 
-          {/* Standalone / Deep-linked Operator Task (not already embedded in conversation turn) */}
-          {operatorTask && !operatorTaskLinkedInConversation && (
+          {/* Standalone / Deep-linked Operator Task (strictly excluded from unrelated conversations) */}
+          {showStandaloneOperator && operatorTask && (
             <div className="flex flex-col gap-3">
               {operatorTask.kind === 'GOAL_TO_SKILLS' && operatorTask.messages?.map((message) => (
                 <div
@@ -955,7 +1163,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
       />
 
       {/* Scroll to latest */}
-      {!isAtBottom && (conversation?.turns.length || activeTurnPending || operatorTask) && (
+      {showScrollToLatest && (
         <div className="pointer-events-none absolute right-5 bottom-4 z-20">
           <button
             type="button"

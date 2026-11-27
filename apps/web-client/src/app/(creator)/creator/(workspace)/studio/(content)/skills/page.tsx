@@ -10,6 +10,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { getInstructorCoursesAction, type CourseDto } from '@/app/actions/instructor';
 import { scheduleTask } from '@/lib/schedule-task';
+import { formatVnd } from '@/lib/format';
 
 export default function CreatorSkillsPage() {
   const router = useRouter();
@@ -71,7 +72,7 @@ export default function CreatorSkillsPage() {
                   <p className="line-clamp-2 text-sm text-muted-foreground">{skill.description || 'Chưa có phần tóm tắt.'}</p>
                   <p className="text-xs font-medium text-muted-foreground">
                     {(skill.activeVersionNumber ? `Bản ${skill.activeVersionNumber} · ` : '')}
-                    {Number(skill.price) > 0 ? `${Number(skill.price).toLocaleString('vi-VN')} đ` : 'Miễn phí'}
+                    {formatVnd(skill.price, { freeLabel: 'Miễn phí' })}
                     {' · '}{skill.totalLessons} bài học
                   </p>
                 </div>

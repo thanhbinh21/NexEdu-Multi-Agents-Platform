@@ -17,9 +17,18 @@ import { newPasswordSchema } from '../auth/password-policy';
 import { SupportService, SUPPORT_TICKET_SELECT } from '../support/support.service';
 
 const USER_SELECT = {
-  id: true, email: true, name: true, role: true, status: true,
+  id: true, email: true, name: true, username: true, role: true, status: true,
   sourceType: true, lastLoginAt: true, createdAt: true, updatedAt: true,
+  creatorCredential: { select: { id: true, status: true, version: true, effectiveAt: true } },
 } as const;
+
+const MAX_USER_EXPORT_ROWS = 5_000;
+
+function neutralizeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
 
 const VALID_ROLES = ['LEARNER', 'CREATOR', 'ADMIN', 'STUDENT'] as const;
 const VALID_STATUSES = ['ACTIVE', 'BANNED', 'SUSPENDED'] as const;
@@ -133,6 +142,8 @@ const configValidators: Record<string, (value: unknown) => string | null> = {
   max_login_attempts: (value) => validateNumber(value, 1, 20),
   session_max_age_days: (value) => validateNumber(value, 1, 30),
   admin_ip_allowlist: (value) => (typeof value === 'string' ? null : 'admin_ip_allowlist must be text'),
+  feature_skill_support_intake: validateBoolean,
+  feature_creator_self_publish_notices: validateBoolean,
 };
 
 function validateNumber(value: unknown, min: number, max: number) {
@@ -165,8 +176,242 @@ export class AdminService {
       : parsed.data === 'LEARNERS'
         ? ['LEARNER', 'STUDENT']
         : ['CREATOR'];
-    const recipientCount = await this.prisma.user.count({ where: { status: 'ACTIVE', role: { in: roles as any } } });
-    return { success: true, code: 200, message: 'Notification audience counted', data: { audience: parsed.data, recipientCount }, trace_id: traceId } as ApiResponse<{ audience: string; recipientCount: number }>;
+    const users = await this.prisma.user.findMany({
+      where: { status: 'ACTIVE', role: { in: roles as any } },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    });
+    const userIds = users.map((u) => u.id);
+    const snapshotHash = crypto.createHash('sha256').update(`${parsed.data}:${userIds.join(',')}`).digest('hex');
+    const now = Date.now();
+    return {
+      success: true,
+      code: 200,
+      message: 'Notification audience counted',
+      data: {
+        audience: parsed.data,
+        recipientCount: userIds.length,
+        snapshotHash,
+        generatedAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + 5 * 60_000).toISOString(),
+      },
+      trace_id: traceId,
+    };
+  }
+
+  private buildUserExportWhere(body: any) {
+    const search = typeof body?.search === 'string' ? body.search.trim() || undefined : undefined;
+    const role = typeof body?.role === 'string' ? body.role.toUpperCase() || undefined : undefined;
+    const status = typeof body?.status === 'string' ? body.status.toUpperCase() || undefined : undefined;
+    const matchesStudentRole = role === 'STUDENT' || role === 'LEARNER';
+    const validRole = role && VALID_ROLES.includes(role as any) && !matchesStudentRole ? role : undefined;
+    const validStatus = status && VALID_STATUSES.includes(status as any) ? status : undefined;
+
+    const where: Record<string, unknown> = {};
+    if (search) {
+      where.OR = [
+        { name: { contains: search.replace(/[\\%_]/g, (c: string) => `\\${c}`), mode: 'insensitive' } },
+        { email: { contains: search.replace(/[\\%_]/g, (c: string) => `\\${c}`), mode: 'insensitive' } },
+      ];
+    }
+    if (matchesStudentRole) where.role = { in: ['LEARNER', 'STUDENT'] };
+    else if (validRole) where.role = validRole;
+    if (validStatus) where.status = validStatus;
+    return { where, search, role, status };
+  }
+
+  async precheckExportUsersLimit(body: any, traceId: string) {
+    const { where } = this.buildUserExportWhere(body);
+    const totalMatching = await this.prisma.user.count({ where });
+    if (totalMatching > MAX_USER_EXPORT_ROWS) {
+      throw new HttpException({
+        success: false,
+        code: 422,
+        message: `Số lượng bản ghi (${totalMatching}) vượt giới hạn xuất tối đa ${MAX_USER_EXPORT_ROWS} dòng. Hãy thu hẹp bộ lọc.`,
+        data: { totalMatching, maxRows: MAX_USER_EXPORT_ROWS },
+        trace_id: traceId,
+      }, HttpStatus.UNPROCESSABLE_ENTITY);
+    }
+  }
+
+  async exportUsers(body: any, adminId: string, traceId: string, includeEmail: boolean) {
+    const { where, search, role, status } = this.buildUserExportWhere(body);
+
+    const totalMatching = await this.prisma.user.count({ where });
+    if (totalMatching > MAX_USER_EXPORT_ROWS) {
+      throw new HttpException({
+        success: false,
+        code: 422,
+        message: `Số lượng bản ghi (${totalMatching}) vượt giới hạn xuất tối đa ${MAX_USER_EXPORT_ROWS} dòng. Hãy thu hẹp bộ lọc.`,
+        data: { totalMatching, maxRows: MAX_USER_EXPORT_ROWS },
+        trace_id: traceId,
+      }, HttpStatus.UNPROCESSABLE_ENTITY);
+    }
+
+    const rows = await this.prisma.user.findMany({
+      where,
+      select: {
+        id: true,
+        username: true,
+        name: true,
+        ...(includeEmail ? { email: true } : {}),
+        role: true,
+        status: true,
+        createdAt: true,
+        creatorCredential: { select: { status: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: MAX_USER_EXPORT_ROWS,
+    });
+
+    const headers = includeEmail
+      ? ['id', 'username', 'name', 'email', 'role', 'status', 'creatorCredentialStatus', 'createdAt']
+      : ['id', 'username', 'name', 'role', 'status', 'creatorCredentialStatus', 'createdAt'];
+
+    const lines = [headers.join(',')];
+    for (const row of rows) {
+      const cells = includeEmail
+        ? [
+            row.id,
+            row.username || '',
+            row.name,
+            (row as { email?: string }).email || '',
+            row.role,
+            row.status,
+            row.creatorCredential?.status || 'NONE',
+            row.createdAt.toISOString(),
+          ]
+        : [
+            row.id,
+            row.username || '',
+            row.name,
+            row.role,
+            row.status,
+            row.creatorCredential?.status || 'NONE',
+            row.createdAt.toISOString(),
+          ];
+      lines.push(cells.map(neutralizeCsvCell).join(','));
+    }
+
+    await writeAuditLog({
+      actorId: adminId,
+      actorRole: 'ADMIN',
+      action: 'ADMIN_USERS_EXPORTED',
+      resourceType: 'USER',
+      resourceId: 'export',
+      targetLabel: `rows:${rows.length}`,
+      payload: {
+        rowCount: rows.length,
+        includeEmail,
+        scope: { search: search ?? null, role: role ?? null, status: status ?? null },
+      },
+      traceId,
+    }, this.prisma);
+
+    return {
+      success: true,
+      code: 200,
+      message: `Đã xuất ${rows.length} tài khoản.`,
+      data: {
+        filename: `nexedu-users-${new Date().toISOString().slice(0, 10)}.csv`,
+        mimeType: 'text/csv;charset=utf-8',
+        csv: lines.join('\n'),
+        rowCount: rows.length,
+        totalMatching,
+        truncated: totalMatching > rows.length,
+        maxRows: MAX_USER_EXPORT_ROWS,
+        includeEmail,
+        exportedAt: new Date().toISOString(),
+      },
+      trace_id: traceId,
+    };
+  }
+
+  async listUserSessions(userId: string, traceId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+    if (!user) {
+      throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
+    }
+    const sessions = await this.prisma.authSession.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+      select: {
+        id: true,
+        method: true,
+        persistence: true,
+        deviceLabel: true,
+        createdAt: true,
+        lastSeenAt: true,
+        expiresAt: true,
+        revokedAt: true,
+      },
+    });
+    return {
+      success: true,
+      code: 200,
+      message: 'User sessions loaded',
+      data: {
+        userId,
+        sessions: sessions.map((s) => ({
+          id: s.id,
+          method: s.method,
+          persistence: s.persistence,
+          deviceLabel: s.deviceLabel || 'Trình duyệt web',
+          createdAt: s.createdAt.toISOString(),
+          lastSeenAt: s.lastSeenAt.toISOString(),
+          expiresAt: s.expiresAt.toISOString(),
+          revokedAt: s.revokedAt ? s.revokedAt.toISOString() : null,
+          active: !s.revokedAt && s.expiresAt.getTime() > Date.now(),
+        })),
+      },
+      trace_id: traceId,
+    };
+  }
+
+  async revokeUserSession(userId: string, sessionId: string, adminId: string, rawReason: unknown, traceId: string) {
+    const reason = typeof rawReason === 'string' ? rawReason.trim() : '';
+    if (reason.length < 5) {
+      throw new HttpException({ success: false, code: 400, message: 'Cần ghi rõ lý do thu hồi phiên (tối thiểu 5 ký tự).', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true, email: true } });
+    if (!user) {
+      throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
+    }
+    if (user.role === 'ADMIN') {
+      throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account sessions here', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
+    }
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const res = await tx.authSession.updateMany({
+        where: { id: sessionId, userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      if (res.count === 0) return false;
+      await tx.refreshToken.deleteMany({ where: { sessionId, userId } });
+      return true;
+    });
+    if (!updated) {
+      throw new HttpException({ success: false, code: 409, message: 'Phiên không tồn tại hoặc đã bị thu hồi.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+    }
+    await deleteSession(userId);
+    await writeAuditLog({
+      actorId: adminId,
+      actorRole: 'ADMIN',
+      action: 'USER_SESSION_REVOKED',
+      resourceType: 'AUTH_SESSION',
+      resourceId: sessionId,
+      targetLabel: user.email,
+      payload: { userId, sessionId, reason },
+      traceId,
+    }, this.prisma);
+    return {
+      success: true,
+      code: 200,
+      message: 'Đã thu hồi phiên đăng nhập.',
+      data: { userId, sessionId, revokedAt: now.toISOString() },
+      trace_id: traceId,
+    };
   }
 
   private async fetchUsers(userIds: string[]) {
@@ -304,11 +549,16 @@ export class AdminService {
     const existing = await this.prisma.user.findUnique({ where: { id } });
     if (!existing) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
-    const isPromotingToAdmin = role === 'ADMIN';
-    if (isPromotingToAdmin && !isAdminEmailAllowed(existing.email)) {
-      throw new HttpException({ success: false, code: 403, message: 'Target email is not authorized for Admin access', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
+    if (role === 'ADMIN') {
+      throw new HttpException({
+        success: false,
+        code: 403,
+        message: 'Quyền quản trị viên chỉ được quản lý qua cấu hình máy chủ và cơ chế đồng bộ tại Auth Service.',
+        data: null,
+        trace_id: traceId,
+      } as ApiResponse<null>, HttpStatus.FORBIDDEN);
     }
-    if (!isPromotingToAdmin && role !== String(existing.role).toUpperCase()) {
+    if (role !== String(existing.role).toUpperCase()) {
       throw new HttpException({ success: false, code: 409, message: 'Account roles cannot be changed through this action. To become a Creator, register a separate Creator account with an unused email.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
 
@@ -564,6 +814,20 @@ export class AdminService {
     } as ApiResponse<any>;
   }
 
+  async precheckPasswordResetTarget(id: string, body: any, traceId: string) {
+    const validated = updatePasswordSchema.safeParse(body);
+    if (!validated.success) {
+      throw authException(400, 'PASSWORD_POLICY_VIOLATION', validated.error.errors[0]?.message || 'Invalid password', traceId);
+    }
+    const existing = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
+    if (!existing) {
+      throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
+    }
+    if (existing.role === 'ADMIN') {
+      throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
+    }
+  }
+
   async updateUserPassword(id: string, body: any, adminId: string, traceId: string) {
     const validated = updatePasswordSchema.safeParse(body);
     if (!validated.success) {
@@ -617,10 +881,21 @@ export class AdminService {
     const action = String(query.action || '').trim();
     const resourceType = String(query.resourceType || '').trim();
     const actorId = String(query.actorId || '').trim();
+    const resourceId = String(query.resourceId || '').trim();
     const where: Record<string, any> = {};
     if (action) where.action = { contains: action, mode: 'insensitive' };
-    if (resourceType) where.resourceType = { contains: resourceType, mode: 'insensitive' };
-    if (actorId) where.actorId = actorId;
+    if (resourceType) {
+      const types = resourceType.split(',').map((t) => t.trim()).filter(Boolean);
+      where.resourceType = types.length > 1
+        ? { in: types }
+        : { contains: resourceType, mode: 'insensitive' };
+    }
+    if (actorId && resourceId && actorId === resourceId) {
+      where.OR = [{ actorId }, { resourceId }];
+    } else {
+      if (actorId) where.actorId = actorId;
+      if (resourceId) where.resourceId = resourceId;
+    }
 
     const [logs, total] = await Promise.all([
       this.prisma.auditLog.findMany({ where, skip: (page - 1) * limit, take: limit, orderBy: { createdAt: 'desc' } }),
@@ -777,11 +1052,14 @@ export class AdminService {
     if (!status && !parsed.data.priority && !parsed.data.refreshContributionContext) {
       throw new HttpException({ success: false, code: 400, message: 'A case status or priority change is required', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    if (ticket.status === 'CLOSED' && status && status !== 'OPEN' && status !== 'CLOSED') {
-      throw new HttpException({ success: false, code: 409, message: 'Closed cases must be reopened before reassignment', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
-    }
-    if (ticket.status === 'CLOSED' && status === 'OPEN' && !parsed.data.reason) {
-      throw new HttpException({ success: false, code: 400, message: 'A reopen reason is required', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    if (ticket.status === 'CLOSED') {
+      throw new HttpException({
+        success: false,
+        code: 409,
+        message: 'Yêu cầu hỗ trợ đã đóng ở chế độ chỉ đọc và không thể mở lại hoặc chỉnh sửa.',
+        data: null,
+        trace_id: traceId,
+      } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
     const nextStatus = status ?? ticket.status;
     const contributionContext = storedContributionContext(ticket.caseEvents, traceId);
@@ -796,8 +1074,7 @@ export class AdminService {
       if (!parsed.data.refreshContributionContext && contributionVerification.evidenceHash !== ticket.contextEvidenceHash) throw new HttpException({success:false,code:409,message:'Contribution facts changed; refresh and review the exact case context before disposition',data:null,trace_id:traceId},409);
     }
     const closedAt = nextStatus === 'CLOSED' ? (ticket.closedAt || new Date()) : null;
-    const eventType = parsed.data.refreshContributionContext ? 'CONTRIBUTION_CONTEXT_REVERIFIED' : ticket.status === 'CLOSED' && nextStatus === 'OPEN'
-      ? 'CASE_REOPENED'
+    const eventType = parsed.data.refreshContributionContext ? 'CONTRIBUTION_CONTEXT_REVERIFIED'
       : status && status !== ticket.status
         ? 'STATUS_CHANGED'
         : 'PRIORITY_CHANGED';

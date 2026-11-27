@@ -212,7 +212,7 @@ describe('role-aware login destination', () => {
     expect(loginDestination('ADMIN', '/admin/roadmaps')).toBe('/admin/roadmaps');
     expect(loginDestination('ADMIN', '/admin/courses')).toBe('/admin/courses');
     expect(loginDestination('ADMIN', '/admin/courses/submissions/123e4567-e89b-12d3-a456-426614174000')).toBe('/admin/courses/submissions/123e4567-e89b-12d3-a456-426614174000');
-    expect(loginDestination('ADMIN', '/admin/users')).toBe('/admin');
+    expect(loginDestination('ADMIN', '/admin/users?tab=roles')).toBe('/admin/users?tab=roles');
   });
 
   it.each(['LEARNER', 'CREATOR', undefined])('does not send a non-Admin account to an Admin destination (%s)', (role) => {

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ExternalLink, Loader2, Save, Upload, UserCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { UserAvatar } from '@/components/ui/user-avatar';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -318,13 +319,7 @@ export default function InstructorProfilePage() {
             <CardContent className="space-y-6 pt-5">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
                 <div className="relative size-24 shrink-0 overflow-hidden rounded-full border border-white/80 bg-slate-100 shadow-xs">
-                  {avatar ? (
-                    // Dùng img để preview ngay URL upload tạm thời từ media service.
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={avatar} alt="Ảnh đại diện Creator" className="size-full object-cover" />
-                  ) : (
-                    <UserCircle className="size-full text-slate-300" />
-                  )}
+                  <UserAvatar src={avatar} alt="Ảnh đại diện Creator" className="size-full border-0" />
                   {(uploading || deletingAvatar) && (
                     <div className="absolute inset-0 flex items-center justify-center bg-black/40">
                       <Loader2 className="size-6 animate-spin text-white" />
@@ -427,13 +422,7 @@ export default function InstructorProfilePage() {
           <CardContent className="pt-5">
             <div className="glass-panel rounded-2xl border-white/70 p-5 text-center">
               <div className="mx-auto mb-3 size-20 overflow-hidden rounded-full border border-white/80 bg-slate-100 shadow-xs">
-                {avatar ? (
-                  // Dùng img để preview ngay URL upload tạm thời từ media service.
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={avatar} alt="Preview avatar" className="size-full object-cover" />
-                ) : (
-                  <UserCircle className="size-full text-slate-300" />
-                )}
+                <UserAvatar src={avatar} alt="Ảnh xem trước" className="size-full border-0" />
               </div>
               <p className="text-base font-bold text-foreground">{displayName || 'Tên Creator'}</p>
               <p className="mt-1 text-sm font-semibold text-muted-foreground">{headline || 'Headline chuyên môn sẽ hiển thị tại đây.'}</p>

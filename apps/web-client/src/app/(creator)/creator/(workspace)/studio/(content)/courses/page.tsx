@@ -13,6 +13,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { getInstructorCoursesAction, type CourseDto } from '@/app/actions/instructor';
 import { scheduleTask } from '@/lib/schedule-task';
+import { formatDateVi, formatVnd } from '@/lib/format';
 
 interface InstructorCourseView {
   id: string;
@@ -54,7 +55,7 @@ export default function InstructorCoursesPage() {
       enrollments: course.enrollmentCount ?? 0,
       lessons: Number(course.totalLessons || 0),
       hasThumbnail: Boolean(course.thumbnail),
-      updatedAt: course.updatedAt ? new Date(course.updatedAt).toLocaleDateString('vi-VN') : '-',
+      updatedAt: formatDateVi(course.updatedAt),
     }));
 
     setCourses(mapped);
@@ -238,7 +239,7 @@ export default function InstructorCoursesPage() {
                     )}
                   </div>
                   <div className="flex flex-wrap gap-4 text-xs font-semibold text-muted-foreground">
-                    <span>Giá: {course.price.toLocaleString('vi-VN')} đ</span>
+                    <span>Giá: {formatVnd(course.price, { freeLabel: 'Miễn phí' })}</span>
                     <span>Lượt ghi danh: {course.enrollments}</span>
                     <span>Bài học: {course.lessons}</span>
                     <span>Cập nhật: {course.updatedAt}</span>

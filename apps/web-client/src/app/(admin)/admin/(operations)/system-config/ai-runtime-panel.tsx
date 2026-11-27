@@ -34,12 +34,12 @@ export function AdminAiRuntimePanel({ status, error }: Props) {
                   </div>
                   <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs sm:grid-cols-4">
                     <dt className="text-muted-foreground">Cấu hình</dt>
-                    <dd className="text-right font-semibold">{status.backup.configured ? 'ĐÃ KHAI BÁO' : 'CHƯA KHAI BÁO'}</dd>
-                    <dt className="text-muted-foreground">Cho phép</dt>
-                    <dd className="text-right font-semibold">{status.backup.enabled ? 'ENABLED' : 'DISABLED'}</dd>
+                    <dd className="text-right font-semibold">{status.backup.configured ? 'Đã khai báo' : 'Chưa khai báo'}</dd>
+                    <dt className="text-muted-foreground">Trạng thái cấu hình</dt>
+                    <dd className="text-right font-semibold">{status.backup.enabled ? 'Đang bật' : 'Đang tắt'}</dd>
                     <dt className="text-muted-foreground">Sức khỏe</dt>
                     <dd className="text-right font-semibold">{health}</dd>
-                    <dt className="text-muted-foreground">Dung lượng runtime</dt>
+                    <dt className="text-muted-foreground">Dung lượng khả dụng</dt>
                     <dd className="text-right font-semibold">{capacity}</dd>
                   </dl>
                   {unavailable && <p className="mt-3 text-xs text-amber-900">AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.</p>}
@@ -56,12 +56,12 @@ export function AdminAiRuntimePanel({ status, error }: Props) {
                     <h3 className="font-mono text-xs font-bold text-foreground">{capability.capability}</h3>
                     <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
                       <dt className="text-muted-foreground">Cấu hình</dt>
-                      <dd className="text-right font-semibold">{capability.configured ? 'ĐÃ KHAI BÁO' : 'CHƯA KHAI BÁO'}</dd>
-                      <dt className="text-muted-foreground">Cho phép</dt>
-                      <dd className="text-right font-semibold">{capability.enabled ? 'ENABLED' : 'DISABLED'}</dd>
+                      <dd className="text-right font-semibold">{capability.configured ? 'Đã khai báo' : 'Chưa khai báo'}</dd>
+                      <dt className="text-muted-foreground">Trạng thái cấu hình</dt>
+                      <dd className="text-right font-semibold">{capability.enabled ? 'Đang bật' : 'Đang tắt'}</dd>
                       <dt className="text-muted-foreground">Sức khỏe</dt>
                       <dd className="text-right font-semibold">{health}</dd>
-                      <dt className="text-muted-foreground">Dung lượng runtime</dt>
+                      <dt className="text-muted-foreground">Dung lượng khả dụng</dt>
                       <dd className="text-right font-semibold">{capacity}</dd>
                     </dl>
                     {unavailable && (

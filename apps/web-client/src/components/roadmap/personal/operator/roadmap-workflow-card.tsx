@@ -19,6 +19,7 @@ import { InferenceRecoveryStatus } from './inference-recovery-status';
 import {
   canConfirmOperatorTask,
   isOperatorTaskActive,
+  operatorOutcomeMessage,
   operatorTaskNeedsRecovery,
   operatorTraceSummary,
   operatorVisibleStatus,
@@ -175,6 +176,13 @@ export function RoadmapWorkflowCard({
     ?? task.proposal?.archive?.planId;
   const isOutsideScope = outcomeKind.toUpperCase() === 'OUTSIDE_SCOPE';
   const needsRecovery = operatorTaskNeedsRecovery(task);
+  const showCompleteBanner = completeReadback && Boolean(planId) && !needsRecovery && visibleStatus !== 'UNKNOWN';
+  const isChangedAfterApply = !completeReadback && verifiedApplied && !needsRecovery && visibleStatus !== 'UNKNOWN';
+  const isLearningChangedAfterApply = outcomeKind === 'APPLIED_THEN_LEARNING_CHANGED';
+  const effectiveOutcomeMessage = outcomeMessage ?? operatorOutcomeMessage(task);
+  const resolvedStatusLabel = isChangedAfterApply
+    ? (isLearningChangedAfterApply ? 'Đã lưu (tiến độ đã cập nhật)' : 'Đã lưu (đã cập nhật sau)')
+    : statusLabel;
   const canEditProposal = isWaitingConfirm && Boolean(capabilities?.enabled) && !busy && !pending && !taskLookupTerminal;
   const applyConfirmLabel = task.proposal?.edit
     ? editConfirmationLabels[task.proposal.edit.operation.kind]
@@ -241,12 +249,12 @@ export function RoadmapWorkflowCard({
             'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold',
             isWaitingConfirm && 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
             isExecuting && 'bg-blue-500/10 text-blue-700 dark:text-blue-300',
-            completeReadback && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-            !isWaitingConfirm && !isExecuting && !completeReadback && 'bg-secondary text-secondary-foreground',
+            showCompleteBanner && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+            !isWaitingConfirm && !isExecuting && !showCompleteBanner && 'bg-secondary text-secondary-foreground',
           )}
         >
           {isExecuting && <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
-          {statusLabel}
+          {resolvedStatusLabel}
         </span>
       </div>
 
@@ -398,7 +406,7 @@ export function RoadmapWorkflowCard({
       )}
 
       {/* Completed */}
-      {completeReadback && planId && (
+      {showCompleteBanner && planId && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3.5 text-sm text-emerald-800 dark:text-emerald-200">
           <div className="flex items-center gap-2 font-medium">
             <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
@@ -427,12 +435,14 @@ export function RoadmapWorkflowCard({
         </div>
       )}
 
-      {/* Warning / Recovery / Terminal states */}
-      {((outcome && !completeReadback) || needsRecovery) && (
+      {/* Mutually exclusive post-apply changed / recovery / terminal alert */}
+      {!showCompleteBanner && (isChangedAfterApply || needsRecovery || Boolean(outcome)) && (
         <Alert variant="warning">
           <AlertTitle>
-            {verifiedApplied
-              ? 'Đã áp dụng nhưng dữ liệu đã thay đổi sau đó'
+            {isChangedAfterApply
+              ? (isLearningChangedAfterApply
+                  ? 'Đã áp dụng và tiến độ học tập đã cập nhật sau đó'
+                  : 'Đã áp dụng nhưng dữ liệu đã thay đổi sau đó')
               : needsRecovery
                 ? 'Chưa xác minh đầy đủ kết quả'
                 : isOutsideScope
@@ -440,13 +450,17 @@ export function RoadmapWorkflowCard({
                   : 'Yêu cầu chưa lưu lộ trình'}
           </AlertTitle>
           <AlertDescription className="space-y-2.5 text-xs">
-            <p>{outcomeMessage ?? 'Hãy kiểm tra trạng thái yêu cầu trước khi tiếp tục.'}</p>
-            {verifiedApplied && planId && (
+            <p>
+              {needsRecovery && completeReadback
+                ? 'Chưa xác minh đầy đủ kết quả thao tác. Hãy kiểm tra trạng thái để xác minh an toàn.'
+                : effectiveOutcomeMessage}
+            </p>
+            {isChangedAfterApply && planId && (
               <Button asChild size="sm" variant="outline">
                 <Link href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở lộ trình đã lưu</Link>
               </Button>
             )}
-            {isOutsideScope && onChooseSuggestion && (
+            {!needsRecovery && isOutsideScope && onChooseSuggestion && (
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {['Tôi muốn học SQL cơ bản', 'Tôi muốn học Python phân tích dữ liệu'].map((sample) => (
                   <Button key={sample} type="button" size="sm" variant="outline" onClick={() => onChooseSuggestion(sample)}>

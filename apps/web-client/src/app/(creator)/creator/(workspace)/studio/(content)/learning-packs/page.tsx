@@ -45,6 +45,7 @@ import {
   isCreatorPackLifecycleMutationOutcomeUncertain,
   isCreatorPackLifecycleRecoverySource,
 } from '@/lib/creator/creator-pack-lifecycle-recovery';
+import { formatDateTimeVi } from '@/lib/format';
 
 const GOAL_OPTIONS: Array<{ value: CreatorGoalId; label: string }> = [
   { value: 'FOUNDATION', label: 'Xây nền tảng' },
@@ -58,7 +59,7 @@ function createPackKey(title: string) {
 }
 
 function formatDate(value: string) {
-  return new Date(value).toLocaleString('vi-VN', { dateStyle: 'medium', timeStyle: 'short' });
+  return formatDateTimeVi(value);
 }
 
 function statusLabel(status: string) {

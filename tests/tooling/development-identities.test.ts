@@ -140,19 +140,19 @@ describe('reusable development identities', () => {
     expect(identities.map(({ id, email, name, username, role, avatar }) => ({ id, email, name, username, role, avatar }))).toEqual([
       {
         id: 'nexedu-canonical-student-free', email: 'learner@nexedu.test', name: 'Nguyễn Minh Anh',
-        username: 'nexedu_learner', role: 'STUDENT', avatar: '/demo/avatars/learner.svg',
+        username: 'nexedu_learner', role: 'STUDENT', avatar: null,
       },
       {
         id: 'nexedu-canonical-creator', email: 'creator@nexedu.test', name: 'Trần Hoàng Nam',
-        username: 'nexedu_creator', role: 'CREATOR', avatar: '/demo/avatars/creator.svg',
+        username: 'nexedu_creator', role: 'CREATOR', avatar: null,
       },
       {
-        id: 'nexedu-canonical-admin', email: 'admin@nexedu.test', name: 'Lê Thu Hà',
-        username: 'nexedu_admin', role: 'ADMIN', avatar: '/demo/avatars/admin.svg',
+        id: 'nexedu-canonical-admin', email: 'admin@nexedu.test', name: 'Nguyễn Thanh Bình',
+        username: null, role: 'ADMIN', avatar: null,
       },
       {
-        id: 'nexedu-knowledge-reviewer', email: 'knowledge-reviewer@nexedu.test', name: 'Phạm Quang Huy',
-        username: 'nexedu_knowledge_reviewer', role: 'ADMIN', avatar: '/demo/avatars/independent-reviewer.svg',
+        id: 'nexedu-knowledge-reviewer', email: 'admin2@example.invalid', name: 'Nguyễn Minh Du',
+        username: null, role: 'ADMIN', avatar: null,
       },
     ]);
     expect(identities.map(({ password }) => password)).toEqual(Array(4).fill('local-demo-password-123'));

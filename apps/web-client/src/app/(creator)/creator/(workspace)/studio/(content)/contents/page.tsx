@@ -10,6 +10,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { getInstructorCoursesAction, type CourseDto } from '@/app/actions/instructor';
 import { scheduleTask } from '@/lib/schedule-task';
+import { formatVnd } from '@/lib/format';
 
 export default function CreatorContentsPage() {
   const router = useRouter();
@@ -58,7 +59,7 @@ export default function CreatorContentsPage() {
                 <div className="min-w-0 space-y-2">
                   <div className="flex flex-wrap items-center gap-2"><h2 className="truncate font-bold text-foreground">{content.title}</h2><StatusBadge status={content.status || 'DRAFT'} size="sm" /></div>
                   <p className="line-clamp-2 text-sm text-muted-foreground">{content.description || 'Chưa có phần tóm tắt.'}</p>
-                  <p className="text-xs font-medium text-muted-foreground">{content.authoringDraft?.creatorContentFormat === 'ARTICLE' ? 'Bài đọc' : 'Video'} · {(content.activeVersionNumber ? `Bản ${content.activeVersionNumber} · ` : '')}{Number(content.price) > 0 ? `${Number(content.price).toLocaleString('vi-VN')} đ` : 'Miễn phí'}</p>
+                  <p className="text-xs font-medium text-muted-foreground">{content.authoringDraft?.creatorContentFormat === 'ARTICLE' ? 'Bài đọc' : 'Video'} · {(content.activeVersionNumber ? `Bản ${content.activeVersionNumber} · ` : '')}{formatVnd(content.price, { freeLabel: 'Miễn phí' })}</p>
                 </div>
                 <Button type="button" variant="outline" className="shrink-0" onClick={() => router.push(`/creator/studio/contents/${content.id}`)}><FileEdit className="mr-2 size-4" /> Mở Studio</Button>
               </CardContent>

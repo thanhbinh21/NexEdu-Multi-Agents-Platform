@@ -20,6 +20,7 @@ export async function getAdminAuditLogsAction(params: {
   action?: string;
   resourceType?: string;
   actorId?: string;
+  resourceId?: string;
 }): Promise<ApiResponse<{ items: AdminAuditLogDto[]; pagination: PaginationDto }>> {
   const query = new URLSearchParams();
   if (params.page) query.set('page', String(params.page));
@@ -27,6 +28,7 @@ export async function getAdminAuditLogsAction(params: {
   if (params.action) query.set('action', params.action);
   if (params.resourceType) query.set('resourceType', params.resourceType);
   if (params.actorId) query.set('actorId', params.actorId);
+  if (params.resourceId) query.set('resourceId', params.resourceId);
 
   return callApi<{ items: AdminAuditLogDto[]; pagination: PaginationDto }>(
     `/auth/admin/audit-logs?${query.toString()}`,
