@@ -141,7 +141,7 @@ enum DeliveryStatus {
 
 /// Notification cho hoc vien/giang vien.
 /// Phase 11 stub: chanel=IN_APP, status=MOCKED (log console).
-/// Phase 11 full: channel=EMAIL, status=SENT/FAILED (Nodemailer/Resend).
+/// Phase 11 full: channel=EMAIL, status=SENT/FAILED (Resend REST API).
 model Notification {
   id        String              @id @default(uuid())
   userId    String              @map("user_id")

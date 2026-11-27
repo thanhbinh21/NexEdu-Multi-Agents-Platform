@@ -620,10 +620,10 @@ function compactEvidencePacketForSynth(packet: z.infer<typeof researchEvidenceV1
   }));
 }
 
-const textInputSchema = z.object({ prompt: z.string().trim().min(1), schema: z.record(z.unknown()) }).strict();
+const textInputSchema = z.object({ prompt: z.string().trim().min(1), schema: z.record(z.string(), z.unknown()) }).strict();
 const operatorInputSchema = z.object({
   reviewedGoal: z.string().trim().min(1).max(4_000), checkpoint: z.unknown(),
-  toolSchemas: z.array(z.object({ name: z.string().min(1).max(80), args: z.record(z.unknown()).optional() }).strict()).max(16),
+  toolSchemas: z.array(z.object({ name: z.string().min(1).max(80), args: z.record(z.string(), z.unknown()).optional() }).strict()).max(16),
   sourceRefs: z.array(z.string().min(1).max(200)).max(100), policyVersion: z.string().min(1).max(120),
 }).strict();
 

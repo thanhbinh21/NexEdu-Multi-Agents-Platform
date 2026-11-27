@@ -59,7 +59,7 @@ async function main() {
   const packageOwner = serviceName.replace(/^@lms\//, "").replace(/-service$/, "");
   const service = packageOwner === "catalog" ? "course" : packageOwner;
   const { resolveDevelopmentTarget, targetEnvironment, verifyDevelopmentTarget } = await import("./lib/development-targets.mjs");
-  const target = resolveDevelopmentTarget(service, { useMigrationTarget: service === "ai" });
+  const target = resolveDevelopmentTarget(service, { useMigrationTarget: true });
   await verifyDevelopmentTarget(target);
   const childEnv = targetEnvironment(target, getChildEnv());
 

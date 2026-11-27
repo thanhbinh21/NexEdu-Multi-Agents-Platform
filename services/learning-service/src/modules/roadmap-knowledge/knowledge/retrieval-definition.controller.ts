@@ -38,7 +38,7 @@ export class RetrievalDefinitionController {
   @UseGuards(AuthGuard, ActiveAccountGuard, CreatorGuard)
   async create(@Body() body: unknown, @UserId() userId: string, @TraceId() traceId: string) {
     const parsed = retrievalDefinitionSchema.safeParse(body);
-    if (!parsed.success) throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid retrieval definition', 400, traceId), 400);
+    if (!parsed.success) throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid retrieval definition', 400, traceId), 400);
     const input = parsed.data;
     const existing = await this.prisma.retrievalDefinition.findUnique({ where: { key_version: { key: input.key, version: input.version } } });
     if (existing) throw new HttpException(createErrorResponse('Retrieval definition key/version đã tồn tại; hãy tạo version mới', 409, traceId), 409);

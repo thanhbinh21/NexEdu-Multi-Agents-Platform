@@ -37,10 +37,9 @@ if (!args.includes('--apply')) {
   console.log('DRY RUN: no accounts, media, orders or other data changed. Add --apply to seed.');
   process.exit(0);
 }
-await resolveAndVerifyDevelopmentTargets(['platform']);
 const password = process.env.E2E_PASSWORD;
 if (!password || password.length < 12) throw new Error('Set a development E2E_PASSWORD of at least 12 characters in the local .env.');
-const targets = await resolveAndVerifyDevelopmentTargets(['auth', 'course', 'media', 'payment', 'learning']);
+const targets = await resolveAndVerifyDevelopmentTargets(['auth', 'course', 'platform', 'payment', 'learning']);
 const webBase = new URL(process.env.E2E_BASE_URL || 'http://localhost:3000');
 if (webBase.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(webBase.hostname)) throw new Error('Demo avatars require the local Web application.');
 for (const creator of data.creators) {

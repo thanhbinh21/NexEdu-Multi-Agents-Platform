@@ -9,8 +9,8 @@ const command = separator < 0 ? [] : process.argv.slice(separator + 1);
 const serviceIndex = options.indexOf('--service');
 const service = serviceIndex < 0 ? undefined : options[serviceIndex + 1];
 const migrationTarget = options.includes('--migration-target');
-if (!service || command.length === 0 || (migrationTarget && service !== 'ai')) {
-  process.stderr.write('Usage: node ../../scripts/with-development-database.mjs --service <owner> [--migration-target (AI only)] -- <command> [args...]\n');
+if (!service || command.length === 0) {
+  process.stderr.write('Usage: node ../../scripts/with-development-database.mjs --service <owner> [--migration-target] -- <command> [args...]\n');
   process.exit(2);
 }
 

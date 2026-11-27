@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { resolveDevelopmentTarget, verifyDevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
 import { CompanionAttachmentService } from '../../src/media/companion-attachment.service.js';
 
@@ -46,11 +47,14 @@ describe('CompanionAttachmentService real database concurrency', () => {
 
   beforeAll(async () => {
     expect(process.env.NODE_ENV).toBe('development');
+    const target = resolveDevelopmentTarget('platform');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL).toBe(target.connectionString);
     await prisma.$connect();
     const [identity] = await prisma.$queryRaw<Array<{ database: string; schema: string }>>`
       SELECT current_database() AS database, current_schema() AS schema
     `;
-    expect(identity).toEqual({ database: 'neondb', schema: 'public' });
+    expect(identity).toEqual({ database: target.database, schema: target.schema });
   }, 30_000);
 
   afterAll(async () => {

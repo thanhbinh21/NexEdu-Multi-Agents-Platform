@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export function loadLocalEnv(): void {
+  if (process.env.NODE_ENV === 'test' || process.env.VITEST) return;
   const envPath = path.resolve(process.cwd(), '.env');
   if (!fs.existsSync(envPath)) return;
 

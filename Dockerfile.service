@@ -14,7 +14,13 @@ RUN pnpm install --frozen-lockfile
 ARG SERVICE_FILTER
 ARG NEXT_PUBLIC_GATEWAY_URL
 ENV NEXT_PUBLIC_GATEWAY_URL="${NEXT_PUBLIC_GATEWAY_URL}"
-RUN pnpm exec turbo run build --filter="${SERVICE_FILTER}"
+RUN pnpm exec turbo run build --filter="${SERVICE_FILTER}" && \
+    CI=true pnpm install --prod --frozen-lockfile --ignore-scripts && \
+    rm -rf /app/services/*/src /app/services/*/test /app/services/*/tests /app/services/*/prisma /app/services/*/*.tsbuildinfo && \
+    rm -rf /app/packages/*/src /app/packages/*/test /app/packages/*/tests /app/packages/*/*.tsbuildinfo && \
+    rm -rf /app/apps/*/src /app/apps/*/test /app/apps/*/tests /app/apps/*/*.tsbuildinfo && \
+    rm -rf /app/scripts /app/archive /app/secrets /app/.env* /app/tsconfig.json /app/turbo.json && \
+    find /app -type f \( -name '*.tsbuildinfo' -o -name '*.map' \) -delete
 
 FROM node:24-alpine AS runtime
 

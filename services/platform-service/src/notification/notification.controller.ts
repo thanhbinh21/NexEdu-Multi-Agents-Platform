@@ -9,7 +9,7 @@ import {
   getCreatorInvitationTemplate,
   getPasswordResetTemplate,
   type AuthEmailFailureReason,
-} from './smtp.adapter.js';
+} from './resend.adapter.js';
 import { NotificationEventsService, NotificationReplayError } from './notification-events.service.js';
 import { NotificationBroadcastService } from './notification-broadcast.service.js';
 import { CreatorLearningReminderError, NotificationService } from './notification.service.js';
@@ -94,9 +94,6 @@ function authEmailFailureReason(error: unknown): AuthEmailFailureReason {
   if (error.message === 'AUTH_EMAIL_DELIVERY_UNCERTAIN') return 'AUTH_EMAIL_DELIVERY_UNCERTAIN';
   if (
     error.message === 'AUTH_EMAIL_UNAVAILABLE'
-    || error.message === 'AUTH_EMAIL_SMTP_CONFIG_INVALID'
-    || error.message === 'AUTH_EMAIL_MODE_INVALID'
-    || error.message === 'AUTH_EMAIL_MOCK_FORBIDDEN'
     || error.message === 'WEB_APP_URL_INVALID'
   ) return 'AUTH_EMAIL_UNAVAILABLE';
   return 'AUTH_EMAIL_DELIVERY_UNCERTAIN';

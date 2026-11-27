@@ -14,8 +14,8 @@ test('authenticated profile refresh waits for session restore before redirecting
 
   await page.goto('/profile?tab=security');
   await expect(page).toHaveURL(/\/profile\?tab=security$/);
-  await expect(page.getByRole('button', { name: 'Bảo mật & Mật khẩu' })).toHaveClass(/bg-primary text-white/);
-  await expect(page.getByText('Đổi mật khẩu', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Bảo mật & Phiên', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: 'Đổi mật khẩu', exact: true })).toBeVisible();
 
   let continueRestore!: () => void;
   const restoreGate = new Promise<void>((resolve) => {
@@ -41,6 +41,6 @@ test('authenticated profile refresh waits for session restore before redirecting
   }
 
   await expect(page).toHaveURL(/\/profile\?tab=security$/);
-  await expect(page.getByRole('button', { name: 'Bảo mật & Mật khẩu' })).toHaveClass(/bg-primary text-white/);
-  await expect(page.getByText('Đổi mật khẩu', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Bảo mật & Phiên', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: 'Đổi mật khẩu', exact: true })).toBeVisible();
 });

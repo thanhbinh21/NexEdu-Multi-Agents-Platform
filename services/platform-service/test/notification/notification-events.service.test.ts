@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationEventsService } from '../../src/notification/notification-events.service.js';
 import { EmailDeliveryService } from '../../src/notification/email-delivery.service.js';
 import * as userLib from '../../src/lib/user.js';
-import * as mailerLib from '../../src/notification/smtp.adapter.js';
+import * as mailerLib from '../../src/notification/resend.adapter.js';
 import { TOPICS } from '@lms/kafka-client';
 import { DrainTracker } from '@lms/nestjs-common';
 
@@ -10,7 +10,7 @@ vi.mock('@lms/db-prisma', () => ({
   withRetry: (operation: () => unknown) => operation(),
 }));
 vi.mock('../../src/lib/user.js', () => ({ getUserData: vi.fn(), getAdminIds: vi.fn() }));
-vi.mock('../../src/notification/smtp.adapter.js', () => ({
+vi.mock('../../src/notification/resend.adapter.js', () => ({
   EmailDeliveryError: class EmailDeliveryError extends Error {
     readonly code: string;
     constructor(code = 'EMAIL_DELIVERY_UNCERTAIN') { super(code); this.code = code; }
@@ -160,7 +160,7 @@ describe('NotificationEventsService registered event handlers', () => {
       update: {},
     }));
     expect(userLib.getUserData).toHaveBeenCalledWith('learner-1', event.trace_id);
-    expect(mailerLib.sendEmail).toHaveBeenCalledWith('learner@example.test', 'Đã ghi nhận thanh toán trên NexEdu', expect.any(String));
+    expect(mailerLib.sendEmail).toHaveBeenCalledWith('learner@example.test', 'Đã ghi nhận thanh toán trên NexEdu', expect.any(String), event.event_id);
     expect(prisma.notification.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: 'notification-1', status: 'FAILED' }),
       data: expect.objectContaining({ status: 'SENT' }),
@@ -186,7 +186,7 @@ describe('NotificationEventsService registered event handlers', () => {
         body: 'Bạn đã được cấp quyền học khóa học. Hãy mở Thư viện để bắt đầu.',
       }),
     }));
-    expect(mailerLib.sendEmail).toHaveBeenCalledWith('learner@example.test', 'Nội dung đã sẵn sàng để học | NexEdu', expect.any(String));
+    expect(mailerLib.sendEmail).toHaveBeenCalledWith('learner@example.test', 'Nội dung đã sẵn sàng để học | NexEdu', expect.any(String), event.event_id);
   });
 
   it('does not resend a duplicate event whose notification is already sent', async () => {

@@ -6,6 +6,13 @@ import { describe, expect, it } from 'vitest';
 const repositoryRoot = path.resolve(import.meta.dirname, '../..');
 
 describe('production deploy runtime contract', () => {
+  it('never defaults production services to Development credential files', () => {
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
+    for (const owner of ['auth', 'catalog', 'payment', 'platform', 'learning']) {
+      expect(compose).toContain(`./services/${owner}-service/.env.production`);
+      expect(compose).not.toMatch(new RegExp(`services/${owner}-service/\\.env\\}`));
+    }
+  });
   it('routes both supporting surfaces to the single disabled-by-default Platform candidate', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
     const kong = fs.readFileSync(path.join(repositoryRoot, 'kong.yml'), 'utf8').replace(/\r\n/g, '\n');
@@ -45,8 +52,10 @@ describe('production deploy runtime contract', () => {
 
   it('blocks deployment until an authorized production migration entrypoint exists', () => {
     const deployScript = fs.readFileSync(path.join(repositoryRoot, 'scripts/operations/deploy-lightsail.sh'), 'utf8');
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'));
 
     expect(deployScript).toContain('production migration entrypoint is not configured');
+    expect(scripts['docker:prod:up']).toBe('bash scripts/operations/deploy-lightsail.sh');
     expect(deployScript).not.toContain('pnpm prisma:migrate:deploy:all');
     expect(deployScript).toContain('exit 1');
   });
@@ -139,6 +148,7 @@ describe('production deploy runtime contract', () => {
     expect(production).toContain('stop_grace_period: 35s');
     expect(production).toContain('OTEL_SERVICE_NAME: catalog-enrollment-worker');
     expect(production).toContain('NEXEDU_PROCESS_ROLE: enrollment-worker');
+    expect(production).toContain('command: ["node", "/app/services/catalog-service/dist/infrastructure/jobs/enrollment.worker.js"]');
 
     const config = spawnSync('docker', ['compose', '-p', 'nexedu', '-f', 'docker-compose.yml', '-f', 'docker-compose.observability.yml', '--profile', 'observability', 'config', '--quiet'], {
       cwd: repositoryRoot,

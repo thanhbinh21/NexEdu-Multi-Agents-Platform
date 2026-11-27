@@ -68,12 +68,16 @@ describe('Gateway and service smoke tests', () => {
       expect(response.status).toBe(400);
       expectApiFailure(response.body);
     }
-    for (const path of ['/auth/session', '/auth/security', '/auth/internal/users/fake']) {
+    for (const path of ['/auth/session', '/auth/security']) {
       const response = await request(gatewayUrl).get(path)
         .set('x-user-id', 'forged').set('x-user-role', 'ADMIN');
       expect(response.status).toBe(401);
       expectApiFailure(response.body);
     }
+    const internal = await request(gatewayUrl).get('/auth/internal/users/fake')
+      .set('x-user-id', 'forged').set('x-user-role', 'ADMIN');
+    expect(internal.status).toBe(404);
+    expectApiFailure(internal.body);
     const link = await request(gatewayUrl).get('/auth/google/link')
       .set('x-user-id', 'forged').set('x-user-role', 'ADMIN');
     expect(link.status).toBe(401);

@@ -1,3 +1,0 @@
--- Migration no-op.
--- Ly do: Noi dung migration nay bi trung lap voi cac migration truoc do
--- va se gay loi khi replay tren shadow database.

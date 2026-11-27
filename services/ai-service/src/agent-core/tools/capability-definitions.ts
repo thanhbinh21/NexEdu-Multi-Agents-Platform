@@ -98,75 +98,120 @@ export function getCapabilityDefinitions(entry: CapabilityEntry): CapabilityDefi
   return definitions.filter((definition) => definition.entry === entry);
 }
 
+type Zod4CheckDef = {
+  check?: string;
+  minimum?: number;
+  maximum?: number;
+  length?: number;
+  format?: string;
+  pattern?: RegExp;
+  value?: number;
+  inclusive?: boolean;
+};
+
+type Zod4Def = {
+  type?: string;
+  innerType?: z.ZodTypeAny;
+  in?: z.ZodTypeAny;
+  shape?: Record<string, z.ZodTypeAny>;
+  checks?: Array<{ _zod?: { def?: Zod4CheckDef } }>;
+  entries?: Record<string, string>;
+  element?: z.ZodTypeAny;
+  options?: z.ZodTypeAny[];
+  values?: unknown[];
+};
+
+function readZodDef(schema: unknown): Zod4Def | undefined {
+  if (!schema || typeof schema !== 'object') return undefined;
+  const record = schema as { _zod?: { def?: Zod4Def }; _def?: Zod4Def };
+  return record._zod?.def ?? record._def;
+}
+
 function unwrap(schema: z.ZodTypeAny): { schema: z.ZodTypeAny; optional: boolean } {
   if (!schema) throw new Error('MISSING_CAPABILITY_SCHEMA');
-  const typeName = (schema._def as { typeName?: string }).typeName;
-  if (typeName === 'ZodOptional' || typeName === 'ZodDefault') {
-    const inner = (schema._def as { innerType: z.ZodTypeAny }).innerType;
-    return { ...unwrap(inner), optional: true };
+  const def = readZodDef(schema);
+  if (def?.type === 'optional' || def?.type === 'default') {
+    if (!def.innerType) return failUnsupported();
+    return { ...unwrap(def.innerType), optional: true };
   }
-  if (typeName === 'ZodEffects') return unwrap((schema._def as { schema: z.ZodTypeAny }).schema);
+  if (def?.type === 'pipe' && def.in) return unwrap(def.in);
   return { schema, optional: false };
 }
 
 export function projectProviderSchema(input: z.ZodTypeAny): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || !('_def' in input)) return failUnsupported();
+  if (!input || typeof input !== 'object' || !readZodDef(input)) return failUnsupported();
   const { schema } = unwrap(input);
-  const typeName = (schema._def as { typeName?: string }).typeName;
-  if (typeName === 'ZodObject') {
-    const shape = (schema as z.AnyZodObject).shape;
+  const def = readZodDef(schema);
+  if (!def?.type) return failUnsupported();
+  if (def.type === 'object') {
+    const shape = def.shape ?? {};
     const properties: Record<string, unknown> = {};
     const required: string[] = [];
-    for (const [key, property] of Object.entries(shape) as [string, z.ZodTypeAny][]) {
+    for (const [key, property] of Object.entries(shape)) {
       const result = unwrap(property);
       properties[key] = projectProviderSchema(result.schema);
       if (!result.optional) required.push(key);
     }
     return { type: 'object', properties, required, additionalProperties: false };
   }
-  if (typeName === 'ZodString') {
-    const checks = (schema._def as { checks?: Array<{ kind: string; value?: number; regex?: RegExp; inclusive?: boolean }> }).checks ?? [];
-    const min = checks.find((check) => check.kind === 'min')?.value;
-    const max = checks.find((check) => check.kind === 'max')?.value;
-    const regex = checks.find((check) => check.kind === 'regex')?.regex;
-    const unsupported = checks.some((check) => !['min', 'max', 'regex', 'uuid', 'trim', 'toLowerCase', 'toUpperCase'].includes(check.kind));
+  if (def.type === 'string') {
+    const checks = (def.checks ?? []).map((check) => check._zod?.def).filter((check): check is Zod4CheckDef => Boolean(check));
+    const exact = checks.find((check) => check.check === 'length_equals')?.length;
+    const min = checks.find((check) => check.check === 'min_length')?.minimum ?? exact;
+    const max = checks.find((check) => check.check === 'max_length')?.maximum ?? exact;
+    const regex = checks.find((check) => check.check === 'string_format' && check.format === 'regex')?.pattern;
+    const unsupported = checks.some((check) => {
+      if (check.check === 'min_length' || check.check === 'max_length' || check.check === 'length_equals' || check.check === 'overwrite' || check.check === 'custom') {
+        return false;
+      }
+      if (check.check === 'string_format' && (check.format === 'regex' || check.format === 'uuid')) return false;
+      return true;
+    });
     if (unsupported) return failUnsupported();
     const providerPattern = regex && !regex.source.includes('(?') ? { pattern: regex.source } : {};
     return { type: 'string', ...(min === undefined ? {} : { minLength: min }), ...(max === undefined ? {} : { maxLength: max }),
       ...providerPattern };
   }
-  if (typeName === 'ZodNumber') {
-    const checks = (schema._def as { checks?: Array<{ kind: string; value?: number; inclusive?: boolean }> }).checks ?? [];
-    const minCheck = checks.find((check) => check.kind === 'min');
-    const maxCheck = checks.find((check) => check.kind === 'max');
+  if (def.type === 'number') {
+    const checks = (def.checks ?? []).map((check) => check._zod?.def).filter((check): check is Zod4CheckDef => Boolean(check));
+    const minCheck = checks.find((check) => check.check === 'greater_than');
+    const maxCheck = checks.find((check) => check.check === 'less_than');
     const min = minCheck?.value;
     const max = maxCheck?.value;
-    const integer = checks.some((check) => check.kind === 'int');
-    if (checks.some((check) => !['min', 'max', 'int', 'finite', 'multipleOf'].includes(check.kind))) return failUnsupported();
-    const multipleOf = checks.find((check) => check.kind === 'multipleOf')?.value;
+    const integer = checks.some((check) => check.check === 'number_format' && (check.format === 'safeint' || check.format === 'int'));
+    const unsupported = checks.some((check) => {
+      if (check.check === 'greater_than' || check.check === 'less_than' || check.check === 'multiple_of' || check.check === 'custom') return false;
+      if (check.check === 'number_format' && (check.format === 'safeint' || check.format === 'int')) return false;
+      return true;
+    });
+    if (unsupported) return failUnsupported();
+    const multipleOf = checks.find((check) => check.check === 'multiple_of')?.value;
     return { type: integer ? 'integer' : 'number', ...(min === undefined ? {} : minCheck?.inclusive === false ? { exclusiveMinimum: min } : { minimum: min }),
       ...(max === undefined ? {} : maxCheck?.inclusive === false ? { exclusiveMaximum: max } : { maximum: max }),
       ...(multipleOf === undefined ? {} : { multipleOf }) };
   }
-  if (typeName === 'ZodEnum') return { type: 'string', enum: (schema._def as { values: string[] }).values };
-  if (typeName === 'ZodArray') {
-    const definition = schema._def as { type: z.ZodTypeAny; minLength: { value: number } | null; maxLength: { value: number } | null; exactLength: { value: number } | null };
-    return { type: 'array', items: projectProviderSchema(definition.type),
-      ...(definition.minLength ? { minItems: definition.minLength.value } : {}),
-      ...(definition.maxLength ? { maxItems: definition.maxLength.value } : {}),
-      ...(definition.exactLength ? { minItems: definition.exactLength.value, maxItems: definition.exactLength.value } : {}) };
+  if (def.type === 'enum') return { type: 'string', enum: Object.values(def.entries ?? {}) };
+  if (def.type === 'array') {
+    if (!def.element) return failUnsupported();
+    const checks = (def.checks ?? []).map((check) => check._zod?.def).filter((check): check is Zod4CheckDef => Boolean(check));
+    const minLength = checks.find((check) => check.check === 'min_length')?.minimum;
+    const maxLength = checks.find((check) => check.check === 'max_length')?.maximum;
+    const exactLength = checks.find((check) => check.check === 'length_equals')?.length;
+    return { type: 'array', items: projectProviderSchema(def.element),
+      ...(minLength !== undefined ? { minItems: minLength } : {}),
+      ...(maxLength !== undefined ? { maxItems: maxLength } : {}),
+      ...(exactLength !== undefined ? { minItems: exactLength, maxItems: exactLength } : {}) };
   }
-  if (typeName === 'ZodUnion' || typeName === 'ZodDiscriminatedUnion') {
-    const options = (schema._def as { options: z.ZodTypeAny[] | Map<string, z.ZodTypeAny> }).options;
-    const variants = Array.isArray(options) ? options : [...options.values()];
+  if (def.type === 'union') {
+    const variants = def.options ?? [];
     return { anyOf: variants.map((variant) => projectProviderSchema(variant)) };
   }
-  if (typeName === 'ZodLiteral') {
-    const value = (schema._def as { value: unknown }).value;
+  if (def.type === 'literal') {
+    const value = def.values?.[0];
     return typeof value === 'string' ? { type: 'string', enum: [value] } : typeof value === 'number'
       ? { type: 'number', enum: [value] } : typeof value === 'boolean' ? { type: 'boolean', enum: [value] } : failUnsupported();
   }
-  if (typeName === 'ZodBoolean') return { type: 'boolean' };
+  if (def.type === 'boolean') return { type: 'boolean' };
   return failUnsupported();
 }
 
@@ -277,13 +322,14 @@ export function parseOperatorProviderCall(name: string, rawArgs: unknown) {
   if (!definition) return undefined;
   const args = definition.inputSchema.safeParse(rawArgs);
   if (!args.success) return undefined;
+  const argsData = (typeof args.data === 'object' && args.data !== null ? args.data : {}) as Record<string, unknown>;
   const decisionValue = name === 'search_skills' || name === 'read_skill' || name === 'read_item' || name === 'preview_skills'
     || name === 'prepare_remove_placements' || name === 'prepare_rename_title' || name === 'prepare_reorder_placements'
     ? { kind: 'tool', name, args: args.data }
-    : name === 'present_candidate' ? { kind: 'present', ...args.data }
-      : name === 'ask_user' ? { kind: 'ask', ...args.data }
-        : name === 'reply_to_user' ? { kind: 'reply', ...args.data }
-          : name === 'stop_operator' ? { kind: 'stop', ...args.data } : undefined;
+    : name === 'present_candidate' ? { kind: 'present', ...argsData }
+      : name === 'ask_user' ? { kind: 'ask', ...argsData }
+        : name === 'reply_to_user' ? { kind: 'reply', ...argsData }
+          : name === 'stop_operator' ? { kind: 'stop', ...argsData } : undefined;
   const decision = operatorDecisionSchema.safeParse(decisionValue);
   return decision.success ? decision.data : undefined;
 }
