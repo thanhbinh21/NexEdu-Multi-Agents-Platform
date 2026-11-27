@@ -63,7 +63,7 @@ export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'ari
           tabIndex={-1}
         >
           <div
-            className={cn('fixed inset-0 bg-slate-900/15 backdrop-blur-none transition-opacity', overlayClassName)}
+            className={cn('fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] transition-opacity', overlayClassName)}
             onClick={() => onOpenChange(false)}
           />
           <div className={cn("relative z-10 w-full max-w-lg", contentClassName)}>{children}</div>

@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState, type ComponentType } from 'react';
-import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -13,16 +12,19 @@ import {
   MessageSquare,
   Headphones,
   Compass,
+  Loader2,
   Settings,
   UserCircle,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { FocusTrap } from 'focus-trap-react';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
-import { ErrorState, LoadingState } from '@/components/ui/empty-state';
+import { SharedNavbar } from '@/components/shared/shared-navbar';
+import { ErrorState } from '@/components/ui/empty-state';
 import { withReturnIntent } from '@/lib/return-intent';
 import { getMyPendingInstructorRequestAction } from '@/app/actions/instructor';
 import { getStudioEntryDestination } from '@/lib/creator/studio-entry';
@@ -91,11 +93,34 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
   const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
   const mounted = useHydrated();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(false);
+  const navigationRef = useRef<HTMLElement>(null);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
   const identity = user ? `${user.id}:${user.role}` : '';
   const startedLookupKeyRef = useRef<string | null>(null);
   const verificationKey = `${identity}:${attempt}`;
   const [verification, setVerification] = useState<{ key: string; status: 'loading' | 'allowed' | 'denied' | 'error'; message?: string }>({ key: '', status: 'loading' });
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 768px)');
+    const update = () => {
+      setIsDesktop(media.matches);
+      if (media.matches) setMobileOpen(false);
+    };
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileOpen || isDesktop) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isDesktop, mobileOpen]);
 
   useEffect(() => {
     if (!mounted || isLoading) return;
@@ -143,18 +168,28 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
     return () => { active = false; cancel(); };
   }, [attempt, isAuthenticated, isLoading, mounted, router, user?.id, user?.role]);
 
-  if (!mounted || isLoading || !user) {
+  if (!mounted || isLoading) {
     return (
-      <div className="mx-auto flex min-h-screen max-w-3xl items-center px-4"><div className="w-full" role="status" aria-live="polite"><LoadingState title="Đang tải Creator Studio..." /></div></div>
+      <div className="mx-auto flex min-h-screen max-w-3xl items-center justify-center px-4" role="status" aria-label="Đang tải">
+        <Loader2 className="size-7 animate-spin text-primary" aria-hidden="true" />
+      </div>
     );
   }
 
-  if (!isAuthenticated || user.role?.toUpperCase() !== 'CREATOR') {
+  if (!isAuthenticated || !user) {
+    return null;
+  }
+
+  if (user.role?.toUpperCase() !== 'CREATOR') {
     return null;
   }
 
   if (verification.key !== verificationKey || verification.status === 'loading' || verification.status === 'denied') {
-    return <div className="mx-auto flex min-h-screen max-w-3xl items-center px-4"><div className="w-full" role="status" aria-live="polite"><LoadingState title="Đang xác nhận credential Creator..." description="Role tài khoản chưa đủ để mở workspace." /></div></div>;
+    return (
+      <div className="mx-auto flex min-h-screen max-w-3xl items-center justify-center px-4" role="status" aria-label="Đang tải">
+        <Loader2 className="size-7 animate-spin text-primary" aria-hidden="true" />
+      </div>
+    );
   }
 
   if (verification.status === 'error') {
@@ -171,99 +206,118 @@ export default function CreatorLayout({ children }: { children: React.ReactNode 
   return (
     <AppShell
       variant="workspace"
+      topHeader={<SharedNavbar />}
+      mainClassName="pt-14! md:pt-6!"
       sidebar={
         <>
-          <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
-            <Link href="/" className="flex items-center gap-2">
-              <Image src="/nexedu-logo.svg" alt="NEXEDU Logo" width={28} height={28} />
-              <span className="text-sm font-bold">NEXEDU Creator Studio</span>
-            </Link>
+          <div className="fixed left-4 top-[72px] z-30 md:hidden">
             <Button
-              variant="ghost"
-              size="icon"
+              ref={mobileMenuButtonRef}
+              variant="outline"
+              size="sm"
+              className="gap-2 rounded-xl border-white/80 bg-white/85 font-semibold shadow-sm backdrop-blur-md"
               aria-label="Mở menu Creator"
               aria-expanded={mobileOpen}
               aria-controls="creator-navigation"
-              onClick={() => setMobileOpen((prev) => !prev)}
+              onClick={() => setMobileOpen(true)}
             >
-              {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+              <Menu className="size-4" aria-hidden="true" />
+              Menu Creator
             </Button>
           </div>
 
-          {mobileOpen && (
-            <div
-              className="fixed inset-0 z-30 bg-black/30 md:hidden"
+          {mobileOpen && !isDesktop && (
+            <button
+              type="button"
+              data-creator-sidebar-backdrop
+              className="fixed inset-0 z-40 bg-slate-900/30 backdrop-blur-xs md:hidden"
               onClick={() => setMobileOpen(false)}
-              role="button"
-              tabIndex={0}
               aria-label="Đóng menu Creator"
-              onKeyDown={(event) => { if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') setMobileOpen(false); }}
+              tabIndex={-1}
             />
           )}
 
+          <FocusTrap
+            active={mobileOpen && !isDesktop}
+            focusTrapOptions={{
+              initialFocus: '#creator-navigation-close',
+              fallbackFocus: () => navigationRef.current ?? document.body,
+              escapeDeactivates: false,
+              clickOutsideDeactivates: false,
+              allowOutsideClick: (event) => event.target instanceof Element && event.target.closest('[data-creator-sidebar-backdrop]') !== null,
+              returnFocusOnDeactivate: true,
+              setReturnFocus: () => (window.matchMedia('(min-width: 768px)').matches ? navigationRef.current : mobileMenuButtonRef.current) ?? false,
+            }}
+          >
           <aside
             id="creator-navigation"
-            aria-label="Điều hướng Creator Studio"
-            className={`glass-panel glass-shell-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:translate-x-0 ${
-              mobileOpen ? 'translate-x-0' : '-translate-x-full'
+            ref={navigationRef}
+            tabIndex={-1}
+            role={mobileOpen && !isDesktop ? 'dialog' : undefined}
+            aria-modal={mobileOpen && !isDesktop ? true : undefined}
+            aria-labelledby={mobileOpen && !isDesktop ? 'creator-navigation-title' : undefined}
+            aria-label={!mobileOpen || isDesktop ? 'Điều hướng Creator Studio' : undefined}
+            aria-hidden={!mobileOpen && !isDesktop}
+            inert={!mobileOpen && !isDesktop}
+            className={`glass-panel glass-shell-panel fixed left-0 top-0 z-50 h-dvh w-64 shrink-0 border-r border-white/60 transition-transform duration-200 md:sticky md:top-16 md:z-20 md:h-[calc(100dvh-4rem)] md:translate-x-0 ${
+              mobileOpen && !isDesktop ? 'visible translate-x-0' : 'invisible -translate-x-full md:visible'
             }`}
-            onKeyDown={(event) => event.key === 'Escape' && setMobileOpen(false)}
           >
-            <div className="flex h-full flex-col overflow-y-auto overscroll-contain p-5 pt-20 [scrollbar-width:thin] md:pt-6">
-              <Link href="/" className="mb-6 flex items-center gap-2" onClick={() => setMobileOpen(false)}>
-                <Image src="/nexedu-logo.svg" alt="NEXEDU Logo" width={32} height={32} />
-                <span className="token-section-title">NEXEDU Creator Studio</span>
-              </Link>
-
-              <div className="mb-2 space-y-4">
-                {navGroups.map((group) => (
-                  <div key={group.title}>
-                    <p className="mb-2 px-1 text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground/70">
-                      {group.title}
-                    </p>
-                    <div className="space-y-1">
-                      {navGroups.find(g => g.title === group.title)?.links.map((link) => {
-                        const active = isLinkActive(pathname, link.href);
-                        return (
-                          <Link key={link.href} href={link.href} onClick={() => setMobileOpen(false)}>
-                            <div
-                              aria-current={active ? 'page' : undefined}
-                              className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-all focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
-                                active
-                                  ? 'border-primary/20 bg-primary/10 text-primary shadow-sm'
-                                  : 'border-transparent bg-transparent text-muted-foreground hover:border-white/30 hover:bg-white/30 hover:text-foreground'
-                              }`}
-                            >
-                              <span className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-primary/15' : 'bg-black/5'}`}>
-                                <link.icon className="size-4" />
-                              </span>
-                              <span className="min-w-0">
-                                <span className="block text-[13px] font-semibold">{link.label}</span>
-                                <span className="mt-0.5 block text-[11px] font-normal leading-tight text-muted-foreground">{link.description}</span>
-                              </span>
-                            </div>
-                          </Link>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
+            <div className="flex h-full flex-col p-4">
+              <div className="mb-4 flex items-center justify-between gap-2 border-b border-white/40 pb-3">
+                <div>
+                  <h2 id="creator-navigation-title" className="text-sm font-bold text-foreground">Creator Studio</h2>
+                  <p className="text-[11px] text-muted-foreground">Quản lý nội dung và hoạt động Creator</p>
+                </div>
+                <Button id="creator-navigation-close" type="button" variant="ghost" size="icon" className="-mr-1 md:hidden" onClick={() => setMobileOpen(false)} aria-label="Đóng menu Creator">
+                  <X className="size-4" />
+                </Button>
               </div>
 
-              <div className="mt-auto space-y-4 border-t border-white/20 pt-4">
-                <Button variant="outline" className="w-full justify-start gap-2 text-sm font-semibold" onClick={() => router.push('/dashboard')}>
+              <nav className="flex-1 space-y-1 overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin] [scrollbar-color:hsl(var(--muted-foreground)/0.25)_transparent]" aria-label="Điều hướng Creator Studio">
+                {navGroups.map((group) => (
+                  <section key={group.title} className="space-y-1 pt-3 first:pt-0">
+                    <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/75">
+                      {group.title}
+                    </p>
+                    {group.links.map((link) => {
+                      const active = isLinkActive(pathname, link.href);
+                      return (
+                        <Link
+                          key={link.href}
+                          href={link.href}
+                          onClick={() => setMobileOpen(false)}
+                          title={link.description}
+                          aria-current={active ? 'page' : undefined}
+                          className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
+                            active
+                              ? 'border-primary/25 bg-primary/12 text-primary shadow-xs'
+                              : 'border-transparent text-muted-foreground hover:border-white/50 hover:bg-white/50 hover:text-foreground'
+                          }`}
+                        >
+                          <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-primary/15 text-primary' : 'bg-black/5 text-muted-foreground'}`}>
+                            <link.icon className="size-4" aria-hidden="true" />
+                          </span>
+                          <span className="truncate">{link.label}</span>
+                        </Link>
+                      );
+                    })}
+                  </section>
+                ))}
+              </nav>
+
+              <div className="mt-3 flex flex-col gap-3 border-t border-white/40 pt-3">
+                <Button variant="outline" className="w-full justify-start gap-2 rounded-xl font-semibold" onClick={() => { setMobileOpen(false); router.push('/dashboard'); }}>
                   <ArrowLeft className="size-4" /> Thoát Studio
                 </Button>
-                <div className="flex items-center gap-3 rounded-xl border border-white/30 bg-white/25 p-3">
+                <Link href="/profile" onClick={() => setMobileOpen(false)} aria-label={`Hồ sơ & cài đặt ${user.name ?? ''}`} className={`flex min-w-0 items-center gap-2.5 rounded-xl border p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${pathname === '/profile' || pathname.startsWith('/profile/') ? 'border-primary/30 bg-primary/10 text-primary shadow-xs' : 'border-white/50 bg-white/45 hover:bg-white/75'}`}>
                   <UserAvatar src={user.avatar} alt={user.name || 'Creator'} size="md" />
-                  <div className="min-w-0 overflow-hidden">
-                    <p className="truncate text-[13px] font-bold">{user.name}</p>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Creator</p>
-                  </div>
-                </div>
+                  <div className="min-w-0 overflow-hidden"><p className="truncate text-xs font-bold text-foreground">{user.name}</p><p className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Creator · Cài đặt</p></div>
+                </Link>
               </div>
             </div>
           </aside>
+          </FocusTrap>
         </>
       }
     >

@@ -3,10 +3,10 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { Loader2 } from 'lucide-react';
 import { scheduleTask } from '@/lib/schedule-task';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { LoadingState } from '@/components/ui/empty-state';
 import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { withReturnIntent } from '@/lib/return-intent';
@@ -25,7 +25,7 @@ export default function StudioEntryPage() {
   }, [isAuthenticated, isCreatorAccount, isHydrated, isLoading, router, user?.id]);
 
   if (!isHydrated || isLoading) {
-    return <PublicPageShell mainClassName="py-8 md:py-10"><div className="mx-auto w-full max-w-3xl" role="status" aria-live="polite"><LoadingState title="Đang kiểm tra tài khoản..." /></div></PublicPageShell>;
+    return <PublicPageShell mainClassName="py-8 md:py-10"><div className="mx-auto flex min-h-64 w-full max-w-3xl items-center justify-center" role="status" aria-label="Đang tải"><Loader2 className="size-7 animate-spin text-primary" aria-hidden="true" /></div></PublicPageShell>;
   }
 
   if (!isAuthenticated || !user) {
@@ -59,5 +59,5 @@ export default function StudioEntryPage() {
     );
   }
 
-  return <PublicPageShell mainClassName="py-8 md:py-10"><div className="mx-auto w-full max-w-3xl" role="status" aria-live="polite"><LoadingState title="Đang mở Creator Studio..." description="Auth sẽ xác nhận credential hiện hành trước khi mở workspace." /></div></PublicPageShell>;
+  return <PublicPageShell mainClassName="py-8 md:py-10"><div className="mx-auto flex min-h-64 w-full max-w-3xl items-center justify-center" role="status" aria-label="Đang tải"><Loader2 className="size-7 animate-spin text-primary" aria-hidden="true" /></div></PublicPageShell>;
 }
