@@ -7,6 +7,7 @@ export default defineConfig({
   testMatch: [
     'admin-creator-application-decision.spec.ts',
     'creator-course-authoring-draft.spec.ts',
+    'creator-course-library.spec.ts',
     'creator-curriculum-assessment.spec.ts',
     'creator-course-isolation.spec.ts',
     'creator-version-access.spec.ts',
@@ -16,6 +17,8 @@ export default defineConfig({
     'creator-learning-path-workflow.spec.ts',
     'creator-path-full-ui.spec.ts',
     'creator-qa-faq-workflow.spec.ts',
+    'creator-content-learning-analytics.spec.ts',
+    'creator-onboarding-lifecycle-acceptance.spec.ts',
     'creator-revenue-safety.spec.ts',
     'creator-metadata-assistance.spec.ts',
     'creator-thumbnail-editing.spec.ts',

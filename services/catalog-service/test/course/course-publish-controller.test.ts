@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnprocessableEntityException } from '@nestjs/common';
 import { checkCreatorMutationEligibility } from '../../src/infrastructure/clients/auth-client.js';
+import { Prisma } from '../../src/generated/prisma/index.js';
+import { handlePrismaError } from '../../src/lib/prisma-errors.js';
 
 vi.mock('@lms/cache', () => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
 vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
@@ -40,9 +42,53 @@ describe('Course publish command', () => {
     controller = new CourseController(prisma, publisher, reviewService);
   });
 
+  it('returns a safe retry response when the publication transaction expires', () => {
+    const res = response();
+    const expired = new Prisma.PrismaClientKnownRequestError('prisma.chapter.updateMany: transaction already closed', {
+      code: 'P2028', clientVersion: 'test',
+    });
+    handlePrismaError(expired, res, 'trace-1', 'publishCourse');
+    expect(res.statusCode).toBe(503);
+    expect(res.body).toMatchObject({ success: false, code: 503, trace_id: 'trace-1' });
+    expect(res.body.message).not.toContain('prisma.chapter');
+  });
+
+  it('requires an idempotency key when a Creator creates a new Course', async () => {
+    prisma.course.create = vi.fn();
+    const res = response();
+    await controller.createCourse({
+      headers: {}, params: {}, user: { userId: 'owner-1', userRole: 'CREATOR' },
+      body: { title: 'Creator course', price: 0 }, query: {}, method: 'POST', url: '',
+    } as any, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(prisma.course.create).not.toHaveBeenCalled();
+  });
+
   it('does not classify a canonical uploaded video without a public URL as an empty article', async () => {
     prisma.lesson.findMany.mockResolvedValue([{ title: 'Private video', content: null, sourceType: 'UPLOAD', mediaAssetId: 'asset-1' }]);
     const guard = await (controller as any).coursePublishService.getGuard('course-1', 'owner-1', 'CREATOR');
+    expect(guard.emptyArticleLessonTitles).toEqual([]);
+  });
+
+  it('accepts the imported Content PDF snapshot as the primary source during Course publish preflight', async () => {
+    prisma.lesson.findMany.mockResolvedValue([{ id: 'target-lesson', title: 'Private PDF', content: null, sourceType: 'UPLOAD', mediaAssetId: null }]);
+    prisma.course.findUnique.mockResolvedValue({
+      id: 'course-1', instructorId: 'owner-1', creatorResourceKind: 'COURSE', price: 0,
+      authoringDraft: { creatorComposition: { schemaVersion: 1, imports: [{
+        sourceKind: 'CONTENT', sourceSkillId: 'content-1', sourceSkillTitle: 'Private PDF', sourceVersionId: 'content-1', sourceVersionNumber: 5,
+        sourceDraftRevision: 4, sourceFingerprint: 'fingerprint-4',
+        sourceContentDocument: {
+          title: 'Private PDF', description: 'A valid description for the private PDF.', priceVnd: 0,
+          lesson: { stableLessonKey: 'lesson:source', title: 'Private PDF', format: 'ARTICLE', source: { kind: 'PDF', mediaAssetId: '123e4567-e89b-42d3-a456-426614174000', filename: 'lesson.pdf' } },
+          attachments: [], practice: [],
+        },
+        targetSectionKeys: ['section:target'], targetLessonKeys: ['lesson:target-lesson'],
+      }] } },
+    });
+
+    const guard = await (controller as any).coursePublishService.getGuard('course-1', 'owner-1', 'CREATOR');
+
     expect(guard.emptyArticleLessonTitles).toEqual([]);
   });
 
@@ -76,10 +122,7 @@ describe('Course publish command', () => {
     expect(guard.emptyArticleLessonTitles).toEqual([]);
   });
 
-  it.each([
-    { creatorResourceKind: 'COURSE', body: { format: 'SINGLE_VIDEO', idempotencyKey: '11111111-1111-4111-8111-111111111111' } },
-    { creatorResourceKind: 'SKILL', body: { creatorResourceKind: 'SKILL', idempotencyKey: '22222222-2222-4222-8222-222222222222' } },
-  ])('does not allow Creator accounts to create a new $creatorResourceKind resource', async ({ body }) => {
+  it('does not allow Creator accounts to create a new SKILL resource', async () => {
     let stored: any = null;
     const tx = {
       course: {
@@ -102,7 +145,7 @@ describe('Course publish command', () => {
     };
     controller = new CourseController(prisma, publisher);
     const request = { headers: {}, params: {}, user: { userId: 'owner-1', userRole: 'CREATOR' },
-      body: { title: 'Retry budgets', description: 'A practical retry guide.', price: 0, ...body },
+      body: { title: 'Retry budgets', description: 'A practical retry guide.', price: 0, creatorResourceKind: 'SKILL', idempotencyKey: '22222222-2222-4222-8222-222222222222' },
       query: {}, method: 'POST', url: '' };
     const first = response();
     await controller.createCourse(request as any, first);
@@ -111,6 +154,25 @@ describe('Course publish command', () => {
     expect(first.body).toMatchObject({ success: false, code: 403 });
     expect(tx.chapter.create).not.toHaveBeenCalled();
     expect(tx.lesson.create).not.toHaveBeenCalled();
+  });
+
+  it('creates a new Creator Course with a stable idempotency key', async () => {
+    prisma.course.findUnique.mockResolvedValue(null);
+    prisma.course.findMany.mockResolvedValue([]);
+    prisma.course.create = vi.fn().mockResolvedValue({
+      id: '33333333-3333-4333-8333-333333333333', instructorId: 'owner-1', creatorResourceKind: 'COURSE',
+      title: 'Retry budgets', description: 'A practical retry guide.', price: 0, level: 'BEGINNER', categoryId: null,
+    });
+    const res = response();
+
+    await controller.createCourse({
+      headers: {}, params: {}, user: { userId: 'owner-1', userRole: 'CREATOR' },
+      body: { title: 'Retry budgets', description: 'A practical retry guide.', price: 0, idempotencyKey: '33333333-3333-4333-8333-333333333333' },
+      query: {}, method: 'POST', url: '',
+    } as any, res);
+
+    expect(res.statusCode).toBe(201);
+    expect(prisma.course.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ id: '33333333-3333-4333-8333-333333333333', creatorResourceKind: 'COURSE' }) }));
   });
 
   it.each([
@@ -336,7 +398,7 @@ describe('Course publish command', () => {
     }));
   });
 
-  it.each(['COURSE', 'SKILL'] as const)('prevents Creators from creating new legacy %s resources', async (creatorResourceKind) => {
+  it('prevents Creators from creating new legacy SKILL resources', async () => {
     prisma.course.create = vi.fn();
     const res = response();
 
@@ -346,8 +408,8 @@ describe('Course publish command', () => {
       user: { userId: 'owner-1', userRole: 'CREATOR' },
       body: {
         title: 'Legacy resource',
-        creatorResourceKind,
-        ...(creatorResourceKind === 'SKILL' ? { idempotencyKey: '55555555-5555-4555-8555-555555555555' } : {}),
+        creatorResourceKind: 'SKILL',
+        idempotencyKey: '55555555-5555-4555-8555-555555555555',
       },
       query: {}, method: 'POST', url: '',
     } as any, res);
@@ -381,15 +443,13 @@ describe('Course publish command', () => {
     expect(guard.emptyArticleLessonTitles).toEqual(['Empty article']);
   });
 
-  it('allows an eligible Creator to directly publish owned Courses, Skills, and Content after readiness', async () => {
-    for (const creatorResourceKind of ['COURSE', 'SKILL', 'CONTENT'] as const) {
+  it('keeps private Content out of the direct publish command', async () => {
+      const creatorResourceKind = 'CONTENT';
       const draft = {
         id: 'course-1', instructorId: 'owner-1', creatorResourceKind,
         thumbnail: 'cover.jpg', price: creatorResourceKind === 'COURSE' ? 99000 : 0, status: 'DRAFT',
       };
-      const published = { ...draft, status: 'PUBLISHED' };
-      prisma.course.findUnique.mockReset().mockResolvedValueOnce(draft).mockResolvedValueOnce(published);
-      publisher.publish.mockResolvedValueOnce({ id: 'version-1', versionNumber: 1, status: 'PUBLISHED' });
+      prisma.course.findUnique.mockReset().mockResolvedValueOnce(draft);
       const res = response();
 
       await controller.publishCourse({
@@ -398,16 +458,10 @@ describe('Course publish command', () => {
         body: { promise, expectedSourceFingerprint: 'a'.repeat(64) },
       } as any, res);
 
-      expect(res.statusCode).toBe(200);
-      expect(res.body.data).toMatchObject({ status: 'PUBLISHED', activeVersionId: 'version-1', activeVersionNumber: 1 });
-      expect(publisher.publish).toHaveBeenCalledWith('course-1', expect.objectContaining({
-        promise,
-        requirePaidCreatorQa: creatorResourceKind === 'COURSE',
-        expectedSourceFingerprint: 'a'.repeat(64),
-        traceId: 'trace-publish',
-      }));
+      expect(res.statusCode).toBe(403);
+      expect(res.body).toMatchObject({ success: false, code: 403 });
+      expect(publisher.publish).not.toHaveBeenCalled();
       expect(reviewService.publishApprovedSubmission).not.toHaveBeenCalled();
-    }
   });
 
   it('passes the Creator Course Q&A policy from the authenticated role into preflight', async () => {

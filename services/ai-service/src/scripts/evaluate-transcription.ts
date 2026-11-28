@@ -17,7 +17,6 @@ function wer(reference: string, actual: string) {
 
 const manifestFile = process.argv[2], provider = process.argv[3];
 if (!manifestFile || !['gemini', 'groq'].includes(provider)) throw new Error('Usage: evaluate-transcription <fixture-manifest.json> <gemini|groq>');
-if (process.env.AI_TRANSCRIPTION_FREE_TIER_CONFIRMED !== 'true') throw new Error('Explicit Free Tier confirmation required');
 const key = process.env[provider === 'gemini' ? 'AI_TRANSCRIPTION_GEMINI_API_KEY' : 'AI_TRANSCRIPTION_GROQ_API_KEY'];
 if (!key) throw new Error('Dedicated evaluation credential missing');
 const fixtures = JSON.parse((await readFile(resolve(manifestFile), 'utf8')).replace(/^\uFEFF/, '')) as Fixture[];

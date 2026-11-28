@@ -924,8 +924,8 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
     const offView = await (svc as any).getCapabilities('user-1', { NODE_ENV: 'development' });
     const parsedOff = researchCapabilityViewV1Schema.parse(offView);
     expect(parsedOff.backup).toEqual({ available: false, profileVersion: null, termsVersion: null, disclosure: null });
-    expect(parsedOff.primary.profileVersion).toBe('research-gemini-free-v1');
-    expect(parsedOff.primary.termsVersion).toBe('research-free-20261122-v1');
+    expect(parsedOff.primary.profileVersion).toBe('research-general-v2');
+    expect(parsedOff.primary.termsVersion).toBe('research-general-consent-v2');
     expect(parsedOff.approvedPublishers.length).toBeGreaterThanOrEqual(6);
 
     const onEnv: NodeJS.ProcessEnv = {
@@ -979,7 +979,7 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
       const parsedOn = researchCapabilityViewV1Schema.parse(onView);
       expect(parsedOn.primary.available).toBe(true); // Multi-project [0] disabled, [1] enabled
       expect(parsedOn.backup.available).toBe(true);
-      expect(parsedOn.backup.profileVersion).toMatch(/^groq-free-v1@[a-f0-9]{32}$/u);
+      expect(parsedOn.backup.profileVersion).toMatch(/^groq-v1@[a-f0-9]{32}$/u);
       expect(parsedOn.backup.termsVersion).toBe('groq-zdr-general-v1');
       expect(parsedOn.backup.disclosure).toBeTruthy();
       const serialized = JSON.stringify(parsedOn);
@@ -1725,10 +1725,8 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
     };
     const prevV2 = process.env.NEXEDU_RESEARCH_V2_ENABLED;
     const prevGraph = process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
-    const prevActors = process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
     process.env.NEXEDU_RESEARCH_V2_ENABLED = 'true';
     process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
-    process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = 'user-v2-epoch';
     try {
       const svc = new ResearchTaskService(prismaMock as never);
       await svc.startResearch(
@@ -1755,8 +1753,6 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
       else process.env.NEXEDU_RESEARCH_V2_ENABLED = prevV2;
       if (prevGraph === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
       else process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = prevGraph;
-      if (prevActors === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
-      else process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = prevActors;
     }
   });
 });

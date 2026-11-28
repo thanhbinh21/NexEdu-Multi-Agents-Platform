@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useReducedMotion } from 'motion/react';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { TechIcon } from '@/components/ui/tech-icon';
 
 const LEFT_ORBIT_SKILLS = [

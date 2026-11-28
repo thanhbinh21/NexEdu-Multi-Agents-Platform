@@ -430,6 +430,16 @@ describe('development startup process ownership', () => {
     expect(aiManifest.scripts['ai:background:pause']).toContain('--pause');
   });
 
+  it('starts a complete local AI runtime by default and preserves explicit topology and profile choices', () => {
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
+    const expression = source.match(/^const aiRoles = (.+);$/m)![1];
+    const resolveRoles = new Function('agentProfile', 'serviceEnv', 'aiRoleArgs', `return ${expression}`);
+    expect(resolveRoles(undefined, {}, [])).toEqual(['combined']);
+    expect(resolveRoles(undefined, {}, ['--ai-role=api'])).toEqual(['api']);
+    expect(resolveRoles(undefined, {}, ['--ai-role=api', '--ai-role=worker', '--ai-role=dispatcher'])).toEqual(['api', 'worker', 'dispatcher']);
+    expect(resolveRoles({}, { AI_PROCESS_ROLE: 'api' }, [])).toEqual(['api']);
+  });
+
   it('prepares an existing development installation without automatically seeding or resetting data', () => {
     for (const name of ['setup', 'setup:db', 'dev:services', 'dev:services:bootstrap']) {
       expect(packageManifest.scripts[name]).toBeDefined();

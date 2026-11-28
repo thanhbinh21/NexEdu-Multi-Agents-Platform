@@ -195,6 +195,11 @@ export function validateResearchResult(
 
   const result = parsed.data;
   const errors: string[] = [];
+  const prose = [result.summary, ...result.findings.map((finding) => finding.claim), ...result.limitations];
+  if (result.nextCheck) prose.push(result.nextCheck);
+  if (prose.some((text) => !/[\p{L}\p{N}]/u.test(text))) {
+    errors.push('Research report contains placeholder prose; write a concrete summary, finding, limitation or next check.');
+  }
   const evidenceById = new Map(evidence.map((ev) => [ev.evidenceId, ev]));
   const allowedQuestions = new Set(scope.allowedQuestionIds);
   const referencedEvidenceIds = new Set<string>();
@@ -451,6 +456,9 @@ export function validateResearchStepArtifactV2(
     }
   }
   for (const claim of artifact.claims) {
+    if (!/[\p{L}\p{N}]/u.test(claim.statement)) {
+      errors.push(`Claim ${claim.claimId} contains placeholder prose`);
+    }
     if (!allowedQuestionIds.has(claim.questionId)) {
       errors.push(`Unknown claim questionId ${claim.questionId} in claim ${claim.claimId}`);
     }

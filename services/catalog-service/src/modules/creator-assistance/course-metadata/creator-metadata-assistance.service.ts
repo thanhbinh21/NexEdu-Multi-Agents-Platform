@@ -349,7 +349,7 @@ export class CreatorMetadataAssistanceService {
           model: config.mode === 'gemini' ? providerProfile!.model! : CREATOR_METADATA_MOCK_MODEL,
           promptVersion: config.mode === 'gemini' ? METADATA_PROMPT_VERSION : CREATOR_METADATA_PROMPT_VERSION,
           schemaVersion: CREATOR_METADATA_SCHEMA_VERSION,
-          usage: asInputJson(config.mode === 'gemini' ? { providerCalls: 0, mocked: false, billingPolicy: 'FREE_TIER_ONLY', cost: null } : { providerCalls: 0, inputTokens: 0, outputTokens: 0, cost: 0, mocked: true }),
+          usage: asInputJson(config.mode === 'gemini' ? { providerCalls: 0, mocked: false, cost: null } : { providerCalls: 0, inputTokens: 0, outputTokens: 0, cost: 0, mocked: true }),
           status: config.mode === 'gemini' ? 'GENERATING' : 'PROPOSED',
         },
       });
@@ -367,6 +367,7 @@ export class CreatorMetadataAssistanceService {
       // Replays never dispatch again, even after a crash or an unknown provider outcome.
       try {
         const result = await generateMetadata({
+          actorId: actor.userId,
           requestId: row.id, courseId, revision: row.baseDraftRevision, profile: providerProfile!,
           brief: input.brief!, sourceText: input.context, targets, baseValues: storedBaseValues(row.baseValues, targets), traceId: actor.traceId,
         });
@@ -375,7 +376,7 @@ export class CreatorMetadataAssistanceService {
         if (readMetadataAssistanceConfig().mode !== 'gemini') throw new ServiceUnavailableException('Metadata provider mode changed.');
         await this.prisma.courseMetadataProposal.updateMany({ where: { id: row.id, status: 'GENERATING' }, data: { patch: asInputJson(result.patch), usage: asInputJson(result.usage), model: result.model, status: 'PROPOSED' } });
       } catch (error) {
-        await this.prisma.courseMetadataProposal.updateMany({ where: { id: row.id, status: 'GENERATING' }, data: { status: 'FAILED', usage: asInputJson({ providerCalls: null, cost: null, mocked: false, billingPolicy: 'FREE_TIER_ONLY', errorCode: 'GENERATION_FAILED' }) } });
+        await this.prisma.courseMetadataProposal.updateMany({ where: { id: row.id, status: 'GENERATING' }, data: { status: 'FAILED', usage: asInputJson({ providerCalls: null, cost: null, mocked: false, errorCode: 'GENERATION_FAILED' }) } });
       }
     }
     const current = await this.read(courseId, row.id, actor);

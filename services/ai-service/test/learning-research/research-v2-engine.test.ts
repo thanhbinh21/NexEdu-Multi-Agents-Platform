@@ -20,6 +20,7 @@ import {
   type ResearchLease,
 } from '../../src/learning-research/research-task.service.js';
 import { parkResearchRunForCapacity } from '../../src/learning-research/research-recovery.js';
+import { PUBLISHER_INDEX_POLICY_VERSION } from '../../src/learning-research/publisher-manifest.js';
 import { validateResearchResult, validateResearchStepArtifactV2 } from '../../src/learning-research/research-validator.js';
 import { formatReplySummary } from '../../src/learning-research/research-handoff.service.js';
 import { ResearchPdfRendererService } from '../../src/learning-research/report/research-pdf-renderer.service.js';
@@ -153,7 +154,7 @@ function makeArtifactV2(
   basisHash: string,
   questionIds: string[],
   evidence: ResearchEvidenceV1[],
-  provider: 'gemini' | 'groq' | 'vibi',
+  provider: 'gemini' | 'groq' | 'deepseek' | 'vibi',
 ): ResearchStepArtifactV2 {
   return {
     stepId,
@@ -188,7 +189,7 @@ function createV2EngineHarness(params: {
     request: Record<string, any>,
     attemptCount: number,
   ) => Promise<ResearchV2StepSubmissionResult>;
-  routes?: Array<{ provider: 'gemini' | 'groq' | 'vibi'; capacityState: 'AVAILABLE' | 'WAIT_CAPACITY' | 'UNAVAILABLE' }>;
+  routes?: Array<{ provider: 'gemini' | 'groq' | 'deepseek' | 'vibi'; capacityState: 'AVAILABLE' | 'WAIT_CAPACITY' | 'UNAVAILABLE' }>;
 }) {
   let nowMs = params.nowMs ?? Date.now();
   const taskId = randomUUID();
@@ -416,6 +417,70 @@ function createV2EngineHarness(params: {
 }
 
 describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
+  it('rejects placeholder prose in cited research output', () => {
+    const evidence = makeEvidence(2);
+    const result = makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1', 'q2']);
+    expect(validateResearchResult(result, evidence, { allowedQuestionIds: ['q1', 'q2'], strictV2: true }).valid).toBe(true);
+    const placeholderReport = {
+      ...result,
+      status: 'PARTIAL',
+      findings: [{ ...result.findings[0], claim: '...' }, ...result.findings.slice(1)],
+      limitations: ['…'],
+    };
+    expect(validateResearchResult(placeholderReport, evidence, {
+      allowedQuestionIds: ['q1', 'q2'], strictV2: true,
+    })).toMatchObject({ valid: false, errors: expect.arrayContaining([expect.stringMatching(/placeholder/iu)]) });
+    const artifact = makeArtifactV2('analyze-1', 'a'.repeat(64), ['q1', 'q2'], evidence, 'deepseek');
+    artifact.claims[0]!.statement = '...';
+    expect(validateResearchStepArtifactV2(artifact, new Set(evidence.map((source) => source.evidenceId)),
+      new Set(['q1', 'q2']))).toMatchObject({ valid: false, errors: expect.arrayContaining([expect.stringMatching(/placeholder/iu)]) });
+  });
+
+  it('keeps a source reading window after index discovery times out', async () => {
+    const mode = 'TECH_DECISION';
+    const plan = makePlanV2(mode, 2);
+    const evidence = makeEvidence(2);
+    const h = createV2EngineHarness({
+      mode,
+      evidenceCount: 2,
+      stepHandler: async (req) => ({
+        kind: 'SETTLED',
+        provider: 'gemini',
+        model: 'gemini-2.5-flash',
+        view: { requestId: req.requestId, purpose: 'research-text', status: 'SETTLED',
+          result: req.inputSchema === 'research.plan.v2' ? plan : makeValidResultV1(mode, evidence, ['q1', 'q2']) } as any,
+      }),
+    });
+    const discoveryBudget = new AbortController();
+    const timeout = AbortSignal.timeout;
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
+      ms === 6_000 ? discoveryBudget.signal : timeout(ms));
+    try {
+      const candidates = await h.deps.searchIndex!({ ...plan, version: 1 },
+        { policyVersion: PUBLISHER_INDEX_POLICY_VERSION, maxIndexGets: 1 }, new AbortController().signal);
+      let discoveryAborted: boolean | undefined;
+      let readingAborted: boolean | undefined;
+      h.deps.searchIndex = vi.fn(async (_plan, _policy, signal) => {
+        discoveryBudget.abort();
+        discoveryAborted = signal.aborted;
+        return candidates;
+      });
+      const collectExternal = h.deps.collectExternal!;
+      h.deps.collectExternal = vi.fn(async (sources, policy, signal) => {
+        readingAborted = signal.aborted;
+        return collectExternal(sources, policy, signal);
+      });
+
+      expect(await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).toBe('COMPLETED');
+      expect(discoveryAborted).toBe(true);
+      expect(readingAborted).toBe(false);
+      expect(h.taskRow.status).toBe('COMPLETED');
+      expect(h.taskRow.result?.sources).toHaveLength(2);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
   it('H1/H2: completes TECH_DECISION and APP_BLUEPRINT fast-path on Gemini with COMPLETED & COMPLETE', async () => {
     for (const mode of ['TECH_DECISION', 'APP_BLUEPRINT'] as const) {
       const plan = makePlanV2(mode, 2);
@@ -871,7 +936,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     void seenPins;
   });
 
-  it('Vibi gap-driven discovery: detects uncovered subQuestion after ANALYZE, runs DECIDE READ_ACTION with excludeUrls, analyzes new evidence, and commits COMPLETE', async () => {
+  it.each(['vibi', 'deepseek'] as const)('%s gap-driven discovery: detects uncovered subQuestion after ANALYZE, runs DECIDE READ_ACTION with excludeUrls, analyzes new evidence, and commits COMPLETE', async (provider) => {
     const mode: ResearchModeV1 = 'TECH_DECISION';
     const plan = makePlanV2(mode, 2); // q1 and q2
     const allEvidence = makeEvidence(2);
@@ -885,13 +950,13 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     const h = createV2EngineHarness({
       mode,
       evidenceCount: 2,
-      routes: [{ provider: 'vibi', capacityState: 'AVAILABLE' }],
+      routes: [{ provider, capacityState: 'AVAILABLE' }],
       stepHandler: async (req) => {
         seenSchemas.push(req.inputSchema);
         if (req.inputSchema === 'research.plan.v2') {
           return {
             kind: 'SETTLED',
-            provider: 'vibi',
+            provider,
             model: 'deepseek-v4-flash',
             view: {
               requestId: req.requestId,
@@ -930,13 +995,13 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
             coverage: coveringQ2 ? { q2: 'COVERED' } : { q1: 'COVERED', q2: 'INSUFFICIENT' },
             limitations: [],
             validatedAt: '2026-11-26T00:00:00.000Z',
-            provider: 'vibi',
+            provider,
             model: 'deepseek-v4-flash',
             effort: 'LOW',
           };
           return {
             kind: 'SETTLED',
-            provider: 'vibi',
+            provider,
             model: 'deepseek-v4-flash',
             view: {
               requestId: req.requestId,
@@ -952,7 +1017,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
           expect(obs.missingQuestionIds).toEqual(['q2']);
           return {
             kind: 'SETTLED',
-            provider: 'vibi',
+            provider,
             model: 'deepseek-v4-flash',
             view: {
               requestId: req.requestId,
@@ -981,7 +1046,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
         expect(artifacts.map((a) => a.stepId)).toEqual(['analyze-1', 'analyze-r1-1']);
         return {
           kind: 'SETTLED',
-          provider: 'vibi',
+          provider,
           model: 'deepseek-v4-flash',
           view: {
             requestId: req.requestId,
@@ -1039,6 +1104,8 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
       'research.analyze.v2',
       'research.synthesize.v2',
     ]);
+    const analyzeCalls = (h.capabilityService.submitResearchV2Step as ReturnType<typeof vi.fn>).mock.calls.filter(args => args[1].inputSchema === 'research.analyze.v2');
+    expect(analyzeCalls[0][1].options.maxOutputTokens).toBe(RESEARCH_GRAPH_V2_BOUNDS.analyzeOutputTokens);
     expect(seenSearchExcludes[0]).toEqual([]);
     expect(seenSearchExcludes[1]).toContain(ev1.normalizedUrl!);
   });

@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
+import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
 import {
   readTraceId,
   InternalGuard,
@@ -101,7 +102,7 @@ function mapError(error: unknown, traceId: string): never {
 }
 
 @Controller('internal/learning-operator')
-@UseGuards(ServiceTokenGuard, InternalGuard)
+@UseGuards(ServiceTokenGuard, InternalGuard, AiUseGuard)
 @InternalScopes('ai:operator:use')
 export class OperatorController {
   constructor(
@@ -168,6 +169,7 @@ export class OperatorController {
   @ServicePurpose('ai:operator:use')
   async capabilities(@Req() req: OperatorRequest) {
     const actor = actorFrom(req);
+    await this.tasks.refreshRuntimePolicy(actor);
     const policy = this.tasks.policy as typeof this.tasks.policy & {
       profileVersion: string;
       manifestVersion: string;

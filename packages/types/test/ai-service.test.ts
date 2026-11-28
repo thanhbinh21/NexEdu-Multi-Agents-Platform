@@ -16,6 +16,13 @@ const request = {
 };
 
 describe('AI service contracts', () => {
+  it('distinguishes Career generation while preserving omitted legacy ANALYSIS and rejecting cross-capability operation injection', () => {
+    const career = { ...request, purpose: 'career-intelligence', resource: { kind: 'CAREER_PROFILE', id: 'actor' } };
+    expect(aiCapabilityRequestSchema.safeParse(career).success).toBe(true);
+    expect(aiCapabilityRequestSchema.safeParse({ ...career, operation: 'ROADMAP_GENERATION' }).success).toBe(true);
+    expect(aiCapabilityRequestSchema.safeParse({ ...request, purpose: 'companion-text', operation: 'ROADMAP_GENERATION' }).success).toBe(false);
+    expect(aiCapabilityRequestSchema.safeParse({ ...career, operation: 'BYPASS_ACCESS' }).success).toBe(false);
+  });
   it('persists a safe backup inference status without exposing provider diagnostics', () => {
     const projection = { version: 1, runId: request.resource.id, phase: 'CHAT', state: 'RUNNING',
       availability: 'AVAILABLE', dispatchCertainty: 'UNKNOWN', resultStatus: 'NONE' };

@@ -51,7 +51,6 @@ Each row is an individual variable. Source includes maintenance/evaluation scrip
 | `AI_PROCESS_ROLE` | INFRASTRUCTURE | `services/ai-service/src/process-role.ts` |
 | `AI_PROVIDER_DISPATCH_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/ai-service/src/agent-core/policies/ai-policy.ts`, `services/ai-service/src/main.ts` |
 | `AI_TRANSCRIPTION_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/ai-service/src/transcription/ai-transcription.service.ts` |
-| `AI_TRANSCRIPTION_FREE_TIER_CONFIRMED` | OPERATIONAL_SECURITY_GATE | `services/ai-service/src/scripts/evaluate-transcription.ts`, `services/ai-service/src/transcription/ai-transcription.service.ts` |
 | `AI_TRANSCRIPTION_GEMINI_API_KEY` | SECRET | `services/ai-service/src/scripts/evaluate-transcription.ts`, `services/ai-service/src/transcription/ai-transcription.service.ts` |
 | `AI_TRANSCRIPTION_GROQ_API_KEY` | SECRET | `services/ai-service/src/scripts/evaluate-transcription.ts` |
 | `AI_TRANSCRIPTION_MODE` | OPERATIONAL_SECURITY_GATE | `services/ai-service/src/transcription/ai-transcription.service.ts` |
@@ -59,7 +58,6 @@ Each row is an individual variable. Source includes maintenance/evaluation scrip
 | `AI_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/ai-service/src/transcription/ai-transcription.service.ts` |
 | `AUTH_SERVICE_URL` | INFRASTRUCTURE | `services/ai-service/src/integrations/auth/admin-actor.client.ts`, `services/ai-service/src/integrations/auth/agent-account.client.ts` |
 | `CACHE_REDIS_URL` | SECRET | `services/ai-service/src/agent-core/policies/ai-policy.ts`, `services/ai-service/src/capabilities/ai-capability.service.ts` |
-| `CAREER_AI_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/ai-service/src/agent-core/policies/ai-policy.ts` |
 | `COMPANION_APPROVED_SOURCE_USE_BASES` | OPERATIONAL_SECURITY_GATE | `services/ai-service/src/agent-core/policies/ai-policy.ts`, `services/ai-service/src/learning-companion/companion-grounding.ts` |
 | `COURSE_SERVICE_URL` | INFRASTRUCTURE | `services/ai-service/src/integrations/course/course-public.client.ts` |
 | `DATABASE_URL_AI` | SECRET | `services/ai-service/src/infrastructure/prisma/prisma.service.ts` |
@@ -194,7 +192,6 @@ Each row is an individual variable. Source includes maintenance/evaluation scrip
 | `AI_SERVICE_URL` | INFRASTRUCTURE | `services/learning-service/src/modules/agent-owner/clients/ai-service-client.ts` |
 | `AUTH_SERVICE_URL` | INFRASTRUCTURE | `services/learning-service/src/common/auth/active-account.guard.ts`, `services/learning-service/src/infrastructure/clients/auth-client.ts` |
 | `CACHE_REDIS_URL` | SECRET | `services/learning-service/src/modules/agent-owner/companion/companion.module.ts` |
-| `CAREER_AI_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/roadmap-knowledge/career-intelligence.service.ts` |
 | `CAREER_JD_URL_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/roadmap-knowledge/career-intelligence.service.ts` |
 | `COMPANION_APPROVED_SOURCE_USE_BASES` | OPERATIONAL_SECURITY_GATE | `services/learning-service/src/modules/agent-owner/policies/ai-policy.ts`, `services/learning-service/src/modules/agent-owner/companion/companion-grounding.ts` |
 | `CORS_ORIGIN` | INFRASTRUCTURE | `services/learning-service/src/main.ts` |

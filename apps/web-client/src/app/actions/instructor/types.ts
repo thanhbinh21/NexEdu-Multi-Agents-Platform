@@ -208,6 +208,7 @@ export interface CourseCurriculumDto {
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
   slug?: string;
   description?: string | null;
+  thumbnail?: string | null;
   price?: number;
   level?: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
   instructorId?: string;

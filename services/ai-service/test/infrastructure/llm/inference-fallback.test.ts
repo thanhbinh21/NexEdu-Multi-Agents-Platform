@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { classifyInferenceFallback, deriveFallbackCapabilityRequestId, inferenceFallbackV1Schema } from '../../../src/infrastructure/llm/inference-fallback.js';
 
 const evidence = {
-  failure: { provider: 'gemini', origin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', httpStatus: 503 },
+  failure: { provider: 'gemini', origin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', httpStatus: 503, dispatchCertainty: 'NOT_SENT' as const },
   switchConsumed: false, restartSafe: true, routeAuthorized: true, budgetReady: true, sourceHasResult: false,
 };
 
@@ -29,18 +29,24 @@ describe('one-way independent inference policy', () => {
     ]) expect(classifyInferenceFallback({ ...evidence, failure })).toBe('BLOCKED');
   });
 
-  it('allows only project-scoped Gemini auth/quota NOT_SENT and uncertain count failures', () => {
+  it('allows authorized providers only before dispatch and never replays SENT or UNKNOWN including COUNT', () => {
     expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'PROVIDER', category: 'AUTH_FAILED',
       httpStatus: 403, phase: 'GENERATE', dispatchCertainty: 'NOT_SENT' } })).toBe('ELIGIBLE');
     expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'PROVIDER', category: 'RATE_LIMIT_EXCEEDED',
       httpStatus: 429, phase: 'GENERATE', dispatchCertainty: 'NOT_SENT' } })).toBe('ELIGIBLE');
     expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR',
-      httpStatus: 503, phase: 'COUNT_TOKENS', dispatchCertainty: 'UNKNOWN' } })).toBe('ELIGIBLE');
+      httpStatus: 503, phase: 'COUNT_TOKENS', dispatchCertainty: 'UNKNOWN' } })).toBe('BLOCKED');
     expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'LOCAL_RUNTIME', category: 'LOCAL_DEADLINE_EXCEEDED',
-      phase: 'GENERATE', dispatchCertainty: 'UNKNOWN' } })).toBe('ELIGIBLE');
+      phase: 'GENERATE', dispatchCertainty: 'UNKNOWN' } })).toBe('BLOCKED');
+    for (const provider of ['groq', 'deepseek']) {
+      expect(classifyInferenceFallback({ ...evidence, failure: { ...evidence.failure, provider } })).toBe('ELIGIBLE');
+      for (const dispatchCertainty of ['SENT', 'UNKNOWN', undefined] as const) {
+        expect(classifyInferenceFallback({ ...evidence, failure: { ...evidence.failure, provider, dispatchCertainty } })).toBe('BLOCKED');
+      }
+    }
     for (const failure of [
       { provider: 'gemini', origin: 'PROVIDER', category: 'AUTH_FAILED', httpStatus: 403, phase: 'GENERATE', dispatchCertainty: 'SENT' },
-      { provider: 'groq', origin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', httpStatus: 503, phase: 'GENERATE', dispatchCertainty: 'NOT_SENT' },
+      { provider: 'deepseek', origin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', httpStatus: 503, phase: 'GENERATE', dispatchCertainty: 'SENT' },
     ]) expect(classifyInferenceFallback({ ...evidence, failure })).toBe('BLOCKED');
   });
 
@@ -64,6 +70,7 @@ describe('one-way independent inference policy', () => {
       state: 'RUNNING', sourceRequestIds: [sourceRequestId], backupRequestIds: [backupRootRequestId] };
     expect(inferenceFallbackV1Schema.safeParse(claim).success).toBe(true);
     expect(inferenceFallbackV1Schema.safeParse({ ...claim, activeProvider: 'groq' }).success).toBe(true);
+    expect(inferenceFallbackV1Schema.safeParse({ ...claim, activeProvider: 'deepseek' }).success).toBe(true);
     expect(inferenceFallbackV1Schema.safeParse({ ...claim, backupRootRequestId: sourceRequestId }).success).toBe(false);
     expect(inferenceFallbackV1Schema.safeParse({ ...claim, backupRequestIds: [sourceRequestId] }).success).toBe(false);
     expect(inferenceFallbackV1Schema.safeParse({ ...claim, prompt: 'must not be retained here' }).success).toBe(false);

@@ -264,7 +264,8 @@ export function useCompanionSession(params: {
     const controller = new AbortController();
     requests.current.add(controller);
     try {
-      const result = await personalApi<T>(path.startsWith('/api/') ? path : companionApiBase + path, { ...init, signal: controller.signal }, actorId);
+      const signal = init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal;
+      const result = await personalApi<T>(path.startsWith('/api/') ? path : companionApiBase + path, { ...init, signal }, actorId);
       if (alive.current && isOperatorAuthContextChanged(result)) {
         alive.current = false;
         for (const req of requests.current) req.abort();
@@ -497,28 +498,38 @@ export function useCompanionSession(params: {
   }, [actorId, api]);
 
   useEffect(() => {
-    if (!actorId) return;
+    if (!actorId) {
+      setLoading(false);
+      return;
+    }
     let current = true;
-    const fetchCaps = () => {
-      void api<unknown>('/capabilities').then(result => {
+    let loadingCapabilities = false;
+    const capabilityError = 'Không tải được trạng thái trợ lý. Vui lòng thử lại.';
+    const fetchCaps = async () => {
+      if (loadingCapabilities) return;
+      loadingCapabilities = true;
+      try {
+        const result = await api<unknown>('/capabilities', { signal: AbortSignal.timeout(15_000) });
         if (!current || !alive.current) return;
         const parsed = companionCapabilitiesSchema.safeParse(result.data);
         if (result.success && parsed.success) {
           setCapabilities(parsed.data);
-          setError('');
+          setError(previous => previous === capabilityError ? '' : previous);
+        } else {
+          setCapabilities(null);
+          setError(capabilityError);
         }
-      });
-    };
-    void api<unknown>('/capabilities').then(result => {
-      if (!current || !alive.current) return;
-      const parsed = companionCapabilitiesSchema.safeParse(result.data);
-      if (result.success && parsed.success) {
-        setCapabilities(parsed.data);
-        setError('');
-        if (parsed.data.features.history) void loadHistory();
-      } else {
-        setError('Không tải được trạng thái AI. Bạn có thể thử lại hoặc mở nguồn học NexEdu.');
+      } catch {
+        if (current && alive.current) setError(capabilityError);
+      } finally {
+        loadingCapabilities = false;
+        if (current) setLoading(false);
       }
+    };
+    setLoading(true);
+    void fetchCaps();
+    void loadHistory();
+    if (alive.current) {
       let stored: ReturnType<typeof readCompanionSessionHint> = null;
       try { stored = readCompanionSessionHint(sessionStorage.getItem(storageKey)); } catch { /* Optional hint. */ }
       if (suppressDraftRestoreRef.current && !initialConversationId) {
@@ -540,8 +551,7 @@ export function useCompanionSession(params: {
         setDraft(stored.pendingImageTurn.text);
         setPendingImageReplay(true);
       }
-      setLoading(false);
-    });
+    }
     const onVisibility = () => {
       if (document.visibilityState === 'visible') fetchCaps();
     };

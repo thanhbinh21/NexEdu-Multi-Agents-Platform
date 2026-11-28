@@ -92,7 +92,7 @@ export default function CreatorOrdersPage() {
     <div className="space-y-6">
       <PageHeader
         title="Đơn hàng Creator"
-        description="Các đơn hàng liên quan đến Content và lộ trình Creator của bạn. Thông tin người mua và thanh toán riêng tư không hiển thị tại đây."
+        description="Theo dõi đơn hàng khóa học và các giao dịch trước đây."
         variant="workspace"
       />
 
@@ -102,7 +102,7 @@ export default function CreatorOrdersPage() {
           <div className="grid gap-2 sm:grid-cols-[minmax(12rem,1fr)_170px_170px] md:w-[680px]">
             <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><label className="sr-only" htmlFor="creator-sales-search">Tìm theo tên sản phẩm</label><Input id="creator-sales-search" value={searchDraft} onChange={(event) => { setSearchDraft(event.target.value); setPage(1); }} maxLength={120} placeholder="Tìm tên sản phẩm" className="pl-9" /></div>
             <Select aria-label="Lọc trạng thái đơn hàng" value={status} onChange={(event) => { const value = event.target.value; if (value === '' || Object.hasOwn(statusLabels, value)) setStatus(value as CreatorSaleDto['status'] | ''); setPage(1); }} options={[{ value: '', label: 'Mọi trạng thái' }, { value: 'PENDING', label: 'Chờ thanh toán' }, { value: 'COMPLETED', label: 'Đã thanh toán' }, { value: 'FAILED', label: 'Thất bại' }, { value: 'EXPIRED', label: 'Đã hết hạn' }, { value: 'REFUNDED', label: 'Đã hoàn tiền' }]} />
-            <Select aria-label="Lọc loại sản phẩm" value={productType} onChange={(event) => { setProductType(event.target.value); setPage(1); }} options={[{ value: '', label: 'Mọi loại sản phẩm' }, { value: 'COURSE', label: 'Content' }, { value: 'CREATOR_PATH', label: 'Lộ trình Creator' }]} />
+            <Select aria-label="Lọc loại sản phẩm" value={productType} onChange={(event) => { setProductType(event.target.value); setPage(1); }} options={[{ value: '', label: 'Mọi loại sản phẩm' }, { value: 'COURSE', label: 'Khóa học và nội dung cũ' }, { value: 'CREATOR_PATH', label: 'Lộ trình cũ' }]} />
           </div>
         </CardHeader>
         <CardContent className="pt-5">
@@ -113,7 +113,7 @@ export default function CreatorOrdersPage() {
                   <TableHeader><TableRow><TableHead>Sản phẩm</TableHead><TableHead>Loại</TableHead><TableHead>Số tiền</TableHead><TableHead>Trạng thái</TableHead><TableHead>Ngày tạo</TableHead><TableHead>Thanh toán</TableHead></TableRow></TableHeader>
                   <TableBody>{visibleData.items.map((order) => <TableRow key={order.id}>
                     <TableCell className="min-w-48"><span className="font-semibold">{order.productTitle}</span><span className="mt-1 block text-xs text-muted-foreground">Mã đơn {order.id.slice(0, 8).toUpperCase()}</span></TableCell>
-                    <TableCell>{order.productType === 'COURSE' ? 'Content' : 'Lộ trình Creator'}</TableCell>
+                    <TableCell>{order.productType === 'COURSE' ? 'Khóa học hoặc nội dung cũ' : 'Lộ trình cũ'}</TableCell>
                     <TableCell className="whitespace-nowrap tabular-nums">{formatVnd(order.amount)}</TableCell>
                     <TableCell>{statusLabels[order.status] ?? 'Đang xử lý'}</TableCell>
                     <TableCell className="whitespace-nowrap">{formatDateVi(order.createdAt)}</TableCell>

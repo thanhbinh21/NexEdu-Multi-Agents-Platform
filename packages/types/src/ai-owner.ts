@@ -287,11 +287,6 @@ export type OwnerResolveContextRequest = z.infer<typeof ownerResolveContextReque
 export const ownerResolveContextResultSchema = z.object({ contexts: z.array(resolvedCompanionContextSchema).max(3) }).strict();
 export type OwnerResolveContextResult = z.infer<typeof ownerResolveContextResultSchema>;
 
-export const agentAccountEligibilitySchema = z.object({
-  id: authUserIdSchema, status: z.enum(['ACTIVE', 'BANNED', 'SUSPENDED']), role: z.enum(['LEARNER', 'CREATOR', 'ADMIN']), emailVerifiedAt: isoDateTime.nullable(),
-}).strict();
-export type AgentAccountEligibility = z.infer<typeof agentAccountEligibilitySchema>;
-
 export const agentPublicRoadmapSnapshotSchema = z.object({
   dataset: z.unknown().refine((value) => validateRoadmapDataset(value).length === 0), fingerprint: hash,
 }).strict();

@@ -233,6 +233,7 @@ export class AgentOwnerController {
   @ServiceScopes('agent-owner:clone-cancel' as InternalScope) @ServicePurpose('agent-owner:clone-cancel') @InternalScopes('agent-owner:clone-cancel')
   cancelRoadmapProposal(@Param('turnId') turnId: string, @Req() req: AgentOwnerRequest, @Res() res: Response, @Body() raw: unknown) {
     const input = z.object({ actorId: z.string().min(1).max(120), requestId: z.string().uuid() }).strict().parse(this.boundedBody(raw));
-    return this.run(req, res, 200, () => this.owners.cancelCloneProposalForTurn(input.actorId, turnId, input.requestId));
+    const actor: TaskActor = { userId: input.actorId, userRole: 'learner', traceId: readHeaderValue(req.headers['x-trace-id']) };
+    return this.run(req, res, 200, () => this.owners.cancelCloneProposalForTurn(actor, turnId, input.requestId));
   }
 }

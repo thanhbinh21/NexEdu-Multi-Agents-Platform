@@ -67,6 +67,33 @@ function liveCompanionRuntime() {
 }
 
 describe('AI background job worker', () => {
+  it('restores readiness when Kafka rejoins after a transient crash', async () => {
+    vi.stubEnv('KAFKA_BROKER', '127.0.0.1:9092');
+    const listeners = new Map<string, () => void>();
+    const consumer = {
+      events: { CRASH: 'crash', GROUP_JOIN: 'group_join', STOP: 'stop', DISCONNECT: 'disconnect' },
+      on: (event: string, listener: () => void) => listeners.set(event, listener),
+      subscribe: vi.fn(async () => undefined),
+      run: vi.fn(async () => undefined),
+      stop: vi.fn(async () => undefined),
+      disconnect: vi.fn(async () => undefined),
+    };
+    const { worker } = workerFixture(undefined, 'worker', async () => consumer);
+    try {
+      await worker.onModuleInit();
+      expect(worker.isReady()).toBe(true);
+      listeners.get('crash')?.();
+      expect(worker.isReady()).toBe(false);
+      listeners.get('group_join')?.();
+      expect(worker.isReady()).toBe(true);
+    } finally {
+      await worker.onModuleDestroy();
+      vi.unstubAllEnvs();
+    }
+    listeners.get('group_join')?.();
+    expect(worker.isReady()).toBe(false);
+  });
+
   it.each(['valid', 'wrong-operation', 'unsettled', 'restart'])('allows one same-process confirmed Apply only: %s', async scenario => {
     const runtime: any = liveRuntime(); Object.assign(runtime.manifest, { scope: 'OPERATOR_ONLY', ownerApply: true, operatorDialogue: { replies: [] } });
     const fixture = workerFixture(undefined, 'api', undefined, runtime);

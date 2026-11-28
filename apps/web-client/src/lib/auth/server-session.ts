@@ -34,6 +34,19 @@ export function sessionCookieMaxAge(session: AuthSessionMetadata, now = Date.now
   return Math.max(1, Math.ceil((deadline - now) / 1000));
 }
 
+export function effectiveAccessTokenExpiresAt(
+  jwtExpSeconds: number | undefined,
+  session?: AuthSessionMetadata | null,
+  now = Date.now(),
+): number | undefined {
+  const jwtExpMs = typeof jwtExpSeconds === 'number' && Number.isFinite(jwtExpSeconds) ? jwtExpSeconds * 1000 : undefined;
+  const maxCookieWindowMs = session?.persistence === 'session'
+    ? undefined
+    : now + Math.min(15 * 60, session ? (sessionCookieMaxAge(session, now) ?? 15 * 60) : 15 * 60) * 1000;
+  if (jwtExpMs !== undefined && maxCookieWindowMs !== undefined) return Math.min(jwtExpMs, maxCookieWindowMs);
+  return jwtExpMs ?? maxCookieWindowMs;
+}
+
 export function buildAuthSessionCookieEntries(tokens: AuthSessionTokens, now = Date.now()): SessionCookieEntry[] {
   const sessionExpiresAt = Date.parse(tokens.session?.expiresAt || '');
   if (!['session', 'persistent'].includes(tokens.session?.persistence)

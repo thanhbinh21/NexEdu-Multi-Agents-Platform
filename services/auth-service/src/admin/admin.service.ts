@@ -135,8 +135,6 @@ const configValidators: Record<string, (value: unknown) => string | null> = {
   order_pending_minutes: (value) => validateNumber(value, 1, 1440),
   email_notifications_enabled: validateBoolean,
   admin_alert_email: validateOptionalEmail,
-  ai_features_enabled: validateBoolean,
-  ai_monthly_quota_per_user: (value) => validateNumber(value, 0, 10_000),
   max_login_attempts: (value) => validateNumber(value, 1, 20),
   session_max_age_days: (value) => validateNumber(value, 1, 30),
   admin_ip_allowlist: (value) => (typeof value === 'string' ? null : 'admin_ip_allowlist must be text'),
@@ -931,6 +929,11 @@ export class AdminService {
     const parsed = updateConfigSchema.safeParse(body);
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Invalid payload', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    if (parsed.data.key === 'ai_features_enabled' || parsed.data.key === 'ai_monthly_quota_per_user') {
+      throw new HttpException({ success: false, code: 409,
+        message: 'Thiết lập này không còn được sử dụng. Hãy quản lý tính năng AI tại trang AI Agent.',
+        data: { reason: 'AI_SETTING_RETIRED' }, trace_id: traceId } as ApiResponse<{ reason: string }>, HttpStatus.CONFLICT);
     }
     if (parsed.data.key === 'platform_fee_pct' || parsed.data.key === 'instructor_revenue_pct') {
       throw new HttpException({

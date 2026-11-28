@@ -120,7 +120,7 @@ const withoutAi = cliArgs.has('--without-ai');
 const withObservability = cliArgs.has('--with-observability');
 const useBuilt = cliArgs.has('--built');
 const aiRoleArgs = process.argv.filter((arg) => arg.startsWith('--ai-role='));
-const aiRoles = agentProfile ? [serviceEnv.AI_PROCESS_ROLE] : (aiRoleArgs.length ? aiRoleArgs.map((arg) => arg.slice('--ai-role='.length)) : ['api']);
+const aiRoles = agentProfile ? [serviceEnv.AI_PROCESS_ROLE] : (aiRoleArgs.length ? aiRoleArgs.map((arg) => arg.slice('--ai-role='.length)) : ['combined']);
 const roleCounts = new Map();
 for (const role of aiRoles) roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
 if (aiRoles.length > 4 || aiRoles.some((role) => !['api', 'dispatcher', 'worker', 'combined'].includes(role))
@@ -247,6 +247,7 @@ for (const filter of selectedServices.slice(0, concurrency())) {
     delete childEnv.NEXEDU_GEMINI_PROJECTS_JSON;
     delete childEnv.GROQ_API_KEY;
     delete childEnv.VIBI_API_KEY;
+    delete childEnv.DEEPSEEK_API_KEY;
     childEnv.AI_PROVIDER_DISPATCH_ENABLED = 'false';
   }
   const serviceDirName = filter.replace(/^@lms\//, '');

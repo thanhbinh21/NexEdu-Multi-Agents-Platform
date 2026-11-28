@@ -1,5 +1,6 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { InternalGuard, InternalScopes, TraceId } from '@lms/nestjs-common';
+import { authUserIdSchema } from '@lms/types';
 import { InternalService } from './internal.service';
 import { AdminGrantsService } from '../admin/admin-grants.service';
 
@@ -33,6 +34,19 @@ export class InternalController {
     return this.adminGrants.consumeReauthProof(body, traceId);
   }
 
+  @Post('admin/ai-reauth/consume')
+  @InternalScopes('auth:ai-reauth:consume')
+  @HttpCode(200)
+  async consumeAiAdminReauth(
+    @Body() body: { actorId: string; operation: string; targetId: string; payloadHash: string; reauthToken: string },
+    @TraceId() traceId: string,
+  ) {
+    if (!body || body.operation !== 'ai.features.update' || body.targetId !== 'ai') {
+      throw new ForbiddenException({ success: false, code: 403, message: 'Thao tác xác thực lại không được cấp quyền.', data: null, trace_id: traceId });
+    }
+    return this.adminGrants.consumeReauthProof(body, traceId);
+  }
+
   @Get('system-configs')
   @InternalScopes('auth:config:read')
   async listSystemConfigs(@TraceId() traceId: string) {
@@ -61,6 +75,14 @@ export class InternalController {
   @InternalScopes('auth:user:read')
   async getUser(@Param('id') id: string, @TraceId() traceId: string) {
     return this.internalService.getUser(id, traceId);
+  }
+
+  @Get('accounts/:id/status')
+  @InternalScopes('auth:account-status:read')
+  async getAccountStatus(@Param('id') rawId: string, @TraceId() traceId: string) {
+    const parsedId = authUserIdSchema.safeParse(rawId);
+    if (!parsedId.success) throw new BadRequestException('ID tài khoản không hợp lệ');
+    return this.internalService.getAccountStatus(parsedId.data, traceId);
   }
 
   @Get('creators/:id/eligibility')

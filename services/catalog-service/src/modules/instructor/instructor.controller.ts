@@ -406,6 +406,7 @@ export class InstructorController {
               END AS average_rating
             FROM courses
             WHERE instructor_id IN (${Prisma.join(sourceInstructorIds)})
+              AND creator_resource_kind = 'COURSE'
               AND status = 'PUBLISHED' AND discovery_status = 'VISIBLE'
               AND serving_status = 'AVAILABLE' AND sale_status = 'OPEN'
               AND slug NOT LIKE 'p2-published-price-acceptance-%'

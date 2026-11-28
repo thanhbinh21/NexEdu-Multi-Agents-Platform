@@ -133,4 +133,19 @@ describe('schema-only release artifact', () => {
     expect(() => verifySchemaRelease(root)).toThrow(/not been packaged/);
     expect(fs.existsSync(path.join(root, 'artifacts'))).toBe(false);
   });
+
+  it('preserves the applied Auth access-grant migration name only when explicitly allowlisted', () => {
+    const root = createRepositoryFixture();
+    const key = 'auth-service/202611280001_ai_access_grants';
+    const migration = path.join(root, 'services', 'auth-service', 'prisma', 'migrations', key.split('/')[1]);
+    fs.mkdirSync(migration, { recursive: true });
+    fs.writeFileSync(path.join(migration, 'migration.sql'), 'CREATE TABLE ai_access_grants (id text);\n');
+    expect(() => createSchemaRelease(root)).toThrow(/not allowlisted/);
+    const options = { forwardMigrations: [key] };
+    const release = createSchemaRelease(root, options);
+    expect(verifySchemaRelease(root, options)).toEqual(release);
+    expect(release.manifest.files.some((file: { path: string }) => file.path === `${key.split('/')[0]}/prisma/migrations/${key.split('/')[1]}/migration.sql`)).toBe(true);
+    fs.renameSync(migration, migration.replace('ai_access_grants', 'other_change'));
+    expect(() => createSchemaRelease(root, { forwardMigrations: [key.replace('ai_access_grants', 'other_change')] })).toThrow(/not allowlisted/);
+  });
 });

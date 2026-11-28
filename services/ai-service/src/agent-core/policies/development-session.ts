@@ -85,7 +85,7 @@ export function parseDevelopmentSession(raw: string): DevelopmentSessionRuntime 
       maxOutputTokens: definition.caps.maxOutputTokens,
       maxUsdMicros: definition.caps.maxUsdMicros,
       maxDecisionInputTokens: 12_000,
-      maxDecisionOutputTokens: 3_000,
+      maxDecisionOutputTokens: definition.caps.maxOutputTokens,
       maxOperatorCalls: 6,
       maxOperatorTools: 8,
       maxCompanionGenerationsPerTurn: 3,
@@ -114,7 +114,7 @@ export function parseDevelopmentSession(raw: string): DevelopmentSessionRuntime 
       if (state !== 'ACTIVE') return false;
       if (lane === 'COMPANION' && !definition.allowCompanion) return false;
       if (lane === 'OPERATOR' && !definition.allowOperator) return false;
-      return definition.allowedActors.includes(actorId) && now >= startsAt && now < expiresAt && (budget?.hasRemainingBudget() ?? true);
+      return (Boolean(definition.operational) || definition.allowedActors.includes(actorId)) && now >= startsAt && now < expiresAt && (budget?.hasRemainingBudget() ?? true);
     },
     applyRecoverySnapshot(snapshot) {
       budget?.applyRecoverySnapshot(snapshot);

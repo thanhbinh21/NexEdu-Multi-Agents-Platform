@@ -24,7 +24,7 @@ describe('CareerIntelligenceController', () => {
 
     await controller.capabilities(req, res);
 
-    expect(res.body).toEqual({ success: true, code: 200, message: 'Career capabilities loaded', data: capabilities, trace_id: 'trace-1' });
+    expect(res.body).toEqual({ success: true, code: 200, message: 'Đã tải khả năng hỗ trợ Career AI.', data: capabilities, trace_id: 'trace-1' });
   });
 
   it('passes only the submitted URL and authenticated actor to the public JD importer', async () => {
@@ -50,8 +50,8 @@ describe('CareerIntelligenceController', () => {
     expect(res.body).toEqual({
       success: false,
       code: 503,
-      message: 'JD_URL_IMPORT_DISABLED_PASTE_TEXT',
-      data: null,
+      message: 'Chưa thể nhập JD từ liên kết. Bạn có thể dán nội dung JD để tiếp tục.',
+      data: { reason: 'JD_URL_IMPORT_DISABLED_PASTE_TEXT' },
       trace_id: 'trace-1',
     });
   });
@@ -77,20 +77,20 @@ describe('CareerIntelligenceController', () => {
 
     await controller.match(req, res);
 
-    expect(service.match).toHaveBeenCalledWith('student-1', input);
+    expect(service.match).toHaveBeenCalledWith('student-1', input, 'trace-1');
     expect(res.body.data).toEqual(result);
   });
 
-  it('denies Creator access before invoking career services', async () => {
-    const service: any = { capabilities: vi.fn() };
+  it.each(['CREATOR', 'LEARNER', 'ADMIN'])('serves Career AI for the authenticated %s', async role => {
+    const service: any = { capabilities: vi.fn(async () => ({ enabled: true })) };
     const controller = new CareerIntelligenceController(service);
-    const { req, res } = http('CREATOR');
+    const { req, res } = http(role);
 
     await controller.capabilities(req, res);
 
-    expect(res.statusCode).toBe(403);
-    expect(res.body).toEqual({ success: false, code: 403, message: 'CAREER_ROLE_FORBIDDEN', data: null, trace_id: 'trace-1' });
-    expect(service.capabilities).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ success: true, code: 200, data: { enabled: true }, trace_id: 'trace-1' });
+    expect(service.capabilities).toHaveBeenCalledWith('trace-1');
   });
 
   it('keeps typed career errors inside the API envelope', async () => {
@@ -101,6 +101,18 @@ describe('CareerIntelligenceController', () => {
     await controller.match(req, res);
 
     expect(res.statusCode).toBe(400);
-    expect(res.body).toEqual({ success: false, code: 400, message: 'INVALID_CAREER_MATCH', data: null, trace_id: 'trace-1' });
+    expect(res.body).toMatchObject({ success: false, code: 400, data: { reason: 'INVALID_CAREER_MATCH' }, trace_id: 'trace-1' });
+    expect(res.body.message).not.toContain('INVALID_CAREER_MATCH');
+  });
+
+  it('binds generation to the authenticated actor and exposes safe UNKNOWN recovery text', async () => {
+    const service = { generateRoadmap: vi.fn(async () => { throw new CareerIntelligenceError('CAREER_GENERATION_UNKNOWN', 409); }) };
+    const controller = new CareerIntelligenceController(service as never);
+    const { req, res } = http('ADMIN', { actorId: 'forged' });
+    await controller.generateRoadmap(req, res);
+    expect(service.generateRoadmap).toHaveBeenCalledWith('student-1', req.body, 'trace-1');
+    expect(res.statusCode).toBe(409);
+    expect(res.body.message).toContain('chưa được xác định');
+    expect(res.body.data).toEqual({ reason: 'CAREER_GENERATION_UNKNOWN' });
   });
 });

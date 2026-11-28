@@ -30,7 +30,7 @@ import {
 } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
-import { AI_POLICY, isResearchBackupEnabled } from '../agent-core/policies/ai-policy.js';
+import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
 import { classifyInferenceFallback } from '../infrastructure/llm/inference-fallback.js';
 import {
   normalizeResearchSynthesisProviderOutput,
@@ -81,7 +81,7 @@ export type ResearchRunnerDeps = {
   collectCatalog?: typeof collectCatalogResearchEvidence;
   graphService?: ResearchGraphService;
   allowResearchTextBackup?: boolean;
-  resolveProviderPin?: (step: { stepId: string; phase: ResearchStepPhaseV2 }) => 'gemini' | 'groq' | 'vibi' | undefined;
+  resolveProviderPin?: (step: { stepId: string; phase: ResearchStepPhaseV2 }) => 'gemini' | 'groq' | 'deepseek' | 'vibi' | undefined;
 };
 
 type PinnedPhaseIntent = {
@@ -464,6 +464,9 @@ export class ResearchRunnerService {
     const synthKey = `SYNTH:${lease.workflowEpoch}`;
     const existingSynthIntent = readPinnedPhaseIntent(journal, synthKey);
     const asOf = existingSynthIntent?.asOf ?? new Date().toISOString();
+    const synthEvidence = evidence.length > 8
+      ? selectRelevantEvidenceForQuestions(evidence, plan.subQuestions, 8)
+      : evidence;
     const synthInput = {
       goal: lease.input.goal,
       language: lease.input.language,
@@ -471,7 +474,7 @@ export class ResearchRunnerService {
       ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
       asOf,
       subQuestions: plan.subQuestions,
-      evidencePacket: evidence,
+      evidencePacket: synthEvidence,
     };
 
     const pinnedSynthIntent = await this.ensurePinnedIntent(
@@ -668,6 +671,7 @@ export class ResearchRunnerService {
         taskRef: lease.taskId.slice(0, 8),
         phase,
         workflowEpoch: lease.workflowEpoch,
+        errorCode: error instanceof AiCapabilityError ? error.code : undefined,
       }));
       if (!(error instanceof AiCapabilityError)) {
         const projection = await this.capabilityService.getUsageProjection?.('ai-service', intent.requestId).catch(() => undefined);
@@ -1293,14 +1297,15 @@ export class ResearchRunnerService {
 
       // Task-level Backup check: fail-closed HOLD by default unless authorized, consented, eligible, and single switch!
       // Study mode disables backup failover to preserve single-route comparability.
-      const backupPolicyAllowed = !studyBinding && (
-        deps.allowResearchTextBackup !== undefined
-          ? Boolean(deps.allowResearchTextBackup)
-          : isResearchBackupEnabled()
-      );
-      const consentAccepted = Boolean(lease.input.backupConsent?.accepted);
+      const backupProfile = await this.capabilityService.getBackupConsentProfile?.('research-text', ['ai:research:use']).catch(() => undefined);
+      const backupProvider = backupProfile?.provider === 'deepseek' ? 'deepseek'
+        : backupProfile?.provider === 'groq' ? 'groq' : undefined;
+      const backupPolicyAllowed = !studyBinding && deps.allowResearchTextBackup !== false;
+      const consentAccepted = lease.input.backupConsent?.accepted === true
+        && lease.input.backupConsent.profileVersion === backupProfile?.profileVersion
+        && lease.input.backupConsent.termsVersion === backupProfile?.termsVersion;
       const switchNotConsumed = currentJournal.activeInferenceEpoch === 1 && Object.keys(currentJournal.backupClaims).length === 0;
-      if (initialKind === 'PRIMARY' && backupPolicyAllowed && consentAccepted && switchNotConsumed) {
+      if (initialKind === 'PRIMARY' && backupProvider && backupPolicyAllowed && consentAccepted && switchNotConsumed) {
         const latestBudget = currentJournal.budget ?? initialBudget;
         const remainingCallsAfterPrimary = Math.max(0, latestBudget.remainingPhysicalCalls - primaryCallsUsed);
         const remainingInputAfterPrimary = Math.max(0, latestBudget.remainingInputTokens - primaryInputTokens);
@@ -1349,9 +1354,7 @@ export class ResearchRunnerService {
               }
             : undefined,
           switchConsumed: !switchNotConsumed,
-          restartSafe: Boolean(
-            projection && ['NOT_SENT', 'SENT', 'UNKNOWN'].includes(projection.dispatchCertainty),
-          ),
+          restartSafe: projection?.dispatchCertainty === 'NOT_SENT',
           routeAuthorized: backupPolicyAllowed && consentAccepted,
           budgetReady,
           sourceHasResult: false,
@@ -1377,7 +1380,7 @@ export class ResearchRunnerService {
                 toInferenceEpoch: backupEpoch,
                 sourceRequestId: firstAttempt.intent.requestId,
                 backupRootRequestId: backupStepIntent.requestId,
-                provider: 'groq',
+                provider: backupProvider,
                 reasonCode,
                 state: 'CLAIMED',
                 claimedAt: new Date().toISOString(),
@@ -1411,7 +1414,7 @@ export class ResearchRunnerService {
           if (backupAttempt.kind === 'UNCERTAIN') {
             const backupProj = await this.capabilityService.getUsageProjection?.('ai-service', backupAttempt.intent.requestId).catch(() => undefined);
             const failure = backupProj?.providerFailure;
-            if ((failure?.provider === 'groq' || failure?.provider === 'openrouter') && isDefinitiveProviderFailure(failure)) {
+            if ((failure?.provider === 'groq' || failure?.provider === 'deepseek' || failure?.provider === 'openrouter') && isDefinitiveProviderFailure(failure)) {
               return {
                 ok: false,
                 callsUsed: primaryCallsUsed + 1,
@@ -1868,7 +1871,9 @@ export class ResearchRunnerService {
               ...(effectiveConstraints ? { constraints: effectiveConstraints } : {}),
               asOf,
               subQuestions: plan.subQuestions,
-              evidencePacket: evidence,
+              evidencePacket: !studyBinding && evidence.length > 8
+                ? selectRelevantEvidenceForQuestions(evidence, plan.subQuestions, 8)
+                : evidence,
               ...(observation ? { observation } : {}),
               ...(criterionStudy ? { criterionStudy } : {}),
             },
@@ -2087,7 +2092,7 @@ export class ResearchRunnerService {
       maxOutputTokens: number;
       dependencyIds?: string[];
       questionIds?: string[];
-      providerPin?: 'gemini' | 'groq' | 'vibi';
+      providerPin?: 'gemini' | 'groq' | 'deepseek' | 'vibi';
     }): Promise<
       | { kind: 'SETTLED'; result: unknown; provider: NonNullable<ResearchStepArtifactV2['provider']>; model: string; replayed: boolean }
       | { kind: 'WAIT_CAPACITY'; retryAt: Date; dimension: string; stepId: string }
@@ -2456,15 +2461,15 @@ export class ResearchRunnerService {
     const routeEval = await this.capabilityService.evaluateCapabilityRoutes?.('research-text').catch(() => undefined);
     const synthPin = deps.resolveProviderPin?.({ stepId: 'synth-fast', phase: 'SYNTH' });
     const analyzePin = deps.resolveProviderPin?.({ stepId: 'analyze-1', phase: 'ANALYZE' });
-    const vibiReady =
+    const deepSeekReady =
       synthPin !== 'groq' &&
       analyzePin !== 'groq' &&
-      Boolean(routeEval?.routes.some((r) => r.provider === 'vibi' && r.capacityState === 'AVAILABLE'));
+      Boolean(routeEval?.routes.some((r) => ['deepseek', 'vibi'].includes(r.provider) && r.capacityState === 'AVAILABLE'));
     const geminiReady =
       synthPin !== 'groq' &&
       analyzePin !== 'groq' &&
       (!routeEval || routeEval.routes.some((r) => r.provider === 'gemini' && r.capacityState === 'AVAILABLE'));
-    const isHighCapacity = vibiReady || geminiReady;
+    const isHighCapacity = deepSeekReady || geminiReady;
     const excerptChars = isHighCapacity ? 3_500 : 2_000;
     const analyzeMaxOutput = isHighCapacity
       ? RESEARCH_GRAPH_V2_BOUNDS.analyzeOutputTokens
@@ -2508,10 +2513,11 @@ export class ResearchRunnerService {
       sourceGets: number;
       catalogFound: boolean;
     }> => {
-      const collectSignal = AbortSignal.any([
-        signal,
-        AbortSignal.timeout(Math.max(4_000, Math.min(RESEARCH_GRAPH_BOUNDS.readTimeoutMs * 3, lease.deadlineAt.getTime() - Date.now() - 5_000))),
-      ]);
+      const retrievalBudgetMs = Math.max(4_000,
+        Math.min(RESEARCH_GRAPH_BOUNDS.readTimeoutMs * 3, lease.deadlineAt.getTime() - Date.now() - 5_000));
+      const collectSignal = AbortSignal.any([signal, AbortSignal.timeout(retrievalBudgetMs)]);
+      // Discovery must leave time to open and verify the actual sources.
+      const discoverySignal = AbortSignal.any([collectSignal, AbortSignal.timeout(Math.floor(retrievalBudgetMs / 3))]);
       const searchCandidates = await searchIndexFn(
         searchPlan,
         {
@@ -2521,7 +2527,7 @@ export class ResearchRunnerService {
           seeds: excludeUrls.size === 0 ? (lease.input.seeds ?? []) : [],
           excludeUrls,
         },
-        collectSignal,
+        discoverySignal,
       ).catch(() => [] as ExternalSearchCandidate[]);
 
       const mergedCandidatesMap = new Map<string, ExternalSearchCandidate>();
@@ -2679,7 +2685,7 @@ export class ResearchRunnerService {
       !currentJournal.adaptationUsed &&
       Object.keys(currentJournal.artifacts).length === 0 &&
       geminiReady &&
-      !vibiReady;
+      !deepSeekReady;
 
     let rawCandidateResult: unknown;
 
@@ -3132,7 +3138,10 @@ export class ResearchRunnerService {
         questionIds: plan.subQuestions.map((q) => q.questionId),
       });
 
-      if (synthV2.kind === 'REQUEST_TOO_LARGE') {
+      if (synthV2.kind === 'REQUEST_TOO_LARGE' || (synthV2.kind === 'FAILED' && synthV2.reason === 'PROVIDER_RESPONSE_INVALID')) {
+        const retryMaxOutput = synthV2.kind === 'REQUEST_TOO_LARGE'
+          ? Math.min(synthMaxOutput, RESEARCH_GRAPH_V2_BOUNDS.groqSynthOutputTokens)
+          : synthMaxOutput;
         await persistJournal({ ...currentJournal, adaptationUsed: true });
         synthV2 = await executeV2Step({
           stepId: 'synth-v2-compact',
@@ -3149,7 +3158,7 @@ export class ResearchRunnerService {
             artifacts: settledArtifacts,
             selectedExcerpts: [],
           },
-          maxOutputTokens: Math.min(synthMaxOutput, RESEARCH_GRAPH_V2_BOUNDS.groqSynthOutputTokens),
+          maxOutputTokens: retryMaxOutput,
           dependencyIds: settledArtifactKeys,
           questionIds: plan.subQuestions.map((q) => q.questionId),
         });

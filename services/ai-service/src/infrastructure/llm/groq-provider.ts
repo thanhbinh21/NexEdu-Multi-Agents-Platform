@@ -3,6 +3,7 @@ import { getEncoding } from 'js-tiktoken';
 import { AI_REQUEST_MAX_BYTES, companionDraftAnswerSchema, companionGenerationInputSchema, companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, researchDecisionV1Schema, researchPlanV1Schema, researchPlanV2Schema, researchResultV1Schema, researchStepArtifactV2Schema, researchUseSelectionV1Schema, type AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { GROQ_COMPLETIONS_URL, GROQ_MODEL, VIBI_COMPLETIONS_URL, VIBI_MODELS, type ProviderProfile } from '../../agent-core/policies/ai-policy.js';
+import { validatePublicHttpsUrl } from '@lms/nestjs-common';
 import { normalizeCompanionReadProviderAnswer, parseOperatorProviderCall,
   projectCompanionReadProviderDeclarations, projectOperatorProviderDeclarations, unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
 import { normalizeOptionalFields } from '../../agent-core/tools/operator-provider-protocol.js';
@@ -253,13 +254,13 @@ function toChatCompletionRequest(payload: RecordValue, profile: ProviderProfile,
   }) ];
   const declarations = declarationsFrom(payload);
   const generationConfig = isRecord(payload.generationConfig) ? payload.generationConfig : {};
-  const isVibi = profile.provider === 'vibi';
+  const isDeepSeek = profile.provider === 'deepseek' || profile.provider === 'vibi';
   const schema = declarations.length === 0 && isRecord(generationConfig.responseFormat)
     && isRecord(generationConfig.responseFormat.text) && isRecord(generationConfig.responseFormat.text.schema)
     ? generationConfig.responseFormat.text.schema : undefined;
   const body: RecordValue = { model: profile.model, messages, stream: false,
-    [isVibi ? 'max_tokens' : 'max_completion_tokens']: maxOutputTokens };
-  if (schema && isVibi) {
+    [isDeepSeek ? 'max_tokens' : 'max_completion_tokens']: maxOutputTokens };
+  if (schema && isDeepSeek) {
     const instruction = `Return a JSON object matching this JSON Schema:\n${json(schema)}`;
     const systemMessage = messages.find((message) => message.role === 'system');
     if (systemMessage) systemMessage.content += `\n\n${instruction}`;
@@ -269,15 +270,15 @@ function toChatCompletionRequest(payload: RecordValue, profile: ProviderProfile,
   if (declarations.length) {
     body.tools = declarations.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }));
     body.tool_choice = 'required';
-    if (!isVibi) body.parallel_tool_calls = false;
+    if (!isDeepSeek) body.parallel_tool_calls = false;
   }
-  if (!isVibi && schema) {
+  if (!isDeepSeek && schema) {
     const rawSchema = schema;
     const useStrict = !hasOptionalProperties(rawSchema);
     body.response_format = { type: 'json_schema', json_schema: { name: 'nexedu_response', strict: useStrict,
       schema: toStrictJsonSchema(rawSchema, useStrict) } };
   }
-  if (!isVibi && (schema || declarations.length > 0)) {
+  if (!isDeepSeek && (schema || declarations.length > 0)) {
     body.reasoning_effort = 'low';
   }
   if (!matchesCompletionEndpoint(profile) || !profile.model || !profile.apiKey
@@ -287,7 +288,12 @@ function toChatCompletionRequest(payload: RecordValue, profile: ProviderProfile,
 
 function matchesCompletionEndpoint(profile: ProviderProfile): boolean {
   return profile.provider === 'groq' ? profile.endpoint === GROQ_COMPLETIONS_URL && profile.model === GROQ_MODEL
-    : profile.provider === 'vibi' && profile.endpoint === VIBI_COMPLETIONS_URL && VIBI_MODELS.some(model => model === profile.model);
+    : profile.provider === 'deepseek' ? Boolean(profile.logicalModelId === 'deepseek-v4-flash' && profile.gatewayId
+      && profile.endpoint && profile.model && isPublicHttps(profile.endpoint))
+      : profile.provider === 'vibi' && profile.endpoint === VIBI_COMPLETIONS_URL && VIBI_MODELS.some(model => model === profile.model);
+}
+function isPublicHttps(value: string): boolean {
+  try { validatePublicHttpsUrl(value); return true; } catch { return false; }
 }
 function parseUsage(value: unknown): ProviderUsage | undefined {
   if (!isRecord(value) || !Number.isSafeInteger(value.prompt_tokens) || (value.prompt_tokens as number) < 0
@@ -351,23 +357,23 @@ export class GroqProviderAdapter {
     let body: RecordValue;
     if (canonical.canonicalStep) {
       const step = canonical.canonicalStep;
-      const isVibi = profile.provider === 'vibi';
+      const isDeepSeek = profile.provider === 'deepseek' || profile.provider === 'vibi';
       const schemaInstruction = `Return a JSON object matching this JSON Schema:\n${json(step.jsonSchema)}`;
       const compactAnalysis = canonical.kind === 'RESEARCH_ANALYZE_V2' && canonical.maxOutputTokens <= 2_000
         ? '\nUse at most one claim per question. Keep each statement under 180 characters. Copy each locator once; use [] for empty lists. Use compact JSON without indentation.'
         : canonical.kind === 'RESEARCH_ANALYZE_V2'
-          ? '\nCopy each locator once; use [] for empty lists. Use compact JSON without indentation.'
+          ? '\nUse at most 2 concise claims per question. Keep each statement under 220 characters. Copy each locator once; use [] for empty lists. Use compact JSON without indentation.'
           : '';
       const useStrict = step.strictSchema ?? !hasOptionalProperties(step.jsonSchema);
       body = {
         model: profile.model,
         messages: [
-          { role: 'system', content: isVibi ? `${step.systemPrompt}${compactAnalysis}\n\n${schemaInstruction}` : step.systemPrompt },
+          { role: 'system', content: isDeepSeek ? `${step.systemPrompt}${compactAnalysis}\n\n${schemaInstruction}` : step.systemPrompt },
           { role: 'user', content: step.userPayloadText },
         ],
         stream: false,
-        [isVibi ? 'max_tokens' : 'max_completion_tokens']: canonical.maxOutputTokens,
-        response_format: isVibi ? { type: 'json_object' } : {
+        [isDeepSeek ? 'max_tokens' : 'max_completion_tokens']: canonical.maxOutputTokens,
+        response_format: isDeepSeek ? { type: 'json_object' } : {
           type: 'json_schema',
           json_schema: {
             name: step.schemaName,
@@ -375,7 +381,7 @@ export class GroqProviderAdapter {
             schema: toStrictJsonSchema(step.jsonSchema, useStrict),
           },
         },
-        ...(!isVibi ? { reasoning_effort: step.reasoningEffort.toLowerCase() } : {}),
+        ...(!isDeepSeek ? { reasoning_effort: step.reasoningEffort.toLowerCase() } : {}),
       };
       if (!matchesCompletionEndpoint(profile) || !profile.model || !profile.apiKey
         || !profile.accountAlias || Buffer.byteLength(json(body), 'utf8') > AI_REQUEST_MAX_BYTES) {

@@ -212,14 +212,13 @@ export function legacyOperatorTaskMessages(taskId: string, checkpoint: unknown, 
 
 export interface TaskPolicy {
   enabled: boolean; allowApply: boolean; version: string; manifestVersion: string; profileVersion: string;
-  allowedActors: readonly string[];
   maxLiveTasks: number; maxActorTasks: number; maxSlots: number;
   taskTtlMs: number; workingTtlMs: number; metadataTtlMs: number;
   maxActiveMs: number; maxCalls: number; maxTools: number; leaseMs: number;
   evaluationProfile?: { mode: 'DETERMINISTIC' | 'AI_WORKFLOW'; batchId: string; batchStartDay: Date; profileVersion: string; allowedActors: readonly string[] };
   providerEnabled?: boolean;
   fixtureTextHashes?: readonly string[];
-  provider?: { termsVersion: string; profileVersion: string };
+  provider?: { termsVersion: string; profileVersion: string; id?: string; model?: string; disclosure?: string };
 }
 
 export interface TaskActor { userId: string; userRole: string; traceId: string }
@@ -301,10 +300,20 @@ export function assertOperatorLease(task: LearningOperatorTask, lease: OperatorL
 export class OperatorTaskService {
   private readonly jobEnqueuedListeners = new Set<() => void>();
 
-  constructor(readonly prisma: PrismaService, readonly policy: TaskPolicy,
+  constructor(readonly prisma: PrismaService, public policy: TaskPolicy,
     private readonly assertCapacityAvailable: (backupConsent?: { accepted: true; profileVersion: string; termsVersion: string }) => Promise<void> = async () => {},
     private readonly lookupProviderRequest?: (requestId: string) => Promise<AiUsageProjection>,
-    readonly getBackupConsentProfile?: () => Promise<{ profileVersion: string; termsVersion: string; disclosure: string } | undefined>) {}
+    readonly getBackupConsentProfile?: () => Promise<{ profileVersion: string; termsVersion: string; disclosure: string; provider?: 'groq' | 'deepseek' | 'openrouter' } | undefined>,
+    private readonly currentRuntimeProfile?: (actor?: TaskActor) => Promise<import('@lms/nestjs-common').AiCapabilityProfile | undefined>) {}
+
+  async refreshRuntimePolicy(actor?: TaskActor) {
+    if (!this.currentRuntimeProfile || this.policy.evaluationProfile?.mode === 'DETERMINISTIC') return;
+    const current = await this.currentRuntimeProfile(actor);
+    this.policy = { ...this.policy, enabled: Boolean(current?.enabled && current.configured), providerEnabled: Boolean(current?.enabled && current.configured),
+      ...(current?.profileVersion && current.termsVersion ? { profileVersion: current.profileVersion,
+        provider: { id: current.provider ?? undefined, model: current.model ?? undefined, profileVersion: current.profileVersion,
+          termsVersion: current.termsVersion, disclosure: current.disclosure } } : {}) };
+  }
 
   onJobEnqueued(listener: () => void): () => void {
     this.jobEnqueuedListeners.add(listener);
@@ -339,10 +348,11 @@ export class OperatorTaskService {
   }
 
   private assertLearner(actor: TaskActor) {
-    if (!['learner', 'student'].includes(actor.userRole.toLowerCase())) throw operatorError('OUTSIDE_SCOPE', 403);
+    if (!actor.userId) throw operatorError('UNAUTHENTICATED', 401);
   }
 
-  private assertAdmission(actor: TaskActor, requiresProvider = true) {
+  private async assertAdmission(actor: TaskActor, requiresProvider = true) {
+    await this.refreshRuntimePolicy(actor);
     if (browserLiveSession()?.allows(actor.userId, undefined, 'OPERATOR') === false) throw operatorError('UNAVAILABLE', 503);
     if (developmentSession()?.allows(actor.userId, undefined, 'OPERATOR') === false) throw operatorError('UNAVAILABLE', 503);
     if (!this.policy.enabled || !agentActorAllowed(this.policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
@@ -372,7 +382,7 @@ export class OperatorTaskService {
       return;
     }
     this.assertMvpTask(taskInput);
-    this.assertAdmission(actor, taskInput.kind !== 'EDIT_OWNED_ROADMAP' || 'goal' in taskInput);
+    await this.assertAdmission(actor, taskInput.kind !== 'EDIT_OWNED_ROADMAP' || 'goal' in taskInput);
     await this.assertBackupConsent(taskInput);
     if (taskInput.kind === 'GOAL_TO_SKILLS' && !taskInput.append) await this.assertCapacityAvailable(taskInput.backupConsent);
     if (taskInput.kind === 'EDIT_OWNED_ROADMAP' && 'goal' in taskInput) await this.assertCapacityAvailable();
@@ -389,7 +399,7 @@ export class OperatorTaskService {
     this.assertMvpTask(taskInput);
     const writerGeneration = await this.activeGeneration(tx);
     if (!await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE', 503);
-    this.assertAdmission(actor, taskInput.kind !== 'EDIT_OWNED_ROADMAP' || 'goal' in taskInput);
+    await this.assertAdmission(actor, taskInput.kind !== 'EDIT_OWNED_ROADMAP' || 'goal' in taskInput);
     if (taskInput.kind === 'GOAL_TO_SKILLS' && this.policy.fixtureTextHashes
       && !this.policy.fixtureTextHashes.includes(serviceBodyHash(taskInput.goal))) throw operatorError('OUTSIDE_SCOPE', 403);
     if (taskInput.kind === 'GOAL_TO_SKILLS' && taskInput.consent.profileVersion !== this.policy.profileVersion) throw operatorError('CONSENT_STALE');
@@ -605,6 +615,7 @@ export class OperatorTaskService {
   }
 
   async claim(taskId?: string, backgroundJob?: AiBackgroundJob, scopedQualification = false): Promise<OperatorLease | null> {
+    await this.refreshRuntimePolicy();
     if (scopedQualification && !backgroundJob) return null;
     if (!this.policy.enabled) return null;
     if (backgroundJob && (backgroundJob.kind !== 'RUN_OPERATOR' || backgroundJob.targetId !== taskId)) return null;
@@ -904,8 +915,8 @@ export class OperatorTaskService {
   }
 
   async claimInferenceFallback(lease: OperatorLease, sourceRequestId: string,
-    profile: { profileVersion: string; termsVersion: string }) {
-    if (process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED !== 'true' || !this.lookupProviderRequest) return undefined;
+    profile: { profileVersion: string; termsVersion: string; provider?: 'groq' | 'deepseek' | 'openrouter' }) {
+    if (!this.lookupProviderRequest) return undefined;
     let projection: AiUsageProjection | undefined;
     try { projection = await this.lookupProviderRequest(sourceRequestId); } catch { return undefined; }
     const failure = projection?.providerFailure;
@@ -942,7 +953,7 @@ export class OperatorTaskService {
       const source = await tx.aiProviderRequest.findUnique({ where: { callerService_requestId: { callerService: 'ai-service', requestId: sourceRequestId } } });
       const attempts = await tx.learningOperatorUsageAttempt.findMany({ where: { taskId: task.id } });
       const resourceHash = createHash('sha256').update(task.id).digest('hex');
-      if (!source || source.provider !== 'gemini' || source.status === 'SETTLED' || source.profileVersion !== task.profileVersion
+      if (!source || !['gemini', 'groq', 'deepseek'].includes(source.provider ?? '') || ['SETTLED', 'UNKNOWN'].includes(source.status) || source.profileVersion !== task.profileVersion
         || !source.ownerResourceRef?.startsWith(`OPERATOR_TASK:${resourceHash}:`)
         || !attempts.some(attempt => attempt.requestId === sourceRequestId)
         || attempts.some(attempt => attempt.requestId !== sourceRequestId && ['PENDING', 'UNKNOWN'].includes(attempt.status))) return undefined;
@@ -951,7 +962,7 @@ export class OperatorTaskService {
         || failure.category === 'DAILY_QUOTA_EXCEEDED' || failure.providerStatus === 429 ? 'PROVIDER_QUOTA'
         : failure.category === 'TRANSPORT_FAILURE' ? 'PROVIDER_TRANSPORT_UNCERTAIN' : 'PROVIDER_UNAVAILABLE';
       const claim = inferenceFallbackV1Schema.parse({ version: 1, workflowAttempt: 1, switchConsumed: true,
-        activeProvider: 'groq', sourceRequestId, backupRootRequestId, activeRequestId: backupRootRequestId,
+        activeProvider: profile.provider ?? 'groq', sourceRequestId, backupRootRequestId, activeRequestId: backupRootRequestId,
         sourceRevision: task.taskRevision, claimedAt: new Date().toISOString(), reasonCode, state: 'RUNNING',
         sourceRequestIds: attempts.map(attempt => attempt.requestId), backupRequestIds: [backupRootRequestId] });
       const updated = await tx.learningOperatorTask.updateMany({ where: { id: task.id, ownerId: lease.ownerId,

@@ -60,6 +60,32 @@ describe('logout recovery', () => {
     expect(session.set).not.toHaveBeenCalled();
   });
 
+  it('sets persistent 7-day refresh cookie and caps accessTokenExpiresAt to cookie window when rememberMe is true', async () => {
+    const sevenDaysExp = Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60;
+    const accessPayload = Buffer.from(JSON.stringify({ exp: sevenDaysExp })).toString('base64url');
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true,
+      code: 200,
+      data: {
+        user: { id: 'user-1', email: 'user@example.test', name: 'Example User', role: 'LEARNER' },
+        accessToken: `header.${accessPayload}.signature`,
+        refreshToken: 'persistent-refresh-token',
+        session: { persistence: 'persistent', expiresAt },
+      },
+    }), { status: 200 })));
+
+    const result = await loginAction({ email: 'user@example.test', password: 'test-password', rememberMe: true });
+
+    expect(result.success).toBe(true);
+    expect(result.accessTokenExpiresAt).toBeDefined();
+    expect(result.accessTokenExpiresAt!).toBeLessThanOrEqual(Date.now() + 15 * 60 * 1000 + 2_000);
+    const refreshSet = session.set.mock.calls.find(([name, value]) => name === 'refreshToken' && value === 'persistent-refresh-token');
+    expect(refreshSet?.[2]?.maxAge).toBeGreaterThan(6 * 24 * 60 * 60);
+    const accessSet = session.set.mock.calls.find(([name, value]) => name === 'accessToken' && value === `header.${accessPayload}.signature`);
+    expect(accessSet?.[2]?.maxAge).toBeLessThanOrEqual(15 * 60);
+  });
+
   it('clears the browser session when the Auth owner cannot be reached', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('owner unavailable')));
     session.values.set('accessToken', 'development-test-token');

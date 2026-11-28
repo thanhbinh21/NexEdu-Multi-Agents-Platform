@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { EnrollmentController } from '../../src/modules/enrollment/enrollment.controller.js';
+import { LearningController } from '../../src/modules/learning/learning.controller.js';
 import { getCourseById } from '../../src/infrastructure/clients/course-client.js';
 
 vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCourseById: vi.fn(), getCourseVersionById: vi.fn() }));
 
 describe('Free enrollment access contract', () => {
   beforeEach(() => {
-    vi.mocked(getCourseById).mockResolvedValue({ id: 'course-1', status: 'PUBLISHED', price: 0, activeVersionId: '7a1bf9e8-d523-4220-9fb0-2f532f550831' } as never);
+    vi.mocked(getCourseById).mockResolvedValue({ id: 'course-1', status: 'PUBLISHED', creatorResourceKind: 'COURSE', price: 0, activeVersionId: '7a1bf9e8-d523-4220-9fb0-2f532f550831' } as never);
   });
 
   it.each([
@@ -48,6 +49,40 @@ describe('Free enrollment access contract', () => {
     expect(getCourseById).toHaveBeenLastCalledWith('course-1', { throwOnUnavailable: true });
     expect(prisma.enrollment.findUnique).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects free enrollment of Content without creating an entitlement', async () => {
+    vi.mocked(getCourseById).mockResolvedValueOnce({
+      id: 'course-1', status: 'PUBLISHED', creatorResourceKind: 'CONTENT', price: 0,
+      activeVersionId: '7a1bf9e8-d523-4220-9fb0-2f532f550831',
+    } as never);
+    const prisma = {
+      enrollment: { findUnique: vi.fn().mockResolvedValue(null) },
+      $transaction: vi.fn(),
+    };
+    const controller = new EnrollmentController(prisma as never);
+    const req: any = { headers: { 'x-trace-id': 'trace-retired-content-enroll' }, params: { courseId: 'course-1' }, user: { userId: 'learner-1' } };
+
+    const result = await controller.enrollCourse(req);
+
+    expect(result).toMatchObject({ success: false, code: 410, data: null, trace_id: 'trace-retired-content-enroll' });
+    expect(prisma.enrollment.findUnique).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects new Creator Path registration without reading a manifest', async () => {
+    const prisma = { creatorPathEnrollmentManifest: { findFirst: vi.fn() } };
+    const controller = new LearningController(prisma as never, {} as never);
+    const req: any = {
+      headers: { 'x-trace-id': 'trace-path-registration-retired' },
+      params: { pathId: '11111111-1111-4111-8111-111111111111' },
+      user: { userId: 'learner-1' },
+    };
+
+    const result = await controller.registerFreeCreatorPath(req);
+
+    expect(result).toMatchObject({ success: false, code: 410, data: null, trace_id: 'trace-path-registration-retired' });
+    expect(prisma.creatorPathEnrollmentManifest.findFirst).not.toHaveBeenCalled();
   });
 
   it('keeps a confirmed missing Course as 404', async () => {
@@ -93,7 +128,7 @@ describe('Free enrollment access contract', () => {
   });
 
   it('keeps an explicit null active version as a ready Course with no enrollable version', async () => {
-    vi.mocked(getCourseById).mockResolvedValueOnce({ id: 'course-1', status: 'PUBLISHED', price: 0, activeVersionId: null } as never);
+    vi.mocked(getCourseById).mockResolvedValueOnce({ id: 'course-1', status: 'PUBLISHED', creatorResourceKind: 'COURSE', price: 0, activeVersionId: null } as never);
     const prisma = {
       enrollment: { findUnique: vi.fn() },
       $transaction: vi.fn(),
@@ -187,6 +222,7 @@ describe('Free enrollment access contract', () => {
     vi.mocked(getCourseById).mockResolvedValueOnce({
       id: 'course-1',
       status: 'PUBLISHED',
+      creatorResourceKind: 'COURSE',
       price: 0,
       activeVersionId: '7a1bf9e8-d523-4220-9fb0-2f532f550831',
       servingStatus: 'UNAVAILABLE',

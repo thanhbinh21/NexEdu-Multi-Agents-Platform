@@ -79,4 +79,36 @@ describe('Creator resource immutable version membership', () => {
       status: { in: ['PUBLISHED', 'RETIRED'] }, creatorContent: { path: ['resources'], array_contains: [{ mediaAssetId: assetId }] },
     } }));
   });
+
+  it('maps media nested in a private Content composition snapshot to its target CourseVersion', async () => {
+    const assetId = '33333333-3333-4333-8333-333333333333';
+    const sourceContentDocument = {
+      title: 'Private lesson', description: 'A valid description for this lesson.', priceVnd: 0,
+      lesson: { stableLessonKey: 'lesson:source', title: 'Private lesson', format: 'ARTICLE', source: { kind: 'PDF', mediaAssetId: assetId, filename: 'lesson.pdf' } },
+      attachments: [], practice: [],
+    };
+    const prisma = {
+      lessonVersion: { findMany: vi.fn().mockResolvedValue([]) },
+      courseVersion: { findMany: vi.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{
+          id: 'course-version-1', courseId: 'target-course', status: 'PUBLISHED',
+          creatorComposition: { schemaVersion: 1, imports: [{
+            sourceKind: 'CONTENT', sourceSkillId: 'source-content', sourceSkillTitle: 'Private lesson',
+            sourceVersionId: 'source-content', sourceVersionNumber: 1, sourceDraftRevision: 4,
+            sourceFingerprint: 'fingerprint-4', sourceContentDocument,
+            targetSectionKeys: ['section:target'], targetLessonKeys: ['lesson:target'],
+          }] },
+          course: { servingStatus: 'AVAILABLE' },
+        }]) },
+    };
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+    await internalController(prisma).getCourseVersionsForMediaAsset({ headers: {}, params: { id: assetId } } as any, res);
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { versions: [
+      { courseId: 'target-course', courseVersionId: 'course-version-1', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED' },
+    ] } }));
+  });
 });

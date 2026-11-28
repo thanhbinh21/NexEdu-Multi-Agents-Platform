@@ -146,7 +146,7 @@ export function buildSePayPaymentInfo(
     amount: String(params.amount),
     des: params.orderCode,
     template: config.qrTemplate,
-    showinfo: 'true',
+    showinfo: 'false',
     holder: config.accountName,
   });
   const showTransferDetails = config.webhookMode === 'live' || config.sandboxQrAccount === config.accountNumber;

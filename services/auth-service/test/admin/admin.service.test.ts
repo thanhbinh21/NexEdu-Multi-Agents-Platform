@@ -11,6 +11,14 @@ function adminService(prisma: any) {
   return new AdminService(prisma, new SupportService(prisma));
 }
 
+describe('retired Auth AI settings', () => {
+  it.each(['ai_features_enabled', 'ai_monthly_quota_per_user'])('rejects writes to %s without modifying historical settings', async (key) => {
+    const prisma = { systemConfig: { findUnique: vi.fn(), upsert: vi.fn() } };
+    await expect(adminService(prisma).upsertSystemConfig({ key, value: true }, 'admin', 'trace-ai')).rejects.toMatchObject({ status: 409 });
+    expect(prisma.systemConfig.upsert).not.toHaveBeenCalled();
+  });
+});
+
 describe('AdminService Creator role policy', () => {
   const prisma = {
     user: { findUnique: vi.fn(), update: vi.fn() },

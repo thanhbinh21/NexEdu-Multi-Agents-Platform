@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { BadRequestException, ForbiddenException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
-import { CreatorContentDocumentSchema, type ApiResponse } from '@lms/types';
+import { CreatorContentDocumentSchema, CreatorSkillCompositionSchema, type ApiResponse } from '@lms/types';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import type { Course } from '../../../generated/prisma/index.js';
 import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
@@ -61,9 +61,17 @@ export class CoursePublishService {
 
   private async computeGuard(course: Course): Promise<PublishGuardState> {
     const courseId = course.id;
+    const authoringDraft = course.authoringDraft && typeof course.authoringDraft === 'object' && !Array.isArray(course.authoringDraft)
+      ? course.authoringDraft : null;
+    const composition = CreatorSkillCompositionSchema.safeParse(authoringDraft?.creatorComposition);
+    // Library lessons require enrollment even in a free course; they are not paid lessons.
+    const libraryLessonIds = composition.success
+      ? composition.data.imports.filter((entry) => entry.sourceKind === 'CONTENT')
+        .flatMap((entry) => entry.targetLessonKeys.map((key) => key.replace(/^lesson:/, '')))
+      : [];
     const [lessonCount, paidLessonCount, articleLessons] = await this.prisma.$transaction([
       this.prisma.lesson.count({ where: { chapter: { courseId } } }),
-      this.prisma.lesson.count({ where: { chapter: { courseId }, isFree: false } }),
+      this.prisma.lesson.count({ where: { chapter: { courseId }, isFree: false, ...(libraryLessonIds.length ? { id: { notIn: libraryLessonIds } } : {}) } }),
       this.prisma.lesson.findMany({
         where: {
           chapter: { courseId },
@@ -73,8 +81,11 @@ export class CoursePublishService {
       }),
     ]);
 
-    const authoringDraft = course.authoringDraft && typeof course.authoringDraft === 'object' && !Array.isArray(course.authoringDraft)
-      ? course.authoringDraft : null;
+    const importedPdfLessonKeys = new Set(composition.success
+      ? composition.data.imports.filter((entry) => entry.sourceKind === 'CONTENT'
+        && entry.sourceContentDocument?.lesson.format === 'ARTICLE'
+        && entry.sourceContentDocument.lesson.source.kind === 'PDF').flatMap((entry) => entry.targetLessonKeys)
+      : []);
     const creatorContentDocument = course.creatorResourceKind === 'CONTENT' && authoringDraft
       ? CreatorContentDocumentSchema.safeParse(authoringDraft.creatorContentDocument)
       : null;
@@ -103,6 +114,7 @@ export class CoursePublishService {
       paidLessonCount,
       emptyArticleLessonTitles: articleLessons.filter((lesson) => {
         if (lesson.sourceType === 'UPLOAD' && lesson.mediaAssetId) return false;
+        if (lesson.id && importedPdfLessonKeys.has(`lesson:${lesson.id}`)) return false;
         if (contentArticleHasUsablePrimarySource(lesson.id)) return false;
         return !hasUsableLessonContent(lesson.content);
       }).map((lesson) => lesson.title),
@@ -207,6 +219,9 @@ export class CoursePublishService {
     if (!course) throw new NotFoundException('Khong tim thay khoa hoc');
     if (course.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') {
       throw new ForbiddenException('Khong co quyen - khong phai khoa hoc cua ban');
+    }
+    if (course.creatorResourceKind === 'CONTENT') {
+      throw new ForbiddenException('Nội dung trong thư viện riêng không thể xuất bản thành sản phẩm.');
     }
     const eligibility = await checkCreatorMutationEligibility(eligibilityActor.userId, eligibilityActor.userRole, traceId);
     if (!eligibility.allowed) throw new HttpException(eligibility.message, eligibility.statusCode);

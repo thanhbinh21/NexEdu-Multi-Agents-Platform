@@ -1,8 +1,12 @@
 # NexEdu — Creator Experience & Commerce Lifecycle Master Implementation Plan
 
-> **PO AUTHORIZED IMPLEMENTATION — 28/11/2026.** PO approved all 14 WPs, 22 findings, V01–V28, autonomous technical decisions, independent security review and SePay Test Mode configuration/simulation. This amendment supersedes planning-only and pre-implementation PO review notices below for the approved scope. No real money/Live configuration/new credential/production/reset/reseed/commit/push authority is granted. Source worktree `C:/Users/iambi/.codex/worktrees/d719/nexedu`, branch `codex/creator-commerce-lifecycle`, shares the one existing Development environment; preserve concurrent AI Plan 1 dirty changes in `F:/khoaluan_final/nexedu`.
+> **CURRENT PO AUTHORIZATION — FULL CREATOR COMPLETION.** PO mở triển khai CB1–CB6 với D1–D4, trên checkout Development hiện tại. Giữ công việc Gemini, dữ liệu được bảo vệ và giới hạn provider. Lượt này không reset/reseed, đổi credentials, chạy SePay Test Mode mới khi chưa có quyền tương ứng, thao tác tiền thật, deploy, commit hoặc push. Các ghi chú audit-only bên dưới là lịch sử của lượt trước.
 
-> **For agentic workers:** PO đã mở implementation theo amendment ở trên. Dùng `superpowers:executing-plans` hoặc `superpowers:subagent-driven-development`; giữ TDD, verification, independent review và các giới hạn môi trường đã được phê duyệt.
+> **HISTORICAL PO SCOPE — 28/11/2026, audit sau handoff.** Creator có đúng **một loại sản phẩm công khai: Khóa học**. Content là thành phần authoring riêng của Creator. [§13–§18](#creator-completion-planning) ghi baseline và quyết định D1–D4, ưu tiên hơn mô hình Content + Path ở §§1–11. Kết quả triển khai sau khi PO phê duyệt được ghi tại §19.
+
+> **HISTORICAL PO AUTHORIZED IMPLEMENTATION — 28/11/2026, before stop/handoff.** PO approved all 14 WPs, 22 findings, V01–V28, autonomous technical decisions, independent security review and SePay Test Mode configuration/simulation. This historical amendment is superseded for continuation by §12.4 and the current audit-only scope above. No real money/Live configuration/new credential/production/reset/reseed/commit/push authority is granted. Original source worktree `C:/Users/iambi/.codex/worktrees/d719/nexedu`, branch `codex/creator-commerce-lifecycle`, shared the one existing Development environment; integration/cleanup receipt is in the handoff. Preserve concurrent AI dirty changes in `F:/khoaluan_final/nexedu`.
+
+> **For agentic workers:** Triển khai theo CB1–CB6, D1–D4 và quyền Development ở banner đầu. Giữ TDD, kiểm chứng độc lập và các giới hạn môi trường. Dùng checkpoint §12.4 để tái sử dụng bằng chứng lịch sử.
 
 **Goal:** Hoàn thiện hành trình khám phá, gia nhập, biên soạn, vận hành và kinh doanh của Creator; chứng minh quyền học và nghĩa vụ tài chính nhất quán từ publication đến payout.
 
@@ -764,3 +768,290 @@ Execution evidence and remaining boundaries: [Creator Commerce verification reco
 PO yêu cầu dừng sửa, hoàn thiện tài liệu phần đang làm và hợp nhất/dọn worktree. Các agent đã dừng; không kích hoạt proxy/DLQ campaign, không tạo thêm giao dịch và không tiếp tục fix các ca E2E còn lỗi. Handoff ghi riêng PASS, chuẩn bị chưa chạy và failure cuối cùng. Đây là checkpoint PARTIAL, không nghiệm thu toàn bộ14WP/V01–V28.
 
 Code Creator được hợp nhất cục bộ theo manifest riêng; bảo toàn mọi thay đổi AI/Auth/Learning và shared files của agent khác. Không push/Production deployment, không reset/reseed và không xóa lịch sử tài chính/evidence. Tài liệu handoff cùng các review được lưu trong `docs/evidence`; dữ liệu vận hành riêng tư và log gốc được giữ ở khu vực task-local, không commit credentials hoặc browser state.
+
+<a id="creator-completion-planning"></a>
+
+## 13. Completion audit & product scope amendment — 28/11/2026
+
+### 13.1 Authority, phương pháp và trạng thái
+
+**Scope hiện tại: AUDIT & COMPLETION PLANNING ONLY.** Đây là phần tiếp nối Master Plan này, không phải Master Plan mới hoặc lệnh tiếp tục 14 WP cũ. Baseline source tại lượt audit: checkout `F:/khoaluan_final/nexedu`, HEAD `b746d1c2e4130a52e447431a61669e38a0e7cd50` và working tree đang có thay đổi AI Recovery/Governance. Không start/stop/restart/build service, đổi Payment, gọi provider, tạo application/content/path/order/payout hoặc truy vấn DB trực tiếp. Đăng nhập bằng Creator Development hiện có để đọc UI; không dùng Admin1, không logout/revoke phiên của người khác.
+
+Đã đối chiếu: [handoff cuối](../evidence/CREATOR-COMMERCE-IMPLEMENTATION-HANDOFF.md), [verification checkpoint](../evidence/CREATOR-COMMERCE-VERIFICATION-2026-11-28.md), các report Public/Studio/Publication/Finance/Security và DRAFT DLQ trong `docs/evidence/creator-commerce/`, §§7–12 ở trên, [Guest/Learner UX Plan](../superpowers/plans/2026-11-25-nexedu-v1-2-guest-learner-ux-redesign-plan.md), Admin Master Plan §§10–11, Master Product Plan, ADR-006/007, schemas/source/callers hiện hành. Unified Agent Plan §24 và Agent Architecture Standards chỉ được đọc để giữ ranh giới Gemini; không đổi hướng hay sửa công việc AI. Một số link lịch sử `tasks/plans/creator/*` không còn tồn tại trong checkout; không coi chúng là plan execution hiện hành.
+
+Ký hiệu phần bổ sung: **S** source đã đọc; **R** browser read-only mới; **H** kết quả thực thi lịch sử được handoff báo cáo; **U** chưa kiểm chứng. Không đổi H thành fresh PASS. Không xem loading snapshot hoặc test chưa chạy là defect. Audit gồm route inventory toàn Studio, source các editor/owner liên quan và browser các trang có thể đọc bằng tài khoản hiện có; chưa phải kiểm thử mọi thao tác editor.
+
+### 13.2 Kết luận previous implementation review
+
+| Nhóm | Đã triển khai / đã giải quyết, cần tái sử dụng | Còn lại đúng phạm vi |
+|---|---|---|
+| Public query / Directory / Profile, C01–02 | SQL filtering/count/paging/sort, bounded card hydration, URL state, profile có Content, sửa predicate làm mất Path cards. H: populated Public journey và profile từng 1/1; component 5/5. | S+R: target vẫn Content + Path; đổi composition/caller/filter về khóa học. Auth projection 500 fail-closed là giới hạn dung lượng, không lỗi đã tái hiện ở 9 Creator. Không viết lại query subsystem. |
+| Studio C04/07/11 | Navigation/mobile focus trap; số liệu có unavailable state; CSV chống formula/current-page scope; stale response fences, assessment version identity, review retry, safe profile fallback; sales API owner-scoped. | UI hiện ưu tiên Content/Path, nhiều thuật ngữ kỹ thuật, màn Học viên chỉ Path, Q&A hai ngữ cảnh. Runtime cho form/list/empty có bằng chứng đọc; operational writes và privacy/FAQ đầy đủ vẫn U. |
+| Publication C05 | Lock + draftRevision recheck, readiness gắn snapshot revision, canonical thumbnail, command replay, immutable versions/pins. S: CourseVersionService; H: 106 offline và 2 DB cases, full Catalog 531/531 ở checkpoint. | Không mở lại stale publish race như lỗi chưa sửa. Reuse locks khi mở lại Course creation và dùng Content trong Course; kiểm integrity media/assessment khi thay composition. |
+| Payment / Security C08/10 | Signed SePay authority, parser truncated-prefix regression, same receipt idempotency; earning/outbox, UNKNOWN original-attempt reconciliation, scoped reauth, independent bank-evidence attestation, bank-reference uniqueness, reveal isolation. | H: Payment 259/259, provider Test Mode 1/1 (COURSE + Path), two-Admin 3/3 là baseline. Không kiểm lại toàn bộ Payment hoặc bật lại tunnel/config chỉ vì đổi UI. Sửa chính xác các caller bị mô hình khóa học tác động. |
+| Fulfillment C09 | H: real outbox/Kafka/Learning grants cho giao dịch đã chạy, owned-line quote và entitlement pins. | DLQ/fault-recovery chỉ DRAFT, chưa có campaign. Không được gọi thiếu test là mất entitlement thực tế. COURSE fulfillment không cần Catalog lookup như Path; bỏ yêu cầu fault lane Path khỏi đường nghiệm thu bán mới nếu Path đã retire. Giữ recovery nghĩa vụ lịch sử. |
+| Onboarding C03 | Auth application/approval/invitation/OTP/credential guards hiện hữu; H: Auth 80/80 offline. | Lần E2E cuối không thấy submit button sau login; chưa submit/approve/invite/OTP. Đây là failure journey cần chẩn đoán, chưa chứng minh lỗi Auth backend. Account fixture suspension chưa readback trong handoff. |
+| Composer C06 | Path CAS/read-only conflict comparison/publication và provider purchase có evidence một phần. | Hai ca composer cuối fail draft-save status 5 giây; tăng wait chưa rerun. Không tiếp tục redesign Path thành sản phẩm thứ hai; reuse kỹ thuật phù hợp ở Course và giữ reader/history cũ. |
+| Media / legacy / tài chính còn lại | Có video/manual transcript/PDF, statements, refund/payout controls và safety gates. | Media recovery chưa chạy; spec có duplicate manual transcript POST cần kiểm source trước sửa. Broader refund/source revocation, missing earning repair, payout creation và support CLOSED/privacy chưa nghiệm thu đầy đủ. Không xóa các capability để đóng task. |
+
+Các số 531/531 Catalog và 657/657 Web là **H tại checkpoint worktree trước các thay đổi AI hiện tại**, không phải kết quả chạy lại trong audit. Toàn bộ C12/V01–V28 vẫn PARTIAL; không lặp toàn bộ test matrix cũ nếu scenario thuộc mô hình đã bỏ. Giữ regression bảo vệ các quyền/lịch sử còn phục vụ.
+
+### 13.3 Finding còn hiệu lực và lệch mục tiêu mới
+
+| ID / mức / bằng chứng | Vấn đề, tác động và cách xử lý nhỏ nhất |
+|---|---|
+| CP01 / P1 product / S+R | `course.controller.ts:1242` chặn Creator tạo mọi kind khác CONTENT. `/courses/create` redirect `/contents/create`; sidebar không có Khóa học, `/courses` ghi “Khóa học cũ”. Không thể đạt yêu cầu mới chỉ bằng đổi label Path. Mở lại flow COURSE trong owner và UI, giữ ACTIVE/ownership/validation. |
+| CP02 / P1 product / S+R | Public `/creator-content` query kind CONTENT; Profile gọi CONTENT + Path riêng; Content creation có giá/free-paid, Path bán gộp. Ba bề mặt thương mại trái brief. Chỉ Course mới được discovery/quote/checkout mới; xử lý tại owner cùng Web, không chỉ ẩn tab. |
+| CP03 / P1 contract gap / S | Skill import hiện chỉ nhận source SKILL đã PUBLISHED/RETIRED, target COURSE, cùng owner và có rule premium Skill. Composition refs/fingerprint và snapshot copy có sẵn; không có source CONTENT → Course hoàn chỉnh. Đây là phần thích nghi hiện hữu cần thiết, không phải đã hỗ trợ reuse chỉ vì Course dùng chung bảng. Không thêm product/library entity. |
+| CP04 / P2 mobile / R | `/creator-content` tại 390×844: form một hàng, textbox rộng **26px**, nút Áp dụng có right≈414px ngoài viewport 390px; document scrollWidth vẫn 390 vì vùng ngoài bị cắt. Screenshot và DOM bounds cùng xác nhận. Completion phải kiểm control bounds/khả năng thao tác, không chỉ scrollWidth. |
+| CP05 / P2 UI / R+S | Directory 390px: card đầu bắt đầu y≈579px, cao≈447px; bio dài chiếm nhiều diện tích, hiển thị hai count Content/Path. Profile vẫn hai shelf và card hiển thị `0 bài` ở sample mà catalog cùng nội dung hiển thị `1 bài`. Kiểm summary DTO/mapper trước khi sửa; chưa kết luận dữ liệu owner sai. |
+| CP06 / P2 UI / R | Analytics hiển thị “API”, “Payment Service”, “Course Service”, “Gross”, “NET EARNING”; reviews có “evidence/provenance/criterion”. Không phải raw exception đã tái hiện, nhưng là implementation copy không giúp Creator quyết định. Dùng tiếng Việt nghiệp vụ và metric definitions ngắn. |
+| CP07 / P2 workflow / S+R | Dashboard hướng “Tạo Content”; Học viên chỉ theo Path; Q&A tách Course và Content; Orders filter Content/Path. Sắp xếp lại ngữ cảnh khóa học, không bỏ dữ liệu/handler Q&A, grading, analytics hoặc export. |
+| CP08 / P2 lifecycle / S+R | Legacy Courses còn review-status/admin approval copy; source Content/library phải publish như sản phẩm công khai mới dùng được trong Path. Tách “lưu nội dung để dùng trong khóa học” khỏi “xuất bản khóa học”, dùng direct-publish owner hiện hữu, không thêm approval vòng mới hay version-management UI. |
+
+CP01–03/08 là chênh lệch với **chỉ đạo PO mới**, không kết luận tác giả implementation cũ làm sai baseline đã được duyệt. F08/F09/F10/F12/F17/F18 đã có remediation; chỉ mở lại khi fresh regression chứng minh hỏng.
+
+## 14. Mô hình sản phẩm đơn giản và tái sử dụng source
+
+### 14.1 Quyết định và lựa chọn
+
+**Đã chốt bởi PO:** Khóa học là sản phẩm công khai duy nhất; Creator sở hữu nội dung nhỏ để biên soạn/tái sử dụng. Không public catalog/mua Content hoặc Creator Path. Không thêm entity/subsystem, Marketplace/LMS feature, version manager hoặc approval workflow mới.
+
+Khuyến nghị kỹ thuật: **Course/CourseVersion làm aggregate sản phẩm; Course kind CONTENT hiện hữu làm thành phần thư viện riêng**; Skill/CreatorLearningPath còn lại phục vụ compatibility cần thiết. Tên model/kind nội bộ không đưa lên navigation. Tái sử dụng editor, draft locks, composition JSON, asset refs và publish command thay vì đổi tên bảng hoặc tạo `Product`/`ContentLibrary`/`SharedLesson`.
+
+Hai phương án đã cân nhắc: (a) chỉ đổi tên Path thành Khóa học ít thay UI nhưng vẫn quote theo Content và giữ hai commerce/enrollment semantics; không giải quyết mô hình; (b) tạo aggregate Course mới thay cả hai làm tăng migration/subsystem và vi phạm yêu cầu. Chọn mở lại Course hiện có; Path composition chỉ là nguồn tham khảo/reuse, không phải mô hình bán mới. Đây là khuyến nghị kỹ thuật, không hỏi PO chọn tên bảng/API.
+
+| Khái niệm | Vai trò sau completion | Cần bảo toàn |
+|---|---|---|
+| Course kind COURSE | Khóa học: identity/slug, syllabus, giá khóa học, preview, publish/enroll/order. Có thể chỉ một bài nếu đáp ứng readiness hiện hữu; không ép số bài tùy tiện. | CourseVersion/SectionVersion/LessonVersion, saved draft, promise, completion/assessment contracts. |
+| Course kind CONTENT | Nội dung của tôi: video/bài đọc/PDF, practice/assessment và canonical media hiện hữu. Lưu nội dung trong Studio; không giá bán, không public product publish/checkout. | Ownership, draftRevision, content document và immutable source snapshot nếu cơ chế hiện hữu cần; không xóa record đã có refs. |
+| Skill | Không một loại sản phẩm hoặc module mới. Nhập/duy trì dữ liệu cũ khi cần qua compatibility; bỏ entry tạo mới và thương mại riêng. | Composition/source fingerprint/media/transcript refs cũ, không rename ID hoặc source history. Canonical Roadmap Skill không bị thay đổi. |
+| CreatorLearningPath | Ngừng bán mới, bỏ active authoring/discovery. Reader/manifest/order history cũ vẫn đọc được khi tồn tại. Không bắt Creator rà soát/chuyển đổi demo. | Immutable publications/manifests, FREE/SEQUENTIAL behavior cho người đã có quyền, receipt/order lines. |
+| Canonical Roadmap/Item | Giữ vai trò nền tảng và learner flow đã có. Mapping tài nguyên không được biến Content thành sản phẩm bán lẻ trở lại. | Owner/access checks, existing reader/return intent và knowledge evidence; không mở redesign Roadmap/AI. |
+
+### 14.2 Nội dung dùng chung: cập nhật có chọn lựa, không live-link
+
+**PO đã chọn:** sửa nguồn một lần; Creator chủ động cập nhật **từng bản nháp khóa học**, xuất bản riêng. Không tự đồng bộ mọi bản nháp, không thay khóa học đang bán hoặc phiên bản người đã ghi danh chỉ vì nguồn đổi.
+
+Luồng tối thiểu bằng cơ chế hiện có:
+
+1. Creator lưu nội dung thư viện. Tận dụng draft/source snapshot hiện hữu; snapshot nội bộ không đồng nghĩa public publication của thành phần. Không xây hệ thống revision mới. Không để content chưa lưu lọt vào Course publish.
+2. Thêm nội dung cùng owner vào Course draft bằng composition refs/source fingerprint + bản sao nội dung vào curriculum của Course. Adapt đường `skill-imports` hiện có, không tạo service mới. Bỏ commercial premium-source gate cho **nội dung riêng mới** vì nguồn không bán; giữ legacy semantics nơi history còn cần.
+3. Khi sửa nguồn, Course đã dùng vẫn giữ snapshot đang có. Hiển thị bản nguồn thay đổi trong vị trí chọn/cập nhật nội dung hiện hữu, không dashboard dependency mới. Tra composition JSON/ref hiện có tại Catalog theo owner; chưa cần graph/index subsystem.
+4. Creator chọn một khóa học để cập nhật. Xác nhận nếu replacement ghi đè sửa riêng ở phần nhập; giữ local input khi conflict. Reuse `commandId`, `expectedRevision`, owner lock, atomic draft write, replay receipt. Cùng source fingerprint thì no-op/idempotent; không tạo thay đổi giả.
+5. Kiểm lại media/private delivery, article/PDF document, practice, assessment/outcome mapping, completion rules và các stable keys của draft. Không coi Skill import hiện tại đã copy đầy đủ CONTENT/PDF/assessment. Source archive/delete không được phá byte/version còn được Course/enrollment tham chiếu.
+6. Xuất bản Course bằng sole publish command sẵn có. Chỉ thay latest-public pointer và snapshot mới; pins, lesson evidence/resume/completion, certificate, order/fee snapshot, earning/refund/payout lịch sử giữ nguyên. Không backfill/repin tự động, không bulk publish, background sync hay learner-upgrade flow.
+
+**“Không cần version” của PO:** không phát triển hoặc phô bày quản lý phiên bản cho Creator/Learner. Bảo toàn snapshot/pin kỹ thuật đã có theo yêu cầu ban đầu và ADR-006/007; không làm dự án xóa version/pins, không thêm version chooser/diff/migration capability. UI chỉ nói “Bản nháp”, “Đã lưu”, “Có thay đổi chưa xuất bản”, “Đang công khai”. Nếu PO muốn thay đổi cả quyền học của enrollment cũ, đó là thay đổi contract khác, không tự suy từ việc bỏ version UI.
+
+### 14.3 Lifecycle và dữ liệu demo
+
+Creator ACTIVE tự xuất bản **trực tiếp sau readiness hợp lệ**, không chờ Admin duyệt. Reuse thao tác xuất bản hiện có; không thêm job tự publish theo save. Admin duyệt **gia nhập Creator** vẫn giữ vì scope registration → approved; bỏ duyệt trước mỗi khóa học. Admin moderation/security controls đã có được giữ nhưng không làm một approval gate mới. Không republish để bỏ moderation hide.
+
+Ngừng bán Content/Path cũ ở cutover; PO xác nhận dữ liệu hiện là demo, **không cần vòng Creator rà soát/migration nghiệp vụ**. Nếu cần có thể seed lại demo khóa học trong execution được mở sau này. Không giữ bán cũ chỉ để tránh sửa demo. Audit này không seed/reset. Seed sau này dùng script owner hiện có, phạm vi demo rõ, không blanket reset/reseed toàn stack, không xóa receipts/ledger/grants/evidence/AI history; không chuyển ProductType hoặc rewrite order cũ thành COURSE. Reader/history compatibility giữ bằng đường hiện có, không xây “legacy platform” mới.
+
+## 15. Comprehensive UI/UX inventory và disposition
+
+### 15.1 Quan sát trực tiếp và giới hạn
+
+Browser MCP đọc `localhost:3000`, desktop 1280px và mobile 390×844 ngày 28/11/2026. Public quan sát được **54 Content**, **9 Creator**, profile `/creators/demo-platform` có hai shelf. Creator hiện có đọc được Studio overview, Content create, Path empty và analytics zero-data sau khi tải xong. Đã mở các route list/operations/account ở bảng dưới; một số snapshot ban đầu chỉ loading và không được dùng để khẳng định data load PASS. Không bấm create/save/publish/upload/bank/payout/reminder. Tài khoản này không có nội dung: các dynamic detail/editor có **S**, chưa có runtime thao tác trên fixture sở hữu hợp lệ. Không giả mạo ownership hay tạo fixture để lấp audit.
+
+Screenshot desktop analytics xác nhận shell blue-glass hiện có, header/copy dài, chart empty chiếm phần lớn viewport trước số liệu và bảng kê. Screenshot mobile Content xác nhận CP04. Directory có card bio dài; cần tiết chế composition trong design system hiện hữu, không đổi brand/font/preset/global CSS. Chưa chạy Axe, full keyboard/contrast/true browser zoom hoặc đo production performance trong lượt này.
+
+### 15.2 Route-by-route completion inventory
+
+Prefix `S/` dưới đây = `/creator/studio/`; source tương ứng ở `apps/web-client/src/app/(creator)/creator/(workspace)/studio`. **Giữ chức năng** không đồng nghĩa giữ nguyên mọi màn riêng.
+
+| Bề mặt / mức quan sát | Giữ / hợp nhất / đơn giản / bỏ khỏi active experience | Completion UX |
+|---|---|---|
+| `/contribute`, `/contribute/status`, `/creator/request-access`, `/register/creator`; S, H fail C03 | Giữ application → Admin approve → invite/OTP → ACTIVE; aliases `/creator/apply`, `/creator/application`, `/become-instructor` một return flow. | Một trạng thái hồ sơ, private evidence, lỗi gửi lại/expire; phân biệt tài khoản Learner và Creator, không đổi role Learner. Chẩn đoán submit-button failure trước kết luận. |
+| Studio shell + overview; S+R | Giữ AppShell/sidebar/focus trap; primary **Tạo khóa học**, library là secondary. | Tổng quan → Khóa học → Nội dung của tôi → Học viên → Thu nhập; Q&A/reviews/support và Hồ sơ vẫn truy cập được. Đưa việc cần làm lên trước KPI/biểu đồ, zero khác unavailable. |
+| `S/contents`, `/create`, `/[courseId]`, `/detail`; S+R list/create, S detail | Giữ thư viện riêng và editor/preview, bỏ pricing/free-paid, discovery/public-product publish. | Tên, định dạng, cập nhật, sử dụng trong khóa học; thêm vào/chọn cập nhật Course từ composer. Tạo/lưu xong có đường quay lại khóa học; bảo toàn input sau lỗi. |
+| `S/courses`, `/new`, `/create`; S+R | Trở thành quản lý khóa học chính; bỏ “cũ”, bỏ redirect tạo Content. | List/search/status và primary tạo khóa học, không duplicate Content/Path catalogs. Draft/published/hidden/paused có nghĩa riêng. |
+| `S/courses/[courseId]`, `/detail`, `/curriculum`, `/single-video`; S | Reuse `CreatorResourceEditor`, preview và single-video editor; curriculum alias mở đúng step. | Một workspace: Thông tin → Nội dung → Giá & xuất bản; chọn nội dung thư viện hoặc biên soạn bằng control hiện có; không wizard sản phẩm mới. Save/preview/publish rõ, readiness có link tới chỗ cần sửa, không hiển thị nội bộ fingerprint/owner. |
+| `S/skills`, `/create`, `/[courseId]`, `/detail`; S+R list | Không active nav/tạo/bán; giữ mở record cũ nếu được tham chiếu. | Không bắt người dùng hiểu Skill/Content/Course cùng lúc; canonical Skills không đổi. |
+| `S/learning-paths`, `/[pathId]`; S+R list, S editor | Bỏ active create/publish/sale; không redesign Path composer mới. | Lấy lại pattern reorder/CAS/conflict khi có ích cho Course; giữ historical links, không redirect pathId thành courseId giả. |
+| Assessment/media/practice trong editor; S | Giữ upload/readiness/manual transcript/PDF/practice/assessment; không thêm AI assistance mới. | Trạng thái upload/lỗi/thử lại/lưu rõ; chọn đúng existing assessment context; kiểm private asset access từ reused content trong Course. |
+| `S/courses/[courseId]/learners`, `S/learning-analytics`; S+R analytics | Đưa quản lý học viên về Course; table/filter/export và historical Path analytics còn đọc đúng context. | Không nav “Học viên” rồi chỉ thấy Path. Giữ scoped pagination/current-page CSV/stale fence; chi tiết tiến độ đọc Learning thật. Không tạo BI module. |
+| `S/qa`, course `/faqs`; S+R QA | Hợp nhất lối vào theo khóa học; private note và FAQ vẫn hai quyền khác nhau. | Chưa trả lời trước, tìm đúng bài học; không lặp hai queue gây nhầm Course/Content; FAQ chỉ public qua thao tác có quyền, không public private note. |
+| `S/reviews`; S+R | Giữ chấm thực hành/rubric/evidence tại Learning. | Việt hóa “Bài cần phản hồi”, tiêu chí, trạng thái lưu; loading/error/retry, quyền reviewer giữ nguyên. |
+| `S/analytics`, `S/orders`, `S/settings`; S+R | Nhóm dưới Thu nhập: tổng quan + đơn hàng + nhận tiền/rút tiền; không bắt buộc gộp toàn bộ thành một component. | Số dư/việc cần làm trước chart; labels doanh số/phí/thu nhập/đang giữ/đã chi, kỳ tính rõ. Order mới chỉ khóa học, lịch sử loại cũ vẫn mô tả thật. Không đổi fee/hold policy hoặc gate Payment. |
+| `S/profile`, global `/profile`; S+R Studio | Hồ sơ công khai Creator riêng mục đích với account settings; bỏ các đường vòng không cần thiết. | Bio/avatar/chuyên môn/liên kết, xem hồ sơ công khai; account/avatar privacy, upload/delete failure retention. |
+| `S/support`, `S/communities`, `S/certificates`; S+R mở route | Support giữ; Communities source redirect `/support?topic=community`; Certificates redirect courses. Không dựng lại module đã retire. | Support đóng ticket/reply/private attachments có recovery; chứng chỉ giữ trong chức năng Course/Learning hiện có, không module quản lý mới. |
+| `/creator-content`; S+R desktop/mobile | Giữ URL làm **danh sách khóa học** để giảm chuyển route, metadata/copy/query kind COURSE. Không danh sách bán nội dung lẻ, không tab Path. | Search, creator, giá, sort, pagination theo owner; mobile search full row, filters wrap/grid, button trong viewport. One card → course detail. |
+| `/creators`; S+R desktop/mobile | Giữ Directory; chỉ count/shelf khóa học công khai thay Content/Path. | Card ngắn tên/chuyên môn/tóm tắt/count, bio dài ở profile; không fake trust/rating, không xóa demo disclosure. Empty Creator profile vẫn hợp lệ. |
+| `/creators/[slug]`; S+R sample | Giữ profile và **một shelf khóa học**, bỏ shelf Content/Path. Community không thành requirement mới. | Intro gọn, chuyên môn/liên kết, course list/paging; secondary API failure không làm mất profile. Giải CP05 card counts. |
+| `/courses/[slug]`, `/resources/[versionId]`; S | Reuse Course detail/preview/checkout; tài nguyên là preview hoặc học qua quyền Course, không thêm nút mua từng phần. | Nội dung học, tác giả, giá toàn khóa, ai phù hợp, yêu cầu, CTA đăng ký/mua/học tiếp đúng quyền; return intent từ directory/profile. |
+| `/creator-paths`, `/creator-paths/[slug]`, `/courses` aliases; S | List cũ về course catalog có query mapping; detail cũ chỉ compatibility có nghĩa, không silent slug/id remap. | Ngừng CTA bán/ghi danh mới loại cũ ở owner và Web; người có quyền đi tiếp reader, lịch sử đơn nguyên vẹn. |
+| `/dashboard/courses`, `/dashboard/creator-paths`, `/dashboard/orders`, `/learn/*`, Roadmap resources; S | Không redesign ngoài ranh giới integration. | Mua Course → chờ cấp quyền → học/resume đúng pin; access cũ và lịch sử không mất; không bán Content trở lại qua Roadmap entry. |
+
+### 15.3 Tiêu chuẩn thiết kế và nghiệm thu giao diện
+
+Reuse `AppShell`, `PublicPageShell/Header`, `PageHeader`, semantic tokens trong `globals.css`, Button/LinkButton, existing Form/Zod, Table/Pagination, EmptyState/ErrorState/LoadingState, ConfirmDialog. Tham chiếu composition Guest/Learner và Admin đã hoàn thiện, không copy implementation diagnostics/copy từ chúng. Operate cho Studio; Public ưu tiên hiểu khóa học và hành động đăng ký. Không thêm font/dependency/design system.
+
+Desktop: header ngắn + một primary action; library/course list là vùng chính; editor có content outline cạnh vùng soạn; secondary actions gom đúng chỗ. Mobile: sidebar đóng mặc định, focus trap/restore; header/actions xuống hàng; search full width, filter 1–2 cột; table dùng vùng cuộn có nhãn hoặc row layout phù hợp; actions học/lưu/xuất bản luôn thao tác được. Không dùng overflow hidden để che control lỗi. Dashboard/thu nhập đặt số liệu hữu ích trước chart empty; giữ dữ liệu cũ có nhãn khi refresh, không giả zero.
+
+Mọi surface có loading/empty/error/partial/success phù hợp, keyboard/focus, pending/double-submit protection, input retention, tiếng Việt và safe business errors. Nghiệm thu bằng viewport thật 390px và 1280px, 200% browser zoom, long text, positive cards và keyboard; Axe là hỗ trợ, không thay kiểm thực tế. Không coi thiếu PRODUCT.md/DESIGN.md là lý do tạo thêm dự án brand trong task này.
+
+## 16. Main workflow, API và integration disposition
+
+| Bước | Owner/đường hiện hữu | Hành vi completion và ranh giới |
+|---|---|---|
+| Đăng ký → duyệt → kích hoạt | Auth application/invite/OTP; Web contribute/activation | Giữ một lần duyệt gia nhập, eligibility ACTIVE ở Web và owner. Không seed credential để giả PASS activation. |
+| Biên soạn nội dung riêng | Catalog instructor/course draft + Platform media | Giữ content formats/documents; private library saves không công khai bán; cấm cross-owner edit/reference. |
+| Kết hợp thành khóa học | Catalog `course.controller.ts`, `creator-skill-composition.ts`, `course-version.service.ts` | Tái sử dụng composition/draft locks; thích nghi CONTENT → COURSE và private source snapshots. Không `latest` mutable lookup khi Learner đọc published curriculum. |
+| Xuất bản | `POST /course/api/courses/:id/publish`, preflight/publish-guard | Direct publish có readiness/ownership/revision; không Admin course approval, không update status qua PUT để bypass. |
+| Khám phá | `/creator-content`, `/creators`, profile → Catalog public Course query | kind COURSE only, public eligibility/moderation/sale policy, paging/count/summary đúng; no new Path/Content sale surface. |
+| Miễn phí / thanh toán | Learning free-enroll; Payment COURSE quote/order/SePay | Giá toàn khóa, không cộng giá từng Content, không tự trừ “đã sở hữu bài lẻ”. Order pin và fee snapshot hiện có. Path line quote chỉ dùng historical contract còn nghĩa vụ. |
+| Fulfillment → học tập | Payment outbox/Kafka → Learning enrollment/entitlement → `/learn/*` | COMPLETED khác access ready; retry owner idempotent; progress/resume/assessment/completion gắn pin. Không duplicate enrollment/earning từ shared content. |
+| Thu nhập → nhận tiền | Payment earnings/refund/payout + Auth scoped proof | UI dùng API hiện có, không tính net từ course cards. Duyệt payout khác settlement; UNKNOWN giữ original attempt, không tạo lại transfer. Không mở Live/billing/config. |
+
+Phạm vi source phải reach khi execution: Public pages/cards/Navbar/Footer/home links; Creator workspace/layout và editor callers; `actions/instructor/{courses,requests,...}`, `actions/creator-learning-path`; BFF hiện có nếu route có BFF, `api-client.ts` → Kong; Catalog course/path/instructor controllers/query/publish/domain; `packages/types` resource/content/composition; Learning media delivery/entitlement/assessment và Payment quote/order/sales tại đúng owner. Không thêm public prefix hoặc đổi Kong topology chỉ để rename UI.
+
+Ngừng bán ở **tất cả owner entry mới**: public list/detail CTA, free-enroll cho Content/Path, quote/order Path và standalone CONTENT, kể cả direct API/deep link/roadmap resources; read history/fulfillment đã thanh toán vẫn giữ. Không reject callback/fulfillment/reconcile của order đã có vì sản phẩm bị ngừng bán. Cutover cần phân biệt order pending trước cutoff với **new order**: khuyến nghị tiếp tục xử lý order đã phát hành theo snapshot/expiry hiện hữu, không tạo thêm order legacy; không hủy hoặc sửa tiền trong audit. Không xóa API read/internal version/receipt/DLQ chỉ vì bỏ navigation.
+
+## 17. PO decisions, trade-offs và phạm vi đã chốt
+
+PO trả lời trong chính lượt audit; không hỏi lại quyết định kỹ thuật thường lệ.
+
+| ID | Quyết định PO | Áp dụng và trade-off |
+|---|---|---|
+| D1 — CONFIRMED | Khóa học là sản phẩm công khai duy nhất; nội dung nhỏ chỉ authoring/content management. | Public và commerce mới về COURSE. Library không có giá/sales. Chấp nhận phải thích nghi owner creation/import; không rename Path để tránh việc này. |
+| D2 — CONFIRMED | “Cập nhật từng bản nháp, xuất bản riêng”. | Có thêm thao tác chọn cập nhật nhưng Creator kiểm soát tác động; không cập nhật dây chuyền hoặc đổi quyền học cũ. |
+| D3 — CONFIRMED | “Ngừng bán… dữ liệu demo… không cần… rà soát… cần thì seed lại”. | Bỏ content-review/conversion campaign và không giữ hai thị trường trong chuyển tiếp. Chuẩn bị demo Course bằng existing seed nếu cần khi mở execution; không audit mutation, không reset dữ liệu AI/financial evidence. |
+| D4 — CONFIRMED | “Tự động… không cần Admin duyệt… không cần version… tối ưu hiện có, không phát triển mới”. | Creator ACTIVE xuất bản trực tiếp bằng command hiện có sau readiness. Không pre-publication approval, không version-management UI/upgrade feature. Snapshot/pin kỹ thuật đã có giữ để an toàn; không thêm auto-publish worker. Admin duyệt gia nhập và safety moderation không bị suy ra là phải xóa. |
+
+**Không còn quyết định nghiệp vụ bắt buộc đang chờ PO** cho hướng completion ở trên. Phần giải nghĩa “không version” đã được nêu lại với PO: bỏ quản lý version khỏi UX, giữ cơ chế kỹ thuật hiện hữu; không đánh dấu PO đã yêu cầu xóa immutable history. Cutover xử lý order pending bằng contract hiện hữu là khuyến nghị kỹ thuật bảo toàn nghĩa vụ, không tạo feature kinh doanh mới. Nếu execution phát hiện đòi thay quyền lợi đã ghi nhận hoặc xóa snapshot/pin thì dừng đúng thay đổi contract đó để làm rõ; tiếp tục các UI block độc lập.
+
+## 18. Final Completion Blocks — plan only, implementation NOT OPEN
+
+Áp dụng `writing-plans` trong **chính Master Plan** theo yêu cầu PO. Đây là các block completion thay cho tiếp tục feature list cũ. Bắt đầu UI/UX và product simplification; không tạo plan song song hoặc mở Marketplace/LMS. Mọi checkbox dưới đây còn mở. Execution sau này dùng Superpowers workflow, TDD cho behavior change, targeted verification và independent review; không commit/push/deploy tự động.
+
+### CB1 — Studio shell, course-first IA và toàn bộ trang quản lý
+
+**Reach:** Creator workspace `layout.tsx`, Studio overview, `(content)/{courses,contents,skills,learning-paths}` entry pages và operations/account pages; components hiện hữu trong §15. **Depends:** D1–D4 đã chốt. Không bật CTA gọi API còn chặn COURSE trước CB3.
+
+- [ ] Thiết kế lại hierarchy và copy theo §15: Khóa học/Nội dung của tôi rõ vai trò; Q&A/reviews/support/profile/finance có lối vào nhất quán. Giữ route aliases cần thiết, bỏ active Path/Skill creation.
+- [ ] Hoàn thiện lists, filters/paging, empty/error/partial/retry, header/actions, mobile sidebar và các finance/support/profile screens; không chỉ đổi menu. Các control chưa đủ owner contract phải được nối hoàn chỉnh trong CB3 trước acceptance, không dùng placeholder thành phẩm.
+- [ ] Reuse PageHeader/tokens/forms/tables; giảm chart empty/giải thích kỹ thuật, không đổi business policy/số liệu. Kiểm privacy, CSV, focus trap/input retention từ các fixes cũ.
+- [ ] Browser desktop/mobile trên positive/empty/error data; navigation/deep-link/back không mất context. Gate: mọi active Studio route trong §15 có verdict và hành động chính đúng; không dead-end hoặc “Khóa học cũ”.
+
+### CB2 — Public catalog, Directory, Profile và course detail
+
+**Reach:** Public `creator-content`, `creators`, profile, `courses/[slug]`, cards, navbar/footer/home/aliases/return intent; instructor/public query consumers. **Depends:** course display contract CB3 trước nghiệm thu integration; không phát hành UI Course giả từ Path.
+
+- [ ] Một catalog khóa học và một shelf trên profile; cards dùng Course summary thống nhất. Reuse owner paging/filter/count/sort hiện có; giữ eligibility/moderation/public-safe creator projection.
+- [ ] Sửa CP04 bằng reflow search/filter/actions; thu gọn Directory card, giải CP05 count mismatch từ source/DTO. Detail chỉ giá toàn khóa, syllabus/creator/promise và một CTA đúng access state; preview không bán từng bài.
+- [ ] Bỏ public Content/Path tabs/CTA và remap old list links có ý nghĩa. Giữ old protected read/deep-link/history theo §16; không redirect ID khác aggregate.
+- [ ] Reuse positive-card Public regressions; verify API titles/count/paging khớp UI, search reload/back, creator filter, 390px controls nằm trong viewport, keyboard/200% zoom. Không chỉ dùng overflow assertion.
+
+### CB3 — Khóa học dùng nội dung thư viện và xuất bản trực tiếp
+
+**Reach:** Catalog `course.controller.ts` create/draft/import/publish; `creator-skill-composition.ts`, `course-version.service.ts`, course management/publish/query; `packages/types/src/{creator-resource,creator-content}.ts`; `CreatorResourceEditor`, Content create/editor, Course composer/preview/actions; media/assessment consumers. **Depends:** D1–D4. Đây là thích nghi capability có sẵn, không subsystem mới.
+
+- [ ] RED: mở rộng tests hiện có để chứng minh Creator ACTIVE tạo COURSE được, non-owner/revoked bị từ chối; private CONTENT không được public discovery/quote/enroll; không thể giả kind/IDs để lấy dữ liệu owner khác.
+- [ ] Adapt create restriction CP01 và existing editor flow; library Content bỏ giá bán/public-product CTA. Reuse source snapshot/composition mechanism cho CONTENT → COURSE; không yêu cầu thành phần phải công khai bán trước khi dùng.
+- [ ] RED → GREEN: một nguồn trong hai Course; sửa nguồn không đổi hai Course đã công khai; cập nhật chỉ draft A, B và enrollments cũ bất biến; stale revision/replay không ghi kép; source archive không phá pinned read. Chứng minh article/video/PDF/practice/assessment/completion/media bindings giữ đúng contract; không giả reuse bằng copy text mất asset/evidence refs.
+- [ ] Giữ sole publish, owner lock/revision guard và readiness; bỏ course pre-approval trong trải nghiệm/flow mới, không bypass ACTIVE/media/assessment/security. Không thêm version editor/upgrade job/auto publication.
+- [ ] Verify focused Catalog/shared types/Web regressions + guarded real DB interleaving/pins tại owner bị đổi + browser save/preview/publish/conflict trên fixture mới. Gate: library không sản phẩm bán; tạo một Course từ các nội dung riêng và xuất bản trực tiếp thành công, source update chọn từng draft.
+
+### CB4 — Retire bán Content/Path và nối workflow học/tiền
+
+**Reach:** Catalog public eligibility, Learning enrollment/path registration, Payment order/quote/Creator sales, Web enroll/checkout/dashboard/readers/Roadmap-resource entry; original-order callback/fulfillment/recovery. **Depends:** CB2–3 trước cutover.
+
+- [ ] RED → GREEN các entry mới từ §16 từ chối mua/ghi danh Content/Path, kể cả direct API; Course free/paid đúng ownership/version/price. Order cũ còn hiệu lực, callbacks/refund/earning/grants/history giữ nguyên. Không thay order line type, không cascade delete, không reset receipts.
+- [ ] Đơn COURSE giá toàn khóa, không owned-line deduction từ bài lẻ; học viên được Learning pin/read/resume/completion theo Course. Giữ signed webhook-only paid success, outbox/idempotency và original UNKNOWN fences.
+- [ ] Không làm campaign chuyển đổi/review demo. Nếu demo trống cần dữ liệu mới, chuẩn bị bounded owner seed bằng script hiện có, không reset/reseed toàn DB, không thay record AI/financial evidence. Nêu exact fixture ownership trước khi thực thi.
+- [ ] Verify free-enroll/read và quote/order/fulfillment regression tại boundary thay đổi. Tái sử dụng SePay Test Mode evidence H; chỉ chạy provider mới nếu thay payment contract cần evidence và có quyền Test Mode hữu hiệu, không đổi cấu hình trong audit. Payout proof/reauth/dual control không bị tác động bởi việc đổi catalog.
+
+### CB5 — Đóng các journey còn dang dở và ổn định chức năng
+
+**Reach:** Existing C03/C06/C07/media/support/finance tests và đúng owner khi fresh defect chứng minh cần fix; `tests/e2e/creator`, `tests/e2e/helpers/creator-scenario.ts`. **Depends:** các block UI/contracts liên quan; không tiếp tục composer Path như sản phẩm mới.
+
+- [ ] Chẩn đoán C03 submit-button failure trên flow gia nhập thật; sửa đúng root cause nếu còn; xác minh application/private evidence/Admin approve/invite/OTP/ACTIVE → Studio, và suspended/revoked bị chặn. Không coi offline 80/80 là activation PASS.
+- [ ] Chuyển composer acceptance sang Course/library flow: save/reload/conflict/local draft retention/publish. Kiểm timing từ response/observable save state; không chỉ tăng timeout để lấy PASS. Path conflict regression chỉ giữ nơi compatibility bị thay đổi.
+- [ ] Chạy lại Q&A/FAQ đúng `/qa`, private notes/cross-owner/version-bound behavior; learner filter/CSV/stale results; media upload/manual transcript/PDF recovery và duplicate POST trong spec; support CLOSED/privacy. Không sửa test kỳ vọng để che broken flow.
+- [ ] Chọn trong remaining refund/source revocation/missing-earning repair/Creator payout creation những ca bị cutover tác động hoặc có failure/blocker cụ thể còn hiệu lực; hoàn tất trong synthetic Development scope được mở, giữ history/proof/replay. Tái sử dụng H của C10, không chạy lại toàn bộ finance campaign hoặc gửi bank transfer. Ca chưa cần chạy vẫn ghi U, không suy thành defect. Những ca legacy Path không còn đường bán mới ghi RETIRED SCENARIO, không PASS giả; recovery của order/grant cũ vẫn phải bảo vệ.
+- [ ] Với C09: chỉ fault-inject khi owner flow còn phục vụ có rủi ro cụ thể cần kiểm. Dùng exact run-owned resource/event, không dừng Catalog DB/shared broker; không triển khai proxy framework chỉ để đóng mục lịch sử. Chưa chạy thì ghi U, không full recovery PASS.
+
+### CB6 — Integrated completion, review và handoff trong tài liệu hiện có
+
+**Depends:** CB1–5. **Reach:** Master Plan này, verification/handoff hiện hữu, affected tests. Không tạo master/ledger trùng.
+
+- [ ] Đi trọn registration → ACTIVE → private library → Course compose → direct publish → Public discovery/Profile/detail → free hoặc paid enrollment → learning/resume → earnings; phân biệt payment completed với fulfillment ready và payout approved với paid.
+- [ ] Kiểm riêng một nguồn/two courses/selective draft update/no repin; no legacy new sale/direct API bypass; positive/empty/error states toàn bộ active routes; CSV/privacy/revoked/ownership và focus/input retention.
+- [ ] Chạy commands hẹp theo scripts hiện tại: `pnpm --filter web-client exec tsc --noEmit`, affected Web Vitest, `pnpm --filter @lms/catalog-service exec vitest run <affected-tests>` (đối chiếu package name thực trước chạy); tests DB dùng `scripts/with-development-database.mjs --service <owner>` và target guard, existing Playwright config với no-seed fixtures có scope. Không broad build/restart shared runtime khi chưa phối hợp Gemini.
+- [ ] Independent review những boundary thực sự thay đổi: private source reuse/media, public-only Course eligibility, sole publish/pins, order-history/callback compatibility, privacy/reauth. Update findings/evidence trên source đã tích hợp; không coi agent report/test listing là PASS.
+- [ ] Gate đóng: CB1–6 có actual source/runtime verdict và limitations; không active product split/placeholder/dead CTA; chức năng core dùng được ở stack Development hiện có; fresh failures được sửa và retest. Không tự claim production performance, real-money settlement, human usability hay learning effectiveness. PO nghiệm thu sản phẩm; technical development không phụ thuộc tuyển người thật.
+
+**Thứ tự:** CB1/CB2 định hình và hoàn thiện UI trên contract đã chốt → CB3 nối Course/library → CB4 cutover commerce mới → CB5 đóng remaining journeys → CB6 integrated acceptance. Các sửa UI độc lập có thể làm trước; không public rollout nửa chừng khi owner vẫn chặn COURSE hoặc cho bán Content. Reuse toàn bộ remediation đã có; không mở lại từ WP0/C00E.
+
+**Review focus bắt buộc:** private CONTENT lọt public/order/free-enroll; media refs dùng chung mất ownership hoặc bị xóa khi source archive; replace draft làm mất sửa riêng; republish đổi learner pin/tiến độ; retire sale làm hỏng pending-order callback/earning/receipt. Năm rủi ro này có assertions tại CB3/4/6, không thêm platform mới để xử lý.
+
+**Planning verification — 28/11/2026:** Independent read-only builder check không tìm thấy mâu thuẫn mô hình buộc phải redesign lại; đề nghị cập nhật banner quyết định đã chốt, dùng anchor ổn định và thu hẹp finance retest theo actual impact. Các điểm này đã được tích hợp. Root kiểm cấu trúc §§13–18, đúng sáu CB, bốn quyết định PO, local file links và `git diff --check`; không chạy product test/build hoặc claim runtime acceptance từ kiểm tài liệu.
+
+**Kết quả audit trước khi PO duyệt triển khai:** D1–D4 đã chốt. Snapshot và enrollment pin kỹ thuật tiếp tục được dùng; Creator xuất bản qua workflow hiện có. §19 ghi các thay đổi và kết quả kiểm chứng sau khi PO mở CB1–CB6.
+
+## 19. Triển khai và kiểm chứng Completion Blocks
+
+PO mở CB1–CB6 sau checkpoint ở §18. Trạng thái dưới đây thay cho ghi chú planning-only của lượt trước. Thay đổi nằm trong checkout Development hiện tại.
+
+| Block | Kết quả triển khai và bằng chứng |
+|---|---|
+| CB1 — Studio | Khóa học có lối tạo và danh sách riêng. Nội dung của tôi dùng chung form tạo nháp và trình biên tập, bỏ định giá và xuất bản riêng. Học viên vào danh sách theo khóa học. Tổng quan đọc số câu hỏi cần trả lời bằng một yêu cầu tới hộp thư Q&A. Trang thu nhập đưa số liệu chính lên trước biểu đồ. Đã đọc giao diện ở 1280px và 390px. |
+| CB2 — Public | `/creator-content` hiển thị khóa học. Directory, Profile và các link khám phá dùng cùng mô hình. Link danh sách cũ giữ bộ lọc phù hợp khi chuyển hướng. Form tìm kiếm giữ đường quay lại, allowlist dùng route catalog mới cùng bộ lọc. Đã kiểm tra nút lọc và bounds ở 390px. Catalog Development lúc chụp chưa có khóa học công khai để chụp populated state. |
+| CB3 — Thư viện và xuất bản | Creator ACTIVE tạo COURSE bằng idempotency key. Lệnh ghép hiện có kiểm tra hai revision và lưu bản nội dung vào curriculum của khóa học. Course publish tạo snapshot sau preflight và khóa revision. Playwright Development đã ghép một nội dung vào hai khóa học, xuất bản, ghi danh, sửa riêng một bản nháp, xuất bản lại và xác nhận người học cũ đọc nội dung cũ cùng trạng thái tự kiểm tra. Sau khi lưu trữ nguồn, quyền học vẫn truy cập được. |
+| CB4 — Bán và ghi danh | Catalog public, Payment và Learning giới hạn giao dịch/ghi danh mới về Course. Luồng tiếp tục thanh toán cũ trả lại mã còn hiệu lực của đúng đơn đã phát hành. Test Payment xác nhận Content cũ không phát sinh đơn thay thế. Khôi phục `/dashboard/courses` từ danh sách ghi danh của Learning và bỏ redirect sang Path. Trang giữ lối vào Path đã mở khóa và chỉ mở trình học cho ghi danh khả dụng. Các callback, grant, manifest và lịch sử cũ tiếp tục dùng snapshot hiện hữu. |
+| CB5 — Hành trình còn lại | Playwright Dev đã nộp hồ sơ bằng tài khoản Learner, Admin duyệt, Auth ghi nhận gửi lời mời và Learner giữ lịch sử học. Browser kiểm tra Creator trả lời, ghi chú riêng còn sau khi tải lại, Creator khác bị từ chối và FAQ nháp chỉ được trả về cho học viên sau khi ghim đúng phiên bản. Trang hiển thị FAQ cho học viên còn chờ kết quả Browser. |
+| CB6 — Review | Review Luna High đã đối chiếu Course gate, media của nguồn riêng, publish snapshot, Path CTA và ảnh đại diện. Các lỗi media/publish phát hiện trong lúc triển khai được xử lý ở owner và kiểm tra hẹp theo bảng dưới. Trạng thái tích hợp toàn hệ thống vẫn PARTIAL. |
+
+| Bằng chứng | Kết quả |
+|---|---|
+| Catalog Vitest tập trung | 43/43 qua bốn file. Chạy lại riêng publish controller đạt 34/34 và `tsc --noEmit` đạt sau khi thêm phản hồi 503 an toàn khi transaction hết hạn. |
+| Catalog Development DB | `node scripts/with-development-database.mjs --service course -- pnpm --filter @lms/catalog-service exec vitest run test/course/course-publish-concurrency.database.test.ts` đạt 2/2. Target Catalog local Development được guard xác minh. |
+| Learning Vitest tập trung | 104/104 qua hai file, gồm pin, nhập nội dung, lời giải và ghi chú riêng. |
+| Media Vitest tập trung | 61/61 cho Media controller và 37/37 cho kiểm tra quyền truy cập theo CourseVersion. |
+| Auth Vitest tập trung | 27/27 cho Creator invitation outbox và xác thực mã mời/OTP. |
+| Payment Vitest tập trung | 36/36 cho contract đơn và Path. 20/20 ở nhóm gồm Path order, outbox và retry; các nhóm có test trùng. |
+| Refund và payout | 51/51 test tập trung cho refund/payout. Reconciliation payout với dữ liệu tổng hợp trên Payment Development DB đạt 1/1 qua `with-development-database --service payment`; dùng bằng chứng reauth tổng hợp trong test. |
+| Kafka và Learning outbox | Broker Development trả ba group Catalog/Learning/Payment ở trạng thái Stable với một thành viên mỗi group và có topic commerce. Đọc Learning Development DB qua target guard xác nhận mỗi ca ghi danh miễn phí Library và Q&A có đúng một outbox event `learning.enrollment.created` đã PUBLISHED. |
+| Web và shared types | `tsc --noEmit` và 13/13 test Web tập trung đạt ở đợt đầu. Web production build đạt trước bản sửa trang «Khóa học của tôi». Bốn suite Web cuối, gồm trang học viên và catalog, đạt 5/5. Typecheck toàn Web sau bản sửa cuối bị dừng sau khi chạy kéo dài. `@lms/types` build đạt và return-intent đạt 132/132 sau khi thêm route catalog. |
+| Kiến trúc | 21/21 cho DB isolation, Nest graph và Kafka contract khi chạy riêng. Suite tooling rộng hơn còn lỗi timeout, cổng đã dùng và lỗi ở test launch/Auth hiện tại. |
+| Development Browser/Kong | Lượt đầu đạt 2/3, gồm Library/pin và application/approval. Library/pin đạt lần hai cùng public detail và Studio 390px. Các lượt Q&A sau kiểm tra được trình soạn, ghim FAQ và quyền đọc qua API, còn thiếu hiển thị FAQ trên trang học. Catalog Browser xác nhận alias, bố cục 390px, tìm kiếm, lọc giá và giữ bộ lọc sau tải lại. Back trả về đúng URL, nhưng trường tìm kiếm chưa hiện trong thời gian chờ của test. Các lượt khác gặp 502/504 và một transaction xuất bản hết hạn trong Development. Kiểm tra Dev dùng target guard, fixture riêng, `E2E_SKIP_SEED=true`, `E2E_DISABLE_ARTIFACTS=true` và `pnpm test:creator:ui <spec> --reporter=line`. |
+
+Ảnh đại diện: [Catalog desktop](../evidence/creator-commerce/completion-catalog-1280.png), [Catalog mobile](../evidence/creator-commerce/completion-catalog-390.png), [Tạo khóa học desktop](../evidence/creator-commerce/completion-studio-course-create-1280.png), [Tạo khóa học mobile](../evidence/creator-commerce/completion-studio-course-create-390.png).
+
+Các gate còn mở gồm kích hoạt OTP, hành trình từ trang «Khóa học của tôi» đến FAQ và PDF/video trên trình duyệt, và kiểm chứng responsive/accessibility đầy đủ cho mọi trang Creator. Ca Browser đọc «Khóa học của tôi» qua tài khoản thử đã hết thời gian chờ render. Một số spec cũ vẫn mô tả hành trình tạo và bán Path/Content. Cần cập nhật các spec đó theo luồng Course hoặc ca đọc dữ liệu lịch sử trước khi dùng toàn bộ suite Creator để nghiệm thu. E2E SePay Test Mode và payout hai Admin dùng bằng chứng checkpoint §12.4. Lượt này chưa có lượt SePay mới, kiểm chứng đầy đủ recovery Kafka trên giao dịch mới, hoặc đối soát người dùng cuối cho refund/payout/support.
+
+Lượt Browser dừng ở publish do transaction hết hạn. Lần dọn lại qua API sau khi reviewer đăng nhập được đã lưu trữ khóa học thử `ed130575-40c4-475d-851c-b0690b41aa68` và tạm khóa tài khoản Creator của đúng ca đó, cả hai trả HTTP 200. Hai tài khoản thử còn lại đã SUSPENDED.
+
+## 20. Final Stabilization & UI/UX Optimization Checkpoint · 28/11/2026 ICT
+
+- **Chẩn đoán Catalog (`/creator-content`):** Kiểm tra read-only trên `nexedu_catalog` qua `assert-development-env.mjs --service course --connect` xác nhận bảng `courses` hiện có 54 `CONTENT` `PUBLISHED`, 29 `CONTENT` `ARCHIVED`, 3 `CONTENT` `ARCHIVED/VISIBLE`, 18 `COURSE` `ARCHIVED` và **0 `COURSE` `PUBLISHED`**. Nguyên nhân `/creator-content` trả danh sách trống là dữ liệu hiện tại chưa có khóa học (`COURSE`) ở trạng thái `PUBLISHED` sau cutover mô hình Course-only, không phải lỗi query/filter hay cấu hình. Không tạo dữ liệu giả.
+- **Redesign `/creator-content` và `/creators`:** Chuẩn hóa `PublicPageShell`, `PublicPageHeader`, thanh tìm kiếm/lọc `glass-panel`, card hierarchy, trạng thái `PublicState` và phân trang. Sửa lỗi mobile CP04 trên `/creator-content` (`390×844`: ô tìm kiếm 324px, nút Áp dụng nằm gọn trong viewport `right=357px`, `overflow: false`).
+- **Consistency & Performance:** Sửa link thử lại ở `/dashboard/courses` dùng `next/link`, xóa dependencies không dùng (`motion`, `@hello-pangea/dnd`, `canvas-confetti`, `@types/canvas-confetti`), thay `useReducedMotion` bằng hook nhẹ `src/hooks/use-reduced-motion.ts`, bật `optimizePackageImports`, chặn polling thừa khi tab ẩn hoặc chưa có tác vụ nghiên cứu. Tạo chuẩn [Frontend Architecture Standards](../architecture/FRONTEND-ARCHITECTURE-STANDARDS.md).
+- **Kiểm chứng:** `creator-content/page.test.tsx` (2/2), `auth.test.ts` (21/21), `auth-session-restore.test.ts` (23/23), `web-client` `tsc --noEmit` + `next build` PASS. Playwright MCP trên `next start` (desktop `1280×800` + mobile `390×844`) xác nhận `/creator-content`, `/creators`, `/creator/studio`, `/creator/studio/courses`, `/dashboard/courses` hiển thị đúng, 0 console error, 0 overflow. Hiệu năng `next start` (warm): `/` 1670ms→460ms, `/creator-content` 414ms→101ms, `/creators` 708ms→218ms, `/login` 231ms→19ms.
+
+### 20.1 Course-Only Demo Seed & Populated Catalog Verification · 28/11/2026 ICT
+
+- **Cập nhật seed scripts theo mô hình Course-only:** Tạo [creator-courses.mts](../../scripts/seed/creator-courses.mts) (idempotent qua deterministic UUID `nexedu-demo-course-v1:*`, tạo/tái sử dụng `CONTENT` riêng tư và tạo/xuất bản `COURSE` qua Owner APIs: `POST /course/api/courses`, `PUT /course/api/courses/:id`, `POST /media/api/upload/*`, `POST /course/api/instructor/courses/:id/skill-imports`, `POST /learning/api/assessments` + `publish` cho khóa có phí `ASSESSED`, `POST /course/api/instructor/courses/:id/publish-preflight` và `POST /course/api/courses/:id/publish`). Cập nhật [demo-catalog.mjs](../../scripts/seed/demo-catalog.mjs) và `package.json` (`seed:creator-courses`) để không tiếp tục seed Content/Path như sản phẩm thương mại độc lập.
+- **Kết quả chạy seed & idempotency:**
+  - Pass 1 (`pnpm seed:demo -- --apply --without-orders`): tạo và xuất bản thành công **17 khóa học (`COURSE`)** phân bổ cho 4 demo Creator (`demo-web`: 3, `demo-backend`: 5, `demo-data`: 3, `demo-platform`: 6), giữ 3 empty Creator (`demo-mobile`, `demo-cloud`, `demo-design`: 0 khóa học). Gồm cả khóa học miễn phí (`CONTENT_ONLY`) và khóa học trả phí 49.000₫–99.000₫ (`ASSESSED` có Assessment tổng kết + Q&A `supportTermsSummary`).
+  - Pass 2 (`pnpm seed:demo -- --apply --without-orders`): **17/17 `[SKIP] ... already PUBLISHED`**, 0 bản ghi trùng lặp.
+- **Kiểm chứng API & Browser (Playwright MCP trên `next start`):**
+  - `GET /course/api/courses?page=1&limit=12&creatorResourceKind=COURSE` trả `total: 17` (trang 1: 12 khóa học, trang 2: 5 khóa học); `GET /course/api/instructors?page=1&limit=20` trả `courseCount` khớp (`6, 3, 5, 3, 0, 0, 0`).
+  - `/creator-content` (Desktop `1280×800` & Mobile `390×844`): 12 card trang 1, 5 card trang 2, `0` ảnh lỗi (`brokenImgs: 0`), lọc `?q=React&price=free` trả 1 khóa học, `0` overflow, `0` console errors.
+  - `/creators/demo-web`: hiển thị 3 khóa học; `/courses/[slug]` hiển thị đúng khóa học miễn phí (`Git: Quản lý thay đổi và phối hợp`) và khóa học trả phí (`Fullstack: Xác thực JWT với Next/Nest` · `Mua khóa học — 79.000đ`).
+
+### 20.2 Course Detail Redesign, Checkout Modal & Rating Removal · 28/11/2026 ICT
+
+- **Cải thiện Course Detail (`/courses/[slug]`):** Bổ sung thumbnail tỷ lệ `16:9`, gom gọn thẻ giá & hành động bên phải (`self-start`, không chèn form thanh toán inline), làm rõ mục tiêu (`Bạn sẽ đạt được gì` với icon `CheckCircle2`), gộp `Đối tượng phù hợp & yêu cầu`, hiển thị giáo trình theo chương/bài với định dạng (`Video` / `Bài đọc`) và ẩn thời lượng khi `= 0`, giữ nguyên thông tin Creator & khóa học liên quan.
+- **Loại bỏ toàn bộ UI/callers đánh giá & số sao:** Gỡ khu vực đánh giá học viên trên Course Detail, gỡ hiển thị sao/rating trên `PublicCourseCard`, `/creators` và bộ lọc `Đánh giá cao nhất` trên `InstructorFilters`, dọn imports/callers dư thừa (`getCourseReviewsAction`, `CourseReviewPanel`). Không xóa dữ liệu lịch sử trong DB và giữ nguyên luồng chấm bài thực hành (`/creator/studio/reviews`).
+- **Redesign Checkout Modal (`CourseCheckoutModal` + `EnrollButton`):**
+  - Bấm `Mua khóa học` mở modal 2 bước dùng shared `Dialog`, `Button`, `StatusBadge`, `toast`: Bước 1 xác nhận thông tin đơn hàng (tên khóa học, tác giả, số tiền) → Bước 2 hiển thị QR chuyển khoản, tên ngân hàng, tên người nhận, số tài khoản, số tiền, nội dung chuyển khoản (kèm nút `Sao chép`), đếm ngược thời gian còn lại và trạng thái thanh toán.
+  - Gỡ bỏ hoàn toàn hướng dẫn SePay Test Mode, provider config, internal IDs và API diagnostics khỏi giao diện người dùng (bao gồm cả `PaymentStatusPanel`).
+  - Giữ trạng thái đơn hàng đang chờ để khôi phục đúng đơn hiện hữu khi đóng/mở lại modal (`continuePaymentAction`, không tạo đơn trùng). Tự động kiểm tra định kỳ `getOrderAction` + `getEnrollmentStatusAction`; khi `COMPLETED` và `ACTIVE` sẽ thông báo thành công, đóng modal và chuyển thẳng vào `/learn/...`. Giữ nguyên SePay signed webhook, order lifecycle, Kafka/outbox và financial integrity.
+- **Kiểm chứng:**
+  - `tsc --noEmit` & `pnpm --filter web-client build`: PASS (`0` lỗi).
+  - Vitest tập trung (`ai-governance-panel.test.tsx`, `public-course-card.test.tsx`, `creator-content/page.test.tsx`, `auth.test.ts`, `enroll-button.test.tsx`): **5/5 files, 32/32 tests PASS**.
+  - Playwright MCP trên `next start` (Desktop `1280×800` & Mobile `390×844`): xác nhận `/creator-content`, `/creators`, `/courses/fullstack-xc-thc-jwt-vi-nextnest` không còn sao/đánh giá, `0` console error; xác nhận Checkout Modal Bước 1 → Bước 2 hiển thị QR/VPBank/NexEdu/số tài khoản/79.000 ₫/nội dung chuyển khoản `NEX697A2042AEFA20CEB72FF725409D08` sạch thông tin kỹ thuật, đóng và bấm `Tiếp tục thanh toán — 79.000đ` mở lại đúng đơn cũ không tạo trùng, mobile `390×844` `overflow: false`.

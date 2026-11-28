@@ -44,7 +44,6 @@ const CAPABILITY_MATRIX = [
   { capability: 'learning.read', owner: 'learning-service', guard: 'AdminGuard + minimized projection', scope: 'Thống kê học tập, ghi danh, chứng chỉ và kiểm duyệt Q&A' },
   { capability: 'finance.read / payout.approve / payout.settle / bank.reveal', owner: 'payment-service', guard: 'AdminGuard + Dual-Control + Reauth', scope: 'Đối soát, hoàn tiền, lộ trình rút tiền tách người duyệt & chi' },
   { capability: 'config.manage / config.approve', owner: 'auth & payment', guard: 'AdminGuard + Proposal Dual-Control', scope: 'Feature flags và chính sách thương mại tách người đề xuất / duyệt' },
-  { capability: 'ai.read / ops.dlq.replay / audit.read', owner: 'ai & all owners', guard: 'AdminGuard + Always-Enabled + Audit', scope: 'Giám sát AI Hub qua Kong, DLQ replay và nhật ký kiểm toán' },
 ];
 
 export default function AdminUsersPage() {

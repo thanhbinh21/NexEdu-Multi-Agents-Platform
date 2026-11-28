@@ -11,7 +11,7 @@ import {
   Server,
   Sparkles,
 } from 'lucide-react';
-import { useReducedMotion } from 'motion/react';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { TechIcon } from '@/components/ui/tech-icon';
 
 interface RoadmapTech {

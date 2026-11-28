@@ -351,9 +351,11 @@ describe('Operator cancellation receipt recovery', () => {
 });
 
 describe('AgentOwnerService.resolveContext', () => {
-  it('rechecks the signed actor and resolves context without creating a task fence', async () => {
-    const assertActive = vi.fn(async (actor: TaskActor) => {
-      expect(actor).toEqual({ userId: actorId, userRole: 'learner', traceId });
+  it('uses the canonical Admin role and assistant grant for internal context resolution', async () => {
+    const assertActive = vi.fn(async (actor: TaskActor, capability?: string) => {
+      expect(actor.userId).toBe(actorId);
+      expect(capability).toBe('learning-assistant');
+      return { ...actor, userRole: 'admin' };
     });
     const resolveCompanionContexts = vi.fn(async () => ({ contexts: [context], rejected: [] }));
     const service = new AgentOwnerService({} as never, {} as never, {} as never, assertActive,
@@ -361,7 +363,17 @@ describe('AgentOwnerService.resolveContext', () => {
 
     await expect(service.resolveContext({ traceId }, { actorId, refs })).resolves.toEqual({ contexts: [context] });
     expect(assertActive).toHaveBeenCalledOnce();
-    expect(resolveCompanionContexts).toHaveBeenCalledWith({ userId: actorId, userRole: 'learner', traceId }, refs, expect.any(AbortSignal));
+    expect(resolveCompanionContexts).toHaveBeenCalledWith({ userId: actorId, userRole: 'admin', traceId }, refs, expect.any(AbortSignal));
+  });
+
+  it('blocks Admin context resolution when the assistant grant is missing', async () => {
+    const assertActive = vi.fn(async () => { throw new Error('grant missing'); });
+    const resolveCompanionContexts = vi.fn();
+    const service = new AgentOwnerService({} as never, {} as never, {} as never, assertActive,
+      { resolveCompanionContexts } as never);
+
+    await expect(service.resolveContext({ traceId }, { actorId, refs })).rejects.toThrow('grant missing');
+    expect(resolveCompanionContexts).not.toHaveBeenCalled();
   });
 
   it('fails closed when any requested context is rejected or not LOCAL_ONLY', async () => {
@@ -373,7 +385,10 @@ describe('AgentOwnerService.resolveContext', () => {
   });
 
   it('queries active user roadmaps truthfully from PersonalRoadmapService', async () => {
-    const assertActive = vi.fn(async () => undefined);
+    const assertActive = vi.fn(async (actor: TaskActor, capability?: string) => {
+      expect(capability).toBeUndefined();
+      return { ...actor, userRole: 'admin' };
+    });
     const summaries = { roadmaps: [
       { id: 'roadmap-1', title: 'Full Stack Java', status: 'ACTIVE', revision: 2, itemCount: 5, updatedAt: '2026-10-31T00:00:00Z' },
     ] };

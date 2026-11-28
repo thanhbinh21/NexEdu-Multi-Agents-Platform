@@ -20,6 +20,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/my-roadmaps\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/items\/[a-z0-9][a-z0-9._:-]{0,159}$/i, query: new Set() },
   { path: /^\/search$/, query: new Set(['q', 'kind', 'technology', 'level', 'price', 'availability', 'prerequisite', 'page', 'mode', 'topic', 'role']) },
   { path: /^\/courses$/, query: new Set(['q', 'category', 'sortBy', 'minPrice', 'maxPrice', 'minRating', 'level', 'page']) },
+  { path: /^\/creator-content$/, query: new Set(['q', 'creatorId', 'price', 'sortBy', 'page']) },
   { path: /^\/courses\/[a-z0-9_-]+$/i, query: new Set(['resourceVersionId', 'resourceKey', 'returnTo']) },
   { path: /^\/courses\/[a-z0-9_-]+\/resources\/[a-z0-9][a-z0-9._:-]{0,159}$/i, query: new Set(['lessonId', 'sectionId', 'resourceKey', 'returnTo']) },
   { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo', 'creatorResourceKey', 'creatorVersionId', 'creatorPathId', 'creatorPathRevision', 'resourceVersionId']) },

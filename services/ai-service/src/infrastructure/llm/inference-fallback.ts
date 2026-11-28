@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 export const inferenceFallbackV1Schema = z.object({
   version: z.literal(1), workflowAttempt: z.literal(1), switchConsumed: z.literal(true),
-  activeProvider: z.enum(['openrouter', 'groq']),
+  activeProvider: z.enum(['openrouter', 'groq', 'deepseek']),
   sourceRequestId: z.string().uuid(), backupRootRequestId: z.string().uuid(), activeRequestId: z.string().uuid(),
   sourceRevision: z.number().int().positive(), claimedAt: z.string().datetime(),
   reasonCode: z.enum(['PROVIDER_UNAVAILABLE', 'PROVIDER_QUOTA', 'PROVIDER_TRANSPORT_UNCERTAIN']),
@@ -29,10 +29,8 @@ type FallbackEvidence = {
 
 export function classifyInferenceFallback(evidence: FallbackEvidence): 'ELIGIBLE' | 'BLOCKED' {
   const failure = evidence.failure;
-  if (!failure || failure.provider !== 'gemini' || evidence.switchConsumed
+  if (!failure || !['gemini', 'groq', 'deepseek'].includes(failure.provider) || failure.dispatchCertainty !== 'NOT_SENT' || evidence.switchConsumed
     || !evidence.restartSafe || !evidence.routeAuthorized || !evidence.budgetReady || evidence.sourceHasResult) return 'BLOCKED';
-  if (failure.origin === 'LOCAL_RUNTIME' && failure.category === 'LOCAL_DEADLINE_EXCEEDED'
-    && failure.phase !== undefined && failure.dispatchCertainty === 'UNKNOWN') return 'ELIGIBLE';
   if (failure.origin !== 'PROVIDER') return 'BLOCKED';
   const transient = failure.category === 'TRANSIENT_SERVER_ERROR' && failure.httpStatus !== undefined
     && failure.httpStatus >= 500 && failure.httpStatus < 600;
@@ -40,10 +38,7 @@ export function classifyInferenceFallback(evidence: FallbackEvidence): 'ELIGIBLE
     && (failure.category === 'AUTH_FAILED' && [401, 403].includes(failure.httpStatus ?? 0)
       || failure.category === 'RATE_LIMIT_EXCEEDED' && failure.httpStatus === 429
       || ['DAILY_QUOTA_EXCEEDED', 'PROVIDER_HOLD', 'PROVIDER_UNAVAILABLE'].includes(failure.category));
-  const uncertainCount = failure.phase === 'COUNT_TOKENS'
-    && ['SENT', 'UNKNOWN'].includes(failure.dispatchCertainty ?? '')
-    && (transient || ['TRANSPORT_FAILURE', 'TIMEOUT', 'PROVIDER_UNAVAILABLE'].includes(failure.category));
-  return projectRouteUnavailable || uncertainCount || transient
+  return projectRouteUnavailable || transient
     || ['RATE_LIMIT_EXCEEDED', 'DAILY_QUOTA_EXCEEDED', 'TRANSPORT_FAILURE', 'PROVIDER_HOLD', 'PROVIDER_UNAVAILABLE'].includes(failure.category)
     ? 'ELIGIBLE' : 'BLOCKED';
 }

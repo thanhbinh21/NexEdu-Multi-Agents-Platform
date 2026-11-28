@@ -6,7 +6,7 @@ import { withRetry } from '@lms/db-prisma';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { publicCourseCatalogWhere } from '../../../course/public-course-visibility.js';
 import { fetchPublicCreators } from '../../../infrastructure/clients/auth-client.js';
-import { CreatorSkillCompositionSchema, parseCreatorContentDocument, type CreatorContentSnapshot } from '@lms/types';
+import { CreatorSkillCompositionSchema, type CreatorContentSnapshot } from '@lms/types';
 
 const SORT_MAP: Record<string, Prisma.CourseOrderByWithRelationInput> = {
   newest: { createdAt: 'desc' },
@@ -124,7 +124,7 @@ export class CourseQueryService {
 
   async getCourseBySlug(slug: string, traceId: string) {
     const course = await this.prisma.course.findFirst({
-      where: { status: 'PUBLISHED', OR: [{ slug }, { id: slug }] },
+      where: { creatorResourceKind: 'COURSE', status: 'PUBLISHED', OR: [{ slug }, { id: slug }] },
       select: {
         id: true, slug: true, categoryId: true, instructorId: true, status: true,
         createdAt: true, updatedAt: true, averageRating: true, ratingCount: true,
@@ -266,7 +266,7 @@ export class CourseQueryService {
     const effectiveMinRating = ratingFloor !== undefined && !isNaN(ratingFloor) ? ratingFloor : undefined;
     const effectiveLevel = level && ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'].includes(level) ? level : '';
     const priceFilter = query.price === 'free' ? 'free' : query.price === 'paid' ? 'paid' : '';
-    const resourceKind = publicCreatorResourceKind(query.creatorResourceKind);
+    const resourceKind = 'COURSE';
     const instructorId = typeof query.instructorId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(query.instructorId)
       ? query.instructorId
       : '';
@@ -293,20 +293,19 @@ export class CourseQueryService {
     if (effectiveLevel) where.level = effectiveLevel as any;
     if (priceFilter === 'free') where.price = { ...(where.price as object), equals: 0 };
     if (priceFilter === 'paid') where.price = { ...(where.price as object), gt: 0 };
-    if (resourceKind) where.creatorResourceKind = resourceKind;
     if (instructorId) where.instructorId = instructorId;
 
     const [categories, priceAgg] = await Promise.all([
-      cacheGet('cache:categories:public-v1', () => this.prisma.category.findMany({
+      cacheGet('cache:categories:public-v2', () => this.prisma.category.findMany({
         include: { _count: { select: { courses: { where: { status: 'PUBLISHED', ...publicCourseCatalogWhere() } } } } },
         orderBy: { order: 'asc' },
       }), 600),
-      cacheGet('cache:courses:price-range:public-v1', () => this.prisma.course.aggregate({
+      cacheGet('cache:courses:price-range:public-v2', () => this.prisma.course.aggregate({
         where: { status: 'PUBLISHED', ...publicCourseCatalogWhere() }, _min: { price: true }, _max: { price: true },
       }), 600),
     ]);
     const listResult = await cacheGet(buildCacheKey({
-      publicCatalogPolicy: 'm1-fixture-exclusion-v2', keyword, categorySlug, sortBy, resourceKind, instructorId, priceFilter,
+      publicCatalogPolicy: 'course-only-v1', keyword, categorySlug, sortBy, resourceKind, instructorId, priceFilter,
       minPrice: effectiveMinPrice, maxPrice: effectiveMaxPrice, minRating: effectiveMinRating,
       level: effectiveLevel, page, limit,
     }), async () => {
@@ -318,7 +317,6 @@ export class CourseQueryService {
             thumbnail: true, price: true, level: true, instructorId: true, totalLessons: true,
             totalDuration: true, createdAt: true, averageRating: true, ratingCount: true,
             enrollmentCount: true, category: { select: { name: true, slug: true } },
-            versions: { where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { creatorContentDocument: true } },
           },
           orderBy: SORT_MAP[sortBy] || SORT_MAP.newest, skip, take: limit,
         }),
@@ -336,20 +334,8 @@ export class CourseQueryService {
 
     return {
       courses: listResult.courses.map((course) => {
-        const version = course.versions[0];
-        const { versions: _versions, ...courseSummary } = course;
-        let contentPresentation: { contentFormat?: 'VIDEO' | 'ARTICLE'; contentHasPdf?: boolean } = {};
-        if (course.creatorResourceKind === 'CONTENT' && version) {
-          try {
-            const document = parseCreatorContentDocument(version.creatorContentDocument);
-            contentPresentation = {
-              contentFormat: document.lesson.format,
-              contentHasPdf: Boolean(document.attachments.length || (document.lesson.format === 'ARTICLE' && document.lesson.source.kind === 'PDF')),
-            };
-          } catch { /* Missing public presentation metadata stays omitted. */ }
-        }
         const creator = creatorsById.get(course.instructorId);
-        return { ...courseSummary, ...contentPresentation, creatorName: creator?.displayName ?? null, creatorSlug: creator?.slug ?? null, price: Number(course.price) };
+        return { ...course, creatorName: creator?.displayName ?? null, creatorSlug: creator?.slug ?? null, price: Number(course.price) };
       }),
       total: listResult.total, page, limit,
       filters: {

@@ -420,7 +420,7 @@ export default function LessonPage() {
     ? creatorPathReturnHref
     : origin || (data?.course.slug
       ? `/courses/${encodeURIComponent(data.course.slug)}?readerReturnFocus=1`
-      : '/creator-paths');
+      : '/dashboard/courses');
   const creatorPathNavigation = isCreatorPathPreview ? null : creatorPathContext?.manifest
     ? resolveCreatorPathManifestReaderNavigation(
       creatorPathContext.manifest,
@@ -511,7 +511,7 @@ export default function LessonPage() {
           <Link href={withNestedReturnIntent('/dashboard?resume=goal', origin)}>
             <Button variant="outline" className="rounded-xl">Quay lại lộ trình</Button>
           </Link>
-          <Link href="/dashboard/creator-paths">
+          <Link href="/dashboard/courses">
             <Button variant="ghost" className="rounded-xl">Về khóa học của tôi</Button>
           </Link>
         </div>
@@ -523,8 +523,8 @@ export default function LessonPage() {
     ? mediaDelivery
     : { key: mediaDeliveryKey, status: 'loading' };
   const hasVideo = visibleMediaDelivery.status === 'ready';
-  const contentDocument = data.course.creatorContentDocument;
-  const isNewCreatorContent = data.course.creatorResourceKind === 'CONTENT' || Boolean(contentDocument);
+  const contentDocument = lesson.creatorContentDocument ?? data.course.creatorContentDocument;
+  const isNewCreatorContent = data.course.creatorResourceKind === 'CONTENT' || Boolean(data.course.creatorContentDocument);
   const isCreatorContent = isNewCreatorContent || Boolean(data.course.creatorContent?.format === 'SINGLE_VIDEO');
   const contentPractices = contentDocument?.practice ?? [];
   const primaryDocumentLesson = contentDocument && Boolean(lesson.stableLessonKey)
@@ -810,7 +810,7 @@ export default function LessonPage() {
           <section id={isCreatorPathReader ? 'creator-path-attachments' : undefined} className={`space-y-4 ${isCreatorPathReader ? 'scroll-mt-24' : ''}`} aria-labelledby="creator-content-attachments-title">
             <div>
               <h2 id="creator-content-attachments-title" className="text-base font-bold text-slate-800">PDF đính kèm</h2>
-              <p className="mt-1 text-sm text-slate-600">Tài liệu thuộc phiên bản Content đang học.</p>
+              <p className="mt-1 text-sm text-slate-600">Tài liệu đi kèm bài học này.</p>
             </div>
             {contentDocument.attachments.map((attachment) => (
               <PdfLessonViewer

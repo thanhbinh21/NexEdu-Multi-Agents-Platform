@@ -7,6 +7,7 @@ vi.mock('../../src/modules/roadmap-knowledge/clients/course-roadmap-client.js', 
 vi.mock('../../src/modules/roadmap-knowledge/career-intelligence/public-jd-import.js', () => ({ importPublicJdUrl }));
 
 import { CareerIntelligenceService } from '../../src/modules/roadmap-knowledge/career-intelligence/career-intelligence.service.js';
+import { prepareCareerDraft } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.js';
 
 const routeModel = 'gemini-3.5-flash-lite';
 const routeTerms = 'career-gemini-free-reviewed-v1:test-route-v1';
@@ -15,6 +16,7 @@ const profile = {
   capability: 'career-intelligence' as const,
   configured: true,
   enabled: true,
+  featureEnabled: true,
   provider: 'gemini',
   model: routeModel,
   routeVersion: 'test-route-v1',
@@ -49,7 +51,6 @@ function providerResponse(content: unknown, id = requestId, model = routeModel) 
 }
 
 function configureAi(capabilityProfile = profile) {
-  vi.stubEnv('CAREER_AI_ENABLED', 'true');
   const ai = {
     getCapabilityProfile: vi.fn(async () => capabilityProfile),
     generateCapability: vi.fn(async (request: { requestId: string; input: Record<string, unknown> }) =>
@@ -60,15 +61,68 @@ function configureAi(capabilityProfile = profile) {
 
 function careerConsent(overrides: Record<string, unknown> = {}) {
   return { accepted: true as const, provider: 'gemini' as const, model: routeModel, termsVersion: routeTerms,
-    reviewedRedacted: true as const, dataRightsConfirmed: true as const, ...overrides };
+    profileVersion: profile.profileVersion, reviewedRedacted: true as const, dataRightsConfirmed: true as const, ...overrides };
 }
 
 describe('CareerIntelligenceService', () => {
+  it('does not infer consent for a new gateway when the client omits the current binding', async () => {
+    const ai = configureAi();
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'CV', text: 'SQL development experience' }], useAi: true, requestId,
+      consent: careerConsent({ profileVersion: undefined }),
+    });
+    expect(result.provider.used).toBe(false);
+    expect(ai.generateCapability).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     getPublicRoadmapCatalog.mockResolvedValue({ dataset });
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); });
+
+  it('blocks new analysis and matching during Career maintenance before catalog or provider work', async () => {
+    const ai = configureAi({ ...profile, featureEnabled: false });
+    const service = new CareerIntelligenceService(ai as never);
+
+    await expect(service.analyzeCareerSources('creator-1', {
+      sources: [{ kind: 'JD', text: 'Required SQL.' }],
+    })).rejects.toMatchObject({ code: 'AI_FEATURE_DISABLED', statusCode: 503 });
+    await expect(service.match('admin-1', { requirements: [] } as never))
+      .rejects.toMatchObject({ code: 'AI_FEATURE_DISABLED', statusCode: 503 });
+    expect(getPublicRoadmapCatalog).not.toHaveBeenCalled();
+    expect(ai.generateCapability).not.toHaveBeenCalled();
+  });
+
+  it('rejects new Career work if the persisted feature state cannot be read', async () => {
+    const ai = configureAi();
+    ai.getCapabilityProfile.mockRejectedValue(new Error('unavailable'));
+    await expect(new CareerIntelligenceService(ai as never).match('creator-1', { requirements: [] } as never))
+      .rejects.toMatchObject({ code: 'CAREER_FEATURE_UNAVAILABLE', statusCode: 503 });
+    expect(getPublicRoadmapCatalog).not.toHaveBeenCalled();
+  });
+
+  it('generates a source-free proposal with the dedicated operation after verifying owner fingerprints', async () => {
+    const deepseek = { ...profile, provider: 'deepseek', model: 'deepseek-v4-flash', termsVersion: 'deepseek-reviewed-v1' };
+    const ai = configureAi(deepseek);
+    ai.generateCapability.mockImplementation(async request => providerResponse({ skillOrder: ['sql-skill'], stages: [{ title: 'Nền tảng SQL', skillIds: ['sql-skill'] }] }, request.requestId, deepseek.model));
+    const service = new CareerIntelligenceService(ai as never);
+    const skills = [{ id: 'sql-skill', label: 'SQL', priority: 'MUST' as const, catalogRef: { kind: 'ITEM' as const, id: 'sql' } }];
+    const careerDraft = { version: 2 as const, sourceKinds: ['CV' as const] };
+    const title = 'Private title private@example.invalid';
+    const baseline = await prepareCareerDraft({ dataset } as never, 'learner-1', title, skills, careerDraft);
+    const command = { requestId, title, skills, careerDraft, sourceFingerprint: baseline.sourceFingerprint, draftFingerprint: baseline.draftFingerprint,
+      consent: { ...careerConsent({ provider: 'deepseek', model: deepseek.model, termsVersion: deepseek.termsVersion }), profileVersion: deepseek.profileVersion } };
+    const result = await service.generateRoadmap('learner-1', command);
+    expect(result.proposal.title).toBe(title);
+    expect(result.proposal.skills).toEqual(skills);
+    const dispatched = ai.generateCapability.mock.calls[0]![0] as any;
+    expect(dispatched).toMatchObject({ operation: 'ROADMAP_GENERATION', purpose: 'career-intelligence', provenance: { actorId: 'learner-1' } });
+    expect(JSON.stringify(dispatched.input)).not.toContain('private@example.invalid');
+    expect(ai.getCapabilityProfile).toHaveBeenCalledWith('career-intelligence', undefined, 'ROADMAP_GENERATION');
+    ai.generateCapability.mockClear();
+    await expect(service.generateRoadmap('learner-1', { ...command, sourceFingerprint: 'a'.repeat(64) })).rejects.toMatchObject({ code: 'CAREER_REVIEW_STALE' });
+    expect(ai.generateCapability).not.toHaveBeenCalled();
+  });
 
   it('returns V2 source-bound skills and keeps private CV out of provider requests', async () => {
     const ai = configureAi();
@@ -256,8 +310,7 @@ describe('CareerIntelligenceService', () => {
     expect(ai.generateCapability).not.toHaveBeenCalled();
   });
 
-  it('keeps the capability off unless both the central profile and local gate are enabled', async () => {
-    vi.stubEnv('CAREER_AI_ENABLED', 'true');
+  it('uses deterministic extraction when the provider profile is disabled', async () => {
     const ai = {
       getCapabilityProfile: vi.fn(async () => ({ ...profile, enabled: false })),
       generateCapability: vi.fn(),

@@ -5,6 +5,7 @@ import {
   aiCapabilitySchema,
   aiRequestReasonSchema,
   aiRequestViewSchema,
+  backupConsentProfileSchema,
   type AiCapability,
   type AiCapabilityRequest,
   type AiRequestReason,
@@ -20,9 +21,12 @@ const profileSchema = z.object({
   capability: aiCapabilitySchema,
   configured: z.boolean(),
   enabled: z.boolean(),
+  featureEnabled: z.boolean().optional(),
   health: z.enum(['HEALTHY', 'DEGRADED', 'UNAVAILABLE']).optional(),
   availabilityReason: z.string().max(120).optional(),
   provider: z.string().min(1).max(80).nullable(),
+  logicalModelId: z.string().min(1).max(160).optional(),
+  gatewayId: z.string().min(1).max(100).optional(),
   model: z.string().min(1).max(120).nullable(),
   backupModel: z.string().min(1).max(120).optional(),
   routeVersion: z.string().min(1).max(160).nullable(),
@@ -31,6 +35,7 @@ const profileSchema = z.object({
   disclosure: z.string().max(1_000),
   maxOutputTokens: z.number().int().min(0).max(12_000),
   agentRoutingEnabled: z.boolean().optional(),
+  backupConsentProfile: backupConsentProfileSchema.optional(),
 }).strict().superRefine((profile, context) => {
   if (profile.enabled && profile.maxOutputTokens < 1) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['maxOutputTokens'], message: 'Enabled profiles require a positive output budget' });
@@ -84,11 +89,13 @@ function callerDeadlineAt(deadlineAt: number): number {
 export class AiProviderClient {
   constructor(private readonly callerService: 'course-service' | 'learning-service', private readonly audience = 'ai-service') {}
 
-  async getCapabilityProfile(capability: AiCapability, traceId?: string): Promise<AiCapabilityProfile> {
+  async getCapabilityProfile(capability: AiCapability, traceId?: string,
+    operation?: AiCapabilityRequest['operation']): Promise<AiCapabilityProfile> {
     const parsedCapability = aiCapabilitySchema.safeParse(capability);
     if (!parsedCapability.success) throw new AiProviderClientError('AI_REQUEST_INVALID');
     const requestId = randomUUID();
-    const path = `/internal/ai/capability-profiles/${capability}`;
+    const query = operation ? `?operation=${encodeURIComponent(operation)}` : '';
+    const path = `/internal/ai/capability-profiles/${capability}${query}`;
     const data = await this.fetchData({
       method: 'GET', path, body: null, requestId, purpose: 'ai:capability:profile', capabilityScope: capabilityScopes[capability],
       sharedScope: 'ai:capability:read', traceId, deadlineAt: callerDeadlineAt(Date.now() + PROFILE_TIMEOUT_MS),

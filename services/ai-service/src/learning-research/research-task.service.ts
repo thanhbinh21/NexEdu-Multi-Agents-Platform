@@ -306,7 +306,7 @@ export class ResearchTaskService {
       ? loadGroqProfile(researchBaseProfile, GROQ_MODEL, authorityActive, 'SERVING', env)
       : null;
     const backupAvailable = Boolean(
-      (backupEnabled || (cutover && primaryCutoverProfile?.provider === 'vibi')) &&
+      (backupEnabled || (cutover && ['deepseek', 'vibi'].includes(primaryCutoverProfile?.provider ?? ''))) &&
         groqProfile?.enabled &&
         groqProfile.configured &&
         groqProfile.routeVersion &&
@@ -331,7 +331,7 @@ export class ResearchTaskService {
     } else if (this.capabilityService) {
       try {
         const evalResult = await this.capabilityService.evaluateCapabilityRoutes('research-text');
-        const dedupedByProvider = new Map<'gemini' | 'groq' | 'vibi', ResearchRouteCapabilityV2>();
+        const dedupedByProvider = new Map<'gemini' | 'groq' | 'deepseek' | 'vibi', ResearchRouteCapabilityV2>();
         for (const r of evalResult.routes) {
           const existing = dedupedByProvider.get(r.provider);
           const isBetter =
@@ -365,26 +365,45 @@ export class ResearchTaskService {
       }
     }
 
+    const primaryEvaluated = evaluatedRoutes?.[0];
+    const backupEvaluated = primaryEvaluated
+      ? evaluatedRoutes?.find((r) => r.provider !== primaryEvaluated.provider)
+      : undefined;
+
     return researchCapabilityViewV1Schema.parse({
-      primary: {
-        available: primaryAvailable,
-        profileVersion: primaryCutoverProfile?.profileVersion ?? AI_POLICY.research.profileVersion,
-        termsVersion: primaryCutoverProfile?.termsVersion ?? AI_POLICY.research.termsVersion,
-        disclosure: primaryCutoverProfile?.disclosure ?? AI_POLICY.research.disclosure,
-      },
-      backup: backupAvailable
+      primary: primaryEvaluated
         ? {
-            available: true,
-            profileVersion: groqProfile!.profileVersion,
-            termsVersion: groqProfile!.termsVersion,
-            disclosure: groqProfile!.disclosure,
+            available: primaryAvailable && primaryEvaluated.available,
+            profileVersion: primaryEvaluated.profileVersion,
+            termsVersion: primaryEvaluated.termsVersion,
+            disclosure: primaryEvaluated.disclosure,
           }
         : {
-            available: false,
-            profileVersion: null,
-            termsVersion: null,
-            disclosure: null,
+            available: primaryAvailable,
+            profileVersion: primaryCutoverProfile?.profileVersion ?? AI_POLICY.research.profileVersion,
+            termsVersion: primaryCutoverProfile?.termsVersion ?? AI_POLICY.research.termsVersion,
+            disclosure: primaryCutoverProfile?.disclosure ?? AI_POLICY.research.disclosure,
           },
+      backup: backupEvaluated
+        ? {
+            available: backupAvailable && backupEvaluated.available,
+            profileVersion: backupEvaluated.profileVersion,
+            termsVersion: backupEvaluated.termsVersion,
+            disclosure: backupEvaluated.disclosure,
+          }
+        : backupAvailable
+          ? {
+              available: true,
+              profileVersion: groqProfile!.profileVersion,
+              termsVersion: groqProfile!.termsVersion,
+              disclosure: groqProfile!.disclosure,
+            }
+          : {
+              available: false,
+              profileVersion: null,
+              termsVersion: null,
+              disclosure: null,
+            },
       ...(availabilityState ? { availabilityState } : {}),
       ...(availabilityReason ? { availabilityReason } : {}),
       ...(evaluatedRoutes ? { routes: evaluatedRoutes } : {}),
@@ -492,7 +511,9 @@ export class ResearchTaskService {
       const useV2 = isResearchV2Enabled(ownerId);
       const deadlineAt = new Date(now.getTime() + (useV2 ? RESEARCH_GRAPH_V2_BOUNDS.hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs));
       if (!geminiRoutingEnabled()) {
-        const routes = loadAiPolicy(process.env, true).capabilityCandidates['research-text'];
+        const routes = this.capabilityService
+          ? (await this.capabilityService.evaluateCapabilityRoutes('research-text')).routes.map((r) => r.profile)
+          : loadAiPolicy(process.env, true).capabilityCandidates['research-text'];
         const primary = routes.find(profile => profile.enabled && profile.profileVersion === input.consent.profileVersion
           && profile.termsVersion === input.consent.termsVersion);
         if (!primary) throw new AgentRuntimeError('CONSENT_STALE', 409);
