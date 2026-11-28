@@ -48,6 +48,12 @@ See [detailed verification](CREATOR-COMMERCE-VERIFICATION-2026-11-28.md), [Publi
 - Existing Auth logout revokes all sessions for that user. AI reserves Admin1; ordinary Creator scenarios now select an existing secondary Admin privately. Runtime checks must be serialized for shared Admin2 or their logout cleanup can interrupt another run. No Auth logout/security semantics were changed.
 - A previous subagent printed an existing Development test password in tool output. It was not written to these documents/source, and no external compromise was established. No rotation/reseed was performed; credential changes remain outside this checkpoint.
 
+## Integration receipt
+
+Creator checkpoint commit `39da2327` was fast-forward merged into local `binhdevk4`. Its104 owned files were staged explicitly. The shared index and Creator paths were verified clean; hashes of95 pre-existing non-Creator tracked dirty files were unchanged across integration. No AI changes were included in that commit and nothing was pushed.
+
+The `codex/creator-commerce-lifecycle` branch was removed after merge. Git no longer registers the isolated worktree and its original path no longer exists. Native Git cleanup left residual files; a recursive deletion attempt was rejected by automatic policy review without a more specific reason. The safer reversible disposition renamed the residue to `C:/Users/iambi/.codex/worktrees/d719/nexedu-archived-creator-39da2327`. This is an unregistered archived remainder, not an active worktree. Scoped task logs/evidence were preserved privately under `F:/khoaluan_final/nexedu/.superpowers/sdd/creator-worktree-handoff` without copying environment files or browser profiles. Disk residue was not claimed as deleted.
+
 ## Resume boundaries
 
 Resume only from the remaining items above and the current owner/runtime state. Reuse valid passing evidence. Do not repeat provider transactions, overwrite AI work, open new financial attempts while UNKNOWN, or treat draft tests/plans as implemented capability. Perform additional independent review for new fixes rather than attributing acceptance to this checkpoint.
