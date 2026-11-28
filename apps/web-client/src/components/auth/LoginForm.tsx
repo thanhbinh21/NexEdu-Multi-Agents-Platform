@@ -160,12 +160,12 @@ export default function LoginForm() {
                   <FormControl>
                     <Input
                       type="email"
-                      autoComplete="email"
+                      autoComplete="username"
                       spellCheck={false}
                       placeholder="nhapemail@domain.com"
                       className="h-10 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                       {...field}
-                      disabled={isLoading || !isHydrated}
+                      disabled={isLoading}
                     />
                   </FormControl>
                   <FormMessage className="text-[10.5px] font-medium text-destructive" />
@@ -193,7 +193,7 @@ export default function LoginForm() {
                       placeholder="Nhập mật khẩu của bạn"
                       className="h-10 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                       {...field}
-                      disabled={isLoading || !isHydrated}
+                      disabled={isLoading}
                     />
                   </FormControl>
                   <FormMessage className="text-[10.5px] font-medium text-destructive" />
@@ -216,7 +216,7 @@ export default function LoginForm() {
                       className="size-3.5 rounded-sm border-slate-300 text-blue-600 transition-all focus:ring-blue-500 disabled:opacity-50"
                     />
                     <span className="text-[11px] font-medium text-slate-600 transition-colors group-hover:text-slate-900">
-                      Ghi nhớ đăng nhập trên thiết bị này
+                      Ghi nhớ tài khoản trên trình duyệt này
                     </span>
                   </label>
                 )}

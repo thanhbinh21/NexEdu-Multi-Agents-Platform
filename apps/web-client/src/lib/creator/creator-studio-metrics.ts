@@ -13,12 +13,3 @@ export function summarizeCreatorCourses(courses: readonly CreatorCourseMetricInp
     },
   };
 }
-
-export function summarizePendingQuestions(results: readonly ({ count: number } | { error: true })[]) {
-  const successful = results.filter((result): result is { count: number } => 'count' in result);
-  if (results.length > 0 && successful.length === 0) return { value: null, state: 'unavailable' as const };
-  return {
-    value: successful.reduce((sum, result) => sum + result.count, 0),
-    state: successful.length < results.length ? 'partial' as const : 'available' as const,
-  };
-}

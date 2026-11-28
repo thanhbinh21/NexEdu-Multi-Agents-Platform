@@ -8,6 +8,7 @@ import {
   CreatorSkillCompositionSchema,
   CreatorSkillImportCommandSchema,
   CreatorContentDocumentSchema,
+  parseCreatorContentDocument,
   type ApiResponse,
   type CreatorSkillImportResult,
 } from '@lms/types';
@@ -27,7 +28,7 @@ import { checkCreatorMutationEligibility } from '../../infrastructure/clients/au
 import { fetchInternalMediaReadiness } from '../../infrastructure/clients/media-client.js';
 import { runCreatorWorkflowCommand, stableJsonStringify } from '../creator-path/application/creator-workflow-command.js';
 import { withCourseDraftLock, computeEffectiveCourseMetadata, getDraftPreview } from '../curriculum/application/course-authoring-command.js';
-import { CreatorSkillImportError, planCreatorSkillImport } from './domain/creator-skill-composition.js';
+import { CreatorSkillImportError, planCreatorContentImport, planCreatorSkillImport } from './domain/creator-skill-composition.js';
 import { CourseQueryService } from './application/course-query.service.js';
 import { CourseManagementService } from './application/course-management.service.js';
 
@@ -93,9 +94,6 @@ const createCourseSchema = z.object({
   }
   if (value.creatorResourceKind !== 'CONTENT' && value.contentFormat) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['contentFormat'], message: 'contentFormat is only supported for Creator Content' });
-  }
-  if (value.idempotencyKey && value.format !== 'SINGLE_VIDEO' && !['SKILL', 'CONTENT'].includes(value.creatorResourceKind)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyKey'], message: 'Idempotency keys are supported only for single-video, Skill, or Content creation' });
   }
 });
 
@@ -1239,7 +1237,12 @@ export class CourseController {
     try {
       const validated = createCourseSchema.parse(req.body);
       const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
-      if (userRole === 'CREATOR' && validated.creatorResourceKind !== 'CONTENT') {
+      if (userRole === 'CREATOR' && validated.creatorResourceKind === 'COURSE' && !validated.idempotencyKey) {
+        return res.status(400).json({
+          success: false, code: 400, message: 'Mã tạo khóa học bị thiếu. Hãy thử lại.', data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      if (userRole === 'CREATOR' && validated.creatorResourceKind === 'SKILL') {
         return res.status(403).json({
           success: false, code: 403,
           message: 'Creator chỉ tạo Content mới. Course và Skill đã có vẫn có thể mở để chỉnh sửa.',
@@ -1512,6 +1515,8 @@ export class CourseController {
       }
 
       const command = CreatorSkillImportCommandSchema.parse(req.body);
+      const sourceId = command.sourceKind === 'CONTENT' ? command.sourceContentId : command.sourceSkillId;
+      const sourceVersionId = command.sourceKind === 'CONTENT' ? command.sourceContentId : command.sourceVersionId;
       const payload = { ...command };
       const result = await runCreatorWorkflowCommand<CreatorSkillImportResult>(
         this.prisma,
@@ -1535,58 +1540,101 @@ export class CourseController {
             throw new ConflictException('Course Skill composition metadata is invalid; reload the latest draft before importing.');
           }
 
-          const sourceVersion = await tx.courseVersion.findUnique({
-            where: { id: command.sourceVersionId },
-            include: {
-              course: { select: { id: true, title: true, instructorId: true, creatorResourceKind: true, status: true } },
-              sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } },
-            },
-          });
-          if (!sourceVersion || sourceVersion.courseId !== command.sourceSkillId) {
-            throw new CreatorSkillImportError('SKILL_VERSION_NOT_FOUND', 'Không tìm thấy phiên bản Skill đã chọn.', 404);
+          let sourceVersion: any = null;
+          let contentSource: { id: string; title: string; instructorId: string; draftRevision: number; sourceFingerprint: string; document: ReturnType<typeof parseCreatorContentDocument> } | null = null;
+          if (command.sourceKind === 'CONTENT') {
+            const sourceCourse = await tx.course.findUnique({ where: { id: command.sourceContentId } });
+            const sourceDraft = sourceCourse?.authoringDraft && typeof sourceCourse.authoringDraft === 'object'
+              ? sourceCourse.authoringDraft as Record<string, unknown> : {};
+            const parsedDocument = CreatorContentDocumentSchema.safeParse(sourceDraft.creatorContentDocument);
+            if (!sourceCourse || sourceCourse.creatorResourceKind !== 'CONTENT' || sourceCourse.status === 'ARCHIVED'
+              || sourceCourse.instructorId !== locked.course.instructorId || !parsedDocument.success) {
+              throw new CreatorSkillImportError('CONTENT_SOURCE_UNAVAILABLE', 'Khong tim thay noi dung da luu cua cung Creator.', 404);
+            }
+            if (sourceCourse.draftRevision !== command.expectedSourceRevision) {
+              throw new ConflictException('Noi dung nguon vua thay doi. Hay tai lai truoc khi cap nhat.');
+            }
+            contentSource = {
+              id: sourceCourse.id, title: sourceCourse.title, instructorId: sourceCourse.instructorId,
+              draftRevision: sourceCourse.draftRevision,
+              sourceFingerprint: crypto.createHash('sha256').update(stableJsonStringify(parsedDocument.data)).digest('hex'),
+              document: parsedDocument.data,
+            };
+          } else {
+            sourceVersion = await tx.courseVersion.findUnique({
+              where: { id: command.sourceVersionId },
+              include: {
+                course: { select: { id: true, title: true, instructorId: true, creatorResourceKind: true, status: true } },
+                sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } },
+              },
+            });
+            if (!sourceVersion || sourceVersion.courseId !== command.sourceSkillId) {
+              throw new CreatorSkillImportError('SKILL_VERSION_NOT_FOUND', 'Không tìm thấy Skill đã chọn.', 404);
+            }
           }
 
-          const source = {
+          const source = sourceVersion ? {
             course: sourceVersion.course,
             version: {
               ...sourceVersion,
               price: Number(sourceVersion.price),
-              sections: sourceVersion.sections.map((section) => ({
+              sections: sourceVersion.sections.map((section: any) => ({
                 ...section,
-                lessons: section.lessons.map((lesson) => ({ ...lesson, duration: lesson.duration, isFree: lesson.isFree })),
+                lessons: section.lessons.map((lesson: any) => ({ ...lesson, duration: lesson.duration, isFree: lesson.isFree })),
               })),
             },
-          };
+          } : null;
           const chapters = await tx.chapter.findMany({
             where: { courseId, draftRemovedAt: null }, select: { id: true, order: true }, orderBy: { order: 'asc' },
           });
           const draftPrice = locked.course.draftPrice;
-          const plan = planCreatorSkillImport({
-            source,
-            target: {
-              courseId,
-              instructorId: locked.course.instructorId,
-              creatorResourceKind: locked.course.creatorResourceKind,
-              price: locked.course.price,
-              draftPrice,
-              importedSkills: existingComposition.data.imports,
-            },
-            replaceExisting: command.replaceExisting,
-            startingSectionOrder: chapters.length,
-            createId: () => crypto.randomUUID(),
-          });
+          const plan = command.sourceKind === 'CONTENT' && contentSource
+            ? planCreatorContentImport({
+              source: contentSource,
+              target: {
+                instructorId: locked.course.instructorId, creatorResourceKind: locked.course.creatorResourceKind,
+                price: locked.course.price, draftPrice: locked.course.draftPrice, importedSkills: existingComposition.data.imports,
+              },
+              replaceExisting: command.replaceExisting, startingSectionOrder: chapters.length, createId: () => crypto.randomUUID(),
+            })
+            : planCreatorSkillImport({
+              source: source!,
+              target: {
+                courseId, instructorId: locked.course.instructorId, creatorResourceKind: locked.course.creatorResourceKind,
+                price: locked.course.price, draftPrice, importedSkills: existingComposition.data.imports,
+              },
+              replaceExisting: command.replaceExisting, startingSectionOrder: chapters.length, createId: () => crypto.randomUUID(),
+            });
 
-          const sourceMediaLessons = sourceVersion.sections.flatMap((section) => section.lessons)
-            .filter((lesson) => lesson.mediaAssetId)
-            .map((lesson) => ({ mediaAssetId: lesson.mediaAssetId!, lessonId: lesson.stableLessonKey.replace(/^lesson:/, '') }));
-          const mediaIds = [...new Set(plan.sections.flatMap((section) => section.lessons.flatMap((lesson) => lesson.mediaAssetId ? [lesson.mediaAssetId] : [])))];
+          const sourceMediaLessons: Array<{ mediaAssetId: string; lessonId: string }> = (sourceVersion?.sections ?? []).flatMap((section: any) => section.lessons)
+            .filter((lesson: any) => lesson.mediaAssetId)
+            .map((lesson: any) => ({ mediaAssetId: lesson.mediaAssetId!, lessonId: lesson.stableLessonKey.replace(/^lesson:/, '') }));
+          const contentDocument = contentSource?.document;
+          if (contentDocument?.lesson.format === 'VIDEO' && contentDocument.lesson.source.kind === 'MEDIA') {
+            sourceMediaLessons.push({ mediaAssetId: contentDocument.lesson.source.mediaAssetId, lessonId: contentDocument.lesson.stableLessonKey.replace(/^lesson:/, '') });
+          }
+          const importedDocumentMediaIds = contentDocument ? [
+            ...(contentDocument.lesson.source.kind === 'MEDIA' || contentDocument.lesson.source.kind === 'PDF' ? [contentDocument.lesson.source.mediaAssetId] : []),
+            ...contentDocument.attachments.map((attachment) => attachment.mediaAssetId),
+            ...contentDocument.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId)),
+          ] : [];
+          const mediaIds = [...new Set([
+            ...plan.sections.flatMap((section) => section.lessons.flatMap((lesson) => lesson.mediaAssetId ? [lesson.mediaAssetId] : [])),
+            ...importedDocumentMediaIds,
+          ])];
           const mediaReadiness = await fetchInternalMediaReadiness(mediaIds, traceId);
           for (const mediaAssetId of mediaIds) {
             const media = mediaReadiness.get(mediaAssetId);
-            const sourceBinding = sourceMediaLessons.find((item) => item.mediaAssetId === mediaAssetId);
-            if (!media || !sourceBinding || media.type !== 'VIDEO' || !['UPLOADED', 'PROCESSED'].includes(media.status)
-              || media.accessClass !== 'COURSE_CONTENT' || media.courseId !== command.sourceSkillId
-              || media.lessonId !== sourceBinding.lessonId || media.uploaderId !== locked.course.instructorId) {
+            const sourceBinding = sourceMediaLessons.find((item: { mediaAssetId: string; lessonId: string }) => item.mediaAssetId === mediaAssetId);
+            const isContentMedia = Boolean(contentSource && importedDocumentMediaIds.includes(mediaAssetId));
+            const isPrimaryVideo = Boolean(contentDocument?.lesson.format === 'VIDEO'
+              && contentDocument.lesson.source.kind === 'MEDIA' && contentDocument.lesson.source.mediaAssetId === mediaAssetId);
+            const expectedType = isPrimaryVideo ? 'VIDEO' : 'DOCUMENT';
+            if (!media || !['UPLOADED', 'PROCESSED'].includes(media.status) || media.accessClass !== 'COURSE_CONTENT'
+              || media.courseId !== sourceId || media.uploaderId !== locked.course.instructorId
+              || (isContentMedia
+                ? media.type !== expectedType || (isPrimaryVideo && media.lessonId !== sourceBinding?.lessonId)
+                : !sourceBinding || media.type !== 'VIDEO' || media.lessonId !== sourceBinding.lessonId)) {
               throw new CreatorSkillImportError('SKILL_MEDIA_BINDING_INVALID', 'Video của Skill chưa được Media xác minh cho Creator này.', 422);
             }
           }
@@ -1598,7 +1646,7 @@ export class CourseController {
             // Explicit replacement removes any remaining tagged sections and
             // replaces the composition atomically.
             await tx.chapter.deleteMany({ where: { id: { in: oldIds }, courseId } });
-            nextComposition = nextComposition.filter((entry) => entry.sourceSkillId !== command.sourceSkillId);
+            nextComposition = nextComposition.filter((entry) => entry.sourceSkillId !== sourceId);
           }
 
           const remainingChapters = await tx.chapter.findMany({ where: { courseId, draftRemovedAt: null }, select: { order: true } });
@@ -1628,7 +1676,7 @@ export class CourseController {
             insertedSections.push({ id: section.id, title: section.title, order, lessons: insertedLessons });
           }
 
-          for (const [sectionIndex, sourceSection] of sourceVersion.sections.entries()) {
+          for (const [sectionIndex, sourceSection] of (sourceVersion?.sections ?? []).entries()) {
             const targetSection = plan.sections[sectionIndex];
             for (const [lessonIndex, sourceLesson] of sourceSection.lessons.entries()) {
               const sourceTranscripts = await tx.lessonTranscript.findMany({
@@ -1696,13 +1744,13 @@ export class CourseController {
             result: {
               courseId,
               draftRevision: updated.draftRevision,
-              sourceSkillId: command.sourceSkillId,
-              sourceVersionId: command.sourceVersionId,
+              sourceSkillId: sourceId,
+              sourceVersionId,
               importedLessonCount: insertedSections.reduce((sum, section) => sum + section.lessons.length, 0),
               sections: insertedSections,
             },
             fromState: { revision: locked.currentRevision },
-            toState: { revision: locked.nextRevision, sourceSkillId: command.sourceSkillId, sourceVersionId: command.sourceVersionId },
+            toState: { revision: locked.nextRevision, sourceSkillId: sourceId, sourceVersionId },
           };
         },
       );
@@ -2148,7 +2196,7 @@ export class CourseController {
             courseVersion: {
               id: versionId,
               status: 'PUBLISHED',
-              course: { status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE' },
+              course: { creatorResourceKind: 'COURSE', status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE' },
             },
           },
         },
@@ -2222,7 +2270,7 @@ export class CourseController {
         where: {
           id: versionId,
           status: 'PUBLISHED',
-          course: { status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE' },
+          course: { creatorResourceKind: 'COURSE', status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE' },
         },
         include: { course: { select: { id: true, slug: true, title: true } } },
       });

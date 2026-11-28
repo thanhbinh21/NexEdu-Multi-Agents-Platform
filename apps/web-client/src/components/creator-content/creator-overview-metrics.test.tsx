@@ -14,6 +14,7 @@ describe('CreatorOverviewMetrics', () => {
     }));
     expect(zero).toContain('0');
     expect(zero).toContain('hôm nay');
+    expect(zero).toContain('Tổng khóa học');
 
     const partial = renderToStaticMarkup(createElement(CreatorOverviewMetrics, {
       courses: [course('c1', 'PUBLISHED'), course('c2', 'DRAFT', 2)], loading: false, asOf: 'hôm nay',

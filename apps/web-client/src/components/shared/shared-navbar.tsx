@@ -42,7 +42,7 @@ const primaryNavItems: { label: string; href: string }[] = [
 ];
 
 const creatorNavItems = [
-  { label: 'Nội dung Creator', href: '/creator-content', icon: Clapperboard },
+  { label: 'Khóa học Creator', href: '/creator-content', icon: Clapperboard },
   { label: 'Danh sách Creator', href: '/creators', icon: Users },
 ];
 

@@ -33,6 +33,7 @@ export interface LessonProgressDto {
 }
 export interface LearnLessonDto {
   id: string;
+  creatorContentDocument?: import('@lms/types').CreatorContentLearningDocument | null;
   lessonVersionId?: string;
   stableLessonKey?: string;
   title: string;

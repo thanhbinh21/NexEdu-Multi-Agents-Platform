@@ -20,12 +20,13 @@ import { RemoteCompanionContextResolver } from './remote-companion-context.js';
 import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
 import { CompanionService, type CompanionRuntimeConfig } from './companion.service.js';
 import { CompanionController } from './companion.controller.js';
+import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
 
 function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
   const policy = loadAiPolicy(process.env, true);
   const operator = policy.operator;
   const companion = policy.companion;
-  const enabled = Boolean(companion.enabled);
+  const enabled = true;
   return {
     enabled,
     mode: enabled ? 'GEMINI' : 'OFF',
@@ -33,7 +34,6 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
     policyVersion: companion.policyVersion || 'companion-off',
     profileVersion: companion.profileVersion,
     termsVersion: companion.termsVersion,
-    allowedActors: companion.allowedActors,
     maxSlots: operator.maxSlots,
     maxLiveJobs: operator.maxLiveTasks,
     turnsPerActorDay: null,
@@ -51,6 +51,7 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
   imports: [PrismaModule, CapabilitiesModule, IntegrationsModule, OperatorModule],
   controllers: [CompanionController],
   providers: [
+    AiUseGuard,
     InternalGuard,
     CompanionGrounding,
     {
@@ -102,6 +103,15 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
           undefined,
           qualificationBudget,
           optimizer,
+          async actor => {
+            if (actor) await auth.assertActive(actor);
+            try {
+              const current = await provider.getCurrentProfile();
+              return { enabled: current.enabled && current.configured, profileVersion: current.profileVersion, termsVersion: current.termsVersion };
+            } catch {
+              return { enabled: false, profileVersion: null, termsVersion: null };
+            }
+          },
         );
       },
     },

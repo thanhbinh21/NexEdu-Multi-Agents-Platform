@@ -415,7 +415,7 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
       <CardTitle className="flex items-center gap-2 text-xl"><FileText className="size-5 text-primary" />Hồ sơ Creator</CardTitle>
       <CardDescription>{isLearnerAccount
         ? 'Gửi hồ sơ chuyên môn cùng email chưa đăng ký NexEdu. Admin duyệt một lần và gửi lời mời tạo tài khoản Creator riêng; tài khoản Learner và lịch sử học của bạn không thay đổi.'
-        : 'Điền thông tin liên quan đến chuyên môn của bạn. Credential ACTIVE cho phép tự xuất bản Course/Skill đạt readiness; Creator Learning Path và mapping vào Item chuẩn được review riêng.'}</CardDescription>
+        : 'Điền thông tin liên quan đến chuyên môn của bạn. Sau khi được cấp quyền Creator, bạn có thể xuất bản khóa học khi hoàn tất nội dung và các thông tin bắt buộc.'}</CardDescription>
     </CardHeader>
     <CardContent className="space-y-6 px-5 py-6 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -450,8 +450,8 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
             <ol className="grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
               <li><span className="font-semibold text-foreground">1.</span> Gửi thông tin và liên kết tham khảo chuyên môn.</li>
               <li><span className="font-semibold text-foreground">2.</span> Admin xử lý hồ sơ cấp quyền đóng góp.</li>
-              <li><span className="font-semibold text-foreground">3.</span> Tự xuất bản Course/Skill của bạn khi readiness đạt; Creator Learning Path và mapping vào Item chuẩn được xét duyệt riêng.</li>
-              <li><span className="font-semibold text-foreground">4.</span> Sau khi được cấp quyền, bạn có thể tạo Course hoặc đóng góp tài nguyên miễn phí.</li>
+              <li><span className="font-semibold text-foreground">3.</span> Tạo nội dung trong thư viện và ghép chúng thành khóa học.</li>
+              <li><span className="font-semibold text-foreground">4.</span> Kiểm tra khóa học rồi xuất bản trực tiếp.</li>
             </ol>
           )}
         </div>

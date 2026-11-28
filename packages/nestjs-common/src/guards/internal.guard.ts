@@ -139,7 +139,7 @@ function defaultCallerScopes(caller: string): Set<InternalScope> {
     'platform-notification': ['auth:user:read', 'auth:user:broadcast-read', 'auth:admin-grants:read', 'auth:config:read'],
     'ai-service': ['agent-owner:admit', 'agent-owner:prepare', 'agent-owner:confirm', 'agent-owner:execute',
       'agent-owner:receipt', 'agent-owner:readback', 'agent-owner:invalidate', 'agent-owner:clone-cancel', 'agent-owner:context',
-      'auth:admin-actor:verify', 'media:companion-attachment:manage', 'auth:admin-grants:read'],
+      'auth:admin-actor:verify', 'auth:account-status:read', 'media:companion-attachment:manage', 'auth:admin-grants:read', 'auth:ai-reauth:consume'],
     'ai-replay-operator': ['ai:jobs:replay'],
   };
   return new Set(map[caller] || []);

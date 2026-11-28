@@ -2,6 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { consumeAdminReauthProof } from '../../src/http/admin-authority-client.js';
 
 describe('consumeAdminReauthProof', () => {
+  it('routes AI feature proofs to the isolated owner endpoint', async () => {
+    vi.stubEnv('INTERNAL_SERVICE_SECRET', 'test-secret');
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ success: true, data: { valid: true } })));
+    vi.stubGlobal('fetch', fetch);
+    await consumeAdminReauthProof({ caller: 'ai-service', actorId: 'admin', operation: 'ai.features.update', targetId: 'ai',
+      payloadHash: 'a'.repeat(64), reauthToken: 'test-proof-long-enough' });
+    expect(fetch.mock.calls[0]?.[0]).toBe('http://localhost:3001/internal/admin/ai-reauth/consume');
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();

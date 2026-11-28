@@ -27,10 +27,10 @@ function fixture() {
       return { count: 1 };
     }) },
     learningOperatorOperation: { count: vi.fn(async () => 0) },
-    learningOperatorUsageAttempt: { findMany: vi.fn(async () => [{ requestId: sourceId, status: 'UNKNOWN' }]) },
+    learningOperatorUsageAttempt: { findMany: vi.fn(async () => [{ requestId: sourceId, status: 'FAILED' }]) },
     aiProviderRequest: { findUnique: vi.fn(async () => source) } };
   const lookup = vi.fn(async () => ({ provider: 'gemini', attemptIds: [sourceId], reservedUsdMicros: '4', actualUsdMicros: '0',
-    dispatchCertainty: 'UNKNOWN', generateDispatchState: 'UNKNOWN', providerFailure: { provider: 'gemini',
+    dispatchCertainty: 'NOT_SENT', generateDispatchState: 'NOT_SENT', providerFailure: { provider: 'gemini',
       phase: 'GENERATE', errorOrigin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', providerStatus: 503 } }));
   const service = new OperatorTaskService({ $transaction: async (work: any) => work(tx) } as any,
     { maxCalls: 8, maxTools: 12, maxActiveMs: 120_000 } as any, async () => {}, lookup as any);
@@ -38,7 +38,7 @@ function fixture() {
 }
 
 describe('Operator independent inference claim', () => {
-  it('burns one same-task claim without mutating the original UNKNOWN or resetting budgets', async () => {
+  it('burns one same-task claim only for a proven pre-send failure without resetting budgets', async () => {
     const { service, task, source, tx, lease } = fixture();
     const result = await service.claimInferenceFallback(lease, sourceId, profile);
     expect(result?.switchConsumed).toBe(true);
@@ -104,7 +104,7 @@ describe('Operator independent inference claim', () => {
     expect(await (runner as any).restartInference({ userId: 'learner' }, f.lease, branch, sourceId, new AbortController().signal)).toBe(false);
   });
 
-  it('claims Groq backup when Gemini fails with HTTP 429 RATE_LIMIT_EXCEEDED without replaying source request', async () => {
+  it('blocks SENT quota errors rather than replaying them through a different provider', async () => {
     const f = fixture();
     f.lookup.mockResolvedValueOnce({
       provider: 'gemini', attemptIds: [sourceId], reservedUsdMicros: '4', actualUsdMicros: '0',
@@ -112,9 +112,22 @@ describe('Operator independent inference claim', () => {
       providerFailure: { provider: 'gemini', phase: 'GENERATE', errorOrigin: 'PROVIDER', category: 'RATE_LIMIT_EXCEEDED', providerStatus: 429 },
     });
     const claim = await f.service.claimInferenceFallback(f.lease, sourceId, profile);
-    expect(claim).toMatchObject({
-      switchConsumed: true, activeProvider: 'groq', sourceRequestId: sourceId, reasonCode: 'PROVIDER_QUOTA',
-    });
-    expect(claim?.activeRequestId).not.toBe(sourceId);
+    expect(claim).toBeUndefined();
+    expect(f.tx.learningOperatorTask.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('selects authorized DeepSeek fallback for a pre-send Groq failure and keeps UNKNOWN blocked', async () => {
+    const f = fixture();
+    f.source.provider = 'groq';
+    f.lookup.mockResolvedValue({ provider: 'groq', attemptIds: [], reservedUsdMicros: '4', actualUsdMicros: '0',
+      dispatchCertainty: 'NOT_SENT', generateDispatchState: 'NOT_SENT', providerFailure: { provider: 'groq', phase: 'GENERATE',
+        errorOrigin: 'PROVIDER', category: 'PROVIDER_HOLD' } } as never);
+    const claim = await f.service.claimInferenceFallback(f.lease, sourceId, { ...profile, provider: 'deepseek' });
+    expect(claim?.activeProvider).toBe('deepseek');
+    const unknown = fixture();
+    unknown.lookup.mockResolvedValue({ provider: 'groq', attemptIds: [], reservedUsdMicros: '4', actualUsdMicros: '0',
+      dispatchCertainty: 'UNKNOWN', generateDispatchState: 'UNKNOWN', providerFailure: { provider: 'groq', phase: 'GENERATE',
+        errorOrigin: 'PROVIDER', category: 'PROVIDER_HOLD' } } as never);
+    expect(await unknown.service.claimInferenceFallback(unknown.lease, sourceId, { ...profile, provider: 'deepseek' })).toBeUndefined();
   });
 });

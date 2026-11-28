@@ -448,7 +448,7 @@ export const researchListViewV1Schema = z.object({
 export type ResearchListViewV1 = z.infer<typeof researchListViewV1Schema>;
 
 export const researchRouteCapabilityV2Schema = z.object({
-  provider: z.enum(['gemini', 'groq', 'vibi']),
+  provider: z.enum(['gemini', 'groq', 'deepseek', 'vibi']),
   available: z.boolean(),
   capacityState: z.enum(['AVAILABLE', 'WAIT_CAPACITY', 'UNAVAILABLE']),
   profileVersion: safeVersion,
@@ -653,7 +653,7 @@ export const researchBackupClaimSchema = z.object({
   toInferenceEpoch: z.number().int().positive(),
   sourceRequestId: uuid,
   backupRootRequestId: uuid,
-  provider: z.enum(['openrouter', 'groq']),
+  provider: z.enum(['openrouter', 'groq', 'deepseek']),
   reasonCode: z.enum(['PROVIDER_UNAVAILABLE', 'PROVIDER_QUOTA', 'PROVIDER_TRANSPORT_UNCERTAIN']),
   state: z.enum(['CLAIMED', 'SETTLED', 'FAILED']),
   claimedAt: isoDatetime,
@@ -726,7 +726,7 @@ export const researchStepArtifactV2Schema = z.object({
   coverage: z.record(safeRef, z.enum(['COVERED', 'PARTIAL', 'INSUFFICIENT', 'CONFLICTING'])),
   limitations: z.array(z.string().trim().min(1).max(400)).max(6).default([]),
   validatedAt: isoDatetime,
-  provider: z.enum(['gemini', 'groq', 'vibi']).optional(),
+  provider: z.enum(['gemini', 'groq', 'deepseek', 'vibi']).optional(),
   model: z.string().trim().min(1).max(120).optional(),
   effort: researchReasoningEffortSchema.optional(),
 }).strict();
@@ -745,7 +745,7 @@ export const researchStepIntentV2Schema = z.object({
   effectiveDeadlineAt: isoDatetime,
   inputHash: sha256,
   sourcePolicyVersion: z.string().trim().min(1).max(120),
-  providerPin: z.enum(['gemini', 'groq', 'vibi']).optional(),
+  providerPin: z.enum(['gemini', 'groq', 'deepseek', 'vibi']).optional(),
 }).strict();
 export type ResearchStepIntentV2 = z.infer<typeof researchStepIntentV2Schema>;
 

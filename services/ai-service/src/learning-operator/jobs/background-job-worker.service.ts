@@ -78,12 +78,15 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     try {
       for (const topic of [AI_BACKGROUND_TOPICS.jobs, AI_BACKGROUND_TOPICS.retry, AI_BACKGROUND_TOPICS.retry2,
         AI_BACKGROUND_TOPICS.dlq]) await consumer.subscribe({ topic, fromBeginning: false });
-      const events = (consumer as { events?: { CRASH?: string; DISCONNECT?: string; STOP?: string }; on?: (ev: string, cb: () => void) => void }).events;
+      const events = (consumer as { events?: { CRASH?: string; DISCONNECT?: string; STOP?: string; GROUP_JOIN?: string } }).events;
       const onEvent = (consumer as { on?: (ev: string, cb: () => void) => void }).on;
       if (typeof onEvent === 'function' && events) {
         if (events.CRASH) onEvent.call(consumer, events.CRASH, () => { this.consumerHealthy = false; });
         if (events.DISCONNECT) onEvent.call(consumer, events.DISCONNECT, () => { this.consumerHealthy = false; });
         if (events.STOP) onEvent.call(consumer, events.STOP, () => { this.consumerHealthy = false; });
+        if (events.GROUP_JOIN) onEvent.call(consumer, events.GROUP_JOIN, () => {
+          if (!this.stopping && this.consumer === consumer) this.consumerHealthy = true;
+        });
       }
       await consumer.run({ autoCommit: false, eachBatchAutoResolve: false, partitionsConsumedConcurrently: browser ? 1 : 2,
         eachBatch: async ({ batch, resolveOffset, heartbeat, isRunning, isStale }) => {

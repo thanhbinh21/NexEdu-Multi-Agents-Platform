@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agentAccountEligibilitySchema,
   ownerAdmissionRequestSchema,
   ownerAdmissionSchema,
   ownerConfirmRequestSchema,
@@ -265,8 +264,6 @@ describe('AI owner contracts', () => {
     const actorId = 'nexedu-canonical-student-free';
     const request = { actorId, refs: [{ kind: 'MY_ROADMAP' as const, id: operationId }] };
     expect(ownerResolveContextRequestSchema.safeParse(request).success).toBe(true);
-    expect(agentAccountEligibilitySchema.safeParse({ id: actorId, status: 'ACTIVE', role: 'LEARNER', emailVerifiedAt: null }).success).toBe(true);
-    expect(agentAccountEligibilitySchema.safeParse({ id: 'x'.repeat(121), status: 'ACTIVE', role: 'LEARNER', emailVerifiedAt: null }).success).toBe(false);
     expect(ownerResolveContextRequestSchema.safeParse({ taskId, refs: request.refs }).success).toBe(false);
     expect(ownerResolveContextRequestSchema.safeParse({ ...request, refs: [...request.refs, ...request.refs] }).success).toBe(false);
   });

@@ -17,6 +17,10 @@ describe('test source tracking', () => {
       'tests/fixtures/media/example.mp4',
       'tests/k6/new-smoke.js',
       'services/example-service/test/example.test.ts',
+      'services/learning-service/test/common/active-account.guard.test.ts',
+      'services/learning-service/test/common/agent-account-transport.test.ts',
+      'services/learning-service/test/career-intelligence/career-model-policy.test.ts',
+      'services/learning-service/test/career-intelligence/career-roadmap-generation.test.ts',
       'apps/web-client/src/lib/example.test.ts',
     ];
     const ignored = [

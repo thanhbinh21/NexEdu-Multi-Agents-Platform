@@ -3,7 +3,7 @@ import { AiProviderRegistry } from '../../../src/infrastructure/llm/provider-reg
 import { GroqProviderAdapter, GroqProviderTransport, toStrictJsonSchema } from '../../../src/infrastructure/llm/groq-provider.js';
 import { type fetchBounded } from '@lms/nestjs-common';
 import { vi } from 'vitest';
-import { VIBI_COMPLETIONS_URL, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
+import { loadDeepSeekServingProfile, VIBI_COMPLETIONS_URL, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
 
 const profile = {
   capability: 'operator-decision', enabled: true, configured: true, provider: 'groq', model: 'openai/gpt-oss-120b',
@@ -30,6 +30,45 @@ const completion = (calls: unknown[] = [{ id: 'call-1', type: 'function', functi
 });
 
 describe('Groq provider adapter', () => {
+  it('switches compatible DeepSeek gateways using only key, base URL and upstream model while retaining provenance', async () => {
+    const bindings = [
+      { DEEPSEEK_API_KEY: 'gateway-a-test-key', DEEPSEEK_BASE_URL: 'https://gateway-a.example.net/v1', DEEPSEEK_MODEL: 'vendor-a/flash' },
+      { DEEPSEEK_API_KEY: 'gateway-b-test-key', DEEPSEEK_BASE_URL: 'https://gateway-b.example.net/compatible/v1', DEEPSEEK_MODEL: 'vendor-b/deepseek' },
+    ];
+    const evidence: Array<{ logicalModel: string | undefined; gateway: string | undefined; account: string | undefined; upstream: string | undefined; usage: unknown }> = [];
+    for (const binding of bindings) {
+      const route = loadDeepSeekServingProfile(profile, true, { ...binding, NODE_ENV: 'development' })!;
+      const body = adapter.prepare(request, route);
+      const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        expect(String(url)).toBe(`${binding.DEEPSEEK_BASE_URL}/chat/completions`);
+        expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${binding.DEEPSEEK_API_KEY}`);
+        expect(JSON.parse(String(init?.body)).model).toBe(binding.DEEPSEEK_MODEL);
+        expect(init?.redirect).toBe('error');
+        return Response.json({ ...completion(), model: binding.DEEPSEEK_MODEL });
+      });
+      const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+      const sent = await transport.generate(route, body.generationBody, Date.now() + 2_000);
+      const result = adapter.extract(request, route, body, sent.body);
+      expect(fetcher).toHaveBeenCalledOnce();
+      evidence.push({ logicalModel: route.logicalModelId, gateway: route.gatewayId, account: route.accountAlias, upstream: route.model, usage: result.usage });
+    }
+    expect(evidence.map(row => row.logicalModel)).toEqual(['deepseek-v4-flash', 'deepseek-v4-flash']);
+    expect(evidence[0]!.account).toBe(evidence[1]!.account);
+    expect(evidence[0]!.gateway).not.toBe(evidence[1]!.gateway);
+    expect(evidence[0]!.upstream).toBe('vendor-a/flash');
+    expect(evidence.map(row => row.usage)).toEqual([{ inputTokens: 12, outputTokens: 8 }, { inputTokens: 12, outputTokens: 8 }]);
+  });
+  it('uses the compatible text protocol for a provider-agnostic DeepSeek gateway', () => {
+    const deepseek = { ...profile, provider: 'deepseek', logicalModelId: 'deepseek-v4-flash',
+      gatewayId: 'deepseek-gateway-test', endpoint: 'https://gateway.example.net/v1/chat/completions',
+      model: 'vendor/deepseek-alias' } as unknown as ProviderProfile;
+    const generated = adapter.prepare(request, deepseek);
+    const body = JSON.parse(generated.generationBody);
+    expect(body).toMatchObject({ model: 'vendor/deepseek-alias', max_tokens: 256, tool_choice: 'required' });
+    expect(body).not.toHaveProperty('max_completion_tokens');
+    expect(body).not.toHaveProperty('reasoning_effort');
+  });
+
   it('prepares Vibi tool calls using the shared fixed Chat Completions transport protocol', () => {
     const vibi = { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL,
       model: 'deepseek-v4-flash' } as unknown as ProviderProfile;

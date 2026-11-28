@@ -277,7 +277,7 @@ export function describeWorkspaceAvailability(
   if (!actorId) {
     return {
       tone: 'caution',
-      headline: 'Cần đăng nhập tài khoản học viên',
+      headline: 'Cần đăng nhập',
       detail: 'Đăng nhập để hỏi đáp, lưu bản nháp và lập My Roadmap cá nhân.',
     };
   }

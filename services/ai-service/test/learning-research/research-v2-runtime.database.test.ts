@@ -65,10 +65,8 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
     const ownerId = `wp5-runtime-${randomUUID()}`;
     const prevV2 = process.env.NEXEDU_RESEARCH_V2_ENABLED;
     const prevGraph = process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
-    const prevActors = process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
     process.env.NEXEDU_RESEARCH_V2_ENABLED = 'true';
     process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
-    process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = ownerId;
 
     const evidence: ResearchEvidenceV1[] = [
       {
@@ -335,8 +333,6 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
       else process.env.NEXEDU_RESEARCH_V2_ENABLED = prevV2;
       if (prevGraph === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
       else process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = prevGraph;
-      if (prevActors === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
-      else process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = prevActors;
     }
   }, 30_000);
 });

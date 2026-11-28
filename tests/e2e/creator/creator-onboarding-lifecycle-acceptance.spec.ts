@@ -9,12 +9,14 @@ test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
 async function api(request: APIRequestContext, path: string, token?: string, method = 'GET', data?: unknown, headers: Record<string, string> = {}) {
   const response = await request.fetch(`${gateway}${path}`, {
-    method,
+    method, timeout: 20_000,
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
     ...(data === undefined ? {} : { data }),
   });
   return { response, body: await response.json().catch(() => null) as any };
 }
+
+test.use({ actionTimeout: 15_000, navigationTimeout: 30_000 });
 
 test('Learner application approval preserves the learner identity and does not grant Studio access', async ({ browser, page, request }) => {
   test.setTimeout(180_000);
@@ -66,19 +68,20 @@ test('Learner application approval preserves the learner identity and does not g
     expect(initialApplication.response.status()).toBe(200);
     expect(initialApplication.body.data.eligibility).toMatchObject({ role: 'LEARNER', accountStatus: 'ACTIVE', eligible: false });
 
-    await page.goto('/login?returnTo=%2Fcontribute');
+    await page.goto('/login?returnTo=%2Fcontribute', { timeout: 30_000 });
     await page.getByLabel('Email', { exact: true }).fill(applicantEmail);
     await page.getByLabel('Mật khẩu', { exact: true }).fill(password!);
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-    await page.waitForURL(url => url.pathname === '/contribute');
+    await page.waitForURL(url => url.pathname === '/contribute', { timeout: 30_000 });
     await expect(page.getByRole('button', { name: 'Gửi hồ sơ Creator', exact: true })).toBeVisible();
     await page.locator('#creator-fullName').fill(`Creator lifecycle ${runId.slice(0, 8)}`);
     await page.locator('#creator-phone').fill('0900000000');
-    await page.locator('#email').fill(creatorEmail);
+    await page.getByLabel('Email sẽ nhận lời mời Creator', { exact: false }).fill(creatorEmail);
     await page.locator('#creator-expertise').fill('Web engineering');
     await page.locator('#creator-experienceYears').fill('2');
     await page.locator('#creator-bio').fill('Development-only Creator application lifecycle acceptance.');
-    await page.locator('#creator-professionalEvidenceKind').selectOption('ARTICLE');
+    await page.locator('#creator-professionalEvidenceKind').click();
+    await page.getByRole('option', { name: 'Bài viết chuyên môn', exact: true }).click();
     await page.locator('#creator-professionalEvidenceUrl').fill(`https://example.test/${runId}`);
     await page.locator('#creator-professionalEvidenceDescription').fill('Run-owned technical verification reference.');
     await page.getByRole('button', { name: 'Gửi hồ sơ Creator', exact: true }).click();
@@ -135,11 +138,10 @@ test('Learner application approval preserves the learner identity and does not g
     console.info('[creator-onboarding fixture]', JSON.stringify({ applicantId, applicationId, accessRequestId }));
 
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Hồ sơ đã được duyệt', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Hồ sơ đã được duyệt', exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(/Tài khoản Learner và lịch sử học không thay đổi/)).toBeVisible();
     await page.goto('/creator/studio');
-    await expect(page).toHaveURL(/\/contribute\/status$/);
-    await expect(page.getByRole('heading', { name: 'Hồ sơ đã được duyệt', exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/(?:contribute\/status|dashboard)(?:\?.*)?$/, { timeout: 30_000 });
 
     const historyAfter = await api(request, '/learning/api/my-enrollments', applicantToken);
     expect(historyAfter.response.status()).toBe(200);

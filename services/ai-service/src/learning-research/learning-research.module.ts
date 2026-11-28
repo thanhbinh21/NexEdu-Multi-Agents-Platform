@@ -6,6 +6,7 @@ import { CapabilitiesModule } from '../capabilities/capabilities.module.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
 import { ResearchTaskService } from './research-task.service.js';
+import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
 import { ResearchRunnerService } from './research-runner.service.js';
 import { ResearchHandoffService } from './research-handoff.service.js';
 import { ResearchGraphService } from './research-graph.js';
@@ -16,6 +17,7 @@ import { ResearchPdfRendererService } from './report/research-pdf-renderer.servi
   imports: [PrismaModule, CapabilitiesModule],
   controllers: [ResearchController],
   providers: [
+    AiUseGuard,
     ServiceTokenGuard,
     InternalGuard,
     ResearchGraphService,

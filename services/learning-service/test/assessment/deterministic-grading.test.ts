@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { ItemGradingResult } from '@lms/types';
+import { DeterministicGradingService } from '../../src/modules/assessment/deterministic-grading.service.js';
 
 describe('Deterministic Grading Engine Logic (P2-06)', () => {
   it('should calculate exact percentage and pass status based on immutable item snapshot', () => {
@@ -51,7 +52,6 @@ describe('Deterministic Grading Engine Logic (P2-06)', () => {
 
 describe('Phase 10 objective evidence producer', () => {
   it('creates a new evidence row and supersedes the previous row on regrade', async () => {
-    const { DeterministicGradingService } = await import('../../src/modules/assessment/deterministic-grading.service.js');
     const decision = {
       id: 'decision-2', attemptId: 'attempt-1', totalPoints: 10, scoreEarned: 10, percentage: 100,
       isPassed: true, gradedBy: 'INSTRUCTOR_REGRADE', supersedesDecisionId: 'decision-1',

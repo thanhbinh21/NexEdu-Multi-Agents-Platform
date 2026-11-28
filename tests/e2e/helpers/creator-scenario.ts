@@ -62,7 +62,7 @@ export async function creatorScenario() {
       }, 201);
       await ok(admin, `/auth/admin/creator/applications/${application.id || application.request?.id}/approve`, 'PUT', {});
     }
-    return { email, token, id: registered.user.id as string };
+    return { email, token, refreshToken: registered.refreshToken as string, id: registered.user.id as string };
   }
   const creator = await actor('CREATOR');
 
@@ -73,6 +73,16 @@ export async function creatorScenario() {
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
     await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: 30_000 });
     await page.goto(destination);
+  }
+  async function openLearnerPage(page: Page, learner: { token: string; refreshToken: string }, destination: string) {
+    const url = process.env.E2E_BASE_URL || 'http://localhost:3000';
+    // Reuse the real session issued to the fixture by Auth.
+    await page.context().addCookies([
+      { name: 'accessToken', value: learner.token, url, httpOnly: true, sameSite: 'Lax' },
+      { name: 'refreshToken', value: learner.refreshToken, url, httpOnly: true, sameSite: 'Lax' },
+    ]);
+    await page.goto(destination);
+    await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
   }
   const readCourse = (id: string) => ok(creator.token, `/course/api/instructor/courses/${id}`);
   async function courseBudget(reserve = 40) {
@@ -90,7 +100,7 @@ export async function creatorScenario() {
     let course = await ok(creator.token, '/course/api/courses', 'POST', {
       title, description: 'A complete development article explaining safe HTTP retry behavior.',
       price: 0, creatorResourceKind: kind, categoryId: categories[0].id,
-      ...(kind === 'SKILL' ? { idempotencyKey: randomUUID() } : {}),
+      idempotencyKey: randomUUID(),
     }, 201);
     courses.push(course.id);
     const chapter = await ok(creator.token, `/course/api/courses/${course.id}/chapters`, 'POST', {
@@ -148,5 +158,5 @@ export async function creatorScenario() {
     for (const token of sessions) await call(token, '/auth/logout', 'POST');
     await client.dispose();
   }
-  return { marker, creator, admin, actor, signIn, call, ok, article, readCourse, courseBudget, courses, paths, cleanup };
+  return { marker, creator, admin, actor, signIn, openLearnerPage, call, ok, article, readCourse, courseBudget, courses, paths, cleanup };
 }

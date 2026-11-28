@@ -192,6 +192,9 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
   const creatorContent = courseCreatorContent(course);
   const creatorComposition = courseCreatorComposition(course);
   const isCreatorContent = (course.creatorResourceKind ?? 'COURSE') === 'CONTENT';
+  const importedArticleLessonKeys = new Set((creatorComposition?.imports ?? [])
+    .filter((entry) => entry.sourceKind === 'CONTENT' && entry.sourceContentDocument?.lesson.format === 'ARTICLE')
+    .flatMap((entry) => entry.targetLessonKeys));
   let creatorContentDocument = courseCreatorContentDocument(course);
   const contentOnly = input.completionMode === 'CONTENT_ONLY';
   if (contentOnly && Number(course.draftPrice ?? course.price) !== 0 && !creatorContent && !isCreatorContent) throw new UnprocessableEntityException('Content-first completion is only available for free courses');
@@ -301,8 +304,9 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     order: chapter.order,
     lessons: chapter.lessons.map((lesson) => {
       const type = isVideoLesson(lesson) ? 'VIDEO' as const : 'ARTICLE' as const;
-      const contentDocumentProvidesArticle = isCreatorContent && creatorContentDocument?.lesson.format === 'ARTICLE'
-        && (creatorContentDocument.lesson.source.kind === 'PDF' || creatorContentDocument.lesson.source.kind === 'TEXT');
+      const contentDocumentProvidesArticle = (isCreatorContent && creatorContentDocument?.lesson.format === 'ARTICLE'
+        && (creatorContentDocument.lesson.source.kind === 'PDF' || creatorContentDocument.lesson.source.kind === 'TEXT'))
+        || importedArticleLessonKeys.has(`lesson:${lesson.id}`);
       if (type === 'ARTICLE' && !hasUsableLessonContent(lesson.content) && !contentDocumentProvidesArticle) {
         throw new UnprocessableEntityException(`Lesson ${lesson.id} requires text content before publish`);
       }
@@ -487,9 +491,19 @@ export class CourseVersionService {
           ...creatorContentDocument.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId)),
         ]
       : [];
+    const importedContentEntries = (creatorComposition?.imports ?? []).filter((entry) => entry.sourceKind === 'CONTENT' && entry.sourceContentDocument);
+    const importedContentMediaIds = importedContentEntries.flatMap((entry) => {
+      const document = entry.sourceContentDocument!;
+      return [
+        ...(document.lesson.source.kind === 'MEDIA' || document.lesson.source.kind === 'PDF' ? [document.lesson.source.mediaAssetId] : []),
+        ...document.attachments.map((attachment) => attachment.mediaAssetId),
+        ...document.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId)),
+      ];
+    });
     const resourceMediaIds = [
       ...(creatorContent?.resources.flatMap((resource) => resource.mediaAssetId ? [resource.mediaAssetId] : []) ?? []),
       ...contentDocumentMediaIds,
+      ...importedContentMediaIds,
     ];
     if (new Set(resourceMediaIds).size !== resourceMediaIds.length) {
       throw new UnprocessableEntityException('Single-video resource media assets must be unique');
@@ -501,6 +515,38 @@ export class CourseVersionService {
     const mediaReadiness = await fetchInternalMediaReadiness(assetIds as string[], input.traceId);
     const importedMediaBindings = new Map<string, { sourceSkillId: string; sourceLessonId: string }>();
     for (const entry of creatorComposition?.imports ?? []) {
+      if (entry.sourceKind === 'CONTENT') {
+        const document = entry.sourceContentDocument;
+        if (!document || !Number.isSafeInteger(entry.sourceDraftRevision) || entry.sourceDraftRevision! < 0
+          || crypto.createHash('sha256').update(stableJsonStringify(document)).digest('hex') !== entry.sourceFingerprint
+          || entry.targetSectionKeys.some((key) => !activeSectionKeys.has(key))
+          || entry.targetLessonKeys.some((key) => !activeLessonKeys.has(key))) {
+          throw new UnprocessableEntityException('Imported private Content snapshot is invalid or its target was removed');
+        }
+        const mediaEntries = [
+          ...(document.lesson.source.kind === 'MEDIA' || document.lesson.source.kind === 'PDF'
+            ? [{ id: document.lesson.source.mediaAssetId, type: document.lesson.source.kind === 'MEDIA' ? 'VIDEO' : 'DOCUMENT', lessonId: document.lesson.source.kind === 'MEDIA' ? document.lesson.stableLessonKey.replace(/^lesson:/, '') : null }]
+            : []),
+          ...document.attachments.map((item) => ({ id: item.mediaAssetId, type: 'DOCUMENT', lessonId: null })),
+          ...document.practice.flatMap((item) => item.starterMaterials.map((material) => ({ id: material.mediaAssetId, type: 'DOCUMENT', lessonId: null }))),
+        ];
+        for (const sourceMedia of mediaEntries) {
+          const media = mediaReadiness.get(sourceMedia.id);
+          if (!media || media.type !== sourceMedia.type || !['UPLOADED', 'PROCESSED'].includes(media.status)
+            || media.accessClass !== 'COURSE_CONTENT' || media.courseId !== entry.sourceSkillId
+            || media.uploaderId !== course.instructorId || (sourceMedia.lessonId && media.lessonId !== sourceMedia.lessonId)
+            || (!sourceMedia.lessonId && media.lessonId !== null)) {
+            throw new UnprocessableEntityException('Imported private Content media is no longer verifiable for this Creator');
+          }
+        }
+        if (document.lesson.format === 'VIDEO' && document.lesson.source.kind === 'MEDIA') {
+          importedMediaBindings.set(entry.targetLessonKeys[0]!, {
+            sourceSkillId: entry.sourceSkillId,
+            sourceLessonId: document.lesson.stableLessonKey.replace(/^lesson:/, ''),
+          });
+        }
+        continue;
+      }
       const sourceVersion = await this.prisma.courseVersion.findUnique({
         where: { id: entry.sourceVersionId },
         include: {

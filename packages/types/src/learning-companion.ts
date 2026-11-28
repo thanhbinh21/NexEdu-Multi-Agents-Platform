@@ -850,7 +850,7 @@ export const companionTurnViewSchema = z.object({
   inputText: boundedText.optional(),
   result: companionAnswerSchema.optional(),
   actionDecision: companionActionDecisionSchema.optional(),
-  answerOrigin: z.enum(['GEMINI', 'OPENROUTER', 'GROQ', 'SCRIPTED']).optional(),
+  answerOrigin: z.enum(['GEMINI', 'OPENROUTER', 'GROQ', 'DEEPSEEK', 'VIBI', 'UNKNOWN', 'SCRIPTED']).optional(),
   answerPurpose: z.enum(['CATALOG_LOOKUP', 'PERSONAL_ROADMAP_READ']).optional(),
   reason: boundedNonblank(120).optional(),
   truncated: z.boolean().optional(),

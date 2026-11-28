@@ -41,6 +41,7 @@ import {
 } from '../agent-core/agent-runtime.error.js';
 import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { CompanionService } from './companion.service.js';
+import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
 
 type CompanionRequest = {
   headers: Record<string, string | string[] | undefined>;
@@ -93,7 +94,7 @@ function mapError(error: unknown, traceId: string): never {
 }
 
 @Controller('internal/learning-companion')
-@UseGuards(ServiceTokenGuard, InternalGuard)
+@UseGuards(ServiceTokenGuard, InternalGuard, AiUseGuard)
 @InternalScopes('ai:companion:use')
 export class CompanionController {
   constructor(private readonly companion: CompanionService) {}

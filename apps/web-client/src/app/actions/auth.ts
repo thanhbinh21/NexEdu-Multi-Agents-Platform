@@ -10,6 +10,7 @@ import {
   assertSameOriginRequest,
   clearAuthSessionCookies,
   clearTransientAuthCookie,
+  effectiveAccessTokenExpiresAt,
   getSessionRevision,
   readAuthCookie,
   refreshAuthSession,
@@ -173,8 +174,9 @@ function maskEmail(email: string): string {
 
 function authSessionResponse(result: AuthEnvelope, accessToken: string): AuthResponse {
   const user = normalizeUserFromApi(result.data?.user);
-  const expiresAt = decodeTokenPayload(accessToken)?.exp;
-  if (!user || typeof result.data?.refreshToken !== 'string' || !normalizeSessionMetadata(result.data.session)) {
+  const session = normalizeSessionMetadata(result.data?.session);
+  const expiresAt = effectiveAccessTokenExpiresAt(decodeTokenPayload(accessToken)?.exp, session);
+  if (!user || typeof result.data?.refreshToken !== 'string' || !session) {
     return { success: false, code: 502, message: 'Không thể khởi tạo phiên đăng nhập. Vui lòng thử lại.' };
   }
   return {
@@ -182,7 +184,7 @@ function authSessionResponse(result: AuthEnvelope, accessToken: string): AuthRes
     code: 200,
     user,
     sessionRevision: getSessionRevision(accessToken),
-    ...(expiresAt ? { accessTokenExpiresAt: expiresAt * 1000 } : {}),
+    ...(expiresAt ? { accessTokenExpiresAt: expiresAt } : {}),
   };
 }
 
@@ -451,10 +453,10 @@ export async function restoreSessionAction(): Promise<AuthResponse> {
   }
   const user = normalizeUserFromApi(result.data.user);
   if (!user) return { success: false, code: 502, message: 'Không thể khôi phục phiên đăng nhập.' };
-  const expiresAt = decodeTokenPayload(await readAuthCookie('accessToken') || '')?.exp;
+  const expiresAt = effectiveAccessTokenExpiresAt(decodeTokenPayload(await readAuthCookie('accessToken') || '')?.exp);
   return {
     success: true, code: 200, user, sessionRevision: result.data.sessionRevision,
-    ...(expiresAt ? { accessTokenExpiresAt: expiresAt * 1000 } : {}),
+    ...(expiresAt ? { accessTokenExpiresAt: expiresAt } : {}),
   };
 }
 

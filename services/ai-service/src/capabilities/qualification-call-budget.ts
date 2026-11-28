@@ -175,8 +175,8 @@ export class QualificationCallBudget {
     const resource = this.callsByResource.get(key) ?? { requestIds: new Set<string>(), phases: new Set<string>() };
     const phaseKey = `${provider}:${request.purpose}:${resourceId}:${request.requestId}:${phase}`;
     const resourcePhaseKey = `${request.requestId}:${phase}`;
-    const requestLimit = provider === 'groq' ? 1 : request.purpose === 'operator-decision' ? this.limits.maxOperatorCalls
-      : this.limits.maxCompanionGenerationsPerTurn;
+    const requestLimit = request.purpose === 'operator-decision' ? this.limits.maxOperatorCalls
+      : request.purpose === 'companion-text' ? this.limits.maxCompanionGenerationsPerTurn : this.limits.maxPhysicalCalls;
     const noRetryBlocked = Boolean(this.limits.noRetry && this.seenRequestPhases.has(resourcePhaseKey));
     const phaseLimitBlocked = phase === 'COUNT_TOKENS'
       ? this.limits.maxCountTokensCalls !== undefined && this.ctCalls >= this.limits.maxCountTokensCalls

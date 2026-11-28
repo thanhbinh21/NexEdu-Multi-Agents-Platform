@@ -886,9 +886,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
     const actor: TaskActor = { userId: actorId, userRole: 'learner', traceId: `trace-d7-${randomUUID()}` };
     const stack = buildStack(tracker.jobIds);
     const prevFlag = process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
-    const prevActors = process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
     process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
-    process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = actorId;
 
     try {
       const conv = await stack.companion.createConversation(actor, {
@@ -990,8 +988,6 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
     } finally {
       if (prevFlag === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
       else process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = prevFlag;
-      if (prevActors === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
-      else process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = prevActors;
       await tracker.cleanup();
     }
   }, 120_000);

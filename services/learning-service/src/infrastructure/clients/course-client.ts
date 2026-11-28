@@ -2,7 +2,8 @@ import { fetchWithTimeout } from './http.js';
 import { logger } from '@lms/logger';
 import { internalHeaders } from '@lms/nestjs-common';
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { CourseSupportPromise, CourseVersionResourceManifest, CreatorContentDocument, CreatorContentSnapshot, CreatorLearningPathPurchaseCatalog, CreatorResourceManifest } from '@lms/types';
+import type { CourseSupportPromise, CourseVersionResourceManifest, CreatorContentDocument, CreatorContentSnapshot, CreatorLearningPathPurchaseCatalog, CreatorResourceManifest, CreatorSkillComposition } from '@lms/types';
+import { CreatorSkillCompositionSchema } from '@lms/types';
 
 const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
 const TIMEOUT_MS = 8000;
@@ -97,6 +98,9 @@ function isCourseVersionWithSafeCurriculum(value: unknown, versionId: string): v
     return false;
   }
 
+  if (value.creatorComposition !== undefined && value.creatorComposition !== null
+    && !CreatorSkillCompositionSchema.safeParse(value.creatorComposition).success) return false;
+
   return value.sections.every((section) => isRecord(section)
     && Array.isArray(section.lessons)
     && section.lessons.every((lesson) => isRecord(lesson) && typeof lesson.id === 'string'));
@@ -145,6 +149,7 @@ export interface CourseVersionInfo {
   };
   creatorContent?: CreatorContentSnapshot | null;
   creatorContentDocument?: CreatorContentDocument | null;
+  creatorComposition?: CreatorSkillComposition | null;
   sections: Array<{
     id: string;
     stableSectionKey: string;
@@ -526,7 +531,7 @@ export async function getCourseCurriculum(
   }
 }
 
-export async function getCreatorContentCatalog(creatorId: string, traceId = ''): Promise<CreatorContentCatalogEntry[]> {
+export async function getCreatorContentCatalog(creatorId: string, traceId = '', includeCourses = false): Promise<CreatorContentCatalogEntry[]> {
   try {
     const response = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/instructors/${encodeURIComponent(creatorId)}/courses`, {
       headers: internalHeaders('learning-service', traceId),
@@ -543,7 +548,8 @@ export async function getCreatorContentCatalog(creatorId: string, traceId = ''):
         || (raw.activeVersionId !== null && typeof raw.activeVersionId !== 'string')) {
         throw new ServiceUnavailableException('Creator Content catalog response is invalid');
       }
-      if (raw.creatorResourceKind === 'CONTENT' && raw.status === 'PUBLISHED' && raw.servingStatus === 'AVAILABLE') {
+      if ((raw.creatorResourceKind === 'CONTENT' || (includeCourses && raw.creatorResourceKind === 'COURSE'))
+        && raw.status === 'PUBLISHED' && raw.servingStatus === 'AVAILABLE') {
         entries.push({ id: raw.id, title: raw.title, slug: raw.slug, activeVersionId: raw.activeVersionId });
       }
     }

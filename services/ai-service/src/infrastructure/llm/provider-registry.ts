@@ -1299,7 +1299,8 @@ export class AiProviderRegistry {
     return loadAiPolicy(process.env, authorityActive).profiles;
   }
 
-  getCapabilityCandidates(capability: AiCapability, authorityActive = false, routing?: AgentRoutingCandidateRequest): ProviderProfile[] {
+  getCapabilityCandidates(capability: AiCapability, authorityActive = false, routing?: AgentRoutingCandidateRequest,
+    operation?: AiCapabilityRequest['operation']): ProviderProfile[] {
     const policy = loadAiPolicy(process.env, authorityActive);
     if (!aiCapabilitySchema.safeParse(capability).success) throw new AiProviderInputError();
     if (routing) {
@@ -1351,7 +1352,9 @@ export class AiProviderRegistry {
       }
       return [...unique.values()];
     }
-    return policy.capabilityCandidates[capability];
+    const candidates = policy.capabilityCandidates[capability];
+    return capability === 'career-intelligence' && operation === 'ROADMAP_GENERATION'
+      ? [...candidates].reverse() : candidates;
   }
 
   getAgentRoutingStatus(env: NodeJS.ProcessEnv = process.env): { enabled: boolean; reasonCode?: 'AGENT_ROUTING_LEGACY_PROFILE_ACTIVE' } {
@@ -1810,6 +1813,8 @@ export class AiProviderRegistry {
         'Provenance: copy exact evidenceIds ("ev-..." / "ev-cat-...") verbatim; NEVER invent IDs or URLs. status="SUPPORTED" and any comparisonMatrix criterion rating != "UNKNOWN" require >=1 evidenceId.',
         'Comparison honesty: compare cost/performance ONLY when comparable verified evidence exists; mark unverified quantitative criteria rating="UNKNOWN" and report genuine documentation limits + 1 concrete nextCheck. Status rule: set status="COMPLETE" when verified evidence substantively answers the user goal and core subQuestions (even if synthetic runtime benchmarks are omitted by official docs and marked UNKNOWN/limitations); use status="PARTIAL" ONLY when verified evidence leaves primary goal questions materially unanswered.',
         'Mode output: TECH_DECISION -> comparisonMatrix + >=2 comparative findings; APP_BLUEPRINT -> blueprint + stackRecommendations; PROJECT_TO_SKILL -> blueprint.skillLinks (SUPPORTED/PREVIEW only for NEXEDU_PUBLIC evidence).',
+        'Use compact JSON without indentation. Keep summary <= 450 chars, at most 4 concise findings (each claim <= 240 chars), comparisonMatrix <= 3 criteria, and avoid repeating long prose across findings and blueprint so the full JSON completes cleanly well within the output limit.',
+        'Write concrete evidence-grounded prose in each text field. Never use placeholder text or an ellipsis as the entire value.',
         'Return ONLY valid JSON matching the schema (version=1). Server hydrates canonical sources from cited evidenceIds.',
       ].join(' ');
       const userPayloadText = json({
@@ -1856,6 +1861,7 @@ export class AiProviderRegistry {
         'Adaptive AppTechBlueprintV1: include "blueprint" for APP_BLUEPRINT, TECH_DECISION, or PROJECT_TO_SKILL (populate relevant layers only). Map customFields into stackRecommendations, projectFrame.assumptionsAndConstraints, and limitations. Mode output budget: TECH_DECISION -> comparisonMatrix (<=4 options, <=5 criteria) & >=2 comparative findings/options; APP_BLUEPRINT -> databaseAndDataModel when relevant; PROJECT_TO_SKILL -> skillLinks + roadmap roadmapOrItemId/Title.',
         'Provenance: copy exact "ev-..." / "ev-cat-..." strings from evidencePacket[].evidenceId verbatim; NEVER invent IDs/URLs. status="SUPPORTED" and any comparisonMatrix criterion rating != "UNKNOWN" require >=1 evidenceId; otherwise use status="INSUFFICIENT" and evidenceIds=[]. skillLinks use SUPPORTED/PREVIEW ONLY for matching NEXEDU_PUBLIC items, else EXTERNAL_ONLY. Omit url for NEXEDU_PUBLIC.',
         'Comparison honesty: Rank options by cost only when evidence covers comparable costs for every option. Never conclude one option is better/cheaper/faster without comparable verified evidence; separate verified facts, inferences, and gaps, mark unverified criteria rating="UNKNOWN", and record conflicts/limitations + 1 concrete nextCheck.',
+        'Write concrete, evidence-grounded prose; NEVER output placeholder strings like "..." or empty stub summaries.',
         study
           ? `Return ONLY valid JSON matching { report: ResearchResultV1(version=1, asOf="${input.data.asOf}"), proposedOptionId?: string, assessment: ResearchCriterionAssessment[] }. Keep report concise so report + full assessment matrix fit in one response. Reuse manifest option IDs for candidateId and set proposedOptionId only for the single explicit recommendation in report.summary. Emit exactly one assessment cell per (optionId, criterionId) in criterionStudy (${study.options.length}x${study.criteria.length}), with <= ${STUDY_MAX_ANCHORS_PER_CELL} verbatim anchors/cell (<= 120 chars each) copied directly from evidencePacket[].excerpt. Judge each option at the requested scope and version. Use INSUFFICIENT when evidence is absent and CONFLICT for opposing evidence in the same scope.`
           : `Return ONLY valid JSON matching ResearchResultV1 (version=1, asOf="${input.data.asOf}").`,
@@ -2049,13 +2055,18 @@ export class AiProviderRegistry {
 
 export function sanitizeCapabilityProfile(
   profile: ProviderProfile & { health?: 'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE'; availabilityReason?: string;
-    capacity?: 'AVAILABLE' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN' },
+    capacity?: 'AVAILABLE' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN'; featureEnabled?: boolean;
+    backupConsentProfile?: import('@lms/types').BackupConsentProfile },
 ) {
   return { capability: profile.capability, configured: profile.configured, enabled: profile.enabled,
+    ...(profile.featureEnabled !== undefined ? { featureEnabled: profile.featureEnabled } : {}),
     ...(profile.health ? { health: profile.health } : {}),
     ...(profile.capacity ? { capacity: profile.capacity } : {}),
+    ...(profile.backupConsentProfile ? { backupConsentProfile: profile.backupConsentProfile } : {}),
     ...(profile.availabilityReason ? { availabilityReason: profile.availabilityReason } : {}),
-    provider: profile.provider, model: profile.model, routeVersion: profile.routeVersion,
+    provider: profile.provider, model: profile.model,
+    ...(profile.logicalModelId ? { logicalModelId: profile.logicalModelId } : {}),
+    ...(profile.gatewayId ? { gatewayId: profile.gatewayId } : {}), routeVersion: profile.routeVersion,
     ...(profile.backupModel ? { backupModel: profile.backupModel } : {}),
     profileVersion: profile.profileVersion, termsVersion: profile.termsVersion,
     disclosure: profile.disclosure, maxOutputTokens: profile.maxOutputTokens, agentRoutingEnabled: profile.agentRoutingEnabled ?? false };

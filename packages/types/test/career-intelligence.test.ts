@@ -783,6 +783,12 @@ describe('career intelligence contracts', () => {
     ]);
   });
 
+  it('ends a Redis scope before a Vietnamese follow-up activity clause', () => {
+    const mentions = extractCareerMentions([{ kind: 'CV', text: 'Used Redis cache, rồi theo dõi biểu đồ latency.' }]);
+
+    expect(mentions.map(({ label, scope }) => [label, scope])).toEqual([['Redis', undefined]]);
+  });
+
   it.each([
     'Do not use Redis. SQL is required.',
     'Do not use Redis, but SQL is required.',

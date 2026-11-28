@@ -1,46 +1,38 @@
-import { expect, test } from '@playwright/test';
+﻿import { expect, test } from '@playwright/test';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
-test('Public Creator catalog lists only paths, while old Course and Skill detail links remain available', async ({ page }) => {
-  const query = `path-only-${Date.now()}`;
+test('Public Creator catalog keeps search and return intent on the Course catalog', async ({ page }) => {
+  test.setTimeout(120_000);
+  const query = `course-only-${Date.now()}`;
   const pageErrors: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
-  await page.goto(`/courses?q=${encodeURIComponent(query)}&returnTo=%2Fdashboard`);
+  await page.goto(`/courses?q=${encodeURIComponent(query)}&returnTo=%2Fdashboard`, { waitUntil: 'domcontentloaded' });
 
-  await expect(page).toHaveURL(new RegExp(`/creator-paths\\?q=${query}&returnTo=%2Fdashboard$`));
-  await expect(page.getByRole('heading', { name: 'Lộ trình Creator', exact: true })).toBeVisible();
-  await expect(page.getByRole('searchbox', { name: 'Tìm kiếm lộ trình Creator' })).toHaveValue(query);
-  await expect(page.getByRole('heading', { name: 'Chưa có lộ trình phù hợp', exact: true })).toBeVisible();
-  await expect(page.locator('main a[href^="/courses/"]')).toHaveCount(0);
-  const catalogText = await page.locator('main').innerText();
-  expect(catalogText).not.toContain('Khóa học và Skill');
-  expect(catalogText).not.toContain('Tất cả danh mục');
-  await expect(page.getByRole('link', { name: 'Lộ trình Creator', exact: true }).first()).toHaveAttribute('href', '/creator-paths');
+  await page.waitForURL(/\/creator-content\?/);
+  expect(new URL(page.url()).searchParams.get('returnTo')).toBe('/dashboard');
+  await expect(page.getByRole('heading', { name: 'Khóa học Creator', exact: true })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Tìm khóa học' });
+  await expect(search).toHaveValue(query);
+  await expect(page.getByRole('heading', { name: 'Không tìm thấy khóa học phù hợp', exact: true })).toBeVisible();
+  await expect(page.locator('main a[href^="/creator-paths/"]')).toHaveCount(0);
 
-  const search = page.getByRole('searchbox', { name: 'Tìm kiếm lộ trình Creator' });
-  await search.fill(`new-query-${Date.now()}`);
-  await expect(page).toHaveURL(/\/creator-paths\?q=new-query-\d+&returnTo=%2Fdashboard$/);
-
+  const queryAfterSearch = `${query}-next`;
   await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-
-  const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
-  const response = await page.request.get(`${gateway}/course/api/courses?limit=50`);
-  expect(response.status()).toBe(200);
-  const envelope = await response.json();
-  expect(envelope.success).toBe(true);
-  const resources = envelope.data.courses as Array<{ slug: string; title: string; creatorResourceKind?: string }>;
-  const legacyCourse = resources.find(
-    course => course.creatorResourceKind !== 'CONTENT' && course.creatorResourceKind !== 'SKILL',
-  );
-  const legacySkill = resources.find(course => course.creatorResourceKind === 'SKILL');
-  expect(legacyCourse?.slug).toBeTruthy();
-  expect(legacySkill?.slug).toBeTruthy();
-
-  await page.goto(`/courses/${encodeURIComponent(legacyCourse!.slug)}`);
-  await expect(page.getByRole('heading', { name: legacyCourse!.title, exact: true })).toBeVisible();
-  await page.goto(`/courses/${encodeURIComponent(legacySkill!.slug)}`);
-  await expect(page.getByRole('heading', { name: legacySkill!.title, exact: true })).toBeVisible();
+  const apply = page.getByRole('button', { name: 'Áp dụng', exact: true });
+  const bounds = await apply.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  await search.fill(queryAfterSearch);
+  await page.getByLabel('Lọc theo giá').selectOption('free');
+  await apply.click();
+  await page.waitForURL(new RegExp(`/creator-content\\?.*q=${queryAfterSearch}`));
+  const params = new URL(page.url()).searchParams;
+  expect(params.get('price')).toBe('free');
+  expect(params.get('returnTo')).toBe('/dashboard');
+  await page.reload({ waitUntil: 'commit' });
+  await expect(search).toHaveValue(queryAfterSearch);
+  await page.goBack({ waitUntil: 'commit' });
+  await expect(search).toHaveValue(query, { timeout: 30_000 });
   expect(pageErrors).toEqual([]);
 });

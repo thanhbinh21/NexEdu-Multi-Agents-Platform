@@ -1,8 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, BookOpen, Clock3, Lock, MessageCircle, PlayCircle, UserCircle } from 'lucide-react';
+import { ArrowLeft, BookOpen, CheckCircle2, Clock3, FileText, Lock, MessageCircle, PlayCircle } from 'lucide-react';
 import { getInstructorBySlugAction, getPublicCourseDetailAction } from '@/app/actions/instructor';
-import { getCourseProgressAction } from '@/app/actions/student';
 import { getEnrollmentStatusAction } from '@/app/actions/learning';
 import { getMyOrdersAction, type OrderDto } from '@/app/actions/payment';
 import { PublicCourseCard } from '@/components/discovery/public-course-card';
@@ -14,7 +13,7 @@ import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-inte
 import { isDevelopmentDemoCourse } from '@/lib/development-demo';
 import { formatDateVi, formatVnd } from '@/lib/format';
 import { UserAvatar } from '@/components/ui/user-avatar';
-import { EnrollButton, CourseReviewPanel } from './enroll-button';
+import { EnrollButton } from './enroll-button';
 import { CreatorResourceFocus } from '@/components/learning/lesson/creator-content-panel';
 import { ClientRedirect } from '@/components/shared/client-redirect';
 
@@ -110,8 +109,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
   const dateSource = course.updatedAt || course.createdAt;
   const updatedLabel = formatDateVi(dateSource, 'Mới cập nhật');
 
-  const [progressRes, creatorProfileRes, enrollmentStatusRes, ordersRes] = await Promise.all([
-    getCourseProgressAction(course.id),
+  const [creatorProfileRes, enrollmentStatusRes, ordersRes] = await Promise.all([
     course.instructor?.slug ? getInstructorBySlugAction(course.instructor.slug).catch(() => null) : Promise.resolve(null),
     getEnrollmentStatusAction(course.id),
     // Free enrollment creates no payment order, so it must not depend on Payment availability.
@@ -145,6 +143,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
       courseId={course.id}
       courseSlug={course.slug ?? slug}
       courseTitle={course.title}
+      creatorName={instructorDisplayName}
       isEnrolled={isEnrolled}
       isAccessRevoked={isAccessRevoked}
       pendingOrder={pendingOrder}
@@ -162,17 +161,6 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
       primaryLessonId={isCreatorContent ? primaryContentLesson?.id : undefined}
     />
   );
-  const progressDataAvailable = isEnrolled
-    && progressRes.success
-    && progressRes.code === 200
-    && progressRes.data !== null;
-  const progressData = progressDataAvailable ? progressRes.data : null;
-  const progressStateUnknown = isEnrolled && (!progressDataAvailable || !progressData?.completionDecision);
-  // Dùng authoritative completion decision từ backend thay vì tự tính từ lesson count.
-  // Tự tính dùng totalLessons từ public version mới (không phải pinned enrolled version),
-  // không xét assessment requirement, và không đọc decision của evaluator.
-  const isCourseCompleted =
-    isEnrolled && progressData?.completionDecision?.outcome === 'COMPLETED';
 
   return (
     <PublicPageShell mainClassName="max-w-6xl space-y-8 py-8">
@@ -184,28 +172,15 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
             Quay lại nội dung trước
           </Link>
         ) : (
-          <Link href="/creator-paths" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
+          <Link href="/creator-content" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
             <ArrowLeft className="size-4" />
-            Quay lại Lộ trình Creator
+            Quay lại Khóa học Creator
           </Link>
         )}
         <div className="flex flex-wrap items-center justify-end gap-3">
           <Link href={withNestedReturnIntent(`/community?contextType=COURSE&contextId=${encodeURIComponent(course.id)}`, courseReturnPath)} className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-white/70 px-4 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"><MessageCircle className="size-4" />Thảo luận khóa học</Link>
         </div>
       </div>
-
-      {progressStateUnknown ? (
-        <section role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-          <p>
-            Quyền học đang hoạt động. {progressDataAvailable
-              ? 'Tiến độ đã tải nhưng chưa có quyết định hoàn thành.'
-              : 'Chưa tải được tiến độ.'} Chưa thể xác nhận trạng thái hoàn thành; bạn vẫn có thể vào học.
-          </p>
-          <Button asChild variant="outline" className="rounded-lg">
-            <a href={courseRequestPath}>Tải lại tiến độ</a>
-          </Button>
-        </section>
-      ) : null}
 
       {resourceVersionId ? (
         <section role="status" className={`rounded-xl border p-4 text-sm leading-6 ${resourceVersionMismatch || resourceVersionUnverified ? 'border-amber-200 bg-amber-50 text-amber-950' : 'border-emerald-200 bg-emerald-50 text-emerald-950'}`}>
@@ -220,37 +195,51 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
       ) : null}
 
       <section className="glass-panel rounded-2xl border-white/70 p-6 md:p-8">
-        <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
-          <div>
+        <div className="grid gap-8 lg:grid-cols-[1fr_340px] lg:items-start">
+          <div className="min-w-0 space-y-5">
+            {course.thumbnail ? (
+              <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/70 bg-primary/10 shadow-xs">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={course.thumbnail}
+                  alt={course.title}
+                  className="size-full object-cover"
+                />
+              </div>
+            ) : null}
+            <div>
               <PublicPageHeader
-              eyebrow={course.creatorResourceKind === 'SKILL' ? 'Kỹ năng của Creator' : creatorContent ? 'Nội dung Creator' : 'Chi tiết khóa học'}
-              title={course.title}
-              description={course.description || 'Khóa học đang được Creator cập nhật nội dung chi tiết.'}
+                eyebrow={course.creatorResourceKind === 'SKILL' ? 'Kỹ năng của Creator' : creatorContent ? 'Nội dung Creator' : 'Chi tiết khóa học'}
+                title={course.title}
+                description={course.description || 'Khóa học đang được Creator cập nhật nội dung chi tiết.'}
                 className="py-0"
               />
-              {isDemo ? <p className="mt-3 text-sm text-muted-foreground">Dữ liệu demo phát triển. Nội dung dùng thử không chứng minh đánh giá từ người học thật, doanh thu hoặc kết quả học tập.</p> : null}
-            <div className="mt-5 flex flex-wrap gap-2">
-              <Badge className="bg-primary/10 text-primary hover:bg-primary/10">{levelLabel(course.level)}</Badge>
-              <Badge variant="secondary">{course.creatorResourceKind === 'SKILL' ? 'Skill Creator' : 'Khóa học Creator'}</Badge>
-              {creatorContent ? (
-                <Badge variant="secondary">Nội dung video</Badge>
-              ) : (
-                <>
-                  <Badge variant="secondary">{totalChapters} chương</Badge>
-                  <Badge variant="secondary">{totalLessons} bài học</Badge>
-                </>
-              )}
-              {isEnrolled ? <Badge className="bg-emerald-600 hover:bg-emerald-600">Đã ghi danh</Badge> : null}
+              {isDemo ? <p className="mt-3 text-xs font-medium text-muted-foreground">Khóa học mẫu phát triển trên NexEdu.</p> : null}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Badge className="bg-primary/10 text-primary hover:bg-primary/10">{levelLabel(course.level)}</Badge>
+                {creatorContent ? (
+                  <Badge variant="secondary">Nội dung video</Badge>
+                ) : (
+                  <>
+                    <Badge variant="secondary">{totalChapters} chương</Badge>
+                    <Badge variant="secondary">{totalLessons} bài học</Badge>
+                  </>
+                )}
+                {declaredVideoDuration > 0 ? (
+                  <Badge variant="secondary">{formatDuration(declaredVideoDuration)}</Badge>
+                ) : null}
+                {isEnrolled ? <Badge className="bg-emerald-600 hover:bg-emerald-600">Đã ghi danh</Badge> : null}
+              </div>
             </div>
           </div>
 
-          <Card className="rounded-2xl border-white/70 bg-white/60">
-            <CardContent className="flex h-full flex-col gap-4 p-5">
+          <Card className="self-start rounded-2xl border-white/70 bg-white/75 shadow-xs">
+            <CardContent className="flex flex-col gap-4 p-5">
               <div>
-                <p className="text-sm font-semibold text-muted-foreground">{isCreatorContent || course.creatorResourceKind === 'SKILL' ? 'Giá Content' : 'Giá khóa học'}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Giá khóa học</p>
                 <p className="mt-1 text-3xl font-extrabold text-primary">{formattedPrice}</p>
               </div>
-              <div className="grid gap-3 text-sm">
+              <div className="grid gap-2.5 border-t border-border/60 pt-3 text-sm">
                 <div className="flex items-center gap-2 font-semibold">
                   <UserAvatar
                     src={creatorProfileRes?.success ? creatorProfileRes.data?.profile.avatar : null}
@@ -265,12 +254,25 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                     instructorDisplayName
                   )}
                 </div>
-                <div className="flex items-center gap-2 font-semibold text-muted-foreground">
+                <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
                   <Clock3 className="size-4" />
                   Cập nhật {updatedLabel}
                 </div>
+                {!creatorContent ? (
+                  <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                    <BookOpen className="size-4" />
+                    {totalChapters} chương · {totalLessons} bài học
+                    {(requiredAssessmentCount ?? 0) > 0 ? ` · ${requiredAssessmentCount} bài đánh giá` : ''}
+                  </div>
+                ) : null}
+                {hasQaSupportCommitment ? (
+                  <div className="flex items-center gap-2 text-xs font-medium text-emerald-700">
+                    <MessageCircle className="size-4" />
+                    Bao gồm hỏi đáp cùng Creator
+                  </div>
+                ) : null}
               </div>
-              <div className="mt-auto border-t border-border/60 pt-4">
+              <div className="border-t border-border/60 pt-4">
                 {enrollmentAction}
               </div>
             </CardContent>
@@ -278,48 +280,33 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
         </div>
       </section>
 
-      {course.includedSkills && course.includedSkills.length > 0 ? (
-        <section aria-labelledby="included-skills-title" className="space-y-3">
-          <div>
-            <h2 id="included-skills-title" className="text-xl font-bold">Skill trong khóa học</h2>
-            <p className="text-sm text-muted-foreground">Đây là các snapshot thuộc đúng phiên bản Course đang xem.</p>
-          </div>
-          <Card className="glass-panel rounded-2xl border-white/70">
-            <CardContent className="divide-y divide-border/60 p-0">
-              {course.includedSkills.map((skill) => (
-                <div key={`${skill.title}:${skill.versionNumber}`} className="flex flex-wrap items-center justify-between gap-2 px-5 py-4">
-                  <p className="font-semibold text-foreground">{skill.title}</p>
-                  <p className="text-sm text-muted-foreground">Bản {skill.versionNumber} · {skill.lessonCount} bài học</p>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        </section>
-      ) : null}
-
       {course.promise && !isCreatorContent ? (
-        <section className="grid gap-4 md:grid-cols-2" aria-labelledby="course-promise-title">
+        <section className="grid gap-5 md:grid-cols-2" aria-labelledby="course-promise-title">
           <Card className="glass-panel rounded-2xl border-white/70">
             <CardHeader><CardTitle id="course-promise-title" className="text-lg">Bạn sẽ đạt được gì</CardTitle></CardHeader>
             <CardContent>
-              <ul className="list-disc space-y-2 pl-5 text-sm text-slate-700">
-                {course.promise.outcomes.map((outcome) => <li key={outcome}>{outcome}</li>)}
+              <ul className="space-y-2.5 text-sm text-slate-700">
+                {course.promise.outcomes.map((outcome) => (
+                  <li key={outcome} className="flex items-start gap-2.5">
+                    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                    <span>{outcome}</span>
+                  </li>
+                ))}
               </ul>
             </CardContent>
           </Card>
           <Card className="glass-panel rounded-2xl border-white/70">
-            <CardHeader><CardTitle className="text-lg">Khóa học phù hợp với</CardTitle></CardHeader>
+            <CardHeader><CardTitle className="text-lg">Đối tượng phù hợp & yêu cầu</CardTitle></CardHeader>
             <CardContent className="space-y-3 text-sm text-slate-700">
-              <ul className="list-disc space-y-2 pl-5">
+              <ul className="list-disc space-y-1.5 pl-5">
                 {course.promise.targetLearners.map((learner) => <li key={learner}>{learner}</li>)}
               </ul>
-              <p><strong>Mô tả thời lượng:</strong> {course.promise.workload}</p>
-              {declaredVideoDuration > 0 && <p><strong>Thời lượng video:</strong> {formatDuration(course.promise.workloadBreakdown?.mediaDurationSeconds ?? declaredVideoDuration)}</p>}
-              <p><strong>Thời gian học có hướng dẫn:</strong> {formatEstimate(course.promise.workloadBreakdown?.guidedLearningMinutes)} <span className="text-xs text-slate-500">({course.promise.workloadBreakdown?.guidedLearningSource === 'CREATOR_ESTIMATE' ? 'Creator ước tính' : 'Chưa công bố'})</span></p>
-              <p><strong>Thời gian tự luyện tùy chọn:</strong> {formatEstimate(course.promise.workloadBreakdown?.optionalPracticeMinutes)} <span className="text-xs text-slate-500">({course.promise.workloadBreakdown?.optionalPracticeSource === 'CREATOR_ESTIMATE' ? 'Creator ước tính' : 'Chưa công bố'})</span></p>
-              <p><strong>Điều kiện hoàn thành:</strong> {course.promise.completionSummary}</p>
-              {course.promise.prerequisites.length > 0 && <p><strong>Kiến thức cần có:</strong> {course.promise.prerequisites.join(', ')}</p>}
-              {course.promise.accessibilitySummary && <p><strong>Hỗ trợ tiếp cận:</strong> {course.promise.accessibilitySummary}</p>}
+              <div className="space-y-1.5 border-t border-border/50 pt-3">
+                {course.promise.prerequisites.length > 0 && <p><strong>Kiến thức cần có:</strong> {course.promise.prerequisites.join(', ')}</p>}
+                <p><strong>Thời lượng dự kiến:</strong> {course.promise.workload}</p>
+                {declaredVideoDuration > 0 && <p><strong>Thời lượng video:</strong> {formatDuration(course.promise.workloadBreakdown?.mediaDurationSeconds ?? declaredVideoDuration)}</p>}
+                <p><strong>Điều kiện hoàn thành:</strong> {course.promise.completionSummary}</p>
+              </div>
             </CardContent>
           </Card>
         </section>
@@ -420,23 +407,23 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
       ) : null}
 
       <Card className="glass-panel rounded-2xl border-white/70" aria-labelledby="course-value-title">
-        <CardHeader><CardTitle id="course-value-title" className="text-lg">{isCreatorContent ? (price > 0 ? 'Mở khóa Content' : 'Học Content miễn phí') : price > 0 ? 'Giá trị của khóa học trả phí' : 'Lựa chọn học miễn phí'}</CardTitle></CardHeader>
+        <CardHeader><CardTitle id="course-value-title" className="text-lg">{price > 0 ? 'Học phí và quyền truy cập' : 'Học miễn phí'}</CardTitle></CardHeader>
         <CardContent className="space-y-3 text-sm text-slate-700">
           {isCreatorContent ? (
-            <p>{price > 0 ? `Một lần thanh toán ${formattedPrice} mở khóa bài học ${primaryContentFormat.toLowerCase()} chính của Content.` : `Content miễn phí gồm một bài học ${primaryContentFormat.toLowerCase()} chính. Ghi danh để mở bài học và lưu tiến độ.`}</p>
+            <p>{price > 0 ? `Một lần thanh toán ${formattedPrice} mở toàn bộ khóa học, gồm bài học ${primaryContentFormat.toLowerCase()} chính.` : `Khóa học miễn phí gồm một bài học ${primaryContentFormat.toLowerCase()} chính. Ghi danh để mở bài học và lưu tiến độ.`}</p>
           ) : price > 0 ? (
             <>
-              <p>Khoản phí {formattedPrice} mở quyền học nội dung đang công bố{course.activeVersionNumber ? ` (phiên bản ${course.activeVersionNumber})` : ''}{creatorContent ? ', gồm video chính và tài liệu đi kèm.' : `, gồm cấu trúc ${totalChapters} chương và ${totalLessons} bài học.`}</p>
+              <p>Khoản phí {formattedPrice} mở quyền học nội dung đang công bố{creatorContent ? ', gồm video chính và tài liệu đi kèm.' : `, gồm cấu trúc ${totalChapters} chương và ${totalLessons} bài học.`}</p>
               {!creatorContent && ((requiredLessonCount ?? 0) > 0 || (requiredAssessmentCount ?? 0) > 0) ? (
                 <ul className="list-disc space-y-1 pl-5">
-                  {(requiredLessonCount ?? 0) > 0 ? <li>{requiredLessonCount} bài học bắt buộc theo điều kiện hoàn thành của Course.</li> : null}
-                  {(requiredAssessmentCount ?? 0) > 0 ? <li>{requiredAssessmentCount} bài đánh giá bắt buộc theo điều kiện hoàn thành của Course.</li> : null}
+                  {(requiredLessonCount ?? 0) > 0 ? <li>{requiredLessonCount} bài học bắt buộc theo điều kiện hoàn thành của khóa học.</li> : null}
+                  {(requiredAssessmentCount ?? 0) > 0 ? <li>{requiredAssessmentCount} bài đánh giá bắt buộc theo điều kiện hoàn thành của khóa học.</li> : null}
                 </ul>
-              ) : !creatorContent ? <p>Course chưa công bố số lượng bài học hoặc bài đánh giá bắt buộc trong điều kiện hoàn thành.</p> : null}
-              {!creatorContent && <p>Các gói kiến thức công khai vẫn miễn phí; giá trị thêm ở Course này là chương trình theo thứ tự cùng policy hoàn thành cụ thể ở trên.</p>}
+              ) : !creatorContent ? <p>Xem chương trình học để biết các bài học trong khóa.</p> : null}
+              {!creatorContent && <p>Bạn có thể xem chương trình và các bài miễn phí trước khi đăng ký.</p>}
               <p>{creatorContent
-                ? 'Trạng thái hoàn tất ghi nhận việc tiêu thụ nội dung phiên bản này; kết quả đó không xác nhận mastery.'
-                : 'Hoàn thành Course ghi nhận việc đáp ứng policy của khóa học; kết quả đó không tự xác nhận mastery cho mọi kiến thức.'}</p>
+                ? 'Hoàn thành sau khi đáp ứng yêu cầu của bài học.'
+                : 'Tiến độ và kết quả được ghi nhận theo yêu cầu của khóa học.'}</p>
               {creatorContent && course.completionPolicy?.certificateEligible === false ? (
                 <p>Nội dung này không cấp chứng chỉ.</p>
               ) : null}
@@ -559,37 +546,47 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                   {chapter.lessons.length === 0 ? (
                     <p className="rounded-xl bg-white/60 px-3 py-3 text-sm font-medium text-muted-foreground">Chương này chưa có bài học công khai.</p>
                   ) : (
-                    chapter.lessons.map((lesson) => isEnrolled ? (
-                      <Link
-                        key={lesson.id}
-                        href={`/learn/${encodeURIComponent(course.id)}/lesson/${encodeURIComponent(lesson.id)}`}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-white/70 bg-white/70 px-3 py-3 transition-colors hover:border-primary/40 hover:bg-white"
-                      >
-                        <div className="min-w-0">
-                          <p className="line-clamp-1 text-sm font-semibold text-foreground">{lesson.title}</p>
-                          <p className="text-xs font-medium text-muted-foreground">{formatDuration(lesson.duration)}</p>
+                    chapter.lessons.map((lesson) => {
+                      const isVideo = lesson.type === 'VIDEO';
+                      const durationLabel = lesson.duration > 0 ? formatDuration(lesson.duration) : null;
+                      const lessonMeta = `${isVideo ? 'Video' : 'Bài đọc'}${durationLabel ? ` · ${durationLabel}` : ''}`;
+                      return isEnrolled ? (
+                        <Link
+                          key={lesson.id}
+                          href={`/learn/${encodeURIComponent(course.id)}/lesson/${encodeURIComponent(lesson.id)}`}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-white/70 bg-white/70 px-3.5 py-3 transition-colors hover:border-primary/40 hover:bg-white"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            {isVideo ? <PlayCircle className="size-4 shrink-0 text-primary" /> : <FileText className="size-4 shrink-0 text-primary" />}
+                            <div className="min-w-0">
+                              <p className="line-clamp-1 text-sm font-semibold text-foreground">{lesson.title}</p>
+                              <p className="text-xs font-medium text-muted-foreground">{lessonMeta}</p>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            {lesson.isFree ? (
+                              <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Miễn phí</Badge>
+                            ) : null}
+                          </div>
+                        </Link>
+                      ) : (
+                        <div key={lesson.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/70 bg-white/70 px-3.5 py-3">
+                          <div className="flex min-w-0 items-center gap-3">
+                            {isVideo ? <PlayCircle className="size-4 shrink-0 text-muted-foreground" /> : <FileText className="size-4 shrink-0 text-muted-foreground" />}
+                            <div className="min-w-0">
+                              <p className="line-clamp-1 text-sm font-semibold">{lesson.title}</p>
+                              <p className="text-xs font-medium text-muted-foreground">{lessonMeta}</p>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            {lesson.isFree ? (
+                              <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Xem thử miễn phí</Badge>
+                            ) : null}
+                            <Lock className="size-4 text-muted-foreground" />
+                          </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          {lesson.isFree ? (
-                            <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Miễn phí</Badge>
-                          ) : null}
-                          <PlayCircle className="size-4 text-primary" />
-                        </div>
-                      </Link>
-                    ) : (
-                      <div key={lesson.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/70 bg-white/70 px-3 py-3">
-                        <div className="min-w-0">
-                          <p className="line-clamp-1 text-sm font-semibold">{lesson.title}</p>
-                          <p className="text-xs font-medium text-muted-foreground">{formatDuration(lesson.duration)}</p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          {lesson.isFree ? (
-                            <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Bài học miễn phí sau khi ghi danh</Badge>
-                          ) : null}
-                          <Lock className="size-4 text-muted-foreground" />
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </CardContent>
               </Card>
@@ -611,18 +608,6 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
           </div>
         </section>
       ) : null}
-
-      {isDemo ? <p className="text-sm text-muted-foreground">Khóa học minh họa không hiển thị đánh giá như tín hiệu từ người học thật.</p> : progressStateUnknown ? (
-        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-          Chưa thể xác nhận điều kiện gửi đánh giá. Tải lại trạng thái ở phía trên để tiếp tục.
-        </p>
-      ) : (
-        <CourseReviewPanel
-          courseId={course.id}
-          isEnrolled={isEnrolled}
-          isCourseCompleted={isCourseCompleted}
-        />
-      )}
     </PublicPageShell>
   );
 }

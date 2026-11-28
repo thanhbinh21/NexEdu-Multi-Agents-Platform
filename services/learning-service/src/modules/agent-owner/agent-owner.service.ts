@@ -141,7 +141,7 @@ export class AgentOwnerService {
     readonly prisma: PrismaService,
     readonly owner: PersonalRoadmapService,
     readonly policy: AgentOwnerPolicy,
-    readonly assertActive: (actor: TaskActor) => Promise<void>,
+    readonly assertActive: (actor: TaskActor) => Promise<TaskActor | void>,
     readonly companionContexts?: Pick<CompanionContextResolver, 'resolveCompanionContexts'>,
     readonly getOperatorProfile?: () => Promise<AiCapabilityProfile>,
   ) {}
@@ -162,7 +162,7 @@ export class AgentOwnerService {
     request: OwnerWriterPermitActivationRequest | OwnerWriterPermitRenewRequest | OwnerWriterPermitRevokeRequest): Promise<OwnerWriterPermitAck> {
     const requestHash = personalFingerprint({ action, request });
     const fence = await this.fence(request.taskId);
-    await this.assertActive(this.ownerActor(fence, serviceActor));
+    await this.verifyOwner(this.ownerActor(fence, serviceActor));
     const update = async () => this.prisma.$transaction(async (tx) => {
       const current = await this.lockFence(tx, request.taskId);
       this.assertOwner(current, fence.ownerId);
@@ -265,8 +265,8 @@ export class AgentOwnerService {
   async admit(intent: VerifiedUserIntent, raw: OwnerAdmissionRequest): Promise<OwnerAdmission> {
     const request = ownerAdmissionRequestSchema.parse(raw);
     const actor = this.intentActor(intent, request, 'agent-owner:admit', '/internal/agent-owner/tasks/admit');
-    await this.assertActive(actor);
-    const existing = await this.prisma.agentOwnerTaskFence.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } } });
+    const canonicalActor = await this.verifyOwner(actor);
+    const existing = await this.prisma.agentOwnerTaskFence.findUnique({ where: { ownerId_requestId: { ownerId: canonicalActor.userId, requestId: request.requestId } } });
     if (existing) return this.admissionReplay(existing, request);
     this.assertPolicyReady(false);
     if (request.kind === 'GOAL_TO_SKILLS' || request.kind === 'EDIT_OWNED_ROADMAP') {
@@ -280,7 +280,7 @@ export class AgentOwnerService {
     const expiresAt = new Date(now.getTime() + this.policy.taskTtlMs);
     try {
       const fence = await this.prisma.agentOwnerTaskFence.create({ data: {
-        taskId: request.taskId, ownerId: actor.userId, requestId: request.requestId, requestHash: request.requestHash,
+        taskId: request.taskId, ownerId: canonicalActor.userId, requestId: request.requestId, requestHash: request.requestHash,
         kind: request.kind, sourceTaskId: request.kind === 'ARCHIVE_CREATED_PLAN' ? request.sourceTaskId : null,
         status: 'ADMITTED', controls: request.kind === 'EDIT_OWNED_ROADMAP' ? { operations: request.operations, receipts: {} } : {}, currentProposalRevision: 0, controlEpoch: 1,
         consentTermsVersion: request.kind !== 'ARCHIVE_CREATED_PLAN' ? request.consent.termsVersion : null,
@@ -292,7 +292,7 @@ export class AgentOwnerService {
       return this.admissionResult(fence, false);
     } catch (error) {
       if (!transactionConflict(error)) throw error;
-      const winner = await this.prisma.agentOwnerTaskFence.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } } });
+      const winner = await this.prisma.agentOwnerTaskFence.findUnique({ where: { ownerId_requestId: { ownerId: canonicalActor.userId, requestId: request.requestId } } });
       if (winner) return this.admissionReplay(winner, request);
       throw operatorError('NOT_FOUND', 404);
     }
@@ -302,7 +302,7 @@ export class AgentOwnerService {
     const request = ownerPrepareRequestSchema.parse(raw);
     const fence = await this.fence(request.taskId);
     const actor = this.ownerActor(fence, serviceActor);
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
     const profile = fence.kind === 'GOAL_TO_SKILLS' || fence.kind === 'EDIT_OWNED_ROADMAP' ? await this.currentOperatorProfile() : undefined;
     this.assertWritableFence(fence, request.expectedControlEpoch);
     this.assertCurrentPolicy(fence, profile, false);
@@ -313,7 +313,7 @@ export class AgentOwnerService {
       throw operatorError('OUTSIDE_SCOPE', 403);
     }
     const prepared = await this.prepareRecipe(actor.userId, request.recipe, fence.sourceTaskId);
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
     const expiresAt = this.commandExpiry(fence);
     try {
       const proposal = await this.prisma.$transaction(async (tx) => {
@@ -360,7 +360,7 @@ export class AgentOwnerService {
     const actor = this.intentActor(intent, request, 'agent-owner:confirm', `/internal/agent-owner/tasks/${request.taskId}/confirm`);
     const fence = await this.fence(request.taskId);
     this.assertOwner(fence, actor.userId);
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
     const command = await this.command(fence, request.operationId);
     this.assertCreateGrant(command, new Date());
     if (this.isNoOpEdit(command)) throw operatorError('NO_CHANGES', 409);
@@ -374,7 +374,7 @@ export class AgentOwnerService {
     this.assertCurrentPolicy(fence, profile);
     this.assertConsent(fence, profile);
     await this.revalidate(command);
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
 
     return this.runSerializable(() => this.prisma.$transaction(async (tx) => {
       const currentFence = await this.lockFence(tx, request.taskId);
@@ -433,7 +433,7 @@ export class AgentOwnerService {
     const request = ownerExecuteV2RequestSchema.parse(raw);
     const fence = await this.fence(request.taskId);
     const actor = this.ownerActor(fence, serviceActor);
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
     const command = await this.command(fence, request.operationId);
     this.assertCreateGrant(command, new Date());
     this.assertCommandMatches(command, request);
@@ -457,8 +457,9 @@ export class AgentOwnerService {
       resultReadback = this.readbackFromProof(proof, await this.snapshotInTransaction(tx, actor.userId, ack.planId));
     };
     const boundary = (operation: 'CREATE' | 'ADD_SKILL' | 'ARCHIVE' | 'EDIT_ROADMAP'): PersonalCommandBoundary<PreparedOwnerEffect> => ({
-      beforeTransaction: () => this.assertActive(actor),
+      beforeTransaction: async () => { await this.verifyOwner(actor); },
       authorize: async (tx, prepared) => {
+        await this.verifyOwner(actor);
         const currentFence = await this.lockFence(tx, request.taskId);
         const now = await this.databaseNow(tx);
         const currentCommand = await this.lockCommand(tx, actor.userId, request.commandId);
@@ -533,7 +534,7 @@ export class AgentOwnerService {
     const fence = await this.prisma.agentOwnerTaskFence.findUnique({ where: { taskId: request.taskId } });
     if (!fence) return unresolved();
     const actor = this.ownerActor(fence, serviceActor);
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
     const command = await this.prisma.agentOwnerCommand.findFirst({ where: {
       taskId: request.taskId, ownerId: actor.userId, commandId: request.commandId,
     } });
@@ -557,7 +558,7 @@ export class AgentOwnerService {
         return unresolved();
       }
     }
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
 
     const result = await this.prisma.$transaction(async (tx) => {
       const currentFence = await this.lockFence(tx, request.taskId);
@@ -625,13 +626,13 @@ export class AgentOwnerService {
     const unresolved = () => ownerDispatchResolutionSchema.parse({ kind: 'UNRESOLVED', taskId: request.taskId, commandId: request.commandId });
     let receipt: OwnerReceiptResult;
     try { receipt = await this.receipt(serviceActor, { taskId: request.taskId, commandId: request.commandId }); }
-    catch { await this.assertActive(actor); return unresolved(); }
+    catch { await this.verifyOwner(actor); return unresolved(); }
     if (receipt.status !== 'COMMITTED') return unresolved();
 
     let readback: OperatorReadbackOutcome;
     try { readback = await this.readback(serviceActor, { taskId: request.taskId, commandId: request.commandId }); }
     catch {
-      await this.assertActive(actor);
+      await this.verifyOwner(actor);
       readback = { kind: 'UNKNOWN', reason: 'READBACK_UNAVAILABLE' };
     }
     return ownerDispatchResolutionSchema.parse({ kind: 'COMMITTED', commandId: request.commandId, evidence: { receipt, readback } });
@@ -641,7 +642,7 @@ export class AgentOwnerService {
     const locator = ownerTaskLocatorSchema.parse(raw);
     const fence = await this.fence(locator.taskId);
     const actor = this.ownerActor(fence, serviceActor);
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
     const command = await this.prisma.agentOwnerCommand.findFirst({ where: { taskId: locator.taskId, ownerId: fence.ownerId, commandId: locator.commandId } });
     if (!command) return ownerReceiptResultSchema.parse({ status: 'NOT_FOUND', commandId: locator.commandId });
     if (command.state !== 'COMMITTED') return ownerReceiptResultSchema.parse({
@@ -658,7 +659,7 @@ export class AgentOwnerService {
     const locator = ownerTaskLocatorSchema.parse(raw);
     const fence = await this.fence(locator.taskId);
     const actor = this.ownerActor(fence, serviceActor);
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
     const command = await this.prisma.agentOwnerCommand.findFirst({ where: { taskId: locator.taskId, ownerId: fence.ownerId, commandId: locator.commandId } });
     if (!command || command.state !== 'COMMITTED') return ownerReadbackResultSchema.parse({ kind: 'UNKNOWN', reason: 'NO_OWNER_RECEIPT' });
     const proof = parseProof(command.commitProof);
@@ -674,7 +675,7 @@ export class AgentOwnerService {
   async findCancellationReceipt(actor: TaskActor, taskId: string, requestId: string) {
     const fence = await this.fence(taskId);
     this.assertOwner(fence, actor.userId);
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
     const prior = controlReceipts(fence.controls)[requestId];
     if (!prior?.request) return null;
     const invalidation = ownerInvalidateRequestSchema.parse(prior.request);
@@ -692,7 +693,7 @@ export class AgentOwnerService {
     const actor = this.intentActor(intent, request, 'agent-owner:invalidate', `/internal/agent-owner/tasks/${request.taskId}/invalidate`);
     const fence = await this.fence(request.taskId);
     this.assertOwner(fence, actor.userId);
-    await this.assertActive(actor);
+    await this.verifyOwner(actor);
     const hash = personalFingerprint(request);
     const prior = controlReceipts(fence.controls)[request.requestId];
     if (prior) {
@@ -763,8 +764,7 @@ export class AgentOwnerService {
 
   async resolveContext(serviceActor: ServiceActor, raw: OwnerResolveContextRequest): Promise<OwnerResolveContextResult> {
     const request = ownerResolveContextRequestSchema.parse(raw);
-    const actor: TaskActor = { userId: request.actorId, userRole: 'learner', traceId: serviceActor.traceId };
-    await this.assertActive(actor);
+    const actor = await this.verifyOwner({ userId: request.actorId, userRole: 'learner', traceId: serviceActor.traceId });
     if (!this.companionContexts) throw operatorError('UNAVAILABLE', 503);
     const resolution = await this.companionContexts.resolveCompanionContexts(actor, request.refs, AbortSignal.timeout(COMPANION_BOUNDS.retrievalTimeoutMs));
     if (resolution.rejected.length || resolution.contexts.length !== request.refs.length) throw operatorError('CONTEXT_UNAVAILABLE');
@@ -772,24 +772,25 @@ export class AgentOwnerService {
   }
 
   async queryUserRoadmaps(actor: TaskActor, query?: AgentOwnedRoadmapReadQueryV1) {
-    await this.assertActive(actor);
-    return query ? this.owner.listAgentRoadmapSummaries(actor.userId, query) : this.owner.listAgentRoadmapSummaries(actor.userId);
+    const canonicalActor = await this.verifyOwner(actor);
+    return query ? this.owner.listAgentRoadmapSummaries(canonicalActor.userId, query) : this.owner.listAgentRoadmapSummaries(canonicalActor.userId);
   }
 
   async findCloneProposalForTurn(actor: TaskActor, originatingTurnId: string): Promise<PersonalRoadmapCloneProposalView | null> {
-    await this.assertActive(actor);
-    return this.owner.findCloneProposalForTurn(actor.userId, originatingTurnId);
+    const canonicalActor = await this.verifyOwner(actor);
+    return this.owner.findCloneProposalForTurn(canonicalActor.userId, originatingTurnId);
   }
 
-  async cancelCloneProposalForTurn(actorId: string, originatingTurnId: string, requestId: string) {
-    if (!actorId || !UUID_PATTERN.test(originatingTurnId) || !UUID_PATTERN.test(requestId)) throw operatorError('INVALID_INPUT', 400);
-    const result = await this.owner.cancelCloneProposalForTurn(actorId, originatingTurnId, { requestId });
+  async cancelCloneProposalForTurn(actor: TaskActor, originatingTurnId: string, requestId: string) {
+    if (!actor.userId || !UUID_PATTERN.test(originatingTurnId) || !UUID_PATTERN.test(requestId)) throw operatorError('INVALID_INPUT', 400);
+    const canonicalActor = await this.verifyOwner(actor);
+    const result = await this.owner.cancelCloneProposalForTurn(canonicalActor.userId, originatingTurnId, { requestId });
     return { status: result.status, ...('proposalId' in result && result.proposalId ? { proposalId: result.proposalId } : {}) };
   }
 
   async getRoadmapDetail(actor: TaskActor, roadmapId: string, query?: AgentRoadmapDetailQueryV1) {
-    await this.assertActive(actor);
-    return query ? this.owner.getAgentRoadmapDetail(actor.userId, roadmapId, query) : this.owner.getAgentRoadmapDetail(actor.userId, roadmapId);
+    const canonicalActor = await this.verifyOwner(actor);
+    return query ? this.owner.getAgentRoadmapDetail(canonicalActor.userId, roadmapId, query) : this.owner.getAgentRoadmapDetail(canonicalActor.userId, roadmapId);
   }
 
   private async prepareRecipe(ownerId: string, recipe: OwnerRecipe, sourceTaskId: string | null): Promise<PreparedOwnerCommand> {
@@ -959,6 +960,10 @@ export class AgentOwnerService {
     return { userId: fence.ownerId, userRole: 'learner', traceId: serviceActor.traceId };
   }
 
+  private async verifyOwner(actor: TaskActor): Promise<TaskActor> {
+    return await this.assertActive(actor) ?? actor;
+  }
+
   private intentActor(intent: VerifiedUserIntent, request: { taskId: string; requestId: string }, purpose: string, path: string): TaskActor {
     if (intent.actorId === '' || intent.taskId !== request.taskId || intent.requestId !== request.requestId
       || intent.purpose !== purpose || intent.method !== 'POST' || intent.path !== path
@@ -1007,7 +1012,7 @@ export class AgentOwnerService {
     if (devGrant) {
       if (devGrant.expiresAt && now.getTime() >= Date.parse(devGrant.expiresAt)) throw operatorError('EXPIRED', 410);
       if (now.getTime() < Date.parse(devGrant.startsAt) || command.kind !== 'SKILLS'
-        || !devGrant.allowedActors.includes(command.ownerId)) {
+        || (!devGrant.operational && !devGrant.allowedActors.includes(command.ownerId))) {
         throw operatorError('OUTSIDE_SCOPE', 403);
       }
       if (command.state !== 'PREPARED' && (!command.grantAt || command.grantAt.getTime() < Date.parse(devGrant.startsAt))) {
@@ -1115,7 +1120,7 @@ export class AgentOwnerService {
     if (!this.policy.allowApply) return false;
     const devGrant = this.policy.developmentCreateGrant;
     if (!devGrant) return true;
-    if (!devGrant.allowedActors.includes(ownerId)) return false;
+    if (!devGrant.operational && !devGrant.allowedActors.includes(ownerId)) return false;
     const now = await this.databaseNow(this.prisma);
     if (now.getTime() < Date.parse(devGrant.startsAt) || devGrant.expiresAt && now.getTime() >= Date.parse(devGrant.expiresAt)) {
       return false;

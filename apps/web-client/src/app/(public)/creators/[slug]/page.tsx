@@ -2,11 +2,9 @@ import Link from 'next/link';
 import Image from 'next/image';
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
-import { ExternalLink, Facebook, Globe, Linkedin, Route, ShieldCheck, Twitter, UserCircle, Youtube } from 'lucide-react';
+import { ExternalLink, Facebook, Globe, Linkedin, ShieldCheck, Twitter, UserCircle, Youtube } from 'lucide-react';
 import { getInstructorBySlugAction, listInstructorCoursesBySlugAction } from '@/app/actions/instructor';
 import { getPublicCommunityUserAction } from '@/app/actions/community';
-import { listPublicCreatorLearningPathCardsAction } from '@/app/actions/creator-learning-path';
-import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { Button } from '@/components/ui/button';
@@ -42,13 +40,11 @@ export default async function InstructorProfilePublicPage({
 
   const { profile } = result.data;
   const isDemo = /demo phát triển/i.test(`${profile.bio ?? ''} ${profile.headline ?? ''}`);
-  const [activity, pathsResult, contentResult] = await Promise.all([
+  const [activity, courseResult] = await Promise.all([
     getPublicCommunityUserAction(profile.instructorId),
-    listPublicCreatorLearningPathCardsAction({ creatorId: profile.instructorId, limit: 6 }),
-    listInstructorCoursesBySlugAction(slug, 1, 6, 'CONTENT'),
+    listInstructorCoursesBySlugAction(slug, 1, 6, 'COURSE'),
   ]);
-  const paths = pathsResult.success ? (pathsResult.data?.items ?? []).filter((path) => path.schemaVersion === 2) : null;
-  const content = contentResult.success ? contentResult.data?.items ?? [] : null;
+  const courses = courseResult.success ? courseResult.data?.items ?? [] : null;
   const storedBio = profile.bio?.trim() ?? '';
   const approvedBio = profile.creatorCredibility?.bio?.trim() ?? '';
   const intro = storedBio.toLocaleLowerCase('vi') === 'dữ liệu development để trải nghiệm các khóa học mẫu.'
@@ -160,51 +156,22 @@ export default async function InstructorProfilePublicPage({
         </section>
       ) : null}
 
-      <section className="space-y-5" aria-labelledby="creator-content-title">
+      <section className="space-y-5" aria-labelledby="creator-courses-title">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 id="creator-content-title" className="text-xl font-bold">Content đã xuất bản</h2>
-            <p className="text-sm text-muted-foreground">Video và bài đọc do Creator biên soạn.</p>
+            <h2 id="creator-courses-title" className="text-xl font-bold">Khóa học</h2>
+            <p className="text-sm text-muted-foreground">Các khóa học do Creator biên soạn.</p>
           </div>
-          <Link href={`/creator-content?creatorId=${encodeURIComponent(profile.instructorId)}`} className="text-sm font-semibold text-primary hover:underline">Xem Content</Link>
+          <Link href={`/creator-content?creatorId=${encodeURIComponent(profile.instructorId)}`} className="text-sm font-semibold text-primary hover:underline">Xem khóa học</Link>
         </div>
-        {content === null ? (
-          <PublicState variant="error" title="Chưa tải được Content" description="Hồ sơ Creator vẫn khả dụng. Hãy thử tải lại danh sách Content." action={<Button asChild variant="outline"><Link href={`/creators/${encodeURIComponent(slug)}`}>Thử tải lại</Link></Button>} />
-        ) : content.length === 0 ? (
-          <PublicState title="Chưa có Content công khai" description="Content đã xuất bản của Creator sẽ xuất hiện tại đây." />
+        {courses === null ? (
+          <PublicState variant="error" title="Chưa tải được khóa học" description="Hồ sơ Creator vẫn khả dụng. Hãy thử tải lại danh sách khóa học." action={<Button asChild variant="outline"><Link href={`/creators/${encodeURIComponent(slug)}`}>Thử tải lại</Link></Button>} />
+        ) : courses.length === 0 ? (
+          <PublicState title="Chưa có khóa học công khai" description="Khóa học đã xuất bản của Creator sẽ xuất hiện tại đây." />
         ) : (
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-            {content.map((course) => <PublicCourseCard key={course.id} course={course} />)}
+            {courses.map((course) => <PublicCourseCard key={course.id} course={course} />)}
           </div>
-        )}
-      </section>
-
-      <section className="space-y-5" aria-labelledby="creator-featured-paths-title">
-        <div>
-          <h2 id="creator-featured-paths-title" className="text-xl font-bold">Lộ trình nổi bật</h2>
-          <p className="text-sm font-medium text-muted-foreground">Các lộ trình Creator mới được công bố.</p>
-        </div>
-        {paths === null ? (
-          <PublicState
-            variant="error"
-            icon={Route}
-            title="Chưa tải được lộ trình Creator"
-            description="Hồ sơ vẫn dùng được. Bạn có thể thử tải lại danh sách lộ trình."
-            action={<Button asChild variant="outline"><Link href={`/creators/${encodeURIComponent(slug)}`}>Thử tải lại</Link></Button>}
-          />
-        ) : paths.length === 0 ? (
-          <PublicState icon={Route} title="Chưa có lộ trình nổi bật" description="Lộ trình đã công bố của Creator sẽ xuất hiện tại đây." />
-        ) : (
-          <>
-            <div className="grid min-w-0 gap-5 md:grid-cols-2 xl:grid-cols-3">
-              <CreatorLearningPathCards paths={paths} headingLevel={3} />
-            </div>
-            <div className="flex justify-center">
-              <Link href={`/creator-paths?creatorId=${encodeURIComponent(profile.instructorId)}`} className="inline-flex min-h-10 items-center rounded-xl border border-white/80 bg-white/75 px-4 text-sm font-semibold text-primary shadow-sm transition-colors hover:bg-white">
-                Xem thêm lộ trình <ExternalLink className="ml-2 size-4" aria-hidden="true" />
-              </Link>
-            </div>
-          </>
         )}
       </section>
 

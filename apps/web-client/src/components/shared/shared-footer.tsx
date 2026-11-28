@@ -13,7 +13,7 @@ const footerGroups = [
   {
     title: 'Khám phá & Chuyên sâu',
     links: [
-      { label: 'Lộ trình Creator', href: '/creator-paths' },
+      { label: 'Khóa học Creator', href: '/creator-content' },
       { label: 'Đội ngũ Creator', href: '/creators' },
       { label: 'Trở thành Creator', href: '/contribute' },
     ],
