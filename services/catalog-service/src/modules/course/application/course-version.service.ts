@@ -136,6 +136,7 @@ export interface PublishCourseVersionInput {
   traceId?: string;
   definitionQuality?: 'NATIVE_V2' | 'LEGACY_PARTIAL';
   expectedSourceFingerprint?: string;
+  expectedDraftRevision?: number;
 }
 
 function courseCreatorContent(course: LegacyCourse): CreatorContentSnapshot | null {
@@ -596,10 +597,11 @@ export class CourseVersionService {
   }
 
   async preflight(courseId: string, input: PublishCourseVersionInput) {
-    const { snapshot } = await this.preparePublishSnapshot(courseId, input);
+    const { course, snapshot } = await this.preparePublishSnapshot(courseId, input);
     const lessonCount = snapshot.sections.reduce((total, section) => total + section.lessons.length, 0);
     return {
       ready: true as const,
+      draftRevision: course.draftRevision,
       sourceFingerprint: snapshot.sourceFingerprint,
       lessonCount,
       assessmentCount: input.requiredAssessmentKeys?.length ?? 0,
@@ -613,8 +615,12 @@ export class CourseVersionService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const lockedCourse = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM courses WHERE id = ${courseId} FOR UPDATE`;
+      const lockedCourse = await tx.$queryRaw<Array<{ id: string; draft_revision: number }>>`SELECT id, draft_revision FROM courses WHERE id = ${courseId} FOR UPDATE`;
       if (lockedCourse.length !== 1) throw new NotFoundException('Course not found');
+      if (lockedCourse[0].draft_revision !== course.draftRevision
+        || (input.expectedDraftRevision !== undefined && lockedCourse[0].draft_revision !== input.expectedDraftRevision)) {
+        throw new ConflictException('Course draft changed after readiness check. Check publisher readiness again before publishing.');
+      }
 
       let existing = await tx.courseVersion.findFirst({
         where: { courseId, sourceFingerprint: snapshot.sourceFingerprint },

@@ -2,8 +2,9 @@ import crypto from 'node:crypto';
 import { Controller, Get, Put, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../../common/http.js';
 import { z } from 'zod';
-import type { Prisma } from '../../generated/prisma/index.js';
+import { Prisma } from '../../generated/prisma/index.js';
 import type { ApiResponse } from '@lms/types';
+import { parseCreatorContentDocument } from '@lms/types';
 import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
 import { checkCreatorMutationEligibility, fetchInternalInstructors, fetchInternalUsersBatch, fetchPublicCreators, resolveCreatorAvatar } from '../../infrastructure/clients/auth-client.js';
@@ -12,7 +13,7 @@ import { publicCourseCatalogWhere } from '../../course/public-course-visibility.
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 
 const listInstructorsQuerySchema = z.object({
-  q: z.string().trim().optional(),
+  q: z.string().trim().max(160).optional(),
   sortBy: z.enum(['name', 'courses', 'rating', 'newest']).default('newest'),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(12),
@@ -26,6 +27,7 @@ const listCoursesQuerySchema = z.object({
   level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']).optional(),
   minPrice: z.coerce.number().optional(),
   maxPrice: z.coerce.number().optional(),
+  creatorResourceKind: z.enum(['COURSE', 'CONTENT', 'SKILL']).optional(),
 });
 
 const httpUrlSchema = z.string().url().refine((value) => ['http:', 'https:'].includes(new URL(value).protocol), 'URL must use http or https');
@@ -92,7 +94,19 @@ function mapCourseSummary(course: {
   ratingCount: number;
   enrollmentCount: number;
   createdAt: Date;
+  creatorResourceKind?: string;
+  versions?: Array<{ creatorContentDocument: unknown }>;
 }) {
+  let contentPresentation: { contentFormat?: 'VIDEO' | 'ARTICLE'; contentHasPdf?: boolean } = {};
+  if (course.creatorResourceKind === 'CONTENT' && course.versions?.[0]) {
+    try {
+      const document = parseCreatorContentDocument(course.versions[0].creatorContentDocument);
+      contentPresentation = {
+        contentFormat: document.lesson.format,
+        contentHasPdf: Boolean(document.attachments.length || (document.lesson.format === 'ARTICLE' && document.lesson.source.kind === 'PDF')),
+      };
+    } catch { /* Invalid published presentation metadata remains omitted. */ }
+  }
   return {
     id: course.id,
     slug: course.slug,
@@ -105,7 +119,33 @@ function mapCourseSummary(course: {
     ratingCount: course.ratingCount,
     enrollmentCount: course.enrollmentCount,
     createdAt: course.createdAt,
+    ...(course.creatorResourceKind ? { creatorResourceKind: course.creatorResourceKind } : {}),
+    ...contentPresentation,
   };
+}
+
+export function publicCreatorProfileSearchWhere(q: string, expertiseIds: string[]): Prisma.InstructorProfileWhereInput {
+  return q ? { OR: [
+    { displayName: { contains: q, mode: 'insensitive' } },
+    { headline: { contains: q, mode: 'insensitive' } },
+    { bio: { contains: q, mode: 'insensitive' } },
+    ...(expertiseIds.length ? [{ instructorId: { in: expertiseIds } }] : []),
+  ] } : {};
+}
+
+export function creatorDirectoryFilterSql(q: string, ids: string[], expertiseIds: string[]) {
+  const eligibleIds = Prisma.join(ids);
+  const expertiseMatch = expertiseIds.length
+    ? Prisma.sql` OR instructor_id IN (${Prisma.join(expertiseIds)})`
+    : Prisma.empty;
+  if (!q) return Prisma.sql`instructor_id IN (${eligibleIds})`;
+  const pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+  return Prisma.sql`instructor_id IN (${eligibleIds}) AND (
+    display_name ILIKE ${pattern} ESCAPE E'\\\\'
+    OR headline ILIKE ${pattern} ESCAPE E'\\\\'
+    OR bio ILIKE ${pattern} ESCAPE E'\\\\'
+    ${expertiseMatch}
+  )`;
 }
 
 @Controller('api/instructors')
@@ -316,108 +356,104 @@ export class InstructorController {
       const publicIds = new Set(projection.creatorIds);
       const instructors = (await fetchInternalInstructors(traceId)).filter(instructor => publicIds.has(instructor.id));
       const sourceInstructorIds = instructors.map((instructor) => instructor.id);
-      const existingProfiles = sourceInstructorIds.length > 0
-        ? await this.prisma.instructorProfile.findMany({
-            where: { instructorId: { in: sourceInstructorIds } },
-            select: {
-              id: true,
-              instructorId: true,
-              slug: true,
-              displayName: true,
-              headline: true,
-              bio: true,
-              avatar: true,
-              socialLinks: true,
-              createdAt: true,
-              updatedAt: true,
-            },
-          })
-        : [];
-
-      const profileMap = new Map(existingProfiles.map((profile) => [profile.instructorId, profile]));
-      const missingInstructorIds = sourceInstructorIds.filter((id) => !profileMap.has(id));
-
-      if (missingInstructorIds.length > 0) {
-        void Promise.allSettled(missingInstructorIds.map((id) => this.ensureInstructorProfile(id)));
+      const expertiseMatches = q ? instructors
+        .filter(({ creatorCredibility }) => creatorCredibility
+          && ['REVIEWED', 'APPROVED'].includes(creatorCredibility.status)
+          && [creatorCredibility.expertise, creatorCredibility.specialization].some((value) => value?.toLocaleLowerCase().includes(q.toLocaleLowerCase())))
+        .map(({ id }) => id) : [];
+      if (!sourceInstructorIds.length) {
+        const response: ApiResponse<{ items: unknown[]; total: number; page: number; limit: number }> = {
+          success: true, code: 200, message: 'Danh sach giang vien',
+          data: { items: [], total: 0, page, limit }, trace_id: traceId,
+        };
+        return res.status(200).json(response);
       }
 
-      const profiles = instructors.map((instructor) => {
-        const existingProfile = profileMap.get(instructor.id);
-        if (existingProfile) {
-          return { ...existingProfile, creatorCredibility: instructor.creatorCredibility ?? null };
-        }
-
-        const displayName = instructor.name || instructor.username || `Giảng viên #${instructor.id.slice(0, 8)}`;
-        const slug = normalizeSlug(displayName) || `giang-vien-${instructor.id.slice(0, 8)}`;
-
-        return {
-          id: `fallback-${instructor.id}`,
-          instructorId: instructor.id,
-          slug,
-          displayName,
-          headline: null,
-          bio: null,
-          avatar: null,
-          socialLinks: {},
-          createdAt: new Date(),
-          updatedAt: new Date(),
-          creatorCredibility: instructor.creatorCredibility ?? null,
-        };
-      });
-
-      const filteredProfiles = q
-        ? profiles.filter((profile) =>
-            [profile.displayName, profile.headline || ''].some((value) =>
-              value.toLowerCase().includes(q.toLowerCase()),
-            ),
+      const profileFilter = creatorDirectoryFilterSql(q ?? '', sourceInstructorIds, expertiseMatches);
+      const orderBy = sortBy === 'courses'
+        ? Prisma.sql`course_count DESC, profile.instructor_id ASC`
+        : sortBy === 'rating'
+          ? Prisma.sql`average_rating DESC, profile.instructor_id ASC`
+          : sortBy === 'newest'
+            ? Prisma.sql`profile.created_at DESC, profile.instructor_id ASC`
+            : Prisma.sql`profile.display_name ASC, profile.instructor_id ASC`;
+      const offset = (page - 1) * limit;
+      const [countRows, directoryRows] = await Promise.all([
+        this.prisma.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`
+          SELECT COUNT(*)::bigint AS total
+          FROM instructor_profiles
+          WHERE ${profileFilter}
+        `),
+        this.prisma.$queryRaw<Array<{
+          id: string; instructor_id: string; slug: string; display_name: string;
+          headline: string | null; bio: string | null; avatar: string | null;
+          social_links: unknown; created_at: Date; updated_at: Date;
+          course_count: bigint; content_count: bigint; path_count: bigint;
+          average_rating: number; review_count: bigint;
+        }>>(Prisma.sql`
+          WITH profile AS (
+            SELECT id, instructor_id, slug, display_name, headline, bio, avatar, social_links, created_at, updated_at
+            FROM instructor_profiles
+            WHERE ${profileFilter}
+          ), course_stats AS (
+            SELECT instructor_id,
+              COUNT(*)::bigint AS course_count,
+              COUNT(*) FILTER (WHERE creator_resource_kind = 'CONTENT')::bigint AS content_count,
+              COALESCE(SUM(rating_count), 0)::bigint AS review_count,
+              CASE WHEN SUM(rating_count) > 0
+                THEN SUM(average_rating * rating_count) / SUM(rating_count)
+                ELSE 0
+              END AS average_rating
+            FROM courses
+            WHERE instructor_id IN (${Prisma.join(sourceInstructorIds)})
+              AND status = 'PUBLISHED' AND discovery_status = 'VISIBLE'
+              AND serving_status = 'AVAILABLE' AND sale_status = 'OPEN'
+              AND slug NOT LIKE 'p2-published-price-acceptance-%'
+              AND slug NOT LIKE 'm3-media-delivery-acceptance-%'
+              AND slug <> 'foundation-runtime-publish-verification'
+            GROUP BY instructor_id
+          ), path_stats AS (
+            SELECT creator_id, COUNT(*)::bigint AS path_count
+            FROM creator_learning_paths
+            WHERE creator_id IN (${Prisma.join(sourceInstructorIds)})
+              AND published_at IS NOT NULL AND archived_at IS NULL
+              AND moderation_status = 'VISIBLE'
+              AND public_snapshot->>'schemaVersion' = '2'
+            GROUP BY creator_id
           )
-        : profiles;
+          SELECT profile.*, COALESCE(course_stats.course_count, 0)::bigint AS course_count,
+            COALESCE(course_stats.content_count, 0)::bigint AS content_count,
+            COALESCE(path_stats.path_count, 0)::bigint AS path_count,
+            COALESCE(course_stats.average_rating, 0)::float8 AS average_rating,
+            COALESCE(course_stats.review_count, 0)::bigint AS review_count
+          FROM profile
+          LEFT JOIN course_stats USING (instructor_id)
+          LEFT JOIN path_stats ON path_stats.creator_id = profile.instructor_id
+          ORDER BY ${orderBy}
+          LIMIT ${limit} OFFSET ${offset}
+        `),
+      ]);
 
-      const instructorIds = filteredProfiles.map((profile) => profile.instructorId);
-      const courseStats = instructorIds.length > 0
-        ? await this.prisma.course.groupBy({
-            by: ['instructorId'],
-            where: { instructorId: { in: instructorIds }, status: 'PUBLISHED', ...publicCourseCatalogWhere() },
-            _count: { _all: true },
-            _avg: { averageRating: true },
-          })
-        : [];
-
-      const statsMap = new Map(
-        courseStats.map((stat) => [
-          stat.instructorId,
-          {
-            courseCount: stat._count._all,
-            averageRating: stat._avg.averageRating ?? 0,
-          },
-        ]),
-      );
-
-      const items = filteredProfiles.map((profile) => {
-        const stats = statsMap.get(profile.instructorId) || { courseCount: 0, averageRating: 0 };
-        return {
-          ...profile,
-          courseCount: stats.courseCount,
-          averageRating: Number(stats.averageRating.toFixed(2)),
-        };
-      });
-
-      items.sort((a, b) => {
-        if (sortBy === 'courses') {
-          return b.courseCount - a.courseCount;
-        }
-        if (sortBy === 'rating') {
-          return b.averageRating - a.averageRating;
-        }
-        if (sortBy === 'newest') {
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-        }
-        return a.displayName.localeCompare(b.displayName);
-      });
-
-      const total = items.length;
-      const start = (page - 1) * limit;
-      const paged = items.slice(start, start + limit);
+      const credibilityById = new Map(instructors.map((instructor) => [instructor.id, instructor.creatorCredibility ?? null]));
+      const total = Number(countRows[0]?.total ?? 0n);
+      const paged = directoryRows.map((row) => ({
+        id: row.id,
+        instructorId: row.instructor_id,
+        slug: row.slug,
+        displayName: row.display_name,
+        headline: row.headline,
+        bio: row.bio,
+        avatar: row.avatar,
+        socialLinks: row.social_links,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        creatorCredibility: credibilityById.get(row.instructor_id) ?? null,
+        courseCount: Number(row.course_count),
+        contentCount: Number(row.content_count),
+        pathCount: Number(row.path_count),
+        averageRating: Number(Number(row.average_rating).toFixed(2)),
+        reviewCount: Number(row.review_count),
+      }));
 
       const response: ApiResponse<{
         items: typeof paged;
@@ -487,13 +523,17 @@ export class InstructorController {
         return res.status(404).json(response);
       }
 
-      const { q, sortBy, page, limit, level, minPrice, maxPrice } = parsedQuery.data;
+      const { q, sortBy, page, limit, level, minPrice, maxPrice, creatorResourceKind } = parsedQuery.data;
       const projection = await fetchPublicCreators(traceId);
       if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
       if (!projection.creatorIds.includes(profile.instructorId)) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy hồ sơ công khai.', data: null, trace_id: traceId });
       const where: Prisma.CourseWhereInput = {
         instructorId: profile.instructorId,
         status: 'PUBLISHED',
+        discoveryStatus: 'VISIBLE',
+        servingStatus: 'AVAILABLE',
+        saleStatus: 'OPEN',
+        ...(creatorResourceKind ? { creatorResourceKind } : {}),
         ...publicCourseCatalogWhere(),
       };
 
@@ -522,6 +562,7 @@ export class InstructorController {
           take: limit,
           select: {
             id: true,
+            creatorResourceKind: true,
             slug: true,
             title: true,
             description: true,
@@ -532,6 +573,7 @@ export class InstructorController {
             ratingCount: true,
             enrollmentCount: true,
             createdAt: true,
+            versions: { where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { creatorContentDocument: true } },
           },
         }),
       ]);
@@ -621,12 +663,12 @@ export class InstructorController {
 
       const [courseStats, courses] = await this.prisma.$transaction([
         this.prisma.course.aggregate({
-          where: { instructorId: profile.instructorId, status: 'PUBLISHED', ...publicCourseCatalogWhere() },
+          where: { instructorId: profile.instructorId, status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE', saleStatus: 'OPEN', ...publicCourseCatalogWhere() },
           _avg: { averageRating: true },
           _count: { id: true },
         }),
         this.prisma.course.findMany({
-          where: { instructorId: profile.instructorId, status: 'PUBLISHED', ...publicCourseCatalogWhere() },
+          where: { instructorId: profile.instructorId, status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE', saleStatus: 'OPEN', ...publicCourseCatalogWhere() },
           orderBy: { createdAt: 'desc' },
           take: 6,
           select: {

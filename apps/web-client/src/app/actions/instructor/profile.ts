@@ -66,11 +66,12 @@ export async function getInstructorBySlugAction(slug: string) {
   return callApi<InstructorPublicProfileDto>(`/course/api/instructors/${slug}`, { method: 'GET' });
 }
 
-export async function listInstructorCoursesBySlugAction(slug: string, page = 1, limit = 12) {
+export async function listInstructorCoursesBySlugAction(slug: string, page = 1, limit = 12, creatorResourceKind?: 'COURSE' | 'CONTENT' | 'SKILL') {
   const params = new URLSearchParams({
     page: page.toString(),
     limit: limit.toString(),
   });
+  if (creatorResourceKind) params.set('creatorResourceKind', creatorResourceKind);
   return callApi<{ items: InstructorCourseSummaryDto[]; total: number; page: number; limit: number }>(
     `/course/api/instructors/${slug}/courses?${params.toString()}`,
     { method: 'GET' },

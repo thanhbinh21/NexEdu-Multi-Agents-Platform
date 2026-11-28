@@ -848,7 +848,7 @@ export class OrderController {
         return apiError(
           res,
           400,
-          'Course is free — dung endpoint enroll-free cua course-service',
+          'Nội dung này miễn phí. Hãy chọn ghi danh miễn phí để bắt đầu học.',
           traceId,
         );
       }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ClipboardCheck, ExternalLink } from 'lucide-react';
 import {
   getPracticalReviewQueueAction,
@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useObservationHeartbeat } from '@/hooks/learning/use-observation-heartbeat';
+import { practicalReviewMessage } from '@/lib/creator/practical-review-message';
 
 function initialRubric(item: PracticalReviewQueueItemDto) {
   return Object.fromEntries(item.task.rubric.map((criterion) => [criterion.key, { score: 0, note: '' }]));
@@ -21,7 +22,11 @@ export function InstructorPracticalReviewQueue() {
   const [rubricResult, setRubricResult] = useState<Record<string, { score: number; note?: string }>>({});
   const [reviewNotes, setReviewNotes] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [retryVersion, setRetryVersion] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
+  const queueGeneration = useRef(0);
 
   const selected = items.find((item) => item.id === selectedId) ?? items[0] ?? null;
 
@@ -40,21 +45,36 @@ export function InstructorPracticalReviewQueue() {
     return totalWeight > 0 ? Math.round(weighted / totalWeight) : 0;
   }, [rubricResult, selected]);
 
-  useEffect(() => {
-    let active = true;
-    void getPracticalReviewQueueAction().then((result) => {
-      if (!active) return;
+  const loadQueue = useCallback(async () => {
+    const requestId = ++queueGeneration.current;
+    setLoading(true);
+    setLoadError(false);
+    try {
+      const result = await getPracticalReviewQueueAction();
+      if (requestId !== queueGeneration.current) return;
       if (result.success && result.data) {
         setItems(result.data);
         const first = result.data[0];
-        if (first) {
-          setSelectedId(first.id);
-          setRubricResult(initialRubric(first));
-        }
-      } else setMessage(result.message);
-    });
-    return () => { active = false; };
+        setSelectedId(first?.id ?? null);
+        setRubricResult(first ? initialRubric(first) : {});
+        setMessage(null);
+      } else {
+        setLoadError(true);
+        setMessage(practicalReviewMessage('load', result.code, result.message));
+      }
+    } catch {
+      if (requestId !== queueGeneration.current) return;
+      setLoadError(true);
+      setMessage(practicalReviewMessage('load'));
+    } finally {
+      if (requestId === queueGeneration.current) setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadQueue();
+    return () => { queueGeneration.current += 1; };
+  }, [loadQueue, retryVersion]);
 
   const selectItem = (item: PracticalReviewQueueItemDto) => {
     setSelectedId(item.id);
@@ -66,33 +86,39 @@ export function InstructorPracticalReviewQueue() {
   const submitReview = async () => {
     if (!selected || busy) return;
     setBusy(true);
-    const result = await reviewPracticalSubmissionAction(selected.id, { score: aggregateScore, reviewNotes: reviewNotes.trim() || undefined, rubricResult });
-    if (result.success) {
-      const reviewed = result.data;
-      if (reviewed && reviewed.status !== 'APPROVED') {
-        setItems((current) => current.map((item) => item.id === selected.id ? {
-          ...item,
-          status: reviewed.status,
-          score: reviewed.score,
-          reviewCount: reviewed.reviewCount,
-          scoreSpread: reviewed.scoreSpread,
-          criterionSpread: reviewed.criterionSpread,
-        } : item));
-        setMessage(reviewed.status === 'REVIEW_CONFLICT'
-          ? 'Review đã lưu; disagreement vẫn ở queue để reviewer xử lý tiếp.'
-          : 'Review đã lưu; submission cần learner revision và vẫn ở queue.');
+    try {
+      const result = await reviewPracticalSubmissionAction(selected.id, { score: aggregateScore, reviewNotes: reviewNotes.trim() || undefined, rubricResult });
+      if (result.success) {
+        const reviewed = result.data;
+        if (reviewed && reviewed.status !== 'APPROVED') {
+          setItems((current) => current.map((item) => item.id === selected.id ? {
+            ...item,
+            status: reviewed.status,
+            score: reviewed.score,
+            reviewCount: reviewed.reviewCount,
+            scoreSpread: reviewed.scoreSpread,
+            criterionSpread: reviewed.criterionSpread,
+          } : item));
+          setMessage(reviewed.status === 'REVIEW_CONFLICT'
+            ? 'Review đã lưu; bất đồng vẫn ở hàng chờ để reviewer xử lý tiếp.'
+            : 'Review đã lưu; bài nộp cần learner chỉnh sửa và vẫn ở hàng chờ.');
+        } else {
+          const remaining = items.filter((item) => item.id !== selected.id);
+          setItems(remaining);
+          const next = remaining[0];
+          setSelectedId(next?.id ?? null);
+          setRubricResult(next ? initialRubric(next) : {});
+          setReviewNotes('');
+          setMessage('Review đã được lưu và evidence được trace theo rubric.');
+        }
       } else {
-        const remaining = items.filter((item) => item.id !== selected.id);
-        setItems(remaining);
-        const next = remaining[0];
-        setSelectedId(next?.id ?? null);
-        setRubricResult(next ? initialRubric(next) : {});
-        setReviewNotes('');
-        setMessage('Review đã được lưu và evidence được trace theo rubric.');
+        setMessage(practicalReviewMessage('submit', result.code, result.message));
       }
+    } catch {
+      setMessage(practicalReviewMessage('submit'));
+    } finally {
+      setBusy(false);
     }
-    if (!result.success) setMessage(result.message);
-    setBusy(false);
   };
 
   return (
@@ -102,8 +128,10 @@ export function InstructorPracticalReviewQueue() {
         <CardDescription>Review theo rubric; evidence chỉ áp dụng cho criterion có skill mapping và không xác nhận kiến thức ngoài bài thực hành.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4 lg:grid-cols-[minmax(14rem,0.8fr)_minmax(0,1.8fr)]">
-        <div className="space-y-2" aria-label="Submissions chờ review">
-          {items.length === 0 && <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Queue hiện đang trống.</p>}
+        <div className="space-y-2" aria-label="Bài nộp chờ review">
+          {loading && <p role="status" className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Đang tải hàng chờ review…</p>}
+          {!loading && loadError && <div role="alert" className="space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm"><p>{message}</p><Button type="button" size="sm" variant="outline" onClick={() => setRetryVersion((value) => value + 1)}>Thử tải lại</Button></div>}
+          {!loading && !loadError && items.length === 0 && <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Hàng chờ hiện đang trống.</p>}
           {items.map((item) => <button key={item.id} type="button" onClick={() => selectItem(item)} className={`w-full rounded-xl border p-3 text-left transition ${selected?.id === item.id ? 'border-primary bg-primary/5' : 'border-slate-200 bg-white hover:border-primary/40'}`}><p className="truncate text-sm font-bold">{item.task.title}</p><p className="mt-1 text-xs text-muted-foreground">Attempt {item.attemptNumber} · {item.status}{item.status === 'REVIEW_CONFLICT' ? ' · cần xử lý disagreement' : ''}</p></button>)}
         </div>
         {selected && <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
@@ -115,7 +143,7 @@ export function InstructorPracticalReviewQueue() {
           <div className="flex items-center justify-between gap-3"><p className="text-sm font-bold">Aggregate: {aggregateScore}/100</p><Button type="button" disabled={busy || selected.task.rubric.length === 0} onClick={() => void submitReview()}><CheckCircle2 className="size-4" /> Lưu review</Button></div>
         </div>}
       </CardContent>
-      {message && <p className="px-6 pb-5 text-xs font-medium text-muted-foreground" role="status">{message}</p>}
+      {message && !loadError && <p className="px-6 pb-5 text-xs font-medium text-muted-foreground" role="status">{message}</p>}
     </Card>
   );
 }

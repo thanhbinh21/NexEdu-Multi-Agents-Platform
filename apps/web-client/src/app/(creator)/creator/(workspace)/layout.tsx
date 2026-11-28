@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   BarChart3,
   BookOpen,
+  ClipboardCheck,
   LayoutDashboard,
   Menu,
   MessageSquare,
@@ -14,6 +15,7 @@ import {
   Compass,
   Loader2,
   Settings,
+  ShoppingBag,
   UserCircle,
   X,
 } from 'lucide-react';
@@ -55,8 +57,14 @@ const navGroups: NavGroup[] = [
     links: [
       { label: 'Content', description: 'Tạo bài học video hoặc bài đọc/PDF', href: '/creator/studio/contents', icon: BookOpen },
       { label: 'Lộ trình Creator', description: 'Sắp xếp Content thành roadmap học tập', href: '/creator/studio/learning-paths', icon: Compass },
+    ],
+  },
+  {
+    title: 'Học viên & hỗ trợ',
+    links: [
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/creator/studio/qa', icon: MessageSquare },
       { label: 'Học viên', description: 'Hoạt động học tập và câu hỏi theo Content', href: '/creator/studio/learning-analytics', icon: BarChart3 },
+      { label: 'Bài thực hành cần chấm', description: 'Xem và phản hồi bài nộp theo rubric', href: '/creator/studio/reviews', icon: ClipboardCheck },
       { label: 'Hỗ trợ', description: 'Trao đổi riêng với Admin', href: '/creator/studio/support', icon: Headphones },
     ],
   },
@@ -64,6 +72,7 @@ const navGroups: NavGroup[] = [
     title: 'Doanh thu & thanh toán',
     links: [
       { label: 'Phân tích', description: 'Doanh thu và đơn hàng', href: '/creator/studio/analytics', icon: BarChart3 },
+      { label: 'Đơn hàng', description: 'Trạng thái bán hàng theo sản phẩm', href: '/creator/studio/orders', icon: ShoppingBag },
       { label: 'Kênh thanh toán', description: 'Số dư, ngân hàng, rút tiền', href: '/creator/studio/settings', icon: Settings },
     ],
   },

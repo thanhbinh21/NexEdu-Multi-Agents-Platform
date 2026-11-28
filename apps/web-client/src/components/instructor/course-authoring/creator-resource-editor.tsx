@@ -36,6 +36,7 @@ import { useAppSelector } from '@/lib/redux/hooks';
 import type { CreatorContentDocument, CreatorContentPractice, CourseOutcomeMapping, CourseSupportPromise } from '@lms/types';
 import { getCreatorResourcePaths } from './creator-resource-paths';
 import { classifyLocalDraftRecovery } from '@/lib/creator/creator-draft-recovery';
+import { shouldWarnCreatorNavigation } from '@/lib/creator/creator-navigation-guard';
 import {
   confirmMediaUploadAction,
   confirmLessonUploadAction,
@@ -542,6 +543,30 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       || (youtubeUrlByLesson[lesson.id] ?? lesson.videoUrl ?? '') !== (lesson.videoUrl ?? ''),
     )),
   );
+  useEffect(() => {
+    if (!hasUnsavedCourseEdits && !hasUnsavedCurriculumText) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    const warnBeforeStudioLink = (event: MouseEvent) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!(event.target instanceof Element)) return;
+      const link = event.target.closest('a[href]');
+      if (!link || link.hasAttribute('download') || link.getAttribute('target') === '_blank') return;
+      if (!shouldWarnCreatorNavigation(true, window.location.href, (link as HTMLAnchorElement).href)) return;
+      if (!window.confirm('Bạn có thay đổi chưa lưu. Rời trang có thể làm mất các chỉnh sửa này. Bạn vẫn muốn tiếp tục?')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    document.addEventListener('click', warnBeforeStudioLink, true);
+    return () => {
+      window.removeEventListener('beforeunload', warnBeforeUnload);
+      document.removeEventListener('click', warnBeforeStudioLink, true);
+    };
+  }, [hasUnsavedCourseEdits, hasUnsavedCurriculumText]);
   const metadataAssistanceBlocked = loading || savingStep || savingTemplates || publishing || checkingPublishReadiness
     || Boolean(draftConflict || recoveryDraft || draftLocked || isUploadingThumbnail || uploadingLessonId || savingLessonId)
     || hasUnsavedCourseEdits || hasUnsavedCurriculumText;
@@ -1756,6 +1781,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         const result = await publishCourseAction(course.id, {
           ...publishInput,
           expectedSourceFingerprint: readiness.sourceFingerprint,
+          expectedDraftRevision: readiness.draftRevision,
         });
         if (!result.success) {
           setStatus('error', safeCreatorActionError(undefined, 'Không thể xuất bản nội dung Creator.'));

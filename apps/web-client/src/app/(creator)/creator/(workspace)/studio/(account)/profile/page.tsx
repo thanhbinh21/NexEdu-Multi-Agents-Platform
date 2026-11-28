@@ -209,13 +209,18 @@ export default function InstructorProfilePage() {
     try {
       const result = await updateProfileAvatarAction(null, user.id);
       if (!isCurrentIdentity()) return;
-      if (!result.success) throw new Error(result.code === 401 ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' : 'Chưa xác nhận được xóa ảnh. Tải lại hồ sơ trước khi thử lại.');
+      if (!result.success) {
+        const message = result.code === 401 ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' : 'Chưa xác nhận được xóa ảnh. Tải lại hồ sơ trước khi thử lại.';
+        setError(message);
+        toast('error', 'Xóa ảnh đại diện thất bại', message);
+        return;
+      }
       setAvatar('');
       dispatch(setUser({ user: { ...user, avatar: null }, sessionRevision }));
       toast('success', 'Ảnh đại diện đã được xóa.');
-    } catch (deleteError) {
+    } catch {
       if (!isCurrentIdentity()) return;
-      const message = deleteError instanceof Error ? deleteError.message : 'Không thể xóa ảnh đại diện. Vui lòng thử lại.';
+      const message = 'Không thể kết nối để xóa ảnh đại diện. Vui lòng thử lại.';
       setError(message);
       toast('error', 'Xóa ảnh đại diện thất bại', message);
     } finally {

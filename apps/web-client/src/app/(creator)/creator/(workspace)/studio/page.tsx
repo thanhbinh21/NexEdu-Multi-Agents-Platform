@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -14,12 +14,14 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
-import { MetricCard } from '@/components/ui/metric-card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { getInstructorCoursesAction, type CourseDto } from '@/app/actions/instructor';
 import { listQuestionsAction } from '@/app/actions/qa';
+import { summarizePendingQuestions } from '@/lib/creator/creator-studio-metrics';
+import { CreatorOverviewMetrics } from '@/components/creator-content/creator-overview-metrics';
+import { useAppSelector } from '@/lib/redux/hooks';
 
 function formatDate(value?: string) {
   if (!value) return 'Chưa cập nhật';
@@ -27,70 +29,68 @@ function formatDate(value?: string) {
 }
 
 export default function InstructorStudioHomePage() {
+  const accountId = useAppSelector((state) => state.auth.user?.id ?? '');
   const [courses, setCourses] = useState<CourseDto[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
-  const [pendingQaCount, setPendingQaCount] = useState<number | null>(null);
+  const [pendingQaMetric, setPendingQaMetric] = useState<{ value: number | null; state: 'available' | 'partial' | 'unavailable' }>({ value: null, state: 'unavailable' });
   const [loadingQaCount, setLoadingQaCount] = useState(false);
+  const [reloadVersion, setReloadVersion] = useState(0);
+  const [asOf, setAsOf] = useState('');
+  const courseGeneration = useRef(0);
+  const qaGeneration = useRef(0);
 
   const loadPendingQaCount = useCallback(async (courseList: CourseDto[]) => {
+    const generation = ++qaGeneration.current;
     setLoadingQaCount(true);
     try {
       const published = courseList.filter((c) => c.status === 'PUBLISHED');
       if (published.length === 0) {
-        setPendingQaCount(0);
+        setPendingQaMetric({ value: 0, state: 'available' });
       } else {
         const qaResults = await Promise.allSettled(
           published.map((c) => listQuestionsAction(c.id, undefined, true))
         );
-        let totalUnanswered = 0;
-        for (const res of qaResults) {
-          if (res.status === 'fulfilled' && res.value.success && Array.isArray(res.value.data)) {
-            totalUnanswered += res.value.data.filter((q) => !q.isAnswered).length;
-          }
-        }
-        setPendingQaCount(totalUnanswered);
+        const counts = qaResults.map((result) => result.status === 'fulfilled' && result.value.success && Array.isArray(result.value.data)
+          ? { count: result.value.data.filter((question) => !question.isAnswered).length }
+          : { error: true as const });
+        if (generation === qaGeneration.current) setPendingQaMetric(summarizePendingQuestions(counts));
       }
     } catch {
-      setPendingQaCount(0);
+      if (generation === qaGeneration.current) setPendingQaMetric({ value: null, state: 'unavailable' });
     } finally {
-      setLoadingQaCount(false);
+      if (generation === qaGeneration.current) setLoadingQaCount(false);
     }
   }, []);
 
   useEffect(() => {
+    const generation = ++courseGeneration.current;
+    qaGeneration.current += 1;
     const fetchCourses = async () => {
       setLoading(true);
+      setErrorMessage('');
+      setCourses(null);
       try {
         const result = await getInstructorCoursesAction();
+        if (generation !== courseGeneration.current) return;
         if (!result.success || !result.data) {
-          setErrorMessage(result.message || 'Không tải được dữ liệu khóa học.');
-          setCourses(null);
+          setErrorMessage('Không tải được dữ liệu Content. Hãy thử tải lại.');
           return;
         }
         const contents = result.data.filter((course) => course.creatorResourceKind === 'CONTENT');
         setCourses(contents);
-        setErrorMessage('');
+        setAsOf(new Date().toLocaleString('vi-VN'));
         void loadPendingQaCount(contents);
       } catch {
-        setErrorMessage('Không tải được dữ liệu khóa học. Hãy thử tải lại trang.');
-        setCourses(null);
+        if (generation === courseGeneration.current) setErrorMessage('Không tải được dữ liệu Content. Hãy thử tải lại.');
       } finally {
-        setLoading(false);
+        if (generation === courseGeneration.current) setLoading(false);
       }
     };
 
     void fetchCourses();
-  }, [loadPendingQaCount]);
-
-  const overviewStats = useMemo(() => {
-    const availableCourses = courses ?? [];
-    const total = availableCourses.length;
-    const published = availableCourses.filter((course) => course.status === 'PUBLISHED').length;
-    const draft = availableCourses.filter((course) => (course.status || 'DRAFT') === 'DRAFT').length;
-    const totalEnrollments = availableCourses.reduce((acc, course) => acc + (course.enrollmentCount ?? 0), 0);
-    return { total, published, draft, totalEnrollments };
-  }, [courses]);
+    return () => { courseGeneration.current += 1; };
+  }, [accountId, loadPendingQaCount, reloadVersion]);
 
   const recentCourses = useMemo(
     () =>
@@ -118,25 +118,10 @@ export default function InstructorStudioHomePage() {
       />
 
       {errorMessage && (
-        <StatusMessage type="error" message={errorMessage} />
+        <div className="flex flex-wrap items-center justify-between gap-3"><StatusMessage type="error" message={errorMessage} /><Button type="button" variant="outline" size="sm" onClick={() => setReloadVersion((value) => value + 1)}>Thử tải lại</Button></div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <MetricCard
-          label="Tổng Content"
-          value={loading ? '...' : courses === null ? '0' : overviewStats.total.toLocaleString('vi-VN')}
-          hint={courses === null && !loading ? 'Không tải được dữ liệu Content.' : `${overviewStats.published} đã xuất bản · ${overviewStats.draft} bản nháp`}
-          icon={<BookOpen className="size-5" />}
-          tone="default"
-        />
-        <MetricCard
-          label="Lượt ghi danh"
-          value={loading ? '...' : courses === null ? '0' : overviewStats.totalEnrollments.toLocaleString('vi-VN')}
-          hint={courses === null && !loading ? 'Không tải được dữ liệu lượt ghi danh.' : 'Tổng lượt ghi danh'}
-          icon={<Users className="size-5" />}
-          tone="primary"
-        />
-      </div>
+      <CreatorOverviewMetrics courses={courses} loading={loading} asOf={asOf} />
 
       {/* Hàng việc cần xử lý (Actionable Work Queue) */}
       <Card className="glass-panel rounded-2xl border-white/70 overflow-hidden">
@@ -163,15 +148,18 @@ export default function InstructorStudioHomePage() {
                 <div>
                   <p className="text-sm font-bold text-slate-900">Câu hỏi Q&A chưa trả lời</p>
                   <p className="text-xs text-slate-500">
-                    {loadingQaCount ? 'Đang kiểm tra...' : `${pendingQaCount ?? 0} câu hỏi đang chờ`}
+                    {loading || loadingQaCount ? 'Đang kiểm tra...' : pendingQaMetric.state === 'unavailable' ? 'Chưa tải được số câu hỏi' : `${pendingQaMetric.state === 'partial' ? 'Ít nhất ' : ''}${pendingQaMetric.value} câu hỏi đang chờ${pendingQaMetric.state === 'partial' ? ' · dữ liệu chưa đầy đủ' : ''}`}
                   </p>
                 </div>
               </div>
-              <Button asChild size="sm" variant={(pendingQaCount ?? 0) > 0 ? 'default' : 'outline'} className="rounded-xl font-semibold">
-                <Link href="/creator/studio/qa">
-                  Xem Q&A <ArrowRight className="ml-1 size-3" />
-                </Link>
-              </Button>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                {pendingQaMetric.state !== 'available' && !loadingQaCount && courses && <Button size="sm" variant="outline" onClick={() => void loadPendingQaCount(courses)}>Thử tải lại số liệu</Button>}
+                <Button asChild size="sm" variant={(pendingQaMetric.value ?? 0) > 0 ? 'default' : 'outline'} className="rounded-xl font-semibold">
+                  <Link href="/creator/studio/qa">
+                    Xem Q&A <ArrowRight className="ml-1 size-3" />
+                  </Link>
+                </Button>
+              </div>
             </div>
 
           </div>

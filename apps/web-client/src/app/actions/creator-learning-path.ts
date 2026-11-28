@@ -4,6 +4,7 @@ import { revalidatePath, revalidateTag } from 'next/cache';
 import type {
   CreatorLearningPathOwnerDto,
   CreatorLearningPathPublicDto,
+  CreatorLearningPathPublicCardPageDto,
   CreatorLearningPathPublishInput,
   CreatorLearningPathReferencesDto,
   CreatorPathFeedbackReplyInput,
@@ -150,6 +151,17 @@ export async function listPublicCreatorLearningPathsAction(query: { q?: string; 
   if (query.limit) params.set('limit', String(query.limit));
   if (query.creatorId) params.set('creatorId', query.creatorId);
   return callApi<CreatorLearningPathPublicDto[]>(`${PUBLIC}${params.size ? `?${params.toString()}` : ''}`, { method: 'GET', cache: 'no-store' });
+}
+
+export async function listPublicCreatorLearningPathCardsAction(query: { q?: string; page?: number; limit?: number; creatorId?: string; price?: 'all' | 'free' | 'paid'; sortBy?: 'newest' | 'title' | 'price_asc' | 'price_desc' } = {}) {
+  const params = new URLSearchParams({ view: 'cards' });
+  if (query.q?.trim()) params.set('q', query.q.trim().slice(0, 160));
+  if (query.page) params.set('page', String(query.page));
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.creatorId) params.set('creatorId', query.creatorId);
+  if (query.price) params.set('price', query.price);
+  if (query.sortBy) params.set('sortBy', query.sortBy);
+  return callApi<CreatorLearningPathPublicCardPageDto>(`${PUBLIC}/paginated?${params.toString()}`, { method: 'GET', cache: 'no-store' });
 }
 
 export async function getPublicCreatorLearningPathAction(slug: string) {

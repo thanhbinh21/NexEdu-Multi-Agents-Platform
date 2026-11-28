@@ -110,6 +110,15 @@ test('Creator Content analytics isolates questions and private notes, then publi
       content: questionBody,
       idempotencyKey: randomUUID(),
     }, 201);
+    console.info('[creator-content-learning-analytics fixture]', JSON.stringify({
+      creatorId: scenario.creator.id,
+      otherCreatorId: otherCreator.id,
+      learnerId,
+      courseId,
+      courseVersionId: published.activeVersionId,
+      lessonId: primaryLesson.id,
+      questionId: question.id,
+    }));
 
     creatorContext = await browser.newContext({ baseURL });
     const creatorPage = await creatorContext.newPage();
@@ -160,19 +169,20 @@ test('Creator Content analytics isolates questions and private notes, then publi
     expect(analyticsContent).toBeTruthy();
     expect(analyticsContent.versions.find((version: { courseVersionId: string }) => version.courseVersionId === published.activeVersionId))
       .toMatchObject({ questionCount: 1, unansweredQuestionCount: 0 });
-
     await expect(creatorPage.locator('a[href="/creator/studio/contents"]')).toBeVisible();
     await expect(creatorPage.locator('a[href="/creator/studio/learning-paths"]')).toBeVisible();
     await expect(creatorPage.getByRole('button', { name: /Nội dung cũ/ })).toHaveCount(0);
     await expect(creatorPage.locator('a[href="/creator/studio/courses"]')).toHaveCount(0);
     await expect(creatorPage.locator('a[href="/creator/studio/skills"]')).toHaveCount(0);
-    await expect(creatorPage.locator('a[href="/creator/studio/reviews"]')).toHaveCount(0);
+    await expect(creatorPage.locator('a[href="/creator/studio/reviews"]')).toHaveCount(1);
     await creatorPage.goto('/creator/studio');
     await expect(creatorPage.locator('main')).toContainText('Nội dung cập nhật gần đây');
     await expect(creatorPage.getByText('Bài nộp lịch sử chờ chấm', { exact: true })).toHaveCount(0);
     await expect(creatorPage.getByText(/rà soát bài nộp từ các khóa học lịch sử/i)).toHaveCount(0);
-    await expect(creatorPage.locator('a[href="/creator/studio/reviews"]')).toHaveCount(0);
+    await expect(creatorPage.locator('a[href="/creator/studio/reviews"]')).toHaveCount(1);
     await creatorPage.goto('/creator/studio/learning-analytics');
+    await expect(creatorPage.getByRole('heading', { name: 'Hoạt động học viên theo lộ trình', exact: true })).toBeVisible();
+    await creatorPage.goto('/creator/studio/qa');
     const questionCard = creatorPage.locator('article').filter({ has: creatorPage.getByRole('heading', { name: questionTitle, exact: true }) });
     await expect(questionCard).toBeVisible();
     await expect(questionCard).toContainText('Đã trả lời');

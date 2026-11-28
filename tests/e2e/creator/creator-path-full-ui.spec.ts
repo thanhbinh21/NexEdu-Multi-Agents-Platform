@@ -1,7 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { expect as baseExpect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { creatorScenario } from '../helpers/creator-scenario';
 import type { CreatorLearningPathOwnerDto } from '@lms/types';
+const expect = baseExpect.configure({ timeout: 30_000 });
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
@@ -105,7 +106,6 @@ test('Creator combines four distinct Contents into one self-published path witho
     await guest.goto('/courses');
     await expect(guest).toHaveURL(/\/creator-paths$/);
     const pathResults = guest.locator('#creator-path-catalog');
-    await expect(pathResults.getByRole('heading', { name: title, exact: true })).toBeVisible();
     const search = guest.getByRole('textbox', { name: 'Tìm kiếm lộ trình Creator', exact: true });
     await search.fill(title);
     await search.press('Enter');

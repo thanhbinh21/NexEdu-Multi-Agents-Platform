@@ -1,5 +1,8 @@
 import { expect, request, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { creatorAdminIdentity } from '../helpers/creator-scenario';
+
+test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 import pg from 'pg';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,7 +21,6 @@ async function ownerDb(service: string) {
 test('Admin repairs a missing Creator earning through the real reconciliation UI @finance', async ({ page }) => {
   test.setTimeout(90_000);
   const payment = await ownerDb('payment');
-  const notification = await ownerDb('notification');
   const auth = await request.newContext({ timeout: 30_000 });
   const orderId = randomUUID();
   const actorId = randomUUID();
@@ -42,8 +44,9 @@ test('Admin repairs a missing Creator earning through the real reconciliation UI
     await payment.query('COMMIT');
     transactionOpen = false;
 
+    const adminIdentity = creatorAdminIdentity();
     const loginResponse = await auth.post('http://localhost:8000/auth/login', {
-      data: { email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_PASSWORD },
+      data: { email: adminIdentity.email, password: adminIdentity.password },
     });
     const login = await loginResponse.json();
     expect(loginResponse.status()).toBe(200);
@@ -82,19 +85,10 @@ test('Admin repairs a missing Creator earning through the real reconciliation UI
   } finally {
     try {
       if (transactionOpen) await payment.query('ROLLBACK');
-      await payment.query('BEGIN');
-      const eventRows = await payment.query(`SELECT id FROM outbox_events WHERE payload->>'order_id' = $1`, [orderId]);
-      const eventIds = eventRows.rows.map((row) => row.id as string);
-      await payment.query('DELETE FROM reconciliation_findings WHERE invariant_key = $1', [`payment-order:${orderId}:creator-earning`]);
-      await payment.query('DELETE FROM outbox_events WHERE id = ANY($1::text[])', [eventIds]);
-      await payment.query('DELETE FROM instructor_earnings WHERE order_id = $1', [orderId]);
-      await payment.query('DELETE FROM order_events WHERE order_id = $1', [orderId]);
-      await payment.query('DELETE FROM orders WHERE id = $1', [orderId]);
-      await payment.query('COMMIT');
-      if (eventIds.length) await notification.query('DELETE FROM notifications WHERE event_id = ANY($1::text[])', [eventIds]);
+      // Retain synthetic financial, reconciliation and delivery history for audit.
+      console.info('Retained synthetic reconciliation fixture', { orderId, actorId });
     } finally {
       await payment.end();
-      await notification.end();
       await auth.dispose();
     }
   }

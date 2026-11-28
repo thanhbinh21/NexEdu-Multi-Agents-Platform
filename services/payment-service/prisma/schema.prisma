@@ -382,6 +382,10 @@ model PayoutAttempt {
   createdAt           DateTime  @default(now()) @map("created_at")
   settledAt           DateTime? @map("settled_at")
 
+  reconciliationCommandId   String? @unique @map("reconciliation_command_id")
+  reconciliationRequestHash String? @map("reconciliation_request_hash")
+  reconciliationEvidence    Json?   @map("reconciliation_evidence") @db.JsonB
+
   payout Payout @relation(fields: [payoutId], references: [id], onDelete: Restrict)
 
   @@unique([payoutId, attemptNumber])

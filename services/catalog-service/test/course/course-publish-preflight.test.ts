@@ -102,6 +102,49 @@ describe('Course publish preflight endpoint', () => {
     expect(versionService.publish).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { kind: 'CONTENT', publicCover: null, draftCover: null, status: 'DRAFT' },
+    { kind: 'SKILL', publicCover: 'https://example.test/previous.png', draftCover: 'https://example.test/edited.png', status: 'PUBLISHED' },
+  ])('publishes the saved $kind thumbnail from fresh readiness', async ({ kind, publicCover, draftCover, status }) => {
+    const req = request();
+    const promise = req.body.promise;
+    const lesson = { id: 'lesson-1', title: 'Practice example', order: 1, sourceType: 'UPLOAD', content: 'Read this worked example.', isFree: true, duration: 0 };
+    prisma.course.findUnique.mockResolvedValue({
+      id: 'course-1', instructorId: 'owner-1', title: 'Read an example', level: 'BEGINNER', price: 0,
+      status, creatorResourceKind: kind, draftRevision: 7, thumbnail: publicCover,
+      authoringDraft: { creatorContentFormat: 'ARTICLE', ...(draftCover ? { metadata: { thumbnail: draftCover } } : {}) },
+      chapters: [{ id: 'chapter-1', title: 'Examples', order: 1, lessons: [lesson] }],
+    });
+    const tx = {
+      $queryRaw: async () => [{ id: 'course-1', draft_revision: 7 }],
+      courseVersion: {
+        findFirst: async () => null, updateMany: vi.fn(), aggregate: async () => ({ _max: { versionNumber: 1 } }),
+        create: async ({ data }: { data: { thumbnail: string | null } }) => ({ id: 'version-2', versionNumber: 2, thumbnail: data.thumbnail, sections: [] }),
+      },
+      course: { update: vi.fn() }, chapter: { updateMany: vi.fn() }, lesson: { updateMany: vi.fn() },
+    };
+    prisma.$transaction.mockImplementation((operation: any) => typeof operation === 'function' ? operation(tx) : Promise.all(operation));
+    controller = new CourseController(prisma, new CourseVersionService(prisma));
+    const body = { promise, completionMode: 'CONTENT_ONLY', outcomeMappings: [{ outcome: promise.outcomes[0], lessonKeys: ['lesson:lesson-1'], assessmentVersionIds: [] }] };
+    const creator = { ...req, user: { ...req.user, userRole: 'CREATOR' }, body };
+    const readiness = response();
+    await controller.preflightCoursePublish(creator as any, readiness);
+    expect(readiness.body.data).toMatchObject({ ready: true, draftRevision: 7 });
+    const { sourceFingerprint, draftRevision } = readiness.body.data;
+    const result = response();
+    await controller.publishCourse({ ...creator, body: { ...body, expectedDraftRevision: draftRevision, expectedSourceFingerprint: sourceFingerprint } } as any, result);
+    expect(result.body).toMatchObject({ code: 200, data: { commandResult: { thumbnail: draftCover } } });
+  });
+
+  it('requires a saved thumbnail for a Skill even when the caller submits a cover', async () => {
+    prisma.course.findUnique.mockResolvedValue({ id: 'course-1', instructorId: 'owner-1', creatorResourceKind: 'SKILL', thumbnail: null, price: 0 });
+    versionService.preflight.mockResolvedValue({ ready: true, sourceFingerprint: 'a'.repeat(64), draftRevision: 0 });
+    const req = request();
+    const res = response();
+    await controller.preflightCoursePublish({ ...req, body: { ...req.body, thumbnail: 'https://example.test/unsaved.png' } } as any, res);
+    expect(res.body.data).toMatchObject({ ready: false, blockers: [{ code: 'COURSE_CONTENT_NOT_READY' }] });
+  });
+
   it('validates paid lessons against the pending offer price while the public price stays unchanged', async () => {
     prisma.course.findUnique.mockResolvedValue({
       id: 'course-1', instructorId: 'owner-1', status: 'PUBLISHED',
@@ -116,6 +159,14 @@ describe('Course publish preflight endpoint', () => {
     expect(res.body.data).toMatchObject({ ready: true, blockers: [] });
     expect(versionService.preflight).toHaveBeenCalledOnce();
     expect(versionService.publish).not.toHaveBeenCalled();
+  });
+
+  it('requires fresh readiness when the draft changes between the cover guard and fingerprint', async () => {
+    prisma.course.findUnique.mockResolvedValue({ id: 'course-1', instructorId: 'owner-1', creatorResourceKind: 'SKILL', thumbnail: 'https://example.test/cover.png', price: 0, draftRevision: 7 });
+    versionService.preflight.mockResolvedValue({ ready: true, draftRevision: 8, sourceFingerprint: 'a'.repeat(64) });
+    const res = response();
+    await controller.preflightCoursePublish(request() as any, res);
+    expect(res.body.data).toMatchObject({ ready: false, blockers: [{ code: 'COURSE_DRAFT_CHANGED' }] });
   });
 
   it('returns 503 without running preflight when Creator eligibility is unavailable', async () => {
