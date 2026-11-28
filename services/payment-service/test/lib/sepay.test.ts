@@ -174,7 +174,7 @@ describe('SePay payment and webhook boundary', () => {
       id: 12345, accountNumber: '0123456789', code: null,
       content: `${orderCode} NEXBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB`,
       transferType: 'in', transferAmount: 145_000,
-    })).toThrow('incomplete');
+    })).toThrow('conflicting');
     expect(() => parseSePayWebhookPayload({
       id: 12345, accountNumber: '0123456789', code: null,
       content: `X${orderCode}Y`, transferType: 'in', transferAmount: 145_000,
@@ -184,5 +184,20 @@ describe('SePay payment and webhook boundary', () => {
   it('interprets SePay transaction time in Vietnam and rejects invalid calendar dates', () => {
     expect(parseSePayTransactionDate('2026-10-31 16:51:25')?.toISOString()).toBe('2026-10-31T09:51:25.000Z');
     expect(parseSePayTransactionDate('2026-02-30 16:51:25')).toBeNull();
+  });
+
+  it('uses the full NexEdu memo code when an overlapping provider prefix extracts a shorter code', () => {
+    const code = 'NEXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    expect(parseSePayWebhookPayload({ id: 55308, accountNumber: '0123456789', code: code.slice(0, 10), content: code, transferType: 'in', transferAmount: 1000 }).orderCode).toBe(code);
+  });
+
+  it('rejects conflicting full payment codes rather than choosing an order', () => {
+    const first = 'NEXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const second = 'NEXBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+    const base = { id: 55308, accountNumber: '0123456789', transferType: 'in', transferAmount: 1000 };
+    expect(() => parseSePayWebhookPayload({ ...base, code: first, content: second })).toThrow();
+    expect(() => parseSePayWebhookPayload({ ...base, code: first, content: `${first} ${second}` })).toThrow();
+    expect(() => parseSePayWebhookPayload({ ...base, code: second.slice(0, 10), content: first })).toThrow();
+    expect(() => parseSePayWebhookPayload({ ...base, code: 'NEXEDU-ORDER-123', content: first })).toThrow();
   });
 });

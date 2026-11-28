@@ -7,6 +7,7 @@ import { AuthGuard, CreatorGuard } from '@lms/nestjs-common';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { summarizeCreatorEarnings } from './earnings-summary.js';
+import type { Prisma } from '../generated/prisma/index.js';
 
 interface CreatorEarningStatement {
   id: string;
@@ -50,6 +51,14 @@ const payoutProfileSchema = z.object({
   accountHolder: z.string().trim().min(2, 'Tên chủ tài khoản là bắt buộc'),
 });
 
+const creatorOrdersQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  status: z.enum(['PENDING', 'COMPLETED', 'FAILED', 'EXPIRED', 'REFUNDED']).optional(),
+  productType: z.enum(['COURSE', 'CREATOR_PATH']).optional(),
+  q: z.string().trim().max(200).optional(),
+}).strict();
+
 function maskBankAccount(value: string): string {
   if (value.length <= 4) return '*'.repeat(value.length);
   const suffix = value.slice(-4);
@@ -60,6 +69,35 @@ function maskBankAccount(value: string): string {
 @UseGuards(AuthGuard, CreatorGuard, ActiveAccountGuard)
 export class EarningsController {
   constructor(private readonly prisma: PrismaService) {}
+
+  @Get('orders')
+  async getCreatorOrders(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const parsed = creatorOrdersQuerySchema.safeParse(req.query ?? {});
+    if (!parsed.success) return apiError(res, 400, '', traceId);
+    const { page, limit, status, productType, q } = parsed.data;
+    const where: Prisma.OrderWhereInput = {
+      instructorId: res.locals.userId as string,
+      ...(status ? { status } : {}),
+      ...(productType ? { productType } : {}),
+      ...(q ? { OR: [{ productTitle: { contains: q, mode: 'insensitive' } }, { courseTitle: { contains: q, mode: 'insensitive' } }] } : {}),
+    };
+    try {
+      const [total, orders] = await Promise.all([
+        this.prisma.order.count({ where }),
+        this.prisma.order.findMany({
+          where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit,
+          select: { id: true, productType: true, productTitle: true, courseTitle: true, amount: true, currency: true, status: true, createdAt: true, paidAt: true },
+        }),
+      ]);
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải đơn bán của bạn.', trace_id: traceId, data: {
+        items: orders.map(order => ({ id: order.id, productType: order.productType, productTitle: order.productTitle || order.courseTitle || 'Nội dung đã mua', amount: order.amount.toNumber(), currency: order.currency, status: order.status, createdAt: order.createdAt.toISOString(), paidAt: order.paidAt?.toISOString() ?? null })),
+        total, page, limit, hasMore: page * limit < total,
+      } });
+    } catch {
+      return apiError(res, 503, '', traceId);
+    }
+  }
 
   private async listCreatorEarnings(instructorId: string): Promise<CreatorEarningStatement[]> {
     const earnings = await this.prisma.instructorEarning.findMany({

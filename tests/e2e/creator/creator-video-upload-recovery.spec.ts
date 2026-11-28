@@ -105,7 +105,9 @@ test('Creator Content video upload, transcript review, retry and enrolled playba
     if (outgoing.method() === 'PUT' && match) uploadIds.add(match[1]);
   });
   try {
-    admin = (await ok(undefined, '/auth/login', 'POST', { email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_PASSWORD })).accessToken;
+    const secondaryAdmin = resolveDevelopmentIdentities().find(identity => identity.role === 'ADMIN' && identity.email !== process.env.E2E_ADMIN_EMAIL);
+    if (!secondaryAdmin) throw new Error('An existing secondary Development Admin is required for this isolated test.');
+    admin = (await ok(undefined, '/auth/login', 'POST', { email: secondaryAdmin.email, password: secondaryAdmin.password })).accessToken;
     sessions.push(admin!);
     const creator = await createDevelopmentSession({ accountType: 'CREATOR', email: creatorEmail, password: process.env.E2E_PASSWORD, name: 'Development Video Creator' }, gateway);
     owner = creator.accessToken; sessions.push(owner!); userIds.push(creator.user.id);
@@ -450,4 +452,4 @@ test('Creator Content video upload, transcript review, retry and enrolled playba
     await client.dispose();
   }
 });
-import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';
+import { createDevelopmentSession, resolveDevelopmentIdentities } from '../../../scripts/lib/development-identities.cjs';

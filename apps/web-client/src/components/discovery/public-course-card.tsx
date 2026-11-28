@@ -10,6 +10,8 @@ import { isDevelopmentDemoCourse } from '@/lib/development-demo';
 export interface PublicCourseCardData {
   id: string;
   creatorResourceKind?: CreatorResourceKind;
+  contentFormat?: 'VIDEO' | 'ARTICLE';
+  contentHasPdf?: boolean;
   title: string;
   slug: string;
   description?: string | null;
@@ -85,6 +87,9 @@ export function PublicCourseCard({ course, isEnrolled = false, action, className
             {isDemo ? <Badge variant="secondary">Dữ liệu demo</Badge> : null}
             {course.creatorResourceKind === 'SKILL' ? (
               <Badge variant="secondary" className="bg-white/90 text-foreground hover:bg-white">Skill Creator</Badge>
+            ) : null}
+            {course.creatorResourceKind === 'CONTENT' && course.contentFormat ? (
+              <Badge variant="secondary" className="bg-white/90 text-foreground hover:bg-white">{course.contentFormat === 'VIDEO' ? 'Video' : 'Bài đọc'}{course.contentHasPdf ? ' · PDF' : ''}</Badge>
             ) : null}
             <Badge className="border-none bg-white/90 text-primary hover:bg-white">{levelLabel}</Badge>
             {course.category?.name ? (

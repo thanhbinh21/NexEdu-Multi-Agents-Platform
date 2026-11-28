@@ -92,6 +92,7 @@ export async function fetchPublicCreators(traceId?: string): Promise<PublicCreat
     if (json.success !== true || json.code !== response.status || !isPublicCreatorProjection(json.data)) {
       return { available: false, reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE' };
     }
+    if (json.data.truncated) return { available: false, reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE' };
 
     return {
       available: true,

@@ -42,7 +42,7 @@ describe('Course publish command', () => {
 
   it('does not classify a canonical uploaded video without a public URL as an empty article', async () => {
     prisma.lesson.findMany.mockResolvedValue([{ title: 'Private video', content: null, sourceType: 'UPLOAD', mediaAssetId: 'asset-1' }]);
-    const guard = await (controller as any).coursePublishService.computeGuard('course-1', 'cover.jpg', 0);
+    const guard = await (controller as any).coursePublishService.getGuard('course-1', 'owner-1', 'CREATOR');
     expect(guard.emptyArticleLessonTitles).toEqual([]);
   });
 
@@ -70,7 +70,8 @@ describe('Course publish command', () => {
       },
     };
 
-    const guard = await (controller as any).coursePublishService.computeGuard('course-1', 'cover.jpg', 0, courseContext);
+    prisma.course.findUnique.mockResolvedValue({ id: 'course-1', instructorId: 'owner-1', price: 0, ...courseContext });
+    const guard = await (controller as any).coursePublishService.getGuard('course-1', 'owner-1', 'CREATOR');
 
     expect(guard.emptyArticleLessonTitles).toEqual([]);
   });
@@ -376,7 +377,7 @@ describe('Course publish command', () => {
 
   it.each([null, '', ' \n\t', '\u00a0'])('classifies empty article %j in preflight guard', async (content) => {
     prisma.lesson.findMany.mockResolvedValue([{ title: 'Empty article', content }]);
-    const guard = await (controller as any).coursePublishService.computeGuard('course-1', 'cover.jpg', 0);
+    const guard = await (controller as any).coursePublishService.getGuard('course-1', 'owner-1', 'CREATOR');
     expect(guard.emptyArticleLessonTitles).toEqual(['Empty article']);
   });
 

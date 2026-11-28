@@ -27,6 +27,7 @@ function courseFixture(title = 'NestJS thực chiến') {
   return {
     id: 'course-1', title, description: 'Khóa học mẫu', instructorId: 'instructor-1',
     thumbnail: 'https://cdn.example.com/thumb.jpg', price: 100000, level: 'BEGINNER',
+    draftRevision: 7,
     chapters: [{
       id: 'chapter-1', title: 'Nhập môn', order: 1,
       lessons: [
@@ -50,10 +51,11 @@ function courseFixture(title = 'NestJS thực chiến') {
 }
 
 function createPrismaMock() {
+  let beforeTransaction: (() => void) | undefined;
   const versions: any[] = [];
   let course = courseFixture();
   const tx = {
-    $queryRaw: vi.fn().mockResolvedValue([{ id: 'course-1' }]),
+    $queryRaw: vi.fn(async () => [{ id: 'course-1', draft_revision: course.draftRevision }]),
     courseVersion: {
       findFirst: vi.fn(async ({ where }: any) => versions.find((version) =>
         version.courseId === where.courseId &&
@@ -95,7 +97,8 @@ function createPrismaMock() {
       findUnique: vi.fn(async () => course),
       set: (next: ReturnType<typeof courseFixture>) => { course = next; },
     },
-    $transaction: vi.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+    beforeTransaction: (hook: () => void) => { beforeTransaction = hook; },
+    $transaction: vi.fn(async (callback: (client: typeof tx) => unknown) => { beforeTransaction?.(); beforeTransaction = undefined; return callback(tx); }),
     tx,
   };
 }
@@ -419,4 +422,37 @@ describe('CourseVersionService.publish', () => {
     expect(version.status).toBe('PUBLISHED');
     expect(version.completionPolicy.requiredAssessmentKeys).toContain('assessment-v1');
   });
+  it('binds readiness to its snapshot revision and rejects an older thumbnail revision', async () => {
+    const readiness = await service.preflight('course-1', publishInput);
+    expect(readiness).toMatchObject({ draftRevision: 7 });
+    const updated = courseFixture();
+    updated.thumbnail = 'https://cdn.example.com/new-thumb.jpg';
+    updated.draftRevision++;
+    prisma.course.set(updated);
+    await expect(service.publish('course-1', {
+      ...publishInput, thumbnail: courseFixture().thumbnail,
+      expectedSourceFingerprint: readiness.sourceFingerprint, expectedDraftRevision: 7,
+    })).rejects.toThrow('draft changed');
+    expect(prisma.versions).toHaveLength(0);
+  });
+
+  it('rejects a lesson edit committed after snapshot preparation without retiring or publishing versions', async () => {
+    const editedCourse = courseFixture();
+    editedCourse.draftRevision++;
+    editedCourse.chapters[0].lessons[1].content = 'New author content';
+    prisma.beforeTransaction(() => prisma.course.set(editedCourse));
+
+    await expect(service.publish('course-1', publishInput)).rejects.toThrow('draft changed');
+
+    expect(prisma.versions).toHaveLength(0);
+    expect(prisma.tx.courseVersion.updateMany).not.toHaveBeenCalled();
+    expect(prisma.tx.courseVersion.create).not.toHaveBeenCalled();
+    expect(prisma.tx.course.update).not.toHaveBeenCalled();
+
+    const retry = await service.publish('course-1', publishInput);
+    expect(retry.sections[0].lessons[1].content).toBe('New author content');
+    expect(await service.publish('course-1', publishInput)).toMatchObject({ id: retry.id, sourceFingerprint: retry.sourceFingerprint });
+    expect(prisma.tx.courseVersion.create).toHaveBeenCalledTimes(1);
+  });
+
 });

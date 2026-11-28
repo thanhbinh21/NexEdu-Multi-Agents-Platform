@@ -6,15 +6,20 @@ import { withRetry } from '@lms/db-prisma';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { publicCourseCatalogWhere } from '../../../course/public-course-visibility.js';
 import { fetchPublicCreators } from '../../../infrastructure/clients/auth-client.js';
-import { CreatorSkillCompositionSchema, type CreatorContentSnapshot } from '@lms/types';
+import { CreatorSkillCompositionSchema, parseCreatorContentDocument, type CreatorContentSnapshot } from '@lms/types';
 
 const SORT_MAP: Record<string, Prisma.CourseOrderByWithRelationInput> = {
   newest: { createdAt: 'desc' },
+  title: { title: 'asc' },
   popular: { enrollmentCount: 'desc' },
   rating: { averageRating: 'desc' },
   price_asc: { price: 'asc' },
   price_desc: { price: 'desc' },
 };
+
+export function publicCreatorResourceKind(value: unknown): 'COURSE' | 'CONTENT' | 'SKILL' | undefined {
+  return value === 'COURSE' || value === 'CONTENT' || value === 'SKILL' ? value : undefined;
+}
 
 function buildCacheKey(params: Record<string, unknown>): string {
   const sorted = Object.keys(params).sort().reduce((acc: Record<string, unknown>, key) => {
@@ -241,7 +246,7 @@ export class CourseQueryService {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(50, Math.max(1, Number(query.limit) || 12));
     const skip = (page - 1) * limit;
-    const q = (query.q as string)?.trim() || '';
+    const q = ((query.q as string)?.trim() || '').slice(0, 160);
     const categorySlug = (query.category as string)?.trim() || '';
     const sortBy = (query.sortBy as string) || 'newest';
     const search = (query.search as string)?.trim() || '';
@@ -250,23 +255,46 @@ export class CourseQueryService {
     const maxPrice = query.maxPrice !== undefined ? Number(query.maxPrice) : undefined;
     const minRating = query.minRating !== undefined ? Number(query.minRating) : undefined;
     const level = (query.level as string)?.toUpperCase() || '';
-    const where: Prisma.CourseWhereInput = { status: 'PUBLISHED', ...publicCourseCatalogWhere() };
+    const where: Prisma.CourseWhereInput = {
+      status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE', saleStatus: 'OPEN',
+      ...publicCourseCatalogWhere(),
+    };
     const keyword = q || search;
     const ratingFloor = minRating ?? rating;
     const effectiveMinPrice = minPrice !== undefined && !isNaN(minPrice) ? minPrice : undefined;
     const effectiveMaxPrice = maxPrice !== undefined && !isNaN(maxPrice) ? maxPrice : undefined;
     const effectiveMinRating = ratingFloor !== undefined && !isNaN(ratingFloor) ? ratingFloor : undefined;
     const effectiveLevel = level && ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'].includes(level) ? level : '';
+    const priceFilter = query.price === 'free' ? 'free' : query.price === 'paid' ? 'paid' : '';
+    const resourceKind = publicCreatorResourceKind(query.creatorResourceKind);
+    const instructorId = typeof query.instructorId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(query.instructorId)
+      ? query.instructorId
+      : '';
 
-    if (keyword) where.OR = [
-      { title: { contains: keyword, mode: 'insensitive' } },
-      { description: { contains: keyword, mode: 'insensitive' } },
-    ];
+    if (keyword) {
+      const creators = await this.prisma.instructorProfile.findMany({
+        where: { OR: [
+          { displayName: { contains: keyword, mode: 'insensitive' } },
+          { headline: { contains: keyword, mode: 'insensitive' } },
+          { bio: { contains: keyword, mode: 'insensitive' } },
+        ] },
+        select: { instructorId: true },
+      });
+      where.OR = [
+        { title: { contains: keyword, mode: 'insensitive' } },
+        { description: { contains: keyword, mode: 'insensitive' } },
+        ...(creators.length ? [{ instructorId: { in: creators.map(({ instructorId }) => instructorId) } }] : []),
+      ];
+    }
     if (categorySlug) where.category = { slug: categorySlug };
     if (effectiveMinPrice !== undefined) where.price = { ...(where.price as object), gte: effectiveMinPrice };
     if (effectiveMaxPrice !== undefined) where.price = { ...(where.price as object), lte: effectiveMaxPrice };
     if (effectiveMinRating !== undefined) where.averageRating = { gte: effectiveMinRating };
     if (effectiveLevel) where.level = effectiveLevel as any;
+    if (priceFilter === 'free') where.price = { ...(where.price as object), equals: 0 };
+    if (priceFilter === 'paid') where.price = { ...(where.price as object), gt: 0 };
+    if (resourceKind) where.creatorResourceKind = resourceKind;
+    if (instructorId) where.instructorId = instructorId;
 
     const [categories, priceAgg] = await Promise.all([
       cacheGet('cache:categories:public-v1', () => this.prisma.category.findMany({
@@ -278,7 +306,7 @@ export class CourseQueryService {
       }), 600),
     ]);
     const listResult = await cacheGet(buildCacheKey({
-      publicCatalogPolicy: 'm1-fixture-exclusion-v2', keyword, categorySlug, sortBy,
+      publicCatalogPolicy: 'm1-fixture-exclusion-v2', keyword, categorySlug, sortBy, resourceKind, instructorId, priceFilter,
       minPrice: effectiveMinPrice, maxPrice: effectiveMaxPrice, minRating: effectiveMinRating,
       level: effectiveLevel, page, limit,
     }), async () => {
@@ -290,6 +318,7 @@ export class CourseQueryService {
             thumbnail: true, price: true, level: true, instructorId: true, totalLessons: true,
             totalDuration: true, createdAt: true, averageRating: true, ratingCount: true,
             enrollmentCount: true, category: { select: { name: true, slug: true } },
+            versions: { where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { creatorContentDocument: true } },
           },
           orderBy: SORT_MAP[sortBy] || SORT_MAP.newest, skip, take: limit,
         }),
@@ -298,8 +327,30 @@ export class CourseQueryService {
       return { courses, total };
     }, 180);
 
+    const creatorIds = [...new Set(listResult.courses.map((course) => course.instructorId))];
+    const creators = creatorIds.length ? await this.prisma.instructorProfile.findMany({
+      where: { instructorId: { in: creatorIds } },
+      select: { instructorId: true, displayName: true, slug: true },
+    }) : [];
+    const creatorsById = new Map(creators.map((creator) => [creator.instructorId, creator]));
+
     return {
-      courses: listResult.courses.map((course) => ({ ...course, price: Number(course.price) })),
+      courses: listResult.courses.map((course) => {
+        const version = course.versions[0];
+        const { versions: _versions, ...courseSummary } = course;
+        let contentPresentation: { contentFormat?: 'VIDEO' | 'ARTICLE'; contentHasPdf?: boolean } = {};
+        if (course.creatorResourceKind === 'CONTENT' && version) {
+          try {
+            const document = parseCreatorContentDocument(version.creatorContentDocument);
+            contentPresentation = {
+              contentFormat: document.lesson.format,
+              contentHasPdf: Boolean(document.attachments.length || (document.lesson.format === 'ARTICLE' && document.lesson.source.kind === 'PDF')),
+            };
+          } catch { /* Missing public presentation metadata stays omitted. */ }
+        }
+        const creator = creatorsById.get(course.instructorId);
+        return { ...courseSummary, ...contentPresentation, creatorName: creator?.displayName ?? null, creatorSlug: creator?.slug ?? null, price: Number(course.price) };
+      }),
       total: listResult.total, page, limit,
       filters: {
         categories: categories.map((category) => ({ slug: category.slug, name: category.name, courseCount: category._count.courses })),

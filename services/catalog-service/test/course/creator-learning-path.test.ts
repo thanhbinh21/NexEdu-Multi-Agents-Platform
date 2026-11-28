@@ -301,11 +301,22 @@ describe('Creator learning path owner API service', () => {
 
   it('lists only active published snapshots in the public catalog query', async () => {
     const { service, prisma } = setup();
+    prisma.$queryRaw
+      .mockResolvedValueOnce([{ total: 1n }])
+      .mockResolvedValueOnce([{ id: 'path-1' }]);
 
     await service.listPublic({ limit: 10 }, 'trace-1');
 
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
+    for (const [query] of prisma.$queryRaw.mock.calls) {
+      expect(query.sql).toContain('published_at IS NOT NULL');
+      expect(query.sql).toContain('archived_at IS NULL');
+      expect(query.sql).toContain("moderation_status = 'VISIBLE'");
+    }
+    expect(prisma.$queryRaw.mock.calls[1][0].values).toContain(10);
+    expect(prisma.$queryRaw.mock.calls[1][0].values).toContain(0);
     expect(prisma.creatorLearningPath.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { publishedAt: { not: null }, archivedAt: null, moderationStatus: 'VISIBLE' },
+      where: { id: { in: ['path-1'] } },
     }));
   });
 
@@ -341,15 +352,16 @@ describe('Creator learning path owner API service', () => {
 
     await service.listPublic({ creatorId: 'creator-1', limit: 6 }, 'trace-1');
 
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
+    for (const [query] of prisma.$queryRaw.mock.calls) {
+      expect(query.sql).toContain('creator_id =');
+      expect(query.sql).toContain("public_snapshot->>'schemaVersion' = '2'");
+      expect(query.sql).toContain('published_at IS NOT NULL');
+      expect(query.values).toContain('creator-1');
+    }
+    expect(prisma.$queryRaw.mock.calls[1][0].values).toContain(6);
     expect(prisma.creatorLearningPath.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: {
-        publishedAt: { not: null },
-        archivedAt: null,
-        moderationStatus: 'VISIBLE',
-        creatorId: 'creator-1',
-        publicSnapshot: { path: ['schemaVersion'], equals: 2 },
-      },
-      take: 6,
+      where: { id: { in: ['path-1'] } },
     }));
   });
 });

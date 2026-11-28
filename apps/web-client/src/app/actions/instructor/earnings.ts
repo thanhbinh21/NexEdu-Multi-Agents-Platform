@@ -9,6 +9,39 @@ import type {
   InstructorPayoutCapabilityDto,
 } from './types';
 
+export type CreatorSaleDto = {
+  id: string;
+  productType: 'COURSE' | 'CREATOR_PATH';
+  productTitle: string;
+  amount: number;
+  currency: string;
+  status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
+  createdAt: string;
+  paidAt: string | null;
+};
+
+export type CreatorSalesPageDto = {
+  items: CreatorSaleDto[];
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+};
+
+export async function getCreatorSalesAction(filters: {
+  page?: number;
+  limit?: number;
+  status?: CreatorSaleDto['status'];
+  q?: string;
+  productType?: 'COURSE' | 'CREATOR_PATH';
+} = {}) {
+  const params = new URLSearchParams({ page: String(filters.page ?? 1), limit: String(filters.limit ?? 20) });
+  if (filters.status) params.set('status', filters.status);
+  if (filters.q?.trim()) params.set('q', filters.q.trim());
+  if (filters.productType) params.set('productType', filters.productType);
+  return callApi<CreatorSalesPageDto>(`/payment/api/instructor/orders?${params}`, { method: 'GET' }, true);
+}
+
 export async function getInstructorPayoutCapabilityAction() {
   return callApi<InstructorPayoutCapabilityDto>(
     `/payment/api/instructor/payout-capability`,

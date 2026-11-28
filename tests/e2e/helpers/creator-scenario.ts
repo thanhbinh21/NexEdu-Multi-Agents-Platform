@@ -1,6 +1,17 @@
 import { expect, request, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';
+import { createDevelopmentSession, resolveDevelopmentIdentities } from '../../../scripts/lib/development-identities.cjs';
+
+export function creatorAdminIdentity() {
+  const identities = resolveDevelopmentIdentities();
+  const fallback = identities.find(({ id }) => id === 'nexedu-knowledge-reviewer')
+    ?? identities.find(({ id }) => id === 'nexedu-canonical-admin');
+  if (!fallback) throw new Error('No reusable development Admin identity is configured.');
+  return {
+    email: process.env.E2E_CREATOR_ADMIN_EMAIL?.trim() || fallback.email,
+    password: fallback.password,
+  };
+}
 
 /** Normal development owners; only scenario-owned resources are archived/disabled. */
 export async function creatorScenario() {
@@ -31,9 +42,8 @@ export async function creatorScenario() {
     expect(result.body.trace_id).toBeTruthy();
     return result.body.data;
   }
-  const adminLogin = await ok(undefined, '/auth/login', 'POST', {
-    email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_PASSWORD,
-  });
+  const adminIdentity = creatorAdminIdentity();
+  const adminLogin = await ok(undefined, '/auth/login', 'POST', adminIdentity);
   const admin = adminLogin.accessToken as string;
   sessions.push(admin);
 

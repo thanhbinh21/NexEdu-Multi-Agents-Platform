@@ -26,6 +26,7 @@ import { SoftSelect } from '@/components/ui/soft-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { scheduleTask } from '@/lib/schedule-task';
+import { useAppSelector } from '@/lib/redux/hooks';
 
 const PAGE_SIZE = 20;
 
@@ -123,6 +124,7 @@ function pathStatusLabel(status: CreatorLearnerPathContentDto['status']) {
 }
 
 export function CreatorLearnersPanel() {
+  const accountId = useAppSelector((state) => state.auth.user?.id ?? '');
   const [paths, setPaths] = useState<PathOption[]>([]);
   const [pathsLoading, setPathsLoading] = useState(true);
   const [pathsError, setPathsError] = useState('');
@@ -136,15 +138,33 @@ export function CreatorLearnersPanel() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const requestGeneration = useRef(0);
+  const pathRequestGeneration = useRef(0);
+  const accountRef = useRef(accountId);
 
   const pathIds = useMemo(() => paths.map((path) => path.id), [paths]);
-  const scope = useMemo(() => JSON.stringify([pathId, pathIds, search, status, page]), [pathId, pathIds, search, status, page]);
+  const scope = useMemo(() => JSON.stringify([accountId, pathId, pathIds, search, status, page]), [accountId, pathId, pathIds, search, status, page]);
+
+  useEffect(() => {
+    if (accountRef.current === accountId) return;
+    accountRef.current = accountId;
+    requestGeneration.current += 1;
+    pathRequestGeneration.current += 1;
+    setPaths([]);
+    setPathId('');
+    setPageData(null);
+    setLoadedScope('');
+    setLoadError('');
+    setLoading(true);
+    setPathsLoading(true);
+  }, [accountId]);
 
   const loadPaths = useCallback(async () => {
+    const generation = ++pathRequestGeneration.current;
     setPathsLoading(true);
     setPathsError('');
     try {
       const result = await listCreatorLearningPathsAction();
+      if (generation !== pathRequestGeneration.current) return;
       if (!result.success || !result.data) {
         setPaths([]);
         setPathId('');
@@ -169,17 +189,18 @@ export function CreatorLearnersPanel() {
       setPaths(options);
       setPathId((current) => options.some((path) => path.id === current) ? current : '');
     } catch {
+      if (generation !== pathRequestGeneration.current) return;
       setPaths([]);
       setPathId('');
       setPathsError('Chưa kết nối được để tải lộ trình Creator. Hãy thử lại.');
     } finally {
-      setPathsLoading(false);
+      if (generation === pathRequestGeneration.current) setPathsLoading(false);
     }
-  }, []);
+  }, [accountId]);
 
   useEffect(() => {
     const cancel = scheduleTask(() => void loadPaths());
-    return cancel;
+    return () => { pathRequestGeneration.current += 1; cancel(); };
   }, [loadPaths]);
 
   useEffect(() => {
@@ -278,7 +299,7 @@ export function CreatorLearnersPanel() {
       active = false;
       cancel();
     };
-  }, [detailPathId, detailOpen, detailRefresh, detailTarget, pathIds]);
+  }, [accountId, detailPathId, detailOpen, detailRefresh, detailTarget, pathIds]);
 
   const openDetail = (learner: CreatorLearnerSummaryDto) => {
     setDetailTarget(learner);

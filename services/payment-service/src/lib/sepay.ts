@@ -198,10 +198,14 @@ export function parseSePayWebhookPayload(payload: unknown): SePayWebhookTransact
   if (direction !== 'in') throw new Error('SePay webhook is not an inbound transfer');
 
   const accountNumber = parsed.accountNumber || parsed.account_number || '';
-  // SePay leaves `code` null when its dashboard payment-code structure misses
-  // the transfer memo. Accept only one complete code emitted by this service.
+  // An older SePay prefix can truncate NEX codes; use the unambiguous signed memo.
   const memoCodes = [...new Set([...((parsed.content || '').matchAll(/\bNEX[A-F0-9]{30}\b/g))].map((match) => match[0]))];
-  const orderCode = parsed.code?.trim() || (memoCodes.length === 1 ? memoCodes[0] : '');
+  const providerCode = parsed.code?.trim() || '';
+  const matchingTruncatedPrefix = /^NEX[A-F0-9]{7}$/.test(providerCode) && memoCodes[0]?.startsWith(providerCode);
+  if (memoCodes.length > 1 || (memoCodes.length === 1 && providerCode && providerCode !== memoCodes[0] && !matchingTruncatedPrefix)) {
+    throw new Error('SePay webhook contains conflicting payment codes');
+  }
+  const orderCode = memoCodes[0] || providerCode;
   const amount = parsed.transferAmount ?? parsed.amount_in;
   if (!accountNumber || !orderCode || typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error('SePay webhook payload is incomplete');

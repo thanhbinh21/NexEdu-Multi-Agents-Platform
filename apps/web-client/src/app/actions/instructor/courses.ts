@@ -29,9 +29,13 @@ import type {
   TranscriptDto,
 } from './types';
 
-export async function getPublicCoursesAction(page = 1, limit = 20, query = '') {
+export async function getPublicCoursesAction(page = 1, limit = 20, query = '', creatorResourceKind?: 'COURSE' | 'CONTENT' | 'SKILL', creatorId?: string, price?: 'all' | 'free' | 'paid', sortBy?: 'newest' | 'title' | 'price_asc' | 'price_desc') {
   const params = new URLSearchParams({ page: String(page), limit: String(limit) });
   if (query.trim()) params.set('q', query.trim().slice(0, 160));
+  if (creatorResourceKind) params.set('creatorResourceKind', creatorResourceKind);
+  if (creatorId) params.set('instructorId', creatorId);
+  if (price && price !== 'all') params.set('price', price);
+  if (sortBy) params.set('sortBy', sortBy);
   return callApi<{ courses: CourseDto[]; total: number; page: number; limit: number }>(
     `/course/api/courses?${params.toString()}`,
     { method: 'GET' },

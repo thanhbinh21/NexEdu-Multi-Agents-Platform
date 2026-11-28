@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight, BookOpen, Clock3 } from 'lucide-react';
-import type { CreatorLearningPathPublicDto } from '@lms/types';
+import type { CreatorLearningPathPublicCardDto, CreatorLearningPathPublicDto } from '@lms/types';
 import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -8,29 +8,34 @@ import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
 import { CreatorLearningPathCardThumbnail } from './creator-learning-path-card-thumbnail';
 
 export function CreatorLearningPathCards({ paths, headingLevel = 2 }: {
-  paths: CreatorLearningPathPublicDto[];
+  paths: Array<CreatorLearningPathPublicDto | CreatorLearningPathPublicCardDto>;
   headingLevel?: 2 | 3;
 }) {
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
 
   return paths.map((path) => {
-    const listedPrice = getCreatorPathListedPrice(path);
-    const contentById = new Map<string, (typeof path.stages)[number]['entries'][number]>();
-    for (const stage of path.stages) {
-      for (const entry of stage.entries) {
-        if (entry.kind === 'CONTENT' && entry.contentId && !contentById.has(entry.contentId)) {
-          contentById.set(entry.contentId, entry);
+    const cardSummary = 'stageCount' in path;
+    const listedPrice = cardSummary ? path.listedPrice : getCreatorPathListedPrice(path);
+    const contentById = new Map<string, CreatorLearningPathPublicDto['stages'][number]['entries'][number]>();
+    if (!cardSummary) {
+      for (const stage of path.stages) {
+        for (const entry of stage.entries) {
+          if (entry.kind === 'CONTENT' && entry.contentId && !contentById.has(entry.contentId)) {
+            contentById.set(entry.contentId, entry);
+          }
         }
       }
     }
     const uniqueContents = [...contentById.values()];
-    const previewStages = path.stages.slice(0, 3);
+    const previewStages = cardSummary ? path.stageTitles : path.stages.slice(0, 3);
     const creatorInitial = path.creatorName?.trim().charAt(0).toLocaleUpperCase() || 'C';
     const contentLabel = path.schemaVersion === 2 ? 'Content' : 'nội dung';
-    const contentCount = path.schemaVersion === 2
+    const contentCount = cardSummary ? path.contentCount : path.schemaVersion === 2
       ? uniqueContents.length
       : path.stages.reduce((total, stage) => total + stage.entries.length, 0);
-    const freeContentCount = uniqueContents.filter((entry) => entry.availability === 'AVAILABLE' && entry.access === 'FREE').length;
+    const freeContentCount = cardSummary ? path.freeContentCount
+      : uniqueContents.filter((entry) => entry.availability === 'AVAILABLE' && entry.access === 'FREE').length;
+    const stageCount = cardSummary ? path.stageCount : path.stages.length;
 
     return (
       <Card key={path.id} className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-primary/15 bg-white/85 shadow-md shadow-slate-900/[0.04] transition-all duration-300 hover:-translate-y-1 hover:border-primary/35 hover:shadow-xl hover:shadow-primary/10">
@@ -41,27 +46,30 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2 }: {
             <span className="inline-flex rounded-full border border-white/80 bg-white/75 px-3 py-1 text-xs font-semibold text-primary shadow-sm">
               {path.schemaVersion === 2 ? 'Lộ trình Creator' : 'Lộ trình lịch sử'}
             </span>
-            <span className="rounded-full border border-white/70 bg-white/55 px-2.5 py-1 text-xs font-semibold text-foreground/70">{path.stages.length} chặng</span>
+            <div className="flex flex-wrap justify-end gap-1.5">
+              <span className="rounded-full border border-white/70 bg-white/55 px-2.5 py-1 text-xs font-semibold text-foreground/70">{stageCount} chặng</span>
+              <span className="rounded-full border border-white/70 bg-white/55 px-2.5 py-1 text-xs font-semibold text-foreground/70">{path.learningMode === 'SEQUENTIAL' ? 'Học theo thứ tự' : 'Tự chọn bài'}</span>
+            </div>
           </div>
 
           <ol aria-label="Xem trước các chặng" className="relative z-10 mt-5 grid min-h-[4.25rem] grid-cols-3 gap-2">
             {previewStages.map((stage, index) => (
-              <li key={stage.id} className="min-w-0">
+              <li key={typeof stage === 'string' ? `${index}-${stage}` : stage.id} className="min-w-0">
                 <div className="flex items-center">
                   <span className="grid size-8 shrink-0 place-items-center rounded-full border border-white bg-gradient-to-br from-white to-primary/10 text-xs font-bold text-primary shadow-sm ring-4 ring-white/55">
                     {index + 1}
                   </span>
                   {index < previewStages.length - 1 && <span className="h-0.5 flex-1 bg-gradient-to-r from-primary/45 to-sky-400/35" aria-hidden="true" />}
                 </div>
-                <p className="mt-2 line-clamp-2 min-h-8 text-[11px] font-semibold leading-4 text-foreground/80">{stage.title}</p>
+                <p className="mt-2 line-clamp-2 min-h-8 text-[11px] font-semibold leading-4 text-foreground/80">{typeof stage === 'string' ? stage : stage.title}</p>
               </li>
             ))}
             {previewStages.length === 0 && (
               <li className="col-span-3 self-center text-sm text-muted-foreground">Các chặng đang được cập nhật.</li>
             )}
           </ol>
-          {path.stages.length > previewStages.length && (
-            <p className="mt-2 text-right text-xs text-muted-foreground">+{path.stages.length - previewStages.length} chặng tiếp theo</p>
+          {stageCount > previewStages.length && (
+            <p className="mt-2 text-right text-xs text-muted-foreground">+{stageCount - previewStages.length} chặng tiếp theo</p>
           )}
         </div>
 
@@ -87,7 +95,7 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2 }: {
               <InstructorAvatar src={path.creatorAvatar} alt="" fallback={creatorInitial} />
             </span>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">{path.creatorName || 'Creator NexEdu'}</p>
+              {path.creatorProfileSlug ? <Link href={`/creators/${encodeURIComponent(path.creatorProfileSlug)}`} className="truncate text-sm font-semibold text-primary hover:underline">{path.creatorName || 'Creator NexEdu'}</Link> : <p className="truncate text-sm font-semibold">{path.creatorName || 'Creator NexEdu'}</p>}
               <p className="text-xs text-muted-foreground">Người biên soạn lộ trình</p>
             </div>
           </div>

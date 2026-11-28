@@ -18,7 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { getRoadmapCatalog } from '@/app/actions/roadmap';
-import { listPublicCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
+import { listPublicCreatorLearningPathCardsAction } from '@/app/actions/creator-learning-path';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeFinalSecondaryCta, HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
@@ -29,13 +29,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
-import type { CreatorLearningPathPublicDto } from '@lms/types';
-import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
+import type { CreatorLearningPathPublicCardDto } from '@lms/types';
 
-function HomeCreatorPathCard({ path }: { path: CreatorLearningPathPublicDto }) {
-  const price = getCreatorPathListedPrice(path);
+function HomeCreatorPathCard({ path }: { path: CreatorLearningPathPublicCardDto }) {
+  const price = path.listedPrice;
   const isFree = price === 0;
-  const contentCount = path.stages.reduce((sum, stage) => sum + stage.entries.length, 0);
+  const contentCount = path.contentCount;
 
   return (
     <Card className="glass-panel flex h-full flex-col rounded-3xl border-white/80 shadow-md shadow-blue-950/5 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl hover:shadow-blue-900/10">
@@ -146,8 +145,8 @@ async function FeaturedRoadmapsSection() {
 }
 
 async function CreatorSection() {
-  const result = await listPublicCreatorLearningPathsAction({ limit: 8 }).catch(() => null);
-  const allPaths = result?.success ? (result.data ?? []).filter((p) => p.schemaVersion === 2) : null;
+  const result = await listPublicCreatorLearningPathCardsAction({ limit: 8 }).catch(() => null);
+  const allPaths = result?.success ? (result.data?.items ?? []).filter((p) => p.schemaVersion === 2) : null;
   const paths = allPaths
     ? allPaths.filter((p) => !p.slug.includes('uat') && !p.title.toLowerCase().includes('uat'))
     : null;
