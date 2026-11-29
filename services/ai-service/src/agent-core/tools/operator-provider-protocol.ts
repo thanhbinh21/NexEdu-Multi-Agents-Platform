@@ -8,6 +8,7 @@ const strings = (value: unknown, count: number, length: number) => Array.isArray
   ? value.filter((row): row is string => typeof row === 'string').slice(0, count).map(row => row.slice(0, length)) : undefined;
 const isSafeCatalogId = (value: unknown): value is string => typeof value === 'string'
   && /^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u.test(value);
+const MAX_OPERATOR_CHECKPOINT_BYTES = 24 * 1024;
 
 export type OperatorProviderErrorCode =
   | 'PROVIDER_DISABLED' | 'POLICY_MISMATCH' | 'MODEL_NOT_QUALIFIED' | 'INPUT_TOO_LARGE'
@@ -89,7 +90,9 @@ function modelToolArgs(name: unknown, value: unknown) {
   if (name === 'read_skill') return { roadmapId: short(value.roadmapId, 120), page: Number.isSafeInteger(value.page) ? value.page : undefined,
     limit: Number.isSafeInteger(value.limit) ? value.limit : undefined };
   if (name === 'read_item') return { itemId: short(value.itemId, 120) };
-  if (name === 'preview_skills') return { roadmapIds: strings(value.roadmapIds, 3, 120), title: short(value.title, 200) };
+  if (name === 'preview_skills') return { roadmapIds: strings(value.roadmapIds, 3, 120), title: short(value.title, 200),
+    ...(Array.isArray(value.excludedCanonicalItemIds) ? { excludedCanonicalItemIds: value.excludedCanonicalItemIds
+      .filter(isSafeCatalogId).slice(0, 100) } : {}) };
   if (name === 'read_owned_roadmap') return { planId: short(value.planId, 120),
     expectedRevision: Number.isSafeInteger(value.expectedRevision) ? value.expectedRevision : undefined };
   return undefined;
@@ -97,7 +100,13 @@ function modelToolArgs(name: unknown, value: unknown) {
 
 export function compactOperatorCheckpoint(value: unknown): unknown {
   const checkpoint = isRecord(value) ? value : {};
-  const observations = Array.isArray(checkpoint.observations) ? checkpoint.observations.filter(isRecord).slice(-2).map(row => {
+  const allObservations = Array.isArray(checkpoint.observations) ? checkpoint.observations.filter(isRecord) : [];
+  const recent = new Set(allObservations.slice(-6));
+  for (const name of ['search_skills', 'read_skill', 'preview_skills']) {
+    const latest = [...allObservations].reverse().find(row => row.name === name);
+    if (latest) recent.add(latest);
+  }
+  const observations = [...recent].sort((left, right) => allObservations.indexOf(left) - allObservations.indexOf(right)).map(row => {
     const obs = isRecord(row.observation) ? row.observation : {};
     const data = isRecord(obs.data) ? obs.data : {};
     const typedReason = short(obs.reason, 160);
@@ -108,41 +117,59 @@ export function compactOperatorCheckpoint(value: unknown): unknown {
       candidateId: short(obs.candidateId, 200), nextPage: Number.isSafeInteger(obs.nextPage) ? obs.nextPage : undefined,
       truncated: obs.truncated === true, sourceRefs: strings(obs.sourceRefs, 20, 200),
       data: row.name === 'preview_skills' ? { title: short(data.title, 200), skillRoadmapIds: strings(data.skillRoadmapIds, 3, 120),
-        itemCount: data.itemCount, gapCount: data.gapCount } : { ...(modelNode(data) as object),
+        itemCount: data.itemCount, gapCount: data.gapCount,
+        ...(isRecord(data.itemPruning) ? { itemPruning: { removedItems: Array.isArray(data.itemPruning.removedItems)
+          ? data.itemPruning.removedItems.filter(isRecord).slice(0, 100).map(item => ({ itemId: short(item.itemId, 120),
+            title: short(item.title, 120), reason: short(item.reason, 40) })) : [] } } : {}) } : { ...(modelNode(data) as object),
         results: Array.isArray(data.results) ? data.results.slice(0, 8).map(modelNode) : undefined,
         items: Array.isArray(data.items) ? data.items.slice(0, 8).map(modelNode) : undefined } } };
-  }) : [];
+  });
   const conversation = Array.isArray(checkpoint.conversation) ? checkpoint.conversation.filter(isRecord).slice(-3)
     .filter(row => typeof row.question === 'string' && typeof row.answer === 'string')
-    .map(row => ({ question: (row.question as string).slice(0, 500), answer: (row.answer as string).slice(0, 4000) })) : [];
+    .map(row => ({ question: (row.question as string).slice(0, 500), answer: (row.answer as string).slice(0, 1500) })) : [];
   const messages = Array.isArray(checkpoint.messages) ? checkpoint.messages.filter(isRecord).slice(-16)
     .filter(row => (row.role === 'user' || row.role === 'assistant') && typeof row.text === 'string')
-    .map(row => ({ role: row.role, text: (row.text as string).slice(0, row.role === 'user' ? 4000 : 1000) })) : [];
+    .map(row => ({ role: row.role, text: (row.text as string).slice(0, row.role === 'user' ? 2000 : 1000) })) : [];
   const requirements = isRecord(checkpoint.requirements) && typeof checkpoint.requirements.originalGoal === 'string'
     && Array.isArray(checkpoint.requirements.userInputs) ? {
-      originalGoal: checkpoint.requirements.originalGoal,
-      userInputs: checkpoint.requirements.userInputs.filter(isRecord)
+      originalGoal: checkpoint.requirements.originalGoal.slice(0, 2000),
+      userInputs: checkpoint.requirements.userInputs.filter(isRecord).slice(0, 32)
         .filter(row => typeof row.id === 'string' && typeof row.text === 'string')
-        .map(row => ({ id: row.id, text: row.text })),
+        .map(row => ({ id: (row.id as string).slice(0, 120), text: (row.text as string).slice(0, 1000) })),
       ...(typeof checkpoint.requirements.latestUserInputId === 'string'
         ? { latestUserInputId: checkpoint.requirements.latestUserInputId } : {}),
     } : undefined;
   const proposal = isRecord(checkpoint.currentProposal) ? { title: short(checkpoint.currentProposal.title, 200),
     skillRoadmapIds: strings(checkpoint.currentProposal.skillRoadmapIds, 3, 120),
+    ...(Array.isArray(checkpoint.currentProposal.excludedCanonicalItemIds)
+      ? { excludedCanonicalItemIds: checkpoint.currentProposal.excludedCanonicalItemIds.filter(isSafeCatalogId).slice(0, 100) } : {}),
     ...(Number.isSafeInteger(checkpoint.currentProposal.proposalRevision)
       ? { proposalRevision: checkpoint.currentProposal.proposalRevision } : {}) } : undefined;
-  const skills = Array.isArray(checkpoint.skills) ? checkpoint.skills.filter(isRecord).slice(0, 8).flatMap(skill => {
+  const skills = Array.isArray(checkpoint.skills) ? checkpoint.skills.filter(isRecord).slice(0, 3).flatMap(skill => {
     const title = typeof skill.title === 'string' ? skill.title.trim() : '';
     if (!isSafeCatalogId(skill.roadmapId) || !title || typeof skill.scopeRead !== 'boolean') return [];
-    const facts = isRecord(skill.facts) ? modelNode(skill.facts) : undefined;
+    const facts = isRecord(skill.facts) ? { ...(modelNode(skill.facts) as object),
+      ...(skill.scopeRead && Array.isArray(skill.facts.items) ? { items: skill.facts.items.slice(0, 8).flatMap(item =>
+        isRecord(item) && isSafeCatalogId(item.id) && short(item.title, 120) ? [{ id: item.id, title: short(item.title, 120) }] : []) } : {}),
+    } : undefined;
     const fingerprint = typeof skill.fingerprint === 'string' && /^[a-f0-9]{64}$/u.test(skill.fingerprint) ? skill.fingerprint : undefined;
     return [{ roadmapId: skill.roadmapId, title: title.slice(0, 120), scopeRead: skill.scopeRead,
       ...(facts ? { facts } : {}), ...(fingerprint ? { fingerprint } : {}), sourceRefs: strings(skill.sourceRefs, 4, 200) }];
   }) : [];
   const selectedSkillRoadmapIds = strings(checkpoint.selectedSkillRoadmapIds, 3, 120);
-  return { observations, ...(conversation.length ? { conversation } : {}), ...(messages.length ? { messages } : {}),
+  const result: Record<string, unknown> = { observations, ...(conversation.length ? { conversation } : {}), ...(messages.length ? { messages } : {}),
     ...(selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds } : {}),
     ...(requirements ? { requirements } : {}), ...(proposal ? { currentProposal: proposal } : {}), ...(skills.length ? { skills } : {}) };
+  while (Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_OPERATOR_CHECKPOINT_BYTES && Array.isArray(result.messages) && result.messages.length > 1) {
+    result.messages = result.messages.slice(1);
+  }
+  while (Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_OPERATOR_CHECKPOINT_BYTES && Array.isArray(result.observations) && result.observations.length > 1) {
+    result.observations = result.observations.slice(1);
+  }
+  if (Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_OPERATOR_CHECKPOINT_BYTES && Array.isArray(result.conversation)) {
+    result.conversation = result.conversation.slice(-1);
+  }
+  return result;
 }
 
 export function normalizeOptionalFields(value: unknown): unknown {
@@ -150,7 +177,11 @@ export function normalizeOptionalFields(value: unknown): unknown {
   const decision = value as Record<string, unknown>;
   if (decision.kind === 'tool' && typeof decision.args === 'object' && decision.args !== null && !Array.isArray(decision.args)) {
     const args = { ...(decision.args as Record<string, unknown>) };
-    for (const key of ['page', 'limit', 'title']) if (args[key] === null) delete args[key];
+    for (const key of ['page', 'limit', 'title']) {
+      if (args[key] === null || (key === 'title' && typeof args[key] === 'string' && args[key].trim() === '')) {
+        delete args[key];
+      }
+    }
     if (decision.name === 'present_candidate' && Array.isArray(args.reasonClaims)) {
       args.reasonClaims = args.reasonClaims.map((claim) => {
         if (!isRecord(claim) || claim.locators !== null) return claim;

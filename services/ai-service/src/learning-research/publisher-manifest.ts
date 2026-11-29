@@ -13,6 +13,9 @@ export type ApprovedPublisher = {
   rightsRef: string;
   allowProviderExport: boolean;
   defaultFreshnessTtlMs: number;
+  discoveryKind?: 'LLMS_TXT' | 'SITEMAP_XML' | 'SEARCH_INDEX_JSON';
+  attribution?: string;
+  licenseUrl?: string;
 };
 
 export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
@@ -96,6 +99,58 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     allowProviderExport: true,
     defaultFreshnessTtlMs: 24 * 60 * 60 * 1000,
   },
+  {
+    publisherKey: 'sqlite-docs', label: 'SQLite Documentation', host: 'sqlite.org',
+    allowedPathPrefixes: ['/'], allowedQueryKeys: [], indexUrls: ['https://sqlite.org/docs.html'],
+    rightsRef: 'SQLITE_PUBLIC_DOMAIN', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'SQLite authors — Public Domain', licenseUrl: 'https://sqlite.org/copyright.html',
+  },
+  {
+    publisherKey: 'fastapi-docs', label: 'FastAPI Documentation', host: 'fastapi.tiangolo.com',
+    allowedPathPrefixes: ['/tutorial/', '/advanced/', '/reference/', '/sitemap.xml'], allowedQueryKeys: [],
+    indexUrls: ['https://fastapi.tiangolo.com/sitemap.xml'], discoveryKind: 'SITEMAP_XML',
+    rightsRef: 'FASTAPI_MIT', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Sebastián Ramírez — MIT; summaries by NexEdu', licenseUrl: 'https://github.com/fastapi/fastapi/blob/master/LICENSE',
+  },
+  {
+    publisherKey: 'python-docs', label: 'Python Documentation', host: 'docs.python.org',
+    allowedPathPrefixes: ['/3/'], allowedQueryKeys: [], indexUrls: ['https://docs.python.org/3/library/index.html', 'https://docs.python.org/3/tutorial/index.html'],
+    rightsRef: 'PYTHON_PSF_V2', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Copyright © 2001 Python Software Foundation; All Rights Reserved — PSF v2; summaries by NexEdu', licenseUrl: 'https://docs.python.org/3/license.html',
+  },
+  {
+    publisherKey: 'kubernetes-docs', label: 'Kubernetes Documentation', host: 'kubernetes.io',
+    allowedPathPrefixes: ['/docs/'], allowedQueryKeys: [], indexUrls: ['https://kubernetes.io/docs/home/'],
+    rightsRef: 'KUBERNETES_CC_BY_4_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'The Kubernetes Authors — CC BY 4.0; summaries by NexEdu', licenseUrl: 'https://github.com/kubernetes/website/blob/main/LICENSE',
+  },
+  {
+    publisherKey: 'docker-docs', label: 'Docker Documentation', host: 'docs.docker.com',
+    allowedPathPrefixes: ['/engine/', '/compose/', '/build/', '/get-started/', '/llms.txt'], allowedQueryKeys: [],
+    indexUrls: ['https://docs.docker.com/llms.txt'], discoveryKind: 'LLMS_TXT',
+    rightsRef: 'DOCKER_DOCS_APACHE_2_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Docker documentation contributors — Apache 2.0; summaries by NexEdu', licenseUrl: 'https://github.com/docker/docs/blob/main/LICENSE',
+  },
+  {
+    publisherKey: 'mdn-docs', label: 'MDN Web Docs', host: 'developer.mozilla.org',
+    allowedPathPrefixes: ['/en-US/docs/'], allowedQueryKeys: [], indexUrls: ['https://developer.mozilla.org/en-US/docs/Web'],
+    rightsRef: 'MDN_CC_BY_SA_2_5', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'MDN contributors — CC BY-SA 2.5 or later; summaries by NexEdu under CC BY-SA 2.5',
+    licenseUrl: 'https://developer.mozilla.org/en-US/docs/MDN/Writing_guidelines/Attrib_copyright_license',
+  },
+  {
+    publisherKey: 'nextjs-docs', label: 'Next.js Documentation', host: 'nextjs.org',
+    allowedPathPrefixes: ['/docs'], allowedQueryKeys: [], indexUrls: ['https://nextjs.org/docs'], discoveryKind: 'LLMS_TXT',
+    rightsRef: 'NEXTJS_MIT', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Copyright © Vercel, Inc. — MIT; summaries by NexEdu', licenseUrl: 'https://github.com/vercel/next.js/blob/canary/license.md',
+  },
+  {
+    publisherKey: 'nestjs-docs', label: 'NestJS Documentation (official Markdown)', host: 'raw.githubusercontent.com',
+    allowedPathPrefixes: ['/nestjs/docs.nestjs.com/master/content/', '/nestjs/docs.nestjs.com/master/README.md'], allowedQueryKeys: [],
+    indexUrls: ['https://raw.githubusercontent.com/nestjs/docs.nestjs.com/master/README.md'], discoveryKind: 'LLMS_TXT',
+    rightsRef: 'NESTJS_DOCS_MIT', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Copyright © Kamil Myśliwiec — MIT; summaries by NexEdu', licenseUrl: 'https://github.com/nestjs/docs.nestjs.com/blob/master/LICENSE',
+  },
 ] as const;
 
 const SIGNED_QUERY_KEYS = new Set([
@@ -130,11 +185,16 @@ export function matchApprovedPublisherUrl(rawUrl: string): MatchedPublisherUrl |
   } catch {
     return null;
   }
+  if (['tools.ietf.org', 'datatracker.ietf.org'].includes(url.hostname) && !url.search && !url.hash) {
+    const rfc = /^\/(?:html\/|doc\/html\/)?rfc(\d{1,5})(?:\.html)?\/?$/u.exec(url.pathname);
+    if (rfc) url = new URL(`https://www.rfc-editor.org/rfc/rfc${rfc[1]}.html`);
+  }
   const host = url.hostname.toLowerCase();
   const publisher = APPROVED_PUBLISHERS.find((entry) => entry.host === host);
   if (!publisher) return null;
 
-  const pathMatch = publisher.allowedPathPrefixes.some((prefix) => url.pathname.startsWith(prefix));
+  const pathMatch = publisher.allowedPathPrefixes.some((prefix) => url.pathname === prefix
+    || url.pathname.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`));
   if (!pathMatch) return null;
 
   for (const key of url.searchParams.keys()) {
@@ -157,7 +217,7 @@ export function matchApprovedPublisherUrl(rawUrl: string): MatchedPublisherUrl |
 export type ResearchEvidenceProviderExportFields = Pick<
   ResearchEvidenceV1,
   'sourceKind' | 'publisherKey' | 'normalizedUrl' | 'entityId' | 'rightsRef' | 'rightsExpiry'
->;
+> & Partial<Pick<ResearchEvidenceV1, 'githubRights' | 'contentHash' | 'attribution' | 'licenseUrl'>>;
 
 /**
  * Rechecks the current manifest and evidence rights before research evidence is sent to a provider.
@@ -174,6 +234,18 @@ export function isResearchEvidenceProviderExportable(
 
   if (evidence.sourceKind === 'EXTERNAL') {
     if (!evidence.normalizedUrl) return false;
+    if (evidence.publisherKey === 'github-oss') {
+      const proof = evidence.githubRights;
+      return Boolean(proof && /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/u.test(proof.repository)
+        && /^[a-f0-9]{40}$/u.test(proof.commit) && /^[a-f0-9]{64}$/u.test(proof.licenseContentHash)
+        && ['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'CC0-1.0'].includes(proof.license)
+        && /^(?:LICENSE|COPYING)(?:[.-](?:md|txt))?$/iu.test(proof.licensePath)
+        && proof.readmeContentHash === evidence.contentHash
+        && evidence.rightsRef === `GITHUB_OSS_${proof.license.replace(/[^a-zA-Z0-9]/gu, '_')}`
+        && evidence.normalizedUrl === `https://raw.githubusercontent.com/${proof.repository}/${proof.commit}/README.md`
+        && evidence.licenseUrl === `https://github.com/${proof.repository}/blob/${proof.commit}/${proof.licensePath}`
+        && evidence.attribution?.includes(proof.repository));
+    }
     const matched = matchApprovedPublisherUrl(evidence.normalizedUrl);
     return Boolean(
       matched?.allowProviderExport &&
@@ -272,7 +344,7 @@ export function getCandidatePublisherInventory() {
       approved: true as const,
       allowProviderExport: p.allowProviderExport,
     })),
-    ...STAGED_P1_PUBLISHERS.map((s) => ({
+    ...STAGED_P1_PUBLISHERS.filter((entry) => !APPROVED_PUBLISHERS.some((approved) => approved.publisherKey === entry.publisherKey)).map((s) => ({
       publisherKey: s.publisherKey,
       label: s.label,
       host: s.host,

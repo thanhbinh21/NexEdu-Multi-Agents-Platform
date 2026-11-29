@@ -1,5 +1,5 @@
 import KafkaJS from 'kafkajs';
-import type { Producer, Consumer, EachMessagePayload } from 'kafkajs';
+import type { Admin, Producer, Consumer, EachMessagePayload, ITopicConfig } from 'kafkajs';
 import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
 import { context, metrics, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context } from '@opentelemetry/api';
@@ -128,6 +128,12 @@ export const AI_BACKGROUND_TOPICS = {
 const AI_BACKGROUND_TOPIC_NAMES = Object.values(AI_BACKGROUND_TOPICS);
 const AI_BACKGROUND_RETENTION_MS = '604800000';
 
+async function createMissingTopics(admin: Admin, topics: ITopicConfig[]): Promise<void> {
+  const existing = new Set(await admin.listTopics());
+  const missing = topics.filter(({ topic }) => !existing.has(topic));
+  if (missing.length > 0) await admin.createTopics({ topics: missing, waitForLeaders: true });
+}
+
 /**
  * Provision the platform topics before a consumer subscribes to them.
  *
@@ -144,14 +150,11 @@ export async function ensureKafkaTopics(): Promise<void> {
     const admin = kafka.admin();
     await admin.connect();
     try {
-      await admin.createTopics({
-        topics: Object.values(TOPICS).map((topic) => ({
-          topic,
-          numPartitions: 1,
-          replicationFactor: 1,
-        })),
-        waitForLeaders: true,
-      });
+      await createMissingTopics(admin, Object.values(TOPICS).map((topic) => ({
+        topic,
+        numPartitions: 1,
+        replicationFactor: 1,
+      })));
     } finally {
       await admin.disconnect().catch(() => undefined);
     }
@@ -170,11 +173,8 @@ export async function ensureAiBackgroundTopics(): Promise<void> {
     const admin = kafka.admin();
     await admin.connect();
     try {
-      await admin.createTopics({
-        topics: AI_BACKGROUND_TOPIC_NAMES.map((topic) => ({ topic, numPartitions: 3, replicationFactor: 1,
-          configEntries: [{ name: 'retention.ms', value: AI_BACKGROUND_RETENTION_MS }] })),
-        waitForLeaders: true,
-      });
+      await createMissingTopics(admin, AI_BACKGROUND_TOPIC_NAMES.map((topic) => ({ topic, numPartitions: 3, replicationFactor: 1,
+        configEntries: [{ name: 'retention.ms', value: AI_BACKGROUND_RETENTION_MS }] })));
       const metadata = await admin.fetchTopicMetadata({ topics: AI_BACKGROUND_TOPIC_NAMES });
       for (const topic of AI_BACKGROUND_TOPIC_NAMES) {
         const actual = metadata.topics.find((candidate) => candidate.name === topic);

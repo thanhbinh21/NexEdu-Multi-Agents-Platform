@@ -11,7 +11,6 @@ import {
   consumeTopicRoutes,
   calculateConsumerOffsetLag,
   ensureKafkaTopics,
-  ensureAiBackgroundTopics,
   kafka,
   publishEvent,
   type KafkaEventEnvelope,
@@ -454,9 +453,11 @@ describe('Creator Path order event contract', () => {
 });
 
 describe('Kafka topic provisioning', () => {
-  it('creates every declared platform topic before consumer subscription', async () => {
+  it('creates only missing platform topics before consumer subscription', async () => {
+    const [missing, ...existing] = Object.values(TOPICS);
     const admin = {
       connect: vi.fn().mockResolvedValue(undefined),
+      listTopics: vi.fn().mockResolvedValue(existing),
       createTopics: vi.fn().mockResolvedValue(true),
       disconnect: vi.fn().mockResolvedValue(undefined),
     };
@@ -465,11 +466,11 @@ describe('Kafka topic provisioning', () => {
     await ensureKafkaTopics();
 
     expect(admin.createTopics).toHaveBeenCalledWith({
-      topics: Object.values(TOPICS).map((topic) => ({
-        topic,
+      topics: [{
+        topic: missing,
         numPartitions: 1,
         replicationFactor: 1,
-      })),
+      }],
       waitForLeaders: true,
     });
     expect(admin.disconnect).toHaveBeenCalledOnce();
@@ -478,11 +479,14 @@ describe('Kafka topic provisioning', () => {
 });
 
 describe('AI background Kafka topic provisioning', () => {
-  it('creates the v2 topics with the required partitions and seven-day retention', async () => {
+  it.each([false, true])('verifies v2 topics with or without existing topics (%s)', async (alreadyProvisioned) => {
+    vi.resetModules();
+    const { ensureAiBackgroundTopics, kafka } = await import('../src/index');
     const names = ['ai.background.jobs.v2', 'ai.background.jobs.v2.retry-30s', 'ai.background.jobs.v2.retry-30s-2',
       'ai.background.jobs.v2.dlq', 'ai.background.jobs.v2.quarantine'];
     const admin = {
       connect: vi.fn().mockResolvedValue(undefined),
+      listTopics: vi.fn().mockResolvedValue(alreadyProvisioned ? names : []),
       createTopics: vi.fn().mockResolvedValue(true),
       fetchTopicMetadata: vi.fn().mockResolvedValue({ topics: names.map((name) => ({ name, partitions: [0, 1, 2].map((partitionId) => ({
         partitionId, replicas: [1], isr: [1], leader: 1,
@@ -495,21 +499,15 @@ describe('AI background Kafka topic provisioning', () => {
 
     await ensureAiBackgroundTopics();
 
-    expect(admin.createTopics).toHaveBeenCalledWith({
-      topics: [
-        { topic: 'ai.background.jobs.v2', numPartitions: 3, replicationFactor: 1,
-          configEntries: [{ name: 'retention.ms', value: '604800000' }] },
-        { topic: 'ai.background.jobs.v2.retry-30s', numPartitions: 3, replicationFactor: 1,
-          configEntries: [{ name: 'retention.ms', value: '604800000' }] },
-        { topic: 'ai.background.jobs.v2.retry-30s-2', numPartitions: 3, replicationFactor: 1,
-          configEntries: [{ name: 'retention.ms', value: '604800000' }] },
-        { topic: 'ai.background.jobs.v2.dlq', numPartitions: 3, replicationFactor: 1,
-          configEntries: [{ name: 'retention.ms', value: '604800000' }] },
-        { topic: 'ai.background.jobs.v2.quarantine', numPartitions: 3, replicationFactor: 1,
-          configEntries: [{ name: 'retention.ms', value: '604800000' }] },
-      ],
-      waitForLeaders: true,
-    });
+    if (alreadyProvisioned) {
+      expect(admin.createTopics).not.toHaveBeenCalled();
+    } else {
+      expect(admin.createTopics).toHaveBeenCalledWith({
+        topics: names.map((topic) => ({ topic, numPartitions: 3, replicationFactor: 1,
+          configEntries: [{ name: 'retention.ms', value: '604800000' }] })),
+        waitForLeaders: true,
+      });
+    }
     expect(admin.fetchTopicMetadata).toHaveBeenCalledWith({ topics: names });
     expect(admin.describeConfigs).toHaveBeenCalledWith({ resources: names.map((name) => ({
       type: 2, name, configNames: ['retention.ms'],

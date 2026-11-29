@@ -440,9 +440,9 @@ export class OperatorController {
   async recover(@Param('taskId') taskId: string, @Req() req: OperatorRequest, @Body() body: Record<string, unknown>) {
     const actor = actorFrom(req);
     try {
-      const result = await this.tasks.recover(actor, taskId, body, (opId) =>
-        this.boundary.reconcile(actor, taskId, opId),
-      );
+      const result = await this.tasks.recover(actor, taskId, body,
+        opId => this.boundary.reconcile(actor, taskId, opId),
+        commandId => this.boundary.owner.receipt(taskId, commandId, { traceId: actor.traceId }));
       const data = await this.project(actor, result.task);
       return {
         success: true,

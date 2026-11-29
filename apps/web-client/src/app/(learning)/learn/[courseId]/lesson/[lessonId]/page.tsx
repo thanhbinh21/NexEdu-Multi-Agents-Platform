@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
 import {
@@ -558,13 +557,6 @@ export default function LessonPage() {
     ...(data.enrolled && hasDedicatedCreatorQa ? [{ id: 'creator-path-qa', label: 'Hỏi đáp' }] : []),
     ...(contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? [{ id: 'creator-path-attachments', label: 'PDF đính kèm' }] : []),
   ];
-  const lessonReturnQuery = new URLSearchParams();
-  if (requestedCreatorResourceKey) lessonReturnQuery.set('creatorResourceKey', requestedCreatorResourceKey);
-  if (requestedCreatorVersionId) lessonReturnQuery.set('creatorVersionId', requestedCreatorVersionId);
-  const lessonReturnPath = `/learn/${encodeURIComponent(courseId)}/lesson/${encodeURIComponent(lesson.id)}${lessonReturnQuery.size ? `?${lessonReturnQuery}` : ''}`;
-  const companionContextHref = `/my-roadmaps/operator?${new URLSearchParams({
-    contextKind: 'LESSON', courseId, lessonId: lesson.id, returnTo: withNestedReturnIntent(lessonReturnPath, origin),
-  })}`;
 
   const lessonExperience = (
     <div className={isNewCreatorContent ? 'glass-page flex min-h-screen flex-col' : 'min-h-screen bg-slate-50/60 pb-24'}>
@@ -578,14 +570,7 @@ export default function LessonPage() {
             <p className="min-w-0 flex-1 truncate text-center text-xs font-bold text-foreground/85 sm:text-sm">
               {lesson.title}
             </p>
-            {data.enrolled ? (
-              <Button asChild variant="ghost" size="sm" className="shrink-0 gap-1.5 rounded-xl text-primary hover:bg-primary/10">
-                <Link prefetch={false} href={companionContextHref} aria-label="Hỏi AI về bài học">
-                  <Agent1Avatar className="size-5" />
-                  <span className="hidden sm:inline">Hỏi AI về bài học</span>
-                </Link>
-              </Button>
-            ) : <span className="w-16" />}
+            <span className="w-16" aria-hidden="true" />
           </div>
         </header>
       )}
@@ -639,14 +624,6 @@ export default function LessonPage() {
 
         {/* Title */}
         <h1 className="text-xl font-bold text-slate-800 leading-snug">{lesson.title}</h1>
-        {data.enrolled && !isNewCreatorContent ? (
-          <Button asChild variant="outline" className="w-fit rounded-xl">
-            <Link prefetch={false} href={companionContextHref}>
-              <Agent1Avatar className="size-5" />
-              Hỏi AI về bài học
-            </Link>
-          </Button>
-        ) : null}
 
         {/* Video */}
         {hasVideo && visibleMediaDelivery.status === 'ready' ? (

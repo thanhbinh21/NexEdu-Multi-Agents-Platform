@@ -83,6 +83,7 @@ export default function LoginForm() {
     defaultValues: { email: '', password: '', rememberMe: false },
   });
   const rememberMe = useWatch({ control: form.control, name: 'rememberMe' });
+  const formBusy = !isHydrated || isLoading;
 
   const onSubmit = async (data: LoginInput) => {
     setIsLoading(true);
@@ -150,7 +151,7 @@ export default function LoginForm() {
         {oauthMessage ? <StatusMessage type="error" message={oauthMessage} /> : null}
 
         <Form {...form}>
-          <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="space-y-3" aria-busy={!isHydrated || isLoading}>
+          <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="space-y-3" aria-busy={formBusy}>
             <FormField
               control={form.control}
               name="email"
@@ -165,7 +166,7 @@ export default function LoginForm() {
                       placeholder="nhapemail@domain.com"
                       className="h-10 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                       {...field}
-                      disabled={isLoading}
+                      disabled={formBusy}
                     />
                   </FormControl>
                   <FormMessage className="text-[10.5px] font-medium text-destructive" />
@@ -193,7 +194,7 @@ export default function LoginForm() {
                       placeholder="Nhập mật khẩu của bạn"
                       className="h-10 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                       {...field}
-                      disabled={isLoading}
+                      disabled={formBusy}
                     />
                   </FormControl>
                   <FormMessage className="text-[10.5px] font-medium text-destructive" />
@@ -210,7 +211,7 @@ export default function LoginForm() {
                     <input
                       id="rememberMe"
                       type="checkbox"
-                      disabled={isLoading || !isHydrated}
+                      disabled={formBusy}
                       checked={field.value}
                       onChange={(event) => field.onChange(event.target.checked)}
                       className="size-3.5 rounded-sm border-slate-300 text-blue-600 transition-all focus:ring-blue-500 disabled:opacity-50"
@@ -228,7 +229,7 @@ export default function LoginForm() {
             <Button
               type="submit"
               className="h-10 w-full rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-xs font-bold text-white shadow-md shadow-blue-500/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.99] flex items-center justify-center gap-1.5 mt-1"
-              disabled={isLoading || !isHydrated}
+              disabled={formBusy}
               aria-label={isLoading ? 'Đang tải' : undefined}
             >
               {isLoading ? (

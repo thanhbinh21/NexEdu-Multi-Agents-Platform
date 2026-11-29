@@ -39,6 +39,7 @@ const activeOperatorStatuses = ['RUNNING', 'APPLY_QUEUED', 'VERIFYING'];
 const providerPhases = ['COUNT_TOKENS', 'GENERATE'] as const;
 const physicalAttemptStates = new Set(['DISPATCHING', 'SETTLED', 'UNKNOWN']);
 const terminalAttemptStates = new Set(['NOT_SENT', 'SETTLED']);
+const MAX_DEEPSEEK_CASE_EVIDENCE_ITEMS = 48;
 const safeCount = (value: unknown): number | undefined => {
   if (typeof value === 'bigint') return value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : undefined;
   if (typeof value === 'string' && /^\d+$/u.test(value)) {
@@ -701,7 +702,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         ? await this.prisma.learningOperatorOperation.findUnique({ where: { id: previous.operationId } }) : undefined;
       const operation = manifest.ownerApply && task?.currentOperationId
         ? await this.prisma.learningOperatorOperation.findUnique({ where: { id: task.currentOperationId } }) : undefined;
-      const expectedProvider = manifest.qualificationProvider === 'OPENROUTER' ? 'openrouter' : 'gemini';
+      const expectedProvider = this.qualificationRequestProvider(manifest);
       const applying = Boolean(manifest.ownerApply && !this.qualificationApplyStarted && prepared && operation && previous && task
         && previous.status === 'WAITING_CONFIRMATION' && previous.taskId === task.id
         && task.status === 'APPLY_QUEUED' && task.currentOperationId === prepared.id
@@ -711,13 +712,15 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         && task.decisionCount === previous.decisions && task.backgroundRevision === previous.revision + 1
         && task.leaseToken > previous.leaseToken && attempts === task.decisionCount
         && checkpoint?.pendingOwnerPrepare === undefined && typeof checkpoint?.pendingAiRequestId !== 'string'
-        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)), expectedProvider));
+        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)),
+          expectedProvider, this.prisma, manifest.pinnedRoute));
       const continued = previous && task && previous.taskId === task.id && previous.status === 'WAITING_INPUT'
         && row.causationId === manifest.operatorDialogue?.replies[previous.replyIndex]?.requestId
         && task.decisionCount === previous.decisions && task.backgroundRevision === previous.revision + 1
         && task.leaseToken > previous.leaseToken && task.decisionCount < manifest.limits.maxOperatorCalls
         && task.toolCount < manifest.limits.maxOperatorTools && attempts === task.decisionCount
-        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)), expectedProvider);
+        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)),
+          expectedProvider, this.prisma, manifest.pinnedRoute);
       const changedGoalContinued = previous && task && previous.taskId === task.id && previous.status === 'WAITING_CONFIRMATION'
         && Boolean(previous.operationId && invalidatedOperation?.id === previous.operationId && invalidatedOperation.taskId === task.id
           && invalidatedOperation.status === 'REJECTED')
@@ -725,7 +728,8 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         && task.decisionCount === previous.decisions && task.backgroundRevision === previous.revision + 1
         && task.leaseToken > previous.leaseToken && task.decisionCount < manifest.limits.maxOperatorCalls
         && task.toolCount < manifest.limits.maxOperatorTools && attempts === task.decisionCount
-        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)), expectedProvider);
+        && await this.qualificationRequestsSettled(Array.from({ length: task.decisionCount }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)),
+          expectedProvider, this.prisma, manifest.pinnedRoute);
       if (!task || manifest.resources?.taskId && manifest.resources.taskId !== task.id
         || task.ownerId !== manifest.actorId || task.requestId !== manifest.requestIds.operator
         || task.kind !== 'GOAL_TO_SKILLS' || !applying && (task.currentOperationId !== null
@@ -942,9 +946,10 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       const uniqueRequestIds = [...new Set(requestIds)];
       if (uniqueRequestIds.length !== requestIds.length) identityValid = false;
       const wpR4 = Boolean(manifest.wpR4Study);
+      const deepseek = manifest.qualificationProvider === 'DEEPSEEK';
       const requests = uniqueRequestIds.length ? await this.prisma.aiProviderRequest.findMany({
         where: { callerService: 'ai-service', requestId: { in: uniqueRequestIds } },
-        select: { requestId: true, provider: true, status: true, ...(wpR4 ? { model: true, projectId: true, profileVersion: true } : {}),
+        select: { requestId: true, provider: true, status: true, ...(wpR4 || deepseek ? { model: true, projectId: true, profileVersion: true } : {}),
           attempts: { select: { attemptId: true, phase: true, dispatchState: true,
             settledAt: true, observedInputTokens: true, observedOutputTokens: true, observedUsdMicros: true,
             outcome: true, ...(wpR4 ? { reservedInputTokens: true, reservedOutputTokens: true } : {}) } } },
@@ -976,15 +981,77 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         if (!request) { unresolved = true; continue; }
         const requestAttempts = Array.isArray(request.attempts) ? request.attempts : [];
         if (request.status === 'SETTLED') {
-          if (!requestAttempts.length || requestAttempts.some((attempt: any) => attempt.dispatchState !== 'SETTLED' || !attempt.settledAt)
-            || request.provider !== 'openrouter' && !requestAttempts.some((attempt: any) => attempt.phase === 'COUNT_TOKENS')
-            || !requestAttempts.some((attempt: any) => attempt.phase === 'GENERATE')) unresolved = true;
+          const settled = deepseek ? this.isDeepSeekQualificationRequestSettled(request, manifest.pinnedRoute)
+            : Boolean(requestAttempts.length && requestAttempts.every((attempt: any) => attempt.dispatchState === 'SETTLED' && attempt.settledAt)
+              && (request.provider === 'openrouter' || requestAttempts.some((attempt: any) => attempt.phase === 'COUNT_TOKENS'))
+              && requestAttempts.some((attempt: any) => attempt.phase === 'GENERATE'));
+          if (!settled) unresolved = true;
         } else if (request.status === 'UNKNOWN' && retainedUnknownRequestIds.includes(requestId)) {
           // The exact injected source failure is retained for billing; only the validated active backup is a functional winner.
         } else if (request.status === 'FAILED') {
           if (requestAttempts.some((attempt: any) => !terminalAttemptStates.has(String(attempt.dispatchState))
             || attempt.dispatchState === 'SETTLED' && !attempt.settledAt)) unresolved = true;
         } else unresolved = true;
+      }
+
+      let providerEvidence: QualificationCaseSummary['providerEvidence'];
+      if (deepseek) {
+        let complete = Boolean(manifest.pinnedRoute) && rows.size === uniqueRequestIds.length
+          && uniqueRequestIds.length <= MAX_DEEPSEEK_CASE_EVIDENCE_ITEMS;
+        const routeOf = (value: any) => typeof value?.model === 'string' && value.model.length > 0
+          && typeof value?.projectId === 'string' && value.projectId.length > 0
+          && typeof value?.profileVersion === 'string' && value.profileVersion.length > 0
+          ? { model: value.model, projectId: value.projectId, profileVersion: value.profileVersion } : null;
+        const pinnedRoute = routeOf(manifest.pinnedRoute);
+        if (!pinnedRoute) complete = false;
+        const requestEvidence = uniqueRequestIds.slice(0, MAX_DEEPSEEK_CASE_EVIDENCE_ITEMS).map(requestId => {
+          const request = rows.get(requestId);
+          const route = routeOf(request);
+          if (!request || typeof request.provider !== 'string' || typeof request.status !== 'string' || !route) complete = false;
+          return { requestId, provider: typeof request?.provider === 'string' ? request.provider : null,
+            status: typeof request?.status === 'string' ? request.status : 'MISSING', route };
+        });
+        const attemptEvidence: NonNullable<QualificationCaseSummary['providerEvidence']>['attempts'] = [];
+        for (const requestId of uniqueRequestIds) {
+          const request = rows.get(requestId);
+          if (!request || !Array.isArray(request.attempts)) { complete = false; continue; }
+          for (const attempt of request.attempts) {
+            if (attemptEvidence.length >= MAX_DEEPSEEK_CASE_EVIDENCE_ITEMS) { complete = false; break; }
+            const phase = providerPhases.includes(attempt.phase) ? attempt.phase : 'GENERATE';
+            const states = ['NOT_SENT', 'RESERVED', 'DISPATCHING', 'SETTLED', 'UNKNOWN'];
+            const dispatchState = states.includes(attempt.dispatchState) ? attempt.dispatchState : 'UNKNOWN';
+            const attemptId = typeof attempt.attemptId === 'string' && attempt.attemptId.length > 0 ? attempt.attemptId : 'MISSING';
+            const settledDate = attempt.settledAt instanceof Date && Number.isFinite(attempt.settledAt.getTime())
+              ? attempt.settledAt.toISOString() : null;
+            if (phase !== attempt.phase || dispatchState !== attempt.dispatchState || attemptId === 'MISSING'
+              || attempt.settledAt !== null && attempt.settledAt !== undefined && settledDate === null) complete = false;
+            const observedCount = (value: unknown): number | null => {
+              if (value === null) return null;
+              const count = safeCount(value);
+              if (count === undefined) complete = false;
+              return count ?? null;
+            };
+            const outcome = typeof attempt.outcome === 'string' ? attempt.outcome : '';
+            const cost = /(?:^|\|)COST=(REPORTED|ESTIMATED|MALFORMED|MISSING)(?:\||$)/u.exec(outcome)?.[1];
+            const tokenDetail = (name: 'CACHED' | 'REASONING'): number | undefined => {
+              const raw = new RegExp(`(?:^|\\|)${name}=(\\d+)(?:\\||$)`, 'u').exec(outcome)?.[1];
+              if (raw === undefined) return undefined;
+              const count = safeCount(raw);
+              if (count === undefined) complete = false;
+              return count;
+            };
+            attemptEvidence.push({ requestId, attemptId, phase, dispatchState, settledAt: settledDate,
+              accountingLimitExceeded: /(?:^|\|)LIMIT_EXCEEDED(?:\||$)/u.test(outcome),
+              inputTokens: observedCount(attempt.observedInputTokens), outputTokens: observedCount(attempt.observedOutputTokens),
+              usdMicros: observedCount(attempt.observedUsdMicros),
+              costBasis: cost as NonNullable<QualificationCaseSummary['providerEvidence']>['attempts'][number]['costBasis']
+                ?? (dispatchState === 'NOT_SENT' ? 'NOT_APPLICABLE' : 'UNKNOWN'),
+              ...(tokenDetail('CACHED') !== undefined ? { cachedTokens: tokenDetail('CACHED') } : {}),
+              ...(tokenDetail('REASONING') !== undefined ? { reasoningTokens: tokenDetail('REASONING') } : {}) });
+          }
+        }
+        providerEvidence = { complete, pinnedRoute, requests: requestEvidence, attempts: attemptEvidence };
+        if (!complete) unresolved = true;
       }
 
       const tokenAttempts = physical.filter(attempt => attempt.phase === 'GENERATE');
@@ -1069,6 +1136,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       return { runId: manifest.runId, jobIds, requestIds: uniqueRequestIds, attemptIds, settlement, physicalCalls,
         inputTokens, outputTokens, usdMicros, usdAccountingBasis: basis, countCostUnreported,
         pendingOwnerOutcome, ownerEffectObserved, caseOutcome,
+        ...(providerEvidence ? { providerEvidence } : {}),
         ...(retainedUnknown ? { retainedUnknownRequestIds, ...(activeBackupRequestId ? { activeBackupRequestId } : {}) } : {}),
         ...wpR4Fields };
     } catch {
@@ -1152,10 +1220,11 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         const pendingRequestId = checkpoint?.pendingAiRequestId;
         const dialogue = Boolean(manifest.operatorDialogue);
         const priorDecisions = dialogue ? task.decisionCount - (typeof pendingRequestId === 'string' ? 1 : 0) : 0;
-        const expectedProvider = manifest.qualificationProvider === 'OPENROUTER' ? 'openrouter' : 'gemini';
+        const expectedProvider = this.qualificationRequestProvider(manifest);
         if (dialogue && (priorDecisions < 0 || task.decisionCount > manifest.limits.maxOperatorCalls
           || checkpoint?.pendingOwnerPrepare !== undefined
-          || !await this.qualificationRequestsSettled(Array.from({ length: priorDecisions }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)), expectedProvider, tx))) return false;
+          || !await this.qualificationRequestsSettled(Array.from({ length: priorDecisions }, (_, index) => deriveOperatorCapabilityRequestId(task.id, index + 1)),
+            expectedProvider, tx, manifest.pinnedRoute))) return false;
         const requestId = deriveOperatorCapabilityRequestId(task.id, priorDecisions + 1);
         if (dialogue && typeof pendingRequestId === 'string' && pendingRequestId !== requestId) return false;
         const progress = this.qualificationOperatorProgress;
@@ -1335,7 +1404,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       }
     }
     if (retainedSourceRequestId) return true;
-    return this.qualificationRequestsSettled(requestIds, manifest.qualificationProvider === 'OPENROUTER' ? 'openrouter' : 'gemini');
+    return this.qualificationRequestsSettled(requestIds, this.qualificationRequestProvider(manifest), this.prisma, manifest.pinnedRoute);
   }
 
   private qualificationFaultSourceRequestId(manifest: AiQualificationRuntimeConfig['manifest'],
@@ -1381,6 +1450,11 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     return true;
   }
 
+  private qualificationRequestProvider(manifest: AiQualificationRuntimeConfig['manifest']): 'gemini' | 'openrouter' | 'deepseek' {
+    return manifest.qualificationProvider === 'OPENROUTER' ? 'openrouter'
+      : manifest.qualificationProvider === 'DEEPSEEK' ? 'deepseek' : 'gemini';
+  }
+
   private isProviderRequestSettled(request: any, provider: 'gemini' | 'openrouter'): boolean {
     if (!request || request.status !== 'SETTLED' || provider === 'openrouter' && request.provider !== 'openrouter'
       || !Array.isArray(request.attempts) || request.attempts.length === 0
@@ -1389,12 +1463,30 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     return provider === 'openrouter' || request.attempts.some((attempt: any) => attempt.phase === 'COUNT_TOKENS');
   }
 
-  private async qualificationRequestsSettled(requestIds: string[], provider: 'gemini' | 'openrouter' = 'gemini',
-    store: Pick<PrismaService, 'aiProviderRequest'> = this.prisma): Promise<boolean> {
+  private isDeepSeekQualificationRequestSettled(request: any,
+    pinnedRoute?: AiQualificationRuntimeConfig['manifest']['pinnedRoute']): boolean {
+    if (!request || request.provider !== 'deepseek' || request.status !== 'SETTLED'
+      || !pinnedRoute || request.model !== pinnedRoute.model || request.projectId !== pinnedRoute.projectId
+      || request.profileVersion !== pinnedRoute.profileVersion || !Array.isArray(request.attempts)
+      || request.attempts.length !== 1) return false;
+    const [attempt] = request.attempts;
+    return attempt.phase === 'GENERATE' && attempt.dispatchState === 'SETTLED' && Boolean(attempt.settledAt)
+      && safeCount(attempt.observedUsdMicros) !== undefined && typeof attempt.outcome === 'string'
+      && !/(?:^|\|)LIMIT_EXCEEDED(?:\||$)/u.test(attempt.outcome)
+      && /^SETTLED\|DEEPSEEK\|COST=(?:REPORTED|ESTIMATED)(?:\||$)/u.test(attempt.outcome);
+  }
+
+  private async qualificationRequestsSettled(requestIds: string[], provider: 'gemini' | 'openrouter' | 'deepseek' = 'gemini',
+    store: Pick<PrismaService, 'aiProviderRequest'> = this.prisma,
+    pinnedRoute?: AiQualificationRuntimeConfig['manifest']['pinnedRoute']): Promise<boolean> {
     for (const requestId of requestIds) {
       const request = await store.aiProviderRequest.findFirst({ where: { callerService: 'ai-service', requestId },
-        select: { provider: true, status: true, attempts: { select: { phase: true, dispatchState: true, settledAt: true } } } });
-      if (provider === 'openrouter') {
+        select: { provider: true, status: true, ...(provider === 'deepseek' ? { model: true, projectId: true, profileVersion: true } : {}),
+          attempts: { select: { phase: true, dispatchState: true, settledAt: true,
+            ...(provider === 'deepseek' ? { observedUsdMicros: true, outcome: true } : {}) } } } });
+      if (provider === 'deepseek') {
+        if (!this.isDeepSeekQualificationRequestSettled(request, pinnedRoute)) return false;
+      } else if (provider === 'openrouter') {
         if (!this.isProviderRequestSettled(request, provider)) return false;
       } else if (!request || request.provider === 'openrouter' || request.status !== 'SETTLED'
         || request.attempts.length < 2 || !request.attempts.every(attempt => attempt.dispatchState === 'SETTLED' && attempt.settledAt !== null)
@@ -1648,8 +1740,9 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
             : target.status === 'RUNNING' && target.payloadExpiresAt > now && target.conversation.status === 'ACTIVE'
               && target.conversation.profileVersion === job.profileVersion && target.conversation.payloadExpiresAt > now)) return true;
       }
+      const retryDelayMs = reason === 'CLAIM_NOT_AVAILABLE' ? 5_000 : EXECUTION_RETRY_MS;
       await tx.aiAgentJobOutbox.update({ where: { id: row.id }, data: { deliveryState: 'RETRY_WAIT',
-        nextAttemptAt: new Date(Date.now() + EXECUTION_RETRY_MS), boundLeaseToken: null, boundWriterGeneration: null,
+        nextAttemptAt: new Date(Date.now() + retryDelayMs), boundLeaseToken: null, boundWriterGeneration: null,
         lastErrorCode: reason } });
       return true;
     }, { timeout: 15_000 });

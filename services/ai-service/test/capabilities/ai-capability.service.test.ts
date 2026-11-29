@@ -4,7 +4,7 @@ import { AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL, RESEARCH_GRAPH_BOUNDS, RESEARCH
   researchExecutionJournalV1Schema, researchExecutionJournalV2Schema, type AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash, type fetchBounded } from '@lms/nestjs-common';
 import { AiCapabilityService, requestPayloadHash } from '../../src/capabilities/ai-capability.service.js';
-import { AGENT_ROUTING_POLICY_VERSION, AI_POLICY, deriveAgentRoutingRequirements, loadAiPolicy } from '../../src/agent-core/policies/ai-policy.js';
+import { AGENT_ROUTING_POLICY_VERSION, AI_POLICY, deriveAgentRoutingRequirements, loadAiPolicy, loadDeepSeekServingProfile, type ProviderProfile } from '../../src/agent-core/policies/ai-policy.js';
 import * as developmentSessionMod from '../../src/agent-core/policies/development-session.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
 import { GeminiQuotaStoreUnavailableError, geminiQuotaPoolKey, geminiQuotaWindow } from '../../src/infrastructure/llm/gemini-quota.store.js';
@@ -266,13 +266,13 @@ function groqFixtureProfile() {
       inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n } };
 }
 
-async function dispatchGroqFixture(service: AiCapabilityService, body: AiCapabilityRequest, profile: ReturnType<typeof groqFixtureProfile>) {
+async function dispatchGroqFixture(service: AiCapabilityService, body: AiCapabilityRequest, profile: ProviderProfile, signal?: AbortSignal) {
   const authority = { generation: 1, state: 'ACTIVE' };
   const now = new Date();
   const created = await (service as any).createRequest('ai-service', body, serviceBodyHash(body), profile, authority, now, 'e'.repeat(64));
   return (service as any).dispatchGroq(created.request, body, profile,
     { kind: 'OPERATOR', countTokensBody: '{}', generationBody: '{}', maxOutputTokens: 128, inputEstimateTokens: 16 },
-    authority, now.getTime() + 30_000);
+    authority, now.getTime() + 30_000, signal);
 }
 
 function routingCheckpoint(candidates: Array<{ projectId: string; quotaBucketId: string }>) {
@@ -282,6 +282,88 @@ function routingCheckpoint(candidates: Array<{ projectId: string; quotaBucketId:
     capturedAt: new Date(now).toISOString(),
   }])) };
 }
+
+describe('DeepSeek gateway snapshot portability', () => {
+  const binding = { NODE_ENV: 'development', DEEPSEEK_API_KEY: 'gateway-a-test-key',
+    DEEPSEEK_BASE_URL: 'https://gateway-a.example.net/v1', DEEPSEEK_MODEL: 'vendor-a/flash' };
+
+  it('persists the logical model and gateway binding without credential material', async () => {
+    const { service } = setup();
+    const route = loadDeepSeekServingProfile(profile('account'), true, binding)!;
+    const body = request();
+    const created = await (service as any).createRequest('course-service', body, requestPayloadHash(body), route,
+      { generation: 1, state: 'ACTIVE' }, new Date());
+    expect(created.request.routingSnapshot).toMatchObject({ provider: 'deepseek', logicalModelId: 'deepseek-v4-flash',
+      gatewayId: route.gatewayId, model: route.model, routeVersion: route.routeVersion });
+    expect(JSON.stringify(created.request.routingSnapshot)).not.toContain(binding.DEEPSEEK_API_KEY);
+  });
+
+  it.each(['DEEPSEEK_BASE_URL', 'DEEPSEEK_API_KEY', 'DEEPSEEK_MODEL'] as const)(
+    'rejects a reserved request rebound after changing %s without mutating its snapshot', async (key) => {
+      const { service, prisma } = setup();
+      const routeA = loadDeepSeekServingProfile(profile('account'), true, binding)!;
+      const replacement = key === 'DEEPSEEK_BASE_URL' ? 'https://gateway-b.example.net/compatible/v1'
+        : key === 'DEEPSEEK_MODEL' ? 'vendor-b/flash' : 'gateway-b-test-key';
+      const routeB = loadDeepSeekServingProfile(profile('account'), true, { ...binding, [key]: replacement })!;
+      const body = request();
+      const created = await (service as any).createRequest('course-service', body, requestPayloadHash(body), routeA,
+        { generation: 1, state: 'ACTIVE' }, new Date());
+      const original = JSON.stringify(created.request.routingSnapshot);
+      const attempt = await prisma.aiProviderAttempt.create({ data: { requestRowId: created.request.id,
+        phase: 'GENERATE', dispatchState: 'RESERVED' } } as any);
+      vi.spyOn(service as any, 'assertGroqQuota').mockResolvedValue(undefined);
+      await expect((service as any).markDispatched(created.request, attempt, 1, undefined, body, 128,
+        { profile: routeB, pool: 'deepseek:account', reservedTokens: 128 })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      expect(attempt.dispatchState).toBe('RESERVED');
+      expect(JSON.stringify(created.request.routingSnapshot)).toBe(original);
+    });
+
+  it('dispatches an unchanged binding while retaining compatibility with legacy snapshots', async () => {
+    for (const legacy of [false, true]) {
+      const { service, prisma } = setup();
+      const route = loadDeepSeekServingProfile(profile('account'), true, binding)!;
+      const body = request();
+      const created = await (service as any).createRequest('course-service', body, requestPayloadHash(body), route,
+        { generation: 1, state: 'ACTIVE' }, new Date());
+      if (legacy) created.request.routingSnapshot = { provider: 'deepseek', model: route.model };
+      const attempt = await prisma.aiProviderAttempt.create({ data: { requestRowId: created.request.id,
+        phase: 'GENERATE', dispatchState: 'RESERVED' } } as any);
+      vi.spyOn(service as any, 'assertGroqQuota').mockResolvedValue(undefined);
+      await expect((service as any).markDispatched(created.request, attempt, 1, undefined, body, 128,
+        { profile: route, pool: 'deepseek:account', reservedTokens: 128 })).resolves.toBeUndefined();
+      expect(attempt.dispatchState).toBe('DISPATCHING');
+    }
+  });
+
+  it.each(['RUNNING', 'UNKNOWN'])('returns the original %s Research request before evaluating a replacement gateway', async (status) => {
+    const { service, requests, attempts } = setup();
+    const now = Date.now();
+    const input = { topic: 'transaction atomicity' };
+    const taskId = randomUUID();
+    const requestId = randomUUID();
+    const body = { requestId, purpose: 'research-text', resource: { kind: 'RESEARCH_TASK', id: taskId, revision: 2 },
+      provenance: { source: 'SYSTEM', actorId: 'owner', taskId, requestId },
+      inputHash: serviceBodyHash(input), inputSchema: 'research.plan.v2', dataPolicy: 'GENERAL',
+      consent: { accepted: true, profileVersion: 'old-gateway-profile', termsVersion: 'old-terms' }, input,
+      options: { maxOutputTokens: 1_000 }, deadlineAt: new Date(now + 60_000).toISOString() };
+    const original = { id: randomUUID(), callerService: 'ai-service', requestId: body.requestId, status,
+      createdAt: new Date(now), deadlineAt: new Date(now + 60_000),
+      inputHash: requestPayloadHash(body as any), provider: 'deepseek', model: 'old-upstream',
+      routingSnapshot: { gatewayId: 'original-gateway' } };
+    requests.push(original);
+    attempts.push({ id: randomUUID(), requestRowId: original.id, dispatchState: 'UNKNOWN', reservationId: 'original-reservation' });
+    const snapshot = JSON.stringify({ requests, attempts });
+    vi.spyOn(service as any, 'assertCaller').mockImplementation(() => {});
+    vi.spyOn(service as any, 'assertProvenance').mockImplementation(() => {});
+    vi.spyOn(service as any, 'assertDataPolicy').mockImplementation(() => {});
+    vi.spyOn(service as any, 'persistedCapabilityOwner').mockResolvedValue({ ownerId: 'owner', acceptedAt: new Date(now) });
+    const evaluate = vi.spyOn(service, 'evaluateCapabilityRoutes').mockRejectedValue(new Error('Replacement gateway must not be evaluated'));
+    await expect(service.submitResearchV2Step('ai-service', body, ['ai:research:use'], undefined,
+      { taskId, workflowEpoch: 1, leaseToken: 1 })).resolves.toMatchObject({ kind: 'BLOCKED_UNKNOWN', requestId: body.requestId });
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(JSON.stringify({ requests, attempts })).toBe(snapshot);
+  });
+});
 
 function setup(overrides: { countTokens?: () => Promise<number>; generate?: () => Promise<any>; reserve?: () => Promise<any> } = {},
   qualificationBudget?: QualificationCallBudget, qualificationRuntime?: AiQualificationRuntimeConfig) {
@@ -1150,6 +1232,106 @@ describe('central AI capability requests', () => {
   });
 
   it.each([
+    { cost: 'REPORTED', amount: 25n, observed: 25n },
+    { cost: 'MISSING', amount: 0n, observed: null },
+    { cost: 'MALFORMED', amount: 0n, observed: null },
+  ])('persists DeepSeek settlement with $cost cost provenance', async ({ cost, amount, observed }) => {
+    const { service, attempts, requests } = setup();
+    const requestId = randomUUID();
+    const row = { id: randomUUID(), callerService: 'ai-service', requestId, status: 'SETTLED', provider: 'deepseek' };
+    requests.push(row);
+    const attempt = { id: randomUUID(), attemptId: randomUUID(), requestRowId: row.id, phase: 'GENERATE',
+      dispatchState: 'DISPATCHING', reservedUsdMicros: 0n };
+    attempts.push(attempt);
+
+    await (service as any).settleBudget(row, attempt, 1, { scopes: [] }, amount, {
+      usage: { inputTokens: 10, outputTokens: 5 }, reportedCostStatus: cost, tokenDetails: { cachedTokens: 3, reasoningTokens: 2 },
+    }, 'b'.repeat(64));
+
+    expect(attempt).toMatchObject({ dispatchState: 'SETTLED', observedUsdMicros: observed,
+      observedInputTokens: 10, observedOutputTokens: 5, outcome: `SETTLED|DEEPSEEK|COST=${cost}|CACHED=3|REASONING=2` });
+    await expect(service.getUsageProjection('ai-service', requestId)).resolves.toMatchObject({
+      costBasis: cost === 'REPORTED' ? 'REPORTED' : 'MISSING', cachedTokens: 3, reasoningTokens: 2,
+    });
+  });
+
+  it.each([false, true])('waits for Groq read capacity only when it fits the request deadline (too late: %s)', async tooLate => {
+    const { service, attempts } = setup();
+    const capacity = vi.spyOn(service as any, 'inspectGroqCapacity')
+      .mockResolvedValueOnce({ ok: false, kind: 'WAIT_CAPACITY', dimension: 'TPM', retryAtMs: Date.now() + (tooLate ? 60_000 : 10) })
+      .mockResolvedValue({ ok: true });
+    const fetched = vi.fn();
+    (service as any).groqTransport = { generate: async (_profile: unknown, _body: string, _deadline: number, _signal: unknown,
+      beforeFetch: () => Promise<void>) => { await beforeFetch(); fetched(); return { body: {}, responseHash: 'b'.repeat(64) }; } };
+    (service as any).groqAdapter = { extract: () => ({ result: { text: 'SQL' }, usage: { inputTokens: 10, outputTokens: 5 } }) };
+    const body = { ...request(), purpose: 'companion-text', inputSchema: 'companion.read.v1' } as AiCapabilityRequest;
+    const result = await dispatchGroqFixture(service, body, groqFixtureProfile());
+    expect(result.status).toBe(tooLate ? 'FAILED' : 'SETTLED');
+    expect(fetched).toHaveBeenCalledTimes(tooLate ? 0 : 1);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].dispatchState).toBe(tooLate ? 'NOT_SENT' : 'SETTLED');
+    if (!tooLate) expect(capacity.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('waits for Groq TPM capacity on operator-decision requests when within deadline', async () => {
+    const { service, attempts } = setup();
+    const capacity = vi.spyOn(service as any, 'inspectGroqCapacity')
+      .mockResolvedValueOnce({ ok: false, kind: 'WAIT_CAPACITY', dimension: 'TPM', retryAtMs: Date.now() + 10 })
+      .mockResolvedValue({ ok: true });
+    const fetched = vi.fn();
+    (service as any).groqTransport = { generate: async (_profile: unknown, _body: string, _deadline: number, _signal: unknown,
+      beforeFetch: () => Promise<void>) => { await beforeFetch(); fetched(); return { body: {}, responseHash: 'b'.repeat(64) }; } };
+    (service as any).groqAdapter = { extract: () => ({ result: { decision: { kind: 'ask', question: 'Bạn muốn học phần nào?' } }, usage: { inputTokens: 10, outputTokens: 5 } }) };
+    const body = { ...request(), purpose: 'operator-decision', inputSchema: 'operator.decision.v1' } as AiCapabilityRequest;
+    const result = await dispatchGroqFixture(service, body, { ...groqFixtureProfile(), capability: 'operator-decision' });
+    expect(result.status).toBe('SETTLED');
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].dispatchState).toBe('SETTLED');
+    expect(capacity.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('cancels a Groq read capacity wait before any physical dispatch', async () => {
+    const { service, attempts } = setup();
+    vi.spyOn(service as any, 'inspectGroqCapacity').mockResolvedValue({ ok: false, kind: 'WAIT_CAPACITY',
+      dimension: 'TPM', retryAtMs: Date.now() + 10_000 });
+    const fetched = vi.fn();
+    (service as any).groqTransport = { generate: async (_profile: unknown, _body: string, _deadline: number, _signal: unknown,
+      beforeFetch: () => Promise<void>) => { await beforeFetch(); fetched(); return { body: {}, responseHash: 'b'.repeat(64) }; } };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10);
+    try {
+      await expect(dispatchGroqFixture(service, { ...request(), purpose: 'companion-text', inputSchema: 'companion.read.v1' },
+        groqFixtureProfile(), controller.signal)).resolves.toMatchObject({ status: 'FAILED' });
+      expect(fetched).not.toHaveBeenCalled();
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0]).toMatchObject({ dispatchState: 'NOT_SENT' });
+    } finally { clearTimeout(timer); }
+  });
+
+  it('journals known DeepSeek usage beyond its qualification reservation and stops further dispatch', async () => {
+    const budget = new QualificationCallBudget({ maxPhysicalCalls: 2, maxOperatorCalls: 2, maxOperatorTools: 8,
+      maxCompanionGenerationsPerTurn: 1, maxDecisionInputTokens: 16, maxDecisionOutputTokens: 128, maxUsdMicros: 1_000 });
+    const runtime = { mode: 'LIVE', budget, manifest: { qualificationProvider: 'DEEPSEEK' } } as AiQualificationRuntimeConfig;
+    const { service, attempts } = setup({}, budget, runtime);
+    const base = groqFixtureProfile();
+    const deepseek: ProviderProfile = { ...base, provider: 'deepseek', eligibilityState: 'ENABLED', limits: null,
+      pricing: { ...base.pricing, inputMicrosPerMillion: 1_000_000n, outputMicrosPerMillion: 1_000_000n } };
+    (service as any).groqAdapter = { extract: () => { throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT',
+      { inputTokens: 17, outputTokens: 5 }, 'gen-overrun', 200n, undefined, 'REPORTED'); } };
+    (service as any).groqTransport = { generate: async (_profile: unknown, _body: string, _deadline: number, _signal: unknown,
+      beforeFetch: () => Promise<void>) => { await beforeFetch(); return { body: {}, responseHash: 'b'.repeat(64) }; } };
+    const body = { ...request(), purpose: 'operator-decision' } as AiCapabilityRequest;
+    await expect(dispatchGroqFixture(service, body, deepseek)).resolves.toMatchObject({ status: 'FAILED', reason: 'POLICY_DENIED' });
+    expect(budget.snapshot()).toMatchObject({ calls: 1, usdMicros: 200, freeProviderCostAnomaly: true,
+      providerPhaseCalls: { groqGenerateCalls: 0, deepseekGenerateCalls: 1 } });
+    expect(() => budget.reserve({ ...body, requestId: randomUUID() }, 'GENERATE', undefined, Date.now(), 'deepseek'))
+      .toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(attempts[0]).toMatchObject({ dispatchState: 'SETTLED', observedUsdMicros: 200n,
+      outcome: expect.stringContaining('|LIMIT_EXCEEDED') });
+  });
+
+  it.each([
     { scenario: 'reported positive cost', actual: 25n, costStatus: 'REPORTED' as const, expected: 'SETTLED', anomaly: false,
       outcome: 'SETTLED' },
     { scenario: 'malformed cost metadata', actual: 0n, costStatus: 'MALFORMED' as const, expected: 'FAILED', anomaly: true,
@@ -1205,6 +1387,9 @@ describe('central AI capability requests', () => {
     }
     if (expected === 'FAILED' && (errorEnvelope || semanticFailure)) {
       expect(attempts[0]?.dispatchState).toBe('SETTLED');
+      expect(result.usage).toMatchObject({ inputTokens: 10, outputTokens: 5 });
+      await expect(service.getCapabilityRequest('ai-service', 'operator-decision', requestId, ['ai:operator:use']))
+        .resolves.toMatchObject({ status: 'FAILED', usage: { inputTokens: 10, outputTokens: 5 } });
     }
     expect(usage.some(row => row.actualUsdMicros === (failedSettlement ? 0n : actual) && row.reservedUsdMicros === 0n)).toBe(true);
     expect(qualificationBudget.snapshot().freeProviderCostAnomaly).toBe(anomaly);
@@ -1690,6 +1875,32 @@ describe('central AI capability requests', () => {
       .resolves.toMatchObject({ enabled: true, configured: true });
     await expect(service.assertCapabilityAvailable('operator-decision', ['ai:operator:use']))
       .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('exposes only the pinned DeepSeek consent in a supervised Operator qualification', async () => {
+    const env = { NODE_ENV: 'development', DEEPSEEK_API_KEY: 'unit-only', DEEPSEEK_BASE_URL: 'https://example.com/v1',
+      DEEPSEEK_MODEL: 'deepseek-v4-flash', DEEPSEEK_ACCOUNT_ALIAS: 'qualification-account' };
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    for (const key of ['VIBI_API_KEY', 'VIBI_BASE_URL', 'VIBI_MODEL', 'AI_PROVIDER_DISPATCH_ENABLED']) vi.stubEnv(key, undefined);
+    vi.stubEnv('AI_QUALIFICATION_MODE', 'LIVE');
+    const base = { ...profile('project-test'), capability: 'operator-decision' as const, requiredScope: 'ai:operator:use' };
+    const binding = loadDeepSeekServingProfile(base, true, env)!;
+    const pinnedRoute = { model: binding.model, projectId: binding.projectId, profileVersion: binding.profileVersion };
+    const budget = new QualificationCallBudget({ maxPhysicalCalls: 2, maxOperatorCalls: 2, maxOperatorTools: 8,
+      maxCompanionGenerationsPerTurn: 1 });
+    const runtime = { mode: 'LIVE', budget, manifest: { qualificationProvider: 'DEEPSEEK', pinnedRoute,
+      deepseekOperatorPricing: { inputMicrosPerMillion: 1_250_000, outputMicrosPerMillion: 2_250_000 },
+      admissions: { operator: { consent: { termsVersion: binding.termsVersion } } },
+    } } as AiQualificationRuntimeConfig;
+    const { service, profiles, wire } = setup({}, budget, runtime);
+    profiles.getCapabilityCandidates.mockReturnValue([base]);
+    await expect(service.getCapabilityProfile('operator-decision', ['ai:operator:use']))
+      .resolves.toMatchObject({ provider: 'deepseek', profileVersion: binding.profileVersion, termsVersion: binding.termsVersion });
+    await expect(service.getBackupConsentProfile('operator-decision', ['ai:operator:use'])).resolves.toBeUndefined();
+    await expect(service.getCapabilityProfile('companion-text', ['ai:companion:use'])).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    vi.stubEnv('DEEPSEEK_ACCOUNT_ALIAS', 'different-account');
+    await expect(service.getCapabilityProfile('operator-decision', ['ai:operator:use'])).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(wire.generate).not.toHaveBeenCalled();
   });
 
   it('allows an explicitly consented new Operator admission on a proven project-local HOLD only', async () => {

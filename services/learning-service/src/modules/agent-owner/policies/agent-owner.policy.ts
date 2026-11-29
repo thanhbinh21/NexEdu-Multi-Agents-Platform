@@ -18,6 +18,7 @@ const createGrantSchema = z.object({
 
 export type AgentOwnerCreateGrant = z.infer<typeof createGrantSchema>;
 
+const nativeOperationSchema = z.enum(['APPEND', 'ARCHIVE', 'RENAME_TITLE', 'REORDER_PLACEMENTS', 'REMOVE_PLACEMENTS']);
 const developmentCreateGrantSchema = z.object({
   version: z.literal(1),
   id: z.string().uuid(),
@@ -27,7 +28,19 @@ const developmentCreateGrantSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }).nullable(),
   operational: z.literal(true).optional(),
   maxCreateEffects: z.number().int().min(1).max(20).optional(),
-}).strict();
+  nativeOperations: z.array(nativeOperationSchema).min(1).max(5)
+    .refine(operations => new Set(operations).size === operations.length).optional(),
+  nativeTaskIds: z.array(z.string().uuid()).min(1).max(20)
+    .refine(taskIds => new Set(taskIds).size === taskIds.length).optional(),
+  nativeTargetPlanIds: z.array(z.string().uuid()).min(1).max(20).optional(),
+  maxNativeEffects: z.number().int().min(1).max(20).optional(),
+}).strict().refine(grant => {
+  const nativeGrant = grant.nativeOperations !== undefined || grant.nativeTaskIds !== undefined
+    || grant.nativeTargetPlanIds !== undefined || grant.maxNativeEffects !== undefined;
+  return !nativeGrant || !grant.operational && grant.nativeOperations !== undefined && grant.nativeTaskIds !== undefined
+    && grant.nativeTargetPlanIds !== undefined && grant.maxNativeEffects !== undefined
+    && grant.nativeTaskIds.length === grant.nativeTargetPlanIds.length;
+});
 
 export type LearningDevelopmentCreateGrant = z.infer<typeof developmentCreateGrantSchema>;
 

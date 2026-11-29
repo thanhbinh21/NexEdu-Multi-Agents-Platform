@@ -204,6 +204,7 @@ export * from './creator-learning.js';
 export * from './creator-transcription.js';
 export * from './learning-companion.js';
 export * from './learning-research.js';
+export * from './learning-research-report.js';
 export * from './agent-workspace.js';
 export { agentAvailabilityStateSchema, aiPendingActionV1Schema, backupConsentProfileSchema } from './ai-harness.js';
 export type { AgentAvailabilityState, AiPendingActionV1, BackupConsentProfile } from './ai-harness.js';

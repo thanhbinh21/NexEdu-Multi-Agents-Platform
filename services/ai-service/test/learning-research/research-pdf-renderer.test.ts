@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import type { ResearchResultV1 } from '@lms/types';
 import { ResearchPdfRendererService, type ResearchPdfSource } from '../../src/learning-research/report/research-pdf-renderer.service.js';
@@ -130,6 +131,26 @@ function makeAppBlueprintResult(overrides: Partial<ResearchResultV1> = {}): Rese
 
 describe('ResearchPdfRendererService & Architecture Diagram (WP-F5)', () => {
   const renderer = new ResearchPdfRendererService();
+
+  it('uses the shared five-section A4 document without a cover or generic partial warning', async () => {
+    const require = createRequire(import.meta.url);
+    const Printer = require('pdfmake/js/Printer.js').default;
+    const spy = vi.spyOn(Printer.prototype, 'createPdfKitDocument');
+    try {
+      const result = makeAppBlueprintResult({ status: 'PARTIAL', summary: Array.from({ length: 18 }, (_, i) =>
+        `Đoạn mẫu kiểm tra phân trang ${i + 1}: hệ thống cần giữ ranh giới dịch vụ, bảo toàn giao dịch và kiểm tra quyền trước khi nhận thao tác. Báo cáo phân tích các lựa chọn theo quy mô đội ngũ và yêu cầu triển khai.`).join('\n\n') });
+      await renderer.renderReportPdf({ id: randomUUID(), goal: 'Kiểm tra mẫu tài liệu', language: 'vi', acceptedAt: result.asOf, updatedAt: result.asOf, result });
+      const doc = spy.mock.calls.at(-1)![0] as { pageSize: string; content: unknown; defaultStyle: { italics?: boolean }; footer: (page: number, count: number) => unknown };
+      const content = JSON.stringify(doc.content);
+      for (const title of ['Mục tiêu & Phạm vi', 'Phân tích phát hiện', 'Khuyến nghị', 'Kết luận', 'Tài liệu tham khảo']) expect(content.includes(title), title).toBe(true);
+      expect(doc.pageSize).toBe('A4');
+      expect(doc.defaultStyle.italics).not.toBe(true);
+      expect(content).not.toContain('Cảnh báo: Báo cáo chưa hoàn thiện');
+      expect(content).not.toContain('Chế độ nghiên cứu');
+      expect(content).not.toContain('pageBreak');
+      expect(JSON.stringify(doc.footer(1, 2))).toContain('Trang 1 / 2');
+    } finally { spy.mockRestore(); }
+  });
 
   it('test_renders_valid_multipage_vietnamese_pdf_for_app_blueprint', async () => {
     const task: ResearchPdfSource = {

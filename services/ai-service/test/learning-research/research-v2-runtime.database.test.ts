@@ -171,28 +171,37 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
       evaluateCapabilityRoutes: vi.fn(async () => ({
         authorityActive: true,
         anyAvailable: true,
-        routes: [{ provider: 'gemini', capacityState: 'AVAILABLE', reason: 'READY', profile: { enabled: true, configured: true } }],
+        routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE', reason: 'READY', profile: { enabled: true, configured: true,
+          provider: 'deepseek', logicalModelId: 'deepseek-v4-flash', profileVersion: 'research-deepseek-runtime-fixture-v1',
+          termsVersion: 'research-runtime-fixture-terms-v1' } }],
       })),
       submitResearchV2Step: vi.fn(async (_caller: string, req: Record<string, any>) => {
-        if (triggerWait && req.inputSchema === 'research.synthesize.v1') {
+        if (triggerWait && req.inputSchema === 'research.synthesize.v2') {
           triggerWait = false;
           return {
             kind: 'WAIT_CAPACITY' as const,
             retryAtMs: Date.now() + 31_000,
-            dimension: 'GEMINI_RPM',
+            dimension: 'PROVIDER_RPM',
             intentConsumed: false,
           };
         }
         return {
           kind: 'SETTLED' as const,
-          provider: 'gemini' as const,
-          model: 'gemini-2.5-flash',
+          provider: 'deepseek' as const,
+          model: 'deepseek-v4-flash',
           view: {
             requestId: req.requestId,
             purpose: 'research-text',
             status: 'SETTLED',
             usage: { inputTokens: 700, outputTokens: 250, cachedTokens: 200 },
-            result: req.inputSchema === 'research.plan.v2' ? plan : finalResult,
+            result: req.inputSchema === 'research.plan.v2' ? plan
+              : req.inputSchema === 'research.analyze.v2' ? {
+                stepId: req.input.stepId, phase: 'ANALYZE', basisHash: req.input.basisHash, questionIds: ['q1', 'q2'],
+                claims: evidence.map((item, index) => ({ claimId: `runtime-claim-${index}`, questionId: `q${index + 1}`,
+                  statement: item.excerpt, status: 'SUPPORTED', evidenceIds: [item.evidenceId], locators: [item.locator],
+                  scopeOrVersion: '16.4', contradictions: [], limitations: [] })), coverage: { q1: 'COVERED', q2: 'COVERED' },
+                limitations: [], validatedAt: new Date().toISOString(), provider: 'deepseek', model: 'deepseek-v4-flash', effort: 'LOW',
+              } : finalResult,
           },
           tokenDetails: { cachedTokens: 200 },
         };
@@ -200,7 +209,7 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
     };
 
     try {
-      const taskService = new ResearchTaskService(prisma);
+      const taskService = new ResearchTaskService(prisma, undefined, capabilityStub);
       const caps = await taskService.getCapabilities(ownerId);
       const createdView = await taskService.startResearch(
         ownerId,
@@ -266,7 +275,7 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
         // Run 1 -> WAIT_CAPACITY
         const disp1 = await runner.runClaimed(claim1.lease, new AbortController().signal, runnerDeps);
         expect(typeof disp1).toBe('object');
-        if (typeof disp1 !== 'object') return;
+        if (typeof disp1 !== 'object') throw new Error('Expected durable capacity wait');
 
         const parked = await prisma.$transaction((tx) =>
           parkResearchRunForCapacity(tx, {

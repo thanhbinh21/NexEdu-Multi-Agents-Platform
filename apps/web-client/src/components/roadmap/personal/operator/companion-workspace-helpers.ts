@@ -15,6 +15,26 @@ import { isTaintedCompanionTurn } from './companion-turn-privacy';
 
 export const companionApiBase = '/api/learning-companion';
 
+export function mayReplayPendingTurnAfterLookup(result: { success: boolean; code: number }): boolean {
+  return !result.success && result.code === 404;
+}
+
+export function clearSubmittedDraft(currentDraft: string, submittedText: string): string {
+  return currentDraft === submittedText ? '' : currentDraft;
+}
+
+export function settledCompanionDraft(content: {
+  text: string;
+  conversationId?: string;
+  contextRefs?: CompanionContextRef[];
+  pendingSubmit?: { requestId: string };
+}, submittedText: string) {
+  const text = clearSubmittedDraft(content.text, submittedText);
+  if (!text && !content.contextRefs?.length) return null;
+  return { mode: 'COMPANION' as const, text, ...(content.conversationId ? { conversationId: content.conversationId } : {}),
+    ...(content.contextRefs?.length ? { contextRefs: content.contextRefs } : {}) };
+}
+
 export const companionCloneCopy = {
   receipt: 'Đã xác minh bản sao trong My Roadmap.',
   requestId: 'Mã yêu cầu',
@@ -255,11 +275,12 @@ export function parseCompanionClonePreview(value: unknown, sourceRoadmapId: stri
   return preview;
 }
 
-export function latestAcceptedContextRefForRestore(turns: readonly CompanionTurnView[]): CompanionContextRef | null {
+export function latestAcceptedContextRefForRestore(turns: readonly CompanionTurnView[]): CompanionContextRef[] | null {
   for (let index = turns.length - 1; index >= 0; index -= 1) {
     const turn = turns[index]!;
     if (turn.status !== 'COMPLETED' || !turn.contextSummary?.length) continue;
-    return turn.contextSummary.length === 1 ? turn.contextSummary[0]!.ref : null;
+    const refs = turn.contextSummary.map(({ ref }) => ref);
+    return new Set(refs.map((ref) => JSON.stringify(ref))).size === refs.length ? refs : null;
   }
   return null;
 }

@@ -9,16 +9,15 @@ import {
   Check,
   ChevronDown,
   Loader2,
-  MessageSquare,
   Paperclip,
   Route,
   Search,
-  Sparkles,
   Square,
   X,
 } from 'lucide-react';
 import type {
   CompanionCapabilities,
+  CompanionContextRef,
   OperatorTaskView,
   ResolvedCompanionContext,
   RoadmapCatalogSnapshot,
@@ -89,17 +88,15 @@ export interface AgentChatComposerProps {
   imageConsentAccepted: boolean;
   imagePolicy: CompanionCapabilities['imagePolicy'] | null;
   canAttachImages: boolean;
-  selectedContext: ResolvedCompanionContext | null;
+  selectedContexts: ResolvedCompanionContext[];
   selectedSkillIds: string[];
   catalog?: RoadmapCatalogSnapshot | null;
   feedbackTask: OperatorTaskView | null;
   activeWorkflowTask?: OperatorTaskView | null;
-  availability: { tone: 'ready' | 'caution' | 'unavailable'; headline: string; detail: string; canRetry?: boolean };
   draftStatusNode: React.ReactNode;
   commandMenuOpen: boolean;
   commandMenuIndex: number;
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
-  onRetryCapabilities?: () => void;
   onChangeValue: (next: string) => void;
   onSelectCommand: (commandId: SlashCommandOption['id']) => void;
   onCloseCommandMenu: () => void;
@@ -107,7 +104,7 @@ export interface AgentChatComposerProps {
   onToggleIntent: (kind: ComposerIntent['kind']) => void;
   onToggleSkillId: (skillId: string) => void;
   onOpenContextPicker: () => void;
-  onClearContext: () => void;
+  onClearContext: (context: ResolvedCompanionContext) => void;
   onSelectImageFile: (file: File) => void;
   onClearImage: () => void;
   onToggleImageConsent: (accepted: boolean) => void;
@@ -129,17 +126,15 @@ export function AgentChatComposer({
   imageConsentAccepted,
   imagePolicy,
   canAttachImages,
-  selectedContext,
+  selectedContexts,
   selectedSkillIds,
   catalog,
   feedbackTask,
   activeWorkflowTask,
-  availability,
   draftStatusNode,
   commandMenuOpen,
   commandMenuIndex,
   textareaRef,
-  onRetryCapabilities,
   onChangeValue,
   onSelectCommand,
   onCloseCommandMenu,
@@ -177,36 +172,12 @@ export function AgentChatComposer({
   return (
     <div className="z-20 w-full shrink-0 border-t border-border/60 bg-card/90 p-2.5 backdrop-blur-md sm:p-3.5">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
-        {/* Truthful Availability Strip (shown only when degraded/unavailable or guest) */}
-        {(availability.tone !== 'ready' || !actorId) && (
-          <div
-            id="agent-composer-status"
-            role="status"
-            className={cn(
-              'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs',
-              availability.tone === 'ready' && 'border-primary/20 bg-primary/5 text-foreground',
-              availability.tone === 'caution' && 'border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200',
-              availability.tone === 'unavailable' && 'border-border/80 bg-muted/50 text-muted-foreground',
-            )}
-          >
-            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <strong className="font-semibold">{availability.headline}:</strong>
-              <span className="line-clamp-2 sm:truncate text-muted-foreground">{availability.detail}</span>
-            </span>
-            <div className="flex shrink-0 items-center gap-2">
-              {availability.canRetry && onRetryCapabilities && (
-                <Button type="button" size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={onRetryCapabilities}>
-                  Kiểm tra lại
-                </Button>
-              )}
-              {!actorId && (
-                <Link href="/login?returnTo=%2Fmy-roadmaps%2Foperator" className="shrink-0 font-semibold text-primary underline">
-                  Đăng nhập
-                </Link>
-              )}
-            </div>
-          </div>
+        {!actorId && (
+          <p className="px-1 text-xs text-muted-foreground">
+            Bạn cần{' '}
+            <Link href="/login?returnTo=%2Fmy-roadmaps%2Foperator" className="font-semibold text-primary underline">đăng nhập</Link>{' '}
+            để tiếp tục.
+          </p>
         )}
 
         {/* Active Feedback / Workflow / Image / Context Chips */}
@@ -250,24 +221,28 @@ export function AgentChatComposer({
           </div>
         )}
 
-        {selectedContext && (
-          <div role="status" className="flex min-w-0 items-center gap-2.5 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs">
-            <BookOpen className="size-4 shrink-0 text-primary" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-medium text-foreground">{selectedContext.title}</p>
-              <p className="truncate text-[11px] text-muted-foreground">
-                {formatContextScope(selectedContext.ref.kind, selectedContext.scope)}
-              </p>
-            </div>
-            <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={onOpenContextPicker}>Đổi</Button>
-            <button
-              type="button"
-              aria-label={`Bỏ ${selectedContext.title}`}
-              className="rounded p-1 text-muted-foreground hover:text-foreground"
-              onClick={onClearContext}
-            >
-              <X className="size-3.5" />
-            </button>
+        {selectedContexts.length > 0 && (
+          <div role="group" aria-label={`Nguồn học đã chọn (${selectedContexts.length}/5)`} className="flex flex-wrap gap-2">
+            {selectedContexts.map((context) => (
+              <div key={JSON.stringify(context.ref)} role="status" className="flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs sm:max-w-[48%]">
+                <BookOpen className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-foreground">{context.title}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {context.providerDisposition === 'LOCAL_ONLY' ? 'Chỉ dùng trong NexEdu; chưa gửi tới AI.' : formatContextScope(context.ref.kind, context.scope)}
+                  </p>
+                </div>
+                <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={onOpenContextPicker}>Đổi</Button>
+                <button
+                  type="button"
+                  aria-label={`Bỏ ${context.title}`}
+                  className="rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => onClearContext(context)}
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
 
@@ -477,17 +452,14 @@ export function AgentChatComposer({
                 )}
 
                 {!inWorkflowReply && !feedbackTask && (
-                  <Button
-                    type="button"
-                    variant={isCreateMode ? 'secondary' : 'ghost'}
-                    size="sm"
-                    className="h-8 gap-1.5 px-2 text-xs"
-                    disabled={busy || !actorId}
-                    onClick={() => onToggleIntent(isCreateMode ? 'chat' : 'create-roadmap')}
-                  >
-                    {isCreateMode ? <MessageSquare className="size-3.5 text-primary" aria-hidden="true" /> : <Route className="size-3.5 text-primary" aria-hidden="true" />}
-                    <span>{isCreateMode ? 'Hỏi đáp' : '/create-roadmap'}</span>
-                  </Button>
+                  <div role="group" aria-label="Chế độ trợ lý" className="flex max-w-full flex-wrap gap-1">
+                    <Button type="button" size="sm" variant={isCreateMode ? 'ghost' : 'secondary'}
+                      aria-pressed={!isCreateMode} className="h-8 px-2 text-xs" disabled={busy || !actorId}
+                      onClick={() => onToggleIntent('chat')}>Hỏi đáp</Button>
+                    <Button type="button" size="sm" variant={isCreateMode ? 'secondary' : 'ghost'}
+                      aria-pressed={isCreateMode} className="h-8 px-2 text-xs" disabled={busy || !actorId}
+                      onClick={() => onToggleIntent('create-roadmap')}>Tạo &amp; Sửa lộ trình</Button>
+                  </div>
                 )}
 
                 {imagePolicy && canAttachImages && !feedbackTask && !inWorkflowReply && (
@@ -525,19 +497,12 @@ export function AgentChatComposer({
                   <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={onCancelActiveTurn}>
                     <Square className="size-3.5 fill-current" aria-hidden="true" /> Dừng
                   </Button>
-                ) : activeTurnPending ? (
-                  <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                    Đang xử lý...
-                  </span>
                 ) : (
                   <Button
                     type="submit"
                     size="sm"
                     className="h-8 gap-1.5 rounded-lg px-3 text-xs font-semibold"
                     disabled={!canSubmit || (!value.trim() && !hasPending) || busy || activeTurnPending}
-                    aria-describedby={!canSubmit ? 'agent-composer-status' : undefined}
-                    loading={busy}
                   >
                     <ArrowUp className="size-3.5" aria-hidden="true" />
                     {hasPending ? 'Thử lại' : isCreateMode ? 'Tạo bản xem trước' : 'Gửi'}

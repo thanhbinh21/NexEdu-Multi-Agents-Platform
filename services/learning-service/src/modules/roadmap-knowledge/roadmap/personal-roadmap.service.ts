@@ -535,14 +535,17 @@ export class PersonalRoadmapService {
   }
 
   async createSkillsWithBoundary(actor: string, recipe: SkillsCreateRecipe, boundary: PersonalCommandBoundary<PreparedSkillsCreate>): Promise<CommandAck> {
-    return this.createCommand(actor, recipe, boundary);
+    const { excludedCanonicalItemIds, ...input } = recipe;
+    return this.createCommand(actor, input, boundary, undefined, excludedCanonicalItemIds);
   }
 
-  private async createCommand(actor: string, raw: unknown, boundary?: PersonalCommandBoundary<PreparedSkillsCreate>, cloneProposal?: Row): Promise<PersonalRoadmapCommandAck> {
+  private async createCommand(actor: string, raw: unknown, boundary?: PersonalCommandBoundary<PreparedSkillsCreate>, cloneProposal?: Row,
+    excludedCanonicalItemIds?: string[]): Promise<PersonalRoadmapCommandAck> {
     this.requireActor(actor);
     const input = this.parseCreate(raw); const title = titleValue(input.title);
     const commandId = input.commandId;
-    return runPersonalCommand(this.prisma, actor, 'CREATE', null, commandId, input, async (tx, prepared) => {
+    return runPersonalCommand(this.prisma, actor, 'CREATE', null, commandId,
+      excludedCanonicalItemIds?.length ? { ...input, excludedCanonicalItemIds } : input, async (tx, prepared) => {
       await this.assertUniqueActiveTitle(tx, actor, title);
       let document: PersonalRoadmapDocument; let sourceRoadmapId: string | null = null; let initialChoices: Record<string, string> = {};
       let notes: Record<string, string> = {};
@@ -558,7 +561,7 @@ export class PersonalRoadmapService {
         } else {
           if (!prepared?.catalog || !prepared.skillComposition) throw err('INVALID_INPUT', 400, 'Missing skill composition');
           if (prepared.skillComposition.fingerprint !== input.sourceFingerprint) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
-          document = composePersonalSkills(prepared.catalog, prepared.skillComposition);
+          document = prepared.effective?.projection.document ?? composePersonalSkills(prepared.catalog, prepared.skillComposition);
         }
         if (!document.placements.length) throw err('INVALID_INPUT', 400, 'Select at least one roadmap item');
       }
@@ -585,7 +588,7 @@ export class PersonalRoadmapService {
         const catalog = await getPublicRoadmapCatalog();
         if (input.careerDraft) return { catalog, visibleItems: new Set<string>(), careerDraft: await prepareCareerDraft(catalog, actor, title, input.skills, input.careerDraft) };
         return { catalog, visibleItems: new Set<string>(), skillComposition: await resolvePersonalSkills(catalog, input.skills!),
-          effective: boundary ? await prepareSkillsCreate(catalog, { commandId, title, skills: input.skills! }) : undefined };
+          effective: boundary ? await prepareSkillsCreate(catalog, { commandId, title, skills: input.skills!, excludedCanonicalItemIds }) : undefined };
       }
       if (input.mode === 'CLONE') return { catalog: await getPublicRoadmapCatalog(), visibleItems: new Set<string>() };
       return undefined;

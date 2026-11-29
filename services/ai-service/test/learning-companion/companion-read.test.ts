@@ -33,6 +33,60 @@ describe('Companion conversation detail', () => {
   });
 });
 
+describe('Companion conversation shared consent scope', () => {
+  const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
+  const operatorPolicy = { enabled: true, providerEnabled: true, profileVersion: 'operator-profile-v1',
+    provider: { termsVersion: 'operator-terms-v1' } };
+  const sharedConsent = { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true as const,
+    scope: 'CHAT_AND_ROADMAP_SUGGESTIONS' as const,
+    operatorConsent: { termsVersion: 'operator-terms-v1', profileVersion: 'operator-profile-v1', accepted: true as const } };
+
+  it('persists both current claims on a new shared-scope conversation and rejects stale operator versions', async () => {
+    const test = harness('Q&A', { operatorPolicy });
+    await expect(test.service.createConversation(actor, { requestId: '11111111-1111-4111-8111-111111111111', consent: sharedConsent }))
+      .resolves.toMatchObject({ revision: 1 });
+    expect(test.row.conversation).toMatchObject({ consentScope: 'CHAT_AND_ROADMAP_SUGGESTIONS',
+      operatorConsentTermsVersion: 'operator-terms-v1', operatorConsentProfileVersion: 'operator-profile-v1' });
+
+    const stale = harness('Q&A', { operatorPolicy });
+    await expect(stale.service.createConversation(actor, { requestId: '22222222-2222-4222-8222-222222222222', consent: {
+      ...sharedConsent, operatorConsent: { ...sharedConsent.operatorConsent, profileVersion: 'old-profile' },
+    } })).rejects.toMatchObject({ code: 'CONSENT_STALE' });
+    expect(stale.tx.learningCompanionConversation.create).not.toHaveBeenCalled();
+  });
+
+  it('upgrades an owned conversation once, advances revision, and rejects stale or foreign updates', async () => {
+    const test = harness('Q&A', { operatorPolicy });
+    const body = { expectedRevision: 1, consent: sharedConsent };
+    await expect(test.service.updateConversationConsent(actor, conversationId, body)).resolves.toMatchObject({ revision: 2 });
+    expect(test.row.conversation).toMatchObject({ consentScope: 'CHAT_AND_ROADMAP_SUGGESTIONS', revision: 2,
+      operatorConsentTermsVersion: 'operator-terms-v1', operatorConsentProfileVersion: 'operator-profile-v1' });
+
+    const stale = harness('Q&A', { operatorPolicy });
+    await expect(stale.service.updateConversationConsent(actor, conversationId, { ...body, consent: {
+      ...sharedConsent, operatorConsent: { ...sharedConsent.operatorConsent, termsVersion: 'old-terms' },
+    } })).rejects.toMatchObject({ code: 'CONSENT_STALE' });
+
+    const authorityPaused = harness('Q&A', { operatorPolicy });
+    vi.spyOn(authorityPaused.tx, '$queryRaw').mockResolvedValue([{ generation: 2, state: 'PAUSED' }]);
+    await expect(authorityPaused.service.updateConversationConsent(actor, conversationId, body))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(authorityPaused.tx.learningCompanionConversation.update).not.toHaveBeenCalled();
+
+    const changedDuringLock = harness('Q&A', { operatorPolicy });
+    vi.spyOn(changedDuringLock.tx, '$queryRaw').mockImplementation(async () => {
+      changedDuringLock.operatorTasks.policy.profileVersion = 'operator-profile-v2';
+      return [{ generation: 2, state: 'ACTIVE' }];
+    });
+    await expect(changedDuringLock.service.updateConversationConsent(actor, conversationId, body))
+      .rejects.toMatchObject({ code: 'CONSENT_STALE' });
+    expect(changedDuringLock.tx.learningCompanionConversation.update).not.toHaveBeenCalled();
+
+    await expect(test.service.updateConversationConsent({ ...actor, userId: 'different-student' }, conversationId, body))
+      .rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
 describe('Companion composition projection', () => {
   it('uses original Owner readback over a cancelled display intent and never restores purged payload', async () => {
     const childId = '11111111-1111-4111-8111-111111111111';
@@ -246,12 +300,14 @@ type ReadHarnessOptions = {
   resolvedContexts?: any[];
   catalogDataset?: any;
   previousTurns?: any[];
+  useProductionTurn?: boolean;
   beforeTurnUpdate?: (target: any, where: Record<string, unknown>) => void;
   afterPublicPageRead?: () => void;
   operatorChild?: any;
   operatorUsage?: any;
   operatorOperation?: any;
   ownerReadback?: any;
+  operatorPolicy?: any;
 };
 
 function harness(text: string, options: ReadHarnessOptions = {}) {
@@ -261,13 +317,13 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
     payloadExpiresAt: new Date(now.getTime() + 60_000), leaseUntil: new Date(now.getTime() + 60_000),
     status: 'RUNNING', revision: 1, sequence: 2, acceptedAt: now,
     input: { text, ...(options.contextRefs ? { contextRefs: options.contextRefs } : {}) }, usageJournal: null,
-    dispatchState: 'NOT_SENT', conversation: { id: conversationId, ownerId, status: 'ACTIVE', revision: 1,
+    dispatchState: 'NOT_SENT', conversation: { id: conversationId, ownerId, status: 'ACTIVE', revision: 1, consentScope: 'CHAT_ONLY',
       payloadExpiresAt: new Date(now.getTime() + 60_000), profileVersion: 'profile-v1', termsVersion: 'terms-v1' },
   };
   const turns = new Map<string, any>([[row.id, row], ...(options.previousTurns ?? []).map((turn) => [turn.id, turn] as const)]);
   const findTurn = (id?: string) => (id && turns.get(id)) ?? row;
   const tx: any = {
-    $executeRaw: vi.fn(async () => undefined), $queryRaw: vi.fn(async () => []),
+    $executeRaw: vi.fn(async () => undefined), $queryRaw: vi.fn(async () => [{ generation: 1, state: 'ACTIVE' }]),
     learningCompanionTurn: {
       findUnique: vi.fn(async ({ where }: any = {}) => findTurn(where?.id)),
       updateMany: vi.fn(async ({ where, data }: any) => {
@@ -283,8 +339,16 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
         return { count: 1 };
       }),
     },
-    learningCompanionConversation: { findUnique: vi.fn(async () => row.conversation),
-      update: vi.fn(async ({ data }: any) => { row.conversation.revision += data.revision.increment; return row.conversation; }) },
+    learningCompanionConversation: { findUnique: vi.fn(async ({ where }: any = {}) => where?.ownerId_requestId ? null : row.conversation),
+      create: vi.fn(async ({ data }: any) => { row.conversation = data; return row.conversation; }),
+      update: vi.fn(async ({ data }: any) => {
+        for (const [key, value] of Object.entries(data)) {
+          if (key === 'revision' && typeof value === 'object') row.conversation.revision += (value as any).increment;
+          else if (key === 'nextSequence' && typeof value === 'object') row.conversation.nextSequence += (value as any).increment;
+          else row.conversation[key] = value;
+        }
+        return row.conversation;
+      }) },
     learningOperatorTask: { findFirst: vi.fn(async () => options.operatorChild) },
     learningOperatorOperation: { findFirst: vi.fn(async () => options.operatorOperation ?? null) },
   };
@@ -343,14 +407,16 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
   });
   const publicDetailReader = vi.fn(async () => options.publicDetailPages?.shift() ?? readPage('DENIED', [], 'COURSE'));
   const catalogReader = vi.fn(async () => ({ dataset: options.catalogDataset ?? { roadmaps: [], items: [] } }));
+  const operatorPolicy = options.operatorPolicy ? { ...options.operatorPolicy,
+    ...(options.operatorPolicy.provider ? { provider: { ...options.operatorPolicy.provider } } : {}) } : undefined;
   const operatorTasks = options.operatorChild ? { get: vi.fn(async () => options.operatorChild),
-    getCompositionUsage: vi.fn(async () => options.operatorUsage) } : undefined;
+    getCompositionUsage: vi.fn(async () => options.operatorUsage), policy: operatorPolicy } : operatorPolicy ? { policy: operatorPolicy } : undefined;
   const service: any = new CompanionService(prisma, config, provider as any, grounding, async () => {}, operatorTasks as any, contexts,
     catalogReader, undefined, publicPageReader, publicDetailReader, options.qualificationBudget);
   const originalProcessTurn = service.processTurn.bind(service);
   const usesLegacyRead = Boolean(options.decisions || options.initialReadCalls || options.legacyRead || options.publicPages
     || options.publicDetailPages || options.ownedPages || options.ownedDetailPages || options.afterPublicPageRead || options.previousTurns);
-  if (usesLegacyRead) {
+  if (usesLegacyRead && !options.useProductionTurn) {
     service.processTurn = async (activeLease: CompanionLease, signal: AbortSignal, deadlineAt?: string) => {
       const text = row.input.text as string;
       const profileVersion = row.conversation.profileVersion as string;
@@ -1134,6 +1200,7 @@ describe('Companion observation-driven READ', () => {
       itemRef: { kind: 'ITEM', id: 'item.http' }, itemTitle: 'HTTP', itemSummary: 'Protocol', order: 0,
       importance: 'REQUIRED', relations: [] };
     const test = harness('Tell me more about that roadmap', {
+      useProductionTurn: true,
       previousTurns: [priorReadTurn([selectedRef])],
       decisions: [readDetails('skill.backend'), answerFromPassages], publicPages: [readPage('OK', priorCandidates, 'COURSE')],
       publicDetailPages: [readPage('OK', [detail], 'COURSE', { entityRefs: [selectedRef] })],
@@ -1144,6 +1211,8 @@ describe('Companion observation-driven READ', () => {
     expect(test.publicPageReader).toHaveBeenCalledOnce();
     expect(test.publicPageReader.mock.calls[0]?.[0]).toMatchObject({ query: 'backend', kind: 'SKILL_BASED', limit: 10 });
     expect(test.publicDetailReader.mock.calls.map(([id]) => id)).toEqual(['skill.backend']);
+    expect(test.provider.generateReadDecision.mock.calls[0]?.[0].generation.messages)
+      .toContainEqual({ role: 'user', text: 'Find backend roadmaps' });
     expect(test.row.result.answer.groundingStatus).toBe('GROUNDED');
   });
 
@@ -2135,7 +2204,8 @@ describe('Companion MVP safe-off', () => {
     await expect(test.service.selectComposedAction(actor, conversationId, {
       action: 'SELECT_COMPOSED_ACTION', requestId: '11111111-1111-4111-8111-111111111111', expectedRevision: 1,
       selection: { originTurnId: turnId, expectedTurnRevision: 1, compositionRevision: 1,
-        displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.java' } }, operation: 'CLONE',
+        displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.java' } }, operation: 'CREATE',
+      operatorConsent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
     })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     vi.spyOn(test.service.prisma.learningCompanionTurn, 'findUnique').mockResolvedValue(null);
     await expect(test.service.prepareRoadmapAction(actor, conversationId, {

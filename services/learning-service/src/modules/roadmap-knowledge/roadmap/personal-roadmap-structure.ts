@@ -180,6 +180,13 @@ export function preparePersonalRoadmapEditV1(document: PersonalRoadmapDocument, 
   if (removed.length !== removedIds.size || removed.some(placement => placement.ref.kind !== 'CANONICAL')) {
     throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Only exact canonical placements in the owned roadmap can be removed');
   }
+  if (removed.length === document.placements.length) {
+    throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'The roadmap must retain at least one placement');
+  }
+  if (document.relations.some(relation => relation.type === 'PREREQUISITE'
+    && removedIds.has(relation.fromPlacementId) && !removedIds.has(relation.toPlacementId))) {
+    throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'A retained placement requires a placement selected for removal');
+  }
   for (const placement of removed) if (placement.branchId
     && !document.placements.some(candidate => candidate.branchId === placement.branchId && !removedIds.has(candidate.id))) {
     throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'Removing the last placement in a branch is not supported');

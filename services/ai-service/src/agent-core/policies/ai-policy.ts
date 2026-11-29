@@ -50,7 +50,7 @@ export const AI_POLICY = {
     publicGoalCatalog: { approvalVersion: 'operator-public-goal-catalog-gemini-3.5-flash-lite-development-v1',
       policyVersion: 'operator-public-goal-catalog-v1', purpose: 'PUBLIC_GOAL_CATALOG', profileVersion: 'part3-gemini35-free-v1',
       termsVersion: 'gemini-public-goal-catalog-terms-v1' },
-    maxLiveTasks: 20, maxActorTasks: 1, maxSlots: 2, taskTtlMs: 86_400_000, workingTtlMs: 604_800_000,
+    maxLiveTasks: 20, maxActorTasks: 8, maxSlots: 2, taskTtlMs: 86_400_000, workingTtlMs: 604_800_000,
     metadataTtlMs: 2_592_000_000, maxCalls: 8, maxTools: 12, maxActiveMs: 120_000, leaseMs: 30_000,
     provider: { inputTokenBoundVersion: 'gemini-count-tokens-v1', termsVersion: 'gemini-terms-v1', maxInputTokens: 1_000_000, maxProtocolBytes: 48_000, maxOutputTokens: 2_000 },
     providerProfile: { model: 'gemini-3.5-flash-lite', profileVersion: 'part2-gemini-general-v2', termsVersion: 'gemini-terms-v1',
@@ -314,7 +314,8 @@ export function loadGroqProfile(base: ProviderProfile, model: string | undefined
     profileVersion: `groq-v1@${routeVersion.slice(0, 32)}`, termsVersion: 'groq-zdr-general-v1',
     eligibilityState: serving ? 'ENABLED' : 'QUALIFICATION_ONLY', limits: { rpm: 30, tpm: 8_000, rpd: 1_000 },
     timeoutMs: geminiRoutingEnabled(env) ? (base.capability === 'research-text' ? 20_000 : 12_000)
-      : (base.capability === 'research-text' ? 35_000 : 25_000),
+      : (base.capability === 'research-text' ? 35_000
+        : (base.capability === 'companion-text' || base.capability === 'operator-decision') ? 75_000 : 25_000),
     maxInputTokens: serving ? Math.min(base.maxInputTokens, 8_000) : 2_000,
     maxOutputTokens: serving ? base.maxOutputTokens : Math.min(base.maxOutputTokens, 1_000),
     thinkingLevel: undefined,

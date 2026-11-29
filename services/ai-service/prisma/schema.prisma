@@ -158,6 +158,9 @@ model LearningCompanionConversation {
   status            String   @default("ACTIVE")
   termsVersion      String
   profileVersion    String
+  consentScope      String   @default("CHAT_ONLY") @map("consent_scope")
+  operatorConsentTermsVersion   String? @map("operator_consent_terms_version")
+  operatorConsentProfileVersion String? @map("operator_consent_profile_version")
   acceptedAt        DateTime @default(now())
   updatedAt         DateTime @updatedAt
   payloadExpiresAt  DateTime

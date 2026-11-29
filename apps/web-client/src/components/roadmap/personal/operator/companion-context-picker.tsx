@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Check, ChevronDown, Loader2 } from 'lucide-react';
-import Link from 'next/link';
+import { BookOpen, Check, Loader2 } from 'lucide-react';
 import {
   companionContextResolutionSchema,
   searchCareerCatalog,
@@ -29,18 +28,6 @@ function sameRef(a: CompanionContextRef, b: CompanionContextRef): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function findPublicRoadmap(catalog: RoadmapCatalogSnapshot | null, ref: CompanionContextRef | undefined) {
-  if (!catalog || !ref) return undefined;
-  if (ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP') {
-    return catalog.dataset.roadmaps.find((roadmap) => roadmap.id === ref.id);
-  }
-  if (ref.kind === 'ITEM') {
-    return catalog.dataset.roadmaps.find((roadmap) =>
-      roadmap.placements.some((placement) => placement.itemId === ref.id));
-  }
-  return undefined;
-}
-
 function privateRoadmaps(result: PersonalRoadmapListResult | null) {
   return result?.entries.filter((entry) => entry.status === 'ACTIVE') ?? [];
 }
@@ -52,21 +39,14 @@ function rejectedMessage(result: CompanionContextResolution): string {
   return 'Không thể xác minh ngữ cảnh này. Hãy chọn lại từ danh sách.';
 }
 
-const OMITTED_FIELD_VIETNAMESE: Record<string, string> = {
-  'private placements': 'mục riêng tư',
-  'external URLs': 'liên kết ngoài',
-  notes: 'ghi chú cá nhân',
-  URLs: 'địa chỉ web',
-  progress: 'tiến độ học',
-  'enrollment details': 'thông tin ghi danh',
-  'lesson content': 'nội dung bài giảng chi tiết',
-  transcript: 'bản ghi âm/lời thoại',
-};
-
-function formatOmittedFields(fields: string[]): string {
-  if (!fields.length) return 'Chỉ hiển thị thông tin đã kiểm tra.';
-  const localized = fields.map(f => OMITTED_FIELD_VIETNAMESE[f] ?? f);
-  return `Không đưa vào ngữ cảnh: ${localized.join(', ')}.`;
+export function formatContextType(ref: CompanionContextRef): string {
+  switch (ref.kind) {
+    case 'MY_ROADMAP': return 'My Roadmap riêng tư';
+    case 'PUBLIC_ROADMAP': return 'Roadmap công khai';
+    case 'SKILL_ROADMAP': return 'Skill công khai';
+    case 'ITEM': return ref.roadmapId ? 'Mục học riêng tư' : 'Mục học công khai';
+    case 'LESSON': return 'Bài học';
+  }
 }
 
 export function formatContextScope(kind: string, scope: string): string {
@@ -86,7 +66,7 @@ export function CompanionContextPicker({
   disabled,
   preselect,
   defaultOpen,
-  selectedContext,
+  selectedContexts,
   initialCatalog,
   onChange,
 }: {
@@ -94,15 +74,16 @@ export function CompanionContextPicker({
   disabled: boolean;
   preselect?: CompanionContextRef;
   defaultOpen?: boolean;
-  selectedContext: ResolvedCompanionContext | null;
+  selectedContexts: ResolvedCompanionContext[];
   initialCatalog?: RoadmapCatalogSnapshot | null;
-  onChange: (resolved: ResolvedCompanionContext | null) => void;
+  onChange: (resolved: ResolvedCompanionContext[]) => void;
 }) {
-  const [open, setOpen] = useState(defaultOpen ?? false);
+  const open = defaultOpen ?? true;
   const [search, setSearch] = useState('');
+  const [ownedSearch, setOwnedSearch] = useState('');
+  const [tab, setTab] = useState<'PUBLIC' | 'OWNED'>('PUBLIC');
   const [catalog, setCatalog] = useState<RoadmapCatalogSnapshot | null>(initialCatalog ?? null);
   const [owned, setOwned] = useState<PersonalRoadmapListResult | null>(null);
-  const [ownedOpen, setOwnedOpen] = useState(false);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [loadingOwned, setLoadingOwned] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -133,8 +114,10 @@ export function CompanionContextPicker({
       }];
     });
   }, [catalog, search]);
-  const selectedPublicRoadmap = findPublicRoadmap(catalog, selectedContext?.ref);
-  const previewPublicRoadmap = findPublicRoadmap(catalog, preview?.ref);
+  const filteredOwned = useMemo(() => {
+    const query = ownedSearch.trim().toLocaleLowerCase();
+    return privateRoadmaps(owned).filter((roadmap) => !query || roadmap.title.toLocaleLowerCase().includes(query));
+  }, [owned, ownedSearch]);
 
   useEffect(() => {
     if ((!open && !preselect) || catalog) return;
@@ -177,7 +160,7 @@ export function CompanionContextPicker({
     setLoadingPreview(false);
     setPreview(null);
     setError('Tài khoản đã thay đổi. Hãy tải lại trang để tiếp tục.');
-    onChange(null);
+    onChange([]);
   }
 
   async function loadOwnedRoadmaps(page = 1) {
@@ -226,6 +209,10 @@ export function CompanionContextPicker({
 
   async function previewContext(ref: CompanionContextRef) {
     if (!actorId || disabled || authContextChanged) return;
+    if (!selectedContexts.some((context) => sameRef(context.ref, ref)) && selectedContexts.length >= 5) {
+      setError('Bạn có thể chọn tối đa 5 nguồn học. Hãy bỏ một nguồn trước khi thêm nguồn khác.');
+      return;
+    }
     const request = ++requestVersion.current;
     setLoadingPreview(true);
     setError('');
@@ -258,37 +245,29 @@ export function CompanionContextPicker({
 
   function usePreview() {
     if (!preview || disabled) return;
-    onChange(preview);
+    const alreadySelected = selectedContexts.some((context) => sameRef(context.ref, preview.ref));
+    onChange(alreadySelected
+      ? selectedContexts.filter((context) => !sameRef(context.ref, preview.ref))
+      : [...selectedContexts, preview]);
     setPreview(null);
     setSearch('');
-    setOpen(false);
   }
 
   if (disabled) return null;
 
   return (
-    <section className="space-y-3 rounded-xl border border-border/70 bg-card/70 p-3" aria-labelledby="companion-context-title">
+    <section className="space-y-4" aria-labelledby="companion-context-title">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 id="companion-context-title" className="text-sm font-semibold text-foreground">Chọn Roadmap hoặc Skill để hỏi</h2>
-          <p className="mt-1 text-xs text-muted-foreground">Xem trước nguồn trước khi chọn. Nội dung nguồn chưa được gửi tới AI.</p>
+          <h2 id="companion-context-title" className="text-sm font-semibold text-foreground">Thêm nguồn học ({selectedContexts.length}/5)</h2>
+          <p className="mt-1 text-xs text-muted-foreground">Xem trước từng nguồn. Quyền riêng tư và phân loại nguồn luôn được giữ nguyên.</p>
         </div>
-        <Button type="button" size="sm" variant="outline" onClick={() => setOpen((value) => !value)}>
-          {open ? 'Đóng danh sách' : 'Mở danh sách'}
-        </Button>
       </div>
 
       {authContextChanged ? <p role="alert" className="text-xs text-destructive">{error} Hãy tải lại trang.</p> : null}
 
-      {selectedPublicRoadmap ? (
-        <Link className="inline-flex min-h-9 items-center text-xs font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          href={`/roadmaps/${encodeURIComponent(selectedPublicRoadmap.slug)}`}>
-          Mở Roadmap hoặc Skill đã chọn
-        </Link>
-      ) : null}
-
-      {open && !authContextChanged ? (
-        <div className="space-y-3 border-t border-border/60 pt-3">
+      {!authContextChanged ? (
+        <div className="space-y-3">
           {preselect ? (
             <div className="space-y-2 rounded-lg border border-border/60 bg-background/70 p-3">
               <p className="text-xs font-medium text-foreground">Nguồn đã mở từ liên kết</p>
@@ -300,7 +279,21 @@ export function CompanionContextPicker({
             </div>
           ) : null}
 
-          <div className="space-y-1">
+          <div role="tablist" aria-label="Loại nguồn học" className="grid grid-cols-2 rounded-xl bg-muted/70 p-1">
+            <button type="button" role="tab" aria-selected={tab === 'PUBLIC'} onClick={() => setTab('PUBLIC')}
+              className={`min-h-9 rounded-lg px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${tab === 'PUBLIC' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}>
+              Công khai
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'OWNED'} onClick={() => {
+              setTab('OWNED');
+              if (!owned && !loadingOwned) void loadOwnedRoadmaps();
+            }}
+              className={`min-h-9 rounded-lg px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${tab === 'OWNED' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}>
+              My Roadmap của tôi
+            </button>
+          </div>
+
+          {tab === 'PUBLIC' ? <div className="space-y-1">
             <label htmlFor="companion-context-search" className="text-xs font-medium text-foreground">Tìm Roadmap hoặc Skill</label>
             <input
               id="companion-context-search"
@@ -317,23 +310,28 @@ export function CompanionContextPicker({
               autoComplete="off"
               className="min-h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
-          </div>
+          </div> : <div className="space-y-1">
+            <label htmlFor="companion-owned-search" className="text-xs font-medium text-foreground">Tìm My Roadmap của bạn</label>
+            <input id="companion-owned-search" type="search" value={ownedSearch} maxLength={120}
+              onChange={(event) => setOwnedSearch(event.target.value)} placeholder="Tìm theo tên lộ trình" autoComplete="off"
+              className="min-h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+          </div>}
 
-          {loadingCatalog ? <p role="status" aria-live="polite" className="text-xs text-muted-foreground">Đang tải danh mục Roadmap…</p> : null}
-          {!loadingCatalog && search.trim().length < 2 ? <p className="text-xs text-muted-foreground">Nhập ít nhất 2 ký tự để tìm trong danh mục công khai.</p> : null}
-          {search.trim().length >= 2 && options.length === 0 && !loadingCatalog ? (
+          {tab === 'PUBLIC' && loadingCatalog ? <p role="status" aria-live="polite" className="text-xs text-muted-foreground">Đang tải danh mục Roadmap…</p> : null}
+          {tab === 'PUBLIC' && !loadingCatalog && search.trim().length < 2 ? <p className="text-xs text-muted-foreground">Nhập ít nhất 2 ký tự để tìm trong danh mục công khai.</p> : null}
+          {tab === 'PUBLIC' && search.trim().length >= 2 && options.length === 0 && !loadingCatalog ? (
             <p role="status" className="text-xs text-muted-foreground">Không tìm thấy Roadmap hoặc Skill phù hợp.</p>
           ) : null}
-          {options.length > 0 ? (
+          {tab === 'PUBLIC' && options.length > 0 ? (
             <ul className="max-h-56 space-y-1 overflow-y-auto" aria-label="Kết quả Roadmap và Skill công khai">
               {options.map((option) => {
-                const isSelected = !!selectedContext && sameRef(selectedContext.ref, option.ref);
+                const isSelected = selectedContexts.some((context) => sameRef(context.ref, option.ref));
                 return (
                   <li key={JSON.stringify(option.ref)}>
                     <button
                       type="button"
                       aria-pressed={isSelected}
-                      disabled={loadingPreview || !actorId}
+                      disabled={loadingPreview || !actorId || (!isSelected && selectedContexts.length >= 5)}
                       onClick={() => void previewContext(option.ref)}
                       className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                     >
@@ -351,32 +349,18 @@ export function CompanionContextPicker({
             </ul>
           ) : null}
 
-          <div className="border-t border-border/60 pt-2">
-            <button
-              type="button"
-              aria-expanded={ownedOpen}
-              className="flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 text-left text-sm font-medium text-foreground hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => {
-                const next = !ownedOpen;
-                setOwnedOpen(next);
-                if (next && !owned) void loadOwnedRoadmaps();
-              }}
-            >
-              <span>My Roadmap của tôi · Riêng tư</span>
-              <ChevronDown aria-hidden="true" className={`size-4 transition-transform ${ownedOpen ? 'rotate-180' : ''}`} />
-            </button>
-            {ownedOpen ? (
+          {tab === 'OWNED' ? (
               <div className="space-y-2 px-1 pt-2">
                 {loadingOwned ? <p role="status" className="text-xs text-muted-foreground">Đang tải My Roadmap của bạn…</p> : null}
-                {owned && privateRoadmaps(owned).length === 0 ? <p role="status" className="text-xs text-muted-foreground">Chưa có My Roadmap đang hoạt động.</p> : null}
-                {owned && privateRoadmaps(owned).length > 0 ? (
+                {owned && filteredOwned.length === 0 ? <p role="status" className="text-xs text-muted-foreground">Không tìm thấy My Roadmap phù hợp.</p> : null}
+                {owned && filteredOwned.length > 0 ? (
                   <ul className="max-h-48 space-y-1 overflow-y-auto" aria-label="My Roadmap riêng tư">
-                    {privateRoadmaps(owned).map((roadmap) => {
+                    {filteredOwned.map((roadmap) => {
                       const ref: CompanionContextRef = { kind: 'MY_ROADMAP', id: roadmap.id };
-                      const isSelected = !!selectedContext && sameRef(selectedContext.ref, ref);
+                      const isSelected = selectedContexts.some((context) => sameRef(context.ref, ref));
                       return (
                         <li key={roadmap.id}>
-                          <button type="button" aria-pressed={isSelected} disabled={loadingPreview}
+                          <button type="button" aria-pressed={isSelected} disabled={loadingPreview || (!isSelected && selectedContexts.length >= 5)}
                             onClick={() => void previewContext(ref)}
                             className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
                             <span className="min-w-0 flex-1 truncate font-medium text-foreground">{roadmap.title}</span>
@@ -399,8 +383,7 @@ export function CompanionContextPicker({
                   </Button>
                 ) : null}
               </div>
-            ) : null}
-          </div>
+          ) : null}
 
           {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
           {preview ? (
@@ -410,20 +393,13 @@ export function CompanionContextPicker({
                 <div className="min-w-0">
                   <p className="break-words text-sm font-semibold text-foreground">{preview.title}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {preview.ref.kind === 'MY_ROADMAP' ? 'My Roadmap · Riêng tư' : preview.ref.kind === 'SKILL_ROADMAP' ? 'Skill · Công khai' : preview.ref.kind === 'PUBLIC_ROADMAP' ? 'Roadmap · Công khai' : preview.ref.kind === 'LESSON' ? 'Bài học · Theo quyền ghi danh' : 'Mục học · Công khai'} · {formatContextScope(preview.ref.kind, preview.scope)}
-                  </p>
-                  <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
-                    {formatOmittedFields(preview.omittedFields)} Nội dung nguồn chưa được gửi tới AI.
+                    {formatContextType(preview.ref)}
                   </p>
                 </div>
               </div>
-              {previewPublicRoadmap ? (
-                <Link className="inline-flex min-h-9 items-center text-xs font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  href={`/roadmaps/${encodeURIComponent(previewPublicRoadmap.slug)}`}>
-                  Mở Roadmap hoặc Skill này
-                </Link>
-              ) : null}
-              <Button type="button" size="sm" onClick={usePreview}>Dùng lựa chọn này</Button>
+              <Button type="button" size="sm" onClick={usePreview}>
+                {selectedContexts.some((context) => sameRef(context.ref, preview.ref)) ? 'Bỏ nguồn này' : 'Thêm nguồn'}
+              </Button>
             </div>
           ) : loadingPreview ? (
             <p role="status" aria-live="polite" className="flex items-center gap-2 text-xs text-muted-foreground">

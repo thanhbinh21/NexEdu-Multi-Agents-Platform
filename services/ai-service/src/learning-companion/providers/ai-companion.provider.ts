@@ -265,7 +265,8 @@ export class AiCompanionProvider {
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
       options: {
-        maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
+        maxOutputTokens: Math.min(profile.agentRoutingEnabled ? COMPANION_BOUNDS.answerTokens : 1_800,
+          COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
       },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
@@ -540,7 +541,11 @@ export class AiCompanionProvider {
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
       options: {
-        maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
+        maxOutputTokens: Math.min(
+          safeInput.phase === 'SYNTHESIZE'
+            ? (profile.agentRoutingEnabled ? COMPANION_BOUNDS.answerTokens : 1_500)
+            : (profile.agentRoutingEnabled ? 1_500 : 900),
+          COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
       },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });

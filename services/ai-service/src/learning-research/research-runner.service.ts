@@ -15,6 +15,7 @@ import {
   researchStepArtifactV2Schema,
   type ProjectConstraintsV1,
   type ResearchCandidateRef,
+  type ResearchToolActionV1,
   type ResearchEvidenceV1,
   type ResearchExecutionJournalAny,
   type ResearchExecutionJournalV1,
@@ -40,6 +41,7 @@ import { AiCapabilityError, AiCapabilityService } from '../capabilities/ai-capab
 import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
 import { APPROVED_PUBLISHERS, isResearchEvidenceProviderExportable, matchApprovedPublisherUrl, PUBLISHER_INDEX_POLICY_VERSION } from './publisher-manifest.js';
 import { collectCatalogResearchEvidence } from './research-catalog-reader.js';
+import { discoverGitHubEvidence, githubRepositoryQueryHint } from './research-github.js';
 import {
   collectResearchEvidence,
   inferVersionConstraint,
@@ -79,6 +81,7 @@ export type ResearchRunnerDeps = {
   searchIndex?: typeof searchPublisherIndex;
   collectExternal?: typeof collectResearchEvidence;
   collectCatalog?: typeof collectCatalogResearchEvidence;
+  discoverGitHub?: typeof discoverGitHubEvidence;
   graphService?: ResearchGraphService;
   allowResearchTextBackup?: boolean;
   resolveProviderPin?: (step: { stepId: string; phase: ResearchStepPhaseV2 }) => 'gemini' | 'groq' | 'deepseek' | 'vibi' | undefined;
@@ -121,11 +124,11 @@ function withRejectedSeedLimitation(
   seeds: readonly string[],
   language: 'vi' | 'en',
 ): ResearchResultV1 {
-  const { rejectedSeedCount } = partitionResearchSeeds(seeds);
+  const { rejectedSeedCount, rejectedSeedIndexes } = partitionResearchSeeds(seeds);
   if (rejectedSeedCount <= 0) return result;
   const note = language === 'vi'
-    ? `${rejectedSeedCount} URL tham khảo nằm ngoài danh sách nguồn chính thức được phép nên đã bị bỏ qua.`
-    : `${rejectedSeedCount} reference URL(s) were outside the approved official source allowlist and were skipped.`;
+    ? `${rejectedSeedCount} URL tham khảo (số ${rejectedSeedIndexes.map((index) => index + 1).join(', ')}) nằm ngoài phạm vi nguồn được phép nên đã bị bỏ qua; các nguồn phù hợp khác vẫn được tìm kiếm.`
+    : `${rejectedSeedCount} reference URL(s) (#${rejectedSeedIndexes.map((index) => index + 1).join(', ')}) were outside the permitted source scope and were skipped; other relevant sources were still considered.`;
   if (result.limitations.includes(note)) return result;
   return {
     ...result,
@@ -176,6 +179,9 @@ export function inferPublisherFamiliesFromGoal(
   }
   if (/rfc\d*|oauth|http semantics|rest api|problem details|status code|stateless|jwt|edge|worker|cloudflare|sqlite/iu.test(combined)) {
     families.push('ietf-rfc');
+  }
+  for (const [pattern, publisher] of [[/sqlite/iu, 'sqlite-docs'], [/fastapi/iu, 'fastapi-docs'], [/python/iu, 'python-docs'], [/kubernetes|k8s/iu, 'kubernetes-docs'], [/docker|container/iu, 'docker-docs'], [/mdn|javascript|css|html|browser/iu, 'mdn-docs'], [/next\.?js/iu, 'nextjs-docs'], [/nestjs/iu, 'nestjs-docs']] as const) {
+    if (pattern.test(combined)) families.unshift(publisher);
   }
   if (families.length > 0) return [...new Set(families)];
   if (researchMode === 'APP_BLUEPRINT' || researchMode === 'PROJECT_TO_SKILL') {
@@ -433,6 +439,7 @@ export class ResearchRunnerService {
 
     // 3. VERIFY stage
     evidence = evidence.filter(item => isResearchEvidenceProviderExportable(item));
+
     if (evidence.length === 0) {
       const insufficient: ResearchResultV1 = {
         version: 1,
@@ -711,7 +718,9 @@ export class ResearchRunnerService {
     return {
       ...result,
       reportMeta: {
-        researchMode: lease.input?.researchMode ?? 'GENERAL_RESEARCH',
+        ...result.reportMeta,
+        researchMode: result.reportMeta?.researchMode ?? lease.input?.researchMode ?? 'GENERAL_RESEARCH',
+        provenanceMode: sourceCount === 0 ? 'MODEL_ONLY_ADVISORY' : result.status === 'COMPLETE' ? 'EVIDENCE_BACKED' : 'PARTIAL_EVIDENCE',
         generatedAt: result.asOf,
         ...(customConstraints && customConstraints.length > 0
           ? { customConstraintsApplied: customConstraints }
@@ -2014,7 +2023,7 @@ export class ResearchRunnerService {
     const searchIndexFn = deps.searchIndex ?? searchPublisherIndex;
     const collectExternalFn = deps.collectExternal ?? collectResearchEvidence;
     const collectCatalogFn = deps.collectCatalog ?? collectCatalogResearchEvidence;
-    const effectiveMode = lease.input.researchMode ?? 'GENERAL_RESEARCH';
+    let effectiveMode = lease.input.researchMode ?? 'GENERAL_RESEARCH';
     const persisted = process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON
       ? await this.prisma.researchTask.findUnique({ where: { id: lease.taskId },
         select: { id: true, requestId: true, ownerId: true, input: true, sourcePolicyVersion: true, acceptedAt: true,
@@ -2142,7 +2151,7 @@ export class ResearchRunnerService {
       }
 
       const effectiveProviderPin =
-        params.providerPin ?? deps.resolveProviderPin?.({ stepId: params.stepId, phase: params.phase });
+        currentJournal.providerPin ?? params.providerPin ?? deps.resolveProviderPin?.({ stepId: params.stepId, phase: params.phase });
 
       const canReuseIntent =
         existingStep?.currentIntent !== undefined &&
@@ -2409,6 +2418,7 @@ export class ResearchRunnerService {
     if (!plan) {
       const planInput = {
         goal: lease.input.goal,
+        ...(lease.input.additionalContext ? { additionalContext: lease.input.additionalContext } : {}),
         language: lease.input.language,
         researchMode: effectiveMode,
         ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
@@ -2458,6 +2468,8 @@ export class ResearchRunnerService {
       return this.commitTerminal(lease, 'PARTIAL', 'CLARIFICATION_REQUIRED', clarifyResult, [], traceId, currentJournal);
     }
 
+    effectiveMode = plan.researchMode;
+    const outputProfile = plan.outputProfile;
     const routeEval = await this.capabilityService.evaluateCapabilityRoutes?.('research-text').catch(() => undefined);
     const synthPin = deps.resolveProviderPin?.({ stepId: 'synth-fast', phase: 'SYNTH' });
     const analyzePin = deps.resolveProviderPin?.({ stepId: 'analyze-1', phase: 'ANALYZE' });
@@ -2468,7 +2480,7 @@ export class ResearchRunnerService {
     const geminiReady =
       synthPin !== 'groq' &&
       analyzePin !== 'groq' &&
-      (!routeEval || routeEval.routes.some((r) => r.provider === 'gemini' && r.capacityState === 'AVAILABLE'));
+      Boolean(routeEval?.routes.some((r) => r.provider === 'gemini' && r.capacityState === 'AVAILABLE'));
     const isHighCapacity = deepSeekReady || geminiReady;
     const excerptChars = isHighCapacity ? 3_500 : 2_000;
     const analyzeMaxOutput = isHighCapacity
@@ -2513,6 +2525,25 @@ export class ResearchRunnerService {
       sourceGets: number;
       catalogFound: boolean;
     }> => {
+      excludeUrls = new Set([...excludeUrls, ...(currentJournal.failedSourceUrls ?? [])]);
+      const used = currentJournal.readDebits.reduce((sum, debit) => ({
+        index: sum.index + debit.indexGetsUsed, source: sum.source + debit.sourceGetsUsed,
+        catalog: sum.catalog + debit.catalogCallsUsed,
+      }), { index: 0, source: 0, catalog: 0 });
+      const githubReader = deps.discoverGitHub ?? (!deps.searchIndex && !deps.collectExternal && currentJournal.providerPin && !vibiAuthorization ? discoverGitHubEvidence : undefined);
+      const githubHint = (lease.input.seeds ?? []).map(githubRepositoryQueryHint).find(Boolean);
+      const indexAllowance = Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxIndexGets - used.index);
+      const sourceAllowance = Math.max(0, Math.min(excludeUrls.size === 0 ? 8 : 6,
+        RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets - used.source, RESEARCH_GRAPH_V2_BOUNDS.maxSources - evidence.length));
+      const collectCatalog = includeCatalog && used.catalog < RESEARCH_GRAPH_V2_BOUNDS.maxCatalogCalls;
+      const debitIndex = currentJournal.readDebits.length;
+      // Reserve before I/O so a crash cannot grant the same read budget again.
+      if (!(await persistJournal({ ...currentJournal, readDebits: [...currentJournal.readDebits, {
+        stepOrdinal: currentJournal.logicalStepOrdinal, actionFingerprint: `v2-read-${debitIndex}`,
+        indexGetsUsed: indexAllowance, sourceGetsUsed: sourceAllowance, catalogCallsUsed: collectCatalog ? 1 : 0,
+        recordedAt: new Date().toISOString(),
+      }] }))) throw new Error('RESEARCH_READ_FENCED');
+      let indexGets = 0;
       const retrievalBudgetMs = Math.max(4_000,
         Math.min(RESEARCH_GRAPH_BOUNDS.readTimeoutMs * 3, lease.deadlineAt.getTime() - Date.now() - 5_000));
       const collectSignal = AbortSignal.any([signal, AbortSignal.timeout(retrievalBudgetMs)]);
@@ -2522,13 +2553,14 @@ export class ResearchRunnerService {
         searchPlan,
         {
           policyVersion: PUBLISHER_INDEX_POLICY_VERSION,
-          maxIndexGets: RESEARCH_GRAPH_V2_BOUNDS.maxIndexGets,
+          maxIndexGets: Math.max(0, indexAllowance - (githubReader ? 2 : 0)),
+          onIndexGet: () => { indexGets += 1; },
           ...(effectiveVersionConstraint ? { versionConstraint: effectiveVersionConstraint } : {}),
           seeds: excludeUrls.size === 0 ? (lease.input.seeds ?? []) : [],
           excludeUrls,
         },
         discoverySignal,
-      ).catch(() => [] as ExternalSearchCandidate[]);
+      ).catch(() => { indexGets = indexAllowance; return [] as ExternalSearchCandidate[]; });
 
       const mergedCandidatesMap = new Map<string, ExternalSearchCandidate>();
       for (const candidate of [...searchCandidates, ...extraCandidates]) {
@@ -2556,10 +2588,6 @@ export class ResearchRunnerService {
         ]),
       ];
 
-      const roundSourceGets = excludeUrls.size === 0
-        ? Math.min(8, RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets, RESEARCH_BOUNDS.maxSourceGets)
-        : Math.max(1, Math.min(6, RESEARCH_GRAPH_V2_BOUNDS.maxSources - evidence.length));
-
       const [extResult, catEvidence] = await Promise.all([
         collectExternalFn(
           balancedCandidates,
@@ -2569,36 +2597,51 @@ export class ResearchRunnerService {
             maxDecodedBytes: 2 * 1024 * 1024,
             maxChars: 24_000,
             maxExcerptChars: excerptChars,
-            maxSourceGets: roundSourceGets,
+            maxSourceGets: Math.max(0, sourceAllowance - (githubReader ? 2 : 0)),
             queryTokens,
             excludeUrls,
             ...(effectiveVersionConstraint ? { versionConstraint: effectiveVersionConstraint } : {}),
           },
           collectSignal,
-        ).catch(() => ({ evidence: [] as ResearchEvidenceV1[], failedUrls: [], sourceGets: 0 })),
-        includeCatalog
+        ).catch(() => ({ evidence: [] as ResearchEvidenceV1[], failedUrls: [], sourceGets: sourceAllowance })),
+        collectCatalog
           ? collectCatalogFn(searchPlan, lease.input.goal, collectSignal).catch(() => [] as ResearchEvidenceV1[])
           : Promise.resolve([] as ResearchEvidenceV1[]),
       ]);
 
+      let githubSourceGets = 0;
+      const githubEvidence = githubReader && (githubHint || extResult.evidence.length === 0 && catEvidence.length === 0)
+        ? await githubReader(githubHint ?? searchPlan.queries[0] ?? lease.input.goal, {
+          queryTokens,
+          maxIndexGets: Math.max(0, indexAllowance - indexGets), maxSourceGets: Math.max(0, sourceAllowance - extResult.sourceGets),
+          onIndexGet: () => { indexGets++; }, onSourceGet: () => { githubSourceGets++; },
+        }, collectSignal) : [];
+      const debit = currentJournal.readDebits[debitIndex]!;
+      if (!(await persistJournal({ ...currentJournal,
+        failedSourceUrls: [...new Set([...(currentJournal.failedSourceUrls ?? []), ...extResult.failedUrls])].slice(-64),
+        readDebits: currentJournal.readDebits.map((entry, index) =>
+        index === debitIndex ? { ...debit, indexGetsUsed: Math.min(indexAllowance, indexGets),
+          sourceGetsUsed: Math.min(sourceAllowance, extResult.sourceGets + githubSourceGets) } : entry) }))) throw new Error('RESEARCH_READ_FENCED');
       const seenEv = new Set(evidence.map((e) => e.evidenceId));
+      const seenHashes = new Set(evidence.map((e) => e.contentHash));
       const newEvidence: ResearchEvidenceV1[] = [];
-      for (const item of [...extResult.evidence, ...catEvidence]) {
+      for (const item of [...extResult.evidence, ...catEvidence, ...githubEvidence]) {
         if (evidence.length + newEvidence.length >= RESEARCH_GRAPH_V2_BOUNDS.maxSources) break;
-        if (seenEv.has(item.evidenceId)) continue;
+        if (seenEv.has(item.evidenceId) || seenHashes.has(item.contentHash)) continue;
         if (item.normalizedUrl && excludeUrls.has(item.normalizedUrl)) continue;
         if (!isResearchEvidenceProviderExportable(item) || (vibiAuthorization && !allowedPublishers.has(item.publisherKey))) continue;
         const parsedEv = researchEvidenceV1Schema.safeParse(item);
         if (!parsedEv.success) continue;
         seenEv.add(parsedEv.data.evidenceId);
+        seenHashes.add(parsedEv.data.contentHash);
         newEvidence.push(parsedEv.data);
       }
 
       return {
         newEvidence,
         candidates: allCandidates,
-        indexGets: 1,
-        sourceGets: extResult.sourceGets,
+        indexGets,
+        sourceGets: extResult.sourceGets + githubSourceGets,
         catalogFound: catEvidence.length > 0,
       };
     };
@@ -2616,6 +2659,7 @@ export class ResearchRunnerService {
         clarificationNeeded: false,
       };
       const shouldCollectCatalog = !vibiAuthorization && (
+        outputProfile?.includeSkillLinks || outputProfile?.includeArchitectureBlueprint ||
         effectiveMode === 'APP_BLUEPRINT' ||
         effectiveMode === 'PROJECT_TO_SKILL' ||
         plan.subQuestions.some((q) => q.desiredEvidenceKind === 'CATALOG_PUBLIC'));
@@ -2636,8 +2680,8 @@ export class ResearchRunnerService {
         title: c.title,
         epoch: 1,
       }));
-      const supportedQIds = evidence.length > 0 ? plan.subQuestions.map((q) => q.questionId) : [];
-      const missingQIds = evidence.length > 0 ? [] : plan.subQuestions.map((q) => q.questionId);
+      const supportedQIds: string[] = [];
+      const missingQIds = plan.subQuestions.map((q) => q.questionId);
 
       const savedObs = await persistJournal({
         ...currentJournal,
@@ -2655,22 +2699,55 @@ export class ResearchRunnerService {
           remainingIndexGets: Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxIndexGets - initialRetrieval.indexGets),
           remainingSourceGets: Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets - initialRetrieval.sourceGets),
         },
-        readDebits: [
-          ...currentJournal.readDebits,
-          {
-            stepOrdinal: currentJournal.logicalStepOrdinal,
-            actionFingerprint: 'v2-initial-retrieve',
-            indexGetsUsed: initialRetrieval.indexGets,
-            sourceGetsUsed: initialRetrieval.sourceGets,
-            catalogCallsUsed: shouldCollectCatalog ? 1 : 0,
-            recordedAt: new Date().toISOString(),
-          },
-        ],
+
       });
       if (!savedObs) return isExpired() ? 'EXPIRED' : 'FENCED';
     }
 
+    while (currentJournal.providerPin && evidence.length === 0
+      && currentJournal.discoveryRound < RESEARCH_GRAPH_V2_BOUNDS.maxDiscoveryRounds - 1
+      && currentJournal.readDebits.reduce((sum, debit) => sum + debit.sourceGetsUsed, 0) < RESEARCH_GRAPH_V2_BOUNDS.maxSourceGets) {
+      const failed = new Set(currentJournal.failedSourceUrls ?? []);
+      const fresh = currentJournal.candidateRefs.filter((candidate) => !failed.has(candidate.normalizedUrl));
+      if (fresh.length === 0 || Date.now() + 25_000 >= lease.deadlineAt.getTime()) break;
+      const retrieval = await runBoundedRetrieval({ ...plan, version: 1, publisherFamilies: resolvedFamilies },
+        fresh.map((candidate, index) => ({ evidenceId: candidate.candidateId, sourceKind: 'EXTERNAL',
+          publisherKey: candidate.publisherKey, normalizedUrl: candidate.normalizedUrl, title: candidate.title,
+          rightsRef: APPROVED_PUBLISHERS.find((publisher) => publisher.publisherKey === candidate.publisherKey)?.rightsRef ?? 'PUBLIC_APPROVED', score: 90 - index })),
+        failed, plan.subQuestions, false);
+      evidence = retrieval.newEvidence;
+      if (!(await persistJournal({ ...currentJournal, discoveryRound: currentJournal.discoveryRound + 1, evidenceRefs: evidence }))) {
+        return isExpired() ? 'EXPIRED' : 'FENCED';
+      }
+    }
+
     if (evidence.length === 0) {
+      if (currentJournal.providerPin && !plan.insufficientReason) {
+        const advice = await executeV2Step({ stepId: 'synth-advisory', phase: 'SYNTH', inputSchema: 'research.synthesize.v2',
+          inputPayload: { goal: lease.input.goal, language: lease.input.language, researchMode: effectiveMode,
+            ...(lease.input.additionalContext ? { additionalContext: lease.input.additionalContext } : {}),
+            ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+            ...(outputProfile ? { outputProfile } : {}), asOf: currentJournal.asOf, subQuestions: plan.subQuestions,
+            artifacts: [], selectedExcerpts: [],
+          }, maxOutputTokens: RESEARCH_GRAPH_V2_BOUNDS.synthOutputTokens });
+        if (advice.kind === 'WAIT_CAPACITY') return { kind: 'WAIT_CAPACITY', retryAt: advice.retryAt, dimension: advice.dimension, stepId: advice.stepId, usageJournal: currentJournal };
+        if (advice.kind === 'UNCERTAIN') return 'UNCERTAIN';
+        if (advice.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+        if (advice.kind === 'SETTLED') {
+          const raw = advice.result && typeof advice.result === 'object' && 'result' in advice.result ? advice.result.result : advice.result;
+          const normalized = normalizeResearchSynthesisProviderOutput(raw, []);
+          const parsedAdvice = researchResultV1Schema.safeParse(normalized);
+          const checkedAdvice = parsedAdvice.success ? validateResearchResult({ ...parsedAdvice.data, status: 'INSUFFICIENT_EVIDENCE' }, [], {
+            allowedQuestionIds: plan.subQuestions.map((question) => question.questionId), strictV2: true,
+            researchMode: effectiveMode, outputProfile, versionConstraint: effectiveVersionConstraint,
+          }) : undefined;
+          if (checkedAdvice?.valid && checkedAdvice.normalizedResult && parsedAdvice.success && parsedAdvice.data.sources.length === 0 && parsedAdvice.data.findings.every((finding) => finding.evidenceIds.length === 0 && finding.status !== 'SUPPORTED' && finding.status !== 'CONFLICTING')) {
+            return this.commitTerminal(lease, 'PARTIAL', 'INSUFFICIENT_EVIDENCE', { ...checkedAdvice.normalizedResult, status: 'INSUFFICIENT_EVIDENCE',
+              reportMeta: { researchMode: effectiveMode, generatedAt: currentJournal.asOf, provenanceMode: 'MODEL_ONLY_ADVISORY', ...(outputProfile ? { outputProfile } : {}) },
+            }, [], traceId, currentJournal);
+          }
+        }
+      }
       const insufficientMsg = lease.input.language === 'vi'
         ? 'Không tìm thấy nguồn tài liệu công khai được phê duyệt phù hợp để kiểm chứng các câu hỏi nghiên cứu.'
         : 'No matching approved public sources were found to verify the research questions.';
@@ -2696,6 +2773,7 @@ export class ResearchRunnerService {
         inputSchema: 'research.synthesize.v1',
         inputPayload: {
           goal: lease.input.goal,
+        ...(lease.input.additionalContext ? { additionalContext: lease.input.additionalContext } : {}),
           language: lease.input.language,
           researchMode: effectiveMode,
           ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
@@ -2770,8 +2848,9 @@ export class ResearchRunnerService {
         | { ok: false; disposition: ResearchRunDisposition }
       > => {
         const chunkSize = currentJournal.adaptationUsed ? 1 : (isHighCapacity ? 4 : 2);
-        const remainingGenBudget = Math.max(1, RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls - currentJournal.metrics.generateCalls - 1);
-        const maxAnalyzeChunks = Math.max(1, Math.min(remainingGenBudget, isHighCapacity ? 4 : RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls - 2));
+        const remainingGenBudget = Math.max(0, RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls - currentJournal.metrics.generateCalls - 2);
+        const maxAnalyzeChunks = Math.max(0, Math.min(remainingGenBudget, isHighCapacity ? 4 : RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls - 2));
+        if (maxAnalyzeChunks === 0) return { ok: true, stepIds: [] };
         const rankedEvidence =
           targetEvidence.length > maxAnalyzeChunks * chunkSize
             ? selectRelevantEvidenceForQuestions(targetEvidence, targetSubQuestions, maxAnalyzeChunks * chunkSize, excerptChars)
@@ -2792,6 +2871,7 @@ export class ResearchRunnerService {
           const buildAnalyzePayload = (refs: ResearchEvidenceV1[]) => {
             const basePayload = {
               goal: lease.input.goal,
+        ...(lease.input.additionalContext ? { additionalContext: lease.input.additionalContext } : {}),
               language: lease.input.language,
               researchMode: effectiveMode,
               ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
@@ -2887,10 +2967,10 @@ export class ResearchRunnerService {
             const partial = buildSafePartial(plan.subQuestions, evidence, 'Step artifact validation failed.');
             return { ok: false, disposition: await this.commitTerminal(lease, 'PARTIAL', 'SYNTHESIS_FALLBACK', partial, evidence, traceId, currentJournal) };
           }
-          const artCheck = validateResearchStepArtifactV2(parsedArt.data, allowedEvSet, allowedQSet);
+          const artCheck = validateResearchStepArtifactV2(parsedArt.data, allowedEvSet, allowedQSet, evidence, effectiveVersionConstraint);
           if (!artCheck.valid) {
             const filteredClaims = parsedArt.data.claims.filter(
-              (c) => allowedQSet.has(c.questionId) && c.evidenceIds.every((id) => allowedEvSet.has(id)) && (c.status !== 'SUPPORTED' || c.evidenceIds.length > 0),
+              (c) => allowedQSet.has(c.questionId) && c.evidenceIds.every((id) => allowedEvSet.has(id)) && validateResearchStepArtifactV2({ ...parsedArt.data, claims: [c] }, allowedEvSet, allowedQSet, evidence, effectiveVersionConstraint).valid,
             );
             parsedArt.data.claims = filteredClaims;
           }
@@ -2925,12 +3005,19 @@ export class ResearchRunnerService {
         }
 
         const fetchedUrls = new Set(
-          evidence.map((e) => e.normalizedUrl).filter((u): u is string => Boolean(u)),
+          [...evidence.map((e) => e.normalizedUrl).filter((u): u is string => Boolean(u)), ...(currentJournal.failedSourceUrls ?? [])],
         );
         const unreadCandidates = currentJournal.candidateRefs.filter(
           (c) => !fetchedUrls.has(c.normalizedUrl) && (!vibiAuthorization || allowedPublishers.has(c.publisherKey)),
         );
         const missingQuestions = plan.subQuestions.filter((q) => missingQIds.includes(q.questionId));
+        let action: ResearchToolActionV1;
+        const candidateAction: ResearchToolActionV1 = { kind: 'READ_SOURCE',
+          candidateIds: unreadCandidates.slice(0, 4).map((candidate) => candidate.candidateId), questionIds: missingQIds };
+        if (currentJournal.providerPin && unreadCandidates.length > 0
+          && !currentJournal.triedActionFingerprints.includes(normalizeActionFingerprint(candidateAction))) {
+          action = candidateAction;
+        } else {
         const decideStepId = `decide-r${round + 1}`;
         const decideRes = await executeV2Step({
           stepId: decideStepId,
@@ -2938,6 +3025,7 @@ export class ResearchRunnerService {
           inputSchema: 'research.next-action.v1',
           inputPayload: {
             goal: lease.input.goal,
+        ...(lease.input.additionalContext ? { additionalContext: lease.input.additionalContext } : {}),
             language: lease.input.language,
             researchMode: effectiveMode,
             ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
@@ -2990,10 +3078,11 @@ export class ResearchRunnerService {
         const parsedDec = researchDecisionV1Schema.safeParse(rawDecision);
         if (!parsedDec.success || parsedDec.data.kind !== 'READ_ACTION') break;
 
-        const action = parsedDec.data.action;
+        action = parsedDec.data.action;
+        }
         const fingerprint = normalizeActionFingerprint(action);
         if (currentJournal.triedActionFingerprints.includes(fingerprint)) {
-          if (unreadCandidates.length === 0) break;
+          continue;
         }
 
         let roundPlan: ResearchPlanV1;
@@ -3064,7 +3153,7 @@ export class ResearchRunnerService {
             discoveryRound: round + 1,
             triedActionFingerprints: [...currentJournal.triedActionFingerprints, fingerprint].slice(-24),
           });
-          break;
+          continue;
         }
 
         evidence = [...evidence, ...followRetrieval.newEvidence].slice(0, RESEARCH_GRAPH_V2_BOUNDS.maxSources);
@@ -3085,17 +3174,7 @@ export class ResearchRunnerService {
           triedActionFingerprints: [...currentJournal.triedActionFingerprints, fingerprint].slice(-24),
           candidateRefs: [...currentJournal.candidateRefs, ...newCandRefs].slice(0, 64),
           evidenceRefs: evidence,
-          readDebits: [
-            ...currentJournal.readDebits,
-            {
-              stepOrdinal: currentJournal.logicalStepOrdinal,
-              actionFingerprint: fingerprint.slice(0, 400),
-              indexGetsUsed: followRetrieval.indexGets,
-              sourceGetsUsed: followRetrieval.sourceGets,
-              catalogCallsUsed: runCatalog ? 1 : 0,
-              recordedAt: new Date().toISOString(),
-            },
-          ].slice(-24),
+
         });
         if (!savedRound) return isExpired() ? 'EXPIRED' : 'FENCED';
 
@@ -3107,22 +3186,28 @@ export class ResearchRunnerService {
         if (!followAnalyze.ok) return followAnalyze.disposition;
       }
 
+      if (currentJournal.observation) {
+        const missingQuestionIds = computeMissingQuestionIds(currentJournal.artifacts, evidence);
+        if (!(await persistJournal({ ...currentJournal, observation: { ...currentJournal.observation,
+          supportedQuestionIds: requiredQIds.filter((id) => !missingQuestionIds.includes(id)), missingQuestionIds,
+        } }))) return isExpired() ? 'EXPIRED' : 'FENCED';
+      }
       const settledArtifactKeys = Object.keys(currentJournal.artifacts);
       const chunkArtifacts = settledArtifactKeys
         .map((id) => currentJournal.artifacts[id])
         .filter((a): a is ResearchStepArtifactV2 => Boolean(a));
       const allowedEvSet = new Set(evidence.map((e) => e.evidenceId));
       const settledArtifacts = vibiAuthorization ? filterVibiResearchArtifacts(chunkArtifacts, allowedEvSet) : chunkArtifacts;
-      const synthSelectedExcerpts = currentJournal.adaptationUsed
-        ? []
-        : selectRelevantEvidenceForQuestions(evidence, plan.subQuestions, isHighCapacity ? 8 : 2, isHighCapacity ? 3_200 : 550);
+      const synthSelectedExcerpts = selectRelevantEvidenceForQuestions(evidence, plan.subQuestions, isHighCapacity ? 8 : 2, isHighCapacity ? 3_200 : 550);
 
       let synthV2 = await executeV2Step({
         stepId: 'synth-v2',
         phase: 'SYNTH',
         inputSchema: 'research.synthesize.v2',
         inputPayload: {
+          ...(plan.outputProfile ? { outputProfile: plan.outputProfile } : {}),
           goal: lease.input.goal,
+        ...(lease.input.additionalContext ? { additionalContext: lease.input.additionalContext } : {}),
           language: lease.input.language,
           researchMode: effectiveMode,
           ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
@@ -3148,7 +3233,9 @@ export class ResearchRunnerService {
           phase: 'SYNTH',
           inputSchema: 'research.synthesize.v2',
           inputPayload: {
+          ...(plan.outputProfile ? { outputProfile: plan.outputProfile } : {}),
             goal: lease.input.goal,
+        ...(lease.input.additionalContext ? { additionalContext: lease.input.additionalContext } : {}),
             language: lease.input.language,
             researchMode: effectiveMode,
             ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
@@ -3156,7 +3243,7 @@ export class ResearchRunnerService {
             ...(effectiveVersionConstraint ? { versionConstraint: effectiveVersionConstraint } : {}),
             subQuestions: plan.subQuestions,
             artifacts: settledArtifacts,
-            selectedExcerpts: [],
+            selectedExcerpts: selectRelevantEvidenceForQuestions(evidence, plan.subQuestions, 2, 400),
           },
           maxOutputTokens: retryMaxOutput,
           dependencyIds: settledArtifactKeys,
@@ -3197,6 +3284,7 @@ export class ResearchRunnerService {
       requiredQuestionIds: requiredQIds,
       versionConstraint: lease.input.versionConstraint,
       researchMode: effectiveMode,
+      ...(outputProfile ? { outputProfile } : {}),
       strictV2: true,
     };
 
@@ -3221,18 +3309,19 @@ export class ResearchRunnerService {
             phase: 'SYNTH',
             inputSchema: 'research.synthesize.v2',
             inputPayload: {
+          ...(plan.outputProfile ? { outputProfile: plan.outputProfile } : {}),
               goal: lease.input.goal,
+        ...(lease.input.additionalContext ? { additionalContext: lease.input.additionalContext } : {}),
               language: lease.input.language,
               researchMode: effectiveMode,
               ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
               asOf: currentJournal.asOf,
               ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
               subQuestions: plan.subQuestions,
-              artifacts: settledArtifacts.map((a, idx) =>
-                idx === 0 ? { ...a, limitations: [...a.limitations, ...validation.errors.slice(0, 2)].slice(0, 6) } : a,
-              ),
-              selectedExcerpts: [],
+              artifacts: settledArtifacts,
+              selectedExcerpts: selectRelevantEvidenceForQuestions(evidence, plan.subQuestions, 8, 3_200),
               effort: 'HIGH',
+              repairFeedback: validation.errors.slice(0, 6).map((error) => error.slice(0, 1_000)),
             },
             maxOutputTokens: synthMaxOutput,
             dependencyIds: Object.keys(currentJournal.artifacts),
@@ -3244,6 +3333,7 @@ export class ResearchRunnerService {
             inputSchema: 'research.synthesize.v1',
             inputPayload: {
               goal: lease.input.goal,
+        ...(lease.input.additionalContext ? { additionalContext: lease.input.additionalContext } : {}),
               language: lease.input.language,
               researchMode: effectiveMode,
               constraints: {
@@ -3283,6 +3373,8 @@ export class ResearchRunnerService {
       const finalResult: ResearchResultV1 = {
         ...validation.normalizedResult,
         reportMeta: {
+          ...validation.normalizedResult.reportMeta,
+          ...(plan.outputProfile ? { outputProfile: plan.outputProfile } : {}),
           researchMode: effectiveMode,
           generatedAt: validation.normalizedResult.reportMeta?.generatedAt ?? new Date().toISOString(),
         },
@@ -3296,12 +3388,14 @@ export class ResearchRunnerService {
       });
     }
 
+    console.warn(JSON.stringify({ event: 'ai.research_runner.synth_validation_failed',
+      taskRef: lease.taskId.slice(0, 8), workflowEpoch: lease.workflowEpoch, errorCount: validation.errors.length }));
     const fallbackPartial = buildSafePartial(
       plan.subQuestions,
       evidence,
       lease.input.language === 'vi'
-        ? `Báo cáo chưa đáp ứng đầy đủ tiêu chí kiểm chứng nghiêm ngặt: ${validation.errors[0] ?? 'thiếu bằng chứng'}`
-        : `Report did not satisfy strict verification criteria: ${validation.errors[0] ?? 'insufficient grounding'}`,
+        ? 'Một số nội dung chưa có đủ căn cứ để kết luận. Báo cáo giữ lại phần đã xác minh; bạn có thể bổ sung tài liệu hoặc thu hẹp câu hỏi để nghiên cứu tiếp.'
+        : 'Some requested conclusions are not sufficiently supported. This report retains verified material; add relevant references or narrow the question for further research.',
     );
     return this.commitTerminal(lease, 'PARTIAL', 'SYNTHESIS_VALIDATION_PARTIAL', fallbackPartial, evidence, traceId, {
       ...currentJournal,

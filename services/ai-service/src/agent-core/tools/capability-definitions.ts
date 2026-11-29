@@ -249,7 +249,7 @@ export function projectOperatorProviderDeclarations(allowedNames?: readonly stri
   });
 }
 
-export function projectCompanionReadProviderDeclarations(allowedNames: readonly string[], maxCalls: 1 | 2 = 2) {
+export function projectCompanionReadProviderDeclarations(allowedNames: readonly string[], maxCalls: 1 | 2 = 2, citationRefs?: readonly string[]) {
   const readDefinitions = getCapabilityDefinitions('COMPANION_READ');
   if (allowedNames.some((name) => !readDefinitions.some((definition) => definition.name === name && definition.owner !== 'AI'))) {
     throw new Error('UNKNOWN_READ_CAPABILITY');
@@ -271,7 +271,7 @@ export function projectCompanionReadProviderDeclarations(allowedNames: readonly 
     ? 'For this initial lookup, send one call and wait for its result before requesting any further reads. If several names or roadmap types are requested, use one broad search query rather than separate searches.' : '';
   const multiCallGuidance = maxCalls === 1 ? ''
     : ' If one response contains two calls, it may contain at most one search call; any other call must be a detail read for an exact roadmap ID already displayed or observed before that response.';
-  const readDescription = `${readCountGuidance}, using at most one distinct search query across the entire read turn. ${initialLookupGuidance} A later search_* call may only be a cursor continuation of that exact query, using its server-provided cursor.${multiCallGuidance} For comparison, search once, then read exact candidate IDs in later calls. Each calls item must contain exactly one capability key, with only that capability’s arguments. ${readCalls.map(({ name, description, inputSchema }) => {
+  const readDescription = `${readCountGuidance}, using at most one distinct search query across the entire read turn. ${initialLookupGuidance} A later search_* call may only be a cursor continuation of that exact query, using its server-provided cursor.${multiCallGuidance} For comparison, search once, then read exact candidate IDs in later calls. Each calls item must contain exactly one capability key, with only that capability’s arguments (example: {"calls":[{"${readCalls[0]?.name ?? 'search_public_roadmaps'}":{...}}]}). ${readCalls.map(({ name, description, inputSchema }) => {
     const schema = projectProviderSchema(inputSchema);
     const required = schema.required as string[];
     const optional = Object.keys(schema.properties as Record<string, unknown>).filter((argument) => !required.includes(argument));
@@ -280,9 +280,11 @@ export function projectCompanionReadProviderDeclarations(allowedNames: readonly 
   return [
     ...(readCalls.length ? [{ name: 'read_roadmaps', description: readDescription, parameters: readParameters }] : []),
     ...readDefinitions.filter(({ owner }) => owner === 'AI').map(({ name, description, inputSchema }) => ({
-      name, description,
+      name, description: name === 'answer_read'
+        ? `${description} citationRefs must contain only exact generation.passages[].refId values, never roadmap IDs, labels or source URLs.` : description,
       parameters: name === 'answer_read' ? { type: 'object', properties: { text: { type: 'string' },
-        citationRefs: { type: 'array', items: { type: 'string' } } }, required: ['text', 'citationRefs'] }
+        citationRefs: { type: 'array', ...(citationRefs?.length === 0 ? { maxItems: 0 } : {}),
+          items: { type: 'string', ...(citationRefs?.length ? { enum: [...citationRefs] } : {}) } } }, required: ['text', 'citationRefs'] }
         : name === 'clarify_read' ? { type: 'object', properties: { message: { type: 'string' }, candidateRefs: {
           type: 'array', items: { type: 'object', properties: { kind: { type: 'string',
             enum: ['MY_ROADMAP', 'PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM'] }, id: { type: 'string' } }, required: ['kind', 'id'] },
@@ -297,9 +299,22 @@ export function projectCompanionReadProviderDeclarations(allowedNames: readonly 
 export function normalizeCompanionReadProviderAnswer(value: unknown): unknown {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const answer = value as Record<string, unknown>;
-  if (Object.keys(answer).length !== 2 || !Object.hasOwn(answer, 'text') || !Object.hasOwn(answer, 'citationRefs')
-    || typeof answer.text !== 'string' || !Array.isArray(answer.citationRefs)) return undefined;
-  return { blocks: [{ text: answer.text, evidence: 'GROUNDED', citationRefs: answer.citationRefs }], groundingStatus: 'GROUNDED' };
+  const keys = Object.keys(answer);
+  if (keys.every((k) => k === 'text' || k === 'citationRefs' || k === 'groundingStatus')
+    && (answer.groundingStatus === undefined || answer.groundingStatus === 'GROUNDED')
+    && typeof answer.text === 'string' && Array.isArray(answer.citationRefs)) {
+    return { blocks: [{ text: answer.text, evidence: 'GROUNDED', citationRefs: answer.citationRefs }], groundingStatus: 'GROUNDED' };
+  }
+  if (keys.every((k) => k === 'blocks' || k === 'groundingStatus')
+    && (answer.groundingStatus === undefined || answer.groundingStatus === 'GROUNDED')
+    && Array.isArray(answer.blocks) && answer.blocks.length > 0) {
+    return {
+      blocks: answer.blocks.map((block) => (typeof block === 'object' && block !== null && !Array.isArray(block)
+        ? { ...block, evidence: 'GROUNDED' } : block)),
+      groundingStatus: 'GROUNDED',
+    };
+  }
+  return undefined;
 }
 
 export function unflattenCompanionReadProviderCalls(value: unknown): unknown {

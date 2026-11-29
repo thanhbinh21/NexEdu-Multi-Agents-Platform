@@ -103,6 +103,15 @@ export const researchModeSchema = z.enum([
 ]);
 export type ResearchModeV1 = z.infer<typeof researchModeSchema>;
 
+export const researchOutputProfileSchema = z.object({
+  includeArchitectureBlueprint: z.boolean(),
+  includeComparisonMatrix: z.boolean(),
+  includeSkillLinks: z.boolean(),
+}).strict();
+export type ResearchOutputProfile = z.infer<typeof researchOutputProfileSchema>;
+
+export const researchProvenanceModeSchema = z.enum(['EVIDENCE_BACKED', 'PARTIAL_EVIDENCE', 'MODEL_ONLY_ADVISORY']);
+
 export function stripControlAndBidiChars(value: string): string {
   // Strip ASCII control characters and Unicode BiDi/invisible formatting controls before trimming.
   return value.replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu, '');
@@ -130,6 +139,8 @@ export const projectConstraintsV1Schema = z.object({
 export type ProjectConstraintsV1 = z.infer<typeof projectConstraintsV1Schema>;
 
 export const researchInputSnapshotV1Schema = z.object({
+  additionalContext: z.string().trim().min(1).max(2_000).optional(),
+  language: z.enum(['vi', 'en']).optional(),
   researchMode: researchModeSchema.optional(),
   constraints: projectConstraintsV1Schema.optional(),
   seeds: z.array(z.string().url().max(2048)).max(RESEARCH_BOUNDS.maxSeeds).optional(),
@@ -217,6 +228,7 @@ export const researchConsentSchema = z.object({
 export const startResearchInputV1Schema = z.object({
   requestId: uuid,
   goal: z.string().trim().min(5).max(RESEARCH_BOUNDS.maxGoalLength),
+  additionalContext: z.string().trim().min(1).max(2_000).optional(),
   seeds: z.array(z.string().url().max(2048).refine((u) => u.startsWith('https://'), 'HTTPS required'))
     .max(RESEARCH_BOUNDS.maxSeeds).default([]),
   language: z.enum(['vi', 'en']).default('vi'),
@@ -252,6 +264,16 @@ export const researchPlanV1Schema = z.object({
 export type ResearchPlanV1 = z.infer<typeof researchPlanV1Schema>;
 
 export const researchEvidenceV1Schema = z.object({
+  githubRights: z.object({
+    repository: z.string().regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/u),
+    commit: z.string().regex(/^[a-f0-9]{40}$/u),
+    license: z.enum(['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'CC0-1.0']),
+    licensePath: z.string().regex(/^(?:LICENSE|COPYING)(?:[.-](?:md|txt))?$/iu),
+    licenseContentHash: sha256,
+    readmeContentHash: sha256,
+  }).strict().optional(),
+  attribution: z.string().trim().min(1).max(600).optional(),
+  licenseUrl: z.string().url().max(2048).optional(),
   evidenceId: safeRef,
   sourceKind: z.enum(['EXTERNAL', 'NEXEDU_PUBLIC']),
   publisherKey: safeRef,
@@ -270,6 +292,7 @@ export const researchEvidenceV1Schema = z.object({
 export type ResearchEvidenceV1 = z.infer<typeof researchEvidenceV1Schema>;
 
 export const researchFindingSchema = z.object({
+  provenance: z.enum(['VERIFIED_SOURCE', 'MODEL_KNOWLEDGE_UNVERIFIED']).optional(),
   findingId: safeRef,
   questionId: safeRef,
   candidateId: safeRef.optional(),
@@ -281,6 +304,8 @@ export const researchFindingSchema = z.object({
 export type ResearchFinding = z.infer<typeof researchFindingSchema>;
 
 export const researchSourceSummarySchema = z.object({
+  attribution: z.string().trim().min(1).max(600).optional(),
+  licenseUrl: z.string().url().max(2048).optional(),
   evidenceId: safeRef,
   publisherKey: safeRef,
   title: z.string().trim().min(1).max(300),
@@ -314,6 +339,8 @@ export const researchResultV1Schema = z.object({
   nextCheck: z.string().trim().max(600).optional(),
   asOf: isoDatetime,
   reportMeta: z.object({
+    outputProfile: researchOutputProfileSchema.optional(),
+    provenanceMode: researchProvenanceModeSchema.optional(),
     researchMode: researchModeSchema,
     generatedAt: isoDatetime,
     customConstraintsApplied: z.array(researchCustomFieldV1Schema).max(RESEARCH_BOUNDS.maxCustomFields).optional(),
@@ -529,6 +556,7 @@ export const researchPlanV2Schema = z
   .object({
     version: z.literal(2),
     researchMode: researchModeSchema,
+    outputProfile: researchOutputProfileSchema.optional(),
     subQuestions: z.array(researchSubQuestionSchema).min(1).max(RESEARCH_GRAPH_BOUNDS.maxActionQuestionIds),
     queries: z
       .array(
@@ -790,6 +818,7 @@ export type ResearchMetricsV2 = z.infer<typeof researchMetricsV2Schema>;
 export const researchExecutionJournalV2Schema = z.object({
   version: z.literal(2),
   engine: z.literal('LANGGRAPH_V2'),
+  providerPin: z.enum(['deepseek', 'vibi']).optional(),
   boundsVersion: z.string().trim().min(1).max(80),
   taskWorkflowEpoch: z.number().int().positive().default(1),
   cursor: z.enum(RESEARCH_GRAPH_CURSORS).default('PLAN'),
@@ -811,6 +840,7 @@ export const researchExecutionJournalV2Schema = z.object({
   readDebits: z.array(researchReadDebitSchema).max(24).default([]),
   discoveryRound: z.number().int().nonnegative().default(0),
   triedActionFingerprints: z.array(z.string().max(400)).max(24).default([]),
+  failedSourceUrls: z.array(z.string().max(2048)).max(64).optional(),
   waitState: researchWaitStateV2Schema.optional(),
   metrics: researchMetricsV2Schema.prefault({}),
   lastStopReason: z.string().trim().max(120).optional(),

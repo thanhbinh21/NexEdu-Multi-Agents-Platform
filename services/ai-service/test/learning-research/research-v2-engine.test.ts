@@ -120,10 +120,10 @@ function makeValidResultV1(
               evidenceIds: [ev1.evidenceId],
             },
             {
-              optionName: 'MySQL 8',
-              criteria: [{ criterion: 'Durability & JSONB', assessment: 'Unverified in retrieved subset', rating: 'UNKNOWN' as const }],
-              bestFor: 'Read-heavy OLTP workloads',
-              limitations: 'Partial JSON expression indexing',
+              optionName: 'PostgreSQL 16 JSONB workload',
+              criteria: [{ criterion: 'Durability & JSONB', assessment: 'Verified transactional ACID and JSONB indexing', rating: 'MODERATE' as const }],
+              bestFor: 'Transactional document workloads',
+              limitations: 'Benchmark the workload before deployment',
               evidenceIds: [ev2.evidenceId],
             },
           ],
@@ -417,6 +417,189 @@ function createV2EngineHarness(params: {
 }
 
 describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
+  it('keeps internal validation fields out of the fallback report after an unsuccessful repair', async () => {
+    const evidence = makeEvidence(2);
+    const h = createV2EngineHarness({ stepHandler: async (req) => {
+      const plan = { ...makePlanV2('GENERAL_RESEARCH'), outputProfile: {
+        includeComparisonMatrix: true, includeArchitectureBlueprint: false, includeSkillLinks: false } };
+      const result = req.inputSchema === 'research.plan.v2' ? plan
+        : req.inputSchema === 'research.analyze.v2'
+          ? makeArtifactV2(req.input.stepId, req.input.basisHash, ['q1', 'q2'], req.input.evidenceRefs, 'deepseek')
+          : makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1', 'q2']);
+      return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result,
+      } as any };
+    } });
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.taskRow.status).toBe('PARTIAL');
+    expect(h.taskRow.usageJournal.steps['synth-repair'].status).toBe('SETTLED');
+    expect(JSON.stringify(h.taskRow.result)).not.toContain('comparisonMatrix');
+    expect(h.taskRow.result.summary).not.toMatch(/strict|schema|validation|\bCOMPLETE\b/iu);
+  });
+
+  it('persists PARTIAL when a requested comparison still has an UNKNOWN criterion', async () => {
+    const evidence = makeEvidence(2);
+    const h = createV2EngineHarness({ routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => {
+        let result: unknown;
+        if (req.inputSchema === 'research.plan.v2') result = makePlanV2('TECH_DECISION');
+        else if (req.inputSchema === 'research.analyze.v2') result = makeArtifactV2(req.input.stepId, req.input.basisHash,
+          ['q1', 'q2'], req.input.evidenceRefs, 'deepseek');
+        else {
+          const report = makeValidResultV1('TECH_DECISION', evidence, ['q1', 'q2']);
+          report.comparisonMatrix![1]!.criteria[0]!.rating = 'UNKNOWN';
+          report.comparisonMatrix![1]!.criteria[0]!.assessment = 'No verified comparison evidence';
+          result = report;
+        }
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result,
+        } as any };
+      } });
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.taskRow.status).toBe('PARTIAL');
+    expect(h.taskRow.result?.status).toBe('PARTIAL');
+    expect(h.taskRow.result?.reportMeta.provenanceMode).toBe('PARTIAL_EVIDENCE');
+  });
+
+  it('reads fresh candidates before spending a DECIDE call on a new pinned task', async () => {
+    const evidence = makeEvidence(2);
+    const seenSchemas: string[] = [];
+    const h = createV2EngineHarness({ routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => {
+        seenSchemas.push(req.inputSchema);
+        const result = req.inputSchema === 'research.plan.v2' ? makePlanV2('GENERAL_RESEARCH')
+          : req.inputSchema === 'research.analyze.v2'
+            ? makeArtifactV2(req.input.stepId, req.input.basisHash,
+              [req.input.stepId === 'analyze-1' ? 'q1' : 'q2'], req.input.evidenceRefs, 'deepseek')
+            : makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1', 'q2']);
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result,
+        } as any };
+      } });
+    h.taskRow.usageJournal.providerPin = 'deepseek';
+    let reads = 0;
+    h.deps.collectExternal = async () => ({ evidence: [evidence[reads++]!], failedUrls: [], sourceGets: 1 });
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.taskRow.status).toBe('COMPLETED');
+    expect(reads).toBe(2);
+    expect(seenSchemas).not.toContain('research.next-action.v1');
+  });
+  it('returns explicitly unverified advice when approved sources cannot substantiate a valid request', async () => {
+    const h = createV2EngineHarness({ evidenceCount: 0, routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => ({ kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 },
+        result: req.inputSchema === 'research.plan.v2' ? makePlanV2('GENERAL_RESEARCH') : {
+          version: 1, status: 'INSUFFICIENT_EVIDENCE', summary: 'Start by clarifying durability requirements; this is unverified model advice.',
+          findings: [], sources: [], limitations: ['No verified source could be retrieved.'], conflicts: [], asOf: new Date().toISOString(),
+        },
+      } as any }) });
+    h.taskRow.usageJournal.providerPin = 'deepseek';
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.taskRow.result.summary).toContain('durability requirements');
+    expect(h.taskRow.result.reportMeta.provenanceMode).toBe('MODEL_ONLY_ADVISORY');
+    expect(h.taskRow.status).toBe('PARTIAL');
+    expect(h.taskRow.result.sources).toEqual([]);
+  });
+  it('tries an unread approved candidate after the first source fails, before model-only advice', async () => {
+    const evidence = makeEvidence(2);
+    const h = createV2EngineHarness({ routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => ({ kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 },
+        result: req.inputSchema === 'research.plan.v2' ? makePlanV2('GENERAL_RESEARCH', 1)
+          : req.inputSchema === 'research.analyze.v2' ? makeArtifactV2(req.input.stepId, req.input.basisHash, ['q1'], req.input.evidenceRefs, 'deepseek')
+            : makeValidResultV1('GENERAL_RESEARCH', [evidence[1]!], ['q1']),
+      } as any }) });
+    h.taskRow.usageJournal.providerPin = 'deepseek';
+    let reads = 0;
+    h.deps.collectExternal = async (_candidates, policy) => {
+      if (reads++ === 0) return { evidence: [], failedUrls: [evidence[0]!.normalizedUrl!], sourceGets: 1 };
+      expect(policy.excludeUrls?.has(evidence[0]!.normalizedUrl!)).toBe(true);
+      return { evidence: [evidence[1]!], failedUrls: [], sourceGets: 1 };
+    };
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(reads).toBe(2);
+    expect(h.taskRow.status).toBe('COMPLETED');
+    expect(h.taskRow.result.reportMeta.provenanceMode).toBe('EVIDENCE_BACKED');
+  });
+  it('rejects citations that only share the technology name and validates versions on partial reports', () => {
+    const evidence = makeEvidence(1);
+    const result = makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1']);
+    result.status = 'PARTIAL';
+    result.findings[0]!.claim = 'PostgreSQL supports magical teleportation';
+    expect(validateResearchResult(result, evidence, { allowedQuestionIds: ['q1'], strictV2: true }).valid).toBe(false);
+    result.findings[0]!.claim = 'PostgreSQL transactional ACID guarantees';
+    expect(validateResearchResult(result, evidence, { allowedQuestionIds: ['q1'], versionConstraint: 'PostgreSQL 17', strictV2: true }).valid).toBe(false);
+  });
+  it('validates comparison predicates and blueprint versions on partial reports', () => {
+    const evidence = makeEvidence(1);
+    const comparison = makeValidResultV1('TECH_DECISION', evidence, ['q1']);
+    comparison.status = 'PARTIAL';
+    comparison.comparisonMatrix![0]!.criteria[0]!.assessment = 'PostgreSQL enables magical teleportation';
+    expect(validateResearchResult(comparison, evidence, { allowedQuestionIds: ['q1'], strictV2: true }).valid).toBe(false);
+    const blueprint = makeValidResultV1('APP_BLUEPRINT', evidence, ['q1']);
+    blueprint.status = 'PARTIAL';
+    blueprint.blueprint!.stackRecommendations[0]!.recommendedVersionOrTier = '17';
+    expect(validateResearchResult(blueprint, evidence, { allowedQuestionIds: ['q1'], strictV2: true,
+      versionConstraint: 'PostgreSQL 17' }).valid).toBe(false);
+  });
+  it('requires the requested comparison section before marking a mixed report COMPLETE', () => {
+    const evidence = makeEvidence(2);
+    const report = makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1', 'q2']);
+    expect(validateResearchResult(report, evidence, { allowedQuestionIds: ['q1', 'q2'], strictV2: true,
+      outputProfile: { includeComparisonMatrix: true, includeArchitectureBlueprint: false, includeSkillLinks: false },
+    }).valid).toBe(false);
+  });
+  it('charges attempted index reads and respects reads already debited before resume', async () => {
+    const h = createV2EngineHarness({ evidenceCount: 0, stepHandler: async (req) => ({
+      kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: { requestId: req.requestId,
+        purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result: makePlanV2('TECH_DECISION') } as any,
+    }) });
+    h.taskRow.usageJournal.readDebits.push({ stepOrdinal: 0, actionFingerprint: 'interrupted', indexGetsUsed: 6,
+      sourceGetsUsed: 12, catalogCallsUsed: 0, recordedAt: new Date().toISOString() });
+    let suppliedIndexBudget = -1;
+    let suppliedSourceBudget = -1;
+    h.deps.searchIndex = async (_plan, policy) => {
+      suppliedIndexBudget = policy.maxIndexGets;
+      (policy as any).onIndexGet?.();
+      (policy as any).onIndexGet?.();
+      return [];
+    };
+    h.deps.collectExternal = async (_candidates, policy) => {
+      suppliedSourceBudget = policy.maxSourceGets!;
+      return { evidence: [], failedUrls: [], sourceGets: 2 };
+    };
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(suppliedIndexBudget).toBe(2);
+    expect(suppliedSourceBudget).toBe(2);
+    const debits = h.taskRow.usageJournal.readDebits;
+    expect(debits.reduce((n: number, d: any) => n + d.indexGetsUsed, 0)).toBe(8);
+    expect(debits.reduce((n: number, d: any) => n + d.sourceGetsUsed, 0)).toBe(14);
+  });
+  it('retains verbatim evidence after adaptation and passes verified coverage to synthesis', async () => {
+    const plan = makePlanV2('TECH_DECISION');
+    let synthesis: any;
+    const h = createV2EngineHarness({ routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => {
+        let result: unknown = plan;
+        if (req.inputSchema === 'research.analyze.v2') {
+          result = makeArtifactV2(req.input.stepId, req.input.basisHash, req.input.questionIds, req.input.evidenceRefs, 'deepseek');
+        } else if (req.inputSchema === 'research.synthesize.v2') {
+          synthesis = req.input;
+          result = makeValidResultV1('TECH_DECISION', makeEvidence(2), ['q1', 'q2']);
+        }
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result,
+        } as any };
+      } });
+    h.taskRow.usageJournal.adaptationUsed = true;
+    h.taskRow.usageJournal.providerPin = 'deepseek';
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(synthesis.selectedExcerpts).toHaveLength(2);
+    expect(synthesis.selectedExcerpts[0].excerpt).toContain('transactional ACID');
+    expect(synthesis.observation.supportedQuestionIds).toEqual(['q1']);
+    expect(synthesis.observation.missingQuestionIds).toEqual(['q2']);
+    expect(h.capabilityService.submitResearchV2Step.mock.calls.every((call: any[]) => call[5]?.providerPin === 'deepseek')).toBe(true);
+  });
   it('rejects placeholder prose in cited research output', () => {
     const evidence = makeEvidence(2);
     const result = makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1', 'q2']);
@@ -524,6 +707,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     const evidence = makeEvidence(8);
     const finalResult = makeValidResultV1(mode, evidence, ['q1', 'q2']);
     let triggerWaitOnce = true;
+    let triggerSynthCompactOnce = true;
 
     const h = createV2EngineHarness({
       mode,
@@ -573,7 +757,8 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
           };
         }
         // First synth-v2 (with selectedExcerpts > 0) simulates HTTP 413 TPM_REQUEST_TOO_LARGE -> runner splits/compacts automatically!
-        if (req.inputSchema === 'research.synthesize.v2' && (req.input.selectedExcerpts?.length ?? 0) > 0) {
+        if (req.inputSchema === 'research.synthesize.v2' && triggerSynthCompactOnce) {
+          triggerSynthCompactOnce = false;
           return { kind: 'REQUEST_TOO_LARGE', maxFitTokens: 8_000, reason: 'TPM_REQUEST_TOO_LARGE' };
         }
         return {
@@ -686,6 +871,10 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     expect(unknownDisp).toBe('UNCERTAIN');
     expect(hUnknown.getCallCount()).toBe(1);
     expect(hUnknown.taskRow.usageJournal.steps['plan-1']?.status).toBe('BLOCKED_UNKNOWN');
+    const expiredUnknown = toResearchView({ ...hUnknown.taskRow, status: 'EXPIRED', reason: 'EXPIRED',
+      deadlineAt: new Date(Date.now() - 1) });
+    expect(expiredUnknown.status).toBe('EXPIRED');
+    expect(expiredUnknown.executionState).toBe('RECOVERING');
   });
 
   it('T1: handles lost-ACK replay, concurrent cancellation over WAIT_CAPACITY, and duplicate delivery rejection', async () => {
@@ -983,7 +1172,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
               {
                 claimId: `${stepId}-c1`,
                 questionId: targetQ,
-                statement: `Verified evidence for ${targetQ} from ${ev.title}.`,
+                statement: `PostgreSQL transactional ACID guarantees for ${targetQ}.`,
                 status: 'SUPPORTED',
                 evidenceIds: [ev.evidenceId],
                 locators: [ev.locator],

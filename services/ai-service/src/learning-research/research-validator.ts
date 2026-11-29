@@ -3,7 +3,7 @@ import {
   RESEARCH_GRAPH_V2_BOUNDS,
   researchResultV1Schema,
   type ResearchEvidenceV1,
-  type ResearchModeV1,
+  type ResearchModeV1, type ResearchOutputProfile,
   type ResearchResultV1,
   type ResearchStepArtifactV2,
 } from '@lms/types';
@@ -14,6 +14,7 @@ export type ResearchValidationScope = {
   versionConstraint?: string;
   researchMode?: ResearchModeV1;
   strictV2?: boolean;
+  outputProfile?: ResearchOutputProfile;
   requiredQuestionIds?: readonly string[];
 };
 
@@ -76,6 +77,14 @@ export function extractResearchSemanticTokens(text: string): Set<string> {
     }
   }
   return tokens;
+}
+
+const ENTITY_TOKENS = new Set(['postgresql', 'postgres', 'react', 'nodejs', 'python', 'sqlite', 'mysql', 'docker', 'kubernetes', 'fastapi', 'nestjs', 'nextjs', 'rfc', 'version', 'release', 'reference', 'section', 'official', 'documentation', 'provides', 'supports', 'verifies']);
+
+export function hasResearchPredicateSupport(claim: string, evidence: readonly ResearchEvidenceV1[]): boolean {
+  const predicates = [...extractResearchSemanticTokens(claim)].filter((token) => !ENTITY_TOKENS.has(token) && !/^v?\d+(?:\.\d+)*$/u.test(token));
+  const sourceTokens = extractResearchSemanticTokens(evidence.map((item) => item.excerpt ?? '').join(' '));
+  return predicates.some((token) => sourceTokens.has(token));
 }
 
 function stripNonVersionNumbers(input: string): string {
@@ -255,7 +264,7 @@ export function validateResearchResult(
       return { ...finding, status: 'INSUFFICIENT' as const };
     }
     if (finding.status === 'SUPPORTED' && citedEvidence.length > 0) {
-      if (parsedVersionConstraint && result.status === 'COMPLETE') {
+      if (parsedVersionConstraint) {
         const versionErr = hasVersionMismatch(parsedVersionConstraint, finding.scopeOrVersion, citedEvidence);
         if (versionErr) {
           errors.push(`Version constraint mismatch in finding ${finding.findingId}: ${versionErr}`);
@@ -267,7 +276,7 @@ export function validateResearchResult(
       const evidenceTokens = extractResearchSemanticTokens(evidenceText);
       const claimTokens = extractResearchSemanticTokens(`${finding.claim} ${finding.scopeOrVersion}`);
       if (evidenceTokens.size >= 2 && claimTokens.size >= 2) {
-        const hasOverlap = [...claimTokens].some((t) => evidenceTokens.has(t));
+        const hasOverlap = scope.strictV2 ? hasResearchPredicateSupport(finding.claim, citedEvidence) : [...claimTokens].some((token) => evidenceTokens.has(token));
         if (!hasOverlap) {
           errors.push(`Unsupported semantic citation in finding ${finding.findingId}: claim lacks overlap with cited evidence`);
         }
@@ -293,6 +302,18 @@ export function validateResearchResult(
       if (hasNonUnknownRating && option.evidenceIds.length === 0) {
         errors.push(`comparisonMatrix option ${option.optionName} with non-UNKNOWN rating requires >= 1 evidenceId`);
       }
+      if (scope.strictV2 && hasNonUnknownRating && option.evidenceIds.length > 0) {
+        const cited = evidence.filter((item) => option.evidenceIds.includes(item.evidenceId));
+        for (const criterion of option.criteria.filter((item) => item.rating !== 'UNKNOWN')) {
+          if (!hasResearchPredicateSupport(criterion.assessment, cited)) {
+            errors.push(`Unsupported comparisonMatrix assessment in ${option.optionName}: ${criterion.criterion}`);
+          }
+        }
+        if (parsedVersionConstraint) {
+          const mismatch = hasVersionMismatch(parsedVersionConstraint, option.optionName, cited);
+          if (mismatch) errors.push(`Version constraint mismatch in comparisonMatrix ${option.optionName}: ${mismatch}`);
+        }
+      }
     }
   }
 
@@ -306,6 +327,17 @@ export function validateResearchResult(
           referencedEvidenceIds.add(refId);
         }
       }
+      if (scope.strictV2 && stackItem.evidenceIds.length > 0) {
+        const cited = evidence.filter((item) => stackItem.evidenceIds.includes(item.evidenceId));
+        if (!hasResearchPredicateSupport(stackItem.fitRationale, cited)) {
+          errors.push(`Unsupported blueprint stack rationale in ${stackItem.layer}`);
+        }
+        if (parsedVersionConstraint) {
+          const mismatch = hasVersionMismatch(parsedVersionConstraint,
+            `${stackItem.recommendedChoice} ${stackItem.recommendedVersionOrTier ?? ''}`, cited);
+          if (mismatch) errors.push(`Version constraint mismatch in blueprint ${stackItem.layer}: ${mismatch}`);
+        }
+      }
     }
     if (normalizedBlueprint.databaseAndDataModel) {
       for (const refId of normalizedBlueprint.databaseAndDataModel.evidenceIds) {
@@ -313,6 +345,17 @@ export function validateResearchResult(
           errors.push(`Fabricated blueprint databaseAndDataModel evidenceId: ${refId}`);
         } else {
           referencedEvidenceIds.add(refId);
+        }
+      }
+      if (scope.strictV2 && normalizedBlueprint.databaseAndDataModel.evidenceIds.length > 0) {
+        const database = normalizedBlueprint.databaseAndDataModel;
+        const cited = evidence.filter((item) => database.evidenceIds.includes(item.evidenceId));
+        if (!hasResearchPredicateSupport(database.storageStrategy, cited)) {
+          errors.push('Unsupported blueprint database storage strategy');
+        }
+        if (parsedVersionConstraint) {
+          const mismatch = hasVersionMismatch(parsedVersionConstraint, database.storageStrategy, cited);
+          if (mismatch) errors.push(`Version constraint mismatch in blueprint database: ${mismatch}`);
         }
       }
     }
@@ -359,18 +402,21 @@ export function validateResearchResult(
   }
 
   if (result.status === 'COMPLETE') {
-    if (scope.researchMode === 'TECH_DECISION') {
+    if (scope.outputProfile?.includeComparisonMatrix || scope.researchMode === 'TECH_DECISION') {
       const hasComparativeFinding =
         normalizedFindings.some((f) => Boolean(f.candidateId)) || normalizedFindings.length >= 2;
       const hasBlueprintTradeoffs = Boolean(
         normalizedBlueprint?.stackRecommendations.some((s) => Boolean(s.alternativeChoice && s.tradeoffs.trim())),
       );
       const hasComparisonMatrix = (result.comparisonMatrix?.length ?? 0) >= 2;
+      if (scope.outputProfile?.includeComparisonMatrix && !hasComparisonMatrix) {
+        errors.push('Requested comparisonMatrix requires at least two options for COMPLETE');
+      }
       if (!hasComparativeFinding && !hasBlueprintTradeoffs && !hasComparisonMatrix) {
         errors.push('TECH_DECISION COMPLETE requires comparative findings, comparisonMatrix, or alternatives/tradeoffs');
       }
     }
-    if (scope.researchMode === 'APP_BLUEPRINT') {
+    if (scope.outputProfile?.includeArchitectureBlueprint || scope.researchMode === 'APP_BLUEPRINT') {
       if (!normalizedBlueprint || normalizedBlueprint.stackRecommendations.length === 0) {
         errors.push('APP_BLUEPRINT COMPLETE requires a structured blueprint with at least one stack recommendation');
       }
@@ -391,7 +437,7 @@ export function validateResearchResult(
       if (scope.researchMode === 'APP_BLUEPRINT' && (!normalizedBlueprint || !normalizedBlueprint.architectureOverview)) {
         errors.push('strictV2 APP_BLUEPRINT COMPLETE requires architectureOverview');
       }
-      if (scope.researchMode === 'PROJECT_TO_SKILL' && (!normalizedBlueprint || normalizedBlueprint.skillLinks.length === 0)) {
+      if ((scope.outputProfile?.includeSkillLinks || scope.researchMode === 'PROJECT_TO_SKILL') && (!normalizedBlueprint || normalizedBlueprint.skillLinks.length === 0)) {
         errors.push('strictV2 PROJECT_TO_SKILL COMPLETE requires skillLinks');
       }
     }
@@ -422,6 +468,7 @@ export function validateResearchResult(
       retrievedAt: known.retrievedAt,
       ...(known.publishedAtOrVersion ? { publishedAtOrVersion: known.publishedAtOrVersion } : {}),
       rightsRef: known.rightsRef,
+      ...(known.attribution ? { attribution: known.attribution, licenseUrl: known.licenseUrl } : {}),
     };
   });
 
@@ -429,16 +476,25 @@ export function validateResearchResult(
     demotedUncitedCount > 0 && result.limitations.length < 8
       ? [...result.limitations, 'Một số nhận định chưa có nguồn trực tiếp trong tập bằng chứng được gắn nhãn Chưa đủ dữ liệu.']
       : result.limitations;
+  const hasComparisonGap = scope.strictV2 && (scope.outputProfile?.includeComparisonMatrix || scope.researchMode === 'TECH_DECISION')
+    && result.comparisonMatrix?.some(option => option.criteria.some(criterion => criterion.rating === 'UNKNOWN'));
+  const normalizedStatus = result.status === 'COMPLETE' && hasComparisonGap ? 'PARTIAL' : result.status;
 
   return {
     valid: true,
     errors: [],
     normalizedResult: {
       ...result,
-      findings: normalizedFindings,
+      status: normalizedStatus,
+      findings: normalizedFindings.map((finding) => ({ ...finding, provenance: finding.evidenceIds.length > 0 && finding.status !== 'INSUFFICIENT' ? 'VERIFIED_SOURCE' as const : 'MODEL_KNOWLEDGE_UNVERIFIED' as const })),
       limitations: extraLimitations,
       ...(normalizedBlueprint ? { blueprint: normalizedBlueprint } : {}),
       sources: normalizedSources,
+      ...(scope.strictV2 || result.reportMeta ? { reportMeta: { researchMode: scope.researchMode ?? result.reportMeta?.researchMode ?? 'GENERAL_RESEARCH',
+        generatedAt: result.reportMeta?.generatedAt ?? result.asOf, ...result.reportMeta,
+        ...(scope.outputProfile ? { outputProfile: scope.outputProfile } : {}),
+        provenanceMode: normalizedSources.length === 0 ? 'MODEL_ONLY_ADVISORY' : normalizedStatus === 'COMPLETE' ? 'EVIDENCE_BACKED' : 'PARTIAL_EVIDENCE',
+      } } : {}),
     },
   };
 }
@@ -448,6 +504,8 @@ export function validateResearchStepArtifactV2(
   artifact: ResearchStepArtifactV2,
   allowedEvidenceIds: ReadonlySet<string>,
   allowedQuestionIds: ReadonlySet<string>,
+  evidence?: readonly ResearchEvidenceV1[],
+  versionConstraint?: string,
 ): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
   for (const qId of artifact.questionIds) {
@@ -467,6 +525,10 @@ export function validateResearchStepArtifactV2(
         errors.push(`Unknown evidenceId ${evId} in claim ${claim.claimId}`);
       }
     }
+    if (evidence && claim.status === 'SUPPORTED' && !hasResearchPredicateSupport(claim.statement, evidence.filter((item) => claim.evidenceIds.includes(item.evidenceId)))) {
+      errors.push(`Unsupported predicate in claim ${claim.claimId}`);
+    }
+    if (evidence && versionConstraint && claim.status === 'SUPPORTED' && hasResearchEvidenceVersionMismatch(versionConstraint, evidence.filter((item) => claim.evidenceIds.includes(item.evidenceId)))) errors.push(`Version mismatch in claim ${claim.claimId}`);
     if (claim.status === 'SUPPORTED' && claim.evidenceIds.length === 0) {
       errors.push(`SUPPORTED claim ${claim.claimId} requires at least 1 evidenceId`);
     }

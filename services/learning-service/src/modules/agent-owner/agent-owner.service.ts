@@ -120,7 +120,12 @@ function isOwnerEditMode(mode: string): mode is OwnerEditOperationV1 {
 }
 function controlState(value: unknown, receipts = controlReceipts(value)) {
   const operations = ownerEditOperations(value);
-  return { ...(operations.length ? { operations } : {}), receipts };
+  return { ...nativeAppendBinding(value), ...(operations.length ? { operations } : {}), receipts };
+}
+
+function nativeAppendBinding(value: unknown) {
+  return record(value) && value.nativeOperation === 'APPEND' && typeof value.targetPlanId === 'string'
+    ? { nativeOperation: 'APPEND' as const, targetPlanId: value.targetPlanId } : {};
 }
 
 function parseProof(value: unknown): OwnerJournalProof | null {
@@ -282,7 +287,8 @@ export class AgentOwnerService {
       const fence = await this.prisma.agentOwnerTaskFence.create({ data: {
         taskId: request.taskId, ownerId: canonicalActor.userId, requestId: request.requestId, requestHash: request.requestHash,
         kind: request.kind, sourceTaskId: request.kind === 'ARCHIVE_CREATED_PLAN' ? request.sourceTaskId : null,
-        status: 'ADMITTED', controls: request.kind === 'EDIT_OWNED_ROADMAP' ? { operations: request.operations, receipts: {} } : {}, currentProposalRevision: 0, controlEpoch: 1,
+        status: 'ADMITTED', controls: request.kind === 'EDIT_OWNED_ROADMAP' ? { operations: request.operations, receipts: {} }
+          : nativeAppendBinding(request), currentProposalRevision: 0, controlEpoch: 1,
         consentTermsVersion: request.kind !== 'ARCHIVE_CREATED_PLAN' ? request.consent.termsVersion : null,
         consentProfileVersion: request.kind !== 'ARCHIVE_CREATED_PLAN' ? request.consent.profileVersion : null,
         consentExpiresAt: request.kind !== 'ARCHIVE_CREATED_PLAN' ? expiresAt : null,
@@ -310,6 +316,11 @@ export class AgentOwnerService {
     const recipeKind = request.recipe.mode === 'ARCHIVE' ? 'ARCHIVE_CREATED_PLAN'
       : isOwnerEditMode(request.recipe.mode) ? 'EDIT_OWNED_ROADMAP' : 'GOAL_TO_SKILLS';
     if (fence.kind !== recipeKind || isOwnerEditMode(request.recipe.mode) && !ownerEditOperations(fence.controls).includes(request.recipe.mode)) {
+      throw operatorError('OUTSIDE_SCOPE', 403);
+    }
+    const append = nativeAppendBinding(fence.controls);
+    if (append.nativeOperation && (request.recipe.mode !== 'ADD_SKILL' || request.recipe.planId !== append.targetPlanId)
+      || request.recipe.mode === 'ADD_SKILL' && this.policy.developmentCreateGrant && !append.nativeOperation) {
       throw operatorError('OUTSIDE_SCOPE', 403);
     }
     const prepared = await this.prepareRecipe(actor.userId, request.recipe, fence.sourceTaskId);
@@ -380,7 +391,7 @@ export class AgentOwnerService {
       const currentFence = await this.lockFence(tx, request.taskId);
       const currentCommand = await this.lockCommand(tx, currentFence.ownerId, command.commandId);
       const devGrant = this.policy.developmentCreateGrant;
-      if (devGrant?.maxCreateEffects !== undefined) {
+      if (devGrant?.maxCreateEffects !== undefined || devGrant?.maxNativeEffects !== undefined) {
         const lockKey = `dev-create-grant:${devGrant.id}`;
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
       }
@@ -398,7 +409,7 @@ export class AgentOwnerService {
         return this.grantResult(currentFence, currentCommand, true);
       }
       if (currentCommand.state !== 'PREPARED') throw operatorError('STALE_PROPOSAL');
-      if (devGrant?.maxCreateEffects !== undefined) {
+      if (currentCommand.kind === 'SKILLS' && devGrant?.maxCreateEffects !== undefined) {
         const usedEffects = await tx.agentOwnerCommand.count({
           where: {
             kind: 'SKILLS',
@@ -409,6 +420,23 @@ export class AgentOwnerService {
           },
         });
         if (usedEffects >= devGrant.maxCreateEffects) throw operatorError('QUOTA_EXCEEDED', 429);
+      }
+      if (currentCommand.kind !== 'SKILLS' && devGrant?.maxNativeEffects !== undefined) {
+        const { nativeOperations, nativeTaskIds, nativeTargetPlanIds } = devGrant;
+        if (!nativeOperations || !nativeTaskIds || !nativeTargetPlanIds) throw operatorError('INTEGRITY_FAILURE', 500);
+        const nativeCommandKinds = nativeOperations.map(operation => operation === 'APPEND' ? 'ADD_SKILL' : operation);
+        const nativeTargets = nativeTaskIds.map((taskId, index) => ({
+          taskId,
+          recipe: { path: ['planId'], equals: nativeTargetPlanIds[index]! },
+        }));
+        const usedEffects = await tx.agentOwnerCommand.count({ where: {
+          kind: { in: nativeCommandKinds },
+          ownerId: { in: devGrant.allowedActors },
+          grantAt: { gte: new Date(devGrant.startsAt) },
+          state: { in: ['CONFIRMED', 'APPLYING', 'COMMITTED', 'UNKNOWN'] },
+          OR: nativeTargets,
+        } });
+        if (usedEffects >= devGrant.maxNativeEffects) throw operatorError('QUOTA_EXCEEDED', 429);
       }
       if (currentCommand.kind === 'SKILLS') {
         const recipe = currentCommand.recipe as unknown as SkillsCreateRecipe;
@@ -643,8 +671,27 @@ export class AgentOwnerService {
     const fence = await this.fence(locator.taskId);
     const actor = this.ownerActor(fence, serviceActor);
     await this.verifyOwner(actor);
-    const command = await this.prisma.agentOwnerCommand.findFirst({ where: { taskId: locator.taskId, ownerId: fence.ownerId, commandId: locator.commandId } });
+    let command = await this.prisma.agentOwnerCommand.findFirst({ where: { taskId: locator.taskId, ownerId: fence.ownerId, commandId: locator.commandId } });
     if (!command) return ownerReceiptResultSchema.parse({ status: 'NOT_FOUND', commandId: locator.commandId });
+    if (command.state === 'PREPARED') {
+      command = await this.runSerializable(() => this.prisma.$transaction(async (tx) => {
+        const currentFence = await this.lockFence(tx, locator.taskId);
+        this.assertOwner(currentFence, fence.ownerId);
+        const currentCommand = await this.lockCommand(tx, fence.ownerId, locator.commandId);
+        if (currentCommand.taskId !== locator.taskId) throw operatorError('INTEGRITY_FAILURE', 500);
+        if (currentCommand.state !== 'PREPARED') return currentCommand;
+
+        const now = await this.databaseNow(tx);
+        if (this.commandExpiry(currentFence) > now || currentCommand.nativeReceiptRef || currentCommand.commitProof) return currentCommand;
+
+        await tx.$queryRaw`SELECT command_id FROM personal_roadmap_commands WHERE owner_id = ${fence.ownerId} AND command_id = ${locator.commandId} FOR UPDATE`;
+        const nativeReceipt = await tx.personalRoadmapCommand.findUnique({
+          where: { ownerId_commandId: { ownerId: fence.ownerId, commandId: locator.commandId } },
+        });
+        if (nativeReceipt) return currentCommand;
+        return tx.agentOwnerCommand.update({ where: { id: currentCommand.id }, data: { state: 'EXPIRED' } });
+      }, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 30_000 }));
+    }
     if (command.state !== 'COMMITTED') return ownerReceiptResultSchema.parse({
       status: command.state === 'REVOKED' || command.state === 'EXPIRED' ? 'REVOKED' : command.state === 'UNKNOWN' ? 'UNKNOWN' : 'PENDING', commandId: locator.commandId,
     });
@@ -796,12 +843,15 @@ export class AgentOwnerService {
   private async prepareRecipe(ownerId: string, recipe: OwnerRecipe, sourceTaskId: string | null): Promise<PreparedOwnerCommand> {
     if (recipe.mode === 'SKILLS') {
       if (recipe.skills.length > 3 || recipe.skills.some((skill) => skill.catalogRef?.kind !== 'ROADMAP')) throw operatorError('OUTSIDE_SCOPE', 403);
-      const draft = await this.owner.prepareSkillsCreate(ownerId, { commandId: recipe.commandId, title: recipe.title, skills: recipe.skills });
+      const draft = await this.owner.prepareSkillsCreate(ownerId, { commandId: recipe.commandId, title: recipe.title, skills: recipe.skills,
+        ...(recipe.excludedCanonicalItemIds?.length ? { excludedCanonicalItemIds: recipe.excludedCanonicalItemIds } : {}) });
       if (draft.gaps.length) throw operatorError('OUTSIDE_SCOPE', 403);
       if (draft.recipe.sourceFingerprint !== recipe.sourceFingerprint) throw operatorError('STALE_PROPOSAL');
       return { recipe: draft.recipe, preview: { kind: 'SKILLS', title: draft.projection.title, document: draft.projection.document,
-        publicSources: draft.publicSources, impacts: draft.impacts, gaps: draft.gaps }, projection: {
+        publicSources: draft.publicSources, impacts: draft.impacts, gaps: draft.gaps,
+        ...(draft.pruning ? { itemPruning: draft.pruning } : {}) }, projection: {
         nativeProjection: draft.projection, publicSources: draft.publicSources, impacts: draft.impacts, gaps: draft.gaps,
+        ...(draft.pruning ? { itemPruning: draft.pruning } : {}),
       },
         sourceFingerprint: draft.sourceFingerprint, recipeHash: draft.recipeHash, effectiveHash: draft.effectiveHash,
         documentHash: draft.documentHash, initStateHash: draft.initStateHash };
@@ -855,9 +905,11 @@ export class AgentOwnerService {
 
   private skillsPreview(command: AgentOwnerCommand): OwnerPreparedProposal['preview'] {
     const stored = command.projection as unknown as { nativeProjection: PreparedSkillsCreate['projection'];
-      publicSources: PreparedSkillsCreate['publicSources']; impacts: PreparedSkillsCreate['impacts']; gaps: PreparedSkillsCreate['gaps'] };
+      publicSources: PreparedSkillsCreate['publicSources']; impacts: PreparedSkillsCreate['impacts']; gaps: PreparedSkillsCreate['gaps'];
+      itemPruning?: PreparedSkillsCreate['pruning'] };
     return { kind: 'SKILLS', title: stored.nativeProjection.title, document: stored.nativeProjection.document,
-      publicSources: stored.publicSources, impacts: stored.impacts, gaps: stored.gaps };
+      publicSources: stored.publicSources, impacts: stored.impacts, gaps: stored.gaps,
+      ...(stored.itemPruning ? { itemPruning: stored.itemPruning } : {}) };
   }
 
   private archivePreview(command: AgentOwnerCommand): OwnerPreparedProposal['preview'] {
@@ -1009,11 +1061,20 @@ export class AgentOwnerService {
       || command.proposalRevision !== grant.proposalRevision || command.recipeHash !== grant.recipeHash
       || command.effectiveHash !== grant.effectiveHash)) throw operatorError('OUTSIDE_SCOPE', 403);
     const devGrant = this.policy.developmentCreateGrant;
+    if (command.kind !== 'SKILLS' && command.state !== 'COMMITTED' && !devGrant) throw operatorError('OUTSIDE_SCOPE', 403);
     if (devGrant) {
       if (devGrant.expiresAt && now.getTime() >= Date.parse(devGrant.expiresAt)) throw operatorError('EXPIRED', 410);
-      if (now.getTime() < Date.parse(devGrant.startsAt) || command.kind !== 'SKILLS'
+      if (now.getTime() < Date.parse(devGrant.startsAt)
         || (!devGrant.operational && !devGrant.allowedActors.includes(command.ownerId))) {
         throw operatorError('OUTSIDE_SCOPE', 403);
+      }
+      if (command.kind !== 'SKILLS') {
+        const operation = command.kind === 'ADD_SKILL' ? 'APPEND' : command.kind;
+        const taskIndex = devGrant.nativeTaskIds?.indexOf(command.taskId) ?? -1;
+        const targetPlanId = taskIndex < 0 ? undefined : devGrant.nativeTargetPlanIds?.[taskIndex];
+        const target = record(command.recipe) ? command.recipe.planId : undefined;
+        if (!devGrant.nativeOperations?.includes(operation as NonNullable<typeof devGrant.nativeOperations>[number])
+          || !targetPlanId || target !== targetPlanId) throw operatorError('OUTSIDE_SCOPE', 403);
       }
       if (command.state !== 'PREPARED' && (!command.grantAt || command.grantAt.getTime() < Date.parse(devGrant.startsAt))) {
         throw operatorError('OUTSIDE_SCOPE', 403);
@@ -1047,6 +1108,7 @@ export class AgentOwnerService {
   private admissionResult(fence: AgentOwnerTaskFence, replayed: boolean): OwnerAdmission {
     return ownerAdmissionSchema.parse({ taskId: fence.taskId, requestId: fence.requestId, status: 'QUEUED',
       controlEpoch: fence.controlEpoch, expiresAt: fence.expiresAt.toISOString(), replayed,
+      ...nativeAppendBinding(fence.controls),
       ...(fence.kind === 'EDIT_OWNED_ROADMAP' ? { operations: ownerEditOperations(fence.controls) } : {}) });
   }
 
@@ -1055,6 +1117,7 @@ export class AgentOwnerService {
       || fence.profileVersion !== (request.kind === 'ARCHIVE_CREATED_PLAN' ? this.policy.profileVersion : request.profileVersion)
       || fence.sourceTaskId !== (request.kind === 'ARCHIVE_CREATED_PLAN' ? request.sourceTaskId : null)
       || fence.consentTermsVersion !== (request.kind === 'ARCHIVE_CREATED_PLAN' ? null : request.consent.termsVersion)
+      || nativeAppendBinding(fence.controls).targetPlanId !== nativeAppendBinding(request).targetPlanId
       || request.kind === 'EDIT_OWNED_ROADMAP' && ownerEditOperations(fence.controls).sort().join(',') !== [...request.operations].sort().join(',')) {
       throw operatorError('REQUEST_MISMATCH');
     }

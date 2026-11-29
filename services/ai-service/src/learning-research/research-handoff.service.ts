@@ -64,7 +64,9 @@ const FINDING_STATUS_LABELS: Record<string, { vi: string; en: string }> = {
 };
 
 export function formatReplySummary(result: ResearchResultV1, language: 'vi' | 'en'): string {
-  const lines: string[] = [result.summary];
+  const lines: string[] = [...(result.reportMeta?.provenanceMode === 'MODEL_ONLY_ADVISORY' ? [language === 'vi'
+    ? 'Tư vấn dựa trên kiến thức mô hình — chưa đối chiếu tài liệu nguồn ngoài.'
+    : 'Model knowledge advisory — not verified against external sources.'] : []), result.summary];
   if (result.blueprint) {
     const bp = result.blueprint;
     lines.push('');

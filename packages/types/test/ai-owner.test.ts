@@ -143,6 +143,14 @@ describe('AI owner contracts', () => {
     }).success).toBe(true);
     expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: hash, kind: 'GOAL_TO_SKILLS',
       consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1',
+      nativeOperation: 'APPEND', targetPlanId: taskId }).success).toBe(true);
+    expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: hash, kind: 'GOAL_TO_SKILLS',
+      consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1',
+      nativeOperation: 'APPEND' }).success).toBe(false);
+    expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: hash, kind: 'GOAL_TO_SKILLS',
+      consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1', nativeOperation: 'ARCHIVE' }).success).toBe(false);
+    expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: hash, kind: 'GOAL_TO_SKILLS',
+      consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1',
       selectedSkillRoadmapIds: ['skill.sql', 'skill.python'] }).success).toBe(true);
     expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: 'bad', kind: 'GOAL_TO_SKILLS',
       consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1' }).success).toBe(false);
@@ -153,6 +161,8 @@ describe('AI owner contracts', () => {
     expect(ownerAdmissionRequestSchema.safeParse({ ...edit, operations: [...edit.operations, 'REMOVE_PLACEMENTS'] }).success).toBe(false);
     expect(ownerAdmissionSchema.safeParse({ taskId, requestId, status: 'QUEUED', controlEpoch: 1,
       expiresAt: '2026-11-01T00:00:00.000Z', replayed: false, operations: edit.operations }).success).toBe(true);
+    expect(ownerAdmissionSchema.safeParse({ taskId, requestId, status: 'QUEUED', controlEpoch: 1,
+      expiresAt: '2026-11-01T00:00:00.000Z', replayed: false, nativeOperation: 'APPEND', targetPlanId: taskId }).success).toBe(true);
   });
 
   it('preserves all current confirmation fields and rejects forged actor or grant data', () => {
@@ -169,6 +179,10 @@ describe('AI owner contracts', () => {
     const skills = { commandId, mode: 'SKILLS', title: 'TypeScript', sourceFingerprint: hash,
       skills: [{ id: 'typescript', label: 'TypeScript', priority: 'MUST', catalogRef: { kind: 'ROADMAP', id: 'typescript-roadmap' } }] };
     expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3, recipe: skills }).success).toBe(true);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...skills, excludedCanonicalItemIds: ['sql-query-plans'] } }).success).toBe(true);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...skills, excludedCanonicalItemIds: ['__proto__'] } }).success).toBe(false);
     expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
       recipe: { ...skills, skills: Array.from({ length: 4 }, (_, index) => ({ id: `skill-${index}`, label: `Skill ${index}`, priority: 'MUST' })) } }).success).toBe(false);
     expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,

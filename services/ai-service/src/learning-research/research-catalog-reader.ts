@@ -7,6 +7,10 @@ import {
 import { getPublicRoadmapCatalog } from '../learning-companion/course-roadmap.source.js';
 import { tokenizeResearchTerms } from './research-source-reader.js';
 
+function matchesTerm(text: string, term: string): boolean {
+  return term.length > 3 ? text.includes(term) : text.split(/[^a-z0-9]+/u).includes(term);
+}
+
 export type CatalogReaderDeps = {
   loadCatalog?: typeof getPublicRoadmapCatalog;
   maxItems?: number;
@@ -53,7 +57,7 @@ export async function collectCatalogResearchEvidence(
         .filter((item): item is NonNullable<typeof item> => Boolean(item));
       const matchedItems = placedItems.filter((item) => {
         const hay = normalizeRoadmapSearchText(`${item.title} ${item.summary} ${(item.aliases ?? []).join(' ')}`);
-        return [...terms].some((t) => t.length >= 2 && hay.includes(t));
+        return [...terms].some((t) => t.length >= 2 && matchesTerm(hay, t));
       });
 
       const titleNorm = normalizeRoadmapSearchText(`${roadmap.title} ${roadmap.slug}`);
@@ -63,8 +67,8 @@ export async function collectCatalogResearchEvidence(
 
       let score = 0;
       for (const term of terms) {
-        if (titleNorm.includes(term)) score += 20;
-        if (scopeText.includes(term)) score += 8;
+        if (matchesTerm(titleNorm, term)) score += 20;
+        if (matchesTerm(scopeText, term)) score += 8;
       }
       score += matchedItems.length * 6;
       if (roadmap.status === 'SUPPORTED' && score > 0) score += 5;
