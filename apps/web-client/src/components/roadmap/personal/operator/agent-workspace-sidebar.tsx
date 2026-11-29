@@ -43,6 +43,7 @@ export interface AgentWorkspaceSidebarProps {
   onLoadMoreTasks: () => void;
   companionDraftContent: WorkspaceDraftContent | null;
   operatorDraftContent: WorkspaceDraftContent | null;
+  onResumeDraftSlot: (slot: 'COMPANION' | 'OPERATOR') => void;
   onClearDraftSlot: (slot: 'COMPANION' | 'OPERATOR') => void;
   onOpenPrivacy: () => void;
 }
@@ -70,6 +71,7 @@ export function AgentWorkspaceSidebar({
   onLoadMoreTasks,
   companionDraftContent,
   operatorDraftContent,
+  onResumeDraftSlot,
   onClearDraftSlot,
   onOpenPrivacy,
 }: AgentWorkspaceSidebarProps) {
@@ -299,7 +301,8 @@ export function AgentWorkspaceSidebar({
                     <div className="flex min-w-0 items-start gap-2">
                       <FileText className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
                       <div className="min-w-0">
-                        <p className="font-medium text-foreground">Bản nháp hỏi đáp</p>
+                        <button type="button" className="text-left font-medium text-foreground hover:underline"
+                          onClick={() => onResumeDraftSlot('COMPANION')}>Mở bản nháp hỏi đáp</button>
                         <p className="truncate text-[11px] text-muted-foreground">{companionDraftContent.text || 'Yêu cầu đang chờ kiểm tra'}</p>
                       </div>
                     </div>
@@ -318,7 +321,8 @@ export function AgentWorkspaceSidebar({
                     <div className="flex min-w-0 items-start gap-2">
                       <FileText className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
                       <div className="min-w-0">
-                        <p className="font-medium text-foreground">Bản nháp lập lộ trình</p>
+                        <button type="button" className="text-left font-medium text-foreground hover:underline"
+                          onClick={() => onResumeDraftSlot('OPERATOR')}>Mở bản nháp lập lộ trình</button>
                         <p className="truncate text-[11px] text-muted-foreground">{operatorDraftContent.text || 'Chỉnh sửa đề xuất đang giữ'}</p>
                       </div>
                     </div>

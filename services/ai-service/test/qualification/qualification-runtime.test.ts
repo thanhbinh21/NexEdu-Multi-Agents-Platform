@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deriveAgentTaskId } from '@lms/nestjs-common';
-import { parseQualificationManifest, qualificationContextMatches, resolveAiQualificationRuntime, resolveQualificationCommand } from '../../src/qualification/qualification-runtime.js';
+import { bindApprovedDeepSeekOperatorChild, parseQualificationManifest, qualificationContextMatches, resolveAiQualificationRuntime, resolveQualificationCommand } from '../../src/qualification/qualification-runtime.js';
 import { buildGroqBenchmarkCorpus, buildGroqBenchmarkQualificationManifest } from '../../src/qualification/groq-benchmark.js';
 
 const manifest = {
@@ -20,6 +20,35 @@ const liveResources = { conversationId: '6434fb8c-80b5-46a5-841f-bf93aa4681fa',
   taskId: '7941cbfd-797a-4f56-8d14-364ad2b52689' };
 
 describe('qualification runtime manifest', () => {
+  it('binds paid DeepSeek qualification to an exact public Operator dialogue and finite metering', () => {
+    const profileVersion = 'deepseek-v1@' + 'a'.repeat(32);
+    const input = { ...manifest, mode: 'LIVE', scope: 'OPERATOR_ONLY', authorizationRef: 'unit-only',
+      qualificationProvider: 'DEEPSEEK', expiresAt: new Date(Date.now() + 60_000).toISOString(), noRetry: true,
+      usdAccountingBasis: 'GENERATION_LEDGER',
+      maxGenerateCalls: 4, maxDecisionInputTokens: 4_000, maxDecisionOutputTokens: 512,
+      pinnedRoute: { model: 'deepseek-v4-flash', projectId: 'unit-account', profileVersion },
+      deepseekOperatorPricing: { inputMicrosPerMillion: 1_250_000, outputMicrosPerMillion: 2_250_000 },
+      publicRoadmapIds: ['roadmap.sql'],
+      operatorDialogue: { replies: [] },
+      resources: { taskId: deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator) },
+      admissions: { operator: { requestId: manifest.requestIds.operator, kind: 'GOAL_TO_SKILLS', goal: 'Learn SQL',
+        consent: { accepted: true, termsVersion: 'deepseek-authorized-processing-v1', profileVersion } } },
+      allowance: { id: 'unit-only', maxPhysicalCalls: 4, maxInputTokens: 16_000, maxOutputTokens: 2_048, maxUsdMicros: 25_000 } };
+    expect(parseQualificationManifest(JSON.stringify(input))).toMatchObject(input);
+    const env = { NODE_ENV: 'development', AI_QUALIFICATION_MODE: 'LIVE',
+      NEXEDU_AI_QUALIFICATION_MANIFEST_JSON: JSON.stringify(input) };
+    expect(() => resolveAiQualificationRuntime(env)).toThrow('DEEPSEEK_OPERATOR_SUPERVISOR_REQUIRED');
+    const childEnv = { ...env, NEXEDU_AI_DEEPSEEK_OPERATOR_CHILD: input.runId,
+      NEXEDU_AI_QUALIFICATION_PARENT_PIPE: '3', NEXEDU_AI_QUALIFICATION_PARENT_PID: String(process.ppid),
+      NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE: 'unit-only' };
+    expect(() => resolveAiQualificationRuntime(childEnv)).toThrow('DEEPSEEK_OPERATOR_SUPERVISOR_REQUIRED');
+    bindApprovedDeepSeekOperatorChild(parseQualificationManifest(JSON.stringify(input)));
+    expect(resolveAiQualificationRuntime(childEnv)?.budget.limits.maxUsdMicros).toBe(25_000);
+    for (const invalid of [{ noRetry: undefined }, { usdAccountingBasis: undefined }, { publicRoadmapIds: undefined }, { deepseekOperatorPricing: undefined },
+      { ownerApply: true }, { resources: { taskId: manifest.runId } }, { allowance: { ...input.allowance, maxUsdMicros: undefined } }]) {
+      expect(() => parseQualificationManifest(JSON.stringify({ ...input, ...invalid }))).toThrow();
+    }
+  });
   it('admits only the bounded Groq qualification corpus and creates a zero-cost generation budget', () => {
     const boundAt = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString();

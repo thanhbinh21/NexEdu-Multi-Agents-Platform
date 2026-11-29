@@ -8,7 +8,7 @@ import { IntegrationsModule } from '../integrations/integrations.module.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
 import { QUALIFICATION_CALL_BUDGET, type QualificationCallBudget } from '../capabilities/qualification-call-budget.js';
-import { loadAiPolicy } from '../agent-core/policies/ai-policy.js';
+import { geminiRoutingEnabled, loadAiPolicy } from '../agent-core/policies/ai-policy.js';
 import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
 import { AgentAccountClient } from '../integrations/auth/agent-account.client.js';
 import { OperatorModule } from '../learning-operator/operator.module.js';
@@ -41,7 +41,7 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
     payloadRetentionMs: (companion.payloadRetentionDays ?? 7) * 86_400_000,
     metadataRetentionMs: (companion.metadataRetentionDays ?? 30) * 86_400_000,
     leaseMs: operator.leaseMs,
-    turnTimeoutMs: COMPANION_BOUNDS.turnTimeoutMs,
+    turnTimeoutMs: geminiRoutingEnabled(process.env) ? COMPANION_BOUNDS.turnTimeoutMs : 150_000,
     retrievalTimeoutMs: COMPANION_BOUNDS.retrievalTimeoutMs,
     imagePolicy: companion.imagePolicy,
   };

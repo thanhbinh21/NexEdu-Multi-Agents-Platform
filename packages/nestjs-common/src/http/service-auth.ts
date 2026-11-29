@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { context, metrics, propagation, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
 import { DependencyCallError, type DependencyEffect } from './dependency-policy';
+import { fetchPinnedHttps, PinnedHttpError, readBoundedResponseBody, validatePublicHttpsUrl } from './pinned-https';
 
 export const SERVICE_AUTH_MAX_LIFETIME_SECONDS = 60;
 export const SERVICE_AUTH_CLOCK_SKEW_SECONDS = 5;
@@ -280,6 +281,7 @@ export interface BoundedFetchOptions {
   now?: () => number;
   dependency?: string;
   capability?: string;
+  pinnedPublicHttps?: boolean;
 }
 
 function requestBytes(body: BodyInit | null | undefined): number | null {
@@ -355,6 +357,28 @@ async function fetchBoundedResponse(input: string | URL, init: RequestInit, opti
     const headers = new Headers(init.headers);
     headers.set('x-request-deadline', new Date(options.deadlineAt).toISOString());
     propagation.inject(context.active(), headers, { set(carrier, key, value) { if (key === 'traceparent' || key === 'tracestate') carrier.set(key, value); } });
+    if (options.pinnedPublicHttps) {
+      const method = (init.method ?? 'GET').toUpperCase();
+      if (!['GET', 'POST'].includes(method) || init.body != null && typeof init.body !== 'string') {
+        throw new BoundedHttpError('REQUEST_TOO_LARGE', undefined, 'NOT_SENT');
+      }
+      const incoming = await fetchPinnedHttps(validatePublicHttpsUrl(String(input)), {
+        signal: controller.signal, method: method as 'GET' | 'POST', body: init.body ?? undefined,
+        headers: Object.fromEntries(headers.entries()),
+      });
+      responseStarted = true;
+      httpStatus = incoming.statusCode;
+      const text = await readBoundedResponseBody(incoming, { signal: controller.signal,
+        maxWireBytes: options.maxResponseBytes, maxDecodedBytes: options.maxResponseBytes });
+      const responseHeaders = new Headers();
+      for (const [name, value] of Object.entries(incoming.headers)) {
+        if (value !== undefined && !['content-length', 'content-encoding', 'transfer-encoding'].includes(name)) {
+          responseHeaders.set(name, Array.isArray(value) ? value.join(', ') : value);
+        }
+      }
+      return new Response([204, 205, 304].includes(httpStatus ?? 0) ? null : text,
+        { status: httpStatus, headers: responseHeaders });
+    }
     const response = await fetch(input, { ...init, headers, redirect: 'error', signal: controller.signal });
     responseStarted = true;
     httpStatus = response.status;
@@ -379,6 +403,9 @@ async function fetchBoundedResponse(input: string | URL, init: RequestInit, opti
     responseHeaders.delete('content-length');
     return new Response([204, 205, 304].includes(response.status) ? null : bytes, { status: response.status, statusText: response.statusText, headers: responseHeaders });
   } catch (error) {
+    if (error instanceof PinnedHttpError && error.code === 'TOO_LARGE') {
+      throw new BoundedHttpError('RESPONSE_TOO_LARGE', httpStatus, 'UNKNOWN', responseStarted);
+    }
     if (error instanceof BoundedHttpError) {
       if (error.code === 'REQUEST_ABORTED') throw new BoundedHttpError(expired ? 'DEADLINE_EXCEEDED' : 'REQUEST_ABORTED', httpStatus, 'UNKNOWN', responseStarted);
       throw error;

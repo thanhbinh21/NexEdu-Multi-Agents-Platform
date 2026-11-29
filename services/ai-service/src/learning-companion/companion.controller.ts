@@ -28,6 +28,7 @@ import {
   createCompanionConversationRequestSchema,
   createCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
+  updateCompanionConversationConsentRequestSchema,
   recoverCompanionRoadmapActionRequestSchema,
   revealCompanionPracticeRequestSchema,
   selectComposedActionV1Schema,
@@ -242,6 +243,25 @@ export class CompanionController {
         data,
         trace_id: actor.traceId,
       };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/consent')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async updateConversationConsent(
+    @Param('conversationId') conversationId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const input = updateCompanionConversationConsentRequestSchema.parse(body);
+      const data = await this.companion.updateConversationConsent(actor, conversationId, input);
+      return { success: true, code: HttpStatus.OK, message: 'Đã cập nhật phạm vi đồng ý cho hội thoại.', data, trace_id: actor.traceId };
     } catch (error) {
       return mapError(error, actor.traceId);
     }

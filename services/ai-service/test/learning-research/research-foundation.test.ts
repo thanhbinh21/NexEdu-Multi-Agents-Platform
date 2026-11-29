@@ -37,6 +37,35 @@ function makeMockResponse(
 }
 
 describe('Research Foundation (WP1)', () => {
+  it('requires a path boundary for approved documentation prefixes', () => {
+    expect(matchApprovedPublisherUrl('https://nextjs.org/docs/app')).not.toBeNull();
+    expect(matchApprovedPublisherUrl('https://nextjs.org/docs-private/export')).toBeNull();
+    expect(matchApprovedPublisherUrl('https://raw.githubusercontent.com/nestjs/docs.nestjs.com/master/README.md.private')).toBeNull();
+  });
+  it('reports rejected reference positions without echoing private URLs', () => {
+    const partition = partitionResearchSeeds(['http://127.0.0.1/secrets', 'https://www.postgresql.org/docs/16/', 'https://private.example/internal']);
+    expect(partition.rejectedSeedIndexes).toEqual([0, 2]);
+    expect(partition.rejectedSeedCount).toBe(2);
+    expect(JSON.stringify(partition)).not.toContain('secrets');
+  });
+  it('discovers approved FastAPI sitemap URLs and rejects external entities and unapproved hosts', async () => {
+    const plan: ResearchPlanV1 = { version: 1, subQuestions: [{ questionId: 'q1', question: 'FastAPI security dependencies', desiredEvidenceKind: 'MANUAL' }],
+      queries: ['FastAPI security dependencies'], publisherFamilies: ['fastapi-docs'], clarificationNeeded: false };
+    const found = await searchPublisherIndex(plan, { policyVersion: 'publisher-index-v1', maxIndexGets: 1 }, new AbortController().signal, {
+      fetchUrl: async () => makeMockResponse('<urlset><url><loc>https://fastapi.tiangolo.com/tutorial/security/</loc></url><url><loc>https://evil.example/steal</loc></url></urlset>', { 'content-type': 'application/xml' }),
+    });
+    expect(found.map((candidate) => candidate.normalizedUrl)).toContain('https://fastapi.tiangolo.com/tutorial/security/');
+    expect(found.every((candidate) => new URL(candidate.normalizedUrl).host === 'fastapi.tiangolo.com')).toBe(true);
+    const unsafe = await searchPublisherIndex(plan, { policyVersion: 'publisher-index-v1', maxIndexGets: 1 }, new AbortController().signal, {
+      fetchUrl: async () => makeMockResponse('<!DOCTYPE x [<!ENTITY secret SYSTEM "file:///etc/passwd">]><urlset><loc>&secret;</loc></urlset>', { 'content-type': 'application/xml' }),
+    });
+    expect(unsafe).toEqual([]);
+  });
+
+  it('canonicalizes numbered RFC references before applying publisher policy', () => {
+    expect(matchApprovedPublisherUrl('https://datatracker.ietf.org/doc/html/rfc9110')?.normalizedUrl).toBe('https://www.rfc-editor.org/rfc/rfc9110.html');
+    expect(matchApprovedPublisherUrl('https://datatracker.ietf.org/redirect?url=http://127.0.0.1')).toBeNull();
+  });
   describe('contracts (@lms/types)', () => {
     it('accepts backward-compatible V1 research payloads and validates AppTechBlueprintV1 extensions', () => {
       expect(RESEARCH_BOUNDS.maxSubQuestions).toBeGreaterThanOrEqual(4);

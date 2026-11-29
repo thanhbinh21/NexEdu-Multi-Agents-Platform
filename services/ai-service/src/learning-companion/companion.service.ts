@@ -46,6 +46,8 @@ import {
   aiHarnessProjectionSchema,
   aiHarnessReasonSchema,
   createCompanionConversationRequestSchema,
+  updateCompanionConversationConsentRequestSchema,
+  COMPANION_SHARED_CONSENT_SCOPE,
   createCompanionRoadmapActionRequestSchema,
   recoverCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
@@ -96,6 +98,7 @@ import type {
   CompanionTurnView,
   CompanionResearchContextItem,
   CreateCompanionConversationRequest,
+  UpdateCompanionConversationConsentRequest,
   CreateCompanionRoadmapActionRequest,
   AgentCompositionV1,
   ResearchHandoffV1,
@@ -1537,7 +1540,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async continuePriorReadFollowup(lease: CompanionLease, actor: TaskActor, text: string, profileVersion: string,
-    revision: number, signal: AbortSignal, deadlineAt: string, previous: LearningCompanionTurn[]): Promise<boolean> {
+    revision: number, signal: AbortSignal, deadlineAt: string, previous: LearningCompanionTurn[],
+    messages: CompanionGenerationInput['messages'] = []): Promise<boolean> {
     const latestStored = previous[0] && storedAnswerEnvelope(previous[0].result);
     if (!latestStored?.readState?.readView) return false;
     const compositionSources = new Map<string, { turnId: string; revision: number; fingerprint: string }>();
@@ -1701,7 +1705,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       && cachedPassages.some((passage) => passage.target.kind === 'CONTEXT' && contextRefKey(passage.target.ref) === contextRefKey(citation.ref)
         && passage.target.fingerprint === citation.fingerprint)) : [];
     const generation = companionGenerationInputSchema.parse({ approvedProfile: { id: 'companion.default', version: profileVersion },
-      query: text, messages: [], passages: cachedPassages, retrievalReason: cachedPassages.length ? 'MATCH' : 'NO_MATCH', readView: resolution.readView });
+      query: text, messages, passages: cachedPassages, retrievalReason: cachedPassages.length ? 'MATCH' : 'NO_MATCH', readView: resolution.readView });
     await this.executeReadTurn(lease, actor, text, profileVersion, revision, signal, {
       generation, observations: [validated.observation, ...cachedDetailObservations], searches: [validated.search], readView: resolution.readView,
       details: cachedDetails, passages: cachedPassages, citations: cachedCitations, publicSnapshotFingerprint,
@@ -3039,14 +3043,69 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       await this.assertAdmission(actor);
       await this.activeGeneration(tx);
       if (request.consent.termsVersion !== this.config.termsVersion || request.consent.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
+      const operatorConsent = request.consent.operatorConsent;
+      if (request.consent.scope === COMPANION_SHARED_CONSENT_SCOPE) {
+        const policy = this.operatorTasks?.policy;
+        const expectedTermsVersion = policy?.providerEnabled ? policy.provider?.termsVersion : policy?.version;
+        if (!policy?.enabled || !operatorConsent || operatorConsent.profileVersion !== policy.profileVersion
+          || operatorConsent.termsVersion !== expectedTermsVersion) throw operatorError('CONSENT_STALE');
+      } else if (operatorConsent) throw operatorError('INVALID_INPUT', 400);
       const now = new Date();
       const conversation = await tx.learningCompanionConversation.create({ data: {
         id: randomUUID(), ownerId: actor.userId, requestId: request.requestId, requestHash,
         revision: 1, nextSequence: 1, status: 'ACTIVE', termsVersion: request.consent.termsVersion,
-        profileVersion: request.consent.profileVersion, payloadExpiresAt: new Date(now.getTime() + this.config.payloadRetentionMs),
+        profileVersion: request.consent.profileVersion, consentScope: request.consent.scope,
+        operatorConsentTermsVersion: operatorConsent?.termsVersion ?? null,
+        operatorConsentProfileVersion: operatorConsent?.profileVersion ?? null,
+        payloadExpiresAt: new Date(now.getTime() + this.config.payloadRetentionMs),
         metadataExpiresAt: new Date(now.getTime() + Math.min(this.config.metadataRetentionMs, COMPANION_BOUNDS.metadataRetentionDays * 86_400_000)),
       } });
       return companionConversationCreatedSchema.parse({ conversationId: conversation.id, revision: conversation.revision });
+    }, { timeout: 15_000 });
+  }
+
+  async updateConversationConsent(actor: TaskActor, conversationId: string, input: UpdateCompanionConversationConsentRequest): Promise<CompanionConversationCreated> {
+    validRole(actor);
+    const parsed = updateCompanionConversationConsentRequestSchema.safeParse(input);
+    if (!parsed.success || !UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
+    const request = parsed.data;
+    await this.assertAdmission(actor);
+    await this.assertActive(actor);
+    if (request.consent.termsVersion !== this.config.termsVersion || request.consent.profileVersion !== this.config.profileVersion) {
+      throw operatorError('CONSENT_STALE');
+    }
+    const operatorConsent = request.consent.operatorConsent;
+    if (request.consent.scope === COMPANION_SHARED_CONSENT_SCOPE) {
+      const policy = this.operatorTasks?.policy;
+      const expectedTermsVersion = policy?.providerEnabled ? policy.provider?.termsVersion : policy?.version;
+      if (!policy?.enabled || !operatorConsent || operatorConsent.profileVersion !== policy.profileVersion
+        || operatorConsent.termsVersion !== expectedTermsVersion) throw operatorError('CONSENT_STALE');
+    } else if (operatorConsent) throw operatorError('INVALID_INPUT', 400);
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      await this.activeGeneration(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('EXPIRED');
+      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+      if (request.consent.termsVersion !== this.config.termsVersion || request.consent.profileVersion !== this.config.profileVersion) {
+        throw operatorError('CONSENT_STALE');
+      }
+      if (request.consent.scope === COMPANION_SHARED_CONSENT_SCOPE) {
+        const currentPolicy = this.operatorTasks?.policy;
+        const currentTermsVersion = currentPolicy?.providerEnabled ? currentPolicy.provider?.termsVersion : currentPolicy?.version;
+        if (!currentPolicy?.enabled || !operatorConsent || operatorConsent.profileVersion !== currentPolicy.profileVersion
+          || operatorConsent.termsVersion !== currentTermsVersion) throw operatorError('CONSENT_STALE');
+      }
+      const updated = await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: {
+        revision: { increment: 1 },
+        termsVersion: request.consent.termsVersion,
+        profileVersion: request.consent.profileVersion,
+        consentScope: request.consent.scope,
+        operatorConsentTermsVersion: operatorConsent?.termsVersion ?? null,
+        operatorConsentProfileVersion: operatorConsent?.profileVersion ?? null,
+      } });
+      return companionConversationCreatedSchema.parse({ conversationId, revision: updated.revision });
     }, { timeout: 15_000 });
   }
 
@@ -3346,8 +3405,17 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       turns = [];
       for (const turn of page) turns.push(await this.turnView(await this.reconcileVisibleComposition(actor, turn), status, projectionBudget.signal));
     } finally { projectionBudget.close(); }
+    const consent = status === 'ACTIVE' && conversation.payloadExpiresAt instanceof Date && conversation.payloadExpiresAt > new Date()
+      && conversation.profileVersion && conversation.termsVersion ? { profileVersion: conversation.profileVersion,
+        termsVersion: conversation.termsVersion, scope: conversation.consentScope === COMPANION_SHARED_CONSENT_SCOPE
+          ? COMPANION_SHARED_CONSENT_SCOPE : 'CHAT_ONLY',
+        ...(conversation.consentScope === COMPANION_SHARED_CONSENT_SCOPE && conversation.operatorConsentTermsVersion
+          && conversation.operatorConsentProfileVersion ? { operatorConsent: {
+              termsVersion: conversation.operatorConsentTermsVersion, profileVersion: conversation.operatorConsentProfileVersion,
+            } } : {}),
+        expiresAt: conversation.payloadExpiresAt.toISOString() } : undefined;
     return companionConversationViewSchema.parse({ conversationId: conversation.id, revision: conversation.revision, status,
-      turns, nextCursor });
+      turns, nextCursor, ...(consent ? { consent } : {}) });
   }
 
   async listConversations(actor: TaskActor, cursor?: string, pageSize?: unknown): Promise<CompanionConversationList> {
@@ -3587,6 +3655,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (browser && conversation.acceptedAt.getTime() < browser.startsAt) throw operatorError('OUTSIDE_SCOPE', 403);
       if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('EXPIRED');
       if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
+      if (conversation.consentScope !== 'CHAT_ONLY' && conversation.consentScope !== COMPANION_SHARED_CONSENT_SCOPE) throw operatorError('CONSENT_STALE');
       if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
 
       const now = new Date();
@@ -4153,10 +4222,31 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     if (!current || !initialComposition || !initialReadView || current.status !== 'COMPLETED'
       || current.payloadExpiresAt <= new Date() || current.conversation.status !== 'ACTIVE'
       || current.conversation.payloadExpiresAt <= new Date()) throw operatorError('NOT_FOUND', 404);
-    if (initialComposition.selectionReceipt?.phase !== 'SELECTED') throw operatorError('UNAVAILABLE', 503);
     if (['UNKNOWN', 'PARTIAL', 'CANCELLED', 'EXPIRED'].includes(initialComposition.status)) throw operatorError('RECOVERY_UNAVAILABLE');
-    if (initialComposition.selectionReceipt.requestId !== request.requestId
-      || initialComposition.selectionReceipt.requestHash !== requestHash || !initialComposition.selection
+    if (initialComposition.selectionReceipt?.phase !== 'SELECTED') {
+      if (request.operation !== 'CLONE') throw operatorError('UNAVAILABLE', 503);
+      let reservation = await this.reserveCompositionSelectionRead(actor, conversationId, request, requestHash);
+      if (reservation.composition.selectionReceipt?.phase === 'REVALIDATING') {
+        const revalidated = await this.revalidateComposedRead(reservation.composition, reservation.readView, reservation.origin.result);
+        if (revalidated === 'UNAVAILABLE') throw operatorError('UNAVAILABLE', 503);
+        if (revalidated === 'STALE') throw operatorError('STALE_TASK');
+        reservation = await this.markComposedSelectionValidated(actor, conversationId, request, requestHash, reservation);
+      }
+      if (reservation.composition.selectionReceipt?.phase === 'VALIDATED') {
+        const committed = await this.commitNativeComposedSelection(actor, conversationId, request, requestHash, reservation);
+        return selectComposedActionResultV1Schema.parse({
+          composition: compositionProgress(committed.composition),
+          action: {
+            lane: 'NATIVE_CLONE',
+            originatingTurnId: committed.composition.id,
+            sourceRoadmapId: committed.composition.selection!.ref.id,
+            sourceFingerprint: committed.composition.selection!.sourceFingerprint,
+          },
+        });
+      }
+    }
+    if (initialComposition.selectionReceipt?.requestId !== request.requestId
+      || initialComposition.selectionReceipt?.requestHash !== requestHash || !initialComposition.selection
       || initialComposition.selection.operation !== request.operation
       || initialComposition.selection.ref.kind !== request.selection.ref.kind
       || initialComposition.selection.ref.id !== request.selection.ref.id) throw operatorError('REQUEST_MISMATCH');
@@ -4260,6 +4350,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) {
         throw operatorError('CONSENT_STALE');
       }
+      if (conversation.consentScope !== COMPANION_SHARED_CONSENT_SCOPE
+        || conversation.operatorConsentProfileVersion !== request.operatorConsent.profileVersion
+        || conversation.operatorConsentTermsVersion !== request.operatorConsent.termsVersion) throw operatorError('CONSENT_STALE');
       if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
       const liveTurn = await tx.learningCompanionTurn.findFirst({
         where: { ownerId: actor.userId, status: { in: [...TURN_PAYLOAD_STATUSES] } },
@@ -5186,14 +5279,18 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         } });
       }
 
-      const busyTasks = await tx.learningOperatorTask.findMany({ where: { writerGeneration, workerSlot: { not: null } }, select: { workerSlot: true } });
-      const busyTurns = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, workerSlot: { not: null } }, select: { workerSlot: true } });
+      const busyTasks = await tx.learningOperatorTask.findMany({ where: { writerGeneration, workerSlot: { not: null } },
+        select: { workerSlot: true, ownerId: true } });
+      const busyTurns = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, workerSlot: { not: null } },
+        select: { workerSlot: true, ownerId: true } });
       const workerSlot = Array.from({ length: Math.min(this.config.maxSlots, 2) }, (_, index) => index + 1)
         .find((slot) => !busyTasks.some((row) => row.workerSlot === slot) && !busyTurns.some((row) => row.workerSlot === slot));
       if (!workerSlot) return null;
+      const busyOwnerIds = [...new Set([...busyTasks.map((row) => row.ownerId), ...busyTurns.map((row) => row.ownerId)])];
 
       const turn = await tx.learningCompanionTurn.findFirst({ where: { writerGeneration, status: 'QUEUED', workerSlot: null, payloadExpiresAt: { gt: now },
         ...(scopedQualification ? { id: turnId } : {}),
+        ...(busyOwnerIds.length ? { ownerId: { notIn: busyOwnerIds } } : {}),
         conversation: { status: 'ACTIVE', profileVersion, termsVersion } },
         orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }], select: { id: true, ownerId: true, acceptedAt: true, leaseToken: true,
           backgroundRevision: true, writerGeneration: true, conversation: { select: { profileVersion: true } } } });
@@ -5757,10 +5854,6 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    if (!contextRefs?.length && await this.continuePriorReadFollowup(lease, actor, text,
-      row.conversation.profileVersion, row.revision, signal, deadlineAt, previous)) return;
-    await this.terminalizeCompositionsForTopicChange(actor, lease.conversationId, previous);
-
     const historyTurnLimit = Math.ceil(COMPANION_BOUNDS.historyMessages / 2);
     const historyTruncated = previous.length > historyTurnLimit;
     const historyTurns = previous.slice(0, historyTurnLimit).reverse();
@@ -5815,6 +5908,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           { maxCodePoints: assistantCap, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true }) });
       }
     } finally { historyProjection.close(); }
+    if (!contextRefs?.length && await this.continuePriorReadFollowup(lease, actor, text,
+      row.conversation.profileVersion, row.revision, signal, deadlineAt, previous, messages)) return;
+    await this.terminalizeCompositionsForTopicChange(actor, lease.conversationId, previous);
     const eligibleTopicChain: string[] = [];
     for (const turn of [...historyTurns].reverse()) {
       if (isResearchHandoffTurn(turn)) break;
@@ -5835,7 +5931,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       generation: companionGenerationInputSchema.parse({
         approvedProfile: { id: 'companion.default', version: row.conversation.profileVersion },
         query: text,
-        messages: [],
+        messages,
         passages: [],
         retrievalReason: 'NO_MATCH',
       }),
@@ -6901,6 +6997,17 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           : fallbackActiveDispatchState === 'NOT_SENT' && status === 'FAILED' ? 'FAILED' : 'UNKNOWN'
         : aggregateDispatchState === 'UNKNOWN' && status !== 'UNKNOWN' ? 'UNKNOWN' : status;
       let composition = storedComposition(turn.result);
+      if (!composition && !this.qualificationBudget && actualStatus === 'COMPLETED'
+        && readState?.readView && readState.readView.candidates.length > 0) {
+        composition = {
+          ...createAgentComposition({
+            conversationId: lease.conversationId,
+            turnId: lease.turnId,
+            conversationRevision: turn.conversationRevision,
+          }),
+          activeStartedAt: undefined,
+        };
+      }
       if (composition?.activeStartedAt !== undefined) {
         composition = settleCompositionActiveSegment(composition) ?? agentCompositionV1Schema.parse({ ...composition,
           revision: composition.revision + 1, status: 'PARTIAL', activeStartedAt: undefined,

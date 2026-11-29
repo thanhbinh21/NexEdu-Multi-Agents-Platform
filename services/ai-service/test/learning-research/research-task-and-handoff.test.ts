@@ -18,7 +18,11 @@ import { isResearchBackupEnabled, type ProviderProfile } from '../../src/agent-c
 import * as developmentSessionMod from '../../src/agent-core/policies/development-session.js';
 import * as browserLiveSessionMod from '../../src/qualification/browser-live-session.js';
 
-beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
+beforeEach(() => {
+  vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true');
+  vi.stubEnv('NEXEDU_RESEARCH_V2_ENABLED', 'false');
+  vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ENABLED', 'false');
+});
 afterEach(() => vi.unstubAllEnvs());
 
 describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
@@ -320,8 +324,8 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
               revision: 1,
               nextSequence: 1,
               status: 'ACTIVE',
-              payloadExpiresAt: new Date('2026-11-29T00:00:00Z'),
-              metadataExpiresAt: new Date('2026-12-22T00:00:00Z'),
+              payloadExpiresAt: new Date(Date.now() + 86_400_000),
+              metadataExpiresAt: new Date(Date.now() + 30 * 86_400_000),
             })),
             update: vi.fn(async () => ({})),
           },
@@ -483,8 +487,8 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
               revision: 1,
               nextSequence: 1,
               status: 'ACTIVE',
-              payloadExpiresAt: new Date('2026-11-29T00:00:00Z'),
-              metadataExpiresAt: new Date('2026-12-22T00:00:00Z'),
+              payloadExpiresAt: new Date(Date.now() + 86_400_000),
+              metadataExpiresAt: new Date(Date.now() + 30 * 86_400_000),
             })),
             update: vi.fn(async () => ({})),
           },
@@ -1728,7 +1732,10 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
     process.env.NEXEDU_RESEARCH_V2_ENABLED = 'true';
     process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
     try {
-      const svc = new ResearchTaskService(prismaMock as never);
+      const svc = new ResearchTaskService(prismaMock as never, undefined, {
+        evaluateCapabilityRoutes: vi.fn(async () => ({ routes: [{ profile: { enabled: true, provider: 'deepseek',
+          logicalModelId: 'deepseek-v4-flash', profileVersion: 'research-deepseek-v1', termsVersion: 'research-deepseek-terms-v1' } }] })),
+      } as never);
       await svc.startResearch(
         'user-v2-epoch',
         {
@@ -1738,8 +1745,8 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
           language: 'en',
           consent: {
             accepted: true,
-            termsVersion: 'research-free-20261122-v1',
-            profileVersion: 'research-gemini-free-v1',
+            termsVersion: 'research-deepseek-terms-v1',
+            profileVersion: 'research-deepseek-v1',
           },
         },
         { traceId: 'trace-v2-epoch' },
@@ -1747,6 +1754,7 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
       expect(capturedCreateData.writerGeneration).toBe(7);
       expect(capturedCreateData.workflowEpoch).toBe(1);
       expect(capturedCreateData.usageJournal.engine).toBe('LANGGRAPH_V2');
+      expect(capturedCreateData.usageJournal.providerPin).toBe('deepseek');
       expect(capturedCreateData.usageJournal.taskWorkflowEpoch).toBe(1);
     } finally {
       if (prevV2 === undefined) delete process.env.NEXEDU_RESEARCH_V2_ENABLED;

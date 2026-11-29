@@ -55,9 +55,15 @@ describe('Learning Operator unified workspace route', () => {
   });
 
   it('passes only validated opaque context preselection and ignores source text', async () => {
-    const page = await LearningOperatorPage({ searchParams: Promise.resolve({ contextKind: 'ITEM', id: 'item.runtime', text: 'private source' }) });
-    expect(page.props.preselect).toEqual({ kind: 'ITEM', id: 'item.runtime' });
+    const roadmapId = 'ce75d596-89df-4ad2-a3ee-8f6b7bab9b5f';
+    const page = await LearningOperatorPage({ searchParams: Promise.resolve({ contextKind: 'ITEM', id: 'item.runtime', roadmapId, text: 'private source' }) });
+    expect(page.props.preselect).toEqual({ kind: 'ITEM', id: 'item.runtime', roadmapId });
     expect(page.props).not.toHaveProperty('text');
+  });
+
+  it('accepts a public item link without a private roadmap binding', async () => {
+    const page = await LearningOperatorPage({ searchParams: Promise.resolve({ contextKind: 'ITEM', id: 'item.runtime' }) });
+    expect(page.props.preselect).toEqual({ kind: 'ITEM', id: 'item.runtime' });
   });
 
   it('opens the existing Agent workspace without creating a task or a conversation', async () => {

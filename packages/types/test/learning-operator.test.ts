@@ -43,6 +43,13 @@ describe('learning operator contracts', () => {
     expect(operatorDecisionSchema.safeParse({ kind: 'present', candidateId: 'candidate-1', reasonClaims: [{ text: 'No citations', sourceRefs: [] }] }).success).toBe(false);
   });
 
+  it('accepts only bounded canonical Item exclusions on skill previews', () => {
+    const base = { kind: 'tool', name: 'preview_skills', args: { roadmapIds: ['skill.sql'] } } as const;
+    expect(operatorDecisionSchema.safeParse({ ...base, args: { ...base.args, excludedCanonicalItemIds: ['sql-query-plans'] } }).success).toBe(true);
+    expect(operatorDecisionSchema.safeParse({ ...base, args: { ...base.args, excludedCanonicalItemIds: ['__proto__'] } }).success).toBe(false);
+    expect(operatorDecisionSchema.safeParse({ ...base, args: { ...base.args, excludedCanonicalItemIds: Array.from({ length: 501 }, (_, index) => `item-${index}`) } }).success).toBe(false);
+  });
+
   it('accepts bounded, idempotent chat messages without client-owned identity fields', () => {
     const valid = { requestId: 'f159aa8a-56e8-4493-844c-ce4736133e56', expectedTaskRevision: 2, text: 'Start with Java.' };
     expect(sendOperatorMessageInputSchema.safeParse(valid).success).toBe(true);

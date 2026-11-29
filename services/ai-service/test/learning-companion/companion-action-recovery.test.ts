@@ -27,7 +27,7 @@ function setup(replayHashOverride?: string, phase: 'PREPARED' | 'BOUND' | 'LEGAC
   const findUnique = vi.fn(async () => turn);
   const getByRequestId = vi.fn();
   const start = vi.fn(async () => ({ id: taskId }));
-  const operatorTasks = { policy: { enabled: true, allowedActors: [actor.userId], providerEnabled: false,
+  const operatorTasks = { policy: { enabled: true, evaluationProfile: { allowedActors: [actor.userId] }, providerEnabled: false,
     version: 'terms-v1', profileVersion: 'profile-v1', manifestVersion: 'manifest-v1' }, getByRequestId, start };
   const service = new CompanionService({ learningCompanionTurn: { findFirst, findUnique } } as never,
     { enabled: true, mode: 'GEMINI', termsVersion: 'terms-v1', profileVersion: 'profile-v1' } as never,

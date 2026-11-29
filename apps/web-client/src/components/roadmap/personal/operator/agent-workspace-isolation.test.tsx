@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { CompanionConversationView, OperatorCapabilities, OperatorTaskView, RoadmapCatalogSnapshot } from '@lms/types';
 import { AgentChatTimeline } from './agent-chat-timeline';
+import type { AgentChatTimelineProps } from './agent-chat-timeline';
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
 import { operatorOutcomeMessage, operatorTaskNeedsRecovery, operatorVisibleStatus } from './learning-operator-state';
 import {
@@ -182,6 +183,52 @@ const noopHandlers = {
   onArchive: vi.fn(),
 };
 
+function renderChatTimeline(overrides: Partial<AgentChatTimelineProps> = {}) {
+  const props: AgentChatTimelineProps = {
+    actorId: 'learner-1',
+    authReady: true,
+    loading: false,
+    conversation: null,
+    conversationId: '',
+    catalog: sampleCatalog,
+    companionEnabled: true,
+    companionActionsEnabled: true,
+    operatorCapabilities: fullCapabilities,
+    cloneFlows: {},
+    busy: false,
+    actionPending: false,
+    activeTurnPending: false,
+    hasPending: false,
+    optimisticTurn: null,
+    hasPendingFeedback: false,
+    unavailableImages: new Set<string>(),
+    turnsLoading: false,
+    actionRead: 0,
+    error: '',
+    operatorTask: null,
+    operatorWorkflowHandlers: noopHandlers,
+    operatorCommandError: '',
+    operatorRecoveryNotFound: false,
+    onRetryRecoveryLookup: vi.fn(),
+    onLoadOlderTurns: vi.fn(),
+    onQuickPrompt: vi.fn(),
+    onRetryTurn: vi.fn(),
+    onSetUnavailableImage: vi.fn(),
+    onSaveCloneFlow: vi.fn(),
+    onConfirmClone: vi.fn(),
+    onCancelClone: vi.fn(),
+    onCheckClone: vi.fn(),
+    onPrepareClone: vi.fn(),
+    onSelectComposedClone: vi.fn(),
+    onOpenComposedOperatorSelection: vi.fn(),
+    onPrepareRoadmapRecovery: vi.fn(),
+    onOpenRoadmapDecision: vi.fn(),
+    onSelectFeedbackTask: vi.fn(),
+    onPracticeReveal: vi.fn(),
+  };
+  return renderToStaticMarkup(<AgentChatTimeline {...props} {...overrides} />);
+}
+
 describe('RoadmapWorkflowCard status consistency (Bug #4)', () => {
   it('renders single verified COMPLETE status without UNKNOWN or APPLIED_THEN_CHANGED warnings', () => {
     const task = makeCompletedOperatorTask();
@@ -306,6 +353,54 @@ describe('RoadmapWorkflowCard status consistency (Bug #4)', () => {
 });
 
 describe('Conversation / Draft / Task isolation & Scroll state (Bugs #1, #2, #3)', () => {
+  it('renders one minimal NexEdu AI status when persisted and optimistic turns overlap during timeline refresh', () => {
+    const text = 'Giải thích JOIN trong SQL.';
+    const conversation = {
+      conversationId: 'ab1d8645-0e99-477d-ab6b-89b3717c2b16',
+      status: 'ACTIVE',
+      revision: 3,
+      nextCursor: null,
+      turns: [{
+        turnId: 'turn-pending',
+        sequence: 1,
+        status: 'RUNNING',
+        revision: 1,
+        createdAt: '2026-11-29T12:00:00.000Z',
+        inputText: text,
+      }],
+    } as unknown as CompanionConversationView;
+    const html = renderChatTimeline({
+      loading: true,
+      conversation,
+      conversationId: conversation.conversationId,
+      activeTurnPending: true,
+      activeTurnId: 'turn-pending',
+      optimisticTurn: { text, contexts: [], status: 'SENDING' },
+    });
+
+    expect(html.match(/NexEdu AI đang trả lời\.\.\./gu) ?? []).toHaveLength(1);
+    expect(html.match(/Giải thích JOIN trong SQL\./gu) ?? []).toHaveLength(1);
+    expect(html).not.toContain('Đang kiểm tra trạng thái trợ lý');
+    expect(html).not.toContain('AI đang suy nghĩ và soạn câu trả lời');
+    expect(html).not.toContain('rounded-2xl border border-border/60 bg-card/70');
+  });
+
+  it('keeps an uncertain reply neutral and exposes only the existing safe retry action', () => {
+    const html = renderChatTimeline({
+      optimisticTurn: {
+        text: 'Câu hỏi đã gửi',
+        contexts: [],
+        status: 'UNKNOWN',
+        message: 'Chưa xác định được kết quả. Hãy tra lại trạng thái trước khi thử lại.',
+      },
+    });
+
+    expect(html).toContain('Chưa nhận được phản hồi.');
+    expect(html).toContain('Thử lại');
+    expect(html).not.toContain('Chưa xác định được kết quả. Hãy tra lại trạng thái');
+    expect(html).not.toContain('bg-destructive/5');
+  });
+
   it('never renders an unrelated standalone operatorTask inside an active Companion conversation', () => {
     const convAId = 'ab1d8645-0e99-477d-ab6b-89b3717c2b16';
     const unrelatedTask = makeCompletedOperatorTask(); // belongs to dc85d5c2-...
@@ -325,6 +420,12 @@ describe('Conversation / Draft / Task isolation & Scroll state (Bugs #1, #2, #3)
         actionPending={false}
         activeTurnPending={false}
         hasPending={false}
+        optimisticTurn={{
+          text: 'Mở đầu bằng câu hỏi tối ưu truy vấn.',
+          contexts: [{ ref: { kind: 'MY_ROADMAP', id: 'private-roadmap' }, title: 'My Roadmap riêng tư', providerDisposition: 'LOCAL_ONLY' }],
+          status: 'UNKNOWN',
+          message: 'Chưa xác định được kết quả.',
+        }}
         hasPendingFeedback={false}
         unavailableImages={new Set()}
         turnsLoading={false}
@@ -335,9 +436,9 @@ describe('Conversation / Draft / Task isolation & Scroll state (Bugs #1, #2, #3)
         operatorCommandError=""
         operatorRecoveryNotFound={false}
         onRetryRecoveryLookup={vi.fn()}
-        onRetryCapabilities={vi.fn()}
         onLoadOlderTurns={vi.fn()}
         onQuickPrompt={vi.fn()}
+        onRetryTurn={vi.fn()}
         onSetUnavailableImage={vi.fn()}
         onSaveCloneFlow={vi.fn()}
         onConfirmClone={vi.fn()}
@@ -358,6 +459,10 @@ describe('Conversation / Draft / Task isolation & Scroll state (Bugs #1, #2, #3)
     expect(html).not.toContain('tạo cho tôi 1 lộ trình chỉ học về database thôi');
     expect(html).not.toContain('Tiến trình lập lộ trình');
     expect(html).not.toContain('Xuống mới nhất');
+    expect(html).toContain('Mở đầu bằng câu hỏi tối ưu truy vấn.');
+    expect(html).toContain('Chưa nhận được phản hồi.');
+    expect(html).not.toContain('Nguồn đã chọn:');
+    expect(html).toContain('Thử lại');
   });
 
   it('prevents OPERATOR draft hydration into Companion conversations and protects header title', () => {
@@ -399,10 +504,9 @@ describe('Conversation / Draft / Task isolation & Scroll state (Bugs #1, #2, #3)
     })).toBe(true);
 
     expect(resolveWorkspaceHeaderTitle({
-      conversation: makeConversation('ab1d8645-0e99-477d-ab6b-89b3717c2b16'),
       operatorTask: unrelatedTask,
       showStandaloneOperator: false,
-    })).toBe('Trợ lý học tập NexEdu');
+    })).toBe('NexEdu Learning Copilot');
 
     expect(shouldPersistOperatorTaskDraft(unrelatedTask.taskId, unrelatedTask, false)).toBe(false);
     expect(shouldPersistOperatorTaskDraft(unrelatedTask.taskId, unrelatedTask, true)).toBe(true);

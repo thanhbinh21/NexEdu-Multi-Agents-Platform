@@ -43,6 +43,7 @@ const skillsRecipeSchema = z.object({
   title: boundedLabel,
   mode: z.literal('SKILLS'),
   skills: z.array(careerSkillSelectionSchema).min(1).max(3).refine((skills) => new Set(skills.map((skill) => skill.id)).size === skills.length, 'Skill IDs must be unique'),
+  excludedCanonicalItemIds: z.array(catalogId).max(100).optional(),
   sourceFingerprint: hash,
 }).strict();
 const addSkillRecipeSchema = z.object({
@@ -67,6 +68,7 @@ const ownerAdmissionRequestBaseSchema = z.discriminatedUnion('kind', [
     taskId: uuid, requestId: uuid, requestHash: hash, kind: z.literal('GOAL_TO_SKILLS'),
     consent: consentSchema, profileVersion: boundedLabel,
     selectedSkillRoadmapIds: z.array(catalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length).optional(),
+    nativeOperation: z.enum(['CREATE', 'APPEND']).optional(), targetPlanId: uuid.optional(),
   }).strict(),
   z.object({ taskId: uuid, requestId: uuid, requestHash: hash, kind: z.literal('EDIT_OWNED_ROADMAP'),
     operations: z.array(ownerEditOperationV1Schema).min(1).max(3).refine((operations) => new Set(operations).size === operations.length),
@@ -77,12 +79,19 @@ export const ownerAdmissionRequestSchema = ownerAdmissionRequestBaseSchema.super
   if ((value.kind === 'GOAL_TO_SKILLS' || value.kind === 'EDIT_OWNED_ROADMAP') && value.consent.profileVersion !== value.profileVersion) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['profileVersion'], message: 'Profile version must match accepted consent' });
   }
+  if (value.kind === 'GOAL_TO_SKILLS') {
+    const nativeOperation = value.nativeOperation ?? 'CREATE';
+    if ((nativeOperation === 'APPEND') !== Boolean(value.targetPlanId)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetPlanId'], message: 'APPEND requires its exact target plan' });
+    }
+  }
 });
 export type OwnerAdmissionRequest = z.infer<typeof ownerAdmissionRequestSchema>;
 
 export const ownerAdmissionSchema = z.object({
   taskId: uuid, requestId: uuid, status: z.literal('QUEUED'), controlEpoch: epoch, expiresAt: isoDateTime, replayed: z.boolean(),
   operations: z.array(ownerEditOperationV1Schema).min(1).max(3).optional(),
+  nativeOperation: z.enum(['CREATE', 'APPEND']).optional(), targetPlanId: uuid.optional(),
 }).strict();
 export type OwnerAdmission = z.infer<typeof ownerAdmissionSchema>;
 
@@ -96,11 +105,16 @@ const careerOutcomeSchema = z.object({
   status: z.enum(['FULL_ROADMAP', 'ITEM_ONLY', 'UNSUPPORTED', 'AMBIGUOUS']),
   roadmapId: catalogId.optional(), itemIds: z.array(catalogId).max(500), reason: boundedLabel,
 }).strict();
+export const ownerItemPruningSchema = z.object({ removedItems: z.array(z.object({ itemId: catalogId, title: boundedLabel,
+  reason: z.literal('EXCLUDED_BY_REQUEST') }).strict()).max(100) }).strict();
+export type OwnerItemPruning = z.infer<typeof ownerItemPruningSchema>;
+
 const skillsPreviewSchema = z.object({
   kind: z.literal('SKILLS'), title: boundedLabel,
   document: z.unknown().refine((value) => validatePersonalRoadmapDocument(value).errors.length === 0),
   publicSources: z.object({ roadmapIds: z.array(catalogId).max(100), itemIds: z.array(catalogId).max(1500) }).strict(),
   impacts: z.array(careerOutcomeSchema).max(100), gaps: z.array(careerOutcomeSchema).max(100),
+  itemPruning: ownerItemPruningSchema.optional(),
 }).strict();
 const addSkillPreviewSchema = z.object({
   kind: z.literal('ADD_SKILL'), planId: uuid, title: boundedLabel, revision,
@@ -284,7 +298,7 @@ export const ownerResolveContextRequestSchema = z.object({
     .refine((refs) => new Set(refs.map((ref) => JSON.stringify(ref))).size === refs.length, 'Context references must be unique'),
 }).strict();
 export type OwnerResolveContextRequest = z.infer<typeof ownerResolveContextRequestSchema>;
-export const ownerResolveContextResultSchema = z.object({ contexts: z.array(resolvedCompanionContextSchema).max(3) }).strict();
+export const ownerResolveContextResultSchema = z.object({ contexts: z.array(resolvedCompanionContextSchema).max(5) }).strict();
 export type OwnerResolveContextResult = z.infer<typeof ownerResolveContextResultSchema>;
 
 export const agentPublicRoadmapSnapshotSchema = z.object({

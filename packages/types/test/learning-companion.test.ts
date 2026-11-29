@@ -29,6 +29,7 @@ import {
   companionTurnAcceptedSchema,
   companionTurnViewSchema,
   createCompanionConversationRequestSchema,
+  updateCompanionConversationConsentRequestSchema,
   createCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
   companionPracticeViewSchema,
@@ -58,7 +59,7 @@ describe('Learning Companion shared contracts', () => {
     const base = { enabled: true, mode: 'READ_ONLY', reason: 'READY', termsVersion: 'gemini-terms-v1', profileVersion: 'gemini-v1',
       features: { history: true, actions: false, context: true, practice: false, images: false, memory: false },
       bounds: { textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000, historyMessages: 16,
-        inputTokens: 12000, passages: 6, supportingCards: 3, relatedCards: 3, turnTimeoutMs: 90000, retrievalTimeoutMs: 3000,
+        inputTokens: 12000, passages: 6, contextRefs: 5, supportingCards: 3, relatedCards: 3, turnTimeoutMs: 90000, retrievalTimeoutMs: 3000,
         turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 7, metadataRetentionDays: 30 } } as const;
     expect(companionCapabilitiesSchema.safeParse({ ...base, backupConsentProfile: profile }).success).toBe(true);
     expect(companionCapabilitiesSchema.safeParse(base).success).toBe(true);
@@ -184,6 +185,19 @@ describe('Learning Companion shared contracts', () => {
       mode: 'PRACTICE', practice: { count: 3, format: 'MCQ' } }).success).toBe(true);
   });
 
+  it('accepts five validated context refs and rejects a sixth', () => {
+    const refs = ['roadmap.java', 'roadmap.python', 'roadmap.sql', 'roadmap.react', 'roadmap.node']
+      .map((id) => ({ kind: 'PUBLIC_ROADMAP' as const, id }));
+    const snapshots = refs.map((ref) => ({ ref, contentHash: 'a'.repeat(64) }));
+    const request = { requestId, expectedRevision: 1, text: 'Compare these learning sources', mode: 'CHAT' as const,
+      contextRefs: refs, contextSnapshot: snapshots };
+    expect(createCompanionTurnRequestSchema.safeParse(request).success).toBe(true);
+    expect(createCompanionTurnRequestSchema.safeParse({ ...request,
+      contextRefs: [...refs, { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.go' }],
+      contextSnapshot: [...snapshots, { ref: { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.go' }, contentHash: 'a'.repeat(64) }],
+    }).success).toBe(false);
+  });
+
   it('accepts strict public Role roadmap refs while preserving the Skill roadmap ref', () => {
     expect(companionContextRefSchema.safeParse({ kind: 'PUBLIC_ROADMAP', id: 'backend-engineer' }).success).toBe(true);
     expect(companionContextRefSchema.safeParse({ kind: 'SKILL_ROADMAP', id: 'sql-basics' }).success).toBe(true);
@@ -210,9 +224,26 @@ describe('Learning Companion shared contracts', () => {
   });
 
   it('strictly validates request fields, UUIDs, revisions, and consent', () => {
+    const legacyConsent = createCompanionConversationRequestSchema.parse({ requestId,
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true } });
+    expect(legacyConsent.consent.scope).toBe('CHAT_ONLY');
     expect(createCompanionConversationRequestSchema.safeParse({
       requestId,
-      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true, scope: 'CHAT_ONLY' },
+    }).success).toBe(true);
+    expect(createCompanionConversationRequestSchema.safeParse({
+      requestId,
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true, scope: 'CHAT_AND_ROADMAP_SUGGESTIONS',
+        operatorConsent: { termsVersion: 'operator-terms-v1', profileVersion: 'operator-profile-v1', accepted: true } },
+    }).success).toBe(true);
+    expect(createCompanionConversationRequestSchema.safeParse({
+      requestId,
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true, scope: 'CHAT_AND_ROADMAP_SUGGESTIONS' },
+    }).success).toBe(false);
+    expect(updateCompanionConversationConsentRequestSchema.safeParse({
+      expectedRevision: 1,
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true, scope: 'CHAT_AND_ROADMAP_SUGGESTIONS',
+        operatorConsent: { termsVersion: 'operator-terms-v1', profileVersion: 'operator-profile-v1', accepted: true } },
     }).success).toBe(true);
     expect(createCompanionConversationRequestSchema.safeParse({
       requestId,
@@ -376,7 +407,7 @@ describe('Learning Companion shared contracts', () => {
   it('validates fail-closed capabilities and strict turn/conversation views', () => {
     const bounds = {
       textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000,
-      historyMessages: 16, inputTokens: 12000, passages: 6, supportingCards: 3, relatedCards: 3,
+      historyMessages: 16, inputTokens: 12000, passages: 6, contextRefs: 5, supportingCards: 3, relatedCards: 3,
       turnTimeoutMs: 90000, retrievalTimeoutMs: 3000, turnsPerActorDay: null, turnsPerProfileDay: null,
       payloadRetentionDays: 7, metadataRetentionDays: 30,
     };
@@ -385,6 +416,8 @@ describe('Learning Companion shared contracts', () => {
       features: { history: false, actions: false, context: false, practice: false, images: false, memory: false }, bounds,
     };
     expect(companionCapabilitiesSchema.safeParse(capabilities).success).toBe(true);
+    const legacyBounds = { ...bounds, contextRefs: undefined };
+    expect(companionCapabilitiesSchema.parse({ ...capabilities, bounds: legacyBounds }).bounds.contextRefs).toBe(5);
     expect(companionCapabilitiesSchema.safeParse({ ...capabilities, features: { ...capabilities.features, history: true } }).success).toBe(true);
     expect(companionCapabilitiesSchema.safeParse({ ...capabilities, features: { ...capabilities.features, actions: true } }).success).toBe(false);
     expect(companionCapabilitiesSchema.safeParse({ ...capabilities, bounds: { ...bounds, turnsPerActorDay: 12, turnsPerProfileDay: 12 } }).success).toBe(false);

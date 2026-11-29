@@ -10,6 +10,7 @@ import { personalCommandHash, personalFingerprint, PersonalRoadmapError } from '
 import { prepareSkillsCreate } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.js';
 import { fixtureCatalog, syntheticConsent, technicalPolicy } from '../learning-operator/fixtures.js';
 import { loadAgentOwnerPolicy } from '../../src/modules/agent-owner/policies/agent-owner.policy.js';
+import { AI_POLICY } from '../../src/modules/agent-owner/policies/ai-policy.js';
 
 const actorId = 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a23';
 const traceId = 'trace-owner-context';
@@ -351,10 +352,9 @@ describe('Operator cancellation receipt recovery', () => {
 });
 
 describe('AgentOwnerService.resolveContext', () => {
-  it('uses the canonical Admin role and assistant grant for internal context resolution', async () => {
-    const assertActive = vi.fn(async (actor: TaskActor, capability?: string) => {
+  it('uses the active account’s canonical Admin identity for internal context resolution', async () => {
+    const assertActive = vi.fn(async (actor: TaskActor) => {
       expect(actor.userId).toBe(actorId);
-      expect(capability).toBe('learning-assistant');
       return { ...actor, userRole: 'admin' };
     });
     const resolveCompanionContexts = vi.fn(async () => ({ contexts: [context], rejected: [] }));
@@ -424,5 +424,213 @@ describe('AgentOwnerService.resolveContext', () => {
     expect(result).toEqual(publicProjection);
     expect(owner.getAgentRoadmapDetail).toHaveBeenCalledWith(actorId, 'roadmap-1');
     expect(owner.get).not.toHaveBeenCalled();
+  });
+});
+
+describe('AgentOwnerService.receipt expiry recovery', () => {
+  const taskId = '11111111-1111-4111-8111-111111111111';
+  const commandId = '22222222-2222-4222-8222-222222222222';
+  const ownerId = '33333333-3333-4333-8333-333333333333';
+  const traceId = 'receipt-expiry-test';
+  const dbNow = new Date('2026-01-01T00:00:00.000Z');
+
+  function fixture({
+    expiresAt = new Date('2026-01-01T00:00:00.000Z'),
+    state = 'PREPARED',
+    nativeReceipt = null,
+    databaseNow = dbNow,
+  }: { expiresAt?: Date; state?: string; nativeReceipt?: unknown; databaseNow?: Date } = {}) {
+    const fence = { taskId, ownerId, expiresAt, consentExpiresAt: null };
+    const command = { id: '44444444-4444-4444-8444-444444444444', taskId, ownerId, commandId, state,
+      nativeReceiptRef: null, commitProof: null };
+    const queries: string[] = [];
+    let transactionOptions: unknown;
+    const tx = {
+      $queryRaw: vi.fn(async (parts: TemplateStringsArray) => {
+        const query = parts.join('?').trim();
+        queries.push(query);
+        return query === 'SELECT now() AS now' ? [{ now: databaseNow }] : [];
+      }),
+      agentOwnerTaskFence: { findUnique: vi.fn(async () => fence) },
+      agentOwnerCommand: {
+        findUnique: vi.fn(async () => command),
+        update: vi.fn(async ({ data }: { data: { state: string } }) => Object.assign(command, data)),
+      },
+      personalRoadmapCommand: { findUnique: vi.fn(async () => nativeReceipt) },
+    };
+    const prisma = {
+      agentOwnerTaskFence: { findUnique: vi.fn(async () => fence) },
+      agentOwnerCommand: { findFirst: vi.fn(async () => command) },
+      $transaction: vi.fn(async (work: (client: unknown) => Promise<unknown>, options: unknown) => {
+        transactionOptions = options;
+        return work(tx);
+      }),
+    };
+    const service = new AgentOwnerService(prisma as never, {} as never, {} as never, async actor => actor);
+    return { service, command, prisma, tx, queries, get transactionOptions() { return transactionOptions; } };
+  }
+
+  it('expires only an exact PREPARED command whose fence has expired by database time and has no native receipt', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2025-12-31T23:59:59.999Z'));
+    const result = fixture();
+
+    try {
+      await expect(result.service.receipt({ traceId }, { taskId, commandId })).resolves.toEqual({ status: 'REVOKED', commandId });
+
+      expect(result.command.state).toBe('EXPIRED');
+      expect(result.transactionOptions).toMatchObject({ isolationLevel: 'Serializable' });
+      expect(result.queries.filter(query => query.includes('FOR UPDATE'))).toEqual([
+        'SELECT task_id FROM agent_owner_task_fences WHERE task_id = ? FOR UPDATE',
+        'SELECT id FROM agent_owner_commands WHERE owner_id = ? AND command_id = ? FOR UPDATE',
+        'SELECT command_id FROM personal_roadmap_commands WHERE owner_id = ? AND command_id = ? FOR UPDATE',
+      ]);
+      expect(result.tx.personalRoadmapCommand.findUnique).toHaveBeenCalledWith({
+        where: { ownerId_commandId: { ownerId, commandId } },
+      });
+      expect(result.tx.agentOwnerCommand.update).toHaveBeenCalledWith({
+        where: { id: result.command.id }, data: { state: 'EXPIRED' },
+      });
+      expect(result.prisma.$transaction).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps PREPARED pending when the database clock is before fence expiry', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-02T00:00:00.000Z'));
+    const result = fixture({ expiresAt: new Date('2026-01-01T00:00:00.001Z') });
+
+    try {
+      await expect(result.service.receipt({ traceId }, { taskId, commandId })).resolves.toEqual({ status: 'PENDING', commandId });
+
+      expect(result.command.state).toBe('PREPARED');
+      expect(result.prisma.$transaction).toHaveBeenCalledOnce();
+      expect(result.transactionOptions).toMatchObject({ isolationLevel: 'Serializable' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not expire a PREPARED command if its exact native receipt exists', async () => {
+    const { service, command, tx } = fixture({ nativeReceipt: { commandId } });
+
+    await expect(service.receipt({ traceId }, { taskId, commandId })).resolves.toEqual({ status: 'PENDING', commandId });
+
+    expect(command.state).toBe('PREPARED');
+    expect(tx.agentOwnerCommand.update).not.toHaveBeenCalled();
+  });
+
+  it('leaves expired CONFIRMED commands pending because they may have dispatched a native effect', async () => {
+    const { service, command, prisma } = fixture({ state: 'CONFIRMED' });
+
+    await expect(service.receipt({ traceId }, { taskId, commandId })).resolves.toEqual({ status: 'PENDING', commandId });
+
+    expect(command.state).toBe('CONFIRMED');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('Learning Owner finite native-effect grant', () => {
+  const taskId = '11111111-1111-4111-8111-111111111111';
+  const targetPlanId = '55555555-5555-4555-8555-555555555555';
+  const grantId = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const grantStartsAt = '2026-11-20T08:00:00.000Z';
+  const grantExpiresAt = '2026-11-20T16:00:00.000Z';
+  const developmentGrant = (nativeFields: Record<string, unknown> = {}) => ({ version: 1, id: grantId,
+    allowedActors: [actorId], startsAt: grantStartsAt, expiresAt: grantExpiresAt, maxCreateEffects: 2,
+    nativeOperations: ['APPEND'], nativeTaskIds: [taskId], nativeTargetPlanIds: [targetPlanId], maxNativeEffects: 1,
+    ...nativeFields });
+  const loadPolicy = (grant: Record<string, unknown>) => loadAgentOwnerPolicy({
+    NODE_ENV: 'development', NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true',
+    NEXEDU_OPERATOR_APPROVED_POLICY: AI_POLICY.operator.approvalVersion,
+    LEARNING_DEVELOPMENT_CREATE_GRANT_JSON: JSON.stringify(grant),
+  });
+
+  it('requires native operation, task, target and effect cap as one paired finite grant', () => {
+    const { nativeOperations: _operations, nativeTaskIds: _tasks, nativeTargetPlanIds: _targets,
+      maxNativeEffects: _cap, ...createOnly } = developmentGrant();
+    expect(loadPolicy(createOnly).developmentCreateGrant).not.toHaveProperty('nativeOperations');
+    expect(loadPolicy(developmentGrant()).developmentCreateGrant).toMatchObject({
+      nativeOperations: ['APPEND'], nativeTaskIds: [taskId], nativeTargetPlanIds: [targetPlanId], maxNativeEffects: 1,
+    });
+    expect(() => loadPolicy(developmentGrant({ nativeTargetPlanIds: [] })))
+      .toThrow('INVALID_LEARNING_DEVELOPMENT_CREATE_GRANT');
+    expect(() => loadPolicy(developmentGrant({ maxNativeEffects: 21 })))
+      .toThrow('INVALID_LEARNING_DEVELOPMENT_CREATE_GRANT');
+  });
+
+  it('denies native commands with a different or missing task, operation, owner or target', () => {
+    const service = new AgentOwnerService({} as never, {} as never, loadPolicy(developmentGrant()), async () => undefined);
+    const assertGrant = (command: any) => (service as any).assertCreateGrant(command, new Date('2026-11-20T10:00:00.000Z'));
+    const command = { taskId, kind: 'ADD_SKILL', ownerId: actorId, state: 'PREPARED', recipe: { planId: targetPlanId } };
+
+    expect(() => assertGrant(command)).not.toThrow();
+    expect(() => assertGrant({ ...command, taskId: '22222222-2222-4222-8222-222222222222' }))
+      .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
+    expect(() => assertGrant({ ...command, kind: 'REMOVE_PLACEMENTS' }))
+      .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
+    expect(() => assertGrant({ ...command, ownerId: 'other-actor' }))
+      .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
+    expect(() => assertGrant({ ...command, recipe: { planId: '66666666-6666-4666-8666-666666666666' } }))
+      .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
+    expect(() => assertGrant({ ...command, recipe: {} }))
+      .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
+    expect(() => assertGrant({ ...command, recipe: null }))
+      .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
+  });
+
+  it('enforces the native effect cap under the grant lock and counts only its exact task/target pair', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-20T10:00:00.000Z'));
+    try {
+      const policy = loadPolicy(developmentGrant());
+      const operationId = '22222222-2222-4222-8222-222222222222';
+      const requestId = '33333333-3333-4333-8333-333333333333';
+      const hash = 'a'.repeat(64);
+      const request = { taskId, requestId, expectedTaskRevision: 1, operationId, proposalRevision: 1,
+        recipeHash: hash, effectiveHash: hash, controlEpoch: 2 };
+      const fence = { taskId, ownerId: actorId, kind: 'GOAL_TO_SKILLS', status: 'ACTIVE', controlEpoch: 2,
+        currentOperationId: operationId, currentProposalRevision: 1, expiresAt: new Date('2026-11-21T10:00:00.000Z'),
+        consentExpiresAt: new Date('2026-11-21T10:00:00.000Z') };
+      const command = { id: '44444444-4444-4444-8444-444444444444', taskId, ownerId: actorId, operationId,
+        proposalRevision: 1, commandId: '66666666-6666-4666-8666-666666666666', kind: 'ADD_SKILL',
+        recipe: { mode: 'ADD_SKILL', planId: targetPlanId }, recipeHash: hash, effectiveHash: hash,
+        state: 'PREPARED', grantAt: null, grantExpiresAt: null, grantControlEpoch: null };
+      let nativeCountWhere: any;
+      const tx: any = {
+        $queryRaw: vi.fn(async (parts: TemplateStringsArray) => parts.join(' ').includes('SELECT now() AS now')
+          ? [{ now: new Date('2026-11-20T10:00:00.000Z') }] : []),
+        $executeRaw: vi.fn(async () => 1),
+        agentOwnerTaskFence: { findUnique: vi.fn(async () => fence) },
+        agentOwnerCommand: {
+          findUnique: vi.fn(async () => command),
+          count: vi.fn(async ({ where }: any) => {
+            nativeCountWhere = where;
+            return 1;
+          }),
+        },
+      };
+      const prisma: any = { $transaction: vi.fn(async (work: (client: unknown) => unknown) => work(tx)) };
+      const service = new AgentOwnerService(prisma, {} as never, policy, async actor => actor,
+        undefined, async () => ({ capability: 'operator-decision', enabled: true, configured: true,
+          profileVersion: policy.profileVersion, termsVersion: 'terms-v1' } as any));
+      vi.spyOn(service as any, 'fence').mockResolvedValue(fence);
+      vi.spyOn(service as any, 'command').mockResolvedValue(command);
+      vi.spyOn(service as any, 'assertCurrentPolicy').mockImplementation(() => undefined);
+      vi.spyOn(service as any, 'assertConsent').mockImplementation(() => undefined);
+      vi.spyOn(service as any, 'assertWritableFence').mockImplementation(() => undefined);
+      vi.spyOn(service as any, 'revalidate').mockResolvedValue({} as any);
+      const intent = { actorId, taskId, requestId, purpose: 'agent-owner:confirm', method: 'POST',
+        path: `/internal/agent-owner/tasks/${taskId}/confirm`, body: request, bodyHash: serviceBodyHash(request) } as any;
+
+      await expect(service.confirm(intent, request)).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED', statusCode: 429 });
+      expect(tx.$executeRaw).toHaveBeenCalledOnce();
+      expect(tx.$executeRaw.mock.calls[0]?.[1]).toBe(`dev-create-grant:${grantId}`);
+      expect(nativeCountWhere?.OR).toEqual([{ taskId, recipe: { path: ['planId'], equals: targetPlanId } }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

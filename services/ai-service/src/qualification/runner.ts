@@ -12,7 +12,7 @@ import { aiBackgroundJobSchema, companionGenerationInputSchema } from '@lms/type
 import { AppModule } from '../app.module.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { GeminiProviderTransport } from '../infrastructure/llm/gemini-transport.js';
-import { AI_QUALIFICATION_RUNTIME, QUALIFICATION_CALL_BUDGET, parseQualificationManifest,
+import { AI_QUALIFICATION_RUNTIME, QUALIFICATION_CALL_BUDGET, bindApprovedDeepSeekOperatorChild, parseQualificationManifest,
   qualificationContextMatches, resolveAiQualificationRuntime, resolveQualificationCommand } from './qualification-runtime.js';
 import { configureAiRuntimeEnvironment, loadLocalEnv } from '../runtime-bootstrap.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
@@ -31,7 +31,7 @@ import { withQualificationGeminiFault } from './fault-injection.js';
 import { deliverBoundBackgroundJob } from './kafka-delivery.js';
 import { BackgroundJobDispatcherService } from '../learning-operator/jobs/background-job-dispatcher.service.js';
 import { runOperatorDialogue } from './operator-dialogue.js';
-import { assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarget, parseQualificationCorpus,
+import { assertDeepSeekOperatorFixtures, assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarget, parseQualificationCorpus,
   qualificationCaseExitCode, requireQualificationCorpusApprovalBinding, runQualificationChildProcess,
   runQualificationCorpus } from './corpus.js';
 import type { QualificationCaseSummary } from './corpus.js';
@@ -235,7 +235,7 @@ async function assertPrismaAiTarget(app: QualificationApp, aiTarget: Development
   assertQualificationAiDatabaseIdentity(aiTarget, actual);
 }
 
-type LiveBindings = { conversationId?: string; turnIds: [string?, string?]; taskId?: string; operationId?: string };
+type LiveBindings = { conversationId?: string; turnIds: [string?, string?]; taskId?: string; operationId?: string; operatorSubmittedAt?: number };
 
 async function liveJob(app: QualificationApp, manifest: ReturnType<typeof parseQualificationManifest>, stage: string,
   bound: LiveBindings, faultState: { consumed: boolean }, signal?: AbortSignal) {
@@ -339,9 +339,14 @@ async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof 
       const companionActive = (stage === 'operator' || stage === 'operator:admit') && Boolean(await app.get(PrismaService, { strict: false })
         .learningCompanionTurn.findFirst({ where: { ownerId: manifest.actorId, status: { in: ['QUEUED', 'RUNNING'] } }, select: { id: true } }));
       if (stage === 'operator:admit') {
+        const prisma = app.get(PrismaService, { strict: false });
+        const where = { ownerId: manifest.actorId, requestId: manifest.requestIds.operator };
+        if (manifest.qualificationProvider === 'DEEPSEEK' && await prisma.learningOperatorTask.findFirst({ where, select: { id: true } })) {
+          throw new TypeError('DEEPSEEK_OPERATOR_ADMISSION_ALREADY_USED');
+        }
+        bound.operatorSubmittedAt = performance.now();
         await admit('operator', undefined, companionActive, controller.signal);
-        const task = await app.get(PrismaService, { strict: false }).learningOperatorTask.findFirst({ where: {
-          ownerId: manifest.actorId, requestId: manifest.requestIds.operator } });
+        const task = await prisma.learningOperatorTask.findFirst({ where });
         if (!task) throw new TypeError('QUALIFICATION_ADMISSION_NOT_PERSISTED');
         const view = await admit.readTask(task.id, controller.signal);
         const input = manifest.admissions?.operator;
@@ -361,7 +366,7 @@ async function runLiveStages(app: QualificationApp, manifest: ReturnType<typeof 
         const view = await runOperatorDialogue(manifest, taskId, admit, async () => {
           const outcome = await liveJob(app, manifest, 'operator', bound, faultState, controller.signal);
           if (outcome.resourceId !== taskId) throw new TypeError('QUALIFICATION_RESOURCE_SCOPE_DENIED');
-        }, emit, controller.signal);
+        }, emit, controller.signal, bound.operatorSubmittedAt);
         if (manifest.wpR4Study && !view.proposal && (view.status === 'PARTIAL' || view.status === 'WAITING_INPUT')) {
           emit({ mode: 'LIVE', runId: manifest.runId,
             event: view.status === 'WAITING_INPUT' ? 'OPERATOR_UNEXPECTED_CLARIFICATION' : 'OPERATOR_PARTIAL',
@@ -645,10 +650,19 @@ async function withQualificationSupervisorContext<T>(
 async function runCorpusSupervisor(corpusPath: string, baseEnvironment: NodeJS.ProcessEnv): Promise<void> {
   if (process.argv.slice(2).length !== 2 || !corpusPath.trim()) throw new TypeError('INVALID_AI_QUALIFICATION_CORPUS_COMMAND');
   const corpus = parseQualificationCorpus(await readFile(corpusPath, 'utf8'));
+  const approvalRecord = baseEnvironment.NEXEDU_AI_QUALIFICATION_CORPUS_APPROVAL_RECORD_JSON;
+  if (corpus.cases[0]?.manifest.qualificationProvider === 'DEEPSEEK') {
+    assertDeepSeekOperatorFixtures(corpus, await readFile(new URL('../../../learning-service/test/learning-operator/eval/v2/cases.json', import.meta.url)));
+  }
   const result = await withQualificationSupervisorContext(baseEnvironment, ({ childRunner, learningTarget, aiEnvironment, signal }) =>
     runQualificationCorpus(corpus, (manifest, childSignal, budgetSnapshot) => runCorpusChild(
-      manifest, childRunner, learningTarget, baseEnvironment, aiEnvironment, childSignal, budgetSnapshot), signal),
-    () => { requireQualificationCorpusApprovalBinding(corpus, baseEnvironment.NEXEDU_AI_QUALIFICATION_CORPUS_APPROVAL_RECORD_JSON); });
+      manifest, childRunner, learningTarget, baseEnvironment, { ...aiEnvironment,
+        NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE: process.env.NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE,
+        NEXEDU_AI_DEEPSEEK_OPERATOR_CHILD: manifest.qualificationProvider === 'DEEPSEEK' ? manifest.runId : undefined,
+        NEXEDU_AI_DEEPSEEK_OPERATOR_CORPUS_PATH: manifest.qualificationProvider === 'DEEPSEEK' ? path.resolve(corpusPath) : undefined,
+        NEXEDU_AI_QUALIFICATION_CORPUS_APPROVAL_RECORD_JSON: approvalRecord,
+      }, childSignal, budgetSnapshot), signal),
+    () => { requireQualificationCorpusApprovalBinding(corpus, approvalRecord); });
   process.stdout.write(`${JSON.stringify({ event: 'CORPUS_SUMMARY', ...result })}\n`);
   if (result.status === 'STOPPED') process.exitCode = 1;
 }
@@ -899,6 +913,18 @@ async function main(): Promise<void> {
   }
   const manifest = parseQualificationManifest(process.env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON ?? '');
   const command = resolveQualificationCommand(args, manifest);
+  if (manifest.qualificationProvider === 'DEEPSEEK') {
+    const corpusPath = baseEnvironment.NEXEDU_AI_DEEPSEEK_OPERATOR_CORPUS_PATH;
+    if (!corpusPath || !path.isAbsolute(corpusPath)) throw new TypeError('DEEPSEEK_OPERATOR_SUPERVISOR_REQUIRED');
+    const corpus = parseQualificationCorpus(await readFile(corpusPath, 'utf8'));
+    const record = requireQualificationCorpusApprovalBinding(corpus, baseEnvironment.NEXEDU_AI_QUALIFICATION_CORPUS_APPROVAL_RECORD_JSON);
+    if (record.kind !== 'DEEPSEEK_OPERATOR_PO_APPROVAL'
+      || !corpus.cases.some(entry => qualificationContextMatches(entry.manifest, manifest))) {
+      throw new TypeError('DEEPSEEK_OPERATOR_APPROVAL_BINDING_REQUIRED');
+    }
+    assertDeepSeekOperatorFixtures(corpus, await readFile(new URL('../../../learning-service/test/learning-operator/eval/v2/cases.json', import.meta.url)));
+    bindApprovedDeepSeekOperatorChild(manifest);
+  }
   const admit = command.mode === 'LIVE'
     ? createQualificationAdmission(manifest, process.env.NEXEDU_AI_QUALIFICATION_ACCESS_TOKEN ?? '') : undefined;
   process.env.AI_QUALIFICATION_MODE = command.mode;

@@ -264,7 +264,7 @@ export function RoadmapWorkflowCard({
       {/* Clarification & inline message history inside task */}
       {isWaitingInput && (
         <div role="status" className="rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-xs text-foreground">
-          Trợ lý cần thêm thông tin để chọn đúng Skill công khai. Hãy trả lời ngay trong khung chat bên dưới.
+          {task.question || 'Trợ lý cần thêm thông tin để chọn đúng Skill công khai. Hãy trả lời ngay trong khung chat bên dưới.'}
         </div>
       )}
 
@@ -322,6 +322,17 @@ export function RoadmapWorkflowCard({
           )}
 
           {task.proposal.edit && <EditPreviewBlock edit={task.proposal.edit} dataset={dataset} labels={previewLabels} />}
+
+          {Boolean(task.proposal.itemPruning?.removedItems.length) && (
+            <Alert variant="info">
+              <AlertTitle>Mục đã bỏ theo yêu cầu</AlertTitle>
+              <AlertDescription>
+                <ul className="list-inside list-disc">
+                  {task.proposal.itemPruning?.removedItems.map(item => <li key={item.itemId}>{item.title}</li>)}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          )}
 
           {task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (
             <RoadmapProposalEditor

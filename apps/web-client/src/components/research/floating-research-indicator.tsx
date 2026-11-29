@@ -26,8 +26,6 @@ export function isIndicatorRouteHidden(pathname: string | null): boolean {
   return (
     pathname === '/research' ||
     pathname.startsWith('/research/') ||
-    pathname.startsWith('/admin') ||
-    pathname.startsWith('/instructor') ||
     pathname.startsWith('/login') ||
     pathname.startsWith('/register')
   );
@@ -35,7 +33,7 @@ export function isIndicatorRouteHidden(pathname: string | null): boolean {
 
 export function isLearnerRole(role?: string | null): boolean {
   const normalized = (role ?? '').trim().toUpperCase();
-  return normalized === 'STUDENT' || normalized === 'LEARNER';
+  return ['STUDENT', 'LEARNER', 'CREATOR', 'INSTRUCTOR', 'ADMIN'].includes(normalized);
 }
 
 export function selectFloatingResearchTask(

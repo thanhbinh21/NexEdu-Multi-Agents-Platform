@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   companionContextRefSchema, revealCompanionPracticeRequestSchema,
   createCompanionConversationRequestSchema,
+  updateCompanionConversationConsentRequestSchema,
   createCompanionTurnRequestSchema,
   cancelCompanionTurnRequestSchema,
   companionRoadmapActionRequestSchema,
@@ -68,6 +69,13 @@ export async function companionRoadmapAction(request: NextRequest, conversationI
   if ('response' in parsed) return parsed.response;
   return proxy(request, `${prefix}/conversations/${conversationId}/actions/roadmap`, 'POST', parsed.data);
 }
+
+export async function companionConsent(request: NextRequest, conversationId: string) {
+  if (!uuid.safeParse(conversationId).success) return invalid();
+  const parsed = await parseOperatorBody(request, updateCompanionConversationConsentRequestSchema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/conversations/${conversationId}/consent`, 'POST', parsed.data);
+}
 export async function companionDelete(request: NextRequest, conversationId: string) {
   if (!uuid.safeParse(conversationId).success) return invalid();
   if (request.headers.get('origin') !== request.nextUrl.origin || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') return invalid(403);
@@ -75,7 +83,7 @@ export async function companionDelete(request: NextRequest, conversationId: stri
 }
 
 export async function companionResolveContexts(request: NextRequest) {
-  const parsed = await parseOperatorBody(request, z.object({refs: z.array(companionContextRefSchema).min(1).max(3)}).strict());
+  const parsed = await parseOperatorBody(request, z.object({refs: z.array(companionContextRefSchema).min(1).max(5)}).strict());
   if ('response' in parsed) return parsed.response;
   return proxy(request, `${prefix}/contexts/resolve`, 'POST', parsed.data);
 }

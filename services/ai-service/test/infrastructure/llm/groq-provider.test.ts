@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
 import { AiProviderRegistry } from '../../../src/infrastructure/llm/provider-registry.js';
 import { GroqProviderAdapter, GroqProviderTransport, toStrictJsonSchema } from '../../../src/infrastructure/llm/groq-provider.js';
 import { type fetchBounded } from '@lms/nestjs-common';
-import { vi } from 'vitest';
 import { loadDeepSeekServingProfile, VIBI_COMPLETIONS_URL, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
 
 const profile = {
@@ -620,8 +620,11 @@ describe('Groq provider adapter', () => {
           approvedProfile: { id: 'companion.default', version: 'profile-v1' },
           query: 'Tìm lộ trình SQL trên NexEdu',
           messages: [],
-          passages: [],
-          retrievalReason: 'NO_MATCH',
+          passages: [{ refId: '66666666-6666-4666-8666-666666666666', target: { kind: 'CONTEXT',
+            ref: { kind: 'SKILL_ROADMAP', id: 'roadmap.sql' }, fingerprint: 'a'.repeat(64) }, locator: 'skill.summary',
+            text: 'SQL fundamentals', contentHash: 'b'.repeat(64), retrievedAt: '2026-11-29T00:00:00.000Z',
+            access: 'PUBLIC', providerUseEligible: true }],
+          retrievalReason: 'MATCH',
         },
         displayedRefs: [{ kind: 'PUBLIC_ROADMAP', id: roadmapId }],
         observations: [],
@@ -633,6 +636,8 @@ describe('Groq provider adapter', () => {
     const preparedRead = adapter.prepare(readReq, readProfile);
     const sentBody = JSON.parse(preparedRead.generationBody);
     expect(sentBody.reasoning_effort).toBe('low');
+    expect(sentBody.tools.find((tool: any) => tool.function.name === 'answer_read').function.parameters.properties.citationRefs.items)
+      .toEqual({ type: 'string', enum: ['66666666-6666-4666-8666-666666666666'] });
 
     // read_roadmaps with null sibling key + empty optional string fields
     const readCall = adapter.extract(readReq, readProfile, preparedRead, completion([{
@@ -708,6 +713,12 @@ describe('Groq provider adapter', () => {
       kind: 'READ',
       calls: [{ name: 'search_public_roadmaps', args: { query: 'SQL', limit: 5 } }],
     });
+    expect(() => adapter.extract(readReq, readProfile, preparedRead, completion([{
+      id: 'call-invalid', type: 'function', function: { name: 'read_roadmaps',
+        arguments: JSON.stringify({ calls: [{ search_public_roadmaps: { query: ['private marker'] } }] }) },
+    }]))).toThrowError(expect.objectContaining({
+      malformedDetail: 'COMPANION_READ_SCHEMA_read_roadmaps:invalid_type:calls.#.args.query',
+    }));
 
     const siblingEmptyObjCall = adapter.extract(readReq, readProfile, preparedRead, completion([{
       id: 'call-read-sibling-empty',
@@ -722,6 +733,105 @@ describe('Groq provider adapter', () => {
     expect((siblingEmptyObjCall.result as any).decision).toEqual({
       kind: 'READ',
       calls: [{ name: 'search_public_roadmaps', args: { query: 'TypeScript', limit: 10 } }],
+    });
+
+    // read_roadmaps unwraps top-level { name, args } and single-search shorthand { query } safely
+    const topLevelNamedCall = adapter.extract(readReq, readProfile, preparedRead, completion([{
+      id: 'call-read-top-named',
+      type: 'function',
+      function: {
+        name: 'read_roadmaps',
+        arguments: JSON.stringify({ name: 'search_public_roadmaps', args: { query: 'SQL' } }),
+      },
+    }]));
+    expect((topLevelNamedCall.result as any).decision).toEqual({
+      kind: 'READ',
+      calls: [{ name: 'search_public_roadmaps', args: { query: 'SQL', limit: 10 } }],
+    });
+
+    const singleSearchDirectCall = adapter.extract(readReq, readProfile, preparedRead, completion([{
+      id: 'call-read-direct-search',
+      type: 'function',
+      function: {
+        name: 'read_roadmaps',
+        arguments: JSON.stringify({ query: 'SQL', kind: '' }),
+      },
+    }]));
+    expect((singleSearchDirectCall.result as any).decision).toEqual({
+      kind: 'READ',
+      calls: [{ name: 'search_public_roadmaps', args: { query: 'SQL', limit: 10 } }],
+    });
+
+    // Ambiguous direct { query } when both public and owned searches are allowed must still fail closed
+    const dualSearchReq: AiCapabilityRequest = {
+      ...readReq,
+      input: {
+        ...(readReq.input as any),
+        allowedTools: ['search_public_roadmaps', 'search_owned_roadmaps'],
+      },
+    };
+    const preparedDualRead = adapter.prepare(dualSearchReq, readProfile);
+    expect(() => adapter.extract(dualSearchReq, readProfile, preparedDualRead, completion([{
+      id: 'call-read-ambiguous',
+      type: 'function',
+      function: { name: 'read_roadmaps', arguments: JSON.stringify({ query: 'SQL' }) },
+    }]))).toThrowError(expect.objectContaining({ malformedDetail: expect.stringContaining('COMPANION_READ_SCHEMA_read_roadmaps') }));
+
+    // answer_read accepts optional groundingStatus: 'GROUNDED' alongside text and citationRefs
+    const answerWithStatus = adapter.extract(readReq, readProfile, preparedRead, completion([{
+      id: 'call-ans-status',
+      type: 'function',
+      function: {
+        name: 'answer_read',
+        arguments: JSON.stringify({
+          text: 'Lộ trình SQL có 2 bước.',
+          citationRefs: ['66666666-6666-4666-8666-666666666666'],
+          groundingStatus: 'GROUNDED',
+        }),
+      },
+    }]));
+    expect((answerWithStatus.result as any).decision).toEqual({
+      kind: 'ANSWER',
+      answer: {
+        blocks: [{ text: 'Lộ trình SQL có 2 bước.', evidence: 'GROUNDED', citationRefs: ['66666666-6666-4666-8666-666666666666'] }],
+        groundingStatus: 'GROUNDED',
+      },
+    });
+
+    // OPERATOR preview_skills ignores empty optional title string
+    const opReq: AiCapabilityRequest = {
+      requestId: randomUUID(),
+      purpose: 'operator-decision',
+      resource: { kind: 'OPERATOR_TASK', id: randomUUID(), revision: 1 },
+      provenance: { source: 'SYSTEM', actorId: 'learner-1', requestId: randomUUID() },
+      inputHash: 'a'.repeat(64),
+      inputSchema: 'operator.decision.v1',
+      dataPolicy: 'GENERAL',
+      consent: { accepted: true, termsVersion: 'groq-zdr-general-v1', profileVersion: readProfile.profileVersion },
+      input: {
+        reviewedGoal: 'Học SQL',
+        checkpoint: { observations: [] },
+        toolSchemas: [{ name: 'preview_skills' }],
+        sourceRefs: ['ROADMAP:roadmap.sql'],
+        policyVersion: 'part2-development-fixture-v1',
+      },
+      options: { maxOutputTokens: 1_000 },
+      deadlineAt: new Date(Date.now() + 30_000).toISOString(),
+    };
+    const opProfile: ProviderProfile = { ...readProfile, capability: 'operator-decision', policyVersion: 'part2-development-fixture-v1' };
+    const preparedOp = adapter.prepare(opReq, opProfile);
+    const opCall = adapter.extract(opReq, opProfile, preparedOp, completion([{
+      id: 'call-op-1',
+      type: 'function',
+      function: {
+        name: 'preview_skills',
+        arguments: JSON.stringify({ roadmapIds: ['roadmap.sql'], title: '   ', excludedCanonicalItemIds: null }),
+      },
+    }]));
+    expect((opCall.result as any).decision).toEqual({
+      kind: 'tool',
+      name: 'preview_skills',
+      args: { roadmapIds: ['roadmap.sql'] },
     });
   });
 });

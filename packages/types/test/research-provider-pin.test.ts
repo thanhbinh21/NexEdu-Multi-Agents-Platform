@@ -1,5 +1,19 @@
 import { expect, it } from 'vitest';
-import { researchBackupClaimSchema, researchStepIntentV2Schema } from '../src/learning-research.js';
+import { researchBackupClaimSchema, researchStepIntentV2Schema, startResearchInputV1Schema, researchPlanV2Schema } from '../src/learning-research.js';
+
+it('accepts a natural research request and preserves mixed report requirements without a mode', () => {
+  const input = startResearchInputV1Schema.parse({ requestId: '11111111-1111-4111-8111-111111111111',
+    goal: 'Compare storage, design the application and recommend learning skills', additionalContext: 'Two developers, six weeks',
+    consent: { accepted: true, profileVersion: 'research-v1', termsVersion: 'research-v1' } });
+  expect(input.researchMode).toBeUndefined();
+  expect(input.additionalContext).toBe('Two developers, six weeks');
+  const plan = researchPlanV2Schema.parse({ version: 2, researchMode: 'GENERAL_RESEARCH',
+    outputProfile: { includeArchitectureBlueprint: true, includeComparisonMatrix: true, includeSkillLinks: true },
+    subQuestions: [{ questionId: 'q1', question: 'Which database?', desiredEvidenceKind: 'COMPARISON' }],
+    queries: ['storage comparison'], publisherFamilies: ['postgresql-docs'] });
+  expect(plan.outputProfile).toEqual({ includeArchitectureBlueprint: true, includeComparisonMatrix: true, includeSkillLinks: true });
+  expect(startResearchInputV1Schema.safeParse({ ...input, additionalContext: 'x'.repeat(2001) }).success).toBe(false);
+});
 
 it('persists a portable DeepSeek research intent while rejecting unknown providers', () => {
   const intent = { requestId: '11111111-1111-4111-8111-111111111111', stepId: 'plan-1', phase: 'PLAN', logicalRevision: 1,

@@ -126,6 +126,16 @@ const PUBLISHER_FRIENDLY_NAMES: Record<string, string> = {
   'react-docs': 'Tài liệu React',
   'owasp-cheatsheets': 'OWASP Cheat Sheet Series',
   'ietf-rfc': 'Chuẩn kỹ thuật IETF RFC',
+  'nexedu-public-catalog': 'Catalog lộ trình NexEdu',
+  'github-oss': 'Tài liệu mã nguồn mở GitHub',
+  'python-docs': 'Tài liệu Python',
+  'fastapi-docs': 'Tài liệu FastAPI',
+  'sqlite-docs': 'Tài liệu SQLite',
+  'docker-docs': 'Tài liệu Docker',
+  'kubernetes-docs': 'Tài liệu Kubernetes',
+  'mdn-docs': 'MDN Web Docs',
+  'nextjs-docs': 'Tài liệu Next.js',
+  'nestjs-docs': 'Tài liệu NestJS',
   'nexedu-catalog': 'Catalog lộ trình NexEdu',
 };
 
@@ -167,6 +177,7 @@ export type ResearchCustomFieldDraft = {
 };
 
 export type ResearchRetryDraft = {
+  additionalContext?: string;
   key: number;
   researchMode: Exclude<ResearchModeV1, 'GENERAL_RESEARCH'>;
   goal: string;
@@ -193,6 +204,7 @@ export function buildRetryDraftFromTask(task: ResearchViewV1, key: number): Rese
     key,
     researchMode: mode,
     goal: task.goal,
+    additionalContext: snap?.additionalContext,
     appType: c?.appType ?? '',
     teamSize: c?.teamSize ?? '',
     skillLevel: c?.skillLevel ?? '',

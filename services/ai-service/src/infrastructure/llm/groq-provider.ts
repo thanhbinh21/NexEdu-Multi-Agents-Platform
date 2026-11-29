@@ -193,7 +193,7 @@ function stripEmptyOptionalStringFields(value: unknown): unknown {
   const out: RecordValue = {};
   for (const [k, v] of Object.entries(value)) {
     if (v === null) continue;
-    if (typeof v === 'string' && v === '' && ['cursor', 'kind', 'status'].includes(k)) continue;
+    if (typeof v === 'string' && v.trim() === '' && ['cursor', 'kind', 'status', 'itemQuery'].includes(k)) continue;
     if (k === 'limit' && typeof v === 'string' && /^\d+$/u.test(v.trim())) {
       out[k] = Number.parseInt(v.trim(), 10);
       continue;
@@ -217,29 +217,52 @@ function normalizeCompanionReadCallsArg(rawCalls: unknown, allowedTools: readonl
       preparedList.push(item);
       continue;
     }
-    if (typeof item.name === 'string') {
-      const nestedArgs = isRecord(item.args) ? item.args : isRecord(item.arguments) ? item.arguments : undefined;
-      if (nestedArgs && Object.keys(item).every((k) => k === 'name' || k === 'args' || k === 'arguments')) {
-        preparedList.push({ name: item.name, ...nestedArgs });
+    const nonEmptyEntries = Object.entries(item).filter(([, v]) => !(isRecord(v) && Object.keys(v).length === 0));
+    const cleanedItem = nonEmptyEntries.length >= 1 ? Object.fromEntries(nonEmptyEntries) : item;
+    if (typeof cleanedItem.name === 'string') {
+      const nestedArgs = isRecord(cleanedItem.args) ? cleanedItem.args
+        : isRecord(cleanedItem.arguments) ? cleanedItem.arguments : undefined;
+      if (nestedArgs && Object.keys(cleanedItem).every((k) => k === 'name' || k === 'args' || k === 'arguments')) {
+        preparedList.push({ name: cleanedItem.name, ...nestedArgs });
         continue;
       }
-      preparedList.push(item);
+      preparedList.push(cleanedItem);
       continue;
     }
-    const entries = Object.entries(item);
-    const nonEmptyEntries = entries.filter(([, v]) => !(isRecord(v) && Object.keys(v).length === 0));
-    const chosenEntries = nonEmptyEntries.length >= 1 ? nonEmptyEntries : entries;
-    const filtered = Object.fromEntries(chosenEntries);
-    const allowedEntries = Object.entries(filtered).filter(([k]) => allowedTools.length === 0 || allowedTools.includes(k));
+    const allowedEntries = Object.entries(cleanedItem).filter(([k]) => allowedTools.length === 0 || allowedTools.includes(k));
     if (allowedEntries.length > 1) {
       for (const [k, v] of allowedEntries) {
         preparedList.push({ [k]: v });
       }
     } else {
-      preparedList.push(filtered);
+      preparedList.push(cleanedItem);
     }
   }
   return unflattenCompanionReadProviderCalls(preparedList);
+}
+
+/** Extracts read_roadmaps calls across nested, named, or unambiguous single-tool shorthand shapes. */
+function extractCompanionReadCallsArg(argRecord: RecordValue, allowedTools: readonly string[]): unknown {
+  const hasCallsProp = Object.hasOwn(argRecord, 'calls')
+    && Object.keys(argRecord).every((k) => k === 'calls' || (isRecord(argRecord[k]) && Object.keys(argRecord[k] as RecordValue).length === 0));
+  if (hasCallsProp) return normalizeCompanionReadCallsArg(argRecord.calls, allowedTools);
+  if (Object.hasOwn(argRecord, 'calls')) return undefined;
+  if (Object.keys(argRecord).some((k) => allowedTools.includes(k))) {
+    return normalizeCompanionReadCallsArg(argRecord, allowedTools);
+  }
+  if (typeof argRecord.name === 'string' && allowedTools.includes(argRecord.name)) {
+    return normalizeCompanionReadCallsArg(argRecord, allowedTools);
+  }
+  const searchTools = allowedTools.filter((name) => name.startsWith('search_'));
+  const readTools = allowedTools.filter((name) => name.startsWith('read_'));
+  if (readTools.length === 1 && typeof argRecord.roadmapId === 'string') {
+    return normalizeCompanionReadCallsArg({ [readTools[0]!]: argRecord }, allowedTools);
+  }
+  if (searchTools.length === 1 && !Object.hasOwn(argRecord, 'roadmapId')
+    && ['query', 'kind', 'status', 'cursor', 'limit', 'itemQuery'].some((key) => Object.hasOwn(argRecord, key))) {
+    return normalizeCompanionReadCallsArg({ [searchTools[0]!]: argRecord }, allowedTools);
+  }
+  return undefined;
 }
 
 function toChatCompletionRequest(payload: RecordValue, profile: ProviderProfile, maxOutputTokens: number): RecordValue {
@@ -407,9 +430,10 @@ export class GroqProviderAdapter {
     const schemaTokens = body.response_format
       ? Math.ceil(groqTokenizer.encode(json(body.response_format), [], []).length * 0.5)
       : 0;
+    const companion = canonical.kind === 'COMPANION' || canonical.kind === 'COMPANION_READ';
     // Covers Harmony message/tool framing and grammar overhead without over-counting raw JSON Schema syntax.
     return { ...canonical, countTokensBody: promptBody, generationBody,
-      inputEstimateTokens: Math.ceil(messagesAndToolsTokens * 1.15) + schemaTokens + 450 };
+      inputEstimateTokens: Math.ceil(messagesAndToolsTokens * (companion ? 1.1 : 1.15)) + schemaTokens + (companion ? 160 : 450) };
   }
 
   extract(request: AiCapabilityRequest, profile: ProviderProfile, prepared: PreparedProviderRequest, response: unknown): ExtractedProviderResult {
@@ -582,18 +606,17 @@ export class GroqProviderAdapter {
       if (!allowed.includes(fn.name)) throw malformed('COMPANION_READ_DECISION_INVALID');
       const cleanedArgs = stripNullFields(args);
       const argRecord = isRecord(cleanedArgs) ? cleanedArgs : {};
-      const hasCallsProp = Object.hasOwn(argRecord, 'calls')
-        && Object.keys(argRecord).every((k) => k === 'calls' || (isRecord(argRecord[k]) && Object.keys(argRecord[k] as RecordValue).length === 0));
-      const flatReadCandidate = fn.name === 'read_roadmaps' && !Object.hasOwn(argRecord, 'calls')
-        && Object.keys(argRecord).some((k) => (parsedInput.data.allowedTools as readonly string[]).includes(k));
-      const decisionValue = fn.name === 'read_roadmaps' && (hasCallsProp || flatReadCandidate)
-        ? { kind: 'READ', calls: normalizeCompanionReadCallsArg(flatReadCandidate ? argRecord : argRecord.calls, parsedInput.data.allowedTools) }
+      const extractedReadCalls = fn.name === 'read_roadmaps'
+        ? extractCompanionReadCallsArg(argRecord, parsedInput.data.allowedTools)
+        : undefined;
+      const decisionValue = fn.name === 'read_roadmaps' && extractedReadCalls !== undefined
+        ? { kind: 'READ', calls: extractedReadCalls }
         : fn.name === 'answer_read'
           ? {
               kind: 'ANSWER',
               answer: normalizeCompanionReadProviderAnswer(
                 typeof argRecord.text === 'string' && !Object.hasOwn(argRecord, 'citationRefs')
-                  ? { text: argRecord.text, citationRefs: [] }
+                  ? { text: argRecord.text, citationRefs: [], ...(argRecord.groundingStatus !== undefined ? { groundingStatus: argRecord.groundingStatus } : {}) }
                   : argRecord,
               ),
             }
@@ -604,22 +627,31 @@ export class GroqProviderAdapter {
       const decision = companionReadDecisionV1Schema.safeParse(decisionValue);
       const observedRefs = [...parsedInput.data.displayedRefs, ...parsedInput.data.observations.flatMap(({ page }) =>
         page.status === 'OK' || page.status === 'NO_MATCH' ? page.provenance.entityRefs : [])];
-      if (!decision.success || decision.data.kind === 'READ' && (decision.data.calls.some((call) => !parsedInput.data.allowedTools.includes(call.name))
-        || parsedInput.data.phase === 'SYNTHESIZE') || decision.data.kind === 'CLARIFY' && decision.data.candidateRefs.some((ref) =>
-          !observedRefs.some((candidate) => JSON.stringify(candidate) === JSON.stringify(ref)))) {
-        throw malformed('COMPANION_READ_DECISION_INVALID');
+      if (!decision.success) {
+        const fields = new Set(['kind', 'calls', 'name', 'args', 'query', 'cursor', 'limit', 'roadmapId', 'message', 'candidateRefs', 'id', 'answer', 'blocks', 'text', 'citationRefs', 'groundingStatus']);
+        const issues = decision.error.issues.slice(0, 3).map(issue => `${issue.code}:${issue.path.map(part =>
+          typeof part === 'number' ? '#' : typeof part === 'string' && fields.has(part) ? part : '_').join('.')}`);
+        throw malformed(`COMPANION_READ_SCHEMA_${fn.name}:${issues.join(',')}`);
+      }
+      if (decision.data.kind === 'READ' && (decision.data.calls.some((call) => !parsedInput.data.allowedTools.includes(call.name))
+        || parsedInput.data.phase === 'SYNTHESIZE')) throw malformed('COMPANION_READ_TOOL_SCOPE_INVALID');
+      if (decision.data.kind === 'CLARIFY' && decision.data.candidateRefs.some((ref) =>
+        !observedRefs.some((candidate) => JSON.stringify(candidate) === JSON.stringify(ref)))) {
+        throw malformed('COMPANION_READ_REFERENCE_NOT_OBSERVED');
       }
       return withDetails({ result: { decision: decision.data, usage, model: profile.model, rawResponseHash: responseHash,
         ...(responseId ? { providerRequestId: responseId } : {}) }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
     }
     if (prepared.kind === 'COMPANION') {
-      if (fn.name !== 'answer_learning' || Object.keys(args).some((key) => !['blocks', 'groundingStatus', 'researchUseSelection'].includes(key))) {
+      const strippedCompanionArgs = stripNullFields(args);
+      const companionArgs = isRecord(strippedCompanionArgs) ? strippedCompanionArgs : args;
+      if (fn.name !== 'answer_learning' || Object.keys(companionArgs).some((key) => !['blocks', 'groundingStatus', 'researchUseSelection'].includes(key))) {
         throw malformed('UNEXPECTED_TOOL_OR_KEYS');
       }
       const companionInput = companionGenerationInputSchema.safeParse(request.input);
       if (!companionInput.success) throw new AiProviderInputError('POLICY_DENIED');
-      const proposedSelection = researchUseSelectionV1Schema.safeParse(args.researchUseSelection);
-      const cleanedArgs = { ...(cleanCompanionAnswerText(args) as Record<string, unknown>) };
+      const proposedSelection = researchUseSelectionV1Schema.safeParse(companionArgs.researchUseSelection);
+      const cleanedArgs = { ...(cleanCompanionAnswerText(companionArgs) as Record<string, unknown>) };
       delete cleanedArgs.researchUseSelection;
       const validPassageRefs = new Set(companionInput.data.passages.map((p) => p.refId));
       const researchFindingIds = new Set(
@@ -693,7 +725,8 @@ export class GroqProviderTransport {
     try {
       const response = await this.boundedFetch(profile.endpoint, { method: 'POST', redirect: 'error',
         headers: { authorization: `Bearer ${profile.apiKey}`, 'content-type': 'application/json' }, body,
-        ...(signal ? { signal } : {}) }, { deadlineAt, maxRequestBytes: AI_REQUEST_MAX_BYTES, maxResponseBytes: MAX_RESPONSE_BYTES, now: Date.now });
+        ...(signal ? { signal } : {}) }, { deadlineAt, maxRequestBytes: AI_REQUEST_MAX_BYTES, maxResponseBytes: MAX_RESPONSE_BYTES,
+        pinnedPublicHttps: profile.provider === 'deepseek', now: Date.now });
       if (!response.ok) {
         const category: GroqProviderErrorCategory = response.status === 400 ? 'BAD_REQUEST'
           : response.status === 413 ? 'REQUEST_LIMIT_EXCEEDED'
@@ -718,6 +751,7 @@ export class GroqProviderTransport {
               : undefined;
         const certainty = response.status === 413 && profile.provider === 'groq' ? 'NOT_SENT' : 'SENT';
         const requestId = safeId(response.headers.get('x-request-id'));
+        console.warn('[GroqProviderTransport] HTTP 4xx', { status: response.status, errorType: rawErrType || undefined, errorCode: rawErrCode || undefined, requestId });
         throw new GroqProviderError('GENERATE', category, response.status, certainty, undefined, requestId, undefined,
           undefined, undefined, detail, retryAfterMs);
       }

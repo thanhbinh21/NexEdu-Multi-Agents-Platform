@@ -210,6 +210,33 @@ describe('WP0 Baseline Wire-Sizing Matrix (4 Modes x 1/8 Evidence)', () => {
 });
 
 describe('WP1 Canonical Research V2 Steps, Adapters & Token/Cache Optimization', () => {
+  it('accepts the expanded publisher inventory when deciding a follow-up', () => {
+    const prepared = new AiProviderRegistry().prepare(makeResearchRequest('research.next-action.v1', {
+      goal: 'Find official technology documentation', language: 'en',
+      allowedPublishers: Array.from({ length: 14 }, (_, i) => `publisher-${i}`),
+      observation: { evidenceIds: [], supportedQuestionIds: [], missingQuestionIds: ['q1'], conflicts: [], catalogStatus: 'NOT_REQUESTED',
+        availableCandidateIds: [], remainingCalls: 5, remainingIndexGets: 2, remainingSourceGets: 3 },
+    }, 800), makeGroqResearchProfile());
+    expect(JSON.parse(prepared.canonicalStep!.userPayloadText).allowedPublishers).toHaveLength(14);
+  });
+  it('keeps mixed report sections and natural context in canonical synthesis', () => {
+    const registry = new AiProviderRegistry();
+    const profile = makeGroqResearchProfile();
+    const prepared = registry.prepare(makeResearchRequest('research.synthesize.v2', {
+      goal: 'Compare databases and design an application', additionalContext: 'Two developers', language: 'en',
+      researchMode: 'GENERAL_RESEARCH', outputProfile: { includeArchitectureBlueprint: true, includeComparisonMatrix: true, includeSkillLinks: true },
+      asOf: '2026-11-29T00:00:00Z', subQuestions: [{ questionId: 'q1', question: 'Which database?', desiredEvidenceKind: 'COMPARISON' }],
+      artifacts: [], selectedExcerpts: [], repairFeedback: ['Verify citations'],
+    }, 3600), profile);
+    const payload = JSON.parse(prepared.canonicalStep!.userPayloadText);
+    expect(payload.additionalContext).toBe('Two developers');
+    expect(payload.outputProfile.includeSkillLinks).toBe(true);
+    expect(payload.repairFeedback).toEqual(['Verify citations']);
+    expect(prepared.canonicalStep!.jsonSchema.properties).toHaveProperty('blueprint');
+    expect(prepared.canonicalStep!.jsonSchema.properties).toHaveProperty('comparisonMatrix');
+    expect(prepared.canonicalStep!.jsonSchema.required).toEqual(expect.arrayContaining(['blueprint', 'comparisonMatrix']));
+    expect(prepared.canonicalStep!.jsonSchema.properties!.comparisonMatrix).toHaveProperty('minItems', 2);
+  });
   const registry = new AiProviderRegistry();
   const groq = new GroqProviderAdapter(registry);
   const groqProfile = makeGroqResearchProfile();
@@ -870,7 +897,7 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     expect(restored.routes[0]?.capacityState).toBe('AVAILABLE');
   });
 
-  it('alternates COUNT_TOKENS 429 safely, classifies Groq 413 as REQUEST_TOO_LARGE, and blocks GENERATE UNKNOWN without replay', async () => {
+  it('parks definitive COUNT_TOKENS 429 on its provider, classifies Groq 413, and blocks GENERATE UNKNOWN without replay', async () => {
     const h = createWp2Harness();
     const inputPayload = {
       goal: 'Evaluate adaptive provider routing and UNKNOWN isolation guarantees',
@@ -879,7 +906,7 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
       allowedPublishers: ['postgresql-docs'],
     };
 
-    // A) COUNT_TOKENS 429 on Gemini P1 & P2 -> falls through safely to Groq (because COUNT_TOKENS 429 has GENERATE NOT_SENT!)
+    // A) A definitive 429 preserves current provider affinity; no cross-provider replacement of the step.
     h.gemTransport.countTokens.mockImplementation(async (_p: any, _b: any, _d: any, _s: any, onBefore?: () => Promise<void>) => {
       await onBefore?.();
       throw new GeminiProviderError('COUNT_TOKENS', 429, 30_000, 'RATE_LIMIT_EXCEEDED');
@@ -893,7 +920,8 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
       undefined,
       { taskId: h.taskRow.id, workflowEpoch: 1, leaseToken: 1 },
     );
-    expect(altRes).toMatchObject({ kind: 'SETTLED', provider: 'groq' });
+    expect(altRes).toMatchObject({ kind: 'WAIT_CAPACITY', dimension: 'GEMINI_TRANSIENT', intentConsumed: true });
+    expect(h.groqTransport.generate).not.toHaveBeenCalled();
 
     // B) Groq HTTP 413 TPM_REQUEST_TOO_LARGE -> returns REQUEST_TOO_LARGE
     h.groqTransport.generate.mockImplementationOnce(async (_p: any, _b: any, _d: any, _s: any, onBefore?: () => Promise<void>) => {
