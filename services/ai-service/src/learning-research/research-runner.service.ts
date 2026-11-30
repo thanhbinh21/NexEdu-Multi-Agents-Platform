@@ -51,6 +51,7 @@ import { classifyInferenceFallback } from '../infrastructure/llm/inference-fallb
 import {
   normalizeResearchSynthesisProviderOutput,
   getResearchPlanRepairFeedback,
+  researchPlanValidationFailure,
   selectRelevantEvidenceForQuestions,
   selectBalancedEvidenceForQuestions,
 } from '../infrastructure/llm/provider-registry.js';
@@ -83,18 +84,18 @@ import { validateResearchResult, validateResearchStepArtifactV2 } from './resear
 
 type QualityTextSections = { prefix: string; sections: Map<string, string> };
 function splitQualityTextSections(text: string, allowedGoalIds: ReadonlySet<string>): QualityTextSections | undefined {
-  const headings = [...text.matchAll(/^##\s+\[([^\]\r\n]+)\]\s+[^\r\n]+$/gmu)];
-  const allSecondLevelHeadings = [...text.matchAll(/^##\s+/gmu)];
-  if (!headings.length || headings.length !== allSecondLevelHeadings.length) return undefined;
+  const headings = [...text.matchAll(/^##\s+(?:\[([^\]\r\n]+)\]|([a-zA-Z0-9._:-]+))\s+([^\r\n]+)$/gmu)]
+    .filter(heading => heading[1] !== undefined || allowedGoalIds.has(heading[2]!) || /^goal-[0-9]+$/u.test(heading[2]!));
+  if (!headings.length) return undefined;
   const sections = new Map<string, string>();
   for (let index = 0; index < headings.length; index += 1) {
     const heading = headings[index]!;
-    const goalId = heading[1]!;
+    const goalId = heading[1] ?? heading[2]!;
     const start = heading.index!;
     const end = headings[index + 1]?.index ?? text.length;
     const section = text.slice(start, end).trim();
     if (!allowedGoalIds.has(goalId) || sections.has(goalId) || !section.slice(heading[0].length).trim()) return undefined;
-    sections.set(goalId, section);
+    sections.set(goalId, `## [${goalId}] ${heading[3]}${section.slice(heading[0].length)}`);
   }
   return { prefix: text.slice(0, headings[0]!.index).trim(), sections };
 }
@@ -2608,7 +2609,7 @@ export class ResearchRunnerService {
         const repaired = await executeV2Step({
           stepId: 'plan-repair', phase: 'PLAN', inputSchema: 'research.plan.v2',
           inputPayload: { ...planInput, repairFeedback: getResearchPlanRepairFeedback(rawPlan)
-            ?? parsedPlan.error.issues.slice(0, 6).map(issue => `${issue.path.join('.')}: ${issue.code}`) },
+            ?? getResearchPlanRepairFeedback(researchPlanValidationFailure('INVALID_SCHEMA', parsedPlan.error.issues)) },
           maxOutputTokens: currentJournal.quality!.bounds.planOutputTokens,
           dependencyIds: ['plan-1'],
         });
@@ -2684,9 +2685,14 @@ export class ResearchRunnerService {
       lease.input.constraints,
     );
     const publisherFamilies = plan.publisherFamilies.filter((p) => allowedPublishers.has(p));
-    const resolvedFamilies = publisherFamilies.length > 0
-      ? publisherFamilies
-      : fallbackFamilies.filter((publisher) => allowedPublishers.has(publisher));
+    const briefFamilies = currentJournal.quality?.brief ? inferPublisherFamiliesFromGoal(
+      lease.input.goal, [...(lease.input.seeds ?? []), ...plan.queries,
+        ...currentJournal.quality.brief.goals.flatMap(goal => goal.evidenceNeeds)], effectiveMode, lease.input.constraints,
+    ) : [];
+    const resolvedFamilies = currentJournal.quality?.brief
+      ? [...new Set([...briefFamilies, ...(publisherFamilies.length ? publisherFamilies : fallbackFamilies)])]
+        .filter(publisher => allowedPublishers.has(publisher)).slice(0, 8)
+      : publisherFamilies.length ? publisherFamilies : fallbackFamilies.filter(publisher => allowedPublishers.has(publisher));
 
     const effectiveVersionConstraint = inferVersionConstraint(
       lease.input.versionConstraint,

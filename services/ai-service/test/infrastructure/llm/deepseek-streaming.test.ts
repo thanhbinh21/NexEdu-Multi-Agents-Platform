@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadDeepSeekServingProfile, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
-import { GroqProviderAdapter, GroqProviderTransport } from '../../../src/infrastructure/llm/groq-provider.js';
+import { GroqProviderAdapter, GroqProviderError, GroqProviderTransport } from '../../../src/infrastructure/llm/groq-provider.js';
 
 const base = { capability: 'research-text', configured: true, maxPromptBytes: 256_000,
   maxSchemaBytes: 64_000, maxInputTokens: 96_000, maxOutputTokens: 12_000 } as ProviderProfile;
@@ -58,7 +58,7 @@ describe('DeepSeek Research backend SSE', () => {
     ['missing usage', wire.replace(terminal, '')],
     ['duplicate usage', wire.replace(terminal, terminal + terminal)],
     ['missing finish', wire.replace('"stop"', 'null')],
-    ['wrong model', wire.replaceAll(route.model, 'other-model')],
+    ['changing model within stream', wire.replace(route.model, 'other-model')],
     ['invalid JSON', 'data: {invalid}\n\n'],
     ['error event', event({ error: { message: 'private provider error' } }) + 'data: [DONE]\n\n'],
     ['multiple choices', event({ ...chunk({}), choices: [{ index: 1, delta: { content: 'wrong' } }] }) + terminal + 'data: [DONE]\n\n'],
@@ -67,6 +67,54 @@ describe('DeepSeek Research backend SSE', () => {
   });
 
   it('does not silently accept a JSON response to a streaming request', async () => {
-    await expect(generate('{}', 'application/json')).rejects.toMatchObject({ category: 'MALFORMED_RESPONSE', dispatchCertainty: 'SENT' });
+    await expect(generate('{}', 'application/json')).rejects.toMatchObject({ category: 'MALFORMED_RESPONSE', dispatchCertainty: 'SENT',
+      errorOrigin: 'VALIDATION', malformedDetail: 'SSE_CONTENT_TYPE' });
+  });
+
+  it.each([
+    ['SSE_MISSING_DONE', wire.replace('data: [DONE]\r\n\r\n', '')],
+    ['SSE_MISSING_USAGE', wire.replace(terminal, '')],
+    ['SSE_MODEL_MISMATCH', wire.replace(route.model, 'wrong-model')],
+    ['SSE_INVALID_JSON', 'data: {invalid}\n\n'],
+  ])('preserves the safe parser reason %s without raw provider data', async (reason, text) => {
+    await expect(generate(text)).rejects.toMatchObject({ malformedDetail: reason, errorOrigin: 'VALIDATION', usage: undefined });
+  });
+
+  it('accepts a consistent response model alias while preserving the requested model binding', async () => {
+    const response:any=await generate(wire.replaceAll(route.model,'upstream-canonical-flash'));
+    expect(response.body.model).toBe(route.model);
+    expect(response.body.responseModelHash).toMatch(/^[a-f0-9]{64}$/u);
+    expect(response.body.choices[0].message.content).toBe('Báo cáo TOEIC');
+    expect(response.body.usage).toEqual(usage);
+  });
+
+  it('inherits metadata only for a usage-only chunk after the finishing content frame', async () => {
+    const response:any=await generate(wire.replace(terminal,event({choices:[],usage})));
+    expect(response.body.usage).toEqual(usage);
+    expect(response.body.model).toBe(route.model);
+    expect(response.body.id).toBe('synthetic-stream');
+    expect(response.body.choices[0].message.content).toBe('Báo cáo TOEIC');
+  });
+
+  it('retains authoritative error usage without treating a provider error as successful content', async () => {
+    const response:any=await generate(event(chunk({content:'unreviewed'}))
+      +event({choices:[],error:{message:'private upstream detail'},usage}));
+    expect(response.body.usage).toEqual(usage);
+    expect(response.body.error).toEqual({code:'STREAM_GENERATION_FAILED'});
+    expect(JSON.stringify(response)).not.toMatch(/private upstream detail|unreviewed/);
+    const adapter=new GroqProviderAdapter();
+    try {adapter.extract({} as any,route,{} as any,response.body);throw new Error('Expected failure');}
+    catch(error){expect(error).toBeInstanceOf(GroqProviderError);expect((error as GroqProviderError).usage).toEqual({inputTokens:123,outputTokens:45});expect(error).toMatchObject({errorOrigin:'PROVIDER',category:'TRANSIENT_SERVER_ERROR',providerStatus:200});}
+  });
+
+  it.each([{id:'different-id'},{model:'different-model'}])('rejects conflicting error completion metadata %j',async metadata=>{
+    await expect(generate(event(chunk({content:'partial'}))+event({...metadata,choices:[],error:{code:'failure'},usage})))
+      .rejects.toMatchObject({category:'MALFORMED_RESPONSE',usage:undefined});
+  });
+
+  it.each(['aborted','insufficient_system_resource','unexpected_finish'])('never accepts %s as a successful completion',async reason=>{
+    const response:any=await generate(event(chunk({content:'valid JSON is not a successful generation'},reason))+terminal+'data: [DONE]\n\n');
+    expect(response.body.error).toEqual({code:'STREAM_GENERATION_FAILED'});
+    expect(response.body.usage).toEqual(usage);
   });
 });

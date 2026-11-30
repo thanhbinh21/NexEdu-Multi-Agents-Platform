@@ -668,8 +668,8 @@ export const researchBriefWriterV1Schema = z.object({
     answerCriteria: z.array(z.string().trim().min(1).max(400)).min(1).max(8),
     evidenceNeeds: z.array(z.string().trim().min(1).max(400)).max(8).default([]),
     queries: z.array(z.string().trim().min(2).max(160)).max(6).default([]),
-  }).strict()).min(1).max(8),
-}).strict();
+  }).strip()).min(1).max(8),
+}).strip();
 export type ResearchBriefWriterV1 = z.infer<typeof researchBriefWriterV1Schema>;
 
 export const researchGoalCoverageV1Schema = z.object({
@@ -738,13 +738,13 @@ export const researchPlanV2QualityWriterSchema = researchPlanV2Schema
     }
   });
 export const researchPlanV2BriefWriterSchema = z.object({
-  version: z.literal(2),
-  researchMode: researchModeSchema,
-  outputProfile: researchOutputProfileSchema,
+  version: z.literal(2).default(2),
+  researchMode: researchModeSchema.default('GENERAL_RESEARCH'),
+  outputProfile: researchOutputProfileSchema.default({ includeArchitectureBlueprint: false, includeComparisonMatrix: false, includeSkillLinks: false }),
   brief: researchBriefWriterV1Schema.optional(),
-  clarificationNeeded: z.boolean(),
+  clarificationNeeded: z.boolean().default(false),
   clarificationPrompt: z.string().trim().max(400).optional(),
-}).strict().superRefine((plan, ctx) => {
+}).strip().superRefine((plan, ctx) => {
   if (plan.clarificationNeeded ? !plan.clarificationPrompt?.trim() : !plan.brief) {
     ctx.addIssue({ code: 'custom', path: ['brief'], message: 'A brief or a clarification prompt is required' });
   }
@@ -1071,6 +1071,10 @@ const researchQualityBoundsV3Schema = z.object(Object.fromEntries(
   Object.entries(RESEARCH_QUALITY_BOUNDS_V3).map(([key, value]) => [key, z.literal(value)]),
 ) as { [K in keyof typeof RESEARCH_QUALITY_BOUNDS_V3]: z.ZodLiteral<(typeof RESEARCH_QUALITY_BOUNDS_V3)[K]> }).strict();
 
+const researchSafeSchemaIssues = z.array(z.object({ path: z.string().min(1).max(240),
+  code: z.enum(['invalid_type', 'invalid_value', 'too_big', 'too_small', 'invalid_format', 'unrecognized_keys', 'invalid_union', 'custom', 'invalid_schema']),
+}).strict()).max(6);
+
 export const researchQualityStepResultV1Schema = z.union([
   z.object({ reportText: z.string().trim().min(1).max(48_000) }).strict(),
   z.object({ document: researchReportDocumentV1Schema }).strict(),
@@ -1080,6 +1084,7 @@ export const researchQualityStepResultV1Schema = z.union([
     stage: z.enum(['PLAN', 'ANALYZE', 'SYNTHESIS', 'REVIEW', 'REFINE']),
     code: z.enum(['PROVIDER_FAILURE', 'EMPTY_CONTENT', 'TRUNCATED', 'INVALID_JSON', 'SCHEMA_MISMATCH', 'VALIDATION_FAILURE', 'QUALITY_FAILURE']),
     finishReason: z.enum(['LENGTH', 'STOP', 'OTHER']).optional(),
+    issues: researchSafeSchemaIssues.optional(),
   }).strict() }).strict(),
   z.object({ reportValidationFailure: z.literal(true) }).strict(),
   z.object({ reviewValidationFailure: z.literal(true) }).strict(),
@@ -1093,6 +1098,7 @@ export const researchQualityStateV1Schema = z.object({
     stage: z.enum(['PLAN', 'ANALYZE', 'SYNTHESIS', 'REVIEW', 'REFINE']),
     code: z.enum(['PROVIDER_FAILURE', 'EMPTY_CONTENT', 'TRUNCATED', 'INVALID_JSON', 'SCHEMA_MISMATCH', 'VALIDATION_FAILURE', 'QUALITY_FAILURE']),
     finishReason: z.enum(['LENGTH', 'STOP', 'OTHER']).optional(),
+    issues: researchSafeSchemaIssues.optional(),
     usage: z.object({ inputTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative() }).strict().optional(),
   }).strict().optional(),
   brief: researchBriefV1Schema.optional(),

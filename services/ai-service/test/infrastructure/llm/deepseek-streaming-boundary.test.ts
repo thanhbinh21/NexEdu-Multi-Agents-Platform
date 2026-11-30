@@ -86,6 +86,11 @@ describe('incremental DeepSeek through the real bounded HTTP reader', () => {
       .rejects.toMatchObject({ category: 'RESPONSE_TOO_LARGE' });
   });
 
+  it('preserves event overflow classification when the last deferred CR crosses the bound', async () => {
+    await expect(execute([':' + 'x'.repeat(512 * 1024 - 1) + '\r']))
+      .rejects.toMatchObject({ category: 'RESPONSE_TOO_LARGE', errorOrigin: 'LOCAL_RUNTIME' });
+  });
+
   it('counts both CRLF bytes in the event ceiling, including ignored comments', async () => {
     await expect(execute([':\r\n'.repeat(180_000) + '\r\n', event({}, 'stop', usage), 'data: [DONE]\r\n\r\n']))
       .rejects.toMatchObject({ category: 'RESPONSE_TOO_LARGE', errorOrigin: 'LOCAL_RUNTIME' });
