@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
+import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { lookup, request } = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }));
@@ -52,6 +53,33 @@ describe('credential-bearing pinned public HTTPS', () => {
       end: () => callback(Object.assign(Readable.from(['x'.repeat(65)]), { statusCode: 200, headers: {} })),
     }));
     await expect(fetchBounded('https://gateway.example.net/v1/chat/completions', init, options()))
+      .rejects.toMatchObject({ code: 'RESPONSE_TOO_LARGE', responseStarted: true });
+  });
+
+  it('consumes pinned HTTPS chunks without retaining the response body and preserves pinning', async () => {
+    lookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+    request.mockImplementation((_url, config, callback) => {
+      const selected = vi.fn(); config.lookup('gateway.example.net', {}, selected);
+      expect(selected).toHaveBeenCalledWith(null, '93.184.216.34', 4);
+      return Object.assign(new EventEmitter(), { end: () => callback(Object.assign(
+        Readable.from([Buffer.alloc(40), Buffer.alloc(40)]), { statusCode: 200, headers: { 'content-type': 'text/event-stream' } })) });
+    });
+    let consumed = 0;
+    const response = await fetchBounded('https://gateway.example.net/v1/chat/completions', init, { ...options(),
+      streamResponse: { maxResponseBytes: 100, accept: status => status === 200, onChunk: bytes => { consumed += bytes.length; } } });
+    expect(consumed).toBe(80);
+    expect(await response.text()).toBe('');
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])('enforces streaming wire/decoded ceilings with gzip=%s', async compressed => {
+    lookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+    const bytes = Buffer.alloc(200, 'x');
+    request.mockImplementation((_url, _config, callback) => Object.assign(new EventEmitter(), { end: () => callback(
+      Object.assign(Readable.from([compressed ? gzipSync(bytes) : bytes]), { statusCode: 200,
+        headers: { 'content-type': 'text/event-stream', ...(compressed ? { 'content-encoding': 'gzip' } : {}) } })) }));
+    await expect(fetchBounded('https://gateway.example.net/v1/chat/completions', init, { ...options(),
+      streamResponse: { maxResponseBytes: 100, accept: () => true, onChunk: () => {} } }))
       .rejects.toMatchObject({ code: 'RESPONSE_TOO_LARGE', responseStarted: true });
   });
 });

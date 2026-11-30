@@ -8,7 +8,7 @@ import {
 } from '../use-deep-research';
 import { ResearchForm } from './research-form';
 import { ResearchProgress } from './research-progress';
-import { validateResearchFormDraft } from './research-labels';
+import { formatTerminalReasonMessage, validateResearchFormDraft } from './research-labels';
 import { buildBlueprintMarkdown, ResearchResultSummary } from './research-result-summary';
 
 const SAMPLE_CAPABILITIES: ResearchCapabilityViewV1 = {
@@ -492,5 +492,10 @@ describe('Research Advisor WP-F3 & WP-F4', () => {
     const html = renderToStaticMarkup(<ResearchProgress task={task} isRunning={false} cancelling={false} onCancel={vi.fn()} onRetryWithConfig={vi.fn()} />);
     expect(html).toContain('role="alert"');
     expect(html).toContain('Thử lại');
+  });
+
+  it('does not describe a rejected research output as a provider outage', () => {
+    const task = makeSampleTask({ status: 'FAILED', reason: 'RESEARCH_OUTPUT_INVALID' });
+    expect(formatTerminalReasonMessage(task)).toBe('Chưa thể tạo báo cáo nghiên cứu hoàn chỉnh. Bạn có thể thử lại hoặc điều chỉnh yêu cầu.');
   });
 });

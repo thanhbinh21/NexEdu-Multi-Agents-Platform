@@ -163,6 +163,9 @@ export function formatTerminalReasonMessage(task: ResearchViewV1): string | null
     return 'Hệ thống đã tổng hợp được một phần kết quả có bằng chứng xác minh. Bạn có thể xem phần đã hoàn tất hoặc thử lại.';
   }
   if (task.status === 'FAILED') {
+    if (task.reason === 'RESEARCH_OUTPUT_INVALID') {
+      return 'Chưa thể tạo báo cáo nghiên cứu hoàn chỉnh. Bạn có thể thử lại hoặc điều chỉnh yêu cầu.';
+    }
     if (task.reason === 'PROVIDER_TEMPORARILY_UNAVAILABLE' || task.reason === 'PROVIDER_QUOTA_EXHAUSTED') {
       return 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.';
     }

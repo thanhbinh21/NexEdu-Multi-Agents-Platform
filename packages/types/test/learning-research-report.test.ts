@@ -54,6 +54,52 @@ function makeInput(overrides: Partial<ResearchReportInput['result']> = {}): Rese
 }
 
 describe('learning research report format', () => {
+  it('does not relabel an unfinished quality report as a quick answer', () => {
+    const input = makeInput({ findings: [], summary: 'Nghiên cứu chưa hoàn tất.', reportMeta: {
+      researchMode: 'GENERAL_RESEARCH', generatedAt, disposition: 'REPORT', provenanceMode: 'PARTIAL_EVIDENCE',
+    } });
+    expect(buildResearchReportSections(input).kind).toBe('REPORT');
+    expect(formatResearchReportMarkdown(input)).not.toContain('Dưới đây là một số kết quả và đề xuất nhanh');
+  });
+  it('uses the canonical report disposition, tables, rationale and citations instead of legacy findings', () => {
+    const input = makeInput({ summary: 'Legacy fallback', findings: [], reportDocument: {
+      version: 1, language: 'vi', title: 'Thiết kế MVP', summary: 'Chọn một kiến trúc đơn giản.',
+      summaryAssertionIds: ['recommendation'], disposition: 'REPORT', assumptions: [], materialLimitations: [],
+      assertions: [{ kind: 'VERIFIED_FACT', assertionId: 'fact', text: 'PostgreSQL có giao dịch.', goalIds: ['g1'],
+        evidenceAnchors: [{ evidenceId: 'evidence-postgres', locator: 'Transactions', quote: 'Transactions' }], scopeOrVersion: 'PostgreSQL 16' },
+      { kind: 'INFORMED_RECOMMENDATION', assertionId: 'recommendation', text: 'Dùng PostgreSQL cho MVP.', goalIds: ['g1'],
+        basisType: 'EVIDENCE', basisAssertionIds: ['fact'], assumptionIds: [], rationale: 'Giữ dữ liệu nhất quán.', tradeoffs: ['Cần quản lý migration.'] }],
+      sections: [{ sectionId: 'stack', title: 'Lựa chọn công nghệ', goalIds: ['g1'], blocks: [{ kind: 'TABLE',
+        headers: [{ text: 'Lớp', assertionIds: [] }, { text: 'Lựa chọn', assertionIds: [] }],
+        rows: [[{ text: 'Dữ liệu', assertionIds: ['recommendation'] }, { text: 'PostgreSQL', assertionIds: ['fact'] }]] }] }],
+    } });
+    expect(buildResearchReportSections(input).kind).toBe('REPORT');
+    const markdown = formatResearchReportMarkdown(input);
+    expect(markdown).toContain('# Thiết kế MVP');
+    expect(markdown).toContain('| Lớp | Lựa chọn |');
+    expect(markdown).toContain('Giữ dữ liệu nhất quán\\.');
+    expect(markdown).toContain('Cần quản lý migration\\.');
+    expect(markdown).toContain('[1]');
+    expect(markdown).not.toContain('Legacy fallback');
+    expect(markdown).not.toContain('recommendation');
+    expect(markdown).not.toContain('VERIFIED_FACT');
+    const source = input.result.sources[0]!;
+    const fact = input.result.reportDocument!.assertions[0]!;
+    if (fact.kind !== 'VERIFIED_FACT') throw new Error('Missing fixture fact');
+    input.result.sources = Array.from({ length: 24 }, (_, index) => ({ ...source, evidenceId: `source-${index + 1}`, title: `Reference ${index + 1}` }));
+    input.result.reportDocument!.assertions = input.result.sources.map((item, index) => ({ ...fact, assertionId: `fact-${index + 1}`,
+      evidenceAnchors: [{ ...fact.evidenceAnchors[0]!, evidenceId: item.evidenceId }] }));
+    input.result.reportDocument!.summaryAssertionIds = input.result.reportDocument!.assertions.map(item => item.assertionId);
+    input.result.reportDocument!.sections = [{ sectionId: 'all-sources', title: 'Tổng hợp', goalIds: ['g1'], blocks: [{ kind: 'PARAGRAPH',
+      text: 'Các nguồn đã được đối chiếu.', assertionIds: input.result.reportDocument!.summaryAssertionIds }] }];
+    const full = formatResearchReportMarkdown(input);
+    expect(full).toContain('[24]');
+    expect(buildResearchReportSections(input).sections[4].sources).toHaveLength(24);
+    input.result.reportDocument!.summary = 'Ví dụ arr[99]\n## Tiêu đề giả';
+    const escaped = formatResearchReportMarkdown(input);
+    expect(escaped).toContain('arr\\[99\\]');
+    expect(escaped).not.toContain('\n## Tiêu đề giả');
+  });
   it('turns source IDs embedded in the generated conclusion into numbered references', () => {
     const input = makeInput({ summary: 'Giao dịch được mô tả trong tài liệu (evidence-postgres).', findings: [] });
     const markdown = formatResearchReportMarkdown(input);

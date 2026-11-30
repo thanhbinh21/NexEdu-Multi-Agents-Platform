@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import type { ResearchResultV1 } from '@lms/types';
 import { ResearchPdfRendererService, type ResearchPdfSource } from '../../src/learning-research/report/research-pdf-renderer.service.js';
@@ -130,6 +131,57 @@ function makeAppBlueprintResult(overrides: Partial<ResearchResultV1> = {}): Rese
 }
 
 describe('ResearchPdfRendererService & Architecture Diagram (WP-F5)', () => {
+  it('renders canonical table cells as pdfmake tables with the same rationale and numbered references', async () => {
+    const require = createRequire(import.meta.url);
+    const Printer = require('pdfmake/js/Printer.js').default;
+    const spy = vi.spyOn(Printer.prototype, 'createPdfKitDocument');
+    const now = '2026-11-30T00:00:00Z';
+    const result = { ...makeAppBlueprintResult(), reportDocument: { version: 1, language: 'vi', title: 'Báo cáo dữ liệu',
+      summary: 'PostgreSQL hỗ trợ giao dịch. Ví dụ [99].', summaryAssertionIds: ['a1'], disposition: 'REPORT', assumptions: [], materialLimitations: [],
+      assertions: [{ kind: 'VERIFIED_FACT', assertionId: 'a1', text: 'PostgreSQL hỗ trợ giao dịch.', goalIds: ['g1'], scopeOrVersion: '16',
+        evidenceAnchors: [{ evidenceId: 'ev-pg', locator: 'Transactions', quote: 'Transactions' }] }],
+      sections: [{ sectionId: 'data', title: 'Thiết kế dữ liệu', goalIds: ['g1'], blocks: [{ kind: 'TABLE',
+        headers: [{ text: 'Lớp', assertionIds: [] }, { text: 'Lựa chọn', assertionIds: [] }],
+        rows: [[{ text: 'Cơ sở dữ liệu', assertionIds: ['a1'] }, { text: 'PostgreSQL', assertionIds: ['a1'] }]] }] }],
+    } } as ResearchResultV1;
+    const originalSource = result.sources.find(source => source.evidenceId === 'ev-pg')!;
+    result.sources = Array.from({ length: 24 }, (_, index) => ({ ...originalSource, evidenceId: `ev-${index + 1}`, title: `PostgreSQL reference ${index + 1}` }));
+    const fact = result.reportDocument!.assertions[0]!;
+    if (fact.kind !== 'VERIFIED_FACT') throw new Error('Missing fixture fact');
+    result.reportDocument!.assertions = result.sources.map((source, index) => ({ ...fact, assertionId: `a${index + 1}`,
+      evidenceAnchors: [{ ...fact.evidenceAnchors[0]!, evidenceId: source.evidenceId }] }));
+    result.reportDocument!.summaryAssertionIds = result.reportDocument!.assertions.map(assertion => assertion.assertionId);
+    try {
+      const pdf = await new ResearchPdfRendererService().renderReportPdf({ id: randomUUID(), goal: 'Thiết kế dữ liệu', language: 'vi', acceptedAt: now, updatedAt: now, result });
+      const definition = spy.mock.calls.at(-1)![0] as any;
+      const table = definition.content.find((block: any) => block.table);
+      expect(table?.table.headerRows).toBe(1);
+      expect(JSON.stringify(table.table.body)).toContain('Cơ sở dữ liệu');
+      expect(JSON.stringify(definition.content)).toContain('research-source-1');
+      expect(JSON.stringify(definition.content)).toContain('research-source-24');
+      expect(JSON.stringify(definition.content)).not.toContain('research-source-99');
+      expect(JSON.stringify(definition.content)).toContain('[99]');
+      expect(JSON.stringify(definition.content)).not.toContain('| Lớp |');
+      const webRequire = createRequire(new URL('../../../../apps/web-client/package.json', import.meta.url));
+      const pdfjs = await import(/* @vite-ignore */ pathToFileURL(webRequire.resolve('pdfjs-dist/legacy/build/pdf.mjs')).href);
+      const loaded = await pdfjs.getDocument({ data: Uint8Array.from(pdf.buffer), useSystemFonts: true }).promise;
+      try {
+        const pages: string[] = [];
+        for (let number = 1; number <= loaded.numPages; number++) {
+          const page = await loaded.getPage(number);
+          pages.push((await page.getTextContent()).items.map((item: { str?: string }) => item.str ?? '').join(' '));
+        }
+        const text = pages.join(' ').replace(/\s+/gu, ' ');
+        expect(text).toContain('Cơ sở dữ liệu');
+        expect(text).toContain('Báo cáo dữ liệu');
+        expect(text).toContain('[99]');
+        expect(text).toContain('[24]');
+        expect(text).toContain('PostgreSQL reference 24');
+        expect(text).toContain('Trang 1');
+        expect(text).not.toContain('| Lớp |');
+      } finally { await loaded.destroy(); }
+    } finally { spy.mockRestore(); }
+  });
   const renderer = new ResearchPdfRendererService();
 
   it('uses the shared five-section A4 document without a cover or generic partial warning', async () => {

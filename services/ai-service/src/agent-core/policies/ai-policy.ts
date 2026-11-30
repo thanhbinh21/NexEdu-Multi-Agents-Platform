@@ -222,7 +222,7 @@ export function loadDeepSeekServingProfile(base: ProviderProfile, authorityActiv
     ...base, provider: 'deepseek', logicalModelId, gatewayId, endpoint, accountAlias, projectId: accountAlias, model,
     apiKey, enabled: authorityActive, routeVersion, freeTier: false, limits: null,
     profileVersion: `deepseek-v1@${routeVersion.slice(0, 32)}`, termsVersion, eligibilityState: 'ENABLED',
-    timeoutMs: base.capability === 'research-text' ? AI_POLICY.research.timeoutMs
+    timeoutMs: base.capability === 'research-text' ? 180_000
       : base.capability === 'career-intelligence' ? AI_POLICY.generation.careerTimeoutMs : 30_000,
     maxPromptBytes: base.capability === 'research-text' ? 256_000 : base.maxPromptBytes,
     maxInputTokens: base.capability === 'research-text' ? AI_POLICY.research.maxInputTokens : base.maxInputTokens,

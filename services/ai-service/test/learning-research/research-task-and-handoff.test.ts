@@ -248,7 +248,7 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
     expect(taskUpdates.some((update) => update.handoffStatus === 'REJECTED')).toBe(true);
   });
 
-  it('commits a valid CompanionDraftAnswer envelope on JOIN_RESEARCH so Agent 1 history consumes findings', async () => {
+  it.each([false, true, 'missing24'])('commits a valid CompanionDraftAnswer on JOIN_RESEARCH with canonical24=%s', async canonical => {
     const taskId = randomUUID();
     const convId = randomUUID();
     const parentRequestId = randomUUID();
@@ -312,6 +312,17 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
                 asOf: '2026-11-22T00:00:00Z',
               },
               };
+              if (canonical) {
+                row.result.sources = Array.from({ length: 24 }, (_, index) => ({ ...row.result.sources[0], evidenceId: `ev-${index + 1}`, title: `Reference ${index + 1}` }));
+                row.result.reportDocument = { version: 1, language: 'vi', title: 'Triển khai PostgreSQL', summary: row.result.summary, summaryAssertionIds: ['fact-24'], disposition: 'REPORT',
+                  assertions: [{ assertionId: 'fact-24', kind: 'VERIFIED_FACT', text: row.result.summary, goalIds: ['q1'],
+                    evidenceAnchors: [{ evidenceId: 'ev-24', locator: 'Release notes', quote: row.result.summary }], scopeOrVersion: '16' },
+                    { assertionId: 'recommendation', kind: 'INFORMED_RECOMMENDATION', text: 'Thử nghiệm replication trước khi triển khai.', goalIds: ['q1'],
+                      rationale: 'Đo độ trễ trên tải thật.', basisType: 'EVIDENCE', basisAssertionIds: ['fact-24'], assumptionIds: [], tradeoffs: ['Cần môi trường thử nghiệm.'] }],
+                  sections: [{ sectionId: 'implementation', title: 'Hướng triển khai', goalIds: ['q1'], blocks: [{ kind: 'PARAGRAPH', text: 'Thử nghiệm replication trước khi triển khai.', assertionIds: ['recommendation'] }] }],
+                  assumptions: [], materialLimitations: [] };
+              }
+              if (canonical === 'missing24') row.result.sources.pop();
               row.resultHash = serviceBodyHash(row.result);
               return row;
             }),
@@ -354,6 +365,11 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
 
+    if (canonical === 'missing24') {
+      expect(outcome).toBe('REJECTED');
+      expect(createdTurns).toHaveLength(0);
+      return;
+    }
     expect(outcome).toBe('JOINED');
     expect(createdTurns).toHaveLength(1);
     const savedResult = createdTurns[0]!.result as {
@@ -363,7 +379,8 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
     };
     expect(savedResult.answer?.groundingStatus).toBe('GENERAL');
     expect(savedResult.answer?.blocks?.[0]?.text).toContain('PostgreSQL 16 hỗ trợ logical replication');
-    expect(savedResult.answer?.blocks?.[0]?.text).toContain('Kiểm tra cấu hình hot_standby_feedback');
+    if (canonical) expect(savedResult.answer?.blocks?.[0]?.text).toContain('Đo độ trễ trên tải thật.');
+    else expect(savedResult.answer?.blocks?.[0]?.text).toContain('Kiểm tra cấu hình hot_standby_feedback');
     expect(savedResult.knowledgeBundle?.retrievalReason).toBe('NO_MATCH');
     expect(savedResult.researchHandoff?.disposition).toBe('ANSWER');
   });

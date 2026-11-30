@@ -8,6 +8,9 @@ describe('portable DeepSeek deployment binding', () => {
       true, { ...env, NODE_ENV: 'development' });
     expect(profile).toMatchObject({ provider: 'deepseek', maxInputTokens: 96_000, maxOutputTokens: 12_000 });
     expect(profile?.limits).toBeNull();
+    expect(profile?.timeoutMs).toBe(180_000);
+    expect(loadDeepSeekServingProfile({ capability: 'companion-text', configured: true } as ProviderProfile,
+      true, { ...env, NODE_ENV: 'development' })?.timeoutMs).toBe(30_000);
   });
   it('keeps logical identity independent from endpoint and upstream identifier', () => {
     expect(loadDeepSeekBinding(env)).toMatchObject({ logicalModelId: 'deepseek-v4-flash', model: 'vendor/model-alias',

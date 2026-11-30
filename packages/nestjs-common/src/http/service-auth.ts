@@ -282,6 +282,11 @@ export interface BoundedFetchOptions {
   dependency?: string;
   capability?: string;
   pinnedPublicHttps?: boolean;
+  streamResponse?: {
+    maxResponseBytes: number;
+    accept: (status: number, headers: Headers) => boolean;
+    onChunk: (chunk: Uint8Array) => void;
+  };
 }
 
 function requestBytes(body: BodyInit | null | undefined): number | null {
@@ -341,6 +346,8 @@ async function fetchBoundedResponse(input: string | URL, init: RequestInit, opti
   const remainingMs = options.deadlineAt - now();
   if (remainingMs <= 0) throw new BoundedHttpError('DEADLINE_EXCEEDED', undefined, 'NOT_SENT');
   if (!Number.isSafeInteger(options.maxResponseBytes) || options.maxResponseBytes < 1) throw new TypeError('INVALID_RESPONSE_BUDGET');
+  if (options.streamResponse && (!Number.isSafeInteger(options.streamResponse.maxResponseBytes)
+    || options.streamResponse.maxResponseBytes < 1)) throw new TypeError('INVALID_RESPONSE_BUDGET');
   const bodySize = requestBytes(init.body);
   if (bodySize === null || bodySize > (options.maxRequestBytes ?? SERVICE_AUTH_BODY_MAX_BYTES)) throw new BoundedHttpError('REQUEST_TOO_LARGE', undefined, 'NOT_SENT');
   if (init.signal?.aborted) throw new BoundedHttpError('REQUEST_ABORTED', undefined, 'NOT_SENT');
@@ -368,14 +375,16 @@ async function fetchBoundedResponse(input: string | URL, init: RequestInit, opti
       });
       responseStarted = true;
       httpStatus = incoming.statusCode;
-      const text = await readBoundedResponseBody(incoming, { signal: controller.signal,
-        maxWireBytes: options.maxResponseBytes, maxDecodedBytes: options.maxResponseBytes });
       const responseHeaders = new Headers();
       for (const [name, value] of Object.entries(incoming.headers)) {
         if (value !== undefined && !['content-length', 'content-encoding', 'transfer-encoding'].includes(name)) {
           responseHeaders.set(name, Array.isArray(value) ? value.join(', ') : value);
         }
       }
+      const consume = options.streamResponse?.accept(httpStatus ?? 0, responseHeaders) ? options.streamResponse : undefined;
+      const responseLimit = consume?.maxResponseBytes ?? options.maxResponseBytes;
+      const text = await readBoundedResponseBody(incoming, { signal: controller.signal,
+        maxWireBytes: responseLimit, maxDecodedBytes: responseLimit, ...(consume ? { onChunk: consume.onChunk } : {}) });
       return new Response([204, 205, 304].includes(httpStatus ?? 0) ? null : text,
         { status: httpStatus, headers: responseHeaders });
     }
@@ -383,6 +392,8 @@ async function fetchBoundedResponse(input: string | URL, init: RequestInit, opti
     responseStarted = true;
     httpStatus = response.status;
     if (!response.body) return response;
+    const consume = options.streamResponse?.accept(response.status, response.headers) ? options.streamResponse : undefined;
+    const responseLimit = consume?.maxResponseBytes ?? options.maxResponseBytes;
     reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
@@ -390,13 +401,14 @@ async function fetchBoundedResponse(input: string | URL, init: RequestInit, opti
       const part = await readWithAbort(reader, controller.signal);
       if (part.done) break;
       total += part.value.byteLength;
-      if (total > options.maxResponseBytes) {
+      if (total > responseLimit) {
         void reader.cancel();
         throw new BoundedHttpError('RESPONSE_TOO_LARGE', response.status, 'UNKNOWN', true);
       }
-      chunks.push(part.value);
+      if (consume) consume.onChunk(part.value);
+      else chunks.push(part.value);
     }
-    const bytes = new Uint8Array(total);
+    const bytes = new Uint8Array(consume ? 0 : total);
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
     const responseHeaders = new Headers(response.headers);

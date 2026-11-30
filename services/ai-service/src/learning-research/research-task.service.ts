@@ -5,6 +5,7 @@ import {
   RESEARCH_BOUNDS,
   RESEARCH_GRAPH_BOUNDS,
   RESEARCH_GRAPH_V2_BOUNDS,
+  RESEARCH_QUALITY_BOUNDS_V3,
   researchCancelInputV1Schema,
   researchCapabilityViewV1Schema,
   researchExecutionJournalV1Schema,
@@ -50,6 +51,10 @@ import { APPROVED_PUBLISHERS, PUBLISHER_INDEX_POLICY_VERSION } from './publisher
 export const RESEARCH_ACTIVE_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'] as const;
 const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
 const LEASE_MS = 30_000;
+
+export function isResearchQualityEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV === 'development' && env.NEXEDU_RESEARCH_QUALITY_ENABLED === 'true' && isResearchV2Enabled(undefined, env);
+}
 
 class RollbackResearchClaimError extends Error {
   constructor(readonly result: ResearchClaimResult) {
@@ -126,6 +131,20 @@ export function createInitialLangGraphJournalV2(
     steps: {},
     artifacts: {},
     metrics: {},
+  });
+}
+
+/** Initializes new quality tasks with the current immutable bounds snapshot. */
+export function createInitialLangGraphQualityJournalV2(
+  workflowEpoch = 1,
+  asOf = new Date().toISOString(),
+  providerPin?: 'deepseek' | 'vibi',
+): ResearchExecutionJournalV2 {
+  return researchExecutionJournalV2Schema.parse({
+    ...createInitialLangGraphJournalV2(workflowEpoch, asOf, providerPin),
+    boundsVersion: RESEARCH_QUALITY_BOUNDS_V3.boundsVersion,
+    qualityVersion: 1,
+    quality: { bounds: { ...RESEARCH_QUALITY_BOUNDS_V3 }, contentVersion: 1 },
   });
 }
 
@@ -416,7 +435,7 @@ export class ResearchTaskService {
         maxGoalLength: RESEARCH_BOUNDS.maxGoalLength,
         maxSeeds: RESEARCH_BOUNDS.maxSeeds,
         maxCustomFields: RESEARCH_BOUNDS.maxCustomFields,
-        hardDeadlineMs: useV2 ? RESEARCH_GRAPH_V2_BOUNDS.hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs,
+        hardDeadlineMs: useV2 ? (isResearchQualityEnabled() ? RESEARCH_QUALITY_BOUNDS_V3 : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs,
       },
       approvedPublishers: APPROVED_PUBLISHERS.map((publisher) => ({
         publisherKey: publisher.publisherKey,
@@ -516,7 +535,7 @@ export class ResearchTaskService {
 
       const useV2 = isResearchV2Enabled(ownerId);
       let researchProviderPin: 'deepseek' | 'vibi' | undefined;
-      const deadlineAt = new Date(now.getTime() + (useV2 ? RESEARCH_GRAPH_V2_BOUNDS.hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs));
+      const deadlineAt = new Date(now.getTime() + (useV2 ? (isResearchQualityEnabled() ? RESEARCH_QUALITY_BOUNDS_V3 : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs));
       if (useV2 || !geminiRoutingEnabled()) {
         const routes = this.capabilityService
           ? (await this.capabilityService.evaluateCapabilityRoutes('research-text')).routes.map((r) => r.profile)
@@ -622,7 +641,7 @@ export class ResearchTaskService {
           sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
           input: input as unknown as Prisma.InputJsonValue,
           ...(useV2
-            ? { usageJournal: createInitialLangGraphJournalV2(1, now.toISOString(), researchProviderPin) as unknown as Prisma.InputJsonValue }
+            ? { usageJournal: (isResearchQualityEnabled() ? createInitialLangGraphQualityJournalV2 : createInitialLangGraphJournalV2)(1, now.toISOString(), researchProviderPin) as unknown as Prisma.InputJsonValue }
             : isResearchGraphEnabled(ownerId)
               ? { usageJournal: createInitialLangGraphJournal(writerGeneration) as unknown as Prisma.InputJsonValue }
               : {}),
