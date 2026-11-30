@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Injectable } from '@nestjs/common';
 import type { Content, ContentText, TDocumentDefinitions } from 'pdfmake/interfaces';
-import { formatResearchReportMarkdown, type ResearchInputSnapshotV1, type ResearchResultV1 } from '@lms/types';
+import { formatResearchReportMarkdown, projectCanonicalResearchReport, type ResearchInputSnapshotV1, type ResearchResultV1 } from '@lms/types';
 import { buildArchitectureDiagramContent } from './research-diagram-pdf.js';
 
 const require = createRequire(import.meta.url);
@@ -99,6 +99,34 @@ export class ResearchPdfRendererService {
     const shortId = task.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 8) || 'report';
     const filename = `nexedu-research-${shortId}.pdf`;
     const content: Content[] = [];
+    const canonical = projectCanonicalResearchReport(task);
+    if (canonical) {
+      const readingText = (value: string, references: number[] = []): ContentText[] => [{ text: value },
+        ...references.map(number => ({ text: ` [${number}]`, linkToDestination: `research-source-${number}`, color: '#1d4ed8' }))];
+      content.push({ text: canonical.title, bold: true, fontSize: 17, margin: [0, 0, 0, 14] },
+        { text: readingText(canonical.summary, canonical.summaryCitations), margin: [0, 0, 0, 8] });
+      for (const section of canonical.sections) {
+        content.push({ text: section.title, bold: true, fontSize: 13, margin: [0, 14, 0, 6], headlineLevel: 2 });
+        for (const block of section.blocks) {
+          if (block.kind === 'PARAGRAPH') content.push({ text: readingText(block.text, block.citationNumbers), margin: [0, 0, 0, 6] });
+          else if (block.kind === 'LIST') content.push({ ul: block.items.map(item => ({ text: readingText(item.text, item.citationNumbers) })), margin: [0, 0, 0, 6] });
+          else content.push({ table: {
+            headerRows: 1, widths: block.headers.map(() => '*'),
+            body: [block.headers.map(cell => ({ text: readingText(cell.text, cell.citationNumbers), bold: true, fillColor: '#eff6ff' })),
+              ...block.rows.map(row => row.map(cell => ({ text: readingText(cell.text, cell.citationNumbers), margin: [0, 3, 0, 3] as [number, number, number, number] })))],
+          }, layout: 'lightHorizontalLines', margin: [0, 4, 0, 10] });
+        }
+      }
+      if (canonical.sources.length) content.push({ text: lang === 'vi' ? 'Nguồn tham khảo' : 'References', bold: true, fontSize: 13, margin: [0, 14, 0, 6] });
+      for (const [index, source] of canonical.sources.entries()) {
+        const reference: ContentText & { id: string } = { id: `research-source-${index + 1}`, text: [{ text: `[${index + 1}] ` },
+          { text: source.title, ...(source.url?.startsWith('https://') ? { link: source.url, color: '#1d4ed8' } : {}) },
+          { text: source.publishedAtOrVersion ? ` (${source.publishedAtOrVersion})` : '' }], margin: [0, 0, 0, 6] };
+        content.push(reference);
+        if (source.attribution) content.push({ text: source.attribution, fontSize: 9, margin: [0, 0, 0, 4] });
+        if (source.licenseUrl?.startsWith('https://')) content.push({ text: lang === 'vi' ? 'Điều khoản sử dụng' : 'License', link: source.licenseUrl, color: '#1d4ed8', fontSize: 9, margin: [0, 0, 0, 4] });
+      }
+    } else {
     // This is the same deterministic document displayed on Web and downloaded as Markdown.
     for (const rawLine of formatResearchReportMarkdown(task).split('\n')) {
       const line = rawLine.trim();
@@ -118,11 +146,14 @@ export class ResearchPdfRendererService {
         content.push({ text: inlineContent(line.replace(/^>\s?/u, '')), margin: [0, 0, 0, 6] });
       }
     }
+    }
     const docDefinition: TDocumentDefinitions = {
       pageSize: 'A4',
       pageMargins: [42, 48, 42, 48],
       info: { title: `NexEdu Research Report — ${task.goal.slice(0, 80)}`, author: 'NexEdu Research Advisor' },
-      defaultStyle: { font: 'NotoSans', fontSize: 10.5, lineHeight: 1.35, color: '#1e293b', italics: false },
+      defaultStyle: { font: 'NotoSans', fontSize: 10.5, lineHeight: 1.35, color: '#1e293b', italics: false,
+        // Composed Vietnamese glyph substitution corrupts this font's extracted Unicode map.
+        fontFeatures: { ccmp: false, liga: false } as unknown as NonNullable<TDocumentDefinitions['defaultStyle']>['fontFeatures'] },
       styles: { diagramCaption: { fontSize: 10, bold: true, margin: [0, 6, 0, 6] } },
       header: currentPage => currentPage === 1 ? null : {
         text: 'NexEdu Research Report', margin: [42, 18, 42, 0], fontSize: 8, color: '#64748b',

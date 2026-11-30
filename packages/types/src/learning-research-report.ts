@@ -5,6 +5,8 @@ import type {
   ResearchInputSnapshotV1,
   ResearchResultV1,
 } from './learning-research.js';
+import { projectResearchReportEvidenceIds, researchReportDocumentV1Schema,
+  type ResearchReportDocumentV1 } from './research-report-document.js';
 
 type ResearchSourceSummary = ResearchResultV1['sources'][number];
 
@@ -13,7 +15,7 @@ export type ResearchReportInput = {
   language: 'vi' | 'en';
   inputSnapshot?: ResearchInputSnapshotV1;
   capabilities?: ResearchCapabilityViewV1 | null;
-  result: ResearchResultV1;
+  result: ResearchResultV1 & { reportDocument?: ResearchReportDocumentV1 };
 };
 
 type ReportSection<Id extends string, Data extends object> = Data & { id: Id; title: string };
@@ -22,6 +24,7 @@ const APPROX_A4_SUBSTANTIVE_CHARS = 2_800;
 
 export type ResearchReportSections = {
   kind: 'REPORT' | 'QUICK_SUMMARY';
+  document?: ResearchReportDocumentV1;
   sections: [
     ReportSection<'objectiveScope', {
       objective: string;
@@ -172,14 +175,16 @@ function substantiveReportChars(result: ResearchResultV1): number {
 
 export function buildResearchReportSections(input: ResearchReportInput): ResearchReportSections {
   const { result } = input;
-  const usedEvidenceIds = referencedEvidenceIds(result);
+  const document = result.reportDocument ? researchReportDocumentV1Schema.parse(result.reportDocument) : undefined;
+  const usedEvidenceIds = document ? new Set(projectResearchReportEvidenceIds(document)) : referencedEvidenceIds(result);
   const sources = result.sources.filter((source) => usedEvidenceIds.has(source.evidenceId) && hasSafeReferenceUrl(source.url, source.publisherKey));
   const projectFrame = result.blueprint?.projectFrame;
   const titles = SECTION_TITLES[input.language];
 
   return {
     // shortcut: 2,800 distinct generated-content characters approximate an A4 page; revisit if measured PDF pagination becomes available.
-    kind: substantiveReportChars(result) >= APPROX_A4_SUBSTANTIVE_CHARS ? 'REPORT' : 'QUICK_SUMMARY',
+    kind: document?.disposition ?? result.reportMeta?.disposition ?? (substantiveReportChars(result) >= APPROX_A4_SUBSTANTIVE_CHARS ? 'REPORT' : 'QUICK_SUMMARY'),
+    ...(document ? { document } : {}),
     sections: [
       { id: 'objectiveScope', title: titles[0], objective: input.goal, inputSnapshot: input.inputSnapshot, projectFrame },
       {
@@ -218,7 +223,89 @@ function summaryWithReferences(summary: string, sourceNumbers: ReadonlyMap<strin
   return text;
 }
 
+type ResearchReadingCell = { text: string; assertionIds: string[]; citationNumbers: number[] };
+export type ResearchReadingBlock =
+  | (ResearchReadingCell & { kind: 'PARAGRAPH' })
+  | { kind: 'LIST'; items: ResearchReadingCell[] }
+  | { kind: 'TABLE'; headers: ResearchReadingCell[]; rows: ResearchReadingCell[][] };
+
+/** One reading projection for Web, Markdown and typed PDF blocks. */
+export function projectCanonicalResearchReport(input: ResearchReportInput): {
+  title: string; summary: string; summaryCitations: number[]; sections: Array<{ title: string; blocks: ResearchReadingBlock[] }>;
+  sources: ResearchSourceSummary[];
+} | undefined {
+  const report = buildResearchReportSections(input);
+  const document = report.document;
+  if (!document) return undefined;
+  const vi = document.language === 'vi';
+  const sources = report.sections[4].sources.map(source => ({ ...source,
+    ...(source.licenseUrl && !hasSafeReferenceUrl(source.licenseUrl) ? { licenseUrl: undefined } : {}),
+  }));
+  const numbers = new Map(sources.map((source, index) => [source.evidenceId, index + 1]));
+  const assertions = new Map(document.assertions.map(assertion => [assertion.assertionId, assertion]));
+  const evidenceFor = (ids: string[], seen = new Set<string>()): string[] => ids.flatMap(id => {
+    if (seen.has(id)) return [];
+    seen.add(id);
+    const assertion = assertions.get(id);
+    return assertion?.kind === 'VERIFIED_FACT' ? assertion.evidenceAnchors.map(anchor => anchor.evidenceId)
+      : assertion?.kind === 'INFORMED_RECOMMENDATION' ? evidenceFor(assertion.basisAssertionIds, seen) : [];
+  });
+  const readingText = (text: string, ids: string[]) => {
+    const citationNumbers = [...new Set(evidenceFor(ids))].flatMap(id => numbers.has(id) ? [numbers.get(id)!] : []);
+    const kinds = ids.map(id => assertions.get(id)?.kind);
+    const qualifier = kinds.includes('INFORMED_RECOMMENDATION') ? (vi ? 'Đề xuất' : 'Recommendation')
+      : kinds.includes('ASSUMPTION') ? (vi ? 'Giả định' : 'Assumption') : '';
+    return { text: `${text.replace(/\r?\n/gu, ' ')}${qualifier ? ` (${qualifier})` : ''}`, citationNumbers };
+  };
+  const sections = document.sections.map(section => ({ title: section.title, blocks: section.blocks.map(block => {
+    if (block.kind === 'PARAGRAPH') return { ...block, ...readingText(block.text, block.assertionIds) };
+    if (block.kind === 'LIST') return { ...block, items: block.items.map(item => ({ ...item, ...readingText(item.text, item.assertionIds) })) };
+    return { ...block, headers: block.headers.map(cell => ({ ...cell, ...readingText(cell.text, cell.assertionIds) })),
+      rows: block.rows.map(row => row.map(cell => ({ ...cell, ...readingText(cell.text, cell.assertionIds) }))) };
+  }) }));
+  const recommendations = document.assertions.filter(assertion => assertion.kind === 'INFORMED_RECOMMENDATION');
+  if (recommendations.length) sections.push({ title: vi ? 'Cơ sở và đánh đổi của đề xuất' : 'Recommendation rationale and tradeoffs',
+    blocks: recommendations.map(assertion => ({ kind: 'PARAGRAPH' as const, assertionIds: [assertion.assertionId],
+      ...readingText(`${assertion.text} ${assertion.rationale} ${assertion.tradeoffs.join(' ')}${assertion.basisType === 'MODEL_KNOWLEDGE'
+        ? vi ? ' Cơ sở là kiến thức mô hình, chưa được kiểm chứng bằng nguồn ngoài.' : ' Based on model knowledge, not externally verified.' : ''}`, [assertion.assertionId]) })) });
+  const assumptions = document.assertions.filter(assertion => assertion.kind === 'ASSUMPTION');
+  if (assumptions.length) sections.push({ title: vi ? 'Giả định' : 'Assumptions', blocks: [{ kind: 'LIST', items: assumptions.map(assertion => ({
+    ...readingText(`${assertion.text} (${assertion.basis === 'USER' ? vi ? 'Theo yêu cầu' : 'User supplied' : vi ? 'Suy luận để nghiên cứu' : 'Inferred for research'})`, [assertion.assertionId]),
+    assertionIds: [assertion.assertionId],
+  })) }] });
+  if (document.materialLimitations.length) sections.push({ title: vi ? 'Giới hạn cần cân nhắc' : 'Material limitations', blocks: [{ kind: 'LIST',
+    items: document.materialLimitations.map(item => ({ ...item, ...readingText(item.text, item.assertionIds) })) }] });
+  const summary = readingText(document.summary, document.summaryAssertionIds);
+  return { title: document.title.replace(/\r?\n/gu, ' '), summary: summary.text, summaryCitations: summary.citationNumbers, sections, sources };
+}
+
+function canonicalResearchMarkdown(input: ResearchReportInput): string | undefined {
+  const report = projectCanonicalResearchReport(input);
+  if (!report) return undefined;
+  const escapeText = (value: string) => value.replace(/\r?\n/gu, ' ').replace(/[\\`*_{}\[\]()#+.!|>~<>-]/gu, '\\$&');
+  const cell = (value: { text: string; citationNumbers: number[] }) => `${escapeText(value.text)}${value.citationNumbers.length ? ` ${value.citationNumbers.map(number => `[${number}]`).join(', ')}` : ''}`;
+  const lines = [`# ${escapeText(report.title)}`, '', cell({ text: report.summary, citationNumbers: report.summaryCitations })];
+  for (const section of report.sections) {
+    lines.push('', `## ${escapeText(section.title)}`, '');
+    for (const block of section.blocks) {
+      if (block.kind === 'PARAGRAPH') lines.push(cell(block), '');
+      else if (block.kind === 'LIST') lines.push(...block.items.map(item => `- ${cell(item)}`), '');
+      else lines.push(`| ${block.headers.map(cell).join(' | ')} |`,
+        `| ${block.headers.map(() => '---').join(' | ')} |`, ...block.rows.map(row => `| ${row.map(cell).join(' | ')} |`), '');
+    }
+  }
+  if (report.sources.length) lines.push('', `## ${input.language === 'vi' ? 'Nguồn tham khảo' : 'References'}`, '',
+    ...report.sources.flatMap((source, index) => [
+      `[${index + 1}] ${markdownSourceLink(source.title, source.url, input.language, source.publisherKey)}${source.publishedAtOrVersion ? ` (${source.publishedAtOrVersion})` : ''}`,
+      ...(source.attribution ? [source.attribution] : []),
+      ...(hasSafeReferenceUrl(source.licenseUrl) ? [`[${input.language === 'vi' ? 'Điều khoản sử dụng' : 'License'}](${markdownReferenceUrl(source.licenseUrl!)})`] : []),
+    ]));
+  return lines.join('\n').trim();
+}
+
 export function buildResearchQuickSummary(input: ResearchReportInput): string {
+  const canonical = canonicalResearchMarkdown(input);
+  if (canonical) return canonical;
   const report = buildResearchReportSections(input);
   const [scope, analysis, recommendations, , references] = report.sections;
   const sourceNumbers = new Map(references.sources.map((source, index) => [source.evidenceId, index + 1]));
@@ -311,6 +398,8 @@ export function buildResearchQuickSummary(input: ResearchReportInput): string {
 }
 
 export function formatResearchReportMarkdown(input: ResearchReportInput): string {
+  const canonical = canonicalResearchMarkdown(input);
+  if (canonical) return canonical;
   const report = buildResearchReportSections(input);
   if (report.kind === 'QUICK_SUMMARY') return buildResearchQuickSummary(input);
   const [scope, analysis, recommendations, conclusion, references] = report.sections;

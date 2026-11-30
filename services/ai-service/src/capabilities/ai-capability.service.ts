@@ -4,7 +4,9 @@ import { z } from 'zod';
 import {
   AI_REQUEST_MAX_BYTES, aiCapabilityRequestSchema, aiCapabilitySchema, aiRequestReasonSchema, aiRequestViewSchema,
   companionGenerationInputSchema, companionReadDecisionInputV1Schema,
-  backupConsentProfileSchema, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, researchBackupClaimSchema, researchEvidenceV1Schema, researchExecutionJournalV1Schema, researchExecutionJournalV2Schema, researchResultV1Schema,
+  backupConsentProfileSchema, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, RESEARCH_QUALITY_BOUNDS_V3,
+  researchBackupClaimSchema, researchEvidenceV1Schema, researchExecutionJournalV1Schema, researchExecutionJournalV2Schema,
+  researchGoalContextPacketV1Schema, researchReportDocumentV1Schema, researchResultV1Schema,
   type AiCapability, type AiCapabilityRequest, type AiRequestReason, type AiRequestView,
   type BackupConsentProfile,
 } from '@lms/types';
@@ -42,6 +44,9 @@ import {
 } from '../qualification/research-study-capture.js';
 import { isResearchEvidenceProviderExportable, isExtendedPublishersEnabled, matchApprovedPublisherUrl,
   PUBLISHER_INDEX_POLICY_VERSION } from '../learning-research/publisher-manifest.js';
+import { assessResearchGoalCoverage, selectResearchContextForGoals } from '../learning-research/research-quality.js';
+import { getResearchFinalizationSuffixReserve, resolveResearchExecutionBounds, ResearchExecutionBoundsError,
+  type ResearchQualityExecutionBounds } from '../learning-research/research-execution-bounds.js';
 import { resolveAiProcessRole } from '../process-role.js';
 import { AiGovernanceService, governanceFeatureFor, type GovernanceFeature } from './ai-governance.service.js';
 import { AgentAccountClient } from '../integrations/auth/agent-account.client.js';
@@ -2286,7 +2291,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         async () => {
           this.qualificationBudget?.assertReserved(request, 'COUNT_TOKENS');
           await this.markDispatched(row, countAttempt, authority.generation, researchFence,
-            request, prepared.maxOutputTokens);
+            request, prepared.maxOutputTokens, undefined, prepared.inputEstimateTokens, profile);
           countDispatchStarted = true;
           countStartedAt = this.now();
         });
@@ -2391,7 +2396,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         async () => {
           this.qualificationBudget?.assertReserved(request, 'GENERATE');
           await this.markDispatched(row, generateAttempt, authority.generation, researchFence,
-            request, prepared.maxOutputTokens);
+            request, prepared.maxOutputTokens, undefined, reservedInputTokens, profile);
           generationDispatchStarted = true;
           generationStartedAt = this.now();
         });
@@ -2548,7 +2553,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           await this.waitForGroqReadCapacity(profile, accountPool, reservedInputTokens + prepared.maxOutputTokens, providerDeadlineAt, signal);
         }
         await this.markDispatched(row, attempt, authority.generation, researchFence,
-          request, prepared.maxOutputTokens, { profile, pool: accountPool, reservedTokens: reservedInputTokens + prepared.maxOutputTokens });
+          request, prepared.maxOutputTokens, { profile, pool: accountPool, reservedTokens: reservedInputTokens + prepared.maxOutputTokens },
+          prepared.inputEstimateTokens, profile);
         started = true;
       });
       responseReceived = true;
@@ -3035,7 +3041,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number; inferenceWorkflowEpoch?: number },
     capabilityRequest?: AiCapabilityRequest,
     preparedMaxOutputTokens?: number,
-    groq?: { profile: ProviderProfile; pool: string; reservedTokens: number }): Promise<void> {
+    groq?: { profile: ProviderProfile; pool: string; reservedTokens: number },
+    preparedInputTokens?: number,
+    providerProfile?: ProviderProfile): Promise<void> {
     const changed = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
       if (typeof tx.$executeRaw === 'function') await tx.$executeRaw`SELECT pg_advisory_xact_lock(708281119)`;
@@ -3173,11 +3181,11 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
               || capabilityRequest.resource.id !== fencedTaskId) return false;
             const usesLangGraphOnlySchema = ['research.plan.v2', 'research.next-action.v1']
               .includes(capabilityRequest.inputSchema);
-            const usesV2Schema = ['research.plan.v2', 'research.next-action.v1', 'research.analyze.v2', 'research.synthesize.v1', 'research.synthesize.v2']
+            const usesV2Schema = ['research.plan.v2', 'research.next-action.v1', 'research.analyze.v2', 'research.synthesize.v1', 'research.synthesize.v2', 'research.review.v1']
               .includes(capabilityRequest.inputSchema);
             if (journal?.version === 2 && journal?.engine === 'LANGGRAPH_V2' && usesV2Schema) {
               await this.assertResearchV2DispatchBudget(tx, task, request, attempt, researchFence, capabilityRequest,
-                preparedMaxOutputTokens, vibiAuthorization);
+                preparedMaxOutputTokens, vibiAuthorization, preparedInputTokens, providerProfile);
             } else if (vibiResearch) {
               return false;
             } else if (journal?.engine === 'LANGGRAPH_V1' || researchFence.inferenceWorkflowEpoch !== undefined || usesLangGraphOnlySchema) {
@@ -4108,6 +4116,100 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private isResearchQualityDispatchPayloadBound(
+    request: AiCapabilityRequest,
+    journal: z.infer<typeof researchExecutionJournalV2Schema>,
+    allowedPublisherKeys?: readonly string[],
+  ): boolean {
+    try {
+      const input = isRecord(request.input) ? request.input : undefined;
+      const brief = journal.quality?.brief;
+      if (!input || !brief || input.qualityVersion !== 1 || !Array.isArray(input.artifacts) || input.artifacts.length !== 0
+        || input.contentVersion !== journal.quality?.contentVersion
+        || serviceBodyHash(input.brief) !== serviceBodyHash(brief)) return false;
+      const parsedContext = researchGoalContextPacketV1Schema.safeParse(input.goalContext);
+      if (!parsedContext.success || serviceBodyHash(parsedContext.data.brief) !== serviceBodyHash(brief)) return false;
+      const latestDraft = [...(journal.quality?.drafts ?? [])].reverse().sort((left, right) => right.score - left.score)[0];
+      if (input.draft !== undefined && (input.contentVersion === 1 || !latestDraft || serviceBodyHash(input.draft) !== latestDraft.hash)) return false;
+      if (input.draftText !== undefined && (input.contentVersion !== 1 || !latestDraft?.reportText
+        || serviceBodyHash(input.draftText) !== latestDraft.hash)) return false;
+      if (input.review !== undefined && (!journal.quality?.review
+        || serviceBodyHash(input.review) !== serviceBodyHash(journal.quality.review.result))) return false;
+
+      const parsedDraft = input.draft === undefined ? undefined : researchReportDocumentV1Schema.safeParse(input.draft);
+      if (parsedDraft && !parsedDraft.success) return false;
+      const artifacts = Object.values(journal.artifacts);
+      const expectedContext = selectResearchContextForGoals({
+        brief,
+        coverage: assessResearchGoalCoverage(brief, artifacts, journal.evidenceRefs, parsedDraft?.data),
+        artifacts,
+        evidence: journal.evidenceRefs,
+        maxInputTokens: 32_000,
+      });
+      if (serviceBodyHash(parsedContext.data) !== serviceBodyHash(expectedContext)) return false;
+
+      const refs = journal.evidenceRefs;
+      const evidenceById = new Map(refs.map((evidence) => [evidence.evidenceId, evidence]));
+      if (evidenceById.size !== refs.length) return false;
+      const anchorEntries = parsedContext.data.goalPackets.flatMap((goal) => goal.anchors.map((anchor) => ({ goal, anchor })));
+      const anchorsByEvidenceId = new Map<string, typeof anchorEntries>();
+      for (const entry of anchorEntries) {
+        const source = evidenceById.get(entry.anchor.evidenceId);
+        if (!source || !source.excerpt || !source.excerpt.includes(entry.anchor.excerpt)
+          || !isResearchEvidenceProviderExportable(source, this.now())
+          || allowedPublisherKeys && !allowedPublisherKeys.includes(source.publisherKey)
+          || entry.anchor.sourceKind !== source.sourceKind || entry.anchor.publisherKey !== source.publisherKey
+          || entry.anchor.title !== source.title || entry.anchor.locator !== source.locator
+          || entry.anchor.publishedAtOrVersion !== source.publishedAtOrVersion) return false;
+        const entries = anchorsByEvidenceId.get(source.evidenceId) ?? [];
+        entries.push(entry);
+        anchorsByEvidenceId.set(source.evidenceId, entries);
+      }
+
+      if (parsedContext.data.goalPackets.length !== brief.goals.length) return false;
+      const goalsById = new Map(brief.goals.map((goal) => [goal.goalId, goal]));
+      const claimsById = new Map<string, string[]>();
+      const seedsByHash = new Set<string>();
+      for (const artifact of Object.values(journal.artifacts)) {
+        for (const claim of artifact.claims) {
+          const hashes = claimsById.get(claim.claimId) ?? [];
+          hashes.push(serviceBodyHash(claim));
+          claimsById.set(claim.claimId, hashes);
+        }
+        for (const seed of artifact.recommendationSeeds ?? []) seedsByHash.add(serviceBodyHash(seed));
+      }
+      for (const goalPacket of parsedContext.data.goalPackets) {
+        const goal = goalsById.get(goalPacket.goalId);
+        if (!goal || goal.question !== goalPacket.question || goal.priority !== goalPacket.priority
+          || goalPacket.criteria.length !== goal.answerCriteria.length
+          || goalPacket.criteria.some((criterion, index) => criterion.criterionId !== `${goal.goalId}:criterion-${index + 1}`
+            || criterion.criterion !== goal.answerCriteria[index])) return false;
+        if (goalPacket.analyzedAssertions.some((claim) => claim.questionId !== goalPacket.goalId
+          || !claimsById.get(claim.claimId)?.includes(serviceBodyHash(claim)))
+          || goalPacket.recommendationSeeds.some((seed) => seed.goalId !== goalPacket.goalId
+            || !seedsByHash.has(serviceBodyHash(seed)))) return false;
+      }
+
+      const selected = researchEvidenceV1Schema.array().safeParse(input.selectedExcerpts);
+      if (!selected.success || new Set(selected.data.map((item) => item.evidenceId)).size !== selected.data.length
+        || selected.data.length !== anchorsByEvidenceId.size) return false;
+      for (const item of selected.data) {
+        const source = evidenceById.get(item.evidenceId);
+        const anchors = anchorsByEvidenceId.get(item.evidenceId);
+        if (!source || !anchors || !source.excerpt || !item.excerpt || !source.excerpt.includes(item.excerpt)
+          || !isResearchEvidenceProviderExportable(source, this.now())
+          || allowedPublisherKeys && !allowedPublisherKeys.includes(source.publisherKey)
+          || !anchors.some(({ anchor }) => anchor.excerpt === item.excerpt)) return false;
+        const { excerpt: _selectedExcerpt, ...selectedMetadata } = item;
+        const { excerpt: _sourceExcerpt, ...sourceMetadata } = source;
+        if (serviceBodyHash(selectedMetadata) !== serviceBodyHash(sourceMetadata)) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async assertResearchV2DispatchBudget(
     tx: Prisma.TransactionClient,
     task: { ownerId: string; sourcePolicyVersion: string; workflowEpoch: number; deadlineAt: Date; usageJournal: unknown },
@@ -4118,8 +4220,19 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     request: AiCapabilityRequest,
     preparedMaxOutputTokens?: number,
     vibiAuthorization?: VibiResearchTaskAuthorization,
+    preparedInputTokens?: number,
+    providerProfile?: ProviderProfile,
   ): Promise<void> {
     const parsedJournal = researchExecutionJournalV2Schema.safeParse(task.usageJournal);
+    let bounds: ReturnType<typeof resolveResearchExecutionBounds> | undefined;
+    if (parsedJournal.success) {
+      try { bounds = resolveResearchExecutionBounds(parsedJournal.data); } catch (error) {
+        if (!(error instanceof ResearchExecutionBoundsError)) throw error;
+      }
+    }
+    const isQuality = parsedJournal.success && parsedJournal.data.qualityVersion === 1;
+    const currentHardCaps = isQuality ? RESEARCH_QUALITY_BOUNDS_V3 : RESEARCH_GRAPH_V2_BOUNDS;
+    const qualityBounds = isQuality ? bounds as ResearchQualityExecutionBounds : undefined;
     const linkedRequestId = (row: { requestId: string; routingSnapshot?: unknown }) => {
       const snapshot = isRecord(row.routingSnapshot) ? row.routingSnapshot : undefined;
       return typeof snapshot?.fallbackRootRequestId === 'string' ? snapshot.fallbackRootRequestId : row.requestId;
@@ -4129,13 +4242,40 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       ? Object.values(parsedJournal.data.steps).find((step) => step.currentIntent?.requestId === rootRequestId)
       : undefined;
     const currentIntent = matchingStep?.currentIntent;
+    const requestQualityVersion = isRecord(request.input) ? request.input.qualityVersion : undefined;
+    const requestPhase = request.inputSchema === 'research.plan.v2' ? 'PLAN'
+      : request.inputSchema === 'research.next-action.v1' ? 'DECIDE'
+        : request.inputSchema === 'research.analyze.v2' ? 'ANALYZE' : 'SYNTH';
+    const isReviewRequest = request.inputSchema === 'research.review.v1';
+    const reviewStepId = currentIntent?.stepId;
+    const refinementsUsed = parsedJournal.success ? parsedJournal.data.quality?.refinementsUsed ?? 0 : 0;
+    const isApprovedReviewStep = reviewStepId === 'report-review' && refinementsUsed === 0
+      || reviewStepId === 'report-review-1' && refinementsUsed >= 1
+      || reviewStepId === 'report-review-2' && refinementsUsed >= 2;
+    const qualityDrafts = parsedJournal.success ? parsedJournal.data.quality?.drafts ?? [] : [];
+    const latestQualityDraft = qualityDrafts.reduce((best, draft) => !best || draft.score >= best.score ? draft : best,
+      undefined as typeof qualityDrafts[number] | undefined);
+    const requestDraft = isRecord(request.input) ? request.input.draftText ?? request.input.draft : undefined;
+    let reviewDraftMatches = false;
+    if (isReviewRequest && latestQualityDraft && requestDraft !== undefined) {
+      try { reviewDraftMatches = serviceBodyHash(requestDraft) === latestQualityDraft.hash; } catch { /* reject malformed bindings below */ }
+    }
+    const persistedReview = parsedJournal.success ? parsedJournal.data.quality?.review : undefined;
     if (!parsedJournal.success || parsedJournal.data.engine !== 'LANGGRAPH_V2'
       || parsedJournal.data.taskWorkflowEpoch !== fence.workflowEpoch || task.workflowEpoch !== fence.workflowEpoch
       || requestRow.callerService !== 'ai-service' || requestRow.requestId !== request.requestId
       || requestRow.capability !== 'research-text' || request.resource?.id !== fence.taskId
       || request.provenance.taskId !== fence.taskId || request.provenance.actorId !== task.ownerId
       || requestRow.inputHash !== requestPayloadHash(request)
+      || !bounds
       || !matchingStep || !currentIntent
+      || currentIntent.phase !== requestPhase
+      || (isReviewRequest && (!isApprovedReviewStep || !reviewDraftMatches))
+      || parsedJournal.data.qualityVersion !== currentIntent.qualityVersion
+      || currentIntent.qualityVersion !== requestQualityVersion
+      || (requestQualityVersion !== 1 && isRecord(request.input) && request.input.brief !== undefined)
+      || (isQuality && requestPhase === 'SYNTH'
+        && !this.isResearchQualityDispatchPayloadBound(request, parsedJournal.data, vibiAuthorization?.allowedPublisherKeys))
       || ['SETTLED', 'BLOCKED_UNKNOWN'].includes(matchingStep.status)
       || currentIntent.inputHash !== request.inputHash
       || requestRow.ownerResourceRef !== safeResourceRef(request.resource, createHash('sha256').update(task.ownerId).digest('hex'))
@@ -4143,12 +4283,79 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       || requestRow.deadlineAt.getTime() !== Date.parse(request.deadlineAt)
       || requestRow.deadlineAt.getTime() > task.deadlineAt.getTime()
       || currentIntent.effectiveDeadlineAt !== requestRow.deadlineAt.toISOString()
+      || currentIntent.stepId !== matchingStep.stepId
       || currentIntent.resourceRevision !== request.resource?.revision
       || currentIntent.sourcePolicyVersion !== task.sourcePolicyVersion
       || !['gemini', 'groq', 'deepseek', ...((vibiAuthorization || (!process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON && !geminiRoutingEnabled())) ? ['vibi'] : [])].includes(requestRow.provider ?? '')
       || (currentIntent.providerPin && currentIntent.providerPin !== requestRow.provider)
-      || !preparedMaxOutputTokens || preparedMaxOutputTokens > RESEARCH_GRAPH_V2_BOUNDS.synthOutputTokens
+      || !Number.isSafeInteger(preparedMaxOutputTokens) || preparedMaxOutputTokens! <= 0
+      || (preparedInputTokens !== undefined && (!Number.isSafeInteger(preparedInputTokens) || preparedInputTokens < 0))
+      || (currentAttempt.phase === 'GENERATE' && preparedInputTokens === undefined)
+      || !providerProfile || providerProfile.provider !== requestRow.provider
       || (currentAttempt.phase !== 'COUNT_TOKENS' && currentAttempt.phase !== 'GENERATE')) {
+      throw new AiCapabilityError('UNAVAILABLE');
+    }
+
+    const snapshotBounds = bounds;
+    const taskCaps = {
+      maxPhysicalCalls: Math.min(snapshotBounds.maxPhysicalCalls, currentHardCaps.maxPhysicalCalls, vibiAuthorization?.maxPhysicalCallsPerTask ?? Infinity),
+      maxCountCalls: Math.min(snapshotBounds.maxCountCalls, currentHardCaps.maxCountCalls),
+      maxGenerateCalls: Math.min(snapshotBounds.maxGenerateCalls, currentHardCaps.maxGenerateCalls),
+      maxLogicalSteps: Math.min(snapshotBounds.maxLogicalSteps, currentHardCaps.maxLogicalSteps),
+      maxInputTokens: Math.min(snapshotBounds.maxInputTokens, currentHardCaps.maxInputTokens, vibiAuthorization?.maxInputTokensPerTask ?? Infinity),
+      maxOutputTokens: Math.min(snapshotBounds.maxOutputTokens, currentHardCaps.maxOutputTokens, vibiAuthorization?.maxOutputTokensPerTask ?? Infinity),
+    };
+    const phaseOutputLimit = isReviewRequest ? qualityBounds!.reviewOutputTokens
+      : requestPhase === 'PLAN' ? snapshotBounds.planOutputTokens
+        : requestPhase === 'DECIDE' ? snapshotBounds.decideOutputTokens
+        : requestPhase === 'ANALYZE' && !isQuality && requestRow.provider === 'groq'
+          ? snapshotBounds.groqAnalyzeOutputTokens
+          : requestPhase === 'ANALYZE' ? snapshotBounds.analyzeOutputTokens
+            : requestPhase === 'SYNTH' && !isQuality && requestRow.provider === 'groq'
+              ? snapshotBounds.groqSynthOutputTokens : snapshotBounds.synthOutputTokens;
+    const profileInputLimit = providerProfile.maxInputTokens;
+    const profileOutputLimit = providerProfile.maxOutputTokens;
+    const packedInputLimit = isQuality
+      ? Math.min(qualityBounds!.maxPackedInputTokens, profileInputLimit)
+      : profileInputLimit;
+    const maxOutputTokens = preparedMaxOutputTokens!;
+    if ((preparedInputTokens ?? 0) > packedInputLimit || (preparedInputTokens ?? 0) > taskCaps.maxInputTokens
+      || maxOutputTokens > Math.min(phaseOutputLimit, profileOutputLimit)) {
+      throw new AiCapabilityError('UNAVAILABLE');
+    }
+
+    const stepEntries = Object.entries(parsedJournal.data.steps);
+    const stableStepIds = stepEntries.map(([, step]) => step.stepId);
+    if (stepEntries.some(([key, step]) => key !== step.stepId)
+      || new Set(stableStepIds).size !== stableStepIds.length || stableStepIds.length > taskCaps.maxLogicalSteps) {
+      throw new AiCapabilityError('UNAVAILABLE');
+    }
+    const postRefinementReviewsUsed = stepEntries.filter(([key, step]) =>
+      /^report-review-[12]$/u.test(key) && step.stepId === key && step.status !== 'PENDING').length;
+    if (isQuality && postRefinementReviewsUsed > (parsedJournal.data.quality?.refinementsUsed ?? 0)) {
+      throw new AiCapabilityError('UNAVAILABLE');
+    }
+    const startedAt = Date.parse(parsedJournal.data.asOf);
+    const totalTaskTime = task.deadlineAt.getTime() - startedAt;
+    const phaseTimeout = isReviewRequest ? qualityBounds!.reviewTimeoutMs
+      : requestPhase === 'PLAN' ? snapshotBounds.planTimeoutMs
+        : requestPhase === 'DECIDE' ? snapshotBounds.decideTimeoutMs
+          : requestPhase === 'ANALYZE' ? snapshotBounds.analyzeTimeoutMs : snapshotBounds.synthTimeoutMs;
+    if (!Number.isFinite(startedAt) || totalTaskTime < 0
+      || totalTaskTime > Math.min(snapshotBounds.hardDeadlineMs, currentHardCaps.hardDeadlineMs)) {
+      throw new AiCapabilityError('UNAVAILABLE');
+    }
+    const stableProviderPin = currentIntent.providerPin ?? parsedJournal.data.providerPin;
+    const suffix = isQuality ? getResearchFinalizationSuffixReserve({
+      synthesisCompleted: requestPhase === 'SYNTH',
+      reviewCompleted: isReviewRequest || Boolean(persistedReview),
+      refinementsUsed: parsedJournal.data.quality?.refinementsUsed ?? 0,
+      postRefinementReviewsUsed,
+      repairsUsed: parsedJournal.data.quality?.repairsUsed ?? 0,
+      requiresCount: stableProviderPin === undefined || stableProviderPin === 'gemini',
+    }, qualityBounds!) : { physicalCalls: 0, generateCalls: 0, countCalls: 0, logicalSteps: 0, inputTokens: 0, outputTokens: 0,
+      callTimeMs: 0, checkpointMarginMs: 0 };
+    if (task.deadlineAt.getTime() - this.now() < phaseTimeout + suffix.callTimeMs + suffix.checkpointMarginMs) {
       throw new AiCapabilityError('UNAVAILABLE');
     }
 
@@ -4174,7 +4381,6 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     let generateCalls = 0;
     let inputTokens = 0;
     let outputTokens = 0;
-    const byRequest = new Map<string, Array<(typeof attemptRows)[number]>>();
 
     for (const ledgerAttempt of attemptRows) {
       if (!activeStates.has(ledgerAttempt.dispatchState)) continue;
@@ -4182,31 +4388,42 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       physicalCalls += 1;
       if (ledgerAttempt.phase === 'COUNT_TOKENS') countCalls += 1;
       else generateCalls += 1;
-      const list = byRequest.get(ledgerAttempt.requestRowId) ?? [];
-      list.push(ledgerAttempt);
-      byRequest.set(ledgerAttempt.requestRowId, list);
       if (ledgerAttempt.phase === 'GENERATE') {
+        const reservedInput = ledgerAttempt.reservedInputTokens;
+        const observedInput = ledgerAttempt.observedInputTokens;
+        const reservedOutput = ledgerAttempt.reservedOutputTokens;
+        const observedOutput = ledgerAttempt.observedOutputTokens;
+        if (typeof reservedInput !== 'number' || !Number.isSafeInteger(reservedInput) || reservedInput < 0
+          || typeof reservedOutput !== 'number' || !Number.isSafeInteger(reservedOutput) || reservedOutput < 0
+          || observedInput !== null && observedInput !== undefined && (!Number.isSafeInteger(observedInput) || observedInput < 0)
+          || observedOutput !== null && observedOutput !== undefined && (!Number.isSafeInteger(observedOutput) || observedOutput < 0)
+          || ledgerAttempt.dispatchState === 'SETTLED' && (observedInput === null || observedInput === undefined
+            || observedOutput === null || observedOutput === undefined)) throw new AiCapabilityError('UNAVAILABLE');
+        if (Math.max(reservedInput, observedInput ?? 0) > packedInputLimit) throw new AiCapabilityError('UNAVAILABLE');
         inputTokens += ledgerAttempt.dispatchState === 'SETTLED'
-          ? (ledgerAttempt.observedInputTokens ?? 0)
-          : Math.max(ledgerAttempt.reservedInputTokens ?? 0, ledgerAttempt.observedInputTokens ?? 0);
+          ? observedInput ?? 0
+          : Math.max(reservedInput, observedInput ?? 0);
         outputTokens += ledgerAttempt.dispatchState === 'SETTLED'
-          ? (ledgerAttempt.observedOutputTokens ?? 0)
-          : Math.max(ledgerAttempt.reservedOutputTokens ?? 0, ledgerAttempt.observedOutputTokens ?? 0);
+          ? observedOutput ?? 0
+          : Math.max(reservedOutput, observedOutput ?? 0);
       }
     }
 
-    const currentAttempts = byRequest.get(requestRow.id) ?? [];
+    const currentAttempts = attemptRows.filter((candidate) => candidate.requestRowId === requestRow.id
+      && activeStates.has(candidate.dispatchState));
     if (currentAttempt.phase === 'COUNT_TOKENS' && !currentAttempts.some((a) => a.phase === 'GENERATE')) {
       physicalCalls += 1;
       generateCalls += 1;
-      outputTokens += preparedMaxOutputTokens;
+      inputTokens += preparedInputTokens ?? 0;
+      outputTokens += maxOutputTokens;
     }
 
-    if (physicalCalls > Math.min(RESEARCH_GRAPH_V2_BOUNDS.maxPhysicalCalls, vibiAuthorization?.maxPhysicalCallsPerTask ?? Infinity)
-      || countCalls > RESEARCH_GRAPH_V2_BOUNDS.maxCountCalls
-      || generateCalls > RESEARCH_GRAPH_V2_BOUNDS.maxGenerateCalls
-      || inputTokens > Math.min(RESEARCH_GRAPH_V2_BOUNDS.maxInputTokens, vibiAuthorization?.maxInputTokensPerTask ?? Infinity)
-      || outputTokens > Math.min(RESEARCH_GRAPH_V2_BOUNDS.maxOutputTokens, vibiAuthorization?.maxOutputTokensPerTask ?? Infinity)) {
+    if (physicalCalls + suffix.physicalCalls > taskCaps.maxPhysicalCalls
+      || countCalls + suffix.countCalls > taskCaps.maxCountCalls
+      || generateCalls + suffix.generateCalls > taskCaps.maxGenerateCalls
+      || stableStepIds.length + suffix.logicalSteps > taskCaps.maxLogicalSteps
+      || inputTokens + suffix.inputTokens > taskCaps.maxInputTokens
+      || outputTokens + suffix.outputTokens > taskCaps.maxOutputTokens) {
       throw new AiCapabilityError('UNAVAILABLE');
     }
   }

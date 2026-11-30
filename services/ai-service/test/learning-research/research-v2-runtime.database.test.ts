@@ -1,15 +1,19 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { getEncoding } from 'js-tiktoken';
 import { initCache, getCacheClient } from '@lms/cache';
 import {
-  RESEARCH_GRAPH_V2_BOUNDS,
+  RESEARCH_QUALITY_BOUNDS_V3,
+  AI_REQUEST_MAX_BYTES,
   type AiBackgroundJobV3,
+  type AiCapabilityRequest,
   type ResearchEvidenceV1,
   type ResearchPlanV2,
   type ResearchResultV1,
 } from '@lms/types';
 import { PrismaService } from '../../src/infrastructure/prisma/prisma.service.js';
-import { AI_POLICY } from '../../src/agent-core/policies/ai-policy.js';
+import { loadDeepSeekServingProfile, type ProviderProfile } from '../../src/agent-core/policies/ai-policy.js';
+import { GroqProviderAdapter } from '../../src/infrastructure/llm/groq-provider.js';
 import { ResearchRunnerService } from '../../src/learning-research/research-runner.service.js';
 import { ResearchTaskService, toResearchView } from '../../src/learning-research/research-task.service.js';
 import { parkResearchRunForCapacity } from '../../src/learning-research/research-recovery.js';
@@ -22,6 +26,11 @@ const enabled =
   Boolean(process.env.CACHE_REDIS_URL);
 
 const TRACKED_TABLES = ['research_tasks', 'ai_agent_job_outbox'] as const;
+const researchTextTokenizer = getEncoding('o200k_base');
+const deepSeekTextProfile = loadDeepSeekServingProfile({ capability: 'research-text', configured: true,
+  maxPromptBytes: 256_000, maxSchemaBytes: 64_000, maxInputTokens: 96_000, maxOutputTokens: 12_000 } as ProviderProfile, true,
+{ NODE_ENV: 'development', DEEPSEEK_API_KEY: 'synthetic-key', DEEPSEEK_BASE_URL: 'https://gateway.example.net/v1',
+  DEEPSEEK_MODEL: 'deepseek-v4-flash' })!;
 
 async function tableHashes(prisma: PrismaService) {
   const rows = await Promise.all(
@@ -61,12 +70,16 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
     await prisma.$disconnect();
   });
 
-  it('persists WAIT_CAPACITY in PostgreSQL via G3 RETRY_WAIT without incrementing executionAttempts, resumes with Redis permit, completes & renders PDF, and enforces cancel-wins', async () => {
+  it.each([false, true])('persists WAIT_CAPACITY and readback with quality=%s, Redis permits and cancel-wins', async quality => {
     const ownerId = `wp5-runtime-${randomUUID()}`;
     const prevV2 = process.env.NEXEDU_RESEARCH_V2_ENABLED;
     const prevGraph = process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
+    const prevQuality = process.env.NEXEDU_RESEARCH_QUALITY_ENABLED;
+    const prevNodeEnv = process.env.NODE_ENV;
     process.env.NEXEDU_RESEARCH_V2_ENABLED = 'true';
     process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
+    process.env.NEXEDU_RESEARCH_QUALITY_ENABLED = String(quality);
+    process.env.NODE_ENV = 'development';
 
     const evidence: ResearchEvidenceV1[] = [
       {
@@ -111,7 +124,21 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
       initialActions: [],
       clarificationNeeded: false,
     };
-
+    if (quality) {
+      plan.outputProfile = { includeArchitectureBlueprint: false, includeComparisonMatrix: false, includeSkillLinks: false };
+      plan.brief = { version: 1, objective: 'Verify PostgreSQL transaction and failover behavior', audience: 'An engineer', language: 'en', scope: 'PostgreSQL 16.4', exclusions: [], assumptions: [],
+        deliverables: [{ deliverableId: 'report', title: 'Verified report' }],
+        goals: plan.subQuestions.map(question => ({ goalId: question.questionId, question: question.question, priority: 'CORE', answerCriteria: ['Explain the documented behavior'], evidenceNeeds: ['Official manual'], deliverableIds: ['report'] })),
+        queryPlan: [{ queryId: 'query-1', goalIds: ['q1', 'q2'], query: plan.queries[0]!, publisherFamilies: ['postgresql-docs'], purpose: 'capability' }] };
+    }
+    const longReportBody = 'The log is safe, and data can be read. '.repeat(543);
+    const longReportText = `# Verified PostgreSQL behavior\n\n## [q1] ACID durability\n${longReportBody}[ev-rt-1]\n\n## [q2] Replication failover\n${longReportBody}[ev-rt-2]`;
+    const longReportTokenCount = researchTextTokenizer.encode(longReportText).length;
+    if (quality) {
+      expect(longReportText.length).toBeLessThanOrEqual(48_000);
+      expect(longReportTokenCount).toBe(11_985);
+      expect(longReportTokenCount).toBeLessThanOrEqual(RESEARCH_QUALITY_BOUNDS_V3.synthOutputTokens);
+    }
     const finalResult: ResearchResultV1 = {
       version: 1,
       status: 'COMPLETE',
@@ -143,10 +170,10 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
           evidenceIds: ['ev-rt-1'],
         },
         {
-          optionName: 'MySQL 8',
-          criteria: [{ criterion: 'Replication Comparison', assessment: 'Not evaluated in retrieved docs', rating: 'UNKNOWN' }],
-          bestFor: 'Simple read scaling',
-          limitations: 'Different MVCC semantics',
+          optionName: 'PostgreSQL 16.4 failover replication',
+          criteria: [{ criterion: 'Failover replication', assessment: 'Verified PostgreSQL 16.4 logical replication slots and failover state', rating: 'STRONG' }],
+          bestFor: 'PostgreSQL logical replication failover',
+          limitations: 'Validate the failover drill before deployment',
           evidenceIds: ['ev-rt-2'],
         },
       ],
@@ -167,6 +194,8 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
     };
 
     let triggerWait = true;
+    const reviewDraftTexts: string[] = [];
+    const groqAdapter = new GroqProviderAdapter();
     const capabilityStub: any = {
       evaluateCapabilityRoutes: vi.fn(async () => ({
         authorityActive: true,
@@ -176,7 +205,16 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
           termsVersion: 'research-runtime-fixture-terms-v1' } }],
       })),
       submitResearchV2Step: vi.fn(async (_caller: string, req: Record<string, any>) => {
-        if (triggerWait && req.inputSchema === 'research.synthesize.v2') {
+        let synthExtraction: ReturnType<GroqProviderAdapter['extract']> | undefined;
+        if (quality && req.inputSchema === 'research.review.v1') {
+          reviewDraftTexts.push(req.input?.draftText);
+          const prepared = groqAdapter.prepare(req as AiCapabilityRequest, deepSeekTextProfile);
+          const reviewPayload = JSON.parse(prepared.canonicalStep!.userPayloadText) as { draftText?: string };
+          expect(reviewPayload.draftText).toBe(longReportText);
+          expect(Buffer.byteLength(prepared.countTokensBody, 'utf8')).toBeLessThanOrEqual(deepSeekTextProfile.maxPromptBytes);
+          expect(Buffer.byteLength(prepared.generationBody, 'utf8')).toBeLessThanOrEqual(AI_REQUEST_MAX_BYTES);
+        }
+        if (triggerWait && req.inputSchema === (quality ? 'research.review.v1' : 'research.synthesize.v2')) {
           triggerWait = false;
           return {
             kind: 'WAIT_CAPACITY' as const,
@@ -184,6 +222,18 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
             dimension: 'PROVIDER_RPM',
             intentConsumed: false,
           };
+        }
+        if (quality && req.inputSchema === 'research.synthesize.v2') {
+          const request = req as AiCapabilityRequest;
+          const prepared = groqAdapter.prepare(request, deepSeekTextProfile);
+          expect(prepared.maxOutputTokens).toBe(RESEARCH_QUALITY_BOUNDS_V3.synthOutputTokens);
+          synthExtraction = groqAdapter.extract(request, deepSeekTextProfile, prepared, {
+            id: req.requestId,
+            model: deepSeekTextProfile.model,
+            choices: [{ finish_reason: 'stop', message: { content: longReportText } }],
+            usage: { prompt_tokens: 700, completion_tokens: longReportTokenCount, prompt_tokens_details: { cached_tokens: 200 } },
+          });
+          expect((synthExtraction.result as { reportText?: string }).reportText).toBe(longReportText);
         }
         return {
           kind: 'SETTLED' as const,
@@ -193,14 +243,20 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
             requestId: req.requestId,
             purpose: 'research-text',
             status: 'SETTLED',
-            usage: { inputTokens: 700, outputTokens: 250, cachedTokens: 200 },
+            usage: synthExtraction
+              ? { ...synthExtraction.usage, cachedTokens: synthExtraction.tokenDetails?.cachedTokens ?? 0 }
+              : { inputTokens: 700, outputTokens: 250, cachedTokens: 200 },
             result: req.inputSchema === 'research.plan.v2' ? plan
+              : quality && req.inputSchema === 'research.review.v1' ? { review: { version: 1, action: 'ACCEPT', issues: [], unsupportedAssertionIds: [], safeAssertionIds: ['section-q1', 'section-q2'], researchGaps: [],
+                criteria: evidence.map((_, index) => ({ goalId: `q${index + 1}`, criterionId: `q${index + 1}:criterion-1`, verdict: 'ANSWERED', assertionIds: [`section-q${index + 1}`] })) } }
+              : synthExtraction ? synthExtraction.result
               : req.inputSchema === 'research.analyze.v2' ? {
                 stepId: req.input.stepId, phase: 'ANALYZE', basisHash: req.input.basisHash, questionIds: ['q1', 'q2'],
                 claims: evidence.map((item, index) => ({ claimId: `runtime-claim-${index}`, questionId: `q${index + 1}`,
                   statement: item.excerpt, status: 'SUPPORTED', evidenceIds: [item.evidenceId], locators: [item.locator],
                   scopeOrVersion: '16.4', contradictions: [], limitations: [] })), coverage: { q1: 'COVERED', q2: 'COVERED' },
                 limitations: [], validatedAt: new Date().toISOString(), provider: 'deepseek', model: 'deepseek-v4-flash', effort: 'LOW',
+                ...(quality ? { goalAssessments: evidence.map((item, index) => ({ goalId: `q${index + 1}`, criteria: [{ criterionId: `q${index + 1}:criterion-1`, state: 'ANSWERED', evidenceIds: [item.evidenceId], claimIds: [`runtime-claim-${index}`] }], anchors: [], contradictions: [] })) } : {}),
               } : finalResult,
           },
           tokenDetails: { cachedTokens: 200 },
@@ -228,6 +284,9 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
         { traceId: `wp5-${randomUUID().slice(0, 8)}` },
       );
       createdTaskIds.add(createdView.id);
+      const admitted = await prisma.researchTask.findUniqueOrThrow({ where: { id: createdView.id } });
+      expect((admitted.usageJournal as any).qualityVersion).toBe(quality ? 1 : undefined);
+      if (quality) expect((admitted.usageJournal as any).boundsVersion).toBe('research-quality-bounds-v3');
       const outboxInitial = await prisma.aiAgentJobOutbox.findFirst({
         where: { schemaVersion: 3, job: { path: ['targetId'], equals: createdView.id } },
       });
@@ -319,20 +378,34 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
 
         const pgFinal = await prisma.researchTask.findUnique({ where: { id: createdView.id } });
         expect(pgFinal?.status).toBe('COMPLETED');
-        const viewFinal = toResearchView(pgFinal!);
+        let viewFinal = toResearchView(pgFinal!);
+        if (quality) {
+          expect((pgFinal?.usageJournal as any).quality.contentVersion).toBe(1);
+          const persistedReportText = longReportText.replace('[ev-rt-1]', '[1]').replace('[ev-rt-2]', '[2]');
+          const serializedJournal = JSON.stringify(pgFinal?.usageJournal);
+          expect(reviewDraftTexts).toEqual([longReportText, longReportText]);
+          expect((pgFinal?.usageJournal as any).quality.drafts).toContainEqual(expect.objectContaining({ reportText: longReportText }));
+          expect((pgFinal?.result as ResearchResultV1).reportText).toBe(persistedReportText);
+          expect(viewFinal.result?.reportText).toBe(persistedReportText);
+          expect(viewFinal.result).not.toHaveProperty('reportDocument');
+          expect(serializedJournal).toBeDefined();
+          expect(() => JSON.parse(serializedJournal!)).not.toThrow();
+          expect(Buffer.byteLength(serializedJournal!, 'utf8')).toBeLessThanOrEqual(RESEARCH_QUALITY_BOUNDS_V3.maxJournalBytes);
+        }
         expect(viewFinal.result?.status).toBe('COMPLETE');
         expect(viewFinal.executionState).toBe('TERMINAL');
-
-        const pdf = await new ResearchPdfRendererService().renderReportPdf({
-          id: viewFinal.id,
-          goal: viewFinal.goal,
-          language: viewFinal.language,
-          acceptedAt: viewFinal.acceptedAt,
-          updatedAt: viewFinal.updatedAt,
-          inputSnapshot: viewFinal.inputSnapshot,
-          result: viewFinal.result!,
-        });
-        expect(pdf.buffer.subarray(0, 5).toString('utf8')).toBe('%PDF-');
+        if (!quality) {
+          const pdf = await new ResearchPdfRendererService().renderReportPdf({
+            id: viewFinal.id,
+            goal: viewFinal.goal,
+            language: viewFinal.language,
+            acceptedAt: viewFinal.acceptedAt,
+            updatedAt: viewFinal.updatedAt,
+            inputSnapshot: viewFinal.inputSnapshot,
+            result: viewFinal.result!,
+          });
+          expect(pdf.buffer.subarray(0, 5).toString('utf8')).toBe('%PDF-');
+        }
         expect(getCacheClient()).toBeTruthy();
       } finally {
         if (activePermit) await permitStore.release(activePermit, 'RESEARCH').catch(() => undefined);
@@ -342,6 +415,10 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
       else process.env.NEXEDU_RESEARCH_V2_ENABLED = prevV2;
       if (prevGraph === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
       else process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = prevGraph;
+      if (prevQuality === undefined) delete process.env.NEXEDU_RESEARCH_QUALITY_ENABLED;
+      else process.env.NEXEDU_RESEARCH_QUALITY_ENABLED = prevQuality;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
     }
   }, 30_000);
 });

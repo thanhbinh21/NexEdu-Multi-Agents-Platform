@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { researchReportDocumentV1Schema, researchReportReviewV1Schema } from '@lms/types';
 import { getEncoding } from 'js-tiktoken';
-import { AI_REQUEST_MAX_BYTES, companionDraftAnswerSchema, companionGenerationInputSchema, companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, researchDecisionV1Schema, researchPlanV1Schema, researchPlanV2Schema, researchResultV1Schema, researchStepArtifactV2Schema, researchUseSelectionV1Schema, type AiCapabilityRequest } from '@lms/types';
+import { AI_REQUEST_MAX_BYTES, companionDraftAnswerSchema, companionGenerationInputSchema, companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, researchDecisionV1Schema, researchLegacyPlanV2Schema, researchPlanV1Schema, researchPlanV2BriefWriterSchema, researchPlanV2QualityWriterSchema, researchResultV1Schema, researchStepArtifactV2Schema, researchUseSelectionV1Schema, type AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { GROQ_COMPLETIONS_URL, GROQ_MODEL, VIBI_COMPLETIONS_URL, VIBI_MODELS, type ProviderProfile } from '../../agent-core/policies/ai-policy.js';
 import { validatePublicHttpsUrl } from '@lms/nestjs-common';
@@ -8,7 +9,7 @@ import { normalizeCompanionReadProviderAnswer, parseOperatorProviderCall,
   projectCompanionReadProviderDeclarations, projectOperatorProviderDeclarations, unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
 import { normalizeOptionalFields } from '../../agent-core/tools/operator-provider-protocol.js';
 import { AiProviderInputError, AiProviderRegistry, cleanCompanionAnswerText, normalizeResearchDecisionProviderOutput,
-  normalizeResearchPlanV2ProviderOutput, normalizeResearchStepArtifactV2ProviderOutput, normalizeResearchSynthesisProviderOutput, type ExtractedProviderResult,
+  normalizeResearchPlanV2ProviderOutput, projectResearchPlanV2BriefWriter, researchPlanValidationFailure, researchQualityFailure, normalizeResearchStepArtifactV2ProviderOutput, normalizeResearchSynthesisProviderOutput, type ExtractedProviderResult,
   type PreparedProviderRequest, type ProviderTokenDetails, type ProviderUsage } from './provider-registry.js';
 import { BoundedHttpError, fetchBounded } from '@lms/nestjs-common';
 
@@ -381,8 +382,8 @@ export class GroqProviderAdapter {
     if (canonical.canonicalStep) {
       const step = canonical.canonicalStep;
       const isDeepSeek = profile.provider === 'deepseek' || profile.provider === 'vibi';
-      const schemaInstruction = `Return a JSON object matching this JSON Schema:\n${json(step.jsonSchema)}`;
-      const compactAnalysis = canonical.kind === 'RESEARCH_ANALYZE_V2' && canonical.maxOutputTokens <= 2_000
+      const schemaInstruction = step.outputMode === 'TEXT' ? '' : `Return a JSON object matching this JSON Schema:\n${json(step.jsonSchema)}`;
+      const compactAnalysis = step.qualityVersion === 1 ? '' : canonical.kind === 'RESEARCH_ANALYZE_V2' && canonical.maxOutputTokens <= 2_000
         ? '\nUse at most one claim per question. Keep each statement under 180 characters. Copy each locator once; use [] for empty lists. Use compact JSON without indentation.'
         : canonical.kind === 'RESEARCH_ANALYZE_V2'
           ? '\nUse at most 2 concise claims per question. Keep each statement under 220 characters. Copy each locator once; use [] for empty lists. Use compact JSON without indentation.'
@@ -391,19 +392,19 @@ export class GroqProviderAdapter {
       body = {
         model: profile.model,
         messages: [
-          { role: 'system', content: isDeepSeek ? `${step.systemPrompt}${compactAnalysis}\n\n${schemaInstruction}` : step.systemPrompt },
+          { role: 'system', content: isDeepSeek ? `${step.systemPrompt}${compactAnalysis}${schemaInstruction ? `\n\n${schemaInstruction}` : ''}` : step.systemPrompt },
           { role: 'user', content: step.userPayloadText },
         ],
         stream: false,
         [isDeepSeek ? 'max_tokens' : 'max_completion_tokens']: canonical.maxOutputTokens,
-        response_format: isDeepSeek ? { type: 'json_object' } : {
+        ...(step.outputMode === 'TEXT' ? {} : { response_format: isDeepSeek ? { type: 'json_object' } : {
           type: 'json_schema',
           json_schema: {
             name: step.schemaName,
             strict: useStrict,
-            schema: toStrictJsonSchema(step.jsonSchema, useStrict),
+            schema: toStrictJsonSchema(step.jsonSchema!, useStrict),
           },
-        },
+        } }),
         ...(!isDeepSeek ? { reasoning_effort: step.reasoningEffort.toLowerCase() } : {}),
       };
       if (!matchesCompletionEndpoint(profile) || !profile.model || !profile.apiKey
@@ -415,6 +416,10 @@ export class GroqProviderAdapter {
       try { geminiBody = JSON.parse(canonical.generationBody) as unknown; } catch { throw new AiProviderInputError(); }
       if (!isRecord(geminiBody)) throw new AiProviderInputError();
       body = toChatCompletionRequest(geminiBody, profile, canonical.maxOutputTokens);
+    }
+    if (profile.provider === 'deepseek' && profile.capability === 'research-text') {
+      body.stream = true;
+      body.stream_options = { include_usage: true };
     }
     const generationBody = json(body);
     const promptBody = json({ model: body.model, messages: body.messages, tools: body.tools ?? [],
@@ -455,8 +460,34 @@ export class GroqProviderAdapter {
     const choice = response.choices[0];
     const message = isRecord(choice) && isRecord(choice.message) ? choice.message : undefined;
     if (!message) throw malformed('INVALID_ENVELOPE');
-    if (choice.finish_reason === 'length') throw malformed('FINISH_LENGTH');
-    if (message.refusal || choice.finish_reason === 'content_filter') throw malformed('REFUSAL');
+    const qualityPlan = prepared.kind === 'RESEARCH_PLAN_V2' && prepared.canonicalStep?.qualityVersion === 1;
+    const contentVersion = isRecord(request.input) && request.input.contentVersion === 1;
+    const qualityStage = qualityPlan ? 'PLAN' : prepared.kind === 'RESEARCH_ANALYZE_V2' ? 'ANALYZE'
+      : prepared.kind === 'RESEARCH_REVIEW_V1' ? 'REVIEW' : 'SYNTHESIS';
+    const qualityContent = contentVersion && prepared.canonicalStep?.qualityVersion === 1
+      && (qualityPlan || prepared.kind === 'RESEARCH_ANALYZE_V2' || prepared.kind === 'RESEARCH_SYNTH_V2' || prepared.kind === 'RESEARCH_REVIEW_V1');
+    if (qualityContent && !usage) throw malformed('MISSING_USAGE');
+    if (response.retainedContentOverflow === true) {
+      if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'VALIDATION_FAILURE'), usage: usage!,
+        providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+      throw malformed('RETAINED_CONTENT_TOO_LARGE');
+    }
+    if (choice.finish_reason === 'length') {
+      if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'TRUNCATED', 'LENGTH'), usage: usage!,
+        providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+      if (qualityPlan) return withDetails({ result: researchPlanValidationFailure('TRUNCATED'), usage, providerRequestId: responseId,
+        responseHash, actualUsdMicros, reportedCostStatus });
+        if (prepared.canonicalStep?.qualityVersion === 1 && (prepared.kind === 'RESEARCH_REVIEW_V1' || prepared.canonicalStep.schemaName === 'research_report_document_v1')) {
+          return withDetails({ result: prepared.kind === 'RESEARCH_REVIEW_V1' ? { reviewValidationFailure: true } : { reportValidationFailure: true },
+            usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+        }
+      throw malformed('FINISH_LENGTH');
+    }
+    if (message.refusal || choice.finish_reason === 'content_filter') {
+      if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'PROVIDER_FAILURE', 'OTHER'), usage: usage!,
+        providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+      throw malformed('REFUSAL');
+    }
     if (prepared.kind === 'GROQ_QUALIFICATION') {
       const sent = JSON.parse(prepared.generationBody) as RecordValue;
       const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
@@ -486,10 +517,29 @@ export class GroqProviderAdapter {
       prepared.kind === 'RESEARCH_DECIDE' ||
       prepared.kind === 'RESEARCH_ANALYZE_V2' ||
       prepared.kind === 'RESEARCH_SYNTH' ||
-      prepared.kind === 'RESEARCH_SYNTH_V2'
+      prepared.kind === 'RESEARCH_SYNTH_V2' || prepared.kind === 'RESEARCH_REVIEW_V1'
     ) {
       if (typeof message.content !== 'string' || !message.content.trim() || Array.isArray(message.tool_calls)) {
+        if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'EMPTY_CONTENT'), usage: usage!,
+          providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
         throw malformed('INVALID_TEXT_RESPONSE');
+      }
+      if (prepared.canonicalStep?.qualityVersion === 1
+        && (prepared.kind === 'RESEARCH_REVIEW_V1' || prepared.canonicalStep.schemaName === 'research_report_document_v1')) {
+        const review = prepared.kind === 'RESEARCH_REVIEW_V1';
+        let value: unknown;
+        try { value = JSON.parse(message.content); } catch { value = undefined; }
+        if (contentVersion && review) {
+          if (value === undefined) return withDetails({ result: researchQualityFailure('REVIEW', 'INVALID_JSON'), usage: usage!,
+            providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+          const parsedReview = researchReportReviewV1Schema.safeParse(value);
+          return withDetails({ result: parsedReview.success ? { review: parsedReview.data } : researchQualityFailure('REVIEW', 'SCHEMA_MISMATCH'),
+            usage: usage!, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+        }
+        const parsed = (review ? researchReportReviewV1Schema : researchReportDocumentV1Schema).safeParse(value);
+        return withDetails({ result: parsed.success ? (review ? { review: parsed.data } : { document: parsed.data })
+          : review ? { reviewValidationFailure: true } : { reportValidationFailure: true }, usage, providerRequestId: responseId,
+          responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_PLAN') {
         let parsedJson: unknown;
@@ -499,10 +549,31 @@ export class GroqProviderAdapter {
         return withDetails({ result: { plan: plan.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_PLAN_V2') {
+        const qualityPlan = prepared.canonicalStep?.qualityVersion === 1;
         let parsedJson: unknown;
-        try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch { throw malformed('RESEARCH_PLAN_V2_JSON_INVALID'); }
-        const plan = researchPlanV2Schema.safeParse(normalizeResearchPlanV2ProviderOutput(parsedJson));
+        try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch {
+          if (qualityPlan && contentVersion) return withDetails({ result: researchQualityFailure('PLAN', 'INVALID_JSON'), usage: usage!,
+            providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+          if (qualityPlan) return withDetails({ result: researchPlanValidationFailure('INVALID_JSON'), usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+          throw malformed('RESEARCH_PLAN_V2_JSON_INVALID');
+        }
+        const allowedPublishers = isRecord(request.input) && Array.isArray(request.input.allowedPublishers)
+          ? request.input.allowedPublishers.filter((value): value is string => typeof value === 'string') : [];
+        if (qualityPlan && contentVersion && !researchPlanV2BriefWriterSchema.safeParse(parsedJson).success) {
+          return withDetails({ result: researchQualityFailure('PLAN', 'SCHEMA_MISMATCH'), usage: usage!,
+            providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+        }
+        const normalizedPlan = qualityPlan && contentVersion
+          ? projectResearchPlanV2BriefWriter(parsedJson, allowedPublishers, {
+              goal: isRecord(request.input) && typeof request.input.goal === 'string' ? request.input.goal : 'Research request',
+              language: isRecord(request.input) && request.input.language === 'vi' ? 'vi' : 'en',
+            })
+          : normalizeResearchPlanV2ProviderOutput(parsedJson, qualityPlan ? 1 : undefined, allowedPublishers);
+        const plan = (qualityPlan ? researchPlanV2QualityWriterSchema : researchLegacyPlanV2Schema).safeParse(normalizedPlan);
         if (!plan.success) {
+          if (qualityPlan && contentVersion) return withDetails({ result: researchQualityFailure('PLAN', 'VALIDATION_FAILURE'), usage: usage!,
+            providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+          if (qualityPlan) return withDetails({ result: researchPlanValidationFailure('INVALID_SCHEMA', plan.error.issues), usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           const issueSummary = plan.error.issues.slice(0, 3)
             .map((issue) => `${issue.path.join('.') || 'root'}:${issue.code}`).join(',');
           throw malformed(`RESEARCH_PLAN_V2_SCHEMA_INVALID(${issueSummary})`);
@@ -522,8 +593,13 @@ export class GroqProviderAdapter {
       }
       if (prepared.kind === 'RESEARCH_ANALYZE_V2') {
         let parsedJson: unknown;
-        try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch { throw malformed('RESEARCH_ANALYZE_V2_JSON_INVALID'); }
+        try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch {
+          if (qualityContent) return withDetails({ result: researchQualityFailure('ANALYZE', 'INVALID_JSON'), usage: usage!,
+            providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+          throw malformed('RESEARCH_ANALYZE_V2_JSON_INVALID');
+        }
       const normalized = normalizeResearchStepArtifactV2ProviderOutput(parsedJson, {
+          qualityVersion: prepared.canonicalStep?.qualityVersion,
           stepId: isRecord(request.input) && typeof request.input.stepId === 'string' ? request.input.stepId : 'analyze-1',
           basisHash: isRecord(request.input) && typeof request.input.basisHash === 'string' ? request.input.basisHash : '0'.repeat(64),
           questionIds: isRecord(request.input) && Array.isArray(request.input.questionIds)
@@ -535,11 +611,19 @@ export class GroqProviderAdapter {
         const artifact = researchStepArtifactV2Schema.safeParse(isRecord(normalized)
           ? { ...normalized, provider: profile.provider } : normalized);
         if (!artifact.success) {
+          if (qualityContent) return withDetails({ result: researchQualityFailure('ANALYZE', 'SCHEMA_MISMATCH'), usage: usage!,
+            providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           const issueSummary = artifact.error.issues.slice(0, 3)
             .map((issue) => `${issue.path.join('.') || 'root'}:${issue.code}`).join(',');
           throw malformed(`RESEARCH_ANALYZE_V2_SCHEMA_INVALID(${issueSummary})`);
         }
         return withDetails({ result: { artifact: artifact.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+      }
+      if (prepared.kind === 'RESEARCH_SYNTH_V2' && contentVersion && prepared.canonicalStep?.schemaName === 'research_report_text_v1') {
+        if (message.content.length > 48_000) return withDetails({ result: researchQualityFailure('SYNTHESIS', 'VALIDATION_FAILURE'), usage: usage!,
+          providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+        return withDetails({ result: { reportText: message.content.trim() }, usage: usage!, providerRequestId: responseId,
+          responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_SYNTH' || prepared.kind === 'RESEARCH_SYNTH_V2') {
         let parsedJson: unknown;
@@ -711,22 +795,143 @@ export class GroqProviderAdapter {
   }
 }
 
+const SSE_WIRE_MAX_BYTES = 32 * 1024 * 1024;
+const SSE_EVENT_MAX_BYTES = 512 * 1024;
+const SSE_RETAINED_MAX_BYTES = 512 * 1024;
+class DeepSeekEventStream {
+  private decoder = new TextDecoder('utf-8', { fatal: true });
+  private line = '';
+  private data = '';
+  private eventBytes = 0;
+  private pendingCr = false;
+  private malformed = false;
+  private overflow = false;
+  private retainedBytes = 0;
+  private id: string | undefined;
+  private content = '';
+  private refusal = '';
+  private finishReason: string | undefined;
+  private usage: unknown;
+  private done = false;
+  constructor(private readonly model: string, private readonly contentChars = Infinity) {}
+
+  push(bytes: Uint8Array): void {
+    if (this.malformed) return;
+    let text: string;
+    try { text = this.decoder.decode(bytes, { stream: true }); }
+    catch { this.malformed = true; return; }
+    this.consumeText(text);
+  }
+
+  private consumeText(text: string, final = false): void {
+    text = (this.pendingCr ? '\r' : '') + text;
+    this.pendingCr = !final && text.endsWith('\r');
+    if (this.pendingCr) text = text.slice(0, -1);
+    const lines = text.split(/(\r\n|\r|\n)/u);
+    for (let index = 0; index < lines.length; index += 2) {
+      const part = lines[index]!;
+      const delimiter = lines[index + 1] ?? '';
+      this.eventBytes += Buffer.byteLength(part, 'utf8') + delimiter.length;
+      if (this.eventBytes > SSE_EVENT_MAX_BYTES) throw new BoundedHttpError('RESPONSE_TOO_LARGE', 200, 'UNKNOWN', true);
+      this.line += part;
+      if (!delimiter) break;
+      if (this.line === '') {
+        this.consumeEvent(this.data);
+        this.data = ''; this.eventBytes = 0;
+      } else if (this.line.startsWith('data:')) {
+        this.data += (this.data ? '\n' : '') + this.line.slice(5).replace(/^ /u, '');
+      }
+      this.line = '';
+    }
+  }
+
+  private consumeEvent(data: string): void {
+    if (this.malformed || !data) return;
+    const invalid: () => never = () => { throw new Error('SSE_INVALID'); };
+    try {
+      if (this.done) invalid();
+      if (data === '[DONE]') { this.done = true; return; }
+      const chunk: unknown = JSON.parse(data);
+      if (!isRecord(chunk) || chunk.error !== undefined || chunk.model !== this.model || !Array.isArray(chunk.choices)) invalid();
+      const currentId = safeId(chunk.id);
+      if (!currentId || this.id && currentId !== this.id) invalid();
+      this.id = currentId;
+      if (chunk.choices.length) {
+        if (this.finishReason || chunk.choices.length !== 1) invalid();
+        const choice = chunk.choices[0];
+        if (!isRecord(choice) || choice.index !== 0 || !isRecord(choice.delta)) invalid();
+        const delta = choice.delta;
+        if (delta.tool_calls != null || delta.function_call != null) invalid();
+        for (const key of ['content', 'refusal'] as const) {
+          if (delta[key] == null) continue;
+          if (typeof delta[key] !== 'string') invalid();
+          const value = delta[key] as string;
+          this.retainedBytes += Buffer.byteLength(value, 'utf8');
+          if (this.retainedBytes > SSE_RETAINED_MAX_BYTES || this.content.length + this.refusal.length + value.length > this.contentChars) {
+            this.overflow = true; this.content = ''; this.refusal = '';
+          }
+          if (!this.overflow) {
+            if (key === 'content') this.content += value;
+            else this.refusal += value;
+          }
+        }
+        if (choice.finish_reason != null) {
+          if (typeof choice.finish_reason !== 'string' || !choice.finish_reason || choice.finish_reason.length > 64) invalid();
+          this.finishReason = choice.finish_reason;
+        }
+      }
+      if (chunk.usage != null) {
+        if (this.usage !== undefined || !this.finishReason || !parseUsage(chunk.usage)) invalid();
+        const raw = chunk.usage as RecordValue;
+        const tokens = parseUsage(raw)!;
+        const details = parseTokenDetails(raw);
+        this.usage = { prompt_tokens: tokens.inputTokens, completion_tokens: tokens.outputTokens,
+          ...(details?.cachedTokens === undefined ? {} : { prompt_tokens_details: { cached_tokens: details.cachedTokens } }),
+          ...(details?.reasoningTokens === undefined ? {} : { completion_tokens_details: { reasoning_tokens: details.reasoningTokens } }),
+          ...(raw.cost === undefined ? {} : { cost: typeof raw.cost === 'number' || typeof raw.cost === 'string' && raw.cost.length <= 80 ? raw.cost : 'MALFORMED' }),
+        };
+      }
+    } catch { this.malformed = true; this.content = ''; this.refusal = ''; }
+  }
+
+  finish(): RecordValue {
+    try { this.consumeText(this.decoder.decode(), true); } catch { this.malformed = true; }
+    if (this.malformed || this.line || this.data || !this.done || !this.id || !this.finishReason || this.usage === undefined) {
+      throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', 200, 'SENT');
+    }
+    return { id: this.id, model: this.model, choices: [{ finish_reason: this.finishReason,
+      message: { content: this.content, ...(this.refusal ? { refusal: this.refusal } : {}) } }], usage: this.usage,
+      ...(this.overflow ? { retainedContentOverflow: true } : {}) };
+  }
+}
+
+
 export class GroqProviderTransport {
   constructor(private readonly boundedFetch: typeof fetchBounded = fetchBounded) {}
 
   async generate(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal,
     beforeFetch?: () => void | Promise<void>): Promise<{ body: unknown; responseHash: string; rateLimit?: string }> {
-    if (!matchesCompletionEndpoint(profile) || !profile.apiKey || !profile.endpoint
+    if (!matchesCompletionEndpoint(profile) || !profile.apiKey || !profile.endpoint || !profile.model
       || Buffer.byteLength(body, 'utf8') > AI_REQUEST_MAX_BYTES || !Number.isSafeInteger(deadlineAt) || deadlineAt <= Date.now()
       || signal?.aborted) throw new GroqProviderError('GENERATE', 'REQUEST_LIMIT_EXCEEDED', undefined, 'NOT_SENT');
     try { new Headers({ authorization: `Bearer ${profile.apiKey}`, 'content-type': 'application/json' }); }
     catch { throw new GroqProviderError('GENERATE', 'REQUEST_LIMIT_EXCEEDED', undefined, 'NOT_SENT'); }
     await beforeFetch?.();
     try {
+      const sent = JSON.parse(body) as RecordValue;
+      const stream = profile.provider === 'deepseek' && sent.stream === true
+        ? new DeepSeekEventStream(profile.model, sent.response_format ? Infinity : 48_000) : undefined;
+      let streaming = false;
       const response = await this.boundedFetch(profile.endpoint, { method: 'POST', redirect: 'error',
         headers: { authorization: `Bearer ${profile.apiKey}`, 'content-type': 'application/json' }, body,
         ...(signal ? { signal } : {}) }, { deadlineAt, maxRequestBytes: AI_REQUEST_MAX_BYTES, maxResponseBytes: MAX_RESPONSE_BYTES,
-        pinnedPublicHttps: profile.provider === 'deepseek', now: Date.now });
+        pinnedPublicHttps: profile.provider === 'deepseek', now: Date.now,
+        ...(stream ? { streamResponse: { maxResponseBytes: SSE_WIRE_MAX_BYTES,
+          accept: (status: number, headers: Headers) => {
+            streaming = status === 200 && headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/event-stream';
+            return streaming;
+          }, onChunk: (bytes: Uint8Array) => stream.push(bytes),
+        } } : {}) });
       if (!response.ok) {
         const category: GroqProviderErrorCategory = response.status === 400 ? 'BAD_REQUEST'
           : response.status === 413 ? 'REQUEST_LIMIT_EXCEEDED'
@@ -756,7 +961,15 @@ export class GroqProviderTransport {
           undefined, undefined, detail, retryAfterMs);
       }
       let parsed: unknown;
-      try { parsed = await response.json(); } catch { throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT'); }
+      try {
+        if (profile.provider === 'deepseek' && JSON.parse(body).stream === true) {
+          if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/event-stream') {
+            throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT');
+          }
+          if (!stream || !streaming) throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT');
+          parsed = stream.finish();
+        } else parsed = await response.json();
+      } catch { throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT'); }
       const rateHeaders = [
         'limit-requests', 'limit-tokens', 'remaining-requests', 'remaining-tokens', 'reset-requests', 'reset-tokens',
       ].flatMap(name => {
@@ -776,7 +989,8 @@ export class GroqProviderTransport {
       const certainty = error instanceof BoundedHttpError && error.code === 'REQUEST_TOO_LARGE' ? 'NOT_SENT'
         : error instanceof BoundedHttpError && error.code === 'RESPONSE_TOO_LARGE' ? 'SENT' : 'UNKNOWN';
       throw new GroqProviderError('GENERATE', category,
-        error instanceof BoundedHttpError ? error.httpStatus : undefined, certainty);
+        error instanceof BoundedHttpError ? error.httpStatus : undefined, certainty, undefined, undefined, undefined,
+        error instanceof BoundedHttpError ? 'LOCAL_RUNTIME' : 'NETWORK');
     }
   }
 }

@@ -130,6 +130,7 @@ export interface ReadBoundedBodyOptions {
   signal: AbortSignal;
   maxWireBytes: number;
   maxDecodedBytes: number;
+  onChunk?: (chunk: Uint8Array) => void;
 }
 
 export async function readBoundedResponseBody(
@@ -197,7 +198,8 @@ export async function readBoundedResponseBody(
       if (decodedBytes > options.maxDecodedBytes) {
         throw new PinnedHttpError('TOO_LARGE', 'Nội dung sau giải nén vượt giới hạn cho phép.');
       }
-      chunks.push(buffer);
+      if (options.onChunk) options.onChunk(buffer);
+      else chunks.push(buffer);
     }
     if (abortedError) throw abortedError;
     return Buffer.concat(chunks).toString('utf8');

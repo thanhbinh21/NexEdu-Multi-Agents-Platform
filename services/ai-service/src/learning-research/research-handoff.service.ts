@@ -6,6 +6,7 @@ import {
   companionRelatedLearningCardSchema,
   researchHandoffV1Schema,
   researchResultV1Schema,
+  projectResearchReportEvidenceIds,
   startResearchInputV1Schema,
   type AiBackgroundJobV3,
   type CompanionRelatedLearningCard,
@@ -20,6 +21,7 @@ export type ResearchJoinDisposition = 'JOINED' | 'REJECTED' | 'RETRY_REQUIRED' |
 function hasCanonicalEvidenceCoverage(result: ResearchResultV1): boolean {
   const sourceIds = new Set(result.sources.map((source) => source.evidenceId));
   const referencedIds = new Set([
+    ...(result.reportDocument ? projectResearchReportEvidenceIds(result.reportDocument) : []),
     ...result.findings.flatMap((finding) => finding.evidenceIds),
     ...(result.comparisonMatrix?.flatMap((opt) => opt.evidenceIds) ?? []),
     ...(result.blueprint?.stackRecommendations.flatMap((item) => item.evidenceIds) ?? []),
@@ -64,6 +66,24 @@ const FINDING_STATUS_LABELS: Record<string, { vi: string; en: string }> = {
 };
 
 export function formatReplySummary(result: ResearchResultV1, language: 'vi' | 'en'): string {
+  if (result.reportDocument) {
+    const document = result.reportDocument;
+    const prefix = result.sources.length === 0 ? language === 'vi'
+      ? 'Đề xuất dựa trên kiến thức mô hình, chưa kiểm chứng bằng nguồn ngoài.\n'
+      : 'Recommendations based on model knowledge, not externally verified.\n' : '';
+    const budget = 4_000 - prefix.length - Math.min(document.summary.length, 700) - 100;
+    const perSection = Math.max(80, Math.floor(budget / Math.max(1, document.sections.length)));
+    const sections = document.sections.map(section => {
+      const ids = new Set(section.blocks.flatMap(block => block.kind === 'PARAGRAPH' ? block.assertionIds
+        : block.kind === 'LIST' ? block.items.flatMap(item => item.assertionIds)
+          : block.rows.flatMap(row => row.flatMap(cell => cell.assertionIds))));
+      const assertions = document.assertions.filter(assertion => ids.has(assertion.assertionId));
+      const text = assertions.map(assertion => assertion.kind === 'INFORMED_RECOMMENDATION'
+        ? `${assertion.text} ${assertion.rationale}` : assertion.text).join(' ');
+      return `${section.title}: ${text}`.slice(0, perSection);
+    });
+    return `${prefix}${document.summary.slice(0, 700)}\n\n${sections.join('\n')}`.slice(0, 4_000);
+  }
   const lines: string[] = [...(result.reportMeta?.provenanceMode === 'MODEL_ONLY_ADVISORY' ? [language === 'vi'
     ? 'Tư vấn dựa trên kiến thức mô hình — chưa đối chiếu tài liệu nguồn ngoài.'
     : 'Model knowledge advisory — not verified against external sources.'] : []), result.summary];

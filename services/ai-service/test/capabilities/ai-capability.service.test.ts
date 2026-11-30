@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
 import { AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS,
-  researchExecutionJournalV1Schema, researchExecutionJournalV2Schema, type AiCapabilityRequest } from '@lms/types';
+  RESEARCH_QUALITY_BOUNDS_V1, RESEARCH_QUALITY_BOUNDS_V2, RESEARCH_QUALITY_BOUNDS_V3, researchExecutionJournalV1Schema, researchExecutionJournalV2Schema, type AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash, type fetchBounded } from '@lms/nestjs-common';
 import { AiCapabilityService, requestPayloadHash } from '../../src/capabilities/ai-capability.service.js';
 import { AGENT_ROUTING_POLICY_VERSION, AI_POLICY, deriveAgentRoutingRequirements, loadAiPolicy, loadDeepSeekServingProfile, type ProviderProfile } from '../../src/agent-core/policies/ai-policy.js';
 import * as developmentSessionMod from '../../src/agent-core/policies/development-session.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
+import { assessResearchGoalCoverage, selectResearchContextForGoals } from '../../src/learning-research/research-quality.js';
 import { GeminiQuotaStoreUnavailableError, geminiQuotaPoolKey, geminiQuotaWindow } from '../../src/infrastructure/llm/gemini-quota.store.js';
 import { GeminiProviderError, GeminiProviderTransport } from '../../src/infrastructure/llm/gemini-transport.js';
 import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
@@ -538,6 +539,91 @@ function researchMarkerHarness(opts: {
   return { service, prisma, task, requestRow, currentAttempt, attempts, markDispatched };
 }
 
+function makeBudgetResearchReportDocument() {
+  const assertion = { assertionId: 'a1', text: 'The claim is an assumption.', goalIds: ['g1'],
+    kind: 'ASSUMPTION', assumptionId: 'assumption-1', basis: 'INFERRED' };
+  return { version: 1, language: 'en', title: 'Research', summary: 'An assumption.', summaryAssertionIds: ['a1'],
+    disposition: 'REPORT', sections: [{ sectionId: 's1', title: 'Overview', goalIds: ['g1'], blocks: [
+      { kind: 'PARAGRAPH', text: 'This is an assumption.', assertionIds: ['a1'] },
+    ] }], assertions: [assertion], assumptions: ['assumption-1'], materialLimitations: [] };
+}
+
+function makeBudgetResearchBrief() {
+  return { version: 1, objective: 'Research the application', audience: 'A product team', language: 'en',
+    scope: 'Design and delivery options', exclusions: [], assumptions: [],
+    deliverables: [{ deliverableId: 'd1', title: 'Research report' }],
+    goals: [{ goalId: 'g1', question: 'How should the application be designed?', priority: 'CORE',
+      answerCriteria: ['Describe a suitable design'], evidenceNeeds: [], deliverableIds: ['d1'] }],
+    queryPlan: [{ queryId: 'q1', goalIds: ['g1'], query: 'application design', publisherFamilies: ['postgresql-docs'], purpose: 'implementation' }],
+  };
+}
+
+function makeBudgetResearchGoalContext(brief = makeBudgetResearchBrief(), artifacts: any[] = [], evidence: any[] = [], draft?: any) {
+  return selectResearchContextForGoals({
+    brief,
+    coverage: assessResearchGoalCoverage(brief as any, artifacts as any, evidence as any, draft),
+    artifacts,
+    evidence,
+    maxInputTokens: 32_000,
+  });
+}
+
+function researchV2BudgetHarness(opts: { phase?: 'PLAN' | 'DECIDE' | 'ANALYZE' | 'SYNTH'; stepCount?: number; maxOutputTokens?: number;
+  inputSchema?: string; qualityBounds?: typeof RESEARCH_QUALITY_BOUNDS_V1 | typeof RESEARCH_QUALITY_BOUNDS_V2 | typeof RESEARCH_QUALITY_BOUNDS_V3;
+  deadlineOffsetMs?: number } = {}) {
+  const now = new Date();
+  const deadlineAt = new Date(now.getTime() + (opts.deadlineOffsetMs ?? 1_200_000));
+  const taskId = randomUUID();
+  const requestId = randomUUID();
+  const ownerId = 'research-quality-bounds-owner';
+  const ownerHash = createHash('sha256').update(ownerId).digest('hex');
+  const ownerResourceRef = `RESEARCH_TASK:${createHash('sha256').update(taskId).digest('hex')}:2:actor-${ownerHash}`;
+  const phase = opts.phase ?? 'SYNTH';
+  const qualityBounds = opts.qualityBounds ?? RESEARCH_QUALITY_BOUNDS_V1;
+  const stepId = opts.inputSchema === 'research.review.v1' ? 'report-review' : `quality-${phase.toLowerCase()}-1`;
+  const qualityBrief = makeBudgetResearchBrief();
+  const reviewDocument = makeBudgetResearchReportDocument();
+  const goalContext = makeBudgetResearchGoalContext(structuredClone(qualityBrief), [], [],
+    opts.inputSchema === 'research.review.v1' ? reviewDocument : undefined);
+  const reviewDocumentHash = serviceBodyHash(reviewDocument);
+  const inputHash = 'a'.repeat(64);
+  const intent = { requestId, stepId, phase, logicalRevision: 1, attemptOrdinal: 1, basisHash: 'b'.repeat(64),
+    taskWorkflowEpoch: 1, resourceRevision: 2, asOf: now.toISOString(), effectiveDeadlineAt: deadlineAt.toISOString(),
+    inputHash, sourcePolicyVersion: 'publisher-index-v1', qualityVersion: 1 as const };
+  const steps = Object.fromEntries(Array.from({ length: opts.stepCount ?? 1 }, (_, index) => {
+    const id = index === 0 ? stepId : `settled-step-${index}`;
+    return [id, { stepId: id, phase: index === 0 ? phase : 'ANALYZE', status: index === 0 ? 'CLAIMED' : 'SETTLED',
+      basisHash: 'b'.repeat(64), ...(index === 0 ? { currentIntent: intent } : {}) }];
+  }));
+  const usageJournal = researchExecutionJournalV2Schema.parse({ version: 2, engine: 'LANGGRAPH_V2',
+    boundsVersion: qualityBounds.boundsVersion, qualityVersion: 1, quality: { bounds: qualityBounds },
+    taskWorkflowEpoch: 1, cursor: phase === 'SYNTH' ? 'SYNTHESIZE' : phase, logicalStepOrdinal: 0, asOf: now.toISOString(), steps });
+  usageJournal.quality!.brief = structuredClone(qualityBrief) as any;
+  if (opts.inputSchema === 'research.review.v1') usageJournal.quality!.drafts = [
+    { stepId: 'report-synth', hash: reviewDocumentHash, score: 10, document: reviewDocument as any },
+  ];
+  const request = { requestId, purpose: 'research-text', resource: { kind: 'RESEARCH_TASK', id: taskId, revision: 2 },
+    provenance: { source: 'SYSTEM', actorId: ownerId, taskId, requestId }, inputHash,
+    inputSchema: opts.inputSchema ?? (phase === 'PLAN' ? 'research.plan.v2' : phase === 'DECIDE' ? 'research.next-action.v1'
+      : phase === 'ANALYZE' ? 'research.analyze.v2' : 'research.synthesize.v2'),
+    dataPolicy: 'GENERAL', consent: { accepted: true, profileVersion: 'deepseek-v1', termsVersion: 'deepseek-terms' },
+    input: { goal: 'Research the application', qualityVersion: 1, brief: structuredClone(qualityBrief), goalContext, artifacts: [], selectedExcerpts: [],
+      ...(opts.inputSchema === 'research.review.v1' ? { draft: reviewDocument } : {}) },
+    options: { maxOutputTokens: opts.maxOutputTokens ?? (opts.inputSchema === 'research.review.v1' ? qualityBounds.reviewOutputTokens
+      : phase === 'SYNTH' ? 12_000 : phase === 'PLAN' ? qualityBounds.planOutputTokens : 3_000) },
+    deadlineAt: deadlineAt.toISOString() } as AiCapabilityRequest;
+  const requestRow = { id: randomUUID(), callerService: 'ai-service', requestId, capability: 'research-text', inputHash: '',
+    ownerResourceRef, provider: 'deepseek', deadlineAt, routingSnapshot: null };
+  requestRow.inputHash = requestPayloadHash(request);
+  const currentAttempt = { id: randomUUID(), requestRowId: requestRow.id, phase: 'GENERATE', dispatchState: 'RESERVED',
+    reservedInputTokens: 1_000, observedInputTokens: null, reservedOutputTokens: request.options.maxOutputTokens, observedOutputTokens: null };
+  const tx = { aiProviderAttempt: { findMany: vi.fn(async () => [{ ...currentAttempt, request: requestRow }]) } };
+  const task = { ownerId, sourcePolicyVersion: 'publisher-index-v1', workflowEpoch: 1, deadlineAt, usageJournal };
+  const service = new AiCapabilityService({} as any);
+  const providerProfile = { provider: 'deepseek', maxInputTokens: 96_000, maxOutputTokens: 12_000 } as ProviderProfile;
+  return { service, tx, task, requestRow, currentAttempt, request, providerProfile, taskId };
+}
+
 describe('central AI capability requests', () => {
   afterEach(() => vi.unstubAllEnvs());
 
@@ -837,7 +923,356 @@ describe('central AI capability requests', () => {
     const service = new AiCapabilityService({} as any);
 
     await expect((service as any).assertResearchV2DispatchBudget(tx, task, requestRow, currentAttempt,
-      { taskId, workflowEpoch: 1, leaseToken: 1 }, request, 1_000)).resolves.toBeUndefined();
+      { taskId, workflowEpoch: 1, leaseToken: 1 }, request, 1_000, undefined, 1_000,
+      { provider: 'deepseek', maxInputTokens: 96_000, maxOutputTokens: 12_000 } as ProviderProfile)).resolves.toBeUndefined();
+  });
+
+  it('rejects mismatched quality versions across the Research V2 journal, intent, and request input', async () => {
+    const now = new Date();
+    const deadlineAt = new Date(now.getTime() + 60_000);
+    const taskId = randomUUID();
+    const requestId = randomUUID();
+    const ownerId = 'research-owner-quality-v2';
+    const actorHash = createHash('sha256').update(ownerId).digest('hex');
+    const ownerResourceRef = `RESEARCH_TASK:${createHash('sha256').update(taskId).digest('hex')}:2:actor-${actorHash}`;
+    const inputHash = 'c'.repeat(64);
+    const baseRequest = {
+      requestId, purpose: 'research-text', resource: { kind: 'RESEARCH_TASK', id: taskId, revision: 2 },
+      provenance: { source: 'SYSTEM', actorId: ownerId, taskId, requestId }, inputHash,
+      inputSchema: 'research.plan.v2', dataPolicy: 'GENERAL', consent: { accepted: true, profileVersion: 'deepseek-v1', termsVersion: 'deepseek-terms' },
+      options: { maxOutputTokens: 1_000 }, deadlineAt: deadlineAt.toISOString(),
+    } as AiCapabilityRequest;
+    const baseIntent = { requestId, stepId: 'plan', phase: 'PLAN', logicalRevision: 1, attemptOrdinal: 1,
+      basisHash: 'd'.repeat(64), taskWorkflowEpoch: 1, resourceRevision: 2, asOf: now.toISOString(),
+      effectiveDeadlineAt: deadlineAt.toISOString(), inputHash, sourcePolicyVersion: 'publisher-index-v1' };
+    const currentAttempt = { id: randomUUID(), requestRowId: '', phase: 'COUNT_TOKENS', dispatchState: 'RESERVED' };
+    const service = new AiCapabilityService({} as any);
+    const check = async (journalQuality: boolean, intentQuality: boolean, requestQuality: boolean, requestBrief = false) => {
+      const request = { ...baseRequest, input: {
+        goal: 'Research the application', language: 'en', allowedPublishers: ['postgresql-docs'],
+        ...(requestQuality ? { qualityVersion: 1 } : {}),
+        ...(requestBrief ? { brief: { version: 1 } } : {}),
+      } };
+      const currentIntent = { ...baseIntent, ...(intentQuality ? { qualityVersion: 1 as const } : {}) };
+      const legacyJournal = {
+        version: 2, engine: 'LANGGRAPH_V2', boundsVersion: RESEARCH_GRAPH_V2_BOUNDS.boundsVersion,
+        taskWorkflowEpoch: 1, cursor: 'PLAN', logicalStepOrdinal: 0, asOf: now.toISOString(),
+        steps: { plan: { stepId: 'plan', phase: 'PLAN', status: 'CLAIMED', basisHash: baseIntent.basisHash, currentIntent } },
+      };
+      const usageJournal = researchExecutionJournalV2Schema.parse(journalQuality ? {
+        ...legacyJournal, boundsVersion: RESEARCH_QUALITY_BOUNDS_V1.boundsVersion, qualityVersion: 1,
+        quality: { bounds: RESEARCH_QUALITY_BOUNDS_V1 },
+      } : legacyJournal);
+      const requestRow = { id: randomUUID(), callerService: 'ai-service', requestId, capability: 'research-text', inputHash: '',
+        ownerResourceRef, provider: 'deepseek', deadlineAt, routingSnapshot: null };
+      requestRow.inputHash = requestPayloadHash(request);
+      currentAttempt.requestRowId = requestRow.id;
+      const tx = { aiProviderAttempt: { findMany: vi.fn(async () => [{ ...currentAttempt, reservedInputTokens: null,
+        observedInputTokens: null, reservedOutputTokens: null, observedOutputTokens: null, request: requestRow }]) } };
+      const task = { ownerId, sourcePolicyVersion: 'publisher-index-v1', workflowEpoch: 1,
+        deadlineAt: new Date(now.getTime() + 1_200_000), usageJournal };
+      return (service as any).assertResearchV2DispatchBudget(tx, task, requestRow, currentAttempt,
+        { taskId, workflowEpoch: 1, leaseToken: 1 }, request, 1_000, undefined, 1_000,
+        { provider: 'deepseek', maxInputTokens: 96_000, maxOutputTokens: 12_000 } as ProviderProfile);
+    };
+
+    await expect(check(true, true, true)).resolves.toBeUndefined();
+    await expect(check(false, true, true)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(check(true, false, true)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(check(true, true, false)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(check(false, false, false, true)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('accepts a quality SYNTH reservation at its pinned 12k per-call output cap', async () => {
+    const harness = researchV2BudgetHarness();
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      12_000, undefined, 1_000, harness.providerProfile)).resolves.toBeUndefined();
+  });
+
+  it('uses the pinned 2k quality review cap within the SYNTH phase', async () => {
+    const harness = researchV2BudgetHarness({ inputSchema: 'research.review.v1', maxOutputTokens: 2_000 });
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      2_000, undefined, 1_000, harness.providerProfile)).resolves.toBeUndefined();
+    const currentDraft = (harness.request.input as any).draft;
+    const olderDraft = { ...currentDraft, title: 'Earlier research draft' };
+    harness.task.usageJournal.quality!.drafts = [
+      { stepId: 'report-synth', hash: serviceBodyHash(olderDraft), score: 10, document: olderDraft } as any,
+      { stepId: 'report-synth-revision-1', hash: serviceBodyHash(currentDraft), score: 10, document: currentDraft } as any,
+    ];
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      2_000, undefined, 1_000, harness.providerProfile)).resolves.toBeUndefined();
+    (harness.request.input as any).draft = olderDraft;
+    harness.requestRow.inputHash = requestPayloadHash(harness.request);
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      2_000, undefined, 1_000, harness.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    (harness.request.input as any).draft = currentDraft;
+    harness.requestRow.inputHash = requestPayloadHash(harness.request);
+    (harness.request.input as any).draft = { ...(harness.request.input as any).draft, summary: 'A changed draft.' };
+    harness.requestRow.inputHash = requestPayloadHash(harness.request);
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      2_000, undefined, 1_000, harness.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('uses the pinned V2 plan and review output ceilings without widening V1 tasks', async () => {
+    const v2Plan = researchV2BudgetHarness({ phase: 'PLAN', maxOutputTokens: 8_000, qualityBounds: RESEARCH_QUALITY_BOUNDS_V2 });
+    await expect((v2Plan.service as any).assertResearchV2DispatchBudget(v2Plan.tx, v2Plan.task, v2Plan.requestRow,
+      v2Plan.currentAttempt, { taskId: v2Plan.taskId, workflowEpoch: 1, leaseToken: 1 }, v2Plan.request,
+      8_000, undefined, 1_000, v2Plan.providerProfile)).resolves.toBeUndefined();
+    const v1Plan = researchV2BudgetHarness({ phase: 'PLAN', maxOutputTokens: 8_000, qualityBounds: RESEARCH_QUALITY_BOUNDS_V1 });
+    await expect((v1Plan.service as any).assertResearchV2DispatchBudget(v1Plan.tx, v1Plan.task, v1Plan.requestRow,
+      v1Plan.currentAttempt, { taskId: v1Plan.taskId, workflowEpoch: 1, leaseToken: 1 }, v1Plan.request,
+      8_000, undefined, 1_000, v1Plan.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    const v2Review = researchV2BudgetHarness({ inputSchema: 'research.review.v1', maxOutputTokens: 6_000, qualityBounds: RESEARCH_QUALITY_BOUNDS_V2 });
+    await expect((v2Review.service as any).assertResearchV2DispatchBudget(v2Review.tx, v2Review.task, v2Review.requestRow,
+      v2Review.currentAttempt, { taskId: v2Review.taskId, workflowEpoch: 1, leaseToken: 1 }, v2Review.request,
+      6_000, undefined, 1_000, v2Review.providerProfile)).resolves.toBeUndefined();
+    const overV2Review = researchV2BudgetHarness({ inputSchema: 'research.review.v1', maxOutputTokens: 6_001, qualityBounds: RESEARCH_QUALITY_BOUNDS_V2 });
+    await expect((overV2Review.service as any).assertResearchV2DispatchBudget(overV2Review.tx, overV2Review.task, overV2Review.requestRow,
+      overV2Review.currentAttempt, { taskId: overV2Review.taskId, workflowEpoch: 1, leaseToken: 1 }, overV2Review.request,
+      6_001, undefined, 1_000, overV2Review.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    const v1Review = researchV2BudgetHarness({ inputSchema: 'research.review.v1', maxOutputTokens: 6_000, qualityBounds: RESEARCH_QUALITY_BOUNDS_V1 });
+    await expect((v1Review.service as any).assertResearchV2DispatchBudget(v1Review.tx, v1Review.task, v1Review.requestRow,
+      v1Review.currentAttempt, { taskId: v1Review.taskId, workflowEpoch: 1, leaseToken: 1 }, v1Review.request,
+      6_000, undefined, 1_000, v1Review.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    const v1ReviewDeadline = researchV2BudgetHarness({ inputSchema: 'research.review.v1', maxOutputTokens: 2_000,
+      qualityBounds: RESEARCH_QUALITY_BOUNDS_V1, deadlineOffsetMs: 620_000 });
+    await expect((v1ReviewDeadline.service as any).assertResearchV2DispatchBudget(v1ReviewDeadline.tx, v1ReviewDeadline.task,
+      v1ReviewDeadline.requestRow, v1ReviewDeadline.currentAttempt,
+      { taskId: v1ReviewDeadline.taskId, workflowEpoch: 1, leaseToken: 1 }, v1ReviewDeadline.request,
+      2_000, undefined, 1_000, v1ReviewDeadline.providerProfile)).resolves.toBeUndefined();
+    const v2ReviewDeadline = researchV2BudgetHarness({ inputSchema: 'research.review.v1', maxOutputTokens: 6_000,
+      qualityBounds: RESEARCH_QUALITY_BOUNDS_V2, deadlineOffsetMs: 620_000 });
+    await expect((v2ReviewDeadline.service as any).assertResearchV2DispatchBudget(v2ReviewDeadline.tx, v2ReviewDeadline.task,
+      v2ReviewDeadline.requestRow, v2ReviewDeadline.currentAttempt,
+      { taskId: v2ReviewDeadline.taskId, workflowEpoch: 1, leaseToken: 1 }, v2ReviewDeadline.request,
+      6_000, undefined, 1_000, v2ReviewDeadline.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('debits follow-up review slots using their stable journal step IDs', async () => {
+    const harness = researchV2BudgetHarness({ inputSchema: 'research.review.v1', maxOutputTokens: 2_000 });
+    harness.task.usageJournal.quality!.refinementsUsed = 1;
+    const initial = harness.task.usageJournal.steps['report-review']!;
+    delete harness.task.usageJournal.steps['report-review'];
+    initial.stepId = 'report-review-1';
+    initial.currentIntent!.stepId = 'report-review-1';
+    harness.task.usageJournal.steps['report-review-1'] = initial;
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      2_000, undefined, 1_000, harness.providerProfile)).resolves.toBeUndefined();
+  });
+
+  it('rejects a follow-up review ID without the matching persisted refinement', async () => {
+    const harness = researchV2BudgetHarness({ inputSchema: 'research.review.v1', maxOutputTokens: 2_000 });
+    const initial = harness.task.usageJournal.steps['report-review']!;
+    delete harness.task.usageJournal.steps['report-review'];
+    initial.stepId = 'report-review-1';
+    initial.currentIntent!.stepId = 'report-review-1';
+    harness.task.usageJournal.steps['report-review-1'] = initial;
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      2_000, undefined, 1_000, harness.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('binds quality goal context, anchors, analysis claims, and seeds to persisted research', async () => {
+    const harness = researchV2BudgetHarness();
+    const evidence = { evidenceId: 'ev-1', sourceKind: 'NEXEDU_PUBLIC', publisherKey: 'nexedu-public-catalog',
+      normalizedUrl: '/roadmaps/application-design', entityId: 'roadmap-1', title: 'Application design roadmap',
+      locator: 'section 1', retrievedAt: new Date().toISOString(), contentHash: 'f'.repeat(64),
+      rightsRef: 'NEXEDU_PUBLIC_CATALOG', excerpt: 'The roadmap structures work into milestones with clear ownership.' };
+    const claim = { claimId: 'claim-1', questionId: 'g1', statement: 'The roadmap structures work into milestones.',
+      status: 'SUPPORTED', evidenceIds: ['ev-1'], locators: ['section 1'], scopeOrVersion: 'Current roadmap',
+      contradictions: [], limitations: [] };
+    const seed = { goalId: 'g1', label: 'INFERENCE', statement: 'Keep project milestones independently reviewable.' };
+    const artifact = { stepId: 'analyze-1', phase: 'ANALYZE', basisHash: 'b'.repeat(64), questionIds: ['g1'],
+      claims: [claim], recommendationSeeds: [seed], coverage: { g1: 'COVERED' }, limitations: [], validatedAt: new Date().toISOString() };
+    harness.task.usageJournal.evidenceRefs = [evidence as any];
+    harness.task.usageJournal.artifacts['analyze-1'] = artifact as any;
+    const input = harness.request.input as any;
+    input.goalContext = makeBudgetResearchGoalContext(input.brief, [artifact], [evidence]);
+    const expectedAnchor = input.goalContext.goalPackets[0].anchors[0];
+    expect(expectedAnchor?.evidenceId).toBe('ev-1');
+    input.selectedExcerpts = [{ ...structuredClone(evidence), excerpt: expectedAnchor.excerpt }];
+    const goalPacket = input.goalContext.goalPackets[0];
+    const assertBudget = async () => (harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task,
+      harness.requestRow, harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      12_000, undefined, 1_000, harness.providerProfile);
+    const refreshPayloadHash = () => { harness.requestRow.inputHash = requestPayloadHash(harness.request); };
+
+    refreshPayloadHash();
+    await expect(assertBudget()).resolves.toBeUndefined();
+    const originalPacket = structuredClone(goalPacket);
+    const originalOmissions = structuredClone(input.goalContext.omissions);
+    input.goalContext.goalPackets.push(structuredClone(goalPacket));
+    refreshPayloadHash();
+    await expect(assertBudget()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    input.goalContext.goalPackets.pop();
+    goalPacket.criteria[0].evidenceState = 'SUPPORTED';
+    refreshPayloadHash();
+    await expect(assertBudget()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    goalPacket.criteria[0].evidenceState = originalPacket.criteria[0].evidenceState;
+    goalPacket.contradictions = [{ evidenceIds: ['ev-1', 'ev-fabricated'], summary: 'Unbound contradiction.' }];
+    refreshPayloadHash();
+    await expect(assertBudget()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    goalPacket.contradictions = originalPacket.contradictions;
+    input.goalContext.omissions.push({ goalId: 'g1', evidenceIds: ['ev-fabricated'], claimIds: [], reason: 'TOKEN_BUDGET' });
+    refreshPayloadHash();
+    await expect(assertBudget()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    input.goalContext.omissions = originalOmissions;
+    goalPacket.anchors[0].excerpt = 'An excerpt absent from authorized evidence.';
+    refreshPayloadHash();
+    await expect(assertBudget()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    goalPacket.anchors[0].excerpt = originalPacket.anchors[0].excerpt;
+    goalPacket.analyzedAssertions[0].statement = 'A fabricated assertion.';
+    refreshPayloadHash();
+    await expect(assertBudget()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    goalPacket.analyzedAssertions[0] = structuredClone(claim);
+    goalPacket.recommendationSeeds[0].statement = 'A fabricated recommendation.';
+    refreshPayloadHash();
+    await expect(assertBudget()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    goalPacket.recommendationSeeds[0] = structuredClone(seed);
+    input.selectedExcerpts[0].rightsRef = 'UNAUTHORIZED_RIGHTS';
+    refreshPayloadHash();
+    await expect(assertBudget()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('reserves COUNT capacity for an unpinned task that may auto-route through Gemini', async () => {
+    const harness = researchV2BudgetHarness();
+    const priorCountAttempts = Array.from({ length: 3 }, () => ({ id: randomUUID(), requestRowId: randomUUID(),
+      phase: 'COUNT_TOKENS', dispatchState: 'SETTLED' }));
+    harness.tx.aiProviderAttempt.findMany.mockResolvedValue([
+      ...(await harness.tx.aiProviderAttempt.findMany()), ...priorCountAttempts,
+    ]);
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      12_000, undefined, 1_000, harness.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    const currentIntent = harness.task.usageJournal.steps['quality-synth-1']!.currentIntent!;
+    currentIntent.providerPin = 'deepseek';
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      12_000, undefined, 1_000, harness.providerProfile)).resolves.toBeUndefined();
+  });
+
+  it('admits a full refinement-sized input only under its pinned V3 bound and still rejects overflow', async () => {
+    for (const bounds of [RESEARCH_QUALITY_BOUNDS_V2, RESEARCH_QUALITY_BOUNDS_V3]) {
+      const h = researchV2BudgetHarness({ qualityBounds: bounds, deadlineOffsetMs: bounds.hardDeadlineMs });
+      h.task.usageJournal.providerPin = 'deepseek';
+      h.task.usageJournal.steps['quality-synth-1']!.currentIntent!.providerPin = 'deepseek';
+      const check = (tokens: number) => (h.service as any).assertResearchV2DispatchBudget(h.tx, h.task, h.requestRow,
+        h.currentAttempt, { taskId: h.taskId, workflowEpoch: 1, leaseToken: 1 }, h.request, 12_000, undefined, tokens, h.providerProfile);
+      if (bounds.boundsVersion === 'research-quality-bounds-v3') {
+        await expect(check(64_000)).resolves.toBeUndefined();
+        await expect(check(72_001)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      } else await expect(check(64_000)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    }
+  });
+
+  it('rejects a quality request whose persisted phase disagrees with its input schema', async () => {
+    const harness = researchV2BudgetHarness({ inputSchema: 'research.plan.v2', maxOutputTokens: 1_000 });
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      1_000, undefined, 1_000, harness.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('reserves the remaining finalization logical steps before dispatch', async () => {
+    const harness = researchV2BudgetHarness({ stepCount: 21 });
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      12_000, undefined, 1_000, harness.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('reserves time for the remaining synthesis finalization suffix', async () => {
+    const harness = researchV2BudgetHarness();
+    const deadlineAt = new Date(Date.now() + 440_000);
+    harness.task.deadlineAt = deadlineAt;
+    harness.requestRow.deadlineAt = deadlineAt;
+    harness.request.deadlineAt = deadlineAt.toISOString();
+    harness.requestRow.inputHash = requestPayloadHash(harness.request);
+    const currentIntent = harness.task.usageJournal.steps['quality-synth-1']!.currentIntent!;
+    currentIntent.effectiveDeadlineAt = deadlineAt.toISOString();
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      12_000, undefined, 1_000, harness.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('debits persisted refinement and repair use from the remaining suffix', async () => {
+    const harness = researchV2BudgetHarness();
+    harness.task.usageJournal.quality!.refinementsUsed = 1;
+    harness.task.usageJournal.quality!.repairsUsed = 1;
+    const deadlineAt = new Date(Date.now() + 400_000);
+    harness.task.deadlineAt = deadlineAt;
+    harness.requestRow.deadlineAt = deadlineAt;
+    harness.request.deadlineAt = deadlineAt.toISOString();
+    harness.requestRow.inputHash = requestPayloadHash(harness.request);
+    harness.task.usageJournal.steps['quality-synth-1']!.currentIntent!.effectiveDeadlineAt = deadlineAt.toISOString();
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      12_000, undefined, 1_000, harness.providerProfile)).resolves.toBeUndefined();
+  });
+
+  it('does not reserve an unplanned second review after one is already persisted', async () => {
+    const harness = researchV2BudgetHarness();
+    const document = makeBudgetResearchReportDocument();
+    harness.task.usageJournal.quality!.drafts = [{ stepId: 'report-synth', hash: 'a'.repeat(64), score: 10, document } as any];
+    harness.task.usageJournal.quality!.review = { stepId: 'report-review-2', reportHash: 'b'.repeat(64), result: {
+      version: 1, action: 'ACCEPT', criteria: [{ goalId: 'g1', criterionId: 'criterion-1', verdict: 'ANSWERED', assertionIds: ['a1'] }],
+      unsupportedAssertionIds: [], issues: [], researchGaps: [],
+    } } as any;
+    harness.task.usageJournal.quality!.refinementsUsed = 2;
+    harness.task.usageJournal.quality!.repairsUsed = 1;
+    for (const stepId of ['report-review-1', 'report-review-2']) {
+      harness.task.usageJournal.steps[stepId] = { stepId, phase: 'SYNTH', dependencyIds: [], status: 'SETTLED',
+        logicalRevision: 1, basisHash: 'c'.repeat(64), attemptIds: [] };
+    }
+    const deadlineAt = new Date(Date.now() + 150_000);
+    harness.task.deadlineAt = deadlineAt;
+    harness.requestRow.deadlineAt = deadlineAt;
+    harness.request.deadlineAt = deadlineAt.toISOString();
+    harness.requestRow.inputHash = requestPayloadHash(harness.request);
+    harness.task.usageJournal.steps['quality-synth-1']!.currentIntent!.effectiveDeadlineAt = deadlineAt.toISOString();
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      12_000, undefined, 1_000, harness.providerProfile)).resolves.toBeUndefined();
+  });
+
+  it('reserves packed-input capacity for the remaining finalization suffix', async () => {
+    const harness = researchV2BudgetHarness();
+    const prior = Array.from({ length: 7 }, () => ({ id: randomUUID(), requestRowId: randomUUID(), phase: 'GENERATE',
+      dispatchState: 'SETTLED', reservedInputTokens: 47_000, observedInputTokens: 47_000,
+      reservedOutputTokens: 0, observedOutputTokens: 0 }));
+    harness.tx.aiProviderAttempt.findMany.mockResolvedValue([
+      ...(await harness.tx.aiProviderAttempt.findMany()), ...prior,
+    ]);
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      12_000, undefined, 1_000, harness.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('reserves total output capacity for the remaining finalization suffix', async () => {
+    const harness = researchV2BudgetHarness();
+    const prior = Array.from({ length: 8 }, () => ({ id: randomUUID(), requestRowId: randomUUID(), phase: 'GENERATE',
+      dispatchState: 'SETTLED', reservedInputTokens: 1_000, observedInputTokens: 1_000,
+      reservedOutputTokens: 12_000, observedOutputTokens: 12_000 }));
+    harness.tx.aiProviderAttempt.findMany.mockResolvedValue([
+      ...(await harness.tx.aiProviderAttempt.findMany()), ...prior,
+    ]);
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      12_000, undefined, 1_000, harness.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('rejects more unique stable logical steps than the quality snapshot permits', async () => {
+    const harness = researchV2BudgetHarness({ phase: 'PLAN', stepCount: 25 });
+    await expect((harness.service as any).assertResearchV2DispatchBudget(harness.tx, harness.task, harness.requestRow,
+      harness.currentAttempt, { taskId: harness.taskId, workflowEpoch: 1, leaseToken: 1 }, harness.request,
+      3_000, undefined, 1_000, harness.providerProfile)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
   });
 
   it('dispatches the exact granted Companion follow-up once through the scripted transport', async () => {

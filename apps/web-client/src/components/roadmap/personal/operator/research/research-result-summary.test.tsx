@@ -71,6 +71,38 @@ function makeTask(result: Partial<ResearchResultV1> = {}): ResearchViewV1 {
 }
 
 describe('ResearchResultSummary report viewer', () => {
+  it('renders the quality report text as the primary Web report with its backend references', () => {
+    const task = makeTask();
+    task.result!.reportText = '# TOEIC delivery plan\n\n## Goal\nBuild a phased MVP with clear scoring assumptions. [1]';
+    task.result!.sources = [task.result!.sources[0]!];
+    const html = renderToStaticMarkup(<ResearchResultSummary task={task} copied={false} onCopy={vi.fn()} onDownloadPdf={vi.fn()} />);
+    expect(html).toContain('TOEIC delivery plan');
+    expect(html).toContain('Build a phased MVP with clear scoring assumptions. [1]');
+    expect(html).toContain('PostgreSQL 16 Documentation');
+    expect(html).not.toContain('<table');
+  });
+
+  it('renders canonical report tables and all 24 references without exposing internal IDs', () => {
+    const task = makeTask();
+    const source = task.result!.sources[0]!;
+    task.result!.sources = Array.from({ length: 24 }, (_, index) => ({ ...source, evidenceId: `internal-source-${index + 1}`, title: `Reference ${index + 1}` }));
+    const assertionIds = task.result!.sources.map((_, index) => `internal-assertion-${index + 1}`);
+    task.result!.reportDocument = { version: 1, language: 'vi', title: 'Kiến trúc MVP', summary: 'Cơ sở dữ liệu được đối chiếu theo tài liệu.',
+      summaryAssertionIds: assertionIds, disposition: 'REPORT', assumptions: [], materialLimitations: [],
+      assertions: task.result!.sources.map((item, index) => ({ kind: 'VERIFIED_FACT', assertionId: assertionIds[index]!, text: 'Thông tin PostgreSQL.', goalIds: ['database-choice'], scopeOrVersion: '16',
+        evidenceAnchors: [{ evidenceId: item.evidenceId, locator: 'Transactions', quote: 'Transactions' }] })),
+      sections: [{ sectionId: 'stack', title: 'Công nghệ đề xuất', goalIds: ['database-choice'], blocks: [{ kind: 'TABLE',
+        headers: [{ text: 'Thành phần', assertionIds: [] }, { text: 'Công nghệ', assertionIds: [] }],
+        rows: [[{ text: 'Dữ liệu', assertionIds: [assertionIds[0]!] }, { text: 'PostgreSQL', assertionIds: [assertionIds[0]!] }]] }] }],
+    };
+    const html = renderToStaticMarkup(<ResearchResultSummary task={task} copied={false} onCopy={vi.fn()} />);
+    expect(html).toContain('Kiến trúc MVP');
+    expect(html).toContain('<table');
+    expect(html).toContain('Reference 24');
+    expect(html).not.toContain('internal-source-');
+    expect(html).not.toContain('internal-assertion-');
+    expect(html).not.toContain('Tổng hợp nhanh');
+  });
   it('gives the response a clear document title, reading surface and grouped content before its actions', () => {
     const html = renderToStaticMarkup(<ResearchResultSummary task={makeTask()} copied={false} onCopy={vi.fn()} />);
     expect(html).toContain('<h2');

@@ -4,11 +4,13 @@ import { Check, Copy, FileDown, MessageSquarePlus } from 'lucide-react';
 import {
   buildResearchReportSections,
   formatResearchReportMarkdown,
+  projectCanonicalResearchReport,
   type ResearchCapabilityViewV1,
   type ResearchReportInput,
   type ResearchViewV1,
 } from '@lms/types';
 import { Button } from '@/components/ui/button';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { CompanionMarkdown } from '@/components/roadmap/personal/operator/companion-markdown';
 import { Agent2Avatar } from '@/components/ai/agent-identities';
 
@@ -17,6 +19,7 @@ export function buildBlueprintMarkdown(
   capabilities?: ResearchCapabilityViewV1 | null,
 ): string {
   if (!task.result) return `# ${task.goal}`;
+  if (task.result.reportText) return task.result.reportText;
   return formatResearchReportMarkdown({
     goal: task.goal,
     language: task.language,
@@ -54,9 +57,14 @@ export function ResearchResultSummary({
     capabilities,
     result,
   };
-  const fullReport = buildResearchReportSections(reportInput).kind === 'REPORT';
-  const reportMarkdown = formatResearchReportMarkdown(reportInput);
+  const fullReport = Boolean(result.reportText) || buildResearchReportSections(reportInput).kind === 'REPORT';
+  const canonical = projectCanonicalResearchReport(reportInput);
+  const readingCell = (cell: { text: string; citationNumbers: number[] }) => <>{cell.text}{cell.citationNumbers.map(number => (
+    <a key={number} href={`#research-${task.id}-source-${number}`} aria-label={`${task.language === 'vi' ? 'Nguồn' : 'Source'} ${number}`} className="ml-1 text-primary underline">[{number}]</a>
+  ))}</>;
+  const reportMarkdown = result.reportText ?? formatResearchReportMarkdown(reportInput);
   const displayMarkdown = fullReport ? reportMarkdown.replace(/^# [^\n]+\n+/u, '') : reportMarkdown;
+  const textTitle = result.reportText?.match(/^#\s+(.+)$/mu)?.[1]?.trim();
 
   return (
     <section aria-label="Báo cáo nghiên cứu" className="overflow-hidden rounded-2xl border border-border/70 bg-card">
@@ -65,12 +73,12 @@ export function ResearchResultSummary({
         <div className="flex items-center gap-3">
           <Agent2Avatar className="size-9" />
           <div>
-            <h2 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{fullReport ? 'Báo cáo nghiên cứu' : 'Tổng hợp nhanh'}</h2>
+            <h2 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{textTitle ?? canonical?.title ?? (fullReport ? 'Báo cáo nghiên cứu' : 'Tổng hợp nhanh')}</h2>
             <p className="mt-1 text-xs text-muted-foreground">Research Advisor · {fullReport ? 'Phân tích và đề xuất' : 'Kết quả và gợi ý cho yêu cầu của bạn'}</p>
           </div>
         </div>
       <div className="flex flex-wrap gap-2">
-        {fullReport && onDownloadPdf && (
+        {!result.reportText && fullReport && onDownloadPdf && (
           <Button
             type="button"
             variant={preferredFormat === 'PDF' ? 'default' : 'outline'}
@@ -141,7 +149,42 @@ export function ResearchResultSummary({
 
       <div className="px-5 py-6 sm:px-8 sm:py-8">
       <div className="mx-auto min-w-0 max-w-[75ch] break-words [&_p]:text-[15px] [&_p]:leading-7 [&_li]:text-[15px] [&_li]:leading-7 [&_ul]:space-y-3 [&_ol]:space-y-3 [&_h2]:mt-8 [&_h2]:mb-3 [&_h2]:text-lg [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base">
-        <CompanionMarkdown text={displayMarkdown} />
+        {result.reportText ? <div className="space-y-5">
+          <CompanionMarkdown text={result.reportText} />
+          {result.sources.length > 0 && <section>
+            <h3 className="font-semibold">{task.language === 'vi' ? 'Nguồn tham khảo' : 'References'}</h3>
+            <ol className="list-none space-y-3">{result.sources.map((source, index) => <li key={source.evidenceId} id={`research-${task.id}-source-${index + 1}`}>
+              <span>[{index + 1}] </span>{source.url
+                ? <a href={source.url} target="_blank" rel="noopener noreferrer" className="text-primary underline">{source.title}</a>
+                : <span>{source.title}</span>}
+              {source.publishedAtOrVersion && <span> ({source.publishedAtOrVersion})</span>}
+              {source.attribution && <p>{source.attribution}</p>}
+              {source.licenseUrl && <a href={source.licenseUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline">{task.language === 'vi' ? 'Điều khoản sử dụng' : 'License'}</a>}
+            </li>)}</ol>
+          </section>}
+        </div> : canonical ? <div className="space-y-5">
+          <p>{readingCell({ text: canonical.summary, citationNumbers: canonical.summaryCitations })}</p>
+          {canonical.sections.map((section, sectionIndex) => <section key={sectionIndex}>
+            <h3 className="font-semibold">{section.title}</h3>
+            <div className="space-y-4">{section.blocks.map((block, blockIndex) => block.kind === 'PARAGRAPH'
+              ? <p key={blockIndex}>{readingCell(block)}</p>
+              : block.kind === 'LIST'
+                ? <ul key={blockIndex} className="list-disc pl-5">{block.items.map((item, index) => <li key={index}>{readingCell(item)}</li>)}</ul>
+                : <Table key={blockIndex} aria-label={section.title}>
+                    <TableHeader><TableRow>{block.headers.map((cell, index) => <TableHead key={index} scope="col">{readingCell(cell)}</TableHead>)}</TableRow></TableHeader>
+                    <TableBody>{block.rows.map((row, rowIndex) => <TableRow key={rowIndex}>{row.map((cell, index) => <TableCell key={index}>{readingCell(cell)}</TableCell>)}</TableRow>)}</TableBody>
+                  </Table>)}</div>
+          </section>)}
+          {canonical.sources.length > 0 && <section>
+            <h3 className="font-semibold">{task.language === 'vi' ? 'Nguồn tham khảo' : 'References'}</h3>
+            <ol className="list-none space-y-3">{canonical.sources.map((source, index) => <li key={source.evidenceId} id={`research-${task.id}-source-${index + 1}`}>
+              <span>[{index + 1}] </span><a href={source.url} target="_blank" rel="noopener noreferrer" className="text-primary underline">{source.title}</a>
+              {source.publishedAtOrVersion && <span> ({source.publishedAtOrVersion})</span>}
+              {source.attribution && <p>{source.attribution}</p>}
+              {source.licenseUrl && <a href={source.licenseUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline">{task.language === 'vi' ? 'Điều khoản sử dụng' : 'License'}</a>}
+            </li>)}</ol>
+          </section>}
+        </div> : <CompanionMarkdown text={displayMarkdown} />}
       </div>
       </div>
     </section>
