@@ -515,7 +515,27 @@ function seedQualityTextFinalization(h: ReturnType<typeof createV2EngineHarness>
 }
 
 describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
-  it('keeps content-first reports and refines only the rejected goal section', async () => {
+  it('uses brief technologies to prioritize approved publishers instead of manifest-order defaults', async () => {
+    const plan = makePlanV2('GENERAL_RESEARCH', 2);
+    plan.outputProfile={includeArchitectureBlueprint:false,includeComparisonMatrix:false,includeSkillLinks:false};
+    plan.queries = ['Next.js rendering', 'NestJS modules'];
+    plan.publisherFamilies = ['postgresql-docs', 'w3c-standards'];
+    plan.brief = { version:1, objective:'Choose an application stack', audience:'Small team', language:'en', scope:'An MVP',
+      exclusions:[], assumptions:[], deliverables:[{deliverableId:'report',title:'Implementation report'}],
+      goals:plan.subQuestions.map(q=>({goalId:q.questionId,question:q.question,priority:'CORE',answerCriteria:['Explain choices'],evidenceNeeds:[],deliverableIds:['report']})),
+      queryPlan:plan.queries.map((query,i)=>({queryId:`query-${i+1}`,goalIds:[plan.subQuestions[i]!.questionId],query,publisherFamilies:plan.publisherFamilies,purpose:'implementation'})) };
+    const h=createV2EngineHarness({evidenceCount:0,stepHandler:async req=>req.inputSchema==='research.plan.v2'
+      ? {kind:'SETTLED',provider:'deepseek',model:'deepseek-v4-flash',view:{requestId:req.requestId,purpose:'research-text',status:'SETTLED',usage:{inputTokens:100,outputTokens:100},result:plan}} as any
+      : {kind:'WAIT_CAPACITY',retryAtMs:Date.now()+30000,dimension:'PROVIDER_CAPACITY',intentConsumed:false} as any});
+    h.taskRow.usageJournal=createLegacyQualityJournal();
+    await h.runner.runClaimed(h.lease,new AbortController().signal,h.deps);
+    expect(h.deps.searchIndex, JSON.stringify({reason:h.taskRow.reason,steps:h.taskRow.usageJournal.steps})).toHaveBeenCalled();
+    const families=(h.deps.searchIndex as ReturnType<typeof vi.fn>).mock.calls[0]![0].publisherFamilies;
+    expect(families).toContain('nextjs-docs');expect(families).toContain('nestjs-docs');
+    expect(families.indexOf('nextjs-docs')).toBeLessThan(families.indexOf('w3c-standards'));
+  });
+
+  it.each([false,true])('keeps natural Markdown reports and refines only rejected goal sections, plain IDs=%s', async plainIds => {
     let synthesisCount = 0;
     let reviewCount = 0;
     let refinementInput = '';
@@ -527,7 +547,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
         expect(input.contentVersion).toBe(1);
         if (synthesisCount === 1) return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
           requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 400, outputTokens: 300 },
-          result: { reportText: '# Research report\n\n## [q1] Durable design\nKeep this accepted section unchanged. [ev-v2-1]\n\n## [q2] Replication plan\nReplace this provisional section. [ev-v2-2]' },
+          result: { reportText: `# Research report\n\n## ${plainIds ? 'q1' : '[q1]'} Durable design\nKeep this accepted section unchanged. [ev-v2-1]\n\n## Practical summary\nKeep this useful commentary.\n\n## ${plainIds ? 'q2' : '[q2]'} Replication plan\nReplace this provisional section. [ev-v2-2]` },
         } as any };
         refinementInput = input.draftText;
         return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
@@ -560,6 +580,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     expect(h.taskRow.result.status).toBe('COMPLETE');
     expect(h.taskRow.result).not.toHaveProperty('reportDocument');
     expect(h.taskRow.result.reportText).toContain('Keep this accepted section unchanged. [1]');
+    expect(h.taskRow.result.reportText).toContain('Keep this useful commentary.');
     expect(h.taskRow.result.reportText).toContain('Use a staged replication rollout with rollback checks. [1]');
     expect(h.taskRow.result.reportText).not.toContain('Replace this provisional section');
     expect(refinementInput).toContain('Keep this accepted section unchanged. [ev-v2-1]');
@@ -640,12 +661,14 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
   });
 
   it('keeps a settled invalid PLAN distinct from provider unavailability at terminal status', async () => {
-    const h = createV2EngineHarness({ evidenceCount: 0, stepHandler: async request => ({
+    const seen: any[] = [];
+    const h = createV2EngineHarness({ evidenceCount: 0, stepHandler: async request => { seen.push(request); return ({
       kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
         requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 200, outputTokens: 80 },
-        result: { failure: { version: 1, stage: 'PLAN', code: request.stepId === 'plan-1' ? 'SCHEMA_MISMATCH' : 'VALIDATION_FAILURE' } },
+        result: { failure: { version: 1, stage: 'PLAN', code: !request.input.repairFeedback ? 'SCHEMA_MISMATCH' : 'VALIDATION_FAILURE',
+          issues: [{ path: 'brief.goals[].answerCriteria', code: 'too_small' }] } },
       } as any,
-    }) });
+    }); } });
     const journal = createInitialLangGraphQualityJournalV2(1, new Date().toISOString(), 'deepseek');
     h.taskRow.usageJournal = journal;
     h.taskRow.deadlineAt = h.lease.deadlineAt = new Date(Date.parse(journal.asOf) + journal.quality!.bounds.hardDeadlineMs);
@@ -656,6 +679,9 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     expect(h.taskRow.status).toBe('FAILED');
     expect(h.taskRow.reason).toBe('RESEARCH_OUTPUT_INVALID');
     expect(h.taskRow.usageJournal.quality.lastFailure).toMatchObject({ stage: 'PLAN', code: 'VALIDATION_FAILURE' });
+    expect(seen.find(call => call.input.repairFeedback)?.input.repairFeedback)
+      .toEqual(['SCHEMA_MISMATCH: brief.goals[].answerCriteria: too_small']);
+    expect(h.taskRow.usageJournal.quality.lastFailure.issues).toEqual([{ path: 'brief.goals[].answerCriteria', code: 'too_small' }]);
     expect(h.taskRow.reason).not.toBe('PROVIDER_TEMPORARILY_UNAVAILABLE');
   });
 

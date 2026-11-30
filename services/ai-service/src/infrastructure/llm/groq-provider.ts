@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { researchReportDocumentV1Schema, researchReportReviewV1Schema } from '@lms/types';
+import { researchReportDocumentV1Schema, researchReportReviewV1Schema, researchModeSchema, type ResearchModeV1 } from '@lms/types';
 import { getEncoding } from 'js-tiktoken';
 import { AI_REQUEST_MAX_BYTES, companionDraftAnswerSchema, companionGenerationInputSchema, companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, researchDecisionV1Schema, researchLegacyPlanV2Schema, researchPlanV1Schema, researchPlanV2BriefWriterSchema, researchPlanV2QualityWriterSchema, researchResultV1Schema, researchStepArtifactV2Schema, researchUseSelectionV1Schema, type AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
@@ -9,7 +9,7 @@ import { normalizeCompanionReadProviderAnswer, parseOperatorProviderCall,
   projectCompanionReadProviderDeclarations, projectOperatorProviderDeclarations, unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
 import { normalizeOptionalFields } from '../../agent-core/tools/operator-provider-protocol.js';
 import { AiProviderInputError, AiProviderRegistry, cleanCompanionAnswerText, normalizeResearchDecisionProviderOutput,
-  normalizeResearchPlanV2ProviderOutput, projectResearchPlanV2BriefWriter, researchPlanValidationFailure, researchQualityFailure, normalizeResearchStepArtifactV2ProviderOutput, normalizeResearchSynthesisProviderOutput, type ExtractedProviderResult,
+  normalizeResearchPlanV2ProviderOutput, normalizeResearchPlanBriefWriter, projectResearchPlanV2BriefWriter, researchPlanValidationFailure, researchQualityFailure, normalizeResearchStepArtifactV2ProviderOutput, normalizeResearchSynthesisProviderOutput, type ExtractedProviderResult,
   type PreparedProviderRequest, type ProviderTokenDetails, type ProviderUsage } from './provider-registry.js';
 import { BoundedHttpError, fetchBounded } from '@lms/nestjs-common';
 
@@ -453,6 +453,10 @@ export class GroqProviderAdapter {
       ? costStatus(response.usage.cost, actualUsdMicros) : 'MISSING';
     const malformed = (detail: string) => new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT', usage, responseId,
       actualUsdMicros, undefined, reportedCostStatus, detail, undefined, tokenDetails);
+    if (isRecord(response) && isRecord(response.error) && response.error.code === 'STREAM_GENERATION_FAILED') {
+      throw new GroqProviderError('GENERATE', 'TRANSIENT_SERVER_ERROR', 200, 'SENT', usage, responseId,
+        actualUsdMicros, 'PROVIDER', reportedCostStatus, undefined, undefined, tokenDetails);
+    }
     if (isRecord(response) && response.error !== undefined) throw malformed('HTTP_ERROR_ENVELOPE');
     if (!isRecord(response) || !Array.isArray(response.choices) || response.choices.length !== 1) throw malformed('INVALID_ENVELOPE');
     if (response.model !== profile.model) throw malformed('MODEL_MISMATCH');
@@ -559,19 +563,22 @@ export class GroqProviderAdapter {
         }
         const allowedPublishers = isRecord(request.input) && Array.isArray(request.input.allowedPublishers)
           ? request.input.allowedPublishers.filter((value): value is string => typeof value === 'string') : [];
-        if (qualityPlan && contentVersion && !researchPlanV2BriefWriterSchema.safeParse(parsedJson).success) {
-          return withDetails({ result: researchQualityFailure('PLAN', 'SCHEMA_MISMATCH'), usage: usage!,
+        const writerPlan = qualityPlan && contentVersion ? researchPlanV2BriefWriterSchema.safeParse(normalizeResearchPlanBriefWriter(parsedJson)) : undefined;
+        if (writerPlan && !writerPlan.success) {
+          return withDetails({ result: researchQualityFailure('PLAN', 'SCHEMA_MISMATCH', undefined, writerPlan.error.issues), usage: usage!,
             providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
         }
         const normalizedPlan = qualityPlan && contentVersion
           ? projectResearchPlanV2BriefWriter(parsedJson, allowedPublishers, {
               goal: isRecord(request.input) && typeof request.input.goal === 'string' ? request.input.goal : 'Research request',
               language: isRecord(request.input) && request.input.language === 'vi' ? 'vi' : 'en',
+              researchMode: isRecord(request.input) && researchModeSchema.safeParse(request.input.researchMode).success
+                ? request.input.researchMode as ResearchModeV1 : undefined,
             })
           : normalizeResearchPlanV2ProviderOutput(parsedJson, qualityPlan ? 1 : undefined, allowedPublishers);
         const plan = (qualityPlan ? researchPlanV2QualityWriterSchema : researchLegacyPlanV2Schema).safeParse(normalizedPlan);
         if (!plan.success) {
-          if (qualityPlan && contentVersion) return withDetails({ result: researchQualityFailure('PLAN', 'VALIDATION_FAILURE'), usage: usage!,
+          if (qualityPlan && contentVersion) return withDetails({ result: researchQualityFailure('PLAN', 'VALIDATION_FAILURE', undefined, plan.error.issues), usage: usage!,
             providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           if (qualityPlan) return withDetails({ result: researchPlanValidationFailure('INVALID_SCHEMA', plan.error.issues), usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           const issueSummary = plan.error.issues.slice(0, 3)
@@ -805,21 +812,24 @@ class DeepSeekEventStream {
   private eventBytes = 0;
   private pendingCr = false;
   private malformed = false;
+  private malformedDetail = 'SSE_INVALID_ENVELOPE';
   private overflow = false;
   private retainedBytes = 0;
   private id: string | undefined;
+  private responseModel: string | undefined;
   private content = '';
   private refusal = '';
   private finishReason: string | undefined;
   private usage: unknown;
   private done = false;
+  private providerFailure = false;
   constructor(private readonly model: string, private readonly contentChars = Infinity) {}
 
   push(bytes: Uint8Array): void {
     if (this.malformed) return;
     let text: string;
     try { text = this.decoder.decode(bytes, { stream: true }); }
-    catch { this.malformed = true; return; }
+    catch { this.malformed = true; this.malformedDetail = 'SSE_INVALID_UTF8'; return; }
     this.consumeText(text);
   }
 
@@ -847,17 +857,36 @@ class DeepSeekEventStream {
 
   private consumeEvent(data: string): void {
     if (this.malformed || !data) return;
-    const invalid: () => never = () => { throw new Error('SSE_INVALID'); };
+    const invalid: (detail?: string) => never = (detail = 'SSE_INVALID_ENVELOPE') => {
+      this.malformedDetail = detail; throw new Error('SSE_INVALID');
+    };
     try {
-      if (this.done) invalid();
+      if (this.done) invalid('SSE_DATA_AFTER_DONE');
       if (data === '[DONE]') { this.done = true; return; }
-      const chunk: unknown = JSON.parse(data);
-      if (!isRecord(chunk) || chunk.error !== undefined || chunk.model !== this.model || !Array.isArray(chunk.choices)) invalid();
-      const currentId = safeId(chunk.id);
-      if (!currentId || this.id && currentId !== this.id) invalid();
+      let chunk: unknown;
+      try { chunk = JSON.parse(data); } catch { invalid('SSE_INVALID_JSON'); }
+      if (!isRecord(chunk) || !Array.isArray(chunk.choices)) invalid();
+      if (chunk.error !== undefined) {
+        if (chunk.choices.length || this.usage !== undefined || !parseUsage(chunk.usage)) invalid('SSE_ERROR_EVENT');
+        if (chunk.id !== undefined && (!safeId(chunk.id) || this.id !== undefined && chunk.id !== this.id)) invalid('SSE_ID_MISMATCH');
+        if (chunk.model !== undefined && (typeof chunk.model !== 'string'
+          || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/u.test(chunk.model)
+          || this.responseModel !== undefined && chunk.model !== this.responseModel)) invalid('SSE_MODEL_MISMATCH');
+        this.captureUsage(chunk.usage);
+        this.providerFailure = true; this.content = ''; this.refusal = ''; return;
+      }
+      if (this.providerFailure) invalid('SSE_DATA_AFTER_ERROR');
+      const terminalUsageOnly = chunk.choices.length === 0 && chunk.usage != null && Boolean(this.finishReason);
+      // Gateway request aliases may resolve to a canonical response label; the request pin remains authoritative.
+      const model = terminalUsageOnly && chunk.model === undefined ? this.responseModel : chunk.model;
+      if (typeof model !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/u.test(model)
+        || this.responseModel !== undefined && model !== this.responseModel) invalid('SSE_MODEL_MISMATCH');
+      this.responseModel = model;
+      const currentId = terminalUsageOnly && chunk.id === undefined ? this.id : safeId(chunk.id);
+      if (!currentId || this.id && currentId !== this.id) invalid('SSE_ID_MISMATCH');
       this.id = currentId;
       if (chunk.choices.length) {
-        if (this.finishReason || chunk.choices.length !== 1) invalid();
+        if (this.finishReason || chunk.choices.length !== 1) invalid('SSE_CHOICE_SEQUENCE');
         const choice = chunk.choices[0];
         if (!isRecord(choice) || choice.index !== 0 || !isRecord(choice.delta)) invalid();
         const delta = choice.delta;
@@ -881,25 +910,41 @@ class DeepSeekEventStream {
         }
       }
       if (chunk.usage != null) {
-        if (this.usage !== undefined || !this.finishReason || !parseUsage(chunk.usage)) invalid();
-        const raw = chunk.usage as RecordValue;
-        const tokens = parseUsage(raw)!;
-        const details = parseTokenDetails(raw);
-        this.usage = { prompt_tokens: tokens.inputTokens, completion_tokens: tokens.outputTokens,
-          ...(details?.cachedTokens === undefined ? {} : { prompt_tokens_details: { cached_tokens: details.cachedTokens } }),
-          ...(details?.reasoningTokens === undefined ? {} : { completion_tokens_details: { reasoning_tokens: details.reasoningTokens } }),
-          ...(raw.cost === undefined ? {} : { cost: typeof raw.cost === 'number' || typeof raw.cost === 'string' && raw.cost.length <= 80 ? raw.cost : 'MALFORMED' }),
-        };
+        if (this.usage !== undefined || !this.finishReason || !parseUsage(chunk.usage)) invalid('SSE_USAGE_SEQUENCE');
+        this.captureUsage(chunk.usage);
       }
     } catch { this.malformed = true; this.content = ''; this.refusal = ''; }
   }
 
+  private captureUsage(value: unknown): void {
+    const raw = value as RecordValue;
+    const tokens = parseUsage(raw)!;
+    const details = parseTokenDetails(raw);
+    this.usage = { prompt_tokens: tokens.inputTokens, completion_tokens: tokens.outputTokens,
+      ...(details?.cachedTokens === undefined ? {} : { prompt_tokens_details: { cached_tokens: details.cachedTokens } }),
+      ...(details?.reasoningTokens === undefined ? {} : { completion_tokens_details: { reasoning_tokens: details.reasoningTokens } }),
+      ...(raw.cost === undefined ? {} : { cost: typeof raw.cost === 'number' || typeof raw.cost === 'string' && raw.cost.length <= 80 ? raw.cost : 'MALFORMED' }),
+    };
+  }
+
   finish(): RecordValue {
-    try { this.consumeText(this.decoder.decode(), true); } catch { this.malformed = true; }
-    if (this.malformed || this.line || this.data || !this.done || !this.id || !this.finishReason || this.usage === undefined) {
-      throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', 200, 'SENT');
+    let tail = '';
+    try { tail = this.decoder.decode(); } catch { this.malformed = true; this.malformedDetail = 'SSE_INVALID_UTF8'; }
+    this.consumeText(tail, true);
+    if (!this.malformed && this.providerFailure && this.usage !== undefined && !this.line && !this.data) {
+      return { id: this.id, model: this.model, usage: this.usage, error: { code: 'STREAM_GENERATION_FAILED' } };
     }
-    return { id: this.id, model: this.model, choices: [{ finish_reason: this.finishReason,
+    if (this.malformed || this.line || this.data || !this.done || !this.id || !this.finishReason || this.usage === undefined) {
+      const detail = this.malformed ? this.malformedDetail : this.line || this.data ? 'SSE_INCOMPLETE_EVENT'
+        : !this.done ? 'SSE_MISSING_DONE' : !this.id ? 'SSE_MISSING_ID' : !this.finishReason ? 'SSE_MISSING_FINISH' : 'SSE_MISSING_USAGE';
+      throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', 200, 'SENT', undefined, undefined, undefined, 'VALIDATION', 'MISSING', detail);
+    }
+    if (!['stop', 'length', 'content_filter'].includes(this.finishReason!)) {
+      return { id: this.id, model: this.model, usage: this.usage, error: { code: 'STREAM_GENERATION_FAILED' } };
+    }
+    return { id: this.id, model: this.model,
+      ...(this.responseModel !== this.model ? { responseModelHash: serviceBodyHash(this.responseModel) } : {}),
+      choices: [{ finish_reason: this.finishReason,
       message: { content: this.content, ...(this.refusal ? { refusal: this.refusal } : {}) } }], usage: this.usage,
       ...(this.overflow ? { retainedContentOverflow: true } : {}) };
   }
@@ -964,12 +1009,17 @@ export class GroqProviderTransport {
       try {
         if (profile.provider === 'deepseek' && JSON.parse(body).stream === true) {
           if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/event-stream') {
-            throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT');
+            throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT', undefined, undefined, undefined,
+              'VALIDATION', 'MISSING', 'SSE_CONTENT_TYPE');
           }
-          if (!stream || !streaming) throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT');
+          if (!stream || !streaming) throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT', undefined, undefined, undefined,
+            'VALIDATION', 'MISSING', 'SSE_NOT_CONSUMED');
           parsed = stream.finish();
         } else parsed = await response.json();
-      } catch { throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT'); }
+      } catch (error) {
+        if (error instanceof GroqProviderError || error instanceof BoundedHttpError) throw error;
+        throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT');
+      }
       const rateHeaders = [
         'limit-requests', 'limit-tokens', 'remaining-requests', 'remaining-tokens', 'reset-requests', 'reset-tokens',
       ].flatMap(name => {
