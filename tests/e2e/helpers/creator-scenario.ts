@@ -1,6 +1,17 @@
 import { expect, request, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { createDevelopmentSession } from '../../../scripts/lib/development-identities.cjs';
+import { createDevelopmentSession, resolveDevelopmentIdentities } from '../../../scripts/lib/development-identities.cjs';
+
+export function creatorAdminIdentity() {
+  const identities = resolveDevelopmentIdentities();
+  const fallback = identities.find(({ id }) => id === 'nexedu-knowledge-reviewer')
+    ?? identities.find(({ id }) => id === 'nexedu-canonical-admin');
+  if (!fallback) throw new Error('No reusable development Admin identity is configured.');
+  return {
+    email: process.env.E2E_CREATOR_ADMIN_EMAIL?.trim() || fallback.email,
+    password: fallback.password,
+  };
+}
 
 /** Normal development owners; only scenario-owned resources are archived/disabled. */
 export async function creatorScenario() {
@@ -31,9 +42,8 @@ export async function creatorScenario() {
     expect(result.body.trace_id).toBeTruthy();
     return result.body.data;
   }
-  const adminLogin = await ok(undefined, '/auth/login', 'POST', {
-    email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_PASSWORD,
-  });
+  const adminIdentity = creatorAdminIdentity();
+  const adminLogin = await ok(undefined, '/auth/login', 'POST', adminIdentity);
   const admin = adminLogin.accessToken as string;
   sessions.push(admin);
 
@@ -52,7 +62,7 @@ export async function creatorScenario() {
       }, 201);
       await ok(admin, `/auth/admin/creator/applications/${application.id || application.request?.id}/approve`, 'PUT', {});
     }
-    return { email, token, id: registered.user.id as string };
+    return { email, token, refreshToken: registered.refreshToken as string, id: registered.user.id as string };
   }
   const creator = await actor('CREATOR');
 
@@ -63,6 +73,16 @@ export async function creatorScenario() {
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
     await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: 30_000 });
     await page.goto(destination);
+  }
+  async function openLearnerPage(page: Page, learner: { token: string; refreshToken: string }, destination: string) {
+    const url = process.env.E2E_BASE_URL || 'http://localhost:3000';
+    // Reuse the real session issued to the fixture by Auth.
+    await page.context().addCookies([
+      { name: 'accessToken', value: learner.token, url, httpOnly: true, sameSite: 'Lax' },
+      { name: 'refreshToken', value: learner.refreshToken, url, httpOnly: true, sameSite: 'Lax' },
+    ]);
+    await page.goto(destination);
+    await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
   }
   const readCourse = (id: string) => ok(creator.token, `/course/api/instructor/courses/${id}`);
   async function courseBudget(reserve = 40) {
@@ -117,7 +137,7 @@ export async function creatorScenario() {
     let course = await ok(creator.token, '/course/api/courses', 'POST', {
       title, description: 'A complete development article explaining safe HTTP retry behavior.',
       price: 0, creatorResourceKind: kind, categoryId: categories[0].id,
-      ...(kind === 'SKILL' ? { idempotencyKey: randomUUID() } : {}),
+      idempotencyKey: randomUUID(),
     }, 201);
     courses.push(course.id);
     const chapter = await ok(creator.token, `/course/api/courses/${course.id}/chapters`, 'POST', {
@@ -175,5 +195,5 @@ export async function creatorScenario() {
     for (const token of sessions) await call(token, '/auth/logout', 'POST');
     await client.dispose();
   }
-  return { marker, creator, admin, actor, signIn, call, ok, article, readCourse, courseBudget, courses, paths, cleanup };
+  return { marker, creator, admin, actor, signIn, openLearnerPage, call, ok, article, readCourse, courseBudget, courses, paths, cleanup };
 }

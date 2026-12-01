@@ -126,14 +126,14 @@ describe('AiProviderClient', () => {
     vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));
     const fetcher = vi.fn(async () => new Response(JSON.stringify({
       success: true, code: 200,
-      data: { capability: 'career-intelligence', configured: true, enabled: true, provider: 'gemini', model: 'gemini-3.5-flash-lite', routeVersion: 'route-v1', profileVersion: 'career-intelligence-v1', termsVersion: 'career-gemini-free-reviewed-v1:route-v1', disclosure: 'Review the source before sharing.', maxOutputTokens: 2000, agentRoutingEnabled },
+      data: { capability: 'career-intelligence', configured: true, enabled: true, featureEnabled: false, provider: 'gemini', model: 'gemini-3.5-flash-lite', routeVersion: 'route-v1', profileVersion: 'career-intelligence-v1', termsVersion: 'career-gemini-free-reviewed-v1:route-v1', disclosure: 'Review the source before sharing.', maxOutputTokens: 2000, agentRoutingEnabled },
       trace_id: 'trace-fixture',
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
     vi.stubGlobal('fetch', fetcher);
     const client = new AiProviderClient('learning-service');
 
     await expect(client.getCapabilityProfile('career-intelligence', 'trace-fixture')).resolves.toMatchObject({
-      configured: true, enabled: true, model: 'gemini-3.5-flash-lite', profileVersion: 'career-intelligence-v1',
+      configured: true, enabled: true, featureEnabled: false, model: 'gemini-3.5-flash-lite', profileVersion: 'career-intelligence-v1',
     });
 
     const [url, init] = fetcher.mock.calls[0]!;

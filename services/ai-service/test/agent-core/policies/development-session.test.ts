@@ -42,6 +42,14 @@ function makeSignedGrant(overrides: Partial<typeof baseGrantInput> & { nativeCre
 }
 
 describe('DevelopmentSession & Zero-Migration AI Journal Recovery', () => {
+  it('bounds a pricing-agnostic evaluation by calls, tokens and time without a dollar ceiling', () => {
+    const { maxUsdMicros: _legacyCeiling, ...caps } = baseGrantInput.caps;
+    const payload = { ...baseGrantInput, caps: { ...caps, maxOutputTokens: 40_000 } };
+    const session = parseDevelopmentSession(JSON.stringify({ ...payload, approvalHash: computeDevelopmentSessionApprovalHash(payload) }));
+    expect(session.budget?.limits).toMatchObject({ maxPhysicalCalls: 4, maxInputTokens: 20_000, maxOutputTokens: 40_000 });
+    expect(session.budget?.limits.maxUsdMicros).toBeUndefined();
+    expect(session.budget?.limits.maxDecisionOutputTokens).toBeGreaterThanOrEqual(8_000);
+  });
   it('restores the same non-expiring authorization without evaluation meter or cross-scope fencing', async () => {
     const approval = AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL;
     const route = { projectId: approval.projectId, model: 'gemini-3.5-flash-lite' as const };
@@ -62,7 +70,9 @@ describe('DevelopmentSession & Zero-Migration AI Journal Recovery', () => {
     }) }));
     expect(session.budget).toBeUndefined();
     expect(session.allows(approval.actorId, now, 'OPERATOR')).toBe(true);
-    expect(session.allows('learner-2', now, 'OPERATOR')).toBe(false);
+    expect(session.allows('learner-2', now, 'OPERATOR')).toBe(true);
+    const finite = parseDevelopmentSession(JSON.stringify(makeSignedGrant({ allowedActors: ['learner-1'] })));
+    expect(finite.allows('learner-2', Date.parse('2026-11-20T10:00:00.000Z'), 'OPERATOR')).toBe(false);
   });
   it('validates approvalHash and rejects tampered or expired development grants', () => {
     const valid = makeSignedGrant();

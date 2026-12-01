@@ -419,7 +419,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
     await prisma.$connect();
     const [identity] = await prisma.$queryRaw<Array<{ database: string; schema: string }>>`
       SELECT current_database()::text AS database, current_schema()::text AS schema`;
-    expect(identity).toMatchObject({ database: 'neondb', schema: 'public' });
+    expect(identity).toMatchObject({ database: 'nexedu_ai', schema: 'public' });
 
     const authority = await prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } });
     expect(authority?.state).toBe('ACTIVE');
@@ -886,9 +886,11 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
     const actor: TaskActor = { userId: actorId, userRole: 'learner', traceId: `trace-d7-${randomUUID()}` };
     const stack = buildStack(tracker.jobIds);
     const prevFlag = process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
-    const prevActors = process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
+    const prevV2Flag = process.env.NEXEDU_RESEARCH_V2_ENABLED;
+    const prevGeminiFlag = process.env.NEXEDU_GEMINI_ENABLED;
     process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
-    process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = actorId;
+    process.env.NEXEDU_RESEARCH_V2_ENABLED = 'false';
+    process.env.NEXEDU_GEMINI_ENABLED = 'true';
 
     try {
       const conv = await stack.companion.createConversation(actor, {
@@ -990,8 +992,10 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
     } finally {
       if (prevFlag === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
       else process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = prevFlag;
-      if (prevActors === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
-      else process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = prevActors;
+      if (prevV2Flag === undefined) delete process.env.NEXEDU_RESEARCH_V2_ENABLED;
+      else process.env.NEXEDU_RESEARCH_V2_ENABLED = prevV2Flag;
+      if (prevGeminiFlag === undefined) delete process.env.NEXEDU_GEMINI_ENABLED;
+      else process.env.NEXEDU_GEMINI_ENABLED = prevGeminiFlag;
       await tracker.cleanup();
     }
   }, 120_000);

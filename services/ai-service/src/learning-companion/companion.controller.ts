@@ -28,6 +28,7 @@ import {
   createCompanionConversationRequestSchema,
   createCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
+  updateCompanionConversationConsentRequestSchema,
   recoverCompanionRoadmapActionRequestSchema,
   revealCompanionPracticeRequestSchema,
   selectComposedActionV1Schema,
@@ -41,6 +42,7 @@ import {
 } from '../agent-core/agent-runtime.error.js';
 import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { CompanionService } from './companion.service.js';
+import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
 
 type CompanionRequest = {
   headers: Record<string, string | string[] | undefined>;
@@ -93,7 +95,7 @@ function mapError(error: unknown, traceId: string): never {
 }
 
 @Controller('internal/learning-companion')
-@UseGuards(ServiceTokenGuard, InternalGuard)
+@UseGuards(ServiceTokenGuard, InternalGuard, AiUseGuard)
 @InternalScopes('ai:companion:use')
 export class CompanionController {
   constructor(private readonly companion: CompanionService) {}
@@ -241,6 +243,25 @@ export class CompanionController {
         data,
         trace_id: actor.traceId,
       };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/consent')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async updateConversationConsent(
+    @Param('conversationId') conversationId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const input = updateCompanionConversationConsentRequestSchema.parse(body);
+      const data = await this.companion.updateConversationConsent(actor, conversationId, input);
+      return { success: true, code: HttpStatus.OK, message: 'Đã cập nhật phạm vi đồng ý cho hội thoại.', data, trace_id: actor.traceId };
     } catch (error) {
       return mapError(error, actor.traceId);
     }

@@ -87,7 +87,12 @@ function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: 
       setInitialLoading(Boolean(ownerId));
       if (ownerId) void fetchNotifications(ownerId);
     });
-    const interval = ownerId ? setInterval(() => void fetchNotifications(ownerId), 60000) : undefined;
+    const interval = ownerId
+      ? setInterval(() => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+          void fetchNotifications(ownerId);
+        }, 60000)
+      : undefined;
     return () => {
       cancelInitial();
       clearInterval(interval);

@@ -1,4 +1,5 @@
 import { callApi } from '@/lib/server/api-client';
+import { readAuthCookie } from '@/lib/auth/server-session';
 import { normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
 
 export interface AdminSessionUser {
@@ -12,6 +13,7 @@ export interface AdminSessionUser {
 
 export type ServerAdminSessionResult =
   | { status: 'authenticated'; user: AdminSessionUser; sessionRevision: string }
+  | { status: 'needs_refresh' }
   | { status: 'unauthenticated' }
   | { status: 'forbidden' }
   | { status: 'unavailable' };
@@ -32,7 +34,10 @@ export async function getServerAdminSession(): Promise<ServerAdminSessionResult>
   );
 
   if (!result.success) {
-    if (result.code === 401) return { status: 'unauthenticated' };
+    if (result.code === 401) {
+      const hasRefresh = Boolean(await readAuthCookie('refreshToken'));
+      return hasRefresh ? { status: 'needs_refresh' } : { status: 'unauthenticated' };
+    }
     if (result.code === 403) return { status: 'forbidden' };
     return { status: 'unavailable' };
   }

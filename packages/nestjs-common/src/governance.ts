@@ -26,6 +26,7 @@ export type InternalScope =
   | 'auth:admin-actor:verify'
   | 'auth:admin-grants:read'
   | 'auth:admin-reauth:consume'
+  | 'auth:ai-reauth:consume'
   | 'auth:config:read'
   | 'auth:support:read'
   | 'ai:jobs:replay'
@@ -81,7 +82,7 @@ export type InternalScope =
   | 'agent-owner:clone-cancel'
   | 'agent-owner:context'
   | 'course:agent-public:read'
-  | 'auth:agent-eligibility:read';
+  | 'auth:account-status:read';
 
 export const InternalScopes = (...scopes: InternalScope[]) =>
   SetMetadata(INTERNAL_SCOPES_METADATA_KEY, scopes);

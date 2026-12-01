@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { operatorError, operatorRequestHash, maskOperatorGoal, operatorTaskBudget, OperatorTaskService, projectOperatorRequirements, retainedInferenceSources, LIVE_OPERATOR_STATUSES } from '../../src/learning-operator/operator-task.service.js';
 import { OperatorRunnerService, operatorNoMatchResponse, operatorSearchQueries, operatorSearchTerms, operatorTechnologyCompatible,
@@ -5,6 +6,7 @@ import { OperatorRunnerService, operatorNoMatchResponse, operatorSearchQueries, 
 import { operatorTaskView } from '../../src/learning-operator/operator-task-view.js';
 import { deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
 import { compactOperatorCheckpoint, OperatorProviderError } from '../../src/agent-core/tools/operator-provider-protocol.js';
+import { AI_POLICY } from '../../src/agent-core/policies/ai-policy.js';
 import { OwnerDispatchNotStartedError } from '../../src/learning-operator/remote-operator-write.boundary.js';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { stableOwnerCommandId, stableOwnerOperationId } from '../../src/learning-operator/operator-tools.js';
@@ -163,7 +165,7 @@ describe('AI Operator task helpers', () => {
     } });
   });
 
-  it('toggles checkpoint.skills per WP-R4 arm (omitted in B0/Q and undefined default, preserved in P/PQ) while keeping WP-R3 search order across all arms', async () => {
+  it('projects Skills for serving and P/PQ while preserving the historical B0/Q control arms', async () => {
     const runArm = async (arm?: 'B0' | 'P' | 'Q' | 'PQ') => {
       const taskId = '11111111-1111-4111-8111-111111111111';
       const actorId = 'nexedu-canonical-student-free';
@@ -246,7 +248,7 @@ describe('AI Operator task helpers', () => {
     expect(q.checkpoint.skills).toBeUndefined();
     expect(p.checkpoint.skills.map((s: any) => s.roadmapId)).toEqual(['roadmap.graphql', 'roadmap.python', 'roadmap.sql']);
     expect(pq.checkpoint.skills.map((s: any) => s.roadmapId)).toEqual(['roadmap.graphql', 'roadmap.python', 'roadmap.sql']);
-    expect(prod.checkpoint.skills).toBeUndefined();
+    expect(prod.checkpoint.skills).toEqual(p.checkpoint.skills);
   });
 
   it('preserves arm isolation across countTokensBody and generationBody and candidate ordering after resume for default, B0, P, Q, and PQ', async () => {
@@ -370,10 +372,8 @@ describe('AI Operator task helpers', () => {
     });
     const [undefP, b0p, pp, qp, pqp] = [undef, b0, p, q, pq].map(parsePair);
 
-    // Default (undefined arm) matches explicit B0 across both COUNT_TOKENS and GENERATE bodies:
-    expect(undefP!.gen).toEqual(b0p!.gen);
-    expect(undefP!.ct).toEqual(b0p!.ct);
-    expect(JSON.parse(undefP!.gen.contents[0].parts[0].text).checkpoint.skills).toBeUndefined();
+    expect(undefP!.gen).toEqual(pp!.gen);
+    expect(undefP!.ct).toEqual(pp!.ct);
 
     // Same ordering after resume in P and PQ across both CT and GEN bodies:
     expect(JSON.parse(pp!.gen.contents[0].parts[0].text).checkpoint.skills.map((s: any) => s.roadmapId))
@@ -553,7 +553,7 @@ describe('AI Operator task helpers', () => {
           observation: { status: 'data', data: { roadmapId }, sourceRefs: [`ROADMAP:${roadmapId}`] } }] : [],
         currentProposal: handoff ? undefined : renameOnly
           ? { title: 'JavaScript roadmap', skillRoadmapIds: [roadmapId], skillLabels: ['JavaScript'],
-            ...(explicitRename ? { sourceFingerprints: { [roadmapId]: 'snapshot-v1' } } : {}) }
+            ...(explicitRename ? { sourceFingerprints: { [roadmapId]: 'snapshot-v1' }, excludedCanonicalItemIds: ['item.optional'] } : {}) }
           : { title: 'Java', skillRoadmapIds: ['roadmap.java'], skillLabels: ['Java'] }, reviewedGoal,
         consumedMessageId: '33333333-3333-4333-8333-333333333333',
         conversation: [{ question: 'Would you like to keep this proposal or change it?', answer: changedGoal }],
@@ -566,7 +566,8 @@ describe('AI Operator task helpers', () => {
       recipe: { mode: 'SKILLS' as const, commandId, title: explicitRename ? newTitle : 'JavaScript roadmap', skills: [
         { id: 'skill.javascript', label: 'JavaScript', priority: 'UNSPECIFIED' as const,
           catalogRef: { kind: 'ROADMAP' as const, id: roadmapId } },
-      ], sourceFingerprint: 'a'.repeat(64) }, recipeHash: 'b'.repeat(64), effectiveHash: 'c'.repeat(64),
+      ], sourceFingerprint: 'a'.repeat(64), ...(explicitRename ? { excludedCanonicalItemIds: ['item.optional'] } : {}) },
+      recipeHash: 'b'.repeat(64), effectiveHash: 'c'.repeat(64),
       sourceFingerprint: 'a'.repeat(64), documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64),
       projection: { title: explicitRename ? newTitle : 'JavaScript roadmap', document: { title: explicitRename ? newTitle : 'JavaScript roadmap' } },
       publicSources: { roadmapIds: [roadmapId], itemIds: [itemId] }, gaps: [] };
@@ -639,11 +640,11 @@ describe('AI Operator task helpers', () => {
       expect(provider.decide).not.toHaveBeenCalled();
       expect(tools.execute).not.toHaveBeenCalled();
       expect(tools.prepareSkills).toHaveBeenCalledWith(expect.anything(), [roadmapId], newTitle, expect.any(Function),
-        { [roadmapId]: 'snapshot-v1' });
+        { [roadmapId]: 'snapshot-v1' }, ['item.optional']);
       expect(task.toolCount).toBe(7);
       expect(task.status).toBe('WAITING_CONFIRMATION');
       expect(tx.learningOperatorOperation.create).toHaveBeenCalledWith(expect.objectContaining({
-        data: expect.objectContaining({ payload: expect.objectContaining({ title: newTitle, skills: [expect.objectContaining({
+        data: expect.objectContaining({ payload: expect.objectContaining({ title: newTitle, excludedCanonicalItemIds: ['item.optional'], skills: [expect.objectContaining({
           catalogRef: { kind: 'ROADMAP', id: roadmapId },
         })] }) }),
       }));
@@ -848,6 +849,37 @@ describe('AI Operator task helpers', () => {
     await expect(service.assertStartAvailable(actor, input)).resolves.toBeUndefined();
 
     expect(capacity).toHaveBeenCalledExactlyOnceWith(backupConsent);
+  });
+
+  it('allows exact native write previews through admission when Apply is enabled without provider capacity', async () => {
+    const actor = { userId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a23', userRole: 'creator', traceId: 'trace-1' };
+    const requestId = randomUUID();
+    const planId = randomUUID();
+    const consent = { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true };
+    const capacity = vi.fn(async () => { throw operatorError('QUOTA_EXCEEDED', 429); });
+    const service = new OperatorTaskService({ learningOperatorTask: { findUnique: vi.fn(async () => null) } } as never,
+      { enabled: true, providerEnabled: true, allowApply: true, allowedActors: [] } as never, capacity);
+
+    await expect(service.assertStartAvailable(actor, { requestId, kind: 'GOAL_TO_SKILLS', goal: 'Append Docker', consent,
+      append: { planId, expectedRevision: 1, skillRoadmapId: 'roadmap.docker' } })).resolves.toBeUndefined();
+    await expect(service.assertStartAvailable(actor, { requestId, kind: 'EDIT_OWNED_ROADMAP', operations: ['RENAME_TITLE'],
+      recipe: { mode: 'RENAME_TITLE', title: 'A new title', planId, expectedRevision: 1 }, consent })).resolves.toBeUndefined();
+    expect(capacity).not.toHaveBeenCalled();
+  });
+
+  it('requires the Owner to explicitly authorize the APPEND recipe before task creation', async () => {
+    const actor = { userId: 'f876bf29-50fb-4ff3-b1dc-a1fb2a087a23', userRole: 'creator', traceId: 'trace-1' };
+    const requestId = randomUUID();
+    const prisma = { $transaction: vi.fn() };
+    const service = new OperatorTaskService(prisma as never, { enabled: true, providerEnabled: true, allowApply: true } as never);
+    const input = { requestId, kind: 'GOAL_TO_SKILLS', goal: 'Append Docker',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true },
+      append: { planId: randomUUID(), expectedRevision: 1, skillRoadmapId: 'roadmap.docker' } };
+    const legacyCreateAdmission = { status: 'QUEUED' as const, taskId: deriveAgentTaskId(actor.userId, requestId), requestId,
+      controlEpoch: 1, replayed: false, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+
+    await expect(service.start(actor, input, undefined, legacyCreateAdmission)).rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('looks up the exact provider request for UNKNOWN without requeueing or changing its accounting', async () => {
@@ -1378,6 +1410,7 @@ describe('AI Operator task helpers', () => {
     await runner.runClaimed(lease as never);
     expect(task.status).toBe('WAITING_INPUT');
     expect(task.checkpoint.workflowClarificationUsed).toBe(true);
+    expect(task.checkpoint.clarificationCount).toBe(1);
 
     task.payload.messages.push({ id: '22222222-2222-4222-8222-222222222222', role: 'user', text: 'Scala',
       createdAt: new Date().toISOString() });
@@ -2060,6 +2093,10 @@ describe('AI Operator task helpers', () => {
     const invalidation = { taskId, requestId, expectedTaskRevision: 1, operationId, proposalRevision: 1, action: 'FEEDBACK', controlEpoch: 4 };
     const ownerAck = { taskId, requestId, action: 'FEEDBACK', status: 'INVALIDATED', expectedTaskRevision: 1, controlEpoch: 5, replayed: false };
 
+    await expect(service.control(actor, taskId, requestId,
+      { requestId, expectedTaskRevision: 1, answer: 'Change the goal to JavaScript analytics' }, 'input'))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+    expect(tx.learningOperatorOperation.updateMany).not.toHaveBeenCalled();
     await expect(service.control(actor, taskId, requestId, input, 'message')).rejects.toMatchObject({ code: 'STALE_PROPOSAL' });
     expect(tx.learningOperatorTask.update).not.toHaveBeenCalled();
     await service.control(actor, taskId, requestId, input, 'message', ownerAck, invalidation);
@@ -2068,7 +2105,7 @@ describe('AI Operator task helpers', () => {
       controls: { ownerControlEpoch: 5, [requestId]: { hash: expect.any(String) } } });
     expect(task.payload.messages).toEqual([expect.objectContaining({ id: requestId, role: 'user', text: input.text })]);
     expect(operation.status).toBe('REJECTED');
-    expect(task.checkpoint).toMatchObject({ observations: [], workflowSelectionAttempted: false,
+    expect(task.checkpoint).toMatchObject({ observations: [], workflowSelectionAttempted: false, clarificationCount: 1,
       workflowClarificationUsed: false,
       currentProposal: { title: 'SQL', proposalRevision: 1, skillRoadmapIds: ['roadmap.sql'], skillLabels: ['SQL'] },
       context: { observedSkills: {}, observedRefs: [], observedItems: [], readSkills: [],
@@ -2140,7 +2177,7 @@ describe('AI Operator task helpers', () => {
     });
   });
 
-  it('binds receipt recovery to Owner epoch when task revision has advanced independently', async () => {
+  it.each([false, true])('binds receipt recovery to Owner epoch with a full transcript (%s)', async fullTranscript => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const operationId = '22222222-2222-4222-8222-222222222222';
     const confirmRequestId = '33333333-3333-4333-8333-333333333333';
@@ -2202,7 +2239,14 @@ describe('AI Operator task helpers', () => {
     const evidence = { receipt: { status: 'COMMITTED', commandId, ownerEpoch: 1, proofLocator,
       ack: { planId, revision: 3, commandId, replayed: true, ownerEpoch: 1, proofLocator } },
       readback: { kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED', planId, committedRevision: 3, currentRevision: 3 } };
-    await service.reconcileOwnerOperationJob({ kind: 'RECONCILE_OWNER', taskId, operationId, recoveryRevision: 1 } as any, evidence);
+    if (fullTranscript) {
+      task.taskRevision = 9;
+      task.payload = { goal: 'Learn SQL', messages: [{ id: randomUUID(), role: 'user', text: 'a'.repeat(7_850),
+        createdAt: new Date().toISOString() }] };
+      await service.recover(actor, taskId, { expectedTaskRevision: task.taskRevision, requestId: randomUUID() }, async () => evidence as never);
+    } else {
+      await service.reconcileOwnerOperationJob({ kind: 'RECONCILE_OWNER', taskId, operationId, recoveryRevision: 1 } as any, evidence);
+    }
 
     expect(operation).toMatchObject({ status: 'COMMITTED', grantFence: 1, receiptKey: proofLocator, proof: evidence.receipt.ack });
     expect(task.status).toBe('COMPLETED');
@@ -2712,6 +2756,35 @@ describe('AI Operator task helpers', () => {
     expect(operation.status).toBe('APPLYING');
   });
 
+  it('expires working content without losing the pending provider request locator', async () => {
+    const now = new Date();
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const requestId = '22222222-2222-4222-8222-222222222222';
+    const task = { id: taskId, writerGeneration: 1, status: 'RUNNING', workerSlot: 1, leaseToken: 2,
+      expiresAt: new Date(now.getTime() - 1_000), workingExpiresAt: new Date(now.getTime() - 1_000),
+      payload: { goal: 'Private goal' }, checkpoint: { pendingAiRequestId: requestId, observations: ['Private context'] } };
+    const tx = {
+      $queryRaw: vi.fn(async () => []), $executeRaw: vi.fn(async () => 1),
+      aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
+      learningOperatorTask: {
+        findMany: vi.fn(async ({ where }) => where.expiresAt || where.workingExpiresAt ? [task] : []),
+        findUnique: vi.fn(async () => task),
+        update: vi.fn(async ({ data }) => Object.assign(task, data)),
+        updateMany: vi.fn(async ({ data }) => { Object.assign(task, data); return { count: 1 }; }),
+      },
+      learningOperatorUsageAttempt: { findFirst: vi.fn(async () => ({ id: requestId })) },
+      learningOperatorOperation: { findMany: vi.fn(async () => []) },
+    };
+    const service = new OperatorTaskService({ aiWorkspaceDraft: { findMany: vi.fn(async () => []) },
+      $transaction: async (work: (value: unknown) => unknown) => work(tx) } as never, { metadataTtlMs: 60_000 } as never);
+
+    await service.cleanupExpired(now);
+
+    expect(task).toMatchObject({ status: 'UNKNOWN', workerSlot: null, outcome: { reason: 'UNKNOWN_OUTCOME' } });
+    expect(task.checkpoint).toEqual({ pendingAiRequestId: requestId });
+    expect(JSON.stringify(task.payload)).not.toContain('Private goal');
+  });
+
   it('projects an archive as the desired ARCHIVED state while keeping the owner preview ACTIVE', async () => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const sourceTaskId = '22222222-2222-4222-8222-222222222222';
@@ -2738,7 +2811,9 @@ describe('AI Operator task helpers', () => {
     const tasks = { prisma, get: vi.fn(async () => source), updateLease: vi.fn(async () => task) };
     const owner = {
       receipt: vi.fn(async () => ({ status: 'COMMITTED', ack: { planId: ownerPreview.planId, revision: 9 } })),
-      prepare: vi.fn(async () => ({ operationId, commandId: 'command-2', recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64),
+      prepare: vi.fn(async (request: import('@lms/types').OwnerPrepareRequest) => ({
+        taskId: request.taskId, operationId: request.operationId, proposalRevision: request.proposalRevision,
+        controlEpoch: request.expectedControlEpoch, commandId: request.recipe.commandId, recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'b'.repeat(64),
         sourceFingerprint: 'c'.repeat(64), documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), preview: ownerPreview })),
     };
     const runner = new OperatorRunnerService(tasks as never, {} as never, {} as never, {} as never, owner as never, async () => {});
@@ -3098,5 +3173,36 @@ describe('AI Operator task helpers', () => {
         expectedTaskRevision: 4,
       }, vi.fn())).rejects.toMatchObject({ code: 'UNKNOWN_OUTCOME' });
     }
+  });
+
+  it('allows multiple unfinished operator tasks per actor and claims sequentially per owner', async () => {
+    expect(AI_POLICY.operator.maxActorTasks).toBeGreaterThan(1);
+    const findFirst = vi.fn(async () => null);
+    const tx = {
+      $executeRaw: vi.fn(async () => 1),
+      $queryRaw: vi.fn(async () => [{ generation: 1, state: 'ACTIVE', lane: 'DATABASE' }]),
+      aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE', backgroundTransportLane: 'DATABASE' })) },
+      learningOperatorTask: {
+        findMany: vi.fn(async ({ where }: any) => (where.workerSlot?.not === null && !where.leaseUntil
+          ? [{ workerSlot: 1, ownerId: 'actor-1' }] : [])),
+        findFirst,
+      },
+      learningCompanionTurn: {
+        findMany: vi.fn(async () => []),
+      },
+    };
+    const service = new OperatorTaskService({
+      $transaction: vi.fn(async (work) => work(tx as never)),
+    } as never, {
+      ...AI_POLICY.operator,
+      enabled: true,
+      allowedActors: ['actor-1'],
+      providerEnabled: true,
+    } as never, vi.fn(async () => undefined));
+    const claimed = await service.claim();
+    expect(claimed).toBeNull();
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ ownerId: { notIn: ['actor-1'] } }),
+    }));
   });
 });

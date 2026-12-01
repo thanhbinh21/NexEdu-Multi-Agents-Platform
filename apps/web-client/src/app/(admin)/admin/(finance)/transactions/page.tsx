@@ -497,7 +497,7 @@ export default function AdminTransactionsPage() {
                 <div>
                   <p className="font-semibold text-muted-foreground">Xác minh chứng từ</p>
                   <p className="mt-1 font-semibold text-foreground">
-                    {asStr(selectedItem.verificationStatus) === 'PROVIDER_VERIFIED' ? 'Đã xác minh nhà cung cấp' : 'Chưa có chứng từ đối soát'}
+                    {asStr(selectedItem.verificationStatus) === 'PROVIDER_VERIFIED' ? 'Đã xác minh nhà cung cấp' : asStr(selectedItem.verificationStatus) === 'MANUAL_RECORDED' ? 'Quản trị viên đã ghi nhận thủ công' : 'Chưa có chứng từ đối soát'}
                   </p>
                 </div>
               )}

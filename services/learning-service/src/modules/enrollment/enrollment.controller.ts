@@ -17,6 +17,7 @@ function hasEnrollmentCourseSnapshot(course: unknown, courseId: string): course 
   id: string;
   status: string;
   price: number;
+  creatorResourceKind: 'COURSE' | 'SKILL' | 'CONTENT';
   activeVersionId: string | null;
   servingStatus?: 'AVAILABLE' | 'UNAVAILABLE';
 } {
@@ -25,6 +26,7 @@ function hasEnrollmentCourseSnapshot(course: unknown, courseId: string): course 
   return value.id === courseId
     && typeof value.status === 'string'
     && COURSE_STATUS_VALUES.has(value.status)
+    && ['COURSE', 'SKILL', 'CONTENT'].includes(String(value.creatorResourceKind))
     && typeof value.price === 'number'
     && Number.isFinite(value.price)
     && value.price >= 0
@@ -64,6 +66,13 @@ export class EnrollmentController {
           trace_id: traceId,
         };
         return res.status(503).json(response);
+      }
+
+      if (course.creatorResourceKind !== 'COURSE') {
+        const response: ApiResponse<null> = {
+          success: false, code: 410, message: 'Chỉ khóa học được hỗ trợ ghi danh mới', data: null, trace_id: traceId,
+        };
+        return res.status(410).json(response);
       }
 
       if (course.status !== 'PUBLISHED') {

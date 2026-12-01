@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import type { CareerSkillSelection, RoadmapCatalogSnapshot, RoadmapDataset } from '@lms/types';
 import { describe, expect, it } from 'vitest';
 import { appendSkillRoadmapDocument, prepareCareerDraft, prepareSkillsCreate } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.js';
 import { countPublicCanonicalItems, projectAgentRoadmapDetail } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap.service.js';
@@ -172,5 +174,49 @@ describe('projectAgentRoadmapDetail', () => {
       { ref: { kind: 'PRIVATE', privateItemId: '3f83f16e-1b71-4c8e-bc77-27d7fb8f4988' } },
     ] };
     expect(countPublicCanonicalItems(document as any, { dataset: publicDataset } as any)).toBe(1);
+  });
+});
+
+const catalog = (): RoadmapCatalogSnapshot => ({ dataset: JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8')) as RoadmapDataset });
+const skill: CareerSkillSelection = { id: 'sql', label: 'SQL', priority: 'MUST', catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' } };
+const commandId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
+
+describe('native Skills create Item pruning', () => {
+  it('binds sorted exclusions into the recipe and preview while preserving remaining Items', async () => {
+    const source = catalog();
+    const prepared = await prepareSkillsCreate(source, { commandId, skills: [skill], excludedCanonicalItemIds: ['sql-query-plans', 'sql-query-plans'] });
+
+    expect(prepared.recipe.excludedCanonicalItemIds).toEqual(['sql-query-plans']);
+    expect(prepared.projection.document.placements.map(row => row.ref.kind === 'CANONICAL' ? row.ref.itemId : '')).not.toContain('sql-query-plans');
+    expect(prepared.impacts[0]?.itemIds).not.toContain('sql-query-plans');
+    expect(prepared.pruning).toEqual({ removedItems: [{ itemId: 'sql-query-plans', title: source.dataset.items.find(row => row.id === 'sql-query-plans')!.title,
+      reason: 'EXCLUDED_BY_REQUEST' }] });
+  });
+
+  it('preserves legacy recipe and hash semantics when the exclusion list is empty', async () => {
+    const source = catalog();
+    const legacy = await prepareSkillsCreate(source, { commandId, skills: [skill] });
+    const empty = await prepareSkillsCreate(source, { commandId, skills: [skill], excludedCanonicalItemIds: [] });
+
+    expect(empty.recipe).not.toHaveProperty('excludedCanonicalItemIds');
+    expect(empty.recipeHash).toBe(legacy.recipeHash);
+    expect(empty.effectiveHash).toBe(legacy.effectiveHash);
+  });
+
+  it('rejects exclusions outside the selected source and never removes a Skill’s last Item', async () => {
+    const source = catalog();
+    await expect(prepareSkillsCreate(source, { commandId, skills: [skill], excludedCanonicalItemIds: ['docker'] })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(prepareSkillsCreate(source, { commandId, skills: [skill], excludedCanonicalItemIds: source.dataset.roadmaps.find(row => row.id === 'roadmap.sql')!.placements.map(row => row.itemId) }))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT' });
+  });
+
+  it('keeps prerequisite closure when pruning a source Item', async () => {
+    const source = catalog();
+    const roadmap = source.dataset.roadmaps.find(row => row.id === 'roadmap.sql')!;
+    const relation = roadmap.relations.find(row => row.type === 'PREREQUISITE')!;
+    const prerequisite = roadmap.placements.find(row => row.id === relation.fromPlacementId)!.itemId;
+
+    await expect(prepareSkillsCreate(source, { commandId, skills: [skill], excludedCanonicalItemIds: [prerequisite] }))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT' });
   });
 });

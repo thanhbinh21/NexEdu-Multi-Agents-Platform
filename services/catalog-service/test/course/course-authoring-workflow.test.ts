@@ -260,6 +260,57 @@ describe('Course Authoring Workflow & Concurrency (WP02)', () => {
     });
   });
 
+  describe('importCreatorSkillIntoCourse', () => {
+    it('rejects a soft-deleted draft Content source without copying it into the Course', async () => {
+      const creatorDeletedAt = new Date('2026-11-30T12:00:00.000Z');
+      prisma.$queryRaw.mockResolvedValue([{
+        id: 'course-1', title: 'Target course', description: null, price: '0', draft_price: null,
+        thumbnail: null, level: 'BEGINNER', status: 'DRAFT', slug: 'target-course', category_id: null,
+        creator_resource_kind: 'COURSE', creator_deleted_at: null, instructor_id: 'creator-1',
+        draft_revision: 2, draft_editor_ids: [], authoring_draft: null,
+      }]);
+      prisma.course.findUnique.mockResolvedValue({
+        id: 'content-1', title: 'Private article', instructorId: 'creator-1', creatorResourceKind: 'CONTENT',
+        creatorDeletedAt, status: 'DRAFT', draftRevision: 4,
+        authoringDraft: {
+          creatorContentDocument: {
+            title: 'Private article', description: 'A saved article used for a regression check.', priceVnd: 0,
+            lesson: { stableLessonKey: 'lesson:private-article', title: 'Private article', format: 'ARTICLE', source: { kind: 'TEXT', body: 'This draft should no longer be importable.' } },
+            attachments: [], practice: [],
+          },
+        },
+      });
+      prisma.chapter.findMany = vi.fn().mockResolvedValue([]);
+      prisma.lesson.aggregate.mockResolvedValue({ _count: { _all: 1 }, _sum: { duration: 0 } });
+      prisma.course.update.mockResolvedValue({ draftRevision: 3 });
+
+      const { response, state } = responseRecorder();
+      await courseController.importCreatorSkillIntoCourse(
+        {
+          headers: { 'x-trace-id': 'trace-deleted-content-import' },
+          params: { id: 'course-1' },
+          user: { userId: 'creator-1', userRole: 'CREATOR' },
+          body: {
+            commandId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+            expectedRevision: 2,
+            sourceKind: 'CONTENT',
+            sourceContentId: 'content-1',
+            expectedSourceRevision: 4,
+            replaceExisting: false,
+          },
+        } as any,
+        response,
+      );
+
+      expect(state.status).toBe(404);
+      expect(state.body).toMatchObject({ success: false, code: 404 });
+      expect(prisma.chapter.create).not.toHaveBeenCalled();
+      expect(prisma.lesson.create).not.toHaveBeenCalled();
+      expect(prisma.course.update).not.toHaveBeenCalled();
+      expect(prisma.creatorWorkflowCommand.create).not.toHaveBeenCalled();
+    });
+  });
+
   describe('Admin updateCourseStatus unreleased draft protection', () => {
     it('rejects REINSTATE with 409 if course has never been published', async () => {
       prisma.course.findUnique.mockResolvedValue({

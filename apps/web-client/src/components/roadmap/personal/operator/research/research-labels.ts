@@ -126,6 +126,16 @@ const PUBLISHER_FRIENDLY_NAMES: Record<string, string> = {
   'react-docs': 'Tài liệu React',
   'owasp-cheatsheets': 'OWASP Cheat Sheet Series',
   'ietf-rfc': 'Chuẩn kỹ thuật IETF RFC',
+  'nexedu-public-catalog': 'Catalog lộ trình NexEdu',
+  'github-oss': 'Tài liệu mã nguồn mở GitHub',
+  'python-docs': 'Tài liệu Python',
+  'fastapi-docs': 'Tài liệu FastAPI',
+  'sqlite-docs': 'Tài liệu SQLite',
+  'docker-docs': 'Tài liệu Docker',
+  'kubernetes-docs': 'Tài liệu Kubernetes',
+  'mdn-docs': 'MDN Web Docs',
+  'nextjs-docs': 'Tài liệu Next.js',
+  'nestjs-docs': 'Tài liệu NestJS',
   'nexedu-catalog': 'Catalog lộ trình NexEdu',
 };
 
@@ -153,6 +163,9 @@ export function formatTerminalReasonMessage(task: ResearchViewV1): string | null
     return 'Hệ thống đã tổng hợp được một phần kết quả có bằng chứng xác minh. Bạn có thể xem phần đã hoàn tất hoặc thử lại.';
   }
   if (task.status === 'FAILED') {
+    if (task.reason === 'RESEARCH_OUTPUT_INVALID') {
+      return 'Chưa thể tạo báo cáo nghiên cứu hoàn chỉnh. Bạn có thể thử lại hoặc điều chỉnh yêu cầu.';
+    }
     if (task.reason === 'PROVIDER_TEMPORARILY_UNAVAILABLE' || task.reason === 'PROVIDER_QUOTA_EXHAUSTED') {
       return 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.';
     }
@@ -167,6 +180,7 @@ export type ResearchCustomFieldDraft = {
 };
 
 export type ResearchRetryDraft = {
+  additionalContext?: string;
   key: number;
   researchMode: Exclude<ResearchModeV1, 'GENERAL_RESEARCH'>;
   goal: string;
@@ -193,6 +207,7 @@ export function buildRetryDraftFromTask(task: ResearchViewV1, key: number): Rese
     key,
     researchMode: mode,
     goal: task.goal,
+    additionalContext: snap?.additionalContext,
     appType: c?.appType ?? '',
     teamSize: c?.teamSize ?? '',
     skillLevel: c?.skillLevel ?? '',

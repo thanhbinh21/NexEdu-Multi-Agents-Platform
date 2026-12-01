@@ -5,6 +5,7 @@ import {
   RESEARCH_BOUNDS,
   RESEARCH_GRAPH_BOUNDS,
   RESEARCH_GRAPH_V2_BOUNDS,
+  RESEARCH_QUALITY_BOUNDS_V3,
   researchCancelInputV1Schema,
   researchCapabilityViewV1Schema,
   researchExecutionJournalV1Schema,
@@ -50,6 +51,10 @@ import { APPROVED_PUBLISHERS, PUBLISHER_INDEX_POLICY_VERSION } from './publisher
 export const RESEARCH_ACTIVE_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'] as const;
 const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
 const LEASE_MS = 30_000;
+
+export function isResearchQualityEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV === 'development' && env.NEXEDU_RESEARCH_QUALITY_ENABLED === 'true' && isResearchV2Enabled(undefined, env);
+}
 
 class RollbackResearchClaimError extends Error {
   constructor(readonly result: ResearchClaimResult) {
@@ -113,10 +118,12 @@ export function createInitialLangGraphJournal(_writerGeneration = 1): ResearchEx
 export function createInitialLangGraphJournalV2(
   workflowEpoch = 1,
   asOf = new Date().toISOString(),
+  providerPin?: 'deepseek' | 'vibi',
 ): ResearchExecutionJournalV2 {
   return researchExecutionJournalV2Schema.parse({
     version: 2,
     engine: 'LANGGRAPH_V2',
+    ...(providerPin ? { providerPin } : {}),
     boundsVersion: RESEARCH_GRAPH_V2_BOUNDS.boundsVersion,
     taskWorkflowEpoch: workflowEpoch,
     cursor: 'PLAN',
@@ -124,6 +131,20 @@ export function createInitialLangGraphJournalV2(
     steps: {},
     artifacts: {},
     metrics: {},
+  });
+}
+
+/** Initializes new quality tasks with the current immutable bounds snapshot. */
+export function createInitialLangGraphQualityJournalV2(
+  workflowEpoch = 1,
+  asOf = new Date().toISOString(),
+  providerPin?: 'deepseek' | 'vibi',
+): ResearchExecutionJournalV2 {
+  return researchExecutionJournalV2Schema.parse({
+    ...createInitialLangGraphJournalV2(workflowEpoch, asOf, providerPin),
+    boundsVersion: RESEARCH_QUALITY_BOUNDS_V3.boundsVersion,
+    qualityVersion: 1,
+    quality: { bounds: { ...RESEARCH_QUALITY_BOUNDS_V3 }, contentVersion: 1 },
   });
 }
 
@@ -177,13 +198,13 @@ export function toResearchView(row: {
     const jv2 = parsedV2Journal.data;
     const stepRecords = Object.values(jv2.steps);
     const hasBlockedUnknown = stepRecords.some((s) => s.status === 'BLOCKED_UNKNOWN');
-    const executionState: ResearchViewV1['executionState'] = isTerminal
-      ? 'TERMINAL'
-      : jv2.waitState
+    const executionState: ResearchViewV1['executionState'] = hasBlockedUnknown
+      ? 'RECOVERING'
+      : isTerminal
+        ? 'TERMINAL'
+        : jv2.waitState
         ? 'WAIT_CAPACITY'
-        : hasBlockedUnknown
-          ? 'RECOVERING'
-          : 'ACTIVE';
+        : 'ACTIVE';
     const completedSteps = stepRecords.filter((s) => s.status === 'SETTLED').length;
     const totalSteps = Math.max(stepRecords.length, jv2.plan ? 3 : 2);
     v2Extras = {
@@ -215,6 +236,7 @@ export function toResearchView(row: {
     ...(parsedInput.success
       ? {
           inputSnapshot: {
+            ...(parsedInput.data.additionalContext ? { additionalContext: parsedInput.data.additionalContext } : {}),
             ...(parsedInput.data.researchMode ? { researchMode: parsedInput.data.researchMode } : {}),
             ...(parsedInput.data.constraints ? { constraints: parsedInput.data.constraints } : {}),
             ...(parsedInput.data.seeds.length > 0 ? { seeds: parsedInput.data.seeds } : {}),
@@ -284,8 +306,9 @@ export class ResearchTaskService {
         (!actorId || devSession.allows(actorId, undefined, 'COMPANION')));
     const runtimePolicy = loadAiPolicy(env, authorityActive);
     const useV2 = isResearchV2Enabled(actorId, env);
-    const cutover = !geminiRoutingEnabled(env);
-    const cutoverCandidates = runtimePolicy.capabilityCandidates['research-text'] ?? [];
+    const cutover = useV2 || !geminiRoutingEnabled(env);
+    const cutoverCandidates = (runtimePolicy.capabilityCandidates['research-text'] ?? [])
+      .filter((profile) => !cutover || ['deepseek', 'vibi'].includes(profile.provider));
     const primaryCutoverProfile = cutover
       ? (cutoverCandidates.find((profile) => profile.enabled) ?? cutoverCandidates[0])
       : undefined;
@@ -305,8 +328,8 @@ export class ResearchTaskService {
     const groqProfile = groqServingEnabled && researchBaseProfile
       ? loadGroqProfile(researchBaseProfile, GROQ_MODEL, authorityActive, 'SERVING', env)
       : null;
-    const backupAvailable = Boolean(
-      (backupEnabled || (cutover && primaryCutoverProfile?.provider === 'vibi')) &&
+    const backupAvailable = !cutover && Boolean(
+      (backupEnabled || (cutover && ['deepseek', 'vibi'].includes(primaryCutoverProfile?.provider ?? ''))) &&
         groqProfile?.enabled &&
         groqProfile.configured &&
         groqProfile.routeVersion &&
@@ -318,7 +341,7 @@ export class ResearchTaskService {
     let availabilityState: ResearchCapabilityViewV1['availabilityState'];
     let availabilityReason: string | undefined;
 
-    if (!authorityActive || researchDisabled || browserActive || !devAllowed) {
+    if (!authorityActive || researchDisabled || browserActive || !devAllowed || cutover && !useV2) {
       availabilityState = 'BLOCKED';
       availabilityReason = !authorityActive
         ? 'RUNTIME_AUTHORITY_INACTIVE'
@@ -331,8 +354,9 @@ export class ResearchTaskService {
     } else if (this.capabilityService) {
       try {
         const evalResult = await this.capabilityService.evaluateCapabilityRoutes('research-text');
-        const dedupedByProvider = new Map<'gemini' | 'groq' | 'vibi', ResearchRouteCapabilityV2>();
+        const dedupedByProvider = new Map<'gemini' | 'groq' | 'deepseek' | 'vibi', ResearchRouteCapabilityV2>();
         for (const r of evalResult.routes) {
+          if (cutover && !['deepseek', 'vibi'].includes(r.provider)) continue;
           const existing = dedupedByProvider.get(r.provider);
           const isBetter =
             !existing
@@ -365,26 +389,45 @@ export class ResearchTaskService {
       }
     }
 
+    const primaryEvaluated = evaluatedRoutes?.[0];
+    const backupEvaluated = primaryEvaluated
+      ? evaluatedRoutes?.find((r) => r.provider !== primaryEvaluated.provider)
+      : undefined;
+
     return researchCapabilityViewV1Schema.parse({
-      primary: {
-        available: primaryAvailable,
-        profileVersion: primaryCutoverProfile?.profileVersion ?? AI_POLICY.research.profileVersion,
-        termsVersion: primaryCutoverProfile?.termsVersion ?? AI_POLICY.research.termsVersion,
-        disclosure: primaryCutoverProfile?.disclosure ?? AI_POLICY.research.disclosure,
-      },
-      backup: backupAvailable
+      primary: primaryEvaluated
         ? {
-            available: true,
-            profileVersion: groqProfile!.profileVersion,
-            termsVersion: groqProfile!.termsVersion,
-            disclosure: groqProfile!.disclosure,
+            available: primaryAvailable && primaryEvaluated.available,
+            profileVersion: primaryEvaluated.profileVersion,
+            termsVersion: primaryEvaluated.termsVersion,
+            disclosure: primaryEvaluated.disclosure,
           }
         : {
-            available: false,
-            profileVersion: null,
-            termsVersion: null,
-            disclosure: null,
+            available: primaryAvailable,
+            profileVersion: primaryCutoverProfile?.profileVersion ?? AI_POLICY.research.profileVersion,
+            termsVersion: primaryCutoverProfile?.termsVersion ?? AI_POLICY.research.termsVersion,
+            disclosure: primaryCutoverProfile?.disclosure ?? AI_POLICY.research.disclosure,
           },
+      backup: backupEvaluated
+        ? {
+            available: backupAvailable && backupEvaluated.available,
+            profileVersion: backupEvaluated.profileVersion,
+            termsVersion: backupEvaluated.termsVersion,
+            disclosure: backupEvaluated.disclosure,
+          }
+        : backupAvailable
+          ? {
+              available: true,
+              profileVersion: groqProfile!.profileVersion,
+              termsVersion: groqProfile!.termsVersion,
+              disclosure: groqProfile!.disclosure,
+            }
+          : {
+              available: false,
+              profileVersion: null,
+              termsVersion: null,
+              disclosure: null,
+            },
       ...(availabilityState ? { availabilityState } : {}),
       ...(availabilityReason ? { availabilityReason } : {}),
       ...(evaluatedRoutes ? { routes: evaluatedRoutes } : {}),
@@ -392,7 +435,7 @@ export class ResearchTaskService {
         maxGoalLength: RESEARCH_BOUNDS.maxGoalLength,
         maxSeeds: RESEARCH_BOUNDS.maxSeeds,
         maxCustomFields: RESEARCH_BOUNDS.maxCustomFields,
-        hardDeadlineMs: useV2 ? RESEARCH_GRAPH_V2_BOUNDS.hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs,
+        hardDeadlineMs: useV2 ? (isResearchQualityEnabled() ? RESEARCH_QUALITY_BOUNDS_V3 : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs,
       },
       approvedPublishers: APPROVED_PUBLISHERS.map((publisher) => ({
         publisherKey: publisher.publisherKey,
@@ -417,6 +460,7 @@ export class ResearchTaskService {
 
     const requestHash = serviceBodyHash({
       goal: input.goal,
+      ...(input.additionalContext ? { additionalContext: input.additionalContext } : {}),
       seeds: input.seeds,
       language: input.language,
       ...(input.researchMode ? { researchMode: input.researchMode } : {}),
@@ -490,12 +534,19 @@ export class ResearchTaskService {
       }
 
       const useV2 = isResearchV2Enabled(ownerId);
-      const deadlineAt = new Date(now.getTime() + (useV2 ? RESEARCH_GRAPH_V2_BOUNDS.hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs));
-      if (!geminiRoutingEnabled()) {
-        const routes = loadAiPolicy(process.env, true).capabilityCandidates['research-text'];
-        const primary = routes.find(profile => profile.enabled && profile.profileVersion === input.consent.profileVersion
+      let researchProviderPin: 'deepseek' | 'vibi' | undefined;
+      const deadlineAt = new Date(now.getTime() + (useV2 ? (isResearchQualityEnabled() ? RESEARCH_QUALITY_BOUNDS_V3 : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs));
+      if (useV2 || !geminiRoutingEnabled()) {
+        const routes = this.capabilityService
+          ? (await this.capabilityService.evaluateCapabilityRoutes('research-text')).routes.map((r) => r.profile)
+          : loadAiPolicy(process.env, true).capabilityCandidates['research-text'];
+        const primary = routes.find(profile => profile.enabled && ['deepseek', 'vibi'].includes(profile.provider)
+          && (profile.logicalModelId === 'deepseek-v4-flash' || profile.provider === 'vibi' && profile.model === 'deepseek-v4-flash')
+          && profile.profileVersion === input.consent.profileVersion
           && profile.termsVersion === input.consent.termsVersion);
+        if (!useV2) throw new AgentRuntimeError('UNAVAILABLE', 503);
         if (!primary) throw new AgentRuntimeError('CONSENT_STALE', 409);
+        researchProviderPin = primary.provider as 'deepseek' | 'vibi';
         if (primary.provider === 'vibi' && (!useV2 || (process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON && !loadVibiResearchTaskAuthorization({
           id: input.requestId, requestId: input.requestId, ownerId, input, sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
           acceptedAt: now, deadlineAt, conversationId, parentRequestId, status: 'QUEUED',
@@ -514,7 +565,7 @@ export class ResearchTaskService {
       const writerGeneration = authority?.generation ?? 1;
 
       const deterministicMatch =
-        input.seeds.length === 0 && !input.versionConstraint && !input.constraints
+        input.seeds.length === 0 && !input.versionConstraint && !input.constraints && !input.additionalContext
           ? this.optimizer.matchDeterministicIntent({
               agent: 'AGENT_2_RESEARCH',
               text: input.goal,
@@ -590,7 +641,7 @@ export class ResearchTaskService {
           sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
           input: input as unknown as Prisma.InputJsonValue,
           ...(useV2
-            ? { usageJournal: createInitialLangGraphJournalV2(1, now.toISOString()) as unknown as Prisma.InputJsonValue }
+            ? { usageJournal: (isResearchQualityEnabled() ? createInitialLangGraphQualityJournalV2 : createInitialLangGraphJournalV2)(1, now.toISOString(), researchProviderPin) as unknown as Prisma.InputJsonValue }
             : isResearchGraphEnabled(ownerId)
               ? { usageJournal: createInitialLangGraphJournal(writerGeneration) as unknown as Prisma.InputJsonValue }
               : {}),
@@ -686,7 +737,8 @@ export class ResearchTaskService {
         : 'vi';
     const inputSnapshot: ResearchInputSnapshotV1 | undefined = parsedInput.success
       ? {
-          ...(parsedInput.data.researchMode ? { researchMode: parsedInput.data.researchMode } : {}),
+          ...(parsedInput.data.additionalContext ? { additionalContext: parsedInput.data.additionalContext } : {}),
+            ...(parsedInput.data.researchMode ? { researchMode: parsedInput.data.researchMode } : {}),
           ...(parsedInput.data.constraints ? { constraints: parsedInput.data.constraints } : {}),
           ...(parsedInput.data.seeds.length > 0 ? { seeds: parsedInput.data.seeds } : {}),
           ...(parsedInput.data.versionConstraint ? { versionConstraint: parsedInput.data.versionConstraint } : {}),

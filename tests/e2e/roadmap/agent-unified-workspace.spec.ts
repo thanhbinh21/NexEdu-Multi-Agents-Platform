@@ -1,18 +1,30 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import type { ResearchViewV1 } from '@lms/types';
+import { COMPANION_BOUNDS, COMPANION_SHARED_CONSENT_SCOPE } from '../../../packages/types/src/learning-companion';
 
 const origin = process.env.E2E_BASE_URL || 'http://localhost:3000';
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
-async function loginAsStudent(page: Page, email: string) {
-  await page.goto(`${origin}/login?returnTo=${encodeURIComponent('/my-roadmaps/operator')}`);
+async function login(page: Page, email: string) {
+  await page.goto(`${origin}/login?returnTo=${encodeURIComponent('/my-roadmaps/operator')}`, { waitUntil: 'domcontentloaded' });
   await page.getByLabel('Email', { exact: true }).fill(email);
   await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-  await page.waitForURL((url) => url.pathname === '/my-roadmaps/operator', { timeout: 60_000 });
+  await page.waitForURL((url) => url.pathname === '/my-roadmaps/operator', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+}
+
+async function aiRequest(page: Page, path: string, method = 'GET', data?: unknown) {
+  try {
+    return await page.request.fetch(path, { method, data, headers: { Origin: origin }, timeout: 55_000 });
+  } catch {
+    throw new Error(`${method} ${path} did not receive a response`);
+  }
 }
 
 test('Unified AI Workspace guest smoke renders single workspace without dual mode tabs and preserves viewport across viewports', async ({ page }) => {
+  test.setTimeout(90_000);
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   page.on('console', (msg) => {
@@ -27,21 +39,500 @@ test('Unified AI Workspace guest smoke renders single workspace without dual mod
     { width: 320, height: 740 },
   ] as const;
 
+  await page.goto(`${origin}/my-roadmaps/operator`, { waitUntil: 'domcontentloaded' });
   for (const vp of viewports) {
     await page.setViewportSize(vp);
-    await page.goto(`${origin}/my-roadmaps/operator`);
     await expect(page.getByRole('heading', { name: /Hôm nay bạn muốn học hay lập lộ trình nào\?/i })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole('navigation', { name: 'Chế độ Trợ lý AI' })).toHaveCount(0);
 
-    // Composer stays inside viewport without forcing vertical window scroll
-    const composerBox = await page.locator('#workspace-composer').boundingBox();
-    expect(composerBox).not.toBeNull();
-    expect(composerBox!.y + composerBox!.height).toBeLessThanOrEqual(vp.height);
+    await expect(page.getByRole('main').getByRole('link', { name: 'Đăng nhập', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vp.width);
   }
 
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
+});
+
+for (const [role, emailKey] of [
+  ['Learner', 'E2E_STUDENT_FREE_EMAIL'],
+  ['Creator', 'E2E_INSTRUCTOR_EMAIL'],
+  ['Admin', 'E2E_ADMIN_EMAIL'],
+] as const) {
+  test(`AI capability reads use the authenticated ${role} session without AI grants`, async ({ page }) => {
+    const email = process.env[emailKey];
+    test.skip(!email || !process.env.E2E_PASSWORD, 'Requires the configured Development identity.');
+    test.setTimeout(120_000);
+    await login(page, email!);
+
+    for (const path of [
+      '/api/learning-companion/capabilities',
+      '/api/learning-operator/capabilities',
+      '/api/learning-companion/research/capabilities',
+      '/api/roadmap-intelligence/capabilities',
+      '/api/roadmap-intelligence/capabilities?operation=ROADMAP_GENERATION',
+    ]) {
+      const response = await aiRequest(page, path);
+      expect(response.status(), path).toBe(200);
+      expect(await response.json(), path).toMatchObject({ success: true, code: 200, data: expect.any(Object) });
+    }
+    await expect(page.getByText('Đang kiểm tra trạng thái trợ lý...')).toHaveCount(0, { timeout: 20_000 });
+  });
+}
+
+test('AI simplification LIVE Admin sends and reloads a Companion answer', async ({ page }) => {
+  test.skip(process.env.E2E_AI_SIMPLIFICATION_LIVE !== 'true', 'Requires current authorization for a real provider call.');
+  test.setTimeout(180_000);
+  await login(page, process.env.E2E_ADMIN_EMAIL!);
+  const question = 'Giải thích ngắn gọn sự khác nhau giữa INNER JOIN và LEFT JOIN trong SQL.';
+  const draft = await aiRequest(page, '/api/agent-workspace/drafts/companion');
+  expect(draft.ok()).toBe(true);
+  expect(['', question]).toContain(((await draft.json()).data?.content?.text ?? '').trim());
+  await page.getByRole('button', { name: 'Hội thoại mới', exact: true }).click();
+  const composer = page.locator('#workspace-composer');
+  await expect(composer).toBeEditable({ timeout: 20_000 });
+  await composer.fill(question);
+  const send = page.getByRole('button', { name: 'Gửi', exact: true });
+  await expect(send).toBeEnabled({ timeout: 20_000 });
+  const submitted = page.waitForResponse(response =>
+    /\/api\/learning-companion\/conversations\/[^/]+\/turns$/u.test(new URL(response.url()).pathname)
+    && response.request().method() === 'POST');
+  await send.click();
+  const consent = page.getByRole('dialog', { name: 'Bắt đầu trò chuyện với NexEdu AI' });
+  await consent.getByRole('button', { name: 'Đồng ý và tiếp tục' }).click();
+  const response = await submitted;
+  expect(response.status()).toBe(202);
+  const { data } = await response.json();
+  console.log(JSON.stringify({ evidence: 'AI_SIMPLIFICATION_COMPANION_ADMITTED', turnId: data.turnId, conversationId: data.conversationId }));
+  const turnPath = `/api/learning-companion/conversations/${data.conversationId}/turns/${data.turnId}`;
+  let turn: { status?: string; answerOrigin?: string; result?: { blocks?: unknown[] } } | undefined;
+  await expect.poll(async () => {
+    try {
+      turn = (await (await aiRequest(page, turnPath)).json()).data;
+      return turn?.status ?? 'READ_PENDING';
+    } catch {
+      return 'READ_PENDING';
+    }
+  }, { timeout: 100_000, intervals: [1_000, 2_000, 4_000] }).toMatch(/^(COMPLETED|FAILED|UNKNOWN|CANCELLED)$/u);
+  expect(turn).toMatchObject({ status: 'COMPLETED', answerOrigin: expect.stringMatching(/^(GROQ|DEEPSEEK|VIBI)$/u) });
+  expect(turn?.result?.blocks?.length).toBeGreaterThan(0);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('article').filter({ hasText: question })).toBeVisible();
+  expect((await (await aiRequest(page, turnPath)).json()).data.status).toBe('COMPLETED');
+  console.log(JSON.stringify({ evidence: 'AI_SIMPLIFICATION_COMPANION', turnId: data.turnId, conversationId: data.conversationId }));
+});
+
+test('AI simplification LIVE Creator prepares an Operator roadmap proposal', async ({ page }) => {
+  test.skip(process.env.E2E_AI_SIMPLIFICATION_LIVE !== 'true', 'Requires current authorization for a real provider call.');
+  test.setTimeout(180_000);
+  await login(page, process.env.E2E_INSTRUCTOR_EMAIL!);
+  const { data: capability } = await (await aiRequest(page, '/api/learning-operator/capabilities')).json();
+  expect(capability).toMatchObject({ enabled: true, providerEnabled: true });
+  const response = await aiRequest(page, '/api/learning-operator/tasks', 'POST', {
+    requestId: randomUUID(),
+    kind: 'GOAL_TO_SKILLS',
+    goal: 'Đề xuất lộ trình SQL cho người mới với kỹ năng SQL và PostgreSQL trong catalog NexEdu. Tôi học 5 giờ mỗi tuần trong 4 tuần.',
+    consent: { accepted: true, termsVersion: capability.termsVersion, profileVersion: capability.profileVersion },
+  });
+  expect(response.status()).toBe(202);
+  const { data } = await response.json();
+  const path = `/api/learning-operator/tasks/${data.taskId}`;
+  await expect.poll(async () => {
+    const result = await aiRequest(page, path);
+    return (await result.json()).data?.status;
+  }, { timeout: 100_000, intervals: [1_000, 2_000, 4_000] }).toBe('WAITING_CONFIRMATION');
+  await page.goto(`/my-roadmaps/operator?view=tasks&task=${data.taskId}`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('button', { name: 'Xác nhận và lưu lộ trình', exact: true })).toBeVisible();
+  expect((await (await aiRequest(page, path)).json()).data).toMatchObject({
+    taskId: data.taskId, status: 'WAITING_CONFIRMATION', executionMode: 'OPERATOR',
+    proposal: expect.any(Object),
+  });
+  console.log(JSON.stringify({ evidence: 'AI_SIMPLIFICATION_OPERATOR', taskId: data.taskId }));
+});
+
+test('core LIVE answer readback opens the latest SQL fixture after reload without a new turn', async ({ page }) => {
+  test.skip(process.env.E2E_COPILOT_CORE_READBACK !== 'true', 'Requires the settled SQL core fixture.');
+  test.setTimeout(120_000);
+  await login(page, process.env.E2E_ADMIN_EMAIL!);
+  const question = 'Giải thích ngắn gọn sự khác nhau giữa INNER JOIN và LEFT JOIN trong SQL.';
+  const listing = await aiRequest(page, '/api/learning-companion/conversations');
+  expect(listing.status()).toBe(200);
+  const items = (await listing.json()).data.items as Array<{ id: string; title: string }>;
+  const fixture = items.find(item => item.title === question);
+  expect(fixture).toBeTruthy();
+  const detail = await aiRequest(page, `/api/learning-companion/conversations/${fixture!.id}`);
+  const view = (await detail.json()).data;
+  const turn = view.turns.find((entry: { status: string; inputText: string }) => entry.status === 'COMPLETED' && entry.inputText === question);
+  expect(turn?.result?.blocks?.length).toBeGreaterThan(0);
+  const submissions: string[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/conversations(?:\/[^/]+\/turns)?$/u.test(new URL(request.url()).pathname)) submissions.push(request.url());
+  });
+  await page.goto(`/my-roadmaps/operator?conversation=${fixture!.id}`);
+  await expect(page.locator('article').filter({ hasText: question })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('article').filter({ hasText: question })).toBeVisible();
+  expect(submissions).toEqual([]);
+  console.log(JSON.stringify({ evidence: 'CORE_LIVE_READBACK', conversationId: fixture!.id, turnId: turn.turnId, answerOrigin: turn.answerOrigin }));
+  if (process.env.E2E_COPILOT_CORE_FOLLOWUP === 'true') {
+    const composer = page.locator('#workspace-composer');
+    await composer.fill('Dựa vào câu trả lời trước, nếu muốn giữ cả khách hàng chưa có đơn hàng thì chọn phép JOIN nào? Giải thích và cho ví dụ SQL ngắn.');
+    const accepted = page.waitForResponse(response => /\/conversations\/[^/]+\/turns$/u.test(new URL(response.url()).pathname)
+      && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+    const sent = await accepted;
+    expect(sent.status()).toBe(202);
+    const next = (await sent.json()).data;
+    console.log(JSON.stringify({ evidence: 'CORE_FOLLOWUP_ADMITTED', conversationId: fixture!.id, turnId: next.turnId }));
+    let answer: any;
+    await expect.poll(async () => {
+      answer = (await (await aiRequest(page, `/api/learning-companion/conversations/${fixture!.id}/turns/${next.turnId}`)).json()).data;
+      return answer?.status;
+    }, { timeout: 90_000, intervals: [1000, 2000, 4000] }).toMatch(/^(COMPLETED|FAILED|UNKNOWN)$/u);
+    expect(answer.status).toBe('COMPLETED');
+    expect(answer.result.blocks.map((block: { text: string }) => block.text).join('\n')).toMatch(/LEFT\s+(?:OUTER\s+)?JOIN/iu);
+    await page.reload();
+    await expect(page.locator('article').filter({ hasText: 'khách hàng chưa có đơn hàng' })).toBeVisible();
+    console.log(JSON.stringify({ evidence: 'CORE_FOLLOWUP_COMPLETED', conversationId: fixture!.id, turnId: next.turnId, answerOrigin: answer.answerOrigin }));
+  }
+});
+
+test('core Operator admission diagnosis reads Creator active task without dispatch', async ({ page }) => {
+  test.skip(process.env.E2E_COPILOT_CORE_READBACK !== 'true', 'Requires core Development readback.');
+  test.setTimeout(120_000);
+  await login(page, process.env.E2E_INSTRUCTOR_EMAIL!);
+  const response = await aiRequest(page, '/api/learning-operator/tasks?active=true');
+  expect(response.status()).toBe(200);
+  const items = (await response.json()).data.items;
+  expect(Array.isArray(items)).toBe(true);
+  console.log(JSON.stringify({ evidence: 'CORE_CREATOR_ACTIVE_READBACK', tasks: items.map((item: { taskId: string; status: string }) => ({ taskId: item.taskId, status: item.status })) }));
+});
+
+test('core LIVE Operator creates a fresh SQL fixture through exact confirmation and native readback', async ({ page }) => {
+  test.skip(process.env.E2E_COPILOT_CORE_NATIVE !== 'true', 'Requires the core LIVE native fixture authorization.');
+  test.setTimeout(180_000);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  const capability = (await (await aiRequest(page, '/api/learning-operator/capabilities')).json()).data;
+  expect(capability).toMatchObject({ enabled: true, providerEnabled: true, allowApply: true });
+  const requestId = randomUUID();
+  const start = await aiRequest(page, '/api/learning-operator/tasks', 'POST', {
+    requestId, kind: 'GOAL_TO_SKILLS',
+    goal: `Tạo lộ trình SQL cho người mới học 5 giờ mỗi tuần trong 4 tuần, tập trung SELECT, JOIN và GROUP BY. Chọn Skill SQL công khai. Đặt tên Copilot Core SQL ${requestId.slice(0, 8)}.`,
+    consent: { accepted: true, termsVersion: capability.termsVersion, profileVersion: capability.profileVersion },
+  });
+  const admitted = await start.json();
+  console.log(JSON.stringify({ evidence: 'CORE_NATIVE_ADMISSION', requestId, status: start.status(), taskId: admitted.data?.taskId,
+    reason: /^[A-Z_]+$/u.test(admitted.data?.reason ?? '') ? admitted.data.reason : undefined }));
+  expect(start.status()).toBe(202);
+  const taskId = admitted.data.taskId;
+  const taskPath = `/api/learning-operator/tasks/${taskId}`;
+  let task: any;
+  await expect.poll(async () => {
+    task = (await (await aiRequest(page, taskPath)).json()).data;
+    return task?.status;
+  }, { timeout: 100_000, intervals: [1000, 2000, 4000] }).toMatch(/^(WAITING_CONFIRMATION|WAITING_INPUT|FAILED|PARTIAL|UNKNOWN)$/u);
+  expect(task.status).toBe('WAITING_CONFIRMATION');
+  expect(task.proposal.skillRoadmapIds).toContain('roadmap.sql');
+  expect(task.proposal.document.placements.length).toBeGreaterThan(0);
+  const proposal = task.proposal;
+  await page.goto(`/my-roadmaps/operator?task=${taskId}`);
+  const confirm = page.getByRole('button', { name: 'Xác nhận và lưu lộ trình', exact: true });
+  await expect(confirm).toBeEnabled();
+  const confirmation = page.waitForResponse(response => new URL(response.url()).pathname === `${taskPath}/confirm` && response.request().method() === 'POST');
+  await confirm.click();
+  await page.getByRole('dialog').getByRole('button', { name: /Xác nhận/ }).click();
+  expect((await confirmation).status()).toBe(202);
+  await expect.poll(async () => {
+    task = (await (await aiRequest(page, taskPath)).json()).data;
+    return task?.status;
+  }, { timeout: 60_000, intervals: [1000, 2000, 4000] }).toMatch(/^(COMPLETED|FAILED|PARTIAL|UNKNOWN)$/u);
+  expect(task.status).toBe('COMPLETED');
+  expect(task.outcome.kind).toBe('COMPLETE');
+  const planId = task.outcome.planId;
+  const readback = await aiRequest(page, `/api/my-roadmaps/${planId}`);
+  expect(readback.status()).toBe(200);
+  const plan = (await readback.json()).data;
+  expect(plan.title).toBe(proposal.title);
+  expect(plan.document.placements.map((entry: any) => entry.ref)).toEqual(proposal.document.placements.map((entry: any) => entry.ref));
+  console.log(JSON.stringify({ evidence: 'CORE_NATIVE_COMMITTED', requestId, taskId, operationId: proposal.operationId, planId,
+    readback: task.outcome.kind, decisions: task.counters.decisions, tools: task.counters.tools }));
+  await page.reload();
+  await expect(page.locator(`a[href="/my-roadmaps/${planId}"]`).first()).toBeVisible({ timeout: 25_000 });
+});
+
+test('core finite native fixture supports update remove append and cancel', async ({ page }) => {
+  test.skip(process.env.E2E_COPILOT_NATIVE_MATRIX !== 'true' || !process.env.E2E_COPILOT_NATIVE_ENVELOPE,
+    'Requires the exact finite Owner fixture grant and its envelope path.');
+  test.setTimeout(360_000);
+  const envelope = JSON.parse(readFileSync(process.env.E2E_COPILOT_NATIVE_ENVELOPE!, 'utf8'));
+  expect(envelope.planId).toBe('37f884e7-8edd-4d35-a32b-06a1efe54fe2');
+  expect(Date.now()).toBeLessThan(Date.parse(envelope.grant.expiresAt));
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  const capability = (await (await aiRequest(page, '/api/learning-operator/capabilities')).json()).data;
+  expect(capability.supportedKinds).toContain('EDIT_OWNED_ROADMAP');
+  const consent = { accepted: true, termsVersion: capability.termsVersion, profileVersion: capability.profileVersion };
+  const readPlan = async () => {
+    const response = await aiRequest(page, `/api/my-roadmaps/${envelope.planId}`);
+    expect(response.status()).toBe(200);
+    return (await response.json()).data;
+  };
+  for (const entry of envelope.cases) {
+    const before = await readPlan();
+    const document = before.document;
+    const leaf = [...document.placements].reverse().find((placement: any) => placement.ref.kind === 'CANONICAL'
+      && !document.relations.some((relation: any) => relation.type === 'PREREQUISITE' && relation.fromPlacementId === placement.id)
+      && (!placement.branchId || document.placements.some((other: any) => other.id !== placement.id && other.branchId === placement.branchId)));
+    const title = `${before.title} verified`;
+    const mode = entry.name === 'remove' ? 'REMOVE_PLACEMENTS' : 'RENAME_TITLE';
+    const recipe = mode === 'REMOVE_PLACEMENTS'
+      ? { mode, planId: before.id, expectedRevision: before.revision, placementIds: [leaf?.id] }
+      : { mode, planId: before.id, expectedRevision: before.revision, title };
+    const body = entry.name === 'append'
+      ? { requestId: entry.requestId, kind: 'GOAL_TO_SKILLS', goal: 'Thêm kỹ năng Python công khai vào lộ trình SQL fixture.',
+          append: { planId: before.id, expectedRevision: before.revision, skillRoadmapId: 'roadmap.python' }, consent }
+      : { requestId: entry.requestId, kind: 'EDIT_OWNED_ROADMAP', operations: [mode], recipe, consent };
+    if (entry.name === 'remove') expect(leaf).toBeTruthy();
+    const started = await aiRequest(page, '/api/learning-operator/tasks', 'POST', body);
+    const admission = (await started.json()).data;
+    console.log(JSON.stringify({ evidence: 'CORE_MATRIX_ADMISSION', case: entry.name, taskId: admission?.taskId, status: started.status() }));
+    expect(started.status()).toBe(202);
+    expect(admission.taskId).toBe(entry.taskId);
+    const path = `/api/learning-operator/tasks/${entry.taskId}`;
+    let task: any;
+    await expect.poll(async () => {
+      task = (await (await aiRequest(page, path)).json()).data;
+      return task?.status;
+    }, { timeout: 65_000, intervals: [1000, 2000, 4000] }).toMatch(/^(WAITING_CONFIRMATION|FAILED|UNKNOWN|PARTIAL)$/u);
+    expect(task.status).toBe('WAITING_CONFIRMATION');
+    expect(task.counters.decisions).toBe(0);
+    await page.goto(`/my-roadmaps/operator?task=${entry.taskId}`);
+    if (entry.name === 'cancel') {
+      const response = page.waitForResponse(res => new URL(res.url()).pathname === `${path}/cancel` && res.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Hủy đề xuất', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Dừng tác vụ', exact: true }).click();
+      expect([200, 202]).toContain((await response).status());
+    } else {
+      const response = page.waitForResponse(res => new URL(res.url()).pathname === `${path}/confirm` && res.request().method() === 'POST');
+      await page.getByRole('button', { name: /^Xác nhận/ }).click();
+      await page.getByRole('dialog').getByRole('button', { name: /Xác nhận/ }).click();
+      expect((await response).status()).toBe(202);
+    }
+    await expect.poll(async () => {
+      task = (await (await aiRequest(page, path)).json()).data;
+      return task?.status;
+    }, { timeout: 60_000, intervals: [1000, 2000, 4000] }).toMatch(/^(COMPLETED|CANCELLED|FAILED|PARTIAL|UNKNOWN)$/u);
+    const after = await readPlan();
+    expect(after.progress.progressRevision).toBe(before.progress.progressRevision);
+    if (entry.name === 'cancel') {
+      expect(task.status).toBe('CANCELLED');
+      expect(after).toEqual(before);
+    } else {
+      expect(task).toMatchObject({ status: 'COMPLETED', outcome: { kind: 'COMPLETE', planId: before.id } });
+      expect(after.revision).toBe(before.revision + 1);
+      if (entry.name === 'rename') {
+        expect(after.title).toBe(title);
+        expect(after.document).toEqual(before.document);
+      } else if (entry.name === 'remove') {
+        expect(after.document.placements.map((row: any) => row.id)).toEqual(before.document.placements.filter((row: any) => row.id !== leaf.id).map((row: any) => row.id));
+      } else {
+        expect(after.document.placements.length).toBeGreaterThan(before.document.placements.length);
+        for (const row of before.document.placements) expect(after.document.placements).toContainEqual(row);
+      }
+      await page.reload();
+      await expect(page.getByRole('link', { name: 'Mở My Roadmap', exact: true })).toBeVisible({ timeout: 30_000 });
+    }
+    console.log(JSON.stringify({ evidence: 'CORE_MATRIX_VERIFIED', case: entry.name, taskId: entry.taskId, planId: after.id,
+      revision: after.revision, status: task.status, decisions: task.counters.decisions, tools: task.counters.tools }));
+  }
+});
+
+test('core LIVE catalog retrieval reaches an exactly confirmed native clone', async ({ page }) => {
+  test.skip(process.env.E2E_COPILOT_CORE_CLONE !== 'true', 'Requires one bounded public retrieval and native clone fixture.');
+  test.setTimeout(240_000);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  const capability = (await (await aiRequest(page, '/api/learning-companion/capabilities')).json()).data;
+  const created = await aiRequest(page, '/api/learning-companion/conversations', 'POST', {
+    requestId: randomUUID(), consent: { accepted: true, termsVersion: capability.termsVersion, profileVersion: capability.profileVersion },
+  });
+  expect(created.status()).toBe(201);
+  const conversation = (await created.json()).data;
+  const conversationId = conversation.conversationId;
+  const sqlCase = process.env.E2E_COPILOT_SQL_CLONE === 'true';
+  const diagnosis = process.env.E2E_COPILOT_CATALOG_DIAGNOSIS === 'true';
+  const sourceId = sqlCase ? 'roadmap.sql' : 'roadmap.data-engineer';
+  const sourceTitle = sqlCase ? 'SQL' : 'Kỹ sư Dữ liệu';
+  const question = diagnosis ? 'Danh mục NexEdu có kỹ năng SQL hay không?'
+    : sqlCase ? 'Tìm kỹ năng SQL công khai trong danh mục NexEdu. Giải thích phạm vi và nội dung chính để tôi xem trước khi chọn học.'
+    : 'Tìm trong danh mục NexEdu hai lộ trình “Python” và “Kỹ sư Dữ liệu”. Cho tôi biết phạm vi của từng lộ trình; chưa chọn hoặc sao chép gì.';
+  const submitted = await aiRequest(page, `/api/learning-companion/conversations/${conversationId}/turns`, 'POST', {
+    requestId: randomUUID(), expectedRevision: conversation.revision, text: question,
+  });
+  expect(submitted.status()).toBe(202);
+  const turnId = (await submitted.json()).data.turnId;
+  console.log(JSON.stringify({ evidence: 'CORE_CLONE_ADMITTED', conversationId, turnId }));
+  let turn: any;
+  await expect.poll(async () => {
+    turn = (await (await aiRequest(page, `/api/learning-companion/conversations/${conversationId}/turns/${turnId}`)).json()).data;
+    return turn?.status;
+  }, { timeout: 150_000, intervals: [1000, 2000, 4000] }).toMatch(/^(COMPLETED|FAILED|UNKNOWN|CANCELLED)$/u);
+  console.log(JSON.stringify({ evidence: 'CORE_CATALOG_RESULT', conversationId, turnId, status: turn.status, reason: turn.reason }));
+  expect(turn.status).toBe('COMPLETED');
+  expect(turn.result.groundingStatus).toBe('GROUNDED');
+  expect(turn.result.readView.candidates.map((candidate: any) => candidate.id)).toEqual(expect.arrayContaining(sqlCase ? [sourceId] : ['roadmap.python', sourceId]));
+  if (diagnosis) return;
+  await page.goto(`/my-roadmaps/operator?conversation=${conversationId}`);
+  const candidateSection = page.getByRole('region', { name: 'Chọn lộ trình để sao chép' });
+  await expect(candidateSection).toBeVisible({ timeout: 30_000 });
+  const candidateRow = candidateSection.locator('li').filter({ hasText: sourceTitle }).first();
+  await candidateRow.getByRole('button', { name: 'Sao chép', exact: true }).click();
+  const title = `Copilot Core Clone ${conversationId.slice(0, 8)}`;
+  await expect(page.locator(`#clone-title-${turnId}`)).toBeVisible({ timeout: 30_000 });
+  await page.locator(`#clone-title-${turnId}`).fill(title);
+  const commit = page.waitForResponse(response => new URL(response.url()).pathname === '/api/my-roadmaps' && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Xác nhận sao chép vào My Roadmap', exact: true }).click();
+  await page.getByRole('button', { name: 'Xác nhận lưu', exact: true }).click();
+  const committed = await commit;
+  expect(committed.status()).toBe(201);
+  const planId = (await committed.json()).data.planId;
+  await expect(page.getByText('Đã xác minh bản sao trong My Roadmap.', { exact: true })).toBeVisible({ timeout: 30_000 });
+  const readback = (await (await aiRequest(page, `/api/my-roadmaps/${planId}`)).json()).data;
+  expect(readback).toMatchObject({ id: planId, title, sourceRoadmapId: sourceId });
+  expect(readback.document.placements.length).toBeGreaterThan(0);
+  const receipt = (await (await aiRequest(page, `/api/my-roadmaps/proposals/by-turn/${turnId}`)).json()).data;
+  expect(receipt).toMatchObject({ status: 'CONFIRMED', receipt: { status: 'COMMITTED' } });
+  await page.reload();
+  await expect(page.getByText('Đã xác minh bản sao trong My Roadmap.', { exact: true })).toBeVisible({ timeout: 30_000 });
+  console.log(JSON.stringify({ evidence: 'CORE_CLONE_VERIFIED', conversationId, turnId, planId, answerOrigin: turn.answerOrigin }));
+});
+
+test('core committed native fixture survives task and roadmap reload', async ({ page }) => {
+  test.skip(!process.env.E2E_COPILOT_COMMITTED_TASK, 'Requires an exact committed fixture task.');
+  test.setTimeout(120_000);
+  const taskId = process.env.E2E_COPILOT_COMMITTED_TASK!;
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  const task = (await (await aiRequest(page, `/api/learning-operator/tasks/${taskId}`)).json()).data;
+  expect(['COMPLETED', 'PARTIAL']).toContain(task.status);
+  expect(task.outcome.kind).toMatch(/^(COMPLETE|APPLIED_THEN_CHANGED|APPLIED_THEN_LEARNING_CHANGED)$/u);
+  const planId = task.outcome.planId;
+  const ownerReadback = await aiRequest(page, `/api/my-roadmaps/${planId}`);
+  expect(ownerReadback.status()).toBe(200);
+  const plan = (await ownerReadback.json()).data;
+  expect(plan.revision).toBeGreaterThanOrEqual(task.outcome.committedRevision);
+  await page.goto(`/my-roadmaps/operator?task=${taskId}`);
+  await expect(page.locator(`a[href="/my-roadmaps/${planId}"]`).first()).toBeVisible({ timeout: 30_000 });
+  await page.reload();
+  await expect(page.locator(`a[href="/my-roadmaps/${planId}"]`).first()).toBeVisible({ timeout: 30_000 });
+  await page.goto(`/my-roadmaps/${planId}`);
+  await page.reload();
+  await expect(page.getByText(plan.title, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+  console.log(JSON.stringify({ evidence: 'CORE_NATIVE_RELOAD_VERIFIED', taskId, planId, decisions: task.counters.decisions, tools: task.counters.tools }));
+});
+
+test('AI simplification LIVE Learner analyzes, matches and generates a Career proposal', async ({ page }) => {
+  test.skip(process.env.E2E_AI_SIMPLIFICATION_LIVE !== 'true', 'Requires current authorization for real provider calls.');
+  test.setTimeout(180_000);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  const prefix = '/api/roadmap-intelligence';
+  const consentFor = async (query = '') => {
+    const response = await aiRequest(page, `${prefix}/capabilities${query}`);
+    expect(response.ok()).toBe(true);
+    const { data } = await response.json();
+    expect(data.featureEnabled).toBe(true);
+    const provider = data.provider;
+    expect(provider.configured).toBe(true);
+    return { accepted: true, provider: provider.id, model: provider.model, termsVersion: provider.consentTermsVersion,
+      profileVersion: provider.profileVersion, reviewedRedacted: true, dataRightsConfirmed: true };
+  };
+  const consent = await consentFor();
+  expect(consent.provider).toBe('groq');
+  const analysis = await aiRequest(page, `${prefix}/analyze`, 'POST', {
+    requestId: randomUUID(), useAi: true, consent,
+    sources: [{ kind: 'JD', text: 'Backend Developer. Required SQL, TypeScript and PostgreSQL. Familiarity with Node.js and Docker is preferred.' }],
+  });
+  expect(analysis.status()).toBe(200);
+  const { data: analyzed } = await analysis.json();
+  expect(analyzed.provider).toMatchObject({ used: true, status: 'USED' });
+  const matching = await aiRequest(page, `${prefix}/match`, 'POST', {
+    requirements: analyzed.requirements.map((item: object) => ({ ...item, confirmed: true, intent: 'LEARN' })),
+  });
+  expect(matching.status()).toBe(200);
+  expect((await matching.json()).data.recommendations).toEqual(expect.any(Array));
+
+  const title = 'Lộ trình SQL và PostgreSQL';
+  const skills = [
+    { id: 'goal-sql', label: 'SQL', priority: 'MUST', catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' } },
+    { id: 'goal-postgresql', label: 'PostgreSQL', priority: 'MUST', catalogRef: { kind: 'ROADMAP', id: 'roadmap.postgresql' } },
+  ];
+  const careerDraft = { version: 2, sourceKinds: ['JD'] };
+  const preview = await aiRequest(page, '/api/my-roadmaps/preview', 'POST', { mode: 'SKILLS', title, skills, careerDraft });
+  expect(preview.status()).toBe(200);
+  const { data: { sourceFingerprint, draftFingerprint } } = await preview.json();
+  const generationConsent = await consentFor('?operation=ROADMAP_GENERATION');
+  expect(generationConsent.provider).toBe('deepseek');
+  const requestId = randomUUID();
+  const generated = await aiRequest(page, `${prefix}/generate-roadmap`, 'POST', {
+    requestId, title, skills, careerDraft, sourceFingerprint, draftFingerprint, consent: generationConsent,
+    constraints: { weeks: 4, hoursPerWeek: 5 },
+  });
+  expect(generated.status()).toBe(200);
+  expect((await generated.json()).data).toMatchObject({ requestId, provider: { used: true }, proposal: { title } });
+  console.log(JSON.stringify({ evidence: 'AI_SIMPLIFICATION_CAREER', requestId }));
+});
+
+test('AI simplification LIVE Admin reads a persisted Research Advisor report', async ({ page }) => {
+  test.skip(process.env.E2E_AI_SIMPLIFICATION_LIVE !== 'true', 'Requires current authorization for real provider calls.');
+  test.setTimeout(480_000);
+  await login(page, process.env.E2E_ADMIN_EMAIL!);
+  const prefix = '/api/learning-research';
+  const { data: capabilities } = await (await aiRequest(page, '/api/learning-companion/research/capabilities')).json();
+  expect(capabilities.primary.available).toBe(true);
+  const requestId = randomUUID();
+  const goal = 'Theo OWASP Session Management Cheat Sheet, HttpOnly, Secure và SameSite kiểm soát điều gì đối với cookie phiên?';
+  const started = await aiRequest(page, `${prefix}/tasks`, 'POST', {
+    requestId,
+    goal,
+    language: 'vi',
+    researchMode: 'GENERAL_RESEARCH',
+    seeds: [
+      'https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html',
+      'https://www.rfc-editor.org/rfc/rfc6265.html',
+    ],
+    consent: { accepted: true, termsVersion: capabilities.primary.termsVersion, profileVersion: capabilities.primary.profileVersion },
+  });
+  const submission = await started.json();
+  const reason = submission.data?.reason ?? submission.errorCode;
+  const safeReason = typeof reason === 'string' && /^[A-Z_]{1,70}$/u.test(reason) ? reason : 'UNSPECIFIED';
+  expect(started.status(), `${requestId} ${safeReason}`).toBe(202);
+  const { data } = submission;
+  const path = `${prefix}/tasks/${data.id}`;
+  let task: ResearchViewV1 | undefined;
+  await expect.poll(async () => {
+    try {
+      const response = await aiRequest(page, path);
+      task = (await response.json()).data;
+      return task?.status ?? 'READ_PENDING';
+    } catch {
+      return 'READ_PENDING';
+    }
+  }, { timeout: 390_000, intervals: [2_000, 4_000, 8_000] }).toMatch(/^(COMPLETED|PARTIAL|FAILED|UNKNOWN|CANCELLED)$/u);
+  expect(task?.status, `Research task ${data.id}`).toMatch(/^(COMPLETED|PARTIAL)$/u);
+  expect(task?.reason ?? null).toBeNull();
+  expect(task?.result).toMatchObject({
+    status: task?.status === 'COMPLETED' ? 'COMPLETE' : 'PARTIAL',
+    findings: expect.arrayContaining([expect.objectContaining({
+      status: 'SUPPORTED',
+      claim: expect.stringMatching(/[\p{L}\p{N}]/u),
+      evidenceIds: expect.arrayContaining([expect.any(String)]),
+    })]),
+    sources: expect.arrayContaining([expect.objectContaining({ evidenceId: expect.any(String) })]),
+  });
+  await page.goto(`/research?task=${data.id}`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { name: goal, exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { name: goal, exact: true })).toBeVisible({ timeout: 30_000 });
+  const report = await aiRequest(page, `${path}/report.pdf`);
+  expect(report.ok()).toBe(true);
+  expect((await report.body()).subarray(0, 5).toString()).toBe('%PDF-');
+  console.log(JSON.stringify({ evidence: 'AI_SIMPLIFICATION_RESEARCH', taskId: data.id, status: task?.status }));
 });
 
 test('Unified AI Workspace authenticated SAFE_OFF UX: single workspace, slash command menu, draft persistence, and zero raw leaks', async ({ page }) => {
@@ -63,7 +554,7 @@ test('Unified AI Workspace authenticated SAFE_OFF UX: single workspace, slash co
   });
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await loginAsStudent(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
 
   const composer = page.locator('#workspace-composer');
   await expect(composer).toBeVisible({ timeout: 15_000 });
@@ -127,3 +618,415 @@ test('Unified AI Workspace authenticated SAFE_OFF UX: single workspace, slash co
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+test('synthetic shared consent survives reload before a roadmap action', async ({ page }) => {
+  test.skip(!process.env.E2E_STUDENT_FREE_EMAIL || !process.env.E2E_PASSWORD, 'Requires configured development learner credentials.');
+  test.setTimeout(120_000);
+  const conversationId = randomUUID();
+  const draftId = randomUUID();
+  const termsVersion = 'synthetic-companion-terms-v1';
+  const profileVersion = 'synthetic-companion-profile-v1';
+  const operatorConsent = { accepted: true as const, termsVersion: 'synthetic-operator-terms-v1', profileVersion: 'synthetic-operator-profile-v1' };
+  const sharedConsent = { accepted: true as const, termsVersion, profileVersion, scope: COMPANION_SHARED_CONSENT_SCOPE, operatorConsent };
+  const companionCapabilities = {
+    enabled: true, mode: 'READ_ONLY', reason: 'READY', developmentPreview: false, termsVersion, profileVersion,
+    features: { history: true, actions: true, context: false, practice: false, images: false, memory: false }, bounds: COMPANION_BOUNDS,
+  };
+  const roadmapCapabilities = {
+    enabled: true, allowApply: false, providerEnabled: true, provider: 'GEMINI', model: 'synthetic-model',
+    profileVersion: operatorConsent.profileVersion, policyVersion: 'synthetic-policy-v1', manifestVersion: 'synthetic-manifest-v1',
+    termsVersion: operatorConsent.termsVersion, disclosure: 'Synthetic Operator terms.', executionMode: 'OPERATOR',
+    bounds: { skills: 3, calls: 4, tools: 8, activeMs: 60_000 },
+  };
+  let storedConsent: Record<string, unknown> | null = null;
+  let submittedConsent: (typeof sharedConsent) | null = null;
+  let conversationCreates = 0;
+  let turnPosts = 0;
+  let roadmapPosts = 0;
+  let roadmapRequest: Record<string, unknown> | null = null;
+  let draftRevision = 0;
+  let draftContent: Record<string, unknown> | null = null;
+  const turns: Record<string, unknown>[] = [];
+  const unexpectedMutations: string[] = [];
+
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const method = request.method();
+    const ok = (data: unknown, status = 200) => route.fulfill({ status, json: {
+      success: status < 400, code: status, message: 'Synthetic browser fixture.', data, trace_id: 'synthetic-shared-consent',
+    } });
+
+    if (method === 'GET') {
+      if (path === '/api/learning-companion/capabilities') return ok(companionCapabilities);
+      if (path === '/api/learning-operator/capabilities') return ok(roadmapCapabilities);
+      if (path === '/api/agent-workspace/drafts/companion') return ok(draftContent ? {
+        id: draftId, mode: 'COMPANION', revision: draftRevision, content: draftContent,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      } : null);
+      if (path === '/api/learning-companion/conversations') return ok({ items: storedConsent ? [{ id: conversationId, title: 'Synthetic conversation',
+        createdAt: new Date().toISOString(), lastActivity: new Date().toISOString(), status: 'ACTIVE', turnCount: turns.length }] : [], nextCursor: null });
+      if (path === `/api/learning-companion/conversations/${conversationId}`) return ok({ conversationId, revision: turns.length + 1,
+        status: 'ACTIVE', turns, nextCursor: null, ...(storedConsent ? { consent: storedConsent } : {}) });
+      if (path.startsWith(`/api/learning-companion/conversations/${conversationId}/turns/`)) {
+        const turnId = path.split('/').at(-1);
+        return ok(turns.find((turn) => turn.turnId === turnId) ?? { turnId, status: 'NOT_FOUND' });
+      }
+      return route.continue();
+    }
+
+    if (method === 'POST' && path === '/api/agent-workspace/drafts/companion') {
+      const body = request.postDataJSON() as { content: Record<string, unknown> };
+      draftContent = body.content;
+      draftRevision++;
+      return ok({ id: draftId, mode: 'COMPANION', revision: draftRevision, content: draftContent,
+        expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    }
+    if (method === 'DELETE' && path === '/api/agent-workspace/drafts/companion') {
+      draftContent = null;
+      return ok(null);
+    }
+    if (method === 'POST' && path === '/api/learning-companion/conversations') {
+      conversationCreates++;
+      const body = request.postDataJSON() as { consent: typeof sharedConsent };
+      submittedConsent = body.consent;
+      storedConsent = {
+        termsVersion: body.consent.termsVersion,
+        profileVersion: body.consent.profileVersion,
+        scope: body.consent.scope,
+        operatorConsent: { termsVersion: body.consent.operatorConsent.termsVersion, profileVersion: body.consent.operatorConsent.profileVersion },
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      return ok({ conversationId, revision: 1 }, 201);
+    }
+    if (method === 'POST' && path === `/api/learning-companion/conversations/${conversationId}/turns`) {
+      turnPosts++;
+      const turnId = randomUUID();
+      const body = request.postDataJSON() as Record<string, unknown>;
+      const decision = { kind: 'PREPARE_ROADMAP', goal: 'Create a SQL learning roadmap.', destination: { kind: 'CREATE' } };
+      turns.push({ turnId, sequence: turns.length + 1, status: 'COMPLETED', revision: 1, createdAt: new Date().toISOString(),
+        inputText: String(body.text ?? body.message ?? 'Synthetic question'), actionDecision: decision, result: {
+          blocks: [{ text: 'Synthetic answer. A roadmap can be prepared for review.', evidence: 'GENERAL', citationRefs: [] }],
+          groundingStatus: 'GENERAL', supportingSources: [], relatedResources: [], actionDecision: decision,
+        } });
+      return ok({ conversationId, turnId, revision: turns.length + 1 }, 202);
+    }
+    if (method === 'POST' && path === `/api/learning-companion/conversations/${conversationId}/actions/roadmap`) {
+      roadmapPosts++;
+      roadmapRequest = request.postDataJSON() as Record<string, unknown>;
+      return ok({ conversationId, turnId: randomUUID(), revision: turns.length + 1 }, 202);
+    }
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+      unexpectedMutations.push(`${method} ${path}`);
+      return route.abort();
+    }
+    return route.continue();
+  });
+
+  await page.goto(`${origin}/my-roadmaps/operator`);
+  const composer = page.locator('#workspace-composer');
+  await expect(composer).toBeVisible();
+  await composer.fill('Explain SQL joins.');
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  const consentDialog = page.getByRole('dialog');
+  await expect(consentDialog.getByRole('heading', { name: 'Xác nhận sử dụng AI', exact: true })).toBeVisible();
+  await expect(consentDialog).toContainText('Một số thông tin học tập có thể được gửi đến dịch vụ AI để hỗ trợ trả lời câu hỏi và đề xuất lộ trình phù hợp với bạn.');
+  const consentButton = consentDialog.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true });
+  await expect(consentButton).toBeEnabled();
+  await consentButton.click();
+  await expect.poll(() => conversationCreates).toBe(1);
+  expect(submittedConsent).toMatchObject(sharedConsent);
+  expect(storedConsent).toMatchObject({
+    termsVersion, profileVersion, scope: COMPANION_SHARED_CONSENT_SCOPE,
+    operatorConsent: { termsVersion: operatorConsent.termsVersion, profileVersion: operatorConsent.profileVersion },
+  });
+  await expect.poll(() => turnPosts).toBe(1);
+
+  await page.goto(`${origin}/my-roadmaps/operator?conversation=${conversationId}`);
+  await page.reload();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Xác nhận sử dụng AI', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Chuẩn bị bản xem trước', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Chuẩn bị bản xem trước', exact: true }).click();
+  const roadmapDialog = page.getByRole('dialog');
+  await expect(roadmapDialog).toContainText('Chuẩn bị đề xuất My Roadmap');
+  await roadmapDialog.locator('input[type="checkbox"]').check();
+  await roadmapDialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+  await expect.poll(() => roadmapPosts).toBe(1);
+  expect(roadmapRequest).toMatchObject({ operatorConsent });
+  expect(conversationCreates).toBe(1);
+  expect(unexpectedMutations).toEqual([]);
+});
+
+test('synthetic optimistic turn retry looks up the original and preserves the next draft and source', async ({ page }) => {
+  test.skip(!process.env.E2E_STUDENT_FREE_EMAIL || !process.env.E2E_PASSWORD, 'Requires configured development learner credentials.');
+  test.setTimeout(90_000);
+  const conversationId = randomUUID();
+  const turnId = randomUUID();
+  const draftId = randomUUID();
+  const termsVersion = 'synthetic-companion-terms-v1';
+  const profileVersion = 'synthetic-companion-profile-v1';
+  const contextRef = { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.sql' };
+  const consent = { termsVersion, profileVersion, scope: COMPANION_SHARED_CONSENT_SCOPE,
+    operatorConsent: { termsVersion: 'synthetic-operator-terms-v1', profileVersion: 'synthetic-operator-profile-v1' },
+    expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  const capabilities = {
+    enabled: true, mode: 'READ_ONLY', reason: 'READY', developmentPreview: false, termsVersion, profileVersion,
+    features: { history: true, actions: true, context: true, practice: false, images: false, memory: false }, bounds: COMPANION_BOUNDS,
+  };
+  const operatorCapabilities = { enabled: true, allowApply: false, providerEnabled: true, provider: 'GEMINI', model: 'synthetic-model',
+    profileVersion: 'synthetic-operator-profile-v1', policyVersion: 'synthetic-policy-v1', manifestVersion: 'synthetic-manifest-v1',
+    termsVersion: 'synthetic-operator-terms-v1', disclosure: 'Synthetic Operator terms.', executionMode: 'OPERATOR',
+    bounds: { skills: 3, calls: 4, tools: 8, activeMs: 60_000 } };
+  const context = { ref: contextRef, title: 'Synthetic SQL source', scope: 'Published NexEdu metadata',
+    freshness: { contentHash: 'a'.repeat(64) }, readable: true as const, providerDisposition: 'ELIGIBLE' as const,
+    omittedFields: [], sourceSummary: [{ id: 'synthetic-sql', kind: 'ROADMAP' as const, locator: 'synthetic' }] };
+  let draftRevision = 1;
+  let draftContent: Record<string, unknown> = { mode: 'COMPANION', text: '', contextRefs: [contextRef], conversationId };
+  let admissionStarted!: () => void;
+  let releaseAdmission!: () => void;
+  const admissionStartedPromise = new Promise<void>((resolve) => { admissionStarted = resolve; });
+  const admissionGate = new Promise<void>((resolve) => { releaseAdmission = resolve; });
+  let turnPosts = 0;
+  let originalTurnLookups = 0;
+  const lookedUpRequestIds: string[] = [];
+  const syntheticRequests: string[] = [];
+  let lookupStarted!: () => void;
+  const lookupStartedPromise = new Promise<void>((resolve) => { lookupStarted = resolve; });
+  const submitted: Record<string, unknown>[] = [];
+  const unexpectedMutations: string[] = [];
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  page.on('request', (request) => syntheticRequests.push(`${request.method()} ${new URL(request.url()).pathname}`));
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const method = request.method();
+    const ok = (data: unknown, status = 200) => route.fulfill({ status, json: {
+      success: status < 400, code: status, message: 'Synthetic browser fixture.', data, trace_id: 'synthetic-optimistic-retry',
+    } });
+    if (method === 'GET') {
+      if (path === '/api/learning-companion/capabilities') return ok(capabilities);
+      if (path === '/api/learning-operator/capabilities') return ok(operatorCapabilities);
+      if (path === '/api/agent-workspace/drafts/companion') return ok({ id: draftId, mode: 'COMPANION',
+        revision: draftRevision, content: draftContent, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+      if (path === `/api/learning-companion/conversations/${conversationId}`) return ok({ conversationId, revision: 2,
+        status: 'ACTIVE', turns: [], nextCursor: null, consent });
+      if (path === `/api/learning-companion/conversations/${conversationId}/turns`) {
+        originalTurnLookups++;
+        lookedUpRequestIds.push(new URL(request.url()).searchParams.get('requestId') ?? '');
+        lookupStarted();
+        return ok({ reason: 'LOOKUP_UNAVAILABLE' }, 503);
+      }
+      if (path === '/api/learning-companion/conversations') return ok({ items: [{ id: conversationId, title: 'Synthetic conversation',
+        createdAt: new Date().toISOString(), lastActivity: new Date().toISOString(), status: 'ACTIVE', turnCount: turnPosts }], nextCursor: null });
+      return route.continue();
+    }
+    if (method === 'POST' && path === '/api/agent-workspace/drafts/companion') {
+      const body = request.postDataJSON() as { content: Record<string, unknown> };
+      draftContent = body.content;
+      draftRevision++;
+      return ok({ id: draftId, mode: 'COMPANION', revision: draftRevision, content: draftContent,
+        expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    }
+    if (method === 'POST' && path === '/api/learning-companion/contexts/resolve') {
+      const body = request.postDataJSON() as { refs: typeof contextRef[] };
+      return ok({ contexts: body.refs.map((ref) => ({ ...context, ref })), rejected: [] });
+    }
+    if (method === 'POST' && path === `/api/learning-companion/conversations/${conversationId}/turns`) {
+      turnPosts++;
+      submitted.push(request.postDataJSON() as Record<string, unknown>);
+      admissionStarted();
+      await admissionGate;
+      return ok({ reason: 'PROVIDER_DISABLED' }, 503);
+    }
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+      unexpectedMutations.push(`${method} ${path}`);
+      return route.abort();
+    }
+    return route.continue();
+  });
+
+  await page.goto(`${origin}/my-roadmaps/operator?conversation=${conversationId}`);
+  await expect.poll(() => syntheticRequests.filter((entry) => entry === 'POST /api/learning-companion/contexts/resolve').length).toBe(1);
+  const composer = page.locator('#workspace-composer');
+  await expect(composer).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Nguồn học đã chọn (1/5)' })).toContainText('Synthetic SQL source');
+  await composer.fill('Explain SQL joins.');
+  const clickSend = page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  await admissionStartedPromise;
+  await expect(page.getByRole('article', { name: 'Tin nhắn đang gửi' }).getByText('Explain SQL joins.', { exact: true })).toBeVisible();
+  const inlineLoading = page.getByRole('status').filter({ hasText: 'NexEdu AI đang trả lời...' });
+  await expect(inlineLoading).toHaveCount(1);
+  releaseAdmission();
+  await clickSend;
+  const retryRow = page.getByRole('group', { name: 'Trạng thái câu trả lời' });
+  await expect(retryRow).toContainText('Chưa nhận được phản hồi.');
+  await expect(retryRow.getByRole('button', { name: 'Thử lại', exact: true })).toBeVisible();
+  expect(submitted[0]).toMatchObject({ contextRefs: [contextRef] });
+
+  const nextDraft = 'Keep the saved context for my next question.';
+  await composer.fill(nextDraft);
+  await expect(composer).toHaveValue(nextDraft);
+  const originalLookupCount = originalTurnLookups;
+  await retryRow.getByRole('button', { name: 'Thử lại', exact: true }).click();
+  await lookupStartedPromise;
+  await expect.poll(() => originalTurnLookups).toBeGreaterThan(originalLookupCount);
+  expect(lookedUpRequestIds).toContain(submitted[0]?.requestId);
+  await expect(composer).toHaveValue(nextDraft);
+  await expect(page.getByRole('group', { name: 'Nguồn học đã chọn (1/5)' })).toContainText('Synthetic SQL source');
+  expect(draftContent).toMatchObject({ text: nextDraft, contextRefs: [contextRef] });
+  expect(turnPosts).toBe(1);
+  expect(unexpectedMutations).toEqual([]);
+});
+
+for (const outcome of ['success', 'unavailable'] as const) {
+test(`synthetic response loading and ${outcome} states stay inline at desktop and narrow widths`, async ({ page }) => {
+  test.skip(!process.env.E2E_STUDENT_FREE_EMAIL || !process.env.E2E_PASSWORD, 'Requires configured development learner credentials.');
+  test.setTimeout(90_000);
+  const conversationId = randomUUID();
+  const termsVersion = 'synthetic-companion-terms-v1';
+  const profileVersion = 'synthetic-companion-profile-v1';
+  const consent = {
+    termsVersion,
+    profileVersion,
+    scope: COMPANION_SHARED_CONSENT_SCOPE,
+    operatorConsent: { termsVersion: 'synthetic-operator-terms-v1', profileVersion: 'synthetic-operator-profile-v1' },
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  const capabilities = {
+    enabled: true, mode: 'READ_ONLY', reason: 'READY', developmentPreview: false, termsVersion, profileVersion,
+    features: { history: true, actions: true, context: true, practice: false, images: false, memory: false }, bounds: COMPANION_BOUNDS,
+  };
+  const operatorCapabilities = {
+    enabled: true, allowApply: false, providerEnabled: true, provider: 'GEMINI', model: 'synthetic-model',
+    profileVersion: 'synthetic-operator-profile-v1', policyVersion: 'synthetic-policy-v1', manifestVersion: 'synthetic-manifest-v1',
+    termsVersion: 'synthetic-operator-terms-v1', disclosure: 'Synthetic Operator terms.', executionMode: 'OPERATOR',
+    bounds: { skills: 3, calls: 4, tools: 8, activeMs: 60_000 },
+  };
+  const turns: Record<string, unknown>[] = [];
+  const unexpectedMutations: string[] = [];
+  let turnPosts = 0;
+  let draftRevision = 0;
+  let draftContent: Record<string, unknown> | null = null;
+  const draftId = randomUUID();
+  let admissionStarted!: () => void;
+  let releaseAdmission!: () => void;
+  const admissionStartedPromise = new Promise<void>((resolve) => { admissionStarted = resolve; });
+  const admissionGate = new Promise<void>((resolve) => { releaseAdmission = resolve; });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const method = request.method();
+    const ok = (data: unknown, status = 200) => route.fulfill({ status, json: {
+      success: status < 400, code: status, message: 'Synthetic browser fixture.', data, trace_id: 'synthetic-inline-state',
+    } });
+
+    if (method === 'GET') {
+      if (path === '/api/learning-companion/capabilities') return ok(capabilities);
+      if (path === '/api/learning-operator/capabilities') return ok(operatorCapabilities);
+      if (path === '/api/agent-workspace/drafts/companion') return ok(draftContent ? {
+        id: draftId, mode: 'COMPANION', revision: draftRevision, content: draftContent,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      } : null);
+      if (path === '/api/agent-workspace/drafts/operator') return ok(null);
+      if (path === '/api/learning-companion/conversations') return ok({ items: [{ id: conversationId,
+        title: 'Synthetic conversation', createdAt: new Date().toISOString(), lastActivity: new Date().toISOString(),
+        status: 'ACTIVE', turnCount: turns.length }], nextCursor: null });
+      if (path === `/api/learning-companion/conversations/${conversationId}`) return ok({ conversationId,
+        revision: turns.length + 1, status: 'ACTIVE', turns, nextCursor: null, consent });
+      if (path.startsWith(`/api/learning-companion/conversations/${conversationId}/turns/`)) {
+        const turnId = path.split('/').at(-1);
+        return ok(turns.find((turn) => turn.turnId === turnId) ?? { turnId, status: 'NOT_FOUND' });
+      }
+      return route.continue();
+    }
+
+    if (method === 'POST' && path === '/api/agent-workspace/drafts/companion') {
+      const body = request.postDataJSON() as { content: Record<string, unknown> };
+      draftContent = body.content;
+      draftRevision++;
+      return ok({ id: draftId, mode: 'COMPANION', revision: draftRevision, content: draftContent,
+        expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    }
+    if (method === 'DELETE' && path === '/api/agent-workspace/drafts/companion') {
+      draftContent = null;
+      return ok(null);
+    }
+    if (method === 'POST' && path === `/api/learning-companion/conversations/${conversationId}/turns`) {
+      turnPosts++;
+      if (turnPosts === 1) {
+        const turnId = randomUUID();
+        const body = request.postDataJSON() as { text?: string; message?: string };
+        const completedTurn = { turnId, sequence: 1, status: 'COMPLETED', revision: 1, createdAt: new Date().toISOString(),
+          inputText: body.text ?? body.message ?? 'Synthetic question', result: {
+            blocks: [{ text: 'Synthetic completed answer.', evidence: 'GENERAL', citationRefs: [] }],
+            groundingStatus: 'GENERAL', supportingSources: [], relatedResources: [],
+          } };
+        admissionStarted();
+        await admissionGate;
+        if (outcome === 'unavailable') return ok({ reason: 'PROVIDER_DISABLED' }, 503);
+        turns.push(completedTurn);
+        return ok({ conversationId, turnId, revision: 2 }, 202);
+      }
+      return ok({ reason: 'PROVIDER_DISABLED' }, 503);
+    }
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+      unexpectedMutations.push(`${method} ${path}`);
+      return route.abort();
+    }
+    return route.continue();
+  });
+
+  await page.goto(`${origin}/my-roadmaps/operator?conversation=${conversationId}`);
+  const composer = page.locator('#workspace-composer');
+  await expect(composer).toBeVisible();
+  await composer.focus();
+  await expect(composer).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+  const initialMainText = await page.locator('main').innerText();
+  expect(initialMainText).not.toMatch(/SAFE_OFF|INFERENCE_READY|CREATE_READY|OPENROUTER_HOLD|readyz|health/iu);
+  await expect(page.getByText('NexEdu AI đang trả lời...', { exact: true })).toHaveCount(0);
+  await composer.fill('Explain SQL joins.');
+  const firstSend = page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  await admissionStartedPromise;
+  await firstSend;
+
+  const loadingStatus = page.getByRole('status').filter({ hasText: 'NexEdu AI đang trả lời...' });
+  await expect(loadingStatus).toHaveCount(1);
+  await expect(loadingStatus).toHaveText('NexEdu AI đang trả lời...');
+  const spinner = loadingStatus.locator('svg.animate-spin');
+  await expect(spinner).toHaveCount(1);
+  await expect(page.locator('main svg.animate-spin')).toHaveCount(1);
+  expect((await spinner.boundingBox())?.width).toBeLessThanOrEqual(24);
+  const loadingStyle = await loadingStatus.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { background: style.backgroundColor, borderWidth: style.borderTopWidth, shadow: style.boxShadow };
+  });
+  expect(loadingStyle).toEqual({ background: 'rgba(0, 0, 0, 0)', borderWidth: '0px', shadow: 'none' });
+  await expect(page.getByRole('alert').filter({ hasText: /\S/u })).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(composer).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const loadingBox = await loadingStatus.boundingBox();
+  expect(loadingBox?.width).toBeLessThan(390);
+  releaseAdmission();
+  await expect(loadingStatus).toHaveCount(0);
+  if (outcome === 'success') {
+    await expect(page.getByText('Synthetic completed answer.', { exact: true })).toBeVisible();
+  } else {
+    const reply = page.getByRole('group', { name: 'Trạng thái câu trả lời' });
+    await expect(reply).toContainText('Chưa nhận được phản hồi.');
+    await expect(reply.getByRole('button', { name: 'Thử lại', exact: true })).toBeVisible();
+    await expect(page.getByText(/PROVIDER_DISABLED|stack trace/)).toHaveCount(0);
+  }
+  await composer.focus();
+  await expect(composer).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  expect(turnPosts).toBe(1);
+  expect(unexpectedMutations).toEqual([]);
+});
+}

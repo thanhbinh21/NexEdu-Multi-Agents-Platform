@@ -27,6 +27,7 @@ export function configureAiRuntimeEnvironment() {
     delete process.env.NEXEDU_GEMINI_PROJECTS_JSON;
     delete process.env.GROQ_API_KEY;
     delete process.env.VIBI_API_KEY;
+    delete process.env.DEEPSEEK_API_KEY;
   }
   return processRole;
 }

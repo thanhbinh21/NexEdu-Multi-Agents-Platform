@@ -9,7 +9,7 @@ import Link from 'next/link';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft, Check, ChevronRight, Image as ImageIcon, UploadCloud,
-  Plus, Pencil, Trash2, Award, X, Loader2, AlertCircle, CheckCircle2,
+  Plus, Pencil, Trash2, X, Loader2, AlertCircle, CheckCircle2,
   ExternalLink, BookOpen, Eye, Save,
   ChevronUp, ChevronDown,
 } from 'lucide-react';
@@ -34,9 +34,9 @@ import { PdfLessonViewer } from '@/components/learning/lesson/pdf-lesson-viewer'
 import { groupCourseChapters, moveCourseChapterGroup } from '@/components/instructor/course-authoring/course-chapter-order';
 import { useAppSelector } from '@/lib/redux/hooks';
 import type { CreatorContentDocument, CreatorContentPractice, CourseOutcomeMapping, CourseSupportPromise } from '@lms/types';
-import { getCreatorResourcePaths, parseCreatorContentStep } from './creator-resource-paths';
-import { isCreatorContentSourceReady } from './creator-resource-preview';
+import { getCreatorResourcePaths } from './creator-resource-paths';
 import { classifyLocalDraftRecovery } from '@/lib/creator/creator-draft-recovery';
+import { shouldWarnCreatorNavigation } from '@/lib/creator/creator-navigation-guard';
 import {
   confirmMediaUploadAction,
   confirmLessonUploadAction,
@@ -50,7 +50,6 @@ import {
   getCourseCurriculumAction,
   getCoursePublishPreflightAction,
   publishCourseAction,
-  getInstructorCertificateTemplatesAction,
   registerYoutubeMediaAction,
   requestCourseThumbnailUploadAction,
   requestLessonUploadAction,
@@ -66,7 +65,6 @@ import {
   type CourseDto,
   type CourseCurriculumDto,
   type CourseCategoryDto,
-  type CertificateTemplateDto,
   type LessonDto,
   type CoursePublishInput,
   type CoursePublishPreflightDto,
@@ -247,91 +245,6 @@ function CreateCategoryModal({ open, onClose, onSuccess }: CreateCategoryModalPr
 }
 
 // Inline Certificate Template Creation Modal ──────────────────────────────────
-interface CreateCertificateModalProps {
-  open: boolean;
-  onClose: () => void;
-  onSuccess: (template: CertificateTemplateDto) => void;
-}
-
-function CreateCertificateModal({ open, onClose, onSuccess }: CreateCertificateModalProps) {
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (!open) return;
-    return scheduleTask(() => {
-      setName('');
-      setDescription('');
-      setError('');
-    });
-  }, [open]);
-
-  const handleCreate = async () => {
-    if (!name.trim() || name.trim().length < 2) {
-      setError('Tên mẫu chứng chỉ cần ít nhất 2 ký tự.');
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      const result = await createInstructorCertificateTemplateAction({ name: name.trim(), description: description.trim() || undefined });
-      if (result.success && result.data) {
-        onSuccess(result.data);
-        onClose();
-      } else {
-        setError(safeCreatorActionError(result.code, 'Không thể tạo mẫu chứng chỉ.'));
-      }
-    } catch {
-      setError('Đã có lỗi hệ thống.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (!open) return null;
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 backdrop-blur-[1px]" role="presentation">
-      <FocusTrap>
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-cert-title"
-          className="w-full max-w-md rounded-2xl border border-white/20 bg-white p-6 shadow-2xl"
-        >
-          <div className="mb-4 flex items-center justify-between">
-            <h3 id="modal-cert-title" className="text-lg font-bold">Tạo mẫu chứng chỉ mới</h3>
-            <button onClick={onClose} aria-label="Đóng" className="text-muted-foreground hover:text-foreground transition-colors">
-              <X className="size-5" />
-            </button>
-          </div>
-          <div className="space-y-3">
-            <div>
-              <label htmlFor="cert-tmpl-name" className="mb-1.5 block text-sm font-semibold">Tên mẫu chứng chỉ</label>
-              <Input id="cert-tmpl-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="VD: Chứng nhận hoàn thành khóa học" onKeyDown={(e) => { if (e.key === 'Enter') void handleCreate(); }} autoFocus />
-            </div>
-            <div>
-              <label htmlFor="cert-tmpl-desc" className="mb-1.5 block text-sm font-semibold">Mô tả (tùy chọn)</label>
-              <textarea id="cert-tmpl-desc" className="min-h-20 w-full rounded-md border border-slate-200 bg-white p-3 text-sm" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Mô tả về chứng chỉ này..." />
-            </div>
-            {error && <StatusMessage type="error" message={error} />}
-            <div className="flex justify-end gap-3 pt-2">
-              <Button variant="outline" onClick={onClose} className="rounded-xl font-bold">Hủy</Button>
-              <Button onClick={() => void handleCreate()} disabled={loading} className="rounded-xl font-bold">
-                {loading ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
-                Tạo mẫu chứng chỉ
-              </Button>
-            </div>
-          </div>
-        </div>
-      </FocusTrap>
-    </div>
-  );
-}
-
-// ── Main Component ────────────────────────────────────────────────────────────
 export function CreatorResourceEditor({ resourceKind = 'COURSE' }: { resourceKind?: 'COURSE' | 'SKILL' | 'CONTENT' }) {
   const actorId = useAppSelector((state) => state.auth.user?.id);
   const actorRole = useAppSelector((state) => state.auth.user?.role);
@@ -350,7 +263,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const courseId = String(params.courseId);
   const localDraftKey = `course-wizard-draft-${actorId || 'unresolved'}-${courseId}`;
   const submissionAttemptKey = `${localDraftKey}-submission-attempt`;
-  const requestedStep = searchParams.get('step');
+  const currentStep = parseStep(searchParams.get('step'));
 
   const [loading, setLoading] = useState(true);
   const [savingStep, setSavingStep] = useState(false);
@@ -379,18 +292,20 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const creatorComposition = course?.authoringDraft?.creatorComposition ?? course?.creatorComposition;
   const isSkill = course ? course.creatorResourceKind === 'SKILL' : resourceKind === 'SKILL';
   const isContent = course ? course.creatorResourceKind === 'CONTENT' : resourceKind === 'CONTENT';
-  const contentStep = parseCreatorContentStep(requestedStep);
-  const currentStep: WizardStep = isContent ? ([1, 4, 5] as const)[contentStep - 1] : parseStep(requestedStep);
-  const resourceLabel = isContent ? 'Content' : isSkill ? 'Skill' : 'khóa học';
-  const resourceTitle = isContent ? 'Content' : isSkill ? 'Skill' : 'Khóa học';
+  const resourceLabel = isContent ? 'nội dung' : isSkill ? 'Skill' : 'khóa học';
+  const resourceTitle = isContent ? 'Nội dung' : isSkill ? 'Skill' : 'Khóa học';
   const resourcePaths = getCreatorResourcePaths(isContent ? 'CONTENT' : isSkill ? 'SKILL' : 'COURSE', courseId);
   const resourceListPath = resourcePaths.listPath;
   const stepDefinitions = isContent
-    ? [
-      { ...STEP_DEFINITIONS[0], title: 'Thông tin' },
-      { ...STEP_DEFINITIONS[3], title: 'Soạn bài học' },
-      { ...STEP_DEFINITIONS[4], title: 'Kiểm tra & xuất bản' },
-    ]
+    ? STEP_DEFINITIONS.filter((step) => step.id !== 5).map((step) => step.id === 1
+      ? { ...step, subtitle: 'Tên, danh mục, trình độ và ngôn ngữ' }
+      : step.id === 2
+        ? { ...step, subtitle: 'Mô tả bài học' }
+        : step.id === 3
+          ? { ...step, title: 'Bài học', subtitle: 'Một bài học chính' }
+          : step.id === 4
+            ? { ...step, title: 'Nội dung', subtitle: 'Video, bài đọc hoặc PDF' }
+            : step)
     : STEP_DEFINITIONS;
   const resourceEditorPath = resourcePaths.editorPath;
   const [curriculum, setCurriculum] = useState<CourseCurriculumDto | null>(null);
@@ -412,11 +327,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     || Boolean(pendingSubmissionAttempt)
     || ['SUBMITTED', 'APPROVED'].includes(submissionWorkflow?.activeSubmission?.status || ''));
   const [categories, setCategories] = useState<CourseCategoryDto[]>([]);
-  const [certificateTemplates, setCertificateTemplates] = useState<CertificateTemplateDto[]>([]);
 
   // Modal states
   const [showCategoryModal, setShowCategoryModal] = useState(false);
-  const [showCertModal, setShowCertModal] = useState(false);
 
   // Step 1 state
   const [title, setTitle] = useState('');
@@ -541,6 +454,30 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       || (youtubeUrlByLesson[lesson.id] ?? lesson.videoUrl ?? '') !== (lesson.videoUrl ?? ''),
     )),
   );
+  useEffect(() => {
+    if (!hasUnsavedCourseEdits && !hasUnsavedCurriculumText) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    const warnBeforeStudioLink = (event: MouseEvent) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!(event.target instanceof Element)) return;
+      const link = event.target.closest('a[href]');
+      if (!link || link.hasAttribute('download') || link.getAttribute('target') === '_blank') return;
+      if (!shouldWarnCreatorNavigation(true, window.location.href, (link as HTMLAnchorElement).href)) return;
+      if (!window.confirm('Bạn có thay đổi chưa lưu. Rời trang có thể làm mất các chỉnh sửa này. Bạn vẫn muốn tiếp tục?')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    document.addEventListener('click', warnBeforeStudioLink, true);
+    return () => {
+      window.removeEventListener('beforeunload', warnBeforeUnload);
+      document.removeEventListener('click', warnBeforeStudioLink, true);
+    };
+  }, [hasUnsavedCourseEdits, hasUnsavedCurriculumText]);
   const metadataAssistanceBlocked = loading || savingStep || savingTemplates || publishing || checkingPublishReadiness
     || Boolean(draftConflict || recoveryDraft || draftLocked || isUploadingThumbnail || uploadingLessonId || savingLessonId)
     || hasUnsavedCourseEdits || hasUnsavedCurriculumText;
@@ -803,14 +740,12 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     }
 
     if (withExtras) {
-      const [catResult, templateResult, courseTemplatesResult] = await Promise.all([
+      const [catResult, courseTemplatesResult] = await Promise.all([
         getCourseCategoriesAction(),
-        getInstructorCertificateTemplatesAction(),
         getCourseCertificateTemplatesAction(courseId),
       ]);
 
       if (catResult.success && catResult.data) setCategories(catResult.data);
-      if (templateResult.success && templateResult.data) setCertificateTemplates(templateResult.data);
       if (courseTemplatesResult.success && courseTemplatesResult.data) {
         setSelectedTemplateIds(courseTemplatesResult.data);
       }
@@ -831,35 +766,26 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     router.replace(`${resourceEditorPath}${query ? `?${query}` : ''}`, { scroll: false });
   }, [course, pathname, resourceEditorPath, router, searchParams]);
 
-  const stepProgressPercent = isContent ? ((contentStep - 1) / 2) * 100 : ((currentStep - 1) / 4) * 100;
+  const stepProgressPercent = useMemo(() => ((currentStep - 1) / 4) * 100, [currentStep]);
 
   const stepCompletion = useMemo(() => {
     const step1 = title.trim().length >= 3 && categoryId.trim().length > 0;
     const parsedPrice = Number(price);
     const step2 = description.trim().length >= 10 && (isContent || thumbnail.trim().length > 0)
-      && (pricingMode === 'FREE' || ((isContent ? Number.isSafeInteger(parsedPrice) : Number.isFinite(parsedPrice)) && parsedPrice > 0));
+      && (pricingMode === 'FREE' || (Number.isFinite(parsedPrice) && parsedPrice > 0));
     const step3 = flatLessons.length > 0;
-    const step4 = !isContent || isCreatorContentSourceReady({
-      format: course?.authoringDraft?.creatorContentFormat,
-      lesson: course?.authoringDraft?.creatorContentDocument?.lesson,
-      primaryLesson: flatLessons[0]?.lesson,
-    });
+    const step4 = true;
     const step5 = (course?.status || 'DRAFT') === 'PUBLISHED';
     return { step1, step2, step3, step4, step5 };
-  }, [title, categoryId, description, thumbnail, isContent, pricingMode, price, flatLessons, course]);
+  }, [title, categoryId, description, thumbnail, isContent, pricingMode, price, flatLessons.length, course?.status]);
 
   const isStepUnlocked = useCallback((targetStep: WizardStep): boolean => {
     if (targetStep === 1) return true;
-    if (isContent) {
-      const informationReady = stepCompletion.step1 && stepCompletion.step2;
-      if (targetStep === 4) return informationReady;
-      return informationReady && stepCompletion.step4;
-    }
     if (targetStep === 2) return stepCompletion.step1;
     if (targetStep === 3) return stepCompletion.step1 && stepCompletion.step2;
     if (targetStep === 4) return stepCompletion.step1 && stepCompletion.step2 && stepCompletion.step3;
     return stepCompletion.step1 && stepCompletion.step2 && stepCompletion.step3;
-  }, [stepCompletion, isContent]);
+  }, [stepCompletion]);
 
   // ── Save Functions ─────────────────────────────────────────────────────────
 
@@ -868,10 +794,6 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     if (saveInFlightRef.current) return false;
     if (title.trim().length < 3) { setStatus('error', 'Tiêu đề cần ít nhất 3 ký tự.'); return false; }
     if (!categoryId.trim()) { setStatus('error', 'Vui lòng chọn danh mục.'); return false; }
-    if (isContent && (description.trim().length < 10 || (pricingMode === 'PAID' && (!Number.isSafeInteger(Number(price)) || Number(price) <= 0)))) {
-      setStatus('error', 'Nhập tóm tắt ít nhất 10 ký tự và giá trả phí là số VND nguyên dương.');
-      return false;
-    }
 
     const savedFields = { ...(lastServerDraftRef.current ?? currentDraftFields), hasDirectSupport: qnaEnabled };
     const toLines = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean);
@@ -939,7 +861,6 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setSavingStep(true);
     const result = await updateCourseAction(course.id, {
       title: title.trim(), categoryId, level, authoringDraft: step1AuthoringDraft, expectedRevision: course.draftRevision || 0,
-      ...(isContent ? { description: description.trim(), price: pricingMode === 'PAID' ? Number(price) : 0, authoringDraft } : {}),
     });
     setSavingStep(false);
     saveInFlightRef.current = false;
@@ -951,9 +872,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     }
 
     setCourse(result.data);
-    const nextServerDraft = { ...(lastServerDraftRef.current || currentDraftFields), title: title.trim(), categoryId, level, language,
-      ...(isContent ? { description: description.trim(), price: String(pricingMode === 'PAID' ? Number(price) : 0), pricingMode } : {}),
-    };
+    const nextServerDraft = { ...(lastServerDraftRef.current || currentDraftFields), title: title.trim(), categoryId, level, language };
     lastServerDraftRef.current = nextServerDraft;
     lastServerFingerprintRef.current = draftFingerprint(nextServerDraft);
     setLastServerFingerprint(lastServerFingerprintRef.current);
@@ -962,7 +881,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     setLastSavedAt(new Date());
     if (!silent) setStatus('success', 'Đã lưu thông tin cơ bản.');
     return true;
-  }, [course, title, categoryId, level, language, currentDraftFields, currentDraftFingerprint, localDraftKey, qnaEnabled, isContent, description, price, pricingMode, authoringDraft]);
+  }, [course, title, categoryId, level, language, currentDraftFields, currentDraftFingerprint, localDraftKey, qnaEnabled, isContent]);
 
 
   const saveTemplateSelection = useCallback(async (): Promise<boolean> => {
@@ -981,7 +900,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     if (!course) return false;
     if (saveInFlightRef.current) return false;
     const parsedPrice = Number(price);
-    if (pricingMode === 'PAID' && (!Number.isFinite(parsedPrice) || parsedPrice <= 0)) {
+    if (!isContent && pricingMode === 'PAID' && (!Number.isFinite(parsedPrice) || parsedPrice <= 0)) {
       setStatus('error', `${resourceTitle} trả phí yêu cầu giá lớn hơn 0.`);
       return false;
     }
@@ -999,7 +918,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     const result = await updateCourseAction(course.id, {
       description: description.trim(),
       ...(!isContent ? { thumbnail: thumbnail.trim() } : {}),
-      price: pricingMode === 'PAID' ? parsedPrice : 0,
+      ...(!isContent ? { price: pricingMode === 'PAID' ? parsedPrice : 0 } : {}),
       authoringDraft,
       expectedRevision: course.draftRevision || 0,
     });
@@ -1089,8 +1008,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       || price !== serverDraft.price || pricingMode !== serverDraft.pricingMode;
 
     const timer = window.setTimeout(() => {
-      if (currentStep === 1 && (step1Dirty || (isContent && step2Dirty)) && title.trim().length >= 3 && categoryId.trim()
-        && (!isContent || (description.trim().length >= 10 && (pricingMode === 'FREE' || (Number.isSafeInteger(Number(price)) && Number(price) > 0))))) void saveStep1(true);
+      if (currentStep === 1 && step1Dirty && title.trim().length >= 3 && categoryId.trim()) void saveStep1(true);
       if (
         currentStep === 2
         && step2Dirty
@@ -1157,7 +1075,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   };
 
   const navigateStep = useCallback(async (nextStep: WizardStep) => {
-    if (nextStep === currentStep) return;
+    if (nextStep === currentStep || (isContent && nextStep === 5)) return;
 
     if (nextStep > currentStep) {
       if (currentStep === 1) {
@@ -1176,18 +1094,18 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     }
 
     const nextParams = new URLSearchParams(searchParams.toString());
-    nextParams.set('step', String(isContent ? [1, 4, 5].indexOf(nextStep) + 1 : nextStep));
+    nextParams.set('step', String(nextStep));
     router.replace(`${resourceEditorPath}?${nextParams.toString()}`);
     if (nextStep === 5) await loadWizardData();
-  }, [currentStep, saveStep1, saveStep2, isStepUnlocked, searchParams, router, resourceEditorPath, loadWizardData, saveTemplateSelection, isContent]);
+  }, [currentStep, isContent, saveStep1, saveStep2, isStepUnlocked, searchParams, router, resourceEditorPath, loadWizardData, saveTemplateSelection]);
 
   const handleNext = async () => {
-    const target = isContent ? (contentStep === 1 ? 4 : 5) : Math.min(5, currentStep + 1) as WizardStep;
+    const target = Math.min(5, currentStep + 1) as WizardStep;
     await navigateStep(target);
   };
 
   const handlePrevious = async () => {
-    const target = isContent ? (contentStep === 3 ? 4 : 1) : Math.max(1, currentStep - 1) as WizardStep;
+    const target = Math.max(1, currentStep - 1) as WizardStep;
     await navigateStep(target);
   };
 
@@ -1772,6 +1690,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         const result = await publishCourseAction(course.id, {
           ...publishInput,
           expectedSourceFingerprint: readiness.sourceFingerprint,
+          expectedDraftRevision: readiness.draftRevision,
         });
         if (!result.success) {
           setStatus('error', safeCreatorActionError(undefined, 'Không thể xuất bản nội dung Creator.'));
@@ -1846,16 +1765,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   };
 
 
-  const handleCertCreated = (template: CertificateTemplateDto) => {
-    setCertificateTemplates((prev) => [...prev, template]);
-    setSelectedTemplateIds((prev) => [...prev, template.id]);
-  };
 
-  const toggleTemplate = (templateId: string) => {
-    setSelectedTemplateIds((prev) =>
-      prev.includes(templateId) ? prev.filter((id) => id !== templateId) : [...prev, templateId],
-    );
-  };
 
   if (loading) {
     return <div className="p-8 text-center text-muted-foreground"><Loader2 className="mx-auto size-8 animate-spin" /></div>;
@@ -1895,20 +1805,20 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
           {/* Step tabs */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {stepDefinitions.map((stepDef, stepIndex) => {
-              const stepDone = stepDef.id < currentStep && (
+            {stepDefinitions.map((stepDef) => {
+              const stepDone =
                 (stepDef.id === 1 && stepCompletion.step1) ||
                 (stepDef.id === 2 && stepCompletion.step2) ||
                 (stepDef.id === 3 && stepCompletion.step3) ||
                 (stepDef.id === 4 && stepCompletion.step4) ||
-                (stepDef.id === 5 && stepCompletion.step5));
+                (stepDef.id === 5 && stepCompletion.step5);
               const isActive = currentStep === stepDef.id;
               const isUnlocked = isStepUnlocked(stepDef.id);
 
               return (
                 <button
                   key={stepDef.id}
-                  aria-label={`Bước ${isContent ? stepIndex + 1 : stepDef.id}: ${stepDef.title}`}
+                  aria-label={`Bước ${stepDef.id}: ${stepDef.title}`}
                   aria-current={isActive ? 'step' : undefined}
                   onClick={() => { if (isUnlocked) void navigateStep(stepDef.id); }}
                   disabled={!isUnlocked}
@@ -1923,7 +1833,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   <span className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
                     isActive ? 'bg-white/20 text-white' : stepDone ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'
                   }`}>
-                    {stepDone && !isActive ? <Check className="size-3" /> : isContent ? stepIndex + 1 : stepDef.id}
+                    {stepDone && !isActive ? <Check className="size-3" /> : stepDef.id}
                   </span>
                   <span className="hidden sm:inline">{stepDef.title}</span>
                 </button>
@@ -2046,7 +1956,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                     />
                   </div>
                 </div>
-                <div className={isContent ? 'hidden' : 'flex justify-end pt-2'}>
+                <div className="flex justify-end pt-2">
                   <Button onClick={() => void handleSaveStep1()} disabled={savingStep || savingTemplates} className="rounded-xl font-bold gap-2 shadow-xs">
                     {savingStep ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
                     Lưu thông tin cơ bản
@@ -2055,30 +1965,32 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
               </CardContent>
             </Card>
             {/* Navigation */}
-            <div className={isContent ? 'hidden' : 'flex justify-end'}>
-              <Button onClick={() => void handleNext()} className="rounded-xl font-bold gap-2 shadow-xs px-8">
-                Tiếp tục <ChevronRight className="size-4" />
-              </Button>
+            <div className="flex justify-end">
+              {isContent ? <Button asChild><Link href={resourceListPath}>Về thư viện</Link></Button> : (
+                <Button onClick={() => void handleNext()} className="rounded-xl font-bold gap-2 shadow-xs px-8">
+                  Tiếp tục <ChevronRight className="size-4" />
+                </Button>
+              )}
             </div>
           </div>
         )}
 
         {/* ── STEP 2: Details ── */}
-        {(currentStep === 2 || (isContent && currentStep === 1)) && (
+        {currentStep === 2 && (
           <div className="space-y-6">
             <Card className="glass-panel rounded-2xl border-white/70">
               <CardHeader className="border-b border-white/50 pb-4">
                 <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
                   <Eye className="size-5 text-primary" />
-                  {isContent ? 'Tóm tắt và hình thức truy cập' : `Chi tiết ${resourceLabel}`}
+                  Chi tiết {resourceLabel}
                 </CardTitle>
                 <CardDescription className="text-xs text-muted-foreground">
-                  {isContent ? 'Mô tả Content là bắt buộc để có thể xuất bản.' : 'Mô tả, ảnh bìa và định giá là bắt buộc để có thể xuất bản.'}
+                  {isContent ? 'Mô tả giúp bạn nhận ra bài học khi chọn từ thư viện.' : 'Mô tả, ảnh bìa và định giá là bắt buộc để có thể xuất bản.'}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-5 pt-5">
                 <div>
-                  <label htmlFor="course-description" className="mb-1.5 block text-sm font-semibold text-foreground">{isContent ? 'Tóm tắt' : `Mô tả ${resourceLabel}`}</label>
+                  <label htmlFor="course-description" className="mb-1.5 block text-sm font-semibold text-foreground">Mô tả {resourceLabel}</label>
                   <textarea id="course-description" className="min-h-32 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={`Nhập mô tả chi tiết về ${resourceLabel}...`} />
                 </div>
 
@@ -2111,7 +2023,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   </div>
                 </div>}
 
-                <div>
+                {!isContent && <div>
                   <label className="mb-1.5 block text-sm font-semibold text-foreground">Định giá</label>
                   <div className="flex gap-3 mb-3">
                     <Button type="button" variant={pricingMode === 'FREE' ? 'default' : 'outline'} onClick={() => { setPricingMode('FREE'); setPrice('0'); }} className="rounded-xl font-semibold gap-1.5">
@@ -2124,68 +2036,24 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                   <Input type="number" min={0} value={price} onChange={(e) => setPrice(e.target.value)} disabled={pricingMode === 'FREE'}
                     placeholder="Giá (VND)" className="max-w-xs rounded-xl h-12 text-base bg-background/80" />
                   <p className="mt-2 max-w-2xl text-xs text-muted-foreground">
-                    Giá mới chỉ thành giá công khai sau khi publisher phát hành thành công. {resourceTitle} đang public giữ giá hiện tại khi publish lỗi; đơn đã tạo giữ nguyên giá và phiên bản đã mua.
+                    Giá mới áp dụng sau khi xuất bản. Các đơn đã tạo giữ nguyên giá đã ghi nhận.
                   </p>
-                </div>
+                </div>}
                 <div className="flex justify-end pt-2">
-                  <Button onClick={() => void (isContent ? saveStep1() : saveStep2())} disabled={savingStep || isUploadingThumbnail} className="rounded-xl font-bold gap-2 shadow-xs">
+                  <Button onClick={() => void saveStep2()} disabled={savingStep || isUploadingThumbnail} className="rounded-xl font-bold gap-2 shadow-xs">
                     {savingStep ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-                    {isContent ? 'Lưu thông tin' : 'Lưu chi tiết'}
+                    Lưu chi tiết
                   </Button>
                 </div>
               </CardContent>
             </Card>
 
-            {false && (
-            <Card className="rounded-2xl border-white/60 bg-white/70 shadow-sm">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Award className="size-5 text-primary" />
-                  Chứng chỉ cho {resourceLabel}
-                </CardTitle>
-                <CardDescription>Chọn mẫu chứng chỉ mà học viên sẽ nhận được khi hoàn thành {resourceLabel}.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-end gap-3">
-                  <div className="flex flex-wrap gap-2 flex-1">
-                    {certificateTemplates.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-600 w-full">
-                        <Award className="mb-1.5 size-4 text-slate-400" />
-                        Bạn chưa có mẫu chứng chỉ nào. Tạo mẫu mới tại tab Chứng chỉ hoặc bấm nút bên dưới.
-                      </div>
-                    ) : (
-                      certificateTemplates.map((template) => (
-                        <button key={template.id}
-                          onClick={() => toggleTemplate(template.id)}
-                          className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-all ${
-                            selectedTemplateIds.includes(template.id)
-                              ? 'border-primary bg-primary/10 text-primary'
-                              : 'border-slate-200 bg-white text-slate-700 hover:border-primary/40'
-                          }`}
-                        >
-                          {selectedTemplateIds.includes(template.id) ? <Check className="size-4" /> : <Award className="size-4" />}
-                          {template.name}
-                        </button>
-                      ))
-                    )}
-                  </div>
-                  <Button variant="outline" onClick={() => setShowCertModal(true)} className="rounded-xl font-semibold gap-1.5 h-12 shrink-0">
-                    <Plus className="size-4" /> Tạo mẫu mới
-                  </Button>
-                  <Button onClick={() => void saveTemplateSelection()} disabled={savingTemplates} className="rounded-xl font-bold gap-1.5 h-12 shrink-0">
-                    {savingTemplates ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-                    Lưu
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-            )}
 
             <div className="flex justify-between">
-              <Button variant="outline" onClick={() => void handlePrevious()} className={isContent ? 'hidden' : 'rounded-xl font-bold gap-2'}>
+              <Button variant="outline" onClick={() => void handlePrevious()} className="rounded-xl font-bold gap-2">
                 <ArrowLeft className="size-4" /> Quay lại
               </Button>
-              <Button onClick={() => void handleNext()} className={`${isContent ? 'ml-auto ' : ''}rounded-xl font-bold gap-2 shadow-md px-8`}>
+              <Button onClick={() => void handleNext()} className="rounded-xl font-bold gap-2 shadow-md px-8">
                 Tiếp tục <ChevronRight className="size-4" />
               </Button>
             </div>
@@ -2193,7 +2061,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         )}
 
         {/* ── STEP 3: Curriculum ── */}
-        {currentStep === 3 && !isContent && (
+        {currentStep === 3 && (
           <div className="space-y-6">
             <Card className="glass-panel rounded-2xl border-white/70">
               <CardHeader className="border-b border-white/50 pb-4">
@@ -2218,7 +2086,6 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                 {course && course.creatorResourceKind !== 'SKILL' && !isContent && (
                   <CreatorSkillCompositionPanel
                     courseId={course.id}
-                    coursePrice={pricingMode === 'PAID' ? Number(price) : 0}
                     draftRevision={course.draftRevision ?? 0}
                     composition={creatorComposition}
                     onImported={() => loadWizardData()}
@@ -2431,7 +2298,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         )}
 
         {/* ── STEP 4: Content ── */}
-        {currentStep === 4 && (
+        {(currentStep === 4 || (isContent && currentStep === 5)) && (
           <div className="space-y-6">
             <Card className="glass-panel rounded-2xl border-white/70">
               <CardHeader className="border-b border-white/50 pb-4">
@@ -2602,7 +2469,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                     <section className="space-y-4 rounded-2xl border border-primary/15 bg-primary/[0.025] p-4" aria-labelledby="creator-practice-title">
                                       <div className="flex flex-wrap items-start justify-between gap-3">
                                         <div>
-                                          <h3 id="creator-practice-title" className="text-sm font-bold text-foreground">Thực hành tự kiểm tra <span className="font-normal text-muted-foreground">(tùy chọn, không chấm điểm)</span></h3>
+                                          <h3 id="creator-practice-title" className="text-sm font-bold text-foreground">Thực hành tự kiểm tra <span className="font-normal text-muted-foreground">(không chấm điểm)</span></h3>
                                           <p className="mt-1 text-xs text-muted-foreground">Thêm đề bài, tiêu chí, tài liệu, gợi ý và lời giải nếu cần.</p>
                                         </div>
                                         <Button type="button" variant="outline" size="sm" className="rounded-xl" onClick={() => setPracticeDrafts((items) => [...items, {
@@ -2693,7 +2560,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         {/* ── STEP 5: Publish ── */}
         </fieldset>
 
-        {currentStep === 5 && (
+        {!isContent && currentStep === 5 && (
           <div className="space-y-6">
             <Card className="glass-panel rounded-2xl border-white/70">
               <CardHeader className="border-b border-white/50 pb-4">
@@ -2706,7 +2573,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
               <CardContent className="space-y-5 pt-5">
                 {isContent ? (
                   <div className="rounded-xl border border-primary/15 bg-primary/5 p-4 text-sm text-muted-foreground">
-                    Content có một bài học chính. Bạn có thể thêm thực hành tự kiểm tra ở bước Soạn bài học; không có bài nộp hoặc chấm điểm tự động.
+                    Content chỉ có một bài học chính. Bài thực hành tự kiểm tra được thêm ở bước Nội dung; không có bài nộp hoặc chấm điểm tự động.
                   </div>
                 ) : (
                   <>
@@ -2957,7 +2824,6 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
       {/* ── Modals ── */}
       <CreateCategoryModal open={showCategoryModal} onClose={() => setShowCategoryModal(false)} onSuccess={handleCategoryCreated} />
-      <CreateCertificateModal open={showCertModal} onClose={() => setShowCertModal(false)} onSuccess={handleCertCreated} />
     </div>
   );
 }

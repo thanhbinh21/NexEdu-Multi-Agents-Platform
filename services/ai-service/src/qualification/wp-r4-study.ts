@@ -269,7 +269,8 @@ export function evaluateWpR4CasePreDispatch(params: {
   });
 
   const checkpoint = {
-    observations,
+    // The frozen study admitted only the two latest observations before Copilot v1.
+    observations: observations.slice(-2),
     conversation: [],
     ...(arm === 'B0' || arm === 'Q' ? {} : { skills: rawSkills }),
   };

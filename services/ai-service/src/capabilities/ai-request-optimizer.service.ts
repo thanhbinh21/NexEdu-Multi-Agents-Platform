@@ -283,11 +283,11 @@ function formatDeterministicReply(
         text:
           language === 'en'
             ? 'Hello! I am NexEdu Technology Research Assistant. Enter a technical question, architecture goal, or comparison topic and I will gather verified official documentation with citations.'
-            : 'Xin chào! Mình là Trợ lý Nghiên cứu Công nghệ của NexEdu. Bạn hãy chọn chế độ phân tích và nhập mục tiêu để mình tra cứu tài liệu chính thức, đối chiếu bằng chứng và lập báo cáo có trích dẫn.',
+            : 'Xin chào! Mình là Trợ lý Nghiên cứu Công nghệ của NexEdu. Bạn hãy mô tả yêu cầu nghiên cứu. Mình tự xác định cách phân tích, tìm tài liệu phù hợp và lập báo cáo có trích dẫn.',
         nextCheck:
           language === 'en'
-            ? 'Select a research mode (App Blueprint, Tech Comparison, or Project Skills) and submit your goal.'
-            : 'Chọn chế độ Tư vấn xây App, So sánh công nghệ hoặc Kỹ năng dự án rồi nhập mục tiêu cụ thể.',
+            ? 'Describe your research goal naturally, including any combined comparison, architecture and learning objectives.'
+            : 'Nhập mục tiêu cụ thể; có thể kết hợp so sánh công nghệ, kiến trúc ứng dụng và kỹ năng cần học.',
       };
     }
     return {
@@ -324,8 +324,8 @@ function formatDeterministicReply(
       return {
         text:
           language === 'en'
-            ? 'I support 3 research modes backed by official documentation (PostgreSQL, OWASP, W3C, Node.js, React, IETF RFC, and NexEdu Catalog): 1) App Blueprint with stack trade-offs and MVP scope; 2) Technology Comparison matrix marking unverified criteria as UNKNOWN; 3) Project-to-Skill mapping. Reports can be copied as Markdown or exported as PDF.'
-            : 'Mình hỗ trợ **3 chế độ nghiên cứu** dựa trên tài liệu chính thức (PostgreSQL, OWASP, W3C, Node.js, React, IETF RFC và Catalog NexEdu):\n- **Tư vấn xây App:** Đề xuất kiến trúc, tech stack, chi phí có điều kiện và phạm vi MVP theo ràng buộc thực tế.\n- **So sánh công nghệ:** Lập ma trận ưu/nhược điểm có bằng chứng, không suy diễn khi thiếu dữ liệu.\n- **Kỹ năng dự án:** Xác định kỹ năng cốt lõi và liên kết với lộ trình trên NexEdu.\nSau khi hoàn tất, bạn có thể sao chép Markdown hoặc tải báo cáo PDF.',
+            ? 'Describe one or several research objectives naturally: App Blueprint, technology comparisons and project-to-skill mapping can be combined. I find approved official documentation, scoped open-source references and NexEdu Catalog links, distinguish verified findings from model advice, and provide an on-screen report with PDF and Markdown downloads.'
+            : 'Mình hỗ trợ yêu cầu nghiên cứu tự nhiên, kết hợp phân tích kiến trúc, so sánh công nghệ và kỹ năng cần học. Mình tìm tài liệu chính thức được phép, nguồn mã nguồn mở phù hợp và Catalog NexEdu; phân biệt bằng chứng đã kiểm chứng với tư vấn mô hình. Bạn có thể xem báo cáo trực tiếp và tải PDF hoặc Markdown.',
         nextCheck:
           language === 'en'
             ? 'Try asking: "Compare PostgreSQL 16 and SQLite for a small free-tier web app."'

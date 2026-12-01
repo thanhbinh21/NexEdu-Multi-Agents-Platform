@@ -1,7 +1,9 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment } from '../../scripts/lib/runtime-environment.mjs';
@@ -300,7 +302,8 @@ async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired') {
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   await new AsyncFunction('spawn', 'spawnSync', 'fs', 'path', 'fileURLToPath', 'pathToFileURL',
     'ownerCommandEnvironment', 'serviceOrchestrationEnvironment', 'webRuntimeEnvironment', 'moduleUrl', 'process',
-    'AGENT_SUBSET_SERVICES', 'deriveAgentProfileEnvironment', 'loadAgentDevProfileFromFile', source)(
+    'AGENT_SUBSET_SERVICES', 'deriveAgentProfileEnvironment', 'loadAgentDevProfileFromFile',
+    'createAuthDevelopmentSupervisor', 'createAuthProcessRuntime', source)(
     spawnChild, spawnSyncMock, { existsSync: () => false }, path, fileURLToPath, pathToFileURL,
     ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment, pathToFileURL(launcherPath).href, launcherProcess,
     AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment, loadAgentDevProfileFromFile,
@@ -430,6 +433,16 @@ describe('development startup process ownership', () => {
     expect(aiManifest.scripts['ai:background:pause']).toContain('--pause');
   });
 
+  it('starts a complete local AI runtime by default and preserves explicit topology and profile choices', () => {
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
+    const expression = source.match(/^const aiRoles = (.+);$/m)![1];
+    const resolveRoles = new Function('agentProfile', 'serviceEnv', 'aiRoleArgs', `return ${expression}`);
+    expect(resolveRoles(undefined, {}, [])).toEqual(['combined']);
+    expect(resolveRoles(undefined, {}, ['--ai-role=api'])).toEqual(['api']);
+    expect(resolveRoles(undefined, {}, ['--ai-role=api', '--ai-role=worker', '--ai-role=dispatcher'])).toEqual(['api', 'worker', 'dispatcher']);
+    expect(resolveRoles({}, { AI_PROCESS_ROLE: 'api' }, [])).toEqual(['api']);
+  });
+
   it('prepares an existing development installation without automatically seeding or resetting data', () => {
     for (const name of ['setup', 'setup:db', 'dev:services', 'dev:services:bootstrap']) {
       expect(packageManifest.scripts[name]).toBeDefined();
@@ -546,6 +559,22 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
     expect(devServicesSource).toContain('--agent-profile');
   });
 
+  it('writes task-target native grant bounds through the profile CLI', () => {
+    const outputPath = path.join(tmpdir(), `nexedu-agent-profile-${randomUUID()}.json`);
+    const cliPath = path.resolve(import.meta.dirname, '../../scripts/development/agent-dev-profile-cli.mjs');
+    try {
+      execFileSync(process.execPath, [cliPath, '--mode', 'CREATE_AUTHORIZED', '--actors', '11111111-1111-4111-8111-111111111111',
+        '--hours', '1', '--native-operations', 'APPEND', '--native-task-ids', '22222222-2222-4222-8222-222222222222',
+        '--native-target-plan-ids', '33333333-3333-4333-8333-333333333333', '--max-native-effects', '2', '--out', outputPath],
+      { cwd: path.resolve(import.meta.dirname, '../..'), stdio: 'pipe' });
+      expect(JSON.parse(fs.readFileSync(outputPath, 'utf8'))).toMatchObject({ nativeOperations: ['APPEND'],
+        nativeTaskIds: ['22222222-2222-4222-8222-222222222222'],
+        nativeTargetPlanIds: ['33333333-3333-4333-8333-333333333333'], maxNativeEffects: 2 });
+    } finally {
+      if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+    }
+  });
+
   it('derives SAFE_OFF, INFERENCE_READY, and CREATE_AUTHORIZED child environments safely and isolates grants/secrets', async () => {
     const {
       AGENT_SUBSET_SERVICES,
@@ -612,6 +641,33 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
     const createEnv = deriveAgentProfileEnvironment(createProfile, baseEnv);
     expect(createEnv.NEXEDU_OPERATOR_ALLOW_APPLY).toBe('true');
     expect(createEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON).toBeDefined();
+
+    const nativeProfile = { ...createUnsigned, nativeOperations: ['APPEND', 'REMOVE_PLACEMENTS'],
+      nativeTaskIds: ['11111111-1111-4111-8111-111111111111'],
+      nativeTargetPlanIds: ['55555555-5555-4555-8555-555555555555'], maxNativeEffects: 2 };
+    const verifiedNativeProfile = parseAgentDevProfile(
+      JSON.stringify({ ...nativeProfile, approvalHash: computeAgentDevProfileHash(nativeProfile) }),
+      Date.parse('2026-11-20T10:00:00.000Z'),
+    );
+    const nativeEnv = deriveAgentProfileEnvironment(verifiedNativeProfile, baseEnv);
+    expect(JSON.parse(nativeEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON!)).toMatchObject({
+      nativeOperations: nativeProfile.nativeOperations,
+      nativeTaskIds: nativeProfile.nativeTaskIds,
+      nativeTargetPlanIds: nativeProfile.nativeTargetPlanIds,
+      maxNativeEffects: 2,
+    });
+    expect(JSON.parse(nativeEnv.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON!)).not.toHaveProperty('nativeOperations');
+    expect(() => parseAgentDevProfile(JSON.stringify({ ...nativeProfile, approvalHash: computeAgentDevProfileHash(createUnsigned) }),
+      Date.parse('2026-11-20T10:00:00.000Z'))).toThrow('TAMPERED_AGENT_DEV_PROFILE');
+    const legacyNativeTasks = [{ taskId: '11111111-1111-4111-8111-111111111111', operations: ['ADD_SKILL'] }];
+    const legacyNativeProfile = { ...createUnsigned, nativeTasks: legacyNativeTasks };
+    expect(() => parseAgentDevProfile(JSON.stringify({ ...legacyNativeProfile,
+      approvalHash: computeAgentDevProfileHash(legacyNativeProfile) }), Date.parse('2026-11-20T10:00:00.000Z')))
+      .toThrow('INVALID_AGENT_DEV_PROFILE_NATIVE_GRANT');
+    const mismatchedNativeProfile = { ...nativeProfile, nativeTargetPlanIds: [] };
+    expect(() => parseAgentDevProfile(JSON.stringify({ ...mismatchedNativeProfile,
+      approvalHash: computeAgentDevProfileHash(mismatchedNativeProfile) }), Date.parse('2026-11-20T10:00:00.000Z')))
+      .toThrow('INVALID_AGENT_DEV_PROFILE_NATIVE_GRANT');
 
     const aiChild = ownerCommandEnvironment('ai', createEnv);
     const learningChild = ownerCommandEnvironment('learning', createEnv);

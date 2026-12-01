@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { buildPublishedSnapshot, CourseVersionService, type PublishCourseVersionInput } from '../../src/modules/course/application/course-version.service.js';
 
 const mocks = vi.hoisted(() => ({
@@ -11,7 +12,7 @@ vi.mock('../../src/infrastructure/clients/media-client.js', () => ({ fetchIntern
 
 const course = {
   id: 'course-1', title: 'Retry foundations', description: 'Short course', thumbnail: 'https://example.test/cover.png',
-  price: 0, level: 'BEGINNER' as const,
+  price: 0, level: 'BEGINNER' as const, draftRevision: 1,
   chapters: [{ id: 'chapter-1', title: 'Core', order: 0, lessons: [{
     id: 'lesson-1', title: 'Retry safely', order: 0, sourceType: 'UPLOAD' as const, videoUrl: null,
     mediaAssetId: null, content: '<p>Explain retry budgets with one concrete example.</p>', duration: 0, isFree: true, transcripts: [],
@@ -471,7 +472,7 @@ describe('Course serving fingerprint', () => {
       sections: [{ lessons: [{ id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' }] }],
     };
     const tx = {
-      $queryRaw: vi.fn().mockResolvedValue([{ id: 'course-1' }]),
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'course-1', draft_revision: videoCourse.draftRevision }]),
       courseVersion: {
         findFirst: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(servingVersion),
         updateMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -506,5 +507,29 @@ describe('Course serving fingerprint', () => {
     expect(tx.lessonTranscript.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { lessonVersionId: { in: ['lesson-version-1'] } },
     }));
+  });
+
+  it.each([
+    { name: 'a Content tombstone', creatorDeletedAt: new Date('2026-11-30T00:00:00.000Z'), expectedError: NotFoundException },
+    { name: 'a concurrent draft edit', creatorDeletedAt: null, expectedError: ConflictException },
+  ])('checks $name against the same locked row before publishing', async ({ creatorDeletedAt, expectedError }) => {
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{
+        id: 'course-1', creator_resource_kind: 'CONTENT', creator_deleted_at: creatorDeletedAt, draft_revision: 2,
+      }]),
+    };
+    const prisma = { $transaction: vi.fn(async (operation: (value: typeof tx) => unknown) => operation(tx)) };
+    const service = new CourseVersionService(prisma as any);
+    vi.spyOn(service as any, 'preparePublishSnapshot').mockResolvedValue({
+      course: { id: 'course-1', creatorResourceKind: 'CONTENT', creatorDeletedAt: null, draftRevision: 1 },
+      snapshot: { sourceFingerprint: 'snapshot-fingerprint', servingTranscripts: [] },
+    });
+
+    await expect(service.publish('course-1', { expectedDraftRevision: 1 })).rejects.toBeInstanceOf(expectedError);
+
+    const sql = tx.$queryRaw.mock.calls[0][0].join('');
+    expect(sql).toContain('creator_resource_kind');
+    expect(sql).toContain('creator_deleted_at');
+    expect(sql).toContain('draft_revision');
   });
 });

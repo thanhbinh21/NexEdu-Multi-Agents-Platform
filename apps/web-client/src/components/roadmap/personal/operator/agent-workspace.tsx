@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BookOpen, ChevronDown, Loader2, PanelLeft, PencilLine, Plus, X } from 'lucide-react';
-import type { CompanionContextRef, OwnerEditOperationV1, RoadmapCatalogSnapshot } from '@lms/types';
+import { BookOpen, ChevronDown, Loader2, PanelLeft, PencilLine, Plus } from 'lucide-react';
+import type { CompanionContextRef, OwnerEditOperationV1, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
 import { companionContextRefSchema } from '@lms/types';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { AppShell } from '@/components/layout/AppShell';
@@ -29,7 +29,6 @@ import {
   type ComposerIntent,
 } from './agent-workspace-state';
 import { CompanionContextPicker } from './companion-context-picker';
-import { describeWorkspaceAvailability } from './companion-workspace-helpers';
 import { canEditOwnedRoadmap } from './learning-operator-state';
 import { useCompanionSession } from './use-companion-session';
 import { useOperatorWorkflow } from './use-operator-workflow';
@@ -76,17 +75,30 @@ function AgentWorkspaceForActor({
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
   const [commandMenuIndex, setCommandMenuIndex] = useState(0);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
+  const [contextSelectionDraft, setContextSelectionDraft] = useState<ResolvedCompanionContext[]>([]);
   const [privacyDialogOpen, setPrivacyDialogOpen] = useState(false);
   const [combinedConsentOpen, setCombinedConsentOpen] = useState(false);
   const [pendingConsentAction, setPendingConsentAction] = useState<'CHAT' | 'CREATE_ROADMAP' | null>(null);
   const [consentProfileAtOpen, setConsentProfileAtOpen] = useState<string | null>(null);
   const [privacyExpanded, setPrivacyExpanded] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState('');
-  const [operatorConsentChecked, setOperatorConsentChecked] = useState(false);
+  const [operatorConsentCheckedProfile, setOperatorConsentCheckedProfile] = useState('');
   const [activeTurnCancelTarget, setActiveTurnCancelTarget] = useState<{ actorId: string; conversationId: string; turnId: string; revision: number } | null>(null);
   const [activeTurnCancelChanged, setActiveTurnCancelChanged] = useState(false);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  const openContextPicker = () => {
+    setContextSelectionDraft(companion.selectedContexts);
+    setContextDrawerOpen(true);
+  };
+
+  const cancelContextPicker = () => setContextDrawerOpen(false);
+
+  const confirmContextPicker = () => {
+    companion.setSelectedContexts(contextSelectionDraft);
+    setContextDrawerOpen(false);
+  };
 
   const syncUrlConversation = useCallback((conversationId: string | null) => {
     const query = new URLSearchParams();
@@ -107,7 +119,7 @@ function AgentWorkspaceForActor({
   const operatorWorkflow = useOperatorWorkflow({
     actorId,
     initialTaskId: urlParams.taskId,
-    suppressDraftTaskRestore: Boolean(urlParams.conversationId),
+    suppressDraftTaskRestore: !urlParams.taskId,
     requestRecoveryId: urlParams.requestRecoveryId,
     editModeRequested: urlParams.editMode,
     editOperationParam: urlParams.editOperation,
@@ -119,9 +131,7 @@ function AgentWorkspaceForActor({
   const companion = useCompanionSession({
     actorId,
     initialConversationId: urlParams.conversationId,
-    suppressDraftConversationRestore: Boolean(
-      urlParams.taskId || urlParams.requestRecoveryId || urlParams.editMode,
-    ),
+    suppressDraftConversationRestore: !urlParams.conversationId,
     preselect: urlParams.preselect,
     returnTo,
     catalog,
@@ -144,16 +154,10 @@ function AgentWorkspaceForActor({
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const contextCloseRef = useRef<HTMLButtonElement>(null);
-
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (contextDrawerOpen && window.innerWidth < 1024) {
-        setContextDrawerOpen(false);
-        return;
-      }
       if (sidebarOpen && window.innerWidth < 768) {
         setSidebarOpen(false);
         setTimeout(() => sidebarToggleRef.current?.focus(), 0);
@@ -161,12 +165,7 @@ function AgentWorkspaceForActor({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [contextDrawerOpen, sidebarOpen]);
-
-  const availability = useMemo(
-    () => describeWorkspaceAvailability(operatorWorkflow.capabilities, companion.capabilities?.enabled, actorId),
-    [actorId, companion.capabilities?.enabled, operatorWorkflow.capabilities],
-  );
+  }, [sidebarOpen]);
 
   const activeWorkflowTask = operatorWorkflow.task;
   const operatorTaskLinkedInConversation = Boolean(
@@ -193,7 +192,7 @@ function AgentWorkspaceForActor({
     const taskOriginConv = activeWorkflowTask?.pendingAction?.origin?.conversationId;
     if (activeWorkflowTask && taskOriginConv === companion.conversationId) return;
     if (activeWorkflowTask || !operatorTaskId) {
-      clearOperatorWorkflowTask({ syncUrl: false, clearPersistedDraft: true });
+      clearOperatorWorkflowTask({ syncUrl: false });
     }
   }, [
     activeWorkflowTask,
@@ -273,12 +272,13 @@ function AgentWorkspaceForActor({
     composerRef.current?.focus();
   };
 
-  const consentProfile = JSON.stringify([
-    companion.capabilities?.termsVersion,
-    companion.capabilities?.profileVersion,
-    companion.capabilities?.backupConsentProfile?.termsVersion,
-    companion.capabilities?.backupConsentProfile?.profileVersion,
-  ]);
+  const operatorProfile = operatorWorkflow.capabilities?.termsVersion && operatorWorkflow.capabilities.profileVersion
+    ? JSON.stringify([operatorWorkflow.capabilities.profileVersion, operatorWorkflow.capabilities.termsVersion]) : '';
+  const operatorConsentChecked = Boolean(operatorProfile && operatorConsentCheckedProfile === operatorProfile);
+  const consentProfile = () => {
+    return JSON.stringify([companion.capabilities?.profileVersion, companion.capabilities?.termsVersion,
+      operatorProfile || null]);
+  };
 
   const executeSubmit = async (consentFromSheet = false) => {
     if (workflowBusy || workflowUnknown) return;
@@ -297,24 +297,32 @@ function AgentWorkspaceForActor({
     const effectiveCreate = intentKind === 'create-roadmap' || parsedCmd.kind === 'create-roadmap';
     const cleanText = parsedCmd.kind === 'create-roadmap' ? parsedCmd.goal : companion.draft;
     if (!cleanText.trim()) return;
+    if (consentFromSheet && pendingConsentAction !== (effectiveCreate ? 'CREATE_ROADMAP' : 'CHAT')) return;
 
-    if (!companion.consentAcceptedForConversation && !consentFromSheet) {
-      setPendingConsentAction(effectiveCreate ? 'CREATE_ROADMAP' : 'CHAT');
-      setConsentProfileAtOpen(consentProfile);
+    const needsConversationConsent = effectiveCreate
+      ? !companion.roadmapConsentAcceptedForConversation
+      : !companion.consentAcceptedForConversation;
+    if (needsConversationConsent && !consentFromSheet) {
+      const action = effectiveCreate ? 'CREATE_ROADMAP' : 'CHAT';
+      setPendingConsentAction(action);
+      setConsentProfileAtOpen(consentProfile());
       setCombinedConsentOpen(true);
       return;
     }
+    if (consentFromSheet && !await companion.acceptConversationConsent()) return;
 
     if (effectiveCreate) {
+      if (!operatorProfile) return;
       await companion.prepareRoadmapInConversation({
         goalText: cleanText,
         skillRoadmapIds: companion.selectedSkillRoadmapIds,
-        operatorConsentAccepted: true,
+        operatorConsentAccepted: consentFromSheet || companion.roadmapConsentAcceptedForConversation,
+        operatorBackupAccepted: false,
         companionConsentAccepted: consentFromSheet || companion.consentAcceptedForConversation,
       });
       setIntentKind('chat');
     } else {
-      await companion.sendTurn(cleanText, consentFromSheet || companion.consentAcceptedForConversation);
+      await companion.sendTurn(cleanText, consentFromSheet || companion.consentAcceptedForConversation, false);
     }
   };
 
@@ -327,7 +335,7 @@ function AgentWorkspaceForActor({
     }
     companion.setError('');
     companion.clearSelectedImage();
-    companion.setSelectedContext(null);
+    companion.setSelectedContexts([]);
     companion.setDraft('');
     companion.setSelectedImage({
       file,
@@ -393,8 +401,8 @@ function AgentWorkspaceForActor({
     void companion.beforeSwitch().then((ok) => {
       if (!ok) return;
       setIntentKind('chat');
-      operatorWorkflow.startAnotherTask({ syncUrl: false, clearPersistedDraft: true });
-      companion.resetConversation({ syncUrl: true, clearPersistedDraft: true });
+      operatorWorkflow.startAnotherTask({ syncUrl: false });
+      companion.resetConversation({ syncUrl: true });
       composerRef.current?.focus();
     });
   };
@@ -410,7 +418,7 @@ function AgentWorkspaceForActor({
             void companion.beforeSwitch().then((ok) => {
               if (!ok) return;
               setIntentKind('create-roadmap');
-              operatorWorkflow.startAnotherTask({ syncUrl: false, clearPersistedDraft: true });
+              operatorWorkflow.startAnotherTask({ syncUrl: false });
               composerRef.current?.focus();
             });
           }}
@@ -426,7 +434,7 @@ function AgentWorkspaceForActor({
             void companion.beforeSwitch().then((ok) => {
               if (!ok) return;
               setIntentKind('chat');
-              operatorWorkflow.startAnotherTask({ syncUrl: false, clearPersistedDraft: true });
+              operatorWorkflow.startAnotherTask({ syncUrl: false });
               companion.selectConversation(id);
             });
           }}
@@ -439,7 +447,7 @@ function AgentWorkspaceForActor({
             void operatorWorkflow.beforeSwitch().then((ok) => {
               if (!ok) return;
               setIntentKind('chat');
-              companion.resetConversation({ syncUrl: false, clearPersistedDraft: true });
+              companion.resetConversation({ syncUrl: false });
               operatorWorkflow.selectTask(id);
             });
           }}
@@ -448,6 +456,34 @@ function AgentWorkspaceForActor({
           }}
           companionDraftContent={companion.workspaceDraft.view?.content ?? null}
           operatorDraftContent={operatorWorkflow.workspaceDraft.view?.content ?? null}
+          onResumeDraftSlot={(slot) => {
+            if (slot === 'COMPANION') {
+              void operatorWorkflow.beforeSwitch().then(ok => {
+                if (!ok) return;
+                operatorWorkflow.startAnotherTask({ syncUrl: false });
+                setIntentKind('chat');
+                companion.resumeSavedDraft();
+              });
+            } else {
+              void companion.beforeSwitch().then(ok => {
+                if (!ok) return;
+                const draft = operatorWorkflow.workspaceDraft.view?.content;
+                if (draft?.mode !== 'OPERATOR') return;
+                if (draft.taskId) {
+                  companion.resetConversation({ syncUrl: false });
+                  operatorWorkflow.selectTask(draft.taskId);
+                  operatorWorkflow.setComposer(draft.text);
+                } else if (draft.pendingSubmit) {
+                  companion.resetConversation({ syncUrl: false });
+                  router.replace(`/my-roadmaps/operator?requestId=${encodeURIComponent(draft.pendingSubmit.requestId)}`);
+                } else {
+                  setIntentKind('create-roadmap');
+                  companion.setDraft(draft.text);
+                  companion.setSelectedSkillRoadmapIds(draft.selectedSkillRoadmapIds ?? []);
+                }
+              });
+            }
+          }}
           onClearDraftSlot={(slot) => {
             if (slot === 'COMPANION') void companion.workspaceDraft.clear(null);
             else void operatorWorkflow.workspaceDraft.clear(null);
@@ -479,14 +515,13 @@ function AgentWorkspaceForActor({
               <div className="min-w-0">
                 <h1 className="truncate text-sm font-semibold text-foreground">
                   {resolveWorkspaceHeaderTitle({
-                    conversation: companion.conversation,
                     operatorTask: activeWorkflowTask,
                     showStandaloneOperator,
                   })}
                 </h1>
                 <p className="truncate text-[11px] text-muted-foreground">
-                  {companion.selectedContext
-                    ? `Ngữ cảnh: ${companion.selectedContext.title}`
+                  {companion.selectedContexts.length
+                    ? `${companion.selectedContexts.length} nguồn học đã chọn`
                     : companion.conversation?.turns.length
                       ? `${companion.conversation.turns.length} lượt trao đổi`
                       : 'Hỏi đáp kiến thức & lập My Roadmap'}
@@ -495,19 +530,11 @@ function AgentWorkspaceForActor({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              {companion.selectedContext && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  className="inline-flex h-8 max-w-36 gap-1.5 px-2 text-xs sm:max-w-52 sm:px-2.5"
-                  title={`Đang hỏi theo ngữ cảnh: ${companion.selectedContext.title}`}
-                  onClick={() => setContextDrawerOpen(true)}
-                >
-                  <BookOpen className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                  <span className="truncate">{companion.selectedContext.title}</span>
-                </Button>
-              )}
+              <Button type="button" variant="secondary" size="sm" className="inline-flex h-8 gap-1.5 px-2 text-xs"
+                title="Quản lý nguồn học đã chọn" onClick={openContextPicker}>
+                <BookOpen className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span className="hidden sm:inline">Nguồn ({companion.selectedContexts.length}/5)</span>
+              </Button>
               {returnTo && (
                 <Link href={returnTo} className="hidden text-xs font-medium text-primary underline sm:inline-flex">
                   Quay lại
@@ -561,7 +588,9 @@ function AgentWorkspaceForActor({
             busy={companion.busy || operatorWorkflow.busy}
             actionPending={companion.actionPending}
             activeTurnPending={companion.activeTurnPending}
+            activeTurnId={companion.activeTurn?.turnId}
             hasPending={companion.hasPending}
+            optimisticTurn={companion.optimisticTurn}
             hasPendingFeedback={companion.hasPendingFeedback}
             unavailableImages={companion.unavailableImages}
             turnCursor={companion.turnCursor}
@@ -574,10 +603,6 @@ function AgentWorkspaceForActor({
             operatorRecoveryNotFound={operatorWorkflow.recoveryNotFound}
             requestRecoveryId={urlParams.requestRecoveryId}
             onRetryRecoveryLookup={operatorWorkflow.retryRecoveryLookup}
-            onRetryCapabilities={() => {
-              companion.retryCapabilities();
-              void operatorWorkflow.retryCapabilities();
-            }}
             onLoadOlderTurns={() => void companion.loadOlderTurns()}
             onQuickPrompt={(text, createMode) => {
               const parsed = parseWorkspaceCommand(text);
@@ -589,6 +614,9 @@ function AgentWorkspaceForActor({
                 companion.setDraft(text);
               }
               composerRef.current?.focus();
+            }}
+            onRetryTurn={() => {
+              if (companion.optimisticTurn) void companion.sendTurn(companion.optimisticTurn.text, companion.consentAcceptedForConversation);
             }}
             onSetUnavailableImage={(attId, add) => companion.setUnavailableImages((prev) => {
               const next = new Set(prev);
@@ -605,7 +633,7 @@ function AgentWorkspaceForActor({
               if (!companion.conversation) return;
               const candidateTitle = turn.result?.readView?.candidates.find((c) => c.id === candidateId)?.title ?? 'Lộ trình công khai';
               companion.setComposedOperatorSelection({ turnId: turn.turnId, candidateId, sourceTitle: candidateTitle, operation });
-              setOperatorConsentChecked(false);
+              setOperatorConsentCheckedProfile('');
               companion.setRoadmapDialogOpen(true);
               if (operation === 'APPEND') void companion.loadComposedAppendTargets();
             }}
@@ -616,7 +644,7 @@ function AgentWorkspaceForActor({
               }
               companion.setRecoveryAction(recovery);
               companion.setDraft(recovery.recovery.reviewedGoal);
-              setOperatorConsentChecked(false);
+              setOperatorConsentCheckedProfile('');
               companion.setRoadmapDialogOpen(true);
             }}
             onOpenRoadmapDecision={(turn, decision, cloneTitle) => {
@@ -625,11 +653,11 @@ function AgentWorkspaceForActor({
                 return;
               }
               companion.setCompanionRoadmapAction({ conversationId: companion.conversationId, turnId: turn.turnId, decision });
-              setOperatorConsentChecked(false);
+              setOperatorConsentCheckedProfile('');
               companion.setRoadmapDialogOpen(true);
             }}
             onSelectFeedbackTask={(t) => {
-              companion.setSelectedContext(null);
+              companion.setSelectedContexts([]);
               operatorWorkflow.selectTask(t.taskId);
               if (t.status === 'WAITING_CONFIRMATION') companion.setFeedbackTask(t);
               composerRef.current?.focus();
@@ -658,16 +686,11 @@ function AgentWorkspaceForActor({
             imageConsentAccepted={companion.imageConsentAccepted}
             imagePolicy={companion.imagePolicy}
             canAttachImages={Boolean(companion.capabilities?.features.images)}
-            selectedContext={companion.selectedContext}
+            selectedContexts={companion.selectedContexts}
             selectedSkillIds={companion.selectedSkillRoadmapIds}
             catalog={catalog}
             feedbackTask={companion.feedbackTask}
             activeWorkflowTask={activeWorkflowTask}
-            availability={availability}
-            onRetryCapabilities={() => {
-              companion.retryCapabilities();
-              void operatorWorkflow.retryCapabilities();
-            }}
             commandMenuOpen={commandMenuOpen}
             commandMenuIndex={commandMenuIndex}
             draftStatusNode={actorId ? (
@@ -692,8 +715,8 @@ function AgentWorkspaceForActor({
             onToggleSkillId={(skillId) => companion.setSelectedSkillRoadmapIds((prev) =>
               prev.includes(skillId) ? prev.filter((id) => id !== skillId) : prev.length >= 3 ? prev : [...prev, skillId],
             )}
-            onOpenContextPicker={() => setContextDrawerOpen(true)}
-            onClearContext={() => companion.setSelectedContext(null)}
+            onOpenContextPicker={openContextPicker}
+            onClearContext={(context) => companion.setSelectedContexts(companion.selectedContexts.filter((item) => JSON.stringify(item.ref) !== JSON.stringify(context.ref)))}
             onSelectImageFile={handleSelectImageFile}
             onClearImage={() => companion.clearSelectedImage()}
             onToggleImageConsent={(acc) => companion.setImageConsentVersion(acc ? companion.imagePolicyVersion : '')}
@@ -716,70 +739,48 @@ function AgentWorkspaceForActor({
           />
         </section>
 
-        {/* Context Picker Right Drawer */}
-        {contextDrawerOpen && (
-          <>
-            <div className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm lg:hidden" onClick={() => setContextDrawerOpen(false)} aria-hidden="true" />
-            <aside
-              role="dialog"
-              aria-modal="true"
-              aria-label="Nguồn cho câu hỏi"
-              className="fixed inset-y-0 right-0 z-50 flex h-full min-h-0 w-80 shrink-0 flex-col border-l border-border bg-card p-4 shadow-xl sm:w-96 lg:relative lg:inset-auto lg:z-auto lg:bg-card/50 lg:shadow-none"
-            >
-              <div className="flex items-center justify-between border-b border-border/40 pb-3">
-                <div className="flex items-center gap-2">
-                  <BookOpen className="size-4 text-primary" aria-hidden="true" />
-                  <h2 className="text-sm font-semibold">Nguồn cho câu hỏi</h2>
-                </div>
-                <Button ref={contextCloseRef} type="button" variant="ghost" size="icon-sm" aria-label="Đóng bảng ngữ cảnh" onClick={() => setContextDrawerOpen(false)}>
-                  <X className="size-4" />
-                </Button>
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto py-3">
-                {actorId && (
-                  <CompanionContextPicker
-                    key={companion.contextEpoch}
-                    actorId={actorId}
-                    preselect={companion.selectedImage ? undefined : urlParams.preselect}
-                    defaultOpen
-                    disabled={companion.busy || companion.activeTurnPending || companion.hasPending || companion.actionPending || Boolean(companion.selectedImage)}
-                    selectedContext={companion.selectedContext}
-                    initialCatalog={catalog}
-                    onChange={(ctx) => {
-                      companion.setSelectedContext(ctx);
-                      if (ctx) setContextDrawerOpen(false);
-                    }}
-                  />
-                )}
-              </div>
-            </aside>
-          </>
-        )}
+        <Dialog open={contextDrawerOpen} onOpenChange={(open) => { if (open) openContextPicker(); else cancelContextPicker(); }} aria-labelledby="companion-context-dialog-title">
+          <DialogContent onClose={cancelContextPicker} className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-y-auto">
+            <div className="space-y-1 pr-8">
+              <DialogTitle id="companion-context-dialog-title">Nguồn cho câu hỏi</DialogTitle>
+              <DialogDescription>Chọn tối đa 5 nguồn học, xem trước từng nguồn và bỏ nguồn bất cứ lúc nào.</DialogDescription>
+            </div>
+            <div className="mt-5 max-h-[65dvh] overflow-y-auto">
+              {actorId && (
+                <CompanionContextPicker
+                  key={companion.contextEpoch}
+                  actorId={actorId}
+                  preselect={companion.selectedImage ? undefined : urlParams.preselect}
+                  defaultOpen
+                  disabled={companion.busy || companion.activeTurnPending || companion.hasPending || companion.actionPending || Boolean(companion.selectedImage)}
+                  selectedContexts={contextSelectionDraft}
+                  initialCatalog={catalog}
+                  onChange={setContextSelectionDraft}
+                />
+              )}
+            </div>
+            <div className="mt-4 flex justify-end border-t border-border/70 pt-3">
+              <Button type="button" onClick={confirmContextPicker}>Hoàn tất</Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
 
       <ConfirmDialog
         isOpen={combinedConsentOpen}
         onClose={() => setCombinedConsentOpen(false)}
-        title={pendingConsentAction === 'CREATE_ROADMAP' ? 'Dùng AI để đề xuất lộ trình?' : 'Bắt đầu trò chuyện với NexEdu AI'}
-        message={companion.capabilities?.developmentPreview
-          ? 'NexEdu dùng câu hỏi và mục tiêu học tập để tìm nội dung và gợi ý kỹ năng.'
-          : 'Câu hỏi và mục tiêu học tập có thể được xử lý bởi dịch vụ AI bên ngoài để giải thích kiến thức hoặc gợi ý lộ trình.'}
+        title="Xác nhận sử dụng AI"
+        message="Một số thông tin học tập có thể được gửi đến dịch vụ AI để hỗ trợ trả lời câu hỏi và đề xuất lộ trình phù hợp với bạn."
         cancelLabel="Không đồng ý"
         confirmLabel="Đồng ý và tiếp tục"
-        confirmDisabled={consentProfileAtOpen !== consentProfile}
-        onConfirm={async () => {
-          if (consentProfileAtOpen !== consentProfile) return false;
-          await executeSubmit(true);
+        confirmDisabled={consentProfileAtOpen !== consentProfile()
+          || pendingConsentAction === 'CREATE_ROADMAP' && !operatorProfile}
+        onConfirm={() => {
+          if (consentProfileAtOpen !== consentProfile()) return false;
+          setCombinedConsentOpen(false);
+          void executeSubmit(true).catch(() => companion.setError('Không thể gửi yêu cầu lúc này. Nội dung vẫn được giữ để bạn thử lại.'));
         }}
       >
-        <p className="text-sm text-muted-foreground">Chỉ gửi nội dung bạn có quyền chia sẻ. Bạn sẽ xem và xác nhận riêng trước khi lưu thay đổi vào lộ trình.</p>
-        {companion.capabilities?.backupConsentProfile && <details className="mt-2 text-sm">
-          <summary className="cursor-pointer font-medium text-primary">Điều khoản xử lý dữ liệu</summary>
-          <p className="mt-2 text-muted-foreground">{companion.capabilities.backupConsentProfile.disclosure}</p>
-        </details>}
-        {consentProfileAtOpen !== consentProfile && <p role="status" className="mt-2 text-sm text-muted-foreground">
-          Điều khoản đã thay đổi. Hãy đóng hộp thoại rồi mở lại để xem và xác nhận.
-        </p>}
       </ConfirmDialog>
 
       <ConfirmDialog
@@ -838,11 +839,13 @@ function AgentWorkspaceForActor({
             <input
               type="checkbox"
               checked={operatorConsentChecked}
-              onChange={(e) => setOperatorConsentChecked(e.target.checked)}
+              onChange={(e) => setOperatorConsentCheckedProfile(e.target.checked ? operatorProfile : '')}
               className="mt-0.5 accent-primary"
             />
             <span>Tôi đồng ý chuẩn bị bản xem trước và sẽ kiểm tra lại trước khi lưu vào My Roadmap.</span>
           </label>
+          {operatorWorkflow.capabilities?.disclosure &&
+            <p className="mb-2 text-xs text-muted-foreground">{operatorWorkflow.capabilities.disclosure}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" size="sm" onClick={() => companion.setRoadmapDialogOpen(false)}>Hủy</Button>
             <Button

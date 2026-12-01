@@ -102,6 +102,10 @@ export interface InstructorRequestStatsDto {
 
 export interface CourseDto {
   creatorResourceKind?: import('@lms/types').CreatorResourceKind;
+  contentFormat?: 'VIDEO' | 'ARTICLE';
+  contentHasPdf?: boolean;
+  creatorName?: string | null;
+  creatorSlug?: string | null;
   creatorComposition?: import('@lms/types').CreatorSkillComposition | null;
   creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
   creatorContentDocument?: import('@lms/types').CreatorContentDocument | null;
@@ -204,6 +208,7 @@ export interface CourseCurriculumDto {
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
   slug?: string;
   description?: string | null;
+  thumbnail?: string | null;
   price?: number;
   level?: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
   instructorId?: string;
@@ -291,7 +296,10 @@ export interface PublicInstructorCardDto {
   avatar?: string | null;
   socialLinks: Record<string, string>;
   courseCount: number;
+  contentCount: number;
+  pathCount: number;
   averageRating: number;
+  reviewCount: number;
   createdAt: string;
   updatedAt: string;
   creatorCredibility?: CreatorCredibilityDto | null;
@@ -309,6 +317,9 @@ export interface InstructorCourseSummaryDto {
   ratingCount: number;
   enrollmentCount: number;
   createdAt: string;
+  creatorResourceKind?: import('@lms/types').CreatorResourceKind;
+  contentFormat?: 'VIDEO' | 'ARTICLE';
+  contentHasPdf?: boolean;
 }
 
 export interface InstructorPublicProfileDto {
@@ -331,6 +342,7 @@ export interface CoursePublishInput {
   completionMode?: 'CONTENT_ONLY' | 'ASSESSED';
   thumbnail?: string;
   expectedSourceFingerprint?: string;
+  expectedDraftRevision?: number;
   requiredAssessmentKeys?: string[];
   outcomeMappings?: import('@lms/types').CourseOutcomeMapping[];
   promise: {

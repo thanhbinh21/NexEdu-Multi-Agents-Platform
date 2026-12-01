@@ -18,6 +18,14 @@ function createMemoryCacheClient(): CacheClientLike & { store: Map<string, { val
 }
 
 describe('AiRequestOptimizerService', () => {
+  it('describes autonomous combined research without requiring a mode selection', () => {
+    const optimizer = new AiRequestOptimizerService(null);
+    const greeting = optimizer.matchDeterministicIntent({ agent: 'AGENT_2_RESEARCH', text: 'Xin chào!', actorContext: { authenticated: true } });
+    expect(greeting?.text).not.toContain('chọn chế độ');
+    const capabilities = optimizer.matchDeterministicIntent({ agent: 'AGENT_2_RESEARCH', text: 'What can you do?', actorContext: { authenticated: true } });
+    expect(capabilities?.text).not.toContain('3 research modes');
+    expect(capabilities?.text).toContain('Markdown');
+  });
   it('matches deterministic intents cleanly with distinct responses per Agent and authenticated context', () => {
     const optimizer = new AiRequestOptimizerService(null);
 

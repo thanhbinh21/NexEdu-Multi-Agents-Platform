@@ -4,6 +4,34 @@ import { expect, test, type Page } from '@playwright/test';
 const origin = process.env.E2E_BASE_URL || 'http://localhost:3000';
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
+test('normal Development rejects unauthenticated and cross-actor Copilot task reads', async ({ browser }) => {
+  const learnerEmail = process.env.E2E_STUDENT_FREE_EMAIL!;
+  const creatorEmail = process.env.E2E_INSTRUCTOR_EMAIL!;
+  test.skip(!learnerEmail || !creatorEmail || learnerEmail === creatorEmail, 'Requires two distinct Development identities.');
+  const learner = await browser.newContext({ baseURL: origin });
+  const creator = await browser.newContext({ baseURL: origin });
+  try {
+    const listPath = '/api/learning-operator/tasks?active=true';
+    expect((await learner.request.get(listPath)).status()).toBe(401);
+    const ownerPage = await learner.newPage();
+    const foreignPage = await creator.newPage();
+    await loginAs(ownerPage, learnerEmail);
+    const ownerTasks = await readAllActiveTasks(ownerPage);
+    const taskId = ownerTasks.ids.values().next().value;
+    test.skip(!taskId, 'No owned active task is available for the read-only isolation check.');
+    const detail = `/api/learning-operator/tasks/${taskId}`;
+    expect((await learner.request.get(detail)).status()).toBe(200);
+    await loginAs(foreignPage, creatorEmail);
+    const foreignTasks = await readAllActiveTasks(foreignPage);
+    expect(foreignTasks.ids.has(taskId!)).toBe(false);
+    const denial = await creator.request.get(detail);
+    expect(denial.status()).toBe(404);
+    expect((await denial.json()).data?.reviewedGoal).toBeUndefined();
+  } finally {
+    await Promise.all([learner.close(), creator.close()]);
+  }
+});
+
 test('fresh Companion answers and the blocked Operator task survive read-only browser reloads', async ({ page }) => {
   test.skip(process.env.E2E_AGENT_T1_READBACK !== 'true', 'Requires an exact settled Development conversation and task ID.');
   test.setTimeout(120_000);

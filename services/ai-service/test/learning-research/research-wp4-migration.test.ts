@@ -59,7 +59,7 @@ function baseStartInput(requestId = randomUUID()) {
 beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
 
 describe('WP4 T4.1 · Readers-first compatibility, flag gating & pinned admission', () => {
-  it('defaults NEXEDU_RESEARCH_GRAPH_ENABLED off and intersects with availability and pilot actor allowlist', () => {
+  it('defaults the Research graph off and enables it for every actor when the service is available', () => {
     expect(isResearchGraphEnabled('pilot-user-1', {} as NodeJS.ProcessEnv)).toBe(false);
     expect(
       isResearchGraphEnabled('pilot-user-1', {
@@ -75,18 +75,16 @@ describe('WP4 T4.1 · Readers-first compatibility, flag gating & pinned admissio
     expect(
       isResearchGraphEnabled('pilot-user-1', {
         NEXEDU_RESEARCH_GRAPH_ENABLED: 'true',
-        NEXEDU_RESEARCH_GRAPH_ACTORS: 'pilot-user-1,pilot-user-2',
       } as NodeJS.ProcessEnv),
     ).toBe(true);
     expect(
       isResearchGraphEnabled('other-user', {
         NEXEDU_RESEARCH_GRAPH_ENABLED: 'true',
-        NEXEDU_RESEARCH_GRAPH_ACTORS: 'pilot-user-1,pilot-user-2',
       } as NodeJS.ProcessEnv),
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it('pins initial LANGGRAPH_V1 journal on startResearch only for admitted pilot actors and leaves baseline untouched when flag off', async () => {
+  it('pins the same initial LANGGRAPH_V1 journal for every owner while the graph flag is on', async () => {
     const createdRows: any[] = [];
     const outboxRows: any[] = [];
     const makePrisma = () => {
@@ -137,14 +135,14 @@ describe('WP4 T4.1 · Readers-first compatibility, flag gating & pinned admissio
 
     const taskSvc = new ResearchTaskService(makePrisma());
 
-    // 1. Default OFF -> baseline row (no usageJournal pin)
+    // Explicitly isolate this baseline from the Development runtime setting.
+    vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ENABLED', 'false');
     await taskSvc.startResearch('pilot-user-1', baseStartInput(), { traceId: 'trace-wp4-1' });
     expect(createdRows[0]?.usageJournal).toBeUndefined();
 
-    // 2. Scoped Pilot ON -> pilot-user-1 pins LANGGRAPH_V1 when V2 is explicitly disabled, non-pilot stays baseline
+    // Keep V1 explicit so this test exercises historical compatibility.
     vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ENABLED', 'true');
     vi.stubEnv('NEXEDU_RESEARCH_V2_ENABLED', 'false');
-    vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ACTORS', 'pilot-user-1');
 
     await taskSvc.startResearch('pilot-user-1', baseStartInput(), { traceId: 'trace-wp4-2' });
     const pilotJournal = researchExecutionJournalV1Schema.parse(createdRows[1]?.usageJournal);
@@ -154,7 +152,7 @@ describe('WP4 T4.1 · Readers-first compatibility, flag gating & pinned admissio
     expect(pilotJournal.taskWorkflowEpoch).toBe(1);
 
     await taskSvc.startResearch('non-pilot-user', baseStartInput(), { traceId: 'trace-wp4-3' });
-    expect(createdRows[2]?.usageJournal).toBeUndefined();
+    expect(researchExecutionJournalV1Schema.parse(createdRows[2]?.usageJournal).engine).toBe('LANGGRAPH_V1');
 
     const initialHelper = createInitialLangGraphJournal(3);
     expect(initialHelper.engine).toBe('LANGGRAPH_V1');

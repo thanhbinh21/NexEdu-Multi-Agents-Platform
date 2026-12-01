@@ -58,9 +58,9 @@ export function CreatorQuestionInsights() {
   };
 
   return (
-    <section aria-label="Tổng hợp câu hỏi trên Content" className="grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
+    <section aria-label="Tổng hợp câu hỏi" className="grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
       <Card className="glass-panel rounded-2xl border-white/70">
-        <CardHeader><CardTitle className="text-lg">Chủ đề được hỏi nhiều</CardTitle><CardDescription>Tổng hợp theo Content trong 30 ngày gần đây.</CardDescription></CardHeader>
+        <CardHeader><CardTitle className="text-lg">Chủ đề được hỏi nhiều</CardTitle><CardDescription>Tổng hợp câu hỏi trong 30 ngày gần đây.</CardDescription></CardHeader>
         <CardContent className="space-y-3">
           {error ? <p role="alert" className="text-sm text-muted-foreground">Chưa tải được chủ đề câu hỏi. <Button size="sm" variant="outline" onClick={() => void reload()}>Thử lại</Button></p>
             : !data ? <p className="text-sm text-muted-foreground">Đang tải chủ đề...</p>
@@ -73,8 +73,8 @@ export function CreatorQuestionInsights() {
       </Card>
       <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="space-y-3">
-          <div><CardTitle className="text-lg">Câu hỏi trên Content</CardTitle><CardDescription>Ghi chú riêng chỉ mình bạn thấy. FAQ chỉ xuất hiện sau khi bạn tự soạn và lưu.</CardDescription></div>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc câu hỏi trên Content">
+          <div><CardTitle className="text-lg">Câu hỏi gần đây</CardTitle><CardDescription>Chỉ bạn xem được ghi chú riêng. Học viên xem FAQ sau khi bạn ghim.</CardDescription></div>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc câu hỏi">
             <Button type="button" size="sm" variant={filter === 'all' ? 'default' : 'outline'} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>Tất cả ({data?.questions.length ?? 0})</Button>
             <Button type="button" size="sm" variant={filter === 'unanswered' ? 'default' : 'outline'} aria-pressed={filter === 'unanswered'} onClick={() => setFilter('unanswered')}>Chưa trả lời ({unanswered})</Button>
           </div>
@@ -85,8 +85,8 @@ export function CreatorQuestionInsights() {
             <article key={question.id} className="rounded-xl border border-border/70 bg-white/70 p-4">
               <h3 className="font-semibold text-foreground">{question.title}</h3>
               <p className="mt-1 text-xs text-muted-foreground">{question.topic || 'Chung'} · {formatDateVi(question.createdAt)} · {question.isAnswered ? 'Đã trả lời' : 'Chưa trả lời'}</p>
-              <Link className="mt-1 inline-flex items-center text-xs font-medium text-primary hover:underline" href={`/creator/studio/contents/${encodeURIComponent(question.contentId)}`}>
-                {data.contents.find((content) => content.contentId === question.contentId)?.title ?? 'Mở Content'} <ArrowUpRight className="ml-1 size-3.5" />
+              <Link className="mt-1 inline-flex items-center text-xs font-medium text-primary hover:underline" href={`/creator/studio/courses/${encodeURIComponent(question.contentId)}`}>
+                {data.contents.find((content) => content.contentId === question.contentId)?.title ?? 'Mở nội dung'} <ArrowUpRight className="ml-1 size-3.5" />
               </Link>
               <label className="mt-3 block text-xs font-semibold text-muted-foreground" htmlFor={`qa-note-${question.id}`}>Ghi chú riêng</label>
               <Textarea id={`qa-note-${question.id}`} className="mt-1 min-h-20 bg-white" value={notes[question.id] ?? ''} onChange={(event) => setNotes((current) => ({ ...current, [question.id]: event.target.value }))} placeholder="Ví dụ: cần giải thích thêm bước cài đặt..." maxLength={4000} />

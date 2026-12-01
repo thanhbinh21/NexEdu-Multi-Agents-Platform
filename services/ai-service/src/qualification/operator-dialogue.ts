@@ -4,7 +4,8 @@ import type { createQualificationAdmission } from './admission.js';
 
 export async function runOperatorDialogue(manifest: QualificationManifest, taskId: string,
   client: Pick<ReturnType<typeof createQualificationAdmission>, 'readTask' | 'reply' | 'message'>,
-  executeSegment: () => Promise<void>, emit: (value: Record<string, unknown>) => void, signal?: AbortSignal): Promise<OperatorTaskView> {
+  executeSegment: () => Promise<void>, emit: (value: Record<string, unknown>) => void, signal?: AbortSignal,
+  admittedAt = performance.now()): Promise<OperatorTaskView> {
   if (!manifest.operatorDialogue) throw new TypeError('QUALIFICATION_DIALOGUE_REQUIRED');
   let current = await client.readTask(taskId, signal);
   if (current.taskId !== taskId || current.status !== 'QUEUED' || current.counters.decisions !== 0 || current.proposal) {
@@ -12,6 +13,9 @@ export async function runOperatorDialogue(manifest: QualificationManifest, taskI
   }
   let replyIndex = 0;
   let changedGoalSent = false;
+  let previousProposal: OperatorTaskView['proposal'];
+  let segmentStarted = admittedAt;
+  const observedTools = new Set<string>();
   while (true) {
     signal?.throwIfAborted();
     const before = current.counters.decisions;
@@ -24,7 +28,13 @@ export async function runOperatorDialogue(manifest: QualificationManifest, taskI
       throw new TypeError('QUALIFICATION_DIALOGUE_BOUNDS');
     }
     emit({ mode: 'LIVE', runId: manifest.runId, event: 'OPERATOR_SEGMENT', status: current.status, revision: current.revision,
-      counters: current.counters, toolTrace: current.toolTrace, ...(current.question ? { question: current.question } : {}) });
+      counters: current.counters, toolTrace: current.toolTrace, ...(current.question ? { question: current.question } : {}),
+      ...(manifest.qualificationProvider === 'DEEPSEEK' ? { elapsedMs: Math.round(performance.now() - segmentStarted),
+        ...(current.proposal && current.proposal.document ? { proposal: { operationId: current.proposal.operationId,
+          proposalRevision: current.proposal.revision, skillRoadmapIds: current.proposal.skillRoadmapIds,
+          canonicalItemIds: current.proposal.document.placements.flatMap(placement => placement.ref.kind === 'CANONICAL' ? [placement.ref.itemId] : []),
+        } } : {}) } : {}) });
+    for (const trace of current.toolTrace ?? []) if (trace.status === 'data') observedTools.add(trace.name);
     if (wpR4Partial) return current;
     if (current.status === 'WAITING_CONFIRMATION') {
       const proposal = current.proposal;
@@ -33,8 +43,20 @@ export async function runOperatorDialogue(manifest: QualificationManifest, taskI
         || !proposal.document?.placements.length || validatePersonalRoadmapDocument(proposal.document).errors.length) {
         throw new TypeError('QUALIFICATION_NATIVE_PROPOSAL_INVALID');
       }
+      if (manifest.qualificationProvider === 'DEEPSEEK') {
+        if (replyIndex !== manifest.operatorDialogue.replies.length) throw new TypeError('QUALIFICATION_DIALOGUE_CLARIFICATION_MISSING');
+        if (previousProposal && (proposal.operationId === previousProposal.operationId || proposal.revision <= previousProposal.revision)) {
+          throw new TypeError('QUALIFICATION_REFINEMENT_PROPOSAL_STALE');
+        }
+        if (!observedTools.has('search_skills') || !observedTools.has('read_skill')
+          || !current.toolTrace?.some(trace => trace.name === 'preview_skills' && trace.status === 'data')) {
+          throw new TypeError('QUALIFICATION_OPERATOR_TOOL_TRACE_INCOMPLETE');
+        }
+      }
       const changedGoal = manifest.operatorDialogue.changedGoal;
       if (changedGoal && !changedGoalSent) {
+        previousProposal = proposal;
+        segmentStarted = performance.now();
         await client.message(taskId, changedGoal.requestId, current.revision, changedGoal.text, signal);
         const queued = await client.readTask(taskId, signal);
         if (queued.taskId !== taskId || queued.status !== 'QUEUED' || queued.revision <= current.revision
@@ -52,6 +74,7 @@ export async function runOperatorDialogue(manifest: QualificationManifest, taskI
     if (current.counters.decisions >= manifest.limits.maxOperatorCalls || current.counters.tools >= manifest.limits.maxOperatorTools
       || !manifest.operatorDialogue.replies[replyIndex]) throw new TypeError('QUALIFICATION_DIALOGUE_BOUNDS');
     signal?.throwIfAborted();
+    segmentStarted = performance.now();
     await client.reply(taskId, replyIndex, current.revision, signal);
     const queued = await client.readTask(taskId, signal);
     if (queued.taskId !== taskId || queued.status !== 'QUEUED' || queued.revision <= current.revision

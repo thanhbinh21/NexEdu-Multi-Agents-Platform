@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { deriveAgentTaskId } from '@lms/nestjs-common';
-import { assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarget, parseQualificationCaseSummary,
+import { assertDeepSeekOperatorFixtures, assertQualificationAiDatabaseIdentity, assertQualificationAiRuntimeTarget, parseQualificationCaseSummary,
   parseQualificationCorpus, qualificationCaseExitCode,
   requireQualificationCorpusApprovalBinding, type QualificationCorpus,
   runQualificationChildProcess, runQualificationCorpus } from '../../src/qualification/corpus.js';
@@ -69,6 +69,55 @@ function summaryFor(manifest: any, outcome = 'SUCCESS', settlement = 'SETTLED', 
 }
 
 describe('qualification corpus', () => {
+  it('binds the ordered DeepSeek cohort and stops on missing workflow or accounting proof', async () => {
+    const now = Date.now();
+    const original = createCorpus();
+    const frozen = readFileSync(new URL('../../../learning-service/test/learning-operator/eval/v2/cases.json', import.meta.url));
+    const fixtures = JSON.parse(frozen.toString()).cases as Array<{ id: string; prompt: string; learnerScript: Array<{ answer: string }> }>;
+    const pinnedRoute = { model: 'deepseek-v4-flash', projectId: 'unit-account', profileVersion: `deepseek-v1@${'a'.repeat(32)}` };
+    const pricing = { inputMicrosPerMillion: 1_250_000, outputMicrosPerMillion: 2_250_000 };
+    const cases = ['G-001', 'G-004', 'G-008', 'G-012', 'G-039', 'G-042', 'T-004', 'T-009', 'T-011', 'T-012', 'T-019', 'T-020'].map(caseId => {
+      const sample = createCorpus().cases[5].manifest;
+      const fixture = fixtures.find(item => item.id === caseId)!;
+      const refinement = caseId === 'T-004' ? 'Keep the grouping and aggregation foundations for a two-week beginner plan.'
+        : caseId === 'T-011' ? 'Keep reusable Python modules and error handling for a two-week beginner plan.' : undefined;
+      return { caseIds: [caseId], manifest: { ...sample, expiresAt: original.expiresAt, qualificationProvider: 'DEEPSEEK',
+        noRetry: true, pinnedRoute, deepseekOperatorPricing: pricing, maxGenerateCalls: 4, maxDecisionInputTokens: 4_000,
+        maxDecisionOutputTokens: 512, publicRoadmapIds: ['roadmap.sql'], allowance: { ...sample.allowance,
+          maxInputTokens: 16_000, maxOutputTokens: 2_048, maxUsdMicros: 25_000 },
+        operatorDialogue: { replies: fixture.learnerScript.map(({ answer }) => ({ requestId: randomUUID(), answer })),
+          ...(refinement ? { changedGoal: { requestId: randomUUID(), text: refinement } } : {}) },
+        admissions: { operator: { ...sample.admissions!.operator, goal: fixture.prompt, consent: { accepted: true,
+          termsVersion: 'deepseek-authorized-processing-v1', profileVersion: pinnedRoute.profileVersion } } } } };
+    });
+    const corpus = parseQualificationCorpus(JSON.stringify({ ...original, cases }));
+    const record = { version: 1, kind: 'DEEPSEEK_OPERATOR_PO_APPROVAL', status: 'APPROVED', approvedBy: 'PO',
+      environment: 'development', ownerApply: false, authorizationRef, actorId, campaignId: corpus.campaignId,
+      boundAt: new Date(now).toISOString(), expiresAt: corpus.expiresAt, pinnedRoute,
+      corpusSha256: createHash('sha256').update(JSON.stringify(corpus)).digest('hex'),
+      limits: { maxPhysicalCalls: corpus.maxPhysicalCalls, maxInputTokens: corpus.maxInputTokens,
+        maxOutputTokens: corpus.maxOutputTokens, maxUsdMicros: corpus.maxUsdMicros, concurrency: 1 } };
+    expect(requireQualificationCorpusApprovalBinding(corpus, JSON.stringify(record), now)).toMatchObject(record);
+    expect(() => assertDeepSeekOperatorFixtures(corpus, frozen)).not.toThrow();
+    const changedGoal = { ...cases[0], manifest: { ...cases[0].manifest, admissions: { operator: {
+      ...cases[0].manifest.admissions.operator, goal: 'An unapproved goal',
+    } } } };
+    const tampered = parseQualificationCorpus(JSON.stringify({ ...original, cases: [changedGoal, ...cases.slice(1)] }));
+    expect(() => assertDeepSeekOperatorFixtures(tampered, frozen)).toThrow('DEEPSEEK_OPERATOR_FIXTURE_MISMATCH');
+    expect(() => requireQualificationCorpusApprovalBinding(corpus, JSON.stringify({ ...record, pinnedRoute: { ...pinnedRoute,
+      projectId: 'other' } }), now)).toThrow('DEEPSEEK_OPERATOR_APPROVAL_BINDING_REQUIRED');
+    expect(() => parseQualificationCorpus(JSON.stringify({ ...original, cases: [...cases].reverse() })))
+      .toThrow('INVALID_AI_QUALIFICATION_CORPUS');
+    const missingEvidence = vi.fn(async (manifest: QualificationCorpus['cases'][number]['manifest']) => ({ exitCode: 0,
+      summary: { ...summaryFor(manifest, 'SUCCESS', 'SETTLED', 1), caseOutcome: 'SUCCESS' as const,
+        settlement: 'SETTLED' as const, countCostUnreported: false } }));
+    const stopped = await runQualificationCorpus(corpus, missingEvidence);
+    expect(stopped).toMatchObject({ status: 'STOPPED', stopReason: 'DEEPSEEK_OPERATOR_EVIDENCE_INCOMPLETE' });
+    expect(stopped.cases).toHaveLength(12);
+    expect(stopped.cases.slice(1).every(result => result.status === 'NOT_RUN_AFTER_STOP')).toBe(true);
+    expect(missingEvidence).toHaveBeenCalledExactlyOnceWith(corpus.cases[0].manifest, expect.any(AbortSignal), undefined);
+  });
+
   it('rejects an AI child database URL mismatch before any corpus child can launch', () => {
     const target = { service: 'ai', connectionString: 'postgresql://verified-target/neondb' };
     const launched: string[] = [];

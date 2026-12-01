@@ -301,7 +301,7 @@ describe('OrderController refund settlement', () => {
   });
 
   it('keeps a refund request pending until an operator records a settlement reference', async () => {
-    refund = createRefund({ status: 'FAILED' });
+    refund = createRefund({ status: 'FAILED', reason: 'Original approved case reason' });
     const response = createResponse();
 
     const result = await controller.refundOrderAdmin('order-1', {
@@ -312,6 +312,7 @@ describe('OrderController refund settlement', () => {
     expect(result).toMatchObject({ success: true, code: 200, message: 'Refund requested and awaiting settlement evidence', trace_id: 'trace-refund-request' });
     expect(lockOrderForEventAppend).toHaveBeenCalledWith(prisma, 'order-1');
     expect(prisma.refund.update).toHaveBeenCalledWith({ where: { id: 'refund-1' }, data: expect.objectContaining({ status: 'EXECUTION_PENDING' }) });
-    expect(prisma.refundEvent.createMany).toHaveBeenCalled();
+    expect(prisma.refund.update.mock.calls[0][0].data).not.toHaveProperty('reason');
+    expect(prisma.refundEvent.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ reason: 'Customer requested a refund', status: 'EXECUTION_PENDING' })] });
   });
 });

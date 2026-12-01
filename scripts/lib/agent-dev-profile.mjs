@@ -12,6 +12,7 @@ export const AGENT_SUBSET_SERVICES = [
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const HASH_REGEX = /^[a-f0-9]{64}$/u;
 const VALID_MODES = new Set(['SAFE_OFF', 'INFERENCE_READY', 'CREATE_AUTHORIZED']);
+const NATIVE_OPERATIONS = new Set(['APPEND', 'ARCHIVE', 'RENAME_TITLE', 'REORDER_PLACEMENTS', 'REMOVE_PLACEMENTS']);
 const OPERATIONAL_APPROVAL = {
   id: 'e0518658-f919-4ee1-a961-2c8bc2771411',
   ref: 'PO-agent1-always-on-development-2026-11-21',
@@ -39,6 +40,10 @@ function canonicalProfilePayload(profile) {
       maxUsdMicros: profile.caps.maxUsdMicros,
     } } : {}),
     ...(profile.nativeCreate ? { nativeCreate: { maxEffects: profile.nativeCreate.maxEffects } } : {}),
+    ...(profile.nativeOperations ? { nativeOperations: profile.nativeOperations } : {}),
+    ...(profile.nativeTaskIds ? { nativeTaskIds: profile.nativeTaskIds } : {}),
+    ...(profile.nativeTargetPlanIds ? { nativeTargetPlanIds: profile.nativeTargetPlanIds } : {}),
+    ...(profile.maxNativeEffects !== undefined ? { maxNativeEffects: profile.maxNativeEffects } : {}),
     ...(profile.openRouterFallbackAllowed !== undefined
       ? { openRouterFallbackAllowed: profile.openRouterFallbackAllowed }
       : {}),
@@ -107,6 +112,20 @@ export function parseAgentDevProfile(raw, nowMs = Date.now()) {
     }
   } else if (parsed.nativeCreate !== undefined) {
     throw new Error('UNEXPECTED_AGENT_DEV_PROFILE_NATIVE_CREATE');
+  }
+  const nativeFields = [parsed.nativeOperations, parsed.nativeTaskIds, parsed.nativeTargetPlanIds, parsed.maxNativeEffects];
+  const hasNativeGrant = nativeFields.some(value => value !== undefined);
+  if (parsed.nativeTasks !== undefined || hasNativeGrant && (parsed.mode !== 'CREATE_AUTHORIZED' || operational
+    || !Array.isArray(parsed.nativeOperations) || !isPositiveInt(parsed.nativeOperations.length, NATIVE_OPERATIONS.size)
+    || new Set(parsed.nativeOperations).size !== parsed.nativeOperations.length
+    || parsed.nativeOperations.some(operation => !NATIVE_OPERATIONS.has(operation))
+    || !Array.isArray(parsed.nativeTaskIds) || !isPositiveInt(parsed.nativeTaskIds.length, 20)
+    || parsed.nativeTaskIds.some(taskId => typeof taskId !== 'string' || !UUID_REGEX.test(taskId))
+    || new Set(parsed.nativeTaskIds).size !== parsed.nativeTaskIds.length
+    || !Array.isArray(parsed.nativeTargetPlanIds) || parsed.nativeTargetPlanIds.length !== parsed.nativeTaskIds.length
+    || parsed.nativeTargetPlanIds.some(targetId => typeof targetId !== 'string' || !UUID_REGEX.test(targetId))
+    || !isPositiveInt(parsed.maxNativeEffects, 20))) {
+    throw new Error('INVALID_AGENT_DEV_PROFILE_NATIVE_GRANT');
   }
   if (typeof parsed.approvalHash !== 'string' || !HASH_REGEX.test(parsed.approvalHash)) {
     throw new Error('MISSING_AGENT_DEV_PROFILE_APPROVAL_HASH');
@@ -187,6 +206,10 @@ export function deriveAgentProfileEnvironment(profile, baseEnv = process.env) {
       expiresAt: profile.expiresAt,
       ...(profile.operational ? { operational: true } : {}),
       ...(profile.nativeCreate ? { maxCreateEffects: profile.nativeCreate.maxEffects } : {}),
+      ...(profile.nativeOperations ? { nativeOperations: profile.nativeOperations } : {}),
+      ...(profile.nativeTaskIds ? { nativeTaskIds: profile.nativeTaskIds } : {}),
+      ...(profile.nativeTargetPlanIds ? { nativeTargetPlanIds: profile.nativeTargetPlanIds } : {}),
+      ...(profile.maxNativeEffects !== undefined ? { maxNativeEffects: profile.maxNativeEffects } : {}),
     });
   } else {
     delete next.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON;

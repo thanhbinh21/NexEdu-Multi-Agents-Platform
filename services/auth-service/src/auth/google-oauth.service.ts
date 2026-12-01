@@ -582,7 +582,7 @@ export class GoogleOAuthService {
           sessionRevision: savedState.sessionRevision,
           reauthChallengeId: savedState.reauthChallengeId,
           providerSubject: claims.sub,
-          providerEmail: claims.email,
+          providerEmail: claims.emailVerified ? claims.email : null,
           expiresAt: new Date(Date.now() + OAUTH_HANDOFF_MINUTES * 60_000),
         },
       });

@@ -7,7 +7,7 @@ import { RoadmapProgressModule } from '../roadmap-knowledge/roadmap/roadmap-prog
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from '../roadmap-knowledge/clients/course-roadmap-client.js';
 import { resolveLearnerLessonContext } from '../learning/lesson-context-access.js';
 import { CompanionContextResolver } from './companion/companion-context.js';
-import { assertAgentLearningActor } from '../../common/auth/active-account.guard.js';
+import { resolveAgentOwnerActor } from '../../common/auth/active-account.guard.js';
 import { AgentOwnerController } from './agent-owner.controller.js';
 import { AgentOwnerService } from './agent-owner.service.js';
 import { loadAgentOwnerPolicy } from './policies/agent-owner.policy.js';
@@ -24,7 +24,7 @@ import { loadAgentOwnerPolicy } from './policies/agent-owner.policy.js';
     { provide: AgentOwnerService, inject: [PrismaService, PersonalRoadmapService, CompanionContextResolver],
       useFactory: (prisma: PrismaService, owner: PersonalRoadmapService, contexts: CompanionContextResolver) => {
         const ai = new AiProviderClient('learning-service');
-        return new AgentOwnerService(prisma, owner, loadAgentOwnerPolicy(), assertAgentLearningActor, contexts,
+        return new AgentOwnerService(prisma, owner, loadAgentOwnerPolicy(), resolveAgentOwnerActor, contexts,
           () => ai.getCapabilityProfile('operator-decision'));
       } },
   ],

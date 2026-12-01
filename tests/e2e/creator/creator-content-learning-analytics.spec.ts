@@ -6,7 +6,7 @@ const expect = baseExpect.configure({ timeout: 15_000 });
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
-test('Creator Content analytics isolates questions and private notes, then publishes a version-bound FAQ', async ({ page, browser }) => {
+test('Creator Course Q&A keeps private notes owner-scoped and publishes a version-bound FAQ', async ({ page, browser }) => {
   test.setTimeout(360_000);
   page.setDefaultTimeout(25_000);
   const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
@@ -20,11 +20,11 @@ test('Creator Content analytics isolates questions and private notes, then publi
   const learner = await scenario.actor('LEARNER');
   const baseURL = process.env.E2E_BASE_URL || 'http://localhost:3000';
   const suffix = randomUUID().slice(0, 8);
-  const title = `${scenario.marker} analytics ${suffix}`;
-  const questionTitle = `How should I scope this analytics question ${suffix}?`;
-  const questionBody = 'This question is a bounded development fixture for Creator analytics and FAQ acceptance.';
-  const privateNote = `Private Creator note ${suffix}; only the Content owner can read it.`;
-  const faqAnswer = 'Keep the question attached to the published Content version, then write a reviewed answer in the FAQ editor.';
+  const title = `${scenario.marker} Q&A ${suffix}`;
+  const questionTitle = `How should I scope this Course question ${suffix}?`;
+  const questionBody = 'This question is a bounded development fixture for Course Q&A and FAQ acceptance.';
+  const privateNote = `Private Creator note ${suffix}; only the Course owner can read it.`;
+  const faqAnswer = 'Keep the question attached to the published CourseVersion, then write a reviewed answer in the FAQ editor.';
   let courseId: string | undefined;
   const learnerId = learner.id;
   let creatorContext: Awaited<ReturnType<typeof browser.newContext>> | undefined;
@@ -33,45 +33,39 @@ test('Creator Content analytics isolates questions and private notes, then publi
 
   try {
     const categories = await scenario.ok(scenario.creator.token, '/course/api/categories');
-    const created = await scenario.ok(scenario.creator.token, '/course/api/courses', 'POST', {
+    const course = await scenario.ok(scenario.creator.token, '/course/api/courses', 'POST', {
       title,
-      description: 'Development-only Content for verifying Creator learning analytics, private question notes, and version-pinned FAQ publishing.',
+      description: 'Development-only Course for verifying owner-scoped Q&A and version-pinned FAQ publishing.',
       price: 0,
       level: 'BEGINNER',
       categoryId: categories[0].id,
-      creatorResourceKind: 'CONTENT',
-      contentFormat: 'ARTICLE',
+      creatorResourceKind: 'COURSE',
       idempotencyKey: randomUUID(),
     }, 201);
-    courseId = created.id;
+    courseId = course.id;
     scenario.courses.push(courseId!);
 
-    const curriculum = await scenario.ok(scenario.creator.token, `/course/api/courses/${courseId}/curriculum`);
-    const primaryLesson = curriculum.chapters.flatMap((chapter: { lessons: Array<{ id: string }> }) => chapter.lessons)[0];
-    expect(primaryLesson, 'Content must use its single system-managed primary lesson').toBeTruthy();
-
-    const document = {
-      title,
-      description: 'A short development article used to verify Creator question analytics and FAQ ownership.',
-      priceVnd: 0,
-      lesson: {
-        stableLessonKey: `lesson:${primaryLesson.id}`,
-        title: 'Read the Content and ask a question',
-        format: 'ARTICLE',
-        source: { kind: 'TEXT', body: 'This article is a technical fixture. Learners can ask a question about its content, and the owner can convert that question into a reviewed FAQ.' },
-      },
-      practice: [],
-    };
+    const chapter = await scenario.ok(scenario.creator.token, `/course/api/courses/${courseId}/chapters`, 'POST', {
+      title: 'Course Q&A fixture', expectedRevision: course.draftRevision,
+    }, 201);
+    const current = await scenario.readCourse(courseId);
+    const primaryLesson = await scenario.ok(scenario.creator.token, `/course/api/courses/${courseId}/chapters/${chapter.id}/lessons`, 'POST', {
+      title: 'Ask about the lesson',
+      isFree: true,
+      sourceType: 'UPLOAD',
+      content: 'This Course lesson is a technical fixture. Learners can ask a question, and the Course owner can review the answer into a version-bound FAQ.',
+      expectedRevision: current.draftRevision,
+    }, 201);
     const promise = {
-      outcomes: [],
+      outcomes: ['Explain the lesson in your own words.'],
       targetLearners: ['Development learner scenario'],
       prerequisites: [],
       workload: 'Five minutes of reading',
       guidedLearningMinutes: 5,
       optionalPracticeMinutes: null,
       language: 'en',
-      completionSummary: 'Read the short ARTICLE.',
-      accessibilitySummary: 'Plain text ARTICLE for technical verification.',
+      completionSummary: 'Read the short Course lesson.',
+      accessibilitySummary: 'Plain text Course lesson for technical verification.',
       supportPromise: {
         hasDirectSupport: true,
         supportedTypes: ['QA_QUESTION'],
@@ -80,19 +74,12 @@ test('Creator Content analytics isolates questions and private notes, then publi
       },
     };
     const thumbnail = `${baseURL}/nexedu-logo.svg`;
-    const current = await scenario.readCourse(courseId);
-    await scenario.ok(scenario.creator.token, `/course/api/instructor/courses/${courseId}/draft-save`, 'POST', {
-      commandId: randomUUID(),
-      expectedRevision: current.draftRevision,
-      metadata: { title, description: document.description, thumbnail, price: 0, level: 'BEGINNER', categoryId: categories[0].id },
-      authoringDraft: {
-        creatorContentFormat: 'ARTICLE',
-        creatorContentDocument: document,
-        promise,
-        completionPolicy: { completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [] },
-      },
+    await scenario.ok(scenario.creator.token, `/course/api/courses/${courseId}`, 'PUT', {
+      thumbnail, expectedRevision: (await scenario.readCourse(courseId)).draftRevision,
     });
-    const publishInput = { completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [], thumbnail, promise };
+    const publishInput = { completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [{
+      outcome: promise.outcomes[0], lessonKeys: [`lesson:${primaryLesson.id}`], assessmentVersionIds: [], assessmentEvidence: [],
+    }], thumbnail, promise };
     const preflight = await scenario.ok(scenario.creator.token, `/course/api/instructor/courses/${courseId}/publish-preflight`, 'POST', publishInput);
     expect(preflight.ready, JSON.stringify(preflight.blockers)).toBe(true);
     expect(preflight.blockers).toEqual([]);
@@ -110,6 +97,15 @@ test('Creator Content analytics isolates questions and private notes, then publi
       content: questionBody,
       idempotencyKey: randomUUID(),
     }, 201);
+    console.info('[creator-course-qa-faq fixture]', JSON.stringify({
+      creatorId: scenario.creator.id,
+      otherCreatorId: otherCreator.id,
+      learnerId,
+      courseId,
+      courseVersionId: published.activeVersionId,
+      lessonId: primaryLesson.id,
+      questionId: question.id,
+    }));
 
     creatorContext = await browser.newContext({ baseURL });
     const creatorPage = await creatorContext.newPage();
@@ -148,60 +144,65 @@ test('Creator Content analytics isolates questions and private notes, then publi
     const answerContent = 'The owner has reviewed this development question and can now pin a version-specific FAQ.';
     await questionThread.getByLabel('Trả lời học viên').fill(answerContent);
     await questionThread.getByRole('button', { name: 'Trả lời', exact: true }).click();
-    await expect(questionThread.getByLabel('Trả lời học viên')).toHaveValue('');
-    await expect(questionThread.getByText(answerContent, { exact: true })).toBeVisible();
+    await expect(questionThread.getByText(answerContent, { exact: true })).toBeVisible().catch(async (error) => {
+      const response = await scenario.call(scenario.creator.token, `/learning/api/courses/${courseId}/qa?courseVersionId=${published.activeVersionId}`);
+      const stored = Array.isArray(response.body.data) && response.body.data.some((thread: { id: string; answers: { content: string }[] }) =>
+        thread.id === question.id && thread.answers.some((answer) => answer.content === answerContent));
+      console.info('Q&A reply readback', { status: response.response.status(), stored });
+      throw error;
+    });
     await expect(creatorPage.getByRole('button', { name: /Cần xử lý/ })).toContainText('0');
     const answeredThreads = await scenario.ok(scenario.creator.token, `/learning/api/courses/${courseId}/qa?courseVersionId=${published.activeVersionId}`);
     const answer = answeredThreads.find((item: { id: string }) => item.id === question.id).answers.find((item: { content: string }) => item.content === answerContent);
     expect(answer.isInstructor).toBe(true);
 
-    const ownerAnalytics = await scenario.ok(scenario.creator.token, '/learning/api/creator/content-analytics?days=30');
-    const analyticsContent = ownerAnalytics.contents.find((content: { contentId: string }) => content.contentId === courseId);
-    expect(analyticsContent).toBeTruthy();
-    expect(analyticsContent.versions.find((version: { courseVersionId: string }) => version.courseVersionId === published.activeVersionId))
-      .toMatchObject({ questionCount: 1, unansweredQuestionCount: 0 });
-
     await expect(creatorPage.locator('a[href="/creator/studio/contents"]')).toBeVisible();
-    await expect(creatorPage.locator('a[href="/creator/studio/learning-paths"]')).toBeVisible();
+    await expect(creatorPage.locator('a[href="/creator/studio/learning-paths"]')).toHaveCount(0);
     await expect(creatorPage.getByRole('button', { name: /Nội dung cũ/ })).toHaveCount(0);
-    await expect(creatorPage.locator('a[href="/creator/studio/courses"]')).toHaveCount(0);
+    await expect(creatorPage.locator('a[href="/creator/studio/courses"]')).toBeVisible();
     await expect(creatorPage.locator('a[href="/creator/studio/skills"]')).toHaveCount(0);
-    await expect(creatorPage.locator('a[href="/creator/studio/reviews"]')).toHaveCount(0);
+    await expect(creatorPage.locator('a[href="/creator/studio/reviews"]')).toHaveCount(1);
     await creatorPage.goto('/creator/studio');
     await expect(creatorPage.locator('main')).toContainText('Nội dung cập nhật gần đây');
     await expect(creatorPage.getByText('Bài nộp lịch sử chờ chấm', { exact: true })).toHaveCount(0);
     await expect(creatorPage.getByText(/rà soát bài nộp từ các khóa học lịch sử/i)).toHaveCount(0);
-    await expect(creatorPage.locator('a[href="/creator/studio/reviews"]')).toHaveCount(0);
-    await creatorPage.goto('/creator/studio/learning-analytics');
+    await expect(creatorPage.locator('a[href="/creator/studio/reviews"]')).toHaveCount(1);
+    await creatorPage.goto('/creator/studio/qa');
+    await creatorPage.getByText('Ghi chú riêng và FAQ', { exact: true }).click();
     const questionCard = creatorPage.locator('article').filter({ has: creatorPage.getByRole('heading', { name: questionTitle, exact: true }) });
     await expect(questionCard).toBeVisible();
     await expect(questionCard).toContainText('Đã trả lời');
     await expect(creatorPage.getByRole('link', { name: new RegExp(title) })).toBeVisible();
     await questionCard.getByLabel('Ghi chú riêng').fill(privateNote);
     await questionCard.getByRole('button', { name: 'Lưu ghi chú', exact: true }).click();
-    await expect(creatorPage.getByRole('status').filter({ hasText: 'Đã lưu ghi chú riêng cho bạn.' })).toBeVisible();
+    await expect(creatorPage.getByRole('status').filter({ hasText: 'Đã lưu ghi chú riêng.' })).toBeVisible();
     await creatorPage.reload();
+    await creatorPage.getByText('Ghi chú riêng và FAQ', { exact: true }).click();
     const persistedQuestion = creatorPage.locator('article').filter({ has: creatorPage.getByRole('heading', { name: questionTitle, exact: true }) });
     await expect(persistedQuestion.getByLabel('Ghi chú riêng')).toHaveValue(privateNote);
 
     otherContext = await browser.newContext({ baseURL });
     const otherPage = await otherContext.newPage();
-    await scenario.signIn(otherPage, otherCreator.email, '/creator/studio/learning-analytics');
-    await expect(otherPage.getByRole('heading', { name: 'Chưa có hoạt động học theo lộ trình', exact: true })).toBeVisible();
+    await scenario.signIn(otherPage, otherCreator.email, '/creator/studio/qa');
     await expect(otherPage.getByText(questionTitle, { exact: true })).toHaveCount(0);
-    const otherAnalytics = await scenario.ok(otherCreator.token, '/learning/api/creator/content-analytics?days=30');
-    expect(otherAnalytics.contents).toEqual([]);
-    expect(otherAnalytics.questions).toEqual([]);
+    const otherQuestions = await scenario.call(otherCreator.token, `/learning/api/courses/${courseId}/qa?courseVersionId=${published.activeVersionId}`);
+    expect(otherQuestions.response.status()).toBe(403);
     const privateNoteAttempt = await scenario.call(otherCreator.token, `/learning/api/creator/questions/${question.id}/note`, 'PUT', { note: 'Cross-owner access must fail.' });
     expect(privateNoteAttempt.response.status()).toBe(403);
     const faqReadAttempt = await scenario.call(otherCreator.token, `/learning/api/courses/${courseId}/faqs?courseVersionId=${published.activeVersionId}`);
     expect(faqReadAttempt.response.status()).toBe(403);
 
-    await persistedQuestion.getByRole('link', { name: 'Soạn FAQ' }).click();
-    await expect(creatorPage).toHaveURL(new RegExp(`/creator/studio/courses/${courseId}/faqs\\?`));
+    const faqLink = persistedQuestion.getByRole('link', { name: 'Soạn FAQ' });
+    const faqPath = `/creator/studio/courses/${courseId}/faqs`;
+    await expect(faqLink).toHaveAttribute('href', new RegExp(`^${faqPath}\\?`));
+    await Promise.all([
+      creatorPage.waitForURL((url) => url.pathname === faqPath
+        && url.searchParams.get('sourceQuestionId') === question.id, { timeout: 60_000 }),
+      faqLink.click(),
+    ]);
     await expect(creatorPage.getByRole('heading', { name: 'FAQ của khóa học', exact: true })).toBeVisible();
     await expect(creatorPage.locator('#faq-question')).toHaveValue(questionTitle);
-    await expect(creatorPage.locator('#faq-source')).toHaveValue(`${question.id}:${answer.id}`);
+    await expect(creatorPage.locator('#faq-source')).toContainText(questionTitle);
     await creatorPage.locator('#faq-answer').fill(faqAnswer);
     await creatorPage.getByRole('button', { name: 'Lưu bản nháp', exact: true }).click();
     await expect(creatorPage.getByText('Bản nháp FAQ đã được lưu.', { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -226,10 +227,15 @@ test('Creator Content analytics isolates questions and private notes, then publi
 
     learnerContext = await browser.newContext({ baseURL });
     const learnerPage = await learnerContext.newPage();
-    await scenario.signIn(learnerPage, learner.email, `/learn/${courseId}/lesson/${primaryLesson.id}`);
-    await learnerPage.locator('summary').filter({ hasText: /^Hỏi đáp/ }).click();
-    await expect(learnerPage.getByRole('heading', { name: 'Hỏi đáp và FAQ' })).toBeVisible();
-    await expect(learnerPage.getByRole('heading', { name: questionTitle, exact: true })).toBeVisible();
+    await scenario.openLearnerPage(learnerPage, learner, `/learn/${courseId}/lesson/${primaryLesson.id}`);
+    await expect(learnerPage.getByRole('heading', { name: 'Hỏi đáp và câu trả lời thường gặp' })).toBeVisible({ timeout: 45_000 }).catch(async (error) => {
+      console.info('Learner lesson screen', {
+        pathname: new URL(learnerPage.url()).pathname,
+        headings: await learnerPage.getByRole('heading').allTextContents(),
+        alerts: await learnerPage.getByRole('alert').allTextContents(),
+      });
+      throw error;
+    });
     await expect(learnerPage.getByText(faqAnswer, { exact: true })).toBeVisible();
     expect(creatorPageErrors).toEqual([]);
   } finally {
@@ -237,7 +243,7 @@ test('Creator Content analytics isolates questions and private notes, then publi
       await scenario.call(scenario.admin, '/learning/api/admin/support/revoke-enrollment', 'POST', {
         userId: learnerId,
         courseId,
-        reason: 'Revoke task-owned Plan 09 development learner access after FAQ verification.',
+        reason: 'Revoke task-owned Course Q&A learner access after FAQ verification.',
         idempotencyKey: randomUUID(),
       });
     }

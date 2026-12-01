@@ -60,9 +60,9 @@ describe('AdminSyncService', () => {
       user: {
         findFirst: vi.fn(async ({ where }: any) => {
           if (where.email.equals === 'admin-one@gmail.com') {
-            return { id: 'nexedu-canonical-admin', email: 'admin-one@gmail.com', name: 'Admin One', role: 'ADMIN', status: 'ACTIVE', password: existingPasswordHash };
+            return { id: 'nexedu-canonical-admin', email: 'admin-one@gmail.com', name: 'Admin One', role: 'ADMIN', status: 'ACTIVE', password: existingPasswordHash, emailVerifiedAt: null };
           }
-          return { id: 'nexedu-knowledge-reviewer', email: 'admin-two@gmail.com', name: 'Admin Two', role: 'ADMIN', status: 'ACTIVE', password: secondPasswordHash };
+          return { id: 'nexedu-knowledge-reviewer', email: 'admin-two@gmail.com', name: 'Admin Two', role: 'ADMIN', status: 'ACTIVE', password: secondPasswordHash, emailVerifiedAt: null };
         }),
         findUnique: vi.fn(async () => null),
         update: vi.fn(async ({ where, data }: any) => ({ id: where.id, ...data })),
@@ -75,6 +75,9 @@ describe('AdminSyncService', () => {
     const service = new AdminSyncService({ $transaction: vi.fn(async (fn: any) => fn(tx)) } as never);
     await expect(service.syncFromEnv(validAdminEnv)).resolves.toEqual({ syncedCount: 2, revokedCount: 0 });
     expect(grantCreateMany).not.toHaveBeenCalled();
+    expect(tx.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'nexedu-canonical-admin' }, data: expect.objectContaining({ emailVerifiedAt: expect.any(Date) }),
+    }));
   });
 
   it('parses configured Gmail Admin accounts and validates allowlist membership', () => {

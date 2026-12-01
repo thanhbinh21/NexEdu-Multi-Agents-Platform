@@ -13,6 +13,7 @@ import {
   aiHarnessProjectionSchema,
   aiHarnessReasonSchema,
   ownerPreparedProposalSchema,
+  ownerItemPruningSchema,
   validatePersonalRoadmapDocument,
   type OperatorTaskMessage,
   type OperatorTaskOutcome,
@@ -184,6 +185,11 @@ export function operatorTaskView(
     ...(typeof projection.sourceRoadmapId === 'string' || projection.sourceRoadmapId === null ? { sourceRoadmapId: projection.sourceRoadmapId } : {}),
     ...(projection.document !== undefined && validatePersonalRoadmapDocument(projection.document).errors.length === 0
       ? { document: projection.document as unknown as PersonalRoadmapDocument } : {}),
+    ...(projection.itemPruning !== undefined ? (() => {
+      const parsed = ownerItemPruningSchema.safeParse(projection.itemPruning);
+      if (!parsed.success) throw operatorError('INTEGRITY_FAILURE', 500);
+      return { itemPruning: parsed.data };
+    })() : {}),
     skillRoadmapIds: Array.isArray(recipe?.skills) ? recipe.skills.flatMap((skill) => record(skill) && record(skill.catalogRef)
       && skill.catalogRef.kind === 'ROADMAP' && typeof skill.catalogRef.id === 'string' ? [skill.catalogRef.id] : []) : [],
     ...(Array.isArray(projection.reasonClaims) ? (() => {

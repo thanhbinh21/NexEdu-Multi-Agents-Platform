@@ -75,6 +75,8 @@ function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
 
 export interface FetchPinnedHttpsOptions {
   signal: AbortSignal;
+  method?: 'GET' | 'POST';
+  body?: string;
   headers?: Record<string, string>;
   maxHeaderSize?: number;
   lookupFn?: typeof lookup;
@@ -99,7 +101,7 @@ export async function fetchPinnedHttps(url: URL, options: FetchPinnedHttpsOption
     const req = requestImpl(
       url,
       {
-        method: 'GET',
+        method: options.method ?? 'GET',
         signal: options.signal,
         agent: false,
         family: selected.family,
@@ -120,7 +122,7 @@ export async function fetchPinnedHttps(url: URL, options: FetchPinnedHttpsOption
       resolve,
     );
     req.once('error', () => reject(new PinnedHttpError('TRANSPORT_ERROR', 'Không thể kết nối tới nguồn công khai.')));
-    req.end();
+    req.end(options.body);
   });
 }
 
@@ -128,6 +130,7 @@ export interface ReadBoundedBodyOptions {
   signal: AbortSignal;
   maxWireBytes: number;
   maxDecodedBytes: number;
+  onChunk?: (chunk: Uint8Array) => void;
 }
 
 export async function readBoundedResponseBody(
@@ -195,7 +198,8 @@ export async function readBoundedResponseBody(
       if (decodedBytes > options.maxDecodedBytes) {
         throw new PinnedHttpError('TOO_LARGE', 'Nội dung sau giải nén vượt giới hạn cho phép.');
       }
-      chunks.push(buffer);
+      if (options.onChunk) options.onChunk(buffer);
+      else chunks.push(buffer);
     }
     if (abortedError) throw abortedError;
     return Buffer.concat(chunks).toString('utf8');

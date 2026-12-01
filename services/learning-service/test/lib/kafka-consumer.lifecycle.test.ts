@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+// Warm the module graph before timed lifecycle tests; each case still resets module state below.
+import '../../src/infrastructure/messaging/kafka-consumer.js';
 
 const mocks = vi.hoisted(() => ({
   createConsumer: vi.fn(),

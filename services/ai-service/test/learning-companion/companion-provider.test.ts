@@ -26,6 +26,15 @@ const request: AiCapabilityRequest = {
 };
 
 describe('Companion Gemini tool routing', () => {
+  it('returns the current governance profile for Companion runtime checks', async () => {
+    const profile = { provider: 'deepseek', enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1' };
+    const getCapabilityProfile = vi.fn(async () => profile);
+    const provider = new AiCompanionProvider({ getCapabilityProfile } as any);
+
+    await expect(provider.getCurrentProfile()).resolves.toBe(profile);
+    expect(getCapabilityProfile).toHaveBeenCalledWith('companion-text', ['ai:companion:use']);
+  });
+
   it('does not offer read loops or roadmap actions in ordinary Companion generation', () => {
     const prepared = new AiProviderRegistry().prepare(request, {
       model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
@@ -42,7 +51,7 @@ describe('Companion Gemini tool routing', () => {
   it('builds the production actorless GENERAL request for qualification without submitting it', async () => {
     const submitCapability = vi.fn();
     const provider = new AiCompanionProvider({ getCapabilityProfile: async () => ({ enabled: true,
-      termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }), submitCapability } as any);
+      provider: 'gemini', termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }), submitCapability } as any);
     const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
     const context = { actorId: 'learner-1', conversationId: turnId, turnId,
       requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1 };
@@ -57,7 +66,7 @@ describe('Companion Gemini tool routing', () => {
     const backupConsentProfile = { profileVersion: `groq-free-v2@${'c'.repeat(32)}`,
       termsVersion: 'groq-zdr-general-v1', disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' };
     const provider = new AiCompanionProvider({
-      getCapabilityProfile: async () => ({ enabled: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }),
       getBackupConsentProfile: async () => backupConsentProfile,
     } as any);
     const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
@@ -77,7 +86,7 @@ describe('Companion Gemini tool routing', () => {
     const backupConsentProfile = { profileVersion: `groq-free-v2@${'e'.repeat(32)}`,
       termsVersion: 'groq-zdr-general-v1', disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' };
     const provider = new AiCompanionProvider({
-      getCapabilityProfile: async () => ({ enabled: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', termsVersion: 'terms-v1', profileVersion: 'profile-v1', maxOutputTokens: 1000 }),
       getBackupConsentProfile: async () => backupConsentProfile,
     } as any);
     const turnId = '528253b1-4717-4ff3-b460-bf21c3f58a22';
@@ -394,7 +403,7 @@ describe('Companion Gemini tool routing', () => {
 
   it('marks a central pre-dispatch capacity denial as definitely not sent', async () => {
     const capabilities = {
-      getCapabilityProfile: vi.fn(async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+      getCapabilityProfile: vi.fn(async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1',
         maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' })),
       submitCapability: vi.fn(async () => { throw new AiCapabilityError('QUOTA_EXCEEDED'); }),
     };
@@ -409,7 +418,7 @@ describe('Companion Gemini tool routing', () => {
 
   it('replays an existing central request before rejecting a disabled capacity profile', async () => {
     const capabilities = {
-      getCapabilityProfile: vi.fn(async () => ({ enabled: false, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+      getCapabilityProfile: vi.fn(async () => ({ enabled: false, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1',
         maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' })),
       getCapabilityRequest: vi.fn(async () => ({ requestId: 'existing' })),
       assertCapabilityAvailable: vi.fn(async () => { throw new AiCapabilityError('QUOTA_EXCEEDED'); }),
@@ -455,7 +464,7 @@ describe('Companion Gemini tool routing', () => {
           status: 'SUPPORTED', scopeOrVersion: 'PostgreSQL 16' }] }],
     };
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1',
         maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'answer_learning', args: { groundingStatus: 'GENERAL',
@@ -510,7 +519,7 @@ describe('Companion Gemini tool routing', () => {
     };
     const leakedCapabilities = {
       getCapabilityProfile: async () => ({
-        enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+        enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1',
         maxOutputTokens: 1000, model: 'gemini-3.1-flash-lite',
       }),
       submitCapability: vi.fn(async () => ({
@@ -608,7 +617,7 @@ describe('Companion Gemini tool routing', () => {
       contentHash: 'b'.repeat(64), retrievedAt: '2026-10-31T00:00:00.000Z', access: 'PUBLIC', providerUseEligible: true }] : [],
       retrievalReason: passageAvailable ? 'MATCH' : 'NO_MATCH' };
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'answer_learning', args: { groundingStatus, blocks: [{ text: 'HTTP has this property.',
           evidence: 'GROUNDED', citationRefs: ['31111111-1111-4111-8111-111111111112'] }] } },
@@ -625,7 +634,7 @@ describe('Companion Gemini tool routing', () => {
   it('cleans a model answer that ends with leaked tool-argument structure', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1',
         maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'answer_learning', args: { groundingStatus: 'GENERAL',
@@ -659,7 +668,7 @@ describe('Companion Gemini tool routing', () => {
     const settled = (result: unknown) => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
       ...result as object, model: 'gemini-3.5-flash-lite', projectId: 'fixture-project' } });
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1',
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1',
         maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn()
         .mockResolvedValueOnce(settled({ functionCall: { name: 'answer_learning', args: initialAnswer(malformedText) } }))
@@ -693,7 +702,7 @@ describe('Companion Gemini tool routing', () => {
   it('returns the model-selected personal-read tool as a typed server handoff', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'read_my_roadmaps', args: {} }, model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
       } })),
@@ -714,7 +723,7 @@ describe('Companion Gemini tool routing', () => {
     const calls = [{ name: 'search_owned_roadmaps', args: { query: 'Backend', itemQuery: 'Docker', status: 'ARCHIVED', limit: 10 } }];
     const providerCalls = [{ search_owned_roadmaps: calls[0].args }];
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'read_roadmaps', args: { calls: providerCalls } }, model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
       } })),
@@ -746,7 +755,7 @@ describe('Companion Gemini tool routing', () => {
   it('records bounded routing requirements and returns REQUEST_ADVANCED as a strict control result', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: vi.fn(async () => ({ enabled: true, agentRoutingEnabled: true, profileVersion: 'profile-v1',
+      getCapabilityProfile: vi.fn(async () => ({ enabled: true, provider: 'gemini', agentRoutingEnabled: true, profileVersion: 'profile-v1',
         termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' })),
       submitCapability: vi.fn(async (_caller: string, _routedRequest: unknown) => ({
         status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
@@ -773,7 +782,7 @@ describe('Companion Gemini tool routing', () => {
   it('rejects extra fields in the REQUEST_ADVANCED tool arguments', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, agentRoutingEnabled: true, profileVersion: 'profile-v1',
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', agentRoutingEnabled: true, profileVersion: 'profile-v1',
         termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'request_advanced', args: { reason: 'MULTI_CONSTRAINT_REASONING', note: 'ignored fields are rejected' } },
@@ -790,7 +799,7 @@ describe('Companion Gemini tool routing', () => {
   it('continues to decode a stored flattened read call', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'read_roadmaps', args: { calls: [{ name: 'search_owned_roadmaps', query: 'Backend' }] } },
         model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
@@ -809,7 +818,7 @@ describe('Companion Gemini tool routing', () => {
   it('continues to reject a legacy owned read call with a public-only kind field', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'read_roadmaps', args: { calls: [{ name: 'search_owned_roadmaps', kind: 'SKILL_BASED', query: 'Docker' }] } },
         model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
@@ -833,9 +842,9 @@ describe('Companion Gemini tool routing', () => {
     };
     const decision = { kind: 'READ' as const, calls: [{ name: 'search_public_roadmaps' as const, args: { query: 'Java', limit: 8 } }] };
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, agentRoutingEnabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'deepseek', agentRoutingEnabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'deepseek-v4-flash' }),
       submitCapability: vi.fn(async (_caller: string, _routedRequest: unknown) => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
-        decision, model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
+        decision, model: 'deepseek-v4-flash', projectId: 'fixture-project',
       } })),
     };
 
@@ -845,7 +854,7 @@ describe('Companion Gemini tool routing', () => {
     });
 
     expect(result.decision).toEqual(decision);
-    expect(result.dispatch).toMatchObject({ provider: 'gemini', state: 'SENT' });
+    expect(result.dispatch).toMatchObject({ provider: 'deepseek', model: 'deepseek-v4-flash', state: 'SENT' });
     expect(capabilities.submitCapability).toHaveBeenCalledOnce();
     const submitted = capabilities.submitCapability.mock.calls[0]?.[1] as AiCapabilityRequest;
     expect(submitted.routingRequirements).toEqual(deriveAgentRoutingRequirements('COMPANION_READ', 'companion.read.v1', submitted.input));
@@ -861,7 +870,7 @@ describe('Companion Gemini tool routing', () => {
   ])('rejects invalid or over-budget initial read calls before a server handoff', async (calls) => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'read_roadmaps', args: { calls } }, model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
       } })),
@@ -877,7 +886,7 @@ describe('Companion Gemini tool routing', () => {
   it('keeps a failed Companion request uncertain unless the central GENERATE journal proves NOT_SENT', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
       submitCapability: async () => ({ status: 'FAILED', reason: 'INVALID_INPUT' }),
       getUsageProjection: async () => ({ attemptIds: ['attempt-1'], reservedUsdMicros: '0', actualUsdMicros: '0', generateDispatchState: 'UNKNOWN' }),
     };
@@ -891,7 +900,7 @@ describe('Companion Gemini tool routing', () => {
   it('uses the shared run certainty before falling back to the legacy usage lookup', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
       submitCapability: async () => ({ status: 'FAILED', reason: 'INVALID_INPUT', harness: {
         version: 1, runId: '80ca9a0c-3f03-4e08-aea8-ece79f82ab10', requestId: '80ca9a0c-3f03-4e08-aea8-ece79f82ab10',
         phase: 'PROVIDER', state: 'FAILED', availability: 'UNAVAILABLE', dispatchCertainty: 'NOT_SENT', resultStatus: 'FAILED',
@@ -916,7 +925,7 @@ describe('Companion Gemini tool routing', () => {
         publicSkills: [{ skillRoadmapId: 'skill.docker', title: 'Docker', status: 'PREVIEW' as const }],
       } };
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'prepare_roadmap', args: { goal: 'Docker', destination: { kind: 'APPEND', roadmapId: ownedRoadmapId, skillRoadmapId: 'skill.docker' } } },
         model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
@@ -937,7 +946,7 @@ describe('Companion Gemini tool routing', () => {
   it('rejects an append tool result with a roadmap or Skill id absent from server-supplied options', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         functionCall: { name: 'prepare_roadmap', args: { destination: { kind: 'APPEND', roadmapId: '140cae56-67e5-4d50-a550-d3f4b3754549', skillRoadmapId: 'skill.unobserved' } } },
         model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
@@ -955,7 +964,7 @@ describe('Companion Gemini tool routing', () => {
   it('rejects a model text response when forced function routing returns no tool decision', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 42, outputTokens: 6 }, result: {
         text: 'I can add Docker for you.', model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
       } }),
@@ -982,7 +991,7 @@ describe('Companion Gemini tool routing', () => {
       },
     };
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 50, outputTokens: 8 }, result: {
         functionCall: { name: 'prepare_roadmap', args: { destination: { kind: 'CLONE', sourceRoadmapId: 'roadmap.backend' } } },
         model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
@@ -1002,7 +1011,7 @@ describe('Companion Gemini tool routing', () => {
   it('WP1: parses clarify_intent tool call as typed CLARIFY decision without performing write', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 40, outputTokens: 15 }, result: {
         functionCall: { name: 'clarify_intent', args: { operation: 'APPEND', message: 'Bạn muốn thêm vào lộ trình Backend hay Data?' } },
         model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
@@ -1027,7 +1036,7 @@ describe('Companion Gemini tool routing', () => {
   it('WP1: parses report_unsupported tool call as typed UNSUPPORTED decision for update/remove requests', async () => {
     const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
     const capabilities = {
-      getCapabilityProfile: async () => ({ enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
+      getCapabilityProfile: async () => ({ enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite' }),
       submitCapability: vi.fn(async () => ({ status: 'SETTLED', usage: { inputTokens: 40, outputTokens: 15 }, result: {
         functionCall: { name: 'report_unsupported', args: { attemptedOperation: 'UPDATE', message: 'Trợ lý AI chưa hỗ trợ đổi tên lộ trình.' } },
         model: 'gemini-3.5-flash-lite', projectId: 'fixture-project',
@@ -1186,7 +1195,7 @@ describe('Companion Gemini tool routing', () => {
     const requestId = deriveCompanionCapabilityRequestId('learner-1', turnId);
     const capabilities = {
       getCapabilityProfile: async () => ({
-        enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite',
+        enabled: true, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'gemini-3.5-flash-lite',
       }),
       submitCapability: vi.fn(async () => ({
         status: 'SETTLED',
@@ -1219,6 +1228,64 @@ describe('Companion Gemini tool routing', () => {
     expect(submitted.options).not.toHaveProperty('preferredModel');
   });
 
+  it('preserves DeepSeek as the selected capability provider in dispatch evidence', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const capabilities = {
+      getCapabilityProfile: async () => ({ enabled: true,provider: 'gemini',  provider: 'deepseek', profileVersion: 'profile-v1',
+        termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'deepseek-v4-flash' }),
+      submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 20, outputTokens: 10 }, result: {
+        functionCall: { name: 'answer_learning', args: { blocks: [{ text: 'A grounded answer.', evidence: 'GENERAL', citationRefs: [] }] } },
+        model: 'deepseek-v4-flash',
+      } }),
+    };
+    const result = await new AiCompanionProvider(capabilities as any).generateCompanionAnswer(
+      request.input as any, new AbortController().signal, undefined, {
+        actorId: 'learner-1', conversationId: turnId, turnId,
+        requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+      },
+    );
+
+    expect(result.dispatch).toMatchObject({ provider: 'deepseek', model: 'deepseek-v4-flash', state: 'SENT' });
+  });
+
+  it('rejects a settled response when the capability provider identity is unknown', async () => {
+    const turnId = '80ca9a0c-3f03-4e08-aea8-ece79f82ab10';
+    const provider = new AiCompanionProvider({
+      getCapabilityProfile: async () => ({ enabled: true,provider: 'gemini',  provider: 'future-provider', profileVersion: 'profile-v1',
+        termsVersion: 'terms-v1', maxOutputTokens: 1000, model: 'future-model' }),
+      submitCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 20, outputTokens: 10 }, result: {
+        functionCall: { name: 'answer_learning', args: { blocks: [{ text: 'A grounded answer.', evidence: 'GENERAL', citationRefs: [] }] } },
+        model: 'future-model',
+      } }),
+    } as any);
+
+    await expect(provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, {
+      actorId: 'learner-1', conversationId: turnId, turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    })).rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+  });
+
+  it('rejects a backup identity that differs from its current consent profile', async () => {
+    const turnId = 'f395a798-da34-4623-801c-6eca4166183c';
+    const profileVersion = `deepseek-backup-v1@${'b'.repeat(32)}`;
+    const provider = new AiCompanionProvider({
+      getCapabilityProfile: async () => ({ enabled: false,provider: 'gemini',  provider: 'gemini', profileVersion: 'profile-v1',
+        termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
+      getBackupConsentProfile: async () => ({ provider: 'groq', profileVersion,
+        termsVersion: 'groq-zdr-general-v1', disclosure: 'Backup' }),
+      submitBackupCapability: async () => ({ status: 'SETTLED', usage: { inputTokens: 20, outputTokens: 10 }, result: {
+        functionCall: { name: 'answer_learning', args: { blocks: [{ text: 'A grounded answer.', evidence: 'GENERAL', citationRefs: [] }] } },
+        model: 'deepseek-v4-flash',
+      } }),
+    } as any);
+
+    await expect(provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, {
+      actorId: 'learner-1', conversationId: turnId, turnId,
+      requestId: deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1), turnRevision: 2,
+      provider: 'deepseek', backupConsent: { accepted: true, profileVersion, termsVersion: 'groq-zdr-general-v1' },
+    } as any)).rejects.toMatchObject({ code: 'POLICY_MISMATCH' });
+  });
+
   it('uses the shared backup route for Groq-bound Companion work', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('NEXEDU_AI_HYDROGEN_ROUTING', 'true');
@@ -1228,7 +1295,7 @@ describe('Companion Gemini tool routing', () => {
       result: { functionCall: { name: 'answer_learning', args: { blocks: [{ text: 'A grounded answer.', evidence: 'GENERAL', citationRefs: [] }] } },
         model: 'openai/gpt-oss-120b' } }));
     const provider = new AiCompanionProvider({
-      getCapabilityProfile: async () => ({ enabled: false, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
+      getCapabilityProfile: async () => ({ enabled: false, provider: 'gemini', profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000 }),
       getBackupConsentProfile: async () => ({ profileVersion, termsVersion: 'groq-terms-v2', disclosure: 'Backup' }),
       submitBackupCapability,
     } as any);

@@ -32,6 +32,26 @@ describe('bounded Operator dialogue (synthetic boundaries)', () => {
       .mockResolvedValueOnce(view('WAITING_CONFIRMATION', 3, 2, { proposal: { title: 'SQL' } })), reply: vi.fn() };
     await expect(runOperatorDialogue(manifest, taskId, client as any, async () => {}, vi.fn())).rejects.toThrow();
   });
+  it('rejects a DeepSeek preview that skipped the scripted clarification', async () => {
+    const client = { readTask: vi.fn().mockResolvedValueOnce(view('QUEUED', 0, 1))
+      .mockResolvedValueOnce(view('WAITING_CONFIRMATION', 1, 2, { proposal })), reply: vi.fn() };
+    await expect(runOperatorDialogue({ ...manifest, qualificationProvider: 'DEEPSEEK' }, taskId, client as any,
+      async () => {}, vi.fn())).rejects.toThrow('QUALIFICATION_DIALOGUE_CLARIFICATION_MISSING');
+    expect(client.reply).not.toHaveBeenCalled();
+  });
+  it('requires executor evidence for a settled DeepSeek preview', async () => {
+    const deepseek = { ...manifest, qualificationProvider: 'DEEPSEEK', operatorDialogue: { replies: [] } };
+    const toolTrace = ['search_skills', 'read_skill', 'preview_skills'].map(name => ({ name, status: 'data', sourceRefs: [] }));
+    for (const tools of [toolTrace.slice(0, 2), toolTrace]) {
+      const client = { readTask: vi.fn().mockResolvedValueOnce(view('QUEUED', 0, 1))
+        .mockResolvedValueOnce(view('WAITING_CONFIRMATION', 1, 2, { proposal, toolTrace: tools })), reply: vi.fn() };
+      const emit = vi.fn();
+      const result = runOperatorDialogue(deepseek, taskId, client as any, async () => {}, emit);
+      if (tools.length < 3) await expect(result).rejects.toThrow('QUALIFICATION_OPERATOR_TOOL_TRACE_INCOMPLETE');
+      else await expect(result).resolves.toMatchObject({ proposal });
+      expect(emit).toHaveBeenCalledWith(expect.objectContaining({ event: 'OPERATOR_SEGMENT', elapsedMs: expect.any(Number) }));
+    }
+  });
   it('invalidates a first draft with the exact changed goal and accepts only its replacement proposal', async () => {
     const changed = { ...manifest, operatorDialogue: { ...manifest.operatorDialogue, changedGoal: {
       requestId: 'changed-goal-id', text: 'Use PostgreSQL and focus on analytics' } } };

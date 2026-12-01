@@ -11,6 +11,26 @@ test.afterEach(async ({ context }) => {
   }
 });
 
+test('Learning Copilot opens a fresh two-mode workspace at desktop and mobile widths', async ({ page }) => {
+  const submitted: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && /^\/api\/(?:learning-companion|learning-operator)\//u.test(path)) submitted.push(path);
+  });
+  await login(page);
+
+  for (const [width, height] of [[1440, 900], [768, 1024], [390, 844], [320, 844]]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await expect(page.locator('#workspace-composer')).toBeVisible();
+    await expect(page.getByText('Hỏi đáp', { exact: true })).toBeVisible();
+    await expect(page.getByText('Tạo & Sửa lộ trình', { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(url => url.pathname === '/my-roadmaps/operator' && !url.search);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+
+  expect(submitted).toEqual([]);
+});
+
 test('a learner can open both composers in the bound PO session without submitting', async ({ page }) => {
   test.skip(process.env.E2E_AGENT_V1_PO_PREFLIGHT !== 'true', 'Requires a bound PO session. This check sends no prompt.');
   await login(page);
@@ -821,6 +841,7 @@ test('a cookie switch in another tab hides the old learner task and prevents its
 });
 
 test('a lost start acknowledgement recovers the accepted task by request ID after reload', async ({ page }) => {
+  test.skip(process.env.E2E_AGENT_OPERATOR_LOST_ACK !== 'true', 'Requires an active bounded Development Operator admission grant.');
   let taskId: string | undefined;
   let acceptedRequestId: string | undefined;
   try {
@@ -1344,17 +1365,18 @@ test('stabilization synthetic UNKNOWN recovery retains the original task without
     return route.abort();
   });
   await page.goto(`/my-roadmaps/operator?task=${taskId}`);
-  await expect(page.getByRole('status').filter({ hasText: /^Chưa xác định kết quả$/ })).toBeVisible();
+  const unknown = page.getByRole('status').filter({ hasText: /^Chưa xác định được kết quả$/ });
+  await expect(unknown).toBeVisible();
   await expect(page.getByRole('button', { name: 'Bắt đầu yêu cầu mới', exact: true })).toHaveCount(0);
   await expect(page.locator('.animate-ping, .motion-safe\\:animate-ping')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Kiểm tra lại kết quả', exact: true }).click();
+  await page.getByRole('button', { name: 'Tiếp tục kiểm tra an toàn', exact: true }).click();
   await expect.poll(() => recoveryRequests.length).toBe(1);
   expect(recoveryRequests[0]?.body).toMatchObject({ expectedTaskRevision: 1 });
   expect(recoveryRequests[0]?.body.requestId).toMatch(/^[0-9a-f-]{36}$/i);
-  await expect(page.getByRole('status').filter({ hasText: /^Chưa xác định kết quả$/ })).toBeVisible();
+  await expect(unknown).toBeVisible();
   await expect(page.getByRole('button', { name: 'Tiếp tục yêu cầu an toàn', exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole('status').filter({ hasText: /^Chưa xác định kết quả$/ })).toBeVisible();
+  await expect(unknown).toBeVisible();
   expect(recoveryRequests).toHaveLength(1);
   expect(unexpected).toEqual([]);
 });
@@ -1398,57 +1420,64 @@ test('two mocked clarification turns render paired history and submit each answe
   const questions = ['Which outcome matters most to you?', 'How much time can you study each week?', 'What should the first milestone be?'];
   const answers: Array<{ question: string; answer: string }> = [];
   const submitted: Array<{ expectedTaskRevision: number; text: string }> = [];
+  const snapshot = (status: 'WAITING_INPUT' | 'QUEUED') => ({
+    taskId, revision: answers.length + 1, kind: 'GOAL_TO_SKILLS', status, executionMode: 'OPERATOR',
+    reviewedGoal: 'Synthetic browser-only clarification fixture.',
+    messages: [
+      { id: 'goal', role: 'user', text: 'Synthetic browser-only clarification fixture.', createdAt: '2026-10-20T00:00:00.000Z' },
+      ...answers.flatMap((turn, index) => [
+        { id: `question-${index}`, role: 'assistant', text: turn.question, createdAt: '2026-10-20T00:00:01.000Z' },
+        { id: `answer-${index}`, role: 'user', text: turn.answer, createdAt: '2026-10-20T00:00:02.000Z' },
+      ]),
+      ...(status === 'WAITING_INPUT' ? [{ id: `question-${answers.length}`, role: 'assistant', text: questions[answers.length],
+        createdAt: '2026-10-20T00:00:03.000Z' }] : []),
+    ],
+    ...(status === 'WAITING_INPUT' ? { question: questions[answers.length] } : {}),
+    budget: { reservedUsdMicros: '0', actualUsdMicros: '0' }, counters: { decisions: answers.length + 1, tools: 0 }, toolTrace: [],
+  });
   try {
     await login(page);
+    await page.route('**/api/agent-workspace/drafts/**', async route => {
+      await route.fulfill({ json: { success: true, code: 200, data: null } });
+    });
     await page.route('**/api/learning-operator/tasks/**', async route => {
       const request = route.request();
       const pathname = new URL(request.url()).pathname;
       if (pathname === `/api/learning-operator/tasks/${taskId}` && request.method() === 'GET') {
-        const messages = [
-          { id: 'goal', role: 'user', text: 'Synthetic browser-only clarification fixture.', createdAt: '2026-10-20T00:00:00.000Z' },
-          ...answers.flatMap((turn, index) => [
-            { id: `question-${index}`, role: 'assistant', text: turn.question, createdAt: '2026-10-20T00:00:01.000Z' },
-            { id: `answer-${index}`, role: 'user', text: turn.answer, createdAt: '2026-10-20T00:00:02.000Z' },
-          ]),
-          { id: `question-${answers.length}`, role: 'assistant', text: questions[answers.length], createdAt: '2026-10-20T00:00:03.000Z' },
-        ];
         await route.fulfill({ status: 200, json: {
           success: true, code: 200, message: 'Synthetic UI contract fixture.', trace_id: 'e2e-clarification-ui',
-          data: { taskId, revision: answers.length + 1, kind: 'GOAL_TO_SKILLS', status: 'WAITING_INPUT',
-            executionMode: 'OPERATOR', reviewedGoal: 'Synthetic browser-only clarification fixture.', messages,
-            question: questions[answers.length],
-            budget: { reservedUsdMicros: '0', actualUsdMicros: '0' },
-            counters: { decisions: answers.length + 1, tools: 0 }, toolTrace: [] },
+          data: snapshot('WAITING_INPUT'),
         } });
         return;
       }
-      if (pathname === `/api/learning-operator/tasks/${taskId}/messages` && request.method() === 'POST') {
+      if (pathname === `/api/learning-operator/tasks/${taskId}/input` && request.method() === 'POST') {
         const input = request.postDataJSON();
         const question = questions[answers.length]!;
         expect(input.expectedTaskRevision).toBe(answers.length + 1);
-        expect(input.text).toBeTruthy();
-        const turn = { question, answer: input.text as string };
+        expect(input.answer).toBeTruthy();
+        const turn = { question, answer: input.answer as string };
         answers.push(turn);
-        submitted.push({ expectedTaskRevision: input.expectedTaskRevision, text: input.text });
+        submitted.push({ expectedTaskRevision: input.expectedTaskRevision, text: input.answer });
         await route.fulfill({ status: 202, json: {
           success: true, code: 202, message: 'Synthetic UI contract fixture.', trace_id: 'e2e-clarification-input',
-          data: { taskId, acceptedMessageId: input.requestId, revision: answers.length + 1, status: 'QUEUED' },
+          data: snapshot('QUEUED'),
         } });
         return;
       }
       await route.continue();
     });
     await page.goto(`/my-roadmaps/operator?task=${encodeURIComponent(taskId)}`);
-    await expect(page.locator('#operator-message')).toBeVisible();
-    const history = page.getByRole('log', { name: 'Tin nhắn' });
-    await expect(history.getByRole('listitem').nth(1)).toContainText(questions[0]!);
-    await page.locator('#operator-message').fill('Build a portfolio project.');
-    await page.getByRole('form', { name: 'Gửi tin nhắn cho Trợ lý AI' }).locator('button[type="submit"]').click();
-    await expect(history.getByRole('listitem').nth(2)).toContainText('Build a portfolio project.');
-    await expect(history.getByRole('listitem').nth(3)).toContainText(questions[1]!);
-    await page.locator('#operator-message').fill('Four hours each week.');
-    await page.getByRole('form', { name: 'Gửi tin nhắn cho Trợ lý AI' }).locator('button[type="submit"]').click();
-    await expect(history.getByRole('listitem').nth(4)).toContainText('Four hours each week.');
+    const composer = page.getByPlaceholder('Trả lời hoặc yêu cầu điều chỉnh đề xuất My Roadmap...');
+    const send = page.getByRole('button', { name: 'Gửi', exact: true });
+    await expect(composer).toBeEditable();
+    await expect(page.getByText(questions[0]!, { exact: true }).first()).toBeVisible();
+    await composer.fill('Build a portfolio project.');
+    await send.click();
+    await expect(page.getByText('Build a portfolio project.', { exact: true })).toBeVisible();
+    await expect(page.getByText(questions[1]!, { exact: true }).first()).toBeVisible();
+    await composer.fill('Four hours each week.');
+    await send.click();
+    await expect(page.getByText('Four hours each week.', { exact: true })).toBeVisible();
     expect(submitted).toEqual([
       { expectedTaskRevision: 1, text: 'Build a portfolio project.' },
       { expectedTaskRevision: 2, text: 'Four hours each week.' },

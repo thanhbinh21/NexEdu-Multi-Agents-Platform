@@ -13,7 +13,7 @@ describe('CompanionController (AI Service)', () => {
     features: { history: true, actions: true, context: true, practice: false, images: false, memory: false },
     bounds: {
       textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000, historyMessages: 16,
-      inputTokens: 12000, passages: 6, supportingCards: 3, relatedCards: 3, turnTimeoutMs: 90000,
+      inputTokens: 12000, passages: 6, contextRefs: 5, supportingCards: 3, relatedCards: 3, turnTimeoutMs: 90000,
       retrievalTimeoutMs: 3000, turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 7, metadataRetentionDays: 30,
     },
   };
@@ -22,6 +22,7 @@ describe('CompanionController (AI Service)', () => {
     resolveContexts: vi.fn(async () => ({ contexts: [], rejected: [] })),
     listConversations: vi.fn(async () => ({ items: [], nextCursor: null })),
     createConversation: vi.fn(async () => ({ id: 'conv-1', revision: 1 })),
+    updateConversationConsent: vi.fn(async () => ({ conversationId: 'conv-1', revision: 1 })),
     getConversation: vi.fn(async () => ({ id: 'conv-1', turns: [] })),
     deleteConversation: vi.fn(async () => ({ id: 'conv-1', status: 'DELETED' })),
     createTurn: vi.fn(async () => ({ id: 'turn-1', status: 'QUEUED' })),
@@ -95,6 +96,7 @@ describe('CompanionController (AI Service)', () => {
         termsVersion: 'companion-free-general-20261024-v1',
         profileVersion: 'companion-general-live-dev-v1',
         accepted: true,
+        scope: 'CHAT_ONLY',
       },
     };
 
@@ -102,6 +104,20 @@ describe('CompanionController (AI Service)', () => {
     expect(res.success).toBe(true);
     expect(res.code).toBe(201);
     expect(res.data).toEqual({ id: 'conv-1', revision: 1 });
+  });
+
+  it('validates and forwards the versioned shared consent scope', async () => {
+    const req = { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } } as any;
+    const body = { expectedRevision: 1, consent: {
+      termsVersion: 'companion-free-general-20261024-v1', profileVersion: 'companion-general-live-dev-v1', accepted: true,
+      scope: 'CHAT_AND_ROADMAP_SUGGESTIONS',
+      operatorConsent: { termsVersion: 'operator-terms-v1', profileVersion: 'operator-profile-v1', accepted: true },
+    } };
+    await expect(controller.updateConversationConsent('conv-1', req, body)).resolves.toMatchObject({ success: true, code: 200 });
+    expect(dummyCompanion.updateConversationConsent).toHaveBeenCalledWith(
+      { userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' }, 'conv-1', body);
+    await expect(controller.updateConversationConsent('conv-1', req, { ...body, consent: { ...body.consent, scope: 'UNKNOWN' } }))
+      .rejects.toBeDefined();
   });
 
   it('authorizes attachment with expected payload', async () => {
