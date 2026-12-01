@@ -13,7 +13,7 @@ export default async function LearningOperatorPage({ searchParams }: { searchPar
   const context = companionContextRefSchema.safeParse(
     params.contextKind === 'LESSON'
       ? { kind: params.contextKind, courseId: params.courseId, lessonId: params.lessonId }
-      : { kind: params.contextKind, id: params.id },
+      : { kind: params.contextKind, id: params.id, ...(params.roadmapId ? { roadmapId: params.roadmapId } : {}) },
   );
   const returnTo = normalizeReturnIntent(typeof params.returnTo === 'string' ? params.returnTo : undefined) ?? undefined;
   const result = await getRoadmapCatalog();

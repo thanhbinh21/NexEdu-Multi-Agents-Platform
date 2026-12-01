@@ -8,6 +8,10 @@ Product direction/status dùng [Master Product Plan](docs/roadmap/MASTER-PRODUCT
 
 Các mục dưới giữ anchor tương thích cho tài liệu/skill hiện có; nội dung chuẩn chỉ duy trì trong `AGENT-POLICY.md`.
 
+## Báo cáo và sơ đồ
+
+Khi soạn báo cáo, làm việc với Google Docs hoặc tạo/chỉnh sơ đồ phục vụ báo cáo NexEdu, đọc [docs/report/AGENTS.md](docs/report/AGENTS.md) và [kho báo cáo](docs/report/README.md). Lưu nguồn và ảnh tại `docs/report/`, tra danh mục trước khi tạo mới; chọn skill theo loại sơ đồ, gồm toàn bộ bộ 11 diagram skills đã cài ở phạm vi người dùng.
+
 ## Global User-Facing Error & Information Disclosure Policy
 
 Bắt buộc áp dụng [policy disclosure](AGENT-POLICY.md#global-user-facing-error--information-disclosure-policy).

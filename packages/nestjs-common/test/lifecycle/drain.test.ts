@@ -125,11 +125,15 @@ describe('admitted handler tracking and request context', () => {
     response.emit('finish');
   });
 
-  it('gives POST /api/roadmap-intelligence/analyze a 45s dependency budget instead of clamping at 10s', async () => {
+  it.each([
+    '/api/roadmap-intelligence/analyze',
+    '/api/roadmap-intelligence/generate-roadmap',
+    '/learning/api/roadmap-intelligence/generate-roadmap',
+  ])('gives POST %s a 45s dependency budget instead of clamping at 10s', async (path) => {
     vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
     const tracker = new DrainTracker();
     const { request, response, execution } = requestContext();
-    request.path = '/api/roadmap-intelligence/analyze';
+    request.path = path;
     request.method = 'POST';
     createDrainMiddleware(tracker)(request as any, response as any, vi.fn());
     const current = await firstValueFrom(new lifecycle.DrainInterceptor(tracker).intercept(execution, {

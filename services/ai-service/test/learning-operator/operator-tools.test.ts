@@ -39,7 +39,8 @@ describe('OperatorTools owner request identity', () => {
       sourceRefs: ['ROADMAP:roadmap.sql'] });
     const fingerprint = ctx.observedSkillSnapshots['roadmap.sql'];
     const unchanged = await tools.revalidateSelectedSkills(ctx, ['roadmap.sql'], { 'roadmap.sql': fingerprint });
-    expect(unchanged.status).toBe('data');
+    expect(unchanged).toMatchObject({ status: 'data', data: { results: [{ roadmapId: 'roadmap.sql',
+      facts: { items: expect.arrayContaining([expect.objectContaining({ kind: 'ITEM' })]) } }] } });
     expect(ctx.readSkills).toContain('roadmap.sql');
     expect(ctx.observedSkillItems['roadmap.sql']?.length).toBeGreaterThan(0);
     const stale = await tools.revalidateSelectedSkills(ctx, ['roadmap.sql'], { 'roadmap.sql': '0'.repeat(64) });
@@ -305,6 +306,17 @@ describe('OperatorTools owner request identity', () => {
     expect(observation).toMatchObject({ status: 'data', sourceRefs: ['ROADMAP:roadmap.sql'] });
     expect(owner.prepare).toHaveBeenCalledOnce();
     expect(owner.prepare).toHaveBeenCalledWith(request, { traceId: 'trace-1' });
+
+    const prunedRequest = { ...request, recipe: { ...request.recipe, excludedCanonicalItemIds: ['item.sql.optional'] } };
+    const itemPruning = { removedItems: [{ itemId: 'item.sql.optional', title: 'Optional SQL', reason: 'EXCLUDED_BY_REQUEST' }] };
+    const prunedPending = { request: prunedRequest, requestHash: serviceBodyHash(prunedRequest),
+      args: { ...pending.args, excludedCanonicalItemIds: ['item.sql.optional'] } };
+    const previousResponse = await owner.prepare.mock.results[0]!.value;
+    owner.prepare.mockResolvedValueOnce({ ...previousResponse, recipeHash: serviceBodyHash(prunedRequest.recipe),
+      preview: { ...previousResponse.preview, itemPruning } } as typeof previousResponse);
+    const pruned = await tools.reconcilePendingPrepare(ctx, prunedPending);
+    expect(pruned.data).toMatchObject({ itemPruning, itemCount: 1 });
+    expect(ctx.candidates[pruned.candidateId!].projection.itemPruning).toEqual(itemPruning);
 
     owner.prepare.mockResolvedValueOnce({ taskId, operationId: stableOwnerOperationId(taskId, 2), proposalRevision: 2, controlEpoch: 3,
       commandId: stableOwnerCommandId(taskId, 2), recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'c'.repeat(64), sourceFingerprint: 'a'.repeat(64),

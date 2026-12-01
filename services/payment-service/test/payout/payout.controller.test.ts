@@ -1,4 +1,7 @@
+import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AdminTransactionsController } from '../../src/reconciliation/admin-transactions.controller.js';
+import { hashEvidence } from '@lms/nestjs-common';
 import { PayoutController, selectEarningsForAmount } from '../../src/payout/payout.controller.js';
 
 const prismaMock = vi.hoisted(() => ({
@@ -7,6 +10,7 @@ const prismaMock = vi.hoisted(() => ({
     findFirst: vi.fn(),
     findUnique: vi.fn(),
     create: vi.fn(),
+    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     update: vi.fn(),
     findMany: vi.fn(),
     count: vi.fn(),
@@ -455,6 +459,100 @@ describe('payout controller', () => {
     expect(auditMock.writeAuditLog).not.toHaveBeenCalled();
   });
 
+  it('requires evidence and scoped reauth on the legacy NOT_SENT route', async () => {
+    prismaMock.payoutAttempt.updateMany.mockResolvedValue({ count: 0 });
+    const res = mockResponse('reviewer', 'ADMIN');
+    await controller.reconcilePayoutTransferNotSent({ headers: {}, body: { attemptId: 'attempt-1', reason: 'No debit confirmed' } } as any, res, 'payout-1');
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(prismaMock.payoutAttempt.updateMany).not.toHaveBeenCalled();
+    expect(authorityMock.consumeAdminReauthProof).not.toHaveBeenCalled();
+  });
+
+  const payoutId = '44444444-4444-4444-8444-444444444444';
+  const attemptId = '55555555-5555-4555-8555-555555555555';
+  const commandId = '66666666-6666-4666-8666-666666666666';
+  function setupUnknown() {
+    vi.stubEnv('INTERNAL_SERVICE_SECRET', 'local-unit-secret');
+    const destinationSnapshot = { bankName: 'Example Bank', bankAccount: '123456789012', accountHolder: 'Creator' };
+    const amount = decimal(100_000);
+    const attempt = { id: attemptId, payoutId, attemptNumber: 1, status: 'UNKNOWN', actorId: 'sender', amount,
+      destinationSnapshot, createdAt: new Date(Date.now() - 120_000), reconciliationCommandId: null };
+    const payout = { id: payoutId, status: 'APPROVED', amount, attemptCount: 1, attempts: [attempt], destinationSnapshot };
+    prismaMock.payout.findUnique.mockResolvedValue(payout);
+    prismaMock.payoutAttempt.findUnique.mockImplementation(async ({ where }) => where.id === attemptId ? attempt : null);
+    prismaMock.payoutAttempt.updateMany.mockResolvedValue({ count: 1 });
+    const destinationFingerprint = createHmac('sha256', 'local-unit-secret')
+      .update(hashEvidence({ purpose: 'PAYOUT_ATTEMPT_DESTINATION', attemptId, destination: destinationSnapshot })).digest('hex');
+    const command = { commandId, attemptId, outcome: 'NOT_SENT', reason: 'Bank confirmed cancellation', evidence: {
+      reference: 'BANK-CASE-41', instructionReference: 'BANK-INSTRUCTION-41', documentSha256: 'a'.repeat(64), observedAt: new Date().toISOString(),
+      amountVnd: 100_000, destinationFingerprint, reviewedBankEvidence: true, finalResult: 'NOT_EXECUTED_NO_PENDING',
+    } };
+    return { attempt, command };
+  }
+
+  it('binds the entire final bank decision to one scoped proof and writes the independent receipt', async () => {
+    const { command } = setupUnknown();
+    const res = mockResponse('reviewer', 'ADMIN');
+    await controller.reconcilePayoutTransferNotSent({ headers: {}, body: { ...command, reauthToken: 'current-proof' } } as any, res, payoutId);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(authorityMock.consumeAdminReauthProof).toHaveBeenCalledWith(expect.objectContaining({
+      actorId: 'reviewer', operation: 'PAYOUT_SETTLE', targetId: payoutId,
+      payloadHash: hashEvidence({ purpose: 'PAYOUT_TRANSFER_RECONCILIATION', payoutId, ...command }),
+    }));
+    expect(prismaMock.payoutAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      status: 'FAILED', reconciliationCommandId: commandId, reconciliationEvidence: expect.objectContaining({
+        actorId: 'reviewer', initiatorId: 'sender', proofId: 'proof-1', origin: 'ADMIN_BANK_EVIDENCE_ATTESTATION', outcome: 'NOT_SENT',
+      }),
+    }) }));
+    expect(prismaMock.payoutAllocation.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each(['self', 'unattributed', 'old', 'predates', 'future', 'amount', 'destination', 'pending', 'no proof', 'no capability'])('holds the original attempt for %s evidence', async (problem) => {
+    const { command, attempt } = setupUnknown();
+    let actor = 'reviewer';
+    if (problem === 'self') actor = 'sender';
+    if (problem === 'unattributed') attempt.actorId = '';
+    if (problem === 'old') command.evidence.observedAt = new Date(Date.now() - 16 * 60_000).toISOString();
+    if (problem === 'predates') command.evidence.observedAt = new Date(attempt.createdAt.getTime() - 1000).toISOString();
+    if (problem === 'future') command.evidence.observedAt = new Date(Date.now() + 6 * 60_000).toISOString();
+    if (problem === 'amount') command.evidence.amountVnd++;
+    if (problem === 'destination') command.evidence.destinationFingerprint = 'b'.repeat(64);
+    if (problem === 'pending') command.evidence.finalResult = 'PENDING';
+    if (problem === 'no proof') authorityMock.consumeAdminReauthProof.mockResolvedValueOnce({ valid: false, code: 403 });
+    if (problem === 'no capability') authorityMock.verifyAdminCapability.mockResolvedValueOnce({ allowed: false, code: 403 });
+    const res = mockResponse(actor, 'ADMIN');
+    await controller.reconcilePayoutTransferNotSent({ headers: {}, body: { ...command, reauthToken: 'proof' } } as any, res, payoutId);
+    expect(res.status.mock.calls[0][0]).toBeGreaterThanOrEqual(400);
+    expect(prismaMock.payoutAttempt.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.payout.update).not.toHaveBeenCalled();
+  });
+
+  it('reads an expired committed receipt without consuming a second proof', async () => {
+    const { command, attempt } = setupUnknown();
+    command.evidence.observedAt = new Date(Date.now() - 20 * 60_000).toISOString();
+    const payloadHash = hashEvidence({ purpose: 'PAYOUT_TRANSFER_RECONCILIATION', payoutId, ...command });
+    prismaMock.payoutAttempt.findUnique.mockResolvedValueOnce({
+      ...attempt, status: 'FAILED', reconciliationEvidence: { origin: 'ADMIN_BANK_EVIDENCE_ATTESTATION', outcome: 'NOT_SENT' },
+      reconciliationRequestHash: hashEvidence({ actorId: 'reviewer', payloadHash }),
+    });
+    const res = mockResponse('reviewer', 'ADMIN');
+    await controller.reconcilePayoutTransferNotSent({ headers: {}, body: command } as any, res, payoutId);
+    expect(res.json.mock.calls[0][0].data).toEqual({ status: 'FAILED', attemptId, duplicate: true });
+    expect(authorityMock.consumeAdminReauthProof).not.toHaveBeenCalled();
+    expect(prismaMock.payout.update).not.toHaveBeenCalled();
+  });
+
+  it('shows operator-entered bank references as manually recorded in the payout ledger', async () => {
+    const payout = {
+      findMany: vi.fn().mockResolvedValue([{ id: 'paid', amount: 100_000, status: 'PAID', settlementReference: 'BANK-REF' }]),
+      count: vi.fn().mockResolvedValue(1),
+      aggregate: vi.fn().mockResolvedValue({ _sum: { amount: 100_000 } }),
+    };
+    const res = mockResponse('admin-1', 'ADMIN');
+    await new AdminTransactionsController({ payout } as any).list({ query: { tab: 'payout' }, headers: {} } as any, res);
+    expect(res.json.mock.calls[0][0].data.items[0]).toMatchObject({ providerVerified: false, verificationStatus: 'MANUAL_RECORDED' });
+  });
+
   it('keeps payout settlement disabled until the local sandbox flags are enabled', async () => {
     delete process.env.PAYOUT_SETTLEMENT_ENABLED;
     delete process.env.PAYOUT_SANDBOX_APPROVED;
@@ -511,8 +609,8 @@ describe('payout controller', () => {
     expect(duplicateResponse.status).toHaveBeenCalledWith(200);
     expect(transaction.payoutAllocation.updateMany).toHaveBeenCalledOnce();
     expect(transaction.payoutAttempt.updateMany).toHaveBeenCalledExactlyOnceWith({
-      where: { id: 'attempt-settle-1', status: { in: ['IN_PROGRESS', 'UNKNOWN'] } },
-      data: { status: 'SETTLED', actorId: 'admin-1', settledAt: expect.any(Date) },
+      where: { id: 'attempt-settle-1', status: 'IN_PROGRESS' },
+      data: { status: 'SETTLED', settledAt: expect.any(Date) },
     });
     expect(transaction.payout.update).toHaveBeenCalledExactlyOnceWith({
       where: { id },
@@ -520,6 +618,22 @@ describe('payout controller', () => {
     });
     expect(transaction.outboxEvent.upsert).toHaveBeenCalledOnce();
     expect(transaction.outboxEvent.upsert.mock.calls[0]?.[0].create.payload).toMatchObject({ status: 'PAID' });
+  });
+
+  it('keeps the original approver independent after SENT verification', async () => {
+    vi.stubEnv('PAYOUT_MANUAL_APPROVAL_ENABLED', 'true');
+    const { transaction, getPayout } = setupSettlementMocks();
+    Object.assign(getPayout(), { settlementReference: 'BANK-41', destinationSnapshot: {
+      bankName: 'Test', accountHolder: 'Creator', bankAccount: '123456789', approvedBy: 'later-reviewer',
+    } });
+    transaction.payoutAttempt.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: 'attempt-original', status: 'VERIFIED_SENT', providerReference: 'BANK-41',
+      destinationSnapshot: { approvedBy: 'original-approver' }, reconciliationEvidence: { origin: 'ADMIN_BANK_EVIDENCE_ATTESTATION', outcome: 'SENT' },
+    } as any);
+    const res = mockResponse('original-approver', 'ADMIN');
+    await controller.settlePayout({ headers: { 'idempotency-key': 'manual-original' }, body: { manualTransferConfirmed: true, bankReference: 'BANK-41' } } as any, res, payoutId);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(transaction.payoutAllocation.updateMany).not.toHaveBeenCalled();
   });
 
   it('rolls back allocation settlement if the transfer attempt changed concurrently', async () => {

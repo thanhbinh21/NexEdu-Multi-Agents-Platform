@@ -6,7 +6,7 @@ import { newPersonalCommandId, personalApi } from '../personal-client';
 
 export type WorkspaceMode = 'COMPANION' | 'OPERATOR';
 export type WorkspaceDraftContent =
-  | { mode: 'COMPANION'; text: string; contextRefs?: CompanionContextRef[]; conversationId?: string; pendingSubmit?: { requestId: string; turnId?: string; taskId?: string } }
+  | { mode: 'COMPANION'; text: string; contextRefs?: CompanionContextRef[]; conversationId?: string; pendingSubmit?: { requestId: string; turnId?: string; taskId?: string; kind?: 'TURN' | 'ROADMAP_ACTION' } }
   | { mode: 'OPERATOR'; text: string; selectedSkillRoadmapIds?: string[]; taskId?: string; proposalEdit?: { taskId: string; taskRevision: number; operationId: string; proposalRevision: number; title: string; skillRoadmapIds: string[] }; pendingSubmit?: { requestId: string; turnId?: string; taskId?: string } };
 export type WorkspaceDraftView = { id: string; mode: WorkspaceMode; revision: number; content: WorkspaceDraftContent | null; expiresAt: string };
 type SaveDraftInput = { expectedDraftId: string | null; expectedRevision: number; requestId: string; content: WorkspaceDraftContent };
@@ -84,8 +84,9 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
     return () => { request.abort(); generation.current += 1; };
   }, [actorId, read]);
 
-  const save = useCallback((content: T, retry = false) => enqueueMutation(async () => {
+  const save = useCallback((content: T, retry = false, expectedPendingRequestId?: string) => enqueueMutation(async () => {
     if (!actorId) return false;
+    if (expectedPendingRequestId && latestView.current?.content?.pendingSubmit?.requestId !== expectedPendingRequestId) return false;
     suppressBeforeUnloadRef.current = false;
     const run = generation.current;
     const body: SaveDraftInput = retry && retryCommand.current
@@ -133,7 +134,8 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
 
   const retrySave = useCallback((content: T) => save(content, true), [save]);
 
-  const clear = useCallback((expectedEditVersion: number | null = editVersion, acceptedRequestId?: string) => {
+  const clear = useCallback((expectedEditVersion: number | null = editVersion, acceptedRequestId?: string,
+    expectedView?: Pick<WorkspaceDraftView, 'id' | 'revision'>) => {
     const manualDiscard = expectedEditVersion === null;
     if (manualDiscard) {
       suppressBeforeUnloadRef.current = true;
@@ -144,7 +146,8 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
       if (!actorId) return false;
       const run = generation.current;
       if (!manualDiscard && (latestEditVersion.current !== expectedEditVersion
-        || acceptedRequestId && latestView.current?.content?.pendingSubmit?.requestId !== acceptedRequestId)) {
+        || acceptedRequestId && latestView.current?.content?.pendingSubmit?.requestId !== acceptedRequestId
+        || expectedView && (latestView.current?.id !== expectedView.id || latestView.current.revision !== expectedView.revision))) {
         return false;
       }
       if (manualDiscard && (!latestView.current || latestView.current.content === null)) {

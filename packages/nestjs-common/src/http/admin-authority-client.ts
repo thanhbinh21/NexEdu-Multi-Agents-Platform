@@ -92,7 +92,8 @@ export async function consumeAdminReauthProof(params: {
     return { valid: false, code: 403, message: 'Thao tác nhạy cảm yêu cầu xác thực lại mật khẩu quản trị.' };
   }
   try {
-    const response = await fetch(`${AUTH_SERVICE_URL()}/internal/admin/reauth/consume`, {
+    const path = operation === 'ai.features.update' ? '/internal/admin/ai-reauth/consume' : '/internal/admin/reauth/consume';
+    const response = await fetch(`${AUTH_SERVICE_URL()}${path}`, {
       method: 'POST',
       headers: { ...internalHeaders(caller, traceId), 'Content-Type': 'application/json' },
       body: JSON.stringify({ actorId, operation, targetId, payloadHash, reauthToken: reauthToken.trim() }),

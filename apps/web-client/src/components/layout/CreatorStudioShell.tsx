@@ -8,8 +8,8 @@ import { FocusTrap } from 'focus-trap-react';
 import {
   BarChart3,
   BookOpen,
+  ClipboardCheck,
   ChevronRight,
-  Compass,
   Headphones,
   LayoutDashboard,
   LogOut,
@@ -17,6 +17,7 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
+  ShoppingBag,
   Settings,
   UserCircle,
   X,
@@ -26,6 +27,7 @@ import { Button } from '@/components/ui/button';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { NotificationBell } from '@/components/shared/notification-bell';
 import { isCreatorStudioNavItemActive, resolveCreatorBreadcrumb } from '@/lib/creator/studio-navigation';
+import { scheduleTask } from '@/lib/schedule-task';
 import { withReturnIntent } from '@/lib/return-intent';
 
 interface CreatorStudioUser {
@@ -55,18 +57,25 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Nội dung Creator',
     links: [
-      { label: 'Content', description: 'Tạo bài học video hoặc bài đọc/PDF', href: '/creator/studio/contents', icon: BookOpen },
-      { label: 'Lộ trình Creator', description: 'Sắp xếp Content thành roadmap học tập', href: '/creator/studio/learning-paths', icon: Compass },
+      { label: 'Khóa học', description: 'Soạn và xuất bản khóa học', href: '/creator/studio/courses', icon: BookOpen },
+      { label: 'Nội dung của tôi', description: 'Soạn bài học dùng lại trong khóa học', href: '/creator/studio/contents', icon: BookOpen },
+    ],
+  },
+  {
+    title: 'Học viên & hỗ trợ',
+    links: [
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/creator/studio/qa', icon: MessageSquare },
-      { label: 'Học viên', description: 'Hoạt động học tập và câu hỏi theo Content', href: '/creator/studio/learning-analytics', icon: BarChart3 },
+      { label: 'Học viên', description: 'Theo dõi học viên theo khóa học', href: '/creator/studio/learners', icon: BarChart3 },
+      { label: 'Bài thực hành cần chấm', description: 'Xem và phản hồi bài nộp theo rubric', href: '/creator/studio/reviews', icon: ClipboardCheck },
       { label: 'Hỗ trợ', description: 'Trao đổi riêng với Admin', href: '/creator/studio/support', icon: Headphones },
     ],
   },
   {
-    title: 'Doanh thu & thanh toán',
+    title: 'Thu nhập',
     links: [
       { label: 'Phân tích', description: 'Doanh thu và đơn hàng', href: '/creator/studio/analytics', icon: BarChart3 },
-      { label: 'Kênh thanh toán', description: 'Số dư, ngân hàng, rút tiền', href: '/creator/studio/settings', icon: Settings },
+      { label: 'Đơn hàng', description: 'Trạng thái bán hàng theo khóa học', href: '/creator/studio/orders', icon: ShoppingBag },
+      { label: 'Nhận tiền', description: 'Số dư, ngân hàng, rút tiền', href: '/creator/studio/settings', icon: Settings },
     ],
   },
   {
@@ -194,7 +203,7 @@ export function CreatorStudioShell({ user, children }: { user: CreatorStudioUser
   }, [isDesktop, mobileOpen]);
 
   useEffect(() => {
-    setMobileOpen(false);
+    return scheduleTask(() => setMobileOpen(false));
   }, [pathname]);
 
   function handleLogout() {

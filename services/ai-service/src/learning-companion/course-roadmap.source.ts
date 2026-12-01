@@ -5,7 +5,7 @@ import type { AgentPublicRoadmapReadArgsV1, AgentRoadmapDetailArgsV1, AgentReadP
 import { CoursePublicClient } from '../integrations/course/course-public.client.js';
 
 const course = new CoursePublicClient();
-const CATALOG_CACHE_TTL_MS = 1_500;
+const CATALOG_CACHE_TTL_MS = 60_000;
 let cachedCatalog: { snapshot: RoadmapCatalogSnapshot; expiresAt: number } | undefined;
 let inflightCatalog: Promise<RoadmapCatalogSnapshot> | undefined;
 

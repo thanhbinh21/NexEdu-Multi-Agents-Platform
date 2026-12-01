@@ -325,7 +325,7 @@ export default function AdminSystemConfigPage() {
                 <div className="flex items-start gap-2.5">
                   <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
                   <p className="leading-relaxed text-muted-foreground">
-                    <strong className="text-foreground">AI Capabilities (Always-Enabled):</strong> Các provider/model AI đã được BO phê duyệt luôn ở trạng thái ENABLED và không tắt qua Feature Flag.
+                    <strong className="text-foreground">Quản lý AI:</strong> Theo dõi mức sử dụng và bật/tắt các nhóm tính năng tại trang AI. Cấu hình có hiệu lực cho các yêu cầu mới.
                   </p>
                 </div>
                 <Link href="/admin/ai" className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">

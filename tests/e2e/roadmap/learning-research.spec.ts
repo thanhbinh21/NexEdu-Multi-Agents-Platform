@@ -5,6 +5,33 @@ import { resolve } from 'node:path';
 const origin = process.env.E2E_BASE_URL || 'http://localhost:3000';
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
+test('Research composer retains failed admissions and uses one idempotency key for safe retry', async ({ page }) => {
+  await login(page);
+  await page.goto('/research');
+  await page.getByLabel('Bạn muốn nghiên cứu điều gì?').fill('Kiểm tra giữ yêu cầu khi mất kết nối');
+  await page.getByRole('checkbox').check();
+  const ids: string[] = [];
+  await page.route('**/api/learning-research/tasks', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    ids.push(route.request().postDataJSON().requestId);
+    await route.abort('failed');
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.getByRole('button', { name: 'Bắt đầu nghiên cứu', exact: true }).click();
+    await expect.poll(() => ids.length).toBe(attempt + 1);
+    await expect(page.getByRole('alert').filter({ hasText: 'Không thể gửi yêu cầu nghiên cứu công nghệ.' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Bắt đầu nghiên cứu', exact: true })).toBeVisible();
+  }
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(ids[1]);
+  await expect(page.getByLabel('Bạn muốn nghiên cứu điều gì?')).toHaveValue('Kiểm tra giữ yêu cầu khi mất kết nối');
+  await page.getByRole('button', { name: 'Thêm nguồn', exact: true }).click();
+  await page.getByLabel('URL tham khảo', { exact: true }).fill('http://invalid.example');
+  await page.getByRole('button', { name: 'Thêm', exact: true }).click();
+  await expect(page.getByLabel('URL tham khảo', { exact: true })).toBeFocused();
+  await expect(page.getByLabel('URL tham khảo', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+});
+
 const demoGoal = 'Tôi muốn xây dựng ứng dụng web quản lý và đặt lịch khám nha khoa. Hãy nghiên cứu và so sánh kiến trúc, frontend, backend, cơ sở dữ liệu, xác thực, hosting và triển khai. Đề xuất stack, MVP, các đánh đổi, rủi ro, nguồn và kỹ năng cần học. Chỉ dùng dữ liệu giả định, ưu tiên phương án free-tier dễ triển khai.';
 const demoFollowUp = 'Dựa trên kết quả nghiên cứu vừa rồi, nếu chỉ còn một người và hai tuần, hãy thu hẹp MVP nha khoa. Nêu việc cần giữ, việc hoãn và đánh đổi dựa trên Blueprint.';
 const demoConstraints = { teamSize: '2 sinh viên', skillLevel: 'MIXED', timeline: '6 tuần', budget: 'Free tier, 0 VND' };

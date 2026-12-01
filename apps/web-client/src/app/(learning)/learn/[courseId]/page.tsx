@@ -118,7 +118,7 @@ export default function LearnCoursePage() {
           <Button variant="outline" onClick={() => setRetryRevision((revision) => revision + 1)}>Thử lại</Button>
           {origin ? <Button asChild variant="ghost"><Link href={origin}>Quay lại nhu cầu học</Link></Button> : null}
           <Button asChild variant="ghost">
-            <Link href="/dashboard/creator-paths">Về lộ trình Creator của tôi</Link>
+            <Link href="/dashboard/courses">Về khóa học của tôi</Link>
           </Button>
         </div>
       </div>

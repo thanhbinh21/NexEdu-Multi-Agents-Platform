@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planCreatorSkillImport } from '../../src/modules/course/domain/creator-skill-composition.js';
+import { planCreatorContentImport, planCreatorSkillImport } from '../../src/modules/course/domain/creator-skill-composition.js';
 
 const source = {
   course: { id: 'skill-1', title: 'TypeScript cơ bản', instructorId: 'creator-1', creatorResourceKind: 'SKILL', status: 'PUBLISHED' },
@@ -60,5 +60,29 @@ describe('planCreatorSkillImport', () => {
       replaceExisting: false,
       createId: () => 'id',
     }), 'SKILL_ALREADY_INCLUDED');
+  });
+});
+
+describe('planCreatorContentImport', () => {
+  it('copies a saved private Content document into a revision-bound Course draft snapshot', () => {
+    const document = {
+      title: 'Private lesson', description: 'A valid description for the private lesson.', priceVnd: 9000,
+      lesson: { stableLessonKey: 'lesson:source-lesson', title: 'Private lesson', format: 'ARTICLE' as const, source: { kind: 'TEXT' as const, body: 'Private body.' } },
+      attachments: [], practice: [],
+    };
+    const plan = planCreatorContentImport({
+      source: { id: 'content-1', title: document.title, instructorId: 'creator-1', draftRevision: 8, sourceFingerprint: 'fingerprint-8', document },
+      target: { instructorId: 'creator-1', creatorResourceKind: 'COURSE', price: 0, draftPrice: null, importedSkills: [] },
+      replaceExisting: false,
+      createId: (() => { let id = 0; return () => `target-${++id}`; })(),
+    });
+
+    expect(plan.sections[0].lessons[0].content).toBe('Private body.');
+    expect(plan.sections[0].lessons[0].isFree).toBe(true);
+    expect(plan.compositionEntry).toMatchObject({
+      sourceKind: 'CONTENT', sourceSkillId: 'content-1', sourceDraftRevision: 8,
+      sourceFingerprint: 'fingerprint-8', sourceContentDocument: document,
+      targetLessonKeys: ['lesson:target-2'],
+    });
   });
 });

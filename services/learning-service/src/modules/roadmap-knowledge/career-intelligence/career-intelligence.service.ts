@@ -28,6 +28,9 @@ import type {
 } from '@lms/types';
 import { getPublicRoadmapCatalog } from '../clients/course-roadmap-client.js';
 import { importPublicJdUrl } from './public-jd-import.js';
+import { prepareCareerDraft } from '../roadmap/personal-roadmap-skills.js';
+import { applyCareerGeneration, buildCareerGenerationPrompt, CAREER_GENERATION_OUTPUT_SCHEMA, careerGenerationInputSchema } from './career-roadmap-generation.js';
+import type { CareerRoadmapGenerationResult } from '@lms/types';
 
 const OWNER_DEADLINE_MS = 40_000;
 const MAX_PROMPT_BYTES = 20_000;
@@ -59,10 +62,12 @@ export class CareerIntelligenceError extends Error {
 }
 
 interface ProviderConfig {
-  provider?: 'gemini' | 'groq';
+  provider?: 'gemini' | 'groq' | 'deepseek';
   enabled: boolean;
+  featureEnabled?: boolean;
   model: string;
   backupModel?: string;
+  backupConsentProfile?: CareerCapabilities['provider']['backupConsentProfile'];
   routeVersion: string;
   termsVersion: string;
   profileVersion: string;
@@ -113,6 +118,10 @@ function sourceInput(value: unknown): CareerSourceText[] {
 function consentMatches(value: CareerAnalysisInput['consent'], config: ProviderConfig): value is CareerProviderConsent {
   return isRecord(value) && value.accepted === true && value.provider === config.provider
     && value.model === config.model && value.termsVersion === config.termsVersion
+    && value.profileVersion === config.profileVersion
+    && (value.backupConsent === undefined || isRecord(value.backupConsent) && value.backupConsent.accepted === true
+      && value.backupConsent.profileVersion === config.backupConsentProfile?.profileVersion
+      && value.backupConsent.termsVersion === config.backupConsentProfile?.termsVersion)
     && value.reviewedRedacted === true && value.dataRightsConfirmed === true;
 }
 
@@ -394,11 +403,12 @@ export class CareerIntelligenceService {
 
   constructor(private readonly ai: AiProviderClient) {}
 
-  private async providerConfig(traceId?: string): Promise<ProviderConfig> {
+  private async providerConfig(traceId?: string, operation?: AiCapabilityRequest['operation']): Promise<ProviderConfig> {
     let profile: AiCapabilityProfile | undefined;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        profile = await this.ai.getCapabilityProfile('career-intelligence', traceId);
+        profile = operation ? await this.ai.getCapabilityProfile('career-intelligence', traceId, operation)
+          : await this.ai.getCapabilityProfile('career-intelligence', traceId);
         break;
       } catch {
         if (attempt === 0) {
@@ -408,13 +418,15 @@ export class CareerIntelligenceService {
       }
     }
     const model = profile?.model ?? '';
-    const provider = profile?.provider === 'gemini' || profile?.provider === 'groq' ? profile.provider : undefined;
+    const provider = profile?.provider === 'gemini' || profile?.provider === 'groq' || profile?.provider === 'deepseek' ? profile.provider : undefined;
     return {
       provider,
-      enabled: process.env.CAREER_AI_ENABLED === 'true' && profile?.configured === true && profile.enabled
+      featureEnabled: profile?.featureEnabled,
+      enabled: profile?.configured === true && profile.enabled
         && Boolean(provider && model && profile.termsVersion),
       model,
       ...(profile?.backupModel ? { backupModel: profile.backupModel } : {}),
+      ...(profile?.backupConsentProfile ? { backupConsentProfile: profile.backupConsentProfile } : {}),
       routeVersion: profile?.routeVersion ?? '',
       termsVersion: profile?.termsVersion ?? '',
       profileVersion: profile?.profileVersion ?? '',
@@ -423,9 +435,9 @@ export class CareerIntelligenceService {
     };
   }
 
-  async capabilities(traceId?: string): Promise<CareerCapabilities> {
-    const config = await this.providerConfig(traceId);
-    return { provider: {
+  async capabilities(traceId?: string, operation?: AiCapabilityRequest['operation']): Promise<CareerCapabilities> {
+    const config = await this.providerConfig(traceId, operation);
+    return { featureEnabled: config.featureEnabled, provider: {
       id: config.provider ?? 'gemini',
       name: 'NexEdu AI',
       model: config.model,
@@ -434,6 +446,8 @@ export class CareerIntelligenceService {
       aiAnalysisEnabled: config.enabled,
       consentTermsAvailable: Boolean(config.provider && config.termsVersion && config.disclosure),
       consentTermsVersion: config.termsVersion,
+      profileVersion: config.profileVersion,
+      ...(config.backupConsentProfile ? { backupConsentProfile: config.backupConsentProfile } : {}),
       consentDisclosure: config.disclosure,
     } };
   }
@@ -456,6 +470,8 @@ export class CareerIntelligenceService {
       || !Number.isSafeInteger(input.sourceRevision) || Number(input.sourceRevision) < 0)) {
       throw new CareerIntelligenceError('INVALID_CAREER_SOURCES', 400);
     }
+    const config = await this.providerConfig(traceId);
+    this.assertFeatureEnabled(config);
     let catalogAvailable = true;
     let learningOrder: string[] = [];
     let inferredRole: CareerRoleHint | undefined;
@@ -496,7 +512,6 @@ export class CareerIntelligenceService {
       return fallback('AI_SOURCE_LOCAL_ONLY');
     }
 
-    const config = await this.providerConfig(traceId);
     if (!config.enabled) return fallback('AI_NOT_CONFIGURED');
     if (!consentMatches(input.consent, config)) return fallback('AI_CONSENT_REQUIRED');
     const requestId = input.requestId ?? input.commandId;
@@ -527,11 +542,12 @@ export class CareerIntelligenceService {
         requestId: centralRequestId,
         purpose: 'career-intelligence',
         resource: { kind: 'CAREER_PROFILE', id: actorId },
-        provenance: { source: 'LEARNING_FACADE', requestId: centralRequestId },
+        provenance: { source: 'LEARNING_FACADE', actorId, requestId: centralRequestId },
         inputHash: serviceBodyHash(capabilityInput),
         inputSchema: 'gemini.text.v1',
         dataPolicy: 'GENERAL',
         consent: { termsVersion: config.termsVersion, profileVersion: config.profileVersion, accepted: true },
+        ...(input.consent.backupConsent ? { backupConsent: input.consent.backupConsent } : {}),
         input: capabilityInput,
         options: { maxOutputTokens: Math.min(MAX_OUTPUT_TOKENS, config.maxOutputTokens) },
         deadlineAt: deadlineAt.toISOString(),
@@ -610,14 +626,62 @@ export class CareerIntelligenceService {
     }
   }
 
-  async match(actorId: string, input: CareerMatchInput): Promise<CareerMatchResult> {
+  async match(actorId: string, input: CareerMatchInput, traceId?: string): Promise<CareerMatchResult> {
     this.rateLimit(actorId, 'match', 30, 60_000);
+    this.assertFeatureEnabled(await this.providerConfig(traceId));
     const { dataset } = await getPublicRoadmapCatalog();
     try { return await matchCareerRoadmaps(dataset, input); }
     catch (error) {
       if (error instanceof TypeError || error instanceof RangeError) throw new CareerIntelligenceError('INVALID_CAREER_MATCH', 400);
       throw error;
     }
+  }
+
+  async generateRoadmap(actorId: string, raw: unknown, traceId?: string): Promise<CareerRoadmapGenerationResult> {
+    const parsed = careerGenerationInputSchema.safeParse(raw);
+    if (!parsed.success) throw new CareerIntelligenceError('INVALID_CAREER_GENERATION', 400);
+    const input = parsed.data;
+    this.rateLimit(actorId, 'ai-roadmap-generation', 5, 60_000);
+    const catalog = await getPublicRoadmapCatalog();
+    const baseline = await prepareCareerDraft(catalog, actorId, input.title, input.skills, input.careerDraft);
+    if (baseline.sourceFingerprint !== input.sourceFingerprint || baseline.draftFingerprint !== input.draftFingerprint) {
+      throw new CareerIntelligenceError('CAREER_REVIEW_STALE', 409);
+    }
+    const config = await this.providerConfig(traceId, 'ROADMAP_GENERATION');
+    this.assertFeatureEnabled(config);
+    if (!config.enabled) throw new CareerIntelligenceError('CAREER_GENERATION_UNAVAILABLE', 503);
+    if (!consentMatches(input.consent, config) || input.consent.profileVersion !== config.profileVersion) {
+      throw new CareerIntelligenceError('CAREER_GENERATION_CONSENT_STALE', 409);
+    }
+    const items = new Map(catalog.dataset.items.map(item => [item.id, item.title]));
+    const facts = baseline.skillComposition.outcomes.filter(outcome => outcome.itemIds.length > 0)
+      .map(outcome => ({ id: outcome.skillId, priority: outcome.priority, items: outcome.itemIds.slice(0, 3).map(id => (items.get(id) ?? '').slice(0, 120)) }));
+    if (!facts.length) throw new CareerIntelligenceError('CAREER_NO_CANONICAL_CONTENT', 422);
+    const prompt = buildCareerGenerationPrompt(facts, input.constraints);
+    if (Buffer.byteLength(prompt, 'utf8') > MAX_PROMPT_BYTES) throw new CareerIntelligenceError('CAREER_SOURCE_TOO_LARGE', 413);
+    const capabilityInput = { prompt, schema: CAREER_GENERATION_OUTPUT_SCHEMA };
+    const centralRequestId = stableRequestId(actorId, `generation:${input.requestId}`);
+    const view = await this.ai.generateCapability({ requestId: centralRequestId, purpose: 'career-intelligence', operation: 'ROADMAP_GENERATION',
+      resource: { kind: 'CAREER_PROFILE', id: actorId }, provenance: { source: 'LEARNING_FACADE', actorId, requestId: centralRequestId },
+      inputHash: serviceBodyHash(capabilityInput), inputSchema: 'gemini.text.v1', dataPolicy: 'GENERAL', input: capabilityInput,
+      consent: { accepted: true, profileVersion: config.profileVersion, termsVersion: config.termsVersion },
+      ...(input.consent.backupConsent ? { backupConsent: input.consent.backupConsent } : {}),
+      options: { maxOutputTokens: Math.min(MAX_OUTPUT_TOKENS, config.maxOutputTokens) }, deadlineAt: new Date(Date.now() + OWNER_DEADLINE_MS).toISOString() }, traceId);
+    if (view.status === 'UNKNOWN') throw new CareerIntelligenceError('CAREER_GENERATION_UNKNOWN', 409);
+    if (view.status !== 'SETTLED') throw new CareerIntelligenceError('CAREER_GENERATION_FAILED', 503);
+    const result = view.result;
+    if (!result || typeof result.text !== 'string' || typeof result.model !== 'string' || !isCareerModelAllowed(config, result.model)
+      || Buffer.byteLength(result.text, 'utf8') > MAX_RESPONSE_BYTES) throw new CareerIntelligenceError('CAREER_GENERATION_INVALID', 503);
+    try {
+      const proposal = applyCareerGeneration(input.skills, input.careerDraft, facts.map(fact => fact.id), JSON.parse(result.text));
+      await prepareCareerDraft(catalog, actorId, input.title, proposal.skills, proposal.careerDraft);
+      return { requestId: input.requestId, proposal: { title: input.title, ...proposal }, provider: { used: true, model: result.model } };
+    } catch { throw new CareerIntelligenceError('CAREER_GENERATION_INVALID', 503); }
+  }
+
+  private assertFeatureEnabled(config: ProviderConfig): void {
+    if (config.featureEnabled === false) throw new CareerIntelligenceError('AI_FEATURE_DISABLED', 503);
+    if (config.featureEnabled === undefined) throw new CareerIntelligenceError('CAREER_FEATURE_UNAVAILABLE', 503);
   }
 
   private rateLimit(actorId: string, lane: string, limit: number, windowMs: number): void {

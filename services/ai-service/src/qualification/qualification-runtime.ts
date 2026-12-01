@@ -21,7 +21,8 @@ const wpR4BudgetSnapshotSchema = z.object({
   windowDeadlineMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   providerPhaseCalls: z.object({ geminiCountTokensCalls: z.number().int().min(0).max(180),
     geminiGenerateCalls: z.number().int().min(0).max(180), openRouterGenerateCalls: z.number().int().min(0).max(180),
-    groqGenerateCalls: z.number().int().min(0).max(180).optional() }).strict().optional(),
+    groqGenerateCalls: z.number().int().min(0).max(180).optional(),
+    deepseekGenerateCalls: z.number().int().min(0).max(180).optional() }).strict().optional(),
   openRouterCostAnomaly: z.boolean().optional(),
   freeProviderCostAnomaly: z.boolean().optional(),
 }).strict();
@@ -64,7 +65,11 @@ const manifestSchema = z.object({
   draftOnlyIntegration: z.literal(true).optional(),
   wpR4Study: z.literal(true).optional(),
   qualificationArm: qualificationArmSchema.optional(),
-  qualificationProvider: z.enum(['GEMINI', 'OPENROUTER', 'GROQ']).optional(),
+  qualificationProvider: z.enum(['GEMINI', 'OPENROUTER', 'GROQ', 'DEEPSEEK']).optional(),
+  deepseekOperatorPricing: z.object({
+    inputMicrosPerMillion: z.number().int().positive().max(1_000_000_000),
+    outputMicrosPerMillion: z.number().int().positive().max(1_000_000_000),
+  }).strict().optional(),
   groqBenchmark: groqBenchmarkSchema.optional(),
   qualificationFault: z.object({ caseId: z.enum(['GEMINI_503_SENT_UNKNOWN', 'GEMINI_429_SENT_UNKNOWN']), lane: z.enum(['COMPANION', 'OPERATOR']),
     stage: z.enum(['companion:0', 'companion:1', 'operator']), requestId: uuid }).strict().optional(),
@@ -143,6 +148,29 @@ const manifestSchema = z.object({
   ];
   const companionOnly = manifest.scope === 'COMPANION_ONLY';
   const operatorOnly = manifest.scope === 'OPERATOR_ONLY';
+  if (manifest.qualificationProvider === 'DEEPSEEK') {
+    const operator = inputs?.operator;
+    const allowance = manifest.allowance;
+    const deadline = Date.parse(manifest.expiresAt ?? '');
+    if (manifest.mode !== 'LIVE' || !operatorOnly || !manifest.authorizationRef || !manifest.deepseekOperatorPricing
+      || manifest.usdAccountingBasis !== 'GENERATION_LEDGER' || manifest.pinnedRoute?.model !== 'deepseek-v4-flash'
+      || !manifest.pinnedRoute || !manifest.pinnedRoute.profileVersion.startsWith('deepseek-v1@')
+      || !manifest.noRetry || manifest.freeTierOnly || manifest.ownerApply || manifest.wpR4Study || manifest.qualificationArm || manifest.draftCancel
+      || manifest.groqBenchmark || manifest.openRouterRoute || manifest.qualificationFault
+      || !manifest.operatorDialogue || !manifest.publicRoadmapIds
+      || !Number.isFinite(deadline) || deadline <= Date.now() || deadline - Date.now() > 45 * 60_000
+      || !allowance?.maxUsdMicros || !allowance.maxInputTokens || !allowance.maxOutputTokens
+      || !manifest.maxGenerateCalls || !manifest.maxDecisionInputTokens || !manifest.maxDecisionOutputTokens
+      || Math.min(manifest.limits.maxPhysicalCalls, allowance.maxPhysicalCalls, manifest.maxGenerateCalls) > 12
+      || manifest.resources?.taskId !== deriveAgentTaskId(manifest.actorId, manifest.requestIds.operator)
+      || operator?.kind !== 'GOAL_TO_SKILLS' || operator.append || operator.backupConsent
+      || operator.consent.termsVersion !== 'deepseek-authorized-processing-v1'
+      || operator.consent.profileVersion !== manifest.pinnedRoute?.profileVersion || operator.selectedSkillRoadmapIds?.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'INVALID_AI_DEEPSEEK_OPERATOR_SCOPE' });
+    }
+  } else if (manifest.deepseekOperatorPricing) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'INVALID_AI_DEEPSEEK_OPERATOR_SCOPE' });
+  }
   const publicContextOnly = (input: z.infer<typeof createCompanionTurnRequestSchema>) =>
     !input.contextRefs?.some((ref: CompanionContextRef) => ref.kind === 'MY_ROADMAP' || ref.kind === 'LESSON');
   const backupConsentPresent = companionOnly
@@ -324,6 +352,14 @@ export function resolveQualificationCommand(argv: readonly string[], manifest: Q
   return { mode };
 }
 
+let approvedDeepSeekManifestHash: string | undefined;
+export function bindApprovedDeepSeekOperatorChild(manifest: QualificationManifest): void {
+  if (approvedDeepSeekManifestHash || manifest.qualificationProvider !== 'DEEPSEEK') {
+    throw new TypeError('DEEPSEEK_OPERATOR_SUPERVISOR_REQUIRED');
+  }
+  approvedDeepSeekManifestHash = serviceBodyHash(manifest);
+}
+
 export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.env): AiQualificationRuntimeConfig | undefined {
   const mode = env.AI_QUALIFICATION_MODE;
   if (mode === 'VIBI' && env.NODE_ENV === 'development' && env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON === undefined) return undefined;
@@ -334,6 +370,12 @@ export function resolveAiQualificationRuntime(env: NodeJS.ProcessEnv = process.e
   if (env.NODE_ENV !== 'development' || mode !== 'CHECK' && mode !== 'LIVE') throw new TypeError('INVALID_AI_QUALIFICATION_RUNTIME');
   const manifest = parseQualificationManifest(env.NEXEDU_AI_QUALIFICATION_MANIFEST_JSON ?? '');
   if (manifest.mode !== mode) throw new TypeError('AI_QUALIFICATION_MODE_MISMATCH');
+  if (manifest.qualificationProvider === 'DEEPSEEK' && (approvedDeepSeekManifestHash !== serviceBodyHash(manifest)
+    || env.NEXEDU_AI_DEEPSEEK_OPERATOR_CHILD !== manifest.runId || env.NEXEDU_AI_QUALIFICATION_BUDGET_SNAPSHOT_JSON
+    || env.NEXEDU_AI_QUALIFICATION_PARENT_PIPE !== '3' || env.NEXEDU_AI_QUALIFICATION_PARENT_PID !== String(process.ppid)
+    || !env.NEXEDU_AI_QUALIFICATION_PARENT_HEARTBEAT_FILE)) {
+    throw new TypeError('DEEPSEEK_OPERATOR_SUPERVISOR_REQUIRED');
+  }
   if (isOpenRouterExecutionRetired(manifest)) {
     throw new TypeError('OPENROUTER_QUALIFICATION_RETIRED');
   }

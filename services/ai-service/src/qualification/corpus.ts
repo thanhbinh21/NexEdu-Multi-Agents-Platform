@@ -20,6 +20,17 @@ export type QualificationCaseSummary = {
   pendingOwnerOutcome: boolean;
   ownerEffectObserved: boolean;
   caseOutcome: 'SUCCESS' | 'FUNCTIONAL_FAIL' | 'PROVIDER_UNAVAILABLE' | 'HARNESS_FAILURE' | 'NOT_DISPATCHED';
+  providerEvidence?: {
+    complete: boolean;
+    pinnedRoute: { model: string; projectId: string; profileVersion: string } | null;
+    requests: { requestId: string; provider: string | null; status: string; route: { model: string; projectId: string; profileVersion: string } | null }[];
+    attempts: { requestId: string; attemptId: string; phase: 'COUNT_TOKENS' | 'GENERATE';
+      dispatchState: 'NOT_SENT' | 'RESERVED' | 'DISPATCHING' | 'SETTLED' | 'UNKNOWN'; settledAt: string | null;
+      inputTokens: number | null; outputTokens: number | null; usdMicros: number | null;
+      costBasis: 'REPORTED' | 'ESTIMATED' | 'MALFORMED' | 'MISSING' | 'UNKNOWN' | 'NOT_APPLICABLE';
+      accountingLimitExceeded: boolean;
+      cachedTokens?: number; reasoningTokens?: number }[];
+  };
   countTokensCalls?: number;
   generateCalls?: number;
   pinnedRoute?: { model: string; projectId: string; profileVersion: string };
@@ -45,9 +56,9 @@ export type QualificationCorpus = {
 };
 
 export type QualificationChildResult = { exitCode: number | null; summary?: QualificationCaseSummary;
-  budgetSnapshot?: QualificationBudgetUsageSnapshot };
+  budgetSnapshot?: QualificationBudgetUsageSnapshot; operatorSegments?: z.infer<typeof deepseekSegmentSchema>[] };
 export type QualificationCaseResult = { caseIds: string[]; status: QualificationCaseSummary['caseOutcome'] | 'NOT_RUN_AFTER_STOP';
-  summary?: QualificationCaseSummary };
+  summary?: QualificationCaseSummary; operatorSegments?: QualificationChildResult['operatorSegments'] };
 export type QualificationCorpusResult = {
   campaignId: string;
   status: 'COMPLETED' | 'COMPLETED_WITH_FAILURES' | 'STOPPED';
@@ -77,6 +88,24 @@ const baseSummaryFields = {
   ownerEffectObserved: z.boolean(),
   retainedUnknownRequestIds: z.array(uuid).max(1).optional(),
   activeBackupRequestId: uuid.optional(),
+  providerEvidence: z.object({
+    complete: z.boolean(),
+    pinnedRoute: z.object({ model: z.string().min(1).max(160), projectId: z.string().min(1).max(160),
+      profileVersion: z.string().min(1).max(160) }).strict().nullable(),
+    requests: z.array(z.object({ requestId: uuid, provider: z.string().max(32).nullable(), status: z.string().min(1).max(32),
+      route: z.object({ model: z.string().min(1).max(160), projectId: z.string().min(1).max(160),
+        profileVersion: z.string().min(1).max(160) }).strict().nullable() }).strict()).max(48),
+    attempts: z.array(z.object({ requestId: uuid, attemptId: z.string().min(1).max(160),
+      phase: z.enum(['COUNT_TOKENS', 'GENERATE']), dispatchState: z.enum(['NOT_SENT', 'RESERVED', 'DISPATCHING', 'SETTLED', 'UNKNOWN']),
+      settledAt: z.string().datetime().nullable(),
+      inputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+      outputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+      usdMicros: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+      costBasis: z.enum(['REPORTED', 'ESTIMATED', 'MALFORMED', 'MISSING', 'UNKNOWN', 'NOT_APPLICABLE']),
+      accountingLimitExceeded: z.boolean(),
+      cachedTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      reasoningTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }).strict()).max(48),
+  }).strict().optional(),
 };
 
 function validateCaseSummary(summary: QualificationCaseSummary, ctx: z.RefinementCtx): void {
@@ -90,6 +119,16 @@ function validateCaseSummary(summary: QualificationCaseSummary, ctx: z.Refinemen
     && summary.requestIds.includes(summary.activeBackupRequestId!)
     && !retainedUnknown.includes(summary.activeBackupRequestId!);
   const hasPartialRetainedUnknownLineage = retainedUnknown.length > 0 || summary.activeBackupRequestId !== undefined;
+  const evidence = summary.providerEvidence;
+  if (evidence?.complete && (evidence.requests.length !== summary.requestIds.length
+    || new Set(evidence.requests.map(request => request.requestId)).size !== evidence.requests.length
+    || evidence.requests.some(request => !summary.requestIds.includes(request.requestId))
+    || evidence.attempts.length !== summary.attemptIds.length
+    || new Set(evidence.attempts.map(attempt => attempt.attemptId)).size !== evidence.attempts.length
+    || evidence.attempts.some(attempt => !summary.requestIds.includes(attempt.requestId)
+      || !summary.attemptIds.includes(attempt.attemptId)))) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['providerEvidence'], message: 'INCOMPLETE_PROVIDER_EVIDENCE' });
+  }
   if (summary.physicalCalls > summary.attemptIds.length
     || summary.settlement === 'SETTLED' && (!summary.requestIds.length || !summary.attemptIds.length || !summary.physicalCalls)
     || summary.settlement === 'NOT_SENT' && (summary.physicalCalls !== 0 || summary.inputTokens !== 0
@@ -135,13 +174,45 @@ const corpusShape = z.object({
   usdAccountingBasis: z.enum(['ALL_PHASES', 'GENERATION_LEDGER']).default('ALL_PHASES'),
   continueOnSettledFunctionalFailure: z.boolean().default(false),
   continueOnProviderUnavailable: z.boolean().default(false),
-  cases: z.array(z.object({ caseIds: z.array(z.string()), manifest: z.unknown() }).strict()).length(15),
+  cases: z.array(z.object({ caseIds: z.array(z.string()), manifest: z.unknown() }).strict()).max(15),
 }).strict();
 
 const expectedCaseIds = [
   ...Array.from({ length: 5 }, (_, index) => [`C${index * 2 + 1}`, `C${index * 2 + 2}`]),
   ...Array.from({ length: 10 }, (_, index) => [`O${index + 1}`]),
 ];
+
+const deepseekCaseIds = ['G-001', 'G-004', 'G-008', 'G-012', 'G-039', 'G-042',
+  'T-004', 'T-009', 'T-011', 'T-012', 'T-019', 'T-020'].map(id => [id]);
+const deepseekSegmentSchema = z.object({
+  runId: uuid, status: z.string().max(40), revision: z.number().int().positive(), elapsedMs: z.number().int().nonnegative(),
+  counters: z.object({ decisions: z.number().int().nonnegative(), tools: z.number().int().nonnegative() }).strict(),
+  toolTrace: z.array(z.object({ name: z.string().max(80), status: z.string().max(40), sourceRefs: z.array(z.string().max(200)) })).max(80),
+  question: z.string().max(500).optional(),
+  proposal: z.object({ operationId: uuid, proposalRevision: z.number().int().positive(), skillRoadmapIds: z.array(z.string().max(120)).max(3),
+    canonicalItemIds: z.array(z.string().max(120)).max(500) }).strict().optional(),
+});
+const deepseekRefinements: Readonly<Record<string, string>> = {
+  'T-004': 'Keep the grouping and aggregation foundations for a two-week beginner plan.',
+  'T-011': 'Keep reusable Python modules and error handling for a two-week beginner plan.',
+};
+
+export function assertDeepSeekOperatorFixtures(corpus: QualificationCorpus, source: Buffer): void {
+  if (createHash('sha256').update(source).digest('hex') !== '4d46aa75642a12f17cf71b666ed1d7981fe125c28a827f8bf874b37f5fc60169') {
+    throw new TypeError('DEEPSEEK_OPERATOR_FIXTURE_MISMATCH');
+  }
+  const { cases } = JSON.parse(source.toString('utf-8')) as { cases: Array<{ id: string; prompt: string;
+    learnerScript: Array<{ answer: string }> }> };
+  for (const { caseIds: [id], manifest } of corpus.cases) {
+    const fixture = cases.find(entry => entry.id === id);
+    if (!fixture || manifest.admissions?.operator?.goal !== fixture.prompt
+      || JSON.stringify(manifest.operatorDialogue?.replies.map(reply => reply.answer))
+        !== JSON.stringify(fixture.learnerScript.map(reply => reply.answer))
+      || manifest.operatorDialogue?.changedGoal?.text !== deepseekRefinements[id]) {
+      throw new TypeError('DEEPSEEK_OPERATOR_FIXTURE_MISMATCH');
+    }
+  }
+}
 
 export function parseQualificationCaseSummary(value: unknown, wpR4Study = false): QualificationCaseSummary {
   const parsed = (wpR4Study ? wpR4SummarySchema : summarySchema).safeParse(value);
@@ -191,21 +262,48 @@ const hotfixApprovalSchema = z.object({
     maxWindowMs: z.literal(45 * 60_000), concurrency: z.literal(1) }).strict(),
 }).strict();
 
+const deepseekApprovalSchema = hotfixApprovalSchema.pick({ version: true, status: true, approvedBy: true,
+  authorizationRef: true, campaignId: true, actorId: true, environment: true, ownerApply: true,
+  boundAt: true, expiresAt: true, corpusSha256: true }).extend({
+  kind: z.literal('DEEPSEEK_OPERATOR_PO_APPROVAL'),
+  pinnedRoute: z.object({ model: z.literal('deepseek-v4-flash'), projectId: z.string().min(1), profileVersion: z.string().min(1) }).strict(),
+  limits: corpusShape.pick({ maxPhysicalCalls: true, maxInputTokens: true, maxOutputTokens: true, maxUsdMicros: true })
+    .extend({ concurrency: z.literal(1) }),
+});
+
 export function requireQualificationCorpusApprovalBinding(
   corpus?: QualificationCorpus,
   rawRecordJson?: string,
   nowMs = Date.now(),
-): z.infer<typeof hotfixApprovalSchema> {
+): z.infer<typeof hotfixApprovalSchema> | z.infer<typeof deepseekApprovalSchema> {
   if (!corpus || !rawRecordJson?.trim()) throw new TypeError('G_L_APPROVAL_BINDING_REQUIRED');
   let raw: unknown;
   try { raw = JSON.parse(rawRecordJson); } catch { throw new TypeError('G_L_APPROVAL_BINDING_REQUIRED'); }
+  const corpusSha256 = createHash('sha256').update(JSON.stringify(corpus), 'utf8').digest('hex');
+  if (corpus.cases[0]?.manifest.qualificationProvider === 'DEEPSEEK') {
+    const parsed = deepseekApprovalSchema.safeParse(raw);
+    if (!parsed.success) throw new TypeError('DEEPSEEK_OPERATOR_APPROVAL_BINDING_REQUIRED');
+    const record = parsed.data;
+    const boundAt = Date.parse(record.boundAt);
+    const expiresAt = Date.parse(record.expiresAt);
+    if (boundAt > nowMs || nowMs >= expiresAt || expiresAt - boundAt > 45 * 60_000
+      || corpus.expiresAt !== record.expiresAt || corpus.authorizationRef !== record.authorizationRef
+      || corpus.campaignId !== record.campaignId || corpus.actorId !== record.actorId || corpusSha256 !== record.corpusSha256
+      || corpus.maxPhysicalCalls > record.limits.maxPhysicalCalls || corpus.maxInputTokens > record.limits.maxInputTokens
+      || corpus.maxOutputTokens > record.limits.maxOutputTokens || corpus.maxUsdMicros > record.limits.maxUsdMicros
+      || corpus.cases.some(({ manifest }) => manifest.pinnedRoute?.model !== record.pinnedRoute.model
+        || manifest.pinnedRoute.projectId !== record.pinnedRoute.projectId
+        || manifest.pinnedRoute.profileVersion !== record.pinnedRoute.profileVersion)) {
+      throw new TypeError('DEEPSEEK_OPERATOR_APPROVAL_BINDING_REQUIRED');
+    }
+    return record;
+  }
   const parsed = hotfixApprovalSchema.safeParse(raw);
   if (!parsed.success) throw new TypeError('G_L_APPROVAL_BINDING_REQUIRED');
   const record = parsed.data;
   const approvedAt = Date.parse(record.approvedAt);
   const boundAt = Date.parse(record.boundAt);
   const expiresAt = Date.parse(record.expiresAt);
-  const corpusSha256 = createHash('sha256').update(JSON.stringify(corpus), 'utf8').digest('hex');
   const routes = corpus.cases.map(entry => entry.manifest.openRouterRoute).filter((route): route is NonNullable<typeof route> => Boolean(route));
   const hasGeminiQualification = corpus.cases.some(entry => entry.manifest.qualificationProvider === 'GEMINI');
   const hasOpenRouterQualification = corpus.cases.some(entry => entry.manifest.qualificationProvider === 'OPENROUTER');
@@ -240,17 +338,22 @@ export function parseQualificationCorpus(raw: string): QualificationCorpus {
     const parsed = corpusShape.safeParse(JSON.parse(raw));
     if (!parsed.success || Date.parse(parsed.data.expiresAt) <= Date.now()) throw new TypeError();
     const manifests = parsed.data.cases.map(entry => parseQualificationManifest(JSON.stringify(entry.manifest)));
+    const deepseek = manifests[0]?.qualificationProvider === 'DEEPSEEK';
+    const cohort = deepseek ? deepseekCaseIds : expectedCaseIds;
+    if (manifests.length !== cohort.length) throw new TypeError();
     const runIds = new Set<string>();
     const requestIds = new Set<string>();
     const cases = parsed.data.cases.map((entry, index) => {
       const manifest = manifests[index];
-      const expectedScope = index < 5 ? 'COMPANION_ONLY' : 'OPERATOR_ONLY';
-      const minPhysicalCalls = index < 5 ? 4 : 2;
+      const expectedScope = !deepseek && index < 5 ? 'COMPANION_ONLY' : 'OPERATOR_ONLY';
+      const minPhysicalCalls = deepseek ? 1 : index < 5 ? 4 : 2;
       const ids = [manifest.requestIds.conversationCreate, ...manifest.requestIds.companion, manifest.requestIds.operator,
         ...(manifest.operatorDialogue?.replies.map(reply => reply.requestId) ?? []),
         ...(manifest.operatorDialogue?.changedGoal ? [manifest.operatorDialogue.changedGoal.requestId] : []),
         ...(manifest.draftCancel ? [manifest.draftCancel.requestId] : [])];
-      if (JSON.stringify(entry.caseIds) !== JSON.stringify(expectedCaseIds[index])
+      if (JSON.stringify(entry.caseIds) !== JSON.stringify(cohort[index])
+        || (manifest.qualificationProvider === 'DEEPSEEK') !== deepseek
+        || deepseek && manifest.expiresAt !== parsed.data.expiresAt
         || manifest.mode !== 'LIVE' || manifest.actorId !== parsed.data.actorId
         || manifest.authorizationRef !== parsed.data.authorizationRef || manifest.usdAccountingBasis !== parsed.data.usdAccountingBasis
         || manifest.scope !== expectedScope || manifest.ownerApply
@@ -311,10 +414,11 @@ export async function runQualificationCorpus(corpusInput: QualificationCorpus,
     if (signal?.aborted) return finishStopped('PARENT_ABORTED');
     if (isExpired()) return finishStopped('AUTHORIZATION_EXPIRED');
     const source = entry.manifest;
+    const deepseek = source.qualificationProvider === 'DEEPSEEK';
     const remaining = { physicalCalls: corpus.maxPhysicalCalls - physicalCalls,
       inputTokens: corpus.maxInputTokens - inputTokens, outputTokens: corpus.maxOutputTokens - outputTokens,
       usdMicros: corpus.maxUsdMicros - usdMicros };
-    const minimumPhysicalCalls = source.scope === 'COMPANION_ONLY' ? 4 : 2;
+    const minimumPhysicalCalls = deepseek ? 1 : source.scope === 'COMPANION_ONLY' ? 4 : 2;
     const casePhysicalCalls = Math.min(source.limits.maxPhysicalCalls, source.allowance!.maxPhysicalCalls);
     const caseInputTokens = Math.min(source.allowance!.maxInputTokens ?? corpus.maxInputTokens, corpus.maxInputTokens);
     const caseOutputTokens = Math.min(source.allowance!.maxOutputTokens ?? corpus.maxOutputTokens, corpus.maxOutputTokens);
@@ -337,10 +441,12 @@ export async function runQualificationCorpus(corpusInput: QualificationCorpus,
       ? sharedProviderCaps.geminiGenerateCalls + sharedProviderCaps.openRouterGenerateCalls : corpus.maxPhysicalCalls,
     (sharedBudgetSnapshot?.generateCalls ?? 0) + (source.maxGenerateCalls ?? casePhysicalCalls));
     if (remaining.physicalCalls < minimumPhysicalCalls || remaining.inputTokens < 1 || remaining.outputTokens < 1
-      || remaining.usdMicros < 1 || casePhysicalCalls < minimumPhysicalCalls) {
+      || remaining.usdMicros < 1 || casePhysicalCalls < minimumPhysicalCalls
+      || deepseek && (remaining.physicalCalls < casePhysicalCalls || remaining.inputTokens < source.allowance!.maxInputTokens!
+        || remaining.outputTokens < source.allowance!.maxOutputTokens! || remaining.usdMicros < source.allowance!.maxUsdMicros!)) {
       return finishStopped('CAMPAIGN_CAP_INSUFFICIENT');
     }
-    const manifest = parseQualificationManifest(JSON.stringify({ ...source,
+    const manifest = deepseek ? source : parseQualificationManifest(JSON.stringify({ ...source,
       maxCountTokensCalls, maxGenerateCalls,
       limits: { ...source.limits, maxPhysicalCalls }, allowance: { ...source.allowance, maxPhysicalCalls,
         maxInputTokens, maxOutputTokens, maxUsdMicros } }));
@@ -393,16 +499,32 @@ export async function runQualificationCorpus(corpusInput: QualificationCorpus,
       usdMicros += summary.usdMicros!;
     }
     const caseStatus = summary.caseOutcome;
-    results.push({ caseIds: entry.caseIds, status: caseStatus, summary });
+    const operatorSegments = child.operatorSegments;
+    results.push({ caseIds: entry.caseIds, status: caseStatus, summary, ...(operatorSegments ? { operatorSegments } : {}) });
     if (summary.ownerEffectObserved) return finishStopped('OWNER_EFFECT_OBSERVED');
     if (summary.pendingOwnerOutcome) return finishStopped('OWNER_OUTCOME_PENDING');
     if (summary.settlement === 'UNRESOLVED') return finishStopped('ACCOUNTING_UNRESOLVED');
     if (child.exitCode !== 0) return finishStopped('CHILD_EXIT_NONZERO');
+    if (deepseek && (!operatorSegments?.length || operatorSegments.some(segment => segment.runId !== source.runId)
+      || caseStatus === 'SUCCESS' && !operatorSegments.at(-1)?.proposal)) return finishStopped('DEEPSEEK_OPERATOR_EVIDENCE_INCOMPLETE');
+    if (deepseek && (!summary.providerEvidence?.complete || summary.providerEvidence.attempts.some(attempt => attempt.accountingLimitExceeded)
+      || summary.providerEvidence.pinnedRoute?.model !== source.pinnedRoute?.model
+      || summary.providerEvidence.pinnedRoute?.projectId !== source.pinnedRoute?.projectId
+      || summary.providerEvidence.pinnedRoute?.profileVersion !== source.pinnedRoute?.profileVersion)) {
+      return finishStopped('DEEPSEEK_OPERATOR_LEDGER_EVIDENCE_INCOMPLETE');
+    }
     if (summary.settlement === 'SETTLED' && !accountingKnown) return finishStopped('ACCOUNTING_SNAPSHOT_INCOMPLETE');
     if ((sharedSnapshotRequired || sharedBudgetSnapshot) && !child.budgetSnapshot) {
       return finishStopped('SHARED_BUDGET_SNAPSHOT_MISSING', entry, 'HARNESS_FAILURE', summary);
     }
-    if (child.budgetSnapshot) {
+    if (deepseek && (!child.budgetSnapshot || child.budgetSnapshot.freeProviderCostAnomaly
+      || child.budgetSnapshot.countTokensCalls !== 0 || child.budgetSnapshot.calls !== summary.physicalCalls
+      || child.budgetSnapshot.providerPhaseCalls?.deepseekGenerateCalls !== summary.physicalCalls
+      || child.budgetSnapshot.inputTokens !== summary.inputTokens || child.budgetSnapshot.outputTokens !== summary.outputTokens
+      || child.budgetSnapshot.usdMicros !== summary.usdMicros)) {
+      return finishStopped('DEEPSEEK_OPERATOR_ACCOUNTING_MISMATCH');
+    }
+    if (!deepseek && child.budgetSnapshot) {
       let nextSnapshot: QualificationBudgetUsageSnapshot;
       try { nextSnapshot = parseQualificationBudgetUsageSnapshot(child.budgetSnapshot, true); }
       catch { return finishStopped('SHARED_BUDGET_SNAPSHOT_INVALID', entry, 'HARNESS_FAILURE', summary); }
@@ -528,11 +650,16 @@ export async function runQualificationChildProcess(command: string, args: readon
       const lines = stdout.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
       let summary: QualificationCaseSummary | undefined;
       let budgetSnapshot: QualificationBudgetUsageSnapshot | undefined;
+      let operatorSegments: QualificationChildResult['operatorSegments'];
       if (lines.length) {
         try {
           const events = lines.map(line => JSON.parse(line) as Record<string, unknown>);
           const summaries = events.filter(event => event.event === 'CASE_SUMMARY');
           const snapshots = events.filter(event => event.event === 'BUDGET_SNAPSHOT');
+          if (manifest.qualificationProvider === 'DEEPSEEK') {
+            const segments = z.array(deepseekSegmentSchema).max(12).safeParse(events.filter(event => event.event === 'OPERATOR_SEGMENT'));
+            if (segments.success) operatorSegments = segments.data;
+          }
           if (summaries.length === 1) {
             const { event: _event, ...value } = summaries[0];
             summary = parseQualificationCaseSummary(value, Boolean(manifest.wpR4Study));
@@ -543,7 +670,8 @@ export async function runQualificationChildProcess(command: string, args: readon
           }
         } catch { /* The coordinator treats malformed or absent final proof as a stop. */ }
       }
-      resolve({ exitCode: code, ...(summary ? { summary } : {}), ...(budgetSnapshot ? { budgetSnapshot } : {}) });
+      resolve({ exitCode: code, ...(summary ? { summary } : {}), ...(budgetSnapshot ? { budgetSnapshot } : {}),
+        ...(operatorSegments ? { operatorSegments } : {}) });
     });
     child.stdin!.end(stageInput(manifest));
   });

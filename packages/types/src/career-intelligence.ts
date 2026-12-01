@@ -1,4 +1,7 @@
 import type { Roadmap, RoadmapDataset, RoadmapItem } from './roadmap.js';
+import type { CareerSkillSelection } from './career-skill-composition.js';
+import type { CareerNativeDraft } from './personal-roadmap.js';
+import type { BackupConsentProfile } from './ai-harness.js';
 
 export type CareerSourceKind = 'CV' | 'JD' | 'GOAL';
 export type CareerPriority = 'MUST' | 'NICE' | 'UNSPECIFIED';
@@ -47,13 +50,26 @@ export interface CareerMatchInput {
 
 export interface CareerProviderConsent {
   accepted: true;
-  provider: 'gemini' | 'groq';
+  provider: 'gemini' | 'groq' | 'deepseek';
   model: string;
   termsVersion: string;
   reviewedRedacted: true;
   dataRightsConfirmed: true;
   sourceRevision?: number;
   publicJdSha256?: string;
+  profileVersion?: string;
+  backupConsent?: { accepted: true; profileVersion: string; termsVersion: string };
+}
+
+export interface CareerRoadmapGenerationInput {
+  requestId: string; title: string; skills: CareerSkillSelection[]; careerDraft: CareerNativeDraft;
+  sourceFingerprint: string; draftFingerprint: string;
+  constraints?: { weeks?: number; hoursPerWeek?: number };
+  consent: CareerProviderConsent & { profileVersion: string };
+}
+export interface CareerRoadmapGenerationResult {
+  requestId: string; proposal: { title: string; skills: CareerSkillSelection[]; careerDraft: CareerNativeDraft };
+  provider: { used: true; model: string };
 }
 
 export interface CareerAnalysisInput {
@@ -169,8 +185,9 @@ export interface CareerScopeReference {
 }
 
 export interface CareerCapabilities {
+  featureEnabled?: boolean;
   provider: {
-    id: 'gemini' | 'groq';
+    id: 'gemini' | 'groq' | 'deepseek';
     name: string;
     model: string;
     configured: boolean;
@@ -179,6 +196,8 @@ export interface CareerCapabilities {
     consentDisclosure: string;
     publicJdEnabled?: boolean;
     aiAnalysisEnabled?: boolean;
+    profileVersion?: string;
+    backupConsentProfile?: BackupConsentProfile;
   };
 }
 
@@ -294,7 +313,7 @@ function evidenceClauseBounds(text: string, start: number, end: number, version?
   let clauseStart = left;
   let clauseEnd = candidates.length ? Math.min(...candidates) : text.length;
   const sentence = text.slice(left, clauseEnd);
-  const boundaries = [...sentence.matchAll(/,\s*(?:and|then|so|but|however|yet|while|whereas|although|though|nevertheless|still|nhưng|tuy nhiên)\s+/giu)];
+  const boundaries = [...sentence.matchAll(/,\s*(?:and|then|so|but|however|yet|while|whereas|although|though|nevertheless|still|nhưng|tuy nhiên|rồi|roi)\s+/giu)];
   if (version === 2) {
     for (const comma of sentence.matchAll(/,\s*/gu)) {
       const beforeComma = fold(sentence.slice(0, comma.index).split(',').at(-1)?.trim() ?? '');

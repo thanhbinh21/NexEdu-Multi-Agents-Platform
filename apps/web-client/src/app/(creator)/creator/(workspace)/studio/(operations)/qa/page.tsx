@@ -145,7 +145,9 @@ function CreatorQaInboxState({ requestedCourseId, requestedQuestionId }: { reque
     try {
       const response = await answerQuestionAction(question.courseId, question.id, content, idempotencyKey);
       if (!response.success) {
-        toast('error', 'Chưa gửi được câu trả lời. Nội dung đang nhập vẫn được giữ. Vui lòng thử lại.');
+        toast('error', response.code === 429
+          ? 'Bạn vừa gửi quá nhiều yêu cầu. Hãy đợi một lúc rồi thử gửi lại.'
+          : 'Chưa gửi được câu trả lời. Nội dung đang nhập vẫn được giữ. Vui lòng thử lại.');
         return;
       }
       answerRequestKeys.current.delete(fingerprint);
@@ -309,7 +311,10 @@ function CreatorQaInboxState({ requestedCourseId, requestedQuestionId }: { reque
           />
         </section>
       ) : null}
-      <CreatorQuestionInsights />
+      <details className="rounded-xl border border-border bg-background p-4">
+        <summary className="cursor-pointer font-semibold">Ghi chú riêng và FAQ</summary>
+        <div className="mt-4"><CreatorQuestionInsights /></div>
+      </details>
     </div>
   );
 }

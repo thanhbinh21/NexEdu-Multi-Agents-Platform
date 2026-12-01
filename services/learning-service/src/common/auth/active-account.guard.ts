@@ -23,120 +23,94 @@ function authorizationError(status: number, message: string, traceId: string): H
   return new HttpException(body, status);
 }
 
-export async function assertActiveLearningActor(actor: { userId: string; userRole: string; traceId: string }, requireVerifiedLearner = false): Promise<void> {
-    const { userId, userRole: gatewayRole, traceId } = actor;
-    if (!userId) {
-      throw authorizationError(HttpStatus.UNAUTHORIZED, 'Unauthorized', traceId);
+type LearningActor = { userId: string; userRole: string; traceId: string };
+
+const accountRoles = ['learner', 'creator', 'admin'];
+const invalidSession = (traceId: string) =>
+  authorizationError(HttpStatus.UNAUTHORIZED, 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.', traceId);
+const unavailable = (traceId: string) =>
+  authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Không thể xác minh quyền truy cập lúc này. Vui lòng thử lại sau.', traceId);
+
+export async function resolveAgentOwnerActor({ userId, traceId }: LearningActor): Promise<LearningActor> {
+  if (!userId) throw invalidSession(traceId);
+
+  try {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/internal/users/${encodeURIComponent(userId)}`, {
+      redirect: 'error',
+      headers: internalHeaders('learning-service', traceId),
+    }, AUTH_TIMEOUT_MS);
+    if (response.status === HttpStatus.NOT_FOUND || response.status === HttpStatus.FORBIDDEN) {
+      throw authorizationError(HttpStatus.FORBIDDEN, 'Tài khoản chưa được cấp quyền truy cập.', traceId);
     }
+    if (!response.ok) throw unavailable(traceId);
 
-    try {
-      const response = await fetchWithTimeout(
-        `${AUTH_SERVICE_URL()}/internal/users/${encodeURIComponent(userId)}`,
-        { headers: internalHeaders('learning-service', traceId) },
-        AUTH_TIMEOUT_MS,
-      );
-
-      if (response.status === HttpStatus.NOT_FOUND) {
-        throw authorizationError(HttpStatus.FORBIDDEN, 'Account unavailable; Learning access is restricted', traceId);
-      }
-      if (response.status === HttpStatus.FORBIDDEN) {
-        throw authorizationError(HttpStatus.FORBIDDEN, 'Account is not authorized; Learning access is restricted', traceId);
-      }
-      if (!response.ok) {
-        throw authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization is unavailable', traceId);
-      }
-
-      const payload: unknown = await response.json();
-      const data = isRecord(payload) && payload.success === true && isRecord(payload.data) ? payload.data : null;
-      const accountStatuses = ['ACTIVE', 'BANNED', 'SUSPENDED'];
-      const currentRole = data && typeof data.role === 'string' ? canonicalRole(data.role) : '';
-      const accountRoles = ['learner', 'creator', 'admin'];
-      if (
-        !isRecord(payload)
-        || payload.code !== response.status
-        || !data
-        || data.id !== userId
-        || typeof data.status !== 'string'
-        || !accountStatuses.includes(data.status)
-        || !accountRoles.includes(currentRole)
-      ) {
-        throw authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization data is unavailable', traceId);
-      }
-      if (data.status !== 'ACTIVE') {
-        throw authorizationError(HttpStatus.FORBIDDEN, 'Account restricted; Learning access is unavailable', traceId);
-      }
-      if (!gatewayRole || canonicalRole(gatewayRole) !== currentRole) {
-        throw authorizationError(HttpStatus.FORBIDDEN, 'Account role changed; Learning access is restricted', traceId);
-      }
-      if (requireVerifiedLearner && (currentRole !== 'learner' || typeof data.emailVerifiedAt !== 'string'
-        || !Number.isFinite(Date.parse(data.emailVerifiedAt)))) {
-        throw authorizationError(HttpStatus.FORBIDDEN, 'Agent access requires an ACTIVE Learner with verified email', traceId);
-      }
-
-      return;
-    } catch (error) {
-      if (error instanceof HttpException) throw error;
-      logger.warn({ event: 'learning.active_account_check_failed', traceId }, 'Learning active-account check failed');
-      throw authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization is unavailable', traceId);
+    const payload: unknown = await response.json();
+    const data = isRecord(payload) && payload.success === true && payload.code === response.status && isRecord(payload.data)
+      ? payload.data
+      : null;
+    const role = data && typeof data.role === 'string' ? canonicalRole(data.role) : '';
+    if (!data || data.id !== userId || !accountRoles.includes(role) || typeof data.status !== 'string' || !['ACTIVE', 'BANNED', 'SUSPENDED'].includes(data.status)) {
+      throw unavailable(traceId);
     }
+    if (data.status !== 'ACTIVE') {
+      throw authorizationError(HttpStatus.FORBIDDEN, 'Tài khoản hiện không khả dụng. Vui lòng liên hệ hỗ trợ.', traceId);
+    }
+    return { userId, userRole: role, traceId };
+  } catch (error) {
+    if (error instanceof HttpException) throw error;
+    logger.warn({ event: 'learning.active_account_check_failed', traceId }, 'Learning active-account check failed');
+    throw unavailable(traceId);
+  }
+}
+
+export async function assertActiveLearningActor(actor: LearningActor): Promise<void> {
+  const current = await resolveAgentOwnerActor(actor);
+  if (canonicalRole(actor.userRole) !== current.userRole) {
+    throw authorizationError(HttpStatus.FORBIDDEN, 'Quyền truy cập đã thay đổi. Vui lòng tải lại trang.', actor.traceId);
+  }
 }
 
 @Injectable()
 export class ActiveAccountGuard implements CanActivate {
-  protected readonly requireVerifiedLearner: boolean = false;
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
     await assertActiveLearningActor({
       userId: request.user?.userId?.trim() || readHeaderValue(request.headers['x-user-id']).trim(),
       userRole: request.user?.userRole?.trim() || readHeaderValue(request.headers['x-user-role']).trim(),
       traceId: readHeaderValue(request.headers['x-trace-id']),
-    }, this.requireVerifiedLearner);
+    });
     return true;
   }
 }
 
-export const assertAgentLearningActor = (actor: { userId: string; userRole: string; traceId: string }) =>
-  assertActiveLearningActor(actor, true);
-
 @Injectable()
-export class AgentAccountGuard extends ActiveAccountGuard {
-  protected override readonly requireVerifiedLearner = true;
-
-  override async canActivate(context: ExecutionContext): Promise<boolean> {
+export class AgentAccountGuard implements CanActivate {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
     const actor = request.user;
     const authorization = readHeaderValue(request.headers.authorization);
     const traceId = readHeaderValue(request.headers['x-trace-id']);
-    const invalidSession = () => authorizationError(HttpStatus.UNAUTHORIZED, 'Session is invalid or expired', traceId);
-    const unavailable = () => authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization is unavailable', traceId);
-    if (!actor?.userId || !actor.userRole || !/^Bearer [^\s,]+$/u.test(authorization)) throw invalidSession();
+    if (!actor?.userId || !actor.userRole || !/^Bearer [^\s,]+$/u.test(authorization)) throw invalidSession(traceId);
 
-    // Confirm the bearer against Auth before trusting gateway actor headers.
+    // Auth checks the bearer, current session and account status in one request.
     try {
       const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/session`, {
         redirect: 'error',
         headers: { authorization, 'x-user-id': actor.userId, 'x-user-role': actor.userRole, 'x-trace-id': traceId },
       }, AUTH_TIMEOUT_MS);
-      if (response.status === HttpStatus.UNAUTHORIZED || response.status === HttpStatus.FORBIDDEN) throw invalidSession();
-      if (!response.ok) throw unavailable();
+      if (response.status === HttpStatus.UNAUTHORIZED || response.status === HttpStatus.FORBIDDEN) throw invalidSession(traceId);
+      if (!response.ok) throw unavailable(traceId);
       const envelope: unknown = await response.json();
       if (!isRecord(envelope) || envelope.success !== true || envelope.code !== HttpStatus.OK
-        || !isRecord(envelope.data) || !isRecord(envelope.data.user)) throw unavailable();
+        || !isRecord(envelope.data) || !isRecord(envelope.data.user)) throw unavailable(traceId);
       const verifiedActor = envelope.data.user;
-      if (verifiedActor.id !== actor.userId || typeof verifiedActor.role !== 'string'
-        || canonicalRole(verifiedActor.role) !== canonicalRole(actor.userRole)) throw invalidSession();
-      if (verifiedActor.emailVerified !== undefined) {
-        if (typeof verifiedActor.emailVerified !== 'boolean') throw unavailable();
-        if (canonicalRole(verifiedActor.role) !== 'learner' || !verifiedActor.emailVerified) {
-          throw authorizationError(HttpStatus.FORBIDDEN, 'Agent access requires an ACTIVE Learner with verified email', traceId);
-        }
-        return true;
-      }
+      const role = typeof verifiedActor.role === 'string' ? canonicalRole(verifiedActor.role) : '';
+      if (verifiedActor.id !== actor.userId || !accountRoles.includes(role)
+        || role !== canonicalRole(actor.userRole)) throw invalidSession(traceId);
+      return true;
     } catch (error) {
       if (error instanceof HttpException) throw error;
-      throw unavailable();
+      throw unavailable(traceId);
     }
-    // Older Auth versions still require the signed current-account lookup.
-    return super.canActivate(context);
   }
 }

@@ -104,7 +104,12 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
         try {
           if (!await this.kafkaLaneActive()) return;
           const now = new Date();
-          if (browserLiveSession() || developmentSession()) {
+          const browser = browserLiveSession();
+          const session = developmentSession();
+          if (browser || session) {
+            if (!browser && session?.definition.operational && session.isActive() && session.withinWindow(now.getTime())) {
+              await this.recovery?.sweepStaleBindings(now, 100, undefined, session);
+            }
             await this.dispatchDue(now, 100);
           } else {
             if (await this.kafkaLaneActive()) {

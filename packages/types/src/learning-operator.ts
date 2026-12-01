@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { PersonalRoadmapDocument, PersonalRoadmapEditPreviewV1 } from './personal-roadmap.js';
+import type { OwnerItemPruning } from './ai-owner.js';
 import { ownerEditOperationV1Schema, ownerEditRecipeInputV1Schema } from './owner-edit.js';
 import { agentAvailabilityStateSchema, aiHarnessReasonSchema, backupConsentProfileSchema, type AiHarnessObservation, type AiHarnessProjection,
   type AiPendingActionV1 } from './ai-harness.js';
@@ -49,7 +50,8 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 export const searchSkillsArgsSchema = z.object({ query: z.string().trim().min(2).max(200), page: z.number().int().min(1), limit: z.number().int().min(1).max(8) }).strict();
 export const readSkillArgsSchema = z.object({ roadmapId: safeCatalogId, page: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(8).optional() }).strict();
 export const readItemArgsSchema = z.object({ itemId: safeCatalogId }).strict();
-export const previewSkillsArgsSchema = z.object({ roadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length), title: z.string().trim().min(1).max(200).optional() }).strict();
+export const previewSkillsArgsSchema = z.object({ roadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length),
+  title: z.string().trim().min(1).max(200).optional(), excludedCanonicalItemIds: z.array(safeCatalogId).max(100).optional() }).strict();
 const editPlan = { planId: uuid, expectedRevision: z.number().int().min(1).max(2_147_483_647) };
 export const prepareRemovePlacementsArgsSchema = z.object({ ...editPlan,
   placementIds: z.array(z.string().min(1).max(160)).min(1).max(20).refine(ids => new Set(ids).size === ids.length) }).strict();
@@ -137,7 +139,7 @@ export interface OperatorTaskView {
   proposal?: {
     operationId: string; revision: number; planRevision?: number; recipeHash: string; effectiveHash: string;
     operationStatus: OperatorOperationStatus; title?: string; status?: string; sourceRoadmapId?: string | null;
-    document?: PersonalRoadmapDocument; skillRoadmapIds: string[]; reasonClaims?: OperatorReasonClaim[];
+    document?: PersonalRoadmapDocument; skillRoadmapIds: string[]; reasonClaims?: OperatorReasonClaim[]; itemPruning?: OwnerItemPruning;
     append?: { planId: string; title: string; revision: number; skillRoadmapId: string; skillTitle: string;
       addedItems: { itemId: string; title: string; groupTitle: string }[]; skippedExistingCount: number };
     archive?: {

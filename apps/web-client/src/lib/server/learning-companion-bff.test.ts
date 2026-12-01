@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 vi.mock('@/lib/server/api-client', () => ({ callApi: vi.fn(), fetchAuthenticatedCompanionAttachment: vi.fn(), uploadAuthenticatedCompanionAttachment: vi.fn() }));
 import { callApi, fetchAuthenticatedCompanionAttachment, uploadAuthenticatedCompanionAttachment } from '@/lib/server/api-client';
-import { companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionLookupTurn, companionDelete, companionList, companionRoadmapAction, companionAttachment } from './learning-companion-bff';
+import { companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionLookupTurn, companionDelete, companionList, companionRoadmapAction, companionAttachment, companionConsent } from './learning-companion-bff';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const origin = 'http://localhost:3000';
@@ -34,6 +34,21 @@ describe('Companion BFF trust boundary', () => {
     expect(res.status).toBe(202);
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/turns`, { method: 'POST', body: JSON.stringify(body) }, true, undefined, 'student');
+  });
+  it('stores shared consent with current companion and operator claims through the authenticated BFF', async () => {
+    const consent = { expectedRevision: 3, consent: {
+      termsVersion: 'companion-terms-v1', profileVersion: 'companion-profile-v1', accepted: true,
+      scope: 'CHAT_AND_ROADMAP_SUGGESTIONS',
+      operatorConsent: { termsVersion: 'operator-terms-v1', profileVersion: 'operator-profile-v1', accepted: true },
+    } };
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'OK', data: { conversationId: id, revision: 3 }, trace_id: '' });
+    const res = await companionConsent(new NextRequest(`${origin}/api/learning-companion/conversations/${id}/consent`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-expected-user-id': 'student' }, body: JSON.stringify(consent),
+    }), id);
+    expect(res.status).toBe(200);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/consent`,
+      { method: 'POST', body: JSON.stringify(consent) }, true, undefined, 'student');
+    expect((await companionConsent(request({ ...consent, consent: { ...consent.consent, operatorConsent: undefined } }), id)).status).toBe(400);
   });
   it('validates path IDs and bounded pagination instead of forwarding arbitrary query strings', async () => {
     expect((await companionRead(new NextRequest(`${origin}/?limit=51`), id)).status).toBe(400);

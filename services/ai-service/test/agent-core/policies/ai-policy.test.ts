@@ -16,13 +16,13 @@ function configuredEnv() {
 }
 
 describe('AI-owned provider policy', () => {
-  it('defaults to Research V2 only for allowlisted Development actors and honors stop switches', () => {
-    const env = { NODE_ENV: 'development', NEXEDU_RESEARCH_GRAPH_ACTORS: 'qualified-actor' };
-    expect(isResearchV2Enabled('qualified-actor', env)).toBe(true);
-    expect(isResearchV2Enabled('different-actor', env)).toBe(false);
-    expect(isResearchV2Enabled('qualified-actor', { ...env, NODE_ENV: 'production' })).toBe(false);
-    expect(isResearchV2Enabled('qualified-actor', { ...env, NEXEDU_RESEARCH_V2_ENABLED: 'false' })).toBe(false);
-    expect(isResearchV2Enabled('qualified-actor', { ...env, NEXEDU_RESEARCH_GRAPH_ENABLED: 'false' })).toBe(false);
+  it('uses service feature switches without per-user research allowlists', () => {
+    const env = { NODE_ENV: 'development', NEXEDU_RESEARCH_GRAPH_ENABLED: 'true', NEXEDU_RESEARCH_GRAPH_ACTORS: 'legacy-actor' };
+    expect(isResearchV2Enabled('any-actor', env)).toBe(true);
+    expect(isResearchV2Enabled('legacy-actor', env)).toBe(true);
+    expect(isResearchV2Enabled('any-actor', { ...env, NODE_ENV: 'production' })).toBe(true);
+    expect(isResearchV2Enabled('any-actor', { ...env, NEXEDU_RESEARCH_V2_ENABLED: 'false' })).toBe(false);
+    expect(isResearchV2Enabled('any-actor', { ...env, NEXEDU_RESEARCH_GRAPH_ENABLED: 'false' })).toBe(false);
   });
 
   it('cuts over Development with no dependency on enabled Gemini projects', () => {
@@ -30,22 +30,64 @@ describe('AI-owned provider policy', () => {
       GROQ_API_KEY: 'fixture-only', NEXEDU_GROQ_ACCOUNT_ALIAS: 'nexedu-test-groq',
       NEXEDU_GROQ_ZDR_VERIFIED: 'true', NEXEDU_GROQ_FREE_TIER_VERIFIED: 'true',
       NEXEDU_GROQ_QUALIFIED_MODEL: GROQ_MODEL, NEXEDU_GROQ_RESEARCH_QUALIFIED: 'true',
-      VIBI_API_KEY: 'fixture-only', VIBI_MODEL: 'deepseek-v4-flash',
+      VIBI_API_KEY: 'fixture-only', VIBI_BASE_URL: 'https://vibi.top/v1', VIBI_MODEL: 'deepseek-v4-flash',
     };
     const policy = loadAiPolicy(env, true);
     expect(policy.profiles.filter(profile => profile.enabled).map(profile => [profile.capability, profile.provider]))
       .toEqual([
         ['creator-metadata', 'groq'], ['creator-metadata-titles', 'groq'],
-        ['operator-decision', 'groq'], ['research-text', 'vibi'],
+        ['career-intelligence', 'groq'], ['companion-text', 'groq'],
+        ['operator-decision', 'groq'], ['research-text', 'deepseek'],
       ]);
     expect(policy.operator.provider).toMatchObject({ id: 'groq', model: GROQ_MODEL, termsVersion: 'groq-zdr-general-v1' });
-    expect(policy.capabilityCandidates['research-text'][0]).toMatchObject({ limits: null, freeTier: false });
+    expect(policy.capabilityCandidates['research-text'][0]).toMatchObject({ provider: 'deepseek', freeTier: false,
+      logicalModelId: 'deepseek-v4-flash', endpoint: 'https://vibi.top/v1/chat/completions' });
     const ineligible = loadAiPolicy({ ...env, VIBI_MODEL: 'qwen3.8-flash' }, true);
-    expect(ineligible.capabilityCandidates['research-text'].some(profile => profile.provider === 'vibi')).toBe(false);
+    expect(ineligible.capabilityCandidates['research-text'].find(profile => profile.provider === 'deepseek')?.model).toBe('qwen3.8-flash');
     expect(loadAiPolicy({ ...env, VIBI_BASE_URL: 'https://example.com/v1' }, true)
-      .capabilityCandidates['research-text'].some(profile => profile.provider === 'vibi')).toBe(false);
+      .capabilityCandidates['research-text'].find(profile => profile.provider === 'deepseek')?.endpoint)
+      .toBe('https://example.com/v1/chat/completions');
     expect(loadAiPolicy({ ...env, AI_PROVIDER_DISPATCH_ENABLED: 'false' }, true).profiles.every(profile => !profile.enabled)).toBe(true);
     expect(loadAiPolicy({ ...env, NEXEDU_GEMINI_ENABLED: 'true' }, true).capabilityCandidates['creator-metadata'][0]?.provider).toBe('gemini');
+  });
+  it('allows configured Groq and portable DeepSeek routing without free-tier or zero-price qualification flags', () => {
+    const env = { ...configuredEnv(), NEXEDU_GEMINI_ENABLED: 'false',
+      GROQ_API_KEY: 'fixture-only', NEXEDU_GROQ_ACCOUNT_ALIAS: 'nexedu-test-groq', NEXEDU_GROQ_ZDR_VERIFIED: 'true',
+      NEXEDU_GROQ_QUALIFIED_MODEL: GROQ_MODEL, NEXEDU_GROQ_RESEARCH_QUALIFIED: 'true',
+      NEXEDU_COMPANION_ENABLED: 'true', NEXEDU_COMPANION_APPROVED_POLICY: AI_POLICY.companion.approvalVersion,
+      NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED: 'true', CAREER_AI_ENABLED: 'true',
+      DEEPSEEK_API_KEY: 'fixture-only', DEEPSEEK_BASE_URL: 'https://gateway.example.net/v1/',
+      DEEPSEEK_MODEL: 'vendor/deepseek-alias', DEEPSEEK_ACCOUNT_ALIAS: 'nexedu-deepseek-test' };
+    const policy = loadAiPolicy(env, true);
+    const research = policy.capabilityCandidates['research-text'];
+    expect(research.map(profile => profile.provider)).toEqual(['deepseek', 'groq']);
+    expect(research[0]).toMatchObject({ provider: 'deepseek', model: 'vendor/deepseek-alias',
+      logicalModelId: 'deepseek-v4-flash', endpoint: 'https://gateway.example.net/v1/chat/completions',
+      gatewayId: expect.stringMatching(/^deepseek-/u), accountAlias: 'nexedu-deepseek-test', enabled: true });
+    expect(policy.capabilityCandidates['companion-text'].map(profile => profile.provider)).toEqual(['groq', 'deepseek']);
+    expect(policy.capabilityCandidates['career-intelligence'].map(profile => profile.provider)).toEqual(['groq', 'deepseek']);
+  });
+  it('rebinds a logical DeepSeek route across public gateways without changing its account identity', () => {
+    const base = { ...configuredEnv(), NODE_ENV: 'development', NEXEDU_GEMINI_ENABLED: 'false',
+      GROQ_API_KEY: 'groq-key-a', NEXEDU_GROQ_ACCOUNT_ALIAS: 'nexedu-groq', NEXEDU_GROQ_ZDR_VERIFIED: 'true',
+      NEXEDU_GROQ_QUALIFIED_MODEL: GROQ_MODEL, DEEPSEEK_API_KEY: 'gateway-key-a',
+      DEEPSEEK_BASE_URL: 'https://gateway-a.example.net/openai/v1', DEEPSEEK_MODEL: 'upstream/model-a',
+      DEEPSEEK_ACCOUNT_ALIAS: 'same-account' };
+    const routeA = loadAiPolicy(base, true).capabilityCandidates['research-text'].find(route => route.provider === 'deepseek')!;
+    const routeB = loadAiPolicy({ ...base, DEEPSEEK_API_KEY: 'gateway-key-b',
+      DEEPSEEK_BASE_URL: 'https://gateway-b.example.net/compatible/v1', DEEPSEEK_MODEL: 'upstream/model-b' }, true)
+      .capabilityCandidates['research-text'].find(route => route.provider === 'deepseek')!;
+    expect(routeA).toMatchObject({ logicalModelId: 'deepseek-v4-flash', accountAlias: 'same-account',
+      model: 'upstream/model-a', endpoint: 'https://gateway-a.example.net/openai/v1/chat/completions' });
+    expect(routeB).toMatchObject({ logicalModelId: routeA.logicalModelId, accountAlias: routeA.accountAlias,
+      model: 'upstream/model-b', endpoint: 'https://gateway-b.example.net/compatible/v1/chat/completions' });
+    expect(routeB.routeVersion).not.toBe(routeA.routeVersion);
+  });
+  it('keeps a verified Gemini project eligible when its billing tier is not free', () => {
+    const env = { ...configuredEnv(), NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify([{ projectId: 'nexedu-test',
+      apiKeyEnv: 'GEMINI_API_KEY', enabled: true, verified: true, authorized: true, freeTier: false }]) };
+    const policy = loadAiPolicy(env, true);
+    expect(policy.capabilityCandidates['career-intelligence'][0]).toMatchObject({ provider: 'gemini', configured: true });
   });
   it('binds Vibi to qualification and requires account-specific token prices and limits', () => {
     const env = { ...configuredEnv(), VIBI_API_KEY: 'fixture-only', AI_QUALIFICATION_MODE: 'VIBI',
@@ -180,7 +222,7 @@ describe('AI-owned provider policy', () => {
     expect(policy.profiles.find(profile => profile.capability === 'creator-metadata')).toMatchObject({ model: 'gemini-3.5-flash-lite', enabled: true });
     expect(policy.profiles.find(profile => profile.capability === 'creator-metadata-titles')).toMatchObject({ model: 'gemini-3.1-flash-lite', enabled: true });
     expect(policy.profiles.find(profile => profile.capability === 'operator-decision')).toMatchObject({ model: 'gemini-3.5-flash-lite', enabled: true });
-    expect(policy.profiles.find(profile => profile.capability === 'companion-text')).toMatchObject({ model: 'gemini-3.5-flash-lite', enabled: false });
+    expect(policy.profiles.find(profile => profile.capability === 'companion-text')).toMatchObject({ model: 'gemini-3.5-flash-lite', enabled: true });
     expect(policy.profiles.find(profile => profile.capability === 'draft-assistance')).toMatchObject({ provider: 'disabled', enabled: false, model: null });
   });
 
@@ -245,7 +287,7 @@ describe('AI-owned provider policy', () => {
     const policy = loadAiPolicy(env, true);
 
     expect(policy.operator.providerEnabled).toBe(false);
-    expect(policy.profiles.find(profile => profile.capability === 'operator-decision')?.enabled).toBe(false);
+    expect(policy.profiles.find(profile => profile.capability === 'operator-decision')?.enabled).toBe(true);
     expect(policy.profiles.find(profile => profile.capability === 'creator-metadata')?.enabled).toBe(true);
   });
 

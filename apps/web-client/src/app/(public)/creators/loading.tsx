@@ -12,7 +12,7 @@ export default function InstructorsLoading() {
         description="Khám phá hồ sơ và lĩnh vực chuyên môn của các Creator trên NexEdu."
         actions={
           <Button asChild variant="outline" className="rounded-xl font-semibold">
-            <Link href="/creator-paths">Khám phá nội dung Creator</Link>
+            <Link href="/creator-content">Khám phá khóa học Creator</Link>
           </Button>
         }
       />

@@ -117,12 +117,13 @@ describe('OrderController SePay checkout contract', () => {
       id: 'course-1',
       title: 'Server-authoritative course',
       instructorId: 'instructor-1',
+      creatorResourceKind: 'COURSE',
       price: 250_000,
       status: 'PUBLISHED',
       activeVersionId: '33333333-3333-4333-8333-333333333333',
     });
     courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
-      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1', creatorResourceKind: 'COURSE',
       price: 250_000, status: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
       activeVersionNumber: 1,
     } });
@@ -353,7 +354,7 @@ describe('OrderController SePay checkout contract', () => {
   it('keeps completed access available while Course serving and new priced checkout are unavailable', async () => {
     learningClientMock.checkEnrollmentStatus.mockResolvedValue('ACTIVE');
     courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
-      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1', creatorResourceKind: 'COURSE',
       price: 250_000, status: 'PUBLISHED', saleStatus: 'STOPPED', servingStatus: 'UNAVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
       activeVersionNumber: 1,
     } });
@@ -372,7 +373,7 @@ describe('OrderController SePay checkout contract', () => {
 
   it('rejects a new order when Course explicitly stopped sales', async () => {
     courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
-      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1', creatorResourceKind: 'COURSE',
       price: 250_000, status: 'PUBLISHED', saleStatus: 'STOPPED', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
       activeVersionNumber: 1,
     } });
@@ -393,7 +394,7 @@ describe('OrderController SePay checkout contract', () => {
   it('reports completed purchase history before rejecting stopped sales', async () => {
     transactionOrderFindFirstMock.mockResolvedValue({ id: 'paid-order', status: 'COMPLETED' });
     courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
-      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1', creatorResourceKind: 'COURSE',
       price: 250_000, status: 'PUBLISHED', saleStatus: 'STOPPED', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
       activeVersionNumber: 1,
     } });
@@ -412,7 +413,7 @@ describe('OrderController SePay checkout contract', () => {
 
   it('rejects payment continuation when Course stopped sales but keeps active learning access', async () => {
     courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
-      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1', creatorResourceKind: 'COURSE',
       price: 250_000, status: 'PUBLISHED', saleStatus: 'STOPPED', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
       activeVersionNumber: 1,
     } });
@@ -430,7 +431,7 @@ describe('OrderController SePay checkout contract', () => {
 
   it('blocks new priced orders while Course is published and sales are open but serving is unavailable', async () => {
     courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
-      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1', creatorResourceKind: 'COURSE',
       price: 250_000, status: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'UNAVAILABLE',
       activeVersionId: '33333333-3333-4333-8333-333333333333', activeVersionNumber: 1,
     } });
@@ -467,6 +468,29 @@ describe('OrderController SePay checkout contract', () => {
     }));
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
     expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
+  });
+
+  it('does not issue a replacement for a legacy Content order', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+    courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
+      id: 'course-1', creatorResourceKind: 'CONTENT', price: 275_000,
+      status: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'AVAILABLE',
+      activeVersionId: '33333333-3333-4333-8333-333333333333',
+    } });
+    const res = response();
+    await new OrderController(prismaMock as never).continuePayment(
+      { body: { expectedPriceVnd: 275_000 }, headers: {} } as never, res as never, 'order-1',
+    );
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: false, code: 410 }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    const original = response();
+    await new OrderController(prismaMock as never).continuePayment(
+      { body: {}, headers: {} } as never, original as never, 'order-1',
+    );
+    expect(original.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: true, data: expect.objectContaining({ orderId: 'order-1', amount: 250_000 }),
+    }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
   });
 
   it('keeps priced checkout behavior unchanged outside development', async () => {
@@ -739,28 +763,43 @@ describe('OrderController SePay checkout contract', () => {
     expect(orderEventsMock.appendOrderEvents).not.toHaveBeenCalled();
   });
 
-  it('blocks individual Content checkout while the same Content is pending in a Creator Path order', async () => {
-    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+  it('rejects new Content checkout without inspecting legacy Path orders', async () => {
     courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
       id: 'course-1', title: 'Paid Content', slug: 'paid-content', creatorResourceKind: 'CONTENT', instructorId: 'creator-1',
       price: 250_000, status: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
       activeVersionNumber: 1,
     } });
-    transactionOrderLineFindFirstMock
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ orderId: 'pending-path-order' });
-
     const controller = new OrderController(prismaMock as never);
     const res = response();
     await controller.createOrder({ body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-content-pending' } } as never, res as never);
 
-    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.status).toHaveBeenCalledWith(410);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       success: false,
-      message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
+      message: 'Sản phẩm này không còn hỗ trợ giao dịch mới.',
     }));
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(learningClientMock.checkEnrollmentStatus).not.toHaveBeenCalled();
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
     expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
+  });
+
+  it('rejects new Content checkout before enrollment or order state is touched', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+    courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
+      id: 'course-1', title: 'Private Content', slug: 'private-content', creatorResourceKind: 'CONTENT', instructorId: 'creator-1',
+      price: 250_000, status: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
+      activeVersionNumber: 1,
+    } });
+
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+    await controller.createOrder({ body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-retired-content' } } as never, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(410);
+    expect(learningClientMock.checkEnrollmentStatus).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
   });
 
   it('returns LEARN for current access before considering a stale or refunded order', async () => {

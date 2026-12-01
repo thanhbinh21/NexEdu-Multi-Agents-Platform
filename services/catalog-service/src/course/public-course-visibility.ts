@@ -3,6 +3,7 @@ import type { Prisma } from '../generated/prisma/index.js';
 /** Retain historical fixtures and pins while excluding them from public discovery. */
 export function publicCourseCatalogWhere(): Prisma.CourseWhereInput {
   return { AND: [
+    { creatorResourceKind: 'COURSE' },
     { NOT: { slug: { startsWith: 'p2-published-price-acceptance-' } } },
     { NOT: { slug: { startsWith: 'm3-media-delivery-acceptance-' } } },
     { NOT: { slug: 'foundation-runtime-publish-verification' } },

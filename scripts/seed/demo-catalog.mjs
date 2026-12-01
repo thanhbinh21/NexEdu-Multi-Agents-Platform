@@ -118,21 +118,26 @@ for (const creator of data.creators) {
     continue;
   }
   await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/seed/creator-content-paths.mts', '--apply', '--manifest', manifestPath, '--creator', creator.key], { cwd: root, env: { ...process.env, E2E_INSTRUCTOR_EMAIL: creator.email }, stdio: 'inherit', windowsHide: true });
+    const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/seed/creator-courses.mts', '--apply', '--manifest', manifestPath, '--creator', creator.key], { cwd: root, env: { ...process.env, E2E_INSTRUCTOR_EMAIL: creator.email }, stdio: 'inherit', windowsHide: true });
     child.on('error', reject);
-    child.on('exit', code => code === 0 ? resolve() : reject(new Error(`Content seed failed for ${creator.key}; rerun resumes existing owned data.`)));
+    child.on('exit', code => code === 0 ? resolve() : reject(new Error(`Course seed failed for ${creator.key}; rerun resumes existing owned data.`)));
   });
 }
 if (args.includes('--profiles-only')) {
   console.log(`Updated ${data.creators.length} demo Creator profiles with bios, specialties and illustrated avatars; no catalog or orders changed.`);
   process.exit(0);
 }
-const publicPaths = await api(undefined, '/course/api/creator-learning-paths?limit=100');
+const publicCatalog = await api(undefined, '/course/api/courses?limit=50&creatorResourceKind=COURSE');
+const publicCourses = publicCatalog?.courses ?? [];
 const selected = data.paths.map(seed => {
-  const matches = publicPaths.filter(p => p.title === seed.document.title && p.creatorId === `nexedu-demo-creator-${seed.creatorKey}`);
-  if (matches.length !== 1) throw new Error('Published demo path missing or ambiguous.');
-  return { seed, path: matches[0] };
+  const matches = publicCourses.filter(c => c.title === seed.document.title && c.instructorId === `nexedu-demo-creator-${seed.creatorKey}`);
+  if (matches.length !== 1) throw new Error(`Published demo Course missing or ambiguous: ${seed.document.title}`);
+  return { seed, course: matches[0] };
 });
+if (args.includes('--without-orders')) {
+  console.log(`Demo Course-only catalog ready: ${selected.length} published Courses verified across active demo Creators.`);
+  process.exit(0);
+}
 const paymentEnvPath = path.join(root, 'services/payment-service/.env');
 const paymentEnv = fs.existsSync(paymentEnvPath) ? parseEnv(fs.readFileSync(paymentEnvPath, 'utf8')) : {};
 const canSimulate = paymentEnv.NODE_ENV === 'development' && paymentEnv.SEPAY_WEBHOOK_MODE === 'test'

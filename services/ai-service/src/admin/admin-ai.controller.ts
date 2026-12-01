@@ -2,6 +2,8 @@ import { Controller, Get, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AdminGuard, readHeaderValue, verifyAdminCapability } from '@lms/nestjs-common';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
+import { readAiUsageSummary, usageRange } from './ai-usage-summary.js';
+import { AdminActorClient } from '../integrations/auth/admin-actor.client.js';
 
 interface AiRequest {
   headers: Record<string, string | string[] | undefined>;
@@ -18,6 +20,7 @@ export class AdminAiController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ai: AiCapabilityService,
+    private readonly auth: AdminActorClient,
   ) {}
 
   private async ensureAiReadGrant(req: AiRequest, res: AiResponse, traceId: string) {
@@ -142,8 +145,44 @@ export class AdminAiController {
     @Query('capability') capability: string | undefined,
     @Req() req: AiRequest,
     @Res({ passthrough: true }) res: AiResponse,
+    @Query('view') view?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('model') model?: string,
+    @Query('groupBy') groupBy?: string,
   ) {
     const traceId = readHeaderValue(req.headers['x-trace-id']);
+    if (view === 'summary') {
+      const actorId = (req.userId || readHeaderValue(req.headers['x-user-id'])).trim();
+      const bearer = /^Bearer\s+([^\s,]+)$/iu.exec(readHeaderValue(req.headers.authorization))?.[1] ?? '';
+      try {
+        await this.auth.assertAdminActor(bearer, actorId, traceId);
+      } catch (error) {
+        const status = (error as { statusCode?: number }).statusCode;
+        const code = status === 400 || status === 401 || status === 403 ? 403 : 503;
+        res.status(code);
+        return { success: false, code, message: code === 403 ? 'Bạn chưa có quyền xem thống kê AI.'
+          : 'Chưa thể xác minh quyền quản trị. Vui lòng thử lại sau.', data: null, trace_id: traceId };
+      }
+      let range: ReturnType<typeof usageRange>;
+      try {
+        range = usageRange(from, to);
+        if (capability && capability.length > 120 || model && model.length > 160
+          || groupBy && groupBy !== 'user,capability,model,day') throw new Error('INVALID_FILTER');
+      } catch {
+        res.status(422);
+        return { success: false, code: 422, message: 'Hãy chọn khoảng thời gian hợp lệ, tối đa 90 ngày.', data: null, trace_id: traceId };
+      }
+      try {
+        const summary = await readAiUsageSummary(this.prisma, range, { capability, model });
+        res.status(200);
+        return { success: true, code: 200, message: 'Đã tải tổng hợp sử dụng AI.', data: { ...summary,
+          range: { from: range.from.toISOString(), to: range.to.toISOString(), basis: 'REQUEST_CREATED_AT' }, asOf: new Date().toISOString() }, trace_id: traceId };
+      } catch {
+        res.status(503);
+        return { success: false, code: 503, message: 'Chưa thể tải thống kê AI. Vui lòng thử lại sau.', data: null, trace_id: traceId };
+      }
+    }
     const authz = await this.ensureAiReadGrant(req, res, traceId);
     if (!authz.ok) return authz.body;
     const limit = Math.min(50, Math.max(1, Number(rawLimit) || 25));

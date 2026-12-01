@@ -21,9 +21,25 @@ describe('Creator Studio navigation', () => {
     expect(JSON.stringify(breadcrumb)).not.toContain('9c3f0a12');
   });
 
-  it('keeps hidden course and skill aliases under the visible Content navigation item', () => {
-    expect(isCreatorStudioNavItemActive('/creator/studio/skills/abc/detail', '/creator/studio/contents')).toBe(true);
-    expect(resolveCreatorBreadcrumb('/creator/studio/skills/abc/detail').at(-1)?.label).toBe('Chi tiết kỹ năng');
+  it('keeps private course and library routes in separate navigation items', () => {
+    expect(isCreatorStudioNavItemActive('/creator/studio/courses/abc/curriculum', '/creator/studio/courses')).toBe(true);
+    expect(isCreatorStudioNavItemActive('/creator/studio/courses/abc/curriculum', '/creator/studio/contents')).toBe(false);
+    expect(isCreatorStudioNavItemActive('/creator/studio/contents/abc', '/creator/studio/contents')).toBe(true);
+    expect(isCreatorStudioNavItemActive('/creator/studio/contents/abc', '/creator/studio/courses')).toBe(false);
+  });
+
+  it('keeps retired Path and Skill history out of the active product navigation', () => {
+    expect(isCreatorStudioNavItemActive('/creator/studio/learning-paths/abc', '/creator/studio/contents')).toBe(false);
+    expect(isCreatorStudioNavItemActive('/creator/studio/learning-paths/abc', '/creator/studio/courses')).toBe(false);
+    expect(isCreatorStudioNavItemActive('/creator/studio/skills/abc/detail', '/creator/studio/contents')).toBe(false);
+    expect(resolveCreatorBreadcrumb('/creator/studio/skills/abc/detail').at(-1)?.label).toBe('Chi tiết kỹ năng lịch sử');
+  });
+
+  it('routes learners and orders to the current workspace items while retaining legacy analytics access', () => {
+    expect(isCreatorStudioNavItemActive('/creator/studio/learners/abc', '/creator/studio/learners')).toBe(true);
+    expect(isCreatorStudioNavItemActive('/creator/studio/learning-analytics', '/creator/studio/learners')).toBe(true);
+    expect(isCreatorStudioNavItemActive('/creator/studio/orders', '/creator/studio/orders')).toBe(true);
+    expect(resolveCreatorBreadcrumb('/creator/studio/orders').at(-1)?.label).toBe('Đơn hàng');
   });
 
   it.each([

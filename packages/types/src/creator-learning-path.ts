@@ -320,6 +320,23 @@ export interface CreatorLearningPathPublicDto {
   fingerprint: string;
 }
 
+export type CreatorLearningPathPublicCardDto = Omit<CreatorLearningPathPublicDto, 'stages'> & {
+  stageCount: number;
+  stageTitles: string[];
+  contentCount: number;
+  freeContentCount: number;
+  listedPrice: number | null;
+};
+
+export interface CreatorLearningPathPublicCardPageDto {
+  items: CreatorLearningPathPublicCardDto[];
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+  priceCounts: { all: number; free: number; paid: number };
+}
+
 export interface CreatorLearningPathPurchaseCatalog {
   pathId: string;
   pathSlug: string;

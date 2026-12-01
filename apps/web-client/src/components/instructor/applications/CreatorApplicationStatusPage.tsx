@@ -210,7 +210,7 @@ export default function CreatorApplicationStatusPage() {
                 {hasActiveCredential || (isLearnerAccount && applicationStatus === 'APPROVED') ? <CheckCircle2 className="size-5" /> : applicationStatus === 'PENDING' ? <Clock3 className="size-5" /> : applicationStatus === 'REJECTED' ? <ShieldAlert className="size-5" /> : <FileText className="size-5" />}
               </span>
               <div className="space-y-1">
-                <CardTitle>
+                <CardTitle role="heading" aria-level={2}>
                   {isLearnerAccount && applicationStatus === 'APPROVED'
                     ? 'Hồ sơ đã được duyệt'
                     : isLearnerAccount && applicationStatus === 'PENDING'

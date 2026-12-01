@@ -8,10 +8,11 @@ import {
 } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { AiGovernanceError, AiGovernanceService } from './ai-governance.service.js';
 
 const MODEL = '@cf/black-forest-labs/flux-2-klein-4b';
 const PURPOSE = 'creator-path-thumbnail';
-const VERSION = 'creator-path-thumbnail-cloudflare-free-v2';
+const VERSION = 'creator-path-thumbnail-cloudflare-v3';
 const TIMEOUT_MS = 25_000;
 const RESULT_TTL_MS = 10 * 60_000;
 
@@ -64,13 +65,12 @@ async function requestImage(accountId: string, token: string, title: string, dea
 
 @Injectable()
 export class CreatorPathThumbnailService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly governance?: AiGovernanceService) {}
 
   async generate(input: CreatorPathThumbnailInput & { pathId: string }, traceId: string): Promise<CreatorPathThumbnailImage> {
     const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
     const token = process.env.CLOUDFLARE_WORKERS_AI_API_TOKEN?.trim();
-    if (process.env.NODE_ENV !== 'development' || process.env.AI_CREATOR_PATH_CLOUDFLARE_FREE_TIER_CONFIRMED !== 'true'
-      || !accountId || !/^[a-f0-9]{32}$/iu.test(accountId) || !token || /\s/u.test(token)) {
+    if (process.env.NODE_ENV !== 'development' || !accountId || !/^[a-f0-9]{32}$/iu.test(accountId) || !token || /\s/u.test(token)) {
       throw new CreatorPathThumbnailError(503);
     }
 
@@ -78,28 +78,28 @@ export class CreatorPathThumbnailService {
     const inputHash = serviceBodyHash({
       purpose: PURPOSE, pathId: input.pathId, revision: input.expectedRevision, title: input.title,
     });
+    const prior = await this.prisma.aiProviderRequest.findUnique({ where: { callerService_requestId: key } });
+    if (prior) return this.readPrior(prior, inputHash);
     const deadlineAt = new Date(Date.now() + TIMEOUT_MS);
     let row: { id: string };
     try {
-      row = await this.prisma.aiProviderRequest.create({
-        data: {
-          ...key, inputHash, capability: PURPOSE, purpose: PURPOSE, profileVersion: VERSION,
-          policyVersion: VERSION, provider: 'cloudflare', model: MODEL, deadlineAt, status: 'THUMBNAIL_DISPATCHING',
-        },
-        select: { id: true },
+      row = await this.prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(708281119)`;
+        await this.governance?.assertEnabled(PURPOSE, tx as never);
+        return tx.aiProviderRequest.create({
+          data: {
+            ...key, inputHash, capability: PURPOSE, purpose: PURPOSE, profileVersion: VERSION,
+            policyVersion: VERSION, provider: 'cloudflare', model: MODEL, deadlineAt, status: 'THUMBNAIL_DISPATCHING',
+          },
+          select: { id: true },
+        });
       });
     } catch (error) {
+      if (error instanceof AiGovernanceError) throw new CreatorPathThumbnailError(503);
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
       const prior = await this.prisma.aiProviderRequest.findUnique({ where: { callerService_requestId: key } });
       if (!prior) throw new CreatorPathThumbnailError(503);
-      if (prior.capability !== PURPOSE || prior.inputHash !== inputHash) throw new CreatorPathThumbnailError(409);
-      if (prior.status === 'THUMBNAIL_QUOTA') throw new CreatorPathThumbnailError(429);
-      if (prior.status === 'THUMBNAIL_REJECTED') throw new CreatorPathThumbnailError(422);
-      if (prior.status !== 'THUMBNAIL_SETTLED') throw new CreatorPathThumbnailError(503);
-      if (!prior.resultExpiresAt || prior.resultExpiresAt.getTime() <= Date.now()) throw new CreatorPathThumbnailError(410);
-      const result = creatorPathThumbnailImageSchema.safeParse(prior.result);
-      if (!result.success) throw new CreatorPathThumbnailError(503);
-      return result.data;
+      return this.readPrior(prior, inputHash);
     }
 
     try {
@@ -120,5 +120,16 @@ export class CreatorPathThumbnailService {
       }).catch(() => undefined);
       throw new CreatorPathThumbnailError(status);
     }
+  }
+
+  private readPrior(prior: any, inputHash: string): CreatorPathThumbnailImage {
+    if (prior.capability !== PURPOSE || prior.inputHash !== inputHash) throw new CreatorPathThumbnailError(409);
+    if (prior.status === 'THUMBNAIL_QUOTA') throw new CreatorPathThumbnailError(429);
+    if (prior.status === 'THUMBNAIL_REJECTED') throw new CreatorPathThumbnailError(422);
+    if (prior.status !== 'THUMBNAIL_SETTLED') throw new CreatorPathThumbnailError(503);
+    if (!prior.resultExpiresAt || prior.resultExpiresAt.getTime() <= Date.now()) throw new CreatorPathThumbnailError(410);
+    const result = creatorPathThumbnailImageSchema.safeParse(prior.result);
+    if (!result.success) throw new CreatorPathThumbnailError(503);
+    return result.data;
   }
 }

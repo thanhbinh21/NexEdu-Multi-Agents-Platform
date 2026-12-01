@@ -15,6 +15,17 @@ describe('InternalService Admin identity projection', () => {
     expect(response.data).not.toHaveProperty('password');
   });
 
+  it('projects the legacy Student role using the canonical Learner role', async () => {
+    const prisma = { user: { findUnique: vi.fn().mockResolvedValue({
+      id: 'learner-legacy', email: 'learner@example.test', name: 'Learner', username: 'learner', avatar: null,
+      role: 'STUDENT', status: 'ACTIVE', emailVerifiedAt: null,
+    }) } };
+
+    const response = await new InternalService(prisma as never).getUser('learner-legacy', 'canonical-role');
+
+    expect(response.data.role).toBe('LEARNER');
+  });
+
   it('returns only allowlisted active Admin recipients', async () => {
     vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test, reviewer@example.test');
     const admins = [

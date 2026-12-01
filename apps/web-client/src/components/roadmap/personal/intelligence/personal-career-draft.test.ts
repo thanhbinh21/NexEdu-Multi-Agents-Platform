@@ -24,6 +24,25 @@ const pendingCommand = (): PersonalPendingCommand => ({
 });
 
 describe('career create composition', () => {
+  it('binds consent to the displayed fallback and invalidates review when its gateway changes', () => {
+    const provider = { id: 'groq', name: 'NexEdu AI', configured: true, consentTermsAvailable: true, consentDisclosure: 'Approved primary',
+      model: 'openai/gpt-oss-120b', consentTermsVersion: 'groq-terms', profileVersion: 'chain-1',
+      backupConsentProfile: { provider: 'deepseek', model: 'gateway-model', profileVersion: 'backup-1', termsVersion: 'deepseek-terms', disclosure: 'Approved fallback' } } as CareerCapabilities['provider'];
+    expect(careerProviderConsent(provider, true, true)).toMatchObject({ backupConsent: { accepted: true, profileVersion: 'backup-1', termsVersion: 'deepseek-terms' } });
+    expect(careerDraft.careerConsentProfileKey(provider)).not.toBe(careerDraft.careerConsentProfileKey({ ...provider,
+      backupConsentProfile: { ...provider.backupConsentProfile!, profileVersion: 'backup-2' } }));
+  });
+  it('binds roadmap generation to the owner preview and its separately reviewed provider profile', () => {
+    const provider = { id: 'deepseek', model: 'deepseek-v4-flash', profileVersion: 'gateway-profile-2', consentTermsVersion: 'terms-2' } as CareerCapabilities['provider'];
+    const recipe = { title: 'Reviewed', skills: [{ id: 'sql', label: 'SQL', priority: 'MUST' as const }], careerDraft: { version: 2 as const, sourceKinds: ['JD' as const] },
+      sourceFingerprint: 'a'.repeat(64), draftFingerprint: 'b'.repeat(64) };
+    const command = careerDraft.buildCareerRoadmapGenerationCommand(recipe, 'request-1', provider, { weeks: 8 });
+    expect(command).toEqual({ ...recipe, requestId: 'request-1', constraints: { weeks: 8 }, consent: {
+      accepted: true, provider: 'deepseek', model: 'deepseek-v4-flash', termsVersion: 'terms-2', profileVersion: 'gateway-profile-2',
+      reviewedRedacted: true, dataRightsConfirmed: true,
+    } });
+    expect(() => careerDraft.buildCareerRoadmapGenerationCommand(recipe, 'request-1', { ...provider, profileVersion: undefined })).toThrow();
+  });
   it('checks the exact owner projection at the committed revision and keeps a later edit readable', async () => {
     const projection = { planNote: '', groups: [], placements: [], relations: [], branches: [], choiceSets: [], privateItems: [] };
     const approved = { sourceFingerprint: 'a'.repeat(64), draftFingerprint: '876c5aad52808251de5fab2730628eb6a579544ad4d6d4de6898cc256b48349b' };
@@ -221,6 +240,7 @@ describe('career workflow request contracts', () => {
     expect(careerDraft.careerConsentProfileKey({ ...profile, id: 'groq' })).not.toBe(accepted);
     expect(careerDraft.careerConsentProfileKey({ ...profile, model: 'alternate' })).not.toBe(accepted);
     expect(careerDraft.careerConsentProfileKey({ ...profile, consentTermsVersion: 'v2' })).not.toBe(accepted);
+    expect(careerDraft.careerConsentProfileKey({ ...profile, profileVersion: 'different-gateway-profile' })).not.toBe(accepted);
   });
 
   it('binds provider consent to the model, terms, rights, and reviewed redacted source', () => {

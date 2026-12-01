@@ -4,9 +4,11 @@ import type { ResearchCapabilityViewV1, ResearchViewV1 } from '@lms/types';
 import {
   buildStartResearchPayload,
   sanitizeConstraints,
+  mergeResearchHistory,
 } from '../use-deep-research';
-import { DeepResearchPanel } from '../deep-research-panel';
-import { validateResearchFormDraft } from './research-labels';
+import { ResearchForm } from './research-form';
+import { ResearchProgress } from './research-progress';
+import { formatTerminalReasonMessage, validateResearchFormDraft } from './research-labels';
 import { buildBlueprintMarkdown, ResearchResultSummary } from './research-result-summary';
 
 const SAMPLE_CAPABILITIES: ResearchCapabilityViewV1 = {
@@ -199,6 +201,47 @@ const FORBIDDEN_INTERNAL_TOKENS = [
 ];
 
 describe('Research Advisor WP-F3 & WP-F4', () => {
+  it('preserves loaded history while accepting newer revisions from polling', () => {
+    const older = makeSampleTask({ id: 'older', revision: 2, acceptedAt: '2026-11-20T00:00:00Z' });
+    const newer = makeSampleTask({ id: 'newer', revision: 3, status: 'COMPLETED', acceptedAt: '2026-11-29T00:00:00Z' });
+    const rows = mergeResearchHistory([older, { ...newer, revision: 1, status: 'PLANNING' }], [newer]);
+    expect(rows.map((row) => row.id)).toEqual(['newer', 'older']);
+    expect(rows[0]!.status).toBe('COMPLETED');
+    expect(mergeResearchHistory(rows, [{ ...newer, revision: 1, status: 'PLANNING' }])[0]!.status).toBe('COMPLETED');
+  });
+  it.each([false, true])('explains uncertain execution without encouraging duplicates, expired=%s', (expired) => {
+    const task = makeSampleTask({ status: expired ? 'EXPIRED' : 'PLANNING', phase: expired ? 'TERMINAL' : 'PLANNING',
+      executionState: expired ? 'TERMINAL' : 'RECOVERING', reason: 'PROVIDER_OUTCOME_UNCERTAIN', canCancel: !expired });
+    const html = renderToStaticMarkup(<ResearchProgress task={task} isRunning={!expired} cancelling={false} onCancel={vi.fn()} onRetryWithConfig={vi.fn()} />);
+    expect(html).toContain('Cần xác minh kết quả');
+    expect(html).toContain('không gửi lại yêu cầu');
+    expect(html).not.toContain('animate-spin');
+    expect(html).not.toContain('Thử lại');
+  });
+  it('offers one natural research input and keeps additional context without choosing a mode', () => {
+    const html = renderToStaticMarkup(<ResearchForm capabilities={SAMPLE_CAPABILITIES} capabilitiesLoading={false}
+      capabilitiesError={null} onReloadCapabilities={vi.fn()} submitting={false} disabledByActiveTask={false}
+      prefillDraft={null} onStart={vi.fn()} />);
+    expect(html).not.toContain('aria-label="Chế độ nghiên cứu"');
+    expect(html).toContain('Bối cảnh / Yêu cầu thêm');
+    expect(html).toContain('Tùy chọn');
+    expect(html).toContain('aria-controls="research-options"');
+    const built = buildStartResearchPayload({ requestId: '11111111-1111-4111-8111-111111111111', capabilities: SAMPLE_CAPABILITIES,
+      params: { goal: 'So sánh và thiết kế ứng dụng', additionalContext: 'Nhóm hai người', seeds: [], language: 'vi', consentAccepted: true } });
+    expect(built.ok && built.payload.additionalContext).toBe('Nhóm hai người');
+    expect(built.ok && built.payload.researchMode).toBeUndefined();
+  });
+
+  it('shows model-only provenance in both the report and Markdown export', () => {
+    const task = makeSampleTask();
+    task.result!.reportMeta = { researchMode: 'GENERAL_RESEARCH', generatedAt: task.result!.asOf, provenanceMode: 'MODEL_ONLY_ADVISORY' };
+    task.result!.sources = [];
+    const md = buildBlueprintMarkdown(task);
+    const html = renderToStaticMarkup(<ResearchResultSummary task={task} copied={false} onCopy={vi.fn()} />);
+    expect(md).toMatch(/chưa (?:được )?đối chiếu (?:với )?tài liệu nguồn ngoài/);
+    expect(html).toMatch(/chưa (?:được )?đối chiếu (?:với )?tài liệu nguồn ngoài/);
+    expect(html).toContain('Tải Markdown');
+  });
   it('buildBlueprintMarkdown and ResearchResultSummary omit raw enums, internal jargon, and raw evidence/rights IDs', () => {
     const task = makeSampleTask();
     const md = buildBlueprintMarkdown(task);
@@ -221,11 +264,11 @@ describe('Research Advisor WP-F3 & WP-F4', () => {
     expect(md).toContain('[1]');
     expect(md).toContain('[2]');
     expect(md).toContain('Tài liệu PostgreSQL');
-    expect(html).toContain('Tải báo cáo PDF');
+    expect(html).not.toContain('Tải báo cáo PDF');
     expect(html).toContain('Sao chép Markdown');
     expect(html).toContain('Hỏi tiếp trong hội thoại');
-    expect(html).toContain('Cơ sở dữ liệu &amp; Mô hình dữ liệu');
-    expect(html).toContain('Ma trận so sánh công nghệ');
+    expect(html).toContain('PostgreSQL 16 với ràng buộc khóa ngoại.');
+    expect(html).toContain('ACID đầy đủ');
   });
 
   it('sanitizeConstraints preserves customFields and buildStartResearchPayload fails closed without capabilities', () => {
@@ -374,40 +417,19 @@ describe('Research Advisor WP-F3 & WP-F4', () => {
     expect(duplicateField.customFieldErrors[1]).toBeTruthy();
   });
 
-  it('DeepResearchPanel renders clean product branding without internal jargon', () => {
-    const task = makeSampleTask();
-    const html = renderToStaticMarkup(
-      <DeepResearchPanel
-        open
-        onClose={vi.fn()}
-        tasks={[task]}
-        activeTask={null}
-        displayedTask={task}
-        selectedTaskId={task.id}
-        onSelectTask={vi.fn()}
-        capabilities={SAMPLE_CAPABILITIES}
-        capabilitiesLoading={false}
-        capabilitiesError={null}
-        onReloadCapabilities={vi.fn()}
-        submitting={false}
-        cancelling={false}
-        error={null}
-        onStart={vi.fn()}
-        onCancel={vi.fn()}
-        onAskFollowUp={vi.fn()}
-      />,
-    );
-
-    expect(html).toContain('Tư vấn Nghiên cứu Ứng dụng &amp; Công nghệ');
-    expect(html).toContain('Tài liệu kỹ thuật chính thức &amp; Catalog NexEdu');
-    expect(html).toContain('Đã lưu vào hội thoại');
-    expect(html).toContain('max-h-[65vh]');
+  it('report and natural form use product language without internal jargon', () => {
+    const html = renderToStaticMarkup(<>
+      <ResearchForm capabilities={SAMPLE_CAPABILITIES} capabilitiesLoading={false} capabilitiesError={null}
+        onReloadCapabilities={vi.fn()} submitting={false} disabledByActiveTask={false} prefillDraft={null} onStart={vi.fn()} />
+      <ResearchResultSummary task={makeSampleTask()} capabilities={SAMPLE_CAPABILITIES} copied={false} onCopy={vi.fn()} />
+    </>);
+    expect(html).toContain('Bạn muốn nghiên cứu điều gì?');
+    expect(html).toContain('PostgreSQL');
     expect(html).not.toContain('Agent 2');
     expect(html).not.toContain('Agent 1');
-    expect(html).not.toContain('Nghiên cứu sâu');
   });
 
-  it('renders WAIT_CAPACITY state, progress counts, and keeps form eligible when backup route is ready despite primary cooldown', () => {
+  it('renders compact capacity waiting without technical progress counts and retains cancellation', () => {
     const waitingTask = makeSampleTask({
       status: 'SYNTHESIZING',
       phase: 'SYNTHESIZING',
@@ -424,37 +446,56 @@ describe('Research Advisor WP-F3 & WP-F4', () => {
       result: null,
     });
     const html = renderToStaticMarkup(
-      <DeepResearchPanel
-        open
-        onClose={vi.fn()}
-        tasks={[waitingTask]}
-        activeTask={waitingTask}
-        displayedTask={waitingTask}
-        selectedTaskId={waitingTask.id}
-        onSelectTask={vi.fn()}
-        capabilities={{
-          ...SAMPLE_CAPABILITIES,
-          primary: { ...SAMPLE_CAPABILITIES.primary, available: false },
-          availabilityState: 'READY',
-        }}
-        capabilitiesLoading={false}
-        capabilitiesError={null}
-        onReloadCapabilities={vi.fn()}
-        submitting={false}
-        cancelling={false}
-        error={null}
-        onStart={vi.fn()}
-        onCancel={vi.fn()}
-        onAskFollowUp={vi.fn()}
-      />,
+      <ResearchProgress task={waitingTask} isRunning cancelling={false} onCancel={vi.fn()} />,
     );
 
     expect(html).toContain('Đang chờ để tiếp tục nghiên cứu');
-    expect(html).toContain('3/5 bước');
-    expect(html).toContain('4 nguồn');
+    expect(html).not.toContain('3/5 bước');
+    expect(html).not.toContain('4 nguồn');
+    expect(html).not.toContain('Tiến trình nghiên cứu');
     expect(html).toContain('Dừng nghiên cứu');
     expect(html).not.toContain('tạm thời chưa sẵn sàng');
     expect(html).not.toContain('WAIT_CAPACITY');
     expect(html).not.toContain('Groq');
+  });
+
+  it.each([
+    ['PLANNING', 'Đang phân tích yêu cầu...'],
+    ['COLLECTING', 'Đang tìm kiếm tài liệu...'],
+    ['VERIFYING', 'Đang phân tích tài liệu...'],
+    ['SYNTHESIZING', 'Đang tổng hợp báo cáo...'],
+  ] as const)('uses the actual %s activity without duplicated request text', (phase, activity) => {
+    const task = makeSampleTask({ phase, status: phase, result: null, canCancel: true });
+    const html = renderToStaticMarkup(<ResearchProgress task={task} isRunning cancelling={false} onCancel={vi.fn()} />);
+    expect(html).toContain(activity);
+    expect(html).not.toContain(task.goal);
+  });
+
+  it('shows a useful partial result as finished without a system error banner', () => {
+    const task = makeSampleTask({ status: 'PARTIAL', reason: 'PARTIAL_EVIDENCE' });
+    const html = renderToStaticMarkup(<ResearchProgress task={task} isRunning={false} cancelling={false} onCancel={vi.fn()} />);
+    expect(html).toContain('Hoàn thành');
+    expect(html).not.toContain('role="alert"');
+    expect(html).not.toContain('một phần');
+  });
+
+  it('lets terminal task status win over stale running and phase presentation', () => {
+    const task = makeSampleTask({ status: 'PARTIAL', phase: 'PLANNING', canCancel: false });
+    const html = renderToStaticMarkup(<ResearchProgress task={task} isRunning cancelling={false} onCancel={vi.fn()} />);
+    expect(html).toContain('Hoàn thành');
+    expect(html).not.toContain('Đang phân tích yêu cầu');
+    expect(html).not.toContain('animate-spin');
+  });
+
+  it('keeps a real execution failure actionable even when a draft result exists', () => {
+    const task = makeSampleTask({ status: 'FAILED', reason: 'PROVIDER_TEMPORARILY_UNAVAILABLE' });
+    const html = renderToStaticMarkup(<ResearchProgress task={task} isRunning={false} cancelling={false} onCancel={vi.fn()} onRetryWithConfig={vi.fn()} />);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Thử lại');
+  });
+
+  it('does not describe a rejected research output as a provider outage', () => {
+    const task = makeSampleTask({ status: 'FAILED', reason: 'RESEARCH_OUTPUT_INVALID' });
+    expect(formatTerminalReasonMessage(task)).toBe('Chưa thể tạo báo cáo nghiên cứu hoàn chỉnh. Bạn có thể thử lại hoặc điều chỉnh yêu cầu.');
   });
 });

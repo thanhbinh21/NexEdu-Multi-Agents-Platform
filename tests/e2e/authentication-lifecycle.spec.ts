@@ -17,7 +17,9 @@ test.setTimeout(120_000);
 const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
 const marker = `auth-lifecycle-${randomUUID()}`;
 const password = `Development ${randomUUID()}`;
+const preserveFixtures = process.env.AUTH_LIFECYCLE_PRESERVE_FIXTURES === '1';
 const emails: string[] = [];
+const preservedUserIds: string[] = [];
 let db: pg.Client;
 let notificationDb: pg.Client;
 let otpSecret: string;
@@ -77,6 +79,12 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (!db) return;
   try {
+    if (preserveFixtures) {
+      const owned = await db.query('SELECT id FROM users WHERE email = ANY($1::text[]) ORDER BY id', [emails]);
+      preservedUserIds.push(...owned.rows.map(row => row.id));
+      console.info(`[auth-lifecycle] preserved fixture user ids: ${preservedUserIds.join(', ') || '(none)'}`);
+      return;
+    }
     const owned = await db.query('SELECT id FROM users WHERE email = ANY($1::text[])', [emails]);
     const ids = owned.rows.map(row => row.id);
     await db.query('BEGIN');

@@ -683,6 +683,36 @@ describe('AuthService Google OAuth boundary', () => {
     expect(prisma.user.create).not.toHaveBeenCalled();
   });
 
+  it('does not treat an unverified Google email as proof of the account email during authenticated linking', async () => {
+    prisma.googleOAuthState.findUnique.mockResolvedValue({
+      id: 'state-unverified-link', nonceHash: 'nonce-hash', codeVerifierHash: hashOAuthSecret('raw-code-verifier'),
+      intent: 'LINK', userId: 'credential-user', returnTo: '/profile?tab=security', authVersion: 1,
+      sessionRevision: 'session-revision', reauthChallengeId: 'reauth-1',
+      expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+    });
+    prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
+    mocks.verifyGoogleIdToken.mockResolvedValue({
+      sub: 'google-subject-unverified-link', email: 'existing@example.test', emailVerified: false,
+    });
+    prisma.googleOAuthIdentity.findUnique.mockResolvedValue(null);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'credential-user', email: 'existing@example.test', role: 'LEARNER', status: 'ACTIVE', authVersion: 1,
+    });
+    prisma.user.findMany.mockResolvedValue([{ id: 'credential-user', email: 'existing@example.test' }]);
+    prisma.authChallenge.findUnique.mockResolvedValue({
+      id: 'reauth-1', purpose: 'REAUTH', consumedAt: new Date(), userId: 'credential-user', authVersion: 1,
+      sessionRevision: 'session-revision',
+    });
+
+    await service.completeGoogleCallback({
+      code: 'google-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'trace-unverified-google-link',
+    });
+
+    expect(prisma.googleOAuthHandoff.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ intent: 'LINK', providerSubject: 'google-subject-unverified-link', providerEmail: null }),
+    });
+  });
+
   it('refuses to exchange a handoff for a suspended account and does not mint tokens', async () => {
     prisma.googleOAuthHandoff.findUnique.mockResolvedValue({
       id: 'handoff-1', codeHash: 'hash', userId: 'user-1', authVersion: 0, returnTo: '/dashboard', expiresAt: new Date(Date.now() + 60_000), consumedAt: null,

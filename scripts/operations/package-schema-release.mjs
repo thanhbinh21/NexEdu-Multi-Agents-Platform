@@ -6,6 +6,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SERVICES = ['ai', 'auth', 'catalog', 'learning', 'payment', 'platform'];
 
+function isForwardMigration(value) {
+  // This already-applied migration must retain its original Prisma ledger identity.
+  return value === 'auth-service/202611280001_ai_access_grants'
+    || /^(?:ai|auth|catalog|learning|payment|platform)-service\/\d{14}_[a-z0-9_]+$/.test(value);
+}
+
 function hash(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -81,7 +87,7 @@ function collectFiles(repositoryRoot, forwardMigrations) {
     for (const migration of directories) {
       const allowlistKey = `${serviceName}/${migration}`;
       if (migration !== '0_baseline') {
-        if (!/^\d{14}_[a-z0-9_]+$/.test(migration) || !expectedForwards.has(allowlistKey)) {
+        if (!isForwardMigration(allowlistKey) || !expectedForwards.has(allowlistKey)) {
           throw new Error(`${serviceName} migration ${migration} is not allowlisted for this release.`);
         }
         includedForwards.add(allowlistKey);
@@ -217,7 +223,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === pat
     if (args.some(arg => arg !== '--verify' && !arg.startsWith('--allow-forward='))
       || args.filter(arg => arg === '--verify').length > 1
       || forwardMigrations.length !== new Set(forwardMigrations).size
-      || forwardMigrations.some(value => !/^(?:ai|auth|catalog|learning|payment|platform)-service\/\d{14}_[a-z0-9_]+$/.test(value))) {
+      || forwardMigrations.some(value => !isForwardMigration(value))) {
       throw new Error('Usage: node scripts/operations/package-schema-release.mjs [--verify] [--allow-forward=<owner-service>/<timestamp_name> ...]');
     }
     const options = { forwardMigrations };

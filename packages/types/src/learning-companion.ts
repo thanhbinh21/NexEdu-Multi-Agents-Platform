@@ -11,6 +11,7 @@ export const COMPANION_BOUNDS = {
   historyMessages: 16,
   inputTokens: 12_000,
   passages: 6,
+  contextRefs: 5,
   supportingCards: 3,
   relatedCards: 3,
   turnTimeoutMs: 90_000,
@@ -33,7 +34,7 @@ const companionContextRefSchemaBase = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('MY_ROADMAP'), id: uuid }).strict(),
   z.object({ kind: z.literal('PUBLIC_ROADMAP'), id: catalogId }).strict(),
   z.object({ kind: z.literal('SKILL_ROADMAP'), id: catalogId }).strict(),
-  z.object({ kind: z.literal('ITEM'), id: catalogId }).strict(),
+  z.object({ kind: z.literal('ITEM'), id: catalogId, roadmapId: uuid.optional() }).strict(),
   z.object({ kind: z.literal('LESSON'), courseId: uuid, lessonId: boundedNonblank(140) }).strict(),
 ]);
 
@@ -51,11 +52,36 @@ const consentSchema = z.object({
   accepted: z.literal(true),
 }).strict();
 
+export const companionConsentScopeSchema = z.enum(['CHAT_ONLY', 'CHAT_AND_ROADMAP_SUGGESTIONS']);
+export type CompanionConsentScope = z.infer<typeof companionConsentScopeSchema>;
+export const COMPANION_SHARED_CONSENT_SCOPE: CompanionConsentScope = 'CHAT_AND_ROADMAP_SUGGESTIONS';
+
+const conversationConsentSchema = z.object({
+  termsVersion: z.string().trim().min(1).max(100),
+  profileVersion: z.string().trim().min(1).max(100),
+  accepted: z.literal(true),
+  scope: companionConsentScopeSchema.default('CHAT_ONLY'),
+  operatorConsent: consentSchema.optional(),
+}).strict().superRefine((consent, context) => {
+  if (consent.scope === COMPANION_SHARED_CONSENT_SCOPE && !consent.operatorConsent) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['operatorConsent'], message: 'Shared consent requires current operator terms and profile claims' });
+  }
+  if (consent.scope === 'CHAT_ONLY' && consent.operatorConsent) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['operatorConsent'], message: 'Operator claims require shared consent scope' });
+  }
+});
+
 export const createCompanionConversationRequestSchema = requestBody(z.object({
   requestId: uuid,
-  consent: consentSchema,
+  consent: conversationConsentSchema,
 }).strict());
-export type CreateCompanionConversationRequest = z.infer<typeof createCompanionConversationRequestSchema>;
+export type CreateCompanionConversationRequest = z.input<typeof createCompanionConversationRequestSchema>;
+
+export const updateCompanionConversationConsentRequestSchema = requestBody(z.object({
+  expectedRevision: positiveRevision,
+  consent: conversationConsentSchema,
+}).strict());
+export type UpdateCompanionConversationConsentRequest = z.input<typeof updateCompanionConversationConsentRequestSchema>;
 
 export const createCompanionTurnRequestSchema = requestBody(z.object({
   requestId: uuid,
@@ -63,8 +89,8 @@ export const createCompanionTurnRequestSchema = requestBody(z.object({
   expectedRevision: positiveRevision,
   text: boundedText,
   mode: z.enum(['CHAT', 'PRACTICE']).optional(),
-  contextRefs: z.array(companionContextRefSchemaBase).min(1).max(3).optional(),
-  contextSnapshot: z.array(z.object({ ref: companionContextRefSchemaBase, contentHash, roadmapRevision: positiveRevision.optional() }).strict()).min(1).max(3).optional(),
+  contextRefs: z.array(companionContextRefSchemaBase).min(1).max(COMPANION_BOUNDS.contextRefs).optional(),
+  contextSnapshot: z.array(z.object({ ref: companionContextRefSchemaBase, contentHash, roadmapRevision: positiveRevision.optional() }).strict()).min(1).max(COMPANION_BOUNDS.contextRefs).optional(),
   practice: z.object({ count: z.number().int().min(1).max(5), format: z.enum(['MCQ', 'SHORT_ANSWER']) }).strict().optional(),
   imageRefs: z.array(z.object({ attachmentId: uuid }).strict()).length(1).optional(),
   imageConsent: consentSchema.optional(),
@@ -390,8 +416,8 @@ export const resolvedCompanionContextSchema = z.object({
 }).strict();
 export type ResolvedCompanionContext = z.infer<typeof resolvedCompanionContextSchema>;
 export const companionContextResolutionSchema = z.object({
-  contexts: z.array(resolvedCompanionContextSchema).max(3),
-  rejected: z.array(z.object({ index: z.number().int().min(0).max(2), reason: companionContextRejectionReasonSchema }).strict()).max(3),
+  contexts: z.array(resolvedCompanionContextSchema).max(COMPANION_BOUNDS.contextRefs),
+  rejected: z.array(z.object({ index: z.number().int().min(0).max(COMPANION_BOUNDS.contextRefs - 1), reason: companionContextRejectionReasonSchema }).strict()).max(COMPANION_BOUNDS.contextRefs),
 }).strict();
 export type CompanionContextResolution = z.infer<typeof companionContextResolutionSchema>;
 
@@ -830,6 +856,10 @@ export const companionConversationViewSchema = z.object({
   conversationId: uuid,
   revision: positiveRevision,
   status: companionConversationStatusSchema,
+  consent: z.object({ profileVersion: boundedNonblank(120), termsVersion: boundedNonblank(120),
+    scope: companionConsentScopeSchema,
+    operatorConsent: z.object({ profileVersion: boundedNonblank(120), termsVersion: boundedNonblank(120) }).strict().optional(),
+    expiresAt: z.string().datetime({ offset: true }) }).strict().optional(),
   turns: z.array(z.lazy(() => companionTurnViewSchema)).max(50),
   nextCursor: z.string().min(1).max(512).nullable(),
   attachmentPurgePending: z.boolean().optional(),
@@ -850,12 +880,12 @@ export const companionTurnViewSchema = z.object({
   inputText: boundedText.optional(),
   result: companionAnswerSchema.optional(),
   actionDecision: companionActionDecisionSchema.optional(),
-  answerOrigin: z.enum(['GEMINI', 'OPENROUTER', 'GROQ', 'SCRIPTED']).optional(),
+  answerOrigin: z.enum(['GEMINI', 'OPENROUTER', 'GROQ', 'DEEPSEEK', 'VIBI', 'UNKNOWN', 'SCRIPTED']).optional(),
   answerPurpose: z.enum(['CATALOG_LOOKUP', 'PERSONAL_ROADMAP_READ']).optional(),
   reason: boundedNonblank(120).optional(),
   truncated: z.boolean().optional(),
   mode: z.enum(['CHAT', 'PRACTICE']).optional(),
-  contextSummary: z.array(z.object({ ref: companionContextRefSchema, title: boundedNonblank(200), providerDisposition: companionProviderDispositionSchema }).strict()).max(3).optional(),
+  contextSummary: z.array(z.object({ ref: companionContextRefSchema, title: boundedNonblank(200), providerDisposition: companionProviderDispositionSchema }).strict()).max(COMPANION_BOUNDS.contextRefs).optional(),
   practice: z.lazy(() => companionPracticeViewSchema).optional(),
   actionRef: z.object({
     kind: z.literal('ROADMAP'),
@@ -973,6 +1003,7 @@ const companionBoundsSchema = z.object({
   historyMessages: z.literal(COMPANION_BOUNDS.historyMessages),
   inputTokens: z.literal(COMPANION_BOUNDS.inputTokens),
   passages: z.literal(COMPANION_BOUNDS.passages),
+  contextRefs: z.literal(COMPANION_BOUNDS.contextRefs).default(COMPANION_BOUNDS.contextRefs),
   supportingCards: z.literal(COMPANION_BOUNDS.supportingCards),
   relatedCards: z.literal(COMPANION_BOUNDS.relatedCards),
   turnTimeoutMs: z.literal(COMPANION_BOUNDS.turnTimeoutMs),
