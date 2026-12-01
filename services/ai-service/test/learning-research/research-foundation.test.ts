@@ -42,6 +42,24 @@ describe('Research Foundation (WP1)', () => {
     expect(matchApprovedPublisherUrl('https://nextjs.org/docs-private/export')).toBeNull();
     expect(matchApprovedPublisherUrl('https://raw.githubusercontent.com/nestjs/docs.nestjs.com/master/README.md.private')).toBeNull();
   });
+  it('preserves selected publisher priority before applying the bounded index-read allowance', async () => {
+    const requestedHosts: string[] = [];
+    const plan: ResearchPlanV1 = {version:1,subQuestions:[{questionId:'q1',question:'Next.js application architecture',desiredEvidenceKind:'MANUAL'}],
+      queries:['Next.js app router'],publisherFamilies:['nextjs-docs','w3c-standards'],clarificationNeeded:false};
+    await searchPublisherIndex(plan,{policyVersion:PUBLISHER_INDEX_POLICY_VERSION,maxIndexGets:1},new AbortController().signal,{
+      fetchUrl:async url=>{requestedHosts.push(url.hostname);return makeMockResponse('');},
+    });
+    expect(requestedHosts).toEqual(['nextjs.org']);
+  });
+  it('discovers approved links from an HTML landing page for a Markdown-capable publisher', async () => {
+    const plan: ResearchPlanV1 = {version:1,subQuestions:[{questionId:'q1',question:'Next.js application architecture',desiredEvidenceKind:'MANUAL'}],
+      queries:['Next.js app router'],publisherFamilies:['nextjs-docs'],clarificationNeeded:false};
+    const found=await searchPublisherIndex(plan,{policyVersion:PUBLISHER_INDEX_POLICY_VERSION,maxIndexGets:1},new AbortController().signal,{
+      fetchUrl:async()=>makeMockResponse('<!DOCTYPE html><html><body><a href="/docs/app">Next.js App Router</a><a href="https://evil.example/private">Reject</a></body></html>'),
+    });
+    expect(found.map(candidate=>candidate.normalizedUrl)).toContain('https://nextjs.org/docs/app');
+    expect(found.every(candidate=>candidate.publisherKey==='nextjs-docs')).toBe(true);
+  });
   it('reports rejected reference positions without echoing private URLs', () => {
     const partition = partitionResearchSeeds(['http://127.0.0.1/secrets', 'https://www.postgresql.org/docs/16/', 'https://private.example/internal']);
     expect(partition.rejectedSeedIndexes).toEqual([0, 2]);

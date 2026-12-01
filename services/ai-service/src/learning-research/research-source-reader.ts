@@ -654,13 +654,14 @@ export async function searchPublisherIndex(
       const structured = publisher.discoveryKind;
       const cached = !deps.fetchUrl ? discoveryCache.get(matchedIndex.normalizedUrl) : undefined;
       let body: string;
+      let mime = cached?.mime ?? '';
       if (cached && cached.expiresAt > Date.now()) body = cached.body;
       else {
         indexGets++;
         policy.onIndexGet?.();
         const response = await fetchFn(new URL(matchedIndex.normalizedUrl), reqSignal);
         const status = response.statusCode ?? 0;
-        const mime = response.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? '';
+        mime = response.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? '';
         if (status !== 200 || !['text/html', 'application/xhtml+xml', 'text/plain', ...(structured ? ['text/markdown', 'application/xml', 'text/xml', 'application/json'] : [])].includes(mime)) {
           response.destroy();
           continue;
@@ -671,7 +672,7 @@ export async function searchPublisherIndex(
           discoveryCache.set(matchedIndex.normalizedUrl, { body, mime, expiresAt: Date.now() + 900_000 });
         }
       }
-      if (structured) {
+      if (structured && !(structured === 'LLMS_TXT' && ['text/html', 'application/xhtml+xml'].includes(mime))) {
         if (/<!DOCTYPE|<!ENTITY/iu.test(body)) continue;
         const refs: Array<{ url: string; title: string }> = [];
         if (structured === 'SITEMAP_XML') {

@@ -267,7 +267,10 @@ export function isResearchEvidenceProviderExportable(
 
 export function getApprovedPublishersForFamilies(families: readonly string[]): ApprovedPublisher[] {
   if (!families.length) return [...APPROVED_PUBLISHERS];
-  const matched = APPROVED_PUBLISHERS.filter((p) => families.includes(p.publisherKey));
+  const matched = [...new Set(families)].flatMap(key => {
+    const publisher = APPROVED_PUBLISHERS.find(entry => entry.publisherKey === key);
+    return publisher ? [publisher] : [];
+  });
   return matched.length ? matched : [...APPROVED_PUBLISHERS];
 }
 
