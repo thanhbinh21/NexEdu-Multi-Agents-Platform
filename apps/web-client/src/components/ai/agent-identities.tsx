@@ -1,4 +1,3 @@
-import { FileSearch } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface AgentAvatarProps {
@@ -75,7 +74,34 @@ export function Agent2Avatar({ className }: AgentAvatarProps) {
   );
 }
 
-/** CV/JD entry mark, grouped with the other learner AI identities. */
+/**
+ * Career AI visual emblem: NexEdu CV/JD to My Roadmap.
+ * Geometric folded profile sheet paired with a skill-matching node.
+ */
 export function CareerRoadmapAvatar({ className }: AgentAvatarProps) {
-  return <FileSearch aria-hidden="true" className={cn('size-8 shrink-0 text-info', className)} />;
+  return (
+    <svg
+      viewBox="7 6 27 27"
+      fill="none"
+      aria-hidden="true"
+      className={cn('size-8 shrink-0 text-info', className)}
+    >
+      {/* Folded CV/JD sheet */}
+      <path
+        d="M12 11.5C12 10.4 12.9 9.5 14 9.5H21.5L26.5 14.5V27.5C26.5 28.6 25.6 29.5 24.5 29.5H14C12.9 29.5 12 28.6 12 27.5V11.5Z"
+        fill="currentColor"
+        fillOpacity="0.14"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      {/* Folded corner */}
+      <path d="M21 9.5V14.5H26.5" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" />
+      {/* Extracted skill lines */}
+      <path d="M15.5 18H21.5M15.5 22H19.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+      {/* Matched career target node */}
+      <circle cx="25.5" cy="24.5" r="3.4" fill="currentColor" fillOpacity="0.22" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M28 27L30.5 29.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
 }

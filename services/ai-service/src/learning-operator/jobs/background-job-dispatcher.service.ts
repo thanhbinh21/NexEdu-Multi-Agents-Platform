@@ -19,6 +19,10 @@ import { canDispatchAiJobs, resolveAiProcessRole, type AiProcessRole } from '../
 import { developmentSession } from '../../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../../qualification/browser-live-session.js';
 import { reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
+import {
+  evaluateResearchExecutionSessionAndWindow,
+  resolveCurrentResearchExecutionSessionId,
+} from '../../learning-research/research-execution-session.js';
 
 type DispatchStore = Pick<PrismaService, '$transaction' | 'aiAgentJobOutbox' | 'aiJobQuarantine' | 'aiRuntimeAuthority' | 'learningOperatorTask' | 'learningCompanionTurn' | 'researchTask'>;
 type Publisher = (envelope: AiBackgroundJobEnvelope, key: string) => Promise<void>;
@@ -109,6 +113,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
           if (browser || session) {
             if (!browser && session?.definition.operational && session.isActive() && session.withinWindow(now.getTime())) {
               await this.recovery?.sweepStaleBindings(now, 100, undefined, session);
+              await this.recovery?.sweepStaleResearchBindings?.(now, 100, session);
             }
             await this.dispatchDue(now, 100);
           } else {
@@ -233,13 +238,21 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     if (job.schemaVersion === 3) {
       const task = await this.prisma.researchTask.findUnique({
         where: { id: job.targetId },
-        select: { status: true, writerGeneration: true, workflowEpoch: true, deadlineAt: true, handoffStatus: true },
+        select: { status: true, acceptedAt: true, writerGeneration: true, workflowEpoch: true, deadlineAt: true, handoffStatus: true, usageJournal: true },
       });
       if (!task) return 'TARGET_MISSING';
       if (task.writerGeneration !== job.writerGeneration || task.workflowEpoch !== job.workflowEpoch) return 'TARGET_SUPERSEDED';
       if (job.kind === 'RUN_RESEARCH') {
         if (Math.min(task.deadlineAt.getTime(), Date.parse(job.expiresAt)) <= Date.now()) return 'TARGET_EXPIRED';
-        return ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'].includes(task.status) ? null : 'TARGET_NOT_RUNNABLE';
+        if (!['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'].includes(task.status)) return 'TARGET_NOT_RUNNABLE';
+        const sessionCheck = evaluateResearchExecutionSessionAndWindow({
+          acceptedAt: task.acceptedAt,
+          nowMs: Date.now(),
+          usageJournal: task.usageJournal,
+          currentExecutionSessionId: resolveCurrentResearchExecutionSessionId(task.writerGeneration),
+        });
+        if (!sessionCheck.allowed) return sessionCheck.reason;
+        return null;
       }
       return task.handoffStatus === 'PENDING' ? null : 'TARGET_NOT_RUNNABLE';
     }
@@ -285,7 +298,13 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     }
     const job = { ...parsed.data, deliveryRevision: row.deliveryRevision };
     const finishTargetDisposition = async (reason: string) => {
-      if (job.schemaVersion === 3 && job.kind === 'RUN_RESEARCH' && reason === 'TARGET_EXPIRED') {
+      if (
+        job.schemaVersion === 3 &&
+        job.kind === 'RUN_RESEARCH' &&
+        (reason === 'TARGET_EXPIRED' ||
+          reason === 'RESEARCH_DISPATCH_WINDOW_EXPIRED' ||
+          reason === 'RESEARCH_EXECUTION_SESSION_STALE')
+      ) {
         await this.prisma.$transaction(async tx => {
           await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
           const outcome = await reconcileResearchRunOutbox(tx, {

@@ -278,8 +278,8 @@ describe('WP4 T4.1 · Readers-first compatibility, flag gating & pinned admissio
         },
         aiProviderRequest: {
           findMany: vi.fn(async () => [
-            { requestId: reqLegacy, status: 'DISPATCHING', resultRef: null },
-            { requestId: reqGraph, status: 'DISPATCHING', resultRef: null },
+            { requestId: reqLegacy, status: 'DISPATCHING', resultRef: null, attempts: [{ dispatchState: 'DISPATCHING', phase: 'GENERATE' }] },
+            { requestId: reqGraph, status: 'DISPATCHING', resultRef: null, attempts: [{ dispatchState: 'DISPATCHING', phase: 'GENERATE' }] },
           ]),
           findUnique: vi.fn(async ({ where }: any) => ({
             requestId: where?.callerService_requestId?.requestId ?? reqLegacy,

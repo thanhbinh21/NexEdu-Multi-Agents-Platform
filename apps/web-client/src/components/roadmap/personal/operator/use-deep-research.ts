@@ -408,6 +408,7 @@ export function useDeepResearch({
 
     let cancelled = false;
     let handoffPolls = 0;
+    const abortController = new AbortController();
     const schedule = () => {
       pollTimerRef.current = setTimeout(async () => {
         if (cancelled) return;
@@ -415,7 +416,11 @@ export function useDeepResearch({
           const detailUrl = isStandalone
             ? `/api/learning-research/tasks/${encodeURIComponent(watchTaskId)}`
             : `/api/learning-companion/conversations/${encodeURIComponent(conversationId!)}/research/${encodeURIComponent(watchTaskId)}`;
-          const res = await fetch(detailUrl, { cache: 'no-store', headers: actorId ? { 'x-expected-user-id': actorId } : {} });
+          const res = await fetch(detailUrl, {
+            cache: 'no-store',
+            signal: abortController.signal,
+            headers: actorId ? { 'x-expected-user-id': actorId } : {},
+          });
           const json = await res.json();
           const parsed = json?.success ? researchViewV1Schema.safeParse(json.data) : null;
           if (parsed?.success && !cancelled) {
@@ -446,19 +451,21 @@ export function useDeepResearch({
               emitResearchTaskUpdate({ taskId: updated.id, status: updated.status, actorId });
             }
           }
-        } catch {
+        } catch (err) {
+          if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
           // Keep polling with backoff on transient network hiccups.
         }
-          if (!cancelled) {
-            pollDelayRef.current = Math.min(5_000, Math.round(pollDelayRef.current * 1.5));
-            schedule();
-          }
-        }, pollDelayRef.current);
-      };
+        if (!cancelled) {
+          pollDelayRef.current = Math.min(5_000, Math.round(pollDelayRef.current * 1.5));
+          schedule();
+        }
+      }, pollDelayRef.current);
+    };
 
     schedule();
     return () => {
       cancelled = true;
+      abortController.abort();
       clearPoll();
     };
   }, [activeTaskId, actorId, awaitingHandoffTaskId, clearPoll, conversationId, enabled, isStandalone]);

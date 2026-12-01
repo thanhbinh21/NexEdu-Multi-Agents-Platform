@@ -1,12 +1,10 @@
 # NexEdu Research Advisor v1 — Quality Improvement Master Plan
 
-> **Current authority - final core Development handoff:** section12.19, following PO continuation and core-only scope. SSRC and Multi-Agent are excluded; subjective usefulness belongs to PO. Preserve hard correctness/security/CPM/UNKNOWN/bounds and all verified implementations. No architecture study, new framework, speculative budget or repeated LIVE loop.
+> **Current authority — Agent 2 V1 — DONE (Development V1 Closed, 2026-12-01):** see §12.20. PO accepted Agent 2 research quality and functionality, and final Kafka/model-dispatch stabilization, technical cleanup, and offline verification passed. Historical mixed LIVE qualification outcomes (§12.18) and known limitations are retained honestly without retroactive regrading. V1 development scope is closed; do not expand features, modify Agent 1, add frameworks, reopen provider qualification, implement Multi-Agent, or commit/push.
 
-> **Historical execution authority — superseded for this task:** các tranche RQ-01 → RQ-06 và execution order bên dưới là provenance cũ. PO giao ER-1 → ER-4 theo kiến trúc cuối tại §12.9; §12.10 ghi nhận triển khai và LIVE disposition mới. Không mở rộng sang Multi-Agent/Learning Copilot.
+> **Historical execution authority — superseded for this task:** các tranche RQ-01 → RQ-06 và execution order bên dưới là provenance cũ. PO giao ER-1 → ER-4 theo kiến trúc cuối tại §12.9; §12.10–§12.19 ghi nhận triển khai và LIVE disposition trước closure §12.20. Không mở rộng sang Multi-Agent/Learning Copilot.
 
-> **Current outcome:** Development candidate is running for PO review; qualification is PARTIAL, not all-PASS. OriginalTOEICPASS; typoFAILhistorical; BackendREVIEWhadlocalNOT_SENTfailure; performancepersistedPARTIAL. Core contract/reader/dispatch-classification fixes are verified. SSRCcancelled/excluded, Multi-Agentnotrun/excluded. HistoricalUNKNOWNunchanged; no furtherproviderqualificationcallsplanned.
-
-> **For agentic workers:** read section12.19 access checkpoint and12.18 handoff and currentPOcore-only policy. Do not reopen excludedSSRC/Multi-Agent, retry historicaltasks/UNKNOWN, repeat passed suites, inflatebudgets or declare mixedqualificationall-PASS. Candidate is available for PO; further targeted work requires the next PO direction. No commit/push, production, credentials, billing, framework or export gate.
+> **Final closure outcome (2026-12-01):** **Agent 2 V1 — DONE** (Development V1 closed on PO Acceptance + final technical stabilization). Historical LIVE qualification remains accurately recorded as PARTIAL (original TOEIC PASS; typo FAIL; Backend local NOT_SENT; performance PARTIAL; SSRC & Multi-Agent excluded). Historical UNKNOWN ledgers remain intact; zero new LIVE provider calls were executed during final stabilization.
 
 **Ngày:** 2026-11-30 (Asia/Saigon). **Goal:** từ yêu cầu tự nhiên tạo nghiên cứu đáp ứng mục tiêu, có phân tích và đề xuất thực dụng, phân biệt sự thật đã kiểm chứng với suy luận và giả định.
 
@@ -1065,3 +1063,46 @@ The actual handoff impediment in this continuation was runtime access: AI7264 re
 Fresh browser readback confirms original TOEIC report88d00420-99f9-4a7d-8e2d-76ce97acfb41 shows its stack-design/MVP text and numbered references, with no rawevidenceIDs. GuardedPGreadback confirms originalstatusCOMPLETED, report20686chars, samehash50257f557c453a69bd0839359c996004de0a184da48ca2d560520c8a7c98f212 and11SETTLEDrequests. No historical report/ledger/data mutation, replay/refund or provider call was performed. FinaldiffcheckPASS; application source unchanged in this continuation, prior targetedverification remains its recorded evidence (not falsely called rerun).
 
 Candidate available at http://localhost:3000/research with browser left on the independently accepted original TOEIC. Development handoff readiness is restored; qualification remainsPARTIAL as detailed12.18. No claim that the Backend exception is fixed by better diagnostics, that every report is fully correct, or that POhasaccepted. Further corechanges must follow a concrete defect/evidence, not repeatedgeneration to optimize subjective scores. No commit/push/production/billing/provider/credential changes.
+
+
+### 12.20 Agent 2 V1 Final Stabilization & Closure — 2026-12-01
+
+**Status: Agent 2 V1 — DONE (Development V1 Closed).** PO explicitly accepted Agent 2's current research quality and functionality and authorized final stabilization and closure of V1 without feature expansion, new frameworks, LIVE re-qualification, Multi-Agent implementation, Agent 1 changes, or commit/push.
+
+#### 1. Kafka & Model Dispatch Hardening (Application & CPM Boundary)
+
+- **Execution Session + 30-Minute Admission Window (`RESEARCH_MODEL_DISPATCH_MAX_AGE_MS = 1_800_000`):**
+  - Added additive optional `executionSessionId` to `researchExecutionJournalV1Schema` and `researchExecutionJournalV2Schema` in `packages/types/src/learning-research.ts` (zero Prisma migration; full historical readback compatibility).
+  - Created `services/ai-service/src/learning-research/research-execution-session.ts`: resolves a fresh per-boot UUID (`boot:<uuid>`) in Development/`combined` runtime so restarting `ai-service` immediately blocks stale prior-session tasks from auto-dispatching model calls; supports explicit `NEXEDU_RESEARCH_EXECUTION_SESSION_ID` for shared multi-process sessions and `gen:<writerGeneration>` in non-development distributed roles (`api`/`dispatcher`/`worker`), preserving full Kafka async processing, multi-user concurrency, horizontal scalability, and fault tolerance without disabling Kafka retry/redelivery.
+  - Enforced `evaluateResearchExecutionSessionAndWindow` across all Agent 2 dispatch boundaries:
+    - **Authoritative CPM boundary (`ai-capability.service.ts`):** enforced in `submitResearchV2Step()` (after `prior` readback so existing `SETTLED` and `UNKNOWN`/`RUNNING -> BLOCKED_UNKNOWN` remain intact) and inside the `SELECT ... FOR UPDATE` lock in `markDispatching()` (clamping `dispatchUntil` to `acceptedAt + 30m`, fail-closed before `RESERVED -> DISPATCHING`).
+    - **Worker claim & outbox recovery (`research-task.service.ts`, `research-recovery.ts`, `background-job-dispatcher.service.ts`, `background-job-recovery.service.ts`):** stamps `executionSessionId` on admission; expires stale-session or >30m tasks cleanly (`STALE_TERMINAL` / outbox `COMPLETE`) without spinning Kafka or calling models, while preserving `HOLD_UNRESOLVED` whenever any unresolved `RESERVED`/`DISPATCHING`/`UNKNOWN` provider dispatch exists.
+- **Recovery defects resolved:**
+  - `hasUnresolvedResearchProviderDispatch()` in `research-recovery.ts`: replaced invalid enum string `'SENT'` with `'RESERVED'` (`RESERVED | DISPATCHING | UNKNOWN`) and replaced N+1 `findUnique` queries inside the transaction with a single batched `findMany` (with fallback for minimal mocks and defensive `attempts ?? []`).
+  - `BackgroundJobDispatcherService.runCycle()` & `BackgroundJobRecoveryService.sweepStaleResearchBindings()`: wired session-scoped stale `CLAIMED` Research outbox sweep in Development Operational mode so crashed Research tasks do not remain permanently stuck in `CLAIMED`.
+
+#### 2. Final Technical Audit & Cleanup (Agent 2 Only)
+
+- Removed duplicate `emitJobEnqueued()` method and simplified unreachable `(cutover && ...)` branch in `backupAvailable` (`services/ai-service/src/learning-research/research-task.service.ts`).
+- Removed leftover temporary verification script `apps/web-client/.tmp-research-pdf-semantic-check.mjs`.
+- Fixed Web Client Agent 2 resource lifecycle cleanup: added `AbortController` signal cancellation on poll unmount/scope change in `apps/web-client/src/components/roadmap/personal/operator/use-deep-research.ts`, and unmount/re-trigger timer cleanup (`copyTimerRef`) in `apps/web-client/src/components/research/deep-research-workspace.tsx`.
+- Retained historical `FIXED_V1` and `LANGGRAPH_V1` reader/resume paths intact per compatibility policy; Agent 1 (`RUN_OPERATOR` / `RUN_COMPANION`) behavior untouched.
+
+#### 3. Offline & Build Verification Evidence (Zero New LIVE Provider Calls)
+
+| Boundary | Command | Result |
+|---|---|---|
+| Shared types build & tests | `pnpm --filter @lms/types build`; `pnpm --filter @lms/types exec vitest run --exclude "dist/**" --maxWorkers=2` | Exit 0; **27 files / 398 tests passed**. |
+| Agent 2 Research offline suite | `pnpm --filter @lms/ai-service exec vitest run test/learning-research --maxWorkers=2` (+ `research-wp1-safety.test.ts` rerun post TS-narrowing fix) | Exit 0; **14 files / 282 tests passed**, 1 opt-in DB file (2 tests) skipped. Includes new execution-session, 30m window, `HOLD_UNRESOLVED`, dispatcher, and dev-session sweep regressions, plus updated allowlist assertion in `research-v2-foundation.test.ts`. |
+| Shared Kafka & CPM boundary | `pnpm --filter @lms/ai-service exec vitest run test/learning-operator/jobs/background-job-worker.service.test.ts test/learning-operator/jobs/background-job-recovery.service.test.ts test/learning-operator/jobs/background-jobs.module.test.ts test/capabilities/ai-capability.service.test.ts --maxWorkers=2` | Exit 0; **4 files / 349 tests passed** (Worker 76, Recovery 57, Module 2, CPM 214 including new CPM execution-session & 30m window regressions). Zero Agent 1 regression. |
+| AI Service build | `pnpm --filter @lms/ai-service build` | Exit 0. |
+| Web Client Research tests & build | `pnpm --filter web-client exec vitest run src/components/roadmap/personal/operator/research src/components/research src/lib/server/learning-companion-bff.test.ts --maxWorkers=2`; `pnpm --filter web-client build` | Exit 0; **7 files / 47 tests passed**; Next.js build + TypeScript + 83 static pages passed. |
+
+#### 4. Honest Known Limitations & Closure Boundaries
+
+- **Historical LIVE qualification & content limits (§12.18):** Retained without alteration (original TOEIC PASS; typo FAIL; Backend historical pre-dispatch NOT_SENT root cause unrecoverable from pre-fix metadata; web-performance PARTIAL with PostgreSQL `EXPLAIN ANALYZE` caveat; SSRC & Multi-Agent excluded). Model-generated technical advice remains subject to user review.
+- **Preserved accounting/uncertainty records:** All historical `UNKNOWN` provider requests/attempts and reservations remain preserved intact without replay, refund, or reset.
+- **Unrelated repository items outside Agent 2 V1 scope:** Pre-existing out-of-scope whole-Web test failures (`admin-server-session.test.ts`, `learning-companion-panel.continuity.test.tsx`) and pre-existing Research hook ESLint `set-state-in-effect` warnings recorded in Final Master Plan §4.6 remain untouched.
+- **Production & human study gates:** Development V1 closure does not claim production deployment readiness, paid-provider qualification, or formal human learning-effectiveness study (`HUMAN VALIDATION PENDING` for thesis/product metrics outside PO acceptance).
+
+**Agent 2 (Research Advisor) V1 is hereby CLOSED — DONE.** Development moves to the next planned stage without reopening V1 scope.

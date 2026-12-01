@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BookOpen, ChevronDown, Loader2, PanelLeft, PencilLine, Plus } from 'lucide-react';
+import { BookOpen, ChevronDown, PencilLine, Plus } from 'lucide-react';
 import type { CompanionContextRef, OwnerEditOperationV1, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
 import { companionContextRefSchema } from '@lms/types';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
+import { AiWorkspaceAuthLoading, AiWorkspaceFrame } from '@/components/ai/ai-workspace-shell';
 import { AppShell } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -142,30 +143,8 @@ function AgentWorkspaceForActor({
     },
   });
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(min-width: 768px)');
-    const syncDrawer = (matches: boolean) => {
-      if (!matches) setSidebarOpen(false);
-    };
-    syncDrawer(mq.matches);
-    const onChange = (event: MediaQueryListEvent) => syncDrawer(event.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (sidebarOpen && window.innerWidth < 768) {
-        setSidebarOpen(false);
-        setTimeout(() => sidebarToggleRef.current?.focus(), 0);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sidebarOpen]);
+  const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
+  const handleOpenSidebar = useCallback(() => setSidebarOpen(true), []);
 
   const activeWorkflowTask = operatorWorkflow.task;
   const operatorTaskLinkedInConversation = Boolean(
@@ -408,11 +387,19 @@ function AgentWorkspaceForActor({
   };
 
   return (
-    <AppShell constrainedViewport withFooter={false}>
-      <div className="relative flex h-full min-h-0 w-full flex-1 overflow-hidden rounded-2xl border border-border/60 bg-card/70 shadow-lg backdrop-blur-xl">
+    <>
+    <AiWorkspaceFrame
+      sidebarOpen={sidebarOpen}
+      onOpenSidebar={handleOpenSidebar}
+      onCloseSidebar={handleCloseSidebar}
+      sidebarId="agent-workspace-sidebar"
+      sidebarLabel="Thanh điều hướng trợ lý học tập"
+      sidebarToggleRef={sidebarToggleRef}
+      sidebarContent={
         <AgentWorkspaceSidebar
+          embedded
           open={sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
+          onClose={handleCloseSidebar}
           onNewChat={handleNewChat}
           onStartCreateRoadmap={() => {
             void companion.beforeSwitch().then((ok) => {
@@ -490,89 +477,70 @@ function AgentWorkspaceForActor({
           }}
           onOpenPrivacy={() => setPrivacyDialogOpen(true)}
         />
-
-        {/* Central Chat Area */}
-        <section className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/45">
-          {/* Top Bar */}
-          <header className="z-10 flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-card/85 px-3.5 py-2.5 backdrop-blur-md">
-            <div className="flex min-w-0 items-center gap-2.5">
-              {!sidebarOpen && (
-                <Button
-                  ref={sidebarToggleRef}
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Mở thanh bên"
-                  aria-expanded={sidebarOpen}
-                  aria-controls="agent-workspace-sidebar"
-                  className="size-8 shrink-0"
-                  onClick={() => setSidebarOpen(true)}
-                >
-                  <PanelLeft className="size-4" />
-                </Button>
-              )}
-              <Agent1Avatar className="size-8" />
-              <div className="min-w-0">
-                <h1 className="truncate text-sm font-semibold text-foreground">
-                  {resolveWorkspaceHeaderTitle({
-                    operatorTask: activeWorkflowTask,
-                    showStandaloneOperator,
-                  })}
-                </h1>
-                <p className="truncate text-[11px] text-muted-foreground">
-                  {companion.selectedContexts.length
-                    ? `${companion.selectedContexts.length} nguồn học đã chọn`
-                    : companion.conversation?.turns.length
-                      ? `${companion.conversation.turns.length} lượt trao đổi`
-                      : 'Hỏi đáp kiến thức & lập My Roadmap'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button type="button" variant="secondary" size="sm" className="inline-flex h-8 gap-1.5 px-2 text-xs"
-                title="Quản lý nguồn học đã chọn" onClick={openContextPicker}>
-                <BookOpen className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                <span className="hidden sm:inline">Nguồn ({companion.selectedContexts.length}/5)</span>
-              </Button>
-              {returnTo && (
-                <Link href={returnTo} className="hidden text-xs font-medium text-primary underline sm:inline-flex">
-                  Quay lại
-                </Link>
-              )}
-              {canEditOwnedRoadmap(operatorWorkflow.capabilities) && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1.5 text-xs"
-                  title="Chỉnh sửa My Roadmap hiện có"
-                  onClick={() => {
-                    operatorWorkflow.setEditFormOpen(true);
-                    if (!operatorWorkflow.ownedEditPlansLoaded) void operatorWorkflow.loadOwnedEditPlans();
-                  }}
-                >
-                  <PencilLine className="size-3.5 text-primary" aria-hidden="true" />
-                  <span className="hidden sm:inline">Sửa My Roadmap</span>
-                </Button>
-              )}
-              {!sidebarOpen && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Hội thoại mới"
-                  title="Hội thoại mới"
-                  className="size-8"
-                  onClick={handleNewChat}
-                >
-                  <Plus className="size-4" />
-                </Button>
-              )}
-            </div>
-          </header>
-
-          {/* Timeline */}
+      }
+      headerAvatar={<Agent1Avatar className="size-8" />}
+      headerTitle={resolveWorkspaceHeaderTitle({
+        operatorTask: activeWorkflowTask,
+        showStandaloneOperator,
+      })}
+      headerSubtitle={
+        companion.selectedContexts.length
+          ? `${companion.selectedContexts.length} nguồn học đã chọn`
+          : companion.conversation?.turns.length
+            ? `${companion.conversation.turns.length} lượt trao đổi`
+            : 'Hỏi đáp kiến thức & lập My Roadmap'
+      }
+      headerActions={
+        <>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="inline-flex h-8 gap-1.5 px-2 text-xs"
+            title="Quản lý nguồn học đã chọn"
+            onClick={openContextPicker}
+          >
+            <BookOpen className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+            <span className="hidden sm:inline">Nguồn ({companion.selectedContexts.length}/5)</span>
+          </Button>
+          {returnTo && (
+            <Link href={returnTo} className="hidden text-xs font-medium text-primary underline sm:inline-flex">
+              Quay lại
+            </Link>
+          )}
+          {canEditOwnedRoadmap(operatorWorkflow.capabilities) && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 text-xs"
+              title="Chỉnh sửa My Roadmap hiện có"
+              onClick={() => {
+                operatorWorkflow.setEditFormOpen(true);
+                if (!operatorWorkflow.ownedEditPlansLoaded) void operatorWorkflow.loadOwnedEditPlans();
+              }}
+            >
+              <PencilLine className="size-3.5 text-primary" aria-hidden="true" />
+              <span className="hidden sm:inline">Sửa My Roadmap</span>
+            </Button>
+          )}
+          {!sidebarOpen && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Hội thoại mới"
+              title="Hội thoại mới"
+              className="size-8"
+              onClick={handleNewChat}
+            >
+              <Plus className="size-4" />
+            </Button>
+          )}
+        </>
+      }
+    >
+      {/* Timeline */}
           <AgentChatTimeline
             actorId={actorId}
             authReady
@@ -737,7 +705,7 @@ function AgentWorkspaceForActor({
               void executeSubmit(false);
             }}
           />
-        </section>
+    </AiWorkspaceFrame>
 
         <Dialog open={contextDrawerOpen} onOpenChange={(open) => { if (open) openContextPicker(); else cancelContextPicker(); }} aria-labelledby="companion-context-dialog-title">
           <DialogContent onClose={cancelContextPicker} className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-y-auto">
@@ -764,7 +732,6 @@ function AgentWorkspaceForActor({
             </div>
           </DialogContent>
         </Dialog>
-      </div>
 
       <ConfirmDialog
         isOpen={combinedConsentOpen}
@@ -791,7 +758,7 @@ function AgentWorkspaceForActor({
         confirmLabel="Dừng câu trả lời"
         onConfirm={confirmStopActiveTurn}
       />
-      {activeTurnCancelChanged && <p role="alert" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-950">Lượt trả lời đã thay đổi. Hãy kiểm tra trạng thái trước khi thử lại.</p>}
+      {activeTurnCancelChanged && <p role="alert" className="rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">Lượt trả lời đã thay đổi. Hãy kiểm tra trạng thái trước khi thử lại.</p>}
 
       {/* Secondary / Composed / Append Roadmap Preparation Dialog */}
       <Dialog
@@ -1055,7 +1022,7 @@ function AgentWorkspaceForActor({
         confirmLabel="Xóa hội thoại"
         onConfirm={() => companion.deleteConversation(deleteTargetId)}
       />
-    </AppShell>
+    </>
   );
 }
 
@@ -1104,14 +1071,7 @@ export function AgentWorkspace({
   }, [initialConversationId, initialPreselect, initialReturnTo, initialTaskId, searchParams]);
 
   if (!authReady) {
-    return (
-      <AppShell constrainedViewport withFooter={false}>
-        <div className="m-auto flex items-center gap-2 rounded-2xl border border-border/60 bg-card/70 px-5 py-4 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
-          <p role="status">Đang kiểm tra phiên đăng nhập…</p>
-        </div>
-      </AppShell>
-    );
+    return <AiWorkspaceAuthLoading />;
   }
 
   return (

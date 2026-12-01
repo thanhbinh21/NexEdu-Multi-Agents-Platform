@@ -12,7 +12,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { CompanionMarkdown } from '@/components/roadmap/personal/operator/companion-markdown';
-import { Agent2Avatar } from '@/components/ai/agent-identities';
 
 export function buildBlueprintMarkdown(
   task: ResearchViewV1,
@@ -70,12 +69,9 @@ export function ResearchResultSummary({
     <section aria-label="Báo cáo nghiên cứu" className="overflow-hidden rounded-2xl border border-border/70 bg-card">
       <header className="space-y-4 border-b border-border/70 px-5 py-5 sm:px-8 sm:py-6">
         <div className="mx-auto max-w-[75ch] space-y-4">
-        <div className="flex items-center gap-3">
-          <Agent2Avatar className="size-9" />
-          <div>
-            <h2 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{textTitle ?? canonical?.title ?? (fullReport ? 'Báo cáo nghiên cứu' : 'Tổng hợp nhanh')}</h2>
-            <p className="mt-1 text-xs text-muted-foreground">Research Advisor · {fullReport ? 'Phân tích và đề xuất' : 'Kết quả và gợi ý cho yêu cầu của bạn'}</p>
-          </div>
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{textTitle ?? canonical?.title ?? (fullReport ? 'Báo cáo nghiên cứu' : 'Tổng hợp nhanh')}</h2>
+          <p className="mt-1 text-xs text-muted-foreground">{fullReport ? 'Phân tích và đề xuất từ tài liệu đã xác minh' : 'Kết quả và gợi ý cho yêu cầu của bạn'}</p>
         </div>
       <div className="flex flex-wrap gap-2">
         {!result.reportText && fullReport && onDownloadPdf && (

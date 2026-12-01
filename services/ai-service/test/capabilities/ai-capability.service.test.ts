@@ -8,6 +8,12 @@ import { AGENT_ROUTING_POLICY_VERSION, AI_POLICY, deriveAgentRoutingRequirements
 import * as developmentSessionMod from '../../src/agent-core/policies/development-session.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
 import { assessResearchGoalCoverage, selectResearchContextForGoals } from '../../src/learning-research/research-quality.js';
+import {
+  RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
+  resetResearchExecutionSessionForTest,
+  resolveCurrentResearchExecutionSessionId,
+  setResearchExecutionSessionIdForTest,
+} from '../../src/learning-research/research-execution-session.js';
 import { GeminiQuotaStoreUnavailableError, geminiQuotaPoolKey, geminiQuotaWindow } from '../../src/infrastructure/llm/gemini-quota.store.js';
 import { GeminiProviderError, GeminiProviderTransport } from '../../src/infrastructure/llm/gemini-transport.js';
 import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../../src/learning-operator/providers/ai-decision.provider.js';
@@ -470,6 +476,7 @@ function researchMarkerHarness(opts: {
     sourcePolicyVersion: opts.sourcePolicyMismatch ? 'publisher-index-v0' : sourcePolicyVersion };
   stepIntents[`${phase}:${workflowEpoch}:${inferenceWorkflowEpoch}:${stepOrdinal}:PRIMARY`] = intent;
   const journal = researchExecutionJournalV1Schema.parse({ version: 1, engine: 'LANGGRAPH_V1',
+    executionSessionId: resolveCurrentResearchExecutionSessionId(1),
     boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
     cursor: opts.journalCursorMismatch ? phase === 'PLAN' ? 'DECIDE' : 'PLAN'
       : phase === 'SYNTH' ? 'SYNTHESIZE' : phase,
@@ -506,6 +513,7 @@ function researchMarkerHarness(opts: {
       reservedOutputTokens: null, observedOutputTokens: 0, request: requestRow });
   }
   const task = { id: taskId, ownerId, status: 'PLANNING', writerGeneration: 1, workflowEpoch,
+    acceptedAt: new Date(nowMs - 1_000),
     leaseToken, leaseUntil: new Date(nowMs + 30_000), deadlineAt: new Date(nowMs + 120_000), sourcePolicyVersion,
     usageJournal: rawJournal };
   const prisma: any = {
@@ -737,7 +745,11 @@ describe('central AI capability requests', () => {
     vi.spyOn(service as any, 'assertCaller').mockImplementation(() => {});
     vi.spyOn(service as any, 'assertProvenance').mockImplementation(() => {});
     vi.spyOn(service as any, 'assertDataPolicy').mockImplementation(() => {});
-    vi.spyOn(service as any, 'persistedCapabilityOwner').mockResolvedValue({ ownerId: actorId, acceptedAt: new Date(now - 60_000) });
+    vi.spyOn(service as any, 'persistedCapabilityOwner').mockResolvedValue({
+      ownerId: actorId,
+      acceptedAt: new Date(now - 60_000),
+      usageJournal: { version: 2, executionSessionId: resolveCurrentResearchExecutionSessionId(1) },
+    });
     vi.spyOn(service as any, 'findRequest').mockResolvedValueOnce(null).mockResolvedValueOnce(row);
     vi.spyOn(service as any, 'authority').mockResolvedValue({ generation: 1, state: 'ACTIVE' });
     vi.spyOn(service as any, 'evaluateCapabilityRoutes').mockResolvedValue({ anyAvailable: true, routes: [
@@ -783,7 +795,11 @@ describe('central AI capability requests', () => {
     vi.spyOn(service as any, 'assertCaller').mockImplementation(() => {});
     vi.spyOn(service as any, 'assertProvenance').mockImplementation(() => {});
     vi.spyOn(service as any, 'assertDataPolicy').mockImplementation(() => {});
-    vi.spyOn(service as any, 'persistedCapabilityOwner').mockResolvedValue({ ownerId: actorId, acceptedAt: new Date(now - 60_000) });
+    vi.spyOn(service as any, 'persistedCapabilityOwner').mockResolvedValue({
+      ownerId: actorId,
+      acceptedAt: new Date(now - 60_000),
+      usageJournal: { version: 2, executionSessionId: resolveCurrentResearchExecutionSessionId(1) },
+    });
     vi.spyOn(service as any, 'findRequest').mockResolvedValueOnce(null).mockResolvedValueOnce(row);
     vi.spyOn(service as any, 'authority').mockResolvedValue({ generation: 1, state: 'ACTIVE' });
     vi.spyOn(service as any, 'evaluateCapabilityRoutes').mockResolvedValue({ anyAvailable: true, routes: [
@@ -863,7 +879,11 @@ describe('central AI capability requests', () => {
     vi.spyOn(service as any, 'assertCaller').mockImplementation(() => {});
     vi.spyOn(service as any, 'assertProvenance').mockImplementation(() => {});
     vi.spyOn(service as any, 'assertDataPolicy').mockImplementation(() => {});
-    vi.spyOn(service as any, 'persistedCapabilityOwner').mockResolvedValue({ ownerId: actorId, acceptedAt: new Date(now - 60_000) });
+    vi.spyOn(service as any, 'persistedCapabilityOwner').mockResolvedValue({
+      ownerId: actorId,
+      acceptedAt: new Date(now - 60_000),
+      usageJournal: { version: 2, executionSessionId: resolveCurrentResearchExecutionSessionId(1) },
+    });
     vi.spyOn(service as any, 'findRequest').mockResolvedValue(null);
     vi.spyOn(service as any, 'authority').mockResolvedValue({ generation: 1, state: 'ACTIVE' });
     vi.spyOn(service as any, 'evaluateCapabilityRoutes').mockResolvedValue({ anyAvailable: true, routes: [
@@ -1459,10 +1479,12 @@ describe('central AI capability requests', () => {
       ];
       const task = {
         id: taskId, ownerId, status: 'PLANNING', writerGeneration: 1, workflowEpoch: 1, leaseToken: 4,
+        acceptedAt: new Date(Date.now() - 1_000),
         leaseUntil: new Date(Date.now() + 30_000), deadlineAt: new Date(Date.now() + 120_000),
         sourcePolicyVersion: 'publisher-index-v1',
         usageJournal: {
-          version: 1, engine: 'LANGGRAPH_V1', boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion, cursor: 'PLAN',
+          version: 1, engine: 'LANGGRAPH_V1', executionSessionId: resolveCurrentResearchExecutionSessionId(1),
+          boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion, cursor: 'PLAN',
           logicalStepOrdinal: 0, taskWorkflowEpoch: 1, activeInferenceEpoch: 2, stepIntents,
         },
       };
@@ -2563,6 +2585,7 @@ describe('central AI capability requests', () => {
         usageJournal: {
           version: 1,
           engine: 'LANGGRAPH_V1',
+          executionSessionId: resolveCurrentResearchExecutionSessionId(1),
           boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
           cursor: 'PLAN',
           logicalStepOrdinal: 0,
@@ -4978,6 +5001,7 @@ describe('central AI capability requests', () => {
         usageJournal: {
           version: 1,
           engine: 'LANGGRAPH_V1',
+          executionSessionId: resolveCurrentResearchExecutionSessionId(1),
           boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
           cursor: 'PLAN',
           logicalStepOrdinal: 0,
@@ -5194,7 +5218,8 @@ describe('central AI capability requests', () => {
           profileVersion: 'research-gemini-free-v1', termsVersion: 'research-free-20261122-v1',
           acceptedAt: new Date(now), conversationId, input: storedInput,
           usageJournal: {
-            version: 1, engine: 'LANGGRAPH_V1', boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
+            version: 1, engine: 'LANGGRAPH_V1', executionSessionId: resolveCurrentResearchExecutionSessionId(1),
+            boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
             cursor: 'PLAN', logicalStepOrdinal: 0, taskWorkflowEpoch: 1, activeInferenceEpoch: 1,
             adaptationUsed: false, plan: null, pendingActions: [], actionHistory: [],
             candidateRefs: [], evidenceRefs: [], observation: null, lastDecision: null,
@@ -5330,7 +5355,8 @@ describe('central AI capability requests', () => {
           profileVersion: 'research-gemini-free-v1', termsVersion: 'research-free-20261122-v1',
           acceptedAt: new Date(now), conversationId, input: storedInput,
           usageJournal: {
-            version: 1, engine: 'LANGGRAPH_V1', boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
+            version: 1, engine: 'LANGGRAPH_V1', executionSessionId: resolveCurrentResearchExecutionSessionId(1),
+            boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
             cursor: 'SYNTHESIZE', logicalStepOrdinal: 2, taskWorkflowEpoch: 1, activeInferenceEpoch: 1,
             adaptationUsed: false, plan: null, pendingActions: [], actionHistory: [],
             candidateRefs: [], evidenceRefs: [], observation: null, lastDecision: null,
@@ -5615,5 +5641,104 @@ describe('central AI capability requests', () => {
     const unknownRes = await unknownSvc.submitCapability('learning-service', body2, ['ai:career:generate']);
     expect(unknownRes.status).toBe('UNKNOWN');
     expect(unknownCalls).toBe(1);
+  });
+
+  describe('Agent 2 CPM execution session and 30-minute dispatch window boundary', () => {
+    afterEach(() => {
+      resetResearchExecutionSessionForTest();
+    });
+
+    it('rejects stale-session and >30m Research dispatches in submitResearchV2Step without creating provider requests, while preserving prior UNKNOWN readback', async () => {
+      setResearchExecutionSessionIdForTest('boot:current-session');
+      const { service } = setup();
+      const now = Date.now();
+      const actorId = 'research-owner-session';
+      const taskId = randomUUID();
+      const requestId = randomUUID();
+      const input = { topic: 'Check session boundary' };
+      const req = {
+        requestId,
+        purpose: 'research-text',
+        resource: { kind: 'RESEARCH_TASK', id: taskId, revision: 2 },
+        provenance: { source: 'SYSTEM', actorId, taskId, requestId },
+        inputHash: serviceBodyHash(input),
+        inputSchema: 'research.plan.v2',
+        dataPolicy: 'GENERAL',
+        consent: { accepted: true, profileVersion: 'deepseek-v1', termsVersion: 'terms-v1' },
+        input,
+        options: { maxOutputTokens: 1_000 },
+        deadlineAt: new Date(now + 60_000).toISOString(),
+      };
+      vi.spyOn(service as any, 'assertCaller').mockImplementation(() => {});
+      vi.spyOn(service as any, 'assertProvenance').mockImplementation(() => {});
+      vi.spyOn(service as any, 'assertDataPolicy').mockImplementation(() => {});
+      vi.spyOn(service as any, 'authority').mockResolvedValue({ generation: 1, state: 'ACTIVE' });
+      const evalSpy = vi.spyOn(service as any, 'evaluateCapabilityRoutes');
+      const createSpy = vi.fn();
+      (service as any).createRequest = createSpy;
+
+      // 1) Stale execution session -> fails closed before route evaluation / request creation
+      vi.spyOn(service as any, 'findRequest').mockResolvedValue(null);
+      vi.spyOn(service as any, 'persistedCapabilityOwner').mockResolvedValue({
+        ownerId: actorId,
+        acceptedAt: new Date(now - 60_000),
+        usageJournal: { version: 2, executionSessionId: 'boot:prior-session' },
+      });
+      await expect(service.submitResearchV2Step('ai-service', req, ['ai:research:use'], undefined, {
+        taskId, workflowEpoch: 1, leaseToken: 1,
+      })).resolves.toEqual({ kind: 'FAILED', reason: 'RESEARCH_EXECUTION_SESSION_STALE' });
+      expect(evalSpy).not.toHaveBeenCalled();
+      expect(createSpy).not.toHaveBeenCalled();
+
+      // 2) >30 minutes after admission -> fails closed before route evaluation / request creation
+      vi.spyOn(service as any, 'persistedCapabilityOwner').mockResolvedValue({
+        ownerId: actorId,
+        acceptedAt: new Date(now - RESEARCH_MODEL_DISPATCH_MAX_AGE_MS - 1_000),
+        usageJournal: { version: 2, executionSessionId: 'boot:current-session' },
+      });
+      await expect(service.submitResearchV2Step('ai-service', req, ['ai:research:use'], undefined, {
+        taskId, workflowEpoch: 1, leaseToken: 1,
+      })).resolves.toEqual({ kind: 'FAILED', reason: 'RESEARCH_DISPATCH_WINDOW_EXPIRED' });
+      expect(evalSpy).not.toHaveBeenCalled();
+      expect(createSpy).not.toHaveBeenCalled();
+
+      // 3) Prior UNKNOWN request readback is still preserved as BLOCKED_UNKNOWN even after session rotation
+      vi.spyOn(service as any, 'persistedCapabilityOwner').mockResolvedValue({
+        ownerId: actorId,
+        acceptedAt: new Date(now - RESEARCH_MODEL_DISPATCH_MAX_AGE_MS - 60_000),
+        usageJournal: { version: 2, executionSessionId: 'boot:prior-session' },
+      });
+      vi.spyOn(service as any, 'findRequest').mockResolvedValue({
+        id: randomUUID(),
+        requestId,
+        capability: 'research-text',
+        status: 'UNKNOWN',
+        inputHash: requestPayloadHash(req as any),
+        provider: 'deepseek',
+        model: 'deepseek-v4-flash',
+        deadlineAt: new Date(now + 60_000),
+        createdAt: new Date(now - 10_000),
+        updatedAt: new Date(now - 5_000),
+        result: null,
+        attempts: [],
+      });
+      vi.spyOn(service as any, 'linkedRequests').mockImplementation(async (row: unknown) => [row]);
+      await expect(service.submitResearchV2Step('ai-service', req, ['ai:research:use'], undefined, {
+        taskId, workflowEpoch: 1, leaseToken: 1,
+      })).resolves.toMatchObject({ kind: 'BLOCKED_UNKNOWN', requestId });
+    });
+
+    it('fails closed in markDispatched when execution session is rotated or acceptedAt exceeds 30 minutes', async () => {
+      setResearchExecutionSessionIdForTest('boot:session-1');
+      const staleHarness = researchMarkerHarness({ provider: 'deepseek' });
+      setResearchExecutionSessionIdForTest('boot:session-2');
+      await expect(staleHarness.markDispatched()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      expect(staleHarness.currentAttempt.dispatchState).toBe('RESERVED');
+
+      const expiredHarness = researchMarkerHarness({ provider: 'deepseek' });
+      expiredHarness.task.acceptedAt = new Date(Date.now() - RESEARCH_MODEL_DISPATCH_MAX_AGE_MS - 1_000);
+      await expect(expiredHarness.markDispatched()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      expect(expiredHarness.currentAttempt.dispatchState).toBe('RESERVED');
+    });
   });
 });

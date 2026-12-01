@@ -785,7 +785,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                 {((turn.status === 'COMPLETED' && (Boolean(decision) || Boolean(selectedComposedClone))) || Boolean(nativeCloneAction)) && (decision || nativeCloneAction || selectedComposedClone) && (
                   cloneFlow?.kind === 'RECEIPT' ? (
                     <section aria-label={companionCloneCopy.receipt} className="mr-auto w-full max-w-lg rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 shadow-2xs">
-                      <div className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-400">
+                      <div className="flex items-center gap-2 font-semibold text-success">
                         <Sparkles className="size-4 shrink-0" aria-hidden="true" />
                         <span>{companionCloneCopy.receipt}</span>
                       </div>

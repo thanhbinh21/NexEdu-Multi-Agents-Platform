@@ -8,6 +8,9 @@ const isoDatetime = z.string().datetime({ offset: true });
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
 const safeRef = z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/u);
 
+/** Hard upper bound (30 minutes from admission) for any Research model dispatch or retry. */
+export const RESEARCH_MODEL_DISPATCH_MAX_AGE_MS = 30 * 60 * 1000;
+
 export const RESEARCH_BOUNDS = {
   maxGoalLength: 2_000,
   maxSeeds: 5,
@@ -865,6 +868,7 @@ export type ResearchBackupClaim = z.infer<typeof researchBackupClaimSchema>;
 export const researchExecutionJournalV1Schema = z.object({
   version: z.literal(1),
   engine: z.enum(['FIXED_V1', 'LANGGRAPH_V1']),
+  executionSessionId: safeRef.optional(),
   boundsVersion: z.string().trim().min(1).max(80),
   researchStudyGrantHash: sha256.optional(),
   cursor: z.enum(RESEARCH_GRAPH_CURSORS).default('PLAN'),
@@ -1124,6 +1128,7 @@ export type ResearchQualityStateV1 = z.infer<typeof researchQualityStateV1Schema
 export const researchExecutionJournalV2Schema = z.object({
   version: z.literal(2),
   engine: z.literal('LANGGRAPH_V2'),
+  executionSessionId: safeRef.optional(),
   providerPin: z.enum(['deepseek', 'vibi']).optional(),
   boundsVersion: z.string().trim().min(1).max(80),
   qualityVersion: z.literal(1).optional(),

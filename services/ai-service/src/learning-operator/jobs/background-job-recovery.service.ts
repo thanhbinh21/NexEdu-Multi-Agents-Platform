@@ -379,12 +379,14 @@ export class BackgroundJobRecoveryService {
   async sweepStaleResearchBindings(
     now = new Date(),
     limit = 100,
+    session?: RecoverySession,
   ): Promise<{ requeued: number; deadLettered: number; held: number; completed: number }> {
     const counts = { requeued: 0, deadLettered: 0, held: 0, completed: 0 };
     const rows = await this.prisma.aiAgentJobOutbox.findMany({
       where: {
         schemaVersion: 3,
         status: 'V3',
+        ...(session ? { createdAt: { gte: new Date(session.startsAt) } } : {}),
         OR: [
           { deliveryState: 'CLAIMED', boundLeaseToken: { not: null } },
           { deliveryState: 'RETRY_WAIT', lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', nextAttemptAt: { lte: now } },
@@ -397,6 +399,15 @@ export class BackgroundJobRecoveryService {
       const parsed = aiBackgroundJobV3Schema.safeParse(row.job);
       if (!parsed.success || parsed.data.jobId !== row.id || row.deliveryRevision < 1) continue;
       const job: AiBackgroundJobV3 = { ...parsed.data, deliveryRevision: row.deliveryRevision };
+      if (session) {
+        const rTask = await this.prisma.researchTask.findUnique({
+          where: { id: job.targetId },
+          select: { ownerId: true, acceptedAt: true },
+        });
+        if (!rTask || rTask.acceptedAt.getTime() < session.startsAt || !session.allows(rTask.ownerId, now.getTime(), 'COMPANION')) {
+          continue;
+        }
+      }
       const outcome = await this.prisma.$transaction(async (tx) => {
         if (job.kind === 'RUN_RESEARCH') {
           return reconcileResearchRunOutbox(tx, {

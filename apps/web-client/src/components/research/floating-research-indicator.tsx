@@ -82,37 +82,37 @@ export function FloatingResearchIndicatorCard({
       data-testid="floating-research-indicator"
       className="fixed bottom-5 right-5 left-4 z-40 sm:left-auto sm:w-80"
     >
-      <div className="rounded-2xl border border-sky-200/80 bg-white/90 p-3.5 text-slate-900 shadow-lg shadow-sky-900/10 backdrop-blur-md">
+      <div className="rounded-2xl border border-border/80 bg-card/95 p-3.5 text-foreground shadow-lg backdrop-blur-md">
         {active ? (
           <button
             type="button"
             onClick={() => onOpenTask(task.id)}
-            className="group flex w-full items-start gap-3 rounded-xl text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            className="group flex w-full items-start gap-3 rounded-xl text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <div className="relative flex size-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 ring-1 ring-sky-200/80">
+            <div className="relative flex size-10 shrink-0 items-center justify-center rounded-xl bg-info/10 ring-1 ring-info/25">
               <Agent2Avatar className="size-6" />
               <span
                 aria-hidden="true"
                 className="absolute -top-0.5 -right-0.5 flex size-2.5"
               >
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-400 opacity-75 motion-reduce:animate-none" />
-                <span className="relative inline-flex size-2.5 rounded-full bg-sky-500" />
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info opacity-75 motion-reduce:animate-none" />
+                <span className="relative inline-flex size-2.5 rounded-full bg-info" />
               </span>
             </div>
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-1.5">
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-sky-800">
-                  <Sparkles className="size-3 shrink-0 text-sky-600" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary">
+                  <Sparkles className="size-3 shrink-0 text-info" aria-hidden="true" />
                   Đang nghiên cứu công nghệ
                 </span>
                 <ArrowUpRight
-                  className="size-3.5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-sky-700"
+                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
                   aria-hidden="true"
                 />
               </div>
-              <p className="mt-0.5 line-clamp-1 text-xs font-medium text-slate-700">{task.goal}</p>
-              <p className="mt-1 line-clamp-1 text-[11px] text-slate-500">
+              <p className="mt-0.5 line-clamp-1 text-xs font-medium text-foreground">{task.goal}</p>
+              <p className="mt-1 line-clamp-1 text-[11px] text-muted-foreground">
                 {isWaiting ? 'Đang chờ tiếp tục tổng hợp' : PHASE_LABELS[task.phase]}
                 {verifiedSources > 0 ? ` · ${verifiedSources} nguồn xác minh` : ''}
               </p>
@@ -121,16 +121,16 @@ export function FloatingResearchIndicatorCard({
         ) : (
           <div className="space-y-2.5">
             <div className="flex items-start gap-2.5">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 ring-1 ring-sky-200/80">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-info/10 ring-1 ring-info/25">
                 {task.status === 'COMPLETED' || task.status === 'PARTIAL' ? (
-                  <CheckCircle2 className="size-5 text-emerald-600" aria-hidden="true" />
+                  <CheckCircle2 className="size-5 text-success" aria-hidden="true" />
                 ) : (
-                  <AlertCircle className="size-5 text-amber-600" aria-hidden="true" />
+                  <AlertCircle className="size-5 text-warning" aria-hidden="true" />
                 )}
               </div>
 
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-slate-900">
+                <p className="text-xs font-semibold text-foreground">
                   {task.status === 'COMPLETED'
                     ? 'Nghiên cứu công nghệ đã hoàn tất'
                     : task.status === 'PARTIAL'
@@ -139,21 +139,21 @@ export function FloatingResearchIndicatorCard({
                         ? 'Nghiên cứu đã hết thời gian xử lý'
                         : 'Tác vụ nghiên cứu chưa thể hoàn tất'}
                 </p>
-                <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-600">{task.goal}</p>
+                <p className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">{task.goal}</p>
               </div>
 
               <button
                 type="button"
                 aria-label="Đóng thông báo nghiên cứu"
                 onClick={() => onDismiss(task.id)}
-                className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                className="rounded-lg p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
             </div>
 
             {downloadError && (
-              <p className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700">
+              <p className="rounded-lg bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
                 {downloadError}
               </p>
             )}
@@ -162,7 +162,7 @@ export function FloatingResearchIndicatorCard({
               <button
                 type="button"
                 onClick={() => onOpenTask(task.id)}
-                className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span>
                   {task.status === 'COMPLETED' || task.status === 'PARTIAL' ? 'Xem báo cáo' : 'Xem chi tiết'}
@@ -175,7 +175,7 @@ export function FloatingResearchIndicatorCard({
                   type="button"
                   disabled={downloadingPdf}
                   onClick={() => onDownloadPdf(task)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {downloadingPdf ? (
                     <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
