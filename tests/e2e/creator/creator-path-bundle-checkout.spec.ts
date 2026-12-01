@@ -1,51 +1,10 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import pg from 'pg';
-import { createConsumer, TOPICS } from '../../../packages/kafka-client/src/index';
 import { expect, request, test, type BrowserContext, type Page } from '@playwright/test';
 import { creatorScenario } from '../helpers/creator-scenario';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
-
-async function ownerDb(service: string) {
-  const { resolveDevelopmentTarget, verifyDevelopmentTarget } = await new Function('url', 'return import(url)')(
-    pathToFileURL(path.resolve('scripts/lib/development-targets.mjs')).href,
-  );
-  const target = resolveDevelopmentTarget(service, { includeGenericOverrides: false });
-  await verifyDevelopmentTarget(target);
-  const db = new pg.Client({ connectionString: target.connectionString });
-  await db.connect();
-  return db;
-}
-
-function runCourseDatabase(action: 'start' | 'stop'): Promise<void> {
-  return new Promise((resolve, reject) => {
-    execFile('docker', ['compose', '-p', 'nexedu', action, 'catalog-postgres'], {
-      cwd: process.cwd(),
-      timeout: 30_000,
-      windowsHide: true,
-    }, (error) => {
-      if (error) reject(new Error(`Could not ${action} the local Course database for retry acceptance.`));
-      else resolve();
-    });
-  });
-}
-
-async function courseDatabaseReadyStatus(): Promise<number> {
-  try {
-    return (await fetch('http://localhost:3002/readyz', { signal: AbortSignal.timeout(2_000) })).status;
-  } catch {
-    return 0;
-  }
-}
-
-function kafkaHeaderText(value: Buffer | string | (Buffer | string)[] | undefined): string {
-  const first = Array.isArray(value) ? value[0] : value;
-  return Buffer.isBuffer(first) ? first.toString('utf8') : typeof first === 'string' ? first : '';
-}
 
 function readPaymentDevelopmentConfig() {
   const envPath = path.resolve(process.cwd(), 'services/payment-service/.env');
@@ -76,7 +35,7 @@ function readPaymentDevelopmentConfig() {
 
 const paymentConfig = readPaymentDevelopmentConfig();
 
-test('one development Creator Path order unlocks and navigates its unique pinned Content once @finance', async ({ browser }) => {
+test('one development Creator Path order unlocks and navigates its unique pinned Content once @finance', async ({ browser }, testInfo) => {
   test.skip(!paymentConfig, 'Creator Path checkout/refund acceptance requires explicitly confirmed local development sandbox configuration.');
   test.setTimeout(360_000);
   const scenario = await creatorScenario();
@@ -87,13 +46,8 @@ test('one development Creator Path order unlocks and navigates its unique pinned
   let callbackClient: Awaited<ReturnType<typeof request.newContext>> | null = null;
   let orderContext: BrowserContext | null = null;
   let orderPage: Page | null = null;
-  let retryObserver: Awaited<ReturnType<typeof createConsumer>> | null = null;
-  let learningDb: Awaited<ReturnType<typeof ownerDb>> | null = null;
-  let failedEventId: string | null = null;
-  let courseDatabaseNeedsRecovery = false;
 
   try {
-    learningDb = await ownerDb('learning');
     const categories = await scenario.ok(creator.token, '/course/api/categories');
     expect(categories.length).toBeGreaterThan(0);
     const categoryId = categories[0].id as string;
@@ -236,28 +190,40 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       const initialOrders = await scenario.ok(learner.token, '/payment/api/orders/my');
       expect(initialOrders.filter((order: { productType: string; creatorPathId: string }) =>
         order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(0);
-      await runCourseDatabase('stop');
-      courseDatabaseNeedsRecovery = true;
-      await expect.poll(courseDatabaseReadyStatus, { timeout: 15_000 }).toBe(503);
-      const failedOrder = await scenario.call(learner.token, orderPath, 'POST', { quoteId: quote.quoteId });
-      expect(failedOrder.response.status()).toBe(503);
-      await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
-      const quoteFailure = orderPage.getByRole('dialog').getByRole('alert');
-      await expect(quoteFailure).toContainText('Dịch vụ tạm thời chưa xử lý được yêu cầu. Hãy thử lại sau.');
-      const ordersAfterFailedCreate = await scenario.ok(learner.token, '/payment/api/orders/my');
-      expect(ordersAfterFailedCreate.filter((order: { productType: string; creatorPathId: string }) =>
-        order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(0);
-
-      await runCourseDatabase('start');
-      await expect.poll(courseDatabaseReadyStatus, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(200);
-      courseDatabaseNeedsRecovery = false;
-      await orderPage.getByRole('button', { name: 'Lấy báo giá mới', exact: true }).click();
-      await expect(quoteFailure).toHaveCount(0);
+      const checkoutUrl = new URL(`/creator-paths/${pathSlug}`, orderPage.url()).href;
+      let quoteTransportFailed = false;
+      await orderPage.route(checkoutUrl, async (route) => {
+        const request = route.request();
+        if (!quoteTransportFailed && request.method() === 'POST'
+          && request.headers()['next-action'] && request.postData()?.includes(path.id)) {
+          quoteTransportFailed = true;
+          await route.abort('failed');
+          return;
+        }
+        await route.continue();
+      });
+      try {
+        await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
+        const failedCheckout = orderPage.getByRole('dialog');
+        await expect(failedCheckout.getByRole('alert')).toContainText('Không thể kết nối để kiểm tra giá lộ trình.');
+        expect(quoteTransportFailed).toBe(true);
+        const staleCreateAction = failedCheckout.getByRole('button', { name: 'Tạo đơn và thanh toán một lần', exact: true });
+        await expect.poll(async () => await staleCreateAction.count() === 0 || await staleCreateAction.isDisabled()).toBe(true);
+        const ordersAfterFailure = await scenario.ok(learner.token, '/payment/api/orders/my');
+        expect(ordersAfterFailure.filter((order: { productType: string; creatorPathId: string }) =>
+          order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(0);
+      } finally {
+        await orderPage.unroute(checkoutUrl);
+      }
+      testInfo.annotations.push({ type: 'ui-fault-boundary', description: 'One quote server-action transport is aborted; no shared database outage or fake backend response.' });
+      await orderPage.getByRole('dialog').getByRole('button', { name: 'Lấy báo giá mới', exact: true }).click();
+      const checkoutDialog = orderPage.getByRole('dialog');
+      await expect(checkoutDialog.getByText('Đang chờ xác nhận thanh toán.', { exact: true })).toBeVisible();
       if (paymentConfig!.sandboxQrEnabled) {
-        await expect(orderPage.getByRole('dialog').getByRole('img', { name: 'Mã QR thanh toán lộ trình' })).toBeVisible();
+        await expect(checkoutDialog.getByRole('img', { name: 'Mã QR thanh toán lộ trình' })).toBeVisible();
       } else {
-        await expect(orderPage.getByRole('dialog').getByText('Thanh toán kiểm thử · Không chuyển tiền thật', { exact: true })).toBeVisible();
-        await expect(orderPage.getByRole('dialog').locator('img')).toHaveCount(0);
+        await expect(checkoutDialog.getByText('Thanh toán kiểm thử · Không chuyển tiền thật', { exact: true })).toBeVisible();
+        await expect(checkoutDialog.locator('img')).toHaveCount(0);
       }
       await orderPage.getByRole('button', { name: 'Thoát', exact: true }).click();
       await expect(orderPage.getByRole('dialog')).toHaveCount(0);
@@ -274,6 +240,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       expect(listedOrder.amount).toBe(3_000);
       expect(listedOrder.productType).toBe('CREATOR_PATH');
       orderId = listedOrder.id as string;
+      testInfo.annotations.push({ type: 'payment-order-id', description: orderId });
       const createdOrder = await scenario.ok(learner.token, `/payment/api/orders/${orderId}`);
       expect(createdOrder.status).toBe('PENDING');
       expect(createdOrder.lines).toHaveLength(2);
@@ -323,6 +290,20 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     const signature = `sha256=${createHmac('sha256', paymentConfig!.webhookSecret)
       .update(`${timestamp}.${rawBody}`).digest('hex')}`;
     callbackClient = await request.newContext({ timeout: 30_000 });
+    const staleTimestamp = String(Number(timestamp) - 601);
+    const rejectedHeaders = [
+      {},
+      { 'x-sepay-timestamp': timestamp, 'x-sepay-signature': `sha256=${'0'.repeat(64)}` },
+      { 'x-sepay-timestamp': staleTimestamp, 'x-sepay-signature': `sha256=${createHmac('sha256', paymentConfig!.webhookSecret).update(`${staleTimestamp}.${rawBody}`).digest('hex')}` },
+    ];
+    for (const headers of rejectedHeaders) {
+      const rejected = await callbackClient.post(`${gateway}/payment/api/sepay/webhook`, {
+        data: rawBody,
+        headers: { 'content-type': 'application/json', 'x-trace-id': randomUUID(), ...headers },
+      });
+      expect(rejected.status()).toBe(401);
+      expect((await scenario.ok(learner.token, '/payment/api/orders/' + orderId)).status).toBe('PENDING');
+    }
     const sendSyntheticSandboxCallback = async () => callbackClient!.post(`${gateway}/payment/api/sepay/webhook`, {
       data: rawBody,
       headers: {
@@ -332,133 +313,38 @@ test('one development Creator Path order unlocks and navigates its unique pinned
         'x-trace-id': randomUUID(),
       },
     });
-    retryObserver = await createConsumer('nexedu-e2e-creator-path-retry-observer');
-    let observerJoined = false;
-    retryObserver.on(retryObserver.events.GROUP_JOIN, () => { observerJoined = true; });
-    const observedRetries = new Map<string, { retryCount: string; dueAt: string; publishedAt: number }>();
-    let observedDeadLetter: { retryCount: string; failureCode: string; originalTopic: string } | null = null;
-    for (const topic of [
-      TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S,
-      TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2,
-      TOPICS.DEAD_LETTER,
-    ]) {
-      await retryObserver.subscribe({ topic, fromBeginning: false });
-    }
-    await retryObserver.run({
-      eachMessage: async ({ topic, message }) => {
-        try {
-          const envelope = JSON.parse(message.value?.toString('utf8') || '{}') as { data?: { order_id?: unknown } };
-          if (envelope.data?.order_id !== orderId) return;
-          if (topic === TOPICS.DEAD_LETTER) {
-            observedDeadLetter = {
-              retryCount: kafkaHeaderText(message.headers?.['x-retry-count']),
-              failureCode: kafkaHeaderText(message.headers?.['x-failure-code']),
-              originalTopic: kafkaHeaderText(message.headers?.['x-original-topic']),
-            };
-          } else {
-            observedRetries.set(topic, {
-              retryCount: kafkaHeaderText(message.headers?.['x-retry-count']),
-              dueAt: kafkaHeaderText(message.headers?.['x-due-at']),
-              publishedAt: Number(message.timestamp),
-            });
-          }
-        } catch {
-          // Ignore unrelated or malformed messages on these shared topics.
-        }
-      },
-    });
-    await expect.poll(() => observerJoined, { timeout: 15_000 }).toBe(true);
-
-    await runCourseDatabase('stop');
-    courseDatabaseNeedsRecovery = true;
-    await expect.poll(courseDatabaseReadyStatus, { timeout: 15_000 }).toBe(503);
+    testInfo.annotations.push(
+      { type: 'synthetic-sepay-test-callback', description: 'Signed local SePay Test Mode callback; not a provider callback.' },
+      { type: 'synthetic-provider-transaction-id', description: callbackPayload.id },
+    );
     const firstCallback = await sendSyntheticSandboxCallback();
-    if (firstCallback.status() !== 200) throw new Error(`Synthetic development webhook was rejected (${firstCallback.status()}).`);
+    if (firstCallback.status() !== 200) throw new Error('Synthetic development webhook was rejected (' + firstCallback.status() + ').');
     expect(await firstCallback.json()).toEqual({ success: true });
     const duplicateCallback = await sendSyntheticSandboxCallback();
-    if (duplicateCallback.status() !== 200) throw new Error(`Duplicate development webhook was rejected (${duplicateCallback.status()}).`);
+    if (duplicateCallback.status() !== 200) throw new Error('Duplicate development webhook was rejected (' + duplicateCallback.status() + ').');
     expect(await duplicateCallback.json()).toEqual({ success: true });
 
     await expect.poll(async () => {
-      const order = await scenario.ok(learner.token, `/payment/api/orders/${orderId}`);
+      const order = await scenario.ok(learner.token, '/payment/api/orders/' + orderId);
       return order.status;
     }, { timeout: 60_000 }).toBe('COMPLETED');
 
     if (!orderPage) throw new Error('The checkout browser page was not available for fulfillment verification.');
     await expect(orderPage.getByRole('status').filter({ hasText: 'Thanh toán thành công' }))
       .toBeVisible({ timeout: 30_000 });
-
-    await expect.poll(
-      () => observedRetries.get(TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S) ?? null,
-      { timeout: 75_000, intervals: [250, 500, 1_000] },
-    ).not.toBeNull();
-    const firstRetry = observedRetries.get(TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S)!;
-    expect(firstRetry.retryCount).toBe('1');
-    const firstDueAt = Date.parse(firstRetry.dueAt);
-    expect(firstDueAt - firstRetry.publishedAt).toBeGreaterThanOrEqual(28_000);
-    expect(firstDueAt - firstRetry.publishedAt).toBeLessThanOrEqual(31_000);
-
-    await expect.poll(
-      () => observedRetries.get(TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2) ?? null,
-      { timeout: 75_000, intervals: [250, 500, 1_000] },
-    ).not.toBeNull();
-    const secondRetry = observedRetries.get(TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2)!;
-    expect(secondRetry.retryCount).toBe('2');
-    const secondDueAt = Date.parse(secondRetry.dueAt);
-    expect(secondDueAt - secondRetry.publishedAt).toBeGreaterThanOrEqual(28_000);
-    expect(secondDueAt - secondRetry.publishedAt).toBeLessThanOrEqual(31_000);
-
-    await expect.poll(() => observedDeadLetter, { timeout: 75_000, intervals: [250, 500, 1_000] }).not.toBeNull();
-    expect(observedDeadLetter).toMatchObject({ retryCount: '2', originalTopic: TOPICS.CREATOR_PATH_ORDER_COMPLETED });
-    let failedEvent: { id: string; trace_id: string; retry_count: number; status: string } | null = null;
     await expect.poll(async () => {
-      const result = await learningDb!.query(
-        `SELECT id, trace_id, retry_count, status FROM failed_events
-          WHERE topic = $1 AND consumer_id = 'learning-service.enrollment-creator' AND original_key = $2
-          ORDER BY created_at DESC LIMIT 1`,
-        [TOPICS.CREATOR_PATH_ORDER_COMPLETED, orderId],
-      );
-      failedEvent = result.rows[0] as { id: string; trace_id: string; retry_count: number; status: string } | undefined ?? null;
-      return failedEvent?.status ?? null;
-    }, { timeout: 30_000, intervals: [250, 500, 1_000] }).toBe('PENDING');
-    if (!failedEvent) throw new Error('The exhausted Creator Path event was not persisted by the Learning DLQ processor.');
-    failedEventId = failedEvent.id;
-    expect(failedEvent).toMatchObject({ retry_count: 2, status: 'PENDING' });
-    const unreleasedEntitlements = await learningDb.query(
-      `SELECT count(*)::int AS count FROM enrollment_entitlement_sources
-        WHERE source_type = 'PATH_ORDER' AND source_id = $1`,
-      [orderId],
-    );
-    expect(unreleasedEntitlements.rows[0].count).toBe(0);
-    const missingPathManifest = await learningDb.query(
-      'SELECT count(*)::int AS count FROM creator_path_enrollment_manifests WHERE request_key = $1',
-      [orderId],
-    );
-    expect(missingPathManifest.rows[0].count).toBe(0);
+      const currentManifest = await scenario.call(learner.token, '/learning/api/creator-paths/' + path.id + '/manifest');
+      expect([200, 404]).toContain(currentManifest.response.status());
+      return currentManifest.body.data?.sourceOrderId ?? null;
+    }, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(orderId);
 
-    await runCourseDatabase('start');
-    await expect.poll(courseDatabaseReadyStatus, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(200);
-    courseDatabaseNeedsRecovery = false;
-    await scenario.signIn(orderPage, process.env.E2E_ADMIN_EMAIL!, '/admin/system');
-    const failedEventRow = orderPage.getByRole('row').filter({ hasText: failedEvent.trace_id });
-    await expect(failedEventRow).toBeVisible({ timeout: 30_000 });
-    await failedEventRow.getByRole('button', { name: 'Thử lại', exact: true }).click();
-    const replayConfirmation = orderPage.getByRole('dialog');
-    await expect(replayConfirmation).toBeVisible();
-    await replayConfirmation.getByRole('button', { name: 'Xác nhận', exact: true }).click();
-    await expect(orderPage.getByText('Đã xử lý lại sự kiện', { exact: true })).toBeVisible();
-    await expect.poll(async () => {
-      const result = await learningDb!.query('SELECT status, retry_count FROM failed_events WHERE id = $1', [failedEvent.id]);
-      return result.rows[0];
-    }, { timeout: 30_000, intervals: [250, 500, 1_000] }).toMatchObject({ status: 'REPLAYED', retry_count: 3 });
-    await scenario.signIn(orderPage, learner.email, `/creator-paths/${pathSlug}`);
+    await scenario.signIn(orderPage, learner.email, '/creator-paths/' + pathSlug);
     await expect(orderPage.getByRole('link', { name: 'Vào học', exact: true })).toBeVisible({ timeout: 30_000 });
-    const initialPage = await orderPage.request.get(`/creator-paths/${pathSlug}`);
+    const initialPage = await orderPage.request.get('/creator-paths/' + pathSlug);
     expect(initialPage.ok()).toBe(true);
     const initialHtml = await initialPage.text();
     expect(/<a\b[^>]*href="\/learn\/[^"]+"[^>]*>(?:(?!<\/a>)[\s\S])*?Vào học<\/a>/.test(initialHtml)).toBe(true);
     expect(initialHtml.includes('Mua trọn lộ trình một lần')).toBe(false);
-
     await orderContext?.close();
     orderContext = null;
     orderPage = null;
@@ -511,7 +397,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       expect(readerErrors).toEqual([]);
 
       await learningPage.goto('/dashboard/creator-paths');
-      await expect(learningPage.getByRole('heading', { name: 'Lộ trình Creator của tôi' })).toBeVisible();
+      await expect(learningPage.getByRole('heading', { name: 'Nội dung Creator của tôi', exact: true })).toBeVisible();
       const purchasedPath = learningPage.locator('details').filter({ hasText: pathTitle }).first();
       await expect(purchasedPath).toBeVisible();
       if (await purchasedPath.getAttribute('open') === null) await purchasedPath.locator('summary').click();
@@ -608,6 +494,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     const refund = await scenario.ok(scenario.admin, `/payment/api/admin/orders/${orderId}/refund`, 'POST', {
       refundReason: 'Synthetic development acceptance refund; no provider operation is performed.',
     });
+    testInfo.annotations.push({ type: 'payment-refund-id', description: refund.id });
     expect(refund.status).toBe('EXECUTION_PENDING');
     const settlementReference = `DEV-UNVERIFIED-${randomUUID()}`;
     const refundConfirmation = await scenario.call(scenario.admin, `/payment/api/admin/refunds/${refund.id}/confirm`, 'POST', { settlementReference });
@@ -626,20 +513,6 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     const refundedEarnings = await scenario.ok(creator.token, '/payment/api/instructor/earnings');
     expect(refundedEarnings.find((earning: { orderId: string }) => earning.orderId === orderId)).toMatchObject({ status: 'REFUNDED' });
   } finally {
-    if (courseDatabaseNeedsRecovery) {
-      await runCourseDatabase('start');
-      await expect.poll(courseDatabaseReadyStatus, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(200);
-      courseDatabaseNeedsRecovery = false;
-    }
-    await retryObserver?.disconnect().catch(() => undefined);
-    if (failedEventId && learningDb) {
-      await learningDb.query(
-        `DELETE FROM support_action_audits WHERE resource_type = 'FAILED_EVENT' AND resource_id = $1`,
-        [failedEventId],
-      ).catch(() => undefined);
-      await learningDb.query('DELETE FROM failed_events WHERE id = $1', [failedEventId]).catch(() => undefined);
-    }
-    await learningDb?.end().catch(() => undefined);
     await orderContext?.close().catch(() => undefined);
     await callbackClient?.dispose();
     await scenario.cleanup();

@@ -2364,7 +2364,14 @@ export class CourseController {
       if (result.kind === 'status-forbidden') {
         return res.status(409).json({
           success: false, code: 409,
-          message: 'Only never-published draft Courses can be deleted; use the lifecycle command to hide published content.',
+          message: 'Nội dung không ở trạng thái được phép xóa.',
+          data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      if (result.kind === 'content-deleted') {
+        return res.status(200).json({
+          success: true, code: 200,
+          message: 'Nội dung đã được ẩn khỏi danh sách; lịch sử học vẫn được giữ nguyên.',
           data: null, trace_id: traceId,
         } satisfies ApiResponse<null>);
       }
@@ -2378,7 +2385,7 @@ export class CourseController {
         return res.status(409).json({ success: false, code: 409, message: 'Course history or retained references prevent hard deletion', data: null, trace_id: traceId });
       }
       return res.status(200).json({
-        success: true, code: 200, message: 'Course deleted successfully', data: null, trace_id: traceId,
+        success: true, code: 200, message: 'Đã xóa khóa học thành công.', data: null, trace_id: traceId,
       } satisfies ApiResponse<null>);
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'deleteCourse');

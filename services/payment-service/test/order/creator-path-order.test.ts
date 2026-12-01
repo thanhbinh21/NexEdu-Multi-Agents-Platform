@@ -4,6 +4,7 @@ const catalog = vi.hoisted(() => ({ fetchCreatorPathPurchaseCatalog: vi.fn() }))
 const learning = vi.hoisted(() => ({ checkEnrollmentStatus: vi.fn() }));
 const sepay = vi.hoisted(() => ({ loadSePayConfig: vi.fn(), buildSePayPaymentInfo: vi.fn() }));
 const orderEvents = vi.hoisted(() => ({ appendOrderEvents: vi.fn(), lockOrderForEventAppend: vi.fn() }));
+const runtimeSystemConfig = vi.hoisted(() => ({ readRuntimeSystemConfig: vi.fn() }));
 
 vi.mock('../../src/lib/course-client.js', () => catalog);
 vi.mock('../../src/lib/learning-client.js', () => learning);
@@ -12,6 +13,10 @@ vi.mock('../../src/lib/order-aggregate.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/lib/order-aggregate.js')>();
   return { ...actual, ...orderEvents };
 });
+vi.mock('@lms/nestjs-common', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@lms/nestjs-common')>(),
+  readRuntimeSystemConfig: runtimeSystemConfig.readRuntimeSystemConfig,
+}));
 vi.mock('../../src/lib/outbox.js', () => ({
   enqueueCreatorPathOrderRefundedOutbox: vi.fn(),
   enqueuePaymentRefundedOutbox: vi.fn(),
@@ -50,6 +55,12 @@ describe('Creator Path server-priced checkout', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    runtimeSystemConfig.readRuntimeSystemConfig.mockResolvedValue({
+      value: true,
+      provenance: 'OWNER_DB',
+      updatedAt: null,
+      updatedBy: null,
+    });
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED', 'true');
     vi.stubEnv('PAYMENT_CREATOR_PATH_PURCHASE_ENABLED', 'true');
@@ -147,6 +158,30 @@ describe('Creator Path server-priced checkout', () => {
         { contentId: contentIds[2], chargedAmount: 0, accessAtQuote: 'NEW' },
       ] },
     });
+  });
+
+  it('preserves an issued quote without creating an order during Catalog unavailability and recovers once it returns', async () => {
+    await controller.quoteCreatorPath(pathId, { headers: { 'x-trace-id': 'trace-catalog-recovery' }, query: {} } as any, createResponse() as any);
+    catalog.fetchCreatorPathPurchaseCatalog.mockResolvedValueOnce({ kind: 'UNAVAILABLE' });
+    const unavailable = createResponse();
+
+    await controller.createCreatorPathOrder(pathId, {
+      headers: { 'x-trace-id': 'trace-catalog-recovery' }, body: { quoteId },
+    } as any, unavailable as any);
+
+    expect(unavailable.status).toHaveBeenCalledWith(503);
+    expect(orderCreate).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(quote.orderId).toBeNull();
+
+    const recovered = createResponse();
+    await controller.createCreatorPathOrder(pathId, {
+      headers: { 'x-trace-id': 'trace-catalog-recovery' }, body: { quoteId },
+    } as any, recovered as any);
+
+    expect(recovered.status).toHaveBeenCalledWith(201);
+    expect(recovered.json.mock.calls[0][0]).toMatchObject({ success: true, data: { amount: 200_000 } });
+    expect(orderCreate).toHaveBeenCalledOnce();
   });
 
   it('blocks new paid Path quotes when the purchase flag is off but still allows free Path quotes', async () => {
@@ -270,6 +305,34 @@ describe('Creator Path server-priced checkout', () => {
       data: { orderId: firstOrder.orderId, amount: 200_000, productType: 'CREATOR_PATH' },
     });
     expect(orderCreate).toHaveBeenCalledOnce();
+  });
+
+  it('keeps Creator Path checkout unavailable when SePay is disabled by owner config', async () => {
+    runtimeSystemConfig.readRuntimeSystemConfig.mockResolvedValueOnce({
+      value: false,
+      provenance: 'OWNER_DB',
+      updatedAt: null,
+      updatedBy: 'admin-1',
+    });
+    const res = createResponse();
+
+    await controller.createCreatorPathOrder(pathId, {
+      headers: { 'x-trace-id': 'trace-path-sepay-disabled' },
+      body: { quoteId },
+    } as any, res as any);
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false,
+      code: 503,
+      message: 'Thanh toán có phí hiện chưa khả dụng. Hãy thử lại sau.',
+      data: null,
+      trace_id: 'trace-path-sepay-disabled',
+    }));
+    expect(JSON.stringify(res.json.mock.calls[0]?.[0])).not.toContain('SePay');
+    expect(JSON.stringify(res.json.mock.calls[0]?.[0])).not.toContain('cấu hình');
+    expect(prisma.creatorPathPurchaseQuote.findUnique).not.toHaveBeenCalled();
+    expect(orderCreate).not.toHaveBeenCalled();
   });
 
   it('rejects a second path checkout when a paid Content line is pending in another path order', async () => {

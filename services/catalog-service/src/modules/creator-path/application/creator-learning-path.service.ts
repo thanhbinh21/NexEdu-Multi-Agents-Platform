@@ -196,6 +196,7 @@ export class CreatorLearningPathService {
           status: 'PUBLISHED',
           discoveryStatus: 'VISIBLE',
           creatorResourceKind: 'CONTENT',
+          creatorDeletedAt: null,
           versions: { some: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' } },
         },
         select: { id: true },

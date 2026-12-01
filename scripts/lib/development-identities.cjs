@@ -57,14 +57,27 @@ async function synchronizeDevelopmentUser(db, input, plaintextPassword) {
   }
   const samePassword = existing ? await bcrypt.compare(plaintextPassword, existing.password) : false;
   const password = samePassword ? existing.password : await bcrypt.hash(plaintextPassword, 10);
+  const now = new Date();
   const data = {
     email: input.email, name: input.name, username: input.username, role: input.role,
     status: input.status ?? 'ACTIVE', password, sourceType: 'CREDENTIALS', avatar: input.avatar ?? null,
-    passwordSetAt: existing?.passwordSetAt ?? existing?.createdAt ?? new Date(), legacyAuthAllowed: true,
+    passwordSetAt: existing?.passwordSetAt ?? existing?.createdAt ?? now, legacyAuthAllowed: true,
   };
-  const changedAuth = existing && (!samePassword || existing.role !== data.role || existing.status !== data.status || existing.email !== data.email);
-  if (changedAuth) await db.refreshToken.deleteMany({ where: { userId: input.id } });
-  return db.user.upsert({ where: { id: input.id }, update: data, create: { id: input.id, ...data } });
+  const changedAuth = Boolean(existing && (
+    !samePassword || existing.role !== data.role || existing.status !== data.status || existing.email !== data.email
+  ));
+  if (changedAuth) {
+    await db.refreshToken.deleteMany({ where: { userId: input.id } });
+    await db.authSession.updateMany({
+      where: { userId: input.id, revokedAt: null },
+      data: { revokedAt: now },
+    });
+  }
+  return db.user.upsert({
+    where: { id: input.id },
+    update: changedAuth ? { ...data, authVersion: { increment: 1 } } : data,
+    create: { id: input.id, ...data },
+  });
 }
 
 exports.loadDevelopmentIdentityEnv = loadDevelopmentIdentityEnv;

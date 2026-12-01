@@ -18,7 +18,7 @@ import { enrollCourseAction } from '@/app/actions/student';
 import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PublicPageShell } from '@/components/shared/public-page';
 import type { CreatorPathPurchaseQuoteDto } from '@lms/types';
 import { getCreatorPathContentLessonHref, withCreatorPathReturnContext } from '@/lib/creator/creator-path-reader-navigation';
@@ -140,6 +140,8 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   const [accessUpdate, setAccessUpdate] = useState<PathAccessSnapshot | null>(null);
   const [openingContentId, setOpeningContentId] = useState<string | null>(null);
   const [freeContentError, setFreeContentError] = useState<string | null>(null);
+  const [freeContentEnrollmentTarget, setFreeContentEnrollmentTarget] = useState<CreatorLearningPathPublicEntryView | null>(null);
+  const [freePathEnrollmentConfirmationOpen, setFreePathEnrollmentConfirmationOpen] = useState(false);
   const access = accessUpdate && accessUpdate.learnerId === learnerId
     ? accessUpdate
     : initialAccess.learnerId === learnerId ? initialAccess : null;
@@ -289,6 +291,19 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
     }
   }
 
+  function requestPathCheckout() {
+    if (listedPrice === 0 && !hasFullPathAccess) {
+      setFreePathEnrollmentConfirmationOpen(true);
+      return;
+    }
+    void prepareCheckout();
+  }
+
+  function confirmFreePathEnrollment() {
+    if (!freePathEnrollmentConfirmationOpen) return false;
+    void prepareCheckout();
+  }
+
   async function openFreeContentInReader(entry: CreatorLearningPathPublicEntryView) {
     if (!path || !canPurchase || entry.kind !== 'CONTENT' || !entry.contentId || !entry.courseVersionId) return;
 
@@ -399,6 +414,19 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
     } finally {
       setOpeningContentId(null);
     }
+  }
+
+  function requestFreeContentInReader(entry: CreatorLearningPathPublicEntryView) {
+    if (entry.contentId && !enrolledContentVersions[entry.contentId]) {
+      setFreeContentEnrollmentTarget(entry);
+      return;
+    }
+    void openFreeContentInReader(entry);
+  }
+
+  async function confirmFreeContentEnrollment() {
+    if (!freeContentEnrollmentTarget) return false;
+    await openFreeContentInReader(freeContentEnrollmentTarget);
   }
 
   async function createOrder(currentQuote = quote) {
@@ -531,7 +559,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 </div>
                 <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row">
                   {learningHref && <Button asChild className="w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button>}
-                  {!hasFullPathAccess && <Button loading={checkoutLoading} aria-busy={checkoutLoading} variant={learningHref ? 'outline' : 'default'} className="w-full sm:w-auto" onClick={() => { void prepareCheckout(); }}>{learningHref ? 'Mở khóa phần còn lại' : purchaseLabel}</Button>}
+                  {!hasFullPathAccess && <Button loading={checkoutLoading} aria-busy={checkoutLoading} variant={learningHref ? 'outline' : 'default'} className="w-full sm:w-auto" onClick={requestPathCheckout}>{learningHref ? 'Mở khóa phần còn lại' : purchaseLabel}</Button>}
                 </div>
               </div>}
           {canPurchase && freeContent?.href && <Button
@@ -539,7 +567,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 variant="link"
                 disabled={openingContentId === freeContent.id}
                 className="mt-4 h-auto p-0 text-sm"
-                onClick={() => { void openFreeContentInReader(freeContent); }}
+                onClick={() => { requestFreeContentInReader(freeContent); }}
               >
                 {openingContentId === freeContent.id ? 'Đang mở bài học…' : 'Xem Content miễn phí trước'} <ExternalLink className="size-4" aria-hidden="true" />
               </Button>}
@@ -609,7 +637,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                                 {entry.reason && <p className="mt-1 text-xs text-amber-800">{entry.reason}</p>}
                               </div>
                             </div>
-                            {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-border bg-background px-4 py-2 text-sm font-semibold transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : entry.kind === 'CONTENT' && entry.access === 'FREE' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" size="sm" disabled={!canPurchase || openingContentId === entry.id} className="min-h-10 shrink-0 rounded-xl px-4 shadow-sm" onClick={() => { void openFreeContentInReader(entry); }}>{openingContentId === entry.id ? 'Đang mở…' : 'Học miễn phí'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Button> : entry.kind === 'CONTENT' && entry.access === 'PAID' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={checkoutLoading || !canPurchase} className="min-h-10 shrink-0 rounded-xl px-4" onClick={() => { void prepareCheckout(); }}>Mở khóa qua lộ trình</Button> : <Button asChild size="sm" className="min-h-10 shrink-0 rounded-xl px-4 shadow-sm"><Link id={`creator-path-entry-${entry.id}`} href={hrefForEntry(entry, 'graph')} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
+                            {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-border bg-background px-4 py-2 text-sm font-semibold transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : entry.kind === 'CONTENT' && entry.access === 'FREE' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" size="sm" disabled={!canPurchase || openingContentId === entry.id} className="min-h-10 shrink-0 rounded-xl px-4 shadow-sm" onClick={() => { requestFreeContentInReader(entry); }}>{openingContentId === entry.id ? 'Đang mở…' : 'Học miễn phí'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Button> : entry.kind === 'CONTENT' && entry.access === 'PAID' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={checkoutLoading || !canPurchase} className="min-h-10 shrink-0 rounded-xl px-4" onClick={() => { void prepareCheckout(); }}>Mở khóa qua lộ trình</Button> : <Button asChild size="sm" className="min-h-10 shrink-0 rounded-xl px-4 shadow-sm"><Link id={`creator-path-entry-${entry.id}`} href={hrefForEntry(entry, 'graph')} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
                           </li>)}
                         </ol>
                       </section>
@@ -621,7 +649,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
               <ul className="mt-4 space-y-3">{stage.entries.map((entry, entryIndex) => <li key={entry.id} className={path.schemaVersion === 2 ? `relative flex items-start gap-3 ${sectionsView ? 'rounded-xl border border-border/70 bg-white/70 p-3' : ''}` : 'flex flex-col gap-3 rounded-lg border bg-white/75 p-4 sm:flex-row sm:items-center sm:justify-between'}>
                   {path.schemaVersion === 2 && <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-xs font-bold text-muted-foreground" aria-label={`Content ${entryIndex + 1}`}>{entryIndex + 1}</span>}
                   <div className={path.schemaVersion === 2 ? `flex min-w-0 flex-1 flex-col gap-3 rounded-xl border border-white/80 bg-white/85 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between ${sectionsView ? 'border-transparent bg-transparent p-0 shadow-none' : ''}` : 'contents'}><div className="min-w-0"><p className="font-semibold">{entry.title}</p><p className="mt-1 text-sm text-muted-foreground">{entry.context}</p><p className="mt-2 text-xs text-muted-foreground">{formatPrice(entry.price, entry.access)}</p>{entry.reason && <p className="mt-1 text-xs text-amber-800">{entry.reason}</p>}</div>
-                    {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex shrink-0 items-center justify-center rounded-md border bg-background px-3 py-2 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'FREE' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={!canPurchase || openingContentId === entry.id} className="shrink-0" onClick={() => { void openFreeContentInReader(entry); }}>{openingContentId === entry.id ? 'Đang mở…' : 'Học miễn phí'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Button> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'PAID' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={checkoutLoading || !canPurchase} className="shrink-0" onClick={() => { void prepareCheckout(); }}>Mở khóa qua lộ trình</Button> : <Button asChild variant="outline" className="shrink-0"><Link id={`creator-path-entry-${entry.id}`} href={path.schemaVersion === 2 ? hrefForEntry(entry, sectionsView ? 'sections' : 'graph') : entry.href} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
+                    {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex shrink-0 items-center justify-center rounded-md border bg-background px-3 py-2 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'FREE' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={!canPurchase || openingContentId === entry.id} className="shrink-0" onClick={() => { requestFreeContentInReader(entry); }}>{openingContentId === entry.id ? 'Đang mở…' : 'Học miễn phí'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Button> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'PAID' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={checkoutLoading || !canPurchase} className="shrink-0" onClick={() => { void prepareCheckout(); }}>Mở khóa qua lộ trình</Button> : <Button asChild variant="outline" className="shrink-0"><Link id={`creator-path-entry-${entry.id}`} href={path.schemaVersion === 2 ? hrefForEntry(entry, sectionsView ? 'sections' : 'graph') : entry.href} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
                   </div>
                 </li>)}</ul>
             </section>)}
@@ -638,10 +666,29 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 {listedPrice === null ? 'Kiểm tra giá' : listedPrice === 0 ? 'Miễn phí' : listedPrice.toLocaleString('vi-VN') + 'đ'}
               </p>
             </div>
-            <Button loading={checkoutLoading} aria-busy={checkoutLoading} className="shrink-0" onClick={() => { void prepareCheckout(); }}>{purchaseLabel}</Button>
+            <Button loading={checkoutLoading} aria-busy={checkoutLoading} className="shrink-0" onClick={requestPathCheckout}>{purchaseLabel}</Button>
           </div>
         </div>
       )}
+      <ConfirmDialog
+        isOpen={Boolean(freeContentEnrollmentTarget)}
+        onClose={() => setFreeContentEnrollmentTarget(null)}
+        onConfirm={confirmFreeContentEnrollment}
+        title="Xác nhận ghi danh miễn phí"
+        message="Bạn có muốn ghi danh miễn phí khóa này không?"
+        cancelLabel="Hủy"
+        confirmLabel="Ghi danh miễn phí"
+        loadingLabel="Đang mở bài học…"
+      />
+      <ConfirmDialog
+        isOpen={freePathEnrollmentConfirmationOpen}
+        onClose={() => setFreePathEnrollmentConfirmationOpen(false)}
+        onConfirm={confirmFreePathEnrollment}
+        title="Xác nhận ghi danh miễn phí"
+        message="Bạn có muốn ghi danh miễn phí lộ trình này không?"
+        cancelLabel="Hủy"
+        confirmLabel="Ghi danh miễn phí"
+      />
       <Dialog open={checkoutOpen && !checkoutLoading} onOpenChange={setCheckoutOpen} aria-labelledby="creator-path-checkout-title" aria-describedby="creator-path-checkout-description">
         <DialogContent onClose={() => setCheckoutOpen(false)} className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
           <DialogHeader className="pr-6">

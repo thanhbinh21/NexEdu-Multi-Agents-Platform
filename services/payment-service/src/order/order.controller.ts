@@ -622,7 +622,7 @@ export class OrderController {
       return res.status(503).json({
         success: false,
         code: 503,
-        message: 'Cổng thanh toán SePay hiện đang tạm tắt theo cấu hình hệ thống.',
+        message: DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE,
         data: null,
         trace_id: traceId,
       });
@@ -814,7 +814,7 @@ export class OrderController {
       return res.status(503).json({
         success: false,
         code: 503,
-        message: 'Cổng thanh toán SePay hiện đang tạm tắt theo cấu hình hệ thống.',
+        message: DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE,
         data: null,
         trace_id: traceId,
       });
@@ -993,7 +993,7 @@ export class OrderController {
       return res.status(503).json({
         success: false,
         code: 503,
-        message: 'Cổng thanh toán SePay hiện đang tạm tắt theo cấu hình hệ thống.',
+        message: DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE,
         data: null,
         trace_id: traceId,
       });

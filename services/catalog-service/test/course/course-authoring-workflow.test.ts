@@ -298,6 +298,9 @@ describe('Course Authoring Workflow & Concurrency (WP02)', () => {
         publishedAt: new Date(),
       });
       prisma.courseModerationAction.findUnique.mockResolvedValue(null);
+      prisma.$queryRaw.mockResolvedValue([{
+        id: 'course-published-before', creator_resource_kind: 'COURSE', creator_deleted_at: null,
+      }]);
       prisma.course.update.mockResolvedValue({
         id: 'course-published-before',
         status: 'PUBLISHED',
