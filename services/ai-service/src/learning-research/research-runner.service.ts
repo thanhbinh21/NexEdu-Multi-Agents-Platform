@@ -2685,10 +2685,12 @@ export class ResearchRunnerService {
       lease.input.constraints,
     );
     const publisherFamilies = plan.publisherFamilies.filter((p) => allowedPublishers.has(p));
-    const briefFamilies = currentJournal.quality?.brief ? inferPublisherFamiliesFromGoal(
+    const inferredBriefFamilies = currentJournal.quality?.brief ? inferPublisherFamiliesFromGoal(
       lease.input.goal, [...(lease.input.seeds ?? []), ...plan.queries,
         ...currentJournal.quality.brief.goals.flatMap(goal => goal.evidenceNeeds)], effectiveMode, lease.input.constraints,
     ) : [];
+    const briefFamilies = inferredBriefFamilies.length === APPROVED_PUBLISHERS.length
+      && APPROVED_PUBLISHERS.every(publisher => inferredBriefFamilies.includes(publisher.publisherKey)) ? [] : inferredBriefFamilies;
     const resolvedFamilies = currentJournal.quality?.brief
       ? [...new Set([...briefFamilies, ...(publisherFamilies.length ? publisherFamilies : fallbackFamilies)])]
         .filter(publisher => allowedPublishers.has(publisher)).slice(0, 8)
@@ -2965,9 +2967,7 @@ export class ResearchRunnerService {
         if (targetGoalIds) {
           const prior = bestDraft();
           const priorSections = prior?.reportText ? splitQualityTextSections(prior.reportText, allowedGoalIds) : undefined;
-          const targetIds = new Set(targetGoalIds);
-          if (!priorSections || !incoming || incoming.prefix || [...incoming.sections.keys()].some(id => !targetIds.has(id))
-            || targetGoalIds.some(id => !incoming.sections.has(id))) {
+          if (!priorSections || !incoming || targetGoalIds.some(id => !incoming.sections.has(id))) {
             await setFailure('REFINE', 'VALIDATION_FAILURE');
             return false;
           }
@@ -3053,12 +3053,20 @@ export class ResearchRunnerService {
       const validateReview = (raw: unknown) => {
         const parsed = researchReportReviewV1Schema.safeParse(raw);
         if (!parsed.success) return undefined;
+        const canonicalCriterionId = (goalId: string, criterionId: string) => allowedGoalIds.has(goalId)
+          && /^criterion-[1-9][0-9]*$/u.test(criterionId) ? `${goalId}:${criterionId}` : criterionId;
+        parsed.data.criteria = parsed.data.criteria.map(item => ({ ...item, criterionId: canonicalCriterionId(item.goalId, item.criterionId) }));
+        parsed.data.issues = parsed.data.issues.map(item => item.goalId && item.criterionId
+          ? { ...item, criterionId: canonicalCriterionId(item.goalId, item.criterionId) } : item);
+        parsed.data.researchGaps = parsed.data.researchGaps.map(item => ({ ...item,
+          criterionIds: item.criterionIds.map(id => canonicalCriterionId(item.goalId, id)) }));
         const expected = new Set(brief.goals.flatMap(goal => goal.answerCriteria.map((_, index) => `${goal.goalId}:criterion-${index + 1}`)));
         const pairs = parsed.data.criteria.map(item => `${item.goalId}\0${item.criterionId}`);
         const sectionIds = new Set(goalIds.map(goalId => `section-${goalId}`));
         const pairIds = new Set(parsed.data.criteria.map(item => `${item.goalId}:criterion-${Number(item.criterionId.split(':criterion-').at(-1))}`));
         if (new Set(pairs).size !== pairs.length || pairs.length !== expected.size || [...expected].some(id => !pairIds.has(id))
-          || parsed.data.criteria.some(item => !expected.has(item.criterionId) || !brief.goals.some(goal => goal.goalId === item.goalId)
+          || parsed.data.criteria.some(item => !expected.has(item.criterionId) || !item.criterionId.startsWith(`${item.goalId}:criterion-`)
+            || !brief.goals.some(goal => goal.goalId === item.goalId)
             || item.assertionIds.some(id => id !== `section-${item.goalId}`))
           || [...parsed.data.safeAssertionIds, ...parsed.data.unsupportedAssertionIds].some(id => !sectionIds.has(id))
           || parsed.data.safeAssertionIds.some(id => parsed.data.unsupportedAssertionIds.includes(id))

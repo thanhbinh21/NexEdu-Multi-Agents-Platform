@@ -1874,10 +1874,14 @@ describe('central AI capability requests', () => {
       'SENT', undefined, 'gen-malformed-cost', undefined, 'VALIDATION', 'MALFORMED', 'COST_MALFORMED'), expectedReason: 'POLICY_DENIED',
       expected: 'UNKNOWN' as const, costAnomaly: true, providerRequestId: 'gen-malformed-cost', responseHash: 'c'.repeat(64),
       expectedCategory: 'MALFORMED_RESPONSE' },
+    { scenario: 'local pre-dispatch error P2028', error: () => Object.assign(new Error('private database details'), {code:'P2028',providerStatus:undefined}),
+      expectedReason:'UNAVAILABLE',expected:'FAILED' as const,costAnomaly:false,starts:false,expectedLocalCode:'P2028' },
+    { scenario: 'local pre-dispatch error untrusted code', error: () => Object.assign(new Error('private database details'), {code:'private-code-value',providerStatus:undefined}),
+      expectedReason:'UNAVAILABLE',expected:'FAILED' as const,costAnomaly:false,starts:false,expectedLocalCode:'UNCLASSIFIED' },
     { scenario: 'pre-dispatch NOT_SENT', error: () => new GroqProviderError('GENERATE', 'TRANSPORT_FAILURE', undefined, 'NOT_SENT'),
       expectedReason: 'UNAVAILABLE', expected: 'FAILED' as const, costAnomaly: false, starts: false },
   ])('preserves Groq $scenario usage certainty and reservation', async ({ error, expectedReason, expected, costAnomaly, observedUsdMicros,
-    providerRequestId, responseHash, expectedCategory, expectedStatus, starts = true }) => {
+    providerRequestId, responseHash, expectedCategory, expectedStatus, starts = true, expectedLocalCode }) => {
     const expiresAtMs = Date.now() + 60_000;
     const budgetLimits = { maxPhysicalCalls: 48, maxOperatorCalls: 6, maxOperatorTools: 8,
       maxCompanionGenerationsPerTurn: 1, maxGenerateCalls: 42, maxCountTokensCalls: 6, maxGroqGenerateCalls: 36,
@@ -1913,6 +1917,11 @@ describe('central AI capability requests', () => {
 
     expect(result.status).toBe(expected);
     expect(result.reason).toBe(expectedReason);
+    if(expectedLocalCode){
+      expect(attempts[0]?.outcome).toBe(`GROQ_LOCAL_FAILURE|LOCAL_CODE=${expectedLocalCode}`);
+      expect(JSON.stringify({result,attempts},(_key,value)=>typeof value==='bigint'?value.toString():value)).not.toMatch(/private database details|private-code-value/);
+    }
+
     expect(attempts[0]?.dispatchState).toBe(expected === 'UNKNOWN' ? 'UNKNOWN' : 'NOT_SENT');
     expect(attempts[0]?.observedInputTokens).toBeNull();
     expect(attempts[0]?.observedOutputTokens).toBeNull();

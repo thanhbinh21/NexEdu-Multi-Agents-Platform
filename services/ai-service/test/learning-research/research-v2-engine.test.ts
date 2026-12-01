@@ -515,11 +515,11 @@ function seedQualityTextFinalization(h: ReturnType<typeof createV2EngineHarness>
 }
 
 describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
-  it('uses brief technologies to prioritize approved publishers instead of manifest-order defaults', async () => {
+  it.each([false,true])('prioritizes specific brief publishers while preserving selected families for generic goals=%s', async generic => {
     const plan = makePlanV2('GENERAL_RESEARCH', 2);
     plan.outputProfile={includeArchitectureBlueprint:false,includeComparisonMatrix:false,includeSkillLinks:false};
-    plan.queries = ['Next.js rendering', 'NestJS modules'];
-    plan.publisherFamilies = ['postgresql-docs', 'w3c-standards'];
+    plan.queries = generic ? ['Research approaches', 'Compare options'] : ['Next.js rendering', 'NestJS modules'];
+    plan.publisherFamilies = generic ? ['nextjs-docs','nestjs-docs'] : ['postgresql-docs', 'w3c-standards'];
     plan.brief = { version:1, objective:'Choose an application stack', audience:'Small team', language:'en', scope:'An MVP',
       exclusions:[], assumptions:[], deliverables:[{deliverableId:'report',title:'Implementation report'}],
       goals:plan.subQuestions.map(q=>({goalId:q.questionId,question:q.question,priority:'CORE',answerCriteria:['Explain choices'],evidenceNeeds:[],deliverableIds:['report']})),
@@ -528,14 +528,17 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
       ? {kind:'SETTLED',provider:'deepseek',model:'deepseek-v4-flash',view:{requestId:req.requestId,purpose:'research-text',status:'SETTLED',usage:{inputTokens:100,outputTokens:100},result:plan}} as any
       : {kind:'WAIT_CAPACITY',retryAtMs:Date.now()+30000,dimension:'PROVIDER_CAPACITY',intentConsumed:false} as any});
     h.taskRow.usageJournal=createLegacyQualityJournal();
+    if(generic) h.taskRow.input.goal=h.lease.input.goal='Investigate an emerging topic';
     await h.runner.runClaimed(h.lease,new AbortController().signal,h.deps);
     expect(h.deps.searchIndex, JSON.stringify({reason:h.taskRow.reason,steps:h.taskRow.usageJournal.steps})).toHaveBeenCalled();
     const families=(h.deps.searchIndex as ReturnType<typeof vi.fn>).mock.calls[0]![0].publisherFamilies;
     expect(families).toContain('nextjs-docs');expect(families).toContain('nestjs-docs');
-    expect(families.indexOf('nextjs-docs')).toBeLessThan(families.indexOf('w3c-standards'));
+    if(generic) expect(families).toEqual(['nextjs-docs','nestjs-docs']);
+    else expect(families.indexOf('nextjs-docs')).toBeLessThan(families.indexOf('w3c-standards'));
   });
 
-  it.each([false,true])('keeps natural Markdown reports and refines only rejected goal sections, plain IDs=%s', async plainIds => {
+  it.each(['canonical','local','cross-goal','full-refinement'])('keeps natural Markdown and enforces review criterion ownership, IDs=%s', async variant => {
+    const plainIds = variant === 'local';
     let synthesisCount = 0;
     let reviewCount = 0;
     let refinementInput = '';
@@ -552,7 +555,8 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
         refinementInput = input.draftText;
         return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
           requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 500, outputTokens: 120 },
-          result: { reportText: '## [q2] Replication plan\nUse a staged replication rollout with rollback checks. [ev-v2-1]' },
+          result: { reportText: (variant === 'full-refinement' ? '# Repeated title\n\n## [q1] Durable design\nUnrequested rewrite must be ignored.\n\n' : '')
+            + '## [q2] Replication plan\nUse a staged replication rollout with rollback checks. [ev-v2-1]' },
         } as any };
       }
       if (request.inputSchema === 'research.review.v1') {
@@ -562,10 +566,10 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
         return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
           requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 300, outputTokens: 120 },
           result: { review: { version: 1, action: accepting ? 'ACCEPT' : 'REFINE',
-            criteria: ['q1', 'q2'].map(goalId => ({ goalId, criterionId: `${goalId}:criterion-1`,
+            criteria: ['q1', 'q2'].map(goalId => ({ goalId, criterionId: variant === 'cross-goal' ? `${goalId === 'q1' ? 'q2' : 'q1'}:criterion-1` : plainIds ? 'criterion-1' : `${goalId}:criterion-1`,
               verdict: accepting || goalId === 'q1' ? 'ANSWERED' : 'PARTIAL', assertionIds: [`section-${goalId}`] })),
             unsupportedAssertionIds: accepting ? [] : ['section-q2'], safeAssertionIds: accepting ? ['section-q1', 'section-q2'] : ['section-q1'],
-            issues: accepting ? [] : [{ issueId: 'replication-gap', goalId: 'q2', criterionId: 'q2:criterion-1', code: 'COVERAGE',
+            issues: accepting ? [] : [{ issueId: 'replication-gap', goalId: 'q2', criterionId: plainIds ? 'criterion-1' : 'q2:criterion-1', code: 'COVERAGE',
               severity: 'MAJOR', message: 'The rollout needs an operational sequence.', repairAction: 'Add a staged rollout and rollback checks.' }],
             researchGaps: [] } },
         } as any };
@@ -577,12 +581,18 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     const result = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
 
     expect(result).toBe('COMPLETED');
+    if (variant === 'cross-goal') {
+      expect(h.taskRow.result.status).toBe('PARTIAL');
+      expect(h.taskRow.result.reportText).toBeUndefined();
+      return;
+    }
     expect(h.taskRow.result.status).toBe('COMPLETE');
     expect(h.taskRow.result).not.toHaveProperty('reportDocument');
     expect(h.taskRow.result.reportText).toContain('Keep this accepted section unchanged. [1]');
     expect(h.taskRow.result.reportText).toContain('Keep this useful commentary.');
     expect(h.taskRow.result.reportText).toContain('Use a staged replication rollout with rollback checks. [1]');
     expect(h.taskRow.result.reportText).not.toContain('Replace this provisional section');
+    expect(h.taskRow.result.reportText).not.toContain('Unrequested rewrite must be ignored.');
     expect(refinementInput).toContain('Keep this accepted section unchanged. [ev-v2-1]');
     expect(reviewedRefinement).toContain('Use a staged replication rollout with rollback checks. [ev-v2-1]');
     expect(h.taskRow.usageJournal.quality.refinementsUsed).toBe(1);

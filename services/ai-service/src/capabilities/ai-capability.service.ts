@@ -2625,13 +2625,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (failedBeforeDispatch) {
         qualificationBudget?.release(request, 'GENERATE', meteredProvider);
         await this.releaseBudget(row, attempt, authority.generation, budget);
+        const localCode = isRecord(error) && typeof error.code === 'string'
+          && ['P1001','P1002','P1008','P1017','P2024','P2028','P2034'].includes(error.code) ? error.code : 'UNCLASSIFIED';
         await this.updateAttempt(row, attempt, authority.generation, 'NOT_SENT', { reservationId: null, reservedUsdMicros: 0n,
           outcome: error instanceof GroqProviderError
             ? error.malformedDetail === 'TPM_REQUEST_TOO_LARGE'
               ? `${providerLabel}_${error.category}_NOT_SENT|TPM_REQUEST_TOO_LARGE`
               : `${providerLabel}_${error.category}_NOT_SENT`
-            : `${providerLabel}_LOCAL_FAILURE`, settledAt: new Date(this.now()) }, false);
-        return this.finishWithoutDispatch(row, 'FAILED', error instanceof BudgetLimitError ? 'QUOTA_EXCEEDED' : errorReason(error));
+            : `${providerLabel}_LOCAL_FAILURE|LOCAL_CODE=${localCode}`, settledAt: new Date(this.now()) }, false);
+        const reason = error instanceof BudgetLimitError ? 'QUOTA_EXCEEDED' : errorReason(error);
+        return this.finishWithoutDispatch(row, 'FAILED', reason === 'UNKNOWN_OUTCOME' ? 'UNAVAILABLE' : reason);
       }
       const certainty = error instanceof GroqProviderError ? error.dispatchCertainty : 'UNKNOWN';
       await this.updateAttempt(row, attempt, authority.generation, 'UNKNOWN', {

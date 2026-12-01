@@ -26,6 +26,7 @@ describe('minimal PLAN writer boundary',()=>{
   });
   it.each([
     {goals:[goal]},
+    {goals:[{...goal,queries:Array.from({length:7},(_,i)=>`database transaction query ${i+1}`)}]},
     {brief:{goals:[{...goal,priority:'core',answerCriteria:goal.answerCriteria[0],queries:goal.queries[0]}],assumptions:null,language:'en',version:1}},
     {version:2,researchMode:'GENERAL_RESEARCH',outputProfile:{includeArchitectureBlueprint:false,includeComparisonMatrix:false,includeSkillLinks:false},
       brief:{goals:[{...goal,goalId:'model-id',deliverableIds:['ignored']}],deliverables:[{deliverableId:'d1',title:'Design'}],
