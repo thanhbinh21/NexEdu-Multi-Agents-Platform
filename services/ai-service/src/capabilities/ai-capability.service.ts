@@ -47,6 +47,11 @@ import { isResearchEvidenceProviderExportable, isExtendedPublishersEnabled, matc
 import { assessResearchGoalCoverage, selectResearchContextForGoals } from '../learning-research/research-quality.js';
 import { getResearchFinalizationSuffixReserve, resolveResearchExecutionBounds, ResearchExecutionBoundsError,
   type ResearchQualityExecutionBounds } from '../learning-research/research-execution-bounds.js';
+import {
+  evaluateResearchExecutionSessionAndWindow,
+  RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
+  resolveCurrentResearchExecutionSessionId,
+} from '../learning-research/research-execution-session.js';
 import { resolveAiProcessRole } from '../process-role.js';
 import { AiGovernanceService, governanceFeatureFor, type GovernanceFeature } from './ai-governance.service.js';
 import { AgentAccountClient } from '../integrations/auth/agent-account.client.js';
@@ -3119,17 +3124,31 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           },
         });
         const nowMs = this.now();
+        const sessionCheck = task
+          ? evaluateResearchExecutionSessionAndWindow({
+              acceptedAt: task.acceptedAt,
+              nowMs,
+              usageJournal: task.usageJournal,
+              currentExecutionSessionId: resolveCurrentResearchExecutionSessionId(generation),
+            })
+          : { allowed: false as const, reason: 'RESEARCH_EXECUTION_SESSION_STALE' as const };
         if (
           !task ||
           task.writerGeneration !== generation ||
           !['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'].includes(task.status) ||
           task.deadlineAt.getTime() <= nowMs ||
           !task.leaseUntil ||
-          task.leaseUntil.getTime() <= nowMs
+          task.leaseUntil.getTime() <= nowMs ||
+          !sessionCheck.allowed
         ) {
           return false;
         }
-        dispatchUntil = Math.min(dispatchUntil, task.leaseUntil.getTime(), task.deadlineAt.getTime());
+        dispatchUntil = Math.min(
+          dispatchUntil,
+          task.leaseUntil.getTime(),
+          task.deadlineAt.getTime(),
+          task.acceptedAt.getTime() + RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
+        );
         const vibiAuthorization = vibiResearch && process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON
           ? loadVibiResearchTaskAuthorization(task, process.env, nowMs)
           : undefined;
@@ -3427,6 +3446,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
 
     const nowMs = this.now();
+    const sessionCheck = evaluateResearchExecutionSessionAndWindow({
+      acceptedAt: persistedOwner.acceptedAt,
+      nowMs,
+      usageJournal: persistedOwner.usageJournal,
+      currentExecutionSessionId: resolveCurrentResearchExecutionSessionId(authority.generation),
+    });
+    if (!sessionCheck.allowed) {
+      return { kind: 'FAILED', reason: sessionCheck.reason };
+    }
+
     const evalResult = await this.evaluateCapabilityRoutes('research-text', { authoritySnapshot: authority });
     const hasVibiGrantEnv = Boolean(process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON);
     const vibiTask = hasVibiGrantEnv && evalResult.routes.some(route => route.provider === 'vibi')

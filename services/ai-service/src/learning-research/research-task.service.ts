@@ -47,6 +47,11 @@ import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job
 import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { APPROVED_PUBLISHERS, PUBLISHER_INDEX_POLICY_VERSION } from './publisher-manifest.js';
+import {
+  evaluateResearchExecutionSessionAndWindow,
+  resolveCurrentResearchExecutionSessionId,
+} from './research-execution-session.js';
+import { hasUnresolvedResearchProviderDispatch } from './research-recovery.js';
 
 export const RESEARCH_ACTIVE_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'] as const;
 const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
@@ -84,16 +89,20 @@ export type ResearchClaimResult =
   | { kind: 'CLAIMED'; lease: ResearchLease }
   | { kind: 'BUSY_LEASE' }
   | { kind: 'STALE_TERMINAL'; reason: string }
-  | { kind: 'RECOVERY_REQUIRED'; reason: 'GENERATION_RECOVERY_REQUIRED' | 'AUTHORITY_PAUSED' };
+  | { kind: 'RECOVERY_REQUIRED'; reason: 'GENERATION_RECOVERY_REQUIRED' | 'AUTHORITY_PAUSED' | 'HOLD_UNRESOLVED' };
 
 export async function researchAdmissionLock(tx: Prisma.TransactionClient, ownerId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('learning-research:admission:v1'), hashtext(${ownerId}))`;
 }
 
-export function createInitialLangGraphJournal(_writerGeneration = 1): ResearchExecutionJournalV1 {
+export function createInitialLangGraphJournal(
+  writerGeneration = 1,
+  executionSessionId = resolveCurrentResearchExecutionSessionId(writerGeneration),
+): ResearchExecutionJournalV1 {
   return researchExecutionJournalV1Schema.parse({
     version: 1,
     engine: 'LANGGRAPH_V1',
+    executionSessionId,
     boundsVersion: RESEARCH_GRAPH_BOUNDS.boundsVersion,
     cursor: 'PLAN',
     logicalStepOrdinal: 0,
@@ -119,10 +128,12 @@ export function createInitialLangGraphJournalV2(
   workflowEpoch = 1,
   asOf = new Date().toISOString(),
   providerPin?: 'deepseek' | 'vibi',
+  executionSessionId = resolveCurrentResearchExecutionSessionId(),
 ): ResearchExecutionJournalV2 {
   return researchExecutionJournalV2Schema.parse({
     version: 2,
     engine: 'LANGGRAPH_V2',
+    executionSessionId,
     ...(providerPin ? { providerPin } : {}),
     boundsVersion: RESEARCH_GRAPH_V2_BOUNDS.boundsVersion,
     taskWorkflowEpoch: workflowEpoch,
@@ -139,9 +150,10 @@ export function createInitialLangGraphQualityJournalV2(
   workflowEpoch = 1,
   asOf = new Date().toISOString(),
   providerPin?: 'deepseek' | 'vibi',
+  executionSessionId = resolveCurrentResearchExecutionSessionId(),
 ): ResearchExecutionJournalV2 {
   return researchExecutionJournalV2Schema.parse({
-    ...createInitialLangGraphJournalV2(workflowEpoch, asOf, providerPin),
+    ...createInitialLangGraphJournalV2(workflowEpoch, asOf, providerPin, executionSessionId),
     boundsVersion: RESEARCH_QUALITY_BOUNDS_V3.boundsVersion,
     qualityVersion: 1,
     quality: { bounds: { ...RESEARCH_QUALITY_BOUNDS_V3 }, contentVersion: 1 },
@@ -281,12 +293,6 @@ export class ResearchTaskService {
     }
   }
 
-  private emitJobEnqueued(): void {
-    for (const listener of this.jobEnqueuedListeners) {
-      listener();
-    }
-  }
-
   async getCapabilities(
     actorId?: string,
     env: NodeJS.ProcessEnv = process.env,
@@ -329,7 +335,7 @@ export class ResearchTaskService {
       ? loadGroqProfile(researchBaseProfile, GROQ_MODEL, authorityActive, 'SERVING', env)
       : null;
     const backupAvailable = !cutover && Boolean(
-      (backupEnabled || (cutover && ['deepseek', 'vibi'].includes(primaryCutoverProfile?.provider ?? ''))) &&
+      backupEnabled &&
         groqProfile?.enabled &&
         groqProfile.configured &&
         groqProfile.routeVersion &&
@@ -619,6 +625,7 @@ export class ResearchTaskService {
         return { created: false, view: toResearchView(task) };
       }
 
+      const executionSessionId = resolveCurrentResearchExecutionSessionId(writerGeneration);
       const task = await tx.researchTask.create({
         data: {
           ownerId,
@@ -641,9 +648,9 @@ export class ResearchTaskService {
           sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
           input: input as unknown as Prisma.InputJsonValue,
           ...(useV2
-            ? { usageJournal: (isResearchQualityEnabled() ? createInitialLangGraphQualityJournalV2 : createInitialLangGraphJournalV2)(1, now.toISOString(), researchProviderPin) as unknown as Prisma.InputJsonValue }
+            ? { usageJournal: (isResearchQualityEnabled() ? createInitialLangGraphQualityJournalV2 : createInitialLangGraphJournalV2)(1, now.toISOString(), researchProviderPin, executionSessionId) as unknown as Prisma.InputJsonValue }
             : isResearchGraphEnabled(ownerId)
-              ? { usageJournal: createInitialLangGraphJournal(writerGeneration) as unknown as Prisma.InputJsonValue }
+              ? { usageJournal: createInitialLangGraphJournal(writerGeneration, executionSessionId) as unknown as Prisma.InputJsonValue }
               : {}),
           handoffStatus: conversationId ? 'PENDING' : 'NONE',
           handoffRevision: 0,
@@ -666,7 +673,7 @@ export class ResearchTaskService {
     });
 
     if (outcome.created) {
-      this.emitJobEnqueued();
+      this.notifyJobEnqueued();
     }
     return outcome.view;
   }
@@ -884,7 +891,15 @@ export class ResearchTaskService {
         if (!RESEARCH_ACTIVE_STATUSES.includes(task.status as (typeof RESEARCH_ACTIVE_STATUSES)[number])) {
           return { kind: 'STALE_TERMINAL', reason: `TASK_${task.status}` };
         }
-        if (task.deadlineAt <= now || Date.parse(job.expiresAt) <= now.getTime()) {
+        const sessionCheck = evaluateResearchExecutionSessionAndWindow({
+          acceptedAt: task.acceptedAt,
+          nowMs: now.getTime(),
+          usageJournal: task.usageJournal,
+          currentExecutionSessionId: resolveCurrentResearchExecutionSessionId(authority.generation),
+        });
+        const deadlineExpired = task.deadlineAt <= now || Date.parse(job.expiresAt) <= now.getTime();
+        const windowExpired = !sessionCheck.allowed && sessionCheck.reason === 'RESEARCH_DISPATCH_WINDOW_EXPIRED';
+        if (deadlineExpired || windowExpired) {
           await tx.researchTask.updateMany({
             where: { id: task.id, revision: task.revision, workflowEpoch: task.workflowEpoch },
             data: {
@@ -898,7 +913,26 @@ export class ResearchTaskService {
               handoffStatus: task.handoffStatus === 'PENDING' ? 'REJECTED' : task.handoffStatus,
             },
           });
-          return { kind: 'STALE_TERMINAL', reason: 'TARGET_EXPIRED' };
+          return { kind: 'STALE_TERMINAL', reason: deadlineExpired ? 'TARGET_EXPIRED' : 'RESEARCH_DISPATCH_WINDOW_EXPIRED' };
+        }
+        if (!sessionCheck.allowed) {
+          if (await hasUnresolvedResearchProviderDispatch(tx, task.usageJournal)) {
+            return { kind: 'RECOVERY_REQUIRED', reason: 'HOLD_UNRESOLVED' };
+          }
+          await tx.researchTask.updateMany({
+            where: { id: task.id, revision: task.revision, workflowEpoch: task.workflowEpoch },
+            data: {
+              status: 'EXPIRED',
+              phase: 'TERMINAL',
+              reason: 'EXECUTION_SESSION_EXPIRED',
+              revision: { increment: 1 },
+              workflowEpoch: { increment: 1 },
+              leaseUntil: null,
+              workerSlot: null,
+              handoffStatus: task.handoffStatus === 'PENDING' ? 'REJECTED' : task.handoffStatus,
+            },
+          });
+          return { kind: 'STALE_TERMINAL', reason: sessionCheck.reason };
         }
         if (task.leaseUntil && task.leaseUntil > now) {
           return { kind: 'BUSY_LEASE' };

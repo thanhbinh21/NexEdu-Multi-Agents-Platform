@@ -34,6 +34,7 @@ import {
 } from '../../src/learning-research/research-task.service.js';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import { assessResearchGoalCoverage, selectResearchContextForGoals } from '../../src/learning-research/research-quality.js';
+import { resolveCurrentResearchExecutionSessionId } from '../../src/learning-research/research-execution-session.js';
 import {
   AI_POLICY,
   GROQ_COMPLETIONS_URL,
@@ -631,6 +632,7 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
     usageJournal: researchExecutionJournalV2Schema.parse({
       version: 2,
       engine: 'LANGGRAPH_V2',
+      executionSessionId: resolveCurrentResearchExecutionSessionId(1),
       boundsVersion: RESEARCH_GRAPH_V2_BOUNDS.boundsVersion,
       cursor: 'PLAN',
       taskWorkflowEpoch: 1,
@@ -1585,7 +1587,7 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     expect(legacy).not.toHaveProperty('brief');
     expect(legacy).not.toHaveProperty('qualityVersion');
 
-    const quality = normalizeResearchPlanV2ProviderOutput(rawPlan, 1);
+    const quality = normalizeResearchPlanV2ProviderOutput(rawPlan, 1, ['postgresql-docs']);
     const parsed = researchQualityPlanV2Schema.safeParse(quality);
     expect(parsed.success).toBe(true);
     if (parsed.success) {
@@ -1600,9 +1602,14 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
 
     const overBound = normalizeResearchPlanV2ProviderOutput({
       ...rawPlan,
+      brief: {
+        ...brief,
+        goals: [...brief.goals, { ...brief.goals[0]!, goalId: 'goal-9', question: 'Extra goal' }],
+        queryPlan: [...brief.queryPlan, { ...brief.queryPlan[0]!, queryId: 'query-13', query: 'extra technical query' }],
+      },
       subQuestions: [...rawPlan.subQuestions, { questionId: 'goal-9', question: 'Extra goal', desiredEvidenceKind: 'MANUAL' }],
       queries: [...rawPlan.queries, 'extra technical query'],
-    }, 1) as Record<string, any>;
+    }, 1, ['postgresql-docs']) as Record<string, any>;
     expect(overBound.subQuestions).toHaveLength(9);
     expect(overBound.queries).toHaveLength(13);
     expect(researchQualityPlanV2Schema.safeParse(overBound).success).toBe(false);

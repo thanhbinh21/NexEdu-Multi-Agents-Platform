@@ -2,6 +2,11 @@ import type { AiBackgroundJobV3, ResearchExecutionJournalV2 } from '@lms/types';
 import { lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { RESEARCH_ACTIVE_STATUSES, type ResearchLease } from './research-task.service.js';
+import {
+  evaluateResearchExecutionSessionAndWindow,
+  RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
+  resolveCurrentResearchExecutionSessionId,
+} from './research-execution-session.js';
 
 const EXECUTION_RETRY_MS = 30_000;
 const TERMINAL_STATUSES = ['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED'] as const;
@@ -72,17 +77,28 @@ export async function hasUnresolvedResearchProviderDispatch(
   const client = tx as Prisma.TransactionClient;
   if (!client.aiProviderRequest) return false;
 
+  const isUnresolved = (providerReq: { status: string; attempts?: Array<{ dispatchState: string }> } | null | undefined) =>
+    Boolean(
+      providerReq &&
+      (providerReq.status === 'UNKNOWN' ||
+        providerReq.status === 'RUNNING' ||
+        (providerReq.attempts ?? []).some((a) => ['RESERVED', 'DISPATCHING', 'UNKNOWN'].includes(a.dispatchState))),
+    );
+
+  if (typeof client.aiProviderRequest.findMany === 'function') {
+    const providerReqs = await client.aiProviderRequest.findMany({
+      where: { callerService: 'ai-service', requestId: { in: requestIds } },
+      include: { attempts: true },
+    });
+    return providerReqs.some(isUnresolved);
+  }
+
   for (const reqId of requestIds) {
     const providerReq = await client.aiProviderRequest.findUnique({
       where: { callerService_requestId: { callerService: 'ai-service', requestId: reqId } },
       include: { attempts: true },
     });
-    if (
-      providerReq &&
-      (providerReq.status === 'UNKNOWN' ||
-        providerReq.status === 'RUNNING' ||
-        providerReq.attempts.some((a) => ['DISPATCHING', 'SENT', 'UNKNOWN'].includes(a.dispatchState)))
-    ) {
+    if (isUnresolved(providerReq)) {
       return true;
     }
   }
@@ -135,6 +151,7 @@ export async function reconcileResearchRunOutbox(
       select: {
         id: true,
         status: true,
+        acceptedAt: true,
         writerGeneration: true,
         backgroundRevision: true,
         workflowEpoch: true,
@@ -262,7 +279,14 @@ export async function reconcileResearchRunOutbox(
     return 'HELD';
   }
 
-  if (task.deadlineAt.getTime() <= now.getTime() || Date.parse(job.expiresAt) <= now.getTime()) {
+  const admissionWindowExpired = Boolean(
+    task.acceptedAt && now.getTime() - task.acceptedAt.getTime() > RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
+  );
+  if (task.deadlineAt.getTime() <= now.getTime() || Date.parse(job.expiresAt) <= now.getTime() || admissionWindowExpired) {
+    const expiredCode =
+      admissionWindowExpired && task.deadlineAt.getTime() > now.getTime() && Date.parse(job.expiresAt) > now.getTime()
+        ? 'RESEARCH_DISPATCH_WINDOW_EXPIRED'
+        : 'TARGET_EXPIRED';
     await client.researchTask.updateMany({
       where: { id: task.id, workflowEpoch: task.workflowEpoch, revision: task.revision },
       data: {
@@ -284,7 +308,7 @@ export async function reconcileResearchRunOutbox(
         lockedUntil: null,
         boundLeaseToken: null,
         boundWriterGeneration: null,
-        lastErrorCode: 'TARGET_EXPIRED',
+        lastErrorCode: expiredCode,
       },
     });
     return 'COMPLETED';
@@ -305,6 +329,40 @@ export async function reconcileResearchRunOutbox(
       },
     });
     return 'HELD';
+  }
+
+  const sessionCheck = evaluateResearchExecutionSessionAndWindow({
+    acceptedAt: task.acceptedAt ?? now,
+    nowMs: now.getTime(),
+    usageJournal: task.usageJournal,
+    currentExecutionSessionId: resolveCurrentResearchExecutionSessionId(authority.generation),
+  });
+  if (!sessionCheck.allowed) {
+    await client.researchTask.updateMany({
+      where: { id: task.id, workflowEpoch: task.workflowEpoch, revision: task.revision },
+      data: {
+        status: 'EXPIRED',
+        phase: 'TERMINAL',
+        reason: sessionCheck.reason === 'RESEARCH_EXECUTION_SESSION_STALE' ? 'EXECUTION_SESSION_EXPIRED' : 'EXPIRED',
+        revision: { increment: 1 },
+        workflowEpoch: { increment: 1 },
+        leaseUntil: null,
+        workerSlot: null,
+        handoffStatus: task.handoffStatus === 'PENDING' ? 'REJECTED' : task.handoffStatus,
+      },
+    });
+    await client.aiAgentJobOutbox.update({
+      where: { id: row.id },
+      data: {
+        deliveryState: 'COMPLETE',
+        claimToken: null,
+        lockedUntil: null,
+        boundLeaseToken: null,
+        boundWriterGeneration: null,
+        lastErrorCode: sessionCheck.reason,
+      },
+    });
+    return 'COMPLETED';
   }
 
   const nextAttempts = (row.executionAttempts ?? 0) + 1;

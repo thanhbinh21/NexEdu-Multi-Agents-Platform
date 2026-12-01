@@ -33,8 +33,8 @@ const mappingLabels = {
 const coverageBadgeClass = {
   EXACT: 'border-border/70 bg-muted/40 text-muted-foreground',
   PARTIAL: 'border-border/70 bg-muted/40 text-muted-foreground',
-  UNSUPPORTED: 'border-amber-200 bg-amber-50 text-amber-900',
-  AMBIGUOUS: 'border-amber-200 bg-amber-50 text-amber-800',
+  UNSUPPORTED: 'border-warning/35 bg-warning/10 text-foreground',
+  AMBIGUOUS: 'border-warning/35 bg-warning/10 text-foreground',
   NEGATED: 'border-border bg-muted text-muted-foreground',
   PENDING: 'border-border bg-muted text-muted-foreground',
 } as const;
@@ -70,32 +70,35 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
     return true;
   });
 
-  return <div className="flex flex-col gap-5">
-    <div className="flex flex-wrap items-end gap-3">
+  return <div className="flex flex-col gap-4">
+    <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border/60 bg-background/80 p-3">
       <div className="min-w-0 flex-1 basis-48">
-        <label htmlFor="career-review-search" className="text-sm font-medium">Tìm kỹ năng</label>
+        <label htmlFor="career-review-search" className="text-xs font-medium text-muted-foreground">Tìm kỹ năng</label>
         <div className="relative mt-1">
           <Search aria-hidden="true" className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
-          <Input ref={searchInput} id="career-review-search" value={query} className="pl-9" onChange={(event) => setQuery(event.target.value)} />
+          <Input ref={searchInput} id="career-review-search" value={query} placeholder="Tìm theo tên kỹ năng…" className="h-9 rounded-lg bg-card pl-9 text-sm" onChange={(event) => setQuery(event.target.value)} />
         </div>
       </div>
       <div className="min-w-0 flex-1 basis-40 sm:grow-0">
-        <label htmlFor="career-review-filter" className="text-sm font-medium">Lọc kỹ năng</label>
-        <Select id="career-review-filter" value={filter} className="mt-1 w-full" onChange={(event) => setFilter(event.target.value)}>
+        <label htmlFor="career-review-filter" className="text-xs font-medium text-muted-foreground">Lọc kỹ năng</label>
+        <Select id="career-review-filter" value={filter} className="mt-1 h-9 w-full rounded-lg bg-card text-sm" onChange={(event) => setFilter(event.target.value)}>
           <option value="all">Tất cả</option><option value="cv">Từ CV</option><option value="jd">Từ JD</option>
           <option value="gap">Thiếu hoặc chưa rõ bằng chứng</option><option value="review">Cần xác nhận</option><option value="unsupported">Chưa có nội dung</option>
         </Select>
       </div>
-      <Button type="button" variant="outline" onClick={() => setEdit({ key: null, label: '' })} disabled={busy}>Thêm kỹ năng</Button>
+      <Button type="button" variant="outline" size="sm" className="h-9 rounded-lg" onClick={() => setEdit({ key: null, label: '' })} disabled={busy}>Thêm kỹ năng</Button>
     </div>
-    {skills.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/40 px-3 py-2 text-sm">
-      <span>{skills.filter((skill) => skill.evidence.some(({ confirmed }) => confirmed)).length} / {skills.length} kỹ năng được chọn</span>
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" data-testid="career-select-all" onClick={() => onBulkSelect(visible, true)} disabled={!visible.length || busy}>Chọn tất cả</Button>
-        <Button type="button" variant="ghost" size="sm" data-testid="career-clear-all" onClick={() => onBulkSelect(visible, false)} disabled={!visible.some((skill) => skill.evidence.some(({ confirmed }) => confirmed)) || busy}>Bỏ chọn tất cả</Button>
+    {skills.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/50 bg-muted/35 px-3.5 py-2 text-xs sm:text-sm">
+      <span className="font-medium text-foreground tabular-nums">
+        <span className="text-primary">{skills.filter((skill) => skill.evidence.some(({ confirmed }) => confirmed)).length}</span>
+        <span className="text-muted-foreground"> / {skills.length} kỹ năng được chọn</span>
+      </span>
+      <div className="flex flex-wrap gap-1.5">
+        <Button type="button" variant="outline" size="sm" className="h-7 rounded-lg px-2.5 text-xs" data-testid="career-select-all" onClick={() => onBulkSelect(visible, true)} disabled={!visible.length || busy}>Chọn tất cả</Button>
+        <Button type="button" variant="ghost" size="sm" className="h-7 rounded-lg px-2.5 text-xs" data-testid="career-clear-all" onClick={() => onBulkSelect(visible, false)} disabled={!visible.some((skill) => skill.evidence.some(({ confirmed }) => confirmed)) || busy}>Bỏ chọn tất cả</Button>
       </div>
     </div>}
-    {edit && <form className="flex flex-wrap items-end gap-2 rounded-xl border border-border bg-background p-3" onSubmit={(event) => {
+    {edit && <form className="flex flex-wrap items-end gap-2 rounded-xl border border-primary/30 bg-primary/[0.03] p-3" onSubmit={(event) => {
       event.preventDefault();
       if (!validCareerSkillLabel(edit.label.trim())) return;
       onRename(edit.key, edit.label.trim());
@@ -103,24 +106,27 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
       searchInput.current?.focus();
     }}>
       <div className="min-w-0 flex-1 basis-44">
-        <label htmlFor="career-review-edit" className="text-sm font-medium">{edit.key ? 'Sửa tên hoặc hợp nhất kỹ năng' : 'Tên kỹ năng mới'}</label>
-        <Input id="career-review-edit" className="mt-1" maxLength={100} autoFocus value={edit.label} onChange={(event) => setEdit({ ...edit, label: event.target.value })} />
+        <label htmlFor="career-review-edit" className="text-xs font-medium text-foreground">{edit.key ? 'Sửa tên hoặc hợp nhất kỹ năng' : 'Tên kỹ năng mới'}</label>
+        <Input id="career-review-edit" className="mt-1 h-9 rounded-lg bg-card" maxLength={100} autoFocus value={edit.label} onChange={(event) => setEdit({ ...edit, label: event.target.value })} />
         {edit.key && <p className="mt-1 text-xs text-muted-foreground">Nhập tên một kỹ năng đã có để gộp và giữ các nguồn bằng chứng.</p>}
       </div>
-      <Button type="submit" variant="secondary" disabled={busy || !validCareerSkillLabel(edit.label.trim())}><Check aria-hidden="true" /> Xác nhận</Button>
-      <Button type="button" variant="ghost" onClick={() => { setEdit(null); searchInput.current?.focus(); }}>Hủy</Button>
+      <Button type="submit" size="sm" variant="secondary" className="h-9 rounded-lg" disabled={busy || !validCareerSkillLabel(edit.label.trim())}><Check aria-hidden="true" className="size-3.5" /> Xác nhận</Button>
+      <Button type="button" size="sm" variant="ghost" className="h-9 rounded-lg" onClick={() => { setEdit(null); searchInput.current?.focus(); }}>Hủy</Button>
     </form>}
 
-    {!visible.length && <div className="rounded-xl border border-dashed border-border px-4 py-5 text-sm text-muted-foreground" role="status">
-      {skills.length ? 'Không có kỹ năng phù hợp bộ lọc.' : 'Chưa có kỹ năng. Hãy thêm theo tên hoặc chọn từ thư viện NexEdu.'}
-      {!!skills.length && <Button type="button" variant="ghost" size="sm" onClick={() => { setQuery(''); setFilter('all'); }}>Xóa bộ lọc</Button>}
+    {!visible.length && <div className="rounded-xl border border-dashed border-border/80 bg-background/60 px-4 py-6 text-center text-sm text-muted-foreground" role="status">
+      <p>{skills.length ? 'Không có kỹ năng phù hợp bộ lọc.' : 'Chưa có kỹ năng. Hãy thêm theo tên hoặc chọn từ thư viện NexEdu.'}</p>
+      {!!skills.length && <Button type="button" variant="ghost" size="sm" className="mt-2" onClick={() => { setQuery(''); setFilter('all'); }}>Xóa bộ lọc</Button>}
     </div>}
 
     {Object.entries(categoryLabels).map(([category, categoryLabel]) => {
       const members = visible.filter((skill) => skill.category === category);
       if (!members.length) return null;
-      return <section key={category} aria-label={categoryLabel} className="overflow-hidden rounded-xl border border-border bg-background/85">
-        <h3 className="border-b border-border bg-muted/35 px-4 py-2 text-sm font-semibold">{categoryLabel} <span className="font-normal text-muted-foreground">· {members.length}</span></h3>
+      return <section key={category} aria-label={categoryLabel} className="overflow-hidden rounded-xl border border-border/60 bg-background/70">
+        <h3 className="flex items-center justify-between border-b border-border/50 bg-muted/30 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          <span>{categoryLabel}</span>
+          <span className="rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">{members.length}</span>
+        </h3>
         <ul className="grid grid-cols-1 gap-2.5 p-3 md:grid-cols-2">
           {members.map((skill) => {
             const selected = skill.evidence.some((entry) => entry.confirmed && !entry.negated);
@@ -129,14 +135,14 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
             const onlyNonRequirements = skill.evidence.every((entry) => entry.negated || entry.evidenceState === 'NOT_REQUIRED' || entry.evidenceState === 'UNKNOWN');
             const coverageStatus = mappingStatuses.get(skill.skillKey) ?? 'PENDING';
             return <li key={skill.skillKey} data-testid="career-skill-row"
-              className={`flex flex-col justify-between gap-2 rounded-xl border p-3 transition-colors ${selected ? 'border-primary/50 bg-primary/[0.03]' : 'border-border/80 bg-card/80'}`}>
+              className={`flex flex-col justify-between gap-2 rounded-xl border p-3 transition-colors ${selected ? 'border-primary/40 bg-primary/[0.04]' : 'border-border/60 bg-card/90 hover:border-primary/25'}`}>
               <div className="flex items-start gap-2.5">
                 <Checkbox checked={selected} disabled={busy || onlyNonRequirements} className="mt-0.5 shrink-0" data-testid={`career-requirement-${skill.evidence[0]?.id}`}
                   aria-label={`${selected ? 'Bỏ chọn' : 'Chọn'} ${skill.label}`} onChange={(event) => onSelect(skill, event.currentTarget.checked)} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-semibold leading-snug break-words text-foreground">{skill.label}</span>
-                    {sources.map((source) => <Badge variant="outline" key={source} className="px-1.5 py-0 text-[10px]">{source}</Badge>)}
+                    <span className="text-sm font-semibold leading-snug break-words text-foreground">{skill.label}</span>
+                    {sources.map((source) => <Badge variant="outline" key={source} className="border-border/70 bg-background/80 px-1.5 py-0 text-[10px] font-medium">{source}</Badge>)}
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {(coverageStatus === 'UNSUPPORTED' || coverageStatus === 'AMBIGUOUS' || coverageStatus === 'NEGATED') && (
@@ -145,7 +151,7 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
                       </span>
                     )}
                     <span className="text-[11px] text-muted-foreground">{gapLabels[skill.gap]}</span>
-                    {needsReview && <span className="text-[11px] font-medium text-amber-700">{skill.evidence.some((entry) => entry.origin === 'AI_CANDIDATE') ? 'AI gợi ý' : 'Cần xác nhận'}</span>}
+                    {needsReview && <span className="text-[11px] font-medium text-warning">{skill.evidence.some((entry) => entry.origin === 'AI_CANDIDATE') ? 'AI gợi ý' : 'Cần xác nhận'}</span>}
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-0.5">

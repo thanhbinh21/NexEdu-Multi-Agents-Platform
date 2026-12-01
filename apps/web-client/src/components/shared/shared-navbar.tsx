@@ -5,6 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
+  ArrowUpRight,
   BookOpen,
   Award,
   ChevronDown,
@@ -304,45 +305,90 @@ export function SharedNavbar() {
                 aria-expanded={aiMenuOpen}
                 aria-haspopup="true"
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                  isAiRouteActive(pathname) ? 'bg-primary/10 text-primary font-bold shadow-xs' : 'text-primary/90',
+                  'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                  isAiRouteActive(pathname) || aiMenuOpen
+                    ? 'border-primary/25 bg-primary/10 font-bold text-primary shadow-2xs'
+                    : 'border-transparent text-primary/90 hover:border-primary/15 hover:bg-primary/[0.06] hover:text-primary',
                 )}
               >
                 <Sparkles className="size-4 shrink-0 text-primary" aria-hidden="true" />
                 <span>Trợ lý AI</span>
-                <ChevronDown className={cn('size-3.5 transition-transform', aiMenuOpen && 'rotate-180')} aria-hidden="true" />
+                <ChevronDown className={cn('size-3.5 transition-transform duration-150', aiMenuOpen && 'rotate-180')} aria-hidden="true" />
               </button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-80 rounded-2xl border-white/60 p-2 shadow-glass backdrop-blur-xl">
-              <div className="space-y-1">
-                {getAiNavItemsForPath(pathname).map((item) => {
-                  const active = isActive(pathname, item.href);
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setAiMenuOpen(false)}
-                      aria-current={active ? 'page' : undefined}
-                      className={cn(
-                        'flex items-start gap-3 rounded-xl px-2.5 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                        active ? 'bg-primary/10 text-primary' : 'text-foreground/85 hover:bg-primary/5 hover:text-primary',
-                      )}
-                    >
-                      {item.kind === 'agent1' ? (
-                        <Agent1Avatar className="mt-0.5 size-8" />
-                      ) : item.kind === 'agent2' ? (
-                        <Agent2Avatar className="mt-0.5 size-8" />
-                      ) : (
-                        <CareerRoadmapAvatar className="mt-0.5 size-8" />
-                      )}
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-xs font-bold leading-snug">{item.label}</span>
-                        <span className="mt-0.5 block text-[11px] font-normal leading-snug text-muted-foreground">{item.description}</span>
+            <PopoverContent align="start" className="w-80 rounded-2xl border border-border/75 bg-card/95 p-2 shadow-xl shadow-primary/10 backdrop-blur-xl">
+              {(() => {
+                const items = getAiNavItemsForPath(pathname);
+                return (
+                  <>
+                    <div className="mb-1.5 flex items-center justify-between border-b border-border/50 px-2.5 pb-2 pt-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Không gian Trợ lý AI
                       </span>
-                    </Link>
-                  );
-                })}
-              </div>
+                      <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                        {items.length} công cụ
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {items.map((item) => {
+                        const active = isActive(pathname, item.href);
+                        const isResearch = item.kind === 'agent2';
+                        return (
+                          <Link
+                            key={item.href}
+                            href={item.href}
+                            onClick={() => setAiMenuOpen(false)}
+                            aria-current={active ? 'page' : undefined}
+                            className={cn(
+                              'group flex items-center gap-3 rounded-xl border p-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                              active
+                                ? isResearch
+                                  ? 'border-info/25 bg-info/[0.08] text-info'
+                                  : 'border-primary/25 bg-primary/[0.08] text-primary'
+                                : 'border-transparent text-foreground/90 hover:border-border/60 hover:bg-muted/50',
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'flex size-9 shrink-0 items-center justify-center rounded-xl border',
+                                isResearch
+                                  ? 'border-info/25 bg-info/10'
+                                  : 'border-primary/20 bg-primary/10',
+                              )}
+                            >
+                              {item.kind === 'agent1' ? (
+                                <Agent1Avatar className="size-5" />
+                              ) : item.kind === 'agent2' ? (
+                                <Agent2Avatar className="size-5" />
+                              ) : (
+                                <CareerRoadmapAvatar className="size-5" />
+                              )}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center gap-1.5 text-[13px] font-semibold leading-snug">
+                                <span className="truncate">{item.label}</span>
+                                {active && (
+                                  <span
+                                    className={cn('size-1.5 shrink-0 rounded-full', isResearch ? 'bg-info' : 'bg-primary')}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </span>
+                              <span className="mt-0.5 block truncate text-[11px] font-normal leading-snug text-muted-foreground">
+                                {item.description}
+                              </span>
+                            </span>
+                            <ArrowUpRight
+                              className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-all group-hover:opacity-100 group-hover:text-foreground"
+                              aria-hidden="true"
+                            />
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </>
+                );
+              })()}
             </PopoverContent>
           </Popover>
         </nav>
@@ -470,31 +516,49 @@ export function SharedNavbar() {
                 </Link>
               ))}
             </div>
-            <div className="mt-1 border-t border-border/40 pt-2">
-              <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Trợ lý AI</p>
-              {getAiNavItemsForPath(pathname).map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={closeMobileMenu}
-                  className={cn(
-                    'flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold text-foreground/85',
-                    isActive(pathname, item.href) && 'bg-primary/10 text-primary',
-                  )}
-                >
-                  {item.kind === 'agent1' ? (
-                    <Agent1Avatar className="size-6" />
-                  ) : item.kind === 'agent2' ? (
-                    <Agent2Avatar className="size-6" />
-                  ) : (
-                    <CareerRoadmapAvatar className="size-6" />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-xs font-bold">{item.label}</span>
-                    <span className="block truncate text-[11px] font-normal text-muted-foreground">{item.description}</span>
-                  </span>
-                </Link>
-              ))}
+            <div className="mt-1 border-t border-border/60 pt-2.5">
+              <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Không gian Trợ lý AI</p>
+              <div className="space-y-1">
+                {getAiNavItemsForPath(pathname).map((item) => {
+                  const active = isActive(pathname, item.href);
+                  const isResearch = item.kind === 'agent2';
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={closeMobileMenu}
+                      aria-current={active ? 'page' : undefined}
+                      className={cn(
+                        'flex items-center gap-2.5 rounded-xl border px-2.5 py-2 text-sm font-semibold transition-colors',
+                        active
+                          ? isResearch
+                            ? 'border-info/25 bg-info/[0.08] text-info'
+                            : 'border-primary/25 bg-primary/[0.08] text-primary'
+                          : 'border-transparent text-foreground/90 hover:bg-muted/50',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'flex size-8 shrink-0 items-center justify-center rounded-xl border',
+                          isResearch ? 'border-info/25 bg-info/10' : 'border-primary/20 bg-primary/10',
+                        )}
+                      >
+                        {item.kind === 'agent1' ? (
+                          <Agent1Avatar className="size-4.5" />
+                        ) : item.kind === 'agent2' ? (
+                          <Agent2Avatar className="size-4.5" />
+                        ) : (
+                          <CareerRoadmapAvatar className="size-4.5" />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-semibold">{item.label}</span>
+                        <span className="block truncate text-[11px] font-normal text-muted-foreground">{item.description}</span>
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
             </div>
           </nav>
           <div className="mt-4 grid gap-2">

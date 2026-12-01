@@ -8,8 +8,17 @@ import { ResearchRunnerService } from '../../src/learning-research/research-runn
 import { RedisBackgroundWorkerPermitStore } from '../../src/learning-operator/jobs/background-worker-permit.store.js';
 import { BackgroundJobWorkerService } from '../../src/learning-operator/jobs/background-job-worker.service.js';
 import { BackgroundJobRecoveryService } from '../../src/learning-operator/jobs/background-job-recovery.service.js';
+import { BackgroundJobDispatcherService } from '../../src/learning-operator/jobs/background-job-dispatcher.service.js';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
-import { reconcileResearchRunOutbox } from '../../src/learning-research/research-recovery.js';
+import { hasUnresolvedResearchProviderDispatch, reconcileResearchRunOutbox } from '../../src/learning-research/research-recovery.js';
+import {
+  RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
+  evaluateResearchExecutionSessionAndWindow,
+  resetResearchExecutionSessionForTest,
+  resolveCurrentResearchExecutionSessionId,
+  setResearchExecutionSessionIdForTest,
+} from '../../src/learning-research/research-execution-session.js';
+import { createInitialLangGraphQualityJournalV2 } from '../../src/learning-research/research-task.service.js';
 
 beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
 afterEach(() => vi.unstubAllEnvs());
@@ -269,6 +278,7 @@ describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () 
                 workflowEpoch: 1,
                 leaseToken: 1,
                 leaseUntil: new Date(Date.now() + 20_000),
+                acceptedAt: new Date(),
                 deadlineAt: new Date(Date.now() + 60_000),
               })),
             },
@@ -298,6 +308,7 @@ describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () 
                   workflowEpoch: 1,
                   leaseToken: 0,
                   leaseUntil: null,
+                  acceptedAt: new Date(),
                   deadlineAt: new Date(Date.now() + 60_000),
                 })),
                 updateMany: vi.fn(async () => ({ count: 0 })),
@@ -367,6 +378,7 @@ describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () 
             workflowEpoch: 1,
             leaseToken: 0,
             leaseUntil: null,
+            acceptedAt: new Date(),
             deadlineAt: new Date(Date.now() + 60_000),
             input,
             policyVersion: 'policy-v1',
@@ -1495,6 +1507,301 @@ describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () 
       expect(renewed).toBe(false);
       expect(renewalDates).toEqual([new Date(permitValidUntil)]);
       expect(renewWheres[0]?.leaseUntil).toBeDefined();
+    });
+  });
+
+  describe('Agent 2 V1 Final Stabilization — Execution Session & 30-Minute Dispatch Window', () => {
+    afterEach(() => {
+      resetResearchExecutionSessionForTest();
+    });
+
+    it('resolves per-boot session in Development, shared explicit session across processes, and generation session in distributed non-dev roles', () => {
+      resetResearchExecutionSessionForTest({ sessionId: 'boot:session-a' });
+      expect(resolveCurrentResearchExecutionSessionId(3, { NODE_ENV: 'development', AI_PROCESS_ROLE: 'combined' })).toBe('boot:session-a');
+      expect(resolveCurrentResearchExecutionSessionId(3, {
+        NODE_ENV: 'development',
+        AI_PROCESS_ROLE: 'combined',
+        NEXEDU_RESEARCH_EXECUTION_SESSION_ID: 'shared-release-2026-12-01',
+      })).toBe('shared-release-2026-12-01');
+      expect(resolveCurrentResearchExecutionSessionId(7, { NODE_ENV: 'production', AI_PROCESS_ROLE: 'worker' })).toBe('gen:7');
+      expect(resolveCurrentResearchExecutionSessionId(7, { NODE_ENV: 'production', AI_PROCESS_ROLE: 'api' })).toBe('gen:7');
+    });
+
+    it('allows retry within same execution session and <=30m, but rejects restarted session, missing V2 session, and >30m from admission', () => {
+      const nowMs = Date.now();
+      const activeSession = 'boot:session-current';
+      const activeJournal = createInitialLangGraphQualityJournalV2(1, new Date(nowMs).toISOString(), 'deepseek', activeSession);
+
+      expect(evaluateResearchExecutionSessionAndWindow({
+        acceptedAt: new Date(nowMs - 10 * 60_000),
+        nowMs,
+        usageJournal: activeJournal,
+        currentExecutionSessionId: activeSession,
+      })).toEqual({ allowed: true });
+
+      expect(evaluateResearchExecutionSessionAndWindow({
+        acceptedAt: new Date(nowMs - 5 * 60_000),
+        nowMs,
+        usageJournal: activeJournal,
+        currentExecutionSessionId: 'boot:session-after-restart',
+      })).toEqual({ allowed: false, reason: 'RESEARCH_EXECUTION_SESSION_STALE' });
+
+      const historicalJournalWithoutSession = { ...activeJournal } as Record<string, unknown>;
+      delete historicalJournalWithoutSession.executionSessionId;
+      expect(evaluateResearchExecutionSessionAndWindow({
+        acceptedAt: new Date(nowMs - 5 * 60_000),
+        nowMs,
+        usageJournal: historicalJournalWithoutSession,
+        currentExecutionSessionId: activeSession,
+      })).toEqual({ allowed: false, reason: 'RESEARCH_EXECUTION_SESSION_STALE' });
+
+      expect(evaluateResearchExecutionSessionAndWindow({
+        acceptedAt: new Date(nowMs - RESEARCH_MODEL_DISPATCH_MAX_AGE_MS - 1_000),
+        nowMs,
+        usageJournal: activeJournal,
+        currentExecutionSessionId: activeSession,
+      })).toEqual({ allowed: false, reason: 'RESEARCH_DISPATCH_WINDOW_EXPIRED' });
+    });
+
+    it('blocks stale-session and >30m Research tasks in claim() and reconcileResearchRunOutbox() while holding unresolved UNKNOWN/RESERVED dispatches', async () => {
+      setResearchExecutionSessionIdForTest('boot:restarted-session');
+      const now = new Date();
+      const taskId = randomUUID();
+      const job: AiBackgroundJobV3 = {
+        schemaVersion: 3,
+        jobId: randomUUID(),
+        kind: 'RUN_RESEARCH',
+        targetId: taskId,
+        targetRevision: 1,
+        deliveryRevision: 1,
+        writerGeneration: 1,
+        workflowEpoch: 1,
+        profileVersion: 'research-deepseek-v1',
+        expiresAt: new Date(now.getTime() + 20 * 60_000).toISOString(),
+      };
+      const staleJournal = createInitialLangGraphQualityJournalV2(1, now.toISOString(), 'deepseek', 'boot:prior-session');
+
+      // 1) claim() expires stale-session task cleanly with zero unresolved dispatch
+      const taskUpdates: Array<Record<string, unknown>> = [];
+      const claimPrisma = {
+        $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
+          cb({
+            $queryRaw: vi.fn(async () => []),
+            aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
+            researchTask: {
+              findUnique: vi.fn(async () => ({
+                id: taskId,
+                ownerId: 'owner-1',
+                requestId: randomUUID(),
+                status: 'QUEUED',
+                phase: 'QUEUED',
+                revision: 1,
+                backgroundRevision: 1,
+                writerGeneration: 1,
+                workflowEpoch: 1,
+                leaseToken: 0,
+                leaseUntil: null,
+                acceptedAt: new Date(now.getTime() - 2 * 60_000),
+                deadlineAt: new Date(now.getTime() + 20 * 60_000),
+                handoffStatus: 'NONE',
+                usageJournal: staleJournal,
+              })),
+              updateMany: vi.fn(async (args: { data: Record<string, unknown> }) => {
+                taskUpdates.push(args.data);
+                return { count: 1 };
+              }),
+            },
+            aiProviderRequest: { findMany: vi.fn(async () => []) },
+          }),
+        ),
+      };
+      const taskSvc = new ResearchTaskService(claimPrisma as never);
+      const claimRes = await taskSvc.claim(taskId, job);
+      expect(claimRes).toEqual({ kind: 'STALE_TERMINAL', reason: 'RESEARCH_EXECUTION_SESSION_STALE' });
+      expect(taskUpdates[0]).toMatchObject({ status: 'EXPIRED', reason: 'EXECUTION_SESSION_EXPIRED' });
+
+      // 2) claim() holds HOLD_UNRESOLVED (does NOT overwrite task) when stale-session task has RESERVED/UNKNOWN provider dispatch
+      const reqId = randomUUID();
+      const unresolvedJournal = {
+        ...staleJournal,
+        steps: {
+          'plan-1': {
+            stepId: 'plan-1',
+            phase: 'PLAN',
+            status: 'BLOCKED_UNKNOWN',
+            basisHash: 'a'.repeat(64),
+            attemptIds: [reqId],
+          },
+        },
+      };
+      const findManySpy = vi.fn(async () => [{ requestId: reqId, status: 'ADMITTED', attempts: [{ dispatchState: 'RESERVED' }] }]);
+      expect(await hasUnresolvedResearchProviderDispatch({ aiProviderRequest: { findMany: findManySpy } }, unresolvedJournal)).toBe(true);
+      expect(findManySpy).toHaveBeenCalledTimes(1);
+
+      const holdUpdates: Array<Record<string, unknown>> = [];
+      const holdClaimPrisma = {
+        $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
+          cb({
+            $queryRaw: vi.fn(async () => []),
+            aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
+            researchTask: {
+              findUnique: vi.fn(async () => ({
+                id: taskId,
+                ownerId: 'owner-1',
+                requestId: randomUUID(),
+                status: 'PLANNING',
+                phase: 'PLANNING',
+                revision: 2,
+                backgroundRevision: 1,
+                writerGeneration: 1,
+                workflowEpoch: 1,
+                leaseToken: 1,
+                leaseUntil: null,
+                acceptedAt: new Date(now.getTime() - 2 * 60_000),
+                deadlineAt: new Date(now.getTime() + 20 * 60_000),
+                handoffStatus: 'NONE',
+                usageJournal: unresolvedJournal,
+              })),
+              updateMany: vi.fn(async (args: { data: Record<string, unknown> }) => {
+                holdUpdates.push(args.data);
+                return { count: 1 };
+              }),
+            },
+            aiProviderRequest: { findMany: findManySpy },
+          }),
+        ),
+      };
+      const holdTaskSvc = new ResearchTaskService(holdClaimPrisma as never);
+      expect(await holdTaskSvc.claim(taskId, job)).toEqual({ kind: 'RECOVERY_REQUIRED', reason: 'HOLD_UNRESOLVED' });
+      expect(holdUpdates).toHaveLength(0);
+
+      // 3) reconcileResearchRunOutbox marks >30m task EXPIRED/COMPLETE even if deadlineAt/expiresAt are in the future
+      const outboxUpdates: Array<Record<string, unknown>> = [];
+      const sameSessionJournal = createInitialLangGraphQualityJournalV2(1, now.toISOString(), 'deepseek', 'boot:restarted-session');
+      const reconcileOutcome = await reconcileResearchRunOutbox({
+        $queryRaw: vi.fn(async () => []),
+        aiAgentJobOutbox: {
+          findUnique: vi.fn(async () => ({
+            id: job.jobId,
+            schemaVersion: 3,
+            status: 'V3',
+            deliveryRevision: 1,
+            deliveryState: 'CLAIMED',
+            boundLeaseToken: 1,
+            executionAttempts: 0,
+            job,
+          })),
+          update: vi.fn(async (args: { data: Record<string, unknown> }) => {
+            outboxUpdates.push(args.data);
+            return {};
+          }),
+        },
+        aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
+        researchTask: {
+          findUnique: vi.fn(async () => ({
+            id: taskId,
+            status: 'PLANNING',
+            acceptedAt: new Date(now.getTime() - RESEARCH_MODEL_DISPATCH_MAX_AGE_MS - 5_000),
+            writerGeneration: 1,
+            backgroundRevision: 1,
+            workflowEpoch: 1,
+            revision: 2,
+            leaseToken: 1,
+            leaseUntil: null,
+            deadlineAt: new Date(now.getTime() + 10 * 60_000),
+            handoffStatus: 'NONE',
+            usageJournal: sameSessionJournal,
+          })),
+          updateMany: vi.fn(async () => ({ count: 1 })),
+        },
+        aiProviderRequest: { findMany: vi.fn(async () => []) },
+      }, { job, now, mode: 'AFTER_RUN', expectedLeaseToken: 1 });
+      expect(reconcileOutcome).toBe('COMPLETED');
+      expect(outboxUpdates[0]).toMatchObject({ deliveryState: 'COMPLETE', lastErrorCode: 'RESEARCH_DISPATCH_WINDOW_EXPIRED' });
+    });
+
+    it('sweeps stale CLAIMED Research outbox rows scoped to Development operational session and skips publishing stale-session tasks in dispatcher', async () => {
+      setResearchExecutionSessionIdForTest('boot:after-restart');
+      const now = new Date();
+      const inScopeTaskId = randomUUID();
+      const outOfScopeTaskId = randomUUID();
+      const inScopeJob: AiBackgroundJobV3 = {
+        schemaVersion: 3,
+        jobId: randomUUID(),
+        kind: 'RUN_RESEARCH',
+        targetId: inScopeTaskId,
+        targetRevision: 1,
+        deliveryRevision: 1,
+        writerGeneration: 1,
+        workflowEpoch: 1,
+        profileVersion: 'research-deepseek-v1',
+        expiresAt: new Date(now.getTime() + 15 * 60_000).toISOString(),
+      };
+      const outOfScopeJob: AiBackgroundJobV3 = {
+        ...inScopeJob,
+        jobId: randomUUID(),
+        targetId: outOfScopeTaskId,
+      };
+      const staleJournal = createInitialLangGraphQualityJournalV2(1, now.toISOString(), 'deepseek', 'boot:before-restart');
+      const sweptOutboxIds: string[] = [];
+      const recoveryPrisma: any = {
+        aiAgentJobOutbox: {
+          findMany: vi.fn(async () => [
+            { id: inScopeJob.jobId, schemaVersion: 3, status: 'V3', deliveryRevision: 1, deliveryState: 'CLAIMED', boundLeaseToken: 1, job: inScopeJob },
+            { id: outOfScopeJob.jobId, schemaVersion: 3, status: 'V3', deliveryRevision: 1, deliveryState: 'CLAIMED', boundLeaseToken: 1, job: outOfScopeJob },
+          ]),
+          findUnique: vi.fn(async ({ where }: any) => (
+            where.id === inScopeJob.jobId
+              ? { id: inScopeJob.jobId, schemaVersion: 3, status: 'V3', deliveryRevision: 1, deliveryState: 'CLAIMED', boundLeaseToken: 1, executionAttempts: 0, job: inScopeJob }
+              : null
+          )),
+          update: vi.fn(async ({ where }: any) => {
+            sweptOutboxIds.push(where.id);
+            return {};
+          }),
+        },
+        researchTask: {
+          findUnique: vi.fn(async ({ where }: any) => (
+            where.id === inScopeTaskId
+              ? {
+                  id: inScopeTaskId,
+                  ownerId: 'dev-owner',
+                  status: 'PLANNING',
+                  acceptedAt: new Date(now.getTime() - 60_000),
+                  writerGeneration: 1,
+                  backgroundRevision: 1,
+                  workflowEpoch: 1,
+                  revision: 2,
+                  leaseToken: 1,
+                  leaseUntil: new Date(now.getTime() - 5_000),
+                  deadlineAt: new Date(now.getTime() + 15 * 60_000),
+                  handoffStatus: 'NONE',
+                  usageJournal: staleJournal,
+                }
+              : { id: outOfScopeTaskId, ownerId: 'other-owner', acceptedAt: new Date(now.getTime() - 60_000) }
+          )),
+          updateMany: vi.fn(async () => ({ count: 1 })),
+        },
+        aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
+        aiProviderRequest: { findMany: vi.fn(async () => []) },
+        $queryRaw: vi.fn(async () => []),
+        $transaction: vi.fn(async (cb: (tx: any) => Promise<unknown>) => cb(recoveryPrisma)),
+      };
+      const recovery = new BackgroundJobRecoveryService(recoveryPrisma, {} as never, {} as never, {} as never, {} as never);
+      const session = {
+        startsAt: now.getTime() - 10 * 60_000,
+        allows: (actorId: string) => actorId === 'dev-owner',
+      };
+      const counts = await recovery.sweepStaleResearchBindings(now, 100, session);
+      expect(counts.completed).toBe(1);
+      expect(sweptOutboxIds).toEqual([inScopeJob.jobId]);
+
+      // Dispatcher targetDisposition returns RESEARCH_EXECUTION_SESSION_STALE without publishing to Kafka
+      const publisher = vi.fn(async () => undefined);
+      const dispatcher = new BackgroundJobDispatcherService(recoveryPrisma, publisher, undefined, 'combined', recovery);
+      const disposition = await (dispatcher as any).targetDisposition(inScopeJob);
+      expect(disposition).toBe('RESEARCH_EXECUTION_SESSION_STALE');
+      expect(publisher).not.toHaveBeenCalled();
     });
   });
 });

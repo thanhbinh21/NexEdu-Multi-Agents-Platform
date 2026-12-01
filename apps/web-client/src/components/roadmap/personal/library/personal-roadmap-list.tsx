@@ -139,7 +139,14 @@ function LearningOperatorEntry({ actorId }: { actorId: string | null }) {
       .then((result) => { if (!controller.signal.aborted) setEnabled(result.success && result.data?.enabled === true); });
     return () => controller.abort();
   }, [actorId]);
-  return enabled ? <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/operator"><Agent1Avatar className="size-5" />Tạo bằng Trợ lý AI</Link></Button> : null;
+  return enabled ? (
+    <Button asChild variant="outline" className="rounded-xl border-border/75 bg-card/85 font-medium hover:border-primary/35 hover:bg-primary/5">
+      <Link prefetch={false} href="/my-roadmaps/operator">
+        <Agent1Avatar className="size-4.5" />
+        <span>Tạo bằng Trợ lý AI</span>
+      </Link>
+    </Button>
+  ) : null;
 }
 
 export function filterPersonalRoadmapEntries(entries: PersonalRoadmapListEntry[], query: string): PersonalRoadmapListEntry[] {
@@ -492,7 +499,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
             title="Lộ trình của tôi"
             description="Các roadmap bạn đã chọn theo học. Lượt xem roadmap chuẩn gần đây vẫn nằm trong lịch sử học riêng."
             variant="workspace"
-          actions={<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5" />Tạo từ CV/JD</Link></Button>}
+          actions={<Button asChild variant="outline" className="rounded-xl border-border/75 bg-card/85 font-medium hover:border-primary/35 hover:bg-primary/5"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-4.5" />Tạo từ CV/JD</Link></Button>}
           />
           {guestState}
         </div>
@@ -500,7 +507,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
     }
     return (
       <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8">
-        <PublicPageHeader title="Lộ trình của tôi" description="Đăng nhập để xem, lưu và tiếp tục các lộ trình riêng." actions={<Button asChild variant="outline"><Link href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5" />Tạo từ CV/JD</Link></Button>} />
+        <PublicPageHeader title="Lộ trình của tôi" description="Đăng nhập để xem, lưu và tiếp tục các lộ trình riêng." actions={<Button asChild variant="outline" className="rounded-xl border-border/75 bg-card/85 font-medium hover:border-primary/35 hover:bg-primary/5"><Link href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-4.5" />Tạo từ CV/JD</Link></Button>} />
         {guestState}
       </PublicPageShell>
     );
@@ -514,7 +521,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
       variant="workspace"
       actions={<>
         <LearningOperatorEntry actorId={actorId} />
-        <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5" />Tạo từ CV/JD</Link></Button>
+        <Button asChild variant="outline" className="rounded-xl border-border/75 bg-card/85 font-medium hover:border-primary/35 hover:bg-primary/5"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-4.5" />Tạo từ CV/JD</Link></Button>
         {hasHeldDraft ? (
           <Button type="button" disabled>
             <Plus aria-hidden="true" />Xử lý yêu cầu đang chờ
@@ -534,7 +541,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
       description="Các roadmap bạn đã chọn theo học. Lượt xem roadmap chuẩn gần đây vẫn nằm trong lịch sử học riêng."
       actions={<>
         <LearningOperatorEntry actorId={actorId} />
-        <Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5" />Tạo từ CV/JD</Link></Button>
+        <Button asChild variant="outline" className="rounded-xl border-border/75 bg-card/85 font-medium hover:border-primary/35 hover:bg-primary/5"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-4.5" />Tạo từ CV/JD</Link></Button>
         {hasHeldDraft ? (
           <Button type="button" disabled>
             <Plus aria-hidden="true" />Xử lý yêu cầu đang chờ
@@ -717,8 +724,10 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
                 <div className="flex flex-wrap justify-center gap-3">
                   <Button asChild className="rounded-xl font-bold shadow-xs">
                     <Link prefetch={false} href="/my-roadmaps/operator">
-                      <Agent1Avatar className="size-5 text-current" />
-                      Tạo bằng Trợ lý AI
+                      <span className="flex size-5 items-center justify-center rounded-full bg-white/95 p-0.5">
+                        <Agent1Avatar className="size-4" />
+                      </span>
+                      <span>Tạo bằng Trợ lý AI</span>
                     </Link>
                   </Button>
                   <Button asChild variant="outline" className="rounded-xl font-bold shadow-xs">

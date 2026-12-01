@@ -1,6 +1,5 @@
 'use client';
 
-import { History } from 'lucide-react';
 import type { ResearchViewV1 } from '@lms/types';
 import { STATUS_LABELS } from './research-labels';
 import { isActiveResearchStatus } from '@/components/research/research-background-bus';
@@ -29,32 +28,4 @@ function formatShortTime(iso: string): string {
   const diffHour = Math.floor(diffMin / 60);
   if (diffHour < 24) return `${diffHour} giờ trước`;
   return new Date(ms).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
-}
-
-export function ResearchHistoryList({
-  tasks,
-  selectedTaskId,
-  onSelectTask,
-}: {
-  tasks: ResearchViewV1[];
-  selectedTaskId: string | null;
-  onSelectTask: (taskId: string) => void;
-}) {
-  if (tasks.length <= 1) return null;
-
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-        <History className="size-3.5" aria-hidden="true" />
-        <span>Lịch sử nghiên cứu trong hội thoại ({tasks.length})</span>
-      </div>
-      <div className="flex gap-2 overflow-x-auto pb-1" role="list" aria-label="Lịch sử nghiên cứu">
-        {tasks.map(item => (
-          <div key={item.id} role="listitem" className="w-56 shrink-0">
-            <ResearchHistoryItem task={item} selected={item.id === selectedTaskId} onSelect={onSelectTask} />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
 }

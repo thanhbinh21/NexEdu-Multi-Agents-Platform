@@ -92,7 +92,7 @@ export function ResearchProgress({
       {terminalBanner && (
         <div
           role={task.status === 'FAILED' || task.status === 'EXPIRED' ? 'alert' : 'status'}
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-950"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground"
         >
           <div className="flex items-start gap-2">
             <span>{terminalBanner}</span>
