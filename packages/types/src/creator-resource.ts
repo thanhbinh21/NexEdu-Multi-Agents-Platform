@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { RoadmapPremiumResourceSelector } from './roadmap.js';
+import { CreatorContentDocumentSchema } from './creator-content.js';
 
 export type CreatorResourceSelector = RoadmapPremiumResourceSelector;
 
@@ -438,42 +439,55 @@ export const CreatorResourceKindSchema = {
   },
 };
 
-export interface CreatorSkillImportCommand {
+export type CreatorSkillImportCommand = {
   commandId: string;
   expectedRevision: number;
-  sourceSkillId: string;
-  sourceVersionId: string;
   replaceExisting: boolean;
-}
+} & (
+  | { sourceKind?: 'SKILL'; sourceSkillId: string; sourceVersionId: string }
+  | { sourceKind: 'CONTENT'; sourceContentId: string; expectedSourceRevision: number }
+);
 
 export const CreatorSkillImportCommandSchema = {
   parse(value: unknown): CreatorSkillImportCommand {
     if (!record(value)) throw new CreatorContractError('SKILL_IMPORT_COMMAND_INVALID');
-    const allowed = ['commandId', 'expectedRevision', 'sourceSkillId', 'sourceVersionId', 'replaceExisting'];
+    const allowed = ['commandId', 'expectedRevision', 'sourceKind', 'sourceSkillId', 'sourceVersionId', 'sourceContentId', 'expectedSourceRevision', 'replaceExisting'];
     if (Object.keys(value).some((key) => !allowed.includes(key))) throw new CreatorContractError('SKILL_IMPORT_COMMAND_INVALID');
     if (typeof value.commandId !== 'string' || !UUID_REGEX.test(value.commandId)
       || typeof value.expectedRevision !== 'number' || !Number.isSafeInteger(value.expectedRevision) || value.expectedRevision < 0
-      || typeof value.sourceSkillId !== 'string' || !value.sourceSkillId.trim() || value.sourceSkillId.length > 100
-      || typeof value.sourceVersionId !== 'string' || !value.sourceVersionId.trim() || value.sourceVersionId.length > 100
       || (value.replaceExisting !== undefined && typeof value.replaceExisting !== 'boolean')) {
       throw new CreatorContractError('SKILL_IMPORT_COMMAND_INVALID');
     }
-    return {
+    const base = {
       commandId: value.commandId,
       expectedRevision: value.expectedRevision,
-      sourceSkillId: value.sourceSkillId,
-      sourceVersionId: value.sourceVersionId,
       replaceExisting: value.replaceExisting === true,
     };
+    if (value.sourceKind === 'CONTENT'
+      && typeof value.sourceContentId === 'string' && !!value.sourceContentId.trim() && value.sourceContentId.length <= 100
+      && typeof value.expectedSourceRevision === 'number' && Number.isSafeInteger(value.expectedSourceRevision) && value.expectedSourceRevision >= 0
+      && value.sourceSkillId === undefined && value.sourceVersionId === undefined) {
+      return { ...base, sourceKind: 'CONTENT', sourceContentId: value.sourceContentId, expectedSourceRevision: value.expectedSourceRevision };
+    }
+    if ((value.sourceKind === undefined || value.sourceKind === 'SKILL')
+      && typeof value.sourceSkillId === 'string' && !!value.sourceSkillId.trim() && value.sourceSkillId.length <= 100
+      && typeof value.sourceVersionId === 'string' && !!value.sourceVersionId.trim() && value.sourceVersionId.length <= 100
+      && value.sourceContentId === undefined && value.expectedSourceRevision === undefined) {
+      return { ...base, sourceKind: 'SKILL', sourceSkillId: value.sourceSkillId, sourceVersionId: value.sourceVersionId };
+    }
+    throw new CreatorContractError('SKILL_IMPORT_COMMAND_INVALID');
   },
 };
 
 export interface CreatorSkillCompositionEntry {
+  sourceKind?: 'SKILL' | 'CONTENT';
   sourceSkillId: string;
   sourceSkillTitle: string;
   sourceVersionId: string;
   sourceVersionNumber: number;
+  sourceDraftRevision?: number;
   sourceFingerprint: string;
+  sourceContentDocument?: import('./creator-content.js').CreatorContentDocument;
   targetSectionKeys: string[];
   targetLessonKeys: string[];
 }
@@ -485,6 +499,10 @@ export interface CreatorSkillComposition {
 
 function isCreatorSkillCompositionEntry(value: unknown): value is CreatorSkillCompositionEntry {
   if (!record(value)) return false;
+  const isContent = value.sourceKind === 'CONTENT';
+  if (value.sourceKind !== undefined && value.sourceKind !== 'SKILL' && !isContent) return false;
+  if (isContent && (!Number.isSafeInteger(value.sourceDraftRevision) || Number(value.sourceDraftRevision) < 0
+    || !CreatorContentDocumentSchema.safeParse(value.sourceContentDocument).success)) return false;
   return typeof value.sourceSkillId === 'string' && value.sourceSkillId.length > 0 && value.sourceSkillId.length <= 100
     && typeof value.sourceSkillTitle === 'string' && value.sourceSkillTitle.trim().length > 0 && value.sourceSkillTitle.length <= 160
     && typeof value.sourceVersionId === 'string' && value.sourceVersionId.length > 0 && value.sourceVersionId.length <= 100

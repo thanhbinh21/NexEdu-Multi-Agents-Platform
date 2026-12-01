@@ -125,7 +125,7 @@ export class AgentWorkspaceDraftService {
   }
 
   private assertActor(actor: DraftActor) {
-    if (!actor.userId || !['learner', 'student'].includes(actor.userRole.toLowerCase())) throw new AgentRuntimeError('OUTSIDE_SCOPE', 403);
+    if (!actor.userId) throw new AgentRuntimeError('UNAUTHENTICATED', 401);
   }
 
   private view(row: { id: string; mode: string; revision: number; content: unknown; expiresAt: Date }): AgentWorkspaceDraftView {

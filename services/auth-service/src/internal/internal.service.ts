@@ -37,7 +37,39 @@ export class InternalService {
         HttpStatus.FORBIDDEN,
       );
     }
-    return { success: true, code: 200, message: 'OK', data: user, trace_id: traceId } as ApiResponse<any>;
+    return {
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: { ...user, role: user.role === 'STUDENT' ? 'LEARNER' : user.role },
+      trace_id: traceId,
+    } as ApiResponse<any>;
+  }
+
+  async getAccountStatus(id: string, traceId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, role: true, status: true },
+    });
+    if (!user) {
+      throw new HttpException(
+        { success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    if (user.role === 'ADMIN' && (user.status !== 'ACTIVE' || !isAdminEmailAllowed(user.email))) {
+      throw new HttpException(
+        { success: false, code: 403, message: 'Admin account is not authorized', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    return {
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: { id: user.id, role: user.role === 'STUDENT' ? 'LEARNER' : user.role, status: user.status },
+      trace_id: traceId,
+    } as ApiResponse<{ id: string; role: string; status: string }>;
   }
 
   async getNotificationAudience(audience: unknown, traceId: string) {
@@ -122,26 +154,6 @@ export class InternalService {
       },
       trace_id: traceId,
     };
-  }
-
-  async getAgentAccountEligibility(id: string, traceId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id },
-      select: { id: true, role: true, status: true, emailVerifiedAt: true },
-    });
-    if (!user) {
-      throw new HttpException(
-        { success: false, code: 404, message: 'Không tìm thấy tài khoản', data: null, trace_id: traceId } as ApiResponse<null>,
-        HttpStatus.NOT_FOUND,
-      );
-    }
-    const data = {
-      id: user.id,
-      status: user.status,
-      role: user.role === 'STUDENT' ? 'LEARNER' : user.role,
-      emailVerifiedAt: user.emailVerifiedAt?.toISOString() ?? null,
-    };
-    return { success: true, code: 200, message: 'OK', data, trace_id: traceId } as ApiResponse<typeof data>;
   }
 
   async getCreatorEligibility(id: string, traceId: string) {

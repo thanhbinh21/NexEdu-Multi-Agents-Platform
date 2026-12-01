@@ -158,6 +158,9 @@ model LearningCompanionConversation {
   status            String   @default("ACTIVE")
   termsVersion      String
   profileVersion    String
+  consentScope      String   @default("CHAT_ONLY") @map("consent_scope")
+  operatorConsentTermsVersion   String? @map("operator_consent_terms_version")
+  operatorConsentProfileVersion String? @map("operator_consent_profile_version")
   acceptedAt        DateTime @default(now())
   updatedAt         DateTime @updatedAt
   payloadExpiresAt  DateTime
@@ -237,7 +240,31 @@ model AiProviderRequest {
   @@unique([callerService, requestId])
   @@index([status, deadlineAt])
   @@index([ownerResourceRef])
+  @@index([createdAt, capability])
   @@map("ai_provider_requests")
+}
+
+model AiGovernanceConfig {
+  id        String @id @default("ai")
+  revision  Int @default(0)
+  config    Json
+  updatedBy String @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@map("ai_governance_config")
+}
+
+model AiGovernanceRevision {
+  id             String @id @default(uuid())
+  actorId        String @map("actor_id")
+  idempotencyKey String @map("idempotency_key")
+  requestHash    String @map("request_hash")
+  reason         String
+  revision       Int @unique
+  before         Json
+  after          Json
+  createdAt      DateTime @default(now()) @map("created_at")
+  @@unique([actorId, idempotencyKey])
+  @@map("ai_governance_revisions")
 }
 
 model AiProviderAttempt {

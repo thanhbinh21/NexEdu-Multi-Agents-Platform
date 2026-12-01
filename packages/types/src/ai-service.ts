@@ -61,6 +61,7 @@ export type AiActorContext = z.infer<typeof aiActorContextSchema>;
 export const aiCapabilityRequestSchema = z.object({
   requestId: uuid,
   purpose: aiCapabilityPurposeSchema,
+  operation: z.enum(['ANALYSIS', 'ROADMAP_GENERATION']).optional(),
   resource: z.object({
     kind: z.enum(['COURSE', 'CAREER_PROFILE', 'COMPANION_CONVERSATION', 'COMPANION_TURN', 'OPERATOR_TASK', 'DRAFT_PROPOSAL', 'RESEARCH_TASK']),
     id: z.string().trim().min(1).max(160),
@@ -89,6 +90,9 @@ export const aiCapabilityRequestSchema = z.object({
   }).strict(),
   deadlineAt: z.string().datetime({ offset: true }),
 }).strict().superRefine((request, context) => {
+  if (request.operation && request.purpose !== 'career-intelligence') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['operation'], message: 'Career operation requires career-intelligence' });
+  }
   if ((request.routingRequirements || request.routingQualificationV1)
     && request.purpose !== 'companion-text' && request.purpose !== 'operator-decision') {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['routingRequirements'], message: 'Routing is Agent-only' });
@@ -193,7 +197,7 @@ export const agentDevelopmentSessionSchema = z.object({
     maxGenerate: positiveBoundedInt(180),
     maxInputTokens: positiveBoundedInt(5_000_000),
     maxOutputTokens: positiveBoundedInt(1_500_000),
-    maxUsdMicros: positiveBoundedInt(500_000),
+    maxUsdMicros: positiveBoundedInt(500_000).optional(),
   }).strict().optional(),
   nativeCreate: z.object({
     maxEffects: positiveBoundedInt(20),

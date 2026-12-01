@@ -146,6 +146,7 @@ describe('Unified AI Chat Workspace (W2)', () => {
       status: 'WAITING_INPUT',
       revision: 2,
       reviewedGoal: 'Học SQL phân tích dữ liệu',
+      question: 'Bạn muốn học SQL trên PostgreSQL hay MySQL?',
       toolTrace: [],
       messages: [],
     } as unknown as OperatorTaskView;
@@ -166,6 +167,7 @@ describe('Unified AI Chat Workspace (W2)', () => {
       />,
     );
     expect(waitingHtml).toContain('Cần bổ sung thông tin');
+    expect(waitingHtml).toContain('Bạn muốn học SQL trên PostgreSQL hay MySQL?');
 
     const unknownSkillId = 'skill.secret-internal-id';
     const editorHtml = renderToStaticMarkup(
@@ -232,11 +234,10 @@ describe('Unified AI Chat Workspace (W2)', () => {
         imageConsentAccepted={false}
         imagePolicy={null}
         canAttachImages={false}
-        selectedContext={null}
+        selectedContexts={[]}
         selectedSkillIds={[]}
         catalog={null}
         feedbackTask={null}
-        availability={{ tone: 'ready', headline: 'Hỏi đáp & đề xuất lộ trình sẵn sàng', detail: 'Bạn có thể hỏi đáp và tạo bản xem trước.' }}
         draftStatusNode={<span />}
         commandMenuOpen
         commandMenuIndex={0}
@@ -258,11 +259,13 @@ describe('Unified AI Chat Workspace (W2)', () => {
     );
     expect(html).toContain('role="listbox"');
     expect(html).toContain('/create-roadmap');
+    expect(html).toContain('Hỏi đáp');
+    expect(html).toContain('Tạo &amp; Sửa lộ trình');
     expect(html).toContain('textarea');
     expect(html).toContain('text-base sm:text-sm');
   });
 
-  it('blocks Enter submission when canSubmit is false, shows retry on transient worker outage, and renders searchable Skill selector', () => {
+  it('blocks Enter submission, keeps availability out of the composer, and renders searchable Skill selector', () => {
     expect(shouldSubmitComposerKey({
       key: 'Enter',
       shiftKey: false,
@@ -313,11 +316,10 @@ describe('Unified AI Chat Workspace (W2)', () => {
         imageConsentAccepted={false}
         imagePolicy={null}
         canAttachImages={false}
-        selectedContext={null}
+        selectedContexts={[]}
         selectedSkillIds={['skill-0']}
         catalog={catalog}
         feedbackTask={null}
-        availability={{ tone: 'caution', headline: 'Hệ thống đang bận tạm thời', detail: 'Thử lại sau.' }}
         draftStatusNode={<span />}
         commandMenuOpen={false}
         commandMenuIndex={0}
@@ -337,7 +339,8 @@ describe('Unified AI Chat Workspace (W2)', () => {
         onSubmit={vi.fn()}
       />,
     );
-    expect(composerHtml).toContain('aria-describedby="agent-composer-status"');
+    expect(composerHtml).not.toContain('agent-composer-status');
+    expect(composerHtml).not.toContain('Hệ thống đang bận tạm thời');
     expect(composerHtml).toContain('placeholder="Tìm Skill công khai..."');
   });
 });

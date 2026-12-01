@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const callApiMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/server/api-client', () => ({ callApi: callApiMock }));
 
-import { getInstructorEarningsSummaryAction } from './earnings';
+import { getCreatorSalesAction, getInstructorEarningsSummaryAction } from './earnings';
 
 describe('Creator earnings summary action', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -41,5 +41,17 @@ describe('Creator earnings summary action', () => {
     callApiMock.mockResolvedValueOnce(response);
 
     await expect(getInstructorEarningsSummaryAction()).resolves.toEqual(response);
+  });
+
+  it('requests only the actor-scoped Creator sales page with supported filters', async () => {
+    const response = { success: true, code: 200, message: 'ok', data: { items: [], total: 0, page: 2, limit: 20, hasMore: false } };
+    callApiMock.mockResolvedValueOnce(response);
+
+    await expect(getCreatorSalesAction({ page: 2, limit: 20, status: 'COMPLETED', q: 'React', productType: 'COURSE' })).resolves.toEqual(response);
+    expect(callApiMock).toHaveBeenCalledWith(
+      '/payment/api/instructor/orders?page=2&limit=20&status=COMPLETED&q=React&productType=COURSE',
+      { method: 'GET' },
+      true,
+    );
   });
 });

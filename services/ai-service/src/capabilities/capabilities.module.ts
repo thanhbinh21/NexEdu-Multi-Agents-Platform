@@ -12,10 +12,14 @@ import { CreatorPathThumbnailController } from './creator-path-thumbnail.control
 import { CreatorPathThumbnailService } from './creator-path-thumbnail.service.js';
 import { developmentSession } from '../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../qualification/browser-live-session.js';
+import { AiGovernanceService } from './ai-governance.service.js';
+import { IntegrationsModule } from '../integrations/integrations.module.js';
 
 @Module({
   controllers: [AiCapabilityController, CreatorPathThumbnailController],
+  imports: [IntegrationsModule],
   providers: [
+    AiGovernanceService,
     AiCapabilityService,
     { provide: AiRequestOptimizerService, useFactory: () => new AiRequestOptimizerService() },
     CreatorPathThumbnailService,
@@ -30,7 +34,7 @@ import { browserLiveSession } from '../qualification/browser-live-session.js';
     { provide: QUALIFICATION_CALL_BUDGET, inject: [AI_QUALIFICATION_RUNTIME],
       useFactory: (runtime: AiQualificationRuntimeConfig | undefined) => runtime?.budget ?? browserLiveSession()?.budget ?? developmentSession()?.budget },
   ],
-  exports: [AiCapabilityService, AiRequestOptimizerService, AiProviderRegistry, RedisGeminiQuotaStore, GeminiProviderTransport, GroqProviderAdapter,
+  exports: [AiGovernanceService, AiCapabilityService, AiRequestOptimizerService, AiProviderRegistry, RedisGeminiQuotaStore, GeminiProviderTransport, GroqProviderAdapter,
     GroqProviderTransport, QUALIFICATION_CALL_BUDGET, AI_QUALIFICATION_RUNTIME],
 })
 export class CapabilitiesModule {}

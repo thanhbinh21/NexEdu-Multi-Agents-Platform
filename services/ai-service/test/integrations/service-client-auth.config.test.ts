@@ -20,7 +20,6 @@ describe('AI service-auth config', () => {
         purposes: ['agent-owner:admit', 'agent-owner:prepare', 'agent-owner:confirm', 'agent-owner:execute', 'agent-owner:receipt',
           'agent-owner:readback', 'agent-owner:invalidate', 'agent-owner:context', 'agent-owner:clone-cancel'] },
       { keyId: 'ai-to-auth-g1-20261110', issuer: 'ai-service', audience: 'auth-service',
-        scopes: ['auth:agent-eligibility:read'], purposes: ['auth-agent-eligibility-read'] },
       { keyId: 'ai-admin-actor-proof-dev-20261112', issuer: 'ai-service', audience: 'auth-service',
         scopes: ['auth:admin-actor:verify'], purposes: ['auth-admin-actor-verify'] },
       { keyId: 'ai-to-course-g1-20261110', issuer: 'ai-service', audience: 'course-service',

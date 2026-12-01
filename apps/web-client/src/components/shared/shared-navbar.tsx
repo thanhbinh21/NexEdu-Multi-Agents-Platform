@@ -42,7 +42,7 @@ const primaryNavItems: { label: string; href: string }[] = [
 ];
 
 const creatorNavItems = [
-  { label: 'Nội dung Creator', href: '/creator-paths', icon: Clapperboard },
+  { label: 'Khóa học Creator', href: '/creator-content', icon: Clapperboard },
   { label: 'Danh sách Creator', href: '/creators', icon: Users },
 ];
 
@@ -66,6 +66,10 @@ const aiNavItems = [
     kind: 'cvjd' as const,
   },
 ];
+
+export function getAiNavItemsForPath(pathname: string) {
+  return isActive(pathname, '/creator') ? aiNavItems.filter(item => item.kind !== 'agent1') : aiNavItems;
+}
 
 function isAiRouteActive(pathname: string) {
   return aiNavItems.some((item) => isActive(pathname, item.href));
@@ -311,7 +315,7 @@ export function SharedNavbar() {
             </PopoverTrigger>
             <PopoverContent align="start" className="w-80 rounded-2xl border-white/60 p-2 shadow-glass backdrop-blur-xl">
               <div className="space-y-1">
-                {aiNavItems.map((item) => {
+                {getAiNavItemsForPath(pathname).map((item) => {
                   const active = isActive(pathname, item.href);
                   return (
                     <Link
@@ -468,7 +472,7 @@ export function SharedNavbar() {
             </div>
             <div className="mt-1 border-t border-border/40 pt-2">
               <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Trợ lý AI</p>
-              {aiNavItems.map((item) => (
+              {getAiNavItemsForPath(pathname).map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}

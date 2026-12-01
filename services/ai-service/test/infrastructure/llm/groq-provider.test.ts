@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
 import { AiProviderRegistry } from '../../../src/infrastructure/llm/provider-registry.js';
 import { GroqProviderAdapter, GroqProviderTransport, toStrictJsonSchema } from '../../../src/infrastructure/llm/groq-provider.js';
 import { type fetchBounded } from '@lms/nestjs-common';
-import { vi } from 'vitest';
-import { VIBI_COMPLETIONS_URL, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
+import { loadDeepSeekServingProfile, VIBI_COMPLETIONS_URL, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
 
 const profile = {
   capability: 'operator-decision', enabled: true, configured: true, provider: 'groq', model: 'openai/gpt-oss-120b',
@@ -30,6 +30,45 @@ const completion = (calls: unknown[] = [{ id: 'call-1', type: 'function', functi
 });
 
 describe('Groq provider adapter', () => {
+  it('switches compatible DeepSeek gateways using only key, base URL and upstream model while retaining provenance', async () => {
+    const bindings = [
+      { DEEPSEEK_API_KEY: 'gateway-a-test-key', DEEPSEEK_BASE_URL: 'https://gateway-a.example.net/v1', DEEPSEEK_MODEL: 'vendor-a/flash' },
+      { DEEPSEEK_API_KEY: 'gateway-b-test-key', DEEPSEEK_BASE_URL: 'https://gateway-b.example.net/compatible/v1', DEEPSEEK_MODEL: 'vendor-b/deepseek' },
+    ];
+    const evidence: Array<{ logicalModel: string | undefined; gateway: string | undefined; account: string | undefined; upstream: string | undefined; usage: unknown }> = [];
+    for (const binding of bindings) {
+      const route = loadDeepSeekServingProfile(profile, true, { ...binding, NODE_ENV: 'development' })!;
+      const body = adapter.prepare(request, route);
+      const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        expect(String(url)).toBe(`${binding.DEEPSEEK_BASE_URL}/chat/completions`);
+        expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${binding.DEEPSEEK_API_KEY}`);
+        expect(JSON.parse(String(init?.body)).model).toBe(binding.DEEPSEEK_MODEL);
+        expect(init?.redirect).toBe('error');
+        return Response.json({ ...completion(), model: binding.DEEPSEEK_MODEL });
+      });
+      const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+      const sent = await transport.generate(route, body.generationBody, Date.now() + 2_000);
+      const result = adapter.extract(request, route, body, sent.body);
+      expect(fetcher).toHaveBeenCalledOnce();
+      evidence.push({ logicalModel: route.logicalModelId, gateway: route.gatewayId, account: route.accountAlias, upstream: route.model, usage: result.usage });
+    }
+    expect(evidence.map(row => row.logicalModel)).toEqual(['deepseek-v4-flash', 'deepseek-v4-flash']);
+    expect(evidence[0]!.account).toBe(evidence[1]!.account);
+    expect(evidence[0]!.gateway).not.toBe(evidence[1]!.gateway);
+    expect(evidence[0]!.upstream).toBe('vendor-a/flash');
+    expect(evidence.map(row => row.usage)).toEqual([{ inputTokens: 12, outputTokens: 8 }, { inputTokens: 12, outputTokens: 8 }]);
+  });
+  it('uses the compatible text protocol for a provider-agnostic DeepSeek gateway', () => {
+    const deepseek = { ...profile, provider: 'deepseek', logicalModelId: 'deepseek-v4-flash',
+      gatewayId: 'deepseek-gateway-test', endpoint: 'https://gateway.example.net/v1/chat/completions',
+      model: 'vendor/deepseek-alias' } as unknown as ProviderProfile;
+    const generated = adapter.prepare(request, deepseek);
+    const body = JSON.parse(generated.generationBody);
+    expect(body).toMatchObject({ model: 'vendor/deepseek-alias', max_tokens: 256, tool_choice: 'required' });
+    expect(body).not.toHaveProperty('max_completion_tokens');
+    expect(body).not.toHaveProperty('reasoning_effort');
+  });
+
   it('prepares Vibi tool calls using the shared fixed Chat Completions transport protocol', () => {
     const vibi = { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL,
       model: 'deepseek-v4-flash' } as unknown as ProviderProfile;
@@ -581,8 +620,11 @@ describe('Groq provider adapter', () => {
           approvedProfile: { id: 'companion.default', version: 'profile-v1' },
           query: 'Tìm lộ trình SQL trên NexEdu',
           messages: [],
-          passages: [],
-          retrievalReason: 'NO_MATCH',
+          passages: [{ refId: '66666666-6666-4666-8666-666666666666', target: { kind: 'CONTEXT',
+            ref: { kind: 'SKILL_ROADMAP', id: 'roadmap.sql' }, fingerprint: 'a'.repeat(64) }, locator: 'skill.summary',
+            text: 'SQL fundamentals', contentHash: 'b'.repeat(64), retrievedAt: '2026-11-29T00:00:00.000Z',
+            access: 'PUBLIC', providerUseEligible: true }],
+          retrievalReason: 'MATCH',
         },
         displayedRefs: [{ kind: 'PUBLIC_ROADMAP', id: roadmapId }],
         observations: [],
@@ -594,6 +636,8 @@ describe('Groq provider adapter', () => {
     const preparedRead = adapter.prepare(readReq, readProfile);
     const sentBody = JSON.parse(preparedRead.generationBody);
     expect(sentBody.reasoning_effort).toBe('low');
+    expect(sentBody.tools.find((tool: any) => tool.function.name === 'answer_read').function.parameters.properties.citationRefs.items)
+      .toEqual({ type: 'string', enum: ['66666666-6666-4666-8666-666666666666'] });
 
     // read_roadmaps with null sibling key + empty optional string fields
     const readCall = adapter.extract(readReq, readProfile, preparedRead, completion([{
@@ -669,6 +713,12 @@ describe('Groq provider adapter', () => {
       kind: 'READ',
       calls: [{ name: 'search_public_roadmaps', args: { query: 'SQL', limit: 5 } }],
     });
+    expect(() => adapter.extract(readReq, readProfile, preparedRead, completion([{
+      id: 'call-invalid', type: 'function', function: { name: 'read_roadmaps',
+        arguments: JSON.stringify({ calls: [{ search_public_roadmaps: { query: ['private marker'] } }] }) },
+    }]))).toThrowError(expect.objectContaining({
+      malformedDetail: 'COMPANION_READ_SCHEMA_read_roadmaps:invalid_type:calls.#.args.query',
+    }));
 
     const siblingEmptyObjCall = adapter.extract(readReq, readProfile, preparedRead, completion([{
       id: 'call-read-sibling-empty',
@@ -683,6 +733,105 @@ describe('Groq provider adapter', () => {
     expect((siblingEmptyObjCall.result as any).decision).toEqual({
       kind: 'READ',
       calls: [{ name: 'search_public_roadmaps', args: { query: 'TypeScript', limit: 10 } }],
+    });
+
+    // read_roadmaps unwraps top-level { name, args } and single-search shorthand { query } safely
+    const topLevelNamedCall = adapter.extract(readReq, readProfile, preparedRead, completion([{
+      id: 'call-read-top-named',
+      type: 'function',
+      function: {
+        name: 'read_roadmaps',
+        arguments: JSON.stringify({ name: 'search_public_roadmaps', args: { query: 'SQL' } }),
+      },
+    }]));
+    expect((topLevelNamedCall.result as any).decision).toEqual({
+      kind: 'READ',
+      calls: [{ name: 'search_public_roadmaps', args: { query: 'SQL', limit: 10 } }],
+    });
+
+    const singleSearchDirectCall = adapter.extract(readReq, readProfile, preparedRead, completion([{
+      id: 'call-read-direct-search',
+      type: 'function',
+      function: {
+        name: 'read_roadmaps',
+        arguments: JSON.stringify({ query: 'SQL', kind: '' }),
+      },
+    }]));
+    expect((singleSearchDirectCall.result as any).decision).toEqual({
+      kind: 'READ',
+      calls: [{ name: 'search_public_roadmaps', args: { query: 'SQL', limit: 10 } }],
+    });
+
+    // Ambiguous direct { query } when both public and owned searches are allowed must still fail closed
+    const dualSearchReq: AiCapabilityRequest = {
+      ...readReq,
+      input: {
+        ...(readReq.input as any),
+        allowedTools: ['search_public_roadmaps', 'search_owned_roadmaps'],
+      },
+    };
+    const preparedDualRead = adapter.prepare(dualSearchReq, readProfile);
+    expect(() => adapter.extract(dualSearchReq, readProfile, preparedDualRead, completion([{
+      id: 'call-read-ambiguous',
+      type: 'function',
+      function: { name: 'read_roadmaps', arguments: JSON.stringify({ query: 'SQL' }) },
+    }]))).toThrowError(expect.objectContaining({ malformedDetail: expect.stringContaining('COMPANION_READ_SCHEMA_read_roadmaps') }));
+
+    // answer_read accepts optional groundingStatus: 'GROUNDED' alongside text and citationRefs
+    const answerWithStatus = adapter.extract(readReq, readProfile, preparedRead, completion([{
+      id: 'call-ans-status',
+      type: 'function',
+      function: {
+        name: 'answer_read',
+        arguments: JSON.stringify({
+          text: 'Lộ trình SQL có 2 bước.',
+          citationRefs: ['66666666-6666-4666-8666-666666666666'],
+          groundingStatus: 'GROUNDED',
+        }),
+      },
+    }]));
+    expect((answerWithStatus.result as any).decision).toEqual({
+      kind: 'ANSWER',
+      answer: {
+        blocks: [{ text: 'Lộ trình SQL có 2 bước.', evidence: 'GROUNDED', citationRefs: ['66666666-6666-4666-8666-666666666666'] }],
+        groundingStatus: 'GROUNDED',
+      },
+    });
+
+    // OPERATOR preview_skills ignores empty optional title string
+    const opReq: AiCapabilityRequest = {
+      requestId: randomUUID(),
+      purpose: 'operator-decision',
+      resource: { kind: 'OPERATOR_TASK', id: randomUUID(), revision: 1 },
+      provenance: { source: 'SYSTEM', actorId: 'learner-1', requestId: randomUUID() },
+      inputHash: 'a'.repeat(64),
+      inputSchema: 'operator.decision.v1',
+      dataPolicy: 'GENERAL',
+      consent: { accepted: true, termsVersion: 'groq-zdr-general-v1', profileVersion: readProfile.profileVersion },
+      input: {
+        reviewedGoal: 'Học SQL',
+        checkpoint: { observations: [] },
+        toolSchemas: [{ name: 'preview_skills' }],
+        sourceRefs: ['ROADMAP:roadmap.sql'],
+        policyVersion: 'part2-development-fixture-v1',
+      },
+      options: { maxOutputTokens: 1_000 },
+      deadlineAt: new Date(Date.now() + 30_000).toISOString(),
+    };
+    const opProfile: ProviderProfile = { ...readProfile, capability: 'operator-decision', policyVersion: 'part2-development-fixture-v1' };
+    const preparedOp = adapter.prepare(opReq, opProfile);
+    const opCall = adapter.extract(opReq, opProfile, preparedOp, completion([{
+      id: 'call-op-1',
+      type: 'function',
+      function: {
+        name: 'preview_skills',
+        arguments: JSON.stringify({ roadmapIds: ['roadmap.sql'], title: '   ', excludedCanonicalItemIds: null }),
+      },
+    }]));
+    expect((opCall.result as any).decision).toEqual({
+      kind: 'tool',
+      name: 'preview_skills',
+      args: { roadmapIds: ['roadmap.sql'] },
     });
   });
 });

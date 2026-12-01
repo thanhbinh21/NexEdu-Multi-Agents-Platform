@@ -25,6 +25,7 @@ model User {
   passwordSetAt       DateTime?             @map("password_set_at")
   legacyAuthAllowed   Boolean               @default(false) @map("legacy_auth_allowed")
   authVersion         Int                   @default(0) @map("auth_version")
+  aiAccessRevision    Int                   @default(0) @map("ai_access_revision")
   status              UserStatus            @default(ACTIVE)
   becameCreatorAt     DateTime?             @map("became_instructor_at")
   username            String?               @unique
@@ -498,6 +499,37 @@ model AdminReauthProof {
   @@map("admin_reauth_proofs")
 }
 
+model AiAccessGrant {
+  id             String            @id @default(uuid())
+  normalizedEmail String           @map("normalized_email")
+  canonicalUserId String?           @map("canonical_user_id")
+  capabilityKey  String            @map("capability_key")
+  status         AiAccessGrantStatus @default(PENDING)
+  revision       Int               @default(1)
+  createdBy      String            @map("created_by")
+  updatedBy      String            @map("updated_by")
+  reason         String
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  @@unique([normalizedEmail, capabilityKey])
+  @@index([canonicalUserId, status])
+  @@index([normalizedEmail, status])
+  @@map("ai_access_grants")
+}
+
+model AiAccessMutation {
+  id             String   @id @default(uuid())
+  idempotencyKey String   @unique @map("idempotency_key")
+  requestHash    String   @map("request_hash")
+  response       Json
+  actorId        String   @map("actor_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([actorId, createdAt(sort: Desc)])
+  @@map("ai_access_mutations")
+}
+
 enum UserRole {
   LEARNER
   CREATOR
@@ -509,6 +541,12 @@ enum UserStatus {
   ACTIVE
   BANNED
   SUSPENDED
+}
+
+enum AiAccessGrantStatus {
+  ACTIVE
+  REVOKED
+  PENDING
 }
 
 enum OAuthProvider {

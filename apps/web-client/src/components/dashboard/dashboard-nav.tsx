@@ -25,7 +25,7 @@ import { AuthSessionLockUnavailable, withAuthSessionLock } from '@/components/au
 type TabId =
   | 'overview'
   | 'my-roadmaps'
-  | 'my-creator-paths'
+  | 'my-courses'
   | 'qa'
   | 'orders'
   | 'support';
@@ -40,7 +40,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Tổng quan', href: '/dashboard', icon: LayoutDashboard },
   { id: 'my-roadmaps', label: 'Lộ trình của tôi', href: '/my-roadmaps', icon: Route },
-  { id: 'my-creator-paths', label: 'Nội dung Creator', href: '/dashboard/creator-paths', icon: GraduationCap },
+  { id: 'my-courses', label: 'Khóa học của tôi', href: '/dashboard/courses', icon: GraduationCap },
   { id: 'qa', label: 'Hỏi đáp bài học', href: '/dashboard/qa', icon: MessageCircle },
   { id: 'orders', label: 'Đơn hàng', href: '/dashboard/orders', icon: Wallet },
   { id: 'support', label: 'Hỗ trợ nền tảng', href: '/dashboard/support', icon: Headphones },
@@ -70,6 +70,7 @@ function isActivePath(pathname: string, href: string) {
   if (href === '/dashboard/qa') {
     return pathname === '/dashboard/qa' || pathname.startsWith('/dashboard/qa/') || pathname.startsWith('/qa/');
   }
+  if (href === '/dashboard/courses') return pathname === href || pathname === '/dashboard/creator-paths';
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

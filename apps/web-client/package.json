@@ -10,7 +10,6 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@hello-pangea/dnd": "^18.0.1",
     "@hookform/resolvers": "^5.2.2",
     "@lms/types": "workspace:*",
     "@mux/mux-player-react": "3.14.1",
@@ -20,13 +19,11 @@
     "@radix-ui/react-scroll-area": "^1.2.10",
     "@radix-ui/react-slot": "^1.2.4",
     "@reduxjs/toolkit": "^2.11.2",
-    "canvas-confetti": "^1.9.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
     "focus-trap-react": "^12.0.1",
     "lucide-react": "^0.563.0",
-    "motion": "^14.6.0",
     "next": "16.4.6",
     "pdfjs-dist": "5.4.296",
     "react": "19.2.3",
@@ -38,7 +35,6 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/canvas-confetti": "^1.9.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",

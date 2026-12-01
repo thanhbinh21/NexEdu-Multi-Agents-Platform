@@ -494,6 +494,18 @@ describe('Email registration verification', () => {
     expect(new Date(result.data.resendAvailableAt).getTime()).toBe(challengeCreatedAt.getTime() + 60_000);
   });
 
+  it('returns the existing verification state without issuing another code', async () => {
+    const verifiedAt = new Date('2026-11-27T00:00:00.000Z');
+    const result = await service.startEmailVerification({
+      userId: 'user-1', email: 'learner@example.test', role: 'LEARNER', status: 'ACTIVE',
+      emailVerifiedAt: verifiedAt, authVersion: 4, sessionRevision: 'a'.repeat(64),
+    }, 'trace-already-verified');
+
+    expect(result.data).toEqual({ verified: true, emailVerifiedAt: verifiedAt.toISOString() });
+    expect(prisma.authChallenge.create).not.toHaveBeenCalled();
+    expect(mocks.fetchWithTimeout).not.toHaveBeenCalled();
+  });
+
   it('skips an OTP email when a resend has already replaced its code version', async () => {
     prisma.authChallenge.findUnique.mockResolvedValue({
       codeVersion: 2,

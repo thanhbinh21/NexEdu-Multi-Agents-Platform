@@ -64,6 +64,7 @@ describe('OperatorController (AI Service)', () => {
     learningOperatorUsageAttempt: { findFirst: vi.fn(async () => null) },
   } as any;
   const dummyTasks = {
+    refreshRuntimePolicy: vi.fn(async () => {}),
     policy: { enabled: true, allowApply: true, version: 'test-v1', manifestVersion: 'manifest-v1', profileVersion: 'profile-v1',
       allowedActors: [], providerEnabled: true, provider: { id: 'gemini', model: 'gemini-test', profileVersion: 'profile-v1',
         termsVersion: 'terms-v1', disclosure: 'Reviewed public goals are sent to Gemini.', apiKey: 'must-not-be-exposed' },

@@ -109,6 +109,8 @@ describe('InternalGuard', () => {
     ['payment-service', 'auth:admin-reauth:consume', 'auth:support:read'],
     ['course-service', 'auth:admin-grants:read', 'auth:admin-reauth:consume'],
     ['ai-service', 'auth:admin-grants:read', 'auth:admin-reauth:consume'],
+    ['ai-service', 'auth:ai-reauth:consume', 'auth:admin-reauth:consume'],
+    ['payment-service', 'auth:admin-reauth:consume', 'auth:ai-reauth:consume'],
   ])('isolates caller %s between %s and %s', (caller, allow, deny) => {
     delete process.env.INTERNAL_SERVICE_CALLERS;
     delete process.env.INTERNAL_SERVICE_SCOPES;
@@ -174,6 +176,7 @@ describe('InternalGuard', () => {
     ['learning-service', 'notification:write'],
     ['learning-service', 'ai:operator:use'],
     ['learning-service', 'ai:companion:use'],
+    ['ai-service', 'auth:account-status:read'],
     ['learning-service', 'learning:ops-metrics:read'],
     ['payment-service', 'payment:ops-metrics:read'],
     ['course-service', 'ai:transcription:generate'],

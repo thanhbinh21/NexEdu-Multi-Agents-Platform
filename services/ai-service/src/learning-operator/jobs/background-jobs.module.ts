@@ -68,11 +68,13 @@ export class BackgroundJobsModule implements OnModuleInit, OnModuleDestroy {
     if (this.researchTasks?.onJobEnqueued) this.unsubscribes.push(this.researchTasks.onJobEnqueued(notify));
     if (this.capabilityService?.registerBackgroundReadinessProbe) {
       const role = resolveAiProcessRole();
-      this.unsubscribes.push(this.capabilityService.registerBackgroundReadinessProbe(() => {
-        if (canDispatchAiJobs(role) && !this.dispatcher.isReady()) return false;
-        if (canConsumeAiJobs(role) && !this.worker?.isReady()) return false;
-        return true;
-      }));
+      if (canDispatchAiJobs(role) || canConsumeAiJobs(role)) {
+        this.unsubscribes.push(this.capabilityService.registerBackgroundReadinessProbe(() => {
+          if (canDispatchAiJobs(role) && !this.dispatcher.isReady()) return false;
+          if (canConsumeAiJobs(role) && !this.worker?.isReady()) return false;
+          return true;
+        }));
+      }
     }
   }
 

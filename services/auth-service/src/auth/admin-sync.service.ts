@@ -127,6 +127,7 @@ export class AdminSyncService {
               legacyAuthAllowed: true,
               password: passwordHash,
               passwordSetAt: passwordUnchanged ? (target.passwordSetAt ?? target.createdAt ?? now) : now,
+              emailVerifiedAt: target.emailVerifiedAt ?? now,
               ...(authChanged ? { authVersion: { increment: 1 } } : {}),
             },
             select: { id: true },

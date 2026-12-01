@@ -75,7 +75,7 @@ describe('SePayController payment completion contract', () => {
     order: { findUnique: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
     orderEvent: { findFirst: ReturnType<typeof vi.fn> };
     paymentWebhookAudit: { create: ReturnType<typeof vi.fn> };
-    paymentProviderTransaction: { createMany: ReturnType<typeof vi.fn> };
+    paymentProviderTransaction: { createMany: ReturnType<typeof vi.fn>; findUnique: ReturnType<typeof vi.fn> };
     paymentReconciliationItem: { upsert: ReturnType<typeof vi.fn> };
   };
   let prismaMock: { $transaction: ReturnType<typeof vi.fn> };
@@ -93,7 +93,7 @@ describe('SePayController payment completion contract', () => {
       },
       orderEvent: { findFirst: vi.fn().mockResolvedValue(null) },
       paymentWebhookAudit: { create: vi.fn().mockResolvedValue({ id: 'webhook-audit-1' }) },
-      paymentProviderTransaction: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      paymentProviderTransaction: { createMany: vi.fn().mockResolvedValue({ count: 1 }), findUnique: vi.fn().mockResolvedValue(null) },
       paymentReconciliationItem: { upsert: vi.fn().mockResolvedValue({ id: 'reconciliation-1' }) },
     };
     prismaMock = { $transaction: vi.fn(async (callback) => callback(tx)) };
@@ -182,6 +182,7 @@ describe('SePayController payment completion contract', () => {
 
   it('is idempotent when a replay arrives after order completion', async () => {
     tx.order.findUnique.mockResolvedValue(order('COMPLETED'));
+    tx.paymentProviderTransaction.findUnique.mockResolvedValue({ orderId: 'order-1', amount: decimal(webhook.amount), accountNumber: webhook.accountNumber });
     const controller = new SePayController(prismaMock as never);
 
     const outcome = await controller.completePaidOrderFromSePay({
@@ -193,6 +194,28 @@ describe('SePayController payment completion contract', () => {
     expect(outcome).toEqual({ status: 'ALREADY_CONFIRMED' });
     expect(tx.order.update).not.toHaveBeenCalled();
     expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+    expect(tx.paymentReconciliationItem.upsert).not.toHaveBeenCalled();
+  });
+
+  it('keeps a second incoming transaction on a completed order in reconciliation', async () => {
+    tx.order.findUnique.mockResolvedValue(order('COMPLETED'));
+    const outcome = await new SePayController(prismaMock as never).completePaidOrderFromSePay({
+      order: order('COMPLETED') as never, webhook: { ...webhook, transactionId: 'second-transfer' }, traceId: 'second-transfer',
+    });
+    expect(outcome).toEqual({ status: 'ALREADY_CONFIRMED' });
+    expect(tx.paymentReconciliationItem.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ providerTransactionId: 'second-transfer', reason: 'DUPLICATE_PROVIDER_TRANSACTION' }),
+    }));
+    expect(tx.order.update).not.toHaveBeenCalled();
+    expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('does not dismiss changed amount under an existing receipt ID as a normal retry', async () => {
+    tx.order.findUnique.mockResolvedValue(order('COMPLETED'));
+    tx.paymentProviderTransaction.findUnique.mockResolvedValue({ orderId: 'order-1', amount: decimal(1), accountNumber: webhook.accountNumber });
+    await new SePayController(prismaMock as never).completePaidOrderFromSePay({ order: order('COMPLETED') as never, webhook, traceId: 'receipt-drift' });
+    expect(tx.paymentReconciliationItem.upsert).toHaveBeenCalled();
+    expect(tx.order.update).not.toHaveBeenCalled();
   });
 
   it('does not grant access when a valid late callback targets an expired order', async () => {

@@ -24,7 +24,7 @@ import {
   type CompanionActionDecision,
   type CreateCompanionTurnRequest,
 } from '@lms/types';
-import { serviceBodyHash } from '@lms/nestjs-common';
+import { serviceBodyHash, type AiCapabilityProfile } from '@lms/nestjs-common';
 import { AiCapabilityError, AiCapabilityService } from '../../capabilities/ai-capability.service.js';
 import { AI_POLICY, deriveAgentRoutingRequirements, hydrogenRoutingEnabled, loadAgentRoutingQualification, resolveAgentRouting } from '../../agent-core/policies/ai-policy.js';
 import { unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
@@ -41,7 +41,7 @@ export type CompanionCapabilityContext = {
   traceId?: string;
   deadlineAt?: string;
   phase?: 'INITIAL' | 'INITIAL_ADVANCED';
-  provider?: 'groq';
+  provider?: NonNullable<BackupConsentProfile['provider']>;
   backupConsent?: { accepted: true; profileVersion: string; termsVersion: string };
   qualificationOnly?: true;
 };
@@ -50,6 +50,15 @@ export type CompanionReadCapabilityContext = CompanionCapabilityContext & {
   generation: 1 | 2 | 3;
   dataPolicy: 'GENERAL' | 'OWNER_SCOPED_READ';
 };
+
+const companionProviderIdSchema = z.enum(['gemini', 'groq', 'deepseek', 'vibi']);
+type CompanionProviderId = z.infer<typeof companionProviderIdSchema>;
+
+function resolvedProvider(value: unknown): CompanionProviderId {
+  const parsed = companionProviderIdSchema.safeParse(value);
+  if (!parsed.success) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', undefined, undefined, undefined, undefined, false);
+  return parsed.data;
+}
 
 function asRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -88,7 +97,7 @@ export const companionAdvancedRequestSchema = z.object({
   kind: z.literal('REQUEST_ADVANCED'), reason: z.literal('MULTI_CONSTRAINT_REASONING'),
   usage: z.object({ inputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.inputTokens),
     outputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.answerTokens) }).strict(),
-  dispatch: z.object({ provider: z.enum(['gemini', 'openrouter', 'groq']), model: z.string().trim().min(1).max(120), state: z.literal('SENT') }).strict(),
+  dispatch: z.object({ provider: z.enum(['gemini', 'openrouter', 'groq', 'deepseek', 'vibi']), model: z.string().trim().min(1).max(120), state: z.literal('SENT') }).strict(),
 }).strict();
 export type CompanionAdvancedRequest = z.infer<typeof companionAdvancedRequestSchema>;
 export type CompanionProviderResult = CompanionGenerationResult | CompanionAdvancedRequest;
@@ -97,6 +106,10 @@ export type CompanionReadDecisionResult = { decision: CompanionReadDecisionV1; u
 
 export class AiCompanionProvider {
   constructor(private readonly capabilities: AiCapabilityService) {}
+
+  getCurrentProfile(): Promise<AiCapabilityProfile> {
+    return this.capabilities.getCapabilityProfile('companion-text', ['ai:companion:use']);
+  }
 
   getBackupConsentProfile(): Promise<BackupConsentProfile | undefined> {
     return this.capabilities.getBackupConsentProfile('companion-text', ['ai:companion:use']);
@@ -195,7 +208,8 @@ export class AiCompanionProvider {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
     const backupProfile = context.provider ? await this.getBackupConsentProfile() : undefined;
-    if (context.provider && (!backupProfile || !context.backupConsent?.accepted
+    if (context.provider && (!backupProfile || backupProfile.provider && backupProfile.provider !== context.provider
+      || !context.backupConsent?.accepted
       || context.backupConsent.profileVersion !== backupProfile.profileVersion
       || context.backupConsent.termsVersion !== backupProfile.termsVersion)) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
@@ -251,7 +265,8 @@ export class AiCompanionProvider {
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
       options: {
-        maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
+        maxOutputTokens: Math.min(profile.agentRoutingEnabled ? COMPANION_BOUNDS.answerTokens : 1_800,
+          COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
       },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
@@ -295,6 +310,7 @@ export class AiCompanionProvider {
     }
 
     const result = view.result;
+    const provider = resolvedProvider(context.provider ?? profile.provider);
     const call = asRecord(result.functionCall) ? result.functionCall : undefined;
     if (!call || !asRecord(call.args) || !usage) {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
@@ -307,7 +323,7 @@ export class AiCompanionProvider {
         throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
       }
       return companionAdvancedRequestSchema.parse({ kind: 'REQUEST_ADVANCED', ...requestDecision.data, usage,
-        dispatch: { provider: context.provider ?? (profile.provider === 'groq' ? 'groq' : 'gemini'),
+        dispatch: { provider,
           model: typeof result.model === 'string' ? result.model : profile.model ?? '', state: 'SENT' } });
     }
     let actionDecision: CompanionActionDecision;
@@ -445,7 +461,7 @@ export class AiCompanionProvider {
     return companionGenerationResultSchema.parse({ answer, actionDecision,
       ...(researchUseSelection ? { researchUseSelection } : {}),
       ...(result.truncated === true ? { truncated: true } : {}), usage,
-      dispatch: { provider: context.provider ?? (profile.provider === 'groq' ? 'groq' : 'gemini'),
+      dispatch: { provider,
         model: typeof result.model === 'string' ? result.model : context.provider ? '' : profile.model ?? '', state: 'SENT' } });
   }
 
@@ -477,7 +493,8 @@ export class AiCompanionProvider {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
     const backupProfile = context.provider ? await this.getBackupConsentProfile() : undefined;
-    if (context.provider && (!backupProfile || context.dataPolicy !== 'GENERAL' || ownerPages.length > 0 || ownerReadView
+    if (context.provider && (!backupProfile || backupProfile.provider && backupProfile.provider !== context.provider
+      || context.dataPolicy !== 'GENERAL' || ownerPages.length > 0 || ownerReadView
       || !context.backupConsent?.accepted || context.backupConsent.profileVersion !== backupProfile.profileVersion
       || context.backupConsent.termsVersion !== backupProfile.termsVersion)) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
@@ -524,7 +541,11 @@ export class AiCompanionProvider {
       ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       input: safeInput,
       options: {
-        maxOutputTokens: Math.min(COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
+        maxOutputTokens: Math.min(
+          safeInput.phase === 'SYNTHESIZE'
+            ? (profile.agentRoutingEnabled ? COMPANION_BOUNDS.answerTokens : 1_500)
+            : (profile.agentRoutingEnabled ? 1_500 : 900),
+          COMPANION_BOUNDS.answerTokens, profile.maxOutputTokens),
       },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     });
@@ -561,6 +582,7 @@ export class AiCompanionProvider {
     }
 
     const result = view.result;
+    const provider = resolvedProvider(context.provider ?? profile.provider);
     const decisionInput = asRecord(result.decision) && result.decision.kind === 'ANSWER'
       ? { ...result.decision, answer: cleanCompanionAnswerText(result.decision.answer) } : result.decision;
     const decision = companionReadDecisionV1Schema.safeParse(decisionInput);
@@ -576,7 +598,7 @@ export class AiCompanionProvider {
       })) {
       throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
     }
-    return { decision: decision.data, usage, dispatch: { provider: context.provider ?? (profile.provider === 'groq' ? 'groq' : 'gemini'),
+    return { decision: decision.data, usage, dispatch: { provider,
       model: typeof result.model === 'string' ? result.model : context.provider ? '' : profile.model ?? '', state: 'SENT' } };
   }
 

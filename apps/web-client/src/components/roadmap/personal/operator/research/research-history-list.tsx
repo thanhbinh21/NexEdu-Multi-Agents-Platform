@@ -2,7 +2,23 @@
 
 import { History } from 'lucide-react';
 import type { ResearchViewV1 } from '@lms/types';
-import { RESEARCH_MODE_LABELS, STATUS_LABELS } from './research-labels';
+import { STATUS_LABELS } from './research-labels';
+import { isActiveResearchStatus } from '@/components/research/research-background-bus';
+import { cn } from '@/lib/utils';
+
+export function ResearchHistoryItem({ task, selected, onSelect }: { task: Pick<ResearchViewV1, 'id' | 'goal' | 'status' | 'updatedAt'>; selected: boolean; onSelect: (id: string) => void }) {
+  const running = isActiveResearchStatus(task.status);
+  return <button type="button" aria-current={selected ? 'true' : undefined} onClick={() => onSelect(task.id)}
+    className={cn('relative isolate w-full overflow-hidden rounded-xl border px-3 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+      selected ? 'border-primary/30 bg-primary/10 text-foreground' : 'border-transparent text-foreground/85 hover:border-border hover:bg-muted/60',
+      running && 'research-session-running')}>
+    <div className="flex items-center justify-between gap-2 text-[11px]">
+      <span className="font-medium text-primary">{task.status === 'PARTIAL' ? 'Hoàn thành' : STATUS_LABELS[task.status]}</span>
+      <span className="shrink-0 text-muted-foreground">{formatShortTime(task.updatedAt)}</span>
+    </div>
+    <p className="mt-1 line-clamp-2 break-words text-sm leading-5">{task.goal}</p>
+  </button>;
+}
 
 function formatShortTime(iso: string): string {
   const ms = Date.parse(iso);
@@ -33,32 +49,11 @@ export function ResearchHistoryList({
         <span>Lịch sử nghiên cứu trong hội thoại ({tasks.length})</span>
       </div>
       <div className="flex gap-2 overflow-x-auto pb-1" role="list" aria-label="Lịch sử nghiên cứu">
-        {tasks.map((item) => {
-          const isSelected = item.id === selectedTaskId;
-          const mode = item.inputSnapshot?.researchMode;
-          const modeLabel = mode ? RESEARCH_MODE_LABELS[mode] : 'Nghiên cứu';
-          return (
-            <div key={item.id} role="listitem" className="shrink-0">
-              <button
-                type="button"
-                aria-current={isSelected ? 'true' : undefined}
-                onClick={() => onSelectTask(item.id)}
-                className={`min-w-[180px] max-w-[230px] rounded-xl border px-2.5 py-1.5 text-left transition-colors ${
-                  isSelected
-                    ? 'border-primary/60 bg-primary/10 text-foreground shadow-xs'
-                    : 'border-border/70 bg-background/80 text-muted-foreground hover:border-primary/30 hover:text-foreground'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1.5 text-[10px]">
-                  <span className="truncate font-semibold text-primary">{STATUS_LABELS[item.status]}</span>
-                  <span className="shrink-0 text-muted-foreground">{formatShortTime(item.updatedAt)}</span>
-                </div>
-                <p className="mt-0.5 truncate text-xs font-medium text-foreground">{item.goal}</p>
-                <p className="truncate text-[10px] text-muted-foreground">{modeLabel}</p>
-              </button>
-            </div>
-          );
-        })}
+        {tasks.map(item => (
+          <div key={item.id} role="listitem" className="w-56 shrink-0">
+            <ResearchHistoryItem task={item} selected={item.id === selectedTaskId} onSelect={onSelectTask} />
+          </div>
+        ))}
       </div>
     </div>
   );

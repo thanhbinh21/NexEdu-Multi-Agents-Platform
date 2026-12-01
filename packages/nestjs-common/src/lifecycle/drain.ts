@@ -69,12 +69,14 @@ export class DrainInterceptor implements NestInterceptor {
     const creatorAssistance = request.method === 'POST' && (
       /^\/api\/creator\/courses\/[^/]+\/metadata-assistance\/proposals$/u.test(request.path)
       || /^\/api\/creator\/goal-pack-versions\/[^/]+\/units\/[^/]+\/draft-assistance$/u.test(request.path));
-    const careerIntelligenceAnalyze = request.method === 'POST' && (
+    const careerIntelligenceAction = request.method === 'POST' && (
       request.path === '/api/roadmap-intelligence/analyze'
-      || request.path === '/learning/api/roadmap-intelligence/analyze');
+      || request.path === '/learning/api/roadmap-intelligence/analyze'
+      || request.path === '/api/roadmap-intelligence/generate-roadmap'
+      || request.path === '/learning/api/roadmap-intelligence/generate-roadmap');
     const serverBudgetMs = request.path === '/api/upload/complete' ? 400_000
       : creatorAssistance ? 120_000
-      : careerIntelligenceAnalyze ? 45_000
+      : careerIntelligenceAction ? 45_000
       : ['GET', 'HEAD'].includes(request.method) ? 5_000 : 10_000;
     const parent: DependencyRequestContext = {
       deadlineAt: resolveDependencyDeadline({

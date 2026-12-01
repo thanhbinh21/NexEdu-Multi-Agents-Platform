@@ -91,18 +91,8 @@ Startup validates AI ENV and rejects retired/unknown Operator/Companion settings
 
 ## Local development
 
-The six-owner candidate requires a separate approved Platform target and clean schema binding in Phase 2. Keep the existing serving release running against its original seven owners until coordinated cutover. The candidate launcher and database setup commands stop before starting infrastructure or issuing mutations. See the [checkpoint](docs/roadmap/NEXEDU-DATABASE-ARCHITECTURE-AND-DATA-LIFECYCLE-MASTER-PLAN.md#64-execution-ledger) for source provenance and verification.
+On Windows, run `start-dev.bat` to start Web and all six owner services with PostgreSQL, Kafka and Kong. If the backend builds already match the checkout, `start-dev.bat --built` skips the backend watch compilers for a faster startup. Open [NexEdu](http://localhost:3000) after Web is ready. When the stack is already running, check Web and the gateway readiness endpoints before starting another launcher.
 
-Validate the candidate from this checkout with the existing local toolchain.
-
-\`\`\`bash
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm prisma:generate:all
-pnpm build:shared
-pnpm data:verify
-pnpm seed:demo -- --dry-run
-pnpm test:architecture
-\`\`\`
 ```bash
 # Terminal 1: infrastructure, database readiness, migrations, shared packages and backend services
 pnpm dev:services
@@ -123,7 +113,7 @@ pnpm dev:reset
 pnpm test
 ```
 
-`pnpm dev:services` chạy daily mode: khởi động PostgreSQL, Kafka và Kong qua Docker Compose, kiểm tra target development rồi chạy các backend service. Auth được giám sát riêng qua `/livez`: startup grace là 45 giây; sau khi Auth đã live, outage liên tục 15 giây mới kích hoạt recovery để watch rebuild có thời gian hoàn tất. Launcher thử lại tối đa 5 lần với backoff 1/2/4/8/16 giây; bộ đếm reset sau 60 giây liên tục live. Trước khi thử lại, launcher chờ cây process Auth do nó sở hữu dừng và port 3001 được giải phóng. Lỗi dependency làm `/readyz` trả 503 không kích hoạt restart; các service khác tiếp tục chạy. Ctrl+C/SIGTERM hủy timer khôi phục và dừng các process do launcher sở hữu. Dùng `pnpm dev:services:bootstrap` sau khi pull migration/dependency. Trên Windows, chạy `start-dev.bat` để khởi động cả backend và web trong cùng terminal, hoặc `start-dev.bat --bootstrap` để chạy thêm bước bootstrap.
+`pnpm dev:services` chạy daily mode: khởi động PostgreSQL, Kafka và Kong qua Docker Compose, kiểm tra target development rồi chạy các backend service. Auth được giám sát riêng qua `/livez`: startup grace là 45 giây; sau khi Auth đã live, outage liên tục 15 giây mới kích hoạt recovery để watch rebuild có thời gian hoàn tất. Launcher thử lại tối đa 5 lần với backoff 1/2/4/8/16 giây; bộ đếm reset sau 60 giây liên tục live. Trước khi thử lại, launcher chờ cây process Auth do nó sở hữu dừng và port 3001 được giải phóng. Lỗi dependency làm `/readyz` trả 503 không kích hoạt restart; các service khác tiếp tục chạy. Ctrl+C/SIGTERM hủy timer khôi phục và dừng các process do launcher sở hữu. Dùng `pnpm dev:services:bootstrap` hoặc `start-dev.bat --bootstrap` sau khi pull migration/dependency.
 
 Nếu Auth hết lượt khôi phục hoặc không xác minh được cây process/port, launcher ghi mã lỗi an toàn cùng service, role, PID và exit metadata; không dừng process lạ đang giữ port và không tạo Auth trùng. Sau khi Auth hiện tại đã dừng, dùng `pnpm dev:auth` để chạy supervisor theo cùng guard chỉ cho Auth, không khởi động lại service khỏe hoặc Docker. Lệnh này xác minh Development DB target của Auth và port 3001, từ chối các cờ Agent/Web/bootstrap không tương thích, đồng thời hỗ trợ `--built`. Lỗi Course và service khác vẫn được cô lập; khởi động lại Course đã dừng qua wrapper Development DB, ví dụ `node scripts/with-development-database.mjs --service course -- pnpm --filter @lms/catalog-service dev`. Sau khi khôi phục, kiểm tra `/readyz` và tải lại trang bị ảnh hưởng. Failure isolation không báo toàn hệ thống đã sẵn sàng.
 

@@ -139,13 +139,32 @@ export class CourseManagementService {
       return createdResult('Single-video draft created successfully', course);
     }
 
+    const id = validated.idempotencyKey as string | undefined;
+    const matches = (course: any) => course?.instructorId === instructorId && course.creatorResourceKind === 'COURSE'
+      && course.title === validated.title && course.description === (validated.description ?? null)
+      && Number(course.price) === validated.price && course.level === validated.level
+      && course.categoryId === (validated.categoryId ?? null);
+    if (id) {
+      const existing = await this.prisma.course.findUnique({ where: { id } });
+      if (existing) return matches(existing) ? existingResult('Course draft already exists', existing) : conflict('Course creation key is already used by another resource.');
+    }
     const slug = await this.generateUniqueSlug(validated.title);
-    const course = await this.prisma.course.create({
+    let course;
+    try {
+      course = await this.prisma.course.create({
       data: {
+        ...(id ? { id } : {}),
         title: validated.title, slug, description: validated.description, price: validated.price,
         level: validated.level, categoryId: validated.categoryId, instructorId, creatorResourceKind: 'COURSE',
       },
-    });
+      });
+    } catch (error) {
+      if (!id) throw error;
+      const replay = await this.prisma.course.findUnique({ where: { id } });
+      if (replay && matches(replay)) return existingResult('Course draft already exists', replay);
+      if (replay) return conflict('Course creation key is already used by another resource.');
+      throw error;
+    }
     return createdResult('Course created successfully', course);
   }
 
@@ -216,8 +235,8 @@ export class CourseManagementService {
 
     await Promise.all([
       cacheInvalidatePattern('cache:courses:list:*'),
-      ...(publicPriceChanged ? [cacheInvalidate('cache:courses:price-range', 'cache:courses:price-range:public-v1')] : []),
-      ...(categoryChanged ? [cacheInvalidate('cache:categories:all', 'cache:categories:public-v1')] : []),
+      ...(publicPriceChanged ? [cacheInvalidate('cache:courses:price-range', 'cache:courses:price-range:public-v2')] : []),
+      ...(categoryChanged ? [cacheInvalidate('cache:categories:all', 'cache:categories:public-v2')] : []),
     ]);
     return { kind: 'updated' as const, updated };
   }

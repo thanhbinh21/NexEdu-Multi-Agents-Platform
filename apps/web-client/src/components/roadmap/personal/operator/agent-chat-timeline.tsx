@@ -20,6 +20,7 @@ import type {
   CompanionTurnView,
   OperatorCapabilities,
   OperatorTaskView,
+  ResolvedCompanionContext,
   RoadmapCatalogSnapshot,
 } from '@lms/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -52,16 +53,13 @@ import {
   companionComposedCloneSelection,
   companionCompositionProgressSummary,
   companionEditHandoffHref,
-  companionPendingTurnMessage,
   companionRoadmapDecisionForTurn,
   companionSettledModelNarrative,
   companionSettledReadProjection,
   companionSettledResult,
-  companionTurnReasons,
   pendingCompanionTurnStatus,
   visibleCompanionTurnStatus,
 } from './companion-workspace-helpers';
-import { InferenceRecoveryStatus } from './inference-recovery-status';
 import {
   operatorAutoPollDelay,
   operatorCommandRejectionMessage,
@@ -272,7 +270,14 @@ export interface AgentChatTimelineProps {
   busy: boolean;
   actionPending: boolean;
   activeTurnPending: boolean;
+  activeTurnId?: string;
   hasPending: boolean;
+  optimisticTurn: {
+    text: string;
+    contexts: Pick<ResolvedCompanionContext, 'ref' | 'title' | 'providerDisposition'>[];
+    status: 'SENDING' | 'UNKNOWN';
+    message?: string;
+  } | null;
   hasPendingFeedback: boolean;
   unavailableImages: Set<string>;
   turnCursor?: string;
@@ -285,9 +290,9 @@ export interface AgentChatTimelineProps {
   operatorRecoveryNotFound: boolean;
   requestRecoveryId?: string;
   onRetryRecoveryLookup: () => void;
-  onRetryCapabilities: () => void;
   onLoadOlderTurns: () => void;
   onQuickPrompt: (text: string, createMode?: boolean) => void;
+  onRetryTurn: () => void;
   onSetUnavailableImage: (attachmentId: string, add: boolean) => void;
   onSaveCloneFlow: (conversationId: string, turnId: string, flow: CompanionCloneFlow) => void;
   onConfirmClone: (conversationId: string, turnId: string, flow: CompanionClonePending) => void;
@@ -317,7 +322,9 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     busy,
     actionPending,
     activeTurnPending,
+    activeTurnId,
     hasPending,
+    optimisticTurn,
     hasPendingFeedback,
     unavailableImages,
     turnCursor,
@@ -330,9 +337,9 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     operatorRecoveryNotFound,
     requestRecoveryId,
     onRetryRecoveryLookup,
-    onRetryCapabilities,
     onLoadOlderTurns,
     onQuickPrompt,
+    onRetryTurn,
     onSetUnavailableImage,
     onSaveCloneFlow,
     onConfirmClone,
@@ -475,8 +482,16 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     conversationId,
     linkedInConversation: operatorTaskLinkedInConversation,
   });
+  const optimisticTurnAlreadyPersisted = Boolean(
+    optimisticTurn?.status === 'SENDING' && activeTurnPending && activeTurnId
+    && conversation?.turns.some((turn) => turn.turnId === activeTurnId),
+  );
+  const hasTurnOutcomeMessage = Boolean(conversation?.turns.some((turn) => {
+    const status = visibleCompanionTurnStatus(turn);
+    return status === 'FAILED' || status === 'UNKNOWN';
+  }));
 
-  const isEmpty = !conversation?.turns.length && !showStandaloneOperator && !requestRecoveryId;
+  const isEmpty = !conversation?.turns.length && !optimisticTurn && !showStandaloneOperator && !requestRecoveryId;
   const standaloneTaskId = showStandaloneOperator ? operatorTask?.taskId : undefined;
 
   useLayoutEffect(() => {
@@ -599,13 +614,6 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
         className="min-h-0 flex-1 overflow-y-auto px-3.5 py-4 sm:px-6"
       >
         <div ref={contentRef} className="mx-auto flex min-h-full w-full max-w-4xl flex-col gap-4">
-          {loading && (
-            <p role="status" className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-              <Loader2 className="size-4 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
-              Đang kiểm tra trạng thái trợ lý...
-            </p>
-          )}
-
           {developmentPreview && (
             <Alert>
               <AlertDescription className="text-xs">
@@ -626,17 +634,6 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                     Tra lại yêu cầu
                   </Button>
                 </div>
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {(error || operatorCommandError) && (
-            <Alert variant="destructive">
-              <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span>{operatorCommandError || error}</span>
-                <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onRetryCapabilities}>
-                  Tải lại trạng thái
-                </Button>
               </AlertDescription>
             </Alert>
           )}
@@ -685,7 +682,6 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
           {conversation?.turns.map((turn) => {
             const decision = companionRoadmapDecisionForTurn(turn);
             const runStatus = visibleCompanionTurnStatus(turn);
-            const runReason = runStatus === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : turn.harness?.reason ?? turn.reason;
             const nativeCloneAction = !isTaintedCompanionTurn(turn)
               ? cloneFlowFromPendingAction(turn.pendingAction, conversationId, turn.turnId) : null;
             const selectedComposedClone = companionComposedCloneSelection(turn, conversationId);
@@ -871,7 +867,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                     <section aria-label="Tiếp tục bản sao đã chọn" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4">
                       <p className="text-sm font-medium text-foreground">Đã chọn lộ trình {selectedComposedClone.sourceTitle}</p>
                       <p className="mt-1 text-xs text-muted-foreground">Mở lại bản xem trước cho đúng yêu cầu này.</p>
-                      {companionActionsEnabled && (
+                      {companionEnabled !== false && (
                         <Button
                           type="button" size="sm" className="mt-3"
                           disabled={busy || actionPending || activeTurnPending || hasPending}
@@ -947,6 +943,14 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                             : 'Trợ lý học tập NexEdu'}
                       </h2>
                     </div>
+
+                    {turn.contextSummary?.length ? (
+                      <p className="mb-3 text-xs text-muted-foreground">
+                        {turn.contextSummary.map(context =>
+                          `${context.title} (${context.providerDisposition === 'LOCAL_ONLY' ? 'Chỉ dùng trong NexEdu' : 'Có thể dùng với AI'})`,
+                        ).join(' · ')}
+                      </p>
+                    ) : null}
 
                     <div className="flex flex-col gap-3 text-sm leading-relaxed">
                       {safeResult.blocks.map((block, index) => (
@@ -1055,7 +1059,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                       {composedCloneCandidates.map((candidate) => (
                         <li key={candidate.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/80 px-3 py-2">
                           <span className="text-sm font-medium">{candidate.title}</span>
-                          {companionActionsEnabled && (
+                          {companionEnabled !== false && (
                             <div className="flex flex-wrap gap-1.5">
                               <Button
                                 type="button" size="sm"
@@ -1064,7 +1068,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                               >
                                 Sao chép
                               </Button>
-                              {operatorCapabilities?.enabled && (
+                              {companionActionsEnabled && operatorCapabilities?.enabled && (
                                 <Button
                                   type="button" size="sm" variant="outline"
                                   disabled={busy || actionPending || activeTurnPending || hasPending}
@@ -1090,28 +1094,53 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                   </section>
                 )}
 
-                <InferenceRecoveryStatus recovery={turn.harness?.inferenceRecovery} />
-
                 {pendingCompanionTurnStatus(runStatus) && (
-                  <div role="status" className="mr-auto flex items-center gap-2 rounded-2xl border border-border/60 bg-card/70 px-4 py-2.5 text-xs text-muted-foreground">
-                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
-                    <span>{companionPendingTurnMessage(runStatus)}</span>
+                  <div role="status" className="mr-auto flex min-w-0 items-center gap-2 py-1 text-xs text-muted-foreground">
+                    <Agent1Avatar className="size-4 shrink-0" />
+                    <span>NexEdu AI đang trả lời...</span>
+                    <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
                   </div>
                 )}
 
-                {['FAILED', 'UNKNOWN', 'CANCELLED'].includes(runStatus) && (
-                  <div role="status" className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-2.5 text-xs text-destructive">
-                    {runStatus === 'CANCELLED' ? 'Đã dừng lượt trả lời.' : companionTurnReasons[runReason ?? ''] ?? 'Lượt trả lời chưa hoàn tất.'}
-                    {(runStatus === 'UNKNOWN' || runStatus === 'FAILED' && runReason === 'UNAVAILABLE') && (
-                      <Button asChild variant="link" size="sm" className="mt-1 flex w-fit px-0">
-                        <Link href="/roadmaps">Khám phá Roadmap</Link>
-                      </Button>
-                    )}
+                {['FAILED', 'UNKNOWN', 'CANCELLED'].includes(runStatus)
+                  && !(optimisticTurn?.status === 'UNKNOWN' && hasPending) && (
+                  <div role={runStatus === 'CANCELLED' ? 'status' : 'group'} aria-label={runStatus === 'CANCELLED' ? undefined : 'Trạng thái câu trả lời'} className="mr-auto flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 py-1 text-xs text-muted-foreground">
+                    <Agent1Avatar className="size-4 shrink-0" />
+                    <span>{runStatus === 'CANCELLED' ? 'Đã dừng lượt trả lời.' : runStatus === 'UNKNOWN' ? 'Chưa nhận được phản hồi.' : 'Câu trả lời chưa hoàn tất.'}</span>
                   </div>
                 )}
               </article>
             );
           })}
+
+          {optimisticTurn && !optimisticTurnAlreadyPersisted && (
+            <article className="flex min-w-0 flex-col gap-3.5" aria-label="Tin nhắn đang gửi">
+              <p className="ml-auto max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-xs bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground">
+                {optimisticTurn.text}
+              </p>
+              {optimisticTurn.status === 'SENDING' ? (
+                <div role="status" className="mr-auto flex min-w-0 items-center gap-2 py-1 text-xs text-muted-foreground">
+                  <Agent1Avatar className="size-4 shrink-0" />
+                  <span>NexEdu AI đang trả lời...</span>
+                  <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
+                </div>
+              ) : (
+                <div role="group" aria-label="Trạng thái câu trả lời" className="mr-auto flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 py-1 text-xs text-muted-foreground">
+                  <Agent1Avatar className="size-4 shrink-0" />
+                  <span>Chưa nhận được phản hồi.</span>
+                  <Button type="button" variant="link" size="sm" className="h-auto min-h-8 px-1 py-0 text-xs" disabled={busy} onClick={onRetryTurn}>
+                    Thử lại
+                  </Button>
+                </div>
+              )}
+            </article>
+          )}
+
+          {(error || operatorCommandError) && !optimisticTurn && !hasTurnOutcomeMessage && (
+            <p role="alert" className="mr-auto max-w-full break-words py-1 text-xs text-muted-foreground">
+              {operatorCommandError || error}
+            </p>
+          )}
 
           {/* Standalone / Deep-linked Operator Task (strictly excluded from unrelated conversations) */}
           {showStandaloneOperator && operatorTask && (

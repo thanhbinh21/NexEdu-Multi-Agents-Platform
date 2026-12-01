@@ -1,4 +1,5 @@
 import type {
+  CreatorContentDocument,
   CreatorSkillCompositionEntry,
   CreatorSkillImportResult,
 } from '@lms/types';
@@ -159,6 +160,55 @@ export function planCreatorSkillImport(input: {
       sourceFingerprint: source.version.sourceFingerprint,
       targetSectionKeys,
       targetLessonKeys,
+    },
+    replacedSectionKeys: existing?.targetSectionKeys ?? [],
+  };
+}
+
+export function planCreatorContentImport(input: {
+  source: { id: string; title: string; instructorId: string; draftRevision: number; sourceFingerprint: string; document: CreatorContentDocument };
+  target: { instructorId: string; creatorResourceKind: string; price: number | string; draftPrice: number | string | null; importedSkills: ImportedSkill[] };
+  replaceExisting: boolean;
+  startingSectionOrder?: number;
+  createId: () => string;
+}) {
+  const { source, target } = input;
+  if (source.instructorId !== target.instructorId) throw new CreatorSkillImportError('CONTENT_OWNER_MISMATCH', 'Chỉ có thể dùng nội dung của chính bạn.', 404);
+  if (target.creatorResourceKind !== 'COURSE') throw new CreatorSkillImportError('TARGET_NOT_COURSE', 'Noi dung chi duoc them vao khoa hoc.', 422);
+  if (!source.sourceFingerprint) throw new CreatorSkillImportError('CONTENT_FINGERPRINT_MISSING', 'Chưa xác minh được nội dung đã lưu. Hãy tải lại rồi thử lại.', 409);
+  const existing = target.importedSkills.find((entry) => entry.sourceSkillId === source.id);
+  if (existing && !input.replaceExisting) throw new CreatorSkillImportError('CONTENT_ALREADY_INCLUDED', 'Nội dung này đã có trong khóa học.', 409);
+  if (!existing && input.replaceExisting) throw new CreatorSkillImportError('CONTENT_IMPORT_NOT_FOUND', 'Không tìm thấy nội dung cần cập nhật.', 409);
+
+  const sectionId = input.createId();
+  const lessonId = input.createId();
+  const lesson = source.document.lesson;
+  const sourceType = lesson.format === 'VIDEO'
+    ? lesson.source.kind === 'YOUTUBE' ? 'YOUTUBE' : 'UPLOAD'
+    : 'UPLOAD';
+  const section = {
+    id: sectionId, title: source.title, order: input.startingSectionOrder ?? 0,
+    lessons: [{
+      id: lessonId, title: lesson.title, order: 0, duration: 0, sourceType,
+      videoUrl: lesson.format === 'VIDEO' && lesson.source.kind === 'YOUTUBE' ? lesson.source.url : null,
+      mediaAssetId: lesson.format === 'VIDEO' && lesson.source.kind === 'MEDIA' ? lesson.source.mediaAssetId : null,
+      content: lesson.format === 'ARTICLE' && lesson.source.kind === 'TEXT' ? lesson.source.body : null,
+      isFree: Number(target.draftPrice ?? target.price) === 0,
+    } satisfies CreatorSkillImportResult['sections'][number]['lessons'][number]],
+  };
+  return {
+    sections: [section],
+    compositionEntry: {
+      sourceKind: 'CONTENT' as const,
+      sourceSkillId: source.id,
+      sourceSkillTitle: source.title,
+      sourceVersionId: source.id,
+      sourceVersionNumber: source.draftRevision + 1,
+      sourceDraftRevision: source.draftRevision,
+      sourceFingerprint: source.sourceFingerprint,
+      sourceContentDocument: source.document,
+      targetSectionKeys: [`section:${sectionId}`],
+      targetLessonKeys: [`lesson:${lessonId}`],
     },
     replacedSectionKeys: existing?.targetSectionKeys ?? [],
   };

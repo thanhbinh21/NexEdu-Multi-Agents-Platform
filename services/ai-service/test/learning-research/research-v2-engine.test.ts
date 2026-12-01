@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import {
   RESEARCH_GRAPH_V2_BOUNDS,
+  RESEARCH_QUALITY_BOUNDS_V1,
   researchExecutionJournalV2Schema,
   type AiBackgroundJobV3,
   type ResearchEvidenceV1,
@@ -16,10 +17,12 @@ import {
 } from '../../src/learning-research/research-runner.service.js';
 import {
   createInitialLangGraphJournalV2,
+  createInitialLangGraphQualityJournalV2,
   toResearchView,
   type ResearchLease,
 } from '../../src/learning-research/research-task.service.js';
 import { parkResearchRunForCapacity } from '../../src/learning-research/research-recovery.js';
+import { PUBLISHER_INDEX_POLICY_VERSION } from '../../src/learning-research/publisher-manifest.js';
 import { validateResearchResult, validateResearchStepArtifactV2 } from '../../src/learning-research/research-validator.js';
 import { formatReplySummary } from '../../src/learning-research/research-handoff.service.js';
 import { ResearchPdfRendererService } from '../../src/learning-research/report/research-pdf-renderer.service.js';
@@ -119,10 +122,10 @@ function makeValidResultV1(
               evidenceIds: [ev1.evidenceId],
             },
             {
-              optionName: 'MySQL 8',
-              criteria: [{ criterion: 'Durability & JSONB', assessment: 'Unverified in retrieved subset', rating: 'UNKNOWN' as const }],
-              bestFor: 'Read-heavy OLTP workloads',
-              limitations: 'Partial JSON expression indexing',
+              optionName: 'PostgreSQL 16 JSONB workload',
+              criteria: [{ criterion: 'Durability & JSONB', assessment: 'Verified transactional ACID and JSONB indexing', rating: 'MODERATE' as const }],
+              bestFor: 'Transactional document workloads',
+              limitations: 'Benchmark the workload before deployment',
               evidenceIds: [ev2.evidenceId],
             },
           ],
@@ -153,7 +156,7 @@ function makeArtifactV2(
   basisHash: string,
   questionIds: string[],
   evidence: ResearchEvidenceV1[],
-  provider: 'gemini' | 'groq' | 'vibi',
+  provider: 'gemini' | 'groq' | 'deepseek' | 'vibi',
 ): ResearchStepArtifactV2 {
   return {
     stepId,
@@ -180,6 +183,12 @@ function makeArtifactV2(
   };
 }
 
+function createLegacyQualityJournal() {
+  const journal = createInitialLangGraphQualityJournalV2(1, new Date().toISOString(), 'deepseek');
+  if (journal.quality) delete journal.quality.contentVersion;
+  return journal;
+}
+
 function createV2EngineHarness(params: {
   mode?: ResearchModeV1;
   evidenceCount?: number;
@@ -188,7 +197,7 @@ function createV2EngineHarness(params: {
     request: Record<string, any>,
     attemptCount: number,
   ) => Promise<ResearchV2StepSubmissionResult>;
-  routes?: Array<{ provider: 'gemini' | 'groq' | 'vibi'; capacityState: 'AVAILABLE' | 'WAIT_CAPACITY' | 'UNAVAILABLE' }>;
+  routes?: Array<{ provider: 'gemini' | 'groq' | 'deepseek' | 'vibi'; capacityState: 'AVAILABLE' | 'WAIT_CAPACITY' | 'UNAVAILABLE' }>;
 }) {
   let nowMs = params.nowMs ?? Date.now();
   const taskId = randomUUID();
@@ -415,7 +424,1247 @@ function createV2EngineHarness(params: {
   };
 }
 
+function addUnknownStepAndNearLimitPadding(journal: Record<string, any>): { requestId: string; padding: string } {
+  const stepId = 'prior-unknown-step';
+  const requestId = randomUUID();
+  const basisHash = 'a'.repeat(64);
+  const asOf = new Date().toISOString();
+  journal.steps[stepId] = {
+    stepId,
+    phase: 'PLAN',
+    dependencyIds: [],
+    status: 'BLOCKED_UNKNOWN',
+    logicalRevision: 1,
+    basisHash,
+    attemptIds: [requestId],
+    currentIntent: {
+      requestId,
+      stepId,
+      phase: 'PLAN',
+      logicalRevision: 1,
+      attemptOrdinal: 1,
+      basisHash,
+      taskWorkflowEpoch: 1,
+      resourceRevision: 1,
+      asOf,
+      effectiveDeadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      inputHash: 'b'.repeat(64),
+      sourcePolicyVersion: 'publisher-index-v1',
+      qualityVersion: 1,
+    },
+  };
+
+  // Fill rebuildable coverage so the real compactor has safe material to shed.
+  journal.quality.goalCoverage = Array.from({ length: 8 }, (_, goalIndex) => ({
+    goalId: `padding-goal-${goalIndex}`,
+    evidenceState: 'PARTIAL',
+    answerState: 'PARTIAL',
+    missingCriteria: Array.from({ length: 8 }, (_, index) => `criterion-${goalIndex}-${index}-${'m'.repeat(92)}`),
+    evidenceIds: Array.from({ length: 24 }, (_, index) => `evidence-${goalIndex}-${index}-${'e'.repeat(92)}`),
+    searchedQueryIds: Array.from({ length: 12 }, (_, index) => `query-${goalIndex}-${index}-${'q'.repeat(92)}`),
+  }));
+
+  const targetBytes = RESEARCH_QUALITY_BOUNDS_V1.maxJournalBytes - 32;
+  const baseBytes = Buffer.byteLength(JSON.stringify(journal), 'utf8');
+  const paddingLength = targetBytes - baseBytes - 2;
+  if (paddingLength <= 0) throw new Error('Test journal fixture exceeds its target size');
+  const padding = 'p'.repeat(paddingLength);
+  journal.actionHistory = [padding];
+  expect(Buffer.byteLength(JSON.stringify(journal), 'utf8')).toBe(targetBytes);
+  return { requestId, padding };
+}
+
+function padActionHistoryToJournalBytes(journal: Record<string, any>, targetBytes: number): void {
+  journal.actionHistory = [];
+  const baseBytes = Buffer.byteLength(JSON.stringify(journal), 'utf8');
+  journal.actionHistory = ['x'.repeat(targetBytes - baseBytes - 2)];
+  expect(Buffer.byteLength(JSON.stringify(journal), 'utf8')).toBe(targetBytes);
+}
+
+function seedQualityTextFinalization(h: ReturnType<typeof createV2EngineHarness>) {
+  const plan = makePlanV2('GENERAL_RESEARCH', 2);
+  plan.outputProfile = { includeArchitectureBlueprint: false, includeComparisonMatrix: false, includeSkillLinks: false };
+  plan.brief = {
+    version: 1,
+    objective: 'Evaluate a PostgreSQL implementation requirement',
+    audience: 'An engineering team',
+    language: h.taskRow.input.language,
+    scope: 'Implementation guidance',
+    exclusions: [],
+    assumptions: [],
+    deliverables: [{ deliverableId: 'report', title: 'Implementation report' }],
+    goals: plan.subQuestions.map(question => ({ goalId: question.questionId, question: question.question,
+      priority: 'CORE' as const, answerCriteria: ['Explain the implementation direction'], evidenceNeeds: [], deliverableIds: ['report'] })),
+    queryPlan: [{ queryId: 'query-q1', goalIds: plan.subQuestions.map(question => question.questionId),
+      query: plan.queries[0]!, publisherFamilies: ['postgresql-docs'], purpose: 'implementation' as const }],
+  };
+  const journal = createInitialLangGraphQualityJournalV2(1, new Date().toISOString(), 'deepseek');
+  journal.cursor = 'SYNTHESIZE';
+  journal.plan = plan;
+  journal.evidenceRefs = h.evidence;
+  journal.quality!.brief = plan.brief;
+  journal.artifacts['analyze-1'] = makeArtifactV2('analyze-1', 'a'.repeat(64),
+    plan.subQuestions.map(question => question.questionId), h.evidence, 'deepseek');
+  journal.steps['report-synth'] = { stepId: 'report-synth', phase: 'SYNTH', dependencyIds: [], status: 'PENDING',
+    logicalRevision: 1, basisHash: '0'.repeat(64), attemptIds: [] };
+  h.taskRow.plan = plan;
+  h.taskRow.evidence = h.evidence;
+  h.taskRow.usageJournal = journal;
+  h.taskRow.deadlineAt = h.lease.deadlineAt = new Date(Date.parse(journal.asOf) + journal.quality!.bounds.hardDeadlineMs);
+  return plan;
+}
+
 describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
+  it.each([false,true])('prioritizes specific brief publishers while preserving selected families for generic goals=%s', async generic => {
+    const plan = makePlanV2('GENERAL_RESEARCH', 2);
+    plan.outputProfile={includeArchitectureBlueprint:false,includeComparisonMatrix:false,includeSkillLinks:false};
+    plan.queries = generic ? ['Research approaches', 'Compare options'] : ['Next.js rendering', 'NestJS modules'];
+    plan.publisherFamilies = generic ? ['nextjs-docs','nestjs-docs'] : ['postgresql-docs', 'w3c-standards'];
+    plan.brief = { version:1, objective:'Choose an application stack', audience:'Small team', language:'en', scope:'An MVP',
+      exclusions:[], assumptions:[], deliverables:[{deliverableId:'report',title:'Implementation report'}],
+      goals:plan.subQuestions.map(q=>({goalId:q.questionId,question:q.question,priority:'CORE',answerCriteria:['Explain choices'],evidenceNeeds:[],deliverableIds:['report']})),
+      queryPlan:plan.queries.map((query,i)=>({queryId:`query-${i+1}`,goalIds:[plan.subQuestions[i]!.questionId],query,publisherFamilies:plan.publisherFamilies,purpose:'implementation'})) };
+    const h=createV2EngineHarness({evidenceCount:0,stepHandler:async req=>req.inputSchema==='research.plan.v2'
+      ? {kind:'SETTLED',provider:'deepseek',model:'deepseek-v4-flash',view:{requestId:req.requestId,purpose:'research-text',status:'SETTLED',usage:{inputTokens:100,outputTokens:100},result:plan}} as any
+      : {kind:'WAIT_CAPACITY',retryAtMs:Date.now()+30000,dimension:'PROVIDER_CAPACITY',intentConsumed:false} as any});
+    h.taskRow.usageJournal=createLegacyQualityJournal();
+    if(generic) h.taskRow.input.goal=h.lease.input.goal='Investigate an emerging topic';
+    await h.runner.runClaimed(h.lease,new AbortController().signal,h.deps);
+    expect(h.deps.searchIndex, JSON.stringify({reason:h.taskRow.reason,steps:h.taskRow.usageJournal.steps})).toHaveBeenCalled();
+    const families=(h.deps.searchIndex as ReturnType<typeof vi.fn>).mock.calls[0]![0].publisherFamilies;
+    expect(families).toContain('nextjs-docs');expect(families).toContain('nestjs-docs');
+    if(generic) expect(families).toEqual(['nextjs-docs','nestjs-docs']);
+    else expect(families.indexOf('nextjs-docs')).toBeLessThan(families.indexOf('w3c-standards'));
+  });
+
+  it.each(['canonical','local','cross-goal','full-refinement'])('keeps natural Markdown and enforces review criterion ownership, IDs=%s', async variant => {
+    const plainIds = variant === 'local';
+    let synthesisCount = 0;
+    let reviewCount = 0;
+    let refinementInput = '';
+    let reviewedRefinement = '';
+    const h = createV2EngineHarness({ evidenceCount: 2, stepHandler: async request => {
+      const input = request.input as Record<string, any>;
+      if (request.inputSchema === 'research.synthesize.v2') {
+        synthesisCount += 1;
+        expect(input.contentVersion).toBe(1);
+        if (synthesisCount === 1) return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 400, outputTokens: 300 },
+          result: { reportText: `# Research report\n\n## ${plainIds ? 'q1' : '[q1]'} Durable design\nKeep this accepted section unchanged. [ev-v2-1]\n\n## Practical summary\nKeep this useful commentary.\n\n## ${plainIds ? 'q2' : '[q2]'} Replication plan\nReplace this provisional section. [ev-v2-2]` },
+        } as any };
+        refinementInput = input.draftText;
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 500, outputTokens: 120 },
+          result: { reportText: (variant === 'full-refinement' ? '# Repeated title\n\n## [q1] Durable design\nUnrequested rewrite must be ignored.\n\n' : '')
+            + '## [q2] Replication plan\nUse a staged replication rollout with rollback checks. [ev-v2-1]' },
+        } as any };
+      }
+      if (request.inputSchema === 'research.review.v1') {
+        reviewCount += 1;
+        if (reviewCount === 2) reviewedRefinement = input.draftText;
+        const accepting = reviewCount === 2;
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 300, outputTokens: 120 },
+          result: { review: { version: 1, action: accepting ? 'ACCEPT' : 'REFINE',
+            criteria: ['q1', 'q2'].map(goalId => ({ goalId, criterionId: variant === 'cross-goal' ? `${goalId === 'q1' ? 'q2' : 'q1'}:criterion-1` : plainIds ? 'criterion-1' : `${goalId}:criterion-1`,
+              verdict: accepting || goalId === 'q1' ? 'ANSWERED' : 'PARTIAL', assertionIds: [`section-${goalId}`] })),
+            unsupportedAssertionIds: accepting ? [] : ['section-q2'], safeAssertionIds: accepting ? ['section-q1', 'section-q2'] : ['section-q1'],
+            issues: accepting ? [] : [{ issueId: 'replication-gap', goalId: 'q2', criterionId: plainIds ? 'criterion-1' : 'q2:criterion-1', code: 'COVERAGE',
+              severity: 'MAJOR', message: 'The rollout needs an operational sequence.', repairAction: 'Add a staged rollout and rollback checks.' }],
+            researchGaps: [] } },
+        } as any };
+      }
+      throw new Error(`Unexpected step ${request.inputSchema}`);
+    } });
+    seedQualityTextFinalization(h);
+
+    const result = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(result).toBe('COMPLETED');
+    if (variant === 'cross-goal') {
+      expect(h.taskRow.result.status).toBe('PARTIAL');
+      expect(h.taskRow.result.reportText).toBeUndefined();
+      return;
+    }
+    expect(h.taskRow.result.status).toBe('COMPLETE');
+    expect(h.taskRow.result).not.toHaveProperty('reportDocument');
+    expect(h.taskRow.result.reportText).toContain('Keep this accepted section unchanged. [1]');
+    expect(h.taskRow.result.reportText).toContain('Keep this useful commentary.');
+    expect(h.taskRow.result.reportText).toContain('Use a staged replication rollout with rollback checks. [1]');
+    expect(h.taskRow.result.reportText).not.toContain('Replace this provisional section');
+    expect(h.taskRow.result.reportText).not.toContain('Unrequested rewrite must be ignored.');
+    expect(refinementInput).toContain('Keep this accepted section unchanged. [ev-v2-1]');
+    expect(reviewedRefinement).toContain('Use a staged replication rollout with rollback checks. [ev-v2-1]');
+    expect(h.taskRow.usageJournal.quality.refinementsUsed).toBe(1);
+    expect(h.taskRow.usageJournal.quality.drafts.at(-1).reportText).toContain('Keep this accepted section unchanged. [ev-v2-1]');
+  });
+
+  it.each([false, true])('preserves safe sections when targeted refinement review fails, including resume=%s', async resumeAfterWait => {
+    let reviewCalls = 0;
+    let synthesisCalls = 0;
+    const h = createV2EngineHarness({ evidenceCount: 2, stepHandler: async request => {
+      if (request.inputSchema === 'research.synthesize.v2') {
+        synthesisCalls += 1;
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 400, outputTokens: 250 },
+          result: { reportText: synthesisCalls === 1
+            ? '# Research report\n\n## [q1] Durable design\nPreviously reviewed and still valid. [ev-v2-1]\n\n## [q2] Rollout\nPrevious rollout guidance. [ev-v2-2]'
+            : '## [q2] Rollout\nNew replacement is not reviewed yet. [ev-v2-2]' },
+        } as any };
+      }
+      if (request.inputSchema === 'research.review.v1') {
+        reviewCalls += 1;
+        if (resumeAfterWait && reviewCalls === 2) return { kind: 'WAIT_CAPACITY', retryAtMs: Date.now() + 30_000,
+          dimension: 'PROVIDER_CAPACITY', intentConsumed: false };
+        if (reviewCalls === (resumeAfterWait ? 3 : 2)) return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 150, outputTokens: 0 },
+          result: { failure: { version: 1, stage: 'REVIEW', code: 'EMPTY_CONTENT' } },
+        } as any };
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 300, outputTokens: 120 },
+          result: { review: { version: 1, action: 'REFINE',
+            criteria: [{ goalId: 'q1', criterionId: 'q1:criterion-1', verdict: 'ANSWERED', assertionIds: ['section-q1'] },
+              { goalId: 'q2', criterionId: 'q2:criterion-1', verdict: 'PARTIAL', assertionIds: ['section-q2'] }],
+            unsupportedAssertionIds: [], safeAssertionIds: ['section-q1', 'section-q2'], issues: [], researchGaps: [] } },
+        } as any };
+      }
+      throw new Error(`Unexpected step ${request.inputSchema}`);
+    } });
+    seedQualityTextFinalization(h);
+
+    const first = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    if (resumeAfterWait) {
+      expect(first).toMatchObject({ kind: 'WAIT_CAPACITY', stepId: 'report-review-1' });
+      h.reacquireLease();
+    }
+    const resumed = resumeAfterWait ? await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps) : first;
+
+    expect(resumed).toBe('COMPLETED');
+    expect(h.taskRow.status).toBe('PARTIAL');
+    expect(h.taskRow.result.reportText).toContain('Previously reviewed and still valid. [1]');
+    expect(h.taskRow.result.reportText).not.toContain('New replacement is not reviewed yet');
+    expect(h.taskRow.usageJournal.quality.lastFailure).toMatchObject({ stage: 'REVIEW', code: 'EMPTY_CONTENT' });
+    expect(synthesisCalls).toBe(2);
+  });
+
+  it('does not publish a draft when REVIEW returns a safe empty-content diagnostic', async () => {
+    const h = createV2EngineHarness({ evidenceCount: 2, stepHandler: async request => {
+      if (request.inputSchema === 'research.synthesize.v2') return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 400, outputTokens: 250 },
+        result: { reportText: '# Unreviewed\n\n## [q1] First goal\nDo not publish this unreviewed text. [ev-v2-1]\n\n## [q2] Second goal\nUnreviewed text. [ev-v2-2]' },
+      } as any };
+      if (request.inputSchema === 'research.review.v1') return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 200, outputTokens: 0 },
+        result: { failure: { version: 1, stage: 'REVIEW', code: 'EMPTY_CONTENT' } },
+      } as any };
+      throw new Error(`Unexpected step ${request.inputSchema}`);
+    } });
+    seedQualityTextFinalization(h);
+
+    const result = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(result).toBe('COMPLETED');
+    expect(h.taskRow.status).toBe('PARTIAL');
+    expect(h.taskRow.result.reportText).toBeUndefined();
+    expect(h.taskRow.result.summary).not.toContain('Do not publish this unreviewed text');
+    expect(h.taskRow.usageJournal.quality.lastFailure).toMatchObject({ stage: 'REVIEW', code: 'EMPTY_CONTENT', usage: { outputTokens: 0 } });
+  });
+
+  it('keeps a settled invalid PLAN distinct from provider unavailability at terminal status', async () => {
+    const seen: any[] = [];
+    const h = createV2EngineHarness({ evidenceCount: 0, stepHandler: async request => { seen.push(request); return ({
+      kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 200, outputTokens: 80 },
+        result: { failure: { version: 1, stage: 'PLAN', code: !request.input.repairFeedback ? 'SCHEMA_MISMATCH' : 'VALIDATION_FAILURE',
+          issues: [{ path: 'brief.goals[].answerCriteria', code: 'too_small' }] } },
+      } as any,
+    }); } });
+    const journal = createInitialLangGraphQualityJournalV2(1, new Date().toISOString(), 'deepseek');
+    h.taskRow.usageJournal = journal;
+    h.taskRow.deadlineAt = h.lease.deadlineAt = new Date(Date.parse(journal.asOf) + journal.quality!.bounds.hardDeadlineMs);
+
+    const result = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(result).toBe('COMPLETED');
+    expect(h.taskRow.status).toBe('FAILED');
+    expect(h.taskRow.reason).toBe('RESEARCH_OUTPUT_INVALID');
+    expect(h.taskRow.usageJournal.quality.lastFailure).toMatchObject({ stage: 'PLAN', code: 'VALIDATION_FAILURE' });
+    expect(seen.find(call => call.input.repairFeedback)?.input.repairFeedback)
+      .toEqual(['SCHEMA_MISMATCH: brief.goals[].answerCriteria: too_small']);
+    expect(h.taskRow.usageJournal.quality.lastFailure.issues).toEqual([{ path: 'brief.goals[].answerCriteria', code: 'too_small' }]);
+    expect(h.taskRow.reason).not.toBe('PROVIDER_TEMPORARILY_UNAVAILABLE');
+  });
+
+  it.each(['DIRECT_QUOTE', 'TRANSLATED', 'SUMMARIZED', 'FAILED_ANALYSIS', 'INVALID_ANALYSIS', 'REPAIR_WAIT', 'REPAIR_UNKNOWN'] as const)(
+    'uses deterministic review only for a single-goal full-source quote (%s)',
+    async variant => {
+      const language: 'en' | 'vi' = variant === 'TRANSLATED' ? 'vi' : 'en';
+      const plan = makePlanV2('GENERAL_RESEARCH', 1);
+      plan.queries = ['PostgreSQL 16 transactions JSONB indexing'];
+      plan.publisherFamilies = ['postgresql-docs'];
+      plan.outputProfile = { includeArchitectureBlueprint: false, includeComparisonMatrix: false, includeSkillLinks: false };
+      plan.brief = {
+        version: 1,
+        objective: 'Answer one implementation question',
+        audience: 'An engineering team',
+        language,
+        scope: 'One documented PostgreSQL capability',
+        exclusions: [],
+        assumptions: [],
+        deliverables: [{ deliverableId: 'answer', title: 'Research answer' }],
+        goals: [{ goalId: 'q1', question: plan.subQuestions[0]!.question, priority: 'CORE',
+          answerCriteria: [language === 'vi' ? 'Nêu nội dung được tài liệu xác nhận' : 'State the documented behavior'],
+          evidenceNeeds: ['Official documentation'], deliverableIds: ['answer'] }],
+        queryPlan: [{ queryId: 'query-q1', goalIds: ['q1'], query: plan.queries[0]!,
+          publisherFamilies: ['postgresql-docs'], purpose: 'capability' }],
+      };
+
+      const evidence = makeEvidence(1)[0]!;
+      const answer = variant === 'DIRECT_QUOTE' ? evidence.excerpt!
+        : variant === 'TRANSLATED'
+          ? 'PostgreSQL 16.4 cung cấp giao dịch ACID, lập chỉ mục JSONB và khả năng chuyển đổi dự phòng sao chép.'
+          : 'PostgreSQL 16.4 documents ACID transactions, JSONB indexing, and replication failover.';
+      const document = {
+        version: 1,
+        language,
+        title: language === 'vi' ? 'Câu trả lời nghiên cứu' : 'Research answer',
+        summary: answer,
+        summaryAssertionIds: ['fact-q1'],
+        disposition: 'QUICK_SUMMARY',
+        sections: [{ sectionId: 'answer-section', title: language === 'vi' ? 'Trả lời' : 'Answer',
+          goalIds: ['q1'], blocks: [{ kind: 'PARAGRAPH', text: answer, assertionIds: ['fact-q1'] }] }],
+        assertions: [{ kind: 'VERIFIED_FACT', assertionId: 'fact-q1', text: answer, goalIds: ['q1'],
+          evidenceAnchors: [{ evidenceId: evidence.evidenceId, locator: evidence.locator, quote: evidence.excerpt! }],
+          scopeOrVersion: 'PostgreSQL 16.4' }],
+        goalCoverage: [{ goalId: 'q1', criteria: [{ criterionId: 'q1:criterion-1', state: 'ANSWERED', assertionIds: ['fact-q1'] }] }],
+        assumptions: [],
+        materialLimitations: [],
+      };
+      const submittedSchemas: string[] = [];
+      const analysisSteps: string[] = [];
+      let reviewWaited = false;
+      let repairWaited = false;
+      const interruptedAnalysis = variant === 'FAILED_ANALYSIS' || variant === 'INVALID_ANALYSIS';
+      const h = createV2EngineHarness({ evidenceCount: 1, routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+        stepHandler: async request => {
+          submittedSchemas.push(request.inputSchema as string);
+          if (request.inputSchema === 'research.plan.v2') {
+            return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+              requestId: request.requestId, purpose: 'research-text', status: 'SETTLED',
+              usage: { inputTokens: 100, outputTokens: 100 }, result: plan,
+            } as any };
+          }
+          if (request.inputSchema === 'research.analyze.v2') {
+            const input = request.input as Record<string, any>;
+            analysisSteps.push(input.stepId);
+            if (variant === 'FAILED_ANALYSIS') return { kind: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID' };
+            if (variant === 'INVALID_ANALYSIS') return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+              requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result: { artifact: { claims: 'invalid' } },
+            } as any };
+            return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+              requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 },
+              result: { artifact: {
+                stepId: input.stepId,
+                phase: 'ANALYZE',
+                basisHash: input.basisHash,
+                questionIds: ['q1'],
+                searchedQueryIds: ['query-q1'],
+                claims: [{ claimId: 'claim-q1', questionId: 'q1', statement: evidence.excerpt!, status: 'SUPPORTED',
+                  evidenceIds: [evidence.evidenceId], locators: [evidence.locator], scopeOrVersion: '16.4', contradictions: [], limitations: [] }],
+                goalAssessments: [{ goalId: 'q1',
+                  criteria: [{ criterionId: 'q1:criterion-1', state: 'ANSWERED', evidenceIds: [evidence.evidenceId], claimIds: ['claim-q1'] }],
+                  anchors: [{ evidenceId: evidence.evidenceId, locator: evidence.locator, scopeOrVersion: '16.4' }], contradictions: [] }],
+                coverage: { q1: 'COVERED' }, limitations: [], validatedAt: new Date().toISOString(),
+              } },
+            } as any };
+          }
+          if (request.inputSchema === 'research.review.v1') {
+            if (interruptedAnalysis && !reviewWaited) {
+              reviewWaited = true;
+              return { kind: 'WAIT_CAPACITY', retryAtMs: Date.now() + 30_000, dimension: 'PROVIDER_CAPACITY', intentConsumed: false };
+            }
+            return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+              requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 },
+              result: { review: { version: 1, action: 'ACCEPT',
+                criteria: [{ goalId: 'q1', criterionId: 'q1:criterion-1', verdict: 'ANSWERED', assertionIds: ['fact-q1'] }],
+                unsupportedAssertionIds: [], safeAssertionIds: ['fact-q1'], issues: [], researchGaps: [] } },
+            } as any };
+          }
+          if ((variant === 'REPAIR_WAIT' || variant === 'REPAIR_UNKNOWN') && request.inputSchema === 'research.synthesize.v2') {
+            if (!(request.input as any).repairFeedback) return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+              requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result: { reportValidationFailure: true },
+            } as any };
+            if (variant === 'REPAIR_UNKNOWN') return { kind: 'BLOCKED_UNKNOWN', requestId: request.requestId, reason: 'UNKNOWN_OUTCOME' };
+            if (!repairWaited) {
+              repairWaited = true;
+              return { kind: 'WAIT_CAPACITY', retryAtMs: Date.now() + 30_000, dimension: 'PROVIDER_CAPACITY', intentConsumed: false };
+            }
+          }
+          return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+            requestId: request.requestId, purpose: 'research-text', status: 'SETTLED',
+            usage: { inputTokens: 200, outputTokens: 150 }, result: { document },
+          } as any };
+        },
+      });
+      h.taskRow.input.language = language;
+      h.taskRow.usageJournal = createLegacyQualityJournal();
+      h.taskRow.deadlineAt = h.lease.deadlineAt = new Date(Date.parse(h.taskRow.usageJournal.asOf) + h.taskRow.usageJournal.quality.bounds.hardDeadlineMs);
+
+      const first = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+      if (variant === 'REPAIR_UNKNOWN') {
+        expect(first).toBe('UNCERTAIN');
+        h.reacquireLease();
+        expect(await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).toBe('UNCERTAIN');
+        expect(h.taskRow.usageJournal.steps['report-repair'].status).toBe('BLOCKED_UNKNOWN');
+        expect(submittedSchemas.filter(schema => schema === 'research.synthesize.v2')).toHaveLength(2);
+        expect(h.taskRow.result).toBeNull();
+        return;
+      }
+      if (interruptedAnalysis) {
+        expect(first).toMatchObject({ kind: 'WAIT_CAPACITY' });
+        h.reacquireLease();
+        await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+        expect(analysisSteps.filter(step => step === analysisSteps[0])).toHaveLength(1);
+        expect(h.taskRow.status).toBe('PARTIAL');
+      }
+      if (variant === 'REPAIR_WAIT') {
+        expect(first).toMatchObject({ kind: 'WAIT_CAPACITY', stepId: 'report-repair' });
+        h.reacquireLease();
+        await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+        expect(h.taskRow.usageJournal.steps['report-repair'].status).toBe('SETTLED');
+        expect(submittedSchemas.filter(schema => schema === 'research.synthesize.v2')).toHaveLength(3);
+      }
+
+      expect(h.taskRow.result.reportDocument.disposition).toBe(variant === 'DIRECT_QUOTE' ? 'QUICK_SUMMARY' : 'REPORT');
+      expect(h.taskRow.result.sources).toHaveLength(1);
+      if (variant === 'DIRECT_QUOTE') {
+        expect(submittedSchemas).not.toContain('research.review.v1');
+        expect(h.taskRow.usageJournal.quality.review).toMatchObject({
+          stepId: 'direct-quote-check',
+          validationKind: 'DIRECT_QUOTE',
+        });
+      } else {
+        expect(submittedSchemas).toContain('research.review.v1');
+        expect(h.taskRow.usageJournal.quality.review?.stepId).toBe('report-review');
+      }
+    },
+  );
+
+  it.each(['CLAIMED_STEP', 'READ_DEBIT'] as const)(
+    'halts provider and retrieval I/O when journal compaction sets JOURNAL_SIZE at %s and preserves settled accounting',
+    async boundary => {
+      const plan = makePlanV2('GENERAL_RESEARCH', 1);
+      plan.outputProfile = { includeArchitectureBlueprint: false, includeComparisonMatrix: false, includeSkillLinks: false };
+      plan.brief = {
+        version: 1,
+        objective: 'Research a PostgreSQL implementation requirement',
+        audience: 'A small engineering team',
+        language: 'en',
+        scope: 'Implementation guidance',
+        exclusions: [],
+        assumptions: [],
+        deliverables: [{ deliverableId: 'report', title: 'Implementation report' }],
+        goals: [{ goalId: 'q1', question: plan.subQuestions[0]!.question, priority: 'CORE',
+          answerCriteria: ['Describe a safe implementation path'], evidenceNeeds: [], deliverableIds: ['report'] }],
+        queryPlan: [{ queryId: 'query-q1', goalIds: ['q1'], query: plan.queries[0]!,
+          publisherFamilies: ['postgresql-docs'], purpose: 'implementation' }],
+      };
+      const h = createV2EngineHarness({ evidenceCount: 0, stepHandler: async () => {
+        throw new Error('JOURNAL_SIZE must stop before model dispatch');
+      } });
+      const journal = createLegacyQualityJournal();
+      if (boundary === 'READ_DEBIT') {
+        journal.cursor = 'ACT';
+        journal.plan = plan;
+        journal.quality = { ...journal.quality!, brief: plan.brief };
+      }
+      const { requestId: unknownRequestId, padding } = addUnknownStepAndNearLimitPadding(journal);
+      journal.steps['prior-unknown-step'].status = 'SETTLED';
+      h.taskRow.usageJournal = journal;
+
+      await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+      const persistedJournals = h.prisma.researchTask.updateMany.mock.calls
+        .map(([args]: any[]) => args.data.usageJournal)
+        .filter((value: any) => value?.quality?.executionStopReason === 'JOURNAL_SIZE');
+      const checkpoint = persistedJournals.find((value: any) => boundary === 'CLAIMED_STEP'
+        ? value.steps['plan-1']?.status === 'CLAIMED'
+        : value.readDebits.length === 1);
+      expect(checkpoint).toBeDefined();
+      expect(createHash('sha256').update(checkpoint.actionHistory[0]).digest('hex'))
+        .toBe(createHash('sha256').update(padding).digest('hex'));
+      expect(checkpoint.quality.goalCoverage).toEqual([]);
+      expect(checkpoint.steps['prior-unknown-step']).toMatchObject({
+        status: 'SETTLED',
+        attemptIds: [unknownRequestId],
+        currentIntent: { requestId: unknownRequestId },
+      });
+      if (boundary === 'READ_DEBIT') expect(checkpoint.readDebits).toHaveLength(1);
+
+      expect(h.capabilityService.submitResearchV2Step).not.toHaveBeenCalled();
+      expect(h.deps.searchIndex).not.toHaveBeenCalled();
+      expect(h.deps.collectExternal).not.toHaveBeenCalled();
+      expect(h.deps.collectCatalog).not.toHaveBeenCalled();
+    },
+  );
+
+  it('pauses a quality workflow with an unresolved prior step before any other provider or retrieval work', async () => {
+    const h = createV2EngineHarness({ evidenceCount: 2, stepHandler: async () => { throw new Error('UNKNOWN must pause all workflow model calls'); } });
+    const journal = createLegacyQualityJournal();
+    addUnknownStepAndNearLimitPadding(journal);
+    journal.actionHistory = [];
+    journal.quality!.goalCoverage = [];
+    h.taskRow.usageJournal = journal;
+    expect(await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).toBe('UNCERTAIN');
+    expect(h.capabilityService.submitResearchV2Step).not.toHaveBeenCalled();
+    expect(h.deps.searchIndex).not.toHaveBeenCalled();
+    expect(h.deps.collectExternal).not.toHaveBeenCalled();
+    expect(h.prisma.researchTask.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    'stops safely when mandatory journal state cannot fit and preserves an existing unknown operation (%s)',
+    async withBlockedUnknown => {
+      const h = createV2EngineHarness({ evidenceCount: 0, stepHandler: async () => {
+        throw new Error('mandatory journal overflow must stop before provider dispatch');
+      } });
+      const journal = createLegacyQualityJournal();
+      journal.evidenceRefs = makeEvidence(1);
+      let unknownRequestId: string | undefined;
+      if (withBlockedUnknown) {
+        unknownRequestId = addUnknownStepAndNearLimitPadding(journal).requestId;
+        journal.quality!.goalCoverage = [];
+      }
+      journal.waitState = {
+        stepId: 'plan-1',
+        resumeAt: new Date(Date.now() + 30_000).toISOString(),
+        dimension: 'PROVIDER_CAPACITY',
+        recordedAt: new Date().toISOString(),
+      };
+      const targetBytes = RESEARCH_QUALITY_BOUNDS_V1.maxJournalBytes - 32;
+      padActionHistoryToJournalBytes(journal, targetBytes);
+      h.taskRow.usageJournal = journal;
+
+      const disposition = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+      expect(h.capabilityService.submitResearchV2Step).not.toHaveBeenCalled();
+      expect(h.deps.searchIndex).not.toHaveBeenCalled();
+      expect(h.deps.collectExternal).not.toHaveBeenCalled();
+      expect(h.deps.collectCatalog).not.toHaveBeenCalled();
+      if (withBlockedUnknown) {
+        expect(disposition).toBe('UNCERTAIN');
+        expect(h.taskRow.status).toBe('QUEUED');
+        expect(h.taskRow.usageJournal.steps['prior-unknown-step']).toMatchObject({
+          status: 'BLOCKED_UNKNOWN',
+          attemptIds: [unknownRequestId],
+          currentIntent: { requestId: unknownRequestId },
+        });
+        expect(h.prisma.researchTask.updateMany).not.toHaveBeenCalled();
+      } else {
+        expect(disposition).toBe('COMPLETED');
+        expect(h.taskRow.status).toBe('PARTIAL');
+        expect(h.taskRow.reason).toBe('JOURNAL_SIZE');
+        expect(h.taskRow.result.reportMeta.disposition).toBe('REPORT');
+        expect(h.taskRow.result.sources.map((source: any) => source.evidenceId)).toEqual([journal.evidenceRefs[0]!.evidenceId]);
+        expect(h.taskRow.evidence.map((source: any) => source.evidenceId)).toEqual([journal.evidenceRefs[0]!.evidenceId]);
+        expect(h.taskRow.usageJournal.actionHistory[0]).toHaveLength(targetBytes
+          - Buffer.byteLength(JSON.stringify({ ...journal, actionHistory: [] }), 'utf8') - 2);
+        expect(h.taskRow.usageJournal.waitState).toEqual(journal.waitState);
+        expect(h.taskRow.usageJournal.steps['plan-1']).toBeUndefined();
+        expect(h.prisma.researchTask.updateMany).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
+
+  it('uses CPM terminal status to finish safely when a persisted claim is already SETTLED', async () => {
+    const h = createV2EngineHarness({ evidenceCount: 0, stepHandler: async () => {
+      throw new Error('overflow must stop before replaying the already-settled request');
+    } });
+    const journal = createLegacyQualityJournal();
+    const requestId = randomUUID();
+    const basisHash = 'a'.repeat(64);
+    journal.steps['plan-1'] = {
+      stepId: 'plan-1',
+      phase: 'PLAN',
+      dependencyIds: [],
+      status: 'CLAIMED',
+      logicalRevision: 1,
+      basisHash,
+      attemptIds: [requestId],
+      currentIntent: {
+        requestId,
+        stepId: 'plan-1',
+        phase: 'PLAN',
+        logicalRevision: 1,
+        attemptOrdinal: 1,
+        basisHash,
+        taskWorkflowEpoch: 1,
+        resourceRevision: 1,
+        asOf: new Date().toISOString(),
+        effectiveDeadlineAt: new Date(Date.now() + 60_000).toISOString(),
+        inputHash: 'b'.repeat(64),
+        sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+        providerPin: 'deepseek',
+        qualityVersion: 1,
+      },
+    };
+    padActionHistoryToJournalBytes(journal, RESEARCH_QUALITY_BOUNDS_V1.maxJournalBytes - 1);
+    h.taskRow.usageJournal = journal;
+    h.capabilityService.getCapabilityRequest = vi.fn(async () => ({ status: 'SETTLED' }));
+
+    const disposition = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(disposition).toBe('COMPLETED');
+    expect(h.taskRow.status).toBe('PARTIAL');
+    expect(h.taskRow.reason).toBe('JOURNAL_SIZE');
+    expect(h.taskRow.usageJournal.steps['plan-1']).toMatchObject({
+      status: 'CLAIMED',
+      attemptIds: [requestId],
+      currentIntent: { requestId },
+    });
+    expect(h.capabilityService.getCapabilityRequest).toHaveBeenCalledWith(
+      'ai-service', 'research-text', requestId, ['ai:research:use'],
+    );
+    expect(h.capabilityService.submitResearchV2Step).not.toHaveBeenCalled();
+  });
+
+  it('keeps a candidate-only BLOCKED_UNKNOWN obligation UNCERTAIN when that journal cannot fit', async () => {
+    const stepHandler = async (request: Record<string, any>): Promise<ResearchV2StepSubmissionResult> => ({
+      kind: 'BLOCKED_UNKNOWN',
+      requestId: request.requestId,
+      reason: 'PROVIDER_OUTCOME_UNCERTAIN',
+    });
+    const calibration = createV2EngineHarness({ evidenceCount: 0, stepHandler });
+    const baselineJournal = createLegacyQualityJournal();
+    calibration.taskRow.usageJournal = baselineJournal;
+    await calibration.runner.runClaimed(calibration.lease, new AbortController().signal, calibration.deps);
+    const calibrationJournals = calibration.prisma.researchTask.updateMany.mock.calls
+      .map(([args]: any[]) => args.data.usageJournal);
+    const claimedJournal = calibrationJournals.find((journal: any) => journal.steps['plan-1']?.status === 'CLAIMED');
+    const unknownJournal = calibrationJournals.find((journal: any) => journal.steps['plan-1']?.status === 'BLOCKED_UNKNOWN');
+    expect(claimedJournal).toBeDefined();
+    expect(unknownJournal).toBeDefined();
+    const baselineBytes = Buffer.byteLength(JSON.stringify(baselineJournal), 'utf8');
+    const claimGrowth = Buffer.byteLength(JSON.stringify(claimedJournal), 'utf8') - baselineBytes;
+    const unknownGrowth = Buffer.byteLength(JSON.stringify(unknownJournal), 'utf8') - baselineBytes;
+    expect(unknownGrowth).toBeGreaterThan(claimGrowth + 1);
+
+    const h = createV2EngineHarness({ evidenceCount: 0, stepHandler });
+    const journal = createLegacyQualityJournal();
+    padActionHistoryToJournalBytes(
+      journal,
+      RESEARCH_QUALITY_BOUNDS_V1.maxJournalBytes - claimGrowth - 1,
+    );
+    h.taskRow.usageJournal = journal;
+    h.capabilityService.getCapabilityRequest = vi.fn(async () => ({ status: 'SETTLED' }));
+
+    const disposition = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(disposition).toBe('UNCERTAIN');
+    expect(h.taskRow.status).toBe('PLANNING');
+    expect(h.taskRow.usageJournal.steps['plan-1']).toMatchObject({ status: 'CLAIMED' });
+    expect(h.prisma.researchTask.updateMany).toHaveBeenCalledTimes(1);
+    expect(h.capabilityService.submitResearchV2Step).toHaveBeenCalledTimes(1);
+    expect(h.capabilityService.getCapabilityRequest).not.toHaveBeenCalled();
+    expect(h.deps.searchIndex).not.toHaveBeenCalled();
+    expect(h.deps.collectExternal).not.toHaveBeenCalled();
+    expect(h.deps.collectCatalog).not.toHaveBeenCalled();
+  });
+
+  it.each(['ACCEPT', 'FINALIZATION_RESUME', 'REFINE', 'REFINE_UNKNOWN', 'CANCEL_LATE_REVIEW', 'CANCEL_LATE_REFINE', 'UNSUPPORTED', 'INVALID_REVIEW', 'RESEARCH_GAP', 'NEW_ASSERTIONS', 'UNASSESSED', 'ACCEPT_UNASSESSED', 'SIZE_STOP'])('checkpoints a canonical draft and resumes safely with %s review', async scenario => {
+    const plan = makePlanV2('GENERAL_RESEARCH', 2);
+    plan.outputProfile = { includeArchitectureBlueprint: true, includeComparisonMatrix: false, includeSkillLinks: false };
+    plan.brief = { version: 1, objective: 'Build a small application', audience: 'A small team', language: 'en', scope: 'An MVP', exclusions: [], assumptions: [],
+      deliverables: [{ deliverableId: 'report', title: 'Implementation guidance' }],
+      goals: plan.subQuestions.map(question => ({ goalId: question.questionId, question: question.question, priority: 'CORE',
+        answerCriteria: ['Give an implementation direction'], evidenceNeeds: [], deliverableIds: ['report'] })),
+      queryPlan: [{ queryId: 'query-1', goalIds: plan.subQuestions.map(question => question.questionId), query: plan.queries[0]!,
+        publisherFamilies: ['postgresql-docs'], purpose: 'implementation' }],
+    };
+    const assertions = plan.brief.goals.map(goal => ({ kind: 'INFORMED_RECOMMENDATION', assertionId: `r-${goal.goalId}`, text: 'Start with a small modular implementation.',
+      goalIds: [goal.goalId], basisType: 'MODEL_KNOWLEDGE', rationale: 'Keep responsibilities clear while developing the MVP.', basisAssertionIds: [], assumptionIds: [], tradeoffs: ['Reassess when the workload is measured.'] }));
+    const document = { version: 1, language: 'en', title: 'MVP implementation guidance', summary: 'Build and validate the MVP in small increments.',
+      summaryAssertionIds: assertions.map(assertion => assertion.assertionId), disposition: 'REPORT', assumptions: [], materialLimitations: [], assertions,
+      sections: assertions.map(assertion => ({ sectionId: assertion.assertionId, title: 'Implementation direction', goalIds: assertion.goalIds,
+        blocks: [{ kind: 'PARAGRAPH', text: assertion.text, assertionIds: [assertion.assertionId] }] })),
+      goalCoverage: assertions.map(assertion => ({ goalId: assertion.goalIds[0], criteria: [{ criterionId: `${assertion.goalIds[0]}:criterion-1`, state: 'ANSWERED', assertionIds: [assertion.assertionId] }] })),
+    };
+    let synthesisCalls = 0;
+    let reviewWaited = false;
+    let refinementWaited = false;
+    let journalAtCancellation: string | undefined;
+    const h = createV2EngineHarness({ evidenceCount: 0, stepHandler: async req => {
+      if (scenario === 'FINALIZATION_RESUME' && req.inputSchema === 'research.analyze.v2') throw new Error('A finalization checkpoint must not restart analysis');
+      if (req.inputSchema === 'research.review.v1' && !reviewWaited) {
+        reviewWaited = true;
+        return { kind: 'WAIT_CAPACITY', retryAtMs: Date.now() + 30_000, dimension: 'PROVIDER_CAPACITY', intentConsumed: false };
+      }
+      if (scenario === 'REFINE' && req.input?.draft && req.inputSchema === 'research.synthesize.v2' && !refinementWaited) {
+        refinementWaited = true;
+        return { kind: 'WAIT_CAPACITY', retryAtMs: Date.now() + 30_000, dimension: 'PROVIDER_CAPACITY', intentConsumed: false };
+      }
+      if (scenario === 'REFINE_UNKNOWN' && req.input?.draft && req.inputSchema === 'research.synthesize.v2') {
+        return { kind: 'BLOCKED_UNKNOWN', requestId: req.requestId, reason: 'UNKNOWN_OUTCOME' };
+      }
+      if (scenario === 'CANCEL_LATE_REVIEW' && req.inputSchema === 'research.review.v1'
+        || scenario === 'CANCEL_LATE_REFINE' && req.input?.draft && req.inputSchema === 'research.synthesize.v2') {
+        h.taskRow.status = 'CANCELLED';
+        h.taskRow.phase = 'TERMINAL';
+        journalAtCancellation = JSON.stringify(h.taskRow.usageJournal);
+      }
+      if (req.inputSchema === 'research.synthesize.v2') synthesisCalls++;
+      const result = req.inputSchema === 'research.plan.v2' ? { plan }
+        : req.inputSchema === 'research.review.v1' ? scenario === 'INVALID_REVIEW' ? { reviewValidationFailure: true } : { review: { version: 1, action: scenario === 'ACCEPT' || scenario === 'FINALIZATION_RESUME' || scenario === 'ACCEPT_UNASSESSED' ? 'ACCEPT' : scenario === 'RESEARCH_GAP' ? 'RESEARCH_GAP' : 'REFINE',
+          issues: scenario === 'ACCEPT' || scenario === 'FINALIZATION_RESUME' || scenario === 'ACCEPT_UNASSESSED' ? [] : [{ issueId: 'improve', code: 'ACTIONABILITY', severity: 'MAJOR', message: 'Explain steps.', repairAction: 'Add implementation sequence.' }],
+          unsupportedAssertionIds: scenario === 'UNSUPPORTED' ? [assertions[0]!.assertionId] : [], researchGaps: scenario === 'RESEARCH_GAP'
+            ? [{ goalId: 'q1', criterionIds: ['q1:criterion-1'], queries: ['postgresql transaction guidance'] }] : [],
+          safeAssertionIds: scenario === 'UNSUPPORTED' || scenario === 'UNASSESSED' || scenario === 'ACCEPT_UNASSESSED' ? [] : assertions.map(assertion => assertion.assertionId),
+          criteria: assertions.map(assertion => ({ goalId: assertion.goalIds[0], criterionId: `${assertion.goalIds[0]}:criterion-1`, verdict: 'ANSWERED', assertionIds: [assertion.assertionId] })) } }
+          : { document: scenario === 'NEW_ASSERTIONS' && req.input?.draft ? { ...document, summary: 'A revised implementation proposal requiring its own review.' } : document };
+      return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: { requestId: req.requestId,
+        purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result } as any };
+    } });
+    h.taskRow.usageJournal = createLegacyQualityJournal();
+    if (scenario === 'FINALIZATION_RESUME') {
+      const journal = h.taskRow.usageJournal;
+      journal.plan = plan;
+      journal.quality.brief = plan.brief;
+      journal.evidenceRefs = makeEvidence(5);
+      journal.cursor = 'SYNTHESIZE';
+      journal.steps['report-synth'] = { stepId: 'report-synth', phase: 'SYNTH', status: 'PENDING',
+        dependencyIds: [], logicalRevision: 1, basisHash: 'a'.repeat(64), attemptIds: [] };
+      h.taskRow.deadlineAt = h.lease.deadlineAt = new Date(Date.parse(journal.asOf) + journal.quality.bounds.hardDeadlineMs);
+    }
+    const first = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(first).toMatchObject({ kind: 'WAIT_CAPACITY' });
+    expect(h.taskRow.usageJournal.quality.drafts).toHaveLength(1);
+    if (scenario === 'SIZE_STOP') h.taskRow.usageJournal.quality.executionStopReason = 'JOURNAL_SIZE';
+    h.reacquireLease();
+    const second = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    if (scenario === 'CANCEL_LATE_REVIEW' || scenario === 'CANCEL_LATE_REFINE') {
+      expect(second).toBe('FENCED');
+      expect(h.taskRow.status).toBe('CANCELLED');
+      expect(h.taskRow.result).toBeNull();
+      expect(h.taskRow.usageJournal.quality.drafts).toHaveLength(1);
+      expect(JSON.stringify(h.taskRow.usageJournal)).toBe(journalAtCancellation);
+      return;
+    }
+    if (scenario === 'REFINE_UNKNOWN') {
+      expect(second).toBe('UNCERTAIN');
+      h.reacquireLease();
+      expect(await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).toBe('UNCERTAIN');
+      expect(h.taskRow.usageJournal.steps['report-refine-1'].status).toBe('BLOCKED_UNKNOWN');
+      expect(h.taskRow.usageJournal.steps['report-refine-2']).toBeUndefined();
+      expect(h.taskRow.result).toBeNull();
+      return;
+    }
+    if (scenario === 'REFINE') {
+      expect(second).toMatchObject({ kind: 'WAIT_CAPACITY' });
+      h.reacquireLease();
+      await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+      expect(Object.keys(h.taskRow.usageJournal.steps)).toContain('report-refine-1');
+      expect(Object.keys(h.taskRow.usageJournal.steps)).not.toContain('report-refine-2');
+    }
+    if (scenario === 'UNSUPPORTED' || scenario === 'INVALID_REVIEW' || scenario === 'UNASSESSED' || scenario === 'ACCEPT_UNASSESSED' || scenario === 'SIZE_STOP') {
+      expect(h.taskRow.result.reportDocument).toBeUndefined();
+      expect(h.taskRow.result.reportMeta.disposition).toBe('REPORT');
+      expect(h.taskRow.status).toBe('PARTIAL');
+      if (scenario === 'SIZE_STOP') expect(synthesisCalls).toBe(1);
+      return;
+    }
+    if (scenario === 'RESEARCH_GAP') expect(h.taskRow.usageJournal.quality.gapResearchUsed).toBe(true);
+    if (scenario === 'NEW_ASSERTIONS') expect(Object.keys(h.taskRow.usageJournal.steps)).toContain('report-review-1');
+    expect(synthesisCalls).toBe(scenario === 'REFINE' || scenario === 'RESEARCH_GAP' ? 2 : scenario === 'NEW_ASSERTIONS' ? 3 : 1);
+    expect(h.taskRow.result.reportDocument.title).toBe(document.title);
+    expect(formatReplySummary(h.taskRow.result, 'en')).toContain('Keep responsibilities clear');
+    expect(formatReplySummary(h.taskRow.result, 'en').length).toBeLessThanOrEqual(4_000);
+    expect(h.taskRow.result.reportMeta.provenanceMode).toBe('MODEL_ONLY_ADVISORY');
+    expect(h.taskRow.result.status).toBe('INSUFFICIENT_EVIDENCE');
+  });
+  it.each([false, 'schema', 'diagnostic', 'language', 'capacity', 'fastpath'])('retains the internal quality marker and brief goals after bounded PLAN repair=%s', async repair => {
+    const plan = makePlanV2('GENERAL_RESEARCH', 8);
+    plan.outputProfile = { includeArchitectureBlueprint: true, includeComparisonMatrix: false, includeSkillLinks: false };
+    plan.brief = {
+      version: 1, objective: 'Research an application', audience: 'A small team', language: 'en', scope: 'An MVP',
+      exclusions: [], assumptions: [], deliverables: [{ deliverableId: 'report', title: 'Implementation report' }],
+      goals: plan.subQuestions.map(q => ({ goalId: q.questionId, question: q.question, priority: 'CORE',
+        answerCriteria: ['Explain implementation choices'], evidenceNeeds: ['Official manual'], deliverableIds: ['report'] })),
+      queryPlan: [{ queryId: 'query-1', goalIds: plan.subQuestions.map(q => q.questionId), query: plan.queries[0]!,
+        publisherFamilies: ['postgresql-docs'], purpose: 'implementation' }],
+    };
+    const seen: any[] = [];
+    const h = createV2EngineHarness({ evidenceCount: repair === 'fastpath' ? 2 : 0,
+      routes: repair === 'fastpath' ? [{ provider: 'gemini', capacityState: 'AVAILABLE' }] : undefined,
+      stepHandler: async req => {
+      seen.push(req);
+      if (repair === 'capacity' && req.input.repairFeedback) return { kind: 'WAIT_CAPACITY',
+        retryAtMs: Date.now() + 2_000_000, dimension: 'PROVIDER_CAPACITY', intentConsumed: false };
+      if (repair && repair !== 'fastpath' && req.inputSchema === 'research.plan.v2' && !req.input.repairFeedback) {
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: req.requestId, purpose: 'research-text', status: 'SETTLED',
+          usage: { inputTokens: 100, outputTokens: 100 }, result: repair === 'diagnostic'
+            ? { planValidationFailure: true, planValidation: { version: 1, reason: 'INVALID_SCHEMA',
+              issues: [{ path: 'brief.queryPlan[].query', code: 'too_big' }] } }
+            : { ...plan, brief: repair === 'language' ? { ...plan.brief, language: 'vi' } : undefined },
+        } as any };
+      }
+      if (req.inputSchema !== 'research.plan.v2') return { kind: 'WAIT_CAPACITY',
+        retryAtMs: Date.now() + 30_000, dimension: 'PROVIDER_CAPACITY', intentConsumed: false } as any;
+      return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: req.requestId, purpose: 'research-text', status: 'SETTLED',
+        usage: { inputTokens: 100, outputTokens: 100 }, result: plan,
+      } as any };
+    } });
+    h.taskRow.usageJournal = createLegacyQualityJournal();
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.taskRow.usageJournal.steps['plan-1'].currentIntent.qualityVersion).toBe(1);
+    if (repair === 'capacity') {
+      expect(h.taskRow.reason).toBe('PROVIDER_QUOTA_EXHAUSTED');
+      expect(seen).toHaveLength(2);
+      return;
+    }
+    expect(seen).toHaveLength(repair && repair !== 'fastpath' ? 3 : 2);
+    expect(seen.at(-1).inputSchema).not.toBe('research.synthesize.v1');
+    expect(seen[0].input.qualityVersion).toBe(1);
+    expect(seen[0].options.maxOutputTokens).toBe(8_000);
+    expect(seen[1].input.qualityVersion).toBe(1);
+    if (repair === 'diagnostic') {
+      expect(seen[1].input.repairFeedback.join(' ')).toContain('brief.queryPlan[].query');
+      expect(seen[1].input.repairFeedback.join(' ')).toContain('too_big');
+      expect(seen[1].input.repairFeedback.join(' ')).not.toContain('version: invalid_type');
+    }
+    expect(seen.at(-1).input.brief.goals.map((g: any) => g.goalId)).toEqual(plan.subQuestions.map(q => q.questionId));
+    expect(h.taskRow.usageJournal.quality.brief).toEqual(plan.brief);
+    expect(h.taskRow.usageJournal.plan.brief).toEqual(plan.brief);
+  });
+
+  it('analyzes and reports all eight quality goals with per-goal query lineage across resume', async () => {
+    const plan = makePlanV2('GENERAL_RESEARCH', 8);
+    const queryPlan = plan.subQuestions.map((question, index) => ({
+      queryId: `query-${question.questionId}`,
+      goalIds: [question.questionId],
+      query: `PostgreSQL 16 requirement ${index + 1}`,
+      publisherFamilies: ['postgresql-docs'],
+      purpose: 'implementation' as const,
+    }));
+    plan.queries = queryPlan.map((query) => query.query);
+    plan.outputProfile = { includeArchitectureBlueprint: false, includeComparisonMatrix: false, includeSkillLinks: false };
+    plan.brief = {
+      version: 1,
+      objective: 'Review eight implementation requirements',
+      audience: 'A small product team',
+      language: 'en',
+      scope: 'Evidence and implementation direction for each requirement',
+      exclusions: [],
+      assumptions: [],
+      deliverables: [{ deliverableId: 'report', title: 'Research report' }],
+      goals: plan.subQuestions.map((question, index) => ({
+        goalId: question.questionId,
+        question: question.question,
+        priority: 'CORE' as const,
+        answerCriteria: [`Explain requirement ${index + 1}`],
+        evidenceNeeds: ['Official documentation'],
+        deliverableIds: ['report'],
+      })),
+      queryPlan,
+    };
+    const evidence = makeEvidence(8);
+    const assertionIds = plan.brief.goals.map((goal) => `fact-${goal.goalId}`);
+    const document = {
+      version: 1 as const,
+      language: 'en' as const,
+      title: 'Eight requirement report',
+      summary: 'The report answers each requirement using its linked PostgreSQL documentation excerpt.',
+      summaryAssertionIds: assertionIds,
+      disposition: 'REPORT' as const,
+      sections: plan.brief.goals.map((goal, index) => ({
+        sectionId: `section-${goal.goalId}`,
+        title: `Requirement ${index + 1}`,
+        goalIds: [goal.goalId],
+        blocks: [{ kind: 'PARAGRAPH' as const, text: evidence[index]!.excerpt!, assertionIds: [assertionIds[index]!] }],
+      })),
+      assertions: plan.brief.goals.map((goal, index) => ({
+        kind: 'VERIFIED_FACT' as const,
+        assertionId: assertionIds[index]!,
+        text: evidence[index]!.excerpt!,
+        goalIds: [goal.goalId],
+        evidenceAnchors: [{ evidenceId: evidence[index]!.evidenceId, locator: evidence[index]!.locator, quote: evidence[index]!.excerpt! }],
+        scopeOrVersion: 'PostgreSQL 16.4',
+      })),
+      goalCoverage: plan.brief.goals.map((goal, index) => ({
+        goalId: goal.goalId,
+        criteria: [{ criterionId: `${goal.goalId}:criterion-1`, state: 'ANSWERED' as const, assertionIds: [assertionIds[index]!] }],
+      })),
+      assumptions: [],
+      materialLimitations: [],
+    };
+    const analysisRequests: Array<{ stepId: string; questionIds: string[] }> = [];
+    const attemptsByStep = new Map<string, number>();
+    let waitForSecondBatch = true;
+    const h = createV2EngineHarness({ evidenceCount: 8, routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => {
+        if (req.inputSchema === 'research.plan.v2') return {
+          kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash',
+          view: { requestId: req.requestId, purpose: 'research-text', status: 'SETTLED',
+            usage: { inputTokens: 100, outputTokens: 100 }, result: plan } as any,
+        };
+        if (req.inputSchema === 'research.analyze.v2') {
+          const input = req.input as Record<string, any>;
+          const stepId = String(input.stepId);
+          const questionIds = input.questionIds as string[];
+          analysisRequests.push({ stepId, questionIds: [...questionIds] });
+          attemptsByStep.set(stepId, (attemptsByStep.get(stepId) ?? 0) + 1);
+          if (stepId === 'analyze-goals-2-1' && waitForSecondBatch) {
+            waitForSecondBatch = false;
+            return { kind: 'WAIT_CAPACITY', retryAtMs: Date.now() + 2_000, dimension: 'PROVIDER_CAPACITY', intentConsumed: false };
+          }
+          const evidenceByQuestion = new Map(plan.subQuestions.map((question, index) => [question.questionId, evidence[index]!]));
+          const refs = input.evidenceRefs as ResearchEvidenceV1[];
+          const matched = questionIds.flatMap((questionId) => {
+            const source = evidenceByQuestion.get(questionId);
+            return source && refs.some((item) => item.evidenceId === source.evidenceId) ? [{ questionId, source }] : [];
+          });
+          const claims = matched.map(({ questionId, source }) => ({
+            claimId: `claim-${questionId}`,
+            questionId,
+            statement: source.excerpt!,
+            status: 'SUPPORTED' as const,
+            evidenceIds: [source.evidenceId],
+            locators: [source.locator],
+            scopeOrVersion: '16.4',
+            contradictions: [],
+            limitations: [],
+          }));
+          const artifact: ResearchStepArtifactV2 = {
+            stepId,
+            phase: 'ANALYZE',
+            basisHash: input.basisHash,
+            questionIds,
+            claims,
+            goalAssessments: matched.map(({ questionId, source }) => ({
+              goalId: questionId,
+              criteria: [{ criterionId: `${questionId}:criterion-1`, state: 'ANSWERED' as const,
+                evidenceIds: [source.evidenceId], claimIds: [`claim-${questionId}`] }],
+              anchors: [{ evidenceId: source.evidenceId, locator: source.locator, scopeOrVersion: '16.4' }],
+              contradictions: [],
+            })),
+            coverage: Object.fromEntries(matched.map(({ questionId }) => [questionId, 'COVERED' as const])),
+            limitations: [],
+            validatedAt: '2026-11-30T00:00:00.000Z',
+            provider: 'deepseek',
+            model: 'deepseek-v4-flash',
+            effort: 'LOW',
+          };
+          return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash',
+            view: { requestId: req.requestId, purpose: 'research-text', status: 'SETTLED',
+              usage: { inputTokens: 200, outputTokens: 100 }, result: { artifact } } as any };
+        }
+        if (req.inputSchema === 'research.review.v1') {
+          return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash',
+            view: { requestId: req.requestId, purpose: 'research-text', status: 'SETTLED',
+              usage: { inputTokens: 200, outputTokens: 100 }, result: { review: {
+                version: 1,
+                action: 'ACCEPT',
+                criteria: plan.brief!.goals.map((goal, index) => ({ goalId: goal.goalId,
+                  criterionId: `${goal.goalId}:criterion-1`, verdict: 'ANSWERED', assertionIds: [assertionIds[index]!] })),
+                unsupportedAssertionIds: [],
+                safeAssertionIds: assertionIds,
+                issues: [],
+                researchGaps: [],
+              } } } as any };
+        }
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash',
+          view: { requestId: req.requestId, purpose: 'research-text', status: 'SETTLED',
+            usage: { inputTokens: 400, outputTokens: 300 }, result: { document } } as any };
+      },
+    });
+    h.taskRow.usageJournal = createLegacyQualityJournal();
+
+    h.taskRow.deadlineAt = h.lease.deadlineAt = new Date(Date.parse(h.taskRow.usageJournal.asOf) + h.taskRow.usageJournal.quality.bounds.hardDeadlineMs);
+    const first = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(first).toMatchObject({ kind: 'WAIT_CAPACITY', stepId: 'analyze-goals-2-1' });
+    const completedBeforeResume = Object.values(h.taskRow.usageJournal.artifacts)
+      .flatMap((artifact: any) => artifact.claims.map((claim: any) => claim.questionId));
+    expect(new Set(completedBeforeResume)).toEqual(new Set(['q1', 'q2', 'q3', 'q4']));
+
+    h.reacquireLease();
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    const expectedGoals = plan.brief.goals.map((goal) => goal.goalId);
+    const batches = analysisRequests.map((request) => request.questionIds);
+    expect(new Set(batches.flat())).toEqual(new Set(expectedGoals));
+    expect(batches.every((questionIds) => questionIds.length > 0 && questionIds.length <= 4)).toBe(true);
+    const searchedQueries = (h.deps.searchIndex as ReturnType<typeof vi.fn>).mock.calls
+      .flatMap(([searchPlan]: [Record<string, any>]) => searchPlan.queries as string[]);
+    expect(searchedQueries).toEqual(plan.queries);
+    for (const stepId of new Set(analysisRequests.map((request) => request.stepId))) {
+      expect(attemptsByStep.get(stepId)).toBe(stepId === 'analyze-goals-2-1' ? 2 : 1);
+    }
+    for (let index = 0; index < expectedGoals.length; index += 1) {
+      const goalId = expectedGoals[index]!;
+      const queryId = queryPlan[index]!.queryId;
+      const artifacts = Object.values(h.taskRow.usageJournal.artifacts) as ResearchStepArtifactV2[];
+      expect(artifacts.some((artifact) => artifact.questionIds.includes(goalId)
+        && artifact.claims.some((claim) => claim.questionId === goalId))).toBe(true);
+      expect(artifacts.some((artifact) => artifact.questionIds.includes(goalId)
+        && artifact.searchedQueryIds?.includes(queryId))).toBe(true);
+      expect(h.taskRow.usageJournal.quality.goalCoverage.find((coverage: any) => coverage.goalId === goalId)?.searchedQueryIds)
+        .toContain(queryId);
+    }
+    expect(h.taskRow.status).toBe('COMPLETED');
+    expect(h.taskRow.result.reportDocument.assertions.flatMap((assertion: any) => assertion.goalIds))
+      .toEqual(expectedGoals);
+    expect(h.taskRow.result.reportDocument.sections.flatMap((section: any) => section.goalIds))
+      .toEqual(expectedGoals);
+  });
+
+  it('keeps internal validation fields out of the fallback report after an unsuccessful repair', async () => {
+    const evidence = makeEvidence(2);
+    const h = createV2EngineHarness({ stepHandler: async (req) => {
+      const plan = { ...makePlanV2('GENERAL_RESEARCH'), outputProfile: {
+        includeComparisonMatrix: true, includeArchitectureBlueprint: false, includeSkillLinks: false } };
+      const result = req.inputSchema === 'research.plan.v2' ? plan
+        : req.inputSchema === 'research.analyze.v2'
+          ? makeArtifactV2(req.input.stepId, req.input.basisHash, ['q1', 'q2'], req.input.evidenceRefs, 'deepseek')
+          : makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1', 'q2']);
+      return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result,
+      } as any };
+    } });
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.taskRow.status).toBe('PARTIAL');
+    expect(h.taskRow.usageJournal.steps['synth-repair'].status).toBe('SETTLED');
+    expect(JSON.stringify(h.taskRow.result)).not.toContain('comparisonMatrix');
+    expect(h.taskRow.result.summary).not.toMatch(/strict|schema|validation|\bCOMPLETE\b/iu);
+  });
+
+  it('persists PARTIAL when a requested comparison still has an UNKNOWN criterion', async () => {
+    const evidence = makeEvidence(2);
+    const h = createV2EngineHarness({ routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => {
+        let result: unknown;
+        if (req.inputSchema === 'research.plan.v2') result = makePlanV2('TECH_DECISION');
+        else if (req.inputSchema === 'research.analyze.v2') result = makeArtifactV2(req.input.stepId, req.input.basisHash,
+          ['q1', 'q2'], req.input.evidenceRefs, 'deepseek');
+        else {
+          const report = makeValidResultV1('TECH_DECISION', evidence, ['q1', 'q2']);
+          report.comparisonMatrix![1]!.criteria[0]!.rating = 'UNKNOWN';
+          report.comparisonMatrix![1]!.criteria[0]!.assessment = 'No verified comparison evidence';
+          result = report;
+        }
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result,
+        } as any };
+      } });
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.taskRow.status).toBe('PARTIAL');
+    expect(h.taskRow.result?.status).toBe('PARTIAL');
+    expect(h.taskRow.result?.reportMeta.provenanceMode).toBe('PARTIAL_EVIDENCE');
+  });
+
+  it('reads fresh candidates before spending a DECIDE call on a new pinned task', async () => {
+    const evidence = makeEvidence(2);
+    const seenSchemas: string[] = [];
+    const h = createV2EngineHarness({ routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => {
+        seenSchemas.push(req.inputSchema);
+        const result = req.inputSchema === 'research.plan.v2' ? makePlanV2('GENERAL_RESEARCH')
+          : req.inputSchema === 'research.analyze.v2'
+            ? makeArtifactV2(req.input.stepId, req.input.basisHash,
+              [req.input.stepId === 'analyze-1' ? 'q1' : 'q2'], req.input.evidenceRefs, 'deepseek')
+            : makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1', 'q2']);
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result,
+        } as any };
+      } });
+    h.taskRow.usageJournal.providerPin = 'deepseek';
+    let reads = 0;
+    h.deps.collectExternal = async () => ({ evidence: [evidence[reads++]!], failedUrls: [], sourceGets: 1 });
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.taskRow.status).toBe('COMPLETED');
+    expect(reads).toBe(2);
+    expect(seenSchemas).not.toContain('research.next-action.v1');
+  });
+  it('returns explicitly unverified advice when approved sources cannot substantiate a valid request', async () => {
+    const h = createV2EngineHarness({ evidenceCount: 0, routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => ({ kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 },
+        result: req.inputSchema === 'research.plan.v2' ? makePlanV2('GENERAL_RESEARCH') : {
+          version: 1, status: 'INSUFFICIENT_EVIDENCE', summary: 'Start by clarifying durability requirements; this is unverified model advice.',
+          findings: [], sources: [], limitations: ['No verified source could be retrieved.'], conflicts: [], asOf: new Date().toISOString(),
+        },
+      } as any }) });
+    h.taskRow.usageJournal.providerPin = 'deepseek';
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.taskRow.result.summary).toContain('durability requirements');
+    expect(h.taskRow.result.reportMeta.provenanceMode).toBe('MODEL_ONLY_ADVISORY');
+    expect(h.taskRow.status).toBe('PARTIAL');
+    expect(h.taskRow.result.sources).toEqual([]);
+  });
+  it('tries an unread approved candidate after the first source fails, before model-only advice', async () => {
+    const evidence = makeEvidence(2);
+    const h = createV2EngineHarness({ routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => ({ kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 },
+        result: req.inputSchema === 'research.plan.v2' ? makePlanV2('GENERAL_RESEARCH', 1)
+          : req.inputSchema === 'research.analyze.v2' ? makeArtifactV2(req.input.stepId, req.input.basisHash, ['q1'], req.input.evidenceRefs, 'deepseek')
+            : makeValidResultV1('GENERAL_RESEARCH', [evidence[1]!], ['q1']),
+      } as any }) });
+    h.taskRow.usageJournal.providerPin = 'deepseek';
+    let reads = 0;
+    h.deps.collectExternal = async (_candidates, policy) => {
+      if (reads++ === 0) return { evidence: [], failedUrls: [evidence[0]!.normalizedUrl!], sourceGets: 1 };
+      expect(policy.excludeUrls?.has(evidence[0]!.normalizedUrl!)).toBe(true);
+      return { evidence: [evidence[1]!], failedUrls: [], sourceGets: 1 };
+    };
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(reads).toBe(2);
+    expect(h.taskRow.status).toBe('COMPLETED');
+    expect(h.taskRow.result.reportMeta.provenanceMode).toBe('EVIDENCE_BACKED');
+  });
+  it('rejects citations that only share the technology name and validates versions on partial reports', () => {
+    const evidence = makeEvidence(1);
+    const result = makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1']);
+    result.status = 'PARTIAL';
+    result.findings[0]!.claim = 'PostgreSQL supports magical teleportation';
+    expect(validateResearchResult(result, evidence, { allowedQuestionIds: ['q1'], strictV2: true }).valid).toBe(false);
+    result.findings[0]!.claim = 'PostgreSQL transactional ACID guarantees';
+    expect(validateResearchResult(result, evidence, { allowedQuestionIds: ['q1'], versionConstraint: 'PostgreSQL 17', strictV2: true }).valid).toBe(false);
+  });
+  it('validates comparison predicates and blueprint versions on partial reports', () => {
+    const evidence = makeEvidence(1);
+    const comparison = makeValidResultV1('TECH_DECISION', evidence, ['q1']);
+    comparison.status = 'PARTIAL';
+    comparison.comparisonMatrix![0]!.criteria[0]!.assessment = 'PostgreSQL enables magical teleportation';
+    expect(validateResearchResult(comparison, evidence, { allowedQuestionIds: ['q1'], strictV2: true }).valid).toBe(false);
+    const blueprint = makeValidResultV1('APP_BLUEPRINT', evidence, ['q1']);
+    blueprint.status = 'PARTIAL';
+    blueprint.blueprint!.stackRecommendations[0]!.recommendedVersionOrTier = '17';
+    expect(validateResearchResult(blueprint, evidence, { allowedQuestionIds: ['q1'], strictV2: true,
+      versionConstraint: 'PostgreSQL 17' }).valid).toBe(false);
+  });
+  it('requires the requested comparison section before marking a mixed report COMPLETE', () => {
+    const evidence = makeEvidence(2);
+    const report = makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1', 'q2']);
+    expect(validateResearchResult(report, evidence, { allowedQuestionIds: ['q1', 'q2'], strictV2: true,
+      outputProfile: { includeComparisonMatrix: true, includeArchitectureBlueprint: false, includeSkillLinks: false },
+    }).valid).toBe(false);
+  });
+  it('charges attempted index reads and respects reads already debited before resume', async () => {
+    const h = createV2EngineHarness({ evidenceCount: 0, stepHandler: async (req) => ({
+      kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: { requestId: req.requestId,
+        purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result: makePlanV2('TECH_DECISION') } as any,
+    }) });
+    h.taskRow.usageJournal.readDebits.push({ stepOrdinal: 0, actionFingerprint: 'interrupted', indexGetsUsed: 6,
+      sourceGetsUsed: 12, catalogCallsUsed: 0, recordedAt: new Date().toISOString() });
+    let suppliedIndexBudget = -1;
+    let suppliedSourceBudget = -1;
+    h.deps.searchIndex = async (_plan, policy) => {
+      suppliedIndexBudget = policy.maxIndexGets;
+      (policy as any).onIndexGet?.();
+      (policy as any).onIndexGet?.();
+      return [];
+    };
+    h.deps.collectExternal = async (_candidates, policy) => {
+      suppliedSourceBudget = policy.maxSourceGets!;
+      return { evidence: [], failedUrls: [], sourceGets: 2 };
+    };
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(suppliedIndexBudget).toBe(2);
+    expect(suppliedSourceBudget).toBe(2);
+    const debits = h.taskRow.usageJournal.readDebits;
+    expect(debits.reduce((n: number, d: any) => n + d.indexGetsUsed, 0)).toBe(8);
+    expect(debits.reduce((n: number, d: any) => n + d.sourceGetsUsed, 0)).toBe(14);
+  });
+  it('retains verbatim evidence after adaptation and passes verified coverage to synthesis', async () => {
+    const plan = makePlanV2('TECH_DECISION');
+    let synthesis: any;
+    const h = createV2EngineHarness({ routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (req) => {
+        let result: unknown = plan;
+        if (req.inputSchema === 'research.analyze.v2') {
+          result = makeArtifactV2(req.input.stepId, req.input.basisHash, req.input.questionIds, req.input.evidenceRefs, 'deepseek');
+        } else if (req.inputSchema === 'research.synthesize.v2') {
+          synthesis = req.input;
+          result = makeValidResultV1('TECH_DECISION', makeEvidence(2), ['q1', 'q2']);
+        }
+        return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+          requestId: req.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result,
+        } as any };
+      } });
+    h.taskRow.usageJournal.adaptationUsed = true;
+    h.taskRow.usageJournal.providerPin = 'deepseek';
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(synthesis.selectedExcerpts).toHaveLength(2);
+    expect(synthesis.selectedExcerpts[0].excerpt).toContain('transactional ACID');
+    expect(synthesis.observation.supportedQuestionIds).toEqual(['q1']);
+    expect(synthesis.observation.missingQuestionIds).toEqual(['q2']);
+    expect(h.capabilityService.submitResearchV2Step.mock.calls.every((call: any[]) => call[5]?.providerPin === 'deepseek')).toBe(true);
+  });
+  it('rejects placeholder prose in cited research output', () => {
+    const evidence = makeEvidence(2);
+    const result = makeValidResultV1('GENERAL_RESEARCH', evidence, ['q1', 'q2']);
+    expect(validateResearchResult(result, evidence, { allowedQuestionIds: ['q1', 'q2'], strictV2: true }).valid).toBe(true);
+    const placeholderReport = {
+      ...result,
+      status: 'PARTIAL',
+      findings: [{ ...result.findings[0], claim: '...' }, ...result.findings.slice(1)],
+      limitations: ['…'],
+    };
+    expect(validateResearchResult(placeholderReport, evidence, {
+      allowedQuestionIds: ['q1', 'q2'], strictV2: true,
+    })).toMatchObject({ valid: false, errors: expect.arrayContaining([expect.stringMatching(/placeholder/iu)]) });
+    const artifact = makeArtifactV2('analyze-1', 'a'.repeat(64), ['q1', 'q2'], evidence, 'deepseek');
+    artifact.claims[0]!.statement = '...';
+    expect(validateResearchStepArtifactV2(artifact, new Set(evidence.map((source) => source.evidenceId)),
+      new Set(['q1', 'q2']))).toMatchObject({ valid: false, errors: expect.arrayContaining([expect.stringMatching(/placeholder/iu)]) });
+  });
+
+  it('keeps a source reading window after index discovery times out', async () => {
+    const mode = 'TECH_DECISION';
+    const plan = makePlanV2(mode, 2);
+    const evidence = makeEvidence(2);
+    const h = createV2EngineHarness({
+      mode,
+      evidenceCount: 2,
+      stepHandler: async (req) => ({
+        kind: 'SETTLED',
+        provider: 'gemini',
+        model: 'gemini-2.5-flash',
+        view: { requestId: req.requestId, purpose: 'research-text', status: 'SETTLED',
+          result: req.inputSchema === 'research.plan.v2' ? plan : makeValidResultV1(mode, evidence, ['q1', 'q2']) } as any,
+      }),
+    });
+    const discoveryBudget = new AbortController();
+    const timeout = AbortSignal.timeout;
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
+      ms === 6_000 ? discoveryBudget.signal : timeout(ms));
+    try {
+      const candidates = await h.deps.searchIndex!({ ...plan, version: 1 },
+        { policyVersion: PUBLISHER_INDEX_POLICY_VERSION, maxIndexGets: 1 }, new AbortController().signal);
+      let discoveryAborted: boolean | undefined;
+      let readingAborted: boolean | undefined;
+      h.deps.searchIndex = vi.fn(async (_plan, _policy, signal) => {
+        discoveryBudget.abort();
+        discoveryAborted = signal.aborted;
+        return candidates;
+      });
+      const collectExternal = h.deps.collectExternal!;
+      h.deps.collectExternal = vi.fn(async (sources, policy, signal) => {
+        readingAborted = signal.aborted;
+        return collectExternal(sources, policy, signal);
+      });
+
+      expect(await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).toBe('COMPLETED');
+      expect(discoveryAborted).toBe(true);
+      expect(readingAborted).toBe(false);
+      expect(h.taskRow.status).toBe('COMPLETED');
+      expect(h.taskRow.result?.sources).toHaveLength(2);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
   it('H1/H2: completes TECH_DECISION and APP_BLUEPRINT fast-path on Gemini with COMPLETED & COMPLETE', async () => {
     for (const mode of ['TECH_DECISION', 'APP_BLUEPRINT'] as const) {
       const plan = makePlanV2(mode, 2);
@@ -459,6 +1708,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     const evidence = makeEvidence(8);
     const finalResult = makeValidResultV1(mode, evidence, ['q1', 'q2']);
     let triggerWaitOnce = true;
+    let triggerSynthCompactOnce = true;
 
     const h = createV2EngineHarness({
       mode,
@@ -508,7 +1758,8 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
           };
         }
         // First synth-v2 (with selectedExcerpts > 0) simulates HTTP 413 TPM_REQUEST_TOO_LARGE -> runner splits/compacts automatically!
-        if (req.inputSchema === 'research.synthesize.v2' && (req.input.selectedExcerpts?.length ?? 0) > 0) {
+        if (req.inputSchema === 'research.synthesize.v2' && triggerSynthCompactOnce) {
+          triggerSynthCompactOnce = false;
           return { kind: 'REQUEST_TOO_LARGE', maxFitTokens: 8_000, reason: 'TPM_REQUEST_TOO_LARGE' };
         }
         return {
@@ -621,6 +1872,10 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     expect(unknownDisp).toBe('UNCERTAIN');
     expect(hUnknown.getCallCount()).toBe(1);
     expect(hUnknown.taskRow.usageJournal.steps['plan-1']?.status).toBe('BLOCKED_UNKNOWN');
+    const expiredUnknown = toResearchView({ ...hUnknown.taskRow, status: 'EXPIRED', reason: 'EXPIRED',
+      deadlineAt: new Date(Date.now() - 1) });
+    expect(expiredUnknown.status).toBe('EXPIRED');
+    expect(expiredUnknown.executionState).toBe('RECOVERING');
   });
 
   it('T1: handles lost-ACK replay, concurrent cancellation over WAIT_CAPACITY, and duplicate delivery rejection', async () => {
@@ -871,7 +2126,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     void seenPins;
   });
 
-  it('Vibi gap-driven discovery: detects uncovered subQuestion after ANALYZE, runs DECIDE READ_ACTION with excludeUrls, analyzes new evidence, and commits COMPLETE', async () => {
+  it.each(['vibi', 'deepseek'] as const)('%s gap-driven discovery: detects uncovered subQuestion after ANALYZE, runs DECIDE READ_ACTION with excludeUrls, analyzes new evidence, and commits COMPLETE', async (provider) => {
     const mode: ResearchModeV1 = 'TECH_DECISION';
     const plan = makePlanV2(mode, 2); // q1 and q2
     const allEvidence = makeEvidence(2);
@@ -885,13 +2140,13 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
     const h = createV2EngineHarness({
       mode,
       evidenceCount: 2,
-      routes: [{ provider: 'vibi', capacityState: 'AVAILABLE' }],
+      routes: [{ provider, capacityState: 'AVAILABLE' }],
       stepHandler: async (req) => {
         seenSchemas.push(req.inputSchema);
         if (req.inputSchema === 'research.plan.v2') {
           return {
             kind: 'SETTLED',
-            provider: 'vibi',
+            provider,
             model: 'deepseek-v4-flash',
             view: {
               requestId: req.requestId,
@@ -918,7 +2173,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
               {
                 claimId: `${stepId}-c1`,
                 questionId: targetQ,
-                statement: `Verified evidence for ${targetQ} from ${ev.title}.`,
+                statement: `PostgreSQL transactional ACID guarantees for ${targetQ}.`,
                 status: 'SUPPORTED',
                 evidenceIds: [ev.evidenceId],
                 locators: [ev.locator],
@@ -930,13 +2185,13 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
             coverage: coveringQ2 ? { q2: 'COVERED' } : { q1: 'COVERED', q2: 'INSUFFICIENT' },
             limitations: [],
             validatedAt: '2026-11-26T00:00:00.000Z',
-            provider: 'vibi',
+            provider,
             model: 'deepseek-v4-flash',
             effort: 'LOW',
           };
           return {
             kind: 'SETTLED',
-            provider: 'vibi',
+            provider,
             model: 'deepseek-v4-flash',
             view: {
               requestId: req.requestId,
@@ -952,7 +2207,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
           expect(obs.missingQuestionIds).toEqual(['q2']);
           return {
             kind: 'SETTLED',
-            provider: 'vibi',
+            provider,
             model: 'deepseek-v4-flash',
             view: {
               requestId: req.requestId,
@@ -981,7 +2236,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
         expect(artifacts.map((a) => a.stepId)).toEqual(['analyze-1', 'analyze-r1-1']);
         return {
           kind: 'SETTLED',
-          provider: 'vibi',
+          provider,
           model: 'deepseek-v4-flash',
           view: {
             requestId: req.requestId,
@@ -1039,6 +2294,8 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
       'research.analyze.v2',
       'research.synthesize.v2',
     ]);
+    const analyzeCalls = (h.capabilityService.submitResearchV2Step as ReturnType<typeof vi.fn>).mock.calls.filter(args => args[1].inputSchema === 'research.analyze.v2');
+    expect(analyzeCalls[0][1].options.maxOutputTokens).toBe(RESEARCH_GRAPH_V2_BOUNDS.analyzeOutputTokens);
     expect(seenSearchExcludes[0]).toEqual([]);
     expect(seenSearchExcludes[1]).toContain(ev1.normalizedUrl!);
   });

@@ -424,8 +424,14 @@ export function useOperatorWorkflow(params: {
         setPending(null);
         setTaskId(parsed.taskId);
         syncTask(parsed);
-        if (cmd.submittedDraft !== undefined) setComposer('');
-        await workspaceDraft.clear();
+        if (cmd.submittedDraft !== undefined) {
+          setComposer(current => current === cmd.submittedDraft ? '' : current);
+          const view = workspaceDraft.view;
+          const draft = view?.content;
+          if (view && draft?.mode === 'OPERATOR' && draft.taskId === parsed.taskId && draft.text === cmd.submittedDraft) {
+            await workspaceDraft.clear(workspaceDraft.editVersion, undefined, view);
+          }
+        }
         void loadActiveTasks();
         onSyncUrlTask(parsed.taskId);
         return parsed;

@@ -2,6 +2,8 @@ import { BadRequestException, Controller, Delete, Get, Header, HttpException, No
 import { AuthGuard, InternalGuard, InternalScopes, RoleGuard, Roles } from '@lms/nestjs-common';
 import type {
   ApiResponse,
+  CreatorLearningPathPublicCardPageDto,
+  CreatorLearningPathPublicDto,
   CreatorLearningPathAdminModerationInput,
   CreatorPathFeedbackReplyInput,
   CreatorPathFeedbackResolveInput,
@@ -324,20 +326,29 @@ export class CreatorLearningPathController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('creatorId') creatorId?: string,
+    @Query('view') view?: string,
+    @Query('price') price?: string,
+    @Query('sortBy') sortBy?: string,
   ): Promise<Response> {
     const parsedLimit = limit === undefined ? undefined : Number(limit);
     const parsedPage = page === undefined ? undefined : Number(page);
+    if (q !== undefined && !z.string().trim().max(160).safeParse(q).success) throw new BadRequestException('q must be at most 160 characters');
     if (parsedLimit !== undefined && !Number.isSafeInteger(parsedLimit)) throw new BadRequestException('limit must be an integer');
     if (parsedPage !== undefined && (!Number.isSafeInteger(parsedPage) || parsedPage < 1)) throw new BadRequestException('page must be a positive integer');
     if (creatorId !== undefined && !z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/).safeParse(creatorId).success) {
       throw new BadRequestException('creatorId is invalid');
     }
-    return this.run(req, res, () => this.paths.listPublicPaginated({ q, page: parsedPage, limit: parsedLimit, creatorId }, actor(req).traceId), 'Đã tải danh sách lộ trình Creator');
+    if (view === 'cards' && price !== undefined && !['all', 'free', 'paid'].includes(price)) throw new BadRequestException('price is invalid');
+    if (view === 'cards' && sortBy !== undefined && !['newest', 'title', 'price_asc', 'price_desc'].includes(sortBy)) throw new BadRequestException('sortBy is invalid');
+    return this.run<CreatorLearningPathPublicCardPageDto | { items: CreatorLearningPathPublicDto[]; total: number; page: number; limit: number; hasMore: boolean }>(req, res, () => view === 'cards'
+      ? this.paths.listPublicCardsPaginated({ q, page: parsedPage, limit: parsedLimit, creatorId, price: price as 'all' | 'free' | 'paid' | undefined, sortBy: sortBy as 'newest' | 'title' | 'price_asc' | 'price_desc' | undefined }, actor(req).traceId)
+      : this.paths.listPublicPaginated({ q, page: parsedPage, limit: parsedLimit, creatorId }, actor(req).traceId), 'Đã tải danh sách lộ trình Creator');
   }
 
   @Get('api/creator-learning-paths')
   async listPublic(@Req() req: Request, @Res() res: Response, @Query('q') q?: string, @Query('limit') limit?: string, @Query('creatorId') creatorId?: string): Promise<Response> {
     const parsedLimit = limit === undefined ? undefined : Number(limit);
+    if (q !== undefined && !z.string().trim().max(160).safeParse(q).success) throw new BadRequestException('q must be at most 160 characters');
     if (parsedLimit !== undefined && !Number.isSafeInteger(parsedLimit)) throw new BadRequestException('limit must be an integer');
     if (creatorId !== undefined && !z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/).safeParse(creatorId).success) {
       throw new BadRequestException('creatorId is invalid');

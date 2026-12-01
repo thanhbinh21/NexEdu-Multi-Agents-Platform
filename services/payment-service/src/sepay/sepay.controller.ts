@@ -140,6 +140,13 @@ export class SePayController {
 
       if (current.status === 'COMPLETED') {
         await audit('DUPLICATE_COMPLETED');
+        const receipt = await tx.paymentProviderTransaction.findUnique({
+          where: { provider_providerTransactionId: { provider: 'sepay', providerTransactionId: webhook.transactionId } },
+          select: { orderId: true, amount: true, accountNumber: true },
+        });
+        if (receipt?.orderId === current.id && receipt.amount.toNumber() === webhook.amount && receipt.accountNumber === webhook.accountNumber) {
+          return { status: 'ALREADY_CONFIRMED' };
+        }
         await recordPaymentReconciliationItem(tx, {
           provider: 'sepay',
           providerTransactionId: webhook.transactionId,

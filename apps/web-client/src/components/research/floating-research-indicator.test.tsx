@@ -137,11 +137,11 @@ describe('WP2 FloatingResearchIndicator', () => {
     }
   });
 
-  it('hides indicator on /research, /admin/*, /instructor/*, /login, /register and restricts to Learner roles', () => {
+  it('hides duplicate workspace and auth indicators while allowing all authorized roles', () => {
     expect(isIndicatorRouteHidden('/research')).toBe(true);
     expect(isIndicatorRouteHidden('/research/history')).toBe(true);
-    expect(isIndicatorRouteHidden('/admin/users')).toBe(true);
-    expect(isIndicatorRouteHidden('/instructor/courses')).toBe(true);
+    expect(isIndicatorRouteHidden('/admin/users')).toBe(false);
+    expect(isIndicatorRouteHidden('/instructor/courses')).toBe(false);
     expect(isIndicatorRouteHidden('/login')).toBe(true);
     expect(isIndicatorRouteHidden('/register')).toBe(true);
     expect(isIndicatorRouteHidden('/roadmaps')).toBe(false);
@@ -149,8 +149,10 @@ describe('WP2 FloatingResearchIndicator', () => {
 
     expect(isLearnerRole('STUDENT')).toBe(true);
     expect(isLearnerRole('learner')).toBe(true);
-    expect(isLearnerRole('ADMIN')).toBe(false);
-    expect(isLearnerRole('CREATOR')).toBe(false);
+    expect(isLearnerRole('ADMIN')).toBe(true);
+    expect(isLearnerRole('CREATOR')).toBe(true);
+    expect(isLearnerRole('INSTRUCTOR')).toBe(true);
+    expect(isLearnerRole('UNKNOWN')).toBe(false);
     expect(isLearnerRole(null)).toBe(false);
   });
 

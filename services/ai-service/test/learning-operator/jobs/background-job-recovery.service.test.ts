@@ -105,6 +105,21 @@ function releasedUnknownCompanionFixture() {
 }
 
 describe('BackgroundJobRecoveryService replay', () => {
+  it.each(['outside-window', 'different-actor', 'matching'] as const)('scopes stale recovery to a Development session (%s)', async scenario => {
+    const f = failedOperatorFixture();
+    const now = new Date();
+    const startsAt = now.getTime() - 60_000;
+    Object.assign(f.task, { acceptedAt: new Date(startsAt + (scenario === 'outside-window' ? -1 : 1)),
+      ownerId: scenario === 'different-actor' ? 'other' : actorId });
+
+    const result = await f.service.sweepStaleBindings(now, 100, undefined, {
+      startsAt, allows: (id: string) => id === actorId,
+    });
+
+    expect(result.requeued).toBe(scenario === 'matching' ? 1 : 0);
+    expect(f.row.deliveryState).toBe(scenario === 'matching' ? 'RETRY_WAIT' : 'CLAIMED');
+  });
+
   it('requires current Admin proof before reading or mutating the outbox', async () => {
     const f = fixture();
     f.auth.verifyAdminActor.mockRejectedValueOnce(new Error('denied'));

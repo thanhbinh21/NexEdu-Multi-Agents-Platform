@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { CreatorResourceKind } from '@lms/types';
-import { BookOpen, CheckCircle2, Clock3, Star, Users } from 'lucide-react';
+import { BookOpen, CheckCircle2, Clock3, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { withNestedReturnIntent } from '@/lib/return-intent';
@@ -10,6 +10,8 @@ import { isDevelopmentDemoCourse } from '@/lib/development-demo';
 export interface PublicCourseCardData {
   id: string;
   creatorResourceKind?: CreatorResourceKind;
+  contentFormat?: 'VIDEO' | 'ARTICLE';
+  contentHasPdf?: boolean;
   title: string;
   slug: string;
   description?: string | null;
@@ -63,7 +65,6 @@ interface PublicCourseCardProps {
 
 export function PublicCourseCard({ course, isEnrolled = false, action, className, returnTo }: PublicCourseCardProps) {
   const levelLabel = LEVEL_LABELS[String(course.level || '').toUpperCase()] || course.level || 'Cập nhật';
-  const rating = Number(course.averageRating || 0);
   const price = Number(course.price || 0);
   const isDemo = isDevelopmentDemoCourse(course.slug, course.description);
 
@@ -85,6 +86,9 @@ export function PublicCourseCard({ course, isEnrolled = false, action, className
             {isDemo ? <Badge variant="secondary">Dữ liệu demo</Badge> : null}
             {course.creatorResourceKind === 'SKILL' ? (
               <Badge variant="secondary" className="bg-white/90 text-foreground hover:bg-white">Skill Creator</Badge>
+            ) : null}
+            {course.creatorResourceKind === 'CONTENT' && course.contentFormat ? (
+              <Badge variant="secondary" className="bg-white/90 text-foreground hover:bg-white">{course.contentFormat === 'VIDEO' ? 'Video' : 'Bài đọc'}{course.contentHasPdf ? ' · PDF' : ''}</Badge>
             ) : null}
             <Badge className="border-none bg-white/90 text-primary hover:bg-white">{levelLabel}</Badge>
             {course.category?.name ? (
@@ -133,15 +137,9 @@ export function PublicCourseCard({ course, isEnrolled = false, action, className
             </div>
 
             <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className={cn('text-lg font-extrabold', price > 0 ? 'text-primary' : 'text-emerald-600')}>
-                  {formatPrice(course.price)}
-                </p>
-                <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-amber-600">
-                  <Star className="size-3.5 fill-current" />
-                  {isDemo ? 'Khóa học minh họa' : <>{rating > 0 ? rating.toFixed(1) : 'Mới'} {course.ratingCount ? `(${course.ratingCount})` : ''}</>}
-                </p>
-              </div>
+              <p className={cn('text-lg font-extrabold', price > 0 ? 'text-primary' : 'text-emerald-600')}>
+                {formatPrice(course.price)}
+              </p>
               {action ? <div onClick={(event) => event.preventDefault()}>{action}</div> : null}
             </div>
           </div>

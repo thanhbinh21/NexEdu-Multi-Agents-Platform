@@ -181,8 +181,13 @@ export class LearningOperatorFacadeController {
         ? await this.owners.hasDevelopmentCreateAllowance(actor.userId)
         : true;
       const aiAllowApply = raw?.allowApply === true;
-      const operationalCreate = this.owners.policy?.developmentCreateGrant?.operational === true && raw?.createAuthorized === true;
+      const developmentGrant = this.owners.policy?.developmentCreateGrant;
+      const operationalCreate = developmentGrant?.operational === true && raw?.createAuthorized === true;
       const allowApply = (raw?.enabled === true || operationalCreate) && aiAllowApply && ownerPolicyAllowApply && grantAvailable;
+      const now = Date.now();
+      const nativeOperations = allowApply && developmentGrant?.expiresAt && Date.parse(developmentGrant.startsAt) <= now
+        && now < Date.parse(developmentGrant.expiresAt) && developmentGrant.allowedActors.includes(actor.userId)
+        ? developmentGrant.nativeOperations ?? [] : [];
       const rawState = typeof raw?.availabilityState === 'string' ? raw.availabilityState : undefined;
       const availabilityState = allowApply
         ? (rawState ?? 'CREATE_READY')
@@ -192,6 +197,9 @@ export class LearningOperatorFacadeController {
       const data = {
         ...raw,
         allowApply,
+        ...(nativeOperations.length ? { supportedKinds: ['GOAL_TO_SKILLS',
+          ...(nativeOperations.some(operation => ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS'].includes(operation))
+            ? ['EDIT_OWNED_ROADMAP'] : []), ...(nativeOperations.includes('ARCHIVE') ? ['ARCHIVE_CREATED_PLAN'] : [])] } : {}),
         createAuthorized: allowApply && (operationalCreate || raw?.enabled === true && availabilityState === 'CREATE_READY'),
         availabilityState,
         ...(rawState === 'CREATE_READY' && !allowApply
@@ -225,6 +233,7 @@ export class LearningOperatorFacadeController {
             kind: 'GOAL_TO_SKILLS' as const,
             profileVersion: input.consent.profileVersion,
             consent: input.consent,
+            ...(input.append ? { nativeOperation: 'APPEND' as const, targetPlanId: input.append.planId } : {}),
             ...(input.selectedSkillRoadmapIds ? { selectedSkillRoadmapIds: input.selectedSkillRoadmapIds } : {}),
           }
         : {

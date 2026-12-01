@@ -13,6 +13,7 @@ describe('return intent policy', () => {
     '/search?q=HTTP&page=2&kind=COURSE',
     '/search?q=java&kind=CREATOR&technology=Java&level=BEGINNER&price=FREE&availability=SUPPORTED&prerequisite=HTTP&page=2',
     '/search?kind=&technology=&level=&price=&availability=&prerequisite=',
+    '/creator-content?q=HTTP&creatorId=creator-1&price=free&sortBy=title&page=2',
     '/courses/free-api?resourceVersionId=course-v3',
     '/courses/free-api?resourceVersionId=course-v3&resourceKey=resource-file-1',
     '/courses/free-api?resourceVersionId=course-v3&resourceKey=resource%2Ffile%20%E2%9C%93',

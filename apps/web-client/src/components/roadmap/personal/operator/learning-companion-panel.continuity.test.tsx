@@ -10,7 +10,7 @@ import { claimCloneProposalLookup, hasActiveCompanionClone, markCloneLookupOnly 
 import { cloneDecisionTurnIds, companionCompositionProgressSummary, companionPendingTurnMessage, companionComposedCloneCandidates, companionComposedCloneSelectionRequest, companionComposedActionSelectionRequest, companionComposedCloneSelection, companionEditHandoffHref, companionSettledModelNarrative, companionSettledReadProjection, companionSettledResult, parseCompanionClonePreview } from './companion-workspace-helpers';
 import { AgentWorkspace } from './agent-workspace';
 import { AgentChatTimeline, type AgentChatTimelineProps } from './agent-chat-timeline';
-import { formatContextScope } from './companion-context-picker';
+import { formatContextScope, formatContextType } from './companion-context-picker';
 import { formatCompanionDisplayText } from './companion-markdown';
 import { InferenceRecoveryStatus } from './inference-recovery-status';
 
@@ -39,6 +39,14 @@ describe('durable inference recovery feedback', () => {
     for (const html of [running, completed, failed]) {
       expect(html).not.toMatch(/Gemini|OpenRouter|HTTP|đã lưu/u);
     }
+  });
+});
+
+describe('source picker labels', () => {
+  it('labels an item by its public or owned roadmap source', () => {
+    expect(formatContextType({ kind: 'ITEM', id: 'item.python' })).toBe('Mục học công khai');
+    expect(formatContextType({ kind: 'ITEM', id: 'item.python', roadmapId: 'ce75d596-89df-4ad2-a3ee-8f6b7bab9b5f' }))
+      .toBe('Mục học riêng tư');
   });
 });
 

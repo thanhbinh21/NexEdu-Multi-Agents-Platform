@@ -2,21 +2,14 @@
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import type { CreatorLearningPathDocument, CreatorLearningPathOwnerDto } from '@lms/types';
-import { createCreatorLearningPathAction, deleteCreatorLearningPathAction, listCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
+import { ArrowRight, RefreshCw, Trash2 } from 'lucide-react';
+import type { CreatorLearningPathOwnerDto } from '@lms/types';
+import { deleteCreatorLearningPathAction, listCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { LoadingState } from '@/components/ui/empty-state';
-
-const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
-  schemaVersion: 2,
-  learningMode: 'FREE',
-  title: 'Lộ trình mới', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null, stages: [],
-};
 
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: 'Bản nháp', SUBMITTED: 'Bản nháp', CHANGES_REQUESTED: 'Bản nháp',
@@ -24,17 +17,13 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 export function CreatorLearningPathsHome() {
-  const router = useRouter();
   const [paths, setPaths] = useState<CreatorLearningPathOwnerDto[]>([]);
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [hasCreateRetry, setHasCreateRetry] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CreatorLearningPathOwnerDto | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const createRetry = useRef<{ commandId: string; document: CreatorLearningPathDocument } | null>(null);
   const pendingDelete = useRef<{ pathId: string; revision: number; commandId: string } | null>(null);
 
   useEffect(() => {
@@ -54,29 +43,6 @@ export function CreatorLearningPathsHome() {
     });
     return () => { active = false; };
   }, [attempt]);
-
-  async function createPath() {
-    if (creating) return;
-    const command = createRetry.current ?? { commandId: crypto.randomUUID(), document: EMPTY_DOCUMENT };
-    createRetry.current = command;
-    setHasCreateRetry(true);
-    setCreating(true);
-    setError(null);
-    try {
-      const result = await createCreatorLearningPathAction({ commandId: command.commandId, expectedRevision: 0, document: command.document });
-      if (result.success && result.data) {
-        createRetry.current = null;
-        setHasCreateRetry(false);
-        router.push(`/creator/studio/learning-paths/${encodeURIComponent(result.data.id)}`);
-      } else {
-        setError(safeCreatorActionError(result.code, 'Chưa tạo được bản nháp. Có thể thử lại mà không tạo lộ trình trùng.'));
-      }
-    } catch {
-      setError('Không thể kết nối để tạo bản nháp. Hãy thử lại; yêu cầu sẽ giữ nguyên mã thao tác.');
-    } finally {
-      setCreating(false);
-    }
-  }
 
   async function deletePath(): Promise<boolean> {
     if (!deleteTarget) return true;
@@ -119,12 +85,10 @@ export function CreatorLearningPathsHome() {
         <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Creator Studio</p>
-            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Lộ trình của tôi</h1>
-            <p className="max-w-2xl text-sm text-muted-foreground">Ghép Content đã xuất bản của bạn thành các chặng gợi ý. Người học có thể mở bài bất kỳ; lộ trình có thể bán gộp phần Content trả phí.</p>
+            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Lộ trình đã tạo trước đây</h1>
+            <p className="max-w-2xl text-sm text-muted-foreground">Xem lộ trình và dữ liệu đã tạo trước khi chuyển sang khóa học.</p>
           </div>
-          <Button onClick={createPath} disabled={creating} className="shrink-0">
-            <Plus className="mr-2 size-4" aria-hidden="true" />{creating ? 'Đang tạo…' : hasCreateRetry ? 'Thử tạo lại' : 'Tạo lộ trình'}
-          </Button>
+          <Button asChild><Link href="/creator/studio/courses">Về khóa học</Link></Button>
         </header>
 
         {notice && <p role="status" aria-live="polite" className="rounded-lg border border-emerald-700/20 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</p>}
@@ -134,8 +98,8 @@ export function CreatorLearningPathsHome() {
         {loading ? <div role="status" aria-live="polite"><LoadingState title="Đang tải lộ trình…" /></div> : paths.length === 0 ? (
           <Card className="border-white/70 bg-white/55 shadow-sm">
             <CardContent className="flex flex-col items-start gap-3 p-6 sm:p-8">
-              <h2 className="text-xl font-semibold">Bắt đầu từ một bản nháp</h2>
-              <p className="max-w-2xl text-sm text-muted-foreground">Bản nháp chỉ bạn xem. Khi đủ điều kiện, bạn có thể chủ động xuất bản lộ trình.</p>
+              <h2 className="text-xl font-semibold">Chưa có lộ trình cũ</h2>
+              <p className="max-w-2xl text-sm text-muted-foreground">Bạn có thể tạo khóa học trong Creator Studio.</p>
             </CardContent>
           </Card>
         ) : (

@@ -1,5 +1,31 @@
 @import "tailwindcss";
 
+@property --research-border-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes research-border-orbit {
+  to { --research-border-angle: 360deg; }
+}
+
+.research-session-running::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: conic-gradient(from var(--research-border-angle), hsl(var(--primary) / 0.12) 60%, hsl(var(--primary)) 90%, hsl(var(--primary) / 0.12));
+  mask: linear-gradient(#fff 0 0) content-box exclude, linear-gradient(#fff 0 0);
+  animation: research-border-orbit 3s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .research-session-running::after { animation: none; }
+}
+
 :root {
   --background: 0 0% 100%;
   --foreground: 0 0% 10%;

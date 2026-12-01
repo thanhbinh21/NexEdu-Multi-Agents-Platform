@@ -6,6 +6,18 @@ const request = (requestId: string, purpose: 'operator-decision' | 'companion-te
 } as any);
 
 describe('QualificationCallBudget', () => {
+  it.each(['research-text', 'career-intelligence', 'operator-decision'] as const)('bounds multiple compatible %s steps without a commercial ceiling', (purpose) => {
+    const budget = new QualificationCallBudget({ maxPhysicalCalls: 2, maxGenerateCalls: 2, maxInputTokens: 100,
+      maxOutputTokens: 100, maxOperatorCalls: 2, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 3, noRetry: true });
+    const first = { requestId: 'first', purpose, resource: { id: 'same-owner-resource' } } as any;
+    const usage = { inputTokens: 10, outputTokens: 5, usdMicros: 2000 };
+    budget.reserve(first, 'GENERATE', usage, Date.now(), 'groq');
+    budget.settle(first, 'GENERATE', usage, 'groq');
+    budget.reserve({ ...first, requestId: 'second' }, 'GENERATE', usage, Date.now(), 'groq');
+    expect(budget.physicalCalls).toBe(2);
+    expect(() => budget.reserve({ ...first, requestId: 'third' }, 'GENERATE', usage, Date.now(), 'groq')).toThrow('QUALIFICATION_CALL_LIMIT');
+    expect(() => budget.reserve(first, 'GENERATE', usage, Date.now(), 'groq')).toThrow('QUALIFICATION_CALL_LIMIT');
+  });
   it('shares exactly twelve physical calls across six decisions for one task', () => {
     const budget = new QualificationCallBudget({ maxPhysicalCalls: 12, maxOperatorCalls: 6, maxOperatorTools: 8, maxCompanionGenerationsPerTurn: 1 });
     for (let index = 1; index <= 6; index++) {

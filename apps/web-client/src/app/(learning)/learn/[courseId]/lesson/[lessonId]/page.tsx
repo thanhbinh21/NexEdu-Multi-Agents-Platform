@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
 import {
@@ -420,7 +419,7 @@ export default function LessonPage() {
     ? creatorPathReturnHref
     : origin || (data?.course.slug
       ? `/courses/${encodeURIComponent(data.course.slug)}?readerReturnFocus=1`
-      : '/creator-paths');
+      : '/dashboard/courses');
   const creatorPathNavigation = isCreatorPathPreview ? null : creatorPathContext?.manifest
     ? resolveCreatorPathManifestReaderNavigation(
       creatorPathContext.manifest,
@@ -511,7 +510,7 @@ export default function LessonPage() {
           <Link href={withNestedReturnIntent('/dashboard?resume=goal', origin)}>
             <Button variant="outline" className="rounded-xl">Quay lại lộ trình</Button>
           </Link>
-          <Link href="/dashboard/creator-paths">
+          <Link href="/dashboard/courses">
             <Button variant="ghost" className="rounded-xl">Về khóa học của tôi</Button>
           </Link>
         </div>
@@ -523,8 +522,8 @@ export default function LessonPage() {
     ? mediaDelivery
     : { key: mediaDeliveryKey, status: 'loading' };
   const hasVideo = visibleMediaDelivery.status === 'ready';
-  const contentDocument = data.course.creatorContentDocument;
-  const isNewCreatorContent = data.course.creatorResourceKind === 'CONTENT' || Boolean(contentDocument);
+  const contentDocument = lesson.creatorContentDocument ?? data.course.creatorContentDocument;
+  const isNewCreatorContent = data.course.creatorResourceKind === 'CONTENT' || Boolean(data.course.creatorContentDocument);
   const isCreatorContent = isNewCreatorContent || Boolean(data.course.creatorContent?.format === 'SINGLE_VIDEO');
   const contentPractices = contentDocument?.practice ?? [];
   const primaryDocumentLesson = contentDocument && Boolean(lesson.stableLessonKey)
@@ -558,13 +557,6 @@ export default function LessonPage() {
     ...(data.enrolled && hasDedicatedCreatorQa ? [{ id: 'creator-path-qa', label: 'Hỏi đáp' }] : []),
     ...(contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? [{ id: 'creator-path-attachments', label: 'PDF đính kèm' }] : []),
   ];
-  const lessonReturnQuery = new URLSearchParams();
-  if (requestedCreatorResourceKey) lessonReturnQuery.set('creatorResourceKey', requestedCreatorResourceKey);
-  if (requestedCreatorVersionId) lessonReturnQuery.set('creatorVersionId', requestedCreatorVersionId);
-  const lessonReturnPath = `/learn/${encodeURIComponent(courseId)}/lesson/${encodeURIComponent(lesson.id)}${lessonReturnQuery.size ? `?${lessonReturnQuery}` : ''}`;
-  const companionContextHref = `/my-roadmaps/operator?${new URLSearchParams({
-    contextKind: 'LESSON', courseId, lessonId: lesson.id, returnTo: withNestedReturnIntent(lessonReturnPath, origin),
-  })}`;
 
   const lessonExperience = (
     <div className={isNewCreatorContent ? 'glass-page flex min-h-screen flex-col' : 'min-h-screen bg-slate-50/60 pb-24'}>
@@ -578,14 +570,7 @@ export default function LessonPage() {
             <p className="min-w-0 flex-1 truncate text-center text-xs font-bold text-foreground/85 sm:text-sm">
               {lesson.title}
             </p>
-            {data.enrolled ? (
-              <Button asChild variant="ghost" size="sm" className="shrink-0 gap-1.5 rounded-xl text-primary hover:bg-primary/10">
-                <Link prefetch={false} href={companionContextHref} aria-label="Hỏi AI về bài học">
-                  <Agent1Avatar className="size-5" />
-                  <span className="hidden sm:inline">Hỏi AI về bài học</span>
-                </Link>
-              </Button>
-            ) : <span className="w-16" />}
+            <span className="w-16" aria-hidden="true" />
           </div>
         </header>
       )}
@@ -639,14 +624,6 @@ export default function LessonPage() {
 
         {/* Title */}
         <h1 className="text-xl font-bold text-slate-800 leading-snug">{lesson.title}</h1>
-        {data.enrolled && !isNewCreatorContent ? (
-          <Button asChild variant="outline" className="w-fit rounded-xl">
-            <Link prefetch={false} href={companionContextHref}>
-              <Agent1Avatar className="size-5" />
-              Hỏi AI về bài học
-            </Link>
-          </Button>
-        ) : null}
 
         {/* Video */}
         {hasVideo && visibleMediaDelivery.status === 'ready' ? (
@@ -810,7 +787,7 @@ export default function LessonPage() {
           <section id={isCreatorPathReader ? 'creator-path-attachments' : undefined} className={`space-y-4 ${isCreatorPathReader ? 'scroll-mt-24' : ''}`} aria-labelledby="creator-content-attachments-title">
             <div>
               <h2 id="creator-content-attachments-title" className="text-base font-bold text-slate-800">PDF đính kèm</h2>
-              <p className="mt-1 text-sm text-slate-600">Tài liệu thuộc phiên bản Content đang học.</p>
+              <p className="mt-1 text-sm text-slate-600">Tài liệu đi kèm bài học này.</p>
             </div>
             {contentDocument.attachments.map((attachment) => (
               <PdfLessonViewer
