@@ -114,8 +114,8 @@ export function CreatorLearningPathsHome() {
   }
 
   return (
-    <main className="glass-page min-h-screen px-4 py-8 text-foreground sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-5xl space-y-6">
+    <section className="min-w-0 space-y-6 text-foreground">
+      <div className="mx-auto w-full min-w-0 max-w-5xl space-y-6">
         <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Creator Studio</p>
@@ -139,9 +139,9 @@ export function CreatorLearningPathsHome() {
             </CardContent>
           </Card>
         ) : (
-          <section aria-label="Danh sách lộ trình của tôi" className="grid gap-4 md:grid-cols-2">
+          <section aria-label="Danh sách lộ trình của tôi" className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
             {paths.map((path) => (
-              <Card key={path.id} className="border-white/70 bg-white/65 shadow-sm">
+              <Card key={path.id} className="min-w-0 border-white/70 bg-white/65 shadow-sm">
                 <CardContent className="flex h-full flex-col gap-4 p-5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -182,6 +182,6 @@ export function CreatorLearningPathsHome() {
         loadingLabel="Đang xóa…"
         variant="danger"
       />
-    </main>
+    </section>
   );
 }
