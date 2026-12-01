@@ -29,6 +29,7 @@ export interface MetadataGenerationInput {
 }
 
 export interface MetadataGenerationRequest extends MetadataGenerationInput {
+  actorId: string;
   requestId: string;
   courseId: string;
   revision: number;
@@ -72,11 +73,13 @@ export async function generateMetadata(input: MetadataGenerationRequest) {
     requestId: input.requestId,
     purpose: metadataCapability(input.targets),
     resource: { kind: 'COURSE', id: input.courseId, ...(input.revision > 0 ? { revision: input.revision } : {}) },
-    provenance: { source: 'COURSE_FACADE', requestId: input.requestId },
+    provenance: { source: 'COURSE_FACADE', actorId: input.actorId, requestId: input.requestId },
     inputHash: serviceBodyHash(capabilityInput),
     inputSchema: 'gemini.text.v1',
     dataPolicy: 'GENERAL',
     consent: { termsVersion: input.profile.termsVersion!, profileVersion: input.profile.profileVersion, accepted: true },
+    ...(input.profile.backupConsentProfile ? { backupConsent: { accepted: true as const,
+      profileVersion: input.profile.backupConsentProfile.profileVersion, termsVersion: input.profile.backupConsentProfile.termsVersion } } : {}),
     input: capabilityInput,
     options: { maxOutputTokens: Math.min(2_000, input.profile.maxOutputTokens) },
     deadlineAt: new Date(Date.now() + 30_000).toISOString(),
@@ -93,5 +96,5 @@ export async function generateMetadata(input: MetadataGenerationRequest) {
     ...(patch.sectionTitles ?? []).map((section) => `sectionTitle:${section.sectionId}`),
   ].sort();
   if (JSON.stringify(expected) !== JSON.stringify(actual)) throw new BadRequestException('AI trả về trường hoặc chương ngoài lựa chọn. Bản nháp chưa thay đổi.');
-  return { patch, model: generation.model, usage: { providerCalls: generation.providerCalls, inputTokens: view.usage?.inputTokens ?? null, outputTokens: view.usage?.outputTokens ?? null, cost: null, billingPolicy: 'FREE_TIER_ONLY', mocked: false } };
+  return { patch, model: generation.model, usage: { providerCalls: generation.providerCalls, inputTokens: view.usage?.inputTokens ?? null, outputTokens: view.usage?.outputTokens ?? null, cost: null, mocked: false } };
 }

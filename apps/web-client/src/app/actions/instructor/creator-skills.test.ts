@@ -67,4 +67,22 @@ describe('Creator Skill actions', () => {
     expect(revalidatePathMock).toHaveBeenCalledWith('/creator/studio/courses');
     expect(revalidatePathMock).toHaveBeenCalledWith('/creator/studio/skills');
   });
+
+  it('binds a private content update to both saved draft revisions', async () => {
+    callApiMock.mockResolvedValueOnce({ success: false, code: 409, data: null });
+    const input = {
+      commandId: '22222222-2222-4222-8222-222222222222',
+      expectedRevision: 4,
+      sourceKind: 'CONTENT' as const,
+      sourceContentId: 'content-1',
+      expectedSourceRevision: 2,
+      replaceExisting: true,
+    };
+
+    await expect(importCreatorSkillIntoCourseAction('course-1', input)).resolves.toMatchObject({ success: false, code: 409 });
+    expect(callApiMock).toHaveBeenCalledWith('/course/api/instructor/courses/course-1/skill-imports', {
+      method: 'POST', body: JSON.stringify(input),
+    }, true);
+    expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
 });

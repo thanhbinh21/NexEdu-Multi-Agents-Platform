@@ -20,6 +20,17 @@ function expectLegacySchema(value: unknown) {
 }
 
 describe('AI-local Operator Gemini protocol', () => {
+  it('preserves bounded Item choices per observed Skill after recent observations change', () => {
+    const skills = ['roadmap.sql', 'roadmap.python'].map((roadmapId, index) => ({
+      roadmapId, title: index === 0 ? 'SQL' : 'Python', scopeRead: true,
+      facts: { items: [{ id: `item.optional-${index}`, title: 'Optional exercise', privateNote: 'learner notes' }] },
+    }));
+    const compacted = compactOperatorCheckpoint({ skills, observations: [{ name: 'preview_skills', observation: { status: 'data' } }] });
+    expect(compacted).toMatchObject({ skills: skills.map(({ roadmapId }, index) => ({
+      roadmapId, facts: { items: [{ id: `item.optional-${index}`, title: 'Optional exercise' }] },
+    })) });
+    expect(JSON.stringify(compacted)).not.toContain('learner notes');
+  });
   it('guides targeted clarification (prompt contract only; model improvement not evaluated)', () => {
     expect(OPERATOR_SYSTEM_PROMPT).toContain('Ask one concise question only for an unresolved, action-relevant learner preference: name observed candidate titles/refs and ask which fits; use catalog read tools only when offered, never ask the learner to supply missing catalog facts or invent facts; honor explicit or delegated choices, reuse answered preferences, and keep exact write confirmation separate.');
   });
@@ -160,6 +171,36 @@ describe('AI-local Operator Gemini protocol', () => {
       observation: { status: 'unavailable', reason: 'UNAVAILABLE' },
     });
     expect(compact.observations[0].args).not.toHaveProperty('ignored');
+  });
+
+  it('retains bounded relevant history and Item exclusions inside a fixed serving context budget', () => {
+    const checkpoint = compactOperatorCheckpoint({
+      observations: [
+        { name: 'search_skills', observation: { status: 'data', sourceRefs: ['ROADMAP:skill.sql'], truncated: false,
+          data: { results: [{ roadmapId: 'skill.sql', title: 'SQL', kind: 'SKILL_BASED' }] } } },
+        { name: 'read_skill', observation: { status: 'data', sourceRefs: ['ROADMAP:skill.sql'], truncated: false,
+          data: { roadmapId: 'skill.sql', title: 'SQL', scope: { audience: 'Beginner', inScope: ['queries'] } } } },
+        ...Array.from({ length: 12 }, (_, index) => ({ name: 'read_item', args: { itemId: `item-${index}` },
+          observation: { status: 'data', sourceRefs: [`ITEM:item-${index}`], truncated: false,
+            data: { itemId: `item-${index}`, itemTitle: `Item ${index}`, summary: 'x'.repeat(5000) } } })),
+      ],
+      messages: Array.from({ length: 16 }, (_, index) => ({ role: 'user', text: `message ${index} ${'x'.repeat(3500)}` })),
+      currentProposal: { title: 'SQL plan', skillRoadmapIds: ['skill.sql'] },
+    }) as Record<string, any>;
+    const bytes = Buffer.byteLength(JSON.stringify(checkpoint), 'utf8');
+
+    expect(bytes).toBeLessThanOrEqual(24 * 1024);
+    expect(checkpoint.currentProposal.skillRoadmapIds).toEqual(['skill.sql']);
+    expect(checkpoint.observations.at(-1).args).toEqual({ itemId: 'item-11' });
+    expect(checkpoint.observations.some((row: any) => row.name === 'search_skills')).toBe(true);
+  });
+
+  it('projects canonical Item exclusions for preview_skills and drops unknown tool arguments', () => {
+    const compact = compactOperatorCheckpoint({ observations: [{ name: 'preview_skills', args: {
+      roadmapIds: ['skill.sql'], excludedCanonicalItemIds: ['sql-query-plans', 'sql-safe-queries'], ignored: 'drop',
+    }, observation: { status: 'data', sourceRefs: ['ROADMAP:skill.sql'], truncated: false, data: { title: 'SQL plan', skillRoadmapIds: ['skill.sql'] } } }] }) as Record<string, any>;
+
+    expect(compact.observations[0].args).toEqual({ roadmapIds: ['skill.sql'], excludedCanonicalItemIds: ['sql-query-plans', 'sql-safe-queries'] });
   });
 
   it('accepts one allowed function call with thought metadata and rejects extra actionable calls', () => {

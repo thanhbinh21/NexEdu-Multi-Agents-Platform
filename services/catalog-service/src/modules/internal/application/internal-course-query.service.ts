@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
-import { parseCreatorContentDocument } from '@lms/types';
+import { CreatorSkillCompositionSchema, parseCreatorContentDocument } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-version.validator.js';
@@ -206,6 +206,36 @@ export class InternalCourseQueryService {
         courseId: version.courseId, courseVersionId: version.id, servingStatus: version.course.servingStatus,
         publicationStatus: version.status, ...(Number(version.price) === 0 ? { isFree: true } : {}),
       });
+    }
+    const importedContentVersions = await this.prisma.courseVersion.findMany({
+      where: {
+        status: { in: ['PUBLISHED', 'RETIRED'] },
+        OR: [
+          { creatorComposition: { path: ['imports'], array_contains: [{ sourceKind: 'CONTENT', sourceContentDocument: { lesson: { source: { mediaAssetId } } } }] } },
+          { creatorComposition: { path: ['imports'], array_contains: [{ sourceKind: 'CONTENT', sourceContentDocument: { attachments: [{ mediaAssetId }] } }] } },
+          { creatorComposition: { path: ['imports'], array_contains: [{ sourceKind: 'CONTENT', sourceContentDocument: { practice: [{ starterMaterials: [{ mediaAssetId }] }] } }] } },
+        ],
+      },
+      select: { id: true, courseId: true, status: true, creatorComposition: true, course: { select: { servingStatus: true } } },
+    });
+    for (const version of importedContentVersions ?? []) {
+      const composition = CreatorSkillCompositionSchema.safeParse(version.creatorComposition);
+      const includesMedia = composition.success && composition.data.imports.some((entry) => {
+        if (entry.sourceKind !== 'CONTENT' || !entry.sourceContentDocument) return false;
+        const document = entry.sourceContentDocument;
+        const mediaIds = [
+          ...(document.lesson.source.kind === 'MEDIA' || document.lesson.source.kind === 'PDF' ? [document.lesson.source.mediaAssetId] : []),
+          ...document.attachments.map((item) => item.mediaAssetId),
+          ...document.practice.flatMap((item) => item.starterMaterials.map((material) => material.mediaAssetId)),
+        ];
+        return mediaIds.includes(mediaAssetId);
+      });
+      if (includesMedia) {
+        byVersionId.set(version.id, {
+          courseId: version.courseId, courseVersionId: version.id, servingStatus: version.course.servingStatus,
+          publicationStatus: version.status,
+        });
+      }
     }
     return result(200, 'Media course versions fetched', { versions: [...byVersionId.values()] }, traceId);
   }

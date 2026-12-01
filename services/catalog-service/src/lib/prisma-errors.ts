@@ -79,6 +79,12 @@ export function handlePrismaError(
           trace_id: traceId,
         };
         return res.status(400).json(badRef);
+      case 'P2028':
+        logger.warn({ traceId, context, code: err.code }, 'Database transaction could not complete');
+        return res.status(503).json({
+          success: false, code: 503, message: 'Chưa thể lưu thay đổi. Vui lòng tải lại trang rồi thử lại.',
+          data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
       default:
         break;
     }

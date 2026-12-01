@@ -1,7 +1,7 @@
 import { HttpException, type ExecutionContext } from '@nestjs/common';
 import { GUARDS_METADATA, MODULE_METADATA } from '@nestjs/common/constants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AdminGuard, AuthGuard, RoleGuard } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, RoleGuard, resetDependencyBreakers } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
 import { ActiveAccountGuard, AgentAccountGuard, assertActiveLearningActor } from '../../src/common/auth/active-account.guard.js';
 import { AssessmentAttemptController, AssessmentAuthoringController, AssessmentQuizController, AdminAssessmentSupportController } from '../../src/modules/assessment/assessment.controller.js';
@@ -29,6 +29,7 @@ describe('ActiveAccountGuard', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    resetDependencyBreakers();
     guard = new ActiveAccountGuard();
     fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -40,10 +41,10 @@ describe('ActiveAccountGuard', () => {
     vi.unstubAllEnvs();
   });
 
-  it.each(['development', 'production'])('requires proof of an Agent session in %s before checking learner eligibility', async environment => {
+  it.each(['development', 'production'])('requires proof of an Agent session in %s before accepting the gateway actor', async environment => {
     vi.stubEnv('NODE_ENV', environment);
     const user = { userId: 'learner-1', userRole: 'LEARNER' };
-    const context = makeContext({ headers: {}, user });
+    const context = makeContext({ method: 'GET', url: '/api/learning-companion/capabilities', headers: {}, user });
     await expect(new AgentAccountGuard().canActivate(context)).rejects.toMatchObject({ status: 401 });
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -53,57 +54,29 @@ describe('ActiveAccountGuard', () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({
       success: true, code: 200, data: { user: { id: 'learner-2', role: 'LEARNER' } },
     })));
-    const context = makeContext({ headers: { authorization: 'Bearer session-fixture' },
+    const context = makeContext({ method: 'GET', url: '/api/learning-companion/capabilities', headers: { authorization: 'Bearer session-fixture' },
       user: { userId: 'learner-1', userRole: 'LEARNER' } });
     await expect(new AgentAccountGuard().canActivate(context)).rejects.toMatchObject({ status: 401 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('retains the verified Learner lookup with an older Auth session response', async () => {
-    vi.stubEnv('NODE_ENV', 'development');
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
-      success: true, code: 200, data: { user: { id: 'learner-1', role: 'LEARNER' } },
-    }))).mockResolvedValueOnce(new Response(JSON.stringify({
-      success: true, code: 200, data: { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE', emailVerifiedAt: '2026-10-27T00:00:00.000Z' },
+  it.each(['LEARNER', 'CREATOR', 'ADMIN'])('accepts an authenticated %s without AI access metadata', async role => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 200,
+      data: { user: { id: 'learner-1', role, emailVerified: false } },
     })));
-    const context = makeContext({ headers: { authorization: 'Bearer session-fixture' },
-      user: { userId: 'learner-1', userRole: 'LEARNER' } });
+    const context = makeContext({ method: 'GET', url: '/api/learning-companion/capabilities', headers: { authorization: 'Bearer session-fixture' },
+      user: { userId: 'learner-1', userRole: role } });
     await expect(new AgentAccountGuard().canActivate(context)).resolves.toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe('http://auth.test/session');
   });
 
-  it.each([
-    ['LEARNER', true, 200],
-    ['LEARNER', false, 403],
-    ['CREATOR', true, 403],
-    ['LEARNER', 'true', 503],
-  ] as const)(
-    'checks current Agent eligibility in one Auth request for %s, verified=%s', async (role, emailVerified, status) => {
-      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 200,
-        data: { user: { id: 'learner-1', role, emailVerified } },
-      })));
-      const context = makeContext({ headers: { authorization: 'Bearer session-fixture' },
-        user: { userId: 'learner-1', userRole: role } });
-      const access = new AgentAccountGuard().canActivate(context);
-      if (status === 200) await expect(access).resolves.toBe(true);
-      else await expect(access).rejects.toMatchObject({ status });
-      expect(fetchMock).toHaveBeenCalledOnce();
-    },
-  );
-
-  it.each([null, undefined, 'not-a-date'])('denies Agent access without verified email (%s)', async emailVerifiedAt => {
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ success: true, code: 200,
-      data: { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE', emailVerifiedAt } }), { status: 200 }));
-    await expect(assertActiveLearningActor({ userId: 'learner-1', userRole: 'LEARNER', traceId: 'agent-verification' }, true))
-      .rejects.toMatchObject({ status: 403 });
-  });
-
-  it.each(['LEARNER', 'CREATOR', 'ADMIN'])('checks current verified Learner eligibility for Agent role %s', async role => {
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ success: true, code: 200,
-      data: { id: 'learner-1', role, status: 'ACTIVE', emailVerifiedAt: '2026-10-27T00:00:00.000Z' } }), { status: 200 }));
-    const check = assertActiveLearningActor({ userId: 'learner-1', userRole: role, traceId: 'agent-role' }, true);
-    if (role === 'LEARNER') await expect(check).resolves.toBeUndefined();
-    else await expect(check).rejects.toMatchObject({ status: 403 });
+  it.each([401, 403, 503])('rejects an Agent session when Auth returns %s', async status => {
+    fetchMock.mockImplementation(async () => new Response('', { status }));
+    const context = makeContext({ method: 'GET', url: '/api/learning-companion/capabilities', headers: { authorization: 'Bearer session-fixture' },
+      user: { userId: 'learner-1', userRole: 'LEARNER' } });
+    await expect(new AgentAccountGuard().canActivate(context)).rejects.toMatchObject({ status: status === 503 ? 503 : 401 });
+    expect(fetchMock).toHaveBeenCalled();
   });
 
   it('checks the gateway identity with Auth on every request and allows only the current ACTIVE account', async () => {
@@ -288,7 +261,7 @@ describe('ActiveAccountGuard', () => {
     const warning = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     fetchMock.mockRejectedValue(new Error('provider-token=fixture-secret learner-1'));
     try {
-      await expect(assertActiveLearningActor({ userId: 'learner-1', userRole: 'LEARNER', traceId: 'trace-safe-auth' }, true))
+      await expect(assertActiveLearningActor({ userId: 'learner-1', userRole: 'LEARNER', traceId: 'trace-safe-auth' }))
         .rejects.toMatchObject({ status: 503 });
       expect(warning).toHaveBeenCalledWith({ event: 'learning.active_account_check_failed', traceId: 'trace-safe-auth' },
         'Learning active-account check failed');

@@ -19,8 +19,18 @@ import { emitResearchTaskUpdate } from '@/components/research/research-backgroun
 
 const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
 
+export function mergeResearchHistory(previous: readonly ResearchViewV1[], incoming: readonly ResearchViewV1[]): ResearchViewV1[] {
+  const rows = new Map(previous.map((task) => [task.id, task]));
+  for (const task of incoming) {
+    const current = rows.get(task.id);
+    if (!current || task.revision >= current.revision) rows.set(task.id, task);
+  }
+  return [...rows.values()].sort((a, b) => b.acceptedAt.localeCompare(a.acceptedAt) || b.id.localeCompare(a.id));
+}
+
 export type StartDeepResearchParams = {
   goal: string;
+  additionalContext?: string;
   seeds: string[];
   language: 'vi' | 'en';
   researchMode?: ResearchModeV1;
@@ -123,6 +133,7 @@ export function buildStartResearchPayload({
   const candidate: StartResearchInputV1 = {
     requestId,
     goal: params.goal.trim(),
+    ...(params.additionalContext?.trim() ? { additionalContext: params.additionalContext.trim() } : {}),
     seeds: cleanedSeeds,
     language: params.language,
     ...(params.researchMode ? { researchMode: params.researchMode } : {}),
@@ -174,6 +185,7 @@ export function useDeepResearch({
 }) {
   const isStandalone = mode === 'standalone';
   const [rawTasks, setRawTasks] = useState<ResearchViewV1[]>([]);
+  const pendingAdmissionRef = useRef<{ signature: string; requestId: string } | null>(null);
   const [selectedState, setSelectedState] = useState<{ scopeKey: string; taskId: string | null }>({
     scopeKey: isStandalone ? '__standalone__' : (conversationId ?? ''),
     taskId: initialTaskId,
@@ -181,6 +193,10 @@ export function useDeepResearch({
   const [capabilities, setCapabilities] = useState<ResearchCapabilityViewV1 | null>(null);
   const [capabilitiesLoading, setCapabilitiesLoading] = useState(true);
   const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const listScope = useRef(0);
+  const loadedBeyondFirstPage = useRef(false);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -222,7 +238,7 @@ export function useDeepResearch({
     }
     try {
       const res = await fetch('/api/learning-companion/research/capabilities', {
-        cache: 'no-store',
+        cache: 'no-store', headers: actorId ? { 'x-expected-user-id': actorId } : {},
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
@@ -248,7 +264,7 @@ export function useDeepResearch({
     } finally {
       setCapabilitiesLoading(false);
     }
-  }, [enabled]);
+  }, [enabled, actorId]);
 
   const loadCapabilities = useCallback(async () => {
     setCapabilitiesLoading(true);
@@ -285,30 +301,40 @@ export function useDeepResearch({
     };
   }, [enabled, fetchCapabilitiesData]);
 
-  const fetchList = useCallback(async (convId: string | null) => {
+  const fetchList = useCallback(async (convId: string | null, cursor?: string) => {
+    const scope = listScope.current;
     if (!enabled) return;
     if (!isStandalone && !convId) return;
     try {
       const listUrl = isStandalone
         ? '/api/learning-research/tasks'
         : `/api/learning-companion/conversations/${encodeURIComponent(convId!)}/research`;
-      const res = await fetch(listUrl, { cache: 'no-store' });
+      const res = await fetch(listUrl + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''), { cache: 'no-store', headers: actorId ? { 'x-expected-user-id': actorId } : {} });
       const json = await res.json();
+      if (scope !== listScope.current) return;
       if (!res.ok || !json?.success) {
         setError(typeof json?.message === 'string' ? json.message : 'Không thể tải danh sách nghiên cứu công nghệ.');
         return;
       }
       const parsed = researchListViewV1Schema.safeParse(json.data);
       if (parsed.success) {
-        setRawTasks(parsed.data.items);
+        setRawTasks((previous) => mergeResearchHistory(previous, parsed.data.items));
+        if (cursor || !loadedBeyondFirstPage.current) setNextCursor(parsed.data.nextCursor);
+        if (cursor) loadedBeyondFirstPage.current = true;
         setError(null);
       }
     } catch {
-      setError('Không thể kết nối để tải trạng thái nghiên cứu công nghệ.');
+      if (scope === listScope.current) setError('Không thể kết nối để tải trạng thái nghiên cứu công nghệ.');
     } finally {
-      setLoading(false);
+      if (scope === listScope.current) { setLoading(false); setLoadingMore(false); }
     }
-  }, [enabled, isStandalone]);
+  }, [enabled, isStandalone, actorId]);
+
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    await fetchList(conversationId, nextCursor);
+  }, [nextCursor, loadingMore, fetchList, conversationId]);
 
   const refreshList = useCallback(async () => {
     if (!enabled) return;
@@ -319,6 +345,10 @@ export function useDeepResearch({
 
   useEffect(() => {
     clearPoll();
+    listScope.current += 1;
+    loadedBeyondFirstPage.current = false;
+    setRawTasks([]);
+    setNextCursor(null);
     if (!enabled || (!isStandalone && !conversationId)) {
       return;
     }
@@ -338,9 +368,24 @@ export function useDeepResearch({
   const activeTask = tasks.find((t) => !TERMINAL_STATUSES.has(t.status)) ?? null;
   const activeTaskId = activeTask?.id ?? null;
   const latestTask = tasks[0] ?? null;
-  const displayedTask =
-    activeTask ??
-    (selectedTaskId ? tasks.find((t) => t.id === selectedTaskId) ?? latestTask : latestTask);
+  const displayedTask = (selectedTaskId ? tasks.find((task) => task.id === selectedTaskId) : null) ?? activeTask ?? latestTask;
+
+  const selectedTaskMissing = Boolean(selectedTaskId && !tasks.some((task) => task.id === selectedTaskId));
+  useEffect(() => {
+    if (!enabled || !selectedTaskId || !selectedTaskMissing || !isStandalone && !conversationId) return;
+    const controller = new AbortController();
+    const url = isStandalone ? `/api/learning-research/tasks/${encodeURIComponent(selectedTaskId)}`
+      : `/api/learning-companion/conversations/${encodeURIComponent(conversationId!)}/research/${encodeURIComponent(selectedTaskId)}`;
+    void fetch(url, { signal: controller.signal, cache: 'no-store', headers: actorId ? { 'x-expected-user-id': actorId } : {} })
+      .then(async (response) => {
+        const json = await response.json();
+        if (controller.signal.aborted) return;
+        const parsed = response.ok && json?.success ? researchViewV1Schema.safeParse(json.data) : null;
+        if (parsed?.success) setRawTasks((previous) => mergeResearchHistory(previous, [parsed.data]));
+        else setError('Không thể mở báo cáo này. Vui lòng chọn lại từ lịch sử.');
+      }).catch(() => { if (!controller.signal.aborted) setError('Không thể kết nối để mở báo cáo.'); });
+    return () => controller.abort();
+  }, [enabled, selectedTaskId, selectedTaskMissing, isStandalone, conversationId, actorId]);
 
   const awaitingHandoffTaskId =
     !isStandalone &&
@@ -370,7 +415,7 @@ export function useDeepResearch({
           const detailUrl = isStandalone
             ? `/api/learning-research/tasks/${encodeURIComponent(watchTaskId)}`
             : `/api/learning-companion/conversations/${encodeURIComponent(conversationId!)}/research/${encodeURIComponent(watchTaskId)}`;
-          const res = await fetch(detailUrl, { cache: 'no-store' });
+          const res = await fetch(detailUrl, { cache: 'no-store', headers: actorId ? { 'x-expected-user-id': actorId } : {} });
           const json = await res.json();
           const parsed = json?.success ? researchViewV1Schema.safeParse(json.data) : null;
           if (parsed?.success && !cancelled) {
@@ -430,6 +475,14 @@ export function useDeepResearch({
         setError(built.error);
         return null;
       }
+      const signature = JSON.stringify({ actorId, scope: isStandalone ? 'standalone' : conversationId,
+        payload: { ...built.payload, requestId: undefined } });
+      // A lost admission response must reuse the same idempotency key on manual retry.
+      if (pendingAdmissionRef.current?.signature === signature) {
+        built.payload.requestId = pendingAdmissionRef.current.requestId;
+      } else {
+        pendingAdmissionRef.current = { signature, requestId };
+      }
 
       setSubmitting(true);
       setError(null);
@@ -446,7 +499,7 @@ export function useDeepResearch({
 
         const res = await fetch(startUrl, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...(actorId ? { 'x-expected-user-id': actorId } : {}) },
           body: JSON.stringify(built.payload),
         });
         const json = await res.json();
@@ -456,6 +509,7 @@ export function useDeepResearch({
         }
         const parsed = researchViewV1Schema.safeParse(json.data);
         if (parsed.success) {
+          pendingAdmissionRef.current = null;
           setRawTasks((prev) => [parsed.data, ...prev.filter((t) => t.id !== parsed.data.id)]);
           setSelectedTaskId(parsed.data.id);
           pollDelayRef.current = 2_000;
@@ -487,7 +541,7 @@ export function useDeepResearch({
           cancelUrl,
           {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', ...(actorId ? { 'x-expected-user-id': actorId } : {}) },
             body: JSON.stringify({ expectedRevision: task.revision }),
           },
         );
@@ -521,7 +575,7 @@ export function useDeepResearch({
         const pdfUrl = isStandalone || !convId
           ? `/api/learning-research/tasks/${encodeURIComponent(task.id)}/report.pdf`
           : `/api/learning-companion/conversations/${encodeURIComponent(convId)}/research/${encodeURIComponent(task.id)}/report.pdf`;
-        const res = await fetch(pdfUrl, { cache: 'no-store' });
+        const res = await fetch(pdfUrl, { cache: 'no-store', headers: actorId ? { 'x-expected-user-id': actorId } : {} });
         if (!res.ok) {
           const json = await res.json().catch(() => null);
           setError(
@@ -554,11 +608,12 @@ export function useDeepResearch({
         setDownloadingPdf(false);
       }
     },
-    [conversationId, isStandalone],
+    [actorId, conversationId, isStandalone],
   );
 
   return {
     tasks,
+    nextCursor, loadingMore, loadMore,
     activeTask,
     latestTask,
     displayedTask,

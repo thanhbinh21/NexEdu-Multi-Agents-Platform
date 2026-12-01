@@ -3,6 +3,7 @@ import { isCareerSkillSelections } from '@lms/types';
 import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerProviderConsent, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSkillCatalogReference, CareerSkillSelection, CareerSourceText, PersonalRoadmapCreateComposition, RoadmapImportance, SkillSupportRequestInput } from '@lms/types';
 import type { PersonalPendingCommand } from '../editor/personal-draft-state';
 import type { PersonalRoadmapDocument } from '@lms/types';
+import type { CareerRoadmapGenerationInput } from '@lms/types';
 
 export interface CareerReview { sources: CareerSourceText[]; consent: boolean }
 
@@ -32,8 +33,9 @@ export function appendBoundedCareerSourceText(chunks: string[], text: string, to
   return { codepoints, bytes };
 }
 
-export function careerConsentProfileKey(provider: Pick<CareerCapabilities['provider'], 'id' | 'model' | 'consentTermsVersion'>): string {
-  return JSON.stringify([provider.id, provider.model, provider.consentTermsVersion]);
+export function careerConsentProfileKey(provider: Pick<CareerCapabilities['provider'], 'id' | 'model' | 'consentTermsVersion' | 'profileVersion' | 'backupConsentProfile'>): string {
+  return JSON.stringify([provider.id, provider.model, provider.consentTermsVersion, ...(provider.profileVersion ? [provider.profileVersion] : []),
+    ...(provider.backupConsentProfile ? [provider.backupConsentProfile] : [])]);
 }
 
 export function careerProviderConsent(
@@ -42,7 +44,18 @@ export function careerProviderConsent(
   dataRightsConfirmed: true,
 ): CareerProviderConsent {
   return { accepted: true, provider: provider.id, model: provider.model, termsVersion: provider.consentTermsVersion,
-    reviewedRedacted, dataRightsConfirmed };
+    reviewedRedacted, dataRightsConfirmed, ...(provider.profileVersion ? { profileVersion: provider.profileVersion } : {}),
+    ...(provider.backupConsentProfile ? { backupConsent: { accepted: true as const, profileVersion: provider.backupConsentProfile.profileVersion,
+      termsVersion: provider.backupConsentProfile.termsVersion } } : {}) };
+}
+
+export function buildCareerRoadmapGenerationCommand(
+  recipe: Pick<CareerRoadmapGenerationInput, 'title' | 'skills' | 'careerDraft' | 'sourceFingerprint' | 'draftFingerprint'>,
+  requestId: string, provider: CareerCapabilities['provider'], constraints?: CareerRoadmapGenerationInput['constraints'],
+): CareerRoadmapGenerationInput {
+  if (!provider.profileVersion) throw new Error('CAREER_PROFILE_UNAVAILABLE');
+  return { ...recipe, requestId, ...(constraints ? { constraints } : {}),
+    consent: { ...careerProviderConsent(provider, true, true), profileVersion: provider.profileVersion } };
 }
 
 export function buildCareerAnalysisCommand(

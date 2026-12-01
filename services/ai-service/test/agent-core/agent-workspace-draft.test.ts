@@ -24,6 +24,15 @@ const initial = { expectedDraftId: null, expectedRevision: 0, requestId: '222222
   content: { mode: 'OPERATOR' as const, text: 'Learn SQL', selectedSkillRoadmapIds: ['skill.sql'] } };
 
 describe('AgentWorkspaceDraftService', () => {
+  it('persists a roadmap-action locator independently of Companion turn recovery', async () => {
+    const { service } = fixture();
+    const pendingSubmit = { kind: 'ROADMAP_ACTION' as const, requestId: '33333333-3333-4333-8333-333333333333' };
+    const saved = await service.save(actor, 'COMPANION', { ...initial,
+      content: { mode: 'COMPANION', text: 'Create a roadmap', pendingSubmit } });
+    expect(saved.content).toMatchObject({ pendingSubmit });
+    await expect(service.get(actor, 'COMPANION')).resolves.toMatchObject({ content: { pendingSubmit } });
+  });
+
   it('saves idempotently, advances by CAS, and retains a deletion tombstone', async () => {
     const { service, draft } = fixture();
     const created = await service.save(actor, 'OPERATOR', initial);

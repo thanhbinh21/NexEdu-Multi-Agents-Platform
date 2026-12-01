@@ -2,6 +2,7 @@ import { z } from 'zod';
 const uuid = z.string().uuid();
 const catalogId = z.string().regex(/^[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
 const taskLocator = z.object({ requestId: uuid, turnId: uuid.optional(), taskId: uuid.optional() }).strict();
+const companionLocator = taskLocator.extend({ kind: z.enum(['TURN', 'ROADMAP_ACTION']).optional() });
 const proposalEdit = z.object({ taskId: uuid, taskRevision: z.number().int().positive(), operationId: uuid,
   proposalRevision: z.number().int().positive(), title: z.string().max(200),
   skillRoadmapIds: z.array(catalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length) }).strict();
@@ -11,9 +12,9 @@ const publicContextRef = z.discriminatedUnion('kind', [
 ]);
 
 const workspaceDraftContentSchema = z.discriminatedUnion('mode', [
-  z.object({ mode: z.literal('COMPANION'), text: z.string().max(4_000), contextRefs: z.array(publicContextRef).min(1).max(3)
+  z.object({ mode: z.literal('COMPANION'), text: z.string().max(4_000), contextRefs: z.array(publicContextRef).min(1).max(5)
     .refine(refs => new Set(refs.map(ref => JSON.stringify(ref))).size === refs.length).optional(),
-    conversationId: uuid.optional(), pendingSubmit: taskLocator.optional() }).strict(),
+    conversationId: uuid.optional(), pendingSubmit: companionLocator.optional() }).strict(),
   z.object({ mode: z.literal('OPERATOR'), text: z.string().max(4_000),
     selectedSkillRoadmapIds: z.array(catalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length).optional(),
     taskId: uuid.optional(), proposalEdit: proposalEdit.optional(), pendingSubmit: taskLocator.optional() }).strict(),

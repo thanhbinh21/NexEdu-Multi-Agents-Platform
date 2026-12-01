@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { refreshSessionIfNeededAction } from '@/app/actions/auth';
+import { forceRefreshSessionAction, refreshSessionIfNeededAction } from '@/app/actions/auth';
 import { useAppDispatch, useAppSelector, useAppStore } from '@/lib/redux/hooks';
 import { setLoading } from '@/lib/redux/authSlice';
 import { refreshAuthSessionIfCurrent, restoreSessionIfCurrent } from './auth-session-restore';
@@ -33,7 +33,7 @@ export default function AuthSessionBootstrap() {
       ? Math.max(0, accessTokenExpiresAt - Date.now() - 60_000)
       : 0;
     const timer = setTimeout(() => {
-      void refreshAuthSessionIfCurrent(store, refreshSessionIfNeededAction);
+      void refreshAuthSessionIfCurrent(store, forceRefreshSessionAction);
     }, delay);
     return () => clearTimeout(timer);
   }, [accessTokenExpiresAt, isAuthenticated, store]);
@@ -42,7 +42,7 @@ export default function AuthSessionBootstrap() {
     if (!isAuthenticated) return;
     const refreshIfNearExpiry = () => {
       if (!accessTokenExpiresAt || accessTokenExpiresAt <= Date.now() + 60_000) {
-        void refreshAuthSessionIfCurrent(store, refreshSessionIfNeededAction);
+        void refreshAuthSessionIfCurrent(store, forceRefreshSessionAction);
       }
     };
     const handleVisibilityChange = () => {

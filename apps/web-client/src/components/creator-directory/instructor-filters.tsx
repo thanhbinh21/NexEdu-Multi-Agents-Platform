@@ -47,36 +47,42 @@ export function InstructorFilters({ initialQ, initialSortBy }: InstructorFilters
   return (
     <form
       onSubmit={handleSubmit}
-      className="glass-panel flex flex-col gap-3 rounded-2xl border-white/70 p-4 lg:flex-row lg:items-center lg:justify-between"
+      className="glass-panel rounded-2xl border-white/70 p-4 shadow-xs"
     >
-      <div className="relative flex-1 lg:max-w-lg">
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <input
-          type="search"
-          name="q"
-          defaultValue={initialQ}
-          placeholder="Tìm theo tên hoặc chuyên môn..."
-          className="h-11 w-full rounded-xl border border-white/80 bg-white/70 pl-9 pr-4 text-sm font-medium outline-none focus:border-primary focus:ring-2 focus:ring-primary/30"
-          aria-label="Tìm Creator"
-        />
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="sortBy" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground">
-          <SlidersHorizontal className="size-4" />
-          Sắp xếp
-        </label>
-        <Select
-          id="sortBy"
-          name="sortBy"
-          defaultValue={initialSortBy}
-          onChange={handleSortChange}
-          className="h-10 rounded-xl border border-white/80 bg-white/70 px-3 text-sm font-semibold outline-none focus:border-primary focus:ring-2 focus:ring-primary/30"
-        >
-          <option value="newest">Mới nhất</option>
-          <option value="courses">Nhiều khóa học nhất</option>
-          <option value="rating">Đánh giá cao nhất</option>
-        </Select>
-        <Button type="submit" className="h-10 rounded-xl font-semibold">Áp dụng</Button>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative flex-1 lg:max-w-lg">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <input
+            type="search"
+            name="q"
+            defaultValue={initialQ}
+            placeholder="Tìm theo tên hoặc chuyên môn..."
+            className="h-11 w-full rounded-xl border border-white/80 bg-white/75 pl-9 pr-4 text-sm font-medium outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/30"
+            aria-label="Tìm Creator"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="sortBy" className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+            <SlidersHorizontal className="size-4" aria-hidden="true" />
+            Sắp xếp
+          </label>
+          <Select
+            id="sortBy"
+            name="sortBy"
+            defaultValue={initialSortBy}
+            onChange={handleSortChange}
+            className="h-11 rounded-xl border border-white/80 bg-white/75 px-3 text-sm font-semibold outline-none focus:border-primary focus:ring-2 focus:ring-primary/30"
+          >
+            <option value="newest">Mới nhất</option>
+            <option value="courses">Nhiều khóa học nhất</option>
+          </Select>
+          <Button type="submit" className="h-11 rounded-xl px-5 font-semibold">Áp dụng</Button>
+          {(initialQ || initialSortBy !== 'newest') ? (
+            <Button type="button" variant="ghost" className="h-11 rounded-xl px-3 text-sm font-semibold" onClick={() => updateUrl('', 'newest')}>
+              Xóa lọc
+            </Button>
+          ) : null}
+        </div>
       </div>
     </form>
   );

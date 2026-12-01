@@ -21,7 +21,6 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       { source: '/admin/creator-learning-paths', destination: '/admin/courses?tab=creatorPaths', permanent: false },
-      { source: '/dashboard/courses', destination: '/dashboard/creator-paths', permanent: true },
       { source: '/dashboard/roadmaps', destination: '/roadmaps', permanent: false },
       { source: '/dashboard/my-roadmaps', destination: '/my-roadmaps', permanent: false },
       { source: '/help', destination: '/support', permanent: false },
@@ -38,6 +37,7 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     serverActions: { bodySizeLimit: '8mb' },
+    optimizePackageImports: ['lucide-react', 'date-fns'],
   },
   turbopack: {
     root: path.join(__dirname, "../.."),

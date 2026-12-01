@@ -8,10 +8,11 @@ import {
 import { RESEARCH_BOUNDS, type ResearchEvidenceV1, type ResearchPlanV1 } from '@lms/types';
 import { load } from 'cheerio';
 import {
-  getApprovedPublishersForFamilies,
+  APPROVED_PUBLISHERS, getApprovedPublishersForFamilies,
   matchApprovedPublisherUrl,
   type MatchedPublisherUrl,
 } from './publisher-manifest.js';
+import { githubRepositoryQueryHint } from './research-github.js';
 
 export type ResearchCandidateRef = {
   evidenceId: string;
@@ -26,6 +27,7 @@ export type ResearchCandidateRef = {
 export type ResearchSearchPolicy = {
   policyVersion: string;
   maxIndexGets: number;
+  onIndexGet?: () => void;
   versionConstraint?: string;
   seeds?: readonly string[];
   excludeUrls?: ReadonlySet<string>;
@@ -53,6 +55,7 @@ const DEFAULT_WIRE_BYTES = 512 * 1024;
 const DEFAULT_DECODED_BYTES = 2 * 1024 * 1024;
 const DEFAULT_GET_TIMEOUT_MS = 6_000;
 const DEFAULT_EXCERPT_CHARS = 2_400;
+const discoveryCache = new Map<string, { body: string; mime: string; expiresAt: number }>();
 
 async function defaultFetchUrl(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
   return fetchPinnedHttps(url, {
@@ -426,6 +429,20 @@ function selectRelevantSections(
   };
 }
 
+export function selectResearchTextExcerpt(text: string, queryTokens: readonly string[], maxExcerptChars: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxExcerptChars || queryTokens.length === 0) return trimmed.slice(0, maxExcerptChars);
+  const blocks = trimmed.split(/\n(?=#{1,6}\s)/u);
+  if (blocks.length < 2) return trimmed.slice(0, maxExcerptChars);
+  const sections = blocks.map(section => {
+    const heading = /^#{1,6}\s+([^\n]+)/u.exec(section)?.[1] ?? '';
+    const body = heading ? section.slice(section.indexOf('\n') + 1) : section;
+    return { heading, body: body.slice(0, Math.floor(maxExcerptChars / 3)),
+      score: scoreTextOverlap(heading, queryTokens) * 3 + scoreTextOverlap(body, queryTokens) };
+  });
+  return selectRelevantSections(sections, maxExcerptChars, trimmed).excerpt;
+}
+
 function extractInertTextAndTitle(
   html: string,
   maxChars: number,
@@ -536,15 +553,19 @@ function extractInertTextAndTitle(
 export function partitionResearchSeeds(seeds: readonly string[]): {
   approvedSeeds: MatchedPublisherUrl[];
   rejectedSeedCount: number;
+  rejectedSeedIndexes: number[];
 } {
   const seen = new Set<string>();
   const approvedSeeds: MatchedPublisherUrl[] = [];
   let rejectedSeedCount = 0;
+  const rejectedSeedIndexes: number[] = [];
 
-  for (const seed of seeds) {
+  for (const [index, seed] of seeds.entries()) {
     const matched = matchApprovedPublisherUrl(seed);
     if (!matched) {
+      if (githubRepositoryQueryHint(seed)) continue;
       rejectedSeedCount++;
+      rejectedSeedIndexes.push(index);
       continue;
     }
     if (!seen.has(matched.normalizedUrl)) {
@@ -553,7 +574,7 @@ export function partitionResearchSeeds(seeds: readonly string[]): {
     }
   }
 
-  return { approvedSeeds, rejectedSeedCount };
+  return { approvedSeeds, rejectedSeedCount, rejectedSeedIndexes };
 }
 
 /**
@@ -591,6 +612,18 @@ export async function searchPublisherIndex(
     }
   }
 
+  const proposed = plan.queries.join(' ');
+  const directUrls = [...proposed.matchAll(/https:\/\/[^\s<>"']+/gu)].map((match) => match[0]);
+  for (const match of proposed.matchAll(/\brfc\s*(\d{1,5})\b/giu)) directUrls.push(`https://www.rfc-editor.org/rfc/rfc${match[1]}.html`);
+  for (const raw of directUrls.slice(0, 12)) {
+    const matched = matchApprovedPublisherUrl(raw);
+    if (!matched || !publishers.some((publisher) => publisher.publisherKey === matched.publisherKey)) continue;
+    if (seenUrls.has(matched.normalizedUrl)) continue;
+    seenUrls.set(matched.normalizedUrl, { evidenceId: `ev-${createHash('sha256').update(matched.normalizedUrl).digest('hex').slice(0, 12)}`,
+      sourceKind: 'EXTERNAL', publisherKey: matched.publisherKey, normalizedUrl: matched.normalizedUrl, title: matched.normalizedUrl,
+      rightsRef: matched.rightsRef, score: 90 });
+  }
+
   // Round-robin 1 index URL per publisher first so multi-publisher blueprints discover every family before budget runs out.
   const perPublisherIndexes = publishers.map((publisher) => ({
     publisher,
@@ -616,21 +649,55 @@ export async function searchPublisherIndex(
     const matchedIndex = matchApprovedPublisherUrl(indexUrl);
     if (!matchedIndex) continue;
 
-    indexGets++;
     try {
       const reqSignal = AbortSignal.any([signal, AbortSignal.timeout(DEFAULT_GET_TIMEOUT_MS)]);
-      const response = await fetchFn(new URL(matchedIndex.normalizedUrl), reqSignal);
-      const status = response.statusCode ?? 0;
-      const mime = response.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? '';
-      if (status !== 200 || !['text/html', 'application/xhtml+xml', 'text/plain'].includes(mime)) {
-        response.destroy();
+      const structured = publisher.discoveryKind;
+      const cached = !deps.fetchUrl ? discoveryCache.get(matchedIndex.normalizedUrl) : undefined;
+      let body: string;
+      let mime = cached?.mime ?? '';
+      if (cached && cached.expiresAt > Date.now()) body = cached.body;
+      else {
+        indexGets++;
+        policy.onIndexGet?.();
+        const response = await fetchFn(new URL(matchedIndex.normalizedUrl), reqSignal);
+        const status = response.statusCode ?? 0;
+        mime = response.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? '';
+        if (status !== 200 || !['text/html', 'application/xhtml+xml', 'text/plain', ...(structured ? ['text/markdown', 'application/xml', 'text/xml', 'application/json'] : [])].includes(mime)) {
+          response.destroy();
+          continue;
+        }
+        body = await readBoundedResponseBody(response, { signal: reqSignal, maxWireBytes: DEFAULT_WIRE_BYTES, maxDecodedBytes: DEFAULT_DECODED_BYTES });
+        if (!deps.fetchUrl) {
+          if (discoveryCache.size >= 32) discoveryCache.delete(discoveryCache.keys().next().value!);
+          discoveryCache.set(matchedIndex.normalizedUrl, { body, mime, expiresAt: Date.now() + 900_000 });
+        }
+      }
+      if (structured && !(structured === 'LLMS_TXT' && ['text/html', 'application/xhtml+xml'].includes(mime))) {
+        if (/<!DOCTYPE|<!ENTITY/iu.test(body)) continue;
+        const refs: Array<{ url: string; title: string }> = [];
+        if (structured === 'SITEMAP_XML') {
+          const xml = load(body, { xmlMode: true });
+          xml('url > loc').each((_index, element) => { const url = xml(element).text().trim(); refs.push({ url, title: url }); });
+        } else if (structured === 'SEARCH_INDEX_JSON') {
+          const parsed: unknown = JSON.parse(body);
+          if (Array.isArray(parsed)) for (const item of parsed.slice(0, 2000)) {
+            if (item && typeof item === 'object' && typeof item.url === 'string') refs.push({ url: item.url, title: typeof item.title === 'string' ? item.title : item.url });
+          }
+        } else {
+          for (const match of body.matchAll(/\[([^\]\n]{1,300})\]\(([^\s)]+)\)/gu)) refs.push({ title: match[1]!, url: match[2]! });
+        }
+        for (const ref of refs.slice(0, 2000)) {
+          let url: string;
+          try { url = new URL(ref.url, matchedIndex.normalizedUrl).href; } catch { continue; }
+          const matched = matchApprovedPublisherUrl(url);
+          if (!matched || matched.publisherKey !== publisher.publisherKey) continue;
+          seenUrls.set(matched.normalizedUrl, { evidenceId: `ev-${createHash('sha256').update(matched.normalizedUrl).digest('hex').slice(0, 12)}`,
+            sourceKind: 'EXTERNAL', publisherKey: matched.publisherKey, normalizedUrl: matched.normalizedUrl,
+            title: ref.title.slice(0, 280), rightsRef: matched.rightsRef,
+            score: scoreCandidate(matched.normalizedUrl, ref.title, queryTokens, policy.versionConstraint) });
+        }
         continue;
       }
-      const body = await readBoundedResponseBody(response, {
-        signal: reqSignal,
-        maxWireBytes: DEFAULT_WIRE_BYTES,
-        maxDecodedBytes: DEFAULT_DECODED_BYTES,
-      });
       const $ = load(body);
       if (/\/rfc\/rfc\d+\.html$/u.test(matchedIndex.normalizedUrl)) {
         const docTitle = $('head > title').first().text().trim() || matchedIndex.normalizedUrl;
@@ -710,7 +777,7 @@ async function readResearchSourceInternal(
     throw new PinnedHttpError('INVALID_URL', 'Không cho phép chuyển hướng tự động khi đọc nguồn.');
   }
   const mime = response.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? '';
-  if (status !== 200 || !['text/html', 'application/xhtml+xml', 'text/plain'].includes(mime)) {
+  if (status !== 200 || !['text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown'].includes(mime)) {
     response.destroy();
     throw new PinnedHttpError('UNSUPPORTED_MIME', 'Nguồn không trả về nội dung văn bản hợp lệ.');
   }
@@ -725,11 +792,11 @@ async function readResearchSourceInternal(
   const queryTokens = policy.queryTokens ?? [];
 
   const extracted =
-    mime === 'text/plain'
+    mime === 'text/plain' || mime === 'text/markdown'
       ? {
           title: observedRef.title,
           text: body.trim().slice(0, policy.maxChars),
-          excerpt: body.trim().slice(0, maxExcerptChars),
+          excerpt: selectResearchTextExcerpt(body, queryTokens, maxExcerptChars),
           locator: 'document:text',
           childCandidates: [] as ResearchCandidateRef[],
         }
@@ -746,6 +813,7 @@ async function readResearchSourceInternal(
     throw new PinnedHttpError('UNSUPPORTED_MIME', 'Nguồn không có nội dung văn bản đủ để trích xuất.');
   }
 
+  const publisher = APPROVED_PUBLISHERS.find((entry) => entry.publisherKey === matched.publisherKey);
   const contentHash = createHash('sha256').update(policy.hashCompleteSnapshot ? body : extracted.text, 'utf8').digest('hex');
   const publishedAtOrVersion = extractVersionFromUrlOrHtml(matched.normalizedUrl, extracted.title);
 
@@ -761,6 +829,7 @@ async function readResearchSourceInternal(
       ...(publishedAtOrVersion ? { publishedAtOrVersion } : {}),
       contentHash,
       rightsRef: matched.rightsRef,
+      ...(publisher?.attribution ? { attribution: publisher.attribution, licenseUrl: publisher.licenseUrl } : {}),
       ...(matched.allowProviderExport ? { excerpt: extracted.excerpt } : {}),
       stale: false,
     },

@@ -18,7 +18,11 @@ import { isResearchBackupEnabled, type ProviderProfile } from '../../src/agent-c
 import * as developmentSessionMod from '../../src/agent-core/policies/development-session.js';
 import * as browserLiveSessionMod from '../../src/qualification/browser-live-session.js';
 
-beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
+beforeEach(() => {
+  vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true');
+  vi.stubEnv('NEXEDU_RESEARCH_V2_ENABLED', 'false');
+  vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ENABLED', 'false');
+});
 afterEach(() => vi.unstubAllEnvs());
 
 describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
@@ -244,7 +248,7 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
     expect(taskUpdates.some((update) => update.handoffStatus === 'REJECTED')).toBe(true);
   });
 
-  it('commits a valid CompanionDraftAnswer envelope on JOIN_RESEARCH so Agent 1 history consumes findings', async () => {
+  it.each([false, true, 'missing24'])('commits a valid CompanionDraftAnswer on JOIN_RESEARCH with canonical24=%s', async canonical => {
     const taskId = randomUUID();
     const convId = randomUUID();
     const parentRequestId = randomUUID();
@@ -308,6 +312,17 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
                 asOf: '2026-11-22T00:00:00Z',
               },
               };
+              if (canonical) {
+                row.result.sources = Array.from({ length: 24 }, (_, index) => ({ ...row.result.sources[0], evidenceId: `ev-${index + 1}`, title: `Reference ${index + 1}` }));
+                row.result.reportDocument = { version: 1, language: 'vi', title: 'Triển khai PostgreSQL', summary: row.result.summary, summaryAssertionIds: ['fact-24'], disposition: 'REPORT',
+                  assertions: [{ assertionId: 'fact-24', kind: 'VERIFIED_FACT', text: row.result.summary, goalIds: ['q1'],
+                    evidenceAnchors: [{ evidenceId: 'ev-24', locator: 'Release notes', quote: row.result.summary }], scopeOrVersion: '16' },
+                    { assertionId: 'recommendation', kind: 'INFORMED_RECOMMENDATION', text: 'Thử nghiệm replication trước khi triển khai.', goalIds: ['q1'],
+                      rationale: 'Đo độ trễ trên tải thật.', basisType: 'EVIDENCE', basisAssertionIds: ['fact-24'], assumptionIds: [], tradeoffs: ['Cần môi trường thử nghiệm.'] }],
+                  sections: [{ sectionId: 'implementation', title: 'Hướng triển khai', goalIds: ['q1'], blocks: [{ kind: 'PARAGRAPH', text: 'Thử nghiệm replication trước khi triển khai.', assertionIds: ['recommendation'] }] }],
+                  assumptions: [], materialLimitations: [] };
+              }
+              if (canonical === 'missing24') row.result.sources.pop();
               row.resultHash = serviceBodyHash(row.result);
               return row;
             }),
@@ -320,8 +335,8 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
               revision: 1,
               nextSequence: 1,
               status: 'ACTIVE',
-              payloadExpiresAt: new Date('2026-11-29T00:00:00Z'),
-              metadataExpiresAt: new Date('2026-12-22T00:00:00Z'),
+              payloadExpiresAt: new Date(Date.now() + 86_400_000),
+              metadataExpiresAt: new Date(Date.now() + 30 * 86_400_000),
             })),
             update: vi.fn(async () => ({})),
           },
@@ -350,6 +365,11 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
 
+    if (canonical === 'missing24') {
+      expect(outcome).toBe('REJECTED');
+      expect(createdTurns).toHaveLength(0);
+      return;
+    }
     expect(outcome).toBe('JOINED');
     expect(createdTurns).toHaveLength(1);
     const savedResult = createdTurns[0]!.result as {
@@ -359,7 +379,8 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
     };
     expect(savedResult.answer?.groundingStatus).toBe('GENERAL');
     expect(savedResult.answer?.blocks?.[0]?.text).toContain('PostgreSQL 16 hỗ trợ logical replication');
-    expect(savedResult.answer?.blocks?.[0]?.text).toContain('Kiểm tra cấu hình hot_standby_feedback');
+    if (canonical) expect(savedResult.answer?.blocks?.[0]?.text).toContain('Đo độ trễ trên tải thật.');
+    else expect(savedResult.answer?.blocks?.[0]?.text).toContain('Kiểm tra cấu hình hot_standby_feedback');
     expect(savedResult.knowledgeBundle?.retrievalReason).toBe('NO_MATCH');
     expect(savedResult.researchHandoff?.disposition).toBe('ANSWER');
   });
@@ -483,8 +504,8 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
               revision: 1,
               nextSequence: 1,
               status: 'ACTIVE',
-              payloadExpiresAt: new Date('2026-11-29T00:00:00Z'),
-              metadataExpiresAt: new Date('2026-12-22T00:00:00Z'),
+              payloadExpiresAt: new Date(Date.now() + 86_400_000),
+              metadataExpiresAt: new Date(Date.now() + 30 * 86_400_000),
             })),
             update: vi.fn(async () => ({})),
           },
@@ -924,8 +945,8 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
     const offView = await (svc as any).getCapabilities('user-1', { NODE_ENV: 'development' });
     const parsedOff = researchCapabilityViewV1Schema.parse(offView);
     expect(parsedOff.backup).toEqual({ available: false, profileVersion: null, termsVersion: null, disclosure: null });
-    expect(parsedOff.primary.profileVersion).toBe('research-gemini-free-v1');
-    expect(parsedOff.primary.termsVersion).toBe('research-free-20261122-v1');
+    expect(parsedOff.primary.profileVersion).toBe('research-general-v2');
+    expect(parsedOff.primary.termsVersion).toBe('research-general-consent-v2');
     expect(parsedOff.approvedPublishers.length).toBeGreaterThanOrEqual(6);
 
     const onEnv: NodeJS.ProcessEnv = {
@@ -979,7 +1000,7 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
       const parsedOn = researchCapabilityViewV1Schema.parse(onView);
       expect(parsedOn.primary.available).toBe(true); // Multi-project [0] disabled, [1] enabled
       expect(parsedOn.backup.available).toBe(true);
-      expect(parsedOn.backup.profileVersion).toMatch(/^groq-free-v1@[a-f0-9]{32}$/u);
+      expect(parsedOn.backup.profileVersion).toMatch(/^groq-v1@[a-f0-9]{32}$/u);
       expect(parsedOn.backup.termsVersion).toBe('groq-zdr-general-v1');
       expect(parsedOn.backup.disclosure).toBeTruthy();
       const serialized = JSON.stringify(parsedOn);
@@ -1725,12 +1746,13 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
     };
     const prevV2 = process.env.NEXEDU_RESEARCH_V2_ENABLED;
     const prevGraph = process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
-    const prevActors = process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
     process.env.NEXEDU_RESEARCH_V2_ENABLED = 'true';
     process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
-    process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = 'user-v2-epoch';
     try {
-      const svc = new ResearchTaskService(prismaMock as never);
+      const svc = new ResearchTaskService(prismaMock as never, undefined, {
+        evaluateCapabilityRoutes: vi.fn(async () => ({ routes: [{ profile: { enabled: true, provider: 'deepseek',
+          logicalModelId: 'deepseek-v4-flash', profileVersion: 'research-deepseek-v1', termsVersion: 'research-deepseek-terms-v1' } }] })),
+      } as never);
       await svc.startResearch(
         'user-v2-epoch',
         {
@@ -1740,8 +1762,8 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
           language: 'en',
           consent: {
             accepted: true,
-            termsVersion: 'research-free-20261122-v1',
-            profileVersion: 'research-gemini-free-v1',
+            termsVersion: 'research-deepseek-terms-v1',
+            profileVersion: 'research-deepseek-v1',
           },
         },
         { traceId: 'trace-v2-epoch' },
@@ -1749,14 +1771,13 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
       expect(capturedCreateData.writerGeneration).toBe(7);
       expect(capturedCreateData.workflowEpoch).toBe(1);
       expect(capturedCreateData.usageJournal.engine).toBe('LANGGRAPH_V2');
+      expect(capturedCreateData.usageJournal.providerPin).toBe('deepseek');
       expect(capturedCreateData.usageJournal.taskWorkflowEpoch).toBe(1);
     } finally {
       if (prevV2 === undefined) delete process.env.NEXEDU_RESEARCH_V2_ENABLED;
       else process.env.NEXEDU_RESEARCH_V2_ENABLED = prevV2;
       if (prevGraph === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
       else process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = prevGraph;
-      if (prevActors === undefined) delete process.env.NEXEDU_RESEARCH_GRAPH_ACTORS;
-      else process.env.NEXEDU_RESEARCH_GRAPH_ACTORS = prevActors;
     }
   });
 });

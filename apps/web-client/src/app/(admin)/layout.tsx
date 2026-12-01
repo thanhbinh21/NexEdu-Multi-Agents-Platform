@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { AdminShell } from '@/components/admin/AdminShell';
+import { AdminSessionRefreshGate } from '@/components/admin/AdminSessionRefreshGate';
 import { getAdminLoginRedirect, getServerAdminSession } from '@/lib/auth/admin-server-session';
 
 export const dynamic = 'force-dynamic';
@@ -18,6 +19,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     headers(),
   ]);
   const returnTo = sanitizeAdminReturnTo(headerList.get('x-admin-return-to'));
+
+  if (session.status === 'needs_refresh') {
+    return <AdminSessionRefreshGate loginRedirect={getAdminLoginRedirect(returnTo)} />;
+  }
 
   if (session.status === 'unauthenticated') {
     redirect(getAdminLoginRedirect(returnTo));

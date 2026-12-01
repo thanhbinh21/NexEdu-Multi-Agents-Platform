@@ -38,6 +38,11 @@ type RecoveryInspection = {
   notSentAttemptIds: string[];
 };
 
+type RecoverySession = {
+  startsAt: number;
+  allows: (actorId: string, now: number, lane: 'COMPANION' | 'OPERATOR') => boolean;
+};
+
 /** Recovery control stays inactive until the dispatcher role explicitly schedules it. */
 export class BackgroundJobRecoveryService {
   private recoveryCursor?: string;
@@ -188,12 +193,13 @@ export class BackgroundJobRecoveryService {
     }, { timeout: 15_000 });
   }
 
-  async sweepStaleBindings(now = new Date(), limit = 100, terminalCompanionJobIds?: readonly string[]):
+  async sweepStaleBindings(now = new Date(), limit = 100, terminalCompanionJobIds?: readonly string[], session?: RecoverySession):
     Promise<{ requeued: number; deadLettered: number; held: number; completed: number }> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('INVALID_BACKGROUND_BATCH_LIMIT');
     if (terminalCompanionJobIds && (terminalCompanionJobIds.length < 1 || terminalCompanionJobIds.length > limit
       || !terminalCompanionJobIds.every(isUuid))) throw new Error('INVALID_BACKGROUND_CLOSURE_SCOPE');
-    const eligible: Prisma.AiAgentJobOutboxWhereInput = { schemaVersion: 2, status: 'V2', OR: [
+    const eligible: Prisma.AiAgentJobOutboxWhereInput = { schemaVersion: 2, status: 'V2',
+      ...(session ? { createdAt: { gte: new Date(session.startsAt) } } : {}), OR: [
       { deliveryState: 'CLAIMED', boundLeaseToken: { not: null } },
       { deliveryState: 'RETRY_WAIT', lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', nextAttemptAt: { lte: now } },
     ] };
@@ -214,10 +220,15 @@ export class BackgroundJobRecoveryService {
       if (!parsed.success || parsed.data.jobId !== row.id || row.deliveryRevision < 1) continue;
       const job = { ...parsed.data, deliveryRevision: row.deliveryRevision };
       if (terminalCompanionJobIds && job.kind !== 'RUN_COMPANION') continue;
+      const lane = job.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION';
+      const inScope = (target: { ownerId: string; acceptedAt: Date } | null) => !session
+        || Boolean(target?.acceptedAt && target.acceptedAt.getTime() >= session.startsAt
+          && session.allows(target.ownerId, Date.now(), lane));
       let inspection: RecoveryInspection;
       try { inspection = await this.inspect(job, this.prisma as any, row, now); }
       catch { continue; }
       const inspectedTarget = inspection.target;
+      if (!inScope(inspectedTarget)) continue;
       const alreadyUnknown = inspectedTarget?.status === 'UNKNOWN' || (job.kind === 'RUN_OPERATOR'
         ? inspectedTarget?.outcome?.reason === 'UNKNOWN_OUTCOME' : inspectedTarget?.reason === 'UNKNOWN_OUTCOME');
       const committedReadback = job.kind === 'RUN_OPERATOR' && inspectedTarget?.status === 'VERIFYING'
@@ -240,7 +251,8 @@ export class BackgroundJobRecoveryService {
         const target = job.kind === 'RUN_OPERATOR'
           ? await tx.learningOperatorTask.findUnique({ where: { id: job.targetId } })
           : await tx.learningCompanionTurn.findUnique({ where: { id: job.targetId }, include: { conversation: true } });
-        if (!target || target.backgroundRevision !== job.targetRevision || target.writerGeneration !== job.writerGeneration) return 'NONE' as const;
+        if (!target || !inScope(target) || target.backgroundRevision !== job.targetRevision
+          || target.writerGeneration !== job.writerGeneration) return 'NONE' as const;
         const companionTarget = target as any;
         const releasedLease = current.deliveryState === 'CLAIMED'
           && current.boundLeaseToken !== null && current.boundWriterGeneration === companionTarget.writerGeneration

@@ -38,14 +38,14 @@ function formatFeeRate(value: number) {
 
 function earningStatusLabel(earning: InstructorEarningDto): string {
   if (earning.orderStatus === 'REFUNDED' || earning.status === 'REFUNDED') {
-    return earning.status === 'WITHDRAWN' ? 'Đơn đã hoàn sau payout' : 'Đơn đã hoàn';
+    return earning.status === 'WITHDRAWN' ? 'Đơn đã hoàn sau khoản rút' : 'Đơn đã hoàn';
   }
-  if (earning.payoutStatus === 'PAID' || earning.status === 'WITHDRAWN') return 'Payout đã chi';
-  if (earning.payoutStatus === 'APPROVED') return 'Payout đã duyệt';
-  if (earning.payoutStatus === 'PENDING') return 'Payout đang xử lý';
+  if (earning.payoutStatus === 'PAID' || earning.status === 'WITHDRAWN') return 'Đã chuyển tiền';
+  if (earning.payoutStatus === 'APPROVED') return 'Đã duyệt rút tiền';
+  if (earning.payoutStatus === 'PENDING') return 'Đang xử lý yêu cầu rút';
   if (earning.status === 'AVAILABLE') return 'Thu nhập khả dụng';
   if (earning.status === 'PENDING') return 'Đang chờ ghi nhận';
-  return earning.status;
+  return 'Đang cập nhật';
 }
 
 function payoutAllocationLabel(earning: InstructorEarningDto): string {
@@ -117,16 +117,16 @@ export default function InstructorAnalyticsPage() {
       ]);
       const failures: string[] = [];
       if (summaryRes.success && summaryRes.data) setSummary(summaryRes.data);
-      else failures.push(summaryRes.message || 'Không thể tải tổng thu nhập.');
+      else failures.push('Không thể tải tổng quan thu nhập.');
       if (earningsRes.success && earningsRes.data) setEarnings(earningsRes.data);
-      else failures.push(earningsRes.message || 'Không thể tải danh sách earning.');
+      else failures.push('Không thể tải danh sách khoản thu.');
       if (coursesRes.success && coursesRes.data) setCourses(coursesRes.data);
-      else failures.push(coursesRes.message || 'Không thể tải dữ liệu khóa học.');
+      else failures.push('Không thể tải danh sách khóa học.');
       if (payoutCapabilityRes.success && payoutCapabilityRes.data) {
         setPayoutCapability(payoutCapabilityRes.data.enabled ? 'ENABLED' : 'DISABLED');
       } else {
         setPayoutCapability('UNAVAILABLE');
-        failures.push(payoutCapabilityRes.message || 'Không thể kiểm tra trạng thái rút tiền.');
+        failures.push('Không thể kiểm tra trạng thái rút tiền.');
       }
       setErrorMessage(failures.join(' '));
       } catch {
@@ -191,8 +191,8 @@ export default function InstructorAnalyticsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <PageHeader
           eyebrow="Analytics"
-          title="Phân tích kênh"
-          description="Theo dõi học viên, đơn hàng và doanh thu thực tế từ các API hiện có. Trang này không hiển thị số liệu giả."
+          title="Tổng quan thu nhập"
+          description="Theo dõi doanh số, phí và số tiền bạn có thể rút."
           variant="workspace"
         />
         {!loading && !errorMessage && (
@@ -215,54 +215,30 @@ export default function InstructorAnalyticsPage() {
         <div role="status" className="rounded-xl border border-amber-300/70 bg-amber-50/60 p-4 text-sm text-amber-900">
           <p className="font-bold">Có đơn hàng đã hoàn tiền</p>
           <p className="mt-1 text-xs leading-relaxed">
-            {summary.refundOrderCount} đơn, tổng gross hoàn {formatVND(summary.refundGrossAmount)} và net earning được đảo {formatVND(summary.refundNetAmount)}. Refund sau payout: {summary.refundedAfterPayoutCount} đơn, gross {formatVND(summary.refundedAfterPayoutGrossAmount)}, net {formatVND(summary.refundedAfterPayoutNetAmount)}. Tiền đã chi không tự bị trừ và cần được đối soát riêng.
+            {summary.refundOrderCount} đơn, tổng số tiền đã hoàn {formatVND(summary.refundGrossAmount)} và thu nhập ròng đã giảm {formatVND(summary.refundNetAmount)}. Hoàn tiền sau khi đã chi: {summary.refundedAfterPayoutCount} đơn, doanh số {formatVND(summary.refundedAfterPayoutGrossAmount)}, thu nhập ròng {formatVND(summary.refundedAfterPayoutNetAmount)}. Tiền đã chi không tự bị trừ và cần được đối soát riêng.
           </p>
         </div>
       )}
-
-      <Card className="glass-panel rounded-2xl border-white/70">
-        <CardHeader className="border-b border-white/50 pb-4">
-          <CardTitle className="text-base font-bold text-foreground">Doanh thu 6 tháng gần nhất</CardTitle>
-          <CardDescription className="text-xs text-muted-foreground">
-            {earnings === null
-              ? 'Không tải được earning. Hãy tải lại trang để thử lại.'
-              : netEarnings.length > 0
-                ? `Dựa trên ${netEarnings.length} earning sau phí. Các earning được đánh dấu hoàn tiền không tính vào biểu đồ.`
-                : earnings.length > 0
-                  ? 'Các earning hiện có đã được đánh dấu hoàn tiền nên không tính vào biểu đồ.'
-                  : 'Chưa có earning nào. Khi học viên thanh toán khóa học, dữ liệu sẽ xuất hiện tại đây.'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="pt-5">
-          {loading ? (
-            <LoadingState title="Đang tải biểu đồ doanh thu..." />
-          ) : earnings === null ? (
-            <p role="status" className="flex min-h-44 items-center justify-center text-center text-sm text-muted-foreground">Không tải được biểu đồ doanh thu. Hãy tải lại dữ liệu để thử lại.</p>
-          ) : (
-            <SimpleBarChart data={chartData} maxValue={maxValue} />
-          )}
-        </CardContent>
-      </Card>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <MetricCard
           label="Doanh số"
           value={loading ? '...' : summary ? formatVND(summary.grossSales) : '—'}
-          hint="Gross của đơn chưa hoàn tiền; mỗi order giữ giá tại thời điểm mua."
+          hint="Doanh số từ đơn hàng chưa hoàn tiền, tính theo giá lúc mua."
           icon={<BarChart3 className="size-5" />}
           tone="default"
         />
         <MetricCard
           label="Phí nền tảng"
           value={loading ? '...' : summary ? formatVND(summary.platformFees) : '—'}
-          hint="Tổng phí đã chốt theo từng earning, không áp tỷ lệ hiện tại ngược về đơn cũ."
+          hint="Tính theo mức phí đã ghi nhận của từng đơn."
           icon={<TrendingUp className="size-5" />}
           tone="primary"
         />
         <MetricCard
-          label="Net earning"
+          label="Thu nhập ròng"
           value={loading ? '...' : summary ? formatVND(summary.totalEarned) : '—'}
-          hint="Sau phí, đã loại đơn hoàn tiền; gồm khoản chờ, đã giữ payout và đã chi."
+          hint="Sau phí, đã loại đơn hoàn tiền; gồm khoản chờ, đã giữ khoản rút và đã chi."
           icon={<TrendingUp className="size-5" />}
           tone="success"
         />
@@ -276,26 +252,50 @@ export default function InstructorAnalyticsPage() {
         <MetricCard
           label="Lượt ghi danh"
           value={loading ? '...' : courses ? totalStudents.toLocaleString('vi-VN') : '—'}
-          hint="Tổng lượt ghi danh từ course API"
+          hint="Tổng số lượt ghi danh của khóa học"
           icon={<Users className="size-5" />}
           tone="default"
         />
       </div>
 
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
+          <CardTitle className="text-base font-bold text-foreground">Doanh thu 6 tháng gần nhất</CardTitle>
+          <CardDescription className="text-xs text-muted-foreground">
+            {earnings === null
+              ? 'Không tải được các khoản thu. Hãy tải lại trang để thử lại.'
+              : netEarnings.length > 0
+                ? `Dựa trên ${netEarnings.length} khoản thu sau phí, đã loại các đơn hoàn tiền.`
+                : earnings.length > 0
+                  ? 'Các khoản thu hiện có đều đã hoàn tiền.'
+                  : 'Chưa có khoản thu. Khi học viên thanh toán khóa học, dữ liệu sẽ xuất hiện tại đây.'}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-5">
+          {loading ? (
+            <LoadingState title="Đang tải biểu đồ doanh thu..." />
+          ) : earnings === null ? (
+            <p role="status" className="flex min-h-44 items-center justify-center text-center text-sm text-muted-foreground">Không tải được biểu đồ doanh thu. Hãy tải lại dữ liệu để thử lại.</p>
+          ) : (
+            <SimpleBarChart data={chartData} maxValue={maxValue} />
+          )}
+        </CardContent>
+      </Card>
+
       {summary && (
         <Card className="glass-panel rounded-2xl border-white/70">
           <CardHeader className="border-b border-white/50 pb-4">
             <CardTitle role="heading" aria-level={2} className="text-base font-bold text-foreground">Trạng thái doanh thu</CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">Các khoản giữ riêng trạng thái earning, refund và payout để Creator biết tiền đang ở đâu.</CardDescription>
+            <CardDescription className="text-xs text-muted-foreground">Theo dõi các khoản chờ, đang giữ, đã chuyển và đã hoàn.</CardDescription>
           </CardHeader>
           <CardContent className="grid grid-cols-2 gap-3 pt-5 sm:grid-cols-3 lg:grid-cols-6">
             {[
               { label: 'Đơn chưa hoàn', value: summary.totalOrders.toLocaleString('vi-VN') },
               { label: 'Chờ ghi nhận', value: formatVND(summary.pendingBalance) },
-              { label: 'Đang giữ cho payout', value: formatVND(summary.allocatedBalance) },
+              { label: 'Đang giữ cho khoản rút', value: formatVND(summary.allocatedBalance) },
               { label: 'Lịch sử đã chi', value: formatVND(summary.withdrawnBalance) },
-              { label: 'Gross đã hoàn', value: formatVND(summary.refundGrossAmount) },
-              { label: 'Net earning bị đảo', value: formatVND(summary.refundNetAmount) },
+              { label: 'Doanh số đã hoàn', value: formatVND(summary.refundGrossAmount) },
+              { label: 'Thu nhập ròng bị đảo', value: formatVND(summary.refundNetAmount) },
             ].map((item) => (
               <div key={item.label} className="glass-panel min-w-0 rounded-xl border-white/70 p-3">
                 <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">{item.label}</p>
@@ -309,7 +309,7 @@ export default function InstructorAnalyticsPage() {
       <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="border-b border-white/50 pb-4">
           <CardTitle role="heading" aria-level={2} className="text-base font-bold text-foreground">Bảng kê theo đơn hàng</CardTitle>
-          <CardDescription className="text-xs text-muted-foreground">Mỗi dòng dùng fee snapshot của order và trạng thái mới nhất từ Payment Service.</CardDescription>
+          <CardDescription className="text-xs text-muted-foreground">Mỗi dòng cho biết số tiền thanh toán, phí và thu nhập của một đơn hàng.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 pt-5">
           {loading ? (
@@ -320,8 +320,8 @@ export default function InstructorAnalyticsPage() {
             <EmptyState
               icon={BookOpen}
               compact
-              title="Chưa có earning theo đơn hàng"
-              description="Khi có đơn thanh toán được xác nhận, gross, fee snapshot và net earning sẽ xuất hiện tại đây."
+              title="Chưa có khoản thu từ đơn hàng"
+              description="Khi có đơn thanh toán được xác nhận, doanh số, phí và thu nhập ròng sẽ xuất hiện tại đây."
             />
           ) : (
             earnings.map((earning) => (
@@ -359,18 +359,18 @@ export default function InstructorAnalyticsPage() {
         <Card className="glass-panel rounded-2xl border-white/70">
           <CardHeader className="border-b border-white/50 pb-4">
               <CardTitle className="text-base font-bold text-foreground">Thu nhập theo khóa học</CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">Xếp theo net earning chưa được đánh dấu hoàn tiền.</CardDescription>
+            <CardDescription className="text-xs text-muted-foreground">Xếp theo thu nhập ròng chưa được đánh dấu hoàn tiền.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 pt-5">
             {loading ? (
               <LoadingState title="Đang tải danh sách khóa học..." />
             ) : earnings === null ? (
-              <p role="status" className="text-sm text-muted-foreground">Không tải được earning. Hãy tải lại trang để thử lại.</p>
+              <p role="status" className="text-sm text-muted-foreground">Không tải được các khoản thu. Hãy tải lại trang để thử lại.</p>
             ) : topCourses.length === 0 ? (
               <EmptyState
                 icon={BookOpen}
                 compact
-                title="Chưa có net earning theo khóa học"
+                title="Chưa có thu nhập ròng theo khóa học"
                 description={earnings.length > 0 ? 'Các earning được đánh dấu hoàn tiền không được xếp hạng.' : 'Khi có đơn hàng hoàn tất, earning sẽ xuất hiện tại đây.'}
               />
             ) : (
@@ -396,7 +396,7 @@ export default function InstructorAnalyticsPage() {
             <BookOpen className="size-4 text-primary" />
             <CardTitle className="text-base font-bold text-foreground">Tín hiệu nội dung</CardTitle>
           </div>
-          <CardDescription className="text-xs text-muted-foreground">Dữ liệu khóa học lấy từ Course Service, không suy diễn ngoài API.</CardDescription>
+          <CardDescription className="text-xs text-muted-foreground">Tóm tắt các khóa học của bạn.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 pt-5 md:grid-cols-3">
           {[

@@ -24,6 +24,10 @@ const actorsArg = readFlag('--actors', 'learner@nexedu.test');
 const hours = Number(readFlag('--hours', mode === 'CREATE_AUTHORIZED' ? '2' : '4'));
 const maxCalls = Number(readFlag('--max-calls', '30'));
 const maxCreate = Number(readFlag('--max-create', '2'));
+const nativeOperationsArg = readFlag('--native-operations');
+const nativeTaskIdsArg = readFlag('--native-task-ids');
+const nativeTargetPlanIdsArg = readFlag('--native-target-plan-ids');
+const maxNativeEffectsArg = readFlag('--max-native-effects');
 const approvalRef = readFlag('--approval-ref', 'po-dev-grant');
 const operationalRecord = readFlag('--operational-record');
 const profilePath = path.resolve(root, readFlag('--out', operationalRecord ? '.agent-dev-profile.local.json' : '.agent-dev-evaluation.local.json'));
@@ -101,6 +105,15 @@ const startsAtMs = Date.now();
 const expiresAtMs = startsAtMs + Math.round(hours * 3600_000);
 const maxGenerate = Math.max(1, Math.min(maxCalls, Math.floor(maxCalls / 2) || 1));
 const maxCountTokens = Math.max(1, maxCalls - maxGenerate);
+const nativeGrant = nativeOperationsArg !== undefined || nativeTaskIdsArg !== undefined
+  || nativeTargetPlanIdsArg !== undefined || maxNativeEffectsArg !== undefined
+  ? {
+      ...(nativeOperationsArg !== undefined ? { nativeOperations: nativeOperationsArg.split(',').map(value => value.trim()) } : {}),
+      ...(nativeTaskIdsArg !== undefined ? { nativeTaskIds: nativeTaskIdsArg.split(',').map(value => value.trim()) } : {}),
+      ...(nativeTargetPlanIdsArg !== undefined ? { nativeTargetPlanIds: nativeTargetPlanIdsArg.split(',').map(value => value.trim()) } : {}),
+      ...(maxNativeEffectsArg !== undefined ? { maxNativeEffects: Number(maxNativeEffectsArg) } : {}),
+    }
+  : {};
 
 const unsigned = {
   version: 1,
@@ -119,6 +132,7 @@ const unsigned = {
     maxUsdMicros: 50_000,
   },
   ...(mode === 'CREATE_AUTHORIZED' ? { nativeCreate: { maxEffects: maxCreate } } : {}),
+  ...nativeGrant,
   openRouterFallbackAllowed: false,
 };
 

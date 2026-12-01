@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
+import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
 import {
   readTraceId,
   InternalGuard,
@@ -101,7 +102,7 @@ function mapError(error: unknown, traceId: string): never {
 }
 
 @Controller('internal/learning-operator')
-@UseGuards(ServiceTokenGuard, InternalGuard)
+@UseGuards(ServiceTokenGuard, InternalGuard, AiUseGuard)
 @InternalScopes('ai:operator:use')
 export class OperatorController {
   constructor(
@@ -168,6 +169,7 @@ export class OperatorController {
   @ServicePurpose('ai:operator:use')
   async capabilities(@Req() req: OperatorRequest) {
     const actor = actorFrom(req);
+    await this.tasks.refreshRuntimePolicy(actor);
     const policy = this.tasks.policy as typeof this.tasks.policy & {
       profileVersion: string;
       manifestVersion: string;
@@ -438,9 +440,9 @@ export class OperatorController {
   async recover(@Param('taskId') taskId: string, @Req() req: OperatorRequest, @Body() body: Record<string, unknown>) {
     const actor = actorFrom(req);
     try {
-      const result = await this.tasks.recover(actor, taskId, body, (opId) =>
-        this.boundary.reconcile(actor, taskId, opId),
-      );
+      const result = await this.tasks.recover(actor, taskId, body,
+        opId => this.boundary.reconcile(actor, taskId, opId),
+        commandId => this.boundary.owner.receipt(taskId, commandId, { traceId: actor.traceId }));
       const data = await this.project(actor, result.task);
       return {
         success: true,

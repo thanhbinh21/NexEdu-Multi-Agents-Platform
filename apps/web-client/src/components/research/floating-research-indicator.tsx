@@ -26,8 +26,6 @@ export function isIndicatorRouteHidden(pathname: string | null): boolean {
   return (
     pathname === '/research' ||
     pathname.startsWith('/research/') ||
-    pathname.startsWith('/admin') ||
-    pathname.startsWith('/instructor') ||
     pathname.startsWith('/login') ||
     pathname.startsWith('/register')
   );
@@ -35,7 +33,7 @@ export function isIndicatorRouteHidden(pathname: string | null): boolean {
 
 export function isLearnerRole(role?: string | null): boolean {
   const normalized = (role ?? '').trim().toUpperCase();
-  return normalized === 'STUDENT' || normalized === 'LEARNER';
+  return ['STUDENT', 'LEARNER', 'CREATOR', 'INSTRUCTOR', 'ADMIN'].includes(normalized);
 }
 
 export function selectFloatingResearchTask(
@@ -256,13 +254,21 @@ export function FloatingResearchIndicator() {
   );
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !actorId) {
       clearPoll();
       setTrackedTask(null);
       return;
     }
     const controller = new AbortController();
-    void hydrateLatestTask(controller.signal);
+    const hint = readResearchHint(actorId);
+    const hasRelevantHint = Boolean(
+      hint &&
+      (isActiveResearchStatus(hint.status) ||
+        (hint.dismissedTerminalId !== hint.taskId && Date.now() - hint.updatedAt <= TERMINAL_RECENCY_MS)),
+    );
+    if (hasRelevantHint) {
+      void hydrateLatestTask(controller.signal);
+    }
 
     const onUpdated = () => {
       void hydrateLatestTask(controller.signal);
@@ -273,7 +279,7 @@ export function FloatingResearchIndicator() {
       clearPoll();
       window.removeEventListener(RESEARCH_TASK_UPDATED_EVENT, onUpdated);
     };
-  }, [clearPoll, enabled, hydrateLatestTask]);
+  }, [actorId, clearPoll, enabled, hydrateLatestTask]);
 
   const activeTaskId = enabled && trackedTask && isActiveResearchStatus(trackedTask.status) ? trackedTask.id : null;
 
@@ -290,6 +296,10 @@ export function FloatingResearchIndicator() {
     const scheduleNext = () => {
       pollTimerRef.current = setTimeout(async () => {
         if (cancelled) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          scheduleNext();
+          return;
+        }
         try {
           const res = await fetch(`/api/learning-research/tasks/${encodeURIComponent(activeTaskId)}`, {
             cache: 'no-store',

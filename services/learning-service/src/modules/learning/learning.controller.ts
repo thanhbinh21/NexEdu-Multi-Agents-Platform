@@ -169,6 +169,40 @@ function versionContainsLesson(version: CourseVersionInfo, lessonId: string): bo
   ));
 }
 
+type CreatorPracticeState = { lessonVersionId: string; practiceKey: string; selfChecked: boolean; solutionViewedAt: Date | null };
+
+function creatorContentDocumentForLesson(version: CourseVersionInfo, lesson: { stableLessonKey: string }): CreatorContentDocument | null {
+  const direct = version.creatorContentDocument;
+  if (direct?.lesson.stableLessonKey === lesson.stableLessonKey) return direct;
+  const imported = version.creatorComposition?.imports.find((entry) =>
+    entry.sourceKind === 'CONTENT' && entry.targetLessonKeys.includes(lesson.stableLessonKey) && entry.sourceContentDocument,
+  );
+  if (!imported?.sourceContentDocument) return null;
+  const document = parseCreatorContentDocument(imported.sourceContentDocument);
+  return { ...document, lesson: { ...document.lesson, stableLessonKey: lesson.stableLessonKey } };
+}
+
+function toCreatorContentLearningDocument(
+  document: CreatorContentDocument,
+  stableLessonKey: string,
+  lessonVersionId: string | undefined,
+  practiceStateByKey: Map<string, CreatorPracticeState>,
+): CreatorContentLearningDocument {
+  return {
+    ...document,
+    lesson: { ...document.lesson, stableLessonKey },
+    practice: document.practice.map(({ solution, ...practice }) => {
+      const state = lessonVersionId ? practiceStateByKey.get(`${lessonVersionId}:${practice.key}`) : undefined;
+      return {
+        ...practice,
+        solutionAvailable: Boolean(solution),
+        selfChecked: state?.selfChecked ?? false,
+        solutionViewed: Boolean(state?.solutionViewedAt),
+      };
+    }),
+  };
+}
+
 function maskPublicName(name: string | null): string | null {
   if (!name) return null;
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -867,7 +901,7 @@ export class LearningController {
           .map((state) => [state.lessonVersionId, state]),
       );
       const evidenceMap = new Map(currentEvidence.map((evidence) => [evidence.lessonVersionId, evidence]));
-      const practiceStateByKey = new Map((practiceStates as Array<{ lessonVersionId: string; practiceKey: string; selfChecked: boolean; solutionViewedAt: Date | null }>)
+      const practiceStateByKey = new Map((practiceStates as CreatorPracticeState[])
         .map((state) => [`${state.lessonVersionId}:${state.practiceKey}`, state]));
       const completedCount = new Set(completedRequiredEvidence.map((evidence) => evidence.stableLessonKey)).size;
       const totalLessons = version.completionPolicy.requiredLessonKeys.length;
@@ -887,6 +921,13 @@ export class LearningController {
           const contentType = lesson.type === 'ARTICLE'
             ? 'TEXT' as const
             : lesson.videoSource === 'YOUTUBE' ? 'YOUTUBE' as const : 'VIDEO' as const;
+          let lessonCreatorDocument: CreatorContentLearningDocument | null = null;
+          try {
+            const document = creatorContentDocumentForLesson(version, lesson);
+            if (document) lessonCreatorDocument = toCreatorContentLearningDocument(document, lesson.stableLessonKey, lesson.id, practiceStateByKey);
+          } catch {
+            throw new ServiceUnavailableException('Creator Content snapshot is invalid; retry the learning request');
+          }
           return {
             id: legacyLessonId,
             lessonVersionId: lesson.id,
@@ -902,6 +943,7 @@ export class LearningController {
             isFree: lesson.isFree,
             isRequired: lesson.isRequired,
             completionRule: lesson.completionRule,
+            ...(lessonCreatorDocument ? { creatorContentDocument: lessonCreatorDocument } : {}),
             progress: resume || evidence
               ? {
                   lessonId: legacyLessonId,
@@ -921,18 +963,7 @@ export class LearningController {
         try {
           const document = parseCreatorContentDocument(version.creatorContentDocument as CreatorContentDocument);
           const lessonVersion = versionLessons.find((lesson) => lesson.stableLessonKey === document.lesson.stableLessonKey);
-          creatorContentDocument = {
-            ...document,
-            practice: document.practice.map(({ solution, ...practice }) => {
-              const state = lessonVersion ? practiceStateByKey.get(`${lessonVersion.id}:${practice.key}`) : undefined;
-              return {
-                ...practice,
-                solutionAvailable: Boolean(solution),
-                selfChecked: state?.selfChecked ?? false,
-                solutionViewed: Boolean(state?.solutionViewedAt),
-              };
-            }),
-          };
+          creatorContentDocument = toCreatorContentLearningDocument(document, document.lesson.stableLessonKey, lessonVersion?.id, practiceStateByKey);
         } catch {
           throw new ServiceUnavailableException('Creator Content snapshot is invalid; retry the learning request');
         }
@@ -1008,11 +1039,11 @@ export class LearningController {
     if (!version || version.courseId !== courseId || !version.sections.some((section) => section.lessons.some((lesson) => lesson.id === lessonVersionId))) {
       return res.status(404).json({ success: false, code: 404, message: 'Pinned Content practice was not found', data: null, trace_id: traceId });
     }
-    let document;
-    try { document = parseCreatorContentDocument(version.creatorContentDocument); }
-    catch { return res.status(404).json({ success: false, code: 404, message: 'Creator Content practice was not found', data: null, trace_id: traceId }); }
     const lesson = version.sections.flatMap((section) => section.lessons).find((item) => item.id === lessonVersionId);
-    if (document.lesson.stableLessonKey !== lesson?.stableLessonKey || !document.practice.some((item) => item.key === practiceKey)) {
+    let document: CreatorContentDocument | null;
+    try { document = lesson ? creatorContentDocumentForLesson(version, lesson) : null; }
+    catch { return res.status(404).json({ success: false, code: 404, message: 'Creator Content practice was not found', data: null, trace_id: traceId }); }
+    if (!document || !document.practice.some((item) => item.key === practiceKey)) {
       return res.status(404).json({ success: false, code: 404, message: 'Practice is not part of this pinned Content version', data: null, trace_id: traceId });
     }
     const state = await this.prisma.creatorPracticeSelfCheck.upsert({
@@ -1044,13 +1075,11 @@ export class LearningController {
     if (!version || version.courseId !== courseId || !version.sections.some((section) => section.lessons.some((lesson) => lesson.id === lessonVersionId))) {
       return res.status(404).json({ success: false, code: 404, message: 'Pinned Content practice was not found', data: null, trace_id: traceId });
     }
-    let document;
-    try { document = parseCreatorContentDocument(version.creatorContentDocument); }
-    catch { return res.status(404).json({ success: false, code: 404, message: 'Creator Content practice was not found', data: null, trace_id: traceId }); }
     const lesson = version.sections.flatMap((section) => section.lessons).find((item) => item.id === lessonVersionId);
-    const practice = document.lesson.stableLessonKey === lesson?.stableLessonKey
-      ? document.practice.find((item) => item.key === practiceKey)
-      : undefined;
+    let document: CreatorContentDocument | null;
+    try { document = lesson ? creatorContentDocumentForLesson(version, lesson) : null; }
+    catch { return res.status(404).json({ success: false, code: 404, message: 'Creator Content practice was not found', data: null, trace_id: traceId }); }
+    const practice = document?.practice.find((item) => item.key === practiceKey);
     if (!practice?.solution) {
       return res.status(404).json({ success: false, code: 404, message: 'This practice has no saved solution', data: null, trace_id: traceId });
     }
@@ -1897,7 +1926,7 @@ export class LearningController {
       if (!eligibility.allowed) {
         return res.status(eligibility.statusCode).json({ success: false, code: eligibility.statusCode, message: eligibility.message, data: null, trace_id: traceId });
       }
-      const catalog = await getCreatorContentCatalog(userId, traceId);
+      const catalog = await getCreatorContentCatalog(userId, traceId, true);
       const contentIds = catalog.map((content) => content.id);
       const now = new Date();
       const from = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
@@ -2137,11 +2166,11 @@ export class LearningController {
         select: { id: true, courseId: true, courseVersionId: true, visibility: true, isHidden: true, deletedAt: true },
       });
       if (!question || !question.courseId || !question.courseVersionId || question.visibility !== 'COURSE' || question.isHidden || question.deletedAt) {
-        return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy câu hỏi Content', data: null, trace_id: traceId });
+        return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy câu hỏi này', data: null, trace_id: traceId });
       }
       const course = await getCourseById(question.courseId, { throwOnUnavailable: true });
-      if (!course || course.instructorId !== userId || course.creatorResourceKind !== 'CONTENT') {
-        return res.status(403).json({ success: false, code: 403, message: 'Bạn không sở hữu Content của câu hỏi này', data: null, trace_id: traceId });
+      if (!course || course.instructorId !== userId || !['COURSE', 'CONTENT'].includes(course.creatorResourceKind ?? '')) {
+        return res.status(403).json({ success: false, code: 403, message: 'Bạn không có quyền ghi chú cho câu hỏi này', data: null, trace_id: traceId });
       }
       const eligibility = await checkCreatorMutationEligibility(userId, 'CREATOR', traceId);
       if (!eligibility.allowed) {
@@ -2429,53 +2458,7 @@ export class LearningController {
   async registerFreeCreatorPath(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const userId = req.user?.userId || '';
-    const { pathId } = req.params;
-    const body = isRecord(req.body) ? req.body : {};
-    const requestKey = typeof body.requestKey === 'string' ? body.requestKey.trim() : '';
-    if (!userId || !isUuid(pathId) || !isUuid(requestKey)) {
-      return res.status(400).json({ success: false, code: 400, message: 'A Creator Path and UUID request key are required', data: null, trace_id: traceId });
-    }
-
-    try {
-      const pathManifest = await getCreatorPathPurchaseManifest(pathId, { throwOnUnavailable: true });
-      if (!pathManifest) return res.status(404).json({ success: false, code: 404, message: 'Creator Path not found', data: null, trace_id: traceId });
-      if (pathManifest.contents.some((content) => !content.available || !content.courseVersionId || content.priceVnd === null)) {
-        return res.status(409).json({ success: false, code: 409, message: 'A Content in this path is not currently available for registration', data: null, trace_id: traceId });
-      }
-
-      const contentIds = pathManifest.contents.map((content) => content.contentId);
-      const activeEnrollments = await this.prisma.enrollment.findMany({
-        where: { userId, courseId: { in: contentIds }, revokedAt: null },
-        select: { courseId: true },
-      });
-      const owned = new Set(activeEnrollments.map((enrollment) => enrollment.courseId));
-      const paidNotOwned = pathManifest.contents.filter((content) => !owned.has(content.contentId) && (content.priceVnd ?? 0) > 0);
-      if (paidNotOwned.length > 0) {
-        return res.status(402).json({
-          success: false, code: 402, message: 'This path has paid Content that is not yet owned',
-          data: { paidContentIds: paidNotOwned.map((content) => content.contentId) }, trace_id: traceId,
-        });
-      }
-
-      const entries = pathManifest.contents.map((content) => ({
-        lineId: content.contentId, contentId: content.contentId, courseVersionId: content.courseVersionId!,
-      }));
-      const normalized: CreatorPathGrantRequest = {
-        requestKey, requestHash: '', userId, pathId,
-        pathRevision: pathManifest.pathRevision, pathFingerprint: pathManifest.pathFingerprint,
-        sourceOrderId: null, learningMode: pathManifest.learningMode ?? 'FREE',
-        contentOrder: pathManifest.contentOrder ?? pathManifest.contents.map((content) => content.contentId),
-        pathTitle: pathManifest.title, pathSlug: pathManifest.pathSlug, manifest: { entries: [] },
-      };
-      normalized.requestHash = hashEvidence({ ...normalized, requestHash: undefined, entries });
-      const result = await this.applyCreatorPathGrant(normalized, entries);
-      return res.status(result.status).json({ success: result.status < 400, code: result.status, message: result.message, data: result.data, trace_id: traceId });
-    } catch (error) {
-      logger.warn({ err: error, pathId, userId, traceId }, 'Creator Path free registration failed');
-      const status = error instanceof ServiceUnavailableException ? 503 : 409;
-      return res.status(status).json({ success: false, code: status, message: 'Creator Path registration could not be confirmed; retry with the same request key', data: null, trace_id: traceId });
-    }
+    return res.status(410).json({ success: false, code: 410, message: 'Chỉ khóa học được hỗ trợ ghi danh mới', data: null, trace_id: traceId });
   }
 
   @Get('api/creator-paths/my/manifests')

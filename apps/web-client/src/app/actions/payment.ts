@@ -2,7 +2,6 @@
 
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import { refreshAuthSession } from '@/lib/auth/server-session';
-import type { CreatorPathPurchaseQuoteDto } from '@lms/types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -87,10 +86,6 @@ export async function createOrderAction(courseId: string) {
   );
 }
 
-export async function getCreatorPathQuoteAction(pathId: string) {
-  return callApi<CreatorPathPurchaseQuoteDto>(`/payment/api/creator-paths/${encodeURIComponent(pathId)}/quote`, { method: 'GET' }, true);
-}
-
 function safePaymentActionResponse<T>(response: ApiResponse<T>, fallback: string): ApiResponse<T> {
   if (response.success) return response;
   const message = response.code === 401
@@ -105,13 +100,6 @@ function safePaymentActionResponse<T>(response: ApiResponse<T>, fallback: string
             ? 'Thanh toán tạm thời chưa khả dụng. Hãy thử lại sau.'
             : fallback;
   return { ...response, message, data: null };
-}
-
-export async function createCreatorPathOrderAction(pathId: string, quoteId: string) {
-  return callApi<CreateOrderResult>(`/payment/api/creator-paths/${encodeURIComponent(pathId)}/orders`, {
-    method: 'POST',
-    body: JSON.stringify({ quoteId }),
-  }, true);
 }
 
 /** Xem chi tiet mot order. */

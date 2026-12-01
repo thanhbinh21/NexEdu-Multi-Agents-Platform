@@ -14,7 +14,8 @@ import {
   type AssessmentItemInput,
 } from '@/app/actions/assessment';
 import { Button } from '@/components/ui/button';
-import { Select } from '@/components/ui/select';
+import { AssessmentDraftVersionSelect } from '@/components/instructor/course-authoring/assessment-draft-version-select';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 const emptyItem = (index: number): AssessmentItemInput => ({
   itemKey: `Q${index + 1}`,
@@ -41,6 +42,7 @@ export function AssessmentAuthorPanel({
 }) {
   const [drafts, setDrafts] = useState<AssessmentDraft[]>([]);
   const [assessmentId, setAssessmentId] = useState<string | null>(null);
+  const [selectedVersionId, setSelectedVersionId] = useState('');
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<string | null>(null);
   const [title, setTitle] = useState('Bài đánh giá cuối khóa');
   const [description, setDescription] = useState('');
@@ -67,13 +69,14 @@ export function AssessmentAuthorPanel({
       const firstDraft = loadedDrafts[0]?.versions[0];
       if (firstDraft) {
         setAssessmentId(firstDraft.assessmentId);
+        setSelectedVersionId(firstDraft.id);
         setExpectedUpdatedAt(firstDraft.updatedAt);
         setTitle(firstDraft.title);
         setDescription(firstDraft.description ?? '');
         setItems(firstDraft.items.length > 0 ? firstDraft.items : [emptyItem(0)]);
       } else if (!response.success) {
         setDraftLoadFailed(true);
-        setMessage(response.message || 'Không tải được bản nháp đánh giá.');
+        setMessage(safeCreatorActionError(response.code, 'Không tải được bản nháp đánh giá. Hãy thử lại.'));
       }
       setLoadingDrafts(false);
     }).catch(() => {
@@ -93,6 +96,7 @@ export function AssessmentAuthorPanel({
 
   const restoreDraft = (draft: AssessmentDraftVersion) => {
     setAssessmentId(draft.assessmentId);
+    setSelectedVersionId(draft.id);
     setExpectedUpdatedAt(draft.updatedAt);
     setTitle(draft.title);
     setDescription(draft.description ?? '');
@@ -108,7 +112,7 @@ export function AssessmentAuthorPanel({
     try {
       const response = await listAssessmentDraftsAction(courseId);
       if (!response.success || !response.data) {
-        setMessage(response.message || 'Không tải được phiên bản mới nhất.');
+      setMessage(safeCreatorActionError(response.code, 'Không tải được phiên bản mới nhất. Hãy thử lại.'));
         return;
       }
       const latest = response.data.find((draft) => draft.id === assessmentId)?.versions[0];
@@ -161,11 +165,12 @@ export function AssessmentAuthorPanel({
         ...input,
       });
       if (!created.success || !created.data) {
-        setMessage(created.message || 'Không lưu được bản nháp.');
+        setMessage(safeCreatorActionError(created.code, 'Không lưu được bản nháp. Nội dung đang mở vẫn được giữ.'));
         return null;
       }
       const version = created.data.versions[0] as AssessmentDraftVersion | undefined;
       setAssessmentId(created.data.id);
+      setSelectedVersionId(version?.id ?? '');
       setExpectedUpdatedAt(version?.updatedAt ?? null);
       setDrafts((current) => [{ id: created.data!.id, courseId, versions: version ? [version] : [] }, ...current]);
       setDirty(false);
@@ -181,10 +186,11 @@ export function AssessmentAuthorPanel({
     const updated = await updateAssessmentDraftAction(assessmentId, { ...input, expectedUpdatedAt });
     if (!updated.success || !updated.data) {
       setRevisionConflict(updated.code === 409);
-      setMessage(updated.message || 'Không lưu được bản nháp. Tải lại để kiểm tra xung đột chỉnh sửa.');
+      setMessage(safeCreatorActionError(updated.code, 'Không lưu được bản nháp. Nội dung đang mở vẫn được giữ; hãy thử lại.'));
       return null;
     }
     setExpectedUpdatedAt(updated.data.updatedAt);
+    setSelectedVersionId(updated.data.id);
     setDirty(false);
     setRevisionConflict(false);
     setDrafts((current) => current.map((draft) => draft.id === assessmentId
@@ -218,13 +224,14 @@ export function AssessmentAuthorPanel({
       const published = await publishAssessmentAction(saved.id, reviewedUpdatedAt);
       if (!published.success && published.code === 409) {
         setRevisionConflict(true);
-        setMessage(published.message || 'Bản nháp đã đổi ở nơi khác. Hãy nạp bản mới nhất trước khi publish.');
+        setMessage(safeCreatorActionError(published.code, 'Bản nháp đã đổi ở nơi khác. Hãy nạp bản mới nhất trước khi publish.'));
         return;
       }
-      setMessage(published.message || (published.success ? 'Đã publish bài đánh giá.' : 'Publish chưa thành công; bản nháp vẫn được giữ.'));
+      setMessage(published.success ? 'Đã publish bài đánh giá.' : safeCreatorActionError(published.code, 'Publish chưa thành công; bản nháp vẫn được giữ. Hãy thử lại.'));
       if (published.success && published.data) {
         setDrafts((current) => current.filter((draft) => draft.id !== saved.id));
         setAssessmentId(null);
+        setSelectedVersionId('');
         setExpectedUpdatedAt(null);
         setDirty(false);
         onPublished(published.data.id);
@@ -244,20 +251,14 @@ export function AssessmentAuthorPanel({
         <p className="font-semibold">Bài đánh giá kết quả học tập</p>
         <p className="text-xs text-muted-foreground">Lưu và mở lại bản nháp trước khi publish. Thay đổi được kiểm revision để tránh ghi đè chỉnh sửa mới hơn.</p>
       </div>
-      {availableDraftVersions.length > 1 && (
-        <label className="block text-sm font-semibold">Bản nháp đã lưu
-          <Select
-            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-normal"
-            value={assessmentId ?? ''}
-            onChange={(event) => {
-              const selected = availableDraftVersions.find(({ draft }) => draft.id === event.target.value)?.version;
-              if (selected) restoreDraft(selected);
-            }}
-          >
-            {availableDraftVersions.map(({ draft, version }) => <option key={version.id} value={draft.id}>{version.title}</option>)}
-          </Select>
-        </label>
-      )}
+      <AssessmentDraftVersionSelect
+        versions={availableDraftVersions.map(({ version }) => ({ versionId: version.id, title: version.title, updatedAt: version.updatedAt }))}
+        selectedVersionId={selectedVersionId}
+        onSelect={(versionId) => {
+          const selected = availableDraftVersions.find(({ version }) => version.id === versionId)?.version;
+          if (selected) restoreDraft(selected);
+        }}
+      />
       <label className="block text-sm font-semibold">Tên bài đánh giá
         <input className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-normal" value={title} onChange={(event) => { setTitle(event.target.value); setDirty(true); }} />
       </label>

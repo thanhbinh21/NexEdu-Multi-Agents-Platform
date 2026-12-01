@@ -5,9 +5,9 @@ export default function InstructorReviewsPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        eyebrow="Evidence Operations"
+        eyebrow="Creator Studio"
         title="Đánh giá bài thực hành"
-        description="Xử lý bài nộp (submission) của học viên theo rubric và tạo evidence có provenance xác thực."
+        description="Xem bài nộp của học viên và phản hồi theo tiêu chí đánh giá."
         variant="workspace"
       />
       <InstructorPracticalReviewQueue />

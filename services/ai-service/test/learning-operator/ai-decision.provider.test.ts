@@ -12,7 +12,7 @@ function operatorProfile() {
     NODE_ENV: 'development', AI_PROVIDER_DISPATCH_ENABLED: 'true', CACHE_REDIS_URL: 'redis://fixture.invalid',
     GEMINI_API_KEY: 'test-only-key', NEXEDU_OPERATOR_ENABLED: 'true',
     NEXEDU_OPERATOR_APPROVED_POLICY: AI_POLICY.operator.approvalVersion,
-    NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: 'true', NEXEDU_OPERATOR_ALLOWED_ACTORS: 'learner-1',
+    NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: 'true',
     NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify([{
       projectId: 'nexedu-test', apiKeyEnv: 'GEMINI_API_KEY', enabled: true, verified: true, authorized: true, freeTier: true,
       modelLimits: AI_POLICY.geminiModelLimits,
@@ -84,7 +84,7 @@ describe('AiDecisionProvider capability request', () => {
 
     const result = await provider.decide(decisionInput(profile));
 
-    expect(profile.profileVersion).toMatch(/^part2-gemini-free-v1@[a-f0-9]{32}$/u);
+    expect(profile.profileVersion).toMatch(/^part2-gemini-general-v2@[a-f0-9]{32}$/u);
     expect(result.decision).toEqual({ kind: 'tool', name: 'search_skills', args: { query: 'backend skills', page: 1, limit: 8 } });
     expect(submitCapability).toHaveBeenCalledOnce();
   });

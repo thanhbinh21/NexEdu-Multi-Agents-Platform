@@ -186,14 +186,13 @@ export function shouldRenderStandaloneOperatorTask(input: {
   return input.operatorTask.pendingAction?.origin?.conversationId === input.conversationId;
 }
 
-/** Resolves header title strictly from owned workflow task or active conversation. */
+/** Use the proposal title only when its workflow has focus. */
 export function resolveWorkspaceHeaderTitle(input: {
-  conversation: { turns: readonly unknown[] } | null | undefined;
   operatorTask: { proposal?: { title?: string } } | null | undefined;
   showStandaloneOperator: boolean;
 }): string {
   if (input.showStandaloneOperator && input.operatorTask?.proposal?.title) {
     return input.operatorTask.proposal.title;
   }
-  return input.conversation?.turns.length ? 'Trợ lý học tập NexEdu' : 'Trợ lý học tập';
+  return 'NexEdu Learning Copilot';
 }

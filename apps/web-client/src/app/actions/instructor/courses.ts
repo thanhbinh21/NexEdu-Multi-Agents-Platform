@@ -29,9 +29,12 @@ import type {
   TranscriptDto,
 } from './types';
 
-export async function getPublicCoursesAction(page = 1, limit = 20, query = '') {
-  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+export async function getPublicCoursesAction(page = 1, limit = 20, query = '', creatorId?: string, price?: 'all' | 'free' | 'paid', sortBy?: 'newest' | 'title' | 'price_asc' | 'price_desc') {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit), creatorResourceKind: 'COURSE' });
   if (query.trim()) params.set('q', query.trim().slice(0, 160));
+  if (creatorId) params.set('instructorId', creatorId);
+  if (price && price !== 'all') params.set('price', price);
+  if (sortBy) params.set('sortBy', sortBy);
   return callApi<{ courses: CourseDto[]; total: number; page: number; limit: number }>(
     `/course/api/courses?${params.toString()}`,
     { method: 'GET' },
@@ -81,10 +84,11 @@ export async function createCourseAction(
 export async function importCreatorSkillIntoCourseAction(courseId: string, input: {
   commandId: string;
   expectedRevision: number;
-  sourceSkillId: string;
-  sourceVersionId: string;
   replaceExisting?: boolean;
-}) {
+} & (
+  | { sourceKind?: 'SKILL'; sourceSkillId: string; sourceVersionId: string }
+  | { sourceKind: 'CONTENT'; sourceContentId: string; expectedSourceRevision: number }
+)) {
   const result = await callApi<import('@lms/types').CreatorSkillImportResult>(
     `/course/api/instructor/courses/${encodeURIComponent(courseId)}/skill-imports`,
     { method: 'POST', body: JSON.stringify(input) },

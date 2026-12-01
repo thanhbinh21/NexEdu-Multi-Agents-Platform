@@ -1,0 +1,24 @@
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Times New Roman, serif","fontSize":"18px","primaryColor":"#ffffff","primaryTextColor":"#111111","primaryBorderColor":"#222222","lineColor":"#222222","actorBkg":"#ffffff","actorBorder":"#222222","actorTextColor":"#111111","actorLineColor":"#777777","signalColor":"#222222","signalTextColor":"#111111","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#222222","labelTextColor":"#111111","loopTextColor":"#111111","noteBkgColor":"#ffffff","noteBorderColor":"#777777","noteTextColor":"#111111"},"sequence":{"mirrorActors":false,"useMaxWidth":false,"actorMargin":65,"messageMargin":35,"boxMargin":12,"diagramMarginX":22,"diagramMarginY":22,"wrap":true,"width":165,"height":50},"themeCSS":".actor-line { stroke-dasharray: 6 5 !important; } rect.actor { rx: 0; ry: 0; }"}}%%
+sequenceDiagram
+    actor User as Người dùng
+    participant Web as NexEdu Web
+    participant Kong as Kong Gateway
+    participant Auth as Auth Service
+    User->>Web: Nhập email, mật khẩu<br/>và chọn Đăng nhập
+    Web->>Web: Kiểm tra nguồn yêu cầu<br/>và dữ liệu đầu vào
+    Web->>Kong: Gửi yêu cầu đăng nhập
+    Kong->>Auth: Chuyển tiếp yêu cầu
+    Auth->>Auth: Kiểm soát lượt thử<br/>tìm tài khoản, kiểm tra mật khẩu
+    alt Thông tin hợp lệ và tài khoản ACTIVE
+        Auth->>Auth: Kiểm tra lại tài khoản<br/>tạo phiên, token và lưu nhật ký
+        Note right of Auth: Auth DB: phiên và hash refresh token<br/>Redis: cập nhật phiên sau commit
+        Auth-->>Kong: Trả thông tin người dùng<br/>và dữ liệu phiên đăng nhập
+        Kong-->>Web: Chuyển tiếp kết quả thành công
+        Web->>Web: Lưu token bằng cookie HttpOnly
+        Web-->>User: Thông báo thành công<br/>chuyển đến trang phù hợp
+    else Thông tin xác thực không hợp lệ
+        Auth->>Auth: Ghi nhận lần đăng nhập thất bại
+        Auth-->>Kong: Từ chối đăng nhập
+        Kong-->>Web: Chuyển tiếp kết quả thất bại
+        Web-->>User: Hiển thị thông báo an toàn<br/>cho phép kiểm tra và thử lại
+    end

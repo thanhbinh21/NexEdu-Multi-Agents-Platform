@@ -6,6 +6,21 @@ const actor: TaskActor = { userId: 'b4b1a1a2-1111-4000-8000-000000000001', userR
 const signal = new AbortController().signal;
 
 describe('Companion context resolver', () => {
+  it.each(['INSTRUCTOR', 'CREATOR', 'ADMIN'])('resolves an owned context for an eligible %s account without changing owner scoping', async userRole => {
+    const roadmapId = 'b4b1a1a2-1111-4000-8000-000000000002';
+    const getRoadmap = vi.fn(async (ownerId: string) => ownerId === actor.userId ? {
+      id: roadmapId, title: 'My Backend Plan', status: 'ACTIVE', revision: 4,
+      document: { placements: [{ ref: { kind: 'CANONICAL', itemId: 'item.sql' } }] },
+    } : null);
+    const resolver = new CompanionContextResolver({ roadmaps: { get: getRoadmap }, catalog: vi.fn(), publicItem: vi.fn() });
+
+    const result = await resolver.resolveCompanionContexts({ ...actor, userRole }, [{ kind: 'MY_ROADMAP', id: roadmapId }], signal);
+
+    expect(result.contexts).toMatchObject([{ title: 'My Backend Plan', readable: true }]);
+    expect(result.rejected).toEqual([]);
+    expect(getRoadmap).toHaveBeenCalledWith(actor.userId, roadmapId);
+  });
+
   it('excludes private roadmap placements, notes, and URLs from the local preview projection', async () => {
     const getRoadmap = vi.fn().mockResolvedValue({
       id: 'b4b1a1a2-1111-4000-8000-000000000002', title: 'My Backend Plan', status: 'ACTIVE', revision: 4,
@@ -22,58 +37,35 @@ describe('Companion context resolver', () => {
 
     const result = await resolver.resolveCompanionContexts(actor, [{ kind: 'MY_ROADMAP', id: 'b4b1a1a2-1111-4000-8000-000000000002' }], signal);
 
-    expect(result.contexts[0]).toMatchObject({ providerDisposition: 'ELIGIBLE', omittedFields: expect.arrayContaining(['private placements', 'notes', 'URLs', 'progress']) });
+    expect(result.contexts[0]).toMatchObject({ providerDisposition: 'LOCAL_ONLY', omittedFields: expect.arrayContaining(['private placements', 'notes', 'URLs', 'progress']) });
     expect(JSON.stringify(result)).not.toContain('secret private title');
     expect(JSON.stringify(result)).not.toContain('private.example.test');
     expect(JSON.stringify(result)).not.toContain('private learner note');
     expect(result.contexts[0]?.freshness.roadmapRevision).toBe(4);
   });
 
-  it('sends only public canonical Items and public relationships in a My Roadmap provider passage', async () => {
+  it('blocks My Roadmap provider projection until its private export route is eligible', async () => {
     const roadmapId = 'b4b1a1a2-1111-4000-8000-000000000002';
-    const privateItemId = 'b4b1a1a2-1111-4000-8000-000000000009';
-    const privatePlacementId = `private.${privateItemId}`;
-    const publicItems = [
-      { id: 'item.sql', title: 'SQL', summary: 'Relational query basics', content: { sourceIds: [] } },
-      { id: 'item.docker', title: 'Docker', summary: 'Container fundamentals', content: { sourceIds: [] } },
-    ];
     const getRoadmap = vi.fn().mockResolvedValue({
       id: roadmapId, title: 'Backend plan', status: 'ACTIVE', revision: 4,
-      document: {
-        planNote: 'private plan note',
-        groups: [{ id: 'local-group', title: 'Backend basics', order: 0 }],
-        placements: [
-          { id: 'public.sql', ref: { kind: 'CANONICAL', itemId: 'item.sql' }, groupId: 'local-group', order: 0 },
-          { id: privatePlacementId, ref: { kind: 'PRIVATE', privateItemId }, groupId: 'local-group', order: 1 },
-          { id: 'public.docker', ref: { kind: 'CANONICAL', itemId: 'item.docker' }, groupId: 'local-group', order: 2 },
-        ],
-        relations: [
-          { id: 'local-edge-public', type: 'PREREQUISITE', fromPlacementId: 'public.sql', toPlacementId: 'public.docker', reason: 'private edge note' },
-          { id: 'local-edge-private', type: 'PREREQUISITE', fromPlacementId: privatePlacementId, toPlacementId: 'public.docker', reason: 'private edge note' },
-        ],
-        branches: [], choiceSets: [],
-        privateItems: [{ id: privateItemId, title: 'Private project', description: 'private description', link: { kind: 'EXTERNAL', url: 'https://private.example.test' } }],
-      },
+      document: { placements: [{ ref: { kind: 'CANONICAL', itemId: 'item.sql' } }] },
     });
+    const catalog = vi.fn();
     const resolver = new CompanionContextResolver({
       roadmaps: { list: vi.fn(), get: getRoadmap },
-      catalog: vi.fn().mockResolvedValue({ dataset: { items: publicItems, roadmaps: [{ id: 'roadmap.public', kind: 'ROLE_BASED', status: 'SUPPORTED', placements: publicItems.map((item, order) => ({ id: `catalog.${order}`, itemId: item.id, groupId: 'public', order })) }] } }),
+      catalog,
       publicItem: vi.fn(),
     });
     const ref = { kind: 'MY_ROADMAP' as const, id: roadmapId };
     const context = await resolver.resolveCompanionContexts(actor, [ref], signal);
-    const projection = await resolver.buildCompanionContextProjection(actor, [ref], [{
+    const expected = [{
       ref, contentHash: context.contexts[0]!.freshness.contentHash, roadmapRevision: context.contexts[0]!.freshness.roadmapRevision,
-    }], signal);
-    expect(projection.passages).toHaveLength(1);
-    expect(projection.passages[0]?.text).toContain('SQL');
-    expect(projection.passages[0]?.text).toContain('Docker');
-    expect(projection.passages[0]?.text).toContain('SQL là môn tiên quyết cần học trước Docker');
-    for (const privateValue of [roadmapId, privateItemId, privatePlacementId, 'public.sql', 'public.docker', 'local-edge-public', 'local-edge-private', 'private plan note', 'private edge note', 'Private project', 'private description', 'private.example.test']) {
-      expect(JSON.stringify(projection.passages)).not.toContain(privateValue);
-    }
-    expect(projection.passages[0]?.sourceIds).toEqual(['item.sql', 'item.docker']);
-    expect(projection.passages[0]?.target.itemId).toBe('item.sql');
+    }];
+
+    await expect(resolver.buildCompanionContextProjection(actor, [ref], expected, signal))
+      .rejects.toMatchObject({ code: 'PROVIDER_POLICY_REQUIRED', status: 403 });
+    expect(catalog).not.toHaveBeenCalled();
+    expect(getRoadmap).toHaveBeenCalledWith(actor.userId, roadmapId);
   });
 
   it('follows current published catalog IDs and marks the public lane local-only', async () => {
@@ -89,6 +81,56 @@ describe('Companion context resolver', () => {
     expect(result).toMatchObject({ contexts: [{ title: 'Current Java Basics', providerDisposition: 'ELIGIBLE' }], rejected: [] });
     expect(catalog).toHaveBeenCalledTimes(1);
     expect(publicItem).toHaveBeenCalledWith('new-course-owned-id', signal);
+  });
+
+  it('resolves an owned knowledge-item deep link only when that item belongs to the actor roadmap', async () => {
+    const roadmapId = 'b4b1a1a2-1111-4000-8000-000000000002';
+    const item = { id: 'new-course-owned-id', title: 'Current Java Basics', summary: 'Current published summary', content: { sourceIds: ['source-1'] } };
+    const getRoadmap = vi.fn().mockResolvedValue({ id: roadmapId, title: 'Private roadmap title', status: 'ACTIVE', revision: 4,
+      document: { placements: [{ ref: { kind: 'CANONICAL', itemId: item.id } }] } });
+    const resolver = new CompanionContextResolver({
+      roadmaps: { list: vi.fn(), get: getRoadmap },
+      catalog: vi.fn().mockResolvedValue({ dataset: { items: [item], roadmaps: [] } }),
+      publicItem: vi.fn().mockResolvedValue({ item, sources: [], resources: [], resourceMappings: [] }),
+    });
+
+    const result = await resolver.resolveCompanionContexts(actor, [{ kind: 'ITEM', id: item.id, roadmapId }], signal);
+
+    expect(result).toMatchObject({ contexts: [{ title: item.title, providerDisposition: 'LOCAL_ONLY', omittedFields: ['private placements', 'external URLs'] }], rejected: [] });
+    expect(JSON.stringify(result)).not.toContain('Private roadmap title');
+    expect(getRoadmap).toHaveBeenCalledWith(actor.userId, roadmapId);
+  });
+
+  it('keeps owned membership local when its item is also published', async () => {
+    const roadmapId = 'b4b1a1a2-1111-4000-8000-000000000002';
+    const item = { id: 'new-course-owned-id', title: 'Current Java Basics', summary: 'Current published summary', content: { sourceIds: ['source-1'] } };
+    const getRoadmap = vi.fn().mockResolvedValue({ id: roadmapId, title: 'Private roadmap title', status: 'ACTIVE', revision: 4,
+      document: { placements: [{ ref: { kind: 'CANONICAL', itemId: item.id } }] } });
+    const catalog = vi.fn().mockResolvedValue({ dataset: { items: [item], roadmaps: [
+      { id: 'public-roadmap', kind: 'ROLE_BASED', status: 'SUPPORTED', placements: [{ itemId: item.id }] },
+    ] } });
+    const publicItem = vi.fn().mockResolvedValue({ item, sources: [], resources: [], resourceMappings: [] });
+    const resolver = new CompanionContextResolver({ roadmaps: { list: vi.fn(), get: getRoadmap }, catalog, publicItem });
+    const ref = { kind: 'ITEM' as const, id: item.id, roadmapId };
+
+    const result = await resolver.resolveCompanionContexts(actor, [ref], signal);
+    expect(result.contexts[0]).toMatchObject({ ref, providerDisposition: 'LOCAL_ONLY' });
+    await expect(resolver.buildCompanionContextProjection(actor, [ref], [{ ref,
+      contentHash: result.contexts[0]!.freshness.contentHash }], signal)).rejects.toMatchObject({ code: 'PROVIDER_POLICY_REQUIRED' });
+    expect(JSON.stringify(result)).not.toContain('Private roadmap title');
+    expect(getRoadmap).toHaveBeenCalledWith(actor.userId, roadmapId);
+  });
+
+  it('rejects an owned knowledge-item deep link when the roadmap is not owned by the actor', async () => {
+    const roadmapId = 'b4b1a1a2-1111-4000-8000-000000000002';
+    const getRoadmap = vi.fn().mockResolvedValue(null);
+    const publicItem = vi.fn();
+    const resolver = new CompanionContextResolver({ roadmaps: { list: vi.fn(), get: getRoadmap }, catalog: vi.fn(), publicItem });
+
+    await expect(resolver.resolveCompanionContexts(actor, [{ kind: 'ITEM', id: 'new-course-owned-id', roadmapId }], signal))
+      .resolves.toMatchObject({ contexts: [], rejected: [{ index: 0, reason: 'NOT_FOUND_OR_UNAVAILABLE' }] });
+    expect(getRoadmap).toHaveBeenCalledWith(actor.userId, roadmapId);
+    expect(publicItem).not.toHaveBeenCalled();
   });
 
   it('resolves only current public Role roadmaps as bounded local-only context', async () => {

@@ -30,6 +30,7 @@ import {
   safeAgentStatusCode,
 } from '../agent-core/agent-runtime.error.js';
 import { ResearchTaskService } from './research-task.service.js';
+import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
 import { ResearchPdfRendererService } from './report/research-pdf-renderer.service.js';
 
 type ResearchRequest = {
@@ -101,7 +102,7 @@ function mapError(error: unknown, traceId: string): never {
 }
 
 @Controller('internal')
-@UseGuards(ServiceTokenGuard, InternalGuard)
+@UseGuards(ServiceTokenGuard, InternalGuard, AiUseGuard)
 @InternalScopes('ai:companion:use')
 export class ResearchController {
   constructor(

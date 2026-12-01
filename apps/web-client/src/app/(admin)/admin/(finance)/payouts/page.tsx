@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
@@ -23,7 +23,8 @@ import {
   getAdminPayoutsAction,
   getAdminPayoutTransferDetailsAction,
   markAdminPayoutUncertainAction,
-  reconcileAdminPayoutNotSentAction,
+  reconcileAdminPayoutTransferAction,
+  type PayoutReconciliationCommand,
   revealAdminPayoutBankAction,
   startAdminPayoutTransferAction,
   updateAdminPayoutAction,
@@ -112,10 +113,15 @@ export default function AdminPayoutsPage() {
   const [selectedPayout, setSelectedPayout] = useState<AdminPayoutDto | null>(null);
   const [drawerDetails, setDrawerDetails] = useState<AdminPayoutTransferDetailsDto | null>(null);
   const [drawerLoading, setDrawerLoading] = useState(false);
-  const [revealedAccount, setRevealedAccount] = useState<string | null>(null);
+  const [revealedAccount, setRevealedAccount] = useState<{ payoutId: string; value: string } | null>(null);
   const [bankReference, setBankReference] = useState('');
   const [rejectNote, setRejectNote] = useState('');
-  const [reconcileNote, setReconcileNote] = useState('');
+  const [outcome, setOutcome] = useState<'' | 'SENT' | 'NOT_SENT'>('');
+  const [reconciliation, setReconciliation] = useState<PayoutReconciliationCommand | null>(null);
+  const [reconcileOpen, setReconcileOpen] = useState(false);
+  const activePayoutId = useRef<string | null>(null);
+  const handledDeepLink = useRef<string | null>(null);
+  useEffect(() => () => { activePayoutId.current = null; }, []);
 
   // Reauth dialogs
   const [revealReauthOpen, setRevealReauthOpen] = useState(false);
@@ -174,34 +180,48 @@ export default function AdminPayoutsPage() {
     return () => window.clearInterval(timer);
   }, [fetchPayouts]);
 
-  const openPayoutDrawer = useCallback(async (payout: AdminPayoutDto) => {
+  const resetPayoutDrawer = useCallback((id: string | null, payout: AdminPayoutDto | null) => {
+    activePayoutId.current = id;
     setSelectedPayout(payout);
     setDrawerDetails(null);
+    setDrawerLoading(false);
     setRevealedAccount(null);
     setRejectNote('');
-    setReconcileNote('');
+    setOutcome('');
+    setReconciliation(null);
+    setReconcileOpen(false);
+    setRevealReauthOpen(false);
+    setSettleReauthOpen(false);
     setBankReference('');
+  }, []);
+
+  const openPayoutDrawer = useCallback(async (payout: AdminPayoutDto) => {
+    resetPayoutDrawer(payout.id, payout);
     setDrawerLoading(true);
     const res = await getAdminPayoutTransferDetailsAction(payout.id).catch(() => null);
+    if (activePayoutId.current !== payout.id) return;
     setDrawerLoading(false);
     if (res?.success && res.data) {
       setDrawerDetails(res.data);
     } else if (res && !res.success) {
       toast('error', 'Không tải được chi tiết yêu cầu', res.message);
     }
-  }, []);
+  }, [resetPayoutDrawer]);
 
   useEffect(() => {
-    if (!initialPayoutId || loading) return;
+    if (!initialPayoutId) { handledDeepLink.current = null; return; }
+    if (loading || handledDeepLink.current === initialPayoutId) return;
+    handledDeepLink.current = initialPayoutId;
     const match = items.find((i) => i.id === initialPayoutId);
     if (match) {
       void openPayoutDrawer(match);
       return;
     }
-    let active = true;
+    resetPayoutDrawer(initialPayoutId, null);
     void getAdminPayoutTransferDetailsAction(initialPayoutId).then((res) => {
-      if (!active || !res.success || !res.data) return;
+      if (activePayoutId.current !== initialPayoutId || !res.success || !res.data || res.data.payoutId !== initialPayoutId) return;
       const d = res.data;
+      activePayoutId.current = d.payoutId;
       setSelectedPayout({
         id: d.payoutId,
         instructorId: '',
@@ -213,11 +233,8 @@ export default function AdminPayoutsPage() {
         updatedAt: new Date().toISOString(),
       });
       setDrawerDetails(d);
-    });
-    return () => {
-      active = false;
-    };
-  }, [initialPayoutId, items, loading, openPayoutDrawer]);
+    }).catch(() => { if (activePayoutId.current === initialPayoutId) toast('error', 'Không tải được chi tiết yêu cầu'); });
+  }, [initialPayoutId, items, loading, openPayoutDrawer, resetPayoutDrawer]);
 
   const analyticsStatusTotals = analytics?.statusTotals;
   const chartData = useMemo(() => {
@@ -238,7 +255,11 @@ export default function AdminPayoutsPage() {
   async function refreshActiveDrawer(payoutId: string) {
     await fetchPayouts();
     const res = await getAdminPayoutTransferDetailsAction(payoutId).catch(() => null);
-    if (res?.success && res.data) setDrawerDetails(res.data);
+    if (res?.success && res.data && activePayoutId.current === payoutId) {
+      const details = res.data;
+      setDrawerDetails(details);
+      setSelectedPayout(current => current?.id === payoutId ? { ...current, status: details.status as AdminPayoutStatus } : current);
+    }
   }
 
   async function handleApprove() {
@@ -250,7 +271,7 @@ export default function AdminPayoutsPage() {
       toast('error', 'Không thể duyệt yêu cầu', res.message);
       return;
     }
-    setSelectedPayout(res.data);
+    if (activePayoutId.current === selectedPayout.id) setSelectedPayout(res.data);
     toast('success', 'Đã duyệt yêu cầu rút tiền', 'Admin khác cần thực hiện bước chuyển khoản và xác nhận tất toán.');
     await refreshActiveDrawer(selectedPayout.id);
   }
@@ -268,16 +289,17 @@ export default function AdminPayoutsPage() {
       toast('error', 'Không thể từ chối', res.message);
       return;
     }
-    setSelectedPayout(res.data);
+    if (activePayoutId.current === selectedPayout.id) setSelectedPayout(res.data);
     toast('success', 'Đã từ chối yêu cầu rút tiền');
     await refreshActiveDrawer(selectedPayout.id);
   }
 
   const attempts = drawerDetails?.attempts ?? [];
+  const revealedBankAccount = revealedAccount?.payoutId === selectedPayout?.id ? revealedAccount?.value : null;
   const unknownAttempt = attempts.find((a) => a.status === 'UNKNOWN');
   const inProgressAttempt = attempts.find((a) => a.status === 'IN_PROGRESS');
-  const hasUnknownAttempt = Boolean(unknownAttempt);
-  const hasInProgressAttempt = Boolean(inProgressAttempt);
+  const verifiedAttempt = attempts.find(a => a.status === 'VERIFIED_SENT');
+  const settlementReference = (verifiedAttempt?.providerReference ?? bankReference).trim();
 
   async function handleStartTransfer() {
     if (!selectedPayout) return;
@@ -309,26 +331,29 @@ export default function AdminPayoutsPage() {
     await refreshActiveDrawer(selectedPayout.id);
   }
 
-  async function handleReconcileNotSent() {
-    if (!selectedPayout || !unknownAttempt) return;
-    if (reconcileNote.trim().length < 6) {
-      toast('error', 'Thiếu ghi chú đối soát', 'Nhập ghi chú xác minh tối thiểu 6 ký tự.');
+  function prepareReconciliation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedPayout || drawerDetails?.payoutId !== selectedPayout.id || !unknownAttempt?.destinationFingerprint || !outcome) return;
+    const form = new FormData(event.currentTarget);
+    const field = (name: string) => String(form.get(name) ?? '').trim();
+    const amountVnd = Number(field('amountVnd'));
+    const observed = new Date(field('observedAt'));
+    if (amountVnd !== unknownAttempt.amountVnd || !Number.isFinite(observed.getTime())) {
+      toast('error', 'Kiểm tra lại số tiền và thời điểm đối chiếu với chứng từ.');
       return;
     }
-    setActionLoading(true);
-    const res = await reconcileAdminPayoutNotSentAction(
-      selectedPayout.id,
-      unknownAttempt.id,
-      reconcileNote.trim(),
-    );
-    setActionLoading(false);
-    if (!res.success || !res.data) {
-      toast('error', 'Không thể đối soát NOT_SENT', res.message);
-      return;
-    }
-    setReconcileNote('');
-    toast('success', 'Đã xác nhận chưa chuyển tiền (NOT_SENT). Có thể khởi tạo lại lượt mới.');
-    await refreshActiveDrawer(selectedPayout.id);
+    setReconciliation({
+      commandId: reconciliation?.commandId ?? crypto.randomUUID(),
+      attemptId: unknownAttempt.id, outcome, reason: field('reason'),
+      evidence: {
+        reference: field('reference'), instructionReference: field('instructionReference'),
+        documentSha256: field('documentSha256').toLowerCase(), observedAt: observed.toISOString(),
+        amountVnd, destinationFingerprint: unknownAttempt.destinationFingerprint, reviewedBankEvidence: true,
+        finalResult: outcome === 'SENT' ? 'DEBIT_CONFIRMED' : 'NOT_EXECUTED_NO_PENDING',
+      },
+      ...(outcome === 'SENT' ? { bankTransferReference: field('bankTransferReference') } : {}),
+    });
+    setReconcileOpen(true);
   }
 
   return (
@@ -498,7 +523,7 @@ export default function AdminPayoutsPage() {
       <AdminDrawer
         open={Boolean(selectedPayout)}
         onOpenChange={(open) => {
-          if (!open) setSelectedPayout(null);
+          if (!open) resetPayoutDrawer(null, null);
         }}
         title={selectedPayout ? `Rút tiền · ${formatMoney(selectedPayout.amount)}` : 'Chi tiết rút tiền'}
         subtitle={selectedPayout?.instructorName || selectedPayout?.instructorId}
@@ -524,7 +549,7 @@ export default function AdminPayoutsPage() {
                     <ShieldCheck className="size-3.5 text-primary" aria-hidden="true" />
                     Thông tin tài khoản nhận (che mặc định)
                   </p>
-                  {!revealedAccount && (
+                  {!revealedBankAccount && (
                     <Button type="button" size="sm" variant="outline" onClick={() => setRevealReauthOpen(true)}>
                       <Eye className="mr-1 size-3.5" aria-hidden="true" />
                       Hiện STK đầy đủ (Re-auth)
@@ -535,7 +560,7 @@ export default function AdminPayoutsPage() {
                 <p>Chủ tài khoản: <strong>{drawerDetails?.accountHolder || '—'}</strong></p>
                 <p>
                   Số tài khoản:{' '}
-                  <strong className="font-mono">{revealedAccount ?? drawerDetails?.bankAccountMasked ?? selectedPayout.bankAccountMasked}</strong>
+                  <strong className="font-mono">{revealedBankAccount ?? drawerDetails?.bankAccountMasked ?? selectedPayout.bankAccountMasked}</strong>
                 </p>
               </div>
 
@@ -550,6 +575,11 @@ export default function AdminPayoutsPage() {
                       <div>
                         <p className="font-semibold">Lượt #{a.attemptNumber} · {a.status}</p>
                         <p className="font-mono text-muted-foreground">{a.providerReference || 'Chưa có mã UNC'}</p>
+                        {a.reconciliationOutcome && <p className="text-muted-foreground">
+                          {a.reconciliationOutcome === 'VERIFIED_SENT'
+                            ? 'Quản trị viên đã đối chiếu chứng từ ghi nợ.'
+                            : 'Quản trị viên đã đối chiếu chứng từ xác nhận lệnh không thực hiện và không còn chờ.'}
+                        </p>}
                       </div>
                       <Badge variant={a.status === 'UNKNOWN' ? 'danger' : a.status === 'SETTLED' ? 'success' : 'outline'}>
                         {a.status}
@@ -583,27 +613,43 @@ export default function AdminPayoutsPage() {
                 </div>
               )}
 
-              {selectedPayout.status === 'APPROVED' && (
+              {selectedPayout.status === 'APPROVED' && drawerDetails?.payoutId === selectedPayout.id && (
                 <div className="space-y-3 rounded-xl border border-border/70 p-3.5">
                   <p className="font-semibold">Bước 2 & 3: Chuyển khoản & Tất toán (tách người duyệt)</p>
 
-                  {hasUnknownAttempt ? (
-                    <div className="space-y-2.5 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-destructive">
-                      <p className="font-semibold flex items-center gap-1.5">
-                        <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-                        Đang có lượt chuyển trạng thái UNKNOWN — bị chặn tất toán mù.
-                      </p>
-                      <Input
-                        value={reconcileNote}
-                        onChange={(e) => setReconcileNote(e.target.value)}
-                        placeholder="Ghi chú xác minh từ ngân hàng (chưa chuyển tiền)..."
-                        className="bg-white text-foreground"
-                      />
-                      <Button type="button" size="sm" variant="outline" disabled={actionLoading} onClick={() => void handleReconcileNotSent()}>
-                        Đối soát: Chưa chuyển tiền (NOT_SENT)
-                      </Button>
-                    </div>
-                  ) : !hasInProgressAttempt ? (
+                  {unknownAttempt ? (
+                    <form key={unknownAttempt.id} className="space-y-3 rounded-xl border border-border p-3" onSubmit={prepareReconciliation} onChange={() => setReconciliation(null)}>
+                      <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4" aria-hidden="true" />Lượt #{unknownAttempt.attemptNumber} đang chờ đối soát</p>
+                      <p className="text-muted-foreground">Quản trị viên khác người khởi tạo cần kiểm tra chứng từ ngân hàng của đúng lệnh, số tiền và tài khoản nhận. Nếu lệnh còn chờ hoặc chưa thấy giao dịch, hãy giữ nguyên trạng thái.</p>
+                      <Label htmlFor="payout-outcome">Kết luận trên chứng từ</Label>
+                      <select id="payout-outcome" className="w-full rounded-md border bg-background p-2" required value={outcome}
+                        onChange={e => setOutcome(e.target.value as typeof outcome)}>
+                        <option value="">Chọn kết luận cuối cùng</option>
+                        <option value="SENT">Ngân hàng xác nhận đã ghi nợ</option>
+                        <option value="NOT_SENT">Ngân hàng xác nhận không thực hiện và không còn lệnh chờ</option>
+                      </select>
+                      <Label htmlFor="payout-proof-locator">Mã hồ sơ lưu chứng từ</Label>
+                      <Input id="payout-proof-locator" name="reference" minLength={3} maxLength={160} required />
+                      <Label htmlFor="payout-instruction">Mã ngân hàng và mã lệnh gốc (ví dụ BANK:ABC123)</Label>
+                      <Input id="payout-instruction" name="instructionReference" pattern="[A-Z0-9][A-Z0-9._:\-]{2,159}" maxLength={160} required />
+                      <Label htmlFor="payout-sha">Mã SHA-256 của tệp chứng từ</Label>
+                      <Input id="payout-sha" name="documentSha256" pattern="[a-fA-F0-9]{64}" minLength={64} maxLength={64} required />
+                      <Label htmlFor="payout-proof-amount">Số tiền ghi trên chứng từ (VNĐ)</Label>
+                      <Input id="payout-proof-amount" name="amountVnd" type="number" min={1} step={1} required />
+                      <Label htmlFor="payout-proof-time">Thời điểm vừa kiểm tra chứng từ (giờ địa phương)</Label>
+                      <Input id="payout-proof-time" name="observedAt" type="datetime-local" step={1} required />
+                      {outcome === 'SENT' && (<>
+                        <Label htmlFor="payout-transfer-ref">Mã giao dịch đã ghi nợ</Label>
+                        <Input id="payout-transfer-ref" name="bankTransferReference" minLength={3} maxLength={200} required />
+                      </>)}
+                      <Label htmlFor="payout-proof-reason">Căn cứ kết luận</Label>
+                      <Input id="payout-proof-reason" name="reason" minLength={6} maxLength={500} required />
+                      <label className="flex items-start gap-2"><input key={outcome} type="checkbox" required className="mt-1" />
+                        Tôi đã đối chiếu đúng lệnh gốc, người nhận, số tiền và kết quả cuối cùng trên chứng từ ngân hàng.
+                      </label>
+                      <Button type="submit" size="sm" disabled={!unknownAttempt.destinationFingerprint || !outcome}>Xác thực và ghi nhận đối soát</Button>
+                    </form>
+                  ) : !inProgressAttempt && !verifiedAttempt ? (
                     <div className="space-y-2">
                       <p className="text-muted-foreground">Khởi tạo lượt chuyển khoản trước khi nhập mã UNC và xác nhận tất toán.</p>
                       <Button type="button" size="sm" disabled={actionLoading} onClick={() => void handleStartTransfer()}>
@@ -614,7 +660,9 @@ export default function AdminPayoutsPage() {
                   ) : (
                     <div className="space-y-2.5">
                       <Input
-                        value={bankReference}
+                        aria-label="Mã tham chiếu ngân hàng"
+                        value={verifiedAttempt ? settlementReference : bankReference}
+                        readOnly={Boolean(verifiedAttempt)}
                         onChange={(e) => setBankReference(e.target.value)}
                         placeholder="Mã tham chiếu ngân hàng / số UNC..."
                       />
@@ -623,9 +671,9 @@ export default function AdminPayoutsPage() {
                           <CheckCircle2 className="mr-1.5 size-3.5" aria-hidden="true" />
                           Xác nhận đã chi trả (Re-auth)
                         </Button>
-                        <Button type="button" size="sm" variant="outline" disabled={actionLoading} onClick={() => void handleMarkUncertain()}>
+                        {inProgressAttempt && <Button type="button" size="sm" variant="outline" disabled={actionLoading} onClick={() => void handleMarkUncertain()}>
                           Đánh dấu chưa rõ (UNKNOWN)
-                        </Button>
+                        </Button>}
                       </div>
                     </div>
                   )}
@@ -637,6 +685,7 @@ export default function AdminPayoutsPage() {
       </AdminDrawer>
 
       <AdminReauthDialog
+        key={`reveal:${selectedPayout?.id ?? ''}`}
         open={revealReauthOpen}
         onOpenChange={setRevealReauthOpen}
         actionTitle="Xác thực xem số tài khoản ngân hàng"
@@ -652,32 +701,59 @@ export default function AdminPayoutsPage() {
             toast('error', 'Không thể mở thông tin ngân hàng', res.message);
             return false;
           }
-          setRevealedAccount(res.data.bankAccount);
+          if (activePayoutId.current !== selectedPayout.id) return false;
+          setRevealedAccount({ payoutId: selectedPayout.id, value: res.data.bankAccount });
           toast('success', 'Đã ghi nhận tra cứu STK vào nhật ký kiểm toán');
           return true;
         }}
       />
 
+      {selectedPayout && reconciliation && <AdminReauthDialog
+        open={reconcileOpen} onOpenChange={setReconcileOpen}
+        actionTitle="Ghi nhận đối soát chứng từ ngân hàng"
+        actionDescription={reconciliation.outcome === 'SENT'
+          ? 'Xác nhận đã ghi nợ. Lượt chuyển gốc sẽ chờ tất toán theo đúng mã giao dịch.'
+          : 'Xác nhận lệnh gốc không thực hiện và không còn chờ. Sau khi ghi nhận mới có thể bắt đầu lượt khác.'}
+        operation="PAYOUT_SETTLE" targetId={selectedPayout.id}
+        payload={{ purpose: 'PAYOUT_TRANSFER_RECONCILIATION', payoutId: selectedPayout.id, ...reconciliation }}
+        onVerified={async ({ reauthToken }) => {
+          const id = selectedPayout.id;
+          const result = await reconcileAdminPayoutTransferAction(id, reconciliation, reauthToken);
+          if (!result.success) {
+            toast('error', 'Chưa thể ghi nhận đối soát', result.message);
+            return false;
+          }
+          if (activePayoutId.current !== id) return true;
+          toast('success', 'Đã ghi nhận kết quả đối soát chứng từ');
+          setReconcileOpen(false);
+          setReconciliation(null);
+          await refreshActiveDrawer(id);
+          return true;
+        }}
+      />}
+
       <AdminReauthDialog
+        key={`settle:${selectedPayout?.id ?? ''}`}
         open={settleReauthOpen}
         onOpenChange={setSettleReauthOpen}
         actionTitle="Xác nhận tất toán chi trả Creator"
         operation="PAYOUT_SETTLE"
         targetId={selectedPayout?.id ?? ''}
-        getPayload={() => ({ payoutId: selectedPayout?.id ?? '', settlementReference: bankReference.trim() || 'manual' })}
+        getPayload={() => ({ payoutId: selectedPayout?.id ?? '', settlementReference: settlementReference || 'manual' })}
         requireReason
         confirmLabel="Hoàn tất chi trả (PAID)"
         onVerified={async ({ reauthToken, reason }) => {
           if (!selectedPayout) return false;
           const res = await approveManualAdminPayoutAction(selectedPayout.id, {
             reauthToken,
-            bankReference: bankReference.trim() || undefined,
+            bankReference: settlementReference || undefined,
             note: reason,
           });
           if (!res.success || !res.data) {
             toast('error', 'Không thể hoàn tất chi trả', res.message);
             return false;
           }
+          if (activePayoutId.current !== selectedPayout.id) return true;
           setSelectedPayout(res.data);
           toast('success', 'Đã xác nhận tất toán chi trả (PAID)');
           await refreshActiveDrawer(selectedPayout.id);

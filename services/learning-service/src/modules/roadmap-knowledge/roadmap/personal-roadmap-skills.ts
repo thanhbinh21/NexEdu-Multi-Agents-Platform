@@ -4,8 +4,9 @@ import type { CareerNativeDraft, CareerSkillComposition, CareerSkillSelection, P
 import { PersonalRoadmapError, personalFingerprint, PERSONAL_UUID } from './personal-roadmap-command.js';
 import { personalOrigin } from './personal-roadmap-structure.js';
 
-export interface SkillsCreateDraftInput { commandId: string; title?: string; skills: CareerSkillSelection[] }
-export interface SkillsCreateRecipe { commandId: string; title: string; mode: 'SKILLS'; skills: CareerSkillSelection[]; sourceFingerprint: string }
+export interface SkillsCreateDraftInput { commandId: string; title?: string; skills: CareerSkillSelection[]; excludedCanonicalItemIds?: string[] }
+export interface SkillsCreateRecipe { commandId: string; title: string; mode: 'SKILLS'; skills: CareerSkillSelection[];
+  sourceFingerprint: string; excludedCanonicalItemIds?: string[] }
 export interface PreparedSkillsCreate {
   recipe: SkillsCreateRecipe;
   recipeHash: string;
@@ -19,6 +20,7 @@ export interface PreparedSkillsCreate {
   publicSources: { roadmapIds: string[]; itemIds: string[] };
   impacts: CareerSkillComposition['outcomes'];
   gaps: CareerSkillComposition['outcomes'];
+  pruning?: { removedItems: { itemId: string; title: string; reason: 'EXCLUDED_BY_REQUEST' }[] };
 }
 export interface AppendedSkillRoadmapDocument {
   document: PersonalRoadmapDocument;
@@ -344,12 +346,39 @@ export async function prepareSkillsCreate(catalog: RoadmapCatalogSnapshot, input
     ? `Lộ trình ${input.skills.slice(0, 3).map(skill => skill.label).join(' · ')}`.slice(0, 200) : 'My Roadmap';
   if (!title || title.length > 200 || /[\u0000-\u001f\u007f]/u.test(title)) fail('INVALID_INPUT', 400, 'Plan title must contain 1 to 200 characters');
   const composition = await resolvePersonalSkills(catalog, input.skills);
+  const excluded = [...new Set(input.excludedCanonicalItemIds ?? [])].sort();
+  let pruning: PreparedSkillsCreate['pruning'];
+  if (excluded.length) {
+    const excludedIds = new Set(excluded);
+    const selectedItems = new Set(composition.canonicalItems.map(item => item.itemId));
+    if (excluded.length > 100 || excluded.some(id => !selectedItems.has(id))
+      || composition.outcomes.some(outcome => outcome.itemIds.length && outcome.itemIds.every(id => excludedIds.has(id)))) {
+      fail('INVALID_INPUT', 400, 'Exclusions must belong to the selected Skills and keep content in each Skill');
+    }
+    for (const { roadmapId } of composition.outcomes) {
+      const roadmap = catalog.dataset.roadmaps.find(source => source.id === roadmapId);
+      if (!roadmap) continue;
+      const itemByPlacement = new Map(roadmap.placements.map(placement => [placement.id, placement.itemId]));
+      if (roadmap.relations.some(edge => edge.type === 'PREREQUISITE'
+        && excludedIds.has(itemByPlacement.get(edge.fromPlacementId) ?? '')
+        && selectedItems.has(itemByPlacement.get(edge.toPlacementId) ?? '')
+        && !excludedIds.has(itemByPlacement.get(edge.toPlacementId) ?? ''))) {
+        fail('INVALID_INPUT', 400, 'A remaining Item requires an excluded prerequisite');
+      }
+    }
+    pruning = { removedItems: excluded.map(itemId => ({
+      itemId, title: catalog.dataset.items.find(item => item.id === itemId)!.title, reason: 'EXCLUDED_BY_REQUEST',
+    })) };
+    composition.canonicalItems = composition.canonicalItems.filter(item => !excludedIds.has(item.itemId));
+    for (const outcome of composition.outcomes) outcome.itemIds = outcome.itemIds.filter(id => !excludedIds.has(id));
+  }
   const document = composePersonalSkills(catalog, composition);
   if (!document.placements.length) fail('INVALID_INPUT', 400, 'Select at least one skill with NexEdu learning content');
   const validation = validatePersonalRoadmapDocument(document);
   if (validation.errors.length) fail(validation.errors.some(error => error.reason === 'DOCUMENT_TOO_LARGE') ? 'DOCUMENT_TOO_LARGE' : 'INVALID_GRAPH', 400, validation.errors[0]!.reason);
   const learningState: PreparedSkillsCreate['projection']['learningState'] = { cursorPlacementId: null, selectedChoices: {}, skippedPlacementIds: [], notes: {}, privateStatuses: {} };
-  const recipe: SkillsCreateRecipe = { commandId: input.commandId, title, mode: 'SKILLS', skills: structuredClone(input.skills), sourceFingerprint: composition.fingerprint };
+  const recipe: SkillsCreateRecipe = { commandId: input.commandId, title, mode: 'SKILLS', skills: structuredClone(input.skills),
+    sourceFingerprint: composition.fingerprint, ...(excluded.length ? { excludedCanonicalItemIds: excluded } : {}) };
   const projection = { title, status: 'ACTIVE' as const, revision: 1 as const, sourceRoadmapId: null, document, learningState };
   const documentHash = personalFingerprint(document);
   const initStateHash = personalFingerprint(learningState);
@@ -359,5 +388,6 @@ export async function prepareSkillsCreate(catalog: RoadmapCatalogSnapshot, input
     publicSources: { roadmapIds: [...new Set(composition.outcomes.flatMap(outcome => outcome.roadmapId ? [outcome.roadmapId] : []))].sort(),
       itemIds: [...new Set(composition.outcomes.flatMap(outcome => outcome.itemIds))].sort() },
     impacts: composition.outcomes, gaps: composition.outcomes.filter(outcome => outcome.status !== 'FULL_ROADMAP'),
+    ...(pruning ? { pruning } : {}),
   };
 }

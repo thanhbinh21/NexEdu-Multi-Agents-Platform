@@ -1,4 +1,4 @@
-import { Controller, Get, Header, HttpCode, HttpException, HttpStatus, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, HttpCode, HttpException, HttpStatus, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { aiCapabilitySchema } from '@lms/types';
 import { readTraceId, ServicePurpose, ServiceScopes, ServiceTokenGuard, type VerifiedServiceAuth } from '@lms/nestjs-common';
 import type { InternalScope } from '@lms/nestjs-common';
@@ -34,10 +34,11 @@ export class AiCapabilityController {
   @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('ai:capability:read' as InternalScope)
   @ServicePurpose('ai:capability:profile')
-  async profile(@Param('capability') capability: string, @Req() request: AuthenticatedRequest) {
+  async profile(@Param('capability') capability: string, @Query('operation') operation: 'ANALYSIS' | 'ROADMAP_GENERATION' | undefined,
+    @Req() request: AuthenticatedRequest) {
     try {
       const auth = caller(request);
-      const data = await this.ai.getCapabilityProfile(capability, auth.scopes);
+      const data = await this.ai.getCapabilityProfile(capability, auth.scopes, operation);
       return { success: true, code: HttpStatus.OK, message: 'OK', data, trace_id: traceId(request) };
     } catch (error) { return mapError(error, request); }
   }

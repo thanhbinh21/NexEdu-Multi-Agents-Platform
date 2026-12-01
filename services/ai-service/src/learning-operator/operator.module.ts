@@ -19,11 +19,13 @@ import { OperatorRunnerService } from './operator-runner.service.js';
 import { OperatorController } from './operator.controller.js';
 import { AgentJobOutboxService } from './jobs/agent-job-outbox.service.js';
 import { browserLiveSession } from '../qualification/browser-live-session.js';
+import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
 
 @Module({
   imports: [PrismaModule, CapabilitiesModule, IntegrationsModule],
   controllers: [OperatorController],
   providers: [
+    AiUseGuard,
     InternalGuard,
     AgentJobOutboxService,
     {
@@ -49,8 +51,8 @@ import { browserLiveSession } from '../qualification/browser-live-session.js';
     },
     {
       provide: OperatorTaskService,
-      inject: [PrismaService, AiCapabilityService],
-      useFactory: (prisma: PrismaService, capabilities: AiCapabilityService) => {
+      inject: [PrismaService, AiCapabilityService, AgentAccountClient],
+      useFactory: (prisma: PrismaService, capabilities: AiCapabilityService, auth: AgentAccountClient) => {
         const policy = loadAiPolicy(process.env).operator;
         return new OperatorTaskService(prisma, policy, async backupConsent => {
           try { await capabilities.assertCapabilityAvailable('operator-decision', ['ai:operator:use'], backupConsent); }
@@ -59,7 +61,11 @@ import { browserLiveSession } from '../qualification/browser-live-session.js';
               error instanceof AiCapabilityError ? error.statusCode : 503);
           }
         }, requestId => capabilities.getUsageProjection('ai-service', requestId),
-        () => capabilities.getBackupConsentProfile('operator-decision', ['ai:operator:use']));
+        () => capabilities.getBackupConsentProfile('operator-decision', ['ai:operator:use']), async actor => {
+          if (actor) await auth.assertActive(actor);
+          try { return await capabilities.getCapabilityProfile('operator-decision', ['ai:operator:use']); }
+          catch { return undefined; }
+        });
       },
     },
     {

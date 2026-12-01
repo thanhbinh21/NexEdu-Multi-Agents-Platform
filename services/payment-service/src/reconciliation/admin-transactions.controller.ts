@@ -298,17 +298,14 @@ export class AdminTransactionsController {
 
         const items = rows.map((row) => {
           const amountDecimal = decimalToString(row.amount);
-          const hasProviderRef = Boolean(row.settlementReference);
           return {
             ...row,
             currency: 'VND',
             amount: Number(amountDecimal),
             amountDecimal,
             amountMinor: toMinorUnits(amountDecimal, 'VND'),
-            providerVerified: row.status === 'PAID' && hasProviderRef,
-            verificationStatus: row.status === 'PAID'
-              ? (hasProviderRef ? 'PROVIDER_VERIFIED' : 'MANUAL_RECORDED')
-              : 'UNVERIFIED',
+            providerVerified: false,
+            verificationStatus: row.status === 'PAID' || row.settlementReference ? 'MANUAL_RECORDED' : 'UNVERIFIED',
           };
         });
         const totalDecimal = decimalToString(agg._sum.amount ?? 0);

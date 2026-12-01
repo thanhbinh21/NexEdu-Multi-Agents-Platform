@@ -23,7 +23,9 @@ import { useHydrated } from '@/hooks/use-hydrated';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { cn } from '@/lib/utils';
 import { usePersonalActorId } from '../roadmap/personal/editor/personal-draft-provider';
-import { useDeepResearch } from '../roadmap/personal/operator/use-deep-research';
+import { useDeepResearch, type StartDeepResearchParams } from '../roadmap/personal/operator/use-deep-research';
+import { ResearchRequestMessage } from './research-request-message';
+import { ResearchHistoryItem } from '../roadmap/personal/operator/research/research-history-list';
 import { dismissTerminalTask, isActiveResearchStatus } from './research-background-bus';
 import { ResearchForm } from '../roadmap/personal/operator/research/research-form';
 import { ResearchProgress } from '../roadmap/personal/operator/research/research-progress';
@@ -33,40 +35,23 @@ import {
 } from '../roadmap/personal/operator/research/research-result-summary';
 import {
   buildRetryDraftFromTask,
-  RESEARCH_MODE_LABELS,
-  STATUS_LABELS,
   type ResearchRetryDraft,
 } from '../roadmap/personal/operator/research/research-labels';
 
-function formatShortTime(iso: string): string {
-  const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) return '';
-  const diffMin = Math.max(0, Math.floor((Date.now() - ms) / 60_000));
-  if (diffMin < 1) return 'Vừa xong';
-  if (diffMin < 60) return `${diffMin} phút trước`;
-  const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour} giờ trước`;
-  return new Date(ms).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
-}
-
 const STARTER_RESEARCH_PROMPTS: ReadonlyArray<{
   label: string;
-  mode: 'APP_BLUEPRINT' | 'TECH_DECISION' | 'PROJECT_TO_SKILL';
   goal: string;
 }> = [
   {
-    label: 'So sánh PostgreSQL 16 vs SQLite',
-    mode: 'TECH_DECISION',
+    label: 'SQLite hay PostgreSQL cho ứng dụng nhỏ?',
     goal: 'So sánh PostgreSQL 16 và SQLite cho hệ thống quản lý học tập quy mô nhỏ với ngân sách miễn phí.',
   },
   {
-    label: 'Kiến trúc ứng dụng đặt lịch',
-    mode: 'APP_BLUEPRINT',
+    label: 'Ứng dụng đặt lịch nên có kiến trúc nào?',
     goal: 'Thiết kế kiến trúc ứng dụng đặt lịch học tập trực tuyến cho nhóm 2 người trong 6 tuần.',
   },
   {
-    label: 'Kỹ năng cần cho Backend API',
-    mode: 'PROJECT_TO_SKILL',
+    label: 'Xây REST API cần những kỹ năng gì?',
     goal: 'Xác định các kỹ năng cốt lõi và lộ trình học để xây dựng REST API an toàn theo chuẩn OWASP.',
   },
 ];
@@ -81,9 +66,13 @@ function DeepResearchWorkspaceForActor({
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [composingNew, setComposingNew] = useState(!initialTaskId);
+  const [preferredFormat, setPreferredFormat] = useState<'PDF' | 'MARKDOWN'>('PDF');
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [prefillDraft, setPrefillDraft] = useState<ResearchRetryDraft | null>(null);
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const [mobile, setMobile] = useState(false);
+  const [pendingRequest, setPendingRequest] = useState<StartDeepResearchParams | null>(null);
 
   const research = useDeepResearch({
     enabled: Boolean(actorId),
@@ -105,6 +94,7 @@ function DeepResearchWorkspaceForActor({
     if (typeof window === 'undefined') return;
     const mq = window.matchMedia('(min-width: 768px)');
     const syncDrawer = (matches: boolean) => {
+      setMobile(!matches);
       if (!matches) setSidebarOpen(false);
     };
     syncDrawer(mq.matches);
@@ -112,6 +102,28 @@ function DeepResearchWorkspaceForActor({
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
+
+  useEffect(() => {
+    if (!mobile || !sidebarOpen) return;
+    const drawer = sidebarRef.current;
+    if (!drawer) return;
+    const focusable = () => [...drawer.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled)')];
+    focusable()[0]?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); setSidebarOpen(false); }
+      if (event.key !== 'Tab') return;
+      const items = focusable();
+      const first = items[0];
+      const last = items.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    };
+    drawer.addEventListener('keydown', onKeyDown);
+    return () => {
+      drawer.removeEventListener('keydown', onKeyDown);
+      sidebarToggleRef.current?.focus();
+    };
+  }, [mobile, sidebarOpen]);
 
   const syncTaskUrl = useCallback(
     (taskId: string | null) => {
@@ -122,6 +134,7 @@ function DeepResearchWorkspaceForActor({
 
   const handleSelectTask = (taskId: string) => {
     setComposingNew(false);
+    setPendingRequest(null);
     research.setSelectedTaskId(taskId);
     syncTaskUrl(taskId);
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
@@ -130,6 +143,7 @@ function DeepResearchWorkspaceForActor({
   };
 
   const handleNewResearch = () => {
+    setPendingRequest(null);
     setPrefillDraft(null);
     setComposingNew(true);
     research.setSelectedTaskId(null);
@@ -166,8 +180,8 @@ function DeepResearchWorkspaceForActor({
   };
 
   const activeTask = research.activeTask;
-  const shownTask = activeTask ?? (composingNew ? null : research.displayedTask);
-  const showForm = Boolean(actorId && !activeTask && (composingNew || !shownTask));
+  const shownTask = composingNew ? null : research.displayedTask;
+  const showForm = Boolean(actorId && (composingNew || !shownTask));
 
   return (
     <AppShell constrainedViewport withFooter={false}>
@@ -175,6 +189,9 @@ function DeepResearchWorkspaceForActor({
         {/* Sidebar */}
         {openSidebarOverlay(sidebarOpen, () => setSidebarOpen(false))}
         <aside
+          ref={sidebarRef}
+          role={mobile && sidebarOpen ? 'dialog' : undefined}
+          aria-modal={mobile && sidebarOpen ? true : undefined}
           id="research-workspace-sidebar"
           aria-label="Lịch sử nghiên cứu công nghệ"
           aria-hidden={!sidebarOpen}
@@ -211,7 +228,7 @@ function DeepResearchWorkspaceForActor({
             <Button
               type="button"
               className="h-9 w-full justify-start gap-2 text-xs font-semibold shadow-xs"
-              disabled={!actorId || Boolean(activeTask)}
+              disabled={!actorId}
               onClick={handleNewResearch}
             >
               <Plus className="size-4 shrink-0" aria-hidden="true" />
@@ -233,32 +250,8 @@ function DeepResearchWorkspaceForActor({
               <p className="px-2 py-2 text-muted-foreground">Chưa có phiên nghiên cứu nào.</p>
             ) : (
               <div className="space-y-1">
-                {research.tasks.map((item) => {
-                  const isSelected = shownTask?.id === item.id;
-                  const mode = item.inputSnapshot?.researchMode;
-                  const modeLabel = mode ? RESEARCH_MODE_LABELS[mode] : 'Nghiên cứu';
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-current={isSelected ? 'true' : undefined}
-                      onClick={() => handleSelectTask(item.id)}
-                      className={cn(
-                        'w-full rounded-xl border px-2.5 py-2 text-left transition-colors',
-                        isSelected
-                          ? 'border-primary/30 bg-primary/10 text-foreground shadow-2xs'
-                          : 'border-transparent text-foreground/85 hover:border-border/60 hover:bg-muted/60',
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-1.5 text-[10px]">
-                        <span className="truncate font-semibold text-primary">{STATUS_LABELS[item.status]}</span>
-                        <span className="shrink-0 text-muted-foreground">{formatShortTime(item.updatedAt)}</span>
-                      </div>
-                      <p className="mt-0.5 line-clamp-2 text-xs font-medium leading-snug text-foreground">{item.goal}</p>
-                      <p className="mt-0.5 truncate text-[10px] text-muted-foreground">{modeLabel}</p>
-                    </button>
-                  );
-                })}
+                {research.tasks.map(item => <ResearchHistoryItem key={item.id} task={item} selected={shownTask?.id === item.id} onSelect={handleSelectTask} />)}
+                {research.nextCursor && <Button type="button" variant="ghost" size="sm" loading={research.loadingMore} onClick={() => void research.loadMore()}>Tải thêm</Button>}
               </div>
             )}
           </div>
@@ -282,7 +275,7 @@ function DeepResearchWorkspaceForActor({
         </aside>
 
         {/* Main Research Canvas */}
-        <section className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/45">
+        <section inert={mobile && sidebarOpen} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/45">
           <header className="z-10 flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-card/85 px-3.5 py-2.5 backdrop-blur-md">
             <div className="flex min-w-0 items-center gap-2.5">
               {!sidebarOpen && (
@@ -326,8 +319,8 @@ function DeepResearchWorkspaceForActor({
             )}
           </header>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-8">
-            <div className="mx-auto max-w-4xl space-y-5">
+          <div className="flex min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-10">
+            <div className={cn("mx-auto w-full max-w-4xl space-y-6", showForm && !pendingRequest && "my-auto")}>
               {!actorId ? (
                 <div className="rounded-3xl border border-primary/20 bg-card/90 p-6 shadow-sm backdrop-blur-md md:p-8">
                   <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
@@ -376,21 +369,49 @@ function DeepResearchWorkspaceForActor({
                       className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive"
                     >
                       <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                      <span>{research.error}</span>
+                      <span className="flex-1">{research.error}</span>
+                      <Button type="button" variant="outline" size="sm" disabled={research.loading}
+                        onClick={() => void Promise.all([research.refreshList(), research.reloadCapabilities()])}>
+                        Tải lại trạng thái
+                      </Button>
                     </div>
                   )}
 
-                  {showForm && (
-                    <div className="space-y-4">
+                  {actorId && (
+                    <div hidden={!showForm || research.submitting} className="mx-auto max-w-3xl space-y-5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <h2 className="text-base font-semibold text-foreground">Đặt yêu cầu nghiên cứu mới</h2>
-                          <p className="text-xs text-muted-foreground">
-                            Chọn chế độ phân tích, nhập mục tiêu và các ràng buộc để AI tổng hợp báo cáo có trích dẫn nguồn.
+                          <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">Bạn muốn tìm hiểu điều gì?</h2>
+                          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+                            Mô tả yêu cầu bằng lời của bạn. Trợ lý tự xác định cách nghiên cứu và tổng hợp báo cáo có trích dẫn nguồn.
                           </p>
                         </div>
                       </div>
 
+                      <ResearchForm
+                        key={prefillDraft ? `prefill-${prefillDraft.key}` : 'default'}
+                        actorId={actorId}
+                        preferredFormat={preferredFormat}
+                        onPreferredFormatChange={setPreferredFormat}
+                        capabilities={research.capabilities}
+                        capabilitiesLoading={research.capabilitiesLoading}
+                        capabilitiesError={research.capabilitiesError}
+                        onReloadCapabilities={research.reloadCapabilities}
+                        submitting={research.submitting}
+                        disabledByActiveTask={Boolean(activeTask)}
+                        prefillDraft={prefillDraft}
+                        onStart={async (params) => {
+                          setPendingRequest(params);
+                          const created = await research.startResearch(params);
+                          if (created) {
+                            setPendingRequest(null);
+                            setComposingNew(false);
+                            setPrefillDraft(null);
+                            syncTaskUrl(created.id);
+                          }
+                          return created;
+                        }}
+                      />
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
                           <Sparkles className="size-3 text-primary" aria-hidden="true" />
@@ -403,7 +424,7 @@ function DeepResearchWorkspaceForActor({
                             onClick={() =>
                               setPrefillDraft({
                                 key: Date.now(),
-                                researchMode: preset.mode,
+                                researchMode: 'APP_BLUEPRINT',
                                 goal: preset.goal,
                                 appType: '',
                                 teamSize: '',
@@ -424,37 +445,24 @@ function DeepResearchWorkspaceForActor({
                         ))}
                       </div>
 
-                      <ResearchForm
-                        key={prefillDraft ? `prefill-${prefillDraft.key}` : 'default'}
-                        capabilities={research.capabilities}
-                        capabilitiesLoading={research.capabilitiesLoading}
-                        capabilitiesError={research.capabilitiesError}
-                        onReloadCapabilities={research.reloadCapabilities}
-                        submitting={research.submitting}
-                        disabledByActiveTask={Boolean(activeTask)}
-                        prefillDraft={prefillDraft}
-                        onStart={async (params) => {
-                          const created = await research.startResearch(params);
-                          if (created) {
-                            setComposingNew(false);
-                            setPrefillDraft(null);
-                            syncTaskUrl(created.id);
-                          }
-                          return created;
-                        }}
-                      />
                     </div>
                   )}
 
+                  {showForm && pendingRequest && <>
+                    <ResearchRequestMessage goal={pendingRequest.goal} language={pendingRequest.language} inputSnapshot={{ seeds: pendingRequest.seeds, additionalContext: pendingRequest.additionalContext, constraints: pendingRequest.constraints, versionConstraint: pendingRequest.versionConstraint }} />
+                    {research.submitting && <p role="status" className="flex items-center gap-3 text-sm text-muted-foreground"><Agent2Avatar className="size-8" /><Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />Đang phân tích yêu cầu...</p>}
+                  </>}
+
                   {shownTask && (
-                    <div className="space-y-4 rounded-2xl border border-border/70 bg-card/90 p-4 shadow-xs md:p-5">
-                      <ResearchProgress
+                    <div className="space-y-7">
+                      <ResearchRequestMessage goal={shownTask.goal} language={shownTask.language} inputSnapshot={shownTask.inputSnapshot} />
+                      {(!shownTask.result || isActiveResearchStatus(shownTask.status) || shownTask.executionState === 'RECOVERING' || shownTask.reason === 'PROVIDER_OUTCOME_UNCERTAIN' || shownTask.status === 'FAILED' || shownTask.status === 'EXPIRED') && <ResearchProgress
                         task={shownTask}
                         isRunning={Boolean(activeTask && activeTask.id === shownTask.id)}
                         cancelling={research.cancelling}
                         onCancel={research.cancelResearch}
                         onRetryWithConfig={handleRetryWithConfig}
-                      />
+                      />}
 
                       {shownTask.result && (
                         <ResearchResultSummary
@@ -465,6 +473,7 @@ function DeepResearchWorkspaceForActor({
                           onCopy={handleCopyMarkdown}
                           onDownloadPdf={research.downloadPdf}
                           onAskFollowUp={shownTask.result.sources.length > 0 ? handleFollowUpResearch : undefined}
+                          preferredFormat={preferredFormat}
                         />
                       )}
                     </div>

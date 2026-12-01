@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { OwnerPrepareRequest } from '@lms/types';
+import { serviceBodyHash } from '@lms/nestjs-common';
 import { OperatorRunnerService } from '../../src/learning-operator/operator-runner.service.js';
 import { OwnerDispatchNotStartedError, RemoteOperatorWriteBoundary } from '../../src/learning-operator/remote-operator-write.boundary.js';
 
@@ -240,7 +242,10 @@ describe('Operator append preparation', () => {
     const tx = { $queryRaw: vi.fn(async () => [task]), learningOperatorTask: { findUnique: vi.fn(async () => task), update: vi.fn() },
       learningOperatorOperation: { create: vi.fn(async (args) => ({ id: prepared.operationId, ...args.data })) } };
     const tasks = { prisma: { $transaction: vi.fn(async (run) => run(tx)), learningOperatorOperation: { count: vi.fn(async () => 0) } }, updateLease: vi.fn() };
-    const owner = { prepare: vi.fn(async () => prepared), execute: vi.fn() };
+    const owner = { prepare: vi.fn(async (request: OwnerPrepareRequest) => ({ ...prepared,
+      taskId: request.taskId, operationId: request.operationId, controlEpoch: request.expectedControlEpoch,
+      commandId: request.recipe.commandId, recipeHash: serviceBodyHash(request.recipe),
+    })), execute: vi.fn() };
     const provider = { decide: vi.fn() };
     const runner = new OperatorRunnerService(tasks as any, {} as any, provider as any, {} as any, owner as any, async () => {});
     const actor = { userId: task.ownerId, userRole: 'learner', traceId: 'technical-fixture' };
@@ -248,6 +253,10 @@ describe('Operator append preparation', () => {
     await (runner as any).prepareAppend(actor, task, lease);
     expect(owner.prepare).toHaveBeenCalledWith(expect.objectContaining({ expectedControlEpoch: 3,
       recipe: expect.objectContaining({ mode: 'ADD_SKILL', ...append }) }), { traceId: actor.traceId });
+    expect(tasks.updateLease).toHaveBeenCalledWith(lease, { checkpoint: expect.objectContaining({
+      pendingOwnerPrepare: expect.objectContaining({ request: owner.prepare.mock.calls[0]?.[0], requestHash: expect.any(String) }),
+    }) });
+    expect(tasks.updateLease.mock.invocationCallOrder[0]).toBeLessThan(owner.prepare.mock.invocationCallOrder[0]!);
     expect(tx.learningOperatorOperation.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
       planId: append.planId, projection: expect.objectContaining({ append: prepared.preview }),
     }) }));

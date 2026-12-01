@@ -215,6 +215,18 @@ describe('public Creator projection response contract', () => {
     expect(new Headers(fetchMock.mock.calls[0]?.[1].headers).get('x-trace-id')).toBe('trace-creators');
   });
 
+  it('fails closed rather than treating a truncated public Creator projection as complete', async () => {
+    fetchMock.mockResolvedValueOnce(authResponse({ success: true, code: 200, data: {
+      creators: Array.from({ length: 500 }, (_, index) => ({ id: `creator-${index}` })),
+      candidateCount: 501,
+      truncated: true,
+    } }));
+
+    await expect(fetchPublicCreators('trace-truncated')).resolves.toEqual({
+      available: false, reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE',
+    });
+  });
+
   it.each([
     ['malformed Creator row', { creators: [{ id: '' }], candidateCount: 1, truncated: false }],
     ['inconsistent count', { creators: [{ id: 'creator-1' }], candidateCount: 2, truncated: false }],

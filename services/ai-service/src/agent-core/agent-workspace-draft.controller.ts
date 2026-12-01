@@ -3,6 +3,7 @@ import { readTraceId, InternalGuard, InternalScopes, ServicePurpose, ServiceScop
 import type { InternalScope } from '@lms/nestjs-common';
 import { AgentRuntimeError, safeAgentErrorMessage, safeAgentErrorReason, safeAgentStatusCode } from './agent-runtime.error.js';
 import { AgentWorkspaceDraftService } from './agent-workspace-draft.service.js';
+import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
 
 type DraftRequest = { headers: Record<string, string | string[] | undefined> };
 type DraftMode = 'COMPANION' | 'OPERATOR';
@@ -24,7 +25,7 @@ function rethrowSafe(error: unknown, traceId: string): never {
 }
 
 @Controller('internal/agent-workspace/drafts')
-@UseGuards(ServiceTokenGuard, InternalGuard)
+@UseGuards(ServiceTokenGuard, InternalGuard, AiUseGuard)
 export class AgentWorkspaceDraftController {
   constructor(private readonly drafts: AgentWorkspaceDraftService) {}
 

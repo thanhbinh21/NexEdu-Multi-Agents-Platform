@@ -113,7 +113,11 @@ describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () 
         $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(txMock)),
       };
 
-      const svc = new ResearchTaskService(prismaMock as never);
+      vi.stubEnv('NEXEDU_RESEARCH_V2_ENABLED', 'true');
+      const svc = new ResearchTaskService(prismaMock as never, undefined, {
+        evaluateCapabilityRoutes: vi.fn(async () => ({ routes: [{ profile: { enabled: true, provider: 'deepseek',
+          logicalModelId: 'deepseek-v4-flash', profileVersion: 'research-deepseek-v1', termsVersion: 'v1' } }] })),
+      } as never);
       const view = await svc.startResearch(
         ownerId,
         {
@@ -121,7 +125,7 @@ describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () 
           goal: 'Compare PostgreSQL 16 and 18 JSON_TABLE support',
           seeds: [],
           language: 'vi',
-          consent: { termsVersion: 'v1', profileVersion: 'research-gemini-free-v1', accepted: true },
+          consent: { termsVersion: 'v1', profileVersion: 'research-deepseek-v1', accepted: true },
         },
         { traceId: 'trace-t11' },
       );

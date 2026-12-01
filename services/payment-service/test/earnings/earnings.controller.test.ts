@@ -39,6 +39,32 @@ function makePrisma(earnings: unknown[], orders: unknown[]) {
   };
 }
 
+describe('Creator sales order page', () => {
+  it('derives the Creator filter from identity and returns only safe sale fields', async () => {
+    const prisma = { order: {
+      count: vi.fn().mockResolvedValue(21),
+      findMany: vi.fn().mockResolvedValue([{ id: 'order-1', productType: 'COURSE', productTitle: 'HTTP', courseTitle: 'Old title', amount: decimal(100_000), currency: 'VND', status: 'COMPLETED', createdAt: new Date('2026-11-01'), paidAt: new Date('2026-11-01'), userId: 'private-buyer', paymentCode: 'private-code' }]),
+    } };
+    const res = response('creator-1');
+    await new EarningsController(prisma as any).getCreatorOrders({ headers: {}, query: { page: '2', limit: '20', status: 'COMPLETED', q: 'HTTP' } } as any, res as any);
+    expect(prisma.order.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ instructorId: 'creator-1', status: 'COMPLETED' }), skip: 20, take: 20 }));
+    const data = res.json.mock.calls[0][0].data;
+    expect(data).toMatchObject({ total: 21, page: 2, limit: 20, hasMore: false, items: [{ productTitle: 'HTTP', amount: 100_000 }] });
+    expect(data.items[0]).not.toHaveProperty('userId');
+    expect(data.items[0]).not.toHaveProperty('paymentCode');
+  });
+
+  it('rejects a client-supplied Creator identity or invalid page before querying sales', async () => {
+    const prisma = { order: { findMany: vi.fn(), count: vi.fn() } };
+    for (const query of [{ instructorId: 'another-creator' }, { page: '-1' }]) {
+      const res = response();
+      await new EarningsController(prisma as any).getCreatorOrders({ headers: {}, query } as any, res as any);
+      expect(res.status).toHaveBeenCalledWith(400);
+    }
+    expect(prisma.order.findMany).not.toHaveBeenCalled();
+  });
+});
+
 describe('Creator earnings summary', () => {
   it('reports gross, fee, net, refund, reserved payout and withdrawn amounts from owner snapshots', async () => {
     const earnings = [

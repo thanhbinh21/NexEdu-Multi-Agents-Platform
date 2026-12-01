@@ -4,6 +4,7 @@ import { QualificationCallBudget } from '../../../src/capabilities/qualification
 import { deriveOperatorCapabilityRequestId } from '../../../src/learning-operator/providers/ai-decision.provider.js';
 import { deriveCompanionCapabilityRequestId } from '../../../src/learning-companion/providers/ai-companion.provider.js';
 import { deriveFallbackCapabilityRequestId, type InferenceFallbackV1 } from '../../../src/infrastructure/llm/inference-fallback.js';
+import { parseQualificationCaseSummary } from '../../../src/qualification/corpus.js';
 
 const job = { schemaVersion: 2, jobId: '11111111-1111-4111-8111-111111111111', kind: 'RUN_OPERATOR',
   targetId: '22222222-2222-4222-8222-222222222222', targetRevision: 3, deliveryRevision: 1,
@@ -67,6 +68,33 @@ function liveCompanionRuntime() {
 }
 
 describe('AI background job worker', () => {
+  it('restores readiness when Kafka rejoins after a transient crash', async () => {
+    vi.stubEnv('KAFKA_BROKER', '127.0.0.1:9092');
+    const listeners = new Map<string, () => void>();
+    const consumer = {
+      events: { CRASH: 'crash', GROUP_JOIN: 'group_join', STOP: 'stop', DISCONNECT: 'disconnect' },
+      on: (event: string, listener: () => void) => listeners.set(event, listener),
+      subscribe: vi.fn(async () => undefined),
+      run: vi.fn(async () => undefined),
+      stop: vi.fn(async () => undefined),
+      disconnect: vi.fn(async () => undefined),
+    };
+    const { worker } = workerFixture(undefined, 'worker', async () => consumer);
+    try {
+      await worker.onModuleInit();
+      expect(worker.isReady()).toBe(true);
+      listeners.get('crash')?.();
+      expect(worker.isReady()).toBe(false);
+      listeners.get('group_join')?.();
+      expect(worker.isReady()).toBe(true);
+    } finally {
+      await worker.onModuleDestroy();
+      vi.unstubAllEnvs();
+    }
+    listeners.get('group_join')?.();
+    expect(worker.isReady()).toBe(false);
+  });
+
   it.each(['valid', 'wrong-operation', 'unsettled', 'restart'])('allows one same-process confirmed Apply only: %s', async scenario => {
     const runtime: any = liveRuntime(); Object.assign(runtime.manifest, { scope: 'OPERATOR_ONLY', ownerApply: true, operatorDialogue: { replies: [] } });
     const fixture = workerFixture(undefined, 'api', undefined, runtime);
@@ -210,6 +238,128 @@ describe('AI background job worker', () => {
     await expect((fixture.worker as any).qualificationResultSettled(job, runtime.manifest)).resolves.toBe(true);
     fixture.tx.aiProviderRequest.findFirst.mockResolvedValueOnce(settled as any).mockResolvedValueOnce({ status: 'UNKNOWN', attempts: [] } as any);
     await expect((fixture.worker as any).qualificationResultSettled(job, runtime.manifest)).resolves.toBe(false);
+  });
+  it('accepts and reports a pinned DeepSeek one-GENERATE settlement with explicit cost provenance', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.qualificationProvider = 'DEEPSEEK';
+    runtime.manifest.usdAccountingBasis = 'GENERATION_LEDGER';
+    runtime.manifest.pinnedRoute = { model: 'deepseek-v4-flash', projectId: 'deepseek-account', profileVersion: 'deepseek-v1@abc123' };
+    runtime.manifest.operatorDialogue = { replies: [] };
+    runtime.manifest.limits.maxOperatorCalls = 1;
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const requestId = deriveOperatorCapabilityRequestId(job.targetId, 1);
+    const generate = { attemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', phase: 'GENERATE', dispatchState: 'SETTLED',
+      settledAt: new Date('2026-11-12T00:00:00.000Z'), observedInputTokens: 28, observedOutputTokens: 12, observedUsdMicros: 5n,
+      outcome: 'SETTLED|DEEPSEEK|COST=REPORTED|INPUT_TOKENS=28|OUTPUT_TOKENS=12|CACHED=7|REASONING=3' };
+    const request = { requestId, provider: 'deepseek', status: 'SETTLED', model: runtime.manifest.pinnedRoute.model,
+      projectId: runtime.manifest.pinnedRoute.projectId, profileVersion: runtime.manifest.pinnedRoute.profileVersion,
+      attempts: [generate] };
+    const task = { id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator,
+      kind: 'GOAL_TO_SKILLS', status: 'COMPLETED', decisionCount: 1, toolCount: 1, activeUsedMs: 1,
+      outcome: { kind: 'COMPLETE' }, checkpoint: {}, currentOperationId: null };
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue(task as any);
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValue(request as any);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([request] as any);
+    (fixture.worker as any).qualificationJobs = [{ ...job, kind: 'RUN_OPERATOR' }];
+
+    await expect((fixture.worker as any).qualificationResultSettled(job, runtime.manifest)).resolves.toBe(true);
+    const summary = await fixture.worker.readQualificationCaseSummary();
+    expect(summary).toMatchObject({
+      requestIds: [requestId], attemptIds: [generate.attemptId], settlement: 'SETTLED', physicalCalls: 1,
+      inputTokens: 28, outputTokens: 12, usdMicros: 5, usdAccountingBasis: 'GENERATION_LEDGER',
+      countCostUnreported: false, caseOutcome: 'SUCCESS',
+      providerEvidence: {
+        complete: true,
+        pinnedRoute: runtime.manifest.pinnedRoute,
+        requests: [{ requestId, provider: 'deepseek', status: 'SETTLED', route: runtime.manifest.pinnedRoute }],
+        attempts: [{ requestId, attemptId: generate.attemptId, phase: 'GENERATE', dispatchState: 'SETTLED',
+          settledAt: '2026-11-12T00:00:00.000Z', inputTokens: 28, outputTokens: 12, usdMicros: 5,
+          costBasis: 'REPORTED', accountingLimitExceeded: false, cachedTokens: 7, reasoningTokens: 3 }],
+      },
+    });
+    expect(parseQualificationCaseSummary(summary)).toMatchObject({ providerEvidence: summary.providerEvidence });
+    const { providerEvidence: _newEvidence, ...legacySummary } = summary;
+    expect(parseQualificationCaseSummary(legacySummary)).toMatchObject({ caseOutcome: 'SUCCESS' });
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValue({ ...request, attempts: [{ ...generate,
+      outcome: 'SETTLED|DEEPSEEK|COST=ESTIMATED|INPUT_TOKENS=28|OUTPUT_TOKENS=12' }] } as any);
+    await expect((fixture.worker as any).qualificationResultSettled(job, runtime.manifest)).resolves.toBe(true);
+  });
+  it('keeps an unknown DeepSeek request and its missing usage explicit in per-case evidence', async () => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.qualificationProvider = 'DEEPSEEK';
+    runtime.manifest.usdAccountingBasis = 'GENERATION_LEDGER';
+    runtime.manifest.pinnedRoute = { model: 'deepseek-v4-flash', projectId: 'deepseek-account', profileVersion: 'deepseek-v1@abc123' };
+    runtime.manifest.operatorDialogue = { replies: [] };
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const requestId = deriveOperatorCapabilityRequestId(job.targetId, 1);
+    const unknownAttempt = { attemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', phase: 'GENERATE', dispatchState: 'UNKNOWN',
+      settledAt: null, observedInputTokens: null, observedOutputTokens: null, observedUsdMicros: null,
+      outcome: 'GENERATE_DEEPSEEK_TIMEOUT|COST=MISSING|USAGE=UNKNOWN' };
+    const request = { requestId, provider: 'deepseek', status: 'UNKNOWN', model: runtime.manifest.pinnedRoute.model,
+      projectId: runtime.manifest.pinnedRoute.projectId, profileVersion: runtime.manifest.pinnedRoute.profileVersion,
+      attempts: [unknownAttempt] };
+    const task = { id: job.targetId, ownerId: lease.ownerId, requestId: runtime.manifest.requestIds.operator,
+      kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', decisionCount: 1, toolCount: 1, activeUsedMs: 1,
+      outcome: { reason: 'UNKNOWN_OUTCOME' }, checkpoint: {}, currentOperationId: null };
+    fixture.tx.learningOperatorTask.findUnique.mockResolvedValue(task as any);
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValue(request as any);
+    fixture.tx.aiProviderRequest.findMany.mockResolvedValue([request] as any);
+    (fixture.worker as any).qualificationJobs = [{ ...job, kind: 'RUN_OPERATOR' }];
+
+    const summary = await fixture.worker.readQualificationCaseSummary();
+    expect(summary).toMatchObject({ settlement: 'UNRESOLVED', caseOutcome: 'HARNESS_FAILURE',
+      providerEvidence: {
+        complete: true,
+        requests: [{ requestId, provider: 'deepseek', status: 'UNKNOWN', route: runtime.manifest.pinnedRoute }],
+        attempts: [{ requestId, attemptId: unknownAttempt.attemptId, dispatchState: 'UNKNOWN', settledAt: null,
+          inputTokens: null, outputTokens: null, usdMicros: null, costBasis: 'MISSING' }],
+      },
+    });
+    expect(parseQualificationCaseSummary(summary)).toMatchObject({ providerEvidence: summary.providerEvidence });
+  });
+  it.each([
+    ['provider', { provider: 'gemini' }],
+    ['request status', { status: 'UNKNOWN' }],
+    ['model', { model: 'deepseek-v3' }],
+    ['project', { projectId: 'another-account' }],
+    ['profile', { profileVersion: 'deepseek-v1@wrong' }],
+    ['attempt certainty', { attempts: [{ phase: 'GENERATE', dispatchState: 'UNKNOWN', settledAt: new Date(),
+      observedUsdMicros: 5, outcome: 'SETTLED|DEEPSEEK|COST=REPORTED' }] }],
+    ['attempt timestamp', { attempts: [{ phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: null,
+      observedUsdMicros: 5, outcome: 'SETTLED|DEEPSEEK|COST=REPORTED' }] }],
+    ['token-count phase', { attempts: [{ phase: 'COUNT_TOKENS', dispatchState: 'SETTLED', settledAt: new Date(),
+      observedUsdMicros: 0, outcome: 'COUNTED' }] }],
+    ['multiple physical phases', { attempts: [
+      { phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(), observedUsdMicros: 5,
+        outcome: 'SETTLED|DEEPSEEK|COST=REPORTED' },
+      { phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(), observedUsdMicros: 5,
+        outcome: 'SETTLED|DEEPSEEK|COST=REPORTED' },
+    ] }],
+    ['unreported cost', { attempts: [{ phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+      observedUsdMicros: null, outcome: 'SETTLED|DEEPSEEK|COST=MISSING' }] }],
+    ['malformed cost', { attempts: [{ phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+      observedUsdMicros: 5, outcome: 'SETTLED|DEEPSEEK|COST=MALFORMED' }] }],
+    ['accounting limit', { attempts: [{ phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+      observedUsdMicros: 5, outcome: 'SETTLED|DEEPSEEK|COST=REPORTED|LIMIT_EXCEEDED' }] }],
+    ['wrong cost origin', { attempts: [{ phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(),
+      observedUsdMicros: 5, outcome: 'SETTLED|GROQ|COST=REPORTED' }] }],
+  ])('rejects DeepSeek settlement with invalid %s evidence', async (_case, mutation) => {
+    const runtime: any = liveRuntime();
+    runtime.manifest.scope = 'OPERATOR_ONLY';
+    runtime.manifest.qualificationProvider = 'DEEPSEEK';
+    runtime.manifest.usdAccountingBasis = 'GENERATION_LEDGER';
+    runtime.manifest.pinnedRoute = { model: 'deepseek-v4-flash', projectId: 'deepseek-account', profileVersion: 'deepseek-v1@abc123' };
+    runtime.manifest.operatorDialogue = { replies: [] };
+    const fixture = workerFixture(undefined, 'api', undefined, runtime);
+    const request = { provider: 'deepseek', status: 'SETTLED', model: runtime.manifest.pinnedRoute.model,
+      projectId: runtime.manifest.pinnedRoute.projectId, profileVersion: runtime.manifest.pinnedRoute.profileVersion,
+      attempts: [{ phase: 'GENERATE', dispatchState: 'SETTLED', settledAt: new Date(), observedUsdMicros: 5,
+        outcome: 'SETTLED|DEEPSEEK|COST=ESTIMATED' }], ...mutation };
+    fixture.tx.aiProviderRequest.findFirst.mockResolvedValue(request as any);
+    await expect((fixture.worker as any).qualificationRequestsSettled([deriveOperatorCapabilityRequestId(job.targetId, 1)], 'deepseek',
+      fixture.tx, runtime.manifest.pinnedRoute)).resolves.toBe(false);
   });
   it('accepts the fault-case backup result while retaining the original Gemini request as unknown', async () => {
     const runtime: any = liveRuntime();

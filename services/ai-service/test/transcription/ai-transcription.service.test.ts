@@ -26,7 +26,7 @@ const input = {
 
 function createHarness() {
   let row: Record<string, any> | undefined;
-  const prisma = {
+  const prisma: any = {
     aiTranscriptionRequest: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         if (row) throw { code: 'P2002' };
@@ -46,6 +46,8 @@ function createHarness() {
       findMany: vi.fn(async () => []),
     },
   };
+  prisma.$transaction = vi.fn(async (work: (tx: any) => unknown) => work({ ...prisma,
+    $executeRaw: vi.fn(async () => 1) }));
   return { service: new AiTranscriptionService(prisma as never), prisma, readRow: () => row };
 }
 
@@ -61,7 +63,6 @@ describe('AI transcription request ownership and replay', () => {
     vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_ENABLED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_MODE', 'gemini');
-    vi.stubEnv('AI_TRANSCRIPTION_FREE_TIER_CONFIRMED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_GEMINI_API_KEY', 'synthetic-test-key');
   };

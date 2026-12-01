@@ -8,10 +8,10 @@ export interface CourseCacheInvalidationOptions {
 export async function invalidateCourseDiscoveryCaches(options: CourseCacheInvalidationOptions = {}): Promise<void> {
   const staticKeys: string[] = [];
   if (options.includePriceRange) {
-    staticKeys.push('cache:courses:price-range', 'cache:courses:price-range:public-v1');
+    staticKeys.push('cache:courses:price-range', 'cache:courses:price-range:public-v2');
   }
   if (options.includeCategories) {
-    staticKeys.push('cache:categories:all', 'cache:categories:public-v1');
+    staticKeys.push('cache:categories:all', 'cache:categories:public-v2');
   }
 
   await Promise.all([

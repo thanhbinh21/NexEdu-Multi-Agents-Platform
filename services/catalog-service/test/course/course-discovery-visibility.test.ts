@@ -35,10 +35,11 @@ describe('public Course discovery visibility', () => {
   it('excludes acceptance-only Courses from results, category counts and price bounds', async () => {
     const course = {
       findMany: vi.fn().mockResolvedValue([{
-        id: 'course-1', title: 'Canonical Course', slug: 'nexedu-canonical-course', description: 'Published Course.',
+        id: 'course-1', title: 'Canonical Course', slug: 'nexedu-canonical-course', creatorResourceKind: 'COURSE', description: 'Published Course.',
         thumbnail: null, price: 0, level: 'BEGINNER', instructorId: 'creator-1', totalLessons: 3,
         totalDuration: 60, createdAt: new Date('2026-09-28T00:00:00.000Z'), averageRating: 0,
         ratingCount: 0, enrollmentCount: 0, category: { name: 'Backend', slug: 'backend' },
+        versions: [],
       }]),
       count: vi.fn().mockResolvedValue(1),
       aggregate: vi.fn().mockResolvedValue({ _min: { price: 0 }, _max: { price: 0 } }),
@@ -47,6 +48,7 @@ describe('public Course discovery visibility', () => {
     const prisma = {
       course,
       category,
+      instructorProfile: { findMany: vi.fn().mockResolvedValue([]) },
       $transaction: vi.fn(async (queries: Promise<unknown>[]) => Promise.all(queries)),
     };
     const controller = new CourseController(prisma as any, {} as any);

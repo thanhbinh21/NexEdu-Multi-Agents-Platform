@@ -79,6 +79,14 @@ function makeGroqProfile(): ProviderProfile {
   });
 }
 
+function makeBackupConsentProfile(provider: 'groq' | 'deepseek' = 'groq') {
+  return provider === 'deepseek'
+    ? { provider, model: 'deepseek-v4-flash', profileVersion: `deepseek-v1@${'e'.repeat(32)}`,
+        termsVersion: 'deepseek-authorized-processing-v1', disclosure: 'Research provider.' }
+    : { provider, model: 'openai/gpt-oss-120b', profileVersion: `research-groq-backup-v1@${'f'.repeat(32)}`,
+        termsVersion: 'groq-zdr-general-v1', disclosure: 'Research provider.' };
+}
+
 function makeSynthResult(evidence: readonly ResearchEvidenceV1[]): ResearchResultV1 {
   return researchResultV1Schema.parse({
     version: 1,
@@ -1004,6 +1012,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       };
 
       const groqSpy = vi.fn();
+      const backupProfile = makeBackupConsentProfile();
       const capabilityMock = {
         submitCapability: vi.fn(async () => ({ status: 'FAILED', reason: 'UNAVAILABLE' })),
         getUsageProjection: vi.fn(async () => ({
@@ -1016,6 +1025,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
             providerStatus: 503,
           },
         })),
+        getBackupConsentProfile: vi.fn(async () => backupProfile),
         submitBackupCapability: groqSpy,
       };
 
@@ -1023,11 +1033,11 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       const lease = makeLease(taskId, {
         input: {
           ...makeLease(taskId).input,
-          backupConsent: { termsVersion: 'or-v1', profileVersion: 'or-p1', accepted: true },
+          backupConsent: { termsVersion: backupProfile.termsVersion, profileVersion: backupProfile.profileVersion, accepted: true },
         },
       });
       await runner.runClaimed(lease, new AbortController().signal, {
-        ...(enabled ? { allowResearchTextBackup: true } : {}),
+        allowResearchTextBackup: enabled,
         searchIndex: async () => [],
         collectExternal: async () => ({ evidence: [], failedUrls: [], sourceGets: 0 }),
         collectCatalog: async () => [],
@@ -1082,6 +1092,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
 
       const groqCalls: string[] = [];
       const primaryCalls: string[] = [];
+      const deepseekProfileVersion = `deepseek-v1@${'e'.repeat(32)}`;
+      const deepseekTermsVersion = 'deepseek-authorized-processing-v1';
       const capabilityMock = {
         submitCapability: vi.fn(async (_c: string, req: { requestId: string; inputSchema: string }) => {
           primaryCalls.push(req.requestId);
@@ -1097,6 +1109,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
             providerStatus: 503,
           },
         })),
+        getBackupConsentProfile: vi.fn(async () => ({ provider: 'deepseek', model: 'deepseek-v4-flash',
+          profileVersion: deepseekProfileVersion, termsVersion: deepseekTermsVersion, disclosure: 'Research provider.' })),
         submitBackupCapability: vi.fn(async (_c: string, req: { requestId: string; inputSchema: string }) => {
           groqCalls.push(req.requestId);
           if (req.inputSchema === 'research.plan.v2') {
@@ -1138,7 +1152,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       const lease = makeLease(taskId, {
         input: {
           ...makeLease(taskId).input,
-          backupConsent: { termsVersion: 'or-v1', profileVersion: 'or-p1', accepted: true },
+          backupConsent: { termsVersion: deepseekTermsVersion, profileVersion: deepseekProfileVersion, accepted: true },
         },
       });
       const out = await runner.runClaimed(lease, new AbortController().signal, {
@@ -1168,6 +1182,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       ]);
       expect(Object.keys(journalState.backupClaims)).toHaveLength(1);
       expect(journalState.backupClaims['1->2']?.state).toBe('SETTLED');
+      expect(journalState.backupClaims['1->2']?.provider).toBe('deepseek');
 
       // Must block Backup when primary returned UNKNOWN (!restartSafe), even with allowResearchTextBackup=true
       const unknownTaskId = randomUUID();
@@ -1494,6 +1509,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       const decideCountBeforeCrash = { count: 0 };
       const groqReqs: Array<{ consent: unknown; backupConsent: unknown; inputSchema: string }> = [];
       let crashOnSynth = true;
+      const groqProfileVersion = `research-groq-backup-v1@${'f'.repeat(32)}`;
+      const groqTermsVersion = 'groq-zdr-general-v1';
       const capabilityMock = {
         submitCapability: vi.fn(async (_c: string, req: { inputSchema: string }) => {
           if (req.inputSchema === 'research.plan.v2') {
@@ -1534,6 +1551,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
             providerStatus: 503,
           },
         })),
+        getBackupConsentProfile: vi.fn(async () => ({ provider: 'groq', model: 'openai/gpt-oss-120b',
+          profileVersion: groqProfileVersion, termsVersion: groqTermsVersion, disclosure: 'Research provider.' })),
         submitBackupCapability: vi.fn(async (_c: string, req: { consent: unknown; backupConsent: unknown; inputSchema: string }) => {
           groqReqs.push({ consent: req.consent, backupConsent: req.backupConsent, inputSchema: req.inputSchema });
           if (crashOnSynth) return { status: 'UNKNOWN' };
@@ -1549,7 +1568,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       const lease = makeLease(taskId, {
         input: {
           ...makeLease(taskId).input,
-          backupConsent: { termsVersion: 'groq-terms-v1', profileVersion: 'or-profile@abc', accepted: true },
+          backupConsent: { termsVersion: groqTermsVersion, profileVersion: groqProfileVersion, accepted: true },
         },
       });
       const deps = {
@@ -1575,8 +1594,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect(groqReqs).toHaveLength(1);
       // Backup call must send Groq backupConsent profile/terms as request.consent too (CPM consent check)
       expect(groqReqs[0]!.consent).toEqual({
-        termsVersion: 'groq-terms-v1',
-        profileVersion: 'or-profile@abc',
+        termsVersion: groqTermsVersion,
+        profileVersion: groqProfileVersion,
         accepted: true,
       });
 
@@ -1613,7 +1632,14 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
               })),
             },
           } as never,
-          {} as never,
+          { getCapabilityCandidates: vi.fn(() => [
+            { capability: 'research-text', provider: 'gemini', enabled: true, configured: true,
+              model: 'gemini-4-hydrogen', projectId: 'gemini-project', profileVersion: 'research-gemini-v1',
+              termsVersion: 'research-gemini-terms-v1', routeVersion: 'gemini-route', disclosure: 'Gemini.' },
+            { capability: 'research-text', provider: 'groq', enabled: true, configured: true,
+              model: 'openai/gpt-oss-120b', projectId: 'groq-project', profileVersion: 'or-profile@abc',
+              termsVersion: 'groq-terms-v1', routeVersion: 'groq-route', disclosure: 'Groq.' },
+          ]) } as never,
           {} as never,
           {} as never,
         );
@@ -1708,7 +1734,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
   });
 
   describe('WP-F1: Task-Level Backup Switch on SENT/UNKNOWN, Adaptive Suffix Budget & Immediate Terminal State', () => {
-    it('test_backup_switch_triggers_on_primary_plan_503_sent_unknown_with_adaptive_output_budget', async () => {
+    it('test_backup_switch_blocks_cross_provider_retry_after_primary_503_was_sent', async () => {
       const taskId = randomUUID();
       let journalState: ResearchExecutionJournalV1 = researchExecutionJournalV1Schema.parse({
         version: 1,
@@ -1751,6 +1777,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       };
 
       const groqReqs: Array<{ requestId: string; inputSchema: string; maxOutputTokens: number }> = [];
+      const backupProfile = makeBackupConsentProfile('deepseek');
       const primaryReqId = deriveResearchCapabilityRequestIdV2(taskId, 'PLAN', 1, 1, 0, 'PRIMARY');
       const capabilityMock = {
         submitCapability: vi.fn(async () => ({ status: 'UNKNOWN', reason: 'UNAVAILABLE' })),
@@ -1758,7 +1785,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
           attemptIds: ['att-ct', 'att-gen'],
           physicalPhases: [
             { attemptId: 'att-ct', phase: 'COUNT_TOKENS', state: 'SENT' as const },
-            { attemptId: 'att-gen', phase: 'GENERATE', state: 'UNKNOWN' as const },
+            { attemptId: 'att-gen', phase: 'GENERATE', state: 'SENT' as const },
           ],
           inputTokens: 150,
           outputTokens: 1_200,
@@ -1771,6 +1798,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
             providerStatus: 503,
           },
         })),
+        getBackupConsentProfile: vi.fn(async () => backupProfile),
         submitBackupCapability: vi.fn(async (_c: string, req: { requestId: string; inputSchema: string; options: { maxOutputTokens: number } }) => {
           groqReqs.push({ requestId: req.requestId, inputSchema: req.inputSchema, maxOutputTokens: req.options.maxOutputTokens });
           if (req.inputSchema === 'research.plan.v2') {
@@ -1812,7 +1840,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       const lease = makeLease(taskId, {
         input: {
           ...makeLease(taskId).input,
-          backupConsent: { termsVersion: 'or-v1', profileVersion: 'or-p1', accepted: true },
+          backupConsent: { termsVersion: backupProfile.termsVersion, profileVersion: backupProfile.profileVersion, accepted: true },
         },
       });
       const out = await runner.runClaimed(lease, new AbortController().signal, {
@@ -1833,20 +1861,15 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       });
 
       expect(out).toBe('COMPLETED');
-      expect(journalState.activeInferenceEpoch).toBe(2);
-      expect(journalState.backupClaims['1->2']?.sourceRequestId).toBe(primaryReqId);
-      expect(journalState.backupClaims['1->2']?.state).toBe('SETTLED');
-      expect(groqReqs).toEqual([
-        { requestId: deriveResearchCapabilityRequestIdV2(taskId, 'PLAN', 1, 2, 0, 'BACKUP'), inputSchema: 'research.plan.v2', maxOutputTokens: 1_000 },
-        { requestId: deriveResearchCapabilityRequestIdV2(taskId, 'DECIDE', 1, 2, 2, 'BACKUP'), inputSchema: 'research.next-action.v1', maxOutputTokens: 300 },
-        { requestId: deriveResearchCapabilityRequestIdV2(taskId, 'SYNTH', 1, 2, 3, 'BACKUP'), inputSchema: 'research.synthesize.v1', maxOutputTokens: 3_000 },
-      ]);
-      // Gemini 2 calls + 1,200 output + 150 input + Groq 3 calls + 280 output + 400 input deducted accurately
-      expect(journalState.budget?.remainingPhysicalCalls).toBe(1);
-      expect(journalState.budget?.remainingOutputTokens).toBe(6_000 - 1_200 - 100 - 30 - 150);
+      expect(prismaMock.researchTask.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'FAILED', phase: 'TERMINAL', reason: 'PROVIDER_TEMPORARILY_UNAVAILABLE' }),
+      }));
+      expect(journalState.activeInferenceEpoch).toBe(1);
+      expect(journalState.backupClaims).toEqual({});
+      expect(groqReqs).toEqual([]);
     });
 
-    it('test_backup_switch_triggers_on_project_hold_and_network_transport_failure', async () => {
+    it('test_backup_switch_is_blocked_after_unknown_network_transport_failure', async () => {
       const taskId = randomUUID();
       const actorId = 'user-wp2-1';
       const { createHash } = await import('node:crypto');
@@ -1854,7 +1877,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       const sourceReqId = deriveResearchCapabilityRequestIdV2(taskId, 'PLAN', 1, 1, 0, 'PRIMARY');
       const backupPlanReqId = deriveResearchCapabilityRequestIdV2(taskId, 'PLAN', 1, 2, 0, 'BACKUP');
 
-      // 1. Assert AiCapabilityService.assertOperationalBackup allows source.status === 'UNKNOWN' & dispatchCertainty === 'UNKNOWN'
+      // A cross-provider Research backup must remain blocked while the original outcome is UNKNOWN.
       const capSvc = new AiCapabilityService(
         {
           aiProviderRequest: {
@@ -1871,7 +1894,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
             })),
           },
         } as never,
-        {} as never,
+        { getCapabilityCandidates: vi.fn(() => []) } as never,
         {} as never,
         {} as never,
       );
@@ -1946,9 +1969,9 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
           },
           'dev-auth-1',
         ),
-      ).resolves.toBeUndefined();
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
-      // 2. Assert Runner normalizes NETWORK/TRANSPORT_FAILURE -> PROVIDER and switches to Backup
+      // 2. Preserve the uncertain primary outcome; an accepted backup consent cannot authorize replay.
       let journalState = researchExecutionJournalV1Schema.parse({
         version: 1,
         engine: 'LANGGRAPH_V1',
@@ -1999,6 +2022,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       });
       const runner = new ResearchRunnerService(prismaMock as never, {
         submitCapability: vi.fn(async () => ({ status: 'UNKNOWN', reason: 'UNAVAILABLE' })),
+        getBackupConsentProfile: vi.fn(async () => makeBackupConsentProfile()),
         getUsageProjection: vi.fn(async () => ({
           attemptIds: ['att-1'],
           physicalPhases: [{ attemptId: 'att-1', phase: 'GENERATE', state: 'UNKNOWN' as const }],
@@ -2009,8 +2033,10 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         })),
         submitBackupCapability: orMock,
       } as never, undefined, new ResearchGraphService());
+      const backupProfile = makeBackupConsentProfile();
       const lease = makeLease(taskId, {
-        input: { ...makeLease(taskId).input, backupConsent: { termsVersion: 'or-v1', profileVersion: 'or-p1', accepted: true } },
+        input: { ...makeLease(taskId).input, backupConsent: { termsVersion: backupProfile.termsVersion,
+          profileVersion: backupProfile.profileVersion, accepted: true } },
       });
       const out = await runner.runClaimed(lease, new AbortController().signal, {
         allowResearchTextBackup: true,
@@ -2021,9 +2047,9 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         collectExternal: async () => ({ evidence: [makeEvidence()], failedUrls: [], sourceGets: 1 }),
         collectCatalog: async () => [],
       });
-      expect(out).toBe('COMPLETED');
-      expect(orMock).toHaveBeenCalledTimes(3);
-      expect(journalState.backupClaims['1->2']?.reasonCode).toBe('PROVIDER_TRANSPORT_UNCERTAIN');
+      expect(out).toBe('UNCERTAIN');
+      expect(orMock).not.toHaveBeenCalled();
+      expect(journalState.backupClaims).toEqual({});
     });
 
     it('test_backup_switch_blocked_when_policy_disabled_or_missing_backup_consent', async () => {

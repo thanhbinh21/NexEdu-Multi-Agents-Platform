@@ -8,106 +8,25 @@ import {
   CheckCircle2,
   Compass,
   FileCode2,
-  GraduationCap,
   Layers,
   Network,
   Route,
   ShieldCheck,
   Sparkles,
-  UserRound,
   Zap,
 } from 'lucide-react';
 import { getRoadmapCatalog } from '@/app/actions/roadmap';
-import { listPublicCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
+import { getPublicCoursesAction } from '@/app/actions/instructor/courses';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeFinalSecondaryCta, HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
 import { HeroLivingRoadmap } from '@/components/home/hero-living-roadmap';
 import { RoadmapDiscoveryTabs } from '@/components/home/roadmap-discovery-tabs';
+import { PublicCourseCard } from '@/components/discovery/public-course-card';
 import { PublicPageShell } from '@/components/shared/public-page';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
-import type { CreatorLearningPathPublicDto } from '@lms/types';
-import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
-
-function HomeCreatorPathCard({ path }: { path: CreatorLearningPathPublicDto }) {
-  const price = getCreatorPathListedPrice(path);
-  const isFree = price === 0;
-  const contentCount = path.stages.reduce((sum, stage) => sum + stage.entries.length, 0);
-
-  return (
-    <Card className="glass-panel flex h-full flex-col rounded-3xl border-white/80 shadow-md shadow-blue-950/5 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl hover:shadow-blue-900/10">
-      <CardHeader className="gap-3 pb-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Badge
-            variant={isFree ? 'secondary' : 'default'}
-            className={
-              isFree
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-900 font-bold'
-                : 'border-primary/30 bg-primary/10 text-primary font-bold'
-            }
-          >
-            {isFree ? 'Miễn phí' : 'Lộ trình trả phí'}
-          </Badge>
-          <Badge variant="outline" className="border-border/60 bg-white/70 text-xs">
-            {contentCount} bài học
-          </Badge>
-        </div>
-
-        <CardTitle className="text-lg font-bold leading-snug text-foreground">
-          {path.title}
-        </CardTitle>
-
-        <CardDescription className="line-clamp-2 text-xs md:text-sm leading-relaxed text-muted-foreground">
-          {path.description || path.goal || 'Lộ trình thực hành chuyên sâu do Creator biên soạn.'}
-        </CardDescription>
-      </CardHeader>
-
-      <CardContent className="flex-1 space-y-3 pt-0 text-xs md:text-sm leading-relaxed text-muted-foreground">
-        <div className="flex items-center gap-2.5 rounded-xl border border-border/50 bg-white/60 p-2.5">
-          <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <UserRound aria-hidden="true" className="size-4 shrink-0" />
-          </span>
-          <div className="flex flex-col min-w-0">
-            <span className="text-[11px] font-medium text-muted-foreground">Tác giả</span>
-            <span className="text-xs font-bold text-foreground truncate">
-              {path.creatorName || 'Creator NexEdu'}
-            </span>
-          </div>
-        </div>
-        {path.targetAudience && (
-          <p className="flex items-start gap-2 text-xs">
-            <BookOpen aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            <span className="line-clamp-2">Phù hợp: {path.targetAudience}</span>
-          </p>
-        )}
-      </CardContent>
-
-      <CardFooter className="flex items-center justify-between gap-3 border-t border-border/50 pt-3">
-        <div>
-          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground block">
-            Học phí
-          </span>
-          <p className="text-lg font-black text-foreground">
-            {price === null
-              ? 'Xem chi tiết'
-              : isFree
-                ? '0 ₫'
-                : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(price)}
-          </p>
-        </div>
-        <Button asChild variant="outline" className="rounded-xl font-bold bg-white/80 hover:bg-white shadow-xs">
-          <Link href={`/creator-paths/${encodeURIComponent(path.slug)}`}>
-            Xem lộ trình
-            <ArrowRight className="size-3.5 ml-1.5" aria-hidden="true" />
-          </Link>
-        </Button>
-      </CardFooter>
-    </Card>
-  );
-}
 
 async function FeaturedRoadmapsSection() {
   const result = await getRoadmapCatalog();
@@ -146,86 +65,62 @@ async function FeaturedRoadmapsSection() {
 }
 
 async function CreatorSection() {
-  const result = await listPublicCreatorLearningPathsAction({ limit: 8 }).catch(() => null);
-  const allPaths = result?.success ? (result.data ?? []).filter((p) => p.schemaVersion === 2) : null;
-  const paths = allPaths
-    ? allPaths.filter((p) => !p.slug.includes('uat') && !p.title.toLowerCase().includes('uat'))
-    : null;
+  const result = await getPublicCoursesAction(1, 3).catch(() => null);
+  const courses = result?.success ? result.data?.courses ?? [] : null;
 
   return (
-    <section className="space-y-8" aria-labelledby="creator-content-title">
+    <section className="space-y-8" aria-labelledby="creator-courses-title">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-2">
           <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3.5 py-1 text-xs font-bold text-indigo-800">
             <BookOpen className="size-3.5" aria-hidden="true" />
-            Nội dung chuyên sâu từ Creator
+            Khóa học từ Creator
           </div>
-          <h2 id="creator-content-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-            Học kinh nghiệm thực chiến cùng các chuyên gia
+          <h2 id="creator-courses-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+            Học cùng các Creator
           </h2>
           <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Các lộ trình và bài giảng do Creator biên soạn. Minh bạch học phí, tài liệu thực hành và điều kiện cấp chứng chỉ.
+            Khám phá khóa học được biên soạn và xuất bản bởi Creator.
           </p>
         </div>
         <Button asChild variant="outline" className="shrink-0 font-bold rounded-xl bg-white/80 hover:bg-white shadow-xs">
-          <Link href="/creator-paths">
-            Khám phá tất cả nội dung Creator
+          <Link href="/creator-content">
+            Khám phá khóa học
             <ArrowRight className="size-4 ml-1.5" aria-hidden="true" />
           </Link>
         </Button>
       </div>
 
-      {paths === null ? (
+      {courses === null ? (
         <div className="space-y-3" role="alert">
           <ErrorState
             compact
-            title="Chưa tải được nội dung Creator"
-            description={!result ? 'Không thể kết nối tới danh mục nội dung.' : result.message || 'Danh mục nội dung hiện không khả dụng.'}
+            title="Chưa tải được khóa học Creator"
+            description="Danh mục khóa học hiện chưa khả dụng. Bạn có thể thử lại sau ít phút."
           />
           <HomeRetryButton />
         </div>
-      ) : paths.length === 0 ? (
+      ) : courses.length === 0 ? (
         <EmptyState
           compact
-          title="Chưa có nội dung Creator công khai"
-          description="Khi Creator xuất bản lộ trình mới, thông tin chủ đề và học phí sẽ xuất hiện tại đây."
+          title="Chưa có khóa học Creator công khai"
+          description="Khóa học Creator đã xuất bản sẽ xuất hiện tại đây."
         />
       ) : (
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {paths.slice(0, 2).map((path) => (
-            <HomeCreatorPathCard key={path.id} path={path} />
+          {courses.map((course) => (
+            <PublicCourseCard key={course.id} course={course} />
           ))}
-
-          {/* Become Creator Invitation Card */}
-          <div className="relative flex flex-col justify-between overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-white/90 via-blue-50/40 to-white/85 p-6 shadow-md shadow-blue-900/5 backdrop-blur-md">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="flex size-10 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
-                  <GraduationCap className="size-5" aria-hidden="true" />
-                </span>
-                <Badge variant="outline" className="border-indigo-300 bg-indigo-50 text-xs font-bold text-indigo-900">
-                  Cộng tác chuyên gia
-                </Badge>
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xl font-bold text-foreground">
-                  Trở thành Creator trên NexEdu
-                </h3>
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  Chia sẻ kinh nghiệm thực chiến, xuất bản tài liệu chuẩn mực và đồng hành cùng thế hệ kỹ sư mới. Cam kết hỗ trợ minh bạch, tôn trọng người học.
+          <div className="flex flex-col justify-center gap-4 rounded-3xl border border-primary/25 bg-white/70 p-6 shadow-sm">
+            <div className="space-y-2">
+              <h3 className="text-xl font-bold text-foreground">Trở thành Creator trên NexEdu</h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Chia sẻ kinh nghiệm qua khóa học của bạn và đồng hành cùng người học công nghệ.
                 </p>
-              </div>
             </div>
-
-            <div className="mt-6 border-t border-border/50 pt-4">
-              <Button asChild className="w-full rounded-xl font-bold bg-primary text-white shadow-md shadow-primary/20 hover:shadow-primary/30">
-                <Link href="/contribute">
-                  Đăng ký trở thành Creator
-                  <ArrowRight className="size-4 ml-2" aria-hidden="true" />
-                </Link>
-              </Button>
-            </div>
+            <Button asChild variant="outline" className="w-full rounded-xl">
+              <Link href="/contribute">Đăng ký trở thành Creator</Link>
+            </Button>
           </div>
         </div>
       )}
@@ -284,7 +179,7 @@ export default function Home() {
                 size="lg"
                 className="rounded-xl border-border/80 bg-white/80 font-bold shadow-xs hover:bg-white"
               >
-                <Link href="/creator-paths">
+                <Link href="/creator-content">
                   <BookOpen className="size-4 mr-2" aria-hidden="true" />
                   Nội dung từ Creator
                 </Link>

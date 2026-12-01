@@ -72,6 +72,18 @@ describe('personal structural composition', () => {
       mode: 'REORDER_PLACEMENTS', groupId: 'group.backend', placementIdsInOrder: ['canonical.java'] })).toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }));
   });
 
+  it('rejects removing a retained placement’s prerequisite or the entire roadmap', () => {
+    const { document } = clonePersonalTemplate(template);
+    const recipe = { commandId: 'command', planId: 'plan', expectedRevision: 1, mode: 'REMOVE_PLACEMENTS' as const };
+    expect(() => preparePersonalRoadmapEditV1(document, {}, { ...recipe,
+      placementIds: [document.placements[0]!.id] })).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_COVERAGE' }));
+
+    const emptyable = blankPersonalDocument();
+    emptyable.placements = [{ ...document.placements[0]!, groupId: emptyable.groups[0]!.id }];
+    expect(() => preparePersonalRoadmapEditV1(emptyable, {}, { ...recipe,
+      placementIds: [emptyable.placements[0]!.id] })).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_COVERAGE' }));
+  });
+
   it('retains verified skill coverage through customization and rejects client-fabricated provenance', () => {
     const previous = clonePersonalTemplate(template).document;
     previous.skillSources = [{ id: 'skill.sql', label: 'SQL', support: 'FULL_ROADMAP', roadmapId: 'roadmap.sql', itemIds: ['item.a', 'item.b'] }];

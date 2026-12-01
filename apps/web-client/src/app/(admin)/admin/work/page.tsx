@@ -211,7 +211,7 @@ export default function AdminWorkInboxPage() {
           owner: 'ai-service',
           priority: 'HIGH',
           statusLabel: 'UNKNOWN',
-          href: '/admin/ai?tab=usage',
+          href: '/admin/ai',
         });
       }
     } else {

@@ -64,10 +64,10 @@ describe('runtime environment ownership', () => {
 
   it('keeps the Career AI gate with both callers while centralizing provider credentials in AI', () => {
     const env = { GEMINI_API_KEY: 'gemini-fixture', GROQ_API_KEY: 'groq-fixture', OPENAI_API_KEY: 'retired-fixture', DEEPGRAM_API_KEY: 'transcription-fixture',
-      GOOGLE_CLIENT_SECRET: 'auth-fixture', RESEND_API_KEY: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false', CAREER_AI_ENABLED: 'true' };
-    expect(ownerCommandEnvironment('learning', env)).toEqual({ CAREER_AI_ENABLED: 'true' });
-    expect(ownerCommandEnvironment('ai', env).CAREER_AI_ENABLED).toBe('true');
-    expect(ownerCommandEnvironment('ai', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY, CAREER_AI_ENABLED: 'true',
+      GOOGLE_CLIENT_SECRET: 'auth-fixture', RESEND_API_KEY: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false', CAREER_JD_URL_ENABLED: 'true' };
+    expect(ownerCommandEnvironment('learning', env)).toEqual({ CAREER_JD_URL_ENABLED: 'true' });
+    expect(ownerCommandEnvironment('ai', env).CAREER_JD_URL_ENABLED).toBe('true');
+    expect(ownerCommandEnvironment('ai', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY, CAREER_JD_URL_ENABLED: 'true',
       DEEPGRAM_API_KEY: env.DEEPGRAM_API_KEY, TRANSCRIPT_WORKER_ENABLED: 'false' });
     expect(ownerCommandEnvironment('course', env)).toEqual({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'false' });
   });

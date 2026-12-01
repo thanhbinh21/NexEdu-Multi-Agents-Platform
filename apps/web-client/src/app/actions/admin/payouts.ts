@@ -69,6 +69,9 @@ export interface AdminPayoutAttemptDto {
   attemptNumber: number;
   status: string;
   providerReference?: string | null;
+  amountVnd: number;
+  destinationFingerprint: string | null;
+  reconciliationOutcome: 'VERIFIED_SENT' | 'FAILED' | null;
   failureCode?: string | null;
   createdAt: string;
   updatedAt?: string;
@@ -132,10 +135,28 @@ export async function markAdminPayoutUncertainAction(payoutId: string, attemptId
   );
 }
 
-export async function reconcileAdminPayoutNotSentAction(payoutId: string, attemptId: string, reason: string) {
-  return callApi<{ status: string }>(
-    `/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/transfer/reconcile-not-sent`,
-    { method: 'POST', body: JSON.stringify({ attemptId, reason }) },
+export interface PayoutReconciliationCommand {
+  commandId: string;
+  attemptId: string;
+  outcome: 'SENT' | 'NOT_SENT';
+  reason: string;
+  evidence: {
+    reference: string;
+    instructionReference: string;
+    documentSha256: string;
+    observedAt: string;
+    amountVnd: number;
+    destinationFingerprint: string;
+    reviewedBankEvidence: true;
+    finalResult: 'DEBIT_CONFIRMED' | 'NOT_EXECUTED_NO_PENDING';
+  };
+  bankTransferReference?: string;
+}
+
+export async function reconcileAdminPayoutTransferAction(payoutId: string, command: PayoutReconciliationCommand, reauthToken: string) {
+  return callApi<{ attemptId: string; status: string; duplicate: boolean }>(
+    `/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/transfer/reconcile`,
+    { method: 'POST', body: JSON.stringify({ ...command, reauthToken }) },
     true,
   );
 }

@@ -12,6 +12,7 @@ import type {
   CreatorLearningPathOwnerDto,
   CreatorLearningPathPurchaseCatalog,
   CreatorLearningPathPublicDto,
+  CreatorLearningPathPublicCardDto,
   CreatorLearningPathReferencesDto,
   CreatorLearningPathPublishInput,
   CreatorPathThumbnailImage,
@@ -687,29 +688,40 @@ export class CreatorLearningPathService {
     const limit = Number.isSafeInteger(query.limit) ? Math.min(Math.max(query.limit ?? 30, 1), 100) : 30;
     const page = Number.isSafeInteger(query.page) && (query.page ?? 1) > 0 ? (query.page as number) : 1;
     const q = query.q?.trim().toLocaleLowerCase();
-    const where: Prisma.CreatorLearningPathWhereInput = {
-      publishedAt: { not: null },
-      archivedAt: null,
-      moderationStatus: 'VISIBLE',
-      ...(query.creatorId ? {
-        creatorId: query.creatorId,
-        publicSnapshot: { path: ['schemaVersion'], equals: 2 },
-      } : {}),
-    };
-    const paths = await this.prisma.creatorLearningPath.findMany({
-      where,
+    const creatorClause = query.creatorId
+      ? Prisma.sql`AND creator_id = ${query.creatorId} AND public_snapshot->>'schemaVersion' = '2'`
+      : Prisma.empty;
+    const pattern = q ? `%${q.replace(/[\\%_]/g, '\\$&')}%` : undefined;
+    const searchClause = pattern
+      ? Prisma.sql`AND (public_snapshot->>'title' ILIKE ${pattern} ESCAPE E'\\\\' OR public_snapshot->>'description' ILIKE ${pattern} ESCAPE E'\\\\' OR public_snapshot->>'goal' ILIKE ${pattern} ESCAPE E'\\\\' OR public_snapshot->>'targetAudience' ILIKE ${pattern} ESCAPE E'\\\\' OR EXISTS (
+          SELECT 1 FROM instructor_profiles creator_profile
+          WHERE creator_profile.instructor_id = creator_id
+            AND (creator_profile.display_name ILIKE ${pattern} ESCAPE E'\\\\'
+              OR creator_profile.headline ILIKE ${pattern} ESCAPE E'\\\\'
+              OR creator_profile.bio ILIKE ${pattern} ESCAPE E'\\\\')
+        ))`
+      : Prisma.empty;
+    const [countRow] = await this.prisma.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`
+      SELECT COUNT(*) AS total FROM creator_learning_paths
+      WHERE published_at IS NOT NULL AND archived_at IS NULL AND moderation_status = 'VISIBLE'
+      ${creatorClause} ${searchClause}
+    `);
+    const total = Number(countRow?.total ?? 0);
+    const matches = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT id FROM creator_learning_paths
+      WHERE published_at IS NOT NULL AND archived_at IS NULL AND moderation_status = 'VISIBLE'
+      ${creatorClause} ${searchClause}
+      ORDER BY published_at DESC, id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}
+    `);
+    const pagedDocs = await this.prisma.creatorLearningPath.findMany({
+      where: { id: { in: matches.map(({ id }) => id) } },
       orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
-      ...(q ? {} : { skip: (page - 1) * limit, take: limit }),
     });
-    const matched = paths
-      .map((path) => ({ path: path as unknown as PathRecord, doc: parseCreatorLearningPathDocument(path.publicSnapshot) }))
-      .filter(({ doc }) => !q || [doc.title, doc.description, doc.goal, doc.targetAudience].some((value) => value.toLocaleLowerCase().includes(q)));
-    const total = q || typeof this.prisma.creatorLearningPath.count !== 'function'
-      ? matched.length
-      : await this.prisma.creatorLearningPath.count({ where });
-    const pagedDocs = q ? matched.slice((page - 1) * limit, page * limit) : matched;
-    const authors = await this.loadPublicAuthors(pagedDocs.map(({ path }) => path.creatorId), traceId);
-    const items = await Promise.all(pagedDocs.map(({ path, doc }) => this.toPublicView(path, doc, authors.get(path.creatorId))));
+    const authors = await this.loadPublicAuthors(pagedDocs.map(({ creatorId }) => creatorId), traceId);
+    const items = await Promise.all(pagedDocs.map((record) => {
+      const path = record as unknown as PathRecord;
+      return this.toPublicView(path, parseCreatorLearningPathDocument(record.publicSnapshot), authors.get(path.creatorId));
+    }));
     return {
       items,
       total,
@@ -717,6 +729,126 @@ export class CreatorLearningPathService {
       limit,
       hasMore: (page - 1) * limit + items.length < total,
     };
+  }
+
+  async listPublicCardsPaginated(
+    query: { q?: string; limit?: number; page?: number; creatorId?: string; price?: 'all' | 'free' | 'paid'; sortBy?: 'newest' | 'title' | 'price_asc' | 'price_desc' },
+    traceId: string,
+  ): Promise<{ items: CreatorLearningPathPublicCardDto[]; total: number; page: number; limit: number; hasMore: boolean; priceCounts: { all: number; free: number; paid: number } }> {
+    const limit = Number.isSafeInteger(query.limit) ? Math.min(Math.max(query.limit ?? 30, 1), 50) : 30;
+    const page = Number.isSafeInteger(query.page) && (query.page ?? 1) > 0 ? (query.page as number) : 1;
+    const q = query.q?.trim();
+    const pattern = q ? `%${q.replace(/[\\%_]/g, '\\$&')}%` : undefined;
+    const creatorClause = query.creatorId
+      ? Prisma.sql`AND path.creator_id = ${query.creatorId}`
+      : Prisma.empty;
+    const searchClause = pattern
+      ? Prisma.sql`AND (path.public_snapshot->>'title' ILIKE ${pattern} ESCAPE E'\\\\' OR path.public_snapshot->>'description' ILIKE ${pattern} ESCAPE E'\\\\' OR path.public_snapshot->>'goal' ILIKE ${pattern} ESCAPE E'\\\\' OR path.public_snapshot->>'targetAudience' ILIKE ${pattern} ESCAPE E'\\\\' OR EXISTS (
+          SELECT 1 FROM instructor_profiles creator_profile
+          WHERE creator_profile.instructor_id = path.creator_id
+            AND (creator_profile.display_name ILIKE ${pattern} ESCAPE E'\\\\'
+              OR creator_profile.headline ILIKE ${pattern} ESCAPE E'\\\\'
+              OR creator_profile.bio ILIKE ${pattern} ESCAPE E'\\\\')
+        ))`
+      : Prisma.empty;
+    const priceFilter = query.price === 'free' ? Prisma.sql`WHERE listed_price = 0`
+      : query.price === 'paid' ? Prisma.sql`WHERE listed_price > 0` : Prisma.empty;
+    const orderBy = query.sortBy === 'title' ? Prisma.sql`lower(title) ASC, id ASC`
+      : query.sortBy === 'price_asc' ? Prisma.sql`listed_price ASC NULLS LAST, id ASC`
+        : query.sortBy === 'price_desc' ? Prisma.sql`listed_price DESC NULLS LAST, id ASC`
+          : Prisma.sql`published_at DESC, id DESC`;
+    const cardCte = Prisma.sql`
+      WITH path_cards AS (
+        SELECT path.id, path.public_snapshot->>'title' AS title, path.published_at,
+          (SELECT CASE WHEN COUNT(*) = COUNT(available.course_id) THEN COALESCE(SUM(available.price), 0) ELSE NULL END
+           FROM (
+             SELECT DISTINCT entries.entry->>'contentId' AS content_id
+             FROM jsonb_array_elements(path.public_snapshot->'stages') AS stages(stage),
+                  jsonb_array_elements(stages.stage->'entries') AS entries(entry)
+             WHERE entries.entry->>'kind' = 'CONTENT'
+           ) content_refs
+           LEFT JOIN LATERAL (
+             SELECT course.id AS course_id, course.price
+             FROM courses course
+             JOIN LATERAL (
+               SELECT version.id
+               FROM course_versions version
+               WHERE version.course_id = course.id AND version.status = 'PUBLISHED'
+                 AND version.creator_resource_kind = 'CONTENT'
+                 AND version.creator_content_document #>> '{lesson,stableLessonKey}' IS NOT NULL
+               ORDER BY version.version_number DESC LIMIT 1
+             ) version ON TRUE
+             WHERE course.id = content_refs.content_id AND course.status = 'PUBLISHED'
+               AND course.discovery_status = 'VISIBLE' AND course.serving_status = 'AVAILABLE'
+           ) available ON TRUE
+          ) AS listed_price
+        FROM creator_learning_paths path
+        WHERE path.published_at IS NOT NULL AND path.archived_at IS NULL AND path.moderation_status = 'VISIBLE'
+          AND path.public_snapshot->>'schemaVersion' = '2'
+        ${creatorClause} ${searchClause}
+      )
+    `;
+    const [countRow] = await this.prisma.$queryRaw<Array<{ all: bigint; free: bigint; paid: bigint }>>(Prisma.sql`${cardCte}
+      SELECT COUNT(*) AS all,
+        COUNT(*) FILTER (WHERE listed_price = 0) AS free,
+        COUNT(*) FILTER (WHERE listed_price > 0) AS paid
+      FROM path_cards
+    `);
+    const priceCounts = { all: Number(countRow?.all ?? 0), free: Number(countRow?.free ?? 0), paid: Number(countRow?.paid ?? 0) };
+    const total = query.price === 'free' ? priceCounts.free : query.price === 'paid' ? priceCounts.paid : priceCounts.all;
+    const matches = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`${cardCte}
+      SELECT id FROM path_cards ${priceFilter}
+      ORDER BY ${orderBy} LIMIT ${limit} OFFSET ${(page - 1) * limit}
+    `);
+    const paths = await this.prisma.creatorLearningPath.findMany({
+      where: { id: { in: matches.map(({ id }) => id) } },
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+    });
+    const records = paths.map((path) => ({
+      path: path as unknown as PathRecord,
+      doc: parseCreatorLearningPathDocument(path.publicSnapshot),
+    }));
+    const authors = await this.loadPublicAuthors(records.map(({ path }) => path.creatorId), traceId, true);
+    const contentIds = [...new Set(records.flatMap(({ doc }) => doc.stages.flatMap((stage) => stage.entries.flatMap((entry) => entry.kind === 'CONTENT' ? [entry.contentId] : []))))];
+    const contents = contentIds.length ? await this.prisma.course.findMany({
+      where: { id: { in: contentIds } },
+      select: {
+        id: true, price: true, status: true, discoveryStatus: true, servingStatus: true,
+        versions: { where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { creatorContentDocument: true } },
+      },
+    }) : [];
+    const contentById = new Map(contents.map((content) => [content.id, content]));
+    const items = records.map(({ path, doc }): CreatorLearningPathPublicCardDto => {
+      const uniqueContentIds = [...new Set(doc.stages.flatMap((stage) => stage.entries.flatMap((entry) => entry.kind === 'CONTENT' ? [entry.contentId] : [])))];
+      const prices = uniqueContentIds.map((id) => {
+        const content = contentById.get(id);
+        const version = content?.versions[0];
+        try {
+          if (!content || content.status !== 'PUBLISHED' || content.discoveryStatus !== 'VISIBLE' || content.servingStatus !== 'AVAILABLE' || !version
+            || !parseCreatorContentDocument(version.creatorContentDocument).lesson.stableLessonKey) return null;
+          return Number(content.price);
+        } catch { return null; }
+      });
+      const hasCourseEntry = doc.stages.some((stage) => stage.entries.some((entry) => entry.kind === 'COURSE'));
+      const listedPrice = doc.schemaVersion === 2 && !hasCourseEntry && prices.every((price) => price !== null)
+        ? prices.reduce<number>((sum, price) => sum + (price ?? 0), 0)
+        : null;
+      return {
+        id: path.id, slug: path.slug, revision: path.publicRevision ?? path.draftRevision, creatorId: path.creatorId,
+        creatorName: authors.get(path.creatorId)?.creatorName ?? null,
+        creatorAvatar: authors.get(path.creatorId)?.creatorAvatar ?? null,
+        creatorProfileSlug: authors.get(path.creatorId)?.creatorProfileSlug ?? null,
+        ...(doc.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
+        learningMode: doc.learningMode ?? 'FREE', title: doc.title, description: doc.description, goal: doc.goal,
+        targetAudience: doc.targetAudience, prerequisites: doc.prerequisites, estimatedHours: doc.estimatedHours,
+        thumbnailUrl: doc.thumbnailUrl ?? null, stageCount: doc.stages.length,
+        stageTitles: doc.stages.slice(0, 3).map((stage) => stage.title),
+        contentCount: doc.schemaVersion === 2 ? uniqueContentIds.length : doc.stages.reduce((count, stage) => count + stage.entries.length, 0),
+        freeContentCount: prices.filter((price) => price === 0).length,
+        listedPrice, publishedAt: path.publishedAt?.toISOString() ?? '', fingerprint: path.publicFingerprint ?? '',
+      };
+    });
+    return { items, total, page, limit, hasMore: page * limit < total, priceCounts };
   }
 
   async getPurchaseManifest(pathId: string): Promise<CreatorLearningPathPurchaseCatalog> {
@@ -814,7 +946,7 @@ export class CreatorLearningPathService {
     });
   }
 
-  private async loadPublicAuthors(creatorIds: string[], traceId: string): Promise<Map<string, PublicPathAuthor>> {
+  private async loadPublicAuthors(creatorIds: string[], traceId: string, includeProfileSlug = false): Promise<Map<string, PublicPathAuthor>> {
     const ids = [...new Set(creatorIds)];
     const users = await fetchInternalUsersBatch(ids, traceId);
     const legacyIds = ids.filter((id) => {
@@ -826,10 +958,16 @@ export class CreatorLearningPathService {
       select: { instructorId: true, avatar: true },
     }) : [];
     const legacyAvatars = new Map(profiles.map(({ instructorId, avatar }) => [instructorId, avatar]));
+    const slugs = includeProfileSlug && ids.length ? await this.prisma.instructorProfile.findMany({
+      where: { instructorId: { in: ids } },
+      select: { instructorId: true, slug: true },
+    }) : [];
+    const profileByCreator = new Map(slugs.map((profile) => [profile.instructorId, profile]));
 
     return new Map(ids.map((id) => [id, {
       creatorName: users[id]?.name ?? null,
       creatorAvatar: resolveCreatorAvatar(users[id], legacyAvatars.get(id)),
+      ...(profileByCreator.get(id)?.slug ? { creatorProfileSlug: profileByCreator.get(id)!.slug } : {}),
     }]));
   }
 

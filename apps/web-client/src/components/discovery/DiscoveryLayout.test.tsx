@@ -1,11 +1,13 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
-import type { CreatorLearningPathPublicDto } from '@lms/types';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CreatorLearningPathPublicCardDto, CreatorLearningPathPublicDto } from '@lms/types';
 import { DiscoveryLayout } from './DiscoveryLayout';
+
+const navigation = vi.hoisted(() => ({ searchParams: new URLSearchParams() }));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => navigation.searchParams,
   usePathname: () => '/courses',
 }));
 vi.mock('@/lib/redux/hooks', () => ({
@@ -20,6 +22,39 @@ const path: CreatorLearningPathPublicDto = {
   prerequisites: [], estimatedHours: 2, publishedAt: '2026-10-23T00:00:00.000Z', fingerprint: 'snapshot',
   stages: [{ id: 'stage', title: 'Nền tảng', entries: [] }],
 };
+
+const serverFilteredPath: CreatorLearningPathPublicCardDto = {
+  ...path,
+  schemaVersion: 2,
+  title: 'Lộ trình miễn phí từ API',
+  stageCount: 1,
+  stageTitles: ['Nền tảng'],
+  contentCount: 1,
+  freeContentCount: 1,
+  listedPrice: 0,
+};
+
+function pathWithPrice(title: string, price: number): CreatorLearningPathPublicDto {
+  const access = price === 0 ? 'FREE' : 'PAID';
+  return {
+    ...path,
+    id: title,
+    slug: title,
+    title,
+    schemaVersion: 2,
+    stages: [{
+      id: 'stage', title: 'Nền tảng', entries: [{
+        id: `${title}-content`, kind: 'CONTENT', contentId: `${title}-content`, title,
+        context: '', href: `/courses/${title}`, availability: 'AVAILABLE', access, price, reason: null,
+      }],
+    }],
+  };
+}
+
+beforeEach(() => {
+  navigation.searchParams = new URLSearchParams();
+});
+
 describe('Creator Path discovery', () => {
   it('shows published paths without rendering the legacy Course and Skill catalog', () => {
     const html = renderToStaticMarkup(<DiscoveryLayout paths={[path]} />);
@@ -53,6 +88,26 @@ describe('Creator Path discovery', () => {
     expect(html).toContain('3.000đ');
     expect(html).toContain('Content đã sở hữu sẽ được trừ khỏi báo giá cuối cùng.');
     expect(html).toContain('Xem chi tiết &amp; giá');
+  });
+
+  it('shows server-filtered paths when the API also provides price counts', () => {
+    navigation.searchParams = new URLSearchParams('price=free');
+    const html = renderToStaticMarkup(
+      <DiscoveryLayout paths={[serverFilteredPath]} priceCounts={{ all: 8, free: 3, paid: 5 }} />,
+    );
+
+    expect(html).toContain('Lộ trình miễn phí từ API');
+    expect(html).not.toContain('Chưa có lộ trình theo mức giá này');
+  });
+
+  it('keeps the client-side price filter for legacy path data without API counts', () => {
+    navigation.searchParams = new URLSearchParams('price=paid');
+    const html = renderToStaticMarkup(
+      <DiscoveryLayout paths={[pathWithPrice('Lộ trình miễn phí cũ', 0), pathWithPrice('Lộ trình có phí cũ', 1000)]} />,
+    );
+
+    expect(html).toContain('Lộ trình có phí cũ');
+    expect(html).not.toContain('Lộ trình miễn phí cũ');
   });
 
   it('shows a path retry when Creator Path discovery fails', () => {
