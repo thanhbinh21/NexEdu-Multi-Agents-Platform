@@ -396,7 +396,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   if (!path) return null;
 
   return (
-    <main className="glass-page min-h-screen px-4 py-8 text-foreground sm:px-6 lg:px-8">
+    <div className="min-w-0 text-foreground">
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Button asChild variant="ghost" size="sm"><Link href="/creator/studio/learning-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình của tôi</Link></Button>
@@ -439,7 +439,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
 
         {referenceError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700/25 bg-amber-50 p-4 text-sm text-amber-950"><span>{referenceError}</span><Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>Tải lại danh sách</Button></div>}
 
-        <Card className="border-white/70 bg-white/65 shadow-sm"><CardHeader><CardTitle>Thông tin lộ trình</CardTitle></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2">
+        <Card className="border-white/70 bg-white/65 shadow-sm"><CardHeader><CardTitle>Thông tin lộ trình</CardTitle></CardHeader><CardContent className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
           <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Tên lộ trình
             <Input value={document.title} maxLength={150} onChange={(event) => updateTitle(event.target.value)} placeholder="Ví dụ: Nền tảng phát triển Frontend" />
           </label>
@@ -516,8 +516,8 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
             </CardHeader>
               <CardContent className="space-y-3">
                 {stage.entries.map((entry, entryIndex) => (
-                  <div key={entry.id} className="grid gap-3 rounded-lg border bg-white/75 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:p-4">
-                    <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                  <div key={entry.id} className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border bg-white/75 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:p-4">
+                    <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                       <label className="space-y-1 text-sm font-medium">Loại nội dung
                         <SoftSelect
                           size="sm"
@@ -597,6 +597,6 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
           </div>
         </div>
       </div>
-    </main>
+    </div>
   );
 }
