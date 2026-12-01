@@ -6,7 +6,6 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { FocusTrap } from 'focus-trap-react';
 import {
-  ArrowLeft,
   BarChart3,
   BookOpen,
   ChevronRight,
@@ -206,11 +205,6 @@ export function CreatorStudioShell({ user, children }: { user: CreatorStudioUser
     });
   }
 
-  function handleExitStudio() {
-    setMobileOpen(false);
-    router.push('/dashboard');
-  }
-
   const profileHref = '/profile';
   const profileActive = pathname === profileHref || pathname.startsWith(`${profileHref}/`);
 
@@ -271,17 +265,6 @@ export function CreatorStudioShell({ user, children }: { user: CreatorStudioUser
               </div>
             )}
           </Link>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleExitStudio}
-            title={collapsed ? 'Thoát Studio' : undefined}
-            aria-label={collapsed ? 'Thoát Studio' : undefined}
-            className={`h-9 w-full rounded-xl border-white/80 bg-white/75 text-xs font-semibold text-foreground hover:bg-white ${collapsed ? 'justify-center px-0' : 'justify-start gap-2 px-2.5'}`}
-          >
-            <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
-            {!collapsed && <span>Thoát Studio</span>}
-          </Button>
           <Button
             type="button"
             variant="ghost"
@@ -368,10 +351,6 @@ export function CreatorStudioShell({ user, children }: { user: CreatorStudioUser
                     <UserAvatar src={user.avatar} alt={displayName} size="sm" />
                     <span className="min-w-0 truncate text-xs font-bold text-foreground">{displayName}</span>
                   </Link>
-                  <Button type="button" variant="outline" onClick={handleExitStudio} className="h-10 w-full gap-2 text-xs font-semibold">
-                    <ArrowLeft className="size-3.5" aria-hidden="true" />
-                    Thoát Studio
-                  </Button>
                   <Button type="button" variant="ghost" disabled={loggingOut} onClick={handleLogout} className="h-10 w-full gap-2 text-xs font-semibold">
                     <LogOut className="size-3.5" aria-hidden="true" />
                     {loggingOut ? 'Đang đăng xuất...' : 'Đăng xuất'}
