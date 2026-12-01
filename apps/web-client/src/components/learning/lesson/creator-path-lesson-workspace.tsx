@@ -87,7 +87,7 @@ export function CreatorPathLessonWorkspace({
   );
 
   return (
-    <div className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 items-start gap-4 px-4 pt-5 md:gap-8 md:px-8 lg:grid-cols-[280px_minmax(0,1fr)]">
+    <div className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 grid-rows-[auto_1fr] items-start gap-4 px-4 pt-5 md:gap-8 md:px-8 lg:grid-cols-[280px_minmax(0,1fr)] lg:grid-rows-1">
       <div className="lg:hidden">
         <details className="glass-panel rounded-2xl border-white/75 shadow-xs">
           <summary className="cursor-pointer list-none rounded-2xl px-4 py-3 text-sm font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -126,7 +126,7 @@ export function CreatorPathLessonWorkspace({
         </div>
       </aside>
 
-      <main className="min-w-0">{children}</main>
+      <main className="flex min-h-0 min-w-0 flex-col self-stretch">{children}</main>
     </div>
   );
 }

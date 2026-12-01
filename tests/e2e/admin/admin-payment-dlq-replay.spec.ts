@@ -4,11 +4,6 @@ import pg from 'pg';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { creatorScenario } from '../helpers/creator-scenario';
-import { PrismaClient as PaymentPrisma } from '../../../services/payment-service/src/generated/prisma/index.js';
-import {
-  enqueuePaymentCompletedOutbox,
-  prunePublishedPaymentOutboxPayloads,
-} from '../../../services/payment-service/src/lib/outbox.js';
 
 const PAYMENT_ORDER_COMPLETED = 'payment.order.completed';
 const ENROLLMENT_CREATED = 'learning.enrollment.created';
@@ -29,15 +24,14 @@ async function ownerDb(service: string) {
   return db;
 }
 
-test('Admin replays a failed paid-order event and verifies the learner entitlement in the real UI @finance', async ({ page }) => {
+test('Admin replays a run-owned synthetic Learning DLQ fixture and verifies the entitlement in the real UI @finance', async ({ page }, testInfo) => {
   test.setTimeout(240_000);
   const scenario = await creatorScenario();
   const learner = await scenario.actor('LEARNER');
+  const course = await scenario.article('CONTENT', true, 'Learning DLQ replay');
   const learning = await ownerDb('learning');
   const courseDb = await ownerDb('course');
-  const notification = await ownerDb('notification');
-  const paymentTarget = await ownerTarget('payment');
-  const payment = new PaymentPrisma({ datasources: { db: { url: paymentTarget.connectionString } } });
+  const notification = await ownerDb('platform');
   const orderId = randomUUID();
   const failedEventId = randomUUID();
   const eventId = randomUUID();
@@ -45,30 +39,22 @@ test('Admin replays a failed paid-order event and verifies the learner entitleme
   const providerTransactionId = `SYNTHETIC-${randomUUID()}`;
   const now = new Date().toISOString();
   const browserErrors: string[] = [];
-  let failedRowSeeded = false;
-  let paymentOutboxSeeded = false;
-  let courseId: string | null = null;
-  const previousPayloadTtlStartAt = process.env.PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT;
+  testInfo.annotations.push(
+    { type: 'synthetic-event-id', description: eventId },
+    { type: 'synthetic-order-reference', description: orderId },
+    { type: 'learning-failed-event-id', description: failedEventId },
+    { type: 'synthetic-provider-transaction-id', description: providerTransactionId },
+    { type: 'run-owned-course-id', description: course.id },
+  );
   page.on('pageerror', (error) => browserErrors.push(error.name));
 
   try {
-    const courseResult = await courseDb.query(
-      `SELECT c.id, c.instructor_id, cv.id AS active_version_id
-         FROM courses c
-         JOIN course_versions cv ON cv.course_id = c.id AND cv.status = 'PUBLISHED'
-        WHERE c.status = 'PUBLISHED' AND c.creator_resource_kind = 'COURSE'
-        ORDER BY c.created_at ASC, cv.version_number DESC
-        LIMIT 1`,
-    );
-    expect(courseResult.rowCount).toBe(1);
-    const course = courseResult.rows[0] as { id: string; instructor_id: string; active_version_id: string };
-    courseId = course.id;
     const eventData = {
       order_id: orderId,
       user_id: learner.id,
       course_id: course.id,
-      course_version_id: course.active_version_id,
-      instructor_id: course.instructor_id,
+      course_version_id: course.activeVersionId,
+      instructor_id: scenario.creator.id,
       amount: 1_000,
       currency: 'VND',
       payment_method: 'sepay' as const,
@@ -87,44 +73,12 @@ test('Admin replays a failed paid-order event and verifies the learner entitleme
       data: eventData,
     };
 
-    const publishedAt = new Date(Date.now() - 8 * 24 * 60 * 60 * 1_000);
-    process.env.PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT = new Date(publishedAt.getTime() - 24 * 60 * 60 * 1_000).toISOString();
-    await payment.outboxEvent.create({
-      data: {
-        id: eventId,
-        topic: PAYMENT_ORDER_COMPLETED,
-        eventKey: orderId,
-        dedupeKey: `payment.order.completed:${orderId}`,
-        payload: eventData,
-        status: 'PUBLISHED',
-        publishedAt,
-        traceId,
-      },
-    });
-    paymentOutboxSeeded = true;
-    expect(await prunePublishedPaymentOutboxPayloads(new Date(), payment)).toBe(1);
-    const prunedEvent = await payment.outboxEvent.findUnique({
-      where: { id: eventId },
-      select: { id: true, topic: true, dedupeKey: true, publishedAt: true, payload: true, payloadPrunedAt: true },
-    });
-    expect(prunedEvent).toMatchObject({
-      id: eventId,
-      topic: PAYMENT_ORDER_COMPLETED,
-      dedupeKey: `payment.order.completed:${orderId}`,
-      payload: null,
-      payloadPrunedAt: expect.any(Date),
-    });
-    expect(prunedEvent?.publishedAt?.toISOString()).toBe(publishedAt.toISOString());
-    await expect(enqueuePaymentCompletedOutbox(payment, eventData, traceId)).resolves.toEqual({ id: eventId, created: false });
-
     await learning.query(
       `INSERT INTO failed_events
         (id, topic, consumer_id, event_id, trace_id, original_key, payload, error_message, retry_count, status, created_at)
        VALUES ($1, $2, 'learning-service.enrollment-creator', $3, $4, $5, $6::jsonb, 'HANDLER_FAILED', 3, 'PENDING', NOW())`,
       [failedEventId, PAYMENT_ORDER_COMPLETED, eventId, traceId, orderId, JSON.stringify(payload)],
     );
-    failedRowSeeded = true;
-
     await scenario.signIn(page, process.env.E2E_ADMIN_EMAIL!, '/admin/system');
     const row = page.getByRole('row').filter({ hasText: traceId });
     await expect(row).toBeVisible({ timeout: 30_000 });
@@ -158,7 +112,7 @@ test('Admin replays a failed paid-order event and verifies the learner entitleme
     }, { timeout: 30_000, intervals: [500, 1_000, 2_000] }).toMatchObject({
       status: 'REPLAYED',
       retry_count: 4,
-      course_version_id: course.active_version_id,
+      course_version_id: course.activeVersionId,
     });
     const entitlement = await learning.query(
       `SELECT source_id, source_line_id, course_version_id
@@ -171,7 +125,7 @@ test('Admin replays a failed paid-order event and verifies the learner entitleme
     expect(entitlement.rows).toEqual([{
       source_id: orderId,
       source_line_id: course.id,
-      course_version_id: course.active_version_id,
+      course_version_id: course.activeVersionId,
     }]);
     const outbox = await learning.query(
       `SELECT id FROM outbox_events WHERE topic = $1 AND payload->>'order_id' = $2`,
@@ -179,6 +133,10 @@ test('Admin replays a failed paid-order event and verifies the learner entitleme
     );
     expect(outbox.rowCount).toBe(1);
     const enrollmentEventId = outbox.rows[0].id as string;
+    testInfo.annotations.push(
+      { type: 'learning-enrollment-event-id', description: enrollmentEventId },
+      { type: 'learning-enrollment-id', description: enrollments.rows[0].id as string },
+    );
     await expect.poll(async () => {
       const result = await learning.query('SELECT status FROM outbox_events WHERE id = $1', [enrollmentEventId]);
       return result.rows[0]?.status;
@@ -194,34 +152,27 @@ test('Admin replays a failed paid-order event and verifies the learner entitleme
       );
       return result.rowCount;
     }, { timeout: 30_000, intervals: [500, 1_000, 2_000] }).toBe(1);
+    const courseSignal = await courseDb.query('SELECT id FROM enrollment_signals WHERE order_id = $1 AND course_id = $2', [orderId, course.id]);
+    const platformNotification = await notification.query(
+      `SELECT id FROM notifications WHERE event_id = $1 AND user_id = $2 AND type = 'ENROLLMENT_CREATED'`,
+      [enrollmentEventId, learner.id],
+    );
+    testInfo.annotations.push(
+      { type: 'course-enrollment-signal-id', description: courseSignal.rows[0].id as string },
+      { type: 'platform-notification-id', description: platformNotification.rows[0].id as string },
+    );
     await expect(page.getByText(providerTransactionId, { exact: true })).toHaveCount(0);
+    await scenario.signIn(page, learner.email, `/learn/${course.id}/lesson/${course.lessonId}`);
+    await expect(page.getByText(/When an HTTP write times out, its outcome is uncertain\./)).toBeVisible();
+    const learnerCourse = await scenario.ok(learner.token, `/learning/api/learn/${course.id}`);
+    expect(learnerCourse.course.courseVersionId).toBe(course.activeVersionId);
+    await page.reload();
+    await expect(page.getByText(/When an HTTP write times out, its outcome is uncertain\./)).toBeVisible();
     expect(browserErrors).toEqual([]);
   } finally {
-    try {
-      if (failedRowSeeded) {
-        await learning.query('BEGIN');
-        const enrollment = await learning.query('SELECT id FROM enrollments WHERE order_id = $1', [orderId]);
-        await learning.query('DELETE FROM outbox_events WHERE payload->>\'order_id\' = $1', [orderId]);
-        await learning.query('DELETE FROM support_action_audits WHERE resource_type = \'FAILED_EVENT\' AND resource_id = $1', [failedEventId]);
-        await learning.query('DELETE FROM failed_events WHERE id = $1', [failedEventId]);
-        await learning.query('DELETE FROM enrollment_entitlement_sources WHERE source_id = $1', [orderId]);
-        if (enrollment.rows[0]) await learning.query('DELETE FROM enrollments WHERE id = $1', [enrollment.rows[0].id]);
-        await learning.query('COMMIT');
-        const signals = await courseDb.query('DELETE FROM enrollment_signals WHERE order_id = $1 RETURNING id', [orderId]);
-        if (signals.rowCount && courseId) {
-          await courseDb.query('UPDATE courses SET enrollment_count = GREATEST(enrollment_count - $2, 0) WHERE id = $1', [courseId, signals.rowCount]);
-        }
-        await notification.query('DELETE FROM notifications WHERE user_id = $1', [learner.id]);
-      }
-    } finally {
-      if (paymentOutboxSeeded) await payment.outboxEvent.deleteMany({ where: { id: eventId } });
-      if (previousPayloadTtlStartAt === undefined) delete process.env.PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT;
-      else process.env.PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT = previousPayloadTtlStartAt;
-      await learning.end();
-      await courseDb.end();
-      await notification.end();
-      await payment.$disconnect();
-      await scenario.cleanup();
-    }
+    await learning.end();
+    await courseDb.end();
+    await notification.end();
+    await scenario.cleanup();
   }
 });

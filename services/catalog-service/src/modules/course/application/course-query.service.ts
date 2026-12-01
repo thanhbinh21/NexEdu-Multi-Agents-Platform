@@ -30,7 +30,7 @@ export class CourseQueryService {
 
   async listInstructorCourses(instructorId: string) {
     const courses = await withRetry(() => this.prisma.course.findMany({
-      where: { instructorId },
+      where: { instructorId, creatorDeletedAt: null },
       select: {
         id: true, title: true, slug: true, creatorResourceKind: true, status: true, price: true,
         thumbnail: true, enrollmentCount: true, totalLessons: true, totalDuration: true,
@@ -76,7 +76,7 @@ export class CourseQueryService {
   async getInstructorCourseById(courseId: string, instructorId: string) {
     const [course, publishedVersions] = await Promise.all([
       this.prisma.course.findUnique({
-        where: { id: courseId, instructorId },
+        where: { id: courseId, instructorId, creatorDeletedAt: null },
         include: {
           _count: { select: { chapters: true } },
           versions: { where: { status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, take: 1 },

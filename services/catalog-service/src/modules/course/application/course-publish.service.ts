@@ -8,6 +8,7 @@ import { CourseVersionService } from './course-version.service.js';
 import { CreatorReviewService } from './creator-review.service.js';
 import { invalidateCourseDiscoveryCaches } from './course-cache.js';
 import { publishCourseSchema, type PublishCourseRequest } from './course-publish.contract.js';
+import { assertCreatorContentNotDeleted } from '../../curriculum/application/course-authoring-command.js';
 
 export interface PublishGuardState {
   hasThumbnail: boolean;
@@ -54,6 +55,7 @@ export class CoursePublishService {
     if (course.instructorId !== instructorId && userRole.toLowerCase() !== 'admin') {
       throw new ForbiddenException('Forbidden — not your course');
     }
+    assertCreatorContentNotDeleted(course);
     return this.computeGuard(course.id, course.thumbnail ?? '', Number(course.draftPrice ?? course.price), course);
   }
 
@@ -114,6 +116,9 @@ export class CoursePublishService {
     if (!course) return { kind: 'failure', statusCode: 404, message: 'Course not found' };
     if (course.instructorId !== instructorId && userRole.toLowerCase() !== 'admin') {
       return { kind: 'failure', statusCode: 403, message: 'Forbidden — not your course' };
+    }
+    if (course.creatorResourceKind === 'CONTENT' && course.creatorDeletedAt != null) {
+      return { kind: 'failure', statusCode: 404, message: 'Course not found' };
     }
     const eligibility = await checkCreatorMutationEligibility(instructorId, userRole, traceId);
     if (!eligibility.allowed) {
@@ -214,6 +219,7 @@ export class CoursePublishService {
     if (course.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') {
       throw new ForbiddenException('Khong co quyen - khong phai khoa hoc cua ban');
     }
+    assertCreatorContentNotDeleted(course);
     const eligibility = await checkCreatorMutationEligibility(eligibilityActor.userId, eligibilityActor.userRole, traceId);
     if (!eligibility.allowed) throw new HttpException(eligibility.message, eligibility.statusCode);
 

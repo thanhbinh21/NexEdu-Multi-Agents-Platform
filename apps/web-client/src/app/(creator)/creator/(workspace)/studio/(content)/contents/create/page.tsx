@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, BookOpen, Loader2, Video } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -10,16 +10,18 @@ import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import { createCourseAction } from '@/app/actions/instructor/courses';
+import { getCourseCategoriesAction, type CourseCategoryDto } from '@/app/actions/instructor';
+import { SoftSelect } from '@/components/ui/soft-select';
 
 type ContentFormat = 'VIDEO' | 'ARTICLE';
 const REQUEST_KEY = 'nexedu-creator-content-create-request';
 
-function getIdempotencyKey(title: string, description: string, format: ContentFormat, price: number): string {
+function getIdempotencyKey(title: string, description: string, format: ContentFormat, price: number, information: string): string {
   const previous = window.localStorage.getItem(REQUEST_KEY);
   if (previous) {
     try {
-      const saved = JSON.parse(previous) as { key?: string; title?: string; description?: string; format?: ContentFormat; price?: number };
-      if (saved.key && saved.title === title && saved.description === description && saved.format === format && saved.price === price) {
+      const saved = JSON.parse(previous) as { key?: string; title?: string; description?: string; format?: ContentFormat; price?: number; information?: string };
+      if (saved.key && saved.title === title && saved.description === description && saved.format === format && saved.price === price && saved.information === information) {
         return saved.key;
       }
     } catch {
@@ -27,7 +29,7 @@ function getIdempotencyKey(title: string, description: string, format: ContentFo
     }
   }
   const key = crypto.randomUUID();
-  window.localStorage.setItem(REQUEST_KEY, JSON.stringify({ key, title, description, format, price }));
+  window.localStorage.setItem(REQUEST_KEY, JSON.stringify({ key, title, description, format, price, information }));
   return key;
 }
 
@@ -40,6 +42,19 @@ export default function CreateCreatorContentPage() {
   const [price, setPrice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [categories, setCategories] = useState<CourseCategoryDto[]>([]);
+  const [categoryId, setCategoryId] = useState('');
+  const [level, setLevel] = useState<'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED'>('BEGINNER');
+  const [language, setLanguage] = useState('vi');
+  useEffect(() => {
+    let active = true;
+    void getCourseCategoriesAction().then(result => {
+      if (!active) return;
+      if (result.success && result.data) setCategories(result.data);
+      else setError('Chưa tải được danh mục. Vui lòng tải lại trang để thử lại.');
+    }).catch(() => { if (active) setError('Chưa tải được danh mục. Vui lòng tải lại trang để thử lại.'); });
+    return () => { active = false; };
+  }, []);
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -48,21 +63,23 @@ export default function CreateCreatorContentPage() {
     const amount = pricingMode === 'PAID' ? Number(price) : 0;
     if (cleanTitle.length < 3 || cleanTitle.length > 120) { setError('Tên Content cần từ 3 đến 120 ký tự.'); return; }
     if (cleanDescription.length < 10) { setError('Tóm tắt cần ít nhất 10 ký tự.'); return; }
+    if (!categoryId) { setError('Vui lòng chọn danh mục.'); return; }
     if (pricingMode === 'PAID' && (!Number.isSafeInteger(amount) || amount < 1)) { setError('Giá Content trả phí phải là số nguyên dương.'); return; }
 
     setSubmitting(true);
     setError('');
     try {
-      const result = await createCourseAction(cleanTitle, cleanDescription, 'CONTENT', getIdempotencyKey(cleanTitle, cleanDescription, contentFormat, amount), amount, contentFormat);
+      const information = { categoryId, level, language };
+      const result = await createCourseAction(cleanTitle, cleanDescription, 'CONTENT', getIdempotencyKey(cleanTitle, cleanDescription, contentFormat, amount, JSON.stringify(information)), amount, contentFormat, information);
       if (result.success && result.courseId) {
         window.localStorage.removeItem(REQUEST_KEY);
         toast('success', 'Đã tạo Content nháp');
-        router.push(`/creator/studio/contents/${result.courseId}?step=1`);
+        router.push(`/creator/studio/contents/${result.courseId}?step=2`);
         return;
       }
       setError(result.message || 'Không thể tạo Content. Vui lòng thử lại.');
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Đã có lỗi hệ thống. Vui lòng thử lại.');
+    } catch {
+      setError('Chưa lưu được Content. Thông tin đã nhập vẫn được giữ; hãy thử lại.');
     } finally {
       setSubmitting(false);
     }
@@ -80,7 +97,12 @@ export default function CreateCreatorContentPage() {
             Creator Content
           </div>
           <h1 className="text-2xl font-bold leading-none tracking-tight md:text-3xl">Tạo Content mới</h1>
-          <CardDescription className="text-base">Một Content có một bài học chính. Bạn có thể thêm thực hành sau khi tạo.</CardDescription>
+          <CardDescription className="text-base">Nhập thông tin một lần, sau đó soạn bài học và kiểm tra trước khi xuất bản.</CardDescription>
+          <nav aria-label="Các bước tạo Content" className="flex flex-wrap gap-2 pt-4 text-sm font-semibold">
+            <span aria-current="step" className="rounded-xl bg-primary px-3 py-2 text-white">1. Thông tin</span>
+            <span className="rounded-xl bg-slate-100 px-3 py-2 text-muted-foreground">2. Soạn bài học</span>
+            <span className="rounded-xl bg-slate-100 px-3 py-2 text-muted-foreground">3. Kiểm tra & xuất bản</span>
+          </nav>
         </CardHeader>
         <CardContent className="p-6 pt-0 md:p-8 md:pt-0">
           <form id="create-creator-content-form" onSubmit={onSubmit} className="space-y-5">
@@ -117,6 +139,20 @@ export default function CreateCreatorContentPage() {
                 ))}
               </div>
             </fieldset>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="space-y-2">
+                <label htmlFor="new-content-category" className="text-sm font-bold">Danh mục *</label>
+                <SoftSelect id="new-content-category" value={categoryId} onValueChange={setCategoryId} disabled={submitting} options={[{ value: '', label: 'Chọn danh mục' }, ...categories.map(category => ({ value: category.id, label: category.name }))]} />
+              </div>
+              <div className="space-y-2">
+                <label htmlFor="new-content-level" className="text-sm font-bold">Trình độ</label>
+                <SoftSelect id="new-content-level" value={level} onValueChange={value => setLevel(value as typeof level)} disabled={submitting} options={[{value:'BEGINNER',label:'Người mới bắt đầu'},{value:'INTERMEDIATE',label:'Trung cấp'},{value:'ADVANCED',label:'Nâng cao'}]} />
+              </div>
+              <div className="space-y-2">
+                <label htmlFor="new-content-language" className="text-sm font-bold">Ngôn ngữ</label>
+                <SoftSelect id="new-content-language" value={language} onValueChange={setLanguage} disabled={submitting} options={[{value:'vi',label:'Tiếng Việt'},{value:'en',label:'English'},{value:'ja',label:'Japanese'}]} />
+              </div>
+            </div>
             {pricingMode === 'PAID' && (
               <div className="space-y-2">
                 <label htmlFor="creator-content-price" className="text-sm font-bold text-foreground">Giá dự kiến (đồng) <span className="text-destructive">*</span></label>
@@ -130,7 +166,7 @@ export default function CreateCreatorContentPage() {
           <Button type="button" variant="ghost" onClick={() => router.push('/creator/studio/contents')} disabled={submitting}>Hủy</Button>
           <Button type="submit" form="create-creator-content-form" disabled={submitting} className="h-11 rounded-xl px-6 font-bold shadow-md">
             {submitting && <Loader2 className="mr-2 size-4 animate-spin" />}
-            Tạo Content và mở Studio
+            Lưu và tiếp tục
           </Button>
         </CardFooter>
       </Card>

@@ -11,6 +11,7 @@ const orderEventsMock = vi.hoisted(() => ({
   appendOrderEvents: vi.fn(),
   lockOrderForEventAppend: vi.fn(),
 }));
+const runtimeSystemConfigMock = vi.hoisted(() => ({ readRuntimeSystemConfig: vi.fn() }));
 
 vi.mock('../../src/lib/course-client.js', () => courseClientMock);
 vi.mock('../../src/lib/learning-client.js', () => learningClientMock);
@@ -19,6 +20,10 @@ vi.mock('../../src/lib/order-aggregate.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/lib/order-aggregate.js')>();
   return { ...actual, ...orderEventsMock };
 });
+vi.mock('@lms/nestjs-common', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@lms/nestjs-common')>(),
+  readRuntimeSystemConfig: runtimeSystemConfigMock.readRuntimeSystemConfig,
+}));
 vi.mock('@lms/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -52,6 +57,12 @@ describe('OrderController SePay checkout contract', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    runtimeSystemConfigMock.readRuntimeSystemConfig.mockResolvedValue({
+      value: true,
+      provenance: 'OWNER_DB',
+      updatedAt: null,
+      updatedBy: null,
+    });
     process.env.NODE_ENV = 'development';
     delete process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED;
     const pendingOrder = {
@@ -149,6 +160,44 @@ describe('OrderController SePay checkout contract', () => {
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
     expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
     expect(orderEventsMock.appendOrderEvents).not.toHaveBeenCalled();
+  });
+
+  it('keeps checkout unavailable when the owner system config disables SePay without exposing provider configuration', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+    runtimeSystemConfigMock.readRuntimeSystemConfig.mockResolvedValueOnce({
+      value: false,
+      provenance: 'OWNER_DB',
+      updatedAt: null,
+      updatedBy: 'admin-1',
+    });
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.createOrder({
+      body: { courseId: 'course-1' },
+      headers: { 'x-trace-id': 'trace-sepay-disabled' },
+    } as never, res as never);
+
+    const body = res.json.mock.calls[0]?.[0];
+    expect(runtimeSystemConfigMock.readRuntimeSystemConfig).toHaveBeenCalledWith(expect.objectContaining({
+      caller: 'payment-service',
+      key: 'sepay_enabled',
+      fallback: true,
+      traceId: 'trace-sepay-disabled',
+    }));
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(body).toMatchObject({
+      success: false,
+      code: 503,
+      message: 'Thanh toán có phí hiện chưa khả dụng. Hãy thử lại sau.',
+      data: null,
+      trace_id: 'trace-sepay-disabled',
+    });
+    expect(JSON.stringify(body)).not.toContain('SePay');
+    expect(JSON.stringify(body)).not.toContain('cấu hình');
+    expect(courseClientMock.fetchCourseByIdWithStatus).not.toHaveBeenCalled();
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
   });
 
   it('blocks reissuing priced payment instructions in development before expiring or creating orders', async () => {

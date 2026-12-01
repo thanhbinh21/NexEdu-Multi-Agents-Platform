@@ -28,6 +28,7 @@ import {
   enqueuePaymentCompletedOutbox,
   enqueuePaymentRefundedOutbox,
   prunePublishedPaymentOutboxPayloads,
+  requeuePaymentOutbox,
   startPaymentOutboxWorker,
   stopPaymentOutboxWorker,
 } from '../../src/lib/outbox.js';
@@ -220,6 +221,113 @@ describe('payment completed outbox dedupe', () => {
     expect(database.outboxEvent.update).toHaveBeenCalledTimes(2);
   });
 
+  it('persists a terminal failure after three publishes and keeps the identity across durable 30-second retries', async () => {
+    vi.useFakeTimers();
+    const firstAttemptAt = new Date('2026-10-22T00:00:00.000Z');
+    const attemptTimes = [
+      firstAttemptAt,
+      new Date(firstAttemptAt.getTime() + 30_001),
+      new Date(firstAttemptAt.getTime() + 60_002),
+      new Date(firstAttemptAt.getTime() + 90_003),
+    ];
+    const eventId = '44444444-4444-4444-8444-444444444444';
+    let currentRow = {
+      id: eventId,
+      topic: 'payment.order.completed',
+      eventKey: event.order_id,
+      dedupeKey: `payment.order.completed:${event.order_id}`,
+      payload: event,
+      traceId: 'trace-outbox-terminal-retry',
+      retryCount: 0,
+      status: 'PENDING',
+      nextAttemptAt: firstAttemptAt,
+      updatedAt: new Date(firstAttemptAt.getTime() - 1),
+    };
+    database.outboxEvent.updateMany.mockImplementation(async (request: any) => {
+      const { where, data } = request;
+      if (where.id !== eventId || where.status !== currentRow.status) return { count: 0 };
+      if (where.updatedAt instanceof Date && where.updatedAt.getTime() !== currentRow.updatedAt.getTime()) return { count: 0 };
+      currentRow = { ...currentRow, ...data, updatedAt: new Date() };
+      return { count: 1 };
+    });
+    database.outboxEvent.findMany.mockImplementation(async (request: any) => {
+      const eligibleStatus = currentRow.status === 'PENDING'
+        || (currentRow.status === 'FAILED' && currentRow.retryCount < 3);
+      const due = currentRow.nextAttemptAt.getTime() <= request.where.nextAttemptAt.lte.getTime();
+      return eligibleStatus && due ? [{ ...currentRow }] : [];
+    });
+    database.outboxEvent.update.mockImplementation(async (request: any) => {
+      currentRow = { ...currentRow, ...request.data, updatedAt: new Date() };
+      return {};
+    });
+    vi.mocked(createProducer).mockImplementation(async () => ({
+      disconnect: vi.fn().mockResolvedValue(undefined),
+    }) as never);
+    vi.mocked(publishEvent).mockRejectedValue(new Error('private broker detail'));
+
+    for (const attemptAt of attemptTimes) {
+      vi.setSystemTime(attemptAt);
+      await startPaymentOutboxWorker(database as never);
+      await stopPaymentOutboxWorker();
+    }
+
+    const writes = database.outboxEvent.update.mock.calls.map(([request]) => request.data);
+    expect(writes.map(({ status, retryCount, lastError }) => ({ status, retryCount, lastError }))).toEqual([
+      { status: 'PENDING', retryCount: 1, lastError: 'OUTBOX_PUBLISH_FAILED' },
+      { status: 'PENDING', retryCount: 2, lastError: 'OUTBOX_PUBLISH_FAILED' },
+      { status: 'FAILED', retryCount: 3, lastError: 'OUTBOX_PUBLISH_FAILED' },
+    ]);
+    expect(writes.map(({ nextAttemptAt }) => nextAttemptAt)).toEqual(
+      attemptTimes.slice(0, 3).map((attemptAt) => new Date(attemptAt.getTime() + 30_000)),
+    );
+    expect(publishEvent).toHaveBeenCalledTimes(3);
+    expect(currentRow).toMatchObject({ status: 'FAILED', retryCount: 3 });
+    expect(database.outboxEvent.findMany).toHaveBeenCalledTimes(4);
+    expect(database.outboxEvent.findMany.mock.calls[3]?.[0]).toMatchObject({
+      where: { OR: [{ status: 'PENDING' }, { status: 'FAILED', retryCount: { lt: 3 } }] },
+    });
+    expect(vi.mocked(publishEvent).mock.calls.map(([, , , metadata]) => metadata)).toEqual(
+      Array.from({ length: 3 }, () => ({
+        traceId: 'trace-outbox-terminal-retry',
+        key: event.order_id,
+        eventId,
+      })),
+    );
+  });
+
+  it('marks a persisted invalid payload terminally without creating a producer or publishing it', async () => {
+    const eventId = '44444444-4444-4444-8444-444444444444';
+    const invalidPending = {
+      id: eventId,
+      topic: 'payment.order.completed',
+      eventKey: event.order_id,
+      dedupeKey: `payment.order.completed:${event.order_id}`,
+      payload: { ...event, course_version_id: '' },
+      traceId: 'trace-outbox-invalid-payload',
+      retryCount: 0,
+      status: 'PENDING',
+      updatedAt: new Date('2026-10-21T23:59:00.000Z'),
+    };
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+    database.outboxEvent.findMany.mockResolvedValue([invalidPending]);
+    database.outboxEvent.update.mockResolvedValue({});
+
+    await startPaymentOutboxWorker(database as never);
+    await stopPaymentOutboxWorker();
+
+    expect(createProducer).not.toHaveBeenCalled();
+    expect(publishEvent).not.toHaveBeenCalled();
+    expect(database.outboxEvent.update).toHaveBeenCalledWith({
+      where: { id: eventId },
+      data: {
+        status: 'FAILED',
+        retryCount: 3,
+        nextAttemptAt: new Date('9999-12-31T00:00:00.000Z'),
+        lastError: 'INVALID_EVENT_PAYLOAD',
+      },
+    });
+  });
+
   it('drains an active publish and preserves the producer after a failed disconnect for retry', async () => {
     const publishStarted = vi.fn();
     let finishPublish!: () => void;
@@ -294,6 +402,77 @@ describe('payment completed outbox dedupe', () => {
     await expect(stopPaymentOutboxWorker()).resolves.toBeUndefined();
 
     expect(producer.disconnect).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Payment outbox owner requeue', () => {
+  it('requeues a failed order event only after confirming the owner order is completed', async () => {
+    const outboxId = 'outbox-failed-1';
+    const outboxEvent = {
+      id: outboxId,
+      topic: 'payment.order.completed',
+      payload: event,
+      status: 'FAILED',
+    };
+    const orderFindUnique = vi.fn().mockResolvedValue({ status: 'COMPLETED' });
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const prisma = {
+      outboxEvent: { findUnique: vi.fn().mockResolvedValue(outboxEvent), updateMany },
+      order: { findUnique: orderFindUnique },
+    };
+
+    await expect(requeuePaymentOutbox(prisma as never, outboxId, 'admin-1', 'Restore confirmed order event'))
+      .resolves.toEqual({ id: outboxId, status: 'PENDING', topic: 'payment.order.completed' });
+    expect(orderFindUnique).toHaveBeenCalledWith({
+      where: { id: event.order_id },
+      select: { status: true },
+    });
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: outboxId, status: 'FAILED' },
+      data: { status: 'PENDING', nextAttemptAt: expect.any(Date), lastError: 'MANUAL_REQUEUE' },
+    });
+  });
+
+  it('does not requeue when the owner order no longer satisfies the event precondition', async () => {
+    const outboxId = 'outbox-failed-1';
+    const updateMany = vi.fn();
+    const prisma = {
+      outboxEvent: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: outboxId,
+          topic: 'payment.order.completed',
+          payload: event,
+          status: 'FAILED',
+        }),
+        updateMany,
+      },
+      order: { findUnique: vi.fn().mockResolvedValue({ status: 'PENDING' }) },
+    };
+
+    await expect(requeuePaymentOutbox(prisma as never, outboxId, 'admin-1', 'Restore confirmed order event'))
+      .rejects.toThrow('OUTBOX_DOMAIN_PRECONDITION_FAILED');
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('uses a failed-status compare-and-set so concurrent manual requeues cannot both succeed', async () => {
+    const outboxId = 'outbox-failed-1';
+    const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+    const prisma = {
+      outboxEvent: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: outboxId,
+          topic: 'payment.order.completed',
+          payload: event,
+          status: 'FAILED',
+        }),
+        updateMany,
+      },
+      order: { findUnique: vi.fn().mockResolvedValue({ status: 'COMPLETED' }) },
+    };
+
+    await expect(requeuePaymentOutbox(prisma as never, outboxId, 'admin-1', 'Restore confirmed order event'))
+      .rejects.toThrow('OUTBOX_NOT_FAILED');
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: outboxId, status: 'FAILED' } }));
   });
 });
 

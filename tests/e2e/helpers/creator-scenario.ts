@@ -74,9 +74,46 @@ export async function creatorScenario() {
     }
   }
 
-  async function article(kind: 'COURSE' | 'SKILL', publish = true, titleSuffix = '') {
+  async function article(kind: 'COURSE' | 'SKILL' | 'CONTENT', publish = true, titleSuffix = '') {
     const categories = await ok(creator.token, '/course/api/categories');
     const title = `${marker} ${kind}${titleSuffix ? ` ${titleSuffix}` : ''}`;
+    if (kind === 'CONTENT') {
+      const description = 'Technical fixture explaining bounded retries and idempotency.';
+      const course = await ok(creator.token, '/course/api/courses', 'POST', {
+        title, description, price: 0, categoryId: categories[0].id,
+        creatorResourceKind: 'CONTENT', contentFormat: 'ARTICLE', idempotencyKey: randomUUID(),
+      }, 201);
+      courses.push(course.id);
+      const curriculum = await ok(creator.token, `/course/api/courses/${course.id}/curriculum`);
+      const chapter = curriculum.chapters[0];
+      const lesson = chapter.lessons[0];
+      const promise = {
+        outcomes: [], targetLearners: ['Development learners'], prerequisites: [],
+        workload: 'Five minutes reading', guidedLearningMinutes: 5, optionalPracticeMinutes: null,
+        language: 'en', completionSummary: 'Explain bounded retries.', accessibilitySummary: 'Readable text article.',
+      };
+      const thumbnail = `${process.env.E2E_BASE_URL || 'http://localhost:3000'}/nexedu-logo.svg`;
+      const current = await readCourse(course.id);
+      await ok(creator.token, `/course/api/instructor/courses/${course.id}/draft-save`, 'POST', {
+        commandId: randomUUID(), expectedRevision: current.draftRevision,
+        metadata: { title, description, thumbnail, price: 0, level: 'BEGINNER', categoryId: categories[0].id },
+        authoringDraft: {
+          creatorContentFormat: 'ARTICLE',
+          creatorContentDocument: { title, description, priceVnd: 0,
+            lesson: { stableLessonKey: `lesson:${lesson.id}`, title: 'Safe retries', format: 'ARTICLE',
+              source: { kind: 'TEXT', body: 'When an HTTP write times out, its outcome is uncertain. Keep the original request identifier, query its status, and reuse an idempotency key. Bound retries to avoid duplicate effects.' } }, practice: [] },
+          promise, completionPolicy: { completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [] },
+        },
+      });
+      if (publish) {
+        const input = { thumbnail, promise, completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [] };
+        const preflight = await ok(creator.token, `/course/api/instructor/courses/${course.id}/publish-preflight`, 'POST', input);
+        expect(preflight.ready).toBe(true);
+        expect(preflight.blockers).toEqual([]);
+        await ok(creator.token, `/course/api/courses/${course.id}/publish`, 'POST', { ...input, expectedSourceFingerprint: preflight.sourceFingerprint });
+      }
+      return { ...(await readCourse(course.id)), chapterId: chapter.id, lessonId: lesson.id };
+    }
     let course = await ok(creator.token, '/course/api/courses', 'POST', {
       title, description: 'A complete development article explaining safe HTTP retry behavior.',
       price: 0, creatorResourceKind: kind, categoryId: categories[0].id,
