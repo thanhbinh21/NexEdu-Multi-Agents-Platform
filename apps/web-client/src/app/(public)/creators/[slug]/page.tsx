@@ -3,14 +3,13 @@ import Image from 'next/image';
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
 import { ExternalLink, Facebook, Globe, Linkedin, ShieldCheck, Twitter, UserCircle, Youtube } from 'lucide-react';
-import { getInstructorBySlugAction, listInstructorCoursesBySlugAction } from '@/app/actions/instructor';
+import { getInstructorBySlugAction } from '@/app/actions/instructor';
 import { getPublicCommunityUserAction } from '@/app/actions/community';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { Button } from '@/components/ui/button';
 import { normalizeReturnIntent } from '@/lib/return-intent';
 import { formatDateVi } from '@/lib/format';
-import { PublicCourseCard } from '@/components/discovery/public-course-card';
 
 export default async function InstructorProfilePublicPage({
   params,
@@ -40,11 +39,7 @@ export default async function InstructorProfilePublicPage({
 
   const { profile } = result.data;
   const isDemo = /demo phát triển/i.test(`${profile.bio ?? ''} ${profile.headline ?? ''}`);
-  const [activity, courseResult] = await Promise.all([
-    getPublicCommunityUserAction(profile.instructorId),
-    listInstructorCoursesBySlugAction(slug, 1, 6, 'COURSE'),
-  ]);
-  const courses = courseResult.success ? courseResult.data?.items ?? [] : null;
+  const activity = await getPublicCommunityUserAction(profile.instructorId);
   const storedBio = profile.bio?.trim() ?? '';
   const approvedBio = profile.creatorCredibility?.bio?.trim() ?? '';
   const intro = storedBio.toLocaleLowerCase('vi') === 'dữ liệu development để trải nghiệm các khóa học mẫu.'
@@ -155,25 +150,6 @@ export default async function InstructorProfilePublicPage({
           </div>
         </section>
       ) : null}
-
-      <section className="space-y-5" aria-labelledby="creator-courses-title">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 id="creator-courses-title" className="text-xl font-bold">Khóa học</h2>
-            <p className="text-sm text-muted-foreground">Các khóa học do Creator biên soạn.</p>
-          </div>
-          <Link href={`/creator-content?creatorId=${encodeURIComponent(profile.instructorId)}`} className="text-sm font-semibold text-primary hover:underline">Xem khóa học</Link>
-        </div>
-        {courses === null ? (
-          <PublicState variant="error" title="Chưa tải được khóa học" description="Hồ sơ Creator vẫn khả dụng. Hãy thử tải lại danh sách khóa học." action={<Button asChild variant="outline"><Link href={`/creators/${encodeURIComponent(slug)}`}>Thử tải lại</Link></Button>} />
-        ) : courses.length === 0 ? (
-          <PublicState title="Chưa có khóa học công khai" description="Khóa học đã xuất bản của Creator sẽ xuất hiện tại đây." />
-        ) : (
-          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-            {courses.map((course) => <PublicCourseCard key={course.id} course={course} />)}
-          </div>
-        )}
-      </section>
 
       {activity.success && activity.data ? (
         <section className="space-y-4">

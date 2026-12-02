@@ -42,7 +42,7 @@ export class InternalCourseQueryService {
         select: {
           id: true, title: true, slug: true, creatorResourceKind: true, price: true, status: true,
           saleStatus: true, servingStatus: true, instructorId: true, totalLessons: true,
-          totalDuration: true, level: true, thumbnail: true,
+          totalDuration: true, level: true, thumbnail: true, qaEnabled: true, qaConfigurationRevision: true,
           versions: { where: { status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { id: true, versionNumber: true } },
         },
       });

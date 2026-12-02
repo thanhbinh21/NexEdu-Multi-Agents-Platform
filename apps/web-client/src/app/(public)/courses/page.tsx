@@ -11,5 +11,5 @@ export default async function LegacyCourseCatalogPage({
     const value = params[key];
     if (typeof value === 'string' && value.trim()) query.set(key, value.trim());
   }
-  redirect(`/creator-content${query.size ? `?${query.toString()}` : ''}`);
+  redirect(`/creator-paths${query.size ? `?${query.toString()}` : ''}`);
 }

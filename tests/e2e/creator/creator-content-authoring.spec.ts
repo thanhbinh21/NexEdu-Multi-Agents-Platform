@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { creatorScenario } from '../helpers/creator-scenario';
 
+test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+
 function removeDeletedScenarioCourse(scenario: Awaited<ReturnType<typeof creatorScenario>>, courseId: string) {
   const cleanupIndex = scenario.courses.indexOf(courseId);
   if (cleanupIndex >= 0) scenario.courses.splice(cleanupIndex, 1);
@@ -243,4 +245,203 @@ test('Deleting archived published Content preserves learner history and an exist
     await learnerContext?.close();
     await scenario.cleanup();
   }
+});
+
+test.describe('Content library live read-only regression', () => {
+
+  test('Content library table matches live owner data and filters responsively', async ({ page, request }, testInfo) => {
+    test.setTimeout(180_000);
+    page.setDefaultTimeout(15_000);
+    const { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } = await import('../../../scripts/lib/development-identities.cjs');
+    loadDevelopmentIdentityEnv();
+    const creator = resolveDevelopmentIdentities().find(({ id }) => id === 'nexedu-canonical-creator');
+    expect(creator, 'canonical Development Creator identity must be configured').toBeTruthy();
+
+    const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
+    const webOrigin = new URL(process.env.E2E_BASE_URL || 'http://localhost:3000');
+    const loginResponse = await request.post(new URL('/auth/login', gateway).toString(), {
+      data: { email: creator!.email, password: creator!.password, rememberMe: false },
+    });
+    expect(loginResponse.status()).toBe(200);
+    const login = await loginResponse.json();
+    expect(login.success).toBe(true);
+    expect(login.data?.user?.role).toBe('CREATOR');
+    const accessToken = login.data?.accessToken as string | undefined;
+    expect(accessToken).toBeTruthy();
+    await page.context().addCookies([{
+      name: 'accessToken', value: accessToken!, url: webOrigin.origin, httpOnly: true,
+      secure: webOrigin.protocol === 'https:', sameSite: 'Lax',
+    }]);
+    const authHeaders = { Authorization: `Bearer ${accessToken}` };
+
+    const [courseResponse, pathResponse] = await Promise.all([
+      request.get(new URL('/course/api/instructor/courses', gateway).toString(), { headers: authHeaders }),
+      request.get(new URL('/course/api/creator/learning-paths', gateway).toString(), { headers: authHeaders }),
+    ]);
+    expect(courseResponse.status()).toBe(200);
+    expect(pathResponse.status()).toBe(200);
+    const courseEnvelope = await courseResponse.json();
+    const pathEnvelope = await pathResponse.json();
+    expect(courseEnvelope.success).toBe(true);
+    expect(pathEnvelope.success).toBe(true);
+
+    type ContentRow = {
+      id: string; title: string; description: string | null; creatorResourceKind: string;
+      contentFormat: string | null; contentHasPdf: boolean; status: string; updatedAt: string;
+    };
+    type PathRow = { id: string; document: { title: string; stages: Array<{ entries: Array<{ kind: string; contentId?: string }> }> } };
+    const ownerRows = courseEnvelope.data as ContentRow[];
+    const contentRows = ownerRows.filter((row) => row.creatorResourceKind === 'CONTENT');
+    const paths = pathEnvelope.data as PathRow[];
+    expect(contentRows.length).toBeGreaterThan(0);
+    const newestFirst = (rows: ContentRow[]) => [...rows].sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+    const newestContent = newestFirst(contentRows);
+    const pathContentIds = (path: PathRow) => new Set(path.document.stages
+      .flatMap((stage) => stage.entries).filter((entry) => entry.kind === 'CONTENT')
+      .map((entry) => entry.contentId).filter((id): id is string => Boolean(id)));
+    const pathWithContent = paths.find((path) => contentRows.some((row) => pathContentIds(path).has(row.id)));
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto('/creator/studio/contents');
+    await expect(page.getByRole('heading', { name: 'Nội dung của tôi', exact: true })).toBeVisible();
+    const stats = page.getByRole('region', { name: 'Thống kê nội dung' });
+    const panel = page.getByRole('region', { name: 'Danh sách nội dung' });
+    const table = page.getByRole('table', { name: 'Danh sách nội dung của tôi' });
+    const search = page.getByRole('searchbox', { name: 'Tìm nội dung' });
+    const status = page.getByRole('combobox', { name: 'Lọc trạng thái nội dung' });
+    const type = page.getByRole('combobox', { name: 'Lọc loại nội dung' });
+    const pathFilter = page.getByRole('combobox', { name: 'Lọc lộ trình' });
+    const sort = page.getByRole('combobox', { name: 'Sắp xếp nội dung' });
+    const pageSize = page.getByRole('combobox', { name: 'Số dòng mỗi trang' });
+    await expect(stats).toBeVisible();
+    await expect(panel).toBeVisible();
+    await expect(table).toBeVisible({ timeout: 30_000 });
+    await expect(search).toBeVisible();
+    for (const control of [status, type, pathFilter, sort, pageSize]) await expect(control).toBeVisible();
+
+    const rowLinks = () => table.getByRole('link', { name: 'Mở Studio', exact: true });
+    async function visibleIds(): Promise<string[]> {
+      const links = await rowLinks().all();
+      const ids: string[] = [];
+      for (const link of links) {
+        const href = await link.getAttribute('href');
+        expect(href).toBeTruthy();
+        const id = decodeURIComponent(new URL(href!, webOrigin).pathname.split('/').at(-1)!);
+        expect(href).toBe(`/creator/studio/contents/${encodeURIComponent(id)}`);
+        ids.push(id);
+      }
+      return ids;
+    }
+    async function expectRows(expected: ContentRow[], limit = 10, pageNumber = 1): Promise<void> {
+      const expectedIds = newestFirst(expected).slice((pageNumber - 1) * limit, pageNumber * limit).map(({ id }) => id).sort();
+      await expect.poll(async () => (await visibleIds()).sort()).toEqual(expectedIds);
+    }
+
+    const published = contentRows.filter((row) => row.status === 'PUBLISHED');
+    const drafts = contentRows.filter((row) => row.status === 'DRAFT');
+    const archived = contentRows.filter((row) => row.status === 'ARCHIVED');
+    const statValues = [contentRows.length, published.length, drafts.length, archived.length];
+    for (const value of new Set(statValues)) {
+      await expect(stats.getByText(String(value), { exact: true })).toHaveCount(statValues.filter((item) => item === value).length);
+    }
+    await expectRows(contentRows);
+    expect(await rowLinks().count()).toBe(Math.min(10, contentRows.length));
+    expect(pathWithContent, 'live owner paths should expose at least one direct Content relationship for the filter').toBeTruthy();
+
+    const accentRow = contentRows.find((row) => row.title.normalize('NFD').replace(/\p{M}/gu, '') !== row.title);
+    const searchRow = accentRow ?? contentRows[0];
+    await search.fill(searchRow.title);
+    await expectRows(contentRows.filter((row) => row.title === searchRow.title));
+    if (accentRow) {
+      await search.fill(accentRow.title.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/Đ/g, 'D'));
+      await expect(table.getByRole('row').filter({ hasText: accentRow.title })).toBeVisible();
+    }
+    await search.fill('nexedu-content-table-no-match-8f41');
+    await expect(rowLinks()).toHaveCount(0);
+    await expect(panel.getByText(/Không tìm thấy|Chưa có nội dung/u)).toBeVisible();
+    await panel.getByRole('button', { name: /Xóa bộ lọc|Xóa tìm kiếm/u }).click();
+    await expectRows(contentRows);
+    if (contentRows.length > 10) {
+      await page.getByRole('button', { name: 'Trang tiếp theo', exact: true }).click();
+      await expectRows(contentRows, 10, 2);
+    }
+
+    await status.focus();
+    await status.press('ArrowDown');
+    await status.press('ArrowDown');
+    await status.press('Enter');
+    await expectRows(published);
+    await status.click();
+    await page.getByRole('option', { name: /Bản nháp/u }).click();
+    await expectRows(drafts);
+    await status.click();
+    await page.getByRole('option', { name: 'Đã lưu trữ', exact: true }).click();
+    await expectRows(archived);
+    await status.click();
+    await page.getByRole('option', { name: /Mọi trạng thái|Mọi lộ trình|Mọi loại nội dung/u }).click();
+    await expectRows(contentRows);
+
+    await sort.click();
+    await page.getByRole('option', { name: 'Cập nhật mới nhất', exact: true }).click();
+    const visibleDates = (await visibleIds()).map((id) => Date.parse(contentRows.find((row) => row.id === id)!.updatedAt));
+    expect(visibleDates).toEqual([...visibleDates].sort((left, right) => right - left));
+
+    await pathFilter.click();
+    await page.getByRole('option', { name: pathWithContent!.document.title, exact: true }).click();
+    const pathIds = pathContentIds(pathWithContent!);
+    await expectRows(contentRows.filter((row) => pathIds.has(row.id)));
+    await pathFilter.click();
+    await page.getByRole('option', { name: /Mọi trạng thái|Mọi lộ trình|Mọi loại nội dung/u }).click();
+    await expectRows(contentRows);
+
+    await type.click();
+    await page.getByRole('option', { name: 'Video', exact: true }).click();
+    await expectRows(contentRows.filter((row) => row.contentFormat === 'VIDEO'));
+    await type.click();
+    await page.getByRole('option', { name: 'Bài đọc', exact: true }).click();
+    await expectRows(contentRows.filter((row) => row.contentFormat === 'ARTICLE' && !row.contentHasPdf));
+    await type.click();
+    await page.getByRole('option', { name: 'PDF', exact: true }).click();
+    await expectRows(contentRows.filter((row) => row.contentHasPdf));
+    await type.click();
+    await page.getByRole('option', { name: 'Chưa phân loại', exact: true }).click();
+    await expectRows(contentRows.filter((row) => !row.contentFormat && !row.contentHasPdf));
+    await type.click();
+    await page.getByRole('option', { name: /Mọi trạng thái|Mọi lộ trình|Mọi loại nội dung/u }).click();
+
+    await pageSize.click();
+    await page.getByRole('option', { name: '20', exact: true }).click();
+    await expectRows(contentRows, 20);
+    await pageSize.click();
+    await page.getByRole('option', { name: '50', exact: true }).click();
+    await expectRows(contentRows, 50);
+    await page.getByRole('button', { name: /Tải lại|Làm mới/u }).click();
+    await expectRows(contentRows, 50);
+    await expect(page.getByRole('button', { name: 'Làm mới', exact: true })).toBeEnabled({ timeout: 30_000 });
+    await pageSize.click();
+    await page.getByRole('option', { name: '10', exact: true }).click();
+    await expectRows(contentRows);
+
+    for (const [width, height] of [[768, 900], [375, 812]] as const) {
+      await page.setViewportSize({ width, height });
+      const widths = await page.evaluate(() => ({ body: document.body.scrollWidth, root: document.documentElement.scrollWidth, viewport: innerWidth }));
+      expect(Math.max(widths.body, widths.root)).toBeLessThanOrEqual(widths.viewport);
+      await expect(panel).toBeVisible();
+    }
+    const desktop = testInfo.outputPath('creator-content-library-desktop.png');
+    await page.setViewportSize({ width: 1779, height: 1000 });
+    const expandNavigation = page.getByRole('button', { name: 'Mở rộng thanh điều hướng', exact: true });
+    if (await expandNavigation.isVisible()) await expandNavigation.click();
+    await expect(page.getByRole('button', { name: 'Thu gọn thanh điều hướng', exact: true })).toBeVisible();
+    await expect.poll(() => page.getByRole('complementary', { name: 'Thanh điều hướng Creator Studio' }).evaluate((node) => Math.round(node.getBoundingClientRect().width))).toBe(256);
+    await page.locator('#creator-main-content').evaluate((node) => { if (node.parentElement) node.parentElement.scrollTop = 0; });
+    await page.screenshot({ path: desktop, fullPage: true });
+    await testInfo.attach('Creator Content library desktop', { path: desktop, contentType: 'image/png' });
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mobile = testInfo.outputPath('creator-content-library-mobile.png');
+    await page.locator('#creator-main-content').evaluate((node) => { if (node.parentElement) node.parentElement.scrollTop = 0; });
+    await page.screenshot({ path: mobile, fullPage: true });
+    await testInfo.attach('Creator Content library mobile', { path: mobile, contentType: 'image/png' });
+    console.log('Creator Content library screenshots:', desktop, mobile);
+  });
 });

@@ -286,6 +286,37 @@ export class CourseController {
     this.coursePublishService = coursePublishService ?? new CoursePublishService(prisma, courseVersionService, this.reviewService);
   }
 
+  @Put('api/courses/:id/qa-configuration')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async updateQaConfiguration(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = String(req.headers['x-trace-id'] || '');
+    const actorId = req.user?.userId || '';
+    const courseId = req.params.id;
+    const parsed = z.object({ commandId: z.string().uuid(), enabled: z.boolean(), expectedRevision: z.number().int().nonnegative().max(2147483646) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({success:false,code:400,message:'Cài đặt hỏi đáp chưa hợp lệ.',data:null,trace_id:traceId});
+    if (String(req.user?.userRole).toUpperCase() !== 'CREATOR') return res.status(403).json({success:false,code:403,message:'Bạn không có quyền thay đổi cài đặt hỏi đáp.',data:null,trace_id:traceId});
+    const blocked = await this.creatorMutationBlock(req, res, traceId);
+    if (blocked) return blocked;
+    try {
+      const owned = await this.prisma.course.findFirst({where:{id:courseId,instructorId:actorId,creatorResourceKind:'COURSE',creatorDeletedAt:null}});
+      if (!owned) return res.status(404).json({success:false,code:404,message:'Không tìm thấy khóa học.',data:null,trace_id:traceId});
+      const input = parsed.data;
+      const data = await runCreatorWorkflowCommand(this.prisma, {
+        actorId,commandId:input.commandId,operation:'SET_COURSE_QA_CONFIGURATION',subjectType:'COURSE',subjectId:courseId,courseId,payload:{enabled:input.enabled,expectedRevision:input.expectedRevision},traceId,
+      }, async (tx) => {
+        const current = await tx.course.findUniqueOrThrow({where:{id:courseId}});
+        if(current.instructorId !== actorId || current.creatorResourceKind !== 'COURSE' || current.creatorDeletedAt) throw new ConflictException();
+        if(current.qaConfigurationRevision !== input.expectedRevision) throw new ConflictException();
+        const updated = await tx.course.update({where:{id:courseId},data:{qaEnabled:input.enabled,qaConfigurationRevision:{increment:1}}});
+        return { result:{courseId,qaEnabled:updated.qaEnabled,qaConfigurationRevision:updated.qaConfigurationRevision},fromState:{qaEnabled:current.qaEnabled},toState:{qaEnabled:updated.qaEnabled} };
+      });
+      return res.status(200).json({success:true,code:200,message:'Đã lưu cài đặt hỏi đáp.',data,trace_id:traceId});
+    } catch(error) {
+      const code = error instanceof ConflictException ? 409 : 503;
+      return res.status(code).json({success:false,code,message:code===409?'Cài đặt đã thay đổi. Hãy tải lại trước khi lưu.':'Chưa lưu được cài đặt hỏi đáp. Vui lòng thử lại.',data:null,trace_id:traceId});
+    }
+  }
+
   private async creatorMutationBlock(req: Request, res: Response, traceId: string): Promise<Response | null> {
     const userId = req.user?.userId || String(req.headers['x-user-id'] || '');
     const userRole = req.user?.userRole || String(req.headers['x-user-role'] || '');

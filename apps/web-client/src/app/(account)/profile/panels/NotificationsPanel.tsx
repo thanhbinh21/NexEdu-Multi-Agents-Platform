@@ -104,6 +104,12 @@ const TYPE_META: Record<
     color: 'text-sky-600',
     bg: 'bg-sky-500/10',
   },
+  QA_FOLLOW_UP_CREATED: {
+    label: 'Học viên hỏi tiếp',
+    icon: MessageCircle,
+    color: 'text-sky-600',
+    bg: 'bg-sky-500/10',
+  },
   LESSON_COMPLETED: {
     label: 'Bài học',
     icon: CircleDot,

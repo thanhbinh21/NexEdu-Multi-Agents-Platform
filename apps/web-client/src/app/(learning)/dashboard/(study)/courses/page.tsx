@@ -16,7 +16,7 @@ export default async function MyCoursesPage() {
         actions={(
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="outline"><Link href="/dashboard/creator-paths">Lộ trình đã mở khóa</Link></Button>
-            <Button asChild><Link href="/creator-content">Khám phá khóa học</Link></Button>
+            <Button asChild><Link href="/creator-paths">Khám phá lộ trình Creator</Link></Button>
           </div>
         )}
       />

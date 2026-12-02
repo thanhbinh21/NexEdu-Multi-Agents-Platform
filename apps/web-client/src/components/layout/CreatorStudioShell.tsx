@@ -10,6 +10,7 @@ import {
   BookOpen,
   ClipboardCheck,
   ChevronRight,
+  Compass,
   Headphones,
   LayoutDashboard,
   LogOut,
@@ -57,15 +58,15 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Nội dung Creator',
     links: [
-      { label: 'Khóa học', description: 'Soạn và xuất bản khóa học', href: '/creator/studio/courses', icon: BookOpen },
       { label: 'Nội dung của tôi', description: 'Soạn bài học dùng lại trong khóa học', href: '/creator/studio/contents', icon: BookOpen },
+      { label: 'Lộ trình Creator', description: 'Quản lý lộ trình và sắp xếp Content', href: '/creator/studio/learning-paths', icon: Compass },
     ],
   },
   {
     title: 'Học viên & hỗ trợ',
     links: [
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/creator/studio/qa', icon: MessageSquare },
-      { label: 'Học viên', description: 'Theo dõi học viên theo khóa học', href: '/creator/studio/learners', icon: BarChart3 },
+      { label: 'Học viên', description: 'Theo dõi học viên theo lộ trình', href: '/creator/studio/learners', icon: BarChart3 },
       { label: 'Bài thực hành cần chấm', description: 'Xem và phản hồi bài nộp theo rubric', href: '/creator/studio/reviews', icon: ClipboardCheck },
       { label: 'Hỗ trợ', description: 'Trao đổi riêng với Admin', href: '/creator/studio/support', icon: Headphones },
     ],

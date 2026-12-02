@@ -70,6 +70,7 @@ export interface LearnDataDto {
     creatorResourceKind?: 'COURSE' | 'SKILL' | 'CONTENT';
     courseVersionId?: string;
     courseVersionNumber?: number;
+    effectiveQaEnabled?: boolean;
     completionPolicy?: { schemaVersion?: number; certificateEligible?: boolean; requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number; supportPromise?: CourseSupportPromise | null };
     creatorContent?: CreatorContentSnapshot | null;
     creatorContentDocument?: import('@lms/types').CreatorContentLearningDocument | null;

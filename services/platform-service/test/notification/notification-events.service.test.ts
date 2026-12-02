@@ -61,6 +61,38 @@ describe('NotificationEventsService registered event handlers', () => {
     vi.unstubAllEnvs();
   });
 
+  it('routes author follow-up to the managing Creator with version and Path context', async () => {
+    const topic = 'learning.qa.followup.created.v1';
+    const event = envelope('123e4567-e89b-42d3-a456-426614174010', topic, {
+      activity_id: 'activity-1', activity_type: 'FOLLOW_UP', answer_id: 'answer-1', question_id: 'question-1',
+      actor_user_id: 'learner-1', recipient_user_id: 'creator-1', course_id: courseId,
+      course_version_id: courseVersionId, creator_path_id: courseId, creator_path_revision: 3,
+      lesson_id: 'lesson-1', created_at: timestamp,
+    });
+    await service.replayDeadLetter(topic, event);
+    await service.replayDeadLetter(topic, event);
+    expect(prisma.notification.upsert).toHaveBeenCalledTimes(2);
+    expect(prisma.notification.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { eventId: event.event_id }, update: {},
+      create: expect.objectContaining({ userId: 'creator-1', type: 'QA_FOLLOW_UP_CREATED', metadata: expect.objectContaining({
+        questionId: 'question-1', creatorPathRevision: 3,
+        route: expect.stringContaining('/creator/studio/qa?'),
+      }) }),
+    }));
+    const route = prisma.notification.upsert.mock.calls[0][0].create.metadata.route;
+    expect(new URL(route, 'http://localhost').searchParams.get('courseVersionId')).toBe(courseVersionId);
+    expect(new URL(route, 'http://localhost').searchParams.get('creatorPathId')).toBe(courseId);
+  });
+
+  it('does not notify the author when the follow-up recipient is the same actor', async () => {
+    const topic = 'learning.qa.followup.created.v1';
+    await service.replayDeadLetter(topic, envelope('123e4567-e89b-42d3-a456-426614174011', topic, {
+      activity_id: 'activity-2', activity_type: 'REOPENED', question_id: 'question-1',
+      actor_user_id: 'learner-1', recipient_user_id: 'learner-1', course_id: courseId, created_at: timestamp,
+    }));
+    expect(prisma.notification.upsert).not.toHaveBeenCalled();
+  });
+
   it('does not restart event consumers after shutdown starts', async () => {
     vi.useFakeTimers();
     const startConsumers = vi.spyOn(service as any, 'startConsumers').mockRejectedValue(new Error('private Kafka details'));
@@ -248,7 +280,7 @@ describe('NotificationEventsService registered event handlers', () => {
         metadata: expect.objectContaining({
           questionId: 'question-1',
           courseId,
-          route: `/instructor/qa?courseId=${courseId}&questionId=question-1`,
+          route: `/creator/studio/qa?courseId=${courseId}&questionId=question-1&courseVersionId=${courseVersionId}&lessonId=lesson-1`,
         }),
       }),
       update: {},

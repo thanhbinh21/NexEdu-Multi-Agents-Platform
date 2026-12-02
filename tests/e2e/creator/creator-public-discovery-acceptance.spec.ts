@@ -21,7 +21,7 @@ async function samplePublicPage(page: import('@playwright/test').Page, route: st
   console.log('[public-ui-sample]', JSON.stringify({ route, status: response?.status() ?? null, htmlBytes: bodyBytes, ...sample }));
 }
 
-test('Creator directory, content and path search preserve URL state and recover through browser history', async ({ page }) => {
+test('Creator directory and path search preserve URL state and recover through browser history', async ({ page }) => {
   test.setTimeout(120_000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -37,17 +37,9 @@ test('Creator directory, content and path search preserve URL state and recover 
   await page.reload();
   await expect(directorySearch).toHaveValue(/public-discovery-\d+/);
 
-  await samplePublicPage(page, '/creator-content', await page.goto('/creator-content'));
-  await expect(page.getByRole('heading', { name: 'Nội dung Creator', exact: true })).toBeVisible();
-  const contentSearch = page.getByRole('textbox', { name: 'Tìm Content' });
-  const contentQuery = uniqueQuery();
-  await contentSearch.fill(contentQuery);
-  await contentSearch.press('Enter');
-  await expect(page).toHaveURL(new RegExp(`/creator-content\\?q=${contentQuery}`));
-  await expect(page.getByRole('heading', { name: 'Không tìm thấy Content phù hợp', exact: true })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
-  const contentA11y = await new AxeBuilder({ page }).analyze();
-  expect(contentA11y.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
+  const removedCatalogResponse = await page.goto('/creator-content');
+  await samplePublicPage(page, '/creator-content', removedCatalogResponse);
+  expect(removedCatalogResponse?.status()).toBe(404);
 
   await samplePublicPage(page, '/creator-paths', await page.goto('/creator-paths'));
   await expect(page.getByRole('heading', { name: 'Lộ trình dành cho mục tiêu của bạn', exact: true })).toBeVisible();
@@ -65,9 +57,6 @@ test('Creator directory, content and path search preserve URL state and recover 
   await pathSearch.press('Enter');
   await expect(page).toHaveURL(new RegExp(`/creator-paths\\?q=${pathQuery}`));
   await expect(pathSearch).toHaveValue(pathQuery);
-  const pathSort = page.getByLabel('Sắp xếp lộ trình Creator');
-  await pathSort.selectOption('title');
-  await expect(page).toHaveURL(new RegExp(`/creator-paths\\?q=${pathQuery}&sortBy=title`));
   await page.goBack();
   await expect(page).toHaveURL(/\/creator-paths(?:\?|$)/);
   await page.reload();

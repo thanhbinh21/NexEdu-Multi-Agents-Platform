@@ -16,6 +16,7 @@ import {
   replyCreatorLearningPathFeedbackThreadAction,
   reviewAdminCreatorLearningPathAction,
   saveCreatorLearningPathAction,
+  updateCreatorLearningPathQaConfigurationAction,
 } from './creator-learning-path';
 
 describe('Creator learning path actions', () => {
@@ -45,6 +46,21 @@ describe('Creator learning path actions', () => {
 
     expect(callApi).toHaveBeenCalledWith('/course/api/creator/learning-paths/path%2Fid/draft-save', expect.objectContaining({
       method: 'POST', body: JSON.stringify(input),
+    }), true);
+  });
+
+  it('updates the Path Q&A override without using the draft revision', async () => {
+    vi.mocked(callApi).mockResolvedValue({ success: false, code: 409, message: 'stale', data: null, trace_id: '' });
+    const input = {
+      commandId: '99999999-9999-4999-8999-999999999999',
+      expectedQaConfigurationRevision: 4,
+      enabled: null,
+    } as const;
+
+    await updateCreatorLearningPathQaConfigurationAction('path/id', input);
+
+    expect(callApi).toHaveBeenCalledWith('/course/api/creator/learning-paths/path%2Fid/qa-configuration', expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify(input), cache: 'no-store',
     }), true);
   });
 

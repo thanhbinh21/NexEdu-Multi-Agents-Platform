@@ -397,42 +397,42 @@ model CompletionDecision {
 
 // Chung chi hoan thanh khoa hoc
 model Certificate {
-  id                             String            @id @default(uuid())
-  certificateNumber              String            @unique @map("certificate_number")
-  certificateType                CertificateType   @default(COURSE) @map("certificate_type")
-  userId                         String            @map("user_id")
-  courseId                       String?           @map("course_id")
-  courseVersionId                String?           @map("course_version_id")
-  enrollmentId                   String?           @map("enrollment_id")
-  completionDecisionId           String?           @map("completion_decision_id")
+  id                              String            @id @default(uuid())
+  certificateNumber               String            @unique @map("certificate_number")
+  certificateType                 CertificateType   @default(COURSE) @map("certificate_type")
+  userId                          String            @map("user_id")
+  courseId                        String?           @map("course_id")
+  courseVersionId                 String?           @map("course_version_id")
+  enrollmentId                    String?           @map("enrollment_id")
+  completionDecisionId            String?           @map("completion_decision_id")
   creatorPathEnrollmentManifestId String?           @map("creator_path_enrollment_manifest_id")
-  creatorPathId                  String?           @map("creator_path_id")
-  creatorPathRevision            Int?              @map("creator_path_revision")
-  creatorPathFingerprint         String?           @map("creator_path_fingerprint")
-  creatorPathSlug                String?           @map("creator_path_slug")
-  completionEvidenceHash         String?           @map("completion_evidence_hash")
-  completionEvidence             Json?             @map("completion_evidence")
-  templateId                     String?           @map("template_id")
-  status                         CertificateStatus @default(ISSUED)
-  recipientName                  String?           @map("recipient_name")
-  courseTitle                    String?           @map("course_title")
-  revokedAt                      DateTime?         @map("revoked_at")
-  revokeReason                   String?           @map("revoke_reason")
-  issuedAt                       DateTime          @default(now()) @map("issued_at")
-  completedAt                    DateTime          @default(now()) @map("completed_at")
-  createdAt                      DateTime          @default(now()) @map("created_at")
-  updatedAt                      DateTime          @updatedAt @map("updated_at")
+  creatorPathId                   String?           @map("creator_path_id")
+  creatorPathRevision             Int?              @map("creator_path_revision")
+  creatorPathFingerprint          String?           @map("creator_path_fingerprint")
+  creatorPathSlug                 String?           @map("creator_path_slug")
+  completionEvidenceHash          String?           @map("completion_evidence_hash")
+  completionEvidence              Json?             @map("completion_evidence")
+  templateId                      String?           @map("template_id")
+  status                          CertificateStatus @default(ISSUED)
+  recipientName                   String?           @map("recipient_name")
+  courseTitle                     String?           @map("course_title")
+  revokedAt                       DateTime?         @map("revoked_at")
+  revokeReason                    String?           @map("revoke_reason")
+  issuedAt                        DateTime          @default(now()) @map("issued_at")
+  completedAt                     DateTime          @default(now()) @map("completed_at")
+  createdAt                       DateTime          @default(now()) @map("created_at")
+  updatedAt                       DateTime          @updatedAt @map("updated_at")
 
-  enrollment                   Enrollment?                    @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
-  completionDecision           CompletionDecision?            @relation(fields: [completionDecisionId], references: [id], onDelete: Restrict)
+  enrollment                    Enrollment?                    @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  completionDecision            CompletionDecision?            @relation(fields: [completionDecisionId], references: [id], onDelete: Restrict)
   creatorPathEnrollmentManifest CreatorPathEnrollmentManifest? @relation(fields: [creatorPathEnrollmentManifestId], references: [id], onDelete: Restrict)
 
+  @@unique([userId, creatorPathId, creatorPathRevision])
   @@index([userId, issuedAt(sort: Desc)])
   @@index([courseId])
   @@index([certificateNumber])
   @@index([completionDecisionId])
   @@index([creatorPathId, creatorPathRevision])
-  @@unique([userId, creatorPathId, creatorPathRevision])
   @@map("certificates")
 }
 
@@ -535,36 +535,45 @@ model AssessmentSession {
 // ─── Q&A Module (Phase 3) ───────────────────────────────────────────────────────
 
 model Question {
-  id              String    @id @default(uuid())
-  courseId        String?   @map("course_id")
-  courseVersionId String?   @map("course_version_id")
-  lessonId        String?   @map("lesson_id")
-  enrollmentId    String?   @map("enrollment_id")
-  userId          String    @map("user_id")
-  clientRequestId String?   @map("client_request_id")
-  title           String
-  content         String    @db.Text
-  kind            String    @default("QUESTION")
-  visibility      String    @default("COURSE")
-  topicKey        String?   @map("topic_key")
-  tags            Json      @default("[]")
-  contextType     String?   @map("context_type")
-  contextId       String?   @map("context_id")
-  isAnswered      Boolean   @default(false) @map("is_answered")
-  isHidden        Boolean   @default(false) @map("is_hidden")
-  hiddenReason    String?   @map("hidden_reason")
-  deletedAt       DateTime? @map("deleted_at")
-  deletedReason   String?   @map("deleted_reason")
-  lockedAt        DateTime? @map("locked_at")
-  lockedReason    String?   @map("locked_reason")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  id                      String    @id @default(uuid())
+  courseId                String?   @map("course_id")
+  courseVersionId         String?   @map("course_version_id")
+  lessonId                String?   @map("lesson_id")
+  enrollmentId            String?   @map("enrollment_id")
+  userId                  String    @map("user_id")
+  clientRequestId         String?   @map("client_request_id")
+  title                   String
+  content                 String    @db.Text
+  kind                    String    @default("QUESTION")
+  visibility              String    @default("COURSE")
+  topicKey                String?   @map("topic_key")
+  tags                    Json      @default("[]")
+  contextType             String?   @map("context_type")
+  contextId               String?   @map("context_id")
+  creatorPathId           String?   @map("creator_path_id")
+  creatorPathRevision     Int?      @map("creator_path_revision")
+  qaConfigurationRevision Int?      @map("qa_configuration_revision")
+  videoTimestampSeconds   Int?      @map("video_timestamp_seconds")
+  state                   String    @default("PENDING")
+  isAnswered              Boolean   @default(false) @map("is_answered")
+  isHidden                Boolean   @default(false) @map("is_hidden")
+  hiddenReason            String?   @map("hidden_reason")
+  deletedAt               DateTime? @map("deleted_at")
+  deletedReason           String?   @map("deleted_reason")
+  lockedAt                DateTime? @map("locked_at")
+  lockedReason            String?   @map("locked_reason")
+  lastActivityAt          DateTime  @default(now()) @map("last_activity_at")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
 
   enrollment        Enrollment?                 @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
   answers           Answer[]
   reports           CommunityReport[]
   moderationActions CommunityModerationAction[]
   creatorNotes      CreatorQuestionNote[]
+  creatorReads      CreatorQuestionRead[]
+  activities        QaQuestionActivity[]
+  aiReplySuggestions QaReplySuggestion[]
 
   @@unique([userId, courseId, clientRequestId])
   @@index([courseId, visibility, createdAt])
@@ -572,6 +581,8 @@ model Question {
   @@index([userId])
   @@index([topicKey, createdAt])
   @@index([contextType, contextId, createdAt])
+  @@index([courseId, state, lastActivityAt(sort: Desc)])
+  @@index([creatorPathId, creatorPathRevision, state, lastActivityAt(sort: Desc)])
   @@map("questions")
 }
 
@@ -592,27 +603,92 @@ model CreatorQuestionNote {
   @@map("creator_question_notes")
 }
 
+model CreatorQuestionRead {
+  id         String   @id @default(uuid())
+  creatorId  String   @map("creator_id")
+  questionId String   @map("question_id")
+  isUnread   Boolean  @default(true) @map("is_unread")
+  readAt     DateTime @default(now()) @map("read_at")
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([creatorId, questionId])
+  @@index([creatorId, readAt])
+  @@map("creator_question_reads")
+}
+
+model QaQuestionActivity {
+  id         String   @id @default(uuid())
+  questionId String   @map("question_id")
+  actorId    String   @map("actor_id")
+  eventType  String   @map("event_type")
+  fromState  String?  @map("from_state")
+  toState    String?  @map("to_state")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId, createdAt])
+  @@map("qa_question_activities")
+}
+
+model CreatorQaReplyTemplate {
+  id        String   @id @default(uuid())
+  creatorId String   @map("creator_id")
+  title     String
+  content   String   @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([creatorId, updatedAt])
+  @@map("creator_qa_reply_templates")
+}
+
+// Migration compatibility only: Q&A AI was removed from scope on 2026-12-02.
+// Keep the applied additive table; there are no API/runtime consumers.
+model QaReplySuggestion {
+  requestId            String   @id @map("request_id")
+  creatorId            String   @map("creator_id")
+  questionId           String   @map("question_id")
+  sourceLastActivityAt DateTime @map("source_last_activity_at")
+  profileVersion       String   @map("profile_version")
+  termsVersion         String   @map("terms_version")
+  requestSnapshot      Json     @map("request_snapshot")
+  deadlineAt           DateTime @map("deadline_at")
+  status               String   @default("GENERATING")
+  content              String?  @db.Text
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@index([creatorId, questionId, createdAt(sort: Desc)])
+  @@map("qa_reply_suggestions")
+}
+
 model Answer {
-  id              String    @id @default(uuid())
-  questionId      String    @map("question_id")
-  enrollmentId    String?   @map("enrollment_id")
-  userId          String    @map("user_id")
-  clientRequestId String?   @map("client_request_id")
-  userRole        String    @default("STUDENT") @map("user_role")
-  content         String    @db.Text
-  isInstructor    Boolean   @default(false) @map("is_instructor")
-  isHidden        Boolean   @default(false) @map("is_hidden")
-  hiddenReason    String?   @map("hidden_reason")
-  deletedAt       DateTime? @map("deleted_at")
-  deletedReason   String?   @map("deleted_reason")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  id                    String    @id @default(uuid())
+  questionId            String    @map("question_id")
+  enrollmentId          String?   @map("enrollment_id")
+  userId                String    @map("user_id")
+  clientRequestId       String?   @map("client_request_id")
+  userRole              String    @default("STUDENT") @map("user_role")
+  content               String    @db.Text
+  isInstructor          Boolean   @default(false) @map("is_instructor")
+  isOfficialAnswer      Boolean   @default(false) @map("is_official_answer")
+  videoTimestampSeconds Int?      @map("video_timestamp_seconds")
+  isHidden              Boolean   @default(false) @map("is_hidden")
+  hiddenReason          String?   @map("hidden_reason")
+  deletedAt             DateTime? @map("deleted_at")
+  deletedReason         String?   @map("deleted_reason")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
 
   question   Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
   enrollment Enrollment? @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
 
   @@unique([userId, questionId, clientRequestId])
-  @@index([questionId])
+  @@index([questionId, isOfficialAnswer, createdAt])
   @@index([userId])
   @@map("answers")
 }

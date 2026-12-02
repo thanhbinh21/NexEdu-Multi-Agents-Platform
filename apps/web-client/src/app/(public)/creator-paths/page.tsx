@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
+import { listPublicCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
+import { DiscoveryLayout } from '@/components/discovery/DiscoveryLayout';
+import { PublicPageShell } from '@/components/shared/public-page';
 
 export const metadata: Metadata = {
-  title: 'Khóa học Creator | NEXEDU',
-  description: 'Khám phá các khóa học do Creator biên soạn.',
+  title: 'Lộ trình Creator | NEXEDU',
+  description: 'Khám phá các lộ trình học tập kết hợp Content do Creator biên soạn.',
 };
 
 export default async function CreatorLearningPathCatalogPage({
@@ -12,10 +14,16 @@ export default async function CreatorLearningPathCatalogPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  const query = new URLSearchParams();
-  for (const key of ['q', 'creatorId', 'price', 'sortBy', 'page']) {
-    const value = params[key];
-    if (typeof value === 'string' && value.trim()) query.set(key, value.trim());
-  }
-  redirect(`/creator-content${query.size ? `?${query.toString()}` : ''}`);
+  const query = typeof params.q === 'string' ? params.q : undefined;
+  const creatorId = typeof params.creatorId === 'string' ? params.creatorId : undefined;
+  const pathsResult = await listPublicCreatorLearningPathsAction({ q: query, creatorId, limit: 100 });
+  const currentPaths = pathsResult.success
+    ? (pathsResult.data ?? []).filter((path) => path.schemaVersion === 2)
+    : null;
+
+  return (
+    <PublicPageShell mainClassName="space-y-8 py-8 md:py-10">
+      <DiscoveryLayout paths={currentPaths} creatorScoped={Boolean(creatorId)} />
+    </PublicPageShell>
+  );
 }
