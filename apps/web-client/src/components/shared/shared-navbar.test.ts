@@ -7,7 +7,7 @@ describe('SharedNavbar AI entries', () => {
       '/research',
       '/my-roadmaps/intelligence',
     ]);
-    expect(getAiNavItemsForPath('/creator-content').map(item => item.href)).toEqual([
+    expect(getAiNavItemsForPath('/creator-paths').map(item => item.href)).toEqual([
       '/my-roadmaps/operator',
       '/research',
       '/my-roadmaps/intelligence',

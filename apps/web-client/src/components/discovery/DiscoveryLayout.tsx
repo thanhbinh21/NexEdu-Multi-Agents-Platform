@@ -1,10 +1,9 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useSearchParams } from 'next/navigation';
 import { BookOpen, CircleDollarSign, Compass, Route } from 'lucide-react';
-import type { CreatorLearningPathPublicCardDto, CreatorLearningPathPublicDto } from '@lms/types';
+import type { CreatorLearningPathPublicDto } from '@lms/types';
 import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { PublicState, RetryButton } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
@@ -14,52 +13,35 @@ import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
 type PriceFilter = 'ALL' | 'FREE' | 'PAID';
 
 interface DiscoveryLayoutProps {
-  paths: Array<CreatorLearningPathPublicCardDto | CreatorLearningPathPublicDto> | null;
+  paths: CreatorLearningPathPublicDto[] | null;
   creatorScoped?: boolean;
-  totalCount?: number;
-  priceCounts?: { all: number; free: number; paid: number };
 }
 
 const learningSteps = [
   { title: 'Mục tiêu rõ ràng', description: 'Biết lộ trình phù hợp với ai và hướng tới điều gì.', Icon: Compass },
-  { title: 'Thứ tự học rõ ràng', description: 'Mỗi lộ trình ghi rõ bạn có thể tự chọn bài hay cần học theo thứ tự.', Icon: Route },
+  { title: 'Các chặng gợi ý', description: 'Creator sắp xếp bài học; bạn vẫn có thể mở bài bất kỳ.', Icon: Route },
   { title: 'Content thực tế', description: 'Xem từng bài video hoặc bài đọc/PDF trước khi chọn.', Icon: BookOpen },
 ];
 
-export function DiscoveryLayout({ paths, creatorScoped = false, totalCount, priceCounts }: DiscoveryLayoutProps) {
+export function DiscoveryLayout({ paths, creatorScoped = false }: DiscoveryLayoutProps) {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const selectedPrice = searchParams.get('price');
-  const priceFilter: PriceFilter = selectedPrice === 'free' ? 'FREE' : selectedPrice === 'paid' ? 'PAID' : 'ALL';
+  const [priceFilter, setPriceFilter] = useState<PriceFilter>('ALL');
+  const [visibleLimit, setVisibleLimit] = useState(12);
 
   const pathPrices = useMemo(
-    () => (paths ?? []).map((path) => ({ path, price: 'stageCount' in path ? path.listedPrice : getCreatorPathListedPrice(path) })),
+    () => (paths ?? []).map((path) => ({ path, price: getCreatorPathListedPrice(path) })),
     [paths],
   );
   const counts = {
-    all: priceCounts?.all ?? pathPrices.length,
-    free: priceCounts?.free ?? pathPrices.filter(({ price }) => price === 0).length,
-    paid: priceCounts?.paid ?? pathPrices.filter(({ price }) => price !== null && price > 0).length,
+    all: pathPrices.length,
+    free: pathPrices.filter(({ price }) => price === 0).length,
+    paid: pathPrices.filter(({ price }) => price !== null && price > 0).length,
   };
   const visiblePaths = pathPrices
-    .filter(({ price }) => Boolean(priceCounts) || (priceFilter === 'ALL'
+    .filter(({ price }) => priceFilter === 'ALL'
       || (priceFilter === 'FREE' && price === 0)
-      || (priceFilter === 'PAID' && price !== null && price > 0)))
+      || (priceFilter === 'PAID' && price !== null && price > 0))
     .map(({ path }) => path);
-  const changePriceFilter = (filter: PriceFilter) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (filter === 'ALL') params.delete('price');
-    else params.set('price', filter === 'FREE' ? 'free' : 'paid');
-    params.delete('page');
-    router.push(params.size ? `/creator-paths?${params}` : '/creator-paths');
-  };
-  const changeSort = (sortBy: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (sortBy === 'newest') params.delete('sortBy');
-    else params.set('sortBy', sortBy);
-    params.delete('page');
-    router.push(params.size ? `/creator-paths?${params}` : '/creator-paths');
-  };
 
   return (
     <div className="space-y-12">
@@ -71,7 +53,7 @@ export function DiscoveryLayout({ paths, creatorScoped = false, totalCount, pric
             </h1>
             <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
               Xem các chặng, bài học và giá trọn gói trước khi bắt đầu. Lộ trình gợi ý thứ tự học,
-              và cho biết bạn có thể tự chọn bài hay cần học theo thứ tự.
+              còn bạn được chọn mở Content phù hợp với mình.
             </p>
           </div>
 
@@ -121,17 +103,12 @@ export function DiscoveryLayout({ paths, creatorScoped = false, totalCount, pric
               {creatorScoped ? 'Lộ trình của Creator này' : 'Lộ trình dành cho mục tiêu của bạn'}
             </h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              {paths === null ? 'Tìm lộ trình được Creator biên soạn.' : String(totalCount ?? paths.length) + ' lộ trình Creator đang mở.'}
+              {paths === null ? 'Tìm lộ trình được Creator biên soạn.' : String(counts.all) + ' lộ trình Creator đang mở.'}
             </p>
           </div>
 
-          {paths !== null && (
-            <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor="path-sort" className="sr-only">Sắp xếp lộ trình Creator</label>
-              <select id="path-sort" value={searchParams.get('sortBy') || 'newest'} onChange={(event) => changeSort(event.target.value)} className="h-9 rounded-lg border bg-background px-2 text-sm">
-                <option value="newest">Mới nhất</option><option value="title">Tên A–Z</option><option value="price_asc">Giá thấp trước</option><option value="price_desc">Giá cao trước</option>
-              </select>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc lộ trình theo giá">
+          {paths !== null && paths.length > 0 && (
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc lộ trình theo giá">
               {([
                 { id: 'ALL', label: 'Tất cả', count: counts.all },
                 { id: 'FREE', label: 'Miễn phí', count: counts.free },
@@ -143,12 +120,11 @@ export function DiscoveryLayout({ paths, creatorScoped = false, totalCount, pric
                   size="sm"
                   variant={priceFilter === filter.id ? 'default' : 'outline'}
                   aria-pressed={priceFilter === filter.id}
-                  onClick={() => changePriceFilter(filter.id)}
+                  onClick={() => setPriceFilter(filter.id)}
                 >
                   {filter.label}<span className="ml-1.5 tabular-nums opacity-75">{filter.count}</span>
                 </Button>
               ))}
-              </div>
             </div>
           )}
         </div>
@@ -160,12 +136,6 @@ export function DiscoveryLayout({ paths, creatorScoped = false, totalCount, pric
             description="Vui lòng thử lại để xem các lộ trình đã xuất bản."
             action={<RetryButton onClick={() => router.refresh()} label="Thử tải lại" />}
           />
-        ) : paths.length === 0 && priceFilter !== 'ALL' ? (
-          <div className="rounded-2xl border border-dashed border-border bg-white/45 px-6 py-12 text-center">
-            <h3 className="text-lg font-semibold">Chưa có lộ trình ở mức giá này</h3>
-            <p className="mt-2 text-sm text-muted-foreground">Chọn mức giá khác để xem các lộ trình Creator.</p>
-            <Button className="mt-4" variant="outline" onClick={() => changePriceFilter('ALL')}>Xem mọi mức giá</Button>
-          </div>
         ) : paths.length === 0 ? (
           <PublicState
             title="Lộ trình mới đang được chuẩn bị"
@@ -176,13 +146,25 @@ export function DiscoveryLayout({ paths, creatorScoped = false, totalCount, pric
           <div className="rounded-2xl border border-dashed border-border bg-white/45 px-6 py-12 text-center">
             <h3 className="text-lg font-semibold">Chưa có lộ trình theo mức giá này</h3>
             <p className="mt-2 text-sm text-muted-foreground">Thử một lựa chọn khác để xem thêm nội dung.</p>
-            <Button className="mt-4" variant="outline" onClick={() => changePriceFilter('ALL')}>Xem tất cả lộ trình</Button>
+            <Button className="mt-4" variant="outline" onClick={() => setPriceFilter('ALL')}>Xem tất cả lộ trình</Button>
           </div>
         ) : (
           <div className="space-y-6">
             <div className="grid min-w-0 gap-5 md:grid-cols-2 xl:grid-cols-3">
-              <CreatorLearningPathCards paths={visiblePaths} headingLevel={3} />
+              <CreatorLearningPathCards paths={visiblePaths.slice(0, visibleLimit)} headingLevel={3} />
             </div>
+            {visiblePaths.length > visibleLimit && (
+              <div className="flex justify-center pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="rounded-xl bg-white/80 font-semibold"
+                  onClick={() => setVisibleLimit((prev) => prev + 12)}
+                >
+                  Xem thêm lộ trình ({visiblePaths.length - visibleLimit} còn lại)
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </section>

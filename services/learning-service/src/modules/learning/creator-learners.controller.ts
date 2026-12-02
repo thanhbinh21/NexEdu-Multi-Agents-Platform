@@ -10,7 +10,7 @@ import type {
 } from '@lms/types';
 import { logger } from '@lms/logger';
 import { checkCreatorMutationEligibility, getUsersBatch, type UserSummary } from '../../infrastructure/clients/auth-client.js';
-import { getCreatorPathPurchaseManifest, getCourseVersionById, type CourseVersionInfo } from '../../infrastructure/clients/course-client.js';
+import { getCreatorPathOwnerMetadata, getCreatorPathPurchaseManifest, getCourseVersionById, type CourseVersionInfo } from '../../infrastructure/clients/course-client.js';
 import { sendCreatorLearningReminder } from '../../infrastructure/clients/notification-client.js';
 import { AuthGuard } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter, readHeaderValue } from '../../common/http.js';
@@ -402,6 +402,11 @@ export class CreatorLearnersController {
     return path && path.pathId === pathId && path.creatorId === creatorId ? path : null;
   }
 
+  private async ownedPathForProgress(pathId: string, creatorId: string, actorRole: string) {
+    const path = await getCreatorPathOwnerMetadata(pathId, creatorId, actorRole, { throwOnUnavailable: true });
+    return path && path.pathId === pathId && path.creatorId === creatorId ? path : null;
+  }
+
   private async progressRows(registrations: CreatorPathRegistration[]): Promise<PathProgressRows> {
     const learnerIds = [...new Set(registrations.map((registration) => registration.userId))];
     const contentIds = [...new Set(registrations.flatMap((registration) => registration.contentOrder))];
@@ -495,7 +500,7 @@ export class CreatorLearnersController {
 
     try {
       const requestedPathIds = query.pathId ? [query.pathId] : query.pathIds;
-      const ownedPaths = await Promise.all(requestedPathIds.map((id) => this.ownedPath(id, creatorId)));
+      const ownedPaths = await Promise.all(requestedPathIds.map((id) => this.ownedPathForProgress(id, creatorId, role)));
       if (ownedPaths.some((path) => !path)) return fail(res, traceId, 404, 'Không tìm thấy lộ trình Creator trong danh sách của bạn.');
       const rawRegistrations = await this.prisma.creatorPathEnrollmentManifest.findMany({
         where: { pathId: { in: requestedPathIds } },
@@ -577,7 +582,7 @@ export class CreatorLearnersController {
 
     try {
       const requestedPathIds = query.pathId ? [query.pathId] : query.pathIds;
-      const ownedPaths = await Promise.all(requestedPathIds.map((id) => this.ownedPath(id, creatorId)));
+      const ownedPaths = await Promise.all(requestedPathIds.map((id) => this.ownedPathForProgress(id, creatorId, role)));
       if (ownedPaths.some((path) => !path)) return fail(res, traceId, 404, 'Không tìm thấy học viên hoặc lộ trình Creator trong danh sách của bạn.');
       const rawRegistrations = await this.prisma.creatorPathEnrollmentManifest.findMany({
         where: { userId: learnerId, pathId: { in: requestedPathIds } },

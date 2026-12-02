@@ -82,8 +82,8 @@ export function resolveCreatorBreadcrumb(pathname: string): CreatorBreadcrumbSeg
   }
 
   if (section === 'learning-paths') {
-    const page = pathSegments.length > 1 ? 'Lộ trình lịch sử' : 'Thư viện lộ trình lịch sử';
-    return breadcrumb('Lộ trình lịch sử', page, `${STUDIO_ROOT}/learning-paths`);
+    const page = pathSegments.length > 1 ? 'Chi tiết lộ trình' : 'Lộ trình Creator';
+    return breadcrumb('Nội dung Creator', page, `${STUDIO_ROOT}/learning-paths`);
   }
 
   const route = SIMPLE_ROUTES[section];

@@ -1,18 +1,63 @@
+import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CreatorLearningPathPublicDto } from '@lms/types';
 
-const { redirect } = vi.hoisted(() => ({ redirect: vi.fn() }));
-vi.mock('next/navigation', () => ({ redirect }));
+const mocks = vi.hoisted(() => ({
+  listPublicCreatorLearningPathsAction: vi.fn(),
+  discoveryLayout: vi.fn(),
+}));
 
-import CreatorPathsPage from './page';
+vi.mock('@/app/actions/creator-learning-path', () => ({
+  listPublicCreatorLearningPathsAction: mocks.listPublicCreatorLearningPathsAction,
+}));
 
-describe('retired Creator Path catalog URL', () => {
+vi.mock('@/components/discovery/DiscoveryLayout', () => ({
+  DiscoveryLayout: (props: { paths: CreatorLearningPathPublicDto[] | null; creatorScoped?: boolean }) => {
+    mocks.discoveryLayout(props);
+    return <div data-testid="creator-paths-discovery" />;
+  },
+}));
+
+vi.mock('@/components/shared/public-page', () => ({
+  PublicPageShell: ({ children, mainClassName }: { children: React.ReactNode; mainClassName?: string }) => (
+    <main className={mainClassName}>{children}</main>
+  ),
+}));
+
+import CreatorLearningPathCatalogPage from './page';
+
+const legacyPath = { id: 'path-v1', schemaVersion: 1 } as unknown as CreatorLearningPathPublicDto;
+const publishedPath = { id: 'path-v2', schemaVersion: 2 } as unknown as CreatorLearningPathPublicDto;
+
+describe('Creator Path catalog page', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('preserves useful catalog filters while sending the old list URL to Courses', async () => {
-    await CreatorPathsPage({
-      searchParams: Promise.resolve({ q: 'SQL', creatorId: 'creator-1', price: 'free', sortBy: 'title', page: '2' }),
+  it('forwards search and Creator filters and shows only schema version 2 paths', async () => {
+    mocks.listPublicCreatorLearningPathsAction.mockResolvedValue({
+      success: true,
+      data: [legacyPath, publishedPath],
     });
 
-    expect(redirect).toHaveBeenCalledWith('/creator-content?q=SQL&creatorId=creator-1&price=free&sortBy=title&page=2');
+    const page = await CreatorLearningPathCatalogPage({
+      searchParams: Promise.resolve({ q: 'TypeScript', creatorId: 'creator-1' }),
+    });
+    const html = renderToStaticMarkup(page);
+
+    expect(mocks.listPublicCreatorLearningPathsAction).toHaveBeenCalledWith({
+      q: 'TypeScript',
+      creatorId: 'creator-1',
+      limit: 100,
+    });
+    expect(mocks.discoveryLayout).toHaveBeenCalledWith({ paths: [publishedPath], creatorScoped: true });
+    expect(html).toContain('<main class="space-y-8 py-8 md:py-10"><div data-testid="creator-paths-discovery"></div></main>');
+  });
+
+  it('passes a null path list to the discovery layout when discovery fails', async () => {
+    mocks.listPublicCreatorLearningPathsAction.mockResolvedValue({ success: false });
+
+    const page = await CreatorLearningPathCatalogPage({ searchParams: Promise.resolve({}) });
+    renderToStaticMarkup(page);
+
+    expect(mocks.discoveryLayout).toHaveBeenCalledWith({ paths: null, creatorScoped: false });
   });
 });

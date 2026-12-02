@@ -1,7 +1,8 @@
-import { BadRequestException, Controller, Delete, Get, Header, HttpException, NotFoundException, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, ForbiddenException, Get, Header, HttpException, NotFoundException, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, InternalGuard, InternalScopes, RoleGuard, Roles } from '@lms/nestjs-common';
 import type {
   ApiResponse,
+  CreatorLearningPathQaConfigurationInput,
   CreatorLearningPathPublicCardPageDto,
   CreatorLearningPathPublicDto,
   CreatorLearningPathAdminModerationInput,
@@ -64,6 +65,11 @@ function queryInteger(req: Request, key: string): number | undefined {
   return parsed;
 }
 
+function headerText(req: Request, key: string): string {
+  const value = req.headers[key];
+  return (Array.isArray(value) ? value[0] : value)?.trim() ?? '';
+}
+
 function queryDate(req: Request, key: string, exclusiveEnd = false): Date | undefined {
   const value = queryText(req, key);
   if (value === undefined || value === '') return undefined;
@@ -73,6 +79,8 @@ function queryDate(req: Request, key: string, exclusiveEnd = false): Date | unde
   if (exclusiveEnd) date.setUTCDate(date.getUTCDate() + 1);
   return date;
 }
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function feedbackStatus(value: string | undefined): CreatorPathFeedbackStatus | undefined {
   if (value === undefined || value === '') return undefined;
@@ -112,6 +120,27 @@ export class CreatorLearningPathController {
   @Roles('CREATOR')
   async getOwner(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     return this.run(req, res, () => this.paths.getOwner(actor(req), pathId), 'Đã tải bản nháp lộ trình Creator');
+  }
+
+  @Patch('api/creator/learning-paths/:pathId/qa-configuration')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('CREATOR')
+  async updateQaConfiguration(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const body = bodyObject(req.body);
+    if (!Number.isSafeInteger(body.expectedQaConfigurationRevision)
+      || Number(body.expectedQaConfigurationRevision) < 0
+      || Number(body.expectedQaConfigurationRevision) > 2_147_483_647) {
+      throw new BadRequestException('Phiên bản cài đặt hỏi đáp không hợp lệ.');
+    }
+    if (body.enabled !== null && typeof body.enabled !== 'boolean') {
+      throw new BadRequestException('Cài đặt hỏi đáp không hợp lệ.');
+    }
+    const input: CreatorLearningPathQaConfigurationInput = {
+      commandId: requiredText(body.commandId, 'commandId'),
+      expectedQaConfigurationRevision: Number(body.expectedQaConfigurationRevision),
+      enabled: body.enabled as boolean | null,
+    };
+    return this.run(req, res, () => this.paths.updateQaConfiguration(actor(req), pathId, input), 'Đã cập nhật cài đặt hỏi đáp cho lộ trình');
   }
 
   @Get('api/creator/learning-paths/:pathId/feedback-threads')
@@ -365,11 +394,50 @@ export class CreatorLearningPathController {
     }, 'Đã tải lộ trình Creator');
   }
 
+  @Get('internal/creator-learning-paths/:pathId/qa-context')
+  @UseGuards(InternalGuard)
+  @InternalScopes('course:read')
+  async getQaContext(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const courseId = queryText(req, 'courseId');
+    const courseVersionId = queryText(req, 'courseVersionId');
+    const revision = queryInteger(req, 'revision');
+    const actorId = headerText(req, 'x-actor-id');
+    const actorRole = headerText(req, 'x-actor-role').toUpperCase();
+    if (!UUID_PATTERN.test(pathId) || !courseId || !UUID_PATTERN.test(courseId)
+      || !courseVersionId || !UUID_PATTERN.test(courseVersionId)
+      || revision === undefined || revision < 0 || revision > 2_147_483_647
+      || actorId.length === 0 || actorId.length > 255
+      || !['CREATOR', 'LEARNER', 'STUDENT', 'ADMIN'].includes(actorRole)) {
+      throw new BadRequestException('Q&A context request is invalid.');
+    }
+    return this.run(req, res, () => this.paths.getQaContext({
+      pathId,
+      revision,
+      courseId,
+      courseVersionId,
+      actorId,
+      actorRole,
+    }), 'Creator Path Q&A context resolved');
+  }
+
   @Get('internal/creator-learning-paths/:pathId/purchase-manifest')
   @UseGuards(InternalGuard)
   @InternalScopes('course:creator-path:manifest:read')
   async getPurchaseManifest(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     return this.run(req, res, () => this.paths.getPurchaseManifest(pathId), 'Creator Path purchase manifest loaded');
+  }
+
+  @Get('internal/creator-learning-paths/:pathId/owner-metadata')
+  @UseGuards(InternalGuard)
+  @InternalScopes('course:read')
+  async getOwnerPathMetadata(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    const actorId = headerText(req, 'x-actor-id');
+    const actorRole = headerText(req, 'x-actor-role').toUpperCase();
+    if (!UUID_PATTERN.test(pathId) || actorId.length === 0 || actorId.length > 255) {
+      throw new BadRequestException('Creator Path owner context is invalid.');
+    }
+    if (actorRole !== 'CREATOR') throw new ForbiddenException('Creator role is required.');
+    return this.run(req, res, () => this.paths.getOwnerPathMetadata(pathId, actorId), 'Creator Path owner metadata loaded');
   }
 
   @Get('internal/creator-learning-paths/:pathId/thumbnail-upload-authorization')

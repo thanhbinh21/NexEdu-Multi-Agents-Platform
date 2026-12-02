@@ -5,6 +5,7 @@ import {
   CompletionDecidedSchema,
   EnrollmentCreatedSchema,
   QaAnswerCreatedSchema,
+  QaFollowUpCreatedSchema,
   QaQuestionCreatedSchema,
   TOPICS,
   type EnrollmentCreatedEvent,
@@ -12,6 +13,7 @@ import {
   type CertificateIssuedEvent,
   type QaQuestionCreatedEvent,
   type QaAnswerCreatedEvent,
+  type QaFollowUpCreatedEvent,
   type Producer,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
@@ -40,7 +42,7 @@ function validateLearningOutboxPayload(topic: string, payload: unknown) {
           ? QaQuestionCreatedSchema
           : topic === TOPICS.QA_ANSWER_CREATED
             ? QaAnswerCreatedSchema
-            : null;
+            : topic === TOPICS.QA_FOLLOW_UP_CREATED ? QaFollowUpCreatedSchema : null;
   if (!schema) return { success: false as const, reason: `unsupported topic ${topic}` };
   const parsed = schema.safeParse(payload);
   if (!parsed.success) {
@@ -70,7 +72,7 @@ function expectedOutboxIdentity(topic: string, data: any): { eventKey: string; d
           ? { eventKey: data.recipient_user_id, id: data.question_id }
           : topic === TOPICS.QA_ANSWER_CREATED
             ? { eventKey: data.recipient_user_id, id: data.answer_id }
-            : null;
+            : topic === TOPICS.QA_FOLLOW_UP_CREATED ? { eventKey: data.recipient_user_id, id: data.activity_id } : null;
   return identity ? { eventKey: identity.eventKey, dedupeKey: `${topic}:${identity.id}` } : null;
 }
 
@@ -264,6 +266,10 @@ export function enqueueQaAnswerCreatedOutbox(
   );
 }
 
+export function enqueueQaFollowUpCreatedOutbox(tx: LearningOutboxTx, data: QaFollowUpCreatedEvent, traceId?: string) {
+  return enqueueDomainOutbox(tx, TOPICS.QA_FOLLOW_UP_CREATED, `${TOPICS.QA_FOLLOW_UP_CREATED}:${data.activity_id}`, data.recipient_user_id, data as unknown as Prisma.InputJsonValue, traceId);
+}
+
 function getNextAttemptAt(retryCount: number): Date {
   void retryCount;
   return new Date(Date.now() + 30_000);
@@ -350,6 +356,9 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
       } else if (event.topic === TOPICS.QA_ANSWER_CREATED) {
         publishAttempted = true;
         await publishEvent(activeProducer, TOPICS.QA_ANSWER_CREATED, validation.data as QaAnswerCreatedEvent, options);
+      } else if (event.topic === TOPICS.QA_FOLLOW_UP_CREATED) {
+        publishAttempted = true;
+        await publishEvent(activeProducer, TOPICS.QA_FOLLOW_UP_CREATED, validation.data as QaFollowUpCreatedEvent, options);
       } else {
         throw new Error(`Unsupported learning outbox topic: ${event.topic}`);
       }
@@ -492,6 +501,7 @@ export async function requeueLearningOutbox(
   } else if (event.topic === TOPICS.QA_ANSWER_CREATED) {
     domainExists = Boolean(await prisma.answer.findUnique({ where: { id: String(data.answer_id) }, select: { id: true } }));
   }
+  if (event.topic === TOPICS.QA_FOLLOW_UP_CREATED) domainExists = Boolean(await prisma.qaQuestionActivity.findUnique({ where: { id: String(data.activity_id) }, select: { id: true } }));
   if (!domainExists) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
 
   const changed = await prisma.outboxEvent.updateMany({

@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
 
-export default function NewInstructorCoursePage() {
-  redirect('/creator/studio/courses/create');
+export default function RetiredCourseCreatePage() {
+  redirect('/creator/studio/contents/create');
 }

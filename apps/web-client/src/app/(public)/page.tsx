@@ -16,13 +16,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { getRoadmapCatalog } from '@/app/actions/roadmap';
-import { getPublicCoursesAction } from '@/app/actions/instructor/courses';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeFinalSecondaryCta, HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
 import { HeroLivingRoadmap } from '@/components/home/hero-living-roadmap';
 import { RoadmapDiscoveryTabs } from '@/components/home/roadmap-discovery-tabs';
-import { PublicCourseCard } from '@/components/discovery/public-course-card';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -64,66 +62,15 @@ async function FeaturedRoadmapsSection() {
   );
 }
 
-async function CreatorSection() {
-  const result = await getPublicCoursesAction(1, 3).catch(() => null);
-  const courses = result?.success ? result.data?.courses ?? [] : null;
-
+function CreatorSection() {
   return (
-    <section className="space-y-8" aria-labelledby="creator-courses-title">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3.5 py-1 text-xs font-bold text-indigo-800">
-            <BookOpen className="size-3.5" aria-hidden="true" />
-            Khóa học từ Creator
-          </div>
-          <h2 id="creator-courses-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-            Học cùng các Creator
-          </h2>
-          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Khám phá khóa học được biên soạn và xuất bản bởi Creator.
-          </p>
-        </div>
-        <Button asChild variant="outline" className="shrink-0 font-bold rounded-xl bg-white/80 hover:bg-white shadow-xs">
-          <Link href="/creator-content">
-            Khám phá khóa học
-            <ArrowRight className="size-4 ml-1.5" aria-hidden="true" />
-          </Link>
-        </Button>
+    <section className="space-y-5" aria-labelledby="creator-discovery-title">
+      <h2 id="creator-discovery-title" className="text-2xl font-bold text-foreground">Học cùng các Creator</h2>
+      <p className="text-sm text-muted-foreground">Khám phá tác giả và nội dung chia sẻ kinh nghiệm trên NexEdu.</p>
+      <div className="flex flex-wrap gap-3">
+        <Button asChild variant="outline"><Link href="/creators">Danh sách Creator</Link></Button>
+        <Button asChild variant="outline"><Link href="/contribute">Trở thành Creator</Link></Button>
       </div>
-
-      {courses === null ? (
-        <div className="space-y-3" role="alert">
-          <ErrorState
-            compact
-            title="Chưa tải được khóa học Creator"
-            description="Danh mục khóa học hiện chưa khả dụng. Bạn có thể thử lại sau ít phút."
-          />
-          <HomeRetryButton />
-        </div>
-      ) : courses.length === 0 ? (
-        <EmptyState
-          compact
-          title="Chưa có khóa học Creator công khai"
-          description="Khóa học Creator đã xuất bản sẽ xuất hiện tại đây."
-        />
-      ) : (
-        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {courses.map((course) => (
-            <PublicCourseCard key={course.id} course={course} />
-          ))}
-          <div className="flex flex-col justify-center gap-4 rounded-3xl border border-primary/25 bg-white/70 p-6 shadow-sm">
-            <div className="space-y-2">
-              <h3 className="text-xl font-bold text-foreground">Trở thành Creator trên NexEdu</h3>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                Chia sẻ kinh nghiệm qua khóa học của bạn và đồng hành cùng người học công nghệ.
-                </p>
-            </div>
-            <Button asChild variant="outline" className="w-full rounded-xl">
-              <Link href="/contribute">Đăng ký trở thành Creator</Link>
-            </Button>
-          </div>
-        </div>
-      )}
     </section>
   );
 }
@@ -179,7 +126,7 @@ export default function Home() {
                 size="lg"
                 className="rounded-xl border-border/80 bg-white/80 font-bold shadow-xs hover:bg-white"
               >
-                <Link href="/creator-content">
+                <Link href="/creator-paths">
                   <BookOpen className="size-4 mr-2" aria-hidden="true" />
                   Nội dung từ Creator
                 </Link>

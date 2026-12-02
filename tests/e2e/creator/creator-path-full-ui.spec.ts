@@ -6,7 +6,7 @@ const expect = baseExpect.configure({ timeout: 30_000 });
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
-async function publishArticleContent(s: Awaited<ReturnType<typeof creatorScenario>>, suffix: string) {
+async function publishArticleContent(s: Awaited<ReturnType<typeof creatorScenario>>, suffix: string, publish = true) {
   const categories = await s.ok(s.creator.token, '/course/api/categories');
   expect(categories.length).toBeGreaterThan(0);
   const categoryId = categories[0].id;
@@ -41,6 +41,7 @@ async function publishArticleContent(s: Awaited<ReturnType<typeof creatorScenari
       promise, completionPolicy: { completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [] },
     },
   });
+  if (!publish) return s.readCourse(content.id);
   const input = { thumbnail, promise, completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [] };
   const preflight = await s.ok(s.creator.token, `/course/api/instructor/courses/${content.id}/publish-preflight`, 'POST', input);
   expect(preflight.ready, 'Content must pass real owner readiness').toBe(true);
@@ -51,6 +52,67 @@ async function publishArticleContent(s: Awaited<ReturnType<typeof creatorScenari
   expect(published.activeVersionId).toBeTruthy();
   return published;
 }
+
+test('Path Q&A dynamically overrides private Content policy and preserves read-only history', async ({ page }) => {
+  test.setTimeout(300_000);
+  const s = await creatorScenario();
+  try {
+    const source = await publishArticleContent(s, 'Private Q&A Content', false);
+    expect((await s.call(undefined, `/course/api/courses/${source.slug}`)).response.status()).toBe(404);
+    const categories = await s.ok(s.creator.token, '/course/api/categories');
+    async function publishPath(suffix: string) {
+      const product = await s.ok(s.creator.token, '/course/api/courses', 'POST', {title:`${s.marker} ${suffix}`,description:'A Course path containing a private Content snapshot.',price:0,level:'BEGINNER',categoryId:categories[0].id,creatorResourceKind:'COURSE',idempotencyKey:randomUUID()},201);
+      s.courses.push(product.id);
+      await s.ok(s.creator.token, `/course/api/instructor/courses/${product.id}/skill-imports`, 'POST', {commandId:randomUUID(),expectedRevision:product.draftRevision,sourceKind:'CONTENT',sourceContentId:source.id,expectedSourceRevision:source.draftRevision,replaceExisting:false});
+      const thumbnail = `${process.env.E2E_BASE_URL || 'http://localhost:3000'}/nexedu-logo.svg`;
+      const current = await s.readCourse(product.id);
+      await s.ok(s.creator.token, `/course/api/courses/${product.id}`, 'PUT', {thumbnail,expectedRevision:current.draftRevision});
+      const curriculum=await s.ok(s.creator.token, `/course/api/courses/${product.id}/curriculum`);
+      const lesson=curriculum.chapters.flatMap((chapter:{lessons:{id:string}[]})=>chapter.lessons)[0];
+      const promise={outcomes:['Explain safe HTTP retries.'],targetLearners:['Beginning developers'],prerequisites:[],workload:'Five minutes reading',guidedLearningMinutes:5,optionalPracticeMinutes:null,language:'en',completionSummary:'Read the lesson.',accessibilitySummary:'Plain text lesson.',supportPromise:{hasDirectSupport:false,supportTermsSummary:'Self-paced lesson.'}};
+      const input={thumbnail,promise,completionMode:'CONTENT_ONLY',requiredAssessmentKeys:[],outcomeMappings:[{outcome:promise.outcomes[0],lessonKeys:[`lesson:${lesson.id}`],assessmentVersionIds:[],assessmentEvidence:[]}]};
+      const preflight=await s.ok(s.creator.token, `/course/api/instructor/courses/${product.id}/publish-preflight`, 'POST',input);
+      expect(preflight.blockers).toEqual([]);
+      await s.ok(s.creator.token, `/course/api/courses/${product.id}/publish`,'POST',{...input,expectedSourceFingerprint:preflight.sourceFingerprint});
+      return {...await s.readCourse(product.id),lessonId:lesson.id};
+    }
+    const a=await publishPath('Path A'),b=await publishPath('Path B');
+    const learner=await s.actor('LEARNER');
+    for(const product of [a,b])await s.ok(learner.token,`/learning/api/courses/${product.id}/enroll`,'POST',{},201);
+    const list=(courseId:string)=>s.ok(learner.token,`/learning/api/courses/${courseId}/qa`);
+    expect((await list(a.id)).permissions.canAsk).toBe(false);
+    await s.ok(s.creator.token,`/course/api/courses/${a.id}/qa-configuration`,'PUT',{commandId:randomUUID(),expectedRevision:0,enabled:true});
+    expect((await list(a.id)).permissions.canAsk).toBe(true);
+    expect((await list(b.id)).permissions.canAsk).toBe(false);
+    const input={title:'Question in Path A',content:'Explain this private Content in the current Path.',lessonId:a.lessonId,courseVersionId:a.activeVersionId,idempotencyKey:randomUUID()};
+    const question=await s.ok(learner.token,`/learning/api/courses/${a.id}/qa`,'POST',input,201);
+    const enrolledCreator=await s.actor('CREATOR');
+    await s.ok(enrolledCreator.token,`/learning/api/courses/${a.id}/enroll`,'POST',{},201);
+    const learnerComment=await s.ok(enrolledCreator.token,`/learning/api/courses/${a.id}/qa/${question.id}/answers`,'POST',{content:'I am another learner in this Path.',idempotencyKey:randomUUID()},201);
+    expect(learnerComment.isOfficialAnswer).toBe(false);
+    expect((await s.ok(learner.token,`/learning/api/qa/${question.id}`)).state).toBe('PENDING');
+    expect((await s.call(enrolledCreator.token,`/learning/api/creator/questions/${question.id}/note`)).response.status()).toBe(404);
+    expect((await list(b.id)).items).toHaveLength(0);
+    const forged=await s.call(learner.token,`/learning/api/courses/${b.id}/qa/${question.id}/answers`,'POST',{content:'Wrong Path context',idempotencyKey:randomUUID()});
+    expect(forged.response.status()).toBe(409);
+    await s.signIn(page,s.creator.email,`/creator/studio/courses/${a.id}?step=5`);
+    await page.getByRole('button',{name:'Tắt hỏi đáp',exact:true}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'Tắt hỏi đáp',exact:true}).click();
+    await expect(page.getByText('Đang chỉ xem lịch sử hỏi đáp',{exact:true})).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('Đang chỉ xem lịch sử hỏi đáp',{exact:true})).toBeVisible();
+    const history=await s.ok(learner.token,`/learning/api/qa/${question.id}`);
+    expect(history.content).toBe(input.content);expect(history.permissions.canReply).toBe(false);
+    const blocked=await s.call(learner.token,`/learning/api/courses/${a.id}/qa/${question.id}/answers`,'POST',{content:'No writes while disabled',idempotencyKey:randomUUID()});
+    expect(blocked.response.status()).toBe(403);
+    await page.getByRole('button',{name:'Bật hỏi đáp',exact:true}).click();
+    await expect(page.getByText('Đang tiếp nhận hỏi đáp',{exact:true})).toBeVisible();
+    expect((await s.ok(learner.token,`/learning/api/qa/${question.id}`)).permissions.canReply).toBe(true);
+    expect((await s.readCourse(source.id)).draftRevision).toBe(source.draftRevision);
+    expect((await s.readCourse(a.id)).activeVersionId).toBe(a.activeVersionId);
+    expect((await s.call(learner.token,`/learning/api/learn/${source.id}`)).response.status()).toBe(403);
+  } finally {await s.cleanup();}
+});
 
 test('Creator combines four distinct Contents into one self-published path without changing Content versions or access', async ({ page, browser }) => {
   test.setTimeout(360_000);

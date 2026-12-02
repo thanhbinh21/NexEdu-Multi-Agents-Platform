@@ -1,5 +1,5 @@
-import { CreatorCourseList } from '@/components/instructor/course-authoring/creator-course-list';
+import { redirect } from 'next/navigation';
 
 export default function CoursesPage() {
-  return <CreatorCourseList />;
+  redirect('/creator/studio/contents');
 }

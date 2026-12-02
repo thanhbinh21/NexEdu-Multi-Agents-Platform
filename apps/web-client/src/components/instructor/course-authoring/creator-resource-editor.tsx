@@ -1,4 +1,5 @@
 'use client';
+import { CourseQaConfiguration } from './course-qa-configuration';
 import { safeCreatorActionError, safeCreatorPublishBlocker } from '@/lib/creator/safe-action-error';
 
 import Image from 'next/image';
@@ -2560,6 +2561,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         {/* ── STEP 5: Publish ── */}
         </fieldset>
 
+        {!isContent && currentStep === 5 && <CourseQaConfiguration key={course.id} courseId={course.id} initialEnabled={course.qaEnabled ?? null} initialRevision={course.qaConfigurationRevision ?? 0} contentCount={course.creatorComposition?.imports?.filter(entry => entry.sourceKind === 'CONTENT').length ?? 0} />}
         {!isContent && currentStep === 5 && (
           <div className="space-y-6">
             <Card className="glass-panel rounded-2xl border-white/70">

@@ -2,7 +2,7 @@ import { fetchWithTimeout } from './http.js';
 import { logger } from '@lms/logger';
 import { internalHeaders } from '@lms/nestjs-common';
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { CourseSupportPromise, CourseVersionResourceManifest, CreatorContentDocument, CreatorContentSnapshot, CreatorLearningPathPurchaseCatalog, CreatorResourceManifest, CreatorSkillComposition } from '@lms/types';
+import type { CourseSupportPromise, CourseVersionResourceManifest, CreatorContentDocument, CreatorContentSnapshot, CreatorLearningPathPurchaseCatalog, CreatorPathQaContextDto, CreatorResourceManifest, CreatorSkillComposition } from '@lms/types';
 import { CreatorSkillCompositionSchema } from '@lms/types';
 
 const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
@@ -25,6 +25,8 @@ export interface CourseBasicInfo {
   servingStatus: 'AVAILABLE' | 'UNAVAILABLE';
   activeVersionId?: string | null;
   activeVersionNumber?: number | null;
+  qaEnabled?: boolean | null;
+  qaConfigurationRevision?: number;
 }
 
 export interface CourseLookupOptions {
@@ -303,6 +305,65 @@ function isCreatorPathPurchaseManifest(value: unknown, expectedPathId: string): 
     && (!item.available || (item.courseVersionId !== null && item.slug !== null && item.priceVnd !== null)));
 }
 
+type CreatorPathOwnerMetadata = { pathId: string; creatorId: string };
+
+function isCreatorPathOwnerMetadata(
+  value: unknown,
+  expected: CreatorPathOwnerMetadata,
+): value is CreatorPathOwnerMetadata {
+  return isRecord(value)
+    && Object.keys(value).every((key) => key === 'pathId' || key === 'creatorId')
+    && value.pathId === expected.pathId
+    && value.creatorId === expected.creatorId;
+}
+
+export async function getCreatorPathOwnerMetadata(
+  pathId: string,
+  creatorId: string,
+  actorRole: string,
+  options: CourseLookupOptions = {},
+): Promise<CreatorPathOwnerMetadata | null> {
+  try {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pathId)) return null;
+    if (!creatorId.trim() || creatorId.length > 255 || actorRole.trim().toUpperCase() !== 'CREATOR') {
+      throw new ServiceUnavailableException('Creator Path owner context is invalid');
+    }
+
+    const response = await fetchWithTimeout(
+      `${COURSE_SERVICE_URL}/internal/creator-learning-paths/${encodeURIComponent(pathId)}/owner-metadata`,
+      {
+        signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
+        headers: {
+          ...internalHeaders('learning-service'),
+          'x-actor-id': creatorId,
+          'x-actor-role': actorRole,
+        },
+      },
+    );
+    const envelope: unknown = await response.json();
+    if (response.status === 404) {
+      if (!isRecord(envelope) || envelope.success !== false || envelope.code !== 404 || envelope.data !== null) {
+        throw new ServiceUnavailableException('Creator Path owner metadata response is invalid');
+      }
+      return null;
+    }
+    if (!response.ok || response.status !== 200) throw new ServiceUnavailableException('Creator Path owner metadata unavailable');
+    if (!isRecord(envelope) || envelope.success !== true || envelope.code !== response.status
+      || !isCreatorPathOwnerMetadata(envelope.data, { pathId, creatorId })) {
+      throw new ServiceUnavailableException('Creator Path owner metadata response is invalid');
+    }
+    return envelope.data;
+  } catch (error) {
+    logger.warn({ event: 'learning.creator_path_owner_metadata.lookup_failed' }, 'Creator Path owner metadata lookup failed');
+    if (options.throwOnUnavailable) {
+      throw error instanceof ServiceUnavailableException
+        ? error
+        : new ServiceUnavailableException('Creator Path owner metadata unavailable; retry');
+    }
+    return null;
+  }
+}
+
 export async function getCreatorPathPurchaseManifest(
   pathId: string,
   options: CourseLookupOptions = {},
@@ -325,6 +386,61 @@ export async function getCreatorPathPurchaseManifest(
       throw err instanceof ServiceUnavailableException ? err : new ServiceUnavailableException('Creator Path unavailable; retry');
     }
     return null;
+  }
+}
+
+function isCreatorPathQaContext(
+  value: unknown,
+  expected: { pathId: string; pathRevision: number; courseId: string; courseVersionId: string },
+): value is CreatorPathQaContextDto {
+  return isRecord(value)
+    && value.pathId === expected.pathId
+    && value.pathRevision === expected.pathRevision
+    && value.courseId === expected.courseId
+    && value.courseVersionId === expected.courseVersionId
+    && Number.isSafeInteger(value.qaConfigurationRevision)
+    && Number(value.qaConfigurationRevision) >= 0
+    && typeof value.creatorId === 'string'
+    && value.creatorId.length > 0
+    && typeof value.membershipValid === 'boolean'
+    && (value.qaEnabled === null || typeof value.qaEnabled === 'boolean')
+    && typeof value.actorCanManage === 'boolean';
+}
+
+export async function getCreatorPathQaContext(
+  pathId: string,
+  pathRevision: number,
+  courseId: string,
+  courseVersionId: string,
+  actorId: string,
+  actorRole: string,
+): Promise<CreatorPathQaContextDto | null> {
+  try {
+    const query = new URLSearchParams({ courseId, courseVersionId, revision: String(pathRevision) });
+    const response = await fetchWithTimeout(
+      `${COURSE_SERVICE_URL}/internal/creator-learning-paths/${encodeURIComponent(pathId)}/qa-context?${query}`,
+      {
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: {
+          ...internalHeaders('learning-service'),
+          'x-actor-id': actorId,
+          'x-actor-role': actorRole,
+        },
+      },
+    );
+    if (response.status === 404) return null;
+    if (!response.ok) throw new ServiceUnavailableException('Creator Path Q&A context unavailable');
+    const json: unknown = await response.json();
+    if (!isRecord(json) || json.success !== true || json.code !== response.status
+      || !isCreatorPathQaContext(json.data, { pathId, pathRevision, courseId, courseVersionId })) {
+      throw new ServiceUnavailableException('Creator Path Q&A context is invalid');
+    }
+    return json.data;
+  } catch (error) {
+    logger.warn({ event: 'learning.creator_path_qa_context.lookup_failed' }, 'Creator Path Q&A context lookup failed');
+    throw error instanceof ServiceUnavailableException
+      ? error
+      : new ServiceUnavailableException('Creator Path Q&A context unavailable; retry');
   }
 }
 

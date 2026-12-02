@@ -35,13 +35,6 @@ export default async function InstructorsPage({
         eyebrow="Creator"
         title="Danh sách Creator"
         description="Khám phá hồ sơ và lĩnh vực chuyên môn của các Creator trên NexEdu."
-        actions={(
-          <div className="flex flex-wrap items-center gap-2">
-            <Button asChild variant="outline" className="rounded-xl font-semibold">
-              <Link href="/creator-content">Khóa học Creator</Link>
-            </Button>
-          </div>
-        )}
       />
 
       {/* Bộ lọc tìm kiếm và sắp xếp */}

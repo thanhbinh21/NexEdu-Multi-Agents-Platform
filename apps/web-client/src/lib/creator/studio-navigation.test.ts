@@ -28,9 +28,20 @@ describe('Creator Studio navigation', () => {
     expect(isCreatorStudioNavItemActive('/creator/studio/contents/abc', '/creator/studio/courses')).toBe(false);
   });
 
-  it('keeps retired Path and Skill history out of the active product navigation', () => {
+  it('marks Creator Path routes active and resolves normal breadcrumbs', () => {
+    expect(isCreatorStudioNavItemActive('/creator/studio/learning-paths/abc', '/creator/studio/learning-paths')).toBe(true);
     expect(isCreatorStudioNavItemActive('/creator/studio/learning-paths/abc', '/creator/studio/contents')).toBe(false);
-    expect(isCreatorStudioNavItemActive('/creator/studio/learning-paths/abc', '/creator/studio/courses')).toBe(false);
+    expect(resolveCreatorBreadcrumb('/creator/studio/learning-paths')).toEqual([
+      { label: 'Creator Studio', href: '/creator/studio' },
+      { label: 'Nội dung Creator', href: '/creator/studio/learning-paths' },
+      { label: 'Lộ trình Creator' },
+    ]);
+    const detailBreadcrumb = resolveCreatorBreadcrumb('/creator/studio/learning-paths/abc');
+    expect(detailBreadcrumb.map(({ label }) => label)).toEqual(['Creator Studio', 'Nội dung Creator', 'Chi tiết lộ trình']);
+    expect(JSON.stringify(detailBreadcrumb)).not.toContain('abc');
+  });
+
+  it('keeps retired Skill history out of active content navigation', () => {
     expect(isCreatorStudioNavItemActive('/creator/studio/skills/abc/detail', '/creator/studio/contents')).toBe(false);
     expect(resolveCreatorBreadcrumb('/creator/studio/skills/abc/detail').at(-1)?.label).toBe('Chi tiết kỹ năng lịch sử');
   });

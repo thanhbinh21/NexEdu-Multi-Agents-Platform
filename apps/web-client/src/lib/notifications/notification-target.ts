@@ -66,7 +66,7 @@ function isKnownRelativeRoute(value: string, role?: string): boolean {
 export function resolveNotificationTarget(notification: NotificationTargetInput, role?: string): string {
   const metadata = recordMetadata(notification.metadata);
 
-  if (notification.type === 'QA_QUESTION_CREATED') {
+  if (notification.type === 'QA_QUESTION_CREATED' || notification.type === 'QA_FOLLOW_UP_CREATED') {
     const normalizedRole = role?.toUpperCase();
     if (normalizedRole !== 'CREATOR') return fallbackRouteByRole(role);
 
@@ -76,6 +76,12 @@ export function resolveNotificationTarget(notification: NotificationTargetInput,
     const params = new URLSearchParams();
     if (courseId) params.set('courseId', courseId);
     if (questionId) params.set('questionId', questionId);
+    for (const key of ['courseVersionId', 'creatorPathId', 'lessonId']) {
+      const value = safeId(metadata?.[key]);
+      if (value) params.set(key, value);
+    }
+    const pathRevision = metadata?.creatorPathRevision;
+    if (typeof pathRevision === 'number' && Number.isSafeInteger(pathRevision) && pathRevision >= 0) params.set('creatorPathRevision', String(pathRevision));
     const query = params.toString();
     return `/creator/studio/qa${query ? `?${query}` : ''}`;
   }

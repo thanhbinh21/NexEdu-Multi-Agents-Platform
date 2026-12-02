@@ -26,6 +26,7 @@ import {
   CertificateIssuedSchema,
   QaQuestionCreatedSchema,
   QaAnswerCreatedSchema,
+  QaFollowUpCreatedSchema,
   type EnrollmentCreatedEvent,
   type KafkaEventEnvelope,
   type KafkaTopic,
@@ -50,6 +51,15 @@ function isRetryableEmailFailure(code: unknown): boolean {
 
 function formatVnd(amount: number): string {
   return new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
+}
+
+function creatorQaNotificationRoute(data: { question_id: string; course_id: string; course_version_id?: string; creator_path_id?: string; creator_path_revision?: number; lesson_id?: string }): string {
+  const query = new URLSearchParams({ courseId: data.course_id, questionId: data.question_id });
+  if (data.course_version_id) query.set('courseVersionId', data.course_version_id);
+  if (data.creator_path_id) query.set('creatorPathId', data.creator_path_id);
+  if (data.creator_path_revision !== undefined) query.set('creatorPathRevision', String(data.creator_path_revision));
+  if (data.lesson_id) query.set('lessonId', data.lesson_id);
+  return `/creator/studio/qa?${query}`;
 }
 
 export class NotificationReplayError extends Error {
@@ -665,7 +675,9 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
               courseId: event.data.course_id,
               courseVersionId: event.data.course_version_id ?? null,
               lessonId: event.data.lesson_id ?? null,
-              route: `/instructor/qa?courseId=${encodeURIComponent(event.data.course_id)}&questionId=${encodeURIComponent(event.data.question_id)}`,
+              creatorPathId: event.data.creator_path_id ?? null,
+              creatorPathRevision: event.data.creator_path_revision ?? null,
+              route: creatorQaNotificationRoute(event.data),
             },
             eventId: event.event_id,
             traceId: event.trace_id,
@@ -690,13 +702,15 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
             channel: 'IN_APP',
             status: 'SENT',
             title: 'Câu hỏi của bạn đã có trả lời',
-            body: 'Mở thread Q&A để xem câu trả lời mới từ giảng viên.',
+            body: 'Mở hội thoại để xem phản hồi chính thức từ Creator.',
             metadata: {
               answerId: event.data.answer_id,
               questionId: event.data.question_id,
               courseId: event.data.course_id,
               courseVersionId: event.data.course_version_id ?? null,
               lessonId: event.data.lesson_id ?? null,
+              creatorPathId: event.data.creator_path_id ?? null,
+              creatorPathRevision: event.data.creator_path_revision ?? null,
               route: `/qa/${encodeURIComponent(event.data.question_id)}`,
             },
             eventId: event.event_id,
@@ -707,6 +721,34 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
         }));
       },
       onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic: TOPICS.QA_ANSWER_CREATED }, 'Q&A answer notification consumer failed'),
+    });
+
+    routes.push({
+      topic: TOPICS.QA_FOLLOW_UP_CREATED,
+      consumerId: 'notification-service.events.v1',
+      schema: QaFollowUpCreatedSchema,
+      handler: async (event) => {
+        if (event.data.actor_user_id === event.data.recipient_user_id) return;
+        await withRetry(() => this.prisma.notification.upsert({
+          where: { eventId: event.event_id },
+          create: {
+            userId: event.data.recipient_user_id,
+            type: 'QA_FOLLOW_UP_CREATED', channel: 'IN_APP', status: 'SENT',
+            title: event.data.activity_type === 'REOPENED' ? 'Học viên đã mở lại câu hỏi' : 'Học viên có câu hỏi tiếp nối',
+            body: 'Mở hộp thư hỏi đáp để tiếp tục hỗ trợ học viên.',
+            metadata: {
+              questionId: event.data.question_id, answerId: event.data.answer_id ?? null,
+              courseId: event.data.course_id, courseVersionId: event.data.course_version_id ?? null,
+              lessonId: event.data.lesson_id ?? null, creatorPathId: event.data.creator_path_id ?? null,
+              creatorPathRevision: event.data.creator_path_revision ?? null,
+              route: creatorQaNotificationRoute(event.data),
+            },
+            eventId: event.event_id, traceId: event.trace_id, sentAt: new Date(),
+          },
+          update: {},
+        }));
+      },
+      onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic: TOPICS.QA_FOLLOW_UP_CREATED }, 'Q&A follow-up notification consumer failed'),
     });
 
     this.replayHandlers.clear();

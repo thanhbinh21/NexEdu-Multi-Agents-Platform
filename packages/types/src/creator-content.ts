@@ -195,6 +195,8 @@ export interface CreatorQaInboxQuestionDto {
   id: string;
   courseId: string;
   courseVersionId: string | null;
+  creatorPathId: string | null;
+  creatorPathRevision: number | null;
   lessonId: string | null;
   courseTitle: string | null;
   lessonTitle: string | null;
@@ -202,10 +204,19 @@ export interface CreatorQaInboxQuestionDto {
   content: string;
   userName?: string;
   createdAt: string;
+  state: QaBusinessState;
+  permissions: QaPermissions;
+  effectiveQaEnabled: boolean;
+  lockedAt: string | null;
+  isUnread: boolean;
+  answerCount: number;
+  lastActivityAt: string;
+  videoTimestampSeconds: number | null;
   isAnswered: boolean;
   answers: Array<{
     id: string;
     content: string;
+    isOfficialAnswer: boolean;
     isCreator?: boolean;
     isInstructor?: boolean;
     userRole: string;
@@ -214,9 +225,77 @@ export interface CreatorQaInboxQuestionDto {
   }>;
 }
 
+export type QaBusinessState = 'PENDING' | 'ANSWERED' | 'FOLLOW_UP' | 'RESOLVED' | 'CLOSED';
+
+export interface QaPermissions {
+  canView: boolean;
+  canAsk: boolean;
+  canReply: boolean;
+  canFollowUp: boolean;
+  canResolve: boolean;
+  canReopen: boolean;
+  canClose: boolean;
+  canModerate: boolean;
+  canCreateOfficialAnswer: boolean;
+  canManagePrivateNotes: boolean;
+  canCreateFaq: boolean;
+  canReadHistory: boolean;
+}
+
+export interface QaHistoryItemDto {
+  id: string;
+  eventType: string;
+  actorId: string;
+  actorName?: string | null;
+  fromState: QaBusinessState | null;
+  toState: QaBusinessState | null;
+  createdAt: string;
+}
+
+export interface QaQuestionDto extends CreatorQaInboxQuestionDto {
+  userId: string;
+  answersPagination: { page: number; limit: number; total: number; totalPages: number };
+}
+
+export interface QaQuestionListDto {
+  items: CreatorQaInboxQuestionDto[];
+  status: string;
+  effectiveQaEnabled: boolean | null;
+  permissions: QaPermissions;
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}
+
+export interface CreatorQaQuestionNoteDto {
+  questionId: string;
+  note: string | null;
+  updatedAt: string | null;
+}
+
+export interface CreatorQaReplyTemplateDto {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CreatorQaInboxDto {
   courses: Array<{ id: string; title: string }>;
-  counts: { all: number; unanswered: number };
+  counts: {
+    all: number;
+    unanswered: number;
+    answered: number;
+    resolved: number;
+    closed: number;
+    moderation: number;
+    unread: number;
+  };
+  statistics: {
+    total: number;
+    needsReply: number;
+    resolved: number;
+    averageResponseSeconds: number | null;
+  };
   questions: CreatorQaInboxQuestionDto[];
   pinnedQuestion: CreatorQaInboxQuestionDto | null;
   pagination: { page: number; limit: number; total: number; totalPages: number };

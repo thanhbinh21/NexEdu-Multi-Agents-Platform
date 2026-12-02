@@ -10,16 +10,20 @@ import {
 import type {
   CreatorLearningPathDocument,
   CreatorLearningPathOwnerDto,
+  CreatorLearningPathQaConfigurationDto,
+  CreatorLearningPathQaConfigurationInput,
   CreatorLearningPathPurchaseCatalog,
   CreatorLearningPathPublicDto,
   CreatorLearningPathPublicCardDto,
   CreatorLearningPathReferencesDto,
   CreatorLearningPathPublishInput,
+  CreatorPathQaContextDto,
   CreatorPathThumbnailImage,
   CreatorPathThumbnailInput,
 } from '@lms/types';
 import { parseCreatorContentDocument } from '@lms/types';
 import { readRuntimeSystemConfig } from '@lms/nestjs-common';
+import { logger } from '@lms/logger';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { fetchInternalUsersBatch, fetchPublicCreators, checkCreatorMutationEligibility, resolveCreatorAvatar } from '../../../infrastructure/clients/auth-client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
@@ -47,6 +51,14 @@ type ReviewInput = {
 };
 type PublishInput = CreatorLearningPathPublishInput;
 type ArchiveInput = { commandId: string; expectedRevision: number; reason: string };
+type CreatorPathQaContextInput = {
+  pathId: string;
+  revision: number;
+  courseId: string;
+  courseVersionId: string;
+  actorId: string;
+  actorRole: string;
+};
 type PathRecord = {
   id: string;
   slug: string;
@@ -59,6 +71,8 @@ type PathRecord = {
   publicFingerprint: string | null;
   publishedAt: Date | null;
   archivedAt: Date | null;
+  qaEnabled: boolean | null;
+  qaConfigurationRevision: number;
   moderationStatus?: string;
   moderationVersion?: number;
   moderationReason?: string | null;
@@ -102,6 +116,8 @@ function ownerView(path: PathRecord, thumbnailUrl: string | null = null): Creato
     id: path.id,
     slug: path.slug,
     creatorId: path.creatorId,
+    qaEnabled: path.qaEnabled ?? null,
+    qaConfigurationRevision: path.qaConfigurationRevision ?? 0,
     status: path.status as CreatorLearningPathOwnerDto['status'],
     moderationStatus: (path.moderationStatus ?? 'VISIBLE') as CreatorLearningPathOwnerDto['moderationStatus'],
     moderationVersion: path.moderationVersion ?? 0,
@@ -152,6 +168,10 @@ function assertCommand(commandId: string, expectedRevision: number): void {
 
 function commandWasReused(): never {
   throw new ConflictException('COMMAND_REUSED: Command ID has already been executed with different parameters');
+}
+
+function qaConfigurationState(value: boolean | null): string {
+  return value === null ? 'UNCONFIGURED' : value ? 'ENABLED' : 'DISABLED';
 }
 
 @Injectable()
@@ -220,7 +240,21 @@ export class CreatorLearningPathService {
       return typeof id === 'string' ? [id] : [];
     }))];
     if (ids.length === 0) return new Map();
-    const assets = await fetchInternalMediaReadiness(ids, traceId);
+    let assets: Map<string, InternalMediaReadiness>;
+    try {
+      assets = await fetchInternalMediaReadiness(ids, traceId);
+    } catch (error) {
+      if (!(error instanceof ServiceUnavailableException)) throw error;
+      logger.warn({
+        errorCode: 'CREATOR_PATH_OWNER_THUMBNAIL_READINESS_UNAVAILABLE',
+        traceId,
+        pathCount: paths.length,
+        mediaCount: ids.length,
+      }, 'Optional Creator Path thumbnails unavailable');
+      const unavailable = new Map<string, string | null>();
+      for (const path of paths) unavailable.set(path.id, null);
+      return unavailable;
+    }
     const result = new Map<string, string | null>();
     for (const path of paths) {
       const mediaId = (path.draftDocument as CreatorLearningPathDocument | null)?.thumbnailMediaId;
@@ -274,6 +308,154 @@ export class CreatorLearningPathService {
     const record = path as unknown as PathRecord;
     const thumbnails = await this.readOwnedThumbnails([record], actor.traceId);
     return ownerView(record, thumbnails.get(record.id) ?? null);
+  }
+
+  async updateQaConfiguration(
+    actor: Actor,
+    pathId: string,
+    input: CreatorLearningPathQaConfigurationInput,
+  ): Promise<CreatorLearningPathQaConfigurationDto> {
+    await this.assertEligible(actor);
+    assertCommand(input.commandId, input.expectedQaConfigurationRevision);
+    if (input.enabled !== null && typeof input.enabled !== 'boolean') {
+      throw new BadRequestException('Cài đặt hỏi đáp không hợp lệ.');
+    }
+    if (input.expectedQaConfigurationRevision >= 2_147_483_647) {
+      throw new ConflictException('QA_CONFIGURATION_REVISION_LIMIT: This path Q&A configuration can no longer be changed.');
+    }
+
+    const payload = { pathId, expectedQaConfigurationRevision: input.expectedQaConfigurationRevision, enabled: input.enabled };
+    const requestHash = hash(payload);
+    const receipt = await this.findReceipt(actor.id, input.commandId, 'SET_QA_CONFIGURATION', pathId, requestHash);
+    if (receipt) return receipt as unknown as CreatorLearningPathQaConfigurationDto;
+
+    const owned = await this.loadOwned(actor.id, pathId);
+    if (owned.qaConfigurationRevision !== input.expectedQaConfigurationRevision) {
+      throw new ConflictException(`QA_CONFIGURATION_CONFLICT: Current configuration revision is ${owned.qaConfigurationRevision}`);
+    }
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM creator_learning_paths WHERE id = ${pathId} FOR UPDATE`;
+        const raced = await tx.creatorLearningPathCommand.findUnique({
+          where: { actorId_commandId: { actorId: actor.id, commandId: input.commandId } },
+        });
+        if (raced) {
+          if (raced.operation !== 'SET_QA_CONFIGURATION' || raced.subjectId !== pathId || raced.requestHash !== requestHash) commandWasReused();
+          return raced.result as unknown as CreatorLearningPathQaConfigurationDto;
+        }
+
+        const current = await tx.creatorLearningPath.findFirst({ where: { id: pathId, creatorId: actor.id } });
+        if (!current || current.status === 'DELETED') throw new NotFoundException('Creator path not found');
+        if (current.qaConfigurationRevision !== input.expectedQaConfigurationRevision) {
+          throw new ConflictException(`QA_CONFIGURATION_CONFLICT: Current configuration revision is ${current.qaConfigurationRevision}`);
+        }
+        const updated = await tx.creatorLearningPath.update({
+          where: { id: pathId },
+          data: { qaEnabled: input.enabled, qaConfigurationRevision: { increment: 1 } },
+        });
+        const result: CreatorLearningPathQaConfigurationDto = {
+          pathId,
+          qaEnabled: updated.qaEnabled,
+          qaConfigurationRevision: updated.qaConfigurationRevision,
+        };
+        await tx.creatorLearningPathAudit.create({ data: {
+          pathId,
+          actorId: actor.id,
+          action: 'QA_CONFIGURATION_UPDATED',
+          fromState: qaConfigurationState(current.qaEnabled),
+          toState: qaConfigurationState(updated.qaEnabled),
+          revision: current.draftRevision,
+          traceId: actor.traceId,
+        } });
+        await tx.creatorLearningPathCommand.create({ data: {
+          actorId: actor.id,
+          commandId: input.commandId,
+          operation: 'SET_QA_CONFIGURATION',
+          subjectId: pathId,
+          pathId,
+          requestHash,
+          result: result as unknown as Prisma.InputJsonValue,
+          traceId: actor.traceId,
+        } });
+        return result;
+      });
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+        const replay = await this.findReceipt(actor.id, input.commandId, 'SET_QA_CONFIGURATION', pathId, requestHash);
+        if (replay) return replay as unknown as CreatorLearningPathQaConfigurationDto;
+      }
+      throw error;
+    }
+  }
+
+  async getQaContext(input: CreatorPathQaContextInput): Promise<CreatorPathQaContextDto> {
+    const path = await this.prisma.creatorLearningPath.findFirst({
+      where: { id: input.pathId, publishedAt: { not: null }, status: { not: 'DELETED' } },
+      select: { id: true, creatorId: true, qaEnabled: true, qaConfigurationRevision: true },
+    });
+    if (!path) throw new NotFoundException('Creator Path revision not found.');
+
+    const publication = await this.prisma.creatorLearningPathPublication.findUnique({
+      where: { pathId_revision: { pathId: path.id, revision: input.revision } },
+      select: { snapshot: true },
+    });
+    if (!publication) throw new NotFoundException('Creator Path revision not found.');
+
+    const invalidContext = (): CreatorPathQaContextDto => ({
+      pathId: path.id,
+      pathRevision: input.revision,
+      qaConfigurationRevision: path.qaConfigurationRevision,
+      creatorId: path.creatorId,
+      membershipValid: false,
+      courseId: input.courseId,
+      courseVersionId: input.courseVersionId,
+      qaEnabled: null,
+      actorCanManage: false,
+    });
+
+    let document: CreatorLearningPathDocument;
+    try {
+      document = parseCreatorLearningPathDocument(publication.snapshot);
+    } catch {
+      return invalidContext();
+    }
+    const hasContentMembership = document.stages.some((stage) => stage.entries.some((entry) =>
+      entry.kind === 'CONTENT' && entry.contentId === input.courseId));
+    if (!hasContentMembership) return invalidContext();
+
+    const [content, version] = await Promise.all([
+      this.prisma.course.findFirst({
+        where: { id: input.courseId, instructorId: path.creatorId, creatorResourceKind: 'CONTENT' },
+        select: { id: true },
+      }),
+      this.prisma.courseVersion.findFirst({
+        where: { id: input.courseVersionId, courseId: input.courseId, creatorResourceKind: 'CONTENT', publishedAt: { not: null } },
+        select: { id: true },
+      }),
+    ]);
+    if (!content || !version) return invalidContext();
+
+    let actorCanManage = false;
+    if (input.actorRole.trim().toUpperCase() === 'CREATOR' && input.actorId === path.creatorId) {
+      const decision = await checkCreatorMutationEligibility(input.actorId, input.actorRole);
+      if (!decision.allowed && decision.statusCode === 503) {
+        throw new ServiceUnavailableException('Creator Path authorization is temporarily unavailable.');
+      }
+      actorCanManage = decision.allowed;
+    }
+
+    return {
+      pathId: path.id,
+      pathRevision: input.revision,
+      qaConfigurationRevision: path.qaConfigurationRevision,
+      creatorId: path.creatorId,
+      membershipValid: true,
+      courseId: input.courseId,
+      courseVersionId: input.courseVersionId,
+      qaEnabled: path.qaEnabled,
+      actorCanManage,
+    };
   }
 
   async listReferences(actor: Actor): Promise<CreatorLearningPathReferencesDto> {
@@ -908,6 +1090,15 @@ export class CreatorLearningPathService {
         };
       }),
     };
+  }
+
+  async getOwnerPathMetadata(pathId: string, creatorId: string): Promise<{ pathId: string; creatorId: string }> {
+    const path = await this.prisma.creatorLearningPath.findFirst({
+      where: { id: pathId, creatorId, status: { not: 'DELETED' }, publishedAt: { not: null }, archivedAt: null },
+      select: { id: true, creatorId: true },
+    });
+    if (!path) throw new NotFoundException('Creator path not found');
+    return { pathId: path.id, creatorId: path.creatorId };
   }
 
   async getThumbnailUploadAuthorization(pathId: string, creatorId: string): Promise<{ id: string; creatorId: string }> {

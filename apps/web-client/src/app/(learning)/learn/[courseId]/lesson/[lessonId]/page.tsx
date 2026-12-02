@@ -73,7 +73,9 @@ export default function LessonPage() {
   const lessonId = params.lessonId as string;
   const origin = normalizeReturnIntent(searchParams.get('returnTo'));
   const requestedCreatorResourceKey = searchParams.get('creatorResourceKey');
-  const requestedCreatorVersionId = searchParams.get('creatorVersionId');
+  const requestedCreatorVersionId = searchParams.get('creatorVersionId') || searchParams.get('courseVersionId');
+  const initialQaTimestamp = Number(searchParams.get('t'));
+  const [qaSeekRequest, setQaSeekRequest] = useState<{ seconds: number; sequence: number }>();
   const isCreatorPathPreview = searchParams.get('creatorPathPreview') === '1';
   const creatorPathId = searchParams.get('creatorPathId') || undefined;
   const rawCreatorPathRevision = searchParams.get('creatorPathRevision');
@@ -121,8 +123,8 @@ export default function LessonPage() {
     const context = parseCreatorPathReturnContext(origin);
     const pathId = context?.pathId ?? creatorPathId;
     const pathRevision = context?.pathRevision ?? creatorPathRevision;
-    setCreatorPathContext(null);
-    if (!context && !pathId && !requestedCreatorVersionId) return;
+    const clearPathContext = scheduleTask(() => setCreatorPathContext(null));
+    if (!context && !pathId && !requestedCreatorVersionId) return clearPathContext;
 
     let active = true;
     void (async () => {
@@ -184,7 +186,7 @@ export default function LessonPage() {
     })().catch(() => {
       if (active) setCreatorPathContext(null);
     });
-    return () => { active = false; };
+    return () => { active = false; clearPathContext(); };
   }, [courseId, creatorPathId, creatorPathRevision, origin, requestedCreatorVersionId, userId]);
 
   const fetchData = useCallback(async () => {
@@ -545,7 +547,7 @@ export default function LessonPage() {
     && (creatorPathId || creatorPathReturnContext || creatorPathContext?.manifest),
   );
   const creatorContent = data.course.creatorContent?.format === 'SINGLE_VIDEO' ? data.course.creatorContent : null;
-  const hasDedicatedCreatorQa = creatorAllowsDedicatedQa(
+  const hasDedicatedCreatorQa = data.course.effectiveQaEnabled ?? creatorAllowsDedicatedQa(
     data.course.creatorContent,
     data.course.completionPolicy?.supportPromise,
   );
@@ -646,6 +648,7 @@ export default function LessonPage() {
             captionLanguage={learnerTranscript?.language}
             onComplete={handleComplete}
             onPositionChange={setCurrentTimeSec}
+            seekRequest={qaSeekRequest ?? (searchParams.has('t') && Number.isFinite(initialQaTimestamp) && initialQaTimestamp >= 0 ? { seconds: initialQaTimestamp, sequence: 0 } : undefined)}
           />
           </div>
         ) : isVideoLesson ? (
@@ -779,7 +782,11 @@ export default function LessonPage() {
 
         {data.enrolled ? (
           <div id={isCreatorPathReader ? 'creator-path-qa' : undefined} className={isCreatorPathReader ? 'scroll-mt-24' : undefined}>
-            <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} contentMode={isNewCreatorContent} />
+            <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} contentMode={isNewCreatorContent}
+              courseVersionId={courseVersionId} creatorPathId={learnerPathId} creatorPathRevision={learnerPathRevision}
+              currentTimeSec={currentTimeSec} isVideoLesson={lesson.contentType === 'VIDEO' || lesson.contentType === 'YOUTUBE'}
+              initialQuestionId={searchParams.get('questionId') || undefined}
+              onSeekVideo={(seconds) => setQaSeekRequest((current) => ({ seconds, sequence: (current?.sequence ?? 0) + 1 }))} />
           </div>
         ) : null}
 
