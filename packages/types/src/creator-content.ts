@@ -162,6 +162,8 @@ export interface CreatorContentLearningAnalyticsDto {
   from: string;
   to: string;
   days: 7 | 30 | 90;
+  timeZone: 'Asia/Bangkok';
+  dailySeries: Array<{ date: string; enrollments: number; contentStarts: number }>;
   contents: Array<{
     contentId: string;
     title: string;

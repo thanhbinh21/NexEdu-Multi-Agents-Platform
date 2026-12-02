@@ -83,7 +83,6 @@ export default function CreatorContentsPage() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<ContentStatusFilter>('ALL');
   const [type, setType] = useState<ContentTypeFilter>('ALL');
-  const [pathId, setPathId] = useState('ALL');
   const [sort, setSort] = useState<ContentSort>('updated-desc');
   const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
@@ -118,14 +117,9 @@ export default function CreatorContentsPage() {
       setCreatorPaths(nextPaths);
       setPathsLoaded(true);
       setPathError('');
-      setPathId((current) => current === 'ALL' || current === 'UNASSIGNED' || nextPaths.some((path) => path.id === current)
-        ? current
-        : 'ALL');
     } else {
       setPathsLoaded(false);
-      setPathId('ALL');
-      setPage(1);
-      setPathError('Chưa tải được thông tin lộ trình. Bạn vẫn có thể quản lý nội dung; hãy thử làm mới để lọc theo lộ trình.');
+      setPathError('Chưa tải được thông tin lộ trình. Bạn vẫn có thể quản lý nội dung; hãy thử làm mới để xem lộ trình liên quan.');
     }
 
     setLoading(false);
@@ -140,15 +134,10 @@ export default function CreatorContentsPage() {
     () => pathsLoaded ? buildContentPathMap(creatorPaths) : new Map<string, ContentPathRef[]>(),
     [creatorPaths, pathsLoaded],
   );
-  const relatedPaths = useMemo(() => {
-    const byId = new Map<string, ContentPathRef>();
-    pathMap.forEach((paths) => paths.forEach((path) => byId.set(path.id, path)));
-    return Array.from(byId.values()).sort((a, b) => a.title.localeCompare(b.title, 'vi'));
-  }, [pathMap]);
   const summary = useMemo(() => summarizeCreatorContents(contents), [contents]);
   const filteredContents = useMemo(
-    () => filterAndSortCreatorContents(contents, { query: search, status, type, pathId, sort }, pathMap),
-    [contents, pathMap, pathId, search, sort, status, type],
+    () => filterAndSortCreatorContents(contents, { query: search, status, type, pathId: 'ALL', sort }, pathMap),
+    [contents, pathMap, search, sort, status, type],
   );
   const pageCount = Math.ceil(filteredContents.length / pageSize);
   const currentPage = Math.min(page, Math.max(1, pageCount));
@@ -186,7 +175,6 @@ export default function CreatorContentsPage() {
     setSearch('');
     setStatus('ALL');
     setType('ALL');
-    setPathId('ALL');
     setSort('updated-desc');
     setPage(1);
   };
@@ -251,7 +239,7 @@ export default function CreatorContentsPage() {
           )}
 
           {hasLoaded && contents.length > 0 && (
-            <div className="grid min-w-0 grid-cols-1 gap-3 rounded-2xl border border-white/70 bg-white/55 p-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.7fr)_minmax(9rem,1fr)_minmax(9rem,1fr)_minmax(12rem,1.2fr)_minmax(10rem,1fr)]">
+            <div className="grid min-w-0 grid-cols-1 gap-3 rounded-2xl border border-white/70 bg-white/55 p-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.7fr)_minmax(9rem,1fr)_minmax(9rem,1fr)_minmax(12rem,1.2fr)]">
               <div className="relative min-w-0">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
                 <Input type="search" aria-label="Tìm nội dung" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} maxLength={120} placeholder="Tìm theo tên hoặc mô tả" className="pl-9" />
@@ -268,11 +256,6 @@ export default function CreatorContentsPage() {
                 { value: 'ARTICLE', label: 'Bài đọc' },
                 { value: 'PDF', label: 'PDF' },
                 { value: 'UNKNOWN', label: 'Chưa phân loại' },
-              ]} />
-              <Select aria-label="Lọc lộ trình" value={pathId} disabled={!pathsLoaded} onChange={(event) => { setPathId(event.target.value); setPage(1); }} options={[
-                { value: 'ALL', label: pathsLoaded ? 'Mọi lộ trình' : 'Lộ trình chưa tải' },
-                { value: 'UNASSIGNED', label: 'Chưa gán lộ trình' },
-                ...relatedPaths.map((path) => ({ value: path.id, label: path.title })),
               ]} />
               <Select aria-label="Sắp xếp nội dung" value={sort} onChange={(event) => { setSort(event.target.value as ContentSort); setPage(1); }} options={[
                 { value: 'updated-desc', label: 'Cập nhật mới nhất' },
