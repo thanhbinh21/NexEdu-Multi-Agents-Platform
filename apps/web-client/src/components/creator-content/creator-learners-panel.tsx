@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, BookOpen, Check, ChevronRight, Loader2, Search } from 'lucide-react';
+import { Activity, Bell, BookOpen, CalendarDays, Check, ChevronRight, CircleCheck, Hourglass, Loader2, Play, Search, Users } from 'lucide-react';
 import type {
   CreatorLearnerDetailDto,
   CreatorLearnerListDto,
@@ -25,10 +25,20 @@ import { Pagination } from '@/components/ui/pagination';
 import { SoftSelect } from '@/components/ui/soft-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
+import { UserAvatar } from '@/components/ui/user-avatar';
+import { cn } from '@/lib/utils';
 import { scheduleTask } from '@/lib/schedule-task';
 import { useAppSelector } from '@/lib/redux/hooks';
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 6;
+
+export type CreatorLearnersOverview = {
+  days: 7 | 30 | 90;
+  startedLearners: number | null;
+  completedLearners: number | null;
+  loading: boolean;
+  error: boolean;
+};
 
 type PathOption = { id: string; title: string; revision: number };
 type ReminderNotice = { learnerName: string; contentTitle: string; outcome: CreatorLearningReminderOutcome };
@@ -43,11 +53,26 @@ type ReminderDraft = {
   locked: boolean;
 };
 
-const statusMeta: Record<CreatorLearnerStatus, { label: string; className: string }> = {
-  IN_PROGRESS: { label: 'Đang học', className: 'bg-sky-500/10 text-sky-800' },
-  STALLED: { label: 'Ít hoạt động', className: 'bg-amber-500/10 text-amber-800' },
-  COMPLETED: { label: 'Hoàn thành', className: 'bg-emerald-500/10 text-emerald-800' },
+const statusMeta: Record<CreatorLearnerStatus, { label: string; className: string; icon: typeof Play }> = {
+  IN_PROGRESS: { label: 'Đang học', className: 'bg-sky-500/10 text-sky-800', icon: Play },
+  STALLED: { label: 'Ít hoạt động', className: 'bg-amber-500/10 text-amber-800', icon: Hourglass },
+  COMPLETED: { label: 'Hoàn thành', className: 'bg-emerald-500/10 text-emerald-800', icon: CircleCheck },
 };
+
+function LearnerMetricCard({ label, value, hint, icon, tone }: { label: string; value: string; hint: string; icon: React.ReactNode; tone: string }) {
+  return (
+    <Card className="glass-panel rounded-2xl border-white/70 shadow-glass">
+      <CardContent className="flex items-center gap-3 p-3.5">
+        <span className={cn('flex size-10 shrink-0 items-center justify-center rounded-xl', tone)} aria-hidden="true">{icon}</span>
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold text-muted-foreground">{label}</p>
+          <p className="mt-0.5 break-words text-xl font-extrabold tracking-tight text-foreground tabular-nums">{value}</p>
+          <p className="mt-0.5 text-[10px] font-medium text-muted-foreground">{hint}</p>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
 
 function formatDate(value: string | null) {
   if (!value) return 'Chưa ghi nhận';
@@ -82,7 +107,8 @@ function ProgressValue({ value }: { value: number | null }) {
 
 function StatusBadge({ status }: { status: CreatorLearnerStatus }) {
   const meta = statusMeta[status];
-  return <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${meta.className}`}>{meta.label}</span>;
+  const Icon = meta.icon;
+  return <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold ${meta.className}`}><Icon className="size-3" aria-hidden="true" />{meta.label}</span>;
 }
 
 function listErrorMessage(code: number) {
@@ -123,7 +149,7 @@ function pathStatusLabel(status: CreatorLearnerPathContentDto['status']) {
   return 'Chưa bắt đầu';
 }
 
-export function CreatorLearnersPanel() {
+export function CreatorLearnersPanel({ overview }: { overview?: CreatorLearnersOverview }) {
   const accountId = useAppSelector((state) => state.auth.user?.id ?? '');
   const [paths, setPaths] = useState<PathOption[]>([]);
   const [pathsLoading, setPathsLoading] = useState(true);
@@ -370,15 +396,34 @@ export function CreatorLearnersPanel() {
   };
 
   const visibleData = loadedScope === scope ? pageData : null;
+  const learnerSummary = visibleData?.summary;
+  const analyticsValue = (value: number | null | undefined) => overview?.loading
+    ? '…'
+    : overview?.error || value == null
+      ? '—'
+      : value.toLocaleString('vi-VN');
+  const completionValue = learnerSummary?.averageCompletionPercent == null
+    ? '—'
+    : `${learnerSummary.averageCompletionPercent.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`;
   return (
     <>
+      <section aria-label="Tổng quan hoạt động học viên" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <LearnerMetricCard label="Lượt bắt đầu" value={analyticsValue(overview?.startedLearners)} hint={`Trong ${overview?.days ?? 30} ngày`} icon={<Play className="size-5" />} tone="bg-sky-100/80 text-sky-700" />
+        <LearnerMetricCard label="Lượt hoàn thành" value={analyticsValue(overview?.completedLearners)} hint={`Trong ${overview?.days ?? 30} ngày`} icon={<Check className="size-5" />} tone="bg-emerald-100/80 text-emerald-700" />
+        <LearnerMetricCard label="Học viên đang học" value={loading ? '…' : learnerSummary ? learnerSummary.inProgressLearners.toLocaleString('vi-VN') : '—'} hint="Theo bộ lọc hiện tại" icon={<Users className="size-5" />} tone="bg-violet-100/80 text-violet-700" />
+        <LearnerMetricCard label="Tỷ lệ hoàn thành TB" value={loading ? '…' : completionValue} hint="Theo bộ lọc hiện tại" icon={<Activity className="size-5" />} tone="bg-primary/10 text-primary" />
+      </section>
+
       <Card className="glass-panel rounded-2xl border-white/70">
-        <CardHeader className="space-y-4">
-          <div>
-            <CardTitle className="text-lg">Học viên của bạn</CardTitle>
-            <CardDescription>Tiến độ chỉ hiển thị trong lộ trình Creator đã xuất bản và các phiên bản Content được ghim cho học viên.</CardDescription>
+        <CardHeader className="gap-4 space-y-0 border-b border-white/60 p-4 md:p-5">
+          <div className="flex items-start gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary" aria-hidden="true"><Users className="size-5" /></span>
+            <div>
+              <CardTitle className="text-base font-bold">Học viên của bạn</CardTitle>
+              <CardDescription className="mt-1 text-xs">Tiến độ chi tiết theo lộ trình Creator đã xuất bản và các phiên bản Content được ghim cho học viên.</CardDescription>
+            </div>
           </div>
-          <div className="grid gap-3 md:grid-cols-[minmax(12rem,1.2fr)_minmax(12rem,1fr)_minmax(10rem,0.8fr)]">
+          <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,0.9fr)]">
             <div className="relative">
               <label className="sr-only" htmlFor="creator-learner-search">Tìm học viên</label>
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -394,7 +439,7 @@ export function CreatorLearnersPanel() {
             </div>
           </div>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-4 p-4 md:p-5">
           {reminderNotice ? (
             <p role="status" className={`rounded-xl p-3 text-sm ${reminderNotice.outcome === 'SENT' ? 'bg-emerald-50 text-emerald-800' : 'bg-muted/60 text-foreground'}`}>
               <span className="font-semibold">{reminderNotice.learnerName} · {reminderNotice.contentTitle}:</span> {reminderOutcomeMessage(reminderNotice.outcome)}
@@ -413,7 +458,7 @@ export function CreatorLearnersPanel() {
           {!pathsError && paths.length > 0 && !loading && !loadError && visibleData && visibleData.learners.length > 0 ? (
             <>
               <div className="overflow-x-auto rounded-xl border border-border/70 bg-white/70">
-                <Table className="min-w-[760px]">
+                <Table className="min-w-[760px] [&_th]:px-3 [&_td]:px-3 [&_td]:py-2.5 [&_td]:text-xs">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Học viên</TableHead>
@@ -421,20 +466,25 @@ export function CreatorLearnersPanel() {
                       <TableHead>Hoàn thành TB</TableHead>
                       <TableHead className="text-right">Phiên bản hoàn tất</TableHead>
                       <TableHead>Hoạt động gần nhất</TableHead>
-                      <TableHead><span className="sr-only">Chi tiết</span></TableHead>
+                      <TableHead className="text-right">Thao tác</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {visibleData.learners.map((learner) => (
                       <TableRow key={learner.learnerId}>
                         <TableCell className="min-w-44">
-                          <div className="font-semibold">{learner.displayName}</div>
-                          <div className="mt-0.5 text-xs text-muted-foreground">{learner.enrolledPathCount} phiên bản lộ trình đang hoặc đã học</div>
+                          <div className="flex items-center gap-2.5">
+                            <UserAvatar src={learner.avatarUrl} alt={`Ảnh đại diện ${learner.displayName}`} size="sm" />
+                            <div className="min-w-0">
+                              <div className="font-semibold">{learner.displayName}</div>
+                              <div className="mt-0.5 text-[10px] text-muted-foreground">{learner.enrolledPathCount} phiên bản lộ trình đang hoặc đã học</div>
+                            </div>
+                          </div>
                         </TableCell>
                         <TableCell><StatusBadge status={learner.status} /></TableCell>
                         <TableCell><ProgressValue value={learner.averagePathCompletionPercent} /></TableCell>
                         <TableCell className="text-right tabular-nums">{learner.completedPathCount.toLocaleString('vi-VN')}</TableCell>
-                        <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{formatDate(learner.lastActivityAt)}</TableCell>
+                        <TableCell className="whitespace-nowrap text-muted-foreground"><span className="inline-flex items-center gap-1.5"><CalendarDays className="size-3.5" aria-hidden="true" />{formatDate(learner.lastActivityAt)}</span></TableCell>
                         <TableCell className="text-right">
                           <Button type="button" size="sm" variant="outline" onClick={() => openDetail(learner)} aria-label={`Xem tiến độ của ${learner.displayName}`}>
                             Chi tiết <ChevronRight className="ml-1 size-4" aria-hidden="true" />
@@ -449,7 +499,7 @@ export function CreatorLearnersPanel() {
                 <p className="text-xs text-muted-foreground">
                   {visibleData.pagination.total === 0 ? 'Không có học viên' : `Hiển thị ${(visibleData.pagination.page - 1) * visibleData.pagination.limit + 1}–${Math.min(visibleData.pagination.page * visibleData.pagination.limit, visibleData.pagination.total)} trong ${visibleData.pagination.total} học viên`}
                 </p>
-                <Pagination page={visibleData.pagination.page} totalPages={Math.max(1, visibleData.pagination.totalPages)} onPageChange={setPage} />
+                <Pagination className="pt-0" page={visibleData.pagination.page} totalPages={Math.max(1, visibleData.pagination.totalPages)} onPageChange={setPage} />
               </div>
             </>
           ) : null}

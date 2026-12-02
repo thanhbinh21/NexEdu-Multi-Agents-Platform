@@ -40,28 +40,118 @@ function makePrisma(earnings: unknown[], orders: unknown[]) {
 }
 
 describe('Creator sales order page', () => {
-  it('derives the Creator filter from identity and returns only safe sale fields', async () => {
+  it('summarizes every owner-filtered match while returning only the requested page', async () => {
     const prisma = { order: {
-      count: vi.fn().mockResolvedValue(21),
+      groupBy: vi.fn().mockResolvedValue([
+        { status: 'COMPLETED', _count: { _all: 3 }, _sum: { amount: decimal(240_000) } },
+        { status: 'PENDING', _count: { _all: 2 }, _sum: { amount: decimal(90_000) } },
+      ]),
       findMany: vi.fn().mockResolvedValue([{ id: 'order-1', productType: 'COURSE', productTitle: 'HTTP', courseTitle: 'Old title', amount: decimal(100_000), currency: 'VND', status: 'COMPLETED', createdAt: new Date('2026-11-01'), paidAt: new Date('2026-11-01'), userId: 'private-buyer', paymentCode: 'private-code' }]),
     } };
     const res = response('creator-1');
-    await new EarningsController(prisma as any).getCreatorOrders({ headers: {}, query: { page: '2', limit: '20', status: 'COMPLETED', q: 'HTTP' } } as any, res as any);
-    expect(prisma.order.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ instructorId: 'creator-1', status: 'COMPLETED' }), skip: 20, take: 20 }));
+    await new EarningsController(prisma as any).getCreatorOrders({ headers: {}, query: { page: '2', limit: '20', q: ' HTTP ', productType: 'COURSE' } } as any, res as any);
+    const expectedWhere = {
+      instructorId: 'creator-1',
+      productType: 'COURSE',
+      OR: [{ productTitle: { contains: 'HTTP', mode: 'insensitive' } }, { courseTitle: { contains: 'HTTP', mode: 'insensitive' } }],
+    };
+    expect(prisma.order.groupBy).toHaveBeenCalledWith({ by: ['status'], where: expectedWhere, _count: { _all: true }, _sum: { amount: true } });
+    expect(prisma.order.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expectedWhere, skip: 20, take: 20 }));
     const data = res.json.mock.calls[0][0].data;
-    expect(data).toMatchObject({ total: 21, page: 2, limit: 20, hasMore: false, items: [{ productTitle: 'HTTP', amount: 100_000 }] });
+    expect(data).toMatchObject({
+      total: 5,
+      page: 2,
+      limit: 20,
+      hasMore: false,
+      summary: { totalOrders: 5, completedOrders: 3, pendingOrders: 2, completedAmount: 240_000 },
+      items: [{ productTitle: 'HTTP', amount: 100_000 }],
+    });
     expect(data.items[0]).not.toHaveProperty('userId');
     expect(data.items[0]).not.toHaveProperty('paymentCode');
   });
 
+  it('applies the selected status to the same owner, product and text aggregate filter', async () => {
+    const groupBy = vi.fn().mockResolvedValue([
+      { status: 'COMPLETED', _count: { _all: 1 }, _sum: { amount: decimal(75_000) } },
+    ]);
+    const findMany = vi.fn().mockResolvedValue([]);
+    const prisma = { order: { groupBy, findMany } };
+    const res = response('creator-2');
+
+    await new EarningsController(prisma as any).getCreatorOrders({
+      headers: {},
+      query: { status: 'COMPLETED', productType: 'CREATOR_PATH', q: 'Node' },
+    } as any, res as any);
+
+    const expectedWhere = {
+      instructorId: 'creator-2',
+      status: 'COMPLETED',
+      productType: 'CREATOR_PATH',
+      OR: [{ productTitle: { contains: 'Node', mode: 'insensitive' } }, { courseTitle: { contains: 'Node', mode: 'insensitive' } }],
+    };
+    expect(groupBy).toHaveBeenCalledWith({ by: ['status'], where: expectedWhere, _count: { _all: true }, _sum: { amount: true } });
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expectedWhere }));
+    expect(res.json.mock.calls[0][0].data.summary).toEqual({
+      totalOrders: 1,
+      completedOrders: 1,
+      pendingOrders: 0,
+      completedAmount: 75_000,
+    });
+  });
+
+  it('applies the selected day cutoff to both the aggregate and paged orders', async () => {
+    const now = new Date('2026-12-02T12:00:00.000Z');
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    try {
+      const groupBy = vi.fn().mockResolvedValue([]);
+      const findMany = vi.fn().mockResolvedValue([]);
+      const res = response('creator-3');
+
+      await new EarningsController({ order: { groupBy, findMany } } as any).getCreatorOrders({
+        headers: {},
+        query: { days: '30' },
+      } as any, res as any);
+
+      const expectedWhere = {
+        instructorId: 'creator-3',
+        createdAt: { gte: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) },
+      };
+      expect(groupBy).toHaveBeenCalledWith({ by: ['status'], where: expectedWhere, _count: { _all: true }, _sum: { amount: true } });
+      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expectedWhere }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns zero summary values when no filtered orders match', async () => {
+    const groupBy = vi.fn().mockResolvedValue([]);
+    const findMany = vi.fn().mockResolvedValue([]);
+    const res = response();
+
+    await new EarningsController({ order: { groupBy, findMany } } as any).getCreatorOrders({
+      headers: {},
+      query: { productType: 'COURSE', q: 'No matches' },
+    } as any, res as any);
+
+    expect(res.json.mock.calls[0][0].data).toMatchObject({
+      total: 0,
+      items: [],
+      summary: { totalOrders: 0, completedOrders: 0, pendingOrders: 0, completedAmount: 0 },
+    });
+    expect(groupBy).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects a client-supplied Creator identity or invalid page before querying sales', async () => {
-    const prisma = { order: { findMany: vi.fn(), count: vi.fn() } };
-    for (const query of [{ instructorId: 'another-creator' }, { page: '-1' }]) {
+    const prisma = { order: { findMany: vi.fn(), groupBy: vi.fn() } };
+    for (const query of [{ instructorId: 'another-creator' }, { page: '-1' }, { days: '14' }, { days: '0' }]) {
       const res = response();
       await new EarningsController(prisma as any).getCreatorOrders({ headers: {}, query } as any, res as any);
       expect(res.status).toHaveBeenCalledWith(400);
     }
     expect(prisma.order.findMany).not.toHaveBeenCalled();
+    expect(prisma.order.groupBy).not.toHaveBeenCalled();
   });
 });
 

@@ -39,6 +39,7 @@ import { getPaymentCreatorPathOrderTitle, getPaymentEntitlementEvidence, type Pa
 import { ActiveAccountGuard } from '../../common/auth/active-account.guard.js';
 import type { Prisma } from '../../generated/prisma/index.js';
 import { canTransitionQaState, getQaPermissions, stateAfterOfficialAnswerChange, stateAfterPublicAnswer } from './qa-lifecycle.js';
+import { getCreatorContentDailySeries } from './creator-content-analytics-series.js';
 
 type RestoreEnrollmentRequest = {
   userId: string;
@@ -1942,12 +1943,16 @@ export class LearningController {
       if (!eligibility.allowed) {
         return res.status(eligibility.statusCode).json({ success: false, code: eligibility.statusCode, message: eligibility.message, data: null, trace_id: traceId });
       }
-      const catalog = await getCreatorContentCatalog(userId, traceId, true);
+      const [catalog, contentCatalog] = await Promise.all([
+        getCreatorContentCatalog(userId, traceId, true),
+        getCreatorContentCatalog(userId, traceId),
+      ]);
       const contentIds = catalog.map((content) => content.id);
+      const dailyContentIds = contentCatalog.map((content) => content.id);
       const now = new Date();
       const from = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-      const [events, questions] = contentIds.length === 0 ? [[], []] : await Promise.all([
-        this.prisma.learningJourneyEvent.findMany({
+      const [events, questions, dailyAnalytics] = await Promise.all([
+        contentIds.length === 0 ? Promise.resolve([]) : this.prisma.learningJourneyEvent.findMany({
           where: {
             entityType: 'CREATOR_CONTENT', entityId: { in: contentIds },
             eventType: { in: ['CREATOR_CONTENT_STARTED', 'CREATOR_CONTENT_COMPLETED'] },
@@ -1955,7 +1960,7 @@ export class LearningController {
           },
           select: { userId: true, eventType: true, entityId: true, metadata: true },
         }),
-        this.prisma.question.findMany({
+        contentIds.length === 0 ? Promise.resolve([]) : this.prisma.question.findMany({
           where: {
             courseId: { in: contentIds }, courseVersionId: { not: null }, visibility: 'COURSE',
             isHidden: false, deletedAt: null, createdAt: { gte: from, lte: now },
@@ -1967,6 +1972,7 @@ export class LearningController {
             answers: { where: { isInstructor: true, isHidden: false, deletedAt: null }, orderBy: { createdAt: 'asc' }, take: 1, select: { id: true } },
           },
         }),
+        getCreatorContentDailySeries(this.prisma, dailyContentIds, days, now),
       ]);
       const questionIds = questions.map((question) => question.id);
       const notes = questionIds.length === 0 ? [] : await this.prisma.creatorQuestionNote.findMany({
@@ -2044,6 +2050,8 @@ export class LearningController {
       });
       const data = {
         from: from.toISOString(), to: now.toISOString(), days,
+        timeZone: dailyAnalytics.timeZone,
+        dailySeries: dailyAnalytics.dailySeries,
         contents,
         topics: [...topicCounts.entries()].map(([topic, counts]) => ({ topic, ...counts }))
           .sort((left, right) => right.questionCount - left.questionCount).slice(0, 10),

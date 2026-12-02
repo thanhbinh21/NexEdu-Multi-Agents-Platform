@@ -4,12 +4,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   ArrowDownToLine,
+  BarChart3,
   Bell,
   CheckCircle2,
+  ChevronRight,
   Clock,
+  Coins,
   CreditCard,
   Loader2,
   RefreshCw,
+  ShoppingCart,
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
@@ -19,7 +23,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
-import { MetricCard } from '@/components/ui/metric-card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import {
@@ -62,6 +65,28 @@ function validateBankProfile(params: { bankAccount: string; bankName: string; ac
     return 'Tên chủ tài khoản phải có ít nhất 2 ký tự.';
   }
   return '';
+}
+
+function PanelHeader({
+  icon: Icon,
+  title,
+  description,
+}: {
+  icon: typeof Wallet;
+  title: string;
+  description: string;
+}) {
+  return (
+    <CardHeader className="flex-row items-start gap-3 space-y-0 px-4 pb-0 pt-4">
+      <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/80 bg-primary/10 text-primary">
+        <Icon aria-hidden="true" className="size-4" />
+      </span>
+      <div className="min-w-0 space-y-0.5">
+        <h2 className="text-sm font-bold leading-5 text-foreground">{title}</h2>
+        <CardDescription className="text-xs leading-5 text-muted-foreground">{description}</CardDescription>
+      </div>
+    </CardHeader>
+  );
 }
 
 export default function InstructorChannelSettingsPage() {
@@ -234,17 +259,18 @@ export default function InstructorChannelSettingsPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="mx-auto w-full max-w-[1480px] space-y-4">
       <PageHeader
+        className="space-y-2 py-1 md:py-2"
         eyebrow="Doanh thu & thanh toán"
         title="Kênh thanh toán"
-        description="Theo dõi thu nhập từ đơn hàng, quản lý tài khoản nhận tiền và gửi yêu cầu rút số dư khả dụng."
+        description={<span className="text-xs md:text-sm">Theo dõi số dư, tài khoản nhận tiền và lịch sử thanh toán của bạn.</span>}
         variant="workspace"
         actions={
           <Button
             type="button"
             variant="outline"
-            className="rounded-xl font-semibold bg-white/70 shadow-xs"
+            className="h-9 rounded-xl bg-white/70 px-3 text-sm font-semibold shadow-xs"
             onClick={() => void loadData()}
             disabled={loading}
           >
@@ -254,142 +280,169 @@ export default function InstructorChannelSettingsPage() {
         }
       />
 
-      <div className="space-y-6">
+      <div className="space-y-4">
         {statusMessage && <StatusMessage type={statusMessage.type} message={statusMessage.message} />}
         {loadError && <StatusMessage type="error" message={loadError} />}
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <MetricCard
-            label="Số dư khả dụng"
-            value={loading ? '...' : (summary ? formatVND(summary.availableBalance) : '—')}
-            hint={payoutCapability?.enabled === true
-              ? 'Tính năng rút tiền đang hoạt động; yêu cầu còn phụ thuộc số dư, hồ sơ và xử lý của quản trị viên.'
-              : payoutCapability === null
-                ? 'Chưa xác minh được khả năng rút tiền.'
-                : 'Tính năng rút tiền hiện chưa khả dụng.'}
-            icon={<Wallet className="size-5" />}
-            tone="success"
-          />
-          <MetricCard
-            label="Đang giữ"
-            value={loading ? '...' : (summary ? formatVND(summary.heldBalance) : '—')}
-            hint="Doanh thu mới sẽ khả dụng sau 7 ngày"
-            icon={<CreditCard className="size-5" />}
-            tone="warning"
-          />
-          <MetricCard
-            label="Đang rút"
-            value={loading ? '...' : (summary ? formatVND(summary.allocatedBalance) : '—')}
-            hint="Đã giữ cho yêu cầu đang xử lý"
-            icon={<ArrowDownToLine className="size-5" />}
-            tone="primary"
-          />
-          <MetricCard
-            label="Đã rút"
-            value={loading ? '...' : (summary ? formatVND(summary.withdrawnBalance) : '—')}
-            hint="Yêu cầu đã chi trả"
-            icon={<ArrowDownToLine className="size-5" />}
-            tone="default"
-          />
-          <MetricCard
-            label="Tổng thu nhập"
-            value={loading ? '...' : (summary ? formatVND(summary.totalEarned) : '—')}
-            hint="Doanh thu thuần sau phí"
-            icon={<ShieldCheck className="size-5" />}
-            tone="primary"
-          />
-          <MetricCard
-            label="Đơn hàng"
-            value={loading ? '...' : (summary ? summary.totalOrders.toLocaleString('vi-VN') : '—')}
-            hint="Đơn có earning chưa được đánh dấu hoàn tiền"
-            icon={<CreditCard className="size-5" />}
-            tone="default"
-          />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {[
+            {
+              label: 'Số dư khả dụng',
+              value: loading ? '...' : (summary ? formatVND(summary.availableBalance) : '—'),
+              hint: payoutCapability?.enabled === true
+                ? 'Có thể gửi yêu cầu khi hồ sơ và số dư đáp ứng điều kiện.'
+                : payoutCapability === null
+                  ? 'Chưa xác minh được khả năng rút tiền.'
+                  : 'Tính năng rút tiền hiện chưa khả dụng.',
+              icon: Wallet,
+              iconClass: 'bg-emerald-100/80 text-emerald-700',
+            },
+            {
+              label: 'Đang giữ',
+              value: loading ? '...' : (summary ? formatVND(summary.heldBalance) : '—'),
+              hint: 'Doanh thu mới sẽ khả dụng sau 7 ngày.',
+              icon: Clock,
+              iconClass: 'bg-amber-100/80 text-amber-700',
+            },
+            {
+              label: 'Đang rút',
+              value: loading ? '...' : (summary ? formatVND(summary.allocatedBalance) : '—'),
+              hint: 'Đã giữ cho yêu cầu đang xử lý.',
+              icon: ArrowDownToLine,
+              iconClass: 'bg-violet-100/80 text-violet-700',
+            },
+            {
+              label: 'Đã rút',
+              value: loading ? '...' : (summary ? formatVND(summary.withdrawnBalance) : '—'),
+              hint: 'Tổng số tiền đã được chi trả.',
+              icon: CheckCircle2,
+              iconClass: 'bg-sky-100/80 text-sky-700',
+            },
+            {
+              label: 'Tổng thu nhập',
+              value: loading ? '...' : (summary ? formatVND(summary.totalEarned) : '—'),
+              hint: 'Doanh thu thuần sau phí nền tảng.',
+              icon: BarChart3,
+              iconClass: 'bg-blue-100/80 text-blue-700',
+            },
+            {
+              label: 'Đơn hàng',
+              value: loading ? '...' : (summary ? summary.totalOrders.toLocaleString('vi-VN') : '—'),
+              hint: 'Số đơn được ghi nhận doanh thu.',
+              icon: ShoppingCart,
+              iconClass: 'bg-pink-100/80 text-pink-700',
+            },
+          ].map(({ label, value, hint, icon: Icon, iconClass }) => (
+            <Card key={label} className="glass-panel relative isolate min-h-[116px] rounded-2xl border-white/75 !bg-white/55 p-3.5 !shadow-[0_6px_22px_rgba(39,95,161,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] sm:p-4">
+              <div aria-hidden="true" className="pointer-events-none absolute -bottom-12 -right-9 size-28 rounded-full border border-white/65 bg-white/10" />
+              <div aria-hidden="true" className="pointer-events-none absolute -bottom-10 -right-1 size-20 rounded-full border border-white/55" />
+              <div className="relative z-10 flex items-start gap-3">
+                <span className={`mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl ${iconClass}`}>
+                  <Icon aria-hidden="true" className="size-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <CardTitle className="text-[13px] font-semibold leading-5 text-muted-foreground">{label}</CardTitle>
+                  <p className="mt-1 break-words text-[22px] font-bold leading-tight tracking-tight text-foreground sm:text-2xl">
+                    {value}
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{hint}</p>
+                </div>
+              </div>
+            </Card>
+          ))}
         </div>
 
-        <Card className="glass-panel rounded-2xl border-white/70">
-          <CardHeader className="border-b border-white/50 pb-4">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="size-4 text-primary" />
-              <CardTitle className="text-base font-bold text-foreground">Luồng thu nhập</CardTitle>
-            </div>
-            <CardDescription className="text-xs text-muted-foreground">
-              Doanh thu mới được giữ 7 ngày từ lúc thanh toán, sau đó chuyển sang khả dụng nếu đơn chưa hoàn tiền.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-3 pt-5 md:grid-cols-4">
-            {[
-              ['1', 'Đơn hàng hoàn tất', 'Học viên thanh toán thành công.'],
-              ['2', 'Ghi nhận doanh thu', 'Tỷ lệ phí được lưu theo từng đơn và hiển thị trong chi tiết khoản thu.'],
-              ['3', 'Số dư khả dụng', 'Khoản đủ điều kiện sẽ cộng vào số dư.'],
-              ['4', 'Yêu cầu rút tiền', 'Quản trị viên duyệt, từ chối hoặc xác nhận đã chi trả.'],
-            ].map(([step, title, description]) => (
-              <div key={step} className="glass-panel rounded-xl border-white/70 p-3.5">
-                <div className="mb-2 flex size-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">{step}</div>
-                <p className="text-sm font-bold text-foreground">{title}</p>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
-              </div>
-            ))}
+        <Card className="glass-panel rounded-2xl border-white/75 !bg-white/55 !shadow-[0_6px_22px_rgba(39,95,161,0.12),inset_0_1px_0_rgba(255,255,255,0.9)]">
+          <PanelHeader
+            icon={ShieldCheck}
+            title="Luồng thu nhập"
+            description="Doanh thu mới được giữ 7 ngày từ lúc thanh toán, sau đó chuyển sang khả dụng nếu đơn chưa hoàn tiền."
+          />
+          <CardContent className="px-4 pb-4 pt-3">
+            <ol className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              {[
+                { title: 'Đơn hàng hoàn tất', description: 'Học viên thanh toán thành công.', icon: CreditCard },
+                { title: 'Ghi nhận doanh thu', description: 'Phí được lưu theo từng đơn hàng.', icon: CheckCircle2 },
+                { title: 'Số dư khả dụng', description: 'Khoản đủ điều kiện cộng vào số dư.', icon: Wallet },
+                { title: 'Yêu cầu rút tiền', description: 'Quản trị viên cập nhật kết quả xử lý.', icon: ArrowDownToLine },
+              ].map(({ title, description, icon: Icon }, index, steps) => (
+                <li key={title} className="relative min-w-0">
+                  <div className="flex min-h-[86px] items-start gap-2.5 rounded-xl border border-white/75 bg-white/35 p-3">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <Icon aria-hidden="true" className="size-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold leading-5 text-foreground">
+                        <span className="mr-1.5 inline-flex size-5 items-center justify-center rounded-full bg-white/75 text-[11px] font-bold text-primary">
+                          {index + 1}
+                        </span>
+                        {title}
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
+                    </div>
+                  </div>
+                  {index < steps.length - 1 && (
+                    <ChevronRight aria-hidden="true" className="absolute -right-3 top-1/2 z-20 hidden size-5 -translate-y-1/2 text-primary/60 xl:block" />
+                  )}
+                </li>
+              ))}
+            </ol>
           </CardContent>
         </Card>
 
-        <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
-          <Card className="glass-panel rounded-2xl border-white/70">
-            <CardHeader className="border-b border-white/50 pb-4">
-              <div className="flex items-center gap-2">
-                <CreditCard className="size-4 text-primary" />
-                <CardTitle className="text-base font-bold text-foreground">Thông tin nhận thanh toán</CardTitle>
-              </div>
-              <CardDescription className="text-xs text-muted-foreground">
-                Thông tin này được dùng để xử lý yêu cầu rút tiền. Số tài khoản trên lịch sử sẽ được che.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 pt-5">
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card className="glass-panel rounded-2xl border-white/75 !bg-white/55 !shadow-[0_6px_22px_rgba(39,95,161,0.12),inset_0_1px_0_rgba(255,255,255,0.9)]">
+            <PanelHeader
+              icon={CreditCard}
+              title="Thông tin nhận thanh toán"
+              description="Dùng để xử lý yêu cầu rút tiền. Số tài khoản trong lịch sử sẽ được che."
+            />
+            <CardContent className="space-y-3 px-4 pb-4 pt-3">
               {bankAccountMasked ? (
-                <div className="rounded-xl border border-emerald-300/70 bg-emerald-50/60 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                <div className="rounded-xl border border-emerald-300/70 bg-emerald-50/65 px-3 py-2.5 text-xs font-semibold leading-relaxed text-emerald-800">
                   Đang lưu: {bankName} - {bankAccountMasked} - {accountHolder}
                 </div>
               ) : !payoutProfileLoaded ? (
-                <div role="status" className="rounded-xl border border-amber-300/70 bg-amber-50/60 px-3.5 py-2.5 text-xs font-semibold text-amber-800">
+                <div role="status" className="rounded-xl border border-amber-300/70 bg-amber-50/65 px-3 py-2.5 text-xs font-semibold leading-relaxed text-amber-800">
                   {loading ? 'Đang tải hồ sơ ngân hàng...' : 'Không xác minh được hồ sơ ngân hàng. Làm mới dữ liệu trước khi lưu thay đổi.'}
                 </div>
               ) : (
-                <div className="rounded-xl border border-amber-300/70 bg-amber-50/60 px-3.5 py-2.5 text-xs font-semibold text-amber-800">
+                <div className="rounded-xl border border-amber-300/70 bg-amber-50/65 px-3 py-2.5 text-xs font-semibold leading-relaxed text-amber-800">
                   Bạn cần lưu thông tin ngân hàng trước khi rút tiền.
                 </div>
               )}
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <label htmlFor="bank-account" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Số tài khoản</label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label htmlFor="bank-account" className="text-xs font-semibold text-foreground">Số tài khoản</label>
                   <Input
                     id="bank-account"
                     inputMode="numeric"
                     placeholder="VD: 1234567890"
                     value={bankAccount}
                     onChange={(event) => setBankAccount(event.target.value.replace(/\D/g, ''))}
-                    className="rounded-xl"
+                    className="h-10 rounded-xl bg-white/75 text-sm"
                   />
-                  <p className="text-[11px] text-muted-foreground">8-20 chữ số, không nhập dấu cách.</p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">8-20 chữ số, không nhập dấu cách.</p>
                 </div>
-                <div className="space-y-2">
-                  <label htmlFor="bank-name" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Tên ngân hàng</label>
-                  <Input id="bank-name" placeholder="VD: Vietcombank" value={bankName} onChange={(event) => setBankName(event.target.value)} className="rounded-xl" />
+                <div className="space-y-1.5">
+                  <label htmlFor="bank-name" className="text-xs font-semibold text-foreground">Tên ngân hàng</label>
+                  <Input id="bank-name" placeholder="VD: Vietcombank" value={bankName} onChange={(event) => setBankName(event.target.value)} className="h-10 rounded-xl bg-white/75 text-sm" />
                 </div>
-                <div className="space-y-2 sm:col-span-2">
-                  <label htmlFor="account-holder" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Tên chủ tài khoản</label>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <label htmlFor="account-holder" className="text-xs font-semibold text-foreground">Tên chủ tài khoản</label>
                   <Input
                     id="account-holder"
                     placeholder="VD: NGUYEN VAN A"
                     value={accountHolder}
                     onChange={(event) => setAccountHolder(event.target.value)}
-                    className="rounded-xl"
+                    className="h-10 rounded-xl bg-white/75 text-sm"
                   />
                 </div>
               </div>
               <Button
                 type="button"
-                className="rounded-xl font-bold shadow-xs"
+                className="h-10 rounded-xl px-4 text-sm font-bold shadow-xs"
                 onClick={savePayoutProfile}
                 disabled={saving || !payoutProfileLoaded || !bankAccount || !bankName.trim() || !accountHolder.trim()}
               >
@@ -399,23 +452,19 @@ export default function InstructorChannelSettingsPage() {
             </CardContent>
           </Card>
 
-          <Card className="glass-panel rounded-2xl border-white/70">
-            <CardHeader className="border-b border-white/50 pb-4">
-              <div className="flex items-center gap-2">
-                <ArrowDownToLine className="size-4 text-primary" />
-              <CardTitle className="text-base font-bold text-foreground">Yêu cầu rút tiền</CardTitle>
-              </div>
-              <CardDescription className="text-xs text-muted-foreground">
-                Mỗi yêu cầu từ {formatVnd(payoutCapability?.minimumAmount ?? 50_000)} đến {formatVnd(payoutCapability?.maximumAmount ?? 10_000_000)}. Có thể rút một phần số dư khả dụng.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 pt-5">
+          <Card className="glass-panel rounded-2xl border-white/75 !bg-white/55 !shadow-[0_6px_22px_rgba(39,95,161,0.12),inset_0_1px_0_rgba(255,255,255,0.9)]">
+            <PanelHeader
+              icon={ArrowDownToLine}
+              title="Yêu cầu rút tiền"
+              description={`Mỗi yêu cầu từ ${formatVnd(payoutCapability?.minimumAmount ?? 50_000)} đến ${formatVnd(payoutCapability?.maximumAmount ?? 10_000_000)}. Có thể rút một phần số dư khả dụng.`}
+            />
+            <CardContent className="space-y-3 px-4 pb-4 pt-3">
               {payoutCapability?.enabled !== true ? (
-                <div className="rounded-xl border border-amber-300/70 bg-amber-50/60 p-4 text-sm text-amber-900">
+                <div className="rounded-xl border border-amber-300/70 bg-amber-50/65 p-3.5 text-sm text-amber-900">
                   <p className="font-bold">
                     {loading ? 'Đang kiểm tra khả năng rút tiền' : payoutCapability === null ? 'Không kiểm tra được khả năng rút tiền' : 'Rút tiền hiện chưa khả dụng'}
                   </p>
-                  <p className="mt-1 text-xs">
+                  <p className="mt-1 text-xs leading-relaxed">
                     {payoutCapability === null
                       ? 'Trạng thái rút tiền chưa được xác minh. Hãy thử tải lại trước khi gửi yêu cầu.'
                       : 'Doanh thu vẫn được ghi nhận. Hiện chưa thể gửi yêu cầu rút tiền.'}
@@ -423,50 +472,56 @@ export default function InstructorChannelSettingsPage() {
                 </div>
               ) : (
                 <>
-              <div className="glass-panel rounded-xl border-white/70 p-4">
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Số dư khả dụng</p>
-                <p className="text-2xl font-bold text-emerald-600">{summary ? formatVND(summary.availableBalance) : '...'}</p>
-              </div>
-              <div className="space-y-2">
-                <label htmlFor="payout-amount" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Số tiền muốn rút</label>
-                <Input
-                  id="payout-amount"
-                  type="number"
-                  min={payoutCapability?.minimumAmount ?? 50_000}
-                  step={1}
-                  inputMode="numeric"
-                  max={summary?.availableBalance ?? 0}
-                  value={payoutAmount}
-                  onChange={(event) => setPayoutAmount(event.target.value)}
-                  placeholder="Nhập số tiền"
-                  className="rounded-xl"
-                />
-              </div>
-              {payoutBlockReason && (
-                <div className="rounded-xl border border-amber-300/70 bg-amber-50/60 px-3.5 py-2.5 text-xs font-semibold text-amber-800">
-                  {payoutBlockReason}
-                </div>
-              )}
-              <Button type="button" className="w-full rounded-xl font-bold shadow-xs" disabled={!canRequestPayout} onClick={() => setConfirmOpen(true)}>
-                {requestingPayout ? <Loader2 className="mr-2 size-4 animate-spin" /> : <ArrowDownToLine className="mr-2 size-4" />}
-                Gửi yêu cầu rút tiền
-              </Button>
+                  <div className="relative overflow-hidden rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-3">
+                    <div className="relative z-10 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold text-emerald-800">Số dư khả dụng</p>
+                        <p className="mt-1 text-2xl font-bold leading-none tracking-tight text-emerald-700">
+                          {summary ? formatVND(summary.availableBalance) : '...'}
+                        </p>
+                      </div>
+                      <Coins aria-hidden="true" className="size-9 shrink-0 text-emerald-600/60" />
+                    </div>
+                    <div aria-hidden="true" className="pointer-events-none absolute -right-4 -top-8 size-20 rounded-full border border-emerald-200/60" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="payout-amount" className="text-xs font-semibold text-foreground">Số tiền muốn rút</label>
+                    <Input
+                      id="payout-amount"
+                      type="number"
+                      min={payoutCapability?.minimumAmount ?? 50_000}
+                      step={1}
+                      inputMode="numeric"
+                      max={summary?.availableBalance ?? 0}
+                      value={payoutAmount}
+                      onChange={(event) => setPayoutAmount(event.target.value)}
+                      placeholder="Nhập số tiền"
+                      className="h-10 rounded-xl bg-white/75 text-sm"
+                    />
+                  </div>
+                  {payoutBlockReason && (
+                    <div className="rounded-xl border border-amber-300/70 bg-amber-50/65 px-3 py-2.5 text-xs font-semibold leading-relaxed text-amber-800">
+                      {payoutBlockReason}
+                    </div>
+                  )}
+                  <Button type="button" className="h-10 w-full rounded-xl text-sm font-bold shadow-xs" disabled={!canRequestPayout} onClick={() => setConfirmOpen(true)}>
+                    {requestingPayout ? <Loader2 className="mr-2 size-4 animate-spin" /> : <ArrowDownToLine className="mr-2 size-4" />}
+                    Gửi yêu cầu rút tiền
+                  </Button>
                 </>
               )}
             </CardContent>
           </Card>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
-          <Card className="glass-panel rounded-2xl border-white/70">
-            <CardHeader className="border-b border-white/50 pb-4">
-              <div className="flex items-center gap-2">
-                <Wallet className="size-4 text-primary" />
-                <CardTitle className="text-base font-bold text-foreground">Lịch sử rút tiền</CardTitle>
-              </div>
-              <CardDescription className="text-xs text-muted-foreground">Nếu yêu cầu bị từ chối, lý do từ quản trị viên sẽ hiển thị ngay dưới giao dịch.</CardDescription>
-            </CardHeader>
-            <CardContent className="pt-5">
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card className="glass-panel rounded-2xl border-white/75 !bg-white/55 !shadow-[0_6px_22px_rgba(39,95,161,0.12),inset_0_1px_0_rgba(255,255,255,0.9)]">
+            <PanelHeader
+              icon={Wallet}
+              title="Lịch sử rút tiền"
+              description="Nếu yêu cầu bị từ chối, ghi chú của quản trị viên sẽ hiển thị dưới giao dịch."
+            />
+            <CardContent className="px-4 pb-4 pt-3">
               {loading ? (
                 <LoadingState title="Đang tải lịch sử yêu cầu rút tiền..." />
               ) : payouts === null ? (
@@ -479,25 +534,25 @@ export default function InstructorChannelSettingsPage() {
                   description="Khi có số dư khả dụng, hãy gửi yêu cầu rút tiền để quản trị viên xử lý."
                 />
               ) : (
-                <div className="overflow-hidden rounded-xl border border-white/70">
-                  <Table>
+                <div className="max-w-full overflow-x-auto rounded-xl border border-white/75 bg-white/20">
+                  <Table className="min-w-[420px]">
                     <TableHeader>
-                      <TableRow className="border-b border-white/50 hover:bg-transparent">
-                        <TableHead className="font-bold text-muted-foreground">Số tiền</TableHead>
-                        <TableHead className="font-bold text-muted-foreground">Ngày gửi</TableHead>
-                        <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
+                      <TableRow className="border-b border-white/60 hover:bg-transparent">
+                        <TableHead className="h-9 px-3 text-xs font-bold text-muted-foreground">Số tiền</TableHead>
+                        <TableHead className="h-9 px-3 text-xs font-bold text-muted-foreground">Ngày gửi</TableHead>
+                        <TableHead className="h-9 px-3 text-xs font-bold text-muted-foreground">Trạng thái</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {payouts.map((item) => (
-                        <TableRow key={item.id} className="border-b border-white/40 hover:bg-white/50">
-                          <TableCell className="align-top">
-                            <p className="font-bold text-foreground">{formatVND(item.amount)}</p>
-                            <p className="text-[11px] text-muted-foreground">{item.bankAccountMasked}</p>
-                            {item.adminNote && <p className="mt-1 text-[11px] font-medium text-rose-600">Lý do/Ghi chú: {item.adminNote}</p>}
+                        <TableRow key={item.id} className="border-b border-white/50 hover:bg-white/40">
+                          <TableCell className="px-3 py-2.5 align-top">
+                            <p className="text-sm font-bold text-foreground">{formatVND(item.amount)}</p>
+                            <p className="text-xs text-muted-foreground">{item.bankAccountMasked}</p>
+                            {item.adminNote && <p className="mt-1 text-xs font-medium leading-relaxed text-rose-600">Lý do/Ghi chú: {item.adminNote}</p>}
                           </TableCell>
-                          <TableCell className="align-top text-xs text-muted-foreground">{formatDateVi(item.createdAt)}</TableCell>
-                          <TableCell className="align-top">
+                          <TableCell className="px-3 py-2.5 align-top text-xs text-muted-foreground">{formatDateVi(item.createdAt)}</TableCell>
+                          <TableCell className="px-3 py-2.5 align-top">
                             <StatusBadge status={item.status} size="sm" />
                           </TableCell>
                         </TableRow>
@@ -509,12 +564,13 @@ export default function InstructorChannelSettingsPage() {
             </CardContent>
           </Card>
 
-          <Card className="glass-panel rounded-2xl border-white/70">
-            <CardHeader className="border-b border-white/50 pb-4">
-              <CardTitle className="text-base font-bold text-foreground">Khoản thu gần đây</CardTitle>
-              <CardDescription className="text-xs text-muted-foreground">Danh sách doanh thu thuần từ các đơn hàng đã hoàn tất.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 pt-5">
+          <Card className="glass-panel rounded-2xl border-white/75 !bg-white/55 !shadow-[0_6px_22px_rgba(39,95,161,0.12),inset_0_1px_0_rgba(255,255,255,0.9)]">
+            <PanelHeader
+              icon={BarChart3}
+              title="Khoản thu gần đây"
+              description="Các khoản doanh thu thuần từ đơn hàng đã hoàn tất."
+            />
+            <CardContent className="space-y-2.5 px-4 pb-4 pt-3">
               {loading ? (
                 <LoadingState title="Đang tải khoản thu..." />
               ) : earnings === null ? (
@@ -528,16 +584,25 @@ export default function InstructorChannelSettingsPage() {
                 />
               ) : (
                 recentEarnings.map((earning) => (
-                  <div key={earning.id} className="glass-panel rounded-xl border-white/70 p-3.5 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
+                  <div key={earning.id} className="rounded-xl border border-white/75 bg-white/35 p-3 transition-colors hover:bg-white/50">
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-sm font-bold text-foreground">{formatVND(earning.netAmount)}</p>
-                      <StatusBadge status={earning.status} size="sm" />
+                      <StatusBadge
+                        status={earning.status}
+                        size="sm"
+                        className={earning.status === 'AVAILABLE'
+                          ? 'border-emerald-200/80 bg-emerald-100/90 text-emerald-800'
+                          : earning.status === 'HELD'
+                            ? 'border-amber-200/80 bg-amber-100/90 text-amber-800'
+                            : undefined}
+                      />
                     </div>
-                    <p className="mt-1 text-xs font-semibold text-muted-foreground">
-                      Mã đơn #{earning.orderId.slice(0, 8).toUpperCase()} · Phí nền tảng {formatVND(earning.platformFee)} ({Math.round(earning.platformFeePct * 100)}%)
+                    {earning.courseTitle && <p className="mt-1 line-clamp-1 text-xs font-semibold text-foreground">{earning.courseTitle}</p>}
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      Đơn hàng #{earning.orderId.slice(0, 8).toUpperCase()} · Phí nền tảng {formatVND(earning.platformFee)} ({Math.round(earning.platformFeePct * 100)}%)
                     </p>
                     {earning.orderStatus === 'REFUNDED' && earning.status === 'WITHDRAWN' && (
-                      <p role="status" className="mt-2 text-xs font-semibold text-amber-800">
+                      <p role="status" className="mt-2 text-xs font-semibold leading-relaxed text-amber-800">
                         Đơn đã được hoàn tiền sau khi đã chi trả. Số tiền đã chuyển chưa được tự trừ và cần được kiểm tra riêng.
                       </p>
                     )}
@@ -553,16 +618,13 @@ export default function InstructorChannelSettingsPage() {
           </Card>
         </div>
 
-        <Card className="glass-panel rounded-2xl border-white/70">
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <Bell className="size-4 text-primary" />
-              <CardTitle className="text-base font-bold text-foreground">Thông báo rút tiền</CardTitle>
-            </div>
-            <CardDescription className="text-xs text-muted-foreground">
-              Khi quản trị viên duyệt, từ chối hoặc xác nhận đã chuyển khoản, thông báo sẽ xuất hiện trong chuông và trạng thái tại đây sẽ cập nhật sau khi làm mới.
-            </CardDescription>
-          </CardHeader>
+        <Card className="glass-panel rounded-2xl border-white/75 !shadow-[0_6px_22px_rgba(39,95,161,0.12),inset_0_1px_0_rgba(255,255,255,0.9)]">
+          <PanelHeader
+            icon={Bell}
+            title="Thông báo rút tiền"
+            description="Khi quản trị viên cập nhật yêu cầu, thông báo sẽ xuất hiện trong chuông; trạng thái tại đây được làm mới cùng dữ liệu thanh toán."
+          />
+          <CardContent className="px-4 pb-4 pt-3" />
         </Card>
       </div>
 
