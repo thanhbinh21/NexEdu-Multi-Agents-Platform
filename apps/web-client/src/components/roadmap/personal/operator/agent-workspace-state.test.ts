@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   canRecoverRoadmapAction,
   composeSlotFromIntent,
+  isWorkspaceSubmitReady,
   normalizeWorkspaceUrlParams,
   parseWorkspaceCommand,
   resetWorkspaceStateForActorSwitch,
@@ -14,6 +15,14 @@ const taskId = '33333333-3333-4333-8333-333333333333';
 const taskOther = '44444444-4444-4444-8444-444444444444';
 
 describe('agent-workspace-state', () => {
+  it('waits for draft and selected conversation hydration before enabling submit', () => {
+    expect(isWorkspaceSubmitReady({ conversationId: convId, loadedConversationId: undefined, draftReady: true })).toBe(false);
+    expect(isWorkspaceSubmitReady({ conversationId: convId, loadedConversationId: convOther, draftReady: true })).toBe(false);
+    expect(isWorkspaceSubmitReady({ conversationId: convId, loadedConversationId: convId, draftReady: false })).toBe(false);
+    expect(isWorkspaceSubmitReady({ conversationId: convId, loadedConversationId: convId, draftReady: true })).toBe(true);
+    expect(isWorkspaceSubmitReady({ conversationId: '', loadedConversationId: undefined, draftReady: true })).toBe(true);
+  });
+
   it('parses /create-roadmap commands only at start of trimmed text outside code fences and quotes', () => {
     expect(parseWorkspaceCommand('  /create-roadmap   Học SQL phân tích dữ liệu  ')).toEqual({
       kind: 'create-roadmap',

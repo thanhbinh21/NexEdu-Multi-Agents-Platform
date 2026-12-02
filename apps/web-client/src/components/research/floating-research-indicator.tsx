@@ -1,39 +1,42 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ArrowUpRight, CheckCircle2, Download, Loader2, Sparkles, X, AlertCircle } from 'lucide-react';
-import { researchListViewV1Schema, researchViewV1Schema, type ResearchViewV1 } from '@lms/types';
+import type { ResearchViewV1 } from '@lms/types';
 import { Agent2Avatar } from '@/components/ai/agent-identities';
 import { PHASE_LABELS } from '@/components/roadmap/personal/operator/research/research-labels';
-import { useHydrated } from '@/hooks/use-hydrated';
-import { useAppSelector } from '@/lib/redux/hooks';
+import { useAiWorkspaceTheme } from './ai-workspace-theme';
 import {
-  clearDismissedIfActive,
   dismissTerminalTask,
   isActiveResearchStatus,
   readResearchHint,
-  RESEARCH_TASK_UPDATED_EVENT,
-  writeResearchHint,
 } from './research-background-bus';
+import { isEligibleResearchActorRole } from './research-activity-provider';
+import { useResearchActivity } from './use-research-activity';
 
 const TERMINAL_RECENCY_MS = 6 * 60 * 60 * 1_000;
-const MIN_POLL_DELAY_MS = 3_000;
-const MAX_POLL_DELAY_MS = 6_000;
 
+/**
+ * Single visible activity surface rule (§14.4):
+ * - Hidden on `/my-roadmaps/operator` (Copilot owns inline cards + top activity drawer)
+ * - Hidden on `/research` (Research workspace owns selected detail + list)
+ * - Hidden on auth routes (`/login`, `/register`)
+ */
 export function isIndicatorRouteHidden(pathname: string | null): boolean {
   if (!pathname) return true;
   return (
     pathname === '/research' ||
     pathname.startsWith('/research/') ||
+    pathname === '/my-roadmaps/operator' ||
+    pathname.startsWith('/my-roadmaps/operator/') ||
     pathname.startsWith('/login') ||
     pathname.startsWith('/register')
   );
 }
 
 export function isLearnerRole(role?: string | null): boolean {
-  const normalized = (role ?? '').trim().toUpperCase();
-  return ['STUDENT', 'LEARNER', 'CREATOR', 'INSTRUCTOR', 'ADMIN'].includes(normalized);
+  return isEligibleResearchActorRole(role);
 }
 
 export function selectFloatingResearchTask(
@@ -58,6 +61,7 @@ export function selectFloatingResearchTask(
 
 export function FloatingResearchIndicatorCard({
   task,
+  activeCount = 1,
   downloadingPdf,
   downloadError,
   onOpenTask,
@@ -65,20 +69,26 @@ export function FloatingResearchIndicatorCard({
   onDismiss,
 }: {
   task: ResearchViewV1;
+  activeCount?: number;
   downloadingPdf: boolean;
   downloadError: string | null;
   onOpenTask: (taskId: string) => void;
   onDownloadPdf: (task: ResearchViewV1) => void;
   onDismiss: (taskId: string) => void;
 }) {
+  const { resolvedTheme } = useAiWorkspaceTheme();
   const active = isActiveResearchStatus(task.status);
   const isWaiting = active && task.executionState === 'WAIT_CAPACITY';
   const verifiedSources = task.progress?.verifiedSources ?? task.result?.sources.length ?? 0;
+  const hasPdfExport = Boolean(
+    task.result
+    && task.result.status !== 'INSUFFICIENT_EVIDENCE'
+    && (task.status === 'COMPLETED' || task.status === 'PARTIAL'),
+  );
 
   return (
     <div
-      role="status"
-      aria-live="polite"
+      data-ai-workspace-theme={resolvedTheme}
       data-testid="floating-research-indicator"
       className="fixed bottom-5 right-5 left-4 z-40 sm:left-auto sm:w-80"
     >
@@ -104,7 +114,9 @@ export function FloatingResearchIndicatorCard({
               <div className="flex items-center justify-between gap-1.5">
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary">
                   <Sparkles className="size-3 shrink-0 text-info" aria-hidden="true" />
-                  Đang nghiên cứu công nghệ
+                  {activeCount > 1
+                    ? `Đang nghiên cứu (${activeCount})`
+                    : 'Đang nghiên cứu công nghệ'}
                 </span>
                 <ArrowUpRight
                   className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
@@ -113,7 +125,7 @@ export function FloatingResearchIndicatorCard({
               </div>
               <p className="mt-0.5 line-clamp-1 text-xs font-medium text-foreground">{task.goal}</p>
               <p className="mt-1 line-clamp-1 text-[11px] text-muted-foreground">
-                {isWaiting ? 'Đang chờ tiếp tục tổng hợp' : PHASE_LABELS[task.phase]}
+                {isWaiting ? 'Đang chờ đến lượt xử lý' : PHASE_LABELS[task.phase]}
                 {verifiedSources > 0 ? ` · ${verifiedSources} nguồn xác minh` : ''}
               </p>
             </div>
@@ -170,7 +182,7 @@ export function FloatingResearchIndicatorCard({
                 <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </button>
 
-              {task.result && (
+              {hasPdfExport && (
                 <button
                   type="button"
                   disabled={downloadingPdf}
@@ -193,164 +205,35 @@ export function FloatingResearchIndicatorCard({
   );
 }
 
+/**
+ * Consumes the single shared ResearchActivityProvider without spawning a second polling loop (§14.3).
+ */
 export function FloatingResearchIndicator() {
   const pathname = usePathname();
   const router = useRouter();
-  const hydrated = useHydrated();
-  const { isAuthenticated, isLoading, user } = useAppSelector((state) => state.auth);
+  const { actorId, tasks, activeTasks } = useResearchActivity();
+  const [dismissedId, setDismissedId] = useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
-  const actorId = hydrated && !isLoading && isAuthenticated && isLearnerRole(user?.role) ? (user?.id ?? null) : null;
   const routeHidden = isIndicatorRouteHidden(pathname);
   const enabled = Boolean(actorId && !routeHidden);
 
-  const [trackedTask, setTrackedTask] = useState<ResearchViewV1 | null>(null);
-  const [downloadingPdf, setDownloadingPdf] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-  const pollDelayRef = useRef(MIN_POLL_DELAY_MS);
-  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearPoll = useCallback(() => {
-    if (pollTimerRef.current) {
-      clearTimeout(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-  }, []);
-
-  const hydrateLatestTask = useCallback(
-    async (signal?: AbortSignal) => {
-      if (!enabled || !actorId) {
-        setTrackedTask(null);
-        return;
-      }
-      try {
-        const res = await fetch('/api/learning-research/tasks', { cache: 'no-store', signal });
-        if (!res.ok) return;
-        const json = await res.json().catch(() => null);
-        const parsed = json?.success ? researchListViewV1Schema.safeParse(json.data) : null;
-        if (!parsed?.success || signal?.aborted) return;
-
-        const hint = readResearchHint(actorId);
-        const chosen = selectFloatingResearchTask(
-          parsed.data.items,
-          hint?.dismissedTerminalId,
-          hint?.taskId,
-        );
-        if (chosen && isActiveResearchStatus(chosen.status)) {
-          clearDismissedIfActive(actorId, chosen.id);
-          writeResearchHint({
-            actorId,
-            taskId: chosen.id,
-            status: chosen.status,
-            updatedAt: Date.now(),
-          });
-        }
-        setTrackedTask(chosen);
-        setDownloadError(null);
-      } catch {
-        // Ignore abort / transient fetch errors when navigating across routes.
-      }
-    },
-    [actorId, enabled],
-  );
-
-  useEffect(() => {
-    if (!enabled || !actorId) {
-      clearPoll();
-      setTrackedTask(null);
-      return;
-    }
-    const controller = new AbortController();
+  const trackedTask = useMemo(() => {
+    if (!enabled || !actorId) return null;
     const hint = readResearchHint(actorId);
-    const hasRelevantHint = Boolean(
-      hint &&
-      (isActiveResearchStatus(hint.status) ||
-        (hint.dismissedTerminalId !== hint.taskId && Date.now() - hint.updatedAt <= TERMINAL_RECENCY_MS)),
+    return selectFloatingResearchTask(
+      tasks,
+      dismissedId ?? hint?.dismissedTerminalId,
+      hint?.taskId,
     );
-    if (hasRelevantHint) {
-      void hydrateLatestTask(controller.signal);
-    }
-
-    const onUpdated = () => {
-      void hydrateLatestTask(controller.signal);
-    };
-    window.addEventListener(RESEARCH_TASK_UPDATED_EVENT, onUpdated);
-    return () => {
-      controller.abort();
-      clearPoll();
-      window.removeEventListener(RESEARCH_TASK_UPDATED_EVENT, onUpdated);
-    };
-  }, [actorId, clearPoll, enabled, hydrateLatestTask]);
-
-  const activeTaskId = enabled && trackedTask && isActiveResearchStatus(trackedTask.status) ? trackedTask.id : null;
-
-  useEffect(() => {
-    clearPoll();
-    if (!enabled || !actorId || !activeTaskId) {
-      pollDelayRef.current = MIN_POLL_DELAY_MS;
-      return;
-    }
-
-    const controller = new AbortController();
-    let cancelled = false;
-
-    const scheduleNext = () => {
-      pollTimerRef.current = setTimeout(async () => {
-        if (cancelled) return;
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-          scheduleNext();
-          return;
-        }
-        try {
-          const res = await fetch(`/api/learning-research/tasks/${encodeURIComponent(activeTaskId)}`, {
-            cache: 'no-store',
-            signal: controller.signal,
-          });
-          if (res.ok) {
-            const json = await res.json().catch(() => null);
-            const parsed = json?.success ? researchViewV1Schema.safeParse(json.data) : null;
-            if (parsed?.success && !cancelled) {
-              const updated = parsed.data;
-              if (updated.status === 'CANCELLED') {
-                dismissTerminalTask(actorId, updated.id);
-                setTrackedTask(null);
-                return;
-              }
-              writeResearchHint({
-                actorId,
-                taskId: updated.id,
-                status: updated.status,
-                updatedAt: Date.now(),
-              });
-              setTrackedTask(updated);
-              if (!isActiveResearchStatus(updated.status)) {
-                pollDelayRef.current = MIN_POLL_DELAY_MS;
-                return;
-              }
-            }
-          }
-        } catch {
-          // Transient poll failure uses bounded backoff.
-        }
-        if (!cancelled) {
-          pollDelayRef.current = Math.min(MAX_POLL_DELAY_MS, pollDelayRef.current + 1_500);
-          scheduleNext();
-        }
-      }, pollDelayRef.current);
-    };
-
-    scheduleNext();
-    return () => {
-      cancelled = true;
-      controller.abort();
-      clearPoll();
-    };
-  }, [activeTaskId, actorId, clearPoll, enabled]);
+  }, [actorId, dismissedId, enabled, tasks]);
 
   const handleOpenTask = useCallback(
     (taskId: string) => {
       if (actorId && trackedTask && !isActiveResearchStatus(trackedTask.status)) {
         dismissTerminalTask(actorId, taskId);
-        setTrackedTask(null);
+        setDismissedId(taskId);
       }
       router.push(`/research?task=${encodeURIComponent(taskId)}`);
     },
@@ -362,7 +245,7 @@ export function FloatingResearchIndicator() {
       if (actorId) {
         dismissTerminalTask(actorId, taskId);
       }
-      setTrackedTask(null);
+      setDismissedId(taskId);
       setDownloadError(null);
     },
     [actorId],
@@ -410,6 +293,7 @@ export function FloatingResearchIndicator() {
   return (
     <FloatingResearchIndicatorCard
       task={trackedTask}
+      activeCount={activeTasks.length}
       downloadingPdf={downloadingPdf}
       downloadError={downloadError}
       onOpenTask={handleOpenTask}

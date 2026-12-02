@@ -47,6 +47,7 @@ export interface AgentWorkspaceSidebarProps {
   onResumeDraftSlot: (slot: 'COMPANION' | 'OPERATOR') => void;
   onClearDraftSlot: (slot: 'COMPANION' | 'OPERATOR') => void;
   onOpenPrivacy: () => void;
+  researchCountByConversation?: (conversationId: string) => number;
 }
 
 export function AgentWorkspaceSidebar({
@@ -76,6 +77,7 @@ export function AgentWorkspaceSidebar({
   onResumeDraftSlot,
   onClearDraftSlot,
   onOpenPrivacy,
+  researchCountByConversation,
 }: AgentWorkspaceSidebarProps) {
   const hasCompanionDraft = Boolean(companionDraftContent?.text.trim() || companionDraftContent?.pendingSubmit);
   const hasOperatorDraft = Boolean(
@@ -162,6 +164,7 @@ export function AgentWorkspaceSidebar({
               <div className="space-y-1">
                 {conversations.map((item) => {
                   const isActive = activeConversationId === item.id;
+                  const activeResearchCount = researchCountByConversation?.(item.id) ?? 0;
                   return (
                     <div
                       key={item.id}
@@ -182,7 +185,18 @@ export function AgentWorkspaceSidebar({
                       >
                         <MessageSquare className="mt-0.5 size-3.5 shrink-0 opacity-75" aria-hidden="true" />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium">{item.title}</span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="block truncate font-medium">{item.title}</span>
+                            {activeResearchCount > 0 && (
+                              <span
+                                data-testid={`conversation-research-badge-${item.id}`}
+                                className="inline-flex shrink-0 items-center rounded-full bg-info/15 px-1.5 py-0.5 text-[10px] font-semibold text-info"
+                                title={`${activeResearchCount} nghiên cứu đang chạy`}
+                              >
+                                {activeResearchCount}
+                              </span>
+                            )}
+                          </span>
                           <span className="mt-0.5 block text-[11px] text-muted-foreground">
                             {item.turnCount} lượt · {new Date(item.lastActivity).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}
                           </span>

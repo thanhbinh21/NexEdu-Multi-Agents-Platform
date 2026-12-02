@@ -103,8 +103,8 @@ describe('WP2 packet preparation, ASSESS wrapper, and provider-off capture (synt
     expect(prepared1.generationBody).toBe(prepared2.generationBody);
     expect(prepared1.countTokensBody).toBe(prepared2.countTokensBody);
     // Freeze the native wire after the shared synthesis cost-grounding update.
-    expect(sha256Hex(prepared1.generationBody)).toBe('e6277a6e015540d0449419f7acf834193a553a12a6c0e4437fd925b5e27a89a8');
-    expect(sha256Hex(prepared1.countTokensBody)).toBe('09308bc324e09549667d450691b5d048affd4fb2c2e2f82c61d1493b13b2c71f');
+    expect(sha256Hex(prepared1.generationBody)).toBe('64b0b1ce8331f7951135bf486b338c18c09fc4542049f869418a1b29757a8213');
+    expect(sha256Hex(prepared1.countTokensBody)).toBe('a62422d64e786f67b6ad794e6a64d3864681cab562dca15cf1b326c14b5d84c1');
     expect(prepared1.studyMeta?.armVariant).toBe('NATIVE');
     expect(prepared1.generationBody).not.toContain('criterionStudy');
     expect(prepared1.generationBody).not.toContain('ResearchCriterionAssessment');

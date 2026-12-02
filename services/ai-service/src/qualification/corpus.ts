@@ -220,7 +220,9 @@ export function parseQualificationCaseSummary(value: unknown, wpR4Study = false)
   return parsed.data;
 }
 
-export function qualificationCaseExitCode(stageResult: 0 | 1, value: unknown, wpR4Study = false): 0 | 1 {
+export function qualificationCaseExitCode(stageResult: 0 | 1, value: unknown, wpR4Study = false,
+  admissionDrainFailed = false): 0 | 1 {
+  if (admissionDrainFailed) return 1;
   let summary: QualificationCaseSummary;
   try { summary = parseQualificationCaseSummary(value, wpR4Study); }
   catch { return 1; }

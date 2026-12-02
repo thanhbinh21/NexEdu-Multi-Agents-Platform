@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadDeepSeekServingProfile, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
-import { GroqProviderAdapter, GroqProviderError, GroqProviderTransport } from '../../../src/infrastructure/llm/groq-provider.js';
+import { OpenAiCompatibleProviderAdapter, OpenAiCompatibleProviderError, OpenAiCompatibleProviderTransport } from '../../../src/infrastructure/llm/openai-compatible-provider.js';
 
 const base = { capability: 'research-text', configured: true, maxPromptBytes: 256_000,
   maxSchemaBytes: 64_000, maxInputTokens: 96_000, maxOutputTokens: 12_000 } as ProviderProfile;
@@ -14,7 +14,7 @@ const usage = { prompt_tokens: 123, completion_tokens: 45, prompt_tokens_details
 const terminal = event({ id: 'synthetic-stream', model: route.model, choices: [], usage });
 const wire = ': heartbeat\r\n\r\n' + event(chunk({ role: 'assistant', reasoning_content: 'private reasoning' }))
   + event(chunk({ content: 'Báo cáo ' })) + event(chunk({ content: 'TOEIC' }, 'stop')) + terminal + 'data: [DONE]\r\n\r\n';
-const generate = (text: string, contentType = 'text/event-stream') => new GroqProviderTransport(async (_url, _init, bounds) => {
+const generate = (text: string, contentType = 'text/event-stream') => new OpenAiCompatibleProviderTransport(async (_url, _init, bounds) => {
   const headers = new Headers({ 'content-type': contentType });
   const consumer = bounds.streamResponse?.accept(200, headers) ? bounds.streamResponse : undefined;
   // Byte-sized delivery forces UTF-8 code points and CRLF delimiters across chunks.
@@ -29,7 +29,7 @@ describe('DeepSeek Research backend SSE', () => {
       consent: { accepted: true, profileVersion: route.profileVersion, termsVersion: route.termsVersion },
       input: { goal: 'Research database transactions', language: 'en', qualityVersion: 1, contentVersion: 1,
         allowedPublishers: ['postgresql-docs'] }, options: { maxOutputTokens: 8_000 } };
-    const body = JSON.parse(new GroqProviderAdapter().prepare(request, route).generationBody);
+    const body = JSON.parse(new OpenAiCompatibleProviderAdapter().prepare(request, route).generationBody);
     expect(body).toMatchObject({ stream: true, stream_options: { include_usage: true }, max_tokens: 8_000,
       response_format: { type: 'json_object' } });
   });
@@ -102,9 +102,9 @@ describe('DeepSeek Research backend SSE', () => {
     expect(response.body.usage).toEqual(usage);
     expect(response.body.error).toEqual({code:'STREAM_GENERATION_FAILED'});
     expect(JSON.stringify(response)).not.toMatch(/private upstream detail|unreviewed/);
-    const adapter=new GroqProviderAdapter();
+    const adapter=new OpenAiCompatibleProviderAdapter();
     try {adapter.extract({} as any,route,{} as any,response.body);throw new Error('Expected failure');}
-    catch(error){expect(error).toBeInstanceOf(GroqProviderError);expect((error as GroqProviderError).usage).toEqual({inputTokens:123,outputTokens:45});expect(error).toMatchObject({errorOrigin:'PROVIDER',category:'TRANSIENT_SERVER_ERROR',providerStatus:200});}
+    catch(error){expect(error).toBeInstanceOf(OpenAiCompatibleProviderError);expect((error as OpenAiCompatibleProviderError).usage).toEqual({inputTokens:123,outputTokens:45});expect(error).toMatchObject({errorOrigin:'PROVIDER',category:'TRANSIENT_SERVER_ERROR',providerStatus:200});}
   });
 
   it.each([{id:'different-id'},{model:'different-model'}])('rejects conflicting error completion metadata %j',async metadata=>{

@@ -111,7 +111,7 @@ test('Phase 2 functional grant verifies Companion continuity, Catalog comparison
   const verifyBackupRoute = operational && process.env.E2E_PHASE2_OPERATIONAL_FAILOVER === 'true';
   const grant = JSON.parse((operational ? process.env.E2E_PHASE2_OPERATIONAL_PROFILE : process.env.NEXEDU_AGENT_BROWSER_LIVE_JSON) ?? 'null');
   if (operational) {
-    expect(grant).toMatchObject({ mode: 'CREATE_AUTHORIZED', allowedActors: [actorId], expiresAt: null });
+    expect(grant).toMatchObject({ mode: 'CREATE_AUTHORIZED', expiresAt: null });
     expect(grant.caps).toBeUndefined();
     expect(await api('learning-operator/capabilities', 200)).toMatchObject({ allowApply: true, createAuthorized: true,
       profileVersion: grant.operational.operator.profileVersion, termsVersion: grant.operational.operator.termsVersion });

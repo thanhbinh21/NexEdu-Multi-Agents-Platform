@@ -359,6 +359,7 @@ export function AgentChatComposer({
           <form
             onSubmit={(event) => {
               event.preventDefault();
+              if (!canSubmit) return;
               onSubmit();
             }}
             className="rounded-2xl border border-border/80 bg-background/85 p-2.5 shadow-sm backdrop-blur-md transition-all focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15"

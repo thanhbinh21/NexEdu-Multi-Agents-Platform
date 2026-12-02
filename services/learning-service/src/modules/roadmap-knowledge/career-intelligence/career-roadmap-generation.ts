@@ -8,7 +8,7 @@ export const careerGenerationInputSchema = z.object({
   careerDraft: careerNativeDraftSchema,
   sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/u), draftFingerprint: z.string().regex(/^[a-f0-9]{64}$/u),
   constraints: z.object({ weeks: z.number().int().min(1).max(52).optional(), hoursPerWeek: z.number().int().min(1).max(80).optional() }).strict().optional(),
-  consent: z.object({ accepted: z.literal(true), provider: z.enum(['gemini','groq','deepseek']), model: z.string().min(1).max(160),
+  consent: z.object({ accepted: z.literal(true), provider: z.enum(['groq','deepseek','vibi','openai-compatible']), model: z.string().min(1).max(160),
     termsVersion: z.string().min(1).max(160), profileVersion: z.string().min(1).max(160),
     reviewedRedacted: z.literal(true), dataRightsConfirmed: z.literal(true),
     backupConsent: z.object({ accepted: z.literal(true), profileVersion: z.string().min(1).max(160), termsVersion: z.string().min(1).max(160) }).strict().optional() }).strict(),

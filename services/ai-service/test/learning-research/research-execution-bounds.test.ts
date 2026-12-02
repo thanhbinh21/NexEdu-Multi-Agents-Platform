@@ -5,7 +5,10 @@ import {
   RESEARCH_QUALITY_BOUNDS_V1,
   RESEARCH_QUALITY_BOUNDS_V2,
   RESEARCH_QUALITY_BOUNDS_V3,
+  RESEARCH_QUALITY_BOUNDS_V4,
+  RESEARCH_QUALITY_BOUNDS_V5,
   researchExecutionJournalV2Schema,
+  researchResultV1Schema,
 } from '@lms/types';
 import {
   getResearchFinalizationSuffixReserve,
@@ -16,13 +19,16 @@ import {
   resolveResearchExecutionBounds,
 } from '../../src/learning-research/research-execution-bounds.js';
 
-function makeJournal(quality: boolean | typeof RESEARCH_QUALITY_BOUNDS_V1 | typeof RESEARCH_QUALITY_BOUNDS_V2 | typeof RESEARCH_QUALITY_BOUNDS_V3 = false) {
+function makeJournal(quality: boolean | typeof RESEARCH_QUALITY_BOUNDS_V1 | typeof RESEARCH_QUALITY_BOUNDS_V2
+  | typeof RESEARCH_QUALITY_BOUNDS_V3 | typeof RESEARCH_QUALITY_BOUNDS_V4 = false) {
   const qualityBounds = quality === true ? RESEARCH_QUALITY_BOUNDS_V1 : quality || undefined;
+  const finalizationV4 = qualityBounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V4.boundsVersion;
   return researchExecutionJournalV2Schema.parse({
     version: 2,
     engine: 'LANGGRAPH_V2',
     boundsVersion: qualityBounds?.boundsVersion ?? RESEARCH_GRAPH_V2_BOUNDS.boundsVersion,
-    ...(qualityBounds ? { qualityVersion: 1, quality: { bounds: qualityBounds } } : {}),
+    ...(qualityBounds ? { qualityVersion: 1, quality: { bounds: qualityBounds,
+      ...(finalizationV4 ? { contentVersion: 1, finalizationVersion: 1 } : {}) } } : {}),
     taskWorkflowEpoch: 1,
     cursor: 'PLAN',
     logicalStepOrdinal: 0,
@@ -54,6 +60,31 @@ function makeLargeReportDocument(suffix = '') {
     materialLimitations: [],
   };
 }
+
+it('retains all settled-analysis dependency ids in the legacy synthesis checkpoint', () => {
+  const journal = makeJournal(RESEARCH_QUALITY_BOUNDS_V4);
+  const dependencies = Array.from({ length: 13 }, (_, index) => `analyze-${index + 1}`);
+  journal.steps['report-synth'] = {
+    stepId: 'report-synth', phase: 'SYNTH', dependencyIds: dependencies, status: 'CLAIMED',
+    logicalRevision: 1, basisHash: 'a'.repeat(64), attemptIds: [],
+  };
+  expect(compactResearchQualityJournalForPersistence(journal).journal.steps['report-synth']?.dependencyIds).toEqual(dependencies);
+  journal.steps['report-synth']!.dependencyIds = Array.from({ length: 25 }, (_, index) => `analyze-${index + 1}`);
+  expect(() => compactResearchQualityJournalForPersistence(journal)).toThrow(ResearchExecutionBoundsError);
+});
+
+it('binds the demo profile to its hard limits and reserves only the final synthesis', () => {
+  const journal = makeJournal(RESEARCH_QUALITY_BOUNDS_V4);
+  const demo = { ...journal, boundsVersion: RESEARCH_QUALITY_BOUNDS_V5.boundsVersion,
+    quality: { ...journal.quality!, bounds: RESEARCH_QUALITY_BOUNDS_V5, finalizationVersion: 2 } };
+  expect(resolveResearchExecutionBounds(demo as typeof journal)).toMatchObject({
+    maxGenerateCalls: 4, maxSourceGets: 10, maxIndexGets: 6, maxSources: 8,
+  });
+  expect(getResearchFinalizationSuffixReserve({}, RESEARCH_QUALITY_BOUNDS_V5)).toMatchObject({
+    generateCalls: 1, inputTokens: 12_000, outputTokens: 4_000,
+  });
+  expect(getResearchFinalizationSuffixReserve({ synthesisCompleted: true }, RESEARCH_QUALITY_BOUNDS_V5).generateCalls).toBe(0);
+});
 
 function makeOversizedQualityJournal() {
   const journal = makeJournal(true);
@@ -150,6 +181,31 @@ describe('Research V2 execution bounds', () => {
       checkpointMarginMs: 30_000 });
   });
 
+  it('reserves only synthesis plus the one conditional technical repair for V4', () => {
+    const v4Bounds = { ...RESEARCH_QUALITY_BOUNDS_V3, boundsVersion: 'research-quality-bounds-v4', maxRefinements: 0 };
+    const journal = {
+      version: 2,
+      engine: 'LANGGRAPH_V2',
+      boundsVersion: v4Bounds.boundsVersion,
+      qualityVersion: 1,
+      quality: { bounds: v4Bounds, finalizationVersion: 1, contentVersion: 1 },
+      asOf: '2026-12-01T00:00:00.000Z',
+    };
+
+    expect(resolveResearchExecutionBounds(journal as any)).toEqual(v4Bounds);
+    expect(getResearchFinalizationSuffixReserve({}, v4Bounds as any)).toEqual({
+      physicalCalls: 2, generateCalls: 2, countCalls: 0, logicalSteps: 2,
+      inputTokens: 144_000, outputTokens: 24_000, callTimeMs: 360_000, checkpointMarginMs: 30_000,
+    });
+    expect(getResearchFinalizationSuffixReserve({ requiresCount: true }, v4Bounds as any)).toEqual({
+      physicalCalls: 4, generateCalls: 2, countCalls: 2, logicalSteps: 2,
+      inputTokens: 144_000, outputTokens: 24_000, callTimeMs: 360_000, checkpointMarginMs: 30_000,
+    });
+    expect(getResearchFinalizationSuffixReserve({ synthesisCompleted: true }, v4Bounds as any)).toMatchObject({
+      physicalCalls: 1, generateCalls: 1, callTimeMs: 180_000, checkpointMarginMs: 30_000,
+    });
+  });
+
   it('subtracts completed suffix work and rejects counters outside the pinned maximum', () => {
     expect(getResearchFinalizationSuffixReserve({ synthesisCompleted: true, reviewCompleted: true,
       refinementsUsed: 1, postRefinementReviewsUsed: 1, repairsUsed: 1, requiresCount: true }, RESEARCH_QUALITY_BOUNDS_V1)).toEqual({
@@ -205,6 +261,41 @@ describe('Research V2 execution bounds', () => {
     expect(compacted.journal.quality?.drafts[0]?.hash).toBe(newHash);
     expect(compacted.journal.quality?.review).toBeUndefined();
     expect(assertResearchQualityJournalSize(compacted.journal)).toBeUndefined();
+  });
+
+  it('compacts V4 without scoring away the exact synthesis, repair or result candidate checkpoints', () => {
+    const journal = makeJournal(RESEARCH_QUALITY_BOUNDS_V4);
+    const synthText = `## [g1] Main result\n${'Synthesized result. '.repeat(2_100)}`;
+    const repairText = `## [g1] Repaired result\n${'Repaired result. '.repeat(2_100)}`;
+    const candidate = researchResultV1Schema.parse({ version: 1, status: 'PARTIAL', summary: 'A partial report.',
+      reportText: `## [g1] Main result\n${'Synthesized result. '.repeat(2_100)}`, findings: [], sources: [], conflicts: [], limitations: [],
+      asOf: '2026-12-01T00:00:00.000Z', reportMeta: { researchMode: 'GENERAL_RESEARCH', generatedAt: '2026-12-01T00:00:00.000Z',
+        finalizationVersion: 1, provenanceMode: 'MODEL_ONLY_ADVISORY' } });
+    journal.steps['report-synth'] = { stepId: 'report-synth', phase: 'SYNTH', dependencyIds: [], status: 'SETTLED',
+      logicalRevision: 1, basisHash: 'a'.repeat(64), attemptIds: [] };
+    journal.steps['report-repair'] = { stepId: 'report-repair', phase: 'SYNTH', dependencyIds: ['report-synth'], status: 'SETTLED',
+      logicalRevision: 1, basisHash: 'b'.repeat(64), attemptIds: [] };
+    journal.quality!.drafts = [
+      { stepId: 'report-synth', hash: serviceBodyHash(synthText), score: 0, reportText: synthText },
+      { stepId: 'report-repair', hash: serviceBodyHash(repairText), score: 100, reportText: repairText },
+    ];
+    journal.quality!.settledResults = [
+      { stepId: 'report-synth', result: { reportText: synthText }, provider: 'deepseek', model: 'deepseek-model' },
+      { stepId: 'report-repair', result: { reportText: repairText }, provider: 'deepseek', model: 'deepseek-model' },
+    ];
+    journal.quality!.goalCoverage = [{ goalId: 'g1', evidenceState: 'PARTIAL', answerState: 'PARTIAL',
+      missingCriteria: ['g1:criterion-1'], evidenceIds: ['ev-1'], searchedQueryIds: [] }];
+    journal.resultCandidate = candidate;
+    journal.actionHistory = ['x'.repeat(900_000)];
+
+    const compacted = compactResearchQualityJournalForPersistence(journal);
+
+    expect(compacted.stopRequired).toBe(false);
+    expect(compacted.journal.quality?.executionStopReason).toBeUndefined();
+    expect(compacted.journal.quality?.drafts.map(draft => draft.stepId)).toEqual(['report-synth', 'report-repair']);
+    expect(compacted.journal.quality?.settledResults.map(item => item.stepId)).toEqual(['report-synth', 'report-repair']);
+    expect(compacted.journal.resultCandidate).toEqual(candidate);
+    expect(compacted.journal.quality?.goalCoverage).toEqual(journal.quality?.goalCoverage);
   });
 
   it('returns an unchanged under-limit journal without requiring an early stop', () => {

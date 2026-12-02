@@ -13,7 +13,7 @@ import {
 } from '@lms/types';
 import { PrismaService } from '../../src/infrastructure/prisma/prisma.service.js';
 import { loadDeepSeekServingProfile, type ProviderProfile } from '../../src/agent-core/policies/ai-policy.js';
-import { GroqProviderAdapter } from '../../src/infrastructure/llm/groq-provider.js';
+import { OpenAiCompatibleProviderAdapter } from '../../src/infrastructure/llm/openai-compatible-provider.js';
 import { ResearchRunnerService } from '../../src/learning-research/research-runner.service.js';
 import { ResearchTaskService, toResearchView } from '../../src/learning-research/research-task.service.js';
 import { parkResearchRunForCapacity } from '../../src/learning-research/research-recovery.js';
@@ -195,7 +195,8 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
 
     let triggerWait = true;
     const reviewDraftTexts: string[] = [];
-    const groqAdapter = new GroqProviderAdapter();
+    const groqAdapter = new OpenAiCompatibleProviderAdapter();
+    let planExtraction: ReturnType<OpenAiCompatibleProviderAdapter['extract']> | undefined;
     const capabilityStub: any = {
       evaluateCapabilityRoutes: vi.fn(async () => ({
         authorityActive: true,
@@ -205,7 +206,7 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
           termsVersion: 'research-runtime-fixture-terms-v1' } }],
       })),
       submitResearchV2Step: vi.fn(async (_caller: string, req: Record<string, any>) => {
-        let synthExtraction: ReturnType<GroqProviderAdapter['extract']> | undefined;
+        let synthExtraction: ReturnType<OpenAiCompatibleProviderAdapter['extract']> | undefined;
         if (quality && req.inputSchema === 'research.review.v1') {
           reviewDraftTexts.push(req.input?.draftText);
           const prepared = groqAdapter.prepare(req as AiCapabilityRequest, deepSeekTextProfile);
@@ -214,7 +215,7 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
           expect(Buffer.byteLength(prepared.countTokensBody, 'utf8')).toBeLessThanOrEqual(deepSeekTextProfile.maxPromptBytes);
           expect(Buffer.byteLength(prepared.generationBody, 'utf8')).toBeLessThanOrEqual(AI_REQUEST_MAX_BYTES);
         }
-        if (triggerWait && req.inputSchema === (quality ? 'research.review.v1' : 'research.synthesize.v2')) {
+        if (triggerWait && req.inputSchema === 'research.synthesize.v2') {
           triggerWait = false;
           return {
             kind: 'WAIT_CAPACITY' as const,
@@ -286,7 +287,7 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
       createdTaskIds.add(createdView.id);
       const admitted = await prisma.researchTask.findUniqueOrThrow({ where: { id: createdView.id } });
       expect((admitted.usageJournal as any).qualityVersion).toBe(quality ? 1 : undefined);
-      if (quality) expect((admitted.usageJournal as any).boundsVersion).toBe('research-quality-bounds-v3');
+      if (quality) expect((admitted.usageJournal as any).boundsVersion).toBe('research-quality-bounds-v4');
       const outboxInitial = await prisma.aiAgentJobOutbox.findFirst({
         where: { schemaVersion: 3, job: { path: ['targetId'], equals: createdView.id } },
       });
@@ -377,13 +378,15 @@ describe.skipIf(!enabled)('WP5 Real PostgreSQL + Redis Deep Research V2 Runtime 
         expect(disp2).toBe('COMPLETED');
 
         const pgFinal = await prisma.researchTask.findUnique({ where: { id: createdView.id } });
-        expect(pgFinal?.status).toBe('COMPLETED');
+        expect(pgFinal?.status, JSON.stringify({reason:pgFinal?.reason, coverage:(pgFinal?.usageJournal as any)?.quality?.goalCoverage, candidateStatus:(pgFinal?.usageJournal as any)?.resultCandidate?.status})).toBe('COMPLETED');
         let viewFinal = toResearchView(pgFinal!);
         if (quality) {
           expect((pgFinal?.usageJournal as any).quality.contentVersion).toBe(1);
           const persistedReportText = longReportText.replace('[ev-rt-1]', '[1]').replace('[ev-rt-2]', '[2]');
           const serializedJournal = JSON.stringify(pgFinal?.usageJournal);
-          expect(reviewDraftTexts).toEqual([longReportText, longReportText]);
+          expect(reviewDraftTexts).toEqual([]);
+          expect((pgFinal?.usageJournal as any).quality.finalizationVersion).toBe(1);
+          expect(capabilityStub.submitResearchV2Step.mock.calls.filter(([, req]: any[]) => req.inputSchema === 'research.synthesize.v2')).toHaveLength(2);
           expect((pgFinal?.usageJournal as any).quality.drafts).toContainEqual(expect.objectContaining({ reportText: longReportText }));
           expect((pgFinal?.result as ResearchResultV1).reportText).toBe(persistedReportText);
           expect(viewFinal.result?.reportText).toBe(persistedReportText);

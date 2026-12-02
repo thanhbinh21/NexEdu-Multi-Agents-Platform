@@ -13,15 +13,26 @@ describe('Research request continuity and session state', () => {
     expect(html).not.toContain('APP_BLUEPRINT');
   });
 
-  it('marks running independently of selection and stops animation at useful partial completion', () => {
+  it('marks running independently of selection and labels partial results accurately', () => {
     const base = { id: 'one', goal: 'So sánh công nghệ', updatedAt: '2026-11-30T00:00:00Z', status: 'COLLECTING' as const };
     const running = renderToStaticMarkup(<ResearchHistoryItem task={base} selected={false} onSelect={vi.fn()} />);
     expect(running).toContain('research-session-running');
     expect(running).not.toContain('aria-current');
     const finished = renderToStaticMarkup(<ResearchHistoryItem task={{ ...base, status: 'PARTIAL' }} selected onSelect={vi.fn()} />);
     expect(finished).toContain('aria-current="true"');
-    expect(finished).toContain('Hoàn thành');
-    expect(finished).not.toContain('một phần');
+    expect(finished).toContain('Kết quả một phần');
+    expect(finished).not.toContain('Hoàn thành</span>');
     expect(finished).not.toContain('research-session-running');
+  });
+
+  it('labels completed tasks with insufficient evidence without claiming success', () => {
+    const base = { id: 'one', goal: 'So sánh công nghệ', updatedAt: '2026-11-30T00:00:00Z', status: 'COMPLETED' as const };
+    const task = {
+      ...base,
+      result: { status: 'INSUFFICIENT_EVIDENCE' } as NonNullable<Parameters<typeof ResearchHistoryItem>[0]['task']['result']>,
+    };
+    const html = renderToStaticMarkup(<ResearchHistoryItem task={task} selected={false} onSelect={vi.fn()} />);
+    expect(html).toContain('Chưa đủ tài liệu');
+    expect(html).not.toContain('Hoàn thành</span>');
   });
 });

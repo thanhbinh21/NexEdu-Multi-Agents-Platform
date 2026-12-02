@@ -1,7 +1,6 @@
-export function agentActorAllowed(policy: {
+export function isAgentPolicyEnabled(policy: {
   providerEnabled?: boolean;
-  evaluationProfile?: { allowedActors: readonly string[] };
-}, userId: string): boolean {
-  return policy.evaluationProfile ? (policy.evaluationProfile.allowedActors?.includes(userId) ?? false)
-    : policy.providerEnabled === true;
+  evaluationProfile?: unknown;
+}): boolean {
+  return policy.evaluationProfile ? true : policy.providerEnabled === true;
 }

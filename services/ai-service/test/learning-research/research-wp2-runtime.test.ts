@@ -10,7 +10,7 @@ import {
   type ResearchResultV1,
 } from '@lms/types';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
-import { GroqProviderAdapter } from '../../src/infrastructure/llm/groq-provider.js';
+import { OpenAiCompatibleProviderAdapter } from '../../src/infrastructure/llm/openai-compatible-provider.js';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import { isResearchBackupEnabled, type ProviderProfile } from '../../src/agent-core/policies/ai-policy.js';
 import {
@@ -421,7 +421,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
 
     it('supports research.plan.v2 and research.next-action.v1 in ProviderRegistry and GroqProviderAdapter', () => {
       const registry = new AiProviderRegistry();
-      const groqAdapter = new GroqProviderAdapter(registry);
+      const groqAdapter = new OpenAiCompatibleProviderAdapter(registry);
       const profile = makeProfile();
       const groqProfile = makeGroqProfile();
       const consent = { termsVersion: 'research-free-20261122-v1', profileVersion: 'research-gemini-free-v1', accepted: true };
@@ -465,7 +465,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 90 },
       });
       expect((extractedPlan.result as { plan: { version: number }; providerCalls: number }).plan.version).toBe(2);
-      expect((extractedPlan.result as { providerCalls: number }).providerCalls).toBe(2);
+      expect((extractedPlan.result as { providerCalls: number }).providerCalls).toBe(1);
 
       // Groq requests use a lowercase JSON schema rather than Gemini's uppercase schema types.
       const groqPreparedPlan = groqAdapter.prepare(
@@ -530,7 +530,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
 
     it('normalizes flat-schema discriminated action/decide/catalog-url noise without weakening security checks', () => {
       const registry = new AiProviderRegistry();
-      const groqAdapter = new GroqProviderAdapter(registry);
+      const groqAdapter = new OpenAiCompatibleProviderAdapter(registry);
       const profile = {
         capability: 'research-text' as const, enabled: true, configured: true, provider: 'gemini' as const,
         model: 'gemini-3.5-flash-lite', projectId: 'project-a', apiKey: 'test-key',
@@ -1092,8 +1092,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
 
       const groqCalls: string[] = [];
       const primaryCalls: string[] = [];
-      const deepseekProfileVersion = `deepseek-v1@${'e'.repeat(32)}`;
-      const deepseekTermsVersion = 'deepseek-authorized-processing-v1';
+      const groqProfileVersion = `groq-v1@${'e'.repeat(32)}`;
+      const groqTermsVersion = 'groq-zdr-general-v1';
       const capabilityMock = {
         submitCapability: vi.fn(async (_c: string, req: { requestId: string; inputSchema: string }) => {
           primaryCalls.push(req.requestId);
@@ -1102,15 +1102,15 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         getUsageProjection: vi.fn(async () => ({
           dispatchCertainty: 'NOT_SENT',
           providerFailure: {
-            provider: 'gemini',
+            provider: 'deepseek',
             phase: 'GENERATE',
             errorOrigin: 'PROVIDER',
             category: 'TRANSIENT_SERVER_ERROR',
             providerStatus: 503,
           },
         })),
-        getBackupConsentProfile: vi.fn(async () => ({ provider: 'deepseek', model: 'deepseek-v4-flash',
-          profileVersion: deepseekProfileVersion, termsVersion: deepseekTermsVersion, disclosure: 'Research provider.' })),
+        getBackupConsentProfile: vi.fn(async () => ({ provider: 'groq', model: 'openai/gpt-oss-120b',
+          profileVersion: groqProfileVersion, termsVersion: groqTermsVersion, disclosure: 'Research provider.' })),
         submitBackupCapability: vi.fn(async (_c: string, req: { requestId: string; inputSchema: string }) => {
           groqCalls.push(req.requestId);
           if (req.inputSchema === 'research.plan.v2') {
@@ -1152,7 +1152,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       const lease = makeLease(taskId, {
         input: {
           ...makeLease(taskId).input,
-          backupConsent: { termsVersion: deepseekTermsVersion, profileVersion: deepseekProfileVersion, accepted: true },
+          backupConsent: { termsVersion: groqTermsVersion, profileVersion: groqProfileVersion, accepted: true },
         },
       });
       const out = await runner.runClaimed(lease, new AbortController().signal, {
@@ -1182,7 +1182,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       ]);
       expect(Object.keys(journalState.backupClaims)).toHaveLength(1);
       expect(journalState.backupClaims['1->2']?.state).toBe('SETTLED');
-      expect(journalState.backupClaims['1->2']?.provider).toBe('deepseek');
+      expect(journalState.backupClaims['1->2']?.provider).toBe('groq');
 
       // Must block Backup when primary returned UNKNOWN (!restartSafe), even with allowResearchTextBackup=true
       const unknownTaskId = randomUUID();
@@ -1507,7 +1507,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       };
 
       const decideCountBeforeCrash = { count: 0 };
-      const groqReqs: Array<{ consent: unknown; backupConsent: unknown; inputSchema: string }> = [];
+      const groqReqs: Array<{ requestId: string; consent: unknown; backupConsent: unknown; inputSchema: string }> = [];
       let crashOnSynth = true;
       const groqProfileVersion = `research-groq-backup-v1@${'f'.repeat(32)}`;
       const groqTermsVersion = 'groq-zdr-general-v1';
@@ -1541,10 +1541,11 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
           }
           return { status: 'FAILED', reason: 'UNAVAILABLE' };
         }),
-        getUsageProjection: vi.fn(async () => ({
+        getUsageProjection: vi.fn(async (_caller: string, requestId: string) => groqReqs.some(req => req.requestId === requestId)
+          ? { dispatchCertainty: 'UNKNOWN' } : ({
           dispatchCertainty: 'NOT_SENT',
           providerFailure: {
-            provider: 'gemini',
+            provider: 'deepseek',
             phase: 'GENERATE',
             errorOrigin: 'PROVIDER',
             category: 'TRANSIENT_SERVER_ERROR',
@@ -1553,8 +1554,8 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         })),
         getBackupConsentProfile: vi.fn(async () => ({ provider: 'groq', model: 'openai/gpt-oss-120b',
           profileVersion: groqProfileVersion, termsVersion: groqTermsVersion, disclosure: 'Research provider.' })),
-        submitBackupCapability: vi.fn(async (_c: string, req: { consent: unknown; backupConsent: unknown; inputSchema: string }) => {
-          groqReqs.push({ consent: req.consent, backupConsent: req.backupConsent, inputSchema: req.inputSchema });
+        submitBackupCapability: vi.fn(async (_c: string, req: { requestId: string; consent: unknown; backupConsent: unknown; inputSchema: string }) => {
+          groqReqs.push(req);
           if (crashOnSynth) return { status: 'UNKNOWN' };
           return {
             status: 'SETTLED',
@@ -1599,11 +1600,12 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         accepted: true,
       });
 
-      // Resume in Epoch 2: MUST resume directly at SYNTHESIZE without re-calling DECIDE on Groq!
+      // After CPM has reconciled the request, resume at SYNTHESIS using the same request ID.
       crashOnSynth = false;
       expect(await runner.runClaimed(lease, new AbortController().signal, deps)).toBe('COMPLETED');
       expect(decideCountBeforeCrash.count).toBe(1);
       expect(groqReqs.map((r) => r.inputSchema)).toEqual(['research.synthesize.v1', 'research.synthesize.v1']);
+      expect(groqReqs[1]!.requestId).toBe(groqReqs[0]!.requestId);
     });
 
     it('AiCapabilityService.assertOperationalBackup allows Epoch 2 steps when backupClaims["1->2"].state is SETTLED and blocks FAILED', async () => {
@@ -1618,11 +1620,12 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       const makeSvc = (claimState: 'CLAIMED' | 'SETTLED' | 'FAILED') => {
         const svc = new AiCapabilityService(
           {
+            aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
             aiProviderRequest: {
               findUnique: vi.fn(async () => ({
                 callerService: 'ai-service',
                 requestId: sourceReqId,
-                provider: 'gemini',
+                provider: 'deepseek',
                 status: 'FAILED',
                 capability: 'research-text',
                 ownerResourceRef: `RESEARCH_TASK:${createHash('sha256').update(taskId).digest('hex')}:actor-${actorHash}`,
@@ -1633,9 +1636,9 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
             },
           } as never,
           { getCapabilityCandidates: vi.fn(() => [
-            { capability: 'research-text', provider: 'gemini', enabled: true, configured: true,
-              model: 'gemini-4-hydrogen', projectId: 'gemini-project', profileVersion: 'research-gemini-v1',
-              termsVersion: 'research-gemini-terms-v1', routeVersion: 'gemini-route', disclosure: 'Gemini.' },
+            { capability: 'research-text', provider: 'deepseek', enabled: true, configured: true,
+              model: 'deepseek-v4-flash', projectId: 'deepseek-project', profileVersion: 'research-deepseek-v1',
+              termsVersion: 'deepseek-authorized-processing-v1', routeVersion: 'deepseek-route', disclosure: 'DeepSeek.' },
             { capability: 'research-text', provider: 'groq', enabled: true, configured: true,
               model: 'openai/gpt-oss-120b', projectId: 'groq-project', profileVersion: 'or-profile@abc',
               termsVersion: 'groq-terms-v1', routeVersion: 'groq-route', disclosure: 'Groq.' },
@@ -1650,7 +1653,7 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
           generateDispatchState: 'NOT_SENT',
           dispatchCertainty: 'NOT_SENT',
           providerFailure: {
-            provider: 'gemini',
+            provider: 'deepseek',
             phase: 'GENERATE',
             errorOrigin: 'PROVIDER',
             category: 'TRANSIENT_SERVER_ERROR',
@@ -1660,14 +1663,16 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         return { svc, claimState };
       };
 
-      const buildOwner = (claimState: 'CLAIMED' | 'SETTLED' | 'FAILED') => ({
+      const buildOwner = (claimState: 'CLAIMED' | 'SETTLED' | 'FAILED', backupConsent: {
+        termsVersion: string; profileVersion: string; accepted: boolean;
+      }) => ({
         ownerId: actorId,
         requestId: randomUUID(),
         revision: 2,
         acceptedAt: new Date(),
         status: 'SYNTHESIZING',
         input: {
-          backupConsent: { termsVersion: 'groq-terms-v1', profileVersion: 'or-profile@abc', accepted: true },
+          backupConsent,
         },
         usageJournal: {
           version: 1,
@@ -1708,27 +1713,30 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         },
       });
 
+      const settledCase = makeSvc('SETTLED');
+      const profile = await settledCase.svc.getBackupConsentProfile('research-text', ['ai:research:use']);
+      expect(profile?.provider).toBe('groq');
+      const backupConsent = { termsVersion: profile!.termsVersion, profileVersion: profile!.profileVersion, accepted: true };
       const baseReq = {
         callerService: 'ai-service',
         requestId: synthBackupReqId,
         purpose: 'research-text',
         resource: { kind: 'RESEARCH_TASK', id: taskId, revision: 2 },
         provenance: { source: 'SYSTEM', actorId, taskId, traceId: 't-op' },
-        backupConsent: { termsVersion: 'groq-terms-v1', profileVersion: 'or-profile@abc', accepted: true },
+        backupConsent,
       };
 
-      const settledCase = makeSvc('SETTLED');
       await expect(
         (settledCase.svc as unknown as {
           assertOperationalBackup: (c: string, r: unknown, o: unknown, a: string) => Promise<void>;
-        }).assertOperationalBackup('ai-service', baseReq, buildOwner('SETTLED'), 'dev-auth-1'),
+        }).assertOperationalBackup('ai-service', baseReq, buildOwner('SETTLED', backupConsent), 'dev-auth-1'),
       ).resolves.toBeUndefined();
 
       const failedCase = makeSvc('FAILED');
       await expect(
         (failedCase.svc as unknown as {
           assertOperationalBackup: (c: string, r: unknown, o: unknown, a: string) => Promise<void>;
-        }).assertOperationalBackup('ai-service', baseReq, buildOwner('FAILED'), 'dev-auth-1'),
+        }).assertOperationalBackup('ai-service', baseReq, buildOwner('FAILED', backupConsent), 'dev-auth-1'),
       ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     });
   });
@@ -1895,8 +1903,6 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
           },
         } as never,
         { getCapabilityCandidates: vi.fn(() => []) } as never,
-        {} as never,
-        {} as never,
       );
       vi.spyOn(capSvc, 'getUsageProjection').mockResolvedValue({
         attemptIds: ['att-1'],
@@ -2396,48 +2402,44 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
       expect(result.limitations.join(' ')).not.toMatch(/PROVIDER_UNAVAILABLE|SYNTHESIS_FALLBACK|PROVIDER_TEMPORARILY_UNAVAILABLE|UNAVAILABLE/u);
     });
 
-    it('supports Gemini 4 Hydrogen thinkingConfig (LOW across COMPANION/PLAN/DECIDE/SYNTH) while keeping MINIMAL on gemini-3.5-flash-lite and structured output', async () => {
+    it('sets OpenAI-compatible reasoning_effort and structured output cleanly across COMPANION/PLAN/DECIDE/SYNTH', async () => {
+      const { OpenAiCompatibleProviderAdapter } = await import('../../src/infrastructure/llm/openai-compatible-provider.js');
       const { AiProviderRegistry } = await import('../../src/infrastructure/llm/provider-registry.js');
       const registry = new AiProviderRegistry();
-      const g4Profile: any = {
-        capability: 'research-text', enabled: true, configured: true, provider: 'gemini',
-        model: 'gemini-4-hydrogen', projectId: 'proj-a', apiKey: 'fake-key',
+      const adapter = new OpenAiCompatibleProviderAdapter(registry);
+      const oaiProfile: any = {
+        capability: 'research-text', enabled: true, configured: true, provider: 'groq',
+        protocol: 'openai-chat-completions', gatewayId: 'groq-default', logicalModelId: 'openai/gpt-oss-120b',
+        model: 'openai/gpt-oss-120b', accountAlias: 'nexedu-test', apiKey: 'fake-key',
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
         maxPromptBytes: 100_000, maxInputTokens: 32_000, maxOutputTokens: 4_000,
-        timeoutMs: 30_000, freeTier: true, thinkingLevel: 'LOW',
-        profileVersion: 'p-v1', termsVersion: 't-v1',
-        pricing: { version: 'free', freeTierOnly: true, inputMicrosPerMillion: '0', outputMicrosPerMillion: '0' },
-        limits: { rpm: 5, tpm: 250_000, rpd: 20 },
-      };
-      const flashLiteProfile: any = {
-        ...g4Profile, model: 'gemini-3.5-flash-lite', thinkingLevel: 'MINIMAL',
+        timeoutMs: 30_000, freeTier: true, supportsTools: true, supportsStructuredOutputs: true, supportsStreaming: false,
+        profileVersion: 'p-v1', termsVersion: 't-v1', policyVersion: 'pol-v1', routeVersion: 'rv-1',
+        pricing: { version: 'free', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n, requestMicros: 0n,
+          actorDailyUsdMicros: 0n, projectDailyUsdMicros: 0n, globalDailyUsdMicros: 0n },
+        limits: { rpm: 30, tpm: 8_000, rpd: 1_000 },
       };
 
-      // Gemini 4 Hydrogen rejects MINIMAL (HTTP 400 MODEL_THINKING_UNSUPPORTED) and requires LOW; Flash Lite uses MINIMAL
       const companionReq: any = {
         requestId: randomUUID(), purpose: 'companion-text', inputSchema: 'companion.generation.v1',
         dataPolicy: 'GENERAL', consent: { accepted: true, profileVersion: 'p-v1', termsVersion: 't-v1' },
         input: { approvedProfile: { id: 'companion.default', version: 'v1' }, query: 'Hello', messages: [], passages: [], retrievalReason: 'NO_MATCH' },
         options: { maxOutputTokens: 1_000 }, deadlineAt: new Date(Date.now() + 60_000).toISOString(),
       };
-      const prepCompanion = registry.prepare(companionReq, { ...g4Profile, capability: 'companion-text' });
+      const prepCompanion = adapter.prepare(companionReq, { ...oaiProfile, capability: 'companion-text', reasoningEffort: 'medium' });
       const companionBody = JSON.parse(prepCompanion.generationBody);
-      expect(companionBody.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
-      const prepCompanionFlashLite = registry.prepare(companionReq, { ...flashLiteProfile, capability: 'companion-text' });
-      expect(JSON.parse(prepCompanionFlashLite.generationBody).generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'MINIMAL' });
+      expect(companionBody.reasoning_effort).toBe('medium');
 
-      // RESEARCH_PLAN_V2 uses LOW
       const planReq: any = {
         requestId: randomUUID(), purpose: 'research-text', inputSchema: 'research.plan.v2',
         dataPolicy: 'GENERAL', consent: { accepted: true, profileVersion: 'p-v1', termsVersion: 't-v1' },
         input: { goal: 'Build a dental booking app', language: 'vi', researchMode: 'APP_BLUEPRINT', allowedPublishers: ['postgresql-docs'] },
         options: { maxOutputTokens: 1_000 }, deadlineAt: new Date(Date.now() + 60_000).toISOString(),
       };
-      const prepPlan = registry.prepare(planReq, g4Profile);
+      const prepPlan = adapter.prepare(planReq, oaiProfile);
       const planBody = JSON.parse(prepPlan.generationBody);
-      expect(planBody.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
-      expect(planBody.generationConfig.responseFormat.text.mimeType).toBe('APPLICATION_JSON');
+      expect(planBody.response_format?.type).toBe('json_schema');
 
-      // RESEARCH_DECIDE uses LOW on gemini-4-hydrogen (since MINIMAL triggers HTTP 400) and MINIMAL on gemini-3.5-flash-lite
       const decideReq: any = {
         ...planReq, requestId: randomUUID(), inputSchema: 'research.next-action.v1',
         input: {
@@ -2448,27 +2450,10 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
         },
         options: { maxOutputTokens: 300 },
       };
-      const prepDecide = registry.prepare(decideReq, g4Profile);
+      const prepDecide = adapter.prepare(decideReq, oaiProfile);
       const decideBody = JSON.parse(prepDecide.generationBody);
-      expect(decideBody.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
-      expect(decideBody.generationConfig.responseFormat.text.mimeType).toBe('APPLICATION_JSON');
-      const prepDecideFlashLite = registry.prepare(decideReq, flashLiteProfile);
-      expect(JSON.parse(prepDecideFlashLite.generationBody).generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'MINIMAL' });
-
-      // RESEARCH_SYNTH uses LOW
-      const synthReq: any = {
-        ...planReq, requestId: randomUUID(), inputSchema: 'research.synthesize.v1',
-        input: {
-          goal: 'Build a dental booking app', language: 'vi', researchMode: 'APP_BLUEPRINT',
-          asOf: '2026-11-23T05:45:00.000Z',
-          subQuestions: [{ questionId: 'q1', question: 'Check PG', desiredEvidenceKind: 'MANUAL' }],
-          evidencePacket: [],
-        },
-        options: { maxOutputTokens: 3_000 },
-      };
-      const prepSynth = registry.prepare(synthReq, g4Profile);
-      const synthBody = JSON.parse(prepSynth.generationBody);
-      expect(synthBody.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
+      expect(decideBody.reasoning_effort).toBe('low');
+      expect(decideBody.response_format?.type).toBe('json_schema');
     });
 
     it('normalizes A1_PLAN READ_CATALOG long fallbackQuestion, A2_BLUEPRINT_SYNTH empty optional strings, and D_BOUNDED_DECIDE bounds', async () => {

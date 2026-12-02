@@ -77,6 +77,7 @@ export const companionTurnReasons: Record<string, string> = {
   CONSENT_STALE: 'Điều khoản đã thay đổi. Hãy đồng ý lại trước khi tiếp tục.',
   SOURCE_UNAVAILABLE: 'Nguồn NexEdu đang tạm thời không khả dụng.',
   LOCAL_QUOTA_DENIED: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.',
+  STALE_TASK: 'Hội thoại vừa được cập nhật kết quả mới. Hệ thống đã đồng bộ lại; bạn có thể gửi tiếp ngay.',
   INPUT_TOO_LARGE: 'Câu hỏi và ngữ cảnh vượt giới hạn xử lý. Hãy rút gọn hoặc bắt đầu hội thoại mới.',
   PROVIDER_DISABLED: 'Trợ lý AI hiện chưa thể xử lý yêu cầu. Bạn vẫn có thể mở nguồn học NexEdu.',
 };

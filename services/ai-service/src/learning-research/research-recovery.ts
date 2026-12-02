@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import type { AiBackgroundJobV3, ResearchExecutionJournalV2 } from '@lms/types';
 import { lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
+import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { RESEARCH_ACTIVE_STATUSES, type ResearchLease } from './research-task.service.js';
 import {
@@ -17,6 +19,19 @@ export type ResearchOutboxReconcileOutcome =
   | 'DEAD_LETTERED'
   | 'HELD'
   | 'COMPLETED';
+
+/**
+ * Locks the singleton runtime authority row inside the caller's Prisma transaction
+ * before any `research_tasks` or `ai_agent_job_outbox` row lock so sweep, claim,
+ * and rebind paths share one canonical lock order (`authority -> ... -> task -> outbox`).
+ */
+export async function lockRuntimeAuthorityForUpdate(
+  tx: Prisma.TransactionClient | Record<string, any>,
+): Promise<void> {
+  if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+    await (tx as Prisma.TransactionClient).$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+  }
+}
 
 /**
  * Locks a ResearchTask row inside the caller's Prisma transaction before any
@@ -407,7 +422,7 @@ export async function reconcileResearchRunOutbox(
 /**
  * Parks an active V2 Research run cleanly for a planned quota/capacity wait window
  * without incrementing crash `executionAttempts`. Preserves canonical lock order:
- * `research_tasks` FOR UPDATE -> `ai_agent_job_outbox` FOR UPDATE.
+ * `ai_runtime_authorities` -> `research_tasks` -> `ai_agent_job_outbox` FOR UPDATE.
  */
 export async function parkResearchRunForCapacity(
   tx: Prisma.TransactionClient | Record<string, any>,
@@ -420,6 +435,7 @@ export async function parkResearchRunForCapacity(
   },
 ): Promise<boolean> {
   const client = tx as Prisma.TransactionClient;
+  await lockRuntimeAuthorityForUpdate(client);
   await lockResearchTaskForUpdate(client, args.lease.taskId);
   const row = await lockBackgroundJob(client, args.job);
   if (
@@ -474,4 +490,75 @@ export async function parkResearchRunForCapacity(
     },
   });
   return outboxUpdated.count === 1;
+}
+
+/**
+ * Local-only current-generation JOIN rebind (§10.3 / MA-D12).
+ * Keeps original terminal task.writerGeneration, executionSession, workflowEpoch, and CPM accounting untouched.
+ * Never applies to non-terminal tasks or reactivates inference.
+ */
+export async function rebindStrandedResearchJoin(
+  tx: Prisma.TransactionClient | Record<string, any>,
+  taskId: string,
+  now = new Date(),
+  traceId = 'rebind-join',
+  options?: { locksHeld?: boolean },
+): Promise<{ rebound: boolean; jobId?: string; reason?: string }> {
+  const client = tx as Prisma.TransactionClient;
+  if (!options?.locksHeld) {
+    await lockRuntimeAuthorityForUpdate(client);
+    await lockResearchTaskForUpdate(client, taskId);
+  }
+
+  const [authority, task] = await Promise.all([
+    client.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } }),
+    client.researchTask.findUnique({ where: { id: taskId } }),
+  ]);
+
+  if (!authority || authority.state !== 'ACTIVE') {
+    return { rebound: false, reason: 'AUTHORITY_NOT_ACTIVE' };
+  }
+  if (!task || (task.status !== 'COMPLETED' && task.status !== 'PARTIAL')) {
+    return { rebound: false, reason: 'TASK_NOT_TERMINAL_ARTIFACT' };
+  }
+  if (task.handoffStatus !== 'PENDING' || !task.resultHash || !task.conversationId || !task.parentRequestId) {
+    return { rebound: false, reason: 'HANDOFF_NOT_PENDING' };
+  }
+  const deliveryUntil = task.deliveryUntil ?? task.workingExpiresAt;
+  if (deliveryUntil.getTime() <= now.getTime()) {
+    return { rebound: false, reason: 'RETENTION_ELAPSED' };
+  }
+
+  const conversation = await client.learningCompanionConversation.findUnique({
+    where: { id: task.conversationId },
+    select: { id: true, ownerId: true, status: true, payloadExpiresAt: true },
+  });
+  if (!conversation || conversation.ownerId !== task.ownerId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= now) {
+    return { rebound: false, reason: 'RECIPIENT_UNAVAILABLE' };
+  }
+
+  const rebindDedupeKey = `rebind:${createHash('sha256')
+    .update(`${task.id}:${task.workflowEpoch}:${task.resultHash}:${authority.generation}:JOIN_RESEARCH`)
+    .digest('hex')
+    .slice(0, 32)}`;
+
+  const existing = await client.aiAgentJobOutbox.findUnique({ where: { dedupeKey: rebindDedupeKey } });
+  if (existing) {
+    return { rebound: true, jobId: existing.id };
+  }
+
+  const created = await enqueueBackgroundJobV3(client, {
+    kind: 'JOIN_RESEARCH',
+    targetId: task.id,
+    targetRevision: task.revision,
+    writerGeneration: authority.generation,
+    workflowEpoch: task.workflowEpoch,
+    profileVersion: task.profileVersion,
+    expiresAt: deliveryUntil.toISOString(),
+    traceId,
+    causationId: task.requestId,
+    dedupeKey: rebindDedupeKey,
+  });
+
+  return { rebound: true, jobId: created.jobId };
 }

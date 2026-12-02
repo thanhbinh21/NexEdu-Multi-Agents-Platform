@@ -230,6 +230,96 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
     await assertStaleJobDoesNotClaim(1, 1, skip);
   }, 30_000);
 
+  it('retries a concurrent Research claim revision when canceling without a stale-revision precondition', async ({ skip }) => {
+    const prisma = new PrismaService();
+    let taskId: string | undefined;
+    let jobId: string | undefined;
+    try {
+      const generation = await generationOrSkip(prisma, skip);
+      const now = new Date();
+      const activeResearch = await prisma.researchTask.count({ where: {
+        status: { in: ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'] },
+        workerSlot: { not: null }, leaseUntil: { gt: now },
+      } });
+      if (activeResearch > 0) return skip('Research execution slots are occupied');
+
+      taskId = randomUUID();
+      jobId = randomUUID();
+      const ownerId = randomUUID();
+      const requestId = randomUUID();
+      const profileVersion = 'cancel-claim-race-fixture-v1';
+      const deadlineAt = new Date(now.getTime() + 15 * 60_000);
+      const input = {
+        requestId,
+        goal: 'Prove Research claim and cancellation revision fencing',
+        seeds: [],
+        language: 'en',
+        researchMode: 'TECH_DECISION',
+        consent: { accepted: true, termsVersion: profileVersion, profileVersion },
+      };
+      const job = aiBackgroundJobV3Schema.parse({ schemaVersion: 3, jobId, kind: 'RUN_RESEARCH', targetId: taskId,
+        targetRevision: 1, workflowEpoch: 1, deliveryRevision: 1, writerGeneration: generation,
+        profileVersion, expiresAt: deadlineAt.toISOString() });
+
+      await prisma.$transaction(async tx => {
+        await tx.researchTask.create({ data: { id: taskId!, ownerId, requestId, requestHash: 'cancel-claim-race-fixture',
+          status: 'QUEUED', phase: 'QUEUED', writerGeneration: generation, revision: 1, backgroundRevision: 1,
+          workflowEpoch: 1, leaseToken: 0, deadlineAt, workingExpiresAt: deadlineAt,
+          metadataExpiresAt: new Date(deadlineAt.getTime() + 24 * 60 * 60_000), policyVersion: profileVersion,
+          profileVersion, termsVersion: profileVersion, sourcePolicyVersion: 'cancel-claim-race-source-v1', input } });
+        await tx.aiAgentJobOutbox.create({ data: { id: jobId!, dedupeKey: `v3:cancel-claim-race:${taskId}`,
+          schemaVersion: 3, status: 'V3', deliveryState: 'CLAIMED', job: job as unknown as Prisma.InputJsonValue } });
+      });
+
+      let markRead!: () => void;
+      let releaseRead!: () => void;
+      const readComplete = new Promise<void>(resolve => { markRead = resolve; });
+      const resumeCancel = new Promise<void>(resolve => { releaseRead = resolve; });
+      let blocked = false;
+      const taskDelegate = prisma.researchTask;
+      const gatedTaskDelegate = new Proxy(taskDelegate, { get(target, property) {
+        const value = Reflect.get(target, property, target);
+        if (property === 'findFirst') return async (args: Record<string, any>) => {
+          const row = await value.call(target, args);
+          if (!blocked && args.where?.id === taskId && args.where?.ownerId === ownerId) {
+            blocked = true;
+            markRead();
+            await resumeCancel;
+          }
+          return row;
+        };
+        return typeof value === 'function' ? value.bind(target) : value;
+      } });
+      const gatedPrisma = new Proxy(prisma, { get(target, property) {
+        if (property === 'researchTask') return gatedTaskDelegate;
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      } }) as PrismaService;
+      const research = new ResearchTaskService(gatedPrisma);
+      const cancelPromise = research.cancelResearchTask(ownerId, taskId, {}).then(
+        view => ({ status: 'fulfilled' as const, view }),
+        error => ({ status: 'rejected' as const, error }),
+      );
+
+      await readComplete;
+      try {
+        const claim = await research.claim(taskId, job);
+        expect(claim.kind).toBe('CLAIMED');
+      } finally {
+        releaseRead();
+      }
+      const cancel = await cancelPromise;
+      expect(cancel.status).toBe('fulfilled');
+      if (cancel.status === 'fulfilled') expect(cancel.view).toMatchObject({ status: 'CANCELLED', phase: 'TERMINAL' });
+      const finalTask = await prisma.researchTask.findUniqueOrThrow({ where: { id: taskId } });
+      expect(finalTask).toMatchObject({ status: 'CANCELLED', phase: 'TERMINAL', workerSlot: null, leaseUntil: null, workflowEpoch: 2 });
+    } finally {
+      if (jobId) await prisma.aiAgentJobOutbox.deleteMany({ where: { id: jobId } });
+      if (taskId) await prisma.researchTask.deleteMany({ where: { id: taskId } });
+      await prisma.$disconnect();
+    }
+  }, 30_000);
+
   it('keeps a valid queued Companion job recoverable while authority is paused and claims it after reactivation', async ({ skip }) => {
     const prisma = new PrismaService();
     try {
@@ -403,7 +493,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
       expect(assertDevelopmentTargetUrl('ai', process.env.DATABASE_URL_AI!).endpointId).toBe('ep-red-resonance-a1s78pyx');
       const [identity] = await prisma.$queryRaw<Array<{ database: string; schema: string }>>`
         SELECT current_database()::text AS database, current_schema()::text AS schema`;
-      expect(identity).toMatchObject({ database: 'neondb', schema: 'public' });
+      expect(identity).toMatchObject({ database: 'nexedu_ai', schema: 'public' });
 
       const generation = await isolationGenerationOrSkip(prisma, skip);
       const hashesBefore = await claimTableHashes(prisma);
@@ -493,7 +583,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
       expect(assertDevelopmentTargetUrl('ai', process.env.DATABASE_URL_AI!).endpointId).toBe('ep-red-resonance-a1s78pyx');
       const [identity] = await prisma.$queryRaw<Array<{ database: string; schema: string }>>`
         SELECT current_database()::text AS database, current_schema()::text AS schema`;
-      expect(identity).toMatchObject({ database: 'neondb', schema: 'public' });
+      expect(identity).toMatchObject({ database: 'nexedu_ai', schema: 'public' });
       const generation = await isolationGenerationOrSkip(prisma, skip);
       const hashesBefore = await qualificationBoundaryHashes(prisma);
       await expect(prisma.$transaction(async tx => {

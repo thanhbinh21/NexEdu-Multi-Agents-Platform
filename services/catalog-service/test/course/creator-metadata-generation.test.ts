@@ -16,6 +16,7 @@ describe('Creator metadata generation', () => {
         sourceText: 'React', targets: [{ field: 'courseTitle' }], baseValues: { courseTitle: 'Old title' },
       });
       expect(generate.mock.calls[0]?.[0].provenance).toMatchObject({ actorId: 'creator-1' });
+      expect(generate.mock.calls[0]?.[0].inputSchema).toBe('draft.text.v1');
       expect(generate.mock.calls[0]?.[0].backupConsent).toEqual({ accepted: true, profileVersion: 'backup-1', termsVersion: 'terms-backup' });
       expect(result.usage).toMatchObject({ inputTokens: 100, outputTokens: 12 });
       expect(result.usage).not.toHaveProperty('billingPolicy');
