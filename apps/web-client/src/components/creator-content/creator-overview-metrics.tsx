@@ -7,16 +7,16 @@ export function CreatorOverviewMetrics({ courses, loading, asOf }: { courses: Ar
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <MetricCard
-        label="Tổng khóa học"
+        label="Tổng Content"
         value={loading ? '...' : stats === null ? '—' : stats.total.toLocaleString('vi-VN')}
-        hint={stats === null ? 'Số liệu chưa tải được từ dữ liệu khóa học của bạn.' : `${stats.published} đã xuất bản · ${stats.draft} bản nháp · cập nhật ${asOf}`}
+        hint={stats === null ? 'Số liệu chưa tải được từ dữ liệu Content của bạn.' : `${stats.published} đã xuất bản · ${stats.draft} bản nháp · cập nhật ${asOf}`}
         icon={<BookOpen className="size-5" />}
         tone="default"
       />
       <MetricCard
         label="Lượt ghi danh"
         value={loading ? '...' : stats === null ? '—' : `${stats.enrollments.state === 'partial' ? '≥ ' : ''}${stats.enrollments.value.toLocaleString('vi-VN')}`}
-        hint={stats === null ? 'Số liệu chưa tải được từ dữ liệu khóa học của bạn.' : stats.enrollments.state === 'partial' ? `Ít nhất; thiếu lượt ghi danh của một số khóa học · cập nhật ${asOf}` : `Toàn bộ khóa học của bạn · cập nhật ${asOf}`}
+        hint={stats === null ? 'Số liệu chưa tải được từ dữ liệu Content của bạn.' : stats.enrollments.state === 'partial' ? `Ít nhất; thiếu lượt ghi danh của một số Content · cập nhật ${asOf}` : `Toàn bộ Content của bạn · cập nhật ${asOf}`}
         icon={<Users className="size-5" />}
         tone="primary"
       />

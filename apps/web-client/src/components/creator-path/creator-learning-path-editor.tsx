@@ -18,12 +18,14 @@ import {
   publishCreatorLearningPathAction,
   generateCreatorPathThumbnailAction,
   saveCreatorLearningPathAction,
+  updateCreatorLearningPathQaConfigurationAction,
 } from '@/app/actions/creator-learning-path';
 import { confirmMediaUploadAction, requestCreatorPathThumbnailUploadAction } from '@/app/actions/instructor/media';
 import { CreatorThumbnailPicker } from '@/components/instructor/course-authoring/creator-thumbnail-picker';
 import { CreatorLearningPathFeedback } from '@/components/creator-path/creator-learning-path-feedback';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { SoftSelect } from '@/components/ui/soft-select';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -106,11 +108,14 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   const [references, setReferences] = useState<CreatorLearningPathReferencesDto>({ courses: [], contents: [], items: [] });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingQaConfiguration, setSavingQaConfiguration] = useState(false);
+  const [disableQaConfirmationOpen, setDisableQaConfirmationOpen] = useState(false);
   const [canRetrySave, setCanRetrySave] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [qaConfigurationError, setQaConfigurationError] = useState<string | null>(null);
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
   const [thumbnailError, setThumbnailError] = useState<string | null>(null);
   const [thumbnailUploading, setThumbnailUploading] = useState(false);
@@ -119,6 +124,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   const [conflict, setConflict] = useState<CreatorLearningPathOwnerDto | null>(null);
   const [attempt, setAttempt] = useState(0);
   const pendingSave = useRef<{ commandId: string; documentJson: string } | null>(null);
+  const pendingQaConfiguration = useRef<{ commandId: string; key: string } | null>(null);
   const pendingPublish = useRef<{ commandId: string; key: string } | null>(null);
   const pendingArchive = useRef<{ commandId: string; key: string } | null>(null);
   const pendingThumbnailRequest = useRef<{ requestId: string; pathId: string; title: string; revision: number } | null>(null);
@@ -321,6 +327,66 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     }
   }
 
+  async function saveQaConfiguration(enabled: boolean | null): Promise<boolean> {
+    if (!path || savingQaConfiguration) return false;
+    const key = `${path.qaConfigurationRevision ?? 0}:${enabled === null ? 'inherit' : enabled ? 'enabled' : 'disabled'}`;
+    const pending = pendingQaConfiguration.current?.key === key
+      ? pendingQaConfiguration.current
+      : { commandId: crypto.randomUUID(), key };
+    pendingQaConfiguration.current = pending;
+    setSavingQaConfiguration(true);
+    setQaConfigurationError(null);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await updateCreatorLearningPathQaConfigurationAction(path.id, {
+        commandId: pending.commandId,
+        expectedQaConfigurationRevision: path.qaConfigurationRevision ?? 0,
+        enabled,
+      });
+      if (!result.success || !result.data) {
+        if (result.code === 409) {
+          pendingQaConfiguration.current = null;
+          const latest = await getCreatorLearningPathAction(path.id);
+          if (latest.success && latest.data) {
+            const latestPath = latest.data;
+            setPath((current) => current ? {
+              ...current,
+              qaEnabled: latestPath.qaEnabled ?? null,
+              qaConfigurationRevision: latestPath.qaConfigurationRevision ?? 0,
+            } : current);
+          }
+        } else if (result.code !== undefined && result.code < 500) {
+          pendingQaConfiguration.current = null;
+        }
+        setQaConfigurationError(safeCreatorActionError(result.code, 'Chưa cập nhật được cài đặt hỏi đáp.'));
+        return false;
+      }
+      const savedConfiguration = result.data;
+      pendingQaConfiguration.current = null;
+      setPath((current) => current ? {
+        ...current,
+        qaEnabled: savedConfiguration.qaEnabled,
+        qaConfigurationRevision: savedConfiguration.qaConfigurationRevision,
+      } : current);
+      setNotice('Đã cập nhật cài đặt hỏi đáp cho lộ trình.');
+      return true;
+    } catch {
+      setQaConfigurationError('Không thể kết nối để cập nhật hỏi đáp. Hãy thử lại; trạng thái sẽ được kiểm tra khi lưu.');
+      return false;
+    } finally {
+      setSavingQaConfiguration(false);
+    }
+  }
+
+  function chooseQaConfiguration(value: string) {
+    if (value === 'DISABLED') {
+      setDisableQaConfirmationOpen(true);
+      return;
+    }
+    if (value === 'ENABLED') void saveQaConfiguration(true);
+  }
+
   async function publishCurrentDraft() {
     if (!path || publishing || saving || thumbnailUploading) return;
     setError(null);
@@ -396,7 +462,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   if (!path) return null;
 
   return (
-    <main className="glass-page min-h-screen px-4 py-8 text-foreground sm:px-6 lg:px-8">
+    <div className="min-w-0 text-foreground">
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Button asChild variant="ghost" size="sm"><Link href="/creator/studio/learning-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình của tôi</Link></Button>
@@ -443,7 +509,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
 
         {referenceError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700/25 bg-amber-50 p-4 text-sm text-amber-950"><span>{referenceError}</span><Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>Tải lại danh sách</Button></div>}
 
-        <Card className="border-white/70 bg-white/65 shadow-sm"><CardHeader><CardTitle>Thông tin lộ trình</CardTitle></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2">
+        <Card className="border-white/70 bg-white/65 shadow-sm"><CardHeader><CardTitle>Thông tin lộ trình</CardTitle></CardHeader><CardContent className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
           <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Tên lộ trình
             <Input value={document.title} maxLength={150} onChange={(event) => updateTitle(event.target.value)} placeholder="Ví dụ: Nền tảng phát triển Frontend" />
           </label>
@@ -504,6 +570,16 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
           </label>
         </CardContent></Card>
 
+        <Card><CardHeader><CardTitle>Cài đặt hỏi đáp (Q&amp;A)</CardTitle><CardDescription>Bật hoặc tắt tiếp nhận hỏi đáp cho toàn bộ lộ trình.</CardDescription></CardHeader><CardContent className="flex flex-col gap-3">
+          <label className="flex flex-col gap-2 text-sm font-medium">Tiếp nhận hỏi đáp
+            <SoftSelect aria-label="Cài đặt hỏi đáp lộ trình" className="h-10 rounded-xl border border-input bg-background px-3" disabled={savingQaConfiguration} value={path.qaEnabled == null ? '' : path.qaEnabled ? 'ENABLED' : 'DISABLED'} placeholder="Chọn bật hoặc tắt hỏi đáp" onValueChange={chooseQaConfiguration} options={[{ value: 'ENABLED', label: 'Bật hỏi đáp cho toàn bộ lộ trình' }, { value: 'DISABLED', label: 'Tắt tiếp nhận hỏi đáp' }]} />
+          </label>
+          <p className="text-sm text-muted-foreground">{path.qaEnabled == null ? 'Chọn bật hoặc tắt để áp dụng cài đặt hỏi đáp cho toàn bộ lộ trình.' : path.qaEnabled ? 'Khi bật Q&A, học viên có thể đặt câu hỏi và trao đổi với Creator tại tất cả nội dung thuộc lộ trình này, bao gồm nội dung miễn phí và trả phí.' : 'Q&A sẽ ngừng tiếp nhận câu hỏi và phản hồi mới khi tắt. Lịch sử hỏi đáp trước đó vẫn được lưu giữ.'}</p>
+          <p className="text-xs text-muted-foreground">{new Set(document.stages.flatMap((stage) => stage.entries.flatMap((entry) => entry.kind === 'CONTENT' ? [entry.contentId] : []))).size} Content trong bản nháp · Cài đặt được lưu ngay và áp dụng cho các phiên bản lộ trình đã xuất bản.</p>
+          {savingQaConfiguration ? <p role="status" className="text-sm">Đang lưu cài đặt...</p> : null}{qaConfigurationError ? <p role="alert" className="text-sm text-destructive">{qaConfigurationError}</p> : null}
+        </CardContent></Card>
+        <ConfirmDialog isOpen={disableQaConfirmationOpen} onClose={() => setDisableQaConfirmationOpen(false)} onConfirm={() => saveQaConfiguration(false)} title="Tắt tiếp nhận hỏi đáp?" message="Học viên sẽ không thể gửi câu hỏi hoặc phản hồi mới trong lộ trình. Lịch sử trao đổi vẫn được giữ và có thể tiếp tục khi bạn bật lại." confirmLabel="Tắt hỏi đáp" loading={savingQaConfiguration} />
+
         <section aria-labelledby="stages-heading" className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 id="stages-heading" className="text-2xl font-bold">Các chặng</h2><p className="mt-1 text-sm text-muted-foreground">{(document.learningMode ?? 'FREE') === 'SEQUENTIAL' ? 'Người học hoàn thành Content theo thứ tự; Content sau sẽ mở khi Content trước hoàn tất.' : 'Người học có thể mở bất kỳ Content nào; thứ tự là gợi ý.'}</p></div>
             <Button variant="outline" onClick={() => updateDocument((current) => ({ ...current, stages: [...current.stages, { id: crypto.randomUUID(), title: 'Chặng mới', entries: [] }] }))}><Plus className="mr-2 size-4" aria-hidden="true" />Thêm chặng</Button>
@@ -520,8 +596,8 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
             </CardHeader>
               <CardContent className="space-y-3">
                 {stage.entries.map((entry, entryIndex) => (
-                  <div key={entry.id} className="grid gap-3 rounded-lg border bg-white/75 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:p-4">
-                    <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                  <div key={entry.id} className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border bg-white/75 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:p-4">
+                    <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                       <label className="space-y-1 text-sm font-medium">Loại nội dung
                         <SoftSelect
                           size="sm"
@@ -601,6 +677,6 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
           </div>
         </div>
       </div>
-    </main>
+    </div>
   );
 }

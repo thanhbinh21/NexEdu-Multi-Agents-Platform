@@ -7,7 +7,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service.j
 import { hasUsableLessonContent, validateCompletionPolicy, validateCoursePromise, validateCreatorContent } from '../../curriculum/domain/course-version.validator.js';
 import { fetchInternalAssessmentVersion } from '../../../infrastructure/clients/learning-client.js';
 import { fetchInternalMediaReadiness } from '../../../infrastructure/clients/media-client.js';
-import { computeEffectiveCourseMetadata } from '../../curriculum/application/course-authoring-command.js';
+import { assertCreatorContentNotDeleted, computeEffectiveCourseMetadata } from '../../curriculum/application/course-authoring-command.js';
 
 type LegacyLesson = {
   id: string;
@@ -464,6 +464,7 @@ export class CourseVersionService {
       },
     });
     if (!course) throw new NotFoundException('Course not found');
+    assertCreatorContentNotDeleted(course);
     const free = Number(course.draftPrice ?? course.price) === 0;
     const creatorContent = courseCreatorContent(course as LegacyCourse);
     const creatorComposition = courseCreatorComposition(course as LegacyCourse);
@@ -661,8 +662,12 @@ export class CourseVersionService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const lockedCourse = await tx.$queryRaw<Array<{ id: string; draft_revision: number }>>`SELECT id, draft_revision FROM courses WHERE id = ${courseId} FOR UPDATE`;
+      const lockedCourse = await tx.$queryRaw<Array<{ id: string; creator_resource_kind: string; creator_deleted_at: Date | null; draft_revision: number }>>`SELECT id, creator_resource_kind, creator_deleted_at, draft_revision FROM courses WHERE id = ${courseId} FOR UPDATE`;
       if (lockedCourse.length !== 1) throw new NotFoundException('Course not found');
+      assertCreatorContentNotDeleted({
+        creatorResourceKind: lockedCourse[0].creator_resource_kind,
+        creatorDeletedAt: lockedCourse[0].creator_deleted_at,
+      });
       if (lockedCourse[0].draft_revision !== course.draftRevision
         || (input.expectedDraftRevision !== undefined && lockedCourse[0].draft_revision !== input.expectedDraftRevision)) {
         throw new ConflictException('Course draft changed after readiness check. Check publisher readiness again before publishing.');

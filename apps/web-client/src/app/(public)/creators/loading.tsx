@@ -1,5 +1,3 @@
-import Link from 'next/link';
-import { Button } from '@/components/ui/button';
 import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 
 export default function InstructorsLoading() {
@@ -10,11 +8,6 @@ export default function InstructorsLoading() {
         eyebrow="Creator"
         title={<><span className="text-primary">Danh sách</span> Creator</>}
         description="Khám phá hồ sơ và lĩnh vực chuyên môn của các Creator trên NexEdu."
-        actions={
-          <Button asChild variant="outline" className="rounded-xl font-semibold">
-            <Link href="/creator-content">Khám phá khóa học Creator</Link>
-          </Button>
-        }
       />
 
       {/* Placeholder bộ lọc */}

@@ -248,7 +248,11 @@ export class CourseManagementService {
     if (course.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') return { kind: 'forbidden' as const };
     const eligibility = await checkCreatorMutationEligibility(instructorId, userRole, traceId);
     if (!eligibility.allowed) return { kind: 'creator-blocked' as const, statusCode: eligibility.statusCode, message: eligibility.message };
-    if (course.status !== 'DRAFT') return { kind: 'status-forbidden' as const };
+    const isCreatorContent = course.creatorResourceKind === 'CONTENT';
+    if (isCreatorContent && course.instructorId !== instructorId) return { kind: 'forbidden' as const };
+    if (isCreatorContent ? !['DRAFT', 'ARCHIVED'].includes(course.status) : course.status !== 'DRAFT') {
+      return { kind: 'status-forbidden' as const };
+    }
 
     const deletion = await this.prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM courses WHERE id = ${courseId} FOR UPDATE`;
@@ -256,7 +260,7 @@ export class CourseManagementService {
       const current = await tx.course.findUnique({
         where: { id: courseId },
         select: {
-          id: true, instructorId: true, status: true,
+          id: true, instructorId: true, status: true, creatorResourceKind: true, creatorDeletedAt: true,
           versions: { where: { publishedAt: { not: null } }, take: 1, select: { id: true } },
           enrollmentSignals: { take: 1, select: { id: true } },
           reviews: { take: 1, select: { id: true } },
@@ -267,6 +271,14 @@ export class CourseManagementService {
       });
       if (!current) return 'NOT_FOUND' as const;
       if (current.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') return 'FORBIDDEN' as const;
+      if (current.creatorResourceKind === 'CONTENT') {
+        if (current.instructorId !== instructorId) return 'FORBIDDEN' as const;
+        if (current.status !== 'DRAFT' && current.status !== 'ARCHIVED') return 'STATUS_FORBIDDEN' as const;
+        if (current.creatorDeletedAt != null) return 'CONTENT_DELETED' as const;
+        await tx.course.update({ where: { id: courseId }, data: { creatorDeletedAt: new Date() } });
+        return 'CONTENT_DELETED' as const;
+      }
+      if (current.status !== 'DRAFT') return 'STATUS_FORBIDDEN' as const;
       if (current.status !== 'DRAFT'
         || (current.versions?.length ?? 0) > 0 || (current.enrollmentSignals?.length ?? 0) > 0
         || (current.reviews?.length ?? 0) > 0 || (current.certificateTemplates?.length ?? 0) > 0
@@ -277,8 +289,10 @@ export class CourseManagementService {
     });
     if (deletion === 'NOT_FOUND') return { kind: 'not-found-race' as const };
     if (deletion === 'FORBIDDEN') return { kind: 'ownership-changed' as const };
+    if (deletion === 'STATUS_FORBIDDEN') return { kind: 'status-forbidden' as const };
     if (deletion === 'RETAINED') return { kind: 'retained' as const };
     await cacheInvalidatePattern('cache:courses:list:*');
+    if (deletion === 'CONTENT_DELETED') return { kind: 'content-deleted' as const };
     return { kind: 'deleted' as const };
   }
 

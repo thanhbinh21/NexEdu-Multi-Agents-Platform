@@ -8,7 +8,7 @@ vi.mock('../../src/infrastructure/clients/media-client.js', () => ({ fetchIntern
 
 const baseCourse = {
   id: 'course-1', title: 'Retry foundations', description: 'A useful short course', thumbnail: 'https://example.test/cover.png',
-  price: 300, draftPrice: 450, level: 'BEGINNER' as const,
+  price: 300, draftPrice: 450, level: 'BEGINNER' as const, draftRevision: 1,
   chapters: [{ id: 'chapter-1', title: 'Core', order: 0, lessons: [{
     id: 'lesson-1', title: 'Retry safely', order: 0, sourceType: 'UPLOAD' as const, videoUrl: null,
     mediaAssetId: null, content: '<p>Explain retry budgets with one concrete example.</p>', duration: 0, isFree: true, transcripts: [],
@@ -44,7 +44,7 @@ describe('Course offer price versioning', () => {
   it('commits the pending price with the published version and clears only the pending value', async () => {
     const version = { id: 'version-2', versionNumber: 2, status: 'PUBLISHED', price: 450, sections: [{ lessons: [] }] };
     const tx = {
-      $queryRaw: vi.fn().mockResolvedValue([{ id: 'course-1' }]),
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'course-1', draft_revision: baseCourse.draftRevision }]),
       courseVersion: {
         findFirst: vi.fn().mockResolvedValue(null),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),

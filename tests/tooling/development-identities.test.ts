@@ -174,12 +174,13 @@ describe('reusable development identities', () => {
         }),
       },
       refreshToken: { deleteMany: vi.fn() },
+      authSession: { updateMany: vi.fn() },
     };
     const identity = {
       id: 'nexedu-canonical-student-free', email: 'learner@nexedu.test', name: 'Nguyễn Minh Anh',
       username: 'nexedu_learner', role: 'STUDENT', status: 'ACTIVE', avatar: '/demo/avatars/learner.svg',
     };
-    users.set(identity.id, { ...identity, password: existingHash, sourceType: 'CREDENTIALS' });
+    users.set(identity.id, { ...identity, authVersion: 7, password: existingHash, sourceType: 'CREDENTIALS' });
 
     await synchronizeDevelopmentUser(db, identity, password);
     const firstHash = users.get(identity.id)?.password;
@@ -188,7 +189,9 @@ describe('reusable development identities', () => {
     expect(db.user.upsert).toHaveBeenCalledTimes(2);
     expect(users.get(identity.id)?.password).toBe(firstHash);
     expect(await bcrypt.compare(password, users.get(identity.id)!.password)).toBe(true);
+    expect(users.get(identity.id)?.authVersion).toBe(7);
     expect(db.refreshToken.deleteMany).not.toHaveBeenCalled();
+    expect(db.authSession.updateMany).not.toHaveBeenCalled();
     expect(users.get(identity.id)).toMatchObject({ avatar: '/demo/avatars/learner.svg', role: 'STUDENT' });
     expect(users.get(identity.id)?.passwordSetAt).toBeInstanceOf(Date);
     expect(users.get(identity.id)?.legacyAuthAllowed).toBe(true);
@@ -215,6 +218,7 @@ describe('reusable development identities', () => {
         }),
       },
       refreshToken: { deleteMany: vi.fn(async () => ({ count: 1 })) },
+      authSession: { updateMany: vi.fn(async () => ({ count: 1 })) },
     };
     const identity = {
       id: 'stable-student', email: 'learner@nexedu.test', name: 'Student', username: 'student',
@@ -256,5 +260,62 @@ describe('reusable development identities', () => {
     expect(users.get(owner.id)).toBe(owner);
     expect(db.user.upsert).not.toHaveBeenCalled();
     expect(db.refreshToken.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('increments authVersion and revokes active sessions when a stable identity email changes', async () => {
+    const password = 'stable-demo-password-123';
+    const user = {
+      id: 'nexedu-canonical-admin', email: 'legacy-admin@example.test', name: 'Admin', username: null,
+      role: 'ADMIN', status: 'ACTIVE', authVersion: 4, password: await bcrypt.hash(password, 4),
+    };
+    const users = new Map([[user.id, user]]);
+    const sessions = [
+      { userId: user.id, revokedAt: null },
+      { userId: user.id, revokedAt: new Date('2026-11-29T10:00:00.000Z') },
+      { userId: 'another-user', revokedAt: null },
+    ];
+    const db = {
+      user: {
+        findUnique: vi.fn(async ({ where }: any) => where.id
+          ? users.get(where.id) ?? null
+          : [...users.values()].find((entry) => entry.email === where.email) ?? null),
+        upsert: vi.fn(async ({ where, update }: any) => {
+          const existing = users.get(where.id)!;
+          const next = { ...existing, ...update };
+          if (update.authVersion?.increment) next.authVersion = existing.authVersion + update.authVersion.increment;
+          users.set(where.id, next);
+          return next;
+        }),
+      },
+      refreshToken: { deleteMany: vi.fn(async () => ({ count: 1 })) },
+      authSession: {
+        updateMany: vi.fn(async ({ where, data }: any) => {
+          let count = 0;
+          for (const session of sessions) {
+            if (session.userId === where.userId && session.revokedAt === where.revokedAt) {
+              session.revokedAt = data.revokedAt;
+              count += 1;
+            }
+          }
+          return { count };
+        }),
+      },
+    };
+    const identity = {
+      id: user.id, email: 'nexedu.payment.dev.admin.20261130abc123@gmail.com', name: 'Admin',
+      username: null, role: 'ADMIN', status: 'ACTIVE', avatar: null,
+    };
+
+    await synchronizeDevelopmentUser(db, identity, password);
+
+    expect(users.get(user.id)).toMatchObject({ email: identity.email, authVersion: 5, role: 'ADMIN', status: 'ACTIVE' });
+    expect(sessions[0].revokedAt).toEqual(expect.any(Date));
+    expect(sessions[1].revokedAt).toEqual(new Date('2026-11-29T10:00:00.000Z'));
+    expect(sessions[2].revokedAt).toBeNull();
+    expect(db.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: user.id } });
+    expect(db.authSession.updateMany).toHaveBeenCalledWith({
+      where: { userId: user.id, revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
   });
 });

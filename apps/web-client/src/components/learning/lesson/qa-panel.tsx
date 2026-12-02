@@ -1,31 +1,111 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, MessageCircle, Search, Send } from 'lucide-react';
-import { answerQuestionAction, createQuestionAction, listQuestionsAction, type QaQuestion } from '@/app/actions/qa';
+import { ArrowLeft, CheckCircle2, Clock3, LockKeyhole, MessageCircle, Search, Send, Video } from 'lucide-react';
+import {
+  answerQuestionAction, changeQaQuestionStateAction, createQuestionAction, getQuestionAction,
+  listMyQuestionsAction, listQuestionsAction, type QaListStatus, type QaQuestion, type QaQuestionList,
+} from '@/app/actions/qa';
 import { listCourseFaqsAction, reportCourseFaqAction, type CourseFaqDto } from '@/app/actions/course-faq';
 import { Button } from '@/components/ui/button';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
+import { useAppSelector } from '@/lib/redux/hooks';
 import { scheduleTask } from '@/lib/schedule-task';
 
 type QaScope = 'LESSON' | 'COURSE';
+type QaTab = 'all' | 'mine';
+type UserMessage = { type: 'success' | 'error'; text: string };
 
-export function QaPanel({ courseId, lessonId, supportEnabled, contentMode = false }: { courseId: string; lessonId: string; supportEnabled: boolean; contentMode?: boolean }) {
+const PAGE_SIZE = 20;
+const STATUS_OPTIONS: Array<{ value: QaListStatus; label: string }> = [
+  { value: 'all', label: 'Mọi trạng thái' },
+  { value: 'pending', label: 'Chờ phản hồi' },
+  { value: 'answered', label: 'Đã phản hồi' },
+  { value: 'follow_up', label: 'Hỏi tiếp' },
+  { value: 'resolved', label: 'Đã giải quyết' },
+  { value: 'closed', label: 'Đã đóng' },
+];
+const STATE_LABELS: Record<QaQuestion['state'], string> = {
+  PENDING: 'Chờ phản hồi', ANSWERED: 'Đã phản hồi', FOLLOW_UP: 'Hỏi tiếp',
+  RESOLVED: 'Đã giải quyết', CLOSED: 'Đã đóng',
+};
+const STATE_STYLES: Record<QaQuestion['state'], string> = {
+  PENDING: 'border-amber-200 bg-amber-50 text-amber-800',
+  ANSWERED: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  FOLLOW_UP: 'border-sky-200 bg-sky-50 text-sky-800',
+  RESOLVED: 'border-slate-200 bg-slate-100 text-slate-700',
+  CLOSED: 'border-slate-200 bg-slate-100 text-slate-600',
+};
+
+function formatTimestamp(seconds: number): string {
+  const value = Math.max(0, Math.floor(seconds));
+  return String(Math.floor(value / 60)) + ':' + String(value % 60).padStart(2, '0');
+}
+function mergeQuestions(previous: QaQuestion[], incoming: QaQuestion[]): QaQuestion[] {
+  const items = new Map(previous.map((question) => [question.id, question]));
+  incoming.forEach((question) => items.set(question.id, question));
+  return Array.from(items.values());
+}
+function mergeAnswers(previous: QaQuestion['answers'] = [], incoming: QaQuestion['answers'] = []) {
+  const items = new Map(previous.map((answer) => [answer.id, answer]));
+  incoming.forEach((answer) => items.set(answer.id, answer));
+  return Array.from(items.values()).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+}
+
+export function QaPanel({
+  courseId, lessonId, supportEnabled, contentMode = false, courseVersionId,
+  creatorPathId, creatorPathRevision, currentTimeSec, isVideoLesson = false,
+  initialQuestionId, initialTimestampSeconds, onSeekVideo,
+}: {
+  courseId: string;
+  lessonId: string;
+  supportEnabled: boolean;
+  contentMode?: boolean;
+  courseVersionId?: string;
+  creatorPathId?: string;
+  creatorPathRevision?: number;
+  currentTimeSec?: number;
+  isVideoLesson?: boolean;
+  initialQuestionId?: string;
+  initialTimestampSeconds?: number;
+  onSeekVideo?: (seconds: number) => void;
+}) {
+  const ownerId = useAppSelector((state) => state.auth.user?.id);
   const [questions, setQuestions] = useState<QaQuestion[]>([]);
+  const [questionList, setQuestionList] = useState<QaQuestionList | null>(null);
+  const [selectedQuestionId, setSelectedQuestionId] = useState('');
+  const [selectedQuestion, setSelectedQuestion] = useState<QaQuestion | null>(null);
   const [faqs, setFaqs] = useState<CourseFaqDto[]>([]);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [scope, setScope] = useState<QaScope>('LESSON');
+  const [tab, setTab] = useState<QaTab>('all');
+  const [status, setStatus] = useState<QaListStatus>('all');
   const [reportReasons, setReportReasons] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const [showQuestionForm, setShowQuestionForm] = useState(false);
+  const [attachTimestamp, setAttachTimestamp] = useState(false);
+  const [busyAction, setBusyAction] = useState('');
+  const [message, setMessage] = useState<UserMessage | null>(null);
+  const [page, setPage] = useState(1);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState('');
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [replyPageLoading, setReplyPageLoading] = useState(false);
   const [faqLoading, setFaqLoading] = useState(true);
   const [faqLoadError, setFaqLoadError] = useState('');
+  const [totalQuestions, setTotalQuestions] = useState(0);
   const requestKeys = useRef(new Map<string, string>());
+  const listVersion = useRef(0);
+  const detailVersion = useRef(0);
+  const selectedIdRef = useRef('');
+  const autoSelectedId = useRef('');
 
   const loadFaqs = useCallback(async () => {
     setFaqLoading(true);
@@ -33,177 +113,370 @@ export function QaPanel({ courseId, lessonId, supportEnabled, contentMode = fals
     try {
       const result = await listCourseFaqsAction(courseId);
       if (result.success && result.data) setFaqs(result.data);
-      else {
-        const error = result.message || 'Không thể tải FAQ. Hãy thử lại.';
-        setFaqLoadError(error);
-        setMessage(error);
-      }
+      else setFaqLoadError('Không thể tải FAQ. Hãy thử lại.');
     } catch {
-      const error = 'Không thể tải FAQ. Hãy thử lại.';
-      setFaqLoadError(error);
-      setMessage(error);
+      setFaqLoadError('Không thể tải FAQ. Hãy thử lại.');
     } finally {
       setFaqLoading(false);
     }
   }, [courseId]);
 
-  const loadQuestions = useCallback(async (query = '') => {
-    const result = await listQuestionsAction(courseId, scope === 'LESSON' ? lessonId : undefined, false, { query });
-    if (result.success && result.data) setQuestions(result.data);
-    else setMessage(result.message || 'Không thể tải câu hỏi. Hãy thử lại.');
-  }, [courseId, lessonId, scope]);
+  const loadQuestions = useCallback(async (requestedPage = 1, append = false) => {
+    const requestId = ++listVersion.current;
+    if (!append) {
+      setListLoading(true);
+      setListError('');
+      setQuestionList(null);
+      setQuestions([]);
+      setSelectedQuestionId('');
+      selectedIdRef.current = '';
+      setSelectedQuestion(null);
+      setDetailError('');
+      setPage(1);
+    }
+    try {
+      const scopedLesson = scope === 'LESSON' ? lessonId : undefined;
+      const response = tab === 'mine'
+        ? await listMyQuestionsAction(status, requestedPage, PAGE_SIZE, ownerId, {
+            query: search, courseId, courseVersionId, creatorPathId, creatorPathRevision, lessonId: scopedLesson,
+          })
+        : await listQuestionsAction(courseId, scopedLesson, false, {
+            query: search, courseVersionId, creatorPathId, creatorPathRevision,
+            status, page: requestedPage, limit: PAGE_SIZE, expectedUserId: ownerId,
+          });
+      if (requestId !== listVersion.current) return;
+      if (!response.success || !response.data) {
+        setListError(response.message || 'Không thể tải câu hỏi. Hãy thử lại.');
+        return;
+      }
+      const loaded = response.data;
+      setQuestionList(loaded);
+      setQuestions((current) => append ? mergeQuestions(current, loaded.items) : loaded.items);
+      setTotalQuestions(response.data.pagination.total);
+      setPage(response.data.pagination.page);
+    } catch {
+      if (requestId === listVersion.current) setListError('Không thể tải câu hỏi. Hãy thử lại.');
+    } finally {
+      if (requestId === listVersion.current) setListLoading(false);
+    }
+  }, [courseId, courseVersionId, creatorPathId, creatorPathRevision, lessonId, ownerId, scope, search, status, tab]);
 
+  const loadQuestionDetail = useCallback(async (questionId: string, requestedPage = 1, append = false) => {
+    const requestId = ++detailVersion.current;
+    if (!append) {
+      setDetailLoading(true);
+      setDetailError('');
+      setSelectedQuestion(null);
+    } else setReplyPageLoading(true);
+    try {
+      const response = await getQuestionAction(questionId, ownerId, { page: requestedPage, limit: PAGE_SIZE });
+      if (requestId !== detailVersion.current || selectedIdRef.current !== questionId) return;
+      if (!response.success || !response.data) {
+        setDetailError(response.message || 'Không thể tải hội thoại. Hãy thử lại.');
+        return;
+      }
+      const loaded = response.data;
+      setSelectedQuestion((current) => {
+        if (!append || !current || current.id !== questionId) return loaded;
+        return { ...loaded, answers: mergeAnswers(current.answers, loaded.answers), answersPagination: loaded.answersPagination };
+      });
+    } catch {
+      if (requestId === detailVersion.current) setDetailError('Không thể tải hội thoại. Hãy thử lại.');
+    } finally {
+      if (requestId === detailVersion.current) {
+        setDetailLoading(false);
+        setReplyPageLoading(false);
+      }
+    }
+  }, [ownerId]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(searchInput.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+  useEffect(() => {
+    const cancel = scheduleTask(() => { void loadQuestions(1, false); });
+    return () => {
+      cancel();
+      listVersion.current += 1;
+      detailVersion.current += 1;
+    };
+  }, [loadQuestions]);
+  useEffect(() => scheduleTask(() => void loadFaqs()), [loadFaqs]);
   useEffect(() => scheduleTask(() => {
-    void loadFaqs();
-    if (supportEnabled) void loadQuestions('');
-  }), [loadFaqs, loadQuestions, supportEnabled]);
+    setReplyDrafts({});
+    setTitle('');
+    setContent('');
+    requestKeys.current.clear();
+  }), [ownerId]);
+  useEffect(() => {
+    if (!initialQuestionId || !questionList || autoSelectedId.current === initialQuestionId) return;
+    autoSelectedId.current = initialQuestionId;
+    selectedIdRef.current = initialQuestionId;
+    setSelectedQuestionId(initialQuestionId);
+    void loadQuestionDetail(initialQuestionId);
+  }, [initialQuestionId, loadQuestionDetail, questionList]);
+  useEffect(() => {
+    if (initialQuestionId && initialTimestampSeconds !== undefined) onSeekVideo?.(initialTimestampSeconds);
+  }, [initialQuestionId, initialTimestampSeconds, onSeekVideo]);
 
-  const ask = async () => {
-    const requestFingerprint = JSON.stringify(['question', courseId, lessonId, title.trim(), content.trim()]);
-    const key = requestKeys.current.get(requestFingerprint) || crypto.randomUUID();
-    requestKeys.current.set(requestFingerprint, key);
-    setBusy(true);
-    const result = await createQuestionAction(courseId, { title, content, lessonId, idempotencyKey: key });
-    setBusy(false);
-    setMessage(result.message || (result.success ? 'Đã gửi câu hỏi.' : 'Chưa gửi được câu hỏi.'));
-    if (result.success) {
-      requestKeys.current.delete(requestFingerprint);
-      setTitle('');
-      setContent('');
-      await loadQuestions(search);
+  const effectiveQaEnabled = questionList?.effectiveQaEnabled ?? supportEnabled;
+  const canAsk = Boolean(questionList?.permissions.canAsk && effectiveQaEnabled);
+  const canReply = Boolean(selectedQuestion?.permissions.canReply && selectedQuestion.effectiveQaEnabled && !selectedQuestion.lockedAt);
+  const canFollowUp = Boolean(selectedQuestion?.permissions.canFollowUp && selectedQuestion.effectiveQaEnabled && !selectedQuestion.lockedAt);
+  const canLoadMoreQuestions = Boolean(questionList && page < questionList.pagination.totalPages);
+  const canLoadMoreAnswers = Boolean(selectedQuestion?.answersPagination && selectedQuestion.answersPagination.page < selectedQuestion.answersPagination.totalPages);
+
+  const selectQuestion = (questionId: string) => {
+    selectedIdRef.current = questionId;
+    setSelectedQuestionId(questionId);
+    setMessage(null);
+    void loadQuestionDetail(questionId);
+  };
+  const refreshAfterMutation = async (questionId?: string) => {
+    await loadQuestions(1, false);
+    if (questionId) {
+      selectedIdRef.current = questionId;
+      setSelectedQuestionId(questionId);
+      await loadQuestionDetail(questionId);
     }
   };
 
-  const answer = async (questionId: string) => {
-    const value = answers[questionId]?.trim();
-    if (!value) return;
-    const requestFingerprint = JSON.stringify(['answer', courseId, questionId, value]);
-    const key = requestKeys.current.get(requestFingerprint) || crypto.randomUUID();
-    requestKeys.current.set(requestFingerprint, key);
-    setBusy(true);
-    const result = await answerQuestionAction(courseId, questionId, value, key);
-    setBusy(false);
-    setMessage(result.message || (result.success ? 'Đã gửi trả lời.' : 'Chưa gửi được trả lời.'));
-    if (result.success) {
-      requestKeys.current.delete(requestFingerprint);
-      setAnswers((current) => ({ ...current, [questionId]: '' }));
-      await loadQuestions(search);
+  const submitQuestion = async () => {
+    if (!title.trim() || !content.trim() || !canAsk || busyAction) return;
+    const timestamp = attachTimestamp && isVideoLesson && Number.isFinite(currentTimeSec) ? Math.max(0, Math.floor(currentTimeSec!)) : undefined;
+    const input = {
+      title: title.trim(), content: content.trim(), lessonId, courseVersionId, creatorPathId,
+      creatorPathRevision, videoTimestampSeconds: timestamp,
+    };
+    const fingerprint = JSON.stringify(['question', ownerId, courseId, input]);
+    const idempotencyKey = requestKeys.current.get(fingerprint) || crypto.randomUUID();
+    requestKeys.current.set(fingerprint, idempotencyKey);
+    setBusyAction('create');
+    setMessage(null);
+    try {
+      const response = await createQuestionAction(courseId, { ...input, idempotencyKey }, ownerId);
+      if (!response.success) {
+        setMessage({
+          type: 'error',
+          text: response.code >= 500
+            ? 'Chưa xác minh được trạng thái gửi câu hỏi. Bản nháp vẫn được giữ; hãy tải lại danh sách trước khi gửi lại.'
+            : response.message || 'Không thể gửi câu hỏi. Bản nháp vẫn được giữ.',
+        });
+        if (response.code >= 500) await loadQuestions(1, false);
+        return;
+      }
+      requestKeys.current.delete(fingerprint);
+      setTitle('');
+      setContent('');
+      setAttachTimestamp(false);
+      setShowQuestionForm(false);
+      setMessage({ type: 'success', text: 'Đã gửi câu hỏi.' });
+      await refreshAfterMutation(response.data?.id);
+    } catch {
+      setMessage({ type: 'error', text: 'Chưa xác minh được trạng thái gửi câu hỏi. Bản nháp vẫn được giữ; hãy tải lại danh sách trước khi gửi lại.' });
+      await loadQuestions(1, false);
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const submitReply = async () => {
+    if (!selectedQuestion || !ownerId || busyAction || (!canReply && !canFollowUp)) return;
+    const draft = replyDrafts[selectedQuestion.id]?.trim();
+    if (!draft) return;
+    const id = selectedQuestion.id;
+    const fingerprint = JSON.stringify(['answer', ownerId, selectedQuestion.courseId, id, draft]);
+    const idempotencyKey = requestKeys.current.get(fingerprint) || crypto.randomUUID();
+    requestKeys.current.set(fingerprint, idempotencyKey);
+    setBusyAction('reply:' + id);
+    setMessage(null);
+    try {
+      const response = await answerQuestionAction(selectedQuestion.courseId, id, draft, idempotencyKey, ownerId);
+      if (!response.success) {
+        setMessage({
+          type: 'error',
+          text: response.code >= 500
+            ? 'Chưa xác minh được trạng thái gửi phản hồi. Bản nháp vẫn được giữ; hãy tải lại hội thoại trước khi gửi lại.'
+            : response.message || 'Không thể gửi phản hồi. Bản nháp vẫn được giữ.',
+        });
+        if (response.code >= 500) await loadQuestionDetail(id);
+        return;
+      }
+      requestKeys.current.delete(fingerprint);
+      setReplyDrafts((current) => ({ ...current, [id]: '' }));
+      setMessage({ type: 'success', text: canFollowUp ? 'Đã gửi câu hỏi tiếp.' : 'Đã gửi phản hồi.' });
+      await refreshAfterMutation(id);
+    } catch {
+      setMessage({ type: 'error', text: 'Chưa xác minh được trạng thái gửi phản hồi. Bản nháp vẫn được giữ; hãy tải lại hội thoại trước khi gửi lại.' });
+      await loadQuestionDetail(id);
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const transition = async (nextState: 'RESOLVED' | 'FOLLOW_UP') => {
+    if (!selectedQuestion || busyAction) return;
+    const id = selectedQuestion.id;
+    setBusyAction('state:' + id);
+    try {
+      const response = await changeQaQuestionStateAction(id, nextState);
+      if (!response.success) {
+        setMessage({ type: 'error', text: response.message || 'Không thể cập nhật trạng thái câu hỏi.' });
+        return;
+      }
+      setMessage({ type: 'success', text: nextState === 'RESOLVED' ? 'Đã đánh dấu câu hỏi đã giải quyết.' : 'Đã mở lại câu hỏi.' });
+      await refreshAfterMutation(id);
+    } catch {
+      setMessage({ type: 'error', text: 'Không thể cập nhật trạng thái câu hỏi. Hãy tải lại hội thoại.' });
+    } finally {
+      setBusyAction('');
     }
   };
 
   const reportFaq = async (faqId: string) => {
     const reason = reportReasons[faqId]?.trim();
-    if (!reason) return;
-    const result = await reportCourseFaqAction(courseId, faqId, { reason, idempotencyKey: crypto.randomUUID() });
-    setMessage(result.message || (result.success ? 'Đã gửi báo cáo FAQ.' : 'Chưa gửi được báo cáo.'));
-    if (result.success) setReportReasons((current) => ({ ...current, [faqId]: '' }));
+    if (!reason || busyAction) return;
+    setBusyAction('faq:' + faqId);
+    try {
+      const response = await reportCourseFaqAction(courseId, faqId, { reason, idempotencyKey: crypto.randomUUID() });
+      setMessage(response.success
+        ? { type: 'success', text: 'Đã gửi báo cáo FAQ.' }
+        : { type: 'error', text: 'Chưa gửi được báo cáo FAQ. Hãy thử lại.' });
+      if (response.success) setReportReasons((current) => ({ ...current, [faqId]: '' }));
+    } catch {
+      setMessage({ type: 'error', text: 'Chưa gửi được báo cáo FAQ. Hãy thử lại.' });
+    } finally {
+      setBusyAction('');
+    }
   };
 
-  if (contentMode && !supportEnabled && faqLoading) return null;
-  if (contentMode && !supportEnabled && faqs.length === 0) {
-    return faqLoadError ? (
-      <p role="status" className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-4 text-sm text-muted-foreground">
-        {faqLoadError}
-        <Button type="button" size="sm" variant="outline" onClick={() => void loadFaqs()}>Thử lại</Button>
-      </p>
-    ) : null;
-  }
-
-  const panel = (
-    <section className="space-y-5 rounded-2xl border border-slate-200 bg-white px-4 py-5 shadow-sm sm:px-6" aria-labelledby="course-learning-support-title">
-      <header>
-        <h2 id="course-learning-support-title" className="flex items-center gap-2 text-base font-bold text-slate-800"><MessageCircle className="size-5 text-primary" /> {contentMode ? 'Hỏi đáp và FAQ' : 'Hỏi đáp và câu trả lời thường gặp'}</h2>
-        <p className="mt-1 text-xs text-muted-foreground">FAQ và thảo luận chỉ hiển thị cho học viên đang có quyền truy cập {contentMode ? 'Content này' : 'khóa học này'}.</p>
-      </header>
-
-      {(!contentMode || faqs.length > 0) ? <div className="space-y-3" aria-labelledby="course-faq-heading">
-        <div className="flex items-center justify-between gap-3">
-          <h3 id="course-faq-heading" className="font-semibold text-slate-800">FAQ của {contentMode ? 'Content' : 'khóa học'}</h3>
-          <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{faqs.length}</span>
-        </div>
-        {faqs.length === 0 ? <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-muted-foreground">Creator chưa ghim câu trả lời thường gặp cho phiên bản này.</p> : (
-          <div className="space-y-3">
-            {faqs.map((faq) => (
-              <article key={faq.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                <h4 className="font-semibold text-slate-800">{faq.question}</h4>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{faq.answer}</p>
-                <details className="mt-3 border-t border-slate-200 pt-3">
-                  <summary className="cursor-pointer text-xs font-semibold text-muted-foreground">Báo cáo câu trả lời</summary>
-                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                    <Input aria-label={`Lý do báo cáo FAQ ${faq.question}`} value={reportReasons[faq.id] || ''} onChange={(event) => setReportReasons((current) => ({ ...current, [faq.id]: event.target.value }))} maxLength={2000} placeholder="Mô tả vấn đề cần xem xét" />
-                    <Button type="button" size="sm" variant="outline" disabled={!reportReasons[faq.id]?.trim()} onClick={() => void reportFaq(faq.id)}>Gửi báo cáo</Button>
-                  </div>
-                </details>
-              </article>
-            ))}
-          </div>
-        )}
-      </div> : null}
-
-      {!contentMode && !supportEnabled && (
-        <div role="status" aria-label="Trạng thái hỏi đáp" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
-          <p className="font-semibold">Phiên bản khóa học này chưa bao gồm Q&A cùng Creator.</p>
-          <p className="mt-1 text-muted-foreground">Bạn vẫn có thể đọc FAQ ở trên. Câu hỏi mới chỉ mở trên phiên bản mà Creator đã bật Q&A.</p>
-        </div>
-      )}
-
-      {supportEnabled && (
-        <div className="space-y-4 border-t border-slate-200 pt-5">
-          <div>
-            <h3 className="font-semibold text-slate-800">Hỏi đáp cùng Creator</h3>
-            <p className="mt-1 text-xs text-muted-foreground">Tìm câu hỏi đã có trước khi tạo câu hỏi mới. Câu hỏi và trả lời được giới hạn trong {contentMode ? 'phiên bản Content' : 'CourseVersion'} bạn đã ghi danh.</p>
-          </div>
-          <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); void loadQuestions(search); }}>
-            <Input aria-label={`Tìm câu hỏi trong ${contentMode ? 'Content' : 'khóa học'}`} value={search} onChange={(event) => setSearch(event.target.value)} maxLength={120} placeholder="Tìm trong tiêu đề và nội dung" />
-            <label className="sr-only" htmlFor="qa-search-scope">Phạm vi tìm kiếm</label>
-            <SoftSelect
-              id="qa-search-scope"
-              aria-label="Phạm vi tìm kiếm"
-              size="sm"
-              value={scope}
-              onValueChange={(value) => setScope(value as QaScope)}
-              options={[
-                { value: 'LESSON', label: 'Bài học này' },
-                { value: 'COURSE', label: contentMode ? 'Toàn Content' : 'Toàn khóa học' },
-              ]}
-            />
-            <Button type="submit" variant="outline"><Search className="mr-2 size-4" />Tìm</Button>
-          </form>
-
-          <div className="grid gap-2">
-            <Input aria-label="Tiêu đề câu hỏi" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Tiêu đề câu hỏi" maxLength={200} />
-            <Textarea aria-label="Nội dung câu hỏi" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Mô tả điều bạn chưa rõ" maxLength={5000} rows={3} />
-            <Button type="button" className="w-full sm:w-fit" disabled={busy || !title.trim() || !content.trim()} onClick={() => void ask()}>{busy && <Loader2 className="mr-1 size-4 animate-spin" />} Đặt câu hỏi</Button>
-          </div>
-
-          <div className="space-y-3">
-            {questions.length === 0 && <p className="text-sm text-muted-foreground">Chưa tìm thấy câu hỏi phù hợp trong phạm vi này.</p>}
-            {questions.map((question) => (
-              <article key={question.id} className="rounded-xl border border-slate-200 p-4">
-                <h4 className="font-semibold text-slate-800">{question.title}</h4>
-                <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{question.content}</p>
-                <div className="mt-3 space-y-2">{question.answers.map((reply) => <div key={reply.id} className="rounded-lg bg-slate-50 p-3 text-sm"><span className="font-semibold">{(reply.isCreator ?? reply.isInstructor) ? 'Creator' : 'Học viên'}:</span> {reply.content}</div>)}</div>
-                <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                  <Input aria-label={`Trả lời ${question.title}`} value={answers[question.id] || ''} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} maxLength={5000} placeholder="Trả lời câu hỏi" />
-                  <Button type="button" size="sm" className="w-full sm:w-auto" disabled={busy || !answers[question.id]?.trim()} onClick={() => void answer(question.id)}><Send className="mr-2 size-4" />Gửi trả lời</Button>
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-      )}
-      {message && <p role="status" className="text-xs text-slate-700">{message}</p>}
-    </section>
-  );
-
-  if (!contentMode) return panel;
+  if (contentMode && !effectiveQaEnabled && faqLoading && !questionList) return null;
+  if (contentMode && !effectiveQaEnabled && faqs.length === 0 && questions.length === 0 && !faqLoadError && !listError && !listLoading) return null;
 
   return (
-    <details className="w-full">
-      <summary className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        Hỏi đáp{faqs.length > 0 ? ` · ${faqs.length} FAQ` : ''}{supportEnabled ? ' · Q&A' : ''}
-      </summary>
-      <div className="pt-3">{panel}</div>
-    </details>
+    <section className="space-y-5 rounded-2xl border border-slate-200 bg-white px-4 py-5 shadow-sm sm:px-6" aria-labelledby="course-learning-support-title">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="course-learning-support-title" className="flex items-center gap-2 text-base font-bold text-slate-800"><MessageCircle className="size-5 text-primary" />{contentMode ? 'Hỏi đáp và FAQ' : 'Hỏi đáp bài học'}</h2>
+          <p className="mt-1 text-xs text-muted-foreground">Câu hỏi và phản hồi được giới hạn theo quyền truy cập phiên bản bạn đang học.</p>
+        </div>
+        {canAsk ? <Button type="button" onClick={() => setShowQuestionForm((current) => !current)} aria-expanded={showQuestionForm}>{showQuestionForm ? 'Đóng biểu mẫu' : 'Đặt câu hỏi'}</Button> : null}
+      </header>
+
+      {faqLoadError ? <p role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{faqLoadError}<Button type="button" size="sm" variant="outline" onClick={() => void loadFaqs()}>Thử lại</Button></p> : null}
+      {faqs.length ? (
+        <div className="space-y-3" aria-labelledby="course-faq-heading">
+          <div className="flex items-center justify-between gap-3"><h3 id="course-faq-heading" className="font-semibold text-slate-800">FAQ của {contentMode ? 'Content' : 'khóa học'}</h3><span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{faqs.length}</span></div>
+          <div className="space-y-3">{faqs.map((faq) => (
+            <article key={faq.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+              <h4 className="font-semibold text-slate-800">{faq.question}</h4><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{faq.answer}</p>
+              <details className="mt-3 border-t border-slate-200 pt-3"><summary className="cursor-pointer text-xs font-semibold text-muted-foreground">Báo cáo câu trả lời</summary>
+                <div className="mt-2 flex flex-col gap-2 sm:flex-row"><Input aria-label={'Lý do báo cáo FAQ ' + faq.question} value={reportReasons[faq.id] || ''} onChange={(event) => setReportReasons((current) => ({ ...current, [faq.id]: event.target.value }))} maxLength={2000} placeholder="Mô tả vấn đề cần xem xét" /><Button type="button" size="sm" variant="outline" disabled={!reportReasons[faq.id]?.trim() || busyAction === 'faq:' + faq.id} onClick={() => void reportFaq(faq.id)}>Gửi báo cáo</Button></div>
+              </details>
+            </article>
+          ))}</div>
+        </div>
+      ) : null}
+
+      {!effectiveQaEnabled ? <div role="status" aria-label="Trạng thái hỏi đáp" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700"><p className="font-semibold">Chức năng hỏi đáp hiện đang được tắt.</p><p className="mt-1 text-muted-foreground">Bạn có thể xem lịch sử còn được phép truy cập; không thể gửi câu hỏi mới hoặc phản hồi.</p></div> : null}
+
+      {showQuestionForm && canAsk ? (
+        <form className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-4" onSubmit={(event) => { event.preventDefault(); void submitQuestion(); }}>
+          <div><h3 className="font-semibold text-slate-800">Đặt câu hỏi cho Creator</h3><p className="mt-1 text-xs text-muted-foreground">Câu hỏi được gửi trong đúng bài học và CourseVersion bạn đang học.</p></div>
+          <Input aria-label="Tiêu đề câu hỏi" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Tiêu đề câu hỏi" maxLength={200} disabled={busyAction === 'create'} />
+          <Textarea aria-label="Nội dung câu hỏi" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Mô tả điều bạn chưa rõ" maxLength={5000} rows={3} disabled={busyAction === 'create'} />
+          {isVideoLesson ? <label className="flex flex-wrap items-center gap-2 text-sm text-slate-700"><input type="checkbox" className="size-4 accent-primary" checked={attachTimestamp} onChange={(event) => setAttachTimestamp(event.target.checked)} disabled={busyAction === 'create'} /><span>Đính kèm thời điểm video hiện tại</span><span className="rounded-md bg-white px-2 py-0.5 font-mono text-xs">{formatTimestamp(currentTimeSec ?? 0)}</span></label> : null}
+          <Button type="submit" disabled={busyAction === 'create' || !title.trim() || !content.trim()}>{busyAction === 'create' ? 'Đang gửi...' : 'Gửi câu hỏi'}</Button>
+        </form>
+      ) : null}
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(17rem,0.36fr)_minmax(0,0.64fr)]">
+        <div className={(selectedQuestionId ? 'hidden lg:block ' : 'block ') + 'min-w-0 rounded-xl border border-slate-200 bg-white'}>
+          <div className="border-b border-slate-200 p-3 sm:p-4">
+            <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="Phạm vi câu hỏi">
+              <button type="button" role="tab" aria-selected={tab === 'all'} onClick={() => setTab('all')} className={'min-h-10 rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ' + (tab === 'all' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-slate-50')}>Tất cả câu hỏi</button>
+              <button type="button" role="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')} className={'min-h-10 rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ' + (tab === 'mine' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-slate-50')}>Câu hỏi của tôi</button>
+            </div>
+            <form className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(event) => { event.preventDefault(); setSearch(searchInput.trim()); }}>
+              <div className="relative min-w-0"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input aria-label={'Tìm câu hỏi trong ' + (contentMode ? 'Content' : 'khóa học')} className="pl-9" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} maxLength={120} placeholder="Tìm câu hỏi..." /></div>
+              <Button type="submit" variant="outline" disabled={listLoading}><Search className="mr-2 size-4" />Tìm</Button>
+            </form>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <SoftSelect aria-label="Phạm vi tìm kiếm" size="sm" value={scope} onValueChange={(value) => setScope(value as QaScope)} options={[{ value: 'LESSON', label: 'Bài học này' }, { value: 'COURSE', label: contentMode ? 'Toàn Content' : 'Toàn khóa học' }]} />
+              <SoftSelect aria-label="Trạng thái câu hỏi" size="sm" value={status} onValueChange={(value) => setStatus(value as QaListStatus)} options={STATUS_OPTIONS} />
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">{listLoading ? 'Đang tải...' : totalQuestions + ' câu hỏi'}</p>
+          </div>
+          {listLoading ? <div className="p-4"><LoadingState title="Đang tải câu hỏi..." /></div> : listError ? <div className="p-4"><ErrorState title="Không thể tải câu hỏi" description={listError} onRetry={() => void loadQuestions(1, false)} /></div> : questions.length === 0 ? (
+            <div className="p-4"><EmptyState icon={MessageCircle} title={search ? 'Không tìm thấy câu hỏi phù hợp' : 'Chưa có câu hỏi trong phạm vi này'} description={search ? 'Hãy thử từ khóa khác hoặc xóa bộ lọc.' : 'Khi có câu hỏi trong bài học, câu hỏi sẽ xuất hiện tại đây.'} action={search ? <Button type="button" variant="outline" onClick={() => { setSearchInput(''); setSearch(''); setStatus('all'); }}>Xóa bộ lọc</Button> : undefined} /></div>
+          ) : (
+            <div className="divide-y divide-slate-100">{questions.map((question) => (
+              <button key={question.id} type="button" aria-current={selectedQuestionId === question.id ? 'true' : undefined} onClick={() => selectQuestion(question.id)} className={'block w-full min-w-0 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ' + (selectedQuestionId === question.id ? 'bg-primary/5 shadow-[inset_3px_0_0_hsl(var(--primary))]' : 'hover:bg-slate-50')}>
+                <div className="flex min-w-0 items-start justify-between gap-2"><span className="line-clamp-2 min-w-0 break-words text-sm font-semibold text-foreground">{question.title || question.content}</span><span className={'shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ' + STATE_STYLES[question.state]}>{STATE_LABELS[question.state]}</span></div>
+                {question.title ? <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">{question.content}</p> : null}
+                <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                  <span className="truncate font-medium">{question.userName || (tab === 'mine' ? 'Bạn' : 'Học viên')}</span><span>{new Date(question.lastActivityAt || question.createdAt).toLocaleString('vi-VN')}</span><span>{question.answerCount} phản hồi</span>
+                  {question.isUnread ? <span className="font-semibold text-primary">Chưa đọc</span> : null}
+                  {question.lockedAt ? <span className="inline-flex items-center gap-1"><LockKeyhole className="size-3" />Đã khóa</span> : null}
+                  {question.videoTimestampSeconds !== null ? <span className="inline-flex items-center gap-1"><Video className="size-3" />{formatTimestamp(question.videoTimestampSeconds)}</span> : null}
+                </div>
+              </button>
+            ))}
+            {canLoadMoreQuestions ? <div className="p-3"><Button type="button" variant="outline" className="w-full" disabled={listLoading} onClick={() => void loadQuestions(page + 1, true)}>{listLoading ? 'Đang tải...' : 'Tải thêm câu hỏi'}</Button></div> : null}</div>
+          )}
+        </div>
+
+        <div className={(selectedQuestionId ? 'block ' : 'hidden lg:block ') + 'min-w-0 rounded-xl border border-slate-200 bg-white'}>
+          {selectedQuestionId ? (
+            <>
+              <div className="flex items-start gap-3 border-b border-slate-200 p-4 sm:p-5">
+                <Button type="button" variant="ghost" size="sm" className="shrink-0 px-2 lg:hidden" onClick={() => { selectedIdRef.current = ''; setSelectedQuestionId(''); setSelectedQuestion(null); }} aria-label="Quay lại danh sách câu hỏi"><ArrowLeft className="size-4" /></Button>
+                <div className="min-w-0 flex-1">
+                  {detailLoading ? <LoadingState title="Đang tải hội thoại..." /> : detailError ? <ErrorState title="Không thể tải hội thoại" description={detailError} onRetry={() => void loadQuestionDetail(selectedQuestionId)} /> : selectedQuestion ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2"><h3 className="min-w-0 flex-1 break-words text-base font-bold text-foreground">{selectedQuestion.title || 'Câu hỏi trong bài học'}</h3><span className={'rounded-full border px-2.5 py-1 text-xs font-semibold ' + STATE_STYLES[selectedQuestion.state]}>{STATE_LABELS[selectedQuestion.state]}</span></div>
+                      <p className="mt-1 text-xs text-muted-foreground">{selectedQuestion.courseTitle || 'Khóa học'}{selectedQuestion.lessonTitle ? ' · ' + selectedQuestion.lessonTitle : ''}</p>
+                      <p className="mt-2 text-xs text-muted-foreground">{selectedQuestion.userName || 'Học viên'} · {new Date(selectedQuestion.createdAt).toLocaleString('vi-VN')}</p>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+              {selectedQuestion ? (
+                <div className="space-y-4 p-4 sm:p-5">
+                  {selectedQuestion.lockedAt ? <p role="status" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900"><LockKeyhole className="mt-0.5 size-4 shrink-0" />Câu hỏi này đã được khóa và không thể tiếp tục trao đổi.</p> : !selectedQuestion.effectiveQaEnabled ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700">Chức năng hỏi đáp hiện đang được tắt. Bạn vẫn có thể xem lịch sử trao đổi.</p> : null}
+                  <article className="rounded-lg border border-slate-200 bg-slate-50/70 p-4"><p className="whitespace-pre-wrap break-words text-sm leading-6 text-foreground">{selectedQuestion.content}</p><p className="mt-3 text-xs text-muted-foreground">{selectedQuestion.userName || 'Học viên'} · {new Date(selectedQuestion.createdAt).toLocaleString('vi-VN')}</p>{selectedQuestion.videoTimestampSeconds !== null ? <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => onSeekVideo?.(selectedQuestion.videoTimestampSeconds!)} disabled={!onSeekVideo}><Video className="mr-2 size-4" />Xem {formatTimestamp(selectedQuestion.videoTimestampSeconds)}</Button> : null}</article>
+                  <div className="space-y-3" aria-label="Hội thoại">
+                    {(selectedQuestion.answers ?? []).map((answer) => (
+                      <article key={answer.id} className={'rounded-lg border p-4 ' + (answer.isOfficialAnswer ? 'ml-0 border-primary/20 bg-primary/5 sm:ml-8' : 'border-slate-200 bg-white')}>
+                        <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold text-foreground">{answer.userName || (answer.isOfficialAnswer ? 'Creator' : 'Học viên')}</p>{answer.isOfficialAnswer ? <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-[11px] font-bold text-primary"><CheckCircle2 className="size-3.5" />Creator · Phản hồi chính thức</span> : answer.isQuestionAuthor ? <span className="rounded-full bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800">Hỏi tiếp</span> : null}</div>
+                        <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-foreground">{answer.content}</p><p className="mt-2 text-xs text-muted-foreground">{new Date(answer.createdAt).toLocaleString('vi-VN')}</p>
+                        {answer.videoTimestampSeconds != null ? <Button type="button" variant="ghost" size="sm" className="mt-2 px-2" onClick={() => onSeekVideo?.(answer.videoTimestampSeconds!)} disabled={!onSeekVideo}><Video className="mr-2 size-4" />Xem {formatTimestamp(answer.videoTimestampSeconds)}</Button> : null}
+                      </article>
+                    ))}
+                    {selectedQuestion.answerCount === 0 ? <p className="rounded-lg border border-dashed border-slate-300 px-4 py-5 text-center text-sm text-muted-foreground">Chưa có phản hồi. Câu hỏi sẽ được giữ lại để Creator xem.</p> : null}
+                    {canLoadMoreAnswers ? <Button type="button" variant="outline" className="w-full" disabled={replyPageLoading} onClick={() => void loadQuestionDetail(selectedQuestion.id, (selectedQuestion.answersPagination?.page ?? 1) + 1, true)}>{replyPageLoading ? 'Đang tải phản hồi...' : 'Xem thêm phản hồi'}</Button> : null}
+                  </div>
+                  {(selectedQuestion.permissions.canResolve && selectedQuestion.state !== 'RESOLVED' && selectedQuestion.state !== 'CLOSED') || (selectedQuestion.permissions.canReopen && (selectedQuestion.state === 'RESOLVED' || selectedQuestion.state === 'CLOSED')) ? (
+                    <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-4">
+                      {selectedQuestion.permissions.canResolve && selectedQuestion.state !== 'RESOLVED' && selectedQuestion.state !== 'CLOSED' ? <Button type="button" variant="outline" disabled={busyAction === 'state:' + selectedQuestion.id} onClick={() => void transition('RESOLVED')}><CheckCircle2 className="mr-2 size-4" />Đánh dấu đã giải quyết</Button> : null}
+                      {selectedQuestion.permissions.canReopen && (selectedQuestion.state === 'RESOLVED' || selectedQuestion.state === 'CLOSED') ? <Button type="button" variant="outline" disabled={busyAction === 'state:' + selectedQuestion.id} onClick={() => void transition('FOLLOW_UP')}>Mở lại câu hỏi</Button> : null}
+                    </div>
+                  ) : null}
+                  {canFollowUp || canReply ? (
+                    <form className="space-y-3 border-t border-slate-200 pt-4" onSubmit={(event) => { event.preventDefault(); void submitReply(); }}>
+                      <label htmlFor={'qa-reply-' + selectedQuestion.id} className="text-sm font-semibold">{canFollowUp ? 'Hỏi tiếp' : 'Phản hồi'}</label>
+                      <Textarea id={'qa-reply-' + selectedQuestion.id} className="min-h-24" value={replyDrafts[selectedQuestion.id] || ''} onChange={(event) => setReplyDrafts((current) => ({ ...current, [selectedQuestion.id]: event.target.value }))} maxLength={5000} disabled={busyAction === 'reply:' + selectedQuestion.id} placeholder={canFollowUp ? 'Bạn còn điểm nào chưa rõ?' : 'Viết phản hồi cho học viên...'} />
+                      <div className="flex flex-wrap items-center justify-between gap-3"><p className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Clock3 className="size-3.5" />Enter xuống dòng · gửi bằng nút bên cạnh</p><Button type="submit" disabled={busyAction === 'reply:' + selectedQuestion.id || !replyDrafts[selectedQuestion.id]?.trim()}><Send className="mr-2 size-4" />{busyAction === 'reply:' + selectedQuestion.id ? 'Đang gửi...' : canFollowUp ? 'Gửi câu hỏi tiếp' : 'Gửi phản hồi'}</Button></div>
+                    </form>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : <div className="p-4"><EmptyState icon={MessageCircle} title="Chọn một câu hỏi" description="Chọn câu hỏi trong danh sách để xem nội dung trao đổi." /></div>}
+        </div>
+      </div>
+      {message ? <p role={message.type === 'error' ? 'alert' : 'status'} className={'rounded-lg px-3 py-2 text-sm ' + (message.type === 'error' ? 'border border-rose-200 bg-rose-50 text-rose-800' : 'border border-emerald-200 bg-emerald-50 text-emerald-800')}>{message.text}</p> : null}
+    </section>
   );
 }

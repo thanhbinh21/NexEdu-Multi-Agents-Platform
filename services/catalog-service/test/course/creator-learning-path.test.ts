@@ -90,6 +90,18 @@ describe('Creator learning path owner API service', () => {
     expect(prisma.creatorLearningPath.create).not.toHaveBeenCalled();
   });
 
+  it('rejects tombstoned Content when validating a new path composition', async () => {
+    const { service, prisma } = setup();
+    const draftDocument = {
+      stages: [{ entries: [{ kind: 'CONTENT', contentId: 'deleted-content' }] }],
+    };
+
+    await expect((service as any).validateReferences(actor.id, draftDocument)).rejects.toMatchObject({ status: 400 });
+    expect(prisma.course.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ creatorDeletedAt: null, id: { in: ['deleted-content'] } }),
+    }));
+  });
+
   it('keeps another Creator from reading a private draft', async () => {
     const { service, prisma } = setup();
     prisma.creatorLearningPath.findFirst.mockResolvedValue(null);

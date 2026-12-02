@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { GOVERNANCE_POLICY_VERSION, createGovernanceCommand, hashEvidence } from '@lms/nestjs-common';
 import type { CourseStatus, Prisma } from '../../../generated/prisma/index.js';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
@@ -29,6 +29,17 @@ export class AdminModerationService {
       evidenceRefs: [`course:${input.id}`],
     });
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const lockedCourses = await tx.$queryRaw<Array<{
+        id: string;
+        creator_resource_kind: string;
+        creator_deleted_at: Date | null;
+      }>>`SELECT id, creator_resource_kind, creator_deleted_at FROM courses WHERE id = ${input.id} FOR UPDATE`;
+      const lockedCourse = lockedCourses[0];
+      if (!lockedCourse) throw new NotFoundException('Course not found');
+      if (input.reinstate && lockedCourse.creator_resource_kind === 'CONTENT' && lockedCourse.creator_deleted_at != null) {
+        throw new ConflictException('Deleted Creator Content cannot be reinstated');
+      }
+
       const updated = await tx.course.update({
         where: { id: input.id },
         data: input.reinstate

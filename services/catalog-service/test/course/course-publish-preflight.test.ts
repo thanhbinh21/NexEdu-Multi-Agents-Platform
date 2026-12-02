@@ -105,7 +105,7 @@ describe('Course publish preflight endpoint', () => {
   it.each([
     { kind: 'CONTENT', publicCover: null, draftCover: null, status: 'DRAFT' },
     { kind: 'SKILL', publicCover: 'https://example.test/previous.png', draftCover: 'https://example.test/edited.png', status: 'PUBLISHED' },
-  ])('publishes the saved $kind thumbnail from fresh readiness', async ({ kind, publicCover, draftCover, status }) => {
+  ])('uses the saved $kind thumbnail from fresh readiness', async ({ kind, publicCover, draftCover, status }) => {
     const req = request();
     const promise = req.body.promise;
     const lesson = { id: 'lesson-1', title: 'Practice example', order: 1, sourceType: 'UPLOAD', content: 'Read this worked example.', isFree: true, duration: 0 };
@@ -119,7 +119,7 @@ describe('Course publish preflight endpoint', () => {
       $queryRaw: async () => [{ id: 'course-1', draft_revision: 7 }],
       courseVersion: {
         findFirst: async () => null, updateMany: vi.fn(), aggregate: async () => ({ _max: { versionNumber: 1 } }),
-        create: async ({ data }: { data: { thumbnail: string | null } }) => ({ id: 'version-2', versionNumber: 2, thumbnail: data.thumbnail, sections: [] }),
+      create: vi.fn(async ({ data }: { data: { thumbnail: string | null } }) => ({ id: 'version-2', versionNumber: 2, thumbnail: data.thumbnail, sections: [] })),
       },
       course: { update: vi.fn() }, chapter: { updateMany: vi.fn() }, lesson: { updateMany: vi.fn() },
     };
@@ -133,6 +133,15 @@ describe('Course publish preflight endpoint', () => {
     const { sourceFingerprint, draftRevision } = readiness.body.data;
     const result = response();
     await controller.publishCourse({ ...creator, body: { ...body, expectedDraftRevision: draftRevision, expectedSourceFingerprint: sourceFingerprint } } as any, result);
+    if (kind === 'CONTENT') {
+      expect(result.statusCode).toBe(403);
+      expect(result.body).toMatchObject({ success: false, code: 403, data: null });
+      expect(tx.courseVersion.create).not.toHaveBeenCalled();
+      expect(tx.course.update).not.toHaveBeenCalled();
+      expect(tx.chapter.updateMany).not.toHaveBeenCalled();
+      expect(tx.lesson.updateMany).not.toHaveBeenCalled();
+      return;
+    }
     expect(result.body).toMatchObject({ code: 200, data: { commandResult: { thumbnail: draftCover } } });
   });
 

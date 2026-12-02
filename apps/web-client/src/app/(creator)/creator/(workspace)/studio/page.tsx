@@ -66,14 +66,14 @@ export default function InstructorStudioHomePage() {
         const result = await getInstructorCoursesAction();
         if (generation !== courseGeneration.current) return;
         if (!result.success || !result.data) {
-          setErrorMessage('Không tải được dữ liệu khóa học. Hãy thử tải lại.');
+          setErrorMessage('Không tải được dữ liệu Content. Hãy thử tải lại.');
           return;
         }
-        const ownedCourses = result.data.filter((course) => course.creatorResourceKind === 'COURSE');
+        const ownedCourses = result.data.filter((course) => course.creatorResourceKind === 'CONTENT');
         setCourses(ownedCourses);
         setAsOf(new Date().toLocaleString('vi-VN'));
       } catch {
-        if (generation === courseGeneration.current) setErrorMessage('Không tải được dữ liệu khóa học. Hãy thử tải lại.');
+        if (generation === courseGeneration.current) setErrorMessage('Không tải được dữ liệu Content. Hãy thử tải lại.');
       } finally {
         if (generation === courseGeneration.current) setLoading(false);
       }
@@ -100,9 +100,9 @@ export default function InstructorStudioHomePage() {
         variant="workspace"
         actions={
           <Button asChild className="rounded-xl font-bold shadow-xs">
-            <Link href="/creator/studio/courses/create">
+            <Link href="/creator/studio/contents/create">
               <BookOpen className="mr-2 size-4" />
-              Tạo khóa học
+              Tạo Content
             </Link>
           </Button>
         }
@@ -124,7 +124,7 @@ export default function InstructorStudioHomePage() {
             <div>
               <CardTitle className="text-base font-bold text-foreground">Hàng việc cần xử lý</CardTitle>
               <CardDescription className="text-xs text-muted-foreground">
-                Phản hồi câu hỏi Q&A từ học viên về khóa học đã xuất bản.
+                Phản hồi câu hỏi Q&A từ học viên về Content đã xuất bản.
               </CardDescription>
             </div>
           </div>
@@ -167,27 +167,27 @@ export default function InstructorStudioHomePage() {
               <CardDescription className="text-xs text-muted-foreground">Mở trình biên tập để hoàn thiện, xem trước và xuất bản.</CardDescription>
             </div>
             <Button variant="ghost" size="sm" asChild className="rounded-xl text-xs font-bold hover:bg-white/60">
-              <Link href="/creator/studio/courses">
+              <Link href="/creator/studio/contents">
                 Xem tất cả <ArrowRight className="ml-1 size-3" />
               </Link>
             </Button>
           </CardHeader>
           <CardContent className="space-y-3 pt-5">
             {loading ? (
-              <LoadingState title="Đang tải danh sách khóa học..." />
+              <LoadingState title="Đang tải danh sách Content..." />
             ) : courses === null ? (
-              <p role="status" className="text-sm text-muted-foreground">Không tải được danh sách khóa học. Hãy tải lại trang để thử lại.</p>
+              <p role="status" className="text-sm text-muted-foreground">Không tải được danh sách Content. Hãy tải lại trang để thử lại.</p>
             ) : recentCourses.length === 0 ? (
               <EmptyState
                 icon={BookOpen}
-                title="Chưa có khóa học"
-                description="Tạo khóa học đầu tiên và thêm bài học từ thư viện."
-                actionLabel="Tạo khóa học"
-                actionHref="/creator/studio/courses/create"
+                title="Chưa có Content"
+                description="Tạo Content đầu tiên bằng video hoặc bài đọc."
+                actionLabel="Tạo Content"
+                actionHref="/creator/studio/contents/create"
               />
             ) : (
               recentCourses.map((course) => (
-                <Link key={course.id} href={`/creator/studio/courses/${course.id}`} className="block">
+                <Link key={course.id} href={`/creator/studio/contents/${course.id}`} className="block">
                   <div className="glass-panel rounded-xl border-white/70 p-4 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
                     <div className="flex items-center justify-between gap-3">
                       <p className="truncate text-sm font-bold text-foreground">{course.title}</p>
@@ -206,7 +206,7 @@ export default function InstructorStudioHomePage() {
 
       <div className="grid gap-4 md:grid-cols-2">
         {[
-          { href: '/creator/studio/learners', title: 'Học viên', description: 'Xem tiến độ học viên theo khóa học.', icon: Users },
+          { href: '/creator/studio/learners', title: 'Học viên', description: 'Xem tiến độ học viên theo Content.', icon: Users },
           { href: '/creator/studio/analytics', title: 'Xem doanh thu', description: 'Theo dõi đơn hàng và doanh thu thực tế.', icon: TrendingUp },
           { href: '/creator/studio/qa', title: 'Hỏi đáp learner', description: 'Xem câu hỏi chưa trả lời và mở đúng bài học.', icon: CircleAlert },
         ].map((item) => (

@@ -6,6 +6,8 @@ import type {
   CreatorLearningPathPublicDto,
   CreatorLearningPathPublicCardPageDto,
   CreatorLearningPathPublishInput,
+  CreatorLearningPathQaConfigurationDto,
+  CreatorLearningPathQaConfigurationInput,
   CreatorLearningPathReferencesDto,
   CreatorPathFeedbackReplyInput,
   CreatorPathFeedbackThreadDto,
@@ -62,6 +64,19 @@ export async function saveCreatorLearningPathAction(pathId: string, input: { com
   }, true);
   if (result.success) revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
   return result;
+}
+
+export async function updateCreatorLearningPathQaConfigurationAction(
+  pathId: string,
+  input: CreatorLearningPathQaConfigurationInput,
+) {
+  const result = await callApi<CreatorLearningPathQaConfigurationDto>(
+    `${OWNER}/${encodeURIComponent(pathId)}/qa-configuration`,
+    { method: 'PATCH', body: JSON.stringify(input), cache: 'no-store' },
+    true,
+  );
+  if (result.success) revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
+  return sanitizeFailure(result, 'Không cập nhật được cài đặt hỏi đáp. Hãy thử lại.');
 }
 
 export async function submitCreatorLearningPathAction(pathId: string, input: { commandId: string; expectedRevision: number }) {

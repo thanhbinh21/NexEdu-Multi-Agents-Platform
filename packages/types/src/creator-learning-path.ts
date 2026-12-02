@@ -68,6 +68,9 @@ export interface CreatorLearningPathOwnerDto {
   id: string;
   slug: string;
   creatorId: string;
+  /** Null keeps legacy Content-level Q&A policy until the Creator chooses a Path override. */
+  qaEnabled?: boolean | null;
+  qaConfigurationRevision?: number;
   status: 'DRAFT' | 'SUBMITTED' | 'CHANGES_REQUESTED' | 'REJECTED' | 'APPROVED' | 'PUBLISHED' | 'ARCHIVED' | 'DELETED';
   moderationStatus: CreatorLearningPathModerationStatus;
   moderationVersion: number;
@@ -92,6 +95,31 @@ export interface CreatorLearningPathOwnerDto {
     fingerprint: string;
     reason: string | null;
   } | null;
+}
+
+/** Owner-verified exact Path context used by Learning to authorize Q&A in a Path. */
+export interface CreatorPathQaContextDto {
+  pathId: string;
+  pathRevision: number;
+  qaConfigurationRevision: number;
+  creatorId: string;
+  membershipValid: boolean;
+  courseId: string;
+  courseVersionId: string;
+  qaEnabled: boolean | null;
+  actorCanManage: boolean;
+}
+
+export interface CreatorLearningPathQaConfigurationDto {
+  pathId: string;
+  qaEnabled: boolean | null;
+  qaConfigurationRevision: number;
+}
+
+export interface CreatorLearningPathQaConfigurationInput {
+  commandId: string;
+  expectedQaConfigurationRevision: number;
+  enabled: boolean | null;
 }
 
 export type CreatorLearningPathModerationStatus = 'VISIBLE' | 'HIDDEN';

@@ -6,19 +6,14 @@ import { ArrowLeft, BookOpenCheck, Loader2, Plus, Save } from 'lucide-react';
 import { getCourseByIdAction } from '@/app/actions/instructor/courses';
 import type { CourseDto } from '@/app/actions/instructor/types';
 import { createCourseFaqAction, listCourseFaqsAction, updateCourseFaqAction, type CourseFaqDto } from '@/app/actions/course-faq';
-import { listQuestionsAction, type QaQuestion } from '@/app/actions/qa';
+import { getQuestionAction, listQuestionsAction, type QaAnswer, type QaQuestion } from '@/app/actions/qa';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { Select } from '@/components/ui/select';
-
-function splitSourceValue(value: string): { questionId: string | null; answerId: string | null } {
-  const delimiter = value.indexOf(':');
-  if (delimiter < 0) return { questionId: null, answerId: null };
-  return { questionId: value.slice(0, delimiter), answerId: value.slice(delimiter + 1) };
-}
+import { scheduleTask } from '@/lib/schedule-task';
 
 export function CourseFaqEditor({ courseId, initialDraft }: {
   courseId: string;
@@ -32,16 +27,23 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
   const [lessonId, setLessonId] = useState('');
-  const [sourceValue, setSourceValue] = useState('');
+  const [sourceQuestionId, setSourceQuestionId] = useState('');
+  const [sourceAnswerId, setSourceAnswerId] = useState('');
+  const [sourceAnswers, setSourceAnswers] = useState<QaAnswer[]>([]);
+  const [sourceAnswersLoading, setSourceAnswersLoading] = useState(false);
   const [displayOrder, setDisplayOrder] = useState('0');
   const [isPublished, setIsPublished] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
+  const [faqQuery, setFaqQuery] = useState('');
+  const [faqStatus, setFaqStatus] = useState('all');
   const createCommands = useRef(new Map<string, string>());
   const initialDraftApplied = useRef(false);
 
   const selectedFaq = useMemo(() => faqs.find((faq) => faq.id === selectedId) ?? null, [faqs, selectedId]);
+  const filteredFaqs = faqs.filter((faq) => (!faqQuery.trim() || `${faq.question} ${faq.answer}`.toLocaleLowerCase('vi').includes(faqQuery.trim().toLocaleLowerCase('vi')))
+    && (faqStatus === 'all' || (faqStatus === 'draft' ? !faq.isPublished : faq.isPublished)));
   const lessonOptions = useMemo(() => {
     const lessons = new Map<string, string>();
     threads.forEach((thread) => {
@@ -50,60 +52,102 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
     return Array.from(lessons, ([id, title]) => ({ id, title }));
   }, [threads]);
 
+  const loadSourceAnswers = useCallback(async (questionId: string) => {
+    if (!questionId) {
+      setSourceAnswers([]);
+      return;
+    }
+    setSourceAnswersLoading(true);
+    try {
+      const result = await getQuestionAction(questionId, undefined, { page: 1, limit: 50 });
+      setSourceAnswers(result.success && result.data
+        ? (result.data.answers ?? []).filter((reply) => reply.isOfficialAnswer)
+        : []);
+      if (!result.success) setMessage('Không thể tải phản hồi chính thức từ câu hỏi nguồn. Bản nháp FAQ vẫn được giữ.');
+      return result.success ? (result.data?.answers ?? []).filter((reply) => reply.isOfficialAnswer) : [];
+    } catch {
+      setSourceAnswers([]);
+      setMessage('Không thể tải phản hồi chính thức từ câu hỏi nguồn. Bản nháp FAQ vẫn được giữ.');
+    } finally {
+      setSourceAnswersLoading(false);
+    }
+  }, []);
+
   const loadVersionData = useCallback(async (versionId: string) => {
     setLoading(true);
-    const [faqResult, questionResult] = await Promise.all([
-      listCourseFaqsAction(courseId, versionId),
-      listQuestionsAction(courseId, undefined, false, { courseVersionId: versionId }),
-    ]);
-    setFaqs(faqResult.data ?? []);
-    setThreads(questionResult.data ?? []);
-    setMessage(!faqResult.success ? faqResult.message : !questionResult.success ? questionResult.message : '');
-    setLoading(false);
+    setFaqs([]);
+    setThreads([]);
+    try {
+      const [faqResult, questionResult] = await Promise.all([
+        listCourseFaqsAction(courseId, versionId),
+        listQuestionsAction(courseId, undefined, false, { courseVersionId: versionId, page: 1, limit: 50, status: 'all' }),
+      ]);
+      setFaqs(faqResult.success ? faqResult.data ?? [] : []);
+      setThreads(questionResult.success ? questionResult.data?.items ?? [] : []);
+      setMessage(!faqResult.success
+        ? 'Không thể tải FAQ của phiên bản này. Hãy thử lại.'
+        : !questionResult.success ? 'Không thể tải câu hỏi nguồn. Hãy thử lại.' : '');
+    } catch {
+      setMessage('Không thể tải dữ liệu FAQ của phiên bản này. Hãy thử lại.');
+    } finally {
+      setLoading(false);
+    }
   }, [courseId]);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const courseResult = await getCourseByIdAction(courseId);
-    const versions = courseResult.data?.publishedVersions ?? [];
-    const requestedVersionId = initialDraft?.courseVersionId;
-    const initialVersionId = requestedVersionId && versions.some((version) => version.id === requestedVersionId)
-      ? requestedVersionId
-      : courseResult.data?.activeVersionId || versions[0]?.id;
-    if (!courseResult.success || !courseResult.data || !initialVersionId) {
-      setCourse(courseResult.data ?? null);
-      setFaqs([]);
-      setThreads([]);
-      setMessage(courseResult.message || 'Course chưa có phiên bản đã xuất bản để biên tập FAQ.');
+    try {
+      const courseResult = await getCourseByIdAction(courseId);
+      const versions = courseResult.data?.publishedVersions ?? [];
+      const requestedVersionId = initialDraft?.courseVersionId;
+      const initialVersionId = requestedVersionId && versions.some((version) => version.id === requestedVersionId)
+        ? requestedVersionId
+        : courseResult.data?.activeVersionId || versions[0]?.id;
+      if (!courseResult.success || !courseResult.data || !initialVersionId) {
+        setCourse(courseResult.data ?? null);
+        setFaqs([]);
+        setThreads([]);
+        setMessage('Chưa có phiên bản đã xuất bản để biên tập FAQ hoặc không thể tải nội dung.');
+        return;
+      }
+      setCourse(courseResult.data);
+      setSelectedVersionId(initialVersionId);
+      await loadVersionData(initialVersionId);
+      if (initialDraft && !initialDraftApplied.current) {
+        setSelectedId(null);
+        setQuestion(initialDraft.question);
+        setAnswer('');
+        setLessonId('');
+        const sourceQuestionId = initialDraft.sourceQuestionId ?? '';
+        setSourceQuestionId(sourceQuestionId);
+        setSourceAnswerId(initialDraft.sourceAnswerId ?? '');
+        if (sourceQuestionId) {
+          const officialAnswers = await loadSourceAnswers(sourceQuestionId);
+          const selectedAnswer = officialAnswers?.find((reply) => reply.id === initialDraft.sourceAnswerId);
+          if (selectedAnswer) setAnswer(selectedAnswer.content);
+        }
+        setDisplayOrder('0');
+        setIsPublished(false);
+        setMessage('Đã chọn nguồn thảo luận. Hãy rà soát và biên tập nội dung trước khi lưu bản nháp FAQ.');
+        initialDraftApplied.current = true;
+      }
+    } catch {
+      setMessage('Không thể tải dữ liệu FAQ. Hãy thử lại.');
+    } finally {
       setLoading(false);
-      return;
     }
-    setCourse(courseResult.data);
-    setSelectedVersionId(initialVersionId);
-    await loadVersionData(initialVersionId);
-    if (initialDraft && !initialDraftApplied.current) {
-      setSelectedId(null);
-      setQuestion(initialDraft.question);
-      setAnswer('');
-      setLessonId('');
-      setSourceValue(initialDraft.sourceQuestionId && initialDraft.sourceAnswerId
-        ? `${initialDraft.sourceQuestionId}:${initialDraft.sourceAnswerId}`
-        : '');
-      setDisplayOrder('0');
-      setIsPublished(false);
-      setMessage('Đã chọn câu hỏi làm gợi ý. Hãy tự viết câu trả lời rồi lưu FAQ.');
-      initialDraftApplied.current = true;
-    }
-  }, [courseId, initialDraft, loadVersionData]);
+  }, [courseId, initialDraft, loadSourceAnswers, loadVersionData]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => scheduleTask(() => void load()), [load]);
 
   const startNew = () => {
     setSelectedId(null);
     setQuestion('');
     setAnswer('');
     setLessonId('');
-    setSourceValue('');
+    setSourceQuestionId('');
+    setSourceAnswerId('');
+    setSourceAnswers([]);
     setDisplayOrder(String(faqs.length ? Math.max(...faqs.map((faq) => faq.displayOrder)) + 1 : 0));
     setIsPublished(false);
     setMessage('Đang soạn FAQ mới. Nội dung sẽ được lưu thành bản nháp trước khi ghim.');
@@ -114,7 +158,10 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
     setQuestion(faq.question);
     setAnswer(faq.answer);
     setLessonId(faq.lessonId || '');
-    setSourceValue(faq.sourceQuestionId && faq.sourceAnswerId ? `${faq.sourceQuestionId}:${faq.sourceAnswerId}` : '');
+    const questionId = faq.sourceQuestionId ?? '';
+    setSourceQuestionId(questionId);
+    setSourceAnswerId(faq.sourceAnswerId ?? '');
+    void loadSourceAnswers(questionId);
     setDisplayOrder(String(faq.displayOrder));
     setIsPublished(faq.isPublished);
     setMessage(faq.sourceAvailable === false ? 'Nguồn thảo luận đã ẩn hoặc không còn hợp lệ. FAQ này không xuất hiện với học viên cho đến khi bạn rà soát và lưu lại.' : '');
@@ -122,11 +169,18 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
 
   const save = async () => {
     if (!selectedVersionId || saving) return;
-    const source = splitSourceValue(sourceValue);
-    const normalized = { courseVersionId: selectedVersionId, question: question.trim(), answer: answer.trim(), lessonId: lessonId || null, sourceQuestionId: source.questionId, sourceAnswerId: source.answerId };
+    const normalized = {
+      courseVersionId: selectedVersionId,
+      question: question.trim(),
+      answer: answer.trim(),
+      lessonId: lessonId || null,
+      sourceQuestionId: sourceQuestionId || null,
+      sourceAnswerId: sourceAnswerId || null,
+    };
     setSaving(true);
-    const result = selectedFaq
-      ? await updateCourseFaqAction(courseId, selectedFaq.id, {
+    try {
+      const result = selectedFaq
+        ? await updateCourseFaqAction(courseId, selectedFaq.id, {
           expectedRevision: selectedFaq.revision,
           question: normalized.question,
           answer: normalized.answer,
@@ -136,7 +190,7 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
           displayOrder: Number(displayOrder),
           isPublished,
         })
-      : await createCourseFaqAction(courseId, {
+        : await createCourseFaqAction(courseId, {
           commandId: (() => {
             const fingerprint = JSON.stringify([normalized, displayOrder, isPublished]);
             const existing = createCommands.current.get(fingerprint);
@@ -147,9 +201,10 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
           })(),
           ...normalized,
         });
-    setSaving(false);
-    setMessage(result.message || (result.success ? 'FAQ đã được lưu.' : 'Chưa lưu được FAQ.'));
-    if (result.success && result.data) {
+      if (!result.success || !result.data) {
+        setMessage('Chưa lưu được FAQ. Nội dung đang soạn vẫn được giữ.');
+        return;
+      }
       const saved = result.data;
       setFaqs((current) => current.some((faq) => faq.id === saved.id)
         ? current.map((faq) => faq.id === saved.id ? saved : faq)
@@ -158,6 +213,10 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
       setIsPublished(saved.isPublished);
       createCommands.current.clear();
       setMessage(saved.isPublished ? 'FAQ đã được ghim trong CourseVersion này.' : 'Bản nháp FAQ đã được lưu.');
+    } catch {
+      setMessage('Chưa xác minh được trạng thái lưu FAQ. Nội dung đang soạn vẫn được giữ; hãy tải lại trước khi thử lại.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -195,7 +254,7 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
             const versionId = event.target.value;
             if (versionId === selectedVersionId) return;
             if ((selectedFaq || question.trim() || answer.trim()) && !window.confirm('Chuyển CourseVersion sẽ bỏ nội dung đang có trong biểu mẫu. Tiếp tục?')) return;
-            setSelectedId(null); setQuestion(''); setAnswer(''); setLessonId(''); setSourceValue(''); setDisplayOrder('0'); setIsPublished(false);
+            setSelectedId(null); setQuestion(''); setAnswer(''); setLessonId(''); setSourceQuestionId(''); setSourceAnswerId(''); setSourceAnswers([]); setDisplayOrder('0'); setIsPublished(false);
             setSelectedVersionId(versionId); void loadVersionData(versionId);
           }}>{course.publishedVersions.map((version) => <option key={version.id} value={version.id}>v{version.versionNumber}{version.id === course.activeVersionId ? ' · đang hoạt động' : ' · lịch sử'} — {version.title}</option>)}</Select></label>
         </div>
@@ -207,7 +266,9 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
           <Card className="glass-panel rounded-2xl border-white/70">
             <CardHeader><CardTitle className="flex items-center gap-2 text-base"><BookOpenCheck className="size-4 text-primary" />FAQ đã biên tập</CardTitle><CardDescription>Thứ tự hiển thị theo số ghim. Bản nháp chỉ bạn và Admin xem.</CardDescription></CardHeader>
             <CardContent className="space-y-2">
-              {faqs.length === 0 ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-muted-foreground">Chưa có FAQ trong phiên bản này.</p> : faqs.map((faq) => (
+              <Input aria-label="Tìm FAQ" placeholder="Tìm câu hỏi, câu trả lời..." value={faqQuery} onChange={(event) => setFaqQuery(event.target.value)} />
+              <Select aria-label="Trạng thái FAQ" value={faqStatus} onChange={(event) => setFaqStatus(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"><option value="all">Tất cả FAQ</option><option value="draft">Bản nháp</option><option value="published">Đã ghim</option></Select>
+              {filteredFaqs.length === 0 ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-muted-foreground">{faqs.length ? 'Không tìm thấy FAQ phù hợp.' : 'Chưa có FAQ trong phiên bản này.'}</p> : filteredFaqs.map((faq) => (
                 <button key={faq.id} type="button" onClick={() => selectFaq(faq)} aria-current={selectedId === faq.id ? 'true' : undefined} className={`w-full rounded-xl border p-3 text-left transition-colors ${selectedId === faq.id ? 'border-primary bg-primary/5' : 'border-slate-200 bg-white hover:border-primary/40'}`}>
                   <span className="flex items-start justify-between gap-2"><span className="line-clamp-2 text-sm font-semibold text-slate-800">{faq.question}</span><span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">#{faq.displayOrder}</span></span>
                   <span className="mt-2 flex flex-wrap gap-2 text-[11px] font-semibold">
@@ -228,7 +289,24 @@ export function CourseFaqEditor({ courseId, initialDraft }: {
                 <div className="space-y-2"><label htmlFor="faq-lesson" className="text-sm font-semibold">Bài học (tùy chọn)</label><Select id="faq-lesson" className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm" value={lessonId} onChange={(event) => setLessonId(event.target.value)}><option value="">Toàn khóa học</option>{lessonOptions.map((lesson) => <option key={lesson.id} value={lesson.id}>{lesson.title}</option>)}</Select></div>
                 <div className="space-y-2"><label htmlFor="faq-order" className="text-sm font-semibold">Thứ tự ghim</label><Input id="faq-order" type="number" min="0" max="100000" value={displayOrder} onChange={(event) => setDisplayOrder(event.target.value)} /></div>
               </div>
-              <div className="space-y-2"><label htmlFor="faq-source" className="text-sm font-semibold">Nguồn thảo luận (tùy chọn)</label><Select id="faq-source" className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm" value={sourceValue} onChange={(event) => setSourceValue(event.target.value)}><option value="">Không gắn nguồn thảo luận</option>{threads.flatMap((thread) => thread.answers.filter((reply) => reply.isCreator ?? reply.isInstructor).map((reply) => <option key={`${thread.id}:${reply.id}`} value={`${thread.id}:${reply.id}`}>{thread.title} · {reply.content.slice(0, 90)}</option>))}</Select><p className="text-xs text-muted-foreground">Nguồn chỉ kiểm tra quyền và tính hợp lệ. Trường biên tập luôn do bạn viết riêng.</p></div>
+              <div className="space-y-2">
+                <label htmlFor="faq-source-question" className="text-sm font-semibold">Câu hỏi nguồn (tùy chọn)</label>
+                <Select id="faq-source-question" className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm" value={sourceQuestionId} onChange={(event) => {
+                  const questionId = event.target.value;
+                  setSourceQuestionId(questionId);
+                  setSourceAnswerId('');
+                  void loadSourceAnswers(questionId);
+                }}>
+                  <option value="">Không gắn nguồn thảo luận</option>
+                  {threads.map((thread) => <option key={thread.id} value={thread.id}>{thread.title}</option>)}
+                </Select>
+                <label htmlFor="faq-source-answer" className="sr-only">Phản hồi chính thức làm nguồn</label>
+                <Select id="faq-source-answer" className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm" value={sourceAnswerId} disabled={!sourceQuestionId || sourceAnswersLoading || sourceAnswers.length === 0} onChange={(event) => setSourceAnswerId(event.target.value)}>
+                  <option value="">{sourceAnswersLoading ? 'Đang tải phản hồi chính thức...' : 'Không gắn phản hồi nguồn'}</option>
+                  {sourceAnswers.map((reply) => <option key={reply.id} value={reply.id}>{reply.content.slice(0, 140)}</option>)}
+                </Select>
+                <p className="text-xs text-muted-foreground">Chỉ tải phản hồi chính thức của câu hỏi đang chọn. Trường FAQ luôn do bạn tự biên tập.</p>
+              </div>
               {selectedFaq?.isHidden && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">FAQ đang bị ẩn bởi Admin. Admin cần xem xét lại trước khi xuất bản.</p>}
               <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm"><input type="checkbox" className="mt-1 size-4 accent-primary" checked={isPublished} disabled={Boolean(selectedFaq?.isHidden)} onChange={(event) => setIsPublished(event.target.checked)} /><span><span className="font-semibold">Ghim cho học viên</span><span className="mt-1 block text-xs text-muted-foreground">Chỉ hiển thị với enrollment đang hoạt động được pin đúng CourseVersion.</span></span></label>
               <div className="flex flex-wrap gap-2">

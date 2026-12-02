@@ -1,5 +1,5 @@
-import { CreatorCourseList } from '@/components/instructor/course-authoring/creator-course-list';
+import { CreatorLearningAnalytics } from '@/components/creator-content/learning-analytics';
 
 export default function CreatorLearnersPage() {
-  return <CreatorCourseList learners />;
+  return <CreatorLearningAnalytics />;
 }

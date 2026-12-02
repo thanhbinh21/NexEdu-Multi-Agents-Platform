@@ -4,10 +4,9 @@ import Link from 'next/link';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Loader2, MessageCircle, Send } from 'lucide-react';
 import { useParams } from 'next/navigation';
-import { answerQuestionAction, getQuestionAction, type QaQuestion } from '@/app/actions/qa';
+import { answerQuestionAction, changeQaQuestionStateAction, getQuestionAction, type QaQuestion } from '@/app/actions/qa';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { withReturnIntent } from '@/lib/return-intent';
-import { PublicPageShell } from '@/components/shared/public-page';
 import { LearnerWorkspaceShell } from '@/components/dashboard/learner-workspace-shell';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
@@ -98,7 +97,7 @@ function QuestionThreadForOwner({
   }, [authLoading, load]);
 
   const submitAnswer = async () => {
-    if (!question || questionOwnerId !== ownerId || !ownerId || !answer.trim() || submittingRef.current) return;
+    if (!question || !question.permissions.canReply || questionOwnerId !== ownerId || !ownerId || !answer.trim() || submittingRef.current) return;
     const requestOwnerId = ownerId;
     const content = answer.trim();
     const fingerprint = JSON.stringify([question.courseId, question.id, requestOwnerId, content]);
@@ -139,6 +138,40 @@ function QuestionThreadForOwner({
   };
 
   const currentQuestion = questionOwnerId === ownerId ? question : null;
+  async function loadMoreReplies() {
+    const pagination = currentQuestion?.answersPagination;
+    if (!pagination || busy || submittingRef.current || pagination.page >= pagination.totalPages) return;
+    const requestOwnerId = ownerId;
+    const requestId = requestVersion.current;
+    submittingRef.current = true;
+    setBusy(true);
+    try {
+      const result = await getQuestionAction(questionId, ownerId, { page: pagination.page + 1, limit: pagination.limit });
+      if (currentOwnerId.current !== requestOwnerId || requestVersion.current !== requestId) return;
+      if (!result.success || !result.data) {
+        setMessage({ type: 'error', text: 'Chưa tải được phản hồi. Vui lòng thử lại.' });
+        return;
+      }
+      const next = result.data;
+      setQuestion((current) => current ? { ...next, answers: [...new Map([...(current.answers ?? []), ...(next.answers ?? [])].map((item) => [item.id, item])).values()] } : next);
+    } catch {
+      if (currentOwnerId.current === requestOwnerId) setMessage({ type: 'error', text: 'Chưa tải được phản hồi. Vui lòng thử lại.' });
+    } finally {
+      if (currentOwnerId.current === requestOwnerId) { submittingRef.current = false; setBusy(false); }
+    }
+  }
+  const labels = { PENDING: 'Cần xử lý', FOLLOW_UP: 'Hỏi tiếp', ANSWERED: 'Đã phản hồi', RESOLVED: 'Đã giải quyết', CLOSED: 'Đã đóng' };
+  async function transition(state: 'RESOLVED' | 'FOLLOW_UP') {
+    if (busy || submittingRef.current) return;
+    submittingRef.current = true;
+    setBusy(true);
+    try {
+      const result = await changeQaQuestionStateAction(questionId, state);
+      if (!result.success) { setMessage({type:'error',text:result.message}); return; }
+      await load();
+    } catch { setMessage({type:'error',text:'Chưa cập nhật được trạng thái. Vui lòng thử lại.'}); }
+    finally { submittingRef.current=false; setBusy(false); }
+  }
   const backHref = '/dashboard/qa';
 
   return (
@@ -184,15 +217,18 @@ function QuestionThreadForOwner({
             <p className="text-xs text-muted-foreground">{currentQuestion.userName || 'Bạn'} · {new Date(currentQuestion.createdAt).toLocaleString('vi-VN')}</p>
           </CardHeader>
           <CardContent className="space-y-4">
-            {currentQuestion.answers.length === 0 ? (
+            <p className="text-sm font-semibold">{labels[currentQuestion.state]}</p>
+            {currentQuestion.lockedAt ? <p role="status">Câu hỏi này đã được khóa và không thể tiếp tục trao đổi.</p> : !currentQuestion.effectiveQaEnabled ? <p role="status">Hỏi đáp đang tắt. Bạn vẫn có thể xem lịch sử trao đổi.</p> : null}
+            <div className="flex gap-2">{currentQuestion.permissions.canResolve ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void transition('RESOLVED')}>Đánh dấu đã giải quyết</Button> : null}{currentQuestion.permissions.canReopen && currentQuestion.state === 'RESOLVED' ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void transition('FOLLOW_UP')}>Mở lại câu hỏi</Button> : null}</div>
+            {(currentQuestion.answers ?? []).length === 0 ? (
               <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">Chưa có trả lời. Thread sẽ giữ nguyên để bạn quay lại sau.</p>
             ) : (
               <section className="space-y-3" aria-label="Các câu trả lời">
-                {currentQuestion.answers.map((item) => {
-                  const isCreator = item.isCreator ?? item.isInstructor ?? false;
+                {(currentQuestion.answers ?? []).map((item) => {
+                  const isCreator = item.isOfficialAnswer;
                   return (
                     <article key={item.id} className={`rounded-xl p-4 text-sm ${isCreator ? 'border border-primary/20 bg-primary/5' : 'bg-slate-50'}`}>
-                      <p className="font-bold">{isCreator ? 'Creator' : item.userName || 'Học viên'}</p>
+                      <p className="font-bold">{isCreator ? 'Creator · Phản hồi chính thức' : item.userName || 'Học viên'}</p>
                       <p className="mt-1 whitespace-pre-wrap leading-6 text-foreground">{item.content}</p>
                       <p className="mt-2 text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString('vi-VN')}</p>
                     </article>
@@ -200,7 +236,8 @@ function QuestionThreadForOwner({
                 })}
               </section>
             )}
-            <form className="space-y-3 border-t border-border/60 pt-4" onSubmit={(event) => { event.preventDefault(); void submitAnswer(); }}>
+            {currentQuestion.answersPagination && currentQuestion.answersPagination.page < currentQuestion.answersPagination.totalPages ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void loadMoreReplies()}>Xem thêm phản hồi</Button> : null}
+            {currentQuestion.permissions.canReply ? <form className="space-y-3 border-t border-border/60 pt-4" onSubmit={(event) => { event.preventDefault(); void submitAnswer(); }}>
               <label htmlFor="qa-answer" className="text-sm font-semibold">Trả lời</label>
               <Textarea
                 id="qa-answer"
@@ -215,7 +252,7 @@ function QuestionThreadForOwner({
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
                 {busy ? 'Đang gửi...' : 'Gửi trả lời'}
               </Button>
-            </form>
+            </form> : null}
           </CardContent>
         </Card>
       ) : (

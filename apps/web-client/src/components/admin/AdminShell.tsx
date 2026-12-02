@@ -192,7 +192,7 @@ export function AdminShell({ user, children }: AdminShellProps) {
   }
 
   return (
-    <div className="glass-page flex h-dvh w-full flex-col overflow-hidden text-foreground md:flex-row">
+    <div className="glass-page relative flex h-dvh w-full flex-col overflow-hidden text-foreground md:flex-row">
       <a
         href="#admin-main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-foreground focus:shadow-lg"

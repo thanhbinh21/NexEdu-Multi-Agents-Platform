@@ -6,7 +6,7 @@ import { withRetry } from '@lms/db-prisma';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { publicCourseCatalogWhere } from '../../../course/public-course-visibility.js';
 import { fetchPublicCreators } from '../../../infrastructure/clients/auth-client.js';
-import { CreatorSkillCompositionSchema, type CreatorContentSnapshot } from '@lms/types';
+import { CreatorSkillCompositionSchema, creatorAllowsDedicatedQa, type CourseSupportPromise, type CreatorContentSnapshot } from '@lms/types';
 
 const SORT_MAP: Record<string, Prisma.CourseOrderByWithRelationInput> = {
   newest: { createdAt: 'desc' },
@@ -29,15 +29,47 @@ function buildCacheKey(params: Record<string, unknown>): string {
   return `cache:courses:list:${crypto.createHash('md5').update(JSON.stringify(sorted)).digest('hex').slice(0, 12)}`;
 }
 
+function jsonRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function creatorContentFormat(value: unknown): 'VIDEO' | 'ARTICLE' | null {
+  return value === 'VIDEO' || value === 'ARTICLE' ? value : null;
+}
+
+function creatorContentListMetadata(authoringDraft: unknown, publishedDocument: unknown): {
+  contentFormat?: 'VIDEO' | 'ARTICLE';
+  contentHasPdf: boolean;
+} {
+  const draft = jsonRecord(authoringDraft);
+  const draftDocument = jsonRecord(draft?.creatorContentDocument);
+  const draftLesson = jsonRecord(draftDocument?.lesson);
+  const draftFormat = creatorContentFormat(draftLesson?.format)
+    ?? creatorContentFormat(draft?.creatorContentFormat);
+  const publishedLesson = draftFormat === null
+    ? jsonRecord(jsonRecord(publishedDocument)?.lesson)
+    : null;
+  const contentFormat = draftFormat ?? creatorContentFormat(publishedLesson?.format);
+  const primarySource = jsonRecord((draftFormat === null ? publishedLesson : draftLesson)?.source);
+
+  return {
+    ...(contentFormat === null ? {} : { contentFormat }),
+    contentHasPdf: contentFormat === 'ARTICLE' && primarySource?.kind === 'PDF',
+  };
+}
+
 @Injectable()
 export class CourseQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
   async listInstructorCourses(instructorId: string) {
     const courses = await withRetry(() => this.prisma.course.findMany({
-      where: { instructorId },
+      where: { instructorId, creatorDeletedAt: null },
       select: {
-        id: true, title: true, slug: true, creatorResourceKind: true, status: true, price: true,
+        id: true, title: true, slug: true, description: true, authoringDraft: true,
+        creatorResourceKind: true, status: true, price: true,
         thumbnail: true, enrollmentCount: true, totalLessons: true, totalDuration: true,
         level: true, draftRevision: true, updatedAt: true, createdAt: true,
         _count: { select: { chapters: true } },
@@ -50,7 +82,7 @@ export class CourseQueryService {
           select: {
             id: true, versionNumber: true, outcomes: true, targetLearners: true, prerequisites: true,
             workload: true, workloadBreakdown: true, language: true, completionSummary: true,
-            accessibilitySummary: true, completionPolicy: true,
+            accessibilitySummary: true, completionPolicy: true, creatorContentDocument: true,
             sections: { orderBy: { order: 'asc' }, select: { lessons: { orderBy: { order: 'asc' }, select: { id: true, stableLessonKey: true, title: true } } } },
           },
         },
@@ -61,8 +93,11 @@ export class CourseQueryService {
       const { versions, reviewSubmissions, ...summary } = course;
       const activeVersion = versions[0];
       const latestSubmission = reviewSubmissions?.[0] ?? null;
+      const contentMetadata = summary.creatorResourceKind === 'CONTENT'
+        ? creatorContentListMetadata(summary.authoringDraft, activeVersion?.creatorContentDocument)
+        : null;
       return {
-        ...this.serializeCourse(summary), latestSubmission,
+        ...this.serializeCourse(summary), ...(contentMetadata ?? {}), latestSubmission,
         reviewStatus: latestSubmission?.status ?? null,
         activeVersionId: activeVersion?.id ?? null,
         activeVersionNumber: activeVersion?.versionNumber ?? null,
@@ -81,7 +116,7 @@ export class CourseQueryService {
   async getInstructorCourseById(courseId: string, instructorId: string) {
     const [course, publishedVersions] = await Promise.all([
       this.prisma.course.findUnique({
-        where: { id: courseId, instructorId },
+        where: { id: courseId, instructorId, creatorDeletedAt: null },
         include: {
           _count: { select: { chapters: true } },
           versions: { where: { status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, take: 1 },
@@ -90,15 +125,31 @@ export class CourseQueryService {
       this.prisma.courseVersion.findMany({
         where: { courseId, publishedAt: { not: null } },
         orderBy: { versionNumber: 'desc' }, take: 50,
-        select: { id: true, versionNumber: true, title: true, status: true, publishedAt: true },
+        select: {
+          id: true, versionNumber: true, title: true, status: true, publishedAt: true,
+          sections: {
+            orderBy: { order: 'asc' },
+            select: { lessons: { orderBy: { order: 'asc' }, select: { id: true, stableLessonKey: true, title: true } } },
+          },
+        },
       }),
     ]);
     if (!course) return null;
+    const qaUsage = course.creatorResourceKind === 'CONTENT'
+      ? await this.prisma.courseVersion.findMany({
+        where: { course: { instructorId, creatorResourceKind: 'COURSE', creatorDeletedAt: null }, status: 'PUBLISHED', creatorComposition: { path: ['imports'], array_contains: [{ sourceKind: 'CONTENT', sourceSkillId: courseId }] } },
+        orderBy: { versionNumber: 'desc' }, distinct: ['courseId'], take: 100,
+        select: { courseId: true, title: true, versionNumber: true, completionPolicy: true, creatorContent: true, course: { select: { qaEnabled: true } } },
+      }) : [];
     const activeVersion = course.versions[0];
     return {
       ...this.serializeCourse(course),
       authoringDraft: course.authoringDraft ?? null,
-      publishedVersions,
+      qaUsage: qaUsage.map((version) => ({courseId:version.courseId,title:version.title,versionNumber:version.versionNumber,effectiveQaEnabled:version.course.qaEnabled ?? creatorAllowsDedicatedQa(version.creatorContent as CreatorContentSnapshot | null,(version.completionPolicy as {supportPromise?:CourseSupportPromise})?.supportPromise)})),
+      publishedVersions: publishedVersions.map(({ sections, ...version }) => ({
+        ...version,
+        lessons: sections.flatMap((section) => section.lessons),
+      })),
       activeVersionId: activeVersion?.id ?? null,
       activeVersionNumber: activeVersion?.versionNumber ?? null,
       completionPolicy: activeVersion?.completionPolicy ?? null,

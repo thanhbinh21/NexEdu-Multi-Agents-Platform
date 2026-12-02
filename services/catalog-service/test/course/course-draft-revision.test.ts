@@ -177,7 +177,7 @@ describe('CourseController draft revision', () => {
     expect(state.status).toBe(200);
     expect(state.body).toMatchObject({ success: true, data: { authoringDraft } });
     expect(prisma.course.findUnique).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'course-1', instructorId: 'instructor-1' },
+      where: { id: 'course-1', instructorId: 'instructor-1', creatorDeletedAt: null },
     }));
   });
 

@@ -1,5 +1,5 @@
-import { CreateCreatorResourceForm } from '@/components/instructor/course-authoring/create-creator-resource-form';
+import { redirect } from 'next/navigation';
 
-export default function CreatePage() {
-  return <CreateCreatorResourceForm kind="COURSE" />;
+export default function RetiredCourseCreatePage() {
+  redirect('/creator/studio/contents/create');
 }

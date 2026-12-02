@@ -2,29 +2,68 @@
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, RefreshCw, Trash2 } from 'lucide-react';
-import type { CreatorLearningPathOwnerDto } from '@lms/types';
-import { deleteCreatorLearningPathAction, listCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
+import { useRouter } from 'next/navigation';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, BookOpenCheck, CalendarDays, EyeOff, FileText, Layers3, Plus, RefreshCw, Route, Search, Trash2 } from 'lucide-react';
+import type { CreatorLearningPathDocument, CreatorLearningPathOwnerDto } from '@lms/types';
+import { createCreatorLearningPathAction, deleteCreatorLearningPathAction, listCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
+import { filterAndSortCreatorPaths, summarizeCreatorPaths, type PathListSort, type PathListStatus } from '@/lib/creator/learning-path-list';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { LoadingState } from '@/components/ui/empty-state';
+import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+
+const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
+  schemaVersion: 2,
+  learningMode: 'FREE',
+  title: 'Lộ trình mới', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null, stages: [],
+};
 
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: 'Bản nháp', SUBMITTED: 'Bản nháp', CHANGES_REQUESTED: 'Bản nháp',
   REJECTED: 'Bản nháp', APPROVED: 'Bản nháp', PUBLISHED: 'Đã xuất bản', ARCHIVED: 'Creator đã lưu trữ',
 };
 
+function statusForPath(path: CreatorLearningPathOwnerDto) {
+  if (path.moderationStatus === 'HIDDEN') return { label: 'Admin đã ẩn', className: 'border-warning/30 bg-warning/10 text-foreground' };
+  if (path.archivedAt || path.status === 'ARCHIVED') return { label: 'Creator đã lưu trữ', className: 'border-border bg-muted text-slate-700' };
+  if (path.status === 'PUBLISHED') return { label: 'Đã xuất bản', className: 'border-primary/20 bg-primary/10 text-blue-800' };
+  return { label: STATUS_LABELS[path.status] ?? 'Bản nháp', className: 'border-primary/20 bg-primary/10 text-blue-800' };
+}
+
+function formatUpdatedDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Chưa rõ';
+  return new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Bangkok' }).format(date);
+}
+
 export function CreatorLearningPathsHome() {
+  const router = useRouter();
   const [paths, setPaths] = useState<CreatorLearningPathOwnerDto[]>([]);
   const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [hasCreateRetry, setHasCreateRetry] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CreatorLearningPathOwnerDto | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState<PathListStatus>('all');
+  const [sort, setSort] = useState<PathListSort>('updated-desc');
+  const createRetry = useRef<{ commandId: string; document: CreatorLearningPathDocument } | null>(null);
   const pendingDelete = useRef<{ pathId: string; revision: number; commandId: string } | null>(null);
+  const summary = useMemo(() => summarizeCreatorPaths(paths), [paths]);
+  const visiblePaths = useMemo(() => filterAndSortCreatorPaths(paths, { query, status, sort }), [paths, query, status, sort]);
+  const stats = [
+    { label: 'Tổng lộ trình', value: hasLoaded ? summary.total : '--', icon: Layers3, iconClassName: 'bg-primary/10 text-primary' },
+    { label: 'Đã xuất bản', value: hasLoaded ? summary.published : '--', icon: BookOpenCheck, iconClassName: 'bg-success/10 text-success' },
+    { label: 'Nháp & đã lưu trữ', value: hasLoaded ? summary.draftArchived : '--', icon: FileText, iconClassName: 'bg-info/10 text-info' },
+    { label: 'Admin đã ẩn', value: hasLoaded ? summary.hidden : '--', icon: EyeOff, iconClassName: 'bg-warning/10 text-foreground' },
+  ];
 
   useEffect(() => {
     let active = true;
@@ -37,12 +76,36 @@ export function CreatorLearningPathsHome() {
       }
       setError(null);
       setPaths(result.data);
+      setHasLoaded(true);
       setLoading(false);
     }).catch(() => {
       if (active) { setError('Không thể kết nối để tải lộ trình.'); setLoading(false); }
     });
     return () => { active = false; };
   }, [attempt]);
+
+  async function createPath() {
+    if (creating) return;
+    const command = createRetry.current ?? { commandId: crypto.randomUUID(), document: EMPTY_DOCUMENT };
+    createRetry.current = command;
+    setHasCreateRetry(true);
+    setCreating(true);
+    setError(null);
+    try {
+      const result = await createCreatorLearningPathAction({ commandId: command.commandId, expectedRevision: 0, document: command.document });
+      if (result.success && result.data) {
+        createRetry.current = null;
+        setHasCreateRetry(false);
+        router.push(`/creator/studio/learning-paths/${encodeURIComponent(result.data.id)}`);
+      } else {
+        setError(safeCreatorActionError(result.code, 'Chưa tạo được bản nháp. Có thể thử lại mà không tạo lộ trình trùng.'));
+      }
+    } catch {
+      setError('Không thể kết nối để tạo bản nháp. Hãy thử lại; yêu cầu sẽ giữ nguyên mã thao tác.');
+    } finally {
+      setCreating(false);
+    }
+  }
 
   async function deletePath(): Promise<boolean> {
     if (!deleteTarget) return true;
@@ -80,62 +143,165 @@ export function CreatorLearningPathsHome() {
   }
 
   return (
-    <main className="glass-page min-h-screen px-4 py-8 text-foreground sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-5xl space-y-6">
-        <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Creator Studio</p>
-            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Lộ trình đã tạo trước đây</h1>
-            <p className="max-w-2xl text-sm text-muted-foreground">Xem lộ trình và dữ liệu đã tạo trước khi chuyển sang khóa học.</p>
-          </div>
-          <Button asChild><Link href="/creator/studio/courses">Về khóa học</Link></Button>
-        </header>
+    <section className="min-w-0 w-full space-y-5 text-foreground">
+      <header className="space-y-1">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Creator Studio</p>
+        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Lộ trình của tôi</h1>
+        <p className="max-w-2xl text-sm text-muted-foreground">Quản lý các lộ trình học của bạn: tạo, chỉnh sửa, xuất bản và theo dõi trạng thái.</p>
+      </header>
 
-        {notice && <p role="status" aria-live="polite" className="rounded-lg border border-emerald-700/20 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</p>}
+      {notice && <p role="status" aria-live="polite" className="rounded-lg border border-success/20 bg-success/5 p-4 text-sm text-foreground">{notice}</p>}
+      {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
 
-        {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
+      <section aria-label="Thống kê lộ trình" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {stats.map(({ label, value, icon: Icon, iconClassName }) => (
+          <Card key={label} className="border-primary/10 bg-white/70 shadow-sm">
+            <CardContent className="flex items-center gap-3 p-4">
+              <div className={`grid size-10 shrink-0 place-items-center rounded-xl ${iconClassName}`} aria-hidden="true">
+                <Icon className="size-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{value}</p>
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+      </section>
 
-        {loading ? <div role="status" aria-live="polite"><LoadingState title="Đang tải lộ trình…" /></div> : paths.length === 0 ? (
-          <Card className="border-white/70 bg-white/55 shadow-sm">
-            <CardContent className="flex flex-col items-start gap-3 p-6 sm:p-8">
-              <h2 className="text-xl font-semibold">Chưa có lộ trình cũ</h2>
-              <p className="max-w-2xl text-sm text-muted-foreground">Bạn có thể tạo khóa học trong Creator Studio.</p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_13rem_13rem_auto] xl:items-center">
+        <div className="relative min-w-0 sm:col-span-2 xl:col-span-1">
+          <label htmlFor="creator-path-search" className="sr-only">Tìm lộ trình</label>
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input
+            id="creator-path-search"
+            type="search"
+            aria-label="Tìm lộ trình"
+            placeholder="Tìm theo tên hoặc mô tả…"
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            className="h-10 rounded-xl border-white/70 bg-white/70 pl-10"
+          />
+        </div>
+        <Select
+          aria-label="Lọc trạng thái"
+          value={status}
+          onChange={(event) => setStatus(event.currentTarget.value as PathListStatus)}
+          options={[
+            { value: 'all', label: 'Tất cả trạng thái' },
+            { value: 'published', label: 'Đã xuất bản' },
+            { value: 'draft-archived', label: 'Nháp & đã lưu trữ' },
+            { value: 'hidden', label: 'Admin đã ẩn' },
+          ]}
+          className="h-10 xl:w-52"
+        />
+        <Select
+          aria-label="Sắp xếp lộ trình"
+          value={sort}
+          onChange={(event) => setSort(event.currentTarget.value as PathListSort)}
+          options={[
+            { value: 'updated-desc', label: 'Cập nhật mới nhất' },
+            { value: 'updated-asc', label: 'Cập nhật cũ nhất' },
+            { value: 'title-asc', label: 'Tên A–Z' },
+          ]}
+          className="h-10 xl:w-52"
+        />
+        <Button onClick={createPath} disabled={creating} className="w-full shrink-0 sm:col-span-2 xl:col-span-1 xl:w-auto">
+          <Plus className="mr-2 size-4" aria-hidden="true" />{creating ? 'Đang tạo…' : hasCreateRetry ? 'Thử tạo lại' : 'Tạo lộ trình'}
+        </Button>
+      </div>
+
+      <section aria-label="Danh sách lộ trình của tôi" className="min-w-0">
+        {loading && paths.length === 0 ? (
+          <div role="status" aria-live="polite"><LoadingState title="Đang tải lộ trình…" /></div>
+        ) : paths.length === 0 ? (
+          error ? null : (
+            <Card className="border-primary/10 bg-white/65 shadow-sm">
+              <CardHeader>
+                <CardTitle><h2 className="text-xl font-semibold">Bắt đầu từ một bản nháp</h2></CardTitle>
+                <CardDescription>Bản nháp chỉ bạn xem. Khi đủ điều kiện, bạn có thể chủ động xuất bản lộ trình.</CardDescription>
+              </CardHeader>
+            </Card>
+          )
+        ) : visiblePaths.length === 0 ? (
+          <Card className="border-primary/10 bg-white/65 shadow-sm">
+            <CardHeader>
+              <CardTitle><h2 className="text-lg font-semibold">Không tìm thấy lộ trình phù hợp</h2></CardTitle>
+              <CardDescription>Thử đổi từ khóa hoặc bộ lọc để xem thêm lộ trình.</CardDescription>
+            </CardHeader>
+            <CardContent className="pt-0">
+              <Button type="button" variant="outline" onClick={() => { setQuery(''); setStatus('all'); setSort('updated-desc'); }}>
+                Xóa bộ lọc
+              </Button>
             </CardContent>
           </Card>
         ) : (
-          <section aria-label="Danh sách lộ trình của tôi" className="grid gap-4 md:grid-cols-2">
-            {paths.map((path) => (
-              <Card key={path.id} className="border-white/70 bg-white/65 shadow-sm">
-                <CardContent className="flex h-full flex-col gap-4 p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 className="truncate text-lg font-semibold">{path.document.title}</h2>
-                      <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{path.document.description || path.document.goal || 'Chưa có mô tả.'}</p>
+          <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
+            {visiblePaths.map((path) => {
+              const pathTitleId = `creator-path-title-${path.id}`;
+              const pathStatus = statusForPath(path);
+              const description = path.document.description || path.document.goal || 'Chưa có mô tả.';
+              return (
+                <Card
+                  key={path.id}
+                  role="article"
+                  aria-labelledby={pathTitleId}
+                  className="flex h-full min-w-0 flex-col rounded-2xl border-primary/10 bg-white/70 shadow-sm transition-shadow hover:shadow-md"
+                >
+                  <CardHeader className="gap-4 space-y-0 px-5 pb-0 pt-5">
+                    <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary" aria-hidden="true">
+                          <Route className="size-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <CardTitle>
+                            <h2 id={pathTitleId} title={path.document.title} className="truncate text-lg font-semibold leading-snug text-foreground">
+                              {path.document.title}
+                            </h2>
+                          </CardTitle>
+                          <CardDescription className="mt-1 line-clamp-2 min-h-10">{description}</CardDescription>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-row flex-wrap items-center gap-1 sm:flex-col sm:items-end">
+                        <span className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${pathStatus.className}`}>
+                          {pathStatus.label}
+                        </span>
+                        {path.document.schemaVersion !== 2 && <span className="whitespace-nowrap rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">Lộ trình lịch sử</span>}
+                      </div>
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      {path.document.schemaVersion !== 2 && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">Lộ trình lịch sử</span>}
-                      {path.moderationStatus === 'HIDDEN' && <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Admin đã ẩn</span>}
-                      {path.archivedAt && <span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold text-muted-foreground">Creator đã lưu trữ</span>}
-                      {path.moderationStatus !== 'HIDDEN' && !path.archivedAt && <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{STATUS_LABELS[path.status] ?? 'Bản nháp'}</span>}
+                  </CardHeader>
+                  <CardContent className="flex flex-1 flex-col gap-4 px-5 pb-0 pt-4">
+                    {path.moderationStatus === 'HIDDEN' && <div role="status" className="space-y-1 rounded-lg border border-amber-700/25 bg-amber-50 p-3 text-sm text-amber-950">
+                      <p><span className="font-semibold">Lý do Admin ẩn:</span> {path.moderationReason || 'Admin chưa ghi lý do.'}</p>
+                      <p>Chỉ Admin mới có thể mở lại lộ trình.</p>
+                    </div>}
+                  </CardContent>
+                  <CardFooter className="mt-auto flex flex-wrap items-center justify-between gap-3 px-5 pb-5 pt-4">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5"><Layers3 className="size-3.5" aria-hidden="true" />Bản sửa {path.draftRevision}</span>
+                      <span className="inline-flex items-center gap-1.5"><Route className="size-3.5" aria-hidden="true" />{path.document.stages.length} chặng</span>
+                      <span className="inline-flex items-center gap-1.5"><CalendarDays className="size-3.5" aria-hidden="true" />{formatUpdatedDate(path.updatedAt)}</span>
                     </div>
-                  </div>
-                  {path.moderationStatus === 'HIDDEN' && <div role="status" className="space-y-1 rounded-lg border border-amber-700/25 bg-amber-50 p-3 text-sm text-amber-950">
-                    <p><span className="font-semibold">Lý do Admin ẩn:</span> {path.moderationReason || 'Admin chưa ghi lý do.'}</p>
-                    <p>Chỉ Admin mới có thể mở lại lộ trình.</p>
-                  </div>}
-                  <div className="mt-auto flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-                    {path.canDelete === true && <Button type="button" size="sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Xóa lộ trình ${path.document.title}`} onClick={() => { setDeleteTarget(path); setDeleteError(null); }}><Trash2 aria-hidden="true" />Xóa</Button>}
-                    <span>Bản sửa {path.draftRevision} · {path.document.stages.length} chặng</span>
-                    <Button asChild size="sm" variant="outline"><Link href={`/creator/studio/learning-paths/${encodeURIComponent(path.id)}`}>Mở <ArrowRight className="ml-2 size-4" aria-hidden="true" /></Link></Button>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </section>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {path.canDelete === true && <Button type="button" size="sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Xóa lộ trình ${path.document.title}`} onClick={() => { setDeleteTarget(path); setDeleteError(null); }}>
+                        <Trash2 aria-hidden="true" />Xóa
+                      </Button>}
+                      <Button asChild size="sm" variant="outline">
+                        <Link href={`/creator/studio/learning-paths/${encodeURIComponent(path.id)}`}>
+                          Mở <ArrowRight className="ml-2 size-4" aria-hidden="true" />
+                        </Link>
+                      </Button>
+                    </div>
+                  </CardFooter>
+                </Card>
+              );
+            })}
+          </div>
         )}
+      </section>
 
-        {!loading && error && <Button variant="outline" onClick={() => { setLoading(true); setAttempt((value) => value + 1); }}><RefreshCw className="mr-2 size-4" aria-hidden="true" />Tải lại danh sách</Button>}
-      </div>
+      {!loading && error && <Button variant="outline" onClick={() => { setLoading(true); setAttempt((value) => value + 1); }}><RefreshCw className="mr-2 size-4" aria-hidden="true" />Tải lại danh sách</Button>}
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
         onClose={() => { setDeleteTarget(null); setDeleteError(null); }}
@@ -146,6 +312,6 @@ export function CreatorLearningPathsHome() {
         loadingLabel="Đang xóa…"
         variant="danger"
       />
-    </main>
+    </section>
   );
 }
