@@ -1,4 +1,4 @@
-import { careerNativeDraftFingerprint, careerNativeDraftSchema, careerSkillIdentity, normalizeSkillSupportLabel } from '@lms/types';
+import { careerNativeDraftFingerprint, careerNativeDraftSchema, normalizeSkillSupportLabel } from '@lms/types';
 import { isCareerSkillSelections } from '@lms/types';
 import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerProviderConsent, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSkillCatalogReference, CareerSkillSelection, CareerSourceText, PersonalRoadmapCreateComposition, RoadmapImportance, SkillSupportRequestInput } from '@lms/types';
 import type { PersonalPendingCommand } from '../editor/personal-draft-state';
@@ -43,6 +43,7 @@ export function careerProviderConsent(
   reviewedRedacted: true,
   dataRightsConfirmed: true,
 ): CareerProviderConsent {
+  if (provider.id === 'disabled') throw new Error('CAREER_PROVIDER_UNAVAILABLE');
   return { accepted: true, provider: provider.id, model: provider.model, termsVersion: provider.consentTermsVersion,
     reviewedRedacted, dataRightsConfirmed, ...(provider.profileVersion ? { profileVersion: provider.profileVersion } : {}),
     ...(provider.backupConsentProfile ? { backupConsent: { accepted: true as const, profileVersion: provider.backupConsentProfile.profileVersion,
@@ -53,7 +54,7 @@ export function buildCareerRoadmapGenerationCommand(
   recipe: Pick<CareerRoadmapGenerationInput, 'title' | 'skills' | 'careerDraft' | 'sourceFingerprint' | 'draftFingerprint'>,
   requestId: string, provider: CareerCapabilities['provider'], constraints?: CareerRoadmapGenerationInput['constraints'],
 ): CareerRoadmapGenerationInput {
-  if (!provider.profileVersion) throw new Error('CAREER_PROFILE_UNAVAILABLE');
+  if (provider.id === 'disabled' || !provider.profileVersion) throw new Error('CAREER_PROFILE_UNAVAILABLE');
   return { ...recipe, requestId, ...(constraints ? { constraints } : {}),
     consent: { ...careerProviderConsent(provider, true, true), profileVersion: provider.profileVersion } };
 }
@@ -75,8 +76,8 @@ export function buildCareerAnalysisCommand(
 export async function buildReviewedCareerAnalysisCommand(
   sources: CareerSourceText[], commandId: string, sourceRevision: number, provider?: CareerCapabilities['provider'],
 ) {
-  const aiReady = Boolean(provider && (provider.aiAnalysisEnabled || provider.publicJdEnabled) && provider.consentTermsAvailable);
-  if (!provider || !aiReady || !sources.length) return { version: 2 as const, sources, requestId: commandId, sourceRevision, useAi: false };
+  const aiReady = Boolean(provider && provider.id !== 'disabled' && (provider.aiAnalysisEnabled || provider.publicJdEnabled) && provider.consentTermsAvailable);
+  if (!provider || provider.id === 'disabled' || !aiReady || !sources.length) return { version: 2 as const, sources, requestId: commandId, sourceRevision, useAi: false };
   const singleJd = sources.length === 1 && sources[0]?.kind === 'JD' ? sources[0].text : undefined;
   let publicJdSha256: string | undefined;
   if (singleJd) {

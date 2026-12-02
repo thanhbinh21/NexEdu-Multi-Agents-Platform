@@ -6,6 +6,8 @@
 
 [NexEdu Master Plan](MASTER-PRODUCT-PLAN.md) is the sole authority for product direction, model, coverage, phases and acceptance. Read its current authorization and status before starting work; do not resume the old model or backlog.
 
+**Multi-Agent V1 & Technology Advisor V1 · 2026-12-02 ICT · Development V1 Closed (V6 Lite).** Standalone and Delegated Research share the accepted **V6 Lite** engine (`research-quality-bounds-v6-lite-r1`, `finalizationVersion: 3`). See [Demo Readiness Master Plan §9](../ai-agent/NEXEDU-MULTI-AGENT-V1-DEMO-READINESS-MASTER-PLAN.md#9-nghiệm-thu-cuối-và-đóng-multi-agent-v1--2026-12-02-ict). Production readiness, R8/R9, and human validation remain separate.
+
 [Historical document in Git](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/blob/82063e0514db9204f2cad6ca9295ab0351a5b9c0/docs/roadmap/MASTER-PRODUCT-ROADMAP.historical.md) preserves the complete pre-archive body, closure evidence, limitations and section anchors. It is historical provenance, not current implementation authorization.
 
 <a id="4-progression-và-dependency"></a>

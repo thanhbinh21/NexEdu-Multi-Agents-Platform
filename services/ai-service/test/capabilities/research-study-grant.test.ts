@@ -147,7 +147,7 @@ describe('WP3 finite TECH_DECISION_SSRC qualification grant & binding', () => {
     }, NOW_MS)).toBe(true);
 
     const db = { researchTask: { findUnique: vi.fn() } };
-    const service = new AiCapabilityService(db as never, {} as never, {} as never, {} as never, () => NOW_MS);
+    const service = new AiCapabilityService(db as never, {} as never, () => NOW_MS);
 
     await expect((service as any).authorizeResearchDemo(
       {
@@ -289,7 +289,7 @@ describe('WP3 finite TECH_DECISION_SSRC qualification grant & binding', () => {
     stubIsolatedStudyRuntime(allowPath);
 
     const db = {};
-    const service = new AiCapabilityService(db as never, {} as never, {} as never, {} as never, () => NOW_MS);
+    const service = new AiCapabilityService(db as never, {} as never, () => NOW_MS);
     const authorize = (req: object, owner: object) =>
       (service as any).authorizeResearchStudy(req, owner, 'ai-service', 'default', db);
 
@@ -376,7 +376,7 @@ describe('WP3 finite TECH_DECISION_SSRC qualification grant & binding', () => {
 
   it('preserves normal Development authorization when no study grant is configured', async () => {
     vi.unstubAllEnvs();
-    const service = new AiCapabilityService({} as never, {} as never, {} as never, {} as never, () => NOW_MS);
+    const service = new AiCapabilityService({} as never, {} as never, () => NOW_MS);
     await expect((service as any).authorizeResearchStudy(
       { purpose: 'research-text', inputSchema: 'research.plan.v2', input: { ...STORED_INPUT, researchMode: 'APP_BLUEPRINT' },
         consent: { accepted: true, profileVersion: route.profileVersion, termsVersion: route.termsVersion }, dataPolicy: 'GENERAL' },
@@ -394,12 +394,12 @@ describe('WP3 finite TECH_DECISION_SSRC qualification grant & binding', () => {
       aiProviderRequest: {
         findUnique: vi.fn().mockResolvedValue({ id: 'row-1', dispatchGeneration: 1, capability: 'companion-text',
           callerService: 'ai-service', requestId: '11111111-1111-4111-8111-111111111301', inputHash: 'a'.repeat(64),
-          ownerResourceRef: null, provider: 'gemini', deadlineAt: new Date(NOW_MS + 60_000), projectId: route.projectId,
+          ownerResourceRef: null, provider: 'groq', deadlineAt: new Date(NOW_MS + 60_000), projectId: route.projectId,
           model: route.model, profileVersion: route.profileVersion, routingSnapshot: {} }),
       },
     };
     const db = { $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)) };
-    const service = new AiCapabilityService(db as never, {} as never, {} as never, {} as never, () => NOW_MS);
+    const service = new AiCapabilityService(db as never, {} as never, () => NOW_MS);
     await expect((service as any).markDispatched(
       { id: 'row-1' }, { id: 'attempt-1', dispatchState: 'RESERVED' }, 1,
     )).rejects.toMatchObject({ code: 'UNAVAILABLE' });
@@ -417,7 +417,7 @@ describe('WP3 finite TECH_DECISION_SSRC qualification grant & binding', () => {
         criteria: STUDY_CASE.criteria,
       },
     };
-    const service = new AiCapabilityService({} as never, {} as never, {} as never, {} as never, () => NOW_MS);
+    const service = new AiCapabilityService({} as never, {} as never, () => NOW_MS);
     await expect((service as any).authorizeResearchStudy(
       { purpose: 'research-text', inputSchema: 'research.synthesize.v1', input: studyInput,
         consent: { accepted: true, profileVersion: route.profileVersion, termsVersion: route.termsVersion }, dataPolicy: 'GENERAL' },
@@ -430,7 +430,7 @@ describe('WP3 finite TECH_DECISION_SSRC qualification grant & binding', () => {
     const { allowPath, grant } = await writeAllowRecord();
     stubIsolatedStudyRuntime(allowPath);
 
-    const service = new AiCapabilityService({} as never, {} as never, {} as never, {} as never, () => NOW_MS);
+    const service = new AiCapabilityService({} as never, {} as never, () => NOW_MS);
     const taskId = 'task-1';
     const currentAttemptId = 'att-current';
 

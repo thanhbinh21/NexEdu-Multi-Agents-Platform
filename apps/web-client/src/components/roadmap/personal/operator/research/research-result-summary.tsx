@@ -18,7 +18,6 @@ export function buildBlueprintMarkdown(
   capabilities?: ResearchCapabilityViewV1 | null,
 ): string {
   if (!task.result) return `# ${task.goal}`;
-  if (task.result.reportText) return task.result.reportText;
   return formatResearchReportMarkdown({
     goal: task.goal,
     language: task.language,
@@ -61,9 +60,12 @@ export function ResearchResultSummary({
   const readingCell = (cell: { text: string; citationNumbers: number[] }) => <>{cell.text}{cell.citationNumbers.map(number => (
     <a key={number} href={`#research-${task.id}-source-${number}`} aria-label={`${task.language === 'vi' ? 'Nguồn' : 'Source'} ${number}`} className="ml-1 text-primary underline">[{number}]</a>
   ))}</>;
-  const reportMarkdown = result.reportText ?? formatResearchReportMarkdown(reportInput);
+  const reportMarkdown = formatResearchReportMarkdown(reportInput);
   const displayMarkdown = fullReport ? reportMarkdown.replace(/^# [^\n]+\n+/u, '') : reportMarkdown;
   const textTitle = result.reportText?.match(/^#\s+(.+)$/mu)?.[1]?.trim();
+  const reportTextBodyMarkdown = result.reportText
+    ? formatResearchReportMarkdown({ ...reportInput, result: { ...result, sources: [] } }).replace(/^# [^\n]+\n+/u, '')
+    : '';
 
   return (
     <section aria-label="Báo cáo nghiên cứu" className="overflow-hidden rounded-2xl border border-border/70 bg-card">
@@ -71,10 +73,10 @@ export function ResearchResultSummary({
         <div className="mx-auto max-w-[75ch] space-y-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{textTitle ?? canonical?.title ?? (fullReport ? 'Báo cáo nghiên cứu' : 'Tổng hợp nhanh')}</h2>
-          <p className="mt-1 text-xs text-muted-foreground">{fullReport ? 'Phân tích và đề xuất từ tài liệu đã xác minh' : 'Kết quả và gợi ý cho yêu cầu của bạn'}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{result.reportText ? 'Báo cáo nghiên cứu và khuyến nghị' : fullReport ? 'Phân tích và đề xuất từ tài liệu đã xác minh' : 'Kết quả và gợi ý cho yêu cầu của bạn'}</p>
         </div>
       <div className="flex flex-wrap gap-2">
-        {!result.reportText && fullReport && onDownloadPdf && (
+        {fullReport && result.status !== 'INSUFFICIENT_EVIDENCE' && onDownloadPdf && (
           <Button
             type="button"
             variant={preferredFormat === 'PDF' ? 'default' : 'outline'}
@@ -146,7 +148,7 @@ export function ResearchResultSummary({
       <div className="px-5 py-6 sm:px-8 sm:py-8">
       <div className="mx-auto min-w-0 max-w-[75ch] break-words [&_p]:text-[15px] [&_p]:leading-7 [&_li]:text-[15px] [&_li]:leading-7 [&_ul]:space-y-3 [&_ol]:space-y-3 [&_h2]:mt-8 [&_h2]:mb-3 [&_h2]:text-lg [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base">
         {result.reportText ? <div className="space-y-5">
-          <CompanionMarkdown text={result.reportText} />
+          <CompanionMarkdown text={reportTextBodyMarkdown} />
           {result.sources.length > 0 && <section>
             <h3 className="font-semibold">{task.language === 'vi' ? 'Nguồn tham khảo' : 'References'}</h3>
             <ol className="list-none space-y-3">{result.sources.map((source, index) => <li key={source.evidenceId} id={`research-${task.id}-source-${index + 1}`}>

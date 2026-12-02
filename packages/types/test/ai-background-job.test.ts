@@ -47,4 +47,24 @@ describe('AI background job v2 contract', () => {
     expect(() => parse('{')).toThrow('INVALID_AI_BACKGROUND_ENVELOPE');
     expect(parse(JSON.stringify({ ...envelope, event_type: 'ai.background.jobs.v2.retry-30s' })).data).toEqual(job);
   });
+
+  it('keeps V3 Research RUN_RESEARCH and JOIN_RESEARCH wire contract unchanged and locator-only', () => {
+    const runJob = {
+      schemaVersion: 3,
+      jobId: '33333333-3333-4333-8333-333333333333',
+      kind: 'RUN_RESEARCH',
+      targetId: '44444444-4444-4444-8444-444444444444',
+      targetRevision: 1,
+      deliveryRevision: 1,
+      writerGeneration: 5,
+      workflowEpoch: 1,
+      profileVersion: 'deepseek-v4-flash-v1',
+      expiresAt: '2026-12-01T12:00:00.000Z',
+    };
+    const joinJob = { ...runJob, kind: 'JOIN_RESEARCH', targetRevision: 4 };
+    expect(contracts.aiBackgroundJobV3Schema.parse(runJob)).toEqual(runJob);
+    expect(contracts.aiBackgroundJobV3Schema.parse(joinJob)).toEqual(joinJob);
+    expect(contracts.aiBackgroundJobV3Schema.safeParse({ ...runJob, reportText: 'forbidden' }).success).toBe(false);
+    expect(contracts.aiBackgroundJobV3Schema.safeParse({ ...runJob, ownerId: 'forbidden' }).success).toBe(false);
+  });
 });

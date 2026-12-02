@@ -139,8 +139,10 @@ describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () 
         { traceId: 'trace-t11' },
       );
 
-      expect(executedSql.some((s) => s.includes('learning-research:admission:v1'))).toBe(true);
-      expect(executedSql.some((s) => s.includes('learning-operator:admission:v1'))).toBe(false);
+      const operatorLockIdx = executedSql.findIndex((s) => s.includes('learning-operator:admission:v1'));
+      const researchLockIdx = executedSql.findIndex((s) => s.includes('learning-research:admission:v1'));
+      expect(operatorLockIdx).toBeGreaterThanOrEqual(0);
+      expect(researchLockIdx).toBeGreaterThan(operatorLockIdx);
       expect(expiredUpdates[0]?.status).toBe('EXPIRED');
       expect(expiredUpdates[0]?.handoffStatus).toBe('REJECTED');
       expect(view.status).toBe('QUEUED');

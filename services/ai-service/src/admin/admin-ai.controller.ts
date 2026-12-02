@@ -114,7 +114,7 @@ export class AdminAiController {
         data: {
           providerDispatchEnabled: runtime.providerDispatchEnabled,
           capabilities: runtime.capabilities,
-          backup: runtime.backup ?? null,
+          backup: null,
           dailyUsage: recentDaily.map((d) => ({
             id: d.id,
             scopeKey: d.scopeKey,

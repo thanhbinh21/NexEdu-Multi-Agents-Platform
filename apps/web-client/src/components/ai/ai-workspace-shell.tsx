@@ -6,6 +6,7 @@ import { Compass, Loader2, PanelLeft } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
 import { Agent1Avatar, Agent2Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
+import { useAiWorkspaceTheme } from '@/components/research/ai-workspace-theme';
 import { cn } from '@/lib/utils';
 
 export type AiWorkspaceId = 'agent1' | 'research' | 'career';
@@ -14,9 +15,13 @@ export type AiWorkspaceId = 'agent1' | 'research' | 'career';
  * Shared authentication-check state for full-viewport AI workspaces.
  */
 export function AiWorkspaceAuthLoading({ label = 'Đang kiểm tra phiên đăng nhập…' }: { label?: string }) {
+  const { resolvedTheme } = useAiWorkspaceTheme();
   return (
     <AppShell constrainedViewport withFooter={false}>
-      <div className="flex h-full min-h-0 w-full flex-1 overflow-hidden rounded-2xl border border-border/60 bg-card/75 shadow-sm backdrop-blur-xl">
+      <div
+        data-ai-workspace-theme={resolvedTheme}
+        className="ai-workspace-surface flex h-full min-h-0 w-full flex-1 overflow-hidden rounded-2xl border border-border/60 bg-card/75 shadow-sm backdrop-blur-xl"
+      >
         <div
           role="status"
           className="m-auto inline-flex items-center gap-2 rounded-full border border-border/70 bg-background/85 px-4 py-2 text-xs text-muted-foreground shadow-xs"
@@ -132,6 +137,7 @@ export function AiWorkspaceFrame({
   children,
   overlays,
 }: AiWorkspaceFrameProps) {
+  const { resolvedTheme } = useAiWorkspaceTheme();
   const internalToggleRef = useRef<HTMLButtonElement>(null);
   const toggleRef = sidebarToggleRef ?? internalToggleRef;
   const sidebarRef = useRef<HTMLElement>(null);
@@ -184,7 +190,10 @@ export function AiWorkspaceFrame({
 
   return (
     <AppShell constrainedViewport withFooter={false}>
-      <div className="relative flex h-full min-h-0 w-full flex-1 overflow-hidden rounded-2xl border border-border/60 bg-card/75 shadow-sm backdrop-blur-xl">
+      <div
+        data-ai-workspace-theme={resolvedTheme}
+        className="ai-workspace-surface relative flex h-full min-h-0 w-full flex-1 overflow-hidden rounded-2xl border border-border/60 bg-card/75 text-foreground shadow-sm backdrop-blur-xl"
+      >
         {sidebarOpen && (
           <div
             className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm md:hidden"

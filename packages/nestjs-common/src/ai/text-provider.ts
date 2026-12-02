@@ -1,4 +1,4 @@
-export type ProviderName = 'gemini' | 'groq';
+export type ProviderName = 'groq';
 
 export type ProviderDataClassification =
   | 'SYNTHETIC'
@@ -158,7 +158,6 @@ type ProviderCandidateResult = Omit<DraftTextProviderResult, 'attemptCount' | 'a
 };
 
 const providerEndpoints: Record<ProviderName, string> = {
-  gemini: 'https://generativelanguage.googleapis.com/v1beta/models/',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
 };
 
@@ -246,7 +245,7 @@ function validateCandidates(value: readonly ProviderCandidate[]): void {
 
   for (const candidate of value) {
     if (!isRecord(candidate)
-      || (candidate.provider !== 'gemini' && candidate.provider !== 'groq')
+      || candidate.provider !== 'groq'
       || typeof candidate.model !== 'string'
       || !/^[A-Za-z0-9._/-]{1,128}$/.test(candidate.model)
       || typeof candidate.apiKey !== 'string'
@@ -392,41 +391,11 @@ async function readLimitedText(response: Response, limitBytes: number): Promise<
   }
 }
 
-function geminiGenerationPayload(
-  request: DraftTextProviderRequest,
-  maxOutputTokens: number,
-): Record<string, unknown> {
-  return {
-    contents: [{ role: 'user', parts: [{ text: request.prompt }] }],
-    generationConfig: {
-      maxOutputTokens,
-      responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: request.schema } },
-      thinkingConfig: { thinkingLevel: 'LOW' },
-    },
-  };
-}
-
-export function buildGeminiCountTokensBody(
-  request: DraftTextProviderRequest,
-  model: string,
-  maxOutputTokens: number,
-): string {
-  return JSON.stringify({ generateContentRequest: { model: `models/${model}`, ...geminiGenerationPayload(request, maxOutputTokens) } });
-}
-
 function requestBody(
   candidate: ProviderCandidate,
   request: DraftTextProviderRequest,
   maxOutputTokens: number,
 ): { url: string; headers: Record<string, string>; body: Record<string, unknown> } {
-  if (candidate.provider === 'gemini') {
-    return {
-      url: `${providerEndpoints.gemini}${encodeURIComponent(candidate.model)}:generateContent`,
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': candidate.apiKey },
-      body: geminiGenerationPayload(request, maxOutputTokens),
-    };
-  }
-
   return {
     url: providerEndpoints.groq,
     headers: { 'content-type': 'application/json', authorization: `Bearer ${candidate.apiKey}` },
@@ -445,20 +414,8 @@ function requestBody(
   };
 }
 
-function extractSuccess(body: unknown, provider: ProviderName): { text: string; usage: ProviderUsage } {
+function extractSuccess(body: unknown): { text: string; usage: ProviderUsage } {
   if (!isRecord(body)) throw new ProviderAttemptFailure('PROVIDER_RESPONSE_INVALID', 502);
-
-  if (provider === 'gemini') {
-    const candidates = body.candidates;
-    const candidate = Array.isArray(candidates) && candidates.length > 0 && isRecord(candidates[0]) ? candidates[0] : undefined;
-    const content = candidate && isRecord(candidate.content) ? candidate.content : undefined;
-    const parts = content && Array.isArray(content.parts) ? content.parts : undefined;
-    if (!parts) throw new ProviderAttemptFailure('PROVIDER_REFUSAL', 502);
-    const text = parts.flatMap((part) => isRecord(part) && typeof part.text === 'string' ? [part.text] : []).join('');
-    if (!text.trim()) throw new ProviderAttemptFailure('PROVIDER_REFUSAL', 502);
-    return { text, usage: sanitizeUsage(body.usageMetadata) };
-  }
-
   const choices = body.choices;
   const choice = Array.isArray(choices) && choices.length > 0 && isRecord(choices[0]) ? choices[0] : undefined;
   const message = choice && isRecord(choice.message) ? choice.message : undefined;
@@ -663,7 +620,7 @@ export class DraftTextProviderAdapter {
         const body = decodeBody(bodyText, response.status);
         const failure = classifyStatus(response.status, body, rateLimits);
         if (failure) throw failure;
-        const extracted = extractSuccess(body, candidate.provider);
+      const extracted = extractSuccess(body);
         return {
           provider: candidate.provider,
           model: candidate.model,

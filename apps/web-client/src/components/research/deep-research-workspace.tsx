@@ -7,10 +7,14 @@ import {
   ArrowRight,
   Check,
   Loader2,
+  MessageSquare,
+  Monitor,
+  Moon,
   PanelLeft,
   Plus,
   ShieldAlert,
   Sparkles,
+  Sun,
 } from 'lucide-react';
 import type { ResearchViewV1 } from '@lms/types';
 import { Agent2Avatar } from '@/components/ai/agent-identities';
@@ -19,6 +23,11 @@ import {
   AiWorkspaceCrossLinks,
   AiWorkspaceFrame,
 } from '@/components/ai/ai-workspace-shell';
+import {
+  AI_WORKSPACE_THEME_LABELS,
+  useAiWorkspaceTheme,
+} from './ai-workspace-theme';
+import { useResearchActivity } from './use-research-activity';
 import { Button } from '@/components/ui/button';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -65,6 +74,8 @@ function DeepResearchWorkspaceForActor({
   initialTaskId: string | null;
 }) {
   const router = useRouter();
+  const { preference: themePreference, cyclePreference } = useAiWorkspaceTheme();
+  const researchActivity = useResearchActivity();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [composingNew, setComposingNew] = useState(!initialTaskId);
   const [preferredFormat, setPreferredFormat] = useState<'PDF' | 'MARKDOWN'>('PDF');
@@ -244,18 +255,56 @@ function DeepResearchWorkspaceForActor({
       headerTitle={shownTask ? shownTask.goal : 'Không gian Nghiên cứu Công nghệ'}
       headerSubtitle="Tổng hợp bằng chứng từ tài liệu chính thức & Catalog NexEdu"
       headerActions={
-        actorId && !activeTask && !showForm ? (
+        <div className="flex items-center gap-1.5">
+          {researchActivity.activeTasks.length > 1 && (
+            <span
+              data-testid="research-other-active-badge"
+              className="inline-flex h-8 items-center gap-1 rounded-xl border border-info/35 bg-info/10 px-2.5 text-xs font-semibold text-info"
+            >
+              <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>Đang chạy: {researchActivity.activeTasks.length}</span>
+            </span>
+          )}
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
-            className={cn('h-8 shrink-0 gap-1.5 text-xs', sidebarOpen && 'md:hidden')}
-            onClick={handleNewResearch}
+            data-testid="workspace-theme-toggle"
+            aria-label={`Giao diện: ${AI_WORKSPACE_THEME_LABELS[themePreference]}. Bấm để đổi giao diện`}
+            title={`Giao diện: ${AI_WORKSPACE_THEME_LABELS[themePreference]}`}
+            onClick={cyclePreference}
+            className="h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
           >
-            <Plus className="size-3.5 text-primary" aria-hidden="true" />
-            <span>Nghiên cứu mới</span>
+            {themePreference === 'dark' ? (
+              <Moon className="size-3.5" aria-hidden="true" />
+            ) : themePreference === 'system' ? (
+              <Monitor className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Sun className="size-3.5" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">Giao diện</span>
           </Button>
-        ) : undefined
+          {shownTask?.conversationId && (
+            <Button asChild variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 text-xs">
+              <Link href={`/my-roadmaps/operator?conversation=${encodeURIComponent(shownTask.conversationId)}`}>
+                <MessageSquare className="size-3.5 text-primary" aria-hidden="true" />
+                <span>Quay lại hội thoại</span>
+              </Link>
+            </Button>
+          )}
+          {actorId && !activeTask && !showForm ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className={cn('h-8 shrink-0 gap-1.5 text-xs', sidebarOpen && 'md:hidden')}
+              onClick={handleNewResearch}
+            >
+              <Plus className="size-3.5 text-primary" aria-hidden="true" />
+              <span>Nghiên cứu mới</span>
+            </Button>
+          ) : null}
+        </div>
       }
     >
       <div className="flex min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-10">
@@ -340,14 +389,17 @@ function DeepResearchWorkspaceForActor({
                         prefillDraft={prefillDraft}
                         onStart={async (params) => {
                           setPendingRequest(params);
-                          const created = await research.startResearch(params);
-                          if (created) {
+                          try {
+                            const created = await research.startResearch(params);
+                            if (created) {
+                              setComposingNew(false);
+                              setPrefillDraft(null);
+                              syncTaskUrl(created.id);
+                            }
+                            return created;
+                          } finally {
                             setPendingRequest(null);
-                            setComposingNew(false);
-                            setPrefillDraft(null);
-                            syncTaskUrl(created.id);
                           }
-                          return created;
                         }}
                       />
                       <div className="flex flex-wrap items-center gap-1.5">

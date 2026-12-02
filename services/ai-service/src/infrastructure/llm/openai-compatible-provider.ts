@@ -1,42 +1,112 @@
 import { z } from 'zod';
-import { researchReportDocumentV1Schema, researchReportReviewV1Schema, researchModeSchema, type ResearchModeV1 } from '@lms/types';
+import {
+  AI_REQUEST_MAX_BYTES,
+  companionClarifyToolArgsSchema,
+  companionDraftAnswerSchema,
+  companionGenerationInputSchema,
+  companionReadDecisionInputV1Schema,
+  companionReadDecisionV1Schema,
+  companionUnsupportedToolArgsSchema,
+  researchDecisionV1Schema,
+  researchLegacyPlanV2Schema,
+  researchModeSchema,
+  researchPlanV1Schema,
+  researchPlanV2BriefWriterSchema,
+  researchPlanV2QualityWriterSchema,
+  researchReportDocumentV1Schema,
+  researchReportReviewV1Schema,
+  researchResultV1Schema,
+  researchStepArtifactV2Schema,
+  researchUseSelectionV1Schema,
+  type AiCapabilityRequest,
+  type ResearchModeV1,
+} from '@lms/types';
+import { BoundedHttpError, fetchBounded, serviceBodyHash, validatePublicHttpsUrl } from '@lms/nestjs-common';
 import { getEncoding } from 'js-tiktoken';
-import { AI_REQUEST_MAX_BYTES, companionDraftAnswerSchema, companionGenerationInputSchema, companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, researchDecisionV1Schema, researchLegacyPlanV2Schema, researchPlanV1Schema, researchPlanV2BriefWriterSchema, researchPlanV2QualityWriterSchema, researchResultV1Schema, researchStepArtifactV2Schema, researchUseSelectionV1Schema, type AiCapabilityRequest } from '@lms/types';
-import { serviceBodyHash } from '@lms/nestjs-common';
-import { GROQ_COMPLETIONS_URL, GROQ_MODEL, VIBI_COMPLETIONS_URL, VIBI_MODELS, type ProviderProfile } from '../../agent-core/policies/ai-policy.js';
-import { validatePublicHttpsUrl } from '@lms/nestjs-common';
-import { normalizeCompanionReadProviderAnswer, parseOperatorProviderCall,
-  projectCompanionReadProviderDeclarations, projectOperatorProviderDeclarations, unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
+import {
+  DEFAULT_GROQ_COMPLETIONS_URL,
+  DEFAULT_GROQ_MODEL,
+  DEFAULT_VIBI_COMPLETIONS_URL,
+  type ProviderProfile,
+  VIBI_MODELS,
+} from '../../agent-core/policies/ai-policy.js';
+import {
+  normalizeCompanionReadProviderAnswer,
+  parseCompanionDelegationCall,
+  parseOperatorProviderCall,
+  projectCompanionReadProviderDeclarations,
+  projectOperatorProviderDeclarations,
+  unflattenCompanionReadProviderCalls,
+} from '../../agent-core/tools/capability-definitions.js';
 import { normalizeOptionalFields } from '../../agent-core/tools/operator-provider-protocol.js';
-import { AiProviderInputError, AiProviderRegistry, cleanCompanionAnswerText, normalizeResearchDecisionProviderOutput,
-  normalizeResearchPlanV2ProviderOutput, normalizeResearchPlanBriefWriter, projectResearchPlanV2BriefWriter, researchPlanValidationFailure, researchQualityFailure, normalizeResearchStepArtifactV2ProviderOutput, normalizeResearchSynthesisProviderOutput, type ExtractedProviderResult,
-  type PreparedProviderRequest, type ProviderTokenDetails, type ProviderUsage } from './provider-registry.js';
-import { BoundedHttpError, fetchBounded } from '@lms/nestjs-common';
+import {
+  AiProviderInputError,
+  AiProviderRegistry,
+  cleanCompanionAnswerText,
+  normalizeResearchDecisionProviderOutput,
+  normalizeResearchPlanBriefWriter,
+  normalizeResearchPlanV2ProviderOutput,
+  normalizeResearchStepArtifactV2ProviderOutput,
+  normalizeResearchSynthesisProviderOutput,
+  projectResearchPlanV2BriefWriter,
+  normalizeResearchPlanV2DemoProviderOutput,
+  researchPlanValidationFailure,
+  researchQualityFailure,
+  type ExtractedProviderResult,
+  type PreparedProviderRequest,
+  type ProviderTokenDetails,
+  type ProviderUsage,
+} from './provider-registry.js';
 
 const MAX_RESPONSE_BYTES = AI_REQUEST_MAX_BYTES;
-const groqTokenizer = getEncoding('o200k_base');
+const sharedTokenizer = getEncoding('o200k_base');
 type RecordValue = Record<string, unknown>;
 const isRecord = (value: unknown): value is RecordValue => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export type GroqProviderErrorCategory = 'BAD_REQUEST' | 'PRECONDITION_FAILED' | 'AUTH_FAILED' | 'RATE_LIMIT_EXCEEDED'
-  | 'TRANSIENT_SERVER_ERROR' | 'RESPONSE_TOO_LARGE' | 'LOCAL_DEADLINE_EXCEEDED' | 'CALLER_ABORTED'
-  | 'TRANSPORT_FAILURE' | 'MALFORMED_RESPONSE' | 'REQUEST_LIMIT_EXCEEDED' | 'UNKNOWN';
-export class GroqProviderError extends Error {
-  constructor(readonly phase: 'GENERATE', readonly category: GroqProviderErrorCategory,
-    readonly providerStatus?: number, readonly dispatchCertainty: 'NOT_SENT' | 'SENT' | 'UNKNOWN' = 'UNKNOWN',
-    readonly usage?: { inputTokens: number; outputTokens: number }, readonly providerRequestId?: string,
-    readonly actualUsdMicros?: bigint, readonly errorOrigin: 'PROVIDER' | 'VALIDATION' | 'LOCAL_RUNTIME' | 'NETWORK' =
+export type OpenAiCompatibleProviderErrorCategory =
+  | 'BAD_REQUEST'
+  | 'PRECONDITION_FAILED'
+  | 'AUTH_FAILED'
+  | 'RATE_LIMIT_EXCEEDED'
+  | 'TRANSIENT_SERVER_ERROR'
+  | 'RESPONSE_TOO_LARGE'
+  | 'LOCAL_DEADLINE_EXCEEDED'
+  | 'CALLER_ABORTED'
+  | 'TRANSPORT_FAILURE'
+  | 'MALFORMED_RESPONSE'
+  | 'REQUEST_LIMIT_EXCEEDED'
+  | 'UNKNOWN';
+
+export type ProviderFailureStage = 'PRE_GENERATION' | 'POST_GENERATION' | 'TRANSPORT_AMBIGUOUS';
+
+export class OpenAiCompatibleProviderError extends Error {
+  constructor(
+    readonly phase: 'GENERATE',
+    readonly category: OpenAiCompatibleProviderErrorCategory,
+    readonly providerStatus?: number,
+    readonly dispatchCertainty: 'NOT_SENT' | 'SENT' | 'UNKNOWN' = 'UNKNOWN',
+    readonly usage?: { inputTokens: number; outputTokens: number },
+    readonly providerRequestId?: string,
+    readonly actualUsdMicros?: bigint,
+    readonly errorOrigin: 'PROVIDER' | 'VALIDATION' | 'LOCAL_RUNTIME' | 'NETWORK' =
       providerStatus !== undefined ? 'PROVIDER' : category === 'MALFORMED_RESPONSE' ? 'VALIDATION'
         : category === 'TRANSPORT_FAILURE' ? 'NETWORK' : 'LOCAL_RUNTIME',
     readonly reportedCostStatus: 'REPORTED' | 'MISSING' | 'MALFORMED' = actualUsdMicros !== undefined ? 'REPORTED' : 'MISSING',
-    readonly malformedDetail?: string, readonly retryAfterMs?: number, readonly tokenDetails?: ProviderTokenDetails) {
-    super(`Groq provider request failed (${phase})`);
-    this.name = 'GroqProviderError';
+    readonly malformedDetail?: string,
+    readonly retryAfterMs?: number,
+    readonly tokenDetails?: ProviderTokenDetails,
+    readonly failureStage: ProviderFailureStage =
+      dispatchCertainty === 'NOT_SENT' ? 'PRE_GENERATION'
+        : dispatchCertainty === 'UNKNOWN' ? 'TRANSPORT_AMBIGUOUS'
+          : 'POST_GENERATION',
+  ) {
+    super(`OpenAI-compatible provider request failed (${phase})`);
+    this.name = 'OpenAiCompatibleProviderError';
   }
 }
 
 /**
- * Parses Groq tool arguments strictly. Only escapes raw literal CR/LF/TAB characters
+ * Parses tool arguments strictly. Only escapes raw literal CR/LF/TAB characters
  * inside JSON string literals when the initial strict parse fails — never repairs broken syntax or structure.
  */
 function parseStrictToolArguments(raw: string): unknown {
@@ -83,11 +153,13 @@ function json(value: unknown): string {
   try { const encoded = JSON.stringify(value); if (encoded !== undefined) return encoded; } catch { /* validation below */ }
   throw new AiProviderInputError();
 }
+
 function declarationsFrom(payload: RecordValue): RecordValue[] {
   const tools = Array.isArray(payload.tools) ? payload.tools : [];
   return tools.flatMap((tool) => isRecord(tool) && Array.isArray(tool.functionDeclarations)
     ? tool.functionDeclarations.filter(isRecord) : []);
 }
+
 const UNSUPPORTED_STRICT_KEYWORDS = new Set([
   'minLength',
   'maxLength',
@@ -266,25 +338,56 @@ function extractCompanionReadCallsArg(argRecord: RecordValue, allowedTools: read
   return undefined;
 }
 
-function toChatCompletionRequest(payload: RecordValue, profile: ProviderProfile, maxOutputTokens: number): RecordValue {
+function usesJsonObjectMode(profile: ProviderProfile): boolean {
+  if (profile.supportsStructuredOutputs === false) return true;
+  if (profile.supportsStructuredOutputs === true) return false;
+  return profile.provider === 'deepseek' || profile.provider === 'vibi';
+}
+
+function usesMaxTokensField(profile: ProviderProfile): boolean {
+  return profile.provider === 'deepseek' || profile.provider === 'vibi';
+}
+
+function resolveReasoningEffort(profile: ProviderProfile, preparedKind: PreparedProviderRequest['kind'], stepEffort?: string): string | undefined {
+  if (profile.provider === 'deepseek' || profile.provider === 'vibi') return undefined;
+  if (profile.reasoningEffort === 'none') return undefined;
+  if (profile.reasoningEffort) return profile.reasoningEffort;
+  if (stepEffort) return stepEffort.toLowerCase();
+  if (preparedKind === 'COMPANION') return 'medium';
+  return 'low';
+}
+
+function toChatCompletionRequest(
+  payload: RecordValue,
+  profile: ProviderProfile,
+  maxOutputTokens: number,
+  preparedKind: PreparedProviderRequest['kind'],
+): RecordValue {
   const system = isRecord(payload.systemInstruction) && Array.isArray(payload.systemInstruction.parts)
     ? payload.systemInstruction.parts.flatMap((part) => isRecord(part) && typeof part.text === 'string' ? [part.text] : []).join('') : '';
   const contents = Array.isArray(payload.contents) ? payload.contents : [];
-  const messages = [ ...(system ? [{ role: 'system', content: system }] : []), ...contents.map((content) => {
-    if (!isRecord(content) || !Array.isArray(content.parts)) throw new AiProviderInputError();
-    const text = content.parts.flatMap((part) => isRecord(part) && typeof part.text === 'string' ? [part.text] : []).join('');
-    if (!text) throw new AiProviderInputError();
-    return { role: content.role === 'model' ? 'assistant' : 'user', content: text };
-  }) ];
+  const messages = [
+    ...(system ? [{ role: 'system', content: system }] : []),
+    ...contents.map((content) => {
+      if (!isRecord(content) || !Array.isArray(content.parts)) throw new AiProviderInputError();
+      const text = content.parts.flatMap((part) => isRecord(part) && typeof part.text === 'string' ? [part.text] : []).join('');
+      if (!text) throw new AiProviderInputError();
+      return { role: content.role === 'model' ? 'assistant' : 'user', content: text };
+    }),
+  ];
   const declarations = declarationsFrom(payload);
   const generationConfig = isRecord(payload.generationConfig) ? payload.generationConfig : {};
-  const isDeepSeek = profile.provider === 'deepseek' || profile.provider === 'vibi';
+  const jsonObjectMode = usesJsonObjectMode(profile);
   const schema = declarations.length === 0 && isRecord(generationConfig.responseFormat)
     && isRecord(generationConfig.responseFormat.text) && isRecord(generationConfig.responseFormat.text.schema)
     ? generationConfig.responseFormat.text.schema : undefined;
-  const body: RecordValue = { model: profile.model, messages, stream: false,
-    [isDeepSeek ? 'max_tokens' : 'max_completion_tokens']: maxOutputTokens };
-  if (schema && isDeepSeek) {
+  const body: RecordValue = {
+    model: profile.model,
+    messages,
+    stream: false,
+    [usesMaxTokensField(profile) ? 'max_tokens' : 'max_completion_tokens']: maxOutputTokens,
+  };
+  if (schema && jsonObjectMode) {
     const instruction = `Return a JSON object matching this JSON Schema:\n${json(schema)}`;
     const systemMessage = messages.find((message) => message.role === 'system');
     if (systemMessage) systemMessage.content += `\n\n${instruction}`;
@@ -292,38 +395,65 @@ function toChatCompletionRequest(payload: RecordValue, profile: ProviderProfile,
     body.response_format = { type: 'json_object' };
   }
   if (declarations.length) {
+    if (profile.supportsTools === false) throw new AiProviderInputError('POLICY_DENIED');
     body.tools = declarations.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }));
-    body.tool_choice = 'required';
-    if (!isDeepSeek) body.parallel_tool_calls = false;
+    // FIN-2: Companion uses tool_choice='auto' so refusals/conversational answers never crash with Groq 400 tool_use_failed.
+    body.tool_choice = preparedKind === 'COMPANION' ? 'auto' : 'required';
+    if (!usesMaxTokensField(profile)) body.parallel_tool_calls = false;
   }
-  if (!isDeepSeek && schema) {
+  if (!jsonObjectMode && schema) {
     const rawSchema = schema;
     const useStrict = !hasOptionalProperties(rawSchema);
-    body.response_format = { type: 'json_schema', json_schema: { name: 'nexedu_response', strict: useStrict,
-      schema: toStrictJsonSchema(rawSchema, useStrict) } };
+    body.response_format = {
+      type: 'json_schema',
+      json_schema: {
+        name: 'nexedu_response',
+        strict: useStrict,
+        schema: toStrictJsonSchema(rawSchema, useStrict),
+      },
+    };
   }
-  if (!isDeepSeek && (schema || declarations.length > 0)) {
-    body.reasoning_effort = 'low';
+  if (schema || declarations.length > 0) {
+    const effort = resolveReasoningEffort(profile, preparedKind);
+    if (effort) body.reasoning_effort = effort;
   }
   if (!matchesCompletionEndpoint(profile) || !profile.model || !profile.apiKey
-    || !profile.accountAlias || Buffer.byteLength(json(body), 'utf8') > AI_REQUEST_MAX_BYTES) throw new AiProviderInputError('POLICY_DENIED');
+    || !profile.accountAlias || Buffer.byteLength(json(body), 'utf8') > AI_REQUEST_MAX_BYTES) {
+    throw new AiProviderInputError('POLICY_DENIED');
+  }
   return body;
 }
 
-function matchesCompletionEndpoint(profile: ProviderProfile): boolean {
-  return profile.provider === 'groq' ? profile.endpoint === GROQ_COMPLETIONS_URL && profile.model === GROQ_MODEL
-    : profile.provider === 'deepseek' ? Boolean(profile.logicalModelId === 'deepseek-v4-flash' && profile.gatewayId
-      && profile.endpoint && profile.model && isPublicHttps(profile.endpoint))
-      : profile.provider === 'vibi' && profile.endpoint === VIBI_COMPLETIONS_URL && VIBI_MODELS.some(model => model === profile.model);
+export function matchesCompletionEndpoint(profile: ProviderProfile): boolean {
+  if (!profile.endpoint || !profile.model || !isPublicHttps(profile.endpoint)) return false;
+  if (profile.provider === 'groq') {
+    if (profile.configSource === 'ENV_OVERRIDE') {
+      return Boolean(profile.logicalModelId && profile.gatewayId);
+    }
+    return profile.endpoint === DEFAULT_GROQ_COMPLETIONS_URL && profile.model === DEFAULT_GROQ_MODEL;
+  }
+  if (profile.provider === 'deepseek') {
+    return Boolean(profile.logicalModelId && profile.gatewayId);
+  }
+  if (profile.provider === 'vibi') {
+    return profile.endpoint === DEFAULT_VIBI_COMPLETIONS_URL && VIBI_MODELS.some((model) => model === profile.model);
+  }
+  if (profile.provider === 'openai-compatible') {
+    return Boolean(profile.gatewayId && profile.protocol === 'openai-chat-completions');
+  }
+  return false;
 }
+
 function isPublicHttps(value: string): boolean {
   try { validatePublicHttpsUrl(value); return true; } catch { return false; }
 }
+
 function parseUsage(value: unknown): ProviderUsage | undefined {
   if (!isRecord(value) || !Number.isSafeInteger(value.prompt_tokens) || (value.prompt_tokens as number) < 0
     || !Number.isSafeInteger(value.completion_tokens) || (value.completion_tokens as number) < 0) return undefined;
   return { inputTokens: value.prompt_tokens as number, outputTokens: value.completion_tokens as number };
 }
+
 function parseTokenDetails(value: unknown): ProviderTokenDetails | undefined {
   if (!isRecord(value)) return undefined;
   const promptDetails = isRecord(value.prompt_tokens_details) ? value.prompt_tokens_details : undefined;
@@ -336,6 +466,7 @@ function parseTokenDetails(value: unknown): ProviderTokenDetails | undefined {
     ? { ...(cachedTokens !== undefined ? { cachedTokens } : {}), ...(reasoningTokens !== undefined ? { reasoningTokens } : {}) }
     : undefined;
 }
+
 function parseCost(value: unknown): bigint | undefined {
   if (typeof value !== 'string' && typeof value !== 'number') return undefined;
   const text = String(value);
@@ -345,25 +476,43 @@ function parseCost(value: unknown): bigint | undefined {
   const micros = BigInt(match[1]!) * 1_000_000n + BigInt((fraction.slice(0, 6) + '000000').slice(0, 6));
   return fraction.length > 6 && /[1-9]/u.test(fraction.slice(6)) ? micros + 1n : micros;
 }
+
 function costStatus(value: unknown, parsed: bigint | undefined): 'REPORTED' | 'MISSING' | 'MALFORMED' {
   return value === undefined || value === null ? 'MISSING' : parsed === undefined ? 'MALFORMED' : 'REPORTED';
 }
+
 function safeId(value: unknown): string | undefined {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/u.test(value) ? value : undefined;
 }
 
-export class GroqProviderAdapter {
+function shouldStreamRequest(profile: ProviderProfile): boolean {
+  if (profile.supportsStreaming !== undefined) return profile.supportsStreaming;
+  return profile.provider === 'deepseek' && profile.capability === 'research-text';
+}
+
+function shouldPinPublicHttps(profile: ProviderProfile): boolean {
+  if (profile.pinnedPublicHttps !== undefined) return profile.pinnedPublicHttps;
+  return profile.provider === 'deepseek';
+}
+
+export class OpenAiCompatibleProviderAdapter {
   constructor(private readonly registry: AiProviderRegistry = new AiProviderRegistry()) {}
 
-  prepare(request: AiCapabilityRequest, profile: ProviderProfile,
-    options?: { qualificationArm?: 'B0' | 'P' | 'Q' | 'PQ'; maxOutputTokens?: number }): PreparedProviderRequest {
+  prepare(
+    request: AiCapabilityRequest,
+    profile: ProviderProfile,
+    options?: { qualificationArm?: 'B0' | 'P' | 'Q' | 'PQ'; maxOutputTokens?: number },
+  ): PreparedProviderRequest {
     if (!profile.enabled || !profile.configured || !matchesCompletionEndpoint(profile) || request.dataPolicy !== 'GENERAL'
       || !request.consent.accepted) throw new AiProviderInputError('POLICY_DENIED');
     return this.prepareCompletion(this.registry.prepare(request, profile, options), profile);
   }
 
-  prepareGroqQualification(profile: ProviderProfile, input: { system: string; prompt: string;
-    evidence?: unknown; tools?: unknown[]; outputSchema?: RecordValue }, maxOutputTokens: number): PreparedProviderRequest {
+  prepareGroqQualification(
+    profile: ProviderProfile,
+    input: { system: string; prompt: string; evidence?: unknown; tools?: unknown[]; outputSchema?: RecordValue },
+    maxOutputTokens: number,
+  ): PreparedProviderRequest {
     if (profile.provider !== 'groq' || profile.eligibilityState !== 'QUALIFICATION_ONLY' || !profile.enabled) {
       throw new AiProviderInputError('POLICY_DENIED');
     }
@@ -381,7 +530,7 @@ export class GroqProviderAdapter {
     let body: RecordValue;
     if (canonical.canonicalStep) {
       const step = canonical.canonicalStep;
-      const isDeepSeek = profile.provider === 'deepseek' || profile.provider === 'vibi';
+      const jsonObjectMode = usesJsonObjectMode(profile);
       const schemaInstruction = step.outputMode === 'TEXT' ? '' : `Return a JSON object matching this JSON Schema:\n${json(step.jsonSchema)}`;
       const compactAnalysis = step.qualityVersion === 1 ? '' : canonical.kind === 'RESEARCH_ANALYZE_V2' && canonical.maxOutputTokens <= 2_000
         ? '\nUse at most one claim per question. Keep each statement under 180 characters. Copy each locator once; use [] for empty lists. Use compact JSON without indentation.'
@@ -389,56 +538,66 @@ export class GroqProviderAdapter {
           ? '\nUse at most 2 concise claims per question. Keep each statement under 220 characters. Copy each locator once; use [] for empty lists. Use compact JSON without indentation.'
           : '';
       const useStrict = step.strictSchema ?? !hasOptionalProperties(step.jsonSchema);
+      const effort = resolveReasoningEffort(profile, canonical.kind, step.reasoningEffort);
       body = {
         model: profile.model,
         messages: [
-          { role: 'system', content: isDeepSeek ? `${step.systemPrompt}${compactAnalysis}${schemaInstruction ? `\n\n${schemaInstruction}` : ''}` : step.systemPrompt },
+          { role: 'system', content: jsonObjectMode ? `${step.systemPrompt}${compactAnalysis}${schemaInstruction ? `\n\n${schemaInstruction}` : ''}` : step.systemPrompt },
           { role: 'user', content: step.userPayloadText },
         ],
         stream: false,
-        [isDeepSeek ? 'max_tokens' : 'max_completion_tokens']: canonical.maxOutputTokens,
-        ...(step.outputMode === 'TEXT' ? {} : { response_format: isDeepSeek ? { type: 'json_object' } : {
-          type: 'json_schema',
-          json_schema: {
-            name: step.schemaName,
-            strict: useStrict,
-            schema: toStrictJsonSchema(step.jsonSchema!, useStrict),
+        [usesMaxTokensField(profile) ? 'max_tokens' : 'max_completion_tokens']: canonical.maxOutputTokens,
+        ...(step.outputMode === 'TEXT' ? {} : {
+          response_format: jsonObjectMode ? { type: 'json_object' } : {
+            type: 'json_schema',
+            json_schema: {
+              name: step.schemaName,
+              strict: useStrict,
+              schema: toStrictJsonSchema(step.jsonSchema!, useStrict),
+            },
           },
-        } }),
-        ...(!isDeepSeek ? { reasoning_effort: step.reasoningEffort.toLowerCase() } : {}),
+        }),
+        ...(effort ? { reasoning_effort: effort } : {}),
       };
       if (!matchesCompletionEndpoint(profile) || !profile.model || !profile.apiKey
         || !profile.accountAlias || Buffer.byteLength(json(body), 'utf8') > AI_REQUEST_MAX_BYTES) {
         throw new AiProviderInputError('POLICY_DENIED');
       }
     } else {
-      let geminiBody: unknown;
-      try { geminiBody = JSON.parse(canonical.generationBody) as unknown; } catch { throw new AiProviderInputError(); }
-      if (!isRecord(geminiBody)) throw new AiProviderInputError();
-      body = toChatCompletionRequest(geminiBody, profile, canonical.maxOutputTokens);
+      let canonicalBody: unknown;
+      try { canonicalBody = JSON.parse(canonical.generationBody) as unknown; } catch { throw new AiProviderInputError(); }
+      if (!isRecord(canonicalBody)) throw new AiProviderInputError();
+      body = toChatCompletionRequest(canonicalBody, profile, canonical.maxOutputTokens, canonical.kind);
     }
-    if (profile.provider === 'deepseek' && profile.capability === 'research-text') {
+    if (shouldStreamRequest(profile)) {
       body.stream = true;
       body.stream_options = { include_usage: true };
     }
     const generationBody = json(body);
-    const promptBody = json({ model: body.model, messages: body.messages, tools: body.tools ?? [],
-      ...(body.response_format ? { response_format: body.response_format } : {}) });
+    const promptBody = json({
+      model: body.model,
+      messages: body.messages,
+      tools: body.tools ?? [],
+      ...(body.response_format ? { response_format: body.response_format } : {}),
+    });
     if (Buffer.byteLength(generationBody, 'utf8') > AI_REQUEST_MAX_BYTES || Buffer.byteLength(promptBody, 'utf8') > profile.maxPromptBytes) {
       throw new AiProviderInputError();
     }
-    const messagesAndToolsTokens = groqTokenizer.encode(
+    const messagesAndToolsTokens = sharedTokenizer.encode(
       json({ model: body.model, messages: body.messages, tools: body.tools ?? [] }),
       [],
       [],
     ).length;
     const schemaTokens = body.response_format
-      ? Math.ceil(groqTokenizer.encode(json(body.response_format), [], []).length * 0.5)
+      ? Math.ceil(sharedTokenizer.encode(json(body.response_format), [], []).length * 0.5)
       : 0;
     const companion = canonical.kind === 'COMPANION' || canonical.kind === 'COMPANION_READ';
-    // Covers Harmony message/tool framing and grammar overhead without over-counting raw JSON Schema syntax.
-    return { ...canonical, countTokensBody: promptBody, generationBody,
-      inputEstimateTokens: Math.ceil(messagesAndToolsTokens * (companion ? 1.1 : 1.15)) + schemaTokens + (companion ? 160 : 450) };
+    return {
+      ...canonical,
+      countTokensBody: promptBody,
+      generationBody,
+      inputEstimateTokens: Math.ceil(messagesAndToolsTokens * (companion ? 1.1 : 1.15)) + schemaTokens + (companion ? 160 : 450),
+    };
   }
 
   extract(request: AiCapabilityRequest, profile: ProviderProfile, prepared: PreparedProviderRequest, response: unknown): ExtractedProviderResult {
@@ -451,11 +610,15 @@ export class GroqProviderAdapter {
     const actualUsdMicros = isRecord(response) && isRecord(response.usage) ? parseCost(response.usage.cost) : undefined;
     const reportedCostStatus = isRecord(response) && isRecord(response.usage)
       ? costStatus(response.usage.cost, actualUsdMicros) : 'MISSING';
-    const malformed = (detail: string) => new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT', usage, responseId,
-      actualUsdMicros, undefined, reportedCostStatus, detail, undefined, tokenDetails);
+    const malformed = (detail: string) => new OpenAiCompatibleProviderError(
+      'GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT', usage, responseId,
+      actualUsdMicros, undefined, reportedCostStatus, detail, undefined, tokenDetails, 'POST_GENERATION',
+    );
     if (isRecord(response) && isRecord(response.error) && response.error.code === 'STREAM_GENERATION_FAILED') {
-      throw new GroqProviderError('GENERATE', 'TRANSIENT_SERVER_ERROR', 200, 'SENT', usage, responseId,
-        actualUsdMicros, 'PROVIDER', reportedCostStatus, undefined, undefined, tokenDetails);
+      throw new OpenAiCompatibleProviderError(
+        'GENERATE', 'TRANSIENT_SERVER_ERROR', 200, 'SENT', usage, responseId,
+        actualUsdMicros, 'PROVIDER', reportedCostStatus, undefined, undefined, tokenDetails, 'POST_GENERATION',
+      );
     }
     if (isRecord(response) && response.error !== undefined) throw malformed('HTTP_ERROR_ENVELOPE');
     if (!isRecord(response) || !Array.isArray(response.choices) || response.choices.length !== 1) throw malformed('INVALID_ENVELOPE');
@@ -470,25 +633,24 @@ export class GroqProviderAdapter {
       : prepared.kind === 'RESEARCH_REVIEW_V1' ? 'REVIEW' : 'SYNTHESIS';
     const qualityContent = contentVersion && prepared.canonicalStep?.qualityVersion === 1
       && (qualityPlan || prepared.kind === 'RESEARCH_ANALYZE_V2' || prepared.kind === 'RESEARCH_SYNTH_V2' || prepared.kind === 'RESEARCH_REVIEW_V1');
-    if (qualityContent && !usage) throw malformed('MISSING_USAGE');
     if (response.retainedContentOverflow === true) {
-      if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'VALIDATION_FAILURE'), usage: usage!,
+      if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'VALIDATION_FAILURE'), usage,
         providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       throw malformed('RETAINED_CONTENT_TOO_LARGE');
     }
     if (choice.finish_reason === 'length') {
-      if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'TRUNCATED', 'LENGTH'), usage: usage!,
+      if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'TRUNCATED', 'LENGTH'), usage,
         providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       if (qualityPlan) return withDetails({ result: researchPlanValidationFailure('TRUNCATED'), usage, providerRequestId: responseId,
         responseHash, actualUsdMicros, reportedCostStatus });
-        if (prepared.canonicalStep?.qualityVersion === 1 && (prepared.kind === 'RESEARCH_REVIEW_V1' || prepared.canonicalStep.schemaName === 'research_report_document_v1')) {
-          return withDetails({ result: prepared.kind === 'RESEARCH_REVIEW_V1' ? { reviewValidationFailure: true } : { reportValidationFailure: true },
-            usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
-        }
+      if (prepared.canonicalStep?.qualityVersion === 1 && (prepared.kind === 'RESEARCH_REVIEW_V1' || prepared.canonicalStep.schemaName === 'research_report_document_v1')) {
+        return withDetails({ result: prepared.kind === 'RESEARCH_REVIEW_V1' ? { reviewValidationFailure: true } : { reportValidationFailure: true },
+          usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+      }
       throw malformed('FINISH_LENGTH');
     }
     if (message.refusal || choice.finish_reason === 'content_filter') {
-      if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'PROVIDER_FAILURE', 'OTHER'), usage: usage!,
+      if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'PROVIDER_FAILURE', 'OTHER'), usage,
         providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       throw malformed('REFUSAL');
     }
@@ -501,7 +663,7 @@ export class GroqProviderAdapter {
         const tool = calls.length === 1 && isRecord(calls[0]) ? calls[0] : undefined;
         const fn = isRecord(tool?.function) ? tool.function : undefined;
         if (tool?.type !== 'function' || !fn || typeof fn.arguments !== 'string'
-          || !expectedTools.some(candidate => isRecord(candidate.function) && candidate.function.name === fn.name)) {
+          || !expectedTools.some((candidate) => isRecord(candidate.function) && candidate.function.name === fn.name)) {
           throw malformed('INVALID_FUNCTION_SHAPE');
         }
         let args: unknown;
@@ -521,10 +683,11 @@ export class GroqProviderAdapter {
       prepared.kind === 'RESEARCH_DECIDE' ||
       prepared.kind === 'RESEARCH_ANALYZE_V2' ||
       prepared.kind === 'RESEARCH_SYNTH' ||
-      prepared.kind === 'RESEARCH_SYNTH_V2' || prepared.kind === 'RESEARCH_REVIEW_V1'
+      prepared.kind === 'RESEARCH_SYNTH_V2' ||
+      prepared.kind === 'RESEARCH_REVIEW_V1'
     ) {
       if (typeof message.content !== 'string' || !message.content.trim() || Array.isArray(message.tool_calls)) {
-        if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'EMPTY_CONTENT'), usage: usage!,
+        if (qualityContent) return withDetails({ result: researchQualityFailure(qualityStage, 'EMPTY_CONTENT'), usage,
           providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
         throw malformed('INVALID_TEXT_RESPONSE');
       }
@@ -534,11 +697,11 @@ export class GroqProviderAdapter {
         let value: unknown;
         try { value = JSON.parse(message.content); } catch { value = undefined; }
         if (contentVersion && review) {
-          if (value === undefined) return withDetails({ result: researchQualityFailure('REVIEW', 'INVALID_JSON'), usage: usage!,
+          if (value === undefined) return withDetails({ result: researchQualityFailure('REVIEW', 'INVALID_JSON'), usage,
             providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           const parsedReview = researchReportReviewV1Schema.safeParse(value);
           return withDetails({ result: parsedReview.success ? { review: parsedReview.data } : researchQualityFailure('REVIEW', 'SCHEMA_MISMATCH'),
-            usage: usage!, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+            usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
         }
         const parsed = (review ? researchReportReviewV1Schema : researchReportDocumentV1Schema).safeParse(value);
         return withDetails({ result: parsed.success ? (review ? { review: parsed.data } : { document: parsed.data })
@@ -553,22 +716,25 @@ export class GroqProviderAdapter {
         return withDetails({ result: { plan: plan.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_PLAN_V2') {
-        const qualityPlan = prepared.canonicalStep?.qualityVersion === 1;
         let parsedJson: unknown;
         try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch {
-          if (qualityPlan && contentVersion) return withDetails({ result: researchQualityFailure('PLAN', 'INVALID_JSON'), usage: usage!,
+          if (qualityPlan && contentVersion) return withDetails({ result: researchQualityFailure('PLAN', 'INVALID_JSON'), usage,
             providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           if (qualityPlan) return withDetails({ result: researchPlanValidationFailure('INVALID_JSON'), usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           throw malformed('RESEARCH_PLAN_V2_JSON_INVALID');
         }
         const allowedPublishers = isRecord(request.input) && Array.isArray(request.input.allowedPublishers)
           ? request.input.allowedPublishers.filter((value): value is string => typeof value === 'string') : [];
-        const writerPlan = qualityPlan && contentVersion ? researchPlanV2BriefWriterSchema.safeParse(normalizeResearchPlanBriefWriter(parsedJson)) : undefined;
+        const demoPlan = qualityPlan && contentVersion && prepared.canonicalStep?.schemaName === 'research_plan_v2_demo';
+        const writerPlan = qualityPlan && contentVersion && !demoPlan
+          ? researchPlanV2BriefWriterSchema.safeParse(normalizeResearchPlanBriefWriter(parsedJson)) : undefined;
         if (writerPlan && !writerPlan.success) {
-          return withDetails({ result: researchQualityFailure('PLAN', 'SCHEMA_MISMATCH', undefined, writerPlan.error.issues), usage: usage!,
+          return withDetails({ result: researchQualityFailure('PLAN', 'SCHEMA_MISMATCH', undefined, writerPlan.error.issues), usage,
             providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
         }
-        const normalizedPlan = qualityPlan && contentVersion
+        const normalizedPlan = demoPlan
+          ? normalizeResearchPlanV2DemoProviderOutput(parsedJson, request.input)
+          : qualityPlan && contentVersion
           ? projectResearchPlanV2BriefWriter(parsedJson, allowedPublishers, {
               goal: isRecord(request.input) && typeof request.input.goal === 'string' ? request.input.goal : 'Research request',
               language: isRecord(request.input) && request.input.language === 'vi' ? 'vi' : 'en',
@@ -578,7 +744,7 @@ export class GroqProviderAdapter {
           : normalizeResearchPlanV2ProviderOutput(parsedJson, qualityPlan ? 1 : undefined, allowedPublishers);
         const plan = (qualityPlan ? researchPlanV2QualityWriterSchema : researchLegacyPlanV2Schema).safeParse(normalizedPlan);
         if (!plan.success) {
-          if (qualityPlan && contentVersion) return withDetails({ result: researchQualityFailure('PLAN', 'VALIDATION_FAILURE', undefined, plan.error.issues), usage: usage!,
+          if (qualityPlan && contentVersion) return withDetails({ result: researchQualityFailure('PLAN', 'VALIDATION_FAILURE', undefined, plan.error.issues), usage,
             providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           if (qualityPlan) return withDetails({ result: researchPlanValidationFailure('INVALID_SCHEMA', plan.error.issues), usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           const issueSummary = plan.error.issues.slice(0, 3)
@@ -601,24 +767,26 @@ export class GroqProviderAdapter {
       if (prepared.kind === 'RESEARCH_ANALYZE_V2') {
         let parsedJson: unknown;
         try { parsedJson = stripNullFields(JSON.parse(message.content)); } catch {
-          if (qualityContent) return withDetails({ result: researchQualityFailure('ANALYZE', 'INVALID_JSON'), usage: usage!,
+          if (qualityContent) return withDetails({ result: researchQualityFailure('ANALYZE', 'INVALID_JSON'), usage,
             providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           throw malformed('RESEARCH_ANALYZE_V2_JSON_INVALID');
         }
-      const normalized = normalizeResearchStepArtifactV2ProviderOutput(parsedJson, {
+        const normalized = normalizeResearchStepArtifactV2ProviderOutput(parsedJson, {
           qualityVersion: prepared.canonicalStep?.qualityVersion,
           stepId: isRecord(request.input) && typeof request.input.stepId === 'string' ? request.input.stepId : 'analyze-1',
           basisHash: isRecord(request.input) && typeof request.input.basisHash === 'string' ? request.input.basisHash : '0'.repeat(64),
           questionIds: isRecord(request.input) && Array.isArray(request.input.questionIds)
             ? request.input.questionIds.filter((q): q is string => typeof q === 'string') : ['q1'],
           provider: profile.provider === 'groq' ? profile.provider : undefined,
-          model: profile.model ?? GROQ_MODEL,
+          model: profile.model ?? DEFAULT_GROQ_MODEL,
           effort: prepared.canonicalStep?.reasoningEffort ?? 'LOW',
+          sourceTargets: isRecord(request.input) && isRecord(request.input.sourceTargets)
+            ? request.input.sourceTargets as Record<string, string[]> : undefined,
         });
         const artifact = researchStepArtifactV2Schema.safeParse(isRecord(normalized)
           ? { ...normalized, provider: profile.provider } : normalized);
         if (!artifact.success) {
-          if (qualityContent) return withDetails({ result: researchQualityFailure('ANALYZE', 'SCHEMA_MISMATCH'), usage: usage!,
+          if (qualityContent) return withDetails({ result: researchQualityFailure('ANALYZE', 'SCHEMA_MISMATCH'), usage,
             providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
           const issueSummary = artifact.error.issues.slice(0, 3)
             .map((issue) => `${issue.path.join('.') || 'root'}:${issue.code}`).join(',');
@@ -627,10 +795,34 @@ export class GroqProviderAdapter {
         return withDetails({ result: { artifact: artifact.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_SYNTH_V2' && contentVersion && prepared.canonicalStep?.schemaName === 'research_report_text_v1') {
-        if (message.content.length > 48_000) return withDetails({ result: researchQualityFailure('SYNTHESIS', 'VALIDATION_FAILURE'), usage: usage!,
+        if (message.content.length > 48_000) return withDetails({ result: researchQualityFailure('SYNTHESIS', 'VALIDATION_FAILURE'), usage,
           providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
-        return withDetails({ result: { reportText: message.content.trim() }, usage: usage!, providerRequestId: responseId,
+        return withDetails({ result: { reportText: message.content.trim() }, usage, providerRequestId: responseId,
           responseHash, actualUsdMicros, reportedCostStatus });
+      }
+      if (prepared.kind === 'RESEARCH_SYNTH_V2' && prepared.canonicalStep?.schemaName === 'research_advisor_lite_v1') {
+        let parsed: unknown;
+        try { parsed = JSON.parse(message.content); } catch {
+          return withDetails({ result: researchQualityFailure('SYNTHESIS','INVALID_JSON'), usage,
+            providerRequestId:responseId,responseHash,actualUsdMicros,reportedCostStatus });
+        }
+        const envelope = isRecord(parsed) && Array.isArray(parsed.facts) && parsed.facts.length <= 12
+          && Array.isArray(parsed.advice) && parsed.advice.length <= 4
+          && Object.keys(parsed).every(key => key === 'facts' || key === 'advice')
+          ? { facts:parsed.facts, advice:parsed.advice } : undefined;
+        return withDetails({ result:envelope ? {researchLite:envelope} : researchQualityFailure('SYNTHESIS','SCHEMA_MISMATCH'),
+          usage,providerRequestId:responseId,responseHash,actualUsdMicros,reportedCostStatus });
+      }
+      if (prepared.kind === 'RESEARCH_SYNTH_V2' && contentVersion
+        && prepared.canonicalStep?.schemaName === 'research_report_structured_v2') {
+        let parsedJson: unknown;
+        try { parsedJson = JSON.parse(message.content); } catch {
+          return withDetails({ result: researchQualityFailure('SYNTHESIS', 'INVALID_JSON'), usage,
+            providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+        }
+        const reportSections = isRecord(parsedJson) && Array.isArray(parsedJson.sections) ? parsedJson.sections.slice(0, 2) : [];
+        return withDetails({ result: { reportSections }, usage, providerRequestId: responseId, responseHash,
+          actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_SYNTH' || prepared.kind === 'RESEARCH_SYNTH_V2') {
         let parsedJson: unknown;
@@ -661,7 +853,37 @@ export class GroqProviderAdapter {
       }
       return withDetails({ result: { text: message.content, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
     }
+
     const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+    // FIN-2: Under tool_choice='auto' for COMPANION, accept plain-text answers/refusals safely as GENERAL answer_learning.
+    if (prepared.kind === 'COMPANION' && toolCalls.length === 0 && typeof message.content === 'string' && message.content.trim().length > 0) {
+      const companionInput = companionGenerationInputSchema.safeParse(request.input);
+      if (!companionInput.success) throw new AiProviderInputError('POLICY_DENIED');
+      if (companionInput.data.delegationOptions?.enabled || companionInput.data.researchAdvisorUnavailable) {
+        throw malformed('UNTYPED_COMPANION_RESPONSE');
+      }
+      const cleaned = cleanCompanionAnswerText({
+        blocks: [{ text: message.content.trim(), evidence: 'GENERAL', citationRefs: [] }],
+        groundingStatus: 'GENERAL',
+      }) as RecordValue;
+      const parsedCompanion = companionDraftAnswerSchema.safeParse(cleaned);
+      if (!parsedCompanion.success) throw malformed('COMPANION_PLAIN_TEXT_INVALID');
+      return withDetails({
+        result: {
+          functionCall: { name: 'answer_learning', args: parsedCompanion.data },
+          usage,
+          model: profile.model,
+          rawResponseHash: responseHash,
+          ...(prepared.truncated ? { truncated: true } : {}),
+        },
+        usage,
+        providerRequestId: responseId,
+        responseHash,
+        actualUsdMicros,
+        reportedCostStatus,
+      });
+    }
+
     if (toolCalls.length > 1) throw malformed('MULTIPLE_TOOL_CALLS');
     if (toolCalls.length !== 1) throw malformed('NO_TOOL_CALL');
     if (message.content !== null && message.content !== undefined && (typeof message.content !== 'string' || message.content.trim() !== '')) {
@@ -677,6 +899,7 @@ export class GroqProviderAdapter {
       throw malformed('ARGS_JSON_INVALID');
     }
     if (!isRecord(args)) throw malformed('ARGS_NOT_RECORD');
+
     if (prepared.kind === 'OPERATOR') {
       const operatorInput = z.object({ toolSchemas: z.array(z.object({ name: z.string() })) }).safeParse(request.input);
       if (!operatorInput.success) throw new AiProviderInputError();
@@ -687,9 +910,15 @@ export class GroqProviderAdapter {
         : isRecord(strippedArgs) ? strippedArgs : args;
       const decision = allowed.includes(fn.name) ? parseOperatorProviderCall(fn.name, callArgs) : undefined;
       if (!decision) throw malformed('OPERATOR_DECISION_INVALID');
-      return withDetails({ result: { decision, usage, providerStatus: 'OK', rawResponseHash: responseHash, model: profile.model,
-        ...(responseId ? { providerRequestId: responseId } : {}) }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+      return withDetails({
+        result: {
+          decision, usage, providerStatus: 'OK', rawResponseHash: responseHash, model: profile.model,
+          ...(responseId ? { providerRequestId: responseId } : {}),
+        },
+        usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus,
+      });
     }
+
     if (prepared.kind === 'COMPANION_READ') {
       const parsedInput = companionReadDecisionInputV1Schema.safeParse(request.input);
       if (!parsedInput.success) throw new AiProviderInputError();
@@ -720,7 +949,7 @@ export class GroqProviderAdapter {
         page.status === 'OK' || page.status === 'NO_MATCH' ? page.provenance.entityRefs : [])];
       if (!decision.success) {
         const fields = new Set(['kind', 'calls', 'name', 'args', 'query', 'cursor', 'limit', 'roadmapId', 'message', 'candidateRefs', 'id', 'answer', 'blocks', 'text', 'citationRefs', 'groundingStatus']);
-        const issues = decision.error.issues.slice(0, 3).map(issue => `${issue.code}:${issue.path.map(part =>
+        const issues = decision.error.issues.slice(0, 3).map((issue) => `${issue.code}:${issue.path.map((part) =>
           typeof part === 'number' ? '#' : typeof part === 'string' && fields.has(part) ? part : '_').join('.')}`);
         throw malformed(`COMPANION_READ_SCHEMA_${fn.name}:${issues.join(',')}`);
       }
@@ -730,17 +959,109 @@ export class GroqProviderAdapter {
         !observedRefs.some((candidate) => JSON.stringify(candidate) === JSON.stringify(ref)))) {
         throw malformed('COMPANION_READ_REFERENCE_NOT_OBSERVED');
       }
-      return withDetails({ result: { decision: decision.data, usage, model: profile.model, rawResponseHash: responseHash,
-        ...(responseId ? { providerRequestId: responseId } : {}) }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+      return withDetails({
+        result: {
+          decision: decision.data, usage, model: profile.model, rawResponseHash: responseHash,
+          ...(responseId ? { providerRequestId: responseId } : {}),
+        },
+        usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus,
+      });
     }
+
     if (prepared.kind === 'COMPANION') {
       const strippedCompanionArgs = stripNullFields(args);
       const companionArgs = isRecord(strippedCompanionArgs) ? strippedCompanionArgs : args;
+      const companionInput = companionGenerationInputSchema.safeParse(request.input);
+      if (!companionInput.success) throw new AiProviderInputError('POLICY_DENIED');
+
+      if (fn.name === 'delegate_research') {
+        if (!companionInput.data.delegationOptions?.enabled
+          || !companionInput.data.delegationOptions.availableCapabilities.includes('research.advisor')) {
+          throw malformed('UNEXPECTED_TOOL_OR_KEYS');
+        }
+        const allowedContextRefIds = new Set(
+          (companionInput.data.delegationOptions.observedContextRefs ?? []).map((ref) => ref.id),
+        );
+        const parsedDelegation = parseCompanionDelegationCall(companionArgs, allowedContextRefIds);
+        if (!parsedDelegation) {
+          throw malformed('DELEGATE_RESEARCH_INVALID');
+        }
+        return withDetails({
+          result: {
+            functionCall: {
+              name: 'delegate_research',
+              args: {
+                goal: parsedDelegation.goal,
+                deliverable: parsedDelegation.deliverable,
+                language: parsedDelegation.language,
+                focusQuestions: parsedDelegation.focusQuestions,
+                contextRefIds: parsedDelegation.contextRefIds,
+              },
+            },
+            usage,
+            model: profile.model,
+            rawResponseHash: responseHash,
+            ...(prepared.truncated ? { truncated: true } : {}),
+          },
+          usage,
+          providerRequestId: responseId,
+          responseHash,
+          actualUsdMicros,
+          reportedCostStatus,
+        });
+      }
+
+      if (fn.name === 'clarify_intent') {
+        if (prepared.allowedCompanionFunctionNames && !prepared.allowedCompanionFunctionNames.includes('clarify_intent')) {
+          throw malformed('UNEXPECTED_TOOL_OR_KEYS');
+        }
+        const parsedClarify = companionClarifyToolArgsSchema.safeParse(companionArgs);
+        if (!parsedClarify.success) {
+          throw malformed('CLARIFY_INTENT_INVALID');
+        }
+        return withDetails({
+          result: {
+            functionCall: { name: 'clarify_intent', args: parsedClarify.data },
+            usage,
+            model: profile.model,
+            rawResponseHash: responseHash,
+            ...(prepared.truncated ? { truncated: true } : {}),
+          },
+          usage,
+          providerRequestId: responseId,
+          responseHash,
+          actualUsdMicros,
+          reportedCostStatus,
+        });
+      }
+
+      if (fn.name === 'report_unsupported') {
+        if (prepared.allowedCompanionFunctionNames && !prepared.allowedCompanionFunctionNames.includes('report_unsupported')) {
+          throw malformed('UNEXPECTED_TOOL_OR_KEYS');
+        }
+        const parsedUnsupported = companionUnsupportedToolArgsSchema.safeParse(companionArgs);
+        if (!parsedUnsupported.success) {
+          throw malformed('REPORT_UNSUPPORTED_INVALID');
+        }
+        return withDetails({
+          result: {
+            functionCall: { name: 'report_unsupported', args: parsedUnsupported.data },
+            usage,
+            model: profile.model,
+            rawResponseHash: responseHash,
+            ...(prepared.truncated ? { truncated: true } : {}),
+          },
+          usage,
+          providerRequestId: responseId,
+          responseHash,
+          actualUsdMicros,
+          reportedCostStatus,
+        });
+      }
+
       if (fn.name !== 'answer_learning' || Object.keys(companionArgs).some((key) => !['blocks', 'groundingStatus', 'researchUseSelection'].includes(key))) {
         throw malformed('UNEXPECTED_TOOL_OR_KEYS');
       }
-      const companionInput = companionGenerationInputSchema.safeParse(request.input);
-      if (!companionInput.success) throw new AiProviderInputError('POLICY_DENIED');
       const proposedSelection = researchUseSelectionV1Schema.safeParse(companionArgs.researchUseSelection);
       const cleanedArgs = { ...(cleanCompanionAnswerText(companionArgs) as Record<string, unknown>) };
       delete cleanedArgs.researchUseSelection;
@@ -792,11 +1113,26 @@ export class GroqProviderAdapter {
       }
       const researchUseSelection = companionInput.data.researchContext?.length && proposedSelection.success
         ? proposedSelection.data : undefined;
-      return withDetails({ result: { functionCall: { name: fn.name, args: {
-        ...parsedCompanion.data,
-        ...(researchUseSelection ? { researchUseSelection } : {}),
-      } }, usage, model: profile.model,
-        rawResponseHash: responseHash, ...(prepared.truncated ? { truncated: true } : {}) }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+      return withDetails({
+        result: {
+          functionCall: {
+            name: fn.name,
+            args: {
+              ...parsedCompanion.data,
+              ...(researchUseSelection ? { researchUseSelection } : {}),
+            },
+          },
+          usage,
+          model: profile.model,
+          rawResponseHash: responseHash,
+          ...(prepared.truncated ? { truncated: true } : {}),
+        },
+        usage,
+        providerRequestId: responseId,
+        responseHash,
+        actualUsdMicros,
+        reportedCostStatus,
+      });
     }
     throw new AiProviderInputError();
   }
@@ -805,7 +1141,8 @@ export class GroqProviderAdapter {
 const SSE_WIRE_MAX_BYTES = 32 * 1024 * 1024;
 const SSE_EVENT_MAX_BYTES = 512 * 1024;
 const SSE_RETAINED_MAX_BYTES = 512 * 1024;
-class DeepSeekEventStream {
+
+class OpenAiCompatibleEventStream {
   private decoder = new TextDecoder('utf-8', { fatal: true });
   private line = '';
   private data = '';
@@ -877,7 +1214,6 @@ class DeepSeekEventStream {
       }
       if (this.providerFailure) invalid('SSE_DATA_AFTER_ERROR');
       const terminalUsageOnly = chunk.choices.length === 0 && chunk.usage != null && Boolean(this.finishReason);
-      // Gateway request aliases may resolve to a canonical response label; the request pin remains authoritative.
       const model = terminalUsageOnly && chunk.model === undefined ? this.responseModel : chunk.model;
       if (typeof model !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/u.test(model)
         || this.responseModel !== undefined && model !== this.responseModel) invalid('SSE_MODEL_MISMATCH');
@@ -920,7 +1256,9 @@ class DeepSeekEventStream {
     const raw = value as RecordValue;
     const tokens = parseUsage(raw)!;
     const details = parseTokenDetails(raw);
-    this.usage = { prompt_tokens: tokens.inputTokens, completion_tokens: tokens.outputTokens,
+    this.usage = {
+      prompt_tokens: tokens.inputTokens,
+      completion_tokens: tokens.outputTokens,
       ...(details?.cachedTokens === undefined ? {} : { prompt_tokens_details: { cached_tokens: details.cachedTokens } }),
       ...(details?.reasoningTokens === undefined ? {} : { completion_tokens_details: { reasoning_tokens: details.reasoningTokens } }),
       ...(raw.cost === undefined ? {} : { cost: typeof raw.cost === 'number' || typeof raw.cost === 'string' && raw.cost.length <= 80 ? raw.cost : 'MALFORMED' }),
@@ -937,51 +1275,82 @@ class DeepSeekEventStream {
     if (this.malformed || this.line || this.data || !this.done || !this.id || !this.finishReason || this.usage === undefined) {
       const detail = this.malformed ? this.malformedDetail : this.line || this.data ? 'SSE_INCOMPLETE_EVENT'
         : !this.done ? 'SSE_MISSING_DONE' : !this.id ? 'SSE_MISSING_ID' : !this.finishReason ? 'SSE_MISSING_FINISH' : 'SSE_MISSING_USAGE';
-      throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', 200, 'SENT', undefined, undefined, undefined, 'VALIDATION', 'MISSING', detail);
+      throw new OpenAiCompatibleProviderError(
+        'GENERATE', 'MALFORMED_RESPONSE', 200, 'SENT', undefined, undefined, undefined, 'VALIDATION', 'MISSING', detail, undefined, undefined, 'TRANSPORT_AMBIGUOUS',
+      );
     }
-    if (!['stop', 'length', 'content_filter'].includes(this.finishReason!)) {
+    if (!['stop', 'length', 'content_filter'].includes(this.finishReason)) {
       return { id: this.id, model: this.model, usage: this.usage, error: { code: 'STREAM_GENERATION_FAILED' } };
     }
-    return { id: this.id, model: this.model,
+    return {
+      id: this.id,
+      model: this.model,
       ...(this.responseModel !== this.model ? { responseModelHash: serviceBodyHash(this.responseModel) } : {}),
-      choices: [{ finish_reason: this.finishReason,
-      message: { content: this.content, ...(this.refusal ? { refusal: this.refusal } : {}) } }], usage: this.usage,
-      ...(this.overflow ? { retainedContentOverflow: true } : {}) };
+      choices: [{
+        finish_reason: this.finishReason,
+        message: { content: this.content, ...(this.refusal ? { refusal: this.refusal } : {}) },
+      }],
+      usage: this.usage,
+      ...(this.overflow ? { retainedContentOverflow: true } : {}),
+    };
   }
 }
 
-
-export class GroqProviderTransport {
+export class OpenAiCompatibleProviderTransport {
   constructor(private readonly boundedFetch: typeof fetchBounded = fetchBounded) {}
 
-  async generate(profile: ProviderProfile, body: string, deadlineAt: number, signal?: AbortSignal,
-    beforeFetch?: () => void | Promise<void>): Promise<{ body: unknown; responseHash: string; rateLimit?: string }> {
+  async generate(
+    profile: ProviderProfile,
+    body: string,
+    deadlineAt: number,
+    signal?: AbortSignal,
+    beforeFetch?: () => void | Promise<void>,
+  ): Promise<{ body: unknown; responseHash: string; rateLimit?: string }> {
     if (!matchesCompletionEndpoint(profile) || !profile.apiKey || !profile.endpoint || !profile.model
       || Buffer.byteLength(body, 'utf8') > AI_REQUEST_MAX_BYTES || !Number.isSafeInteger(deadlineAt) || deadlineAt <= Date.now()
-      || signal?.aborted) throw new GroqProviderError('GENERATE', 'REQUEST_LIMIT_EXCEEDED', undefined, 'NOT_SENT');
+      || signal?.aborted) {
+      throw new OpenAiCompatibleProviderError('GENERATE', 'REQUEST_LIMIT_EXCEEDED', undefined, 'NOT_SENT', undefined, undefined, undefined, 'LOCAL_RUNTIME', 'MISSING', undefined, undefined, undefined, 'PRE_GENERATION');
+    }
     try { new Headers({ authorization: `Bearer ${profile.apiKey}`, 'content-type': 'application/json' }); }
-    catch { throw new GroqProviderError('GENERATE', 'REQUEST_LIMIT_EXCEEDED', undefined, 'NOT_SENT'); }
+    catch {
+      throw new OpenAiCompatibleProviderError('GENERATE', 'REQUEST_LIMIT_EXCEEDED', undefined, 'NOT_SENT', undefined, undefined, undefined, 'LOCAL_RUNTIME', 'MISSING', undefined, undefined, undefined, 'PRE_GENERATION');
+    }
     await beforeFetch?.();
     try {
       const sent = JSON.parse(body) as RecordValue;
-      const stream = profile.provider === 'deepseek' && sent.stream === true
-        ? new DeepSeekEventStream(profile.model, sent.response_format ? Infinity : 48_000) : undefined;
+      const stream = sent.stream === true
+        ? new OpenAiCompatibleEventStream(profile.model, sent.response_format ? Infinity : 48_000) : undefined;
       let streaming = false;
-      const response = await this.boundedFetch(profile.endpoint, { method: 'POST', redirect: 'error',
-        headers: { authorization: `Bearer ${profile.apiKey}`, 'content-type': 'application/json' }, body,
-        ...(signal ? { signal } : {}) }, { deadlineAt, maxRequestBytes: AI_REQUEST_MAX_BYTES, maxResponseBytes: MAX_RESPONSE_BYTES,
-        pinnedPublicHttps: profile.provider === 'deepseek', now: Date.now,
-        ...(stream ? { streamResponse: { maxResponseBytes: SSE_WIRE_MAX_BYTES,
-          accept: (status: number, headers: Headers) => {
-            streaming = status === 200 && headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/event-stream';
-            return streaming;
-          }, onChunk: (bytes: Uint8Array) => stream.push(bytes),
-        } } : {}) });
+      const response = await this.boundedFetch(profile.endpoint, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { authorization: `Bearer ${profile.apiKey}`, 'content-type': 'application/json' },
+        body,
+        ...(signal ? { signal } : {}),
+      }, {
+        deadlineAt,
+        maxRequestBytes: AI_REQUEST_MAX_BYTES,
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+        pinnedPublicHttps: shouldPinPublicHttps(profile),
+        now: Date.now,
+        ...(stream ? {
+          streamResponse: {
+            maxResponseBytes: SSE_WIRE_MAX_BYTES,
+            accept: (status: number, headers: Headers) => {
+              streaming = status === 200 && headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/event-stream';
+              return streaming;
+            },
+            onChunk: (bytes: Uint8Array) => stream.push(bytes),
+          },
+        } : {}),
+      });
       if (!response.ok) {
-        const category: GroqProviderErrorCategory = response.status === 400 ? 'BAD_REQUEST'
+        const category: OpenAiCompatibleProviderErrorCategory = response.status === 400 ? 'BAD_REQUEST'
           : response.status === 413 ? 'REQUEST_LIMIT_EXCEEDED'
-            : response.status === 402 ? 'PRECONDITION_FAILED' : response.status === 401 || response.status === 403 ? 'AUTH_FAILED'
-              : response.status === 429 ? 'RATE_LIMIT_EXCEEDED' : response.status >= 500 ? 'TRANSIENT_SERVER_ERROR' : 'UNKNOWN';
+            : response.status === 402 ? 'PRECONDITION_FAILED'
+              : response.status === 401 || response.status === 403 ? 'AUTH_FAILED'
+                : response.status === 429 ? 'RATE_LIMIT_EXCEEDED'
+                  : response.status >= 500 ? 'TRANSIENT_SERVER_ERROR' : 'UNKNOWN';
         const rawRetryAfter = response.headers.get('retry-after');
         const retryAfterSeconds = rawRetryAfter && /^[0-9]{1,6}$/u.test(rawRetryAfter) ? Number(rawRetryAfter) : undefined;
         const retryAfterMs = retryAfterSeconds === undefined ? undefined : retryAfterSeconds * 1_000;
@@ -994,35 +1363,65 @@ export class GroqProviderTransport {
           ? (rawErrCode === 'rate_limit_exceeded' || /tokens per minute|\btpm\b|request too large for model/iu.test(rawErrMessage)
               ? 'TPM_REQUEST_TOO_LARGE'
               : 'HTTP_PAYLOAD_TOO_LARGE')
-          : rawErrCode === 'json_validate_failed'
-            ? 'JSON_VALIDATION_FAILED'
-            : rawErrType === 'invalid_request_error'
-              ? 'INVALID_REQUEST_SCHEMA'
-              : undefined;
-        const certainty = response.status === 413 && profile.provider === 'groq' ? 'NOT_SENT' : 'SENT';
+          : rawErrCode === 'tool_use_failed'
+            ? 'TOOL_USE_FAILED'
+            : rawErrCode === 'json_validate_failed'
+              ? 'JSON_VALIDATION_FAILED'
+              : rawErrType === 'invalid_request_error'
+                ? 'INVALID_REQUEST_SCHEMA'
+                : undefined;
+        const certainty: 'NOT_SENT' | 'SENT' = 'SENT';
+        const failureStage: ProviderFailureStage =
+          response.status === 400 && detail === 'INVALID_REQUEST_SCHEMA'
+            || response.status === 401
+            || response.status === 402
+            || response.status === 403
+            || response.status === 413
+            || response.status === 429
+            ? 'PRE_GENERATION'
+            : 'POST_GENERATION';
         const requestId = safeId(response.headers.get('x-request-id'));
-        console.warn('[GroqProviderTransport] HTTP 4xx', { status: response.status, errorType: rawErrType || undefined, errorCode: rawErrCode || undefined, requestId });
-        throw new GroqProviderError('GENERATE', category, response.status, certainty, undefined, requestId, undefined,
-          undefined, undefined, detail, retryAfterMs);
+        console.warn('[OpenAiCompatibleProviderTransport] HTTP error', {
+          provider: profile.provider,
+          status: response.status,
+          detail,
+          failureStage,
+          requestId,
+        });
+        throw new OpenAiCompatibleProviderError(
+          'GENERATE', category, response.status, certainty, undefined, requestId, undefined,
+          'PROVIDER', 'MISSING', detail, retryAfterMs, undefined, failureStage,
+        );
       }
       let parsed: unknown;
       try {
-        if (profile.provider === 'deepseek' && JSON.parse(body).stream === true) {
+        if (sent.stream === true) {
           if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/event-stream') {
-            throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT', undefined, undefined, undefined,
-              'VALIDATION', 'MISSING', 'SSE_CONTENT_TYPE');
+            throw new OpenAiCompatibleProviderError(
+              'GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT', undefined, undefined, undefined,
+              'VALIDATION', 'MISSING', 'SSE_CONTENT_TYPE', undefined, undefined, 'TRANSPORT_AMBIGUOUS',
+            );
           }
-          if (!stream || !streaming) throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT', undefined, undefined, undefined,
-            'VALIDATION', 'MISSING', 'SSE_NOT_CONSUMED');
+          if (!stream || !streaming) {
+            throw new OpenAiCompatibleProviderError(
+              'GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT', undefined, undefined, undefined,
+              'VALIDATION', 'MISSING', 'SSE_NOT_CONSUMED', undefined, undefined, 'TRANSPORT_AMBIGUOUS',
+            );
+          }
           parsed = stream.finish();
-        } else parsed = await response.json();
+        } else {
+          parsed = await response.json();
+        }
       } catch (error) {
-        if (error instanceof GroqProviderError || error instanceof BoundedHttpError) throw error;
-        throw new GroqProviderError('GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT');
+        if (error instanceof OpenAiCompatibleProviderError || error instanceof BoundedHttpError) throw error;
+        throw new OpenAiCompatibleProviderError(
+          'GENERATE', 'MALFORMED_RESPONSE', response.status, 'SENT', undefined, undefined, undefined,
+          'VALIDATION', 'MISSING', 'JSON_BODY_UNREADABLE', undefined, undefined, 'TRANSPORT_AMBIGUOUS',
+        );
       }
       const rateHeaders = [
         'limit-requests', 'limit-tokens', 'remaining-requests', 'remaining-tokens', 'reset-requests', 'reset-tokens',
-      ].flatMap(name => {
+      ].flatMap((name) => {
         const value = response.headers.get(`x-ratelimit-${name}`);
         return value && /^[0-9.ghmsd]{1,32}$/u.test(value) ? [`${name}=${value}`] : [];
       });
@@ -1030,18 +1429,20 @@ export class GroqProviderTransport {
         ? [`HTTP_${response.status}`, ...rateHeaders].join('|') : undefined;
       return { body: parsed, responseHash: serviceBodyHash(parsed), ...(rateLimit ? { rateLimit } : {}) };
     } catch (error) {
-      if (error instanceof GroqProviderError) throw error;
-      const category: GroqProviderErrorCategory = error instanceof BoundedHttpError
+      if (error instanceof OpenAiCompatibleProviderError) throw error;
+      const category: OpenAiCompatibleProviderErrorCategory = error instanceof BoundedHttpError
         ? error.code === 'DEADLINE_EXCEEDED' ? 'LOCAL_DEADLINE_EXCEEDED'
           : error.code === 'REQUEST_ABORTED' ? 'CALLER_ABORTED'
             : error.code === 'RESPONSE_TOO_LARGE' ? 'RESPONSE_TOO_LARGE' : 'REQUEST_LIMIT_EXCEEDED'
         : 'TRANSPORT_FAILURE';
-      const certainty = error instanceof BoundedHttpError && error.code === 'REQUEST_TOO_LARGE' ? 'NOT_SENT'
+      const certainty: 'NOT_SENT' | 'SENT' | 'UNKNOWN' = error instanceof BoundedHttpError && error.code === 'REQUEST_TOO_LARGE' ? 'NOT_SENT'
         : error instanceof BoundedHttpError && error.code === 'RESPONSE_TOO_LARGE' ? 'SENT' : 'UNKNOWN';
-      throw new GroqProviderError('GENERATE', category,
+      const failureStage: ProviderFailureStage = certainty === 'NOT_SENT' ? 'PRE_GENERATION' : 'TRANSPORT_AMBIGUOUS';
+      throw new OpenAiCompatibleProviderError(
+        'GENERATE', category,
         error instanceof BoundedHttpError ? error.httpStatus : undefined, certainty, undefined, undefined, undefined,
-        error instanceof BoundedHttpError ? 'LOCAL_RUNTIME' : 'NETWORK');
+        error instanceof BoundedHttpError ? 'LOCAL_RUNTIME' : 'NETWORK', 'MISSING', undefined, undefined, undefined, failureStage,
+      );
     }
   }
 }
-

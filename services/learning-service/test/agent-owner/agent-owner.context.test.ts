@@ -539,7 +539,7 @@ describe('Learning Owner finite native-effect grant', () => {
   const grantStartsAt = '2026-11-20T08:00:00.000Z';
   const grantExpiresAt = '2026-11-20T16:00:00.000Z';
   const developmentGrant = (nativeFields: Record<string, unknown> = {}) => ({ version: 1, id: grantId,
-    allowedActors: [actorId], startsAt: grantStartsAt, expiresAt: grantExpiresAt, maxCreateEffects: 2,
+    startsAt: grantStartsAt, expiresAt: grantExpiresAt, maxCreateEffects: 2,
     nativeOperations: ['APPEND'], nativeTaskIds: [taskId], nativeTargetPlanIds: [targetPlanId], maxNativeEffects: 1,
     ...nativeFields });
   const loadPolicy = (grant: Record<string, unknown>) => loadAgentOwnerPolicy({
@@ -567,11 +567,10 @@ describe('Learning Owner finite native-effect grant', () => {
     const command = { taskId, kind: 'ADD_SKILL', ownerId: actorId, state: 'PREPARED', recipe: { planId: targetPlanId } };
 
     expect(() => assertGrant(command)).not.toThrow();
+    expect(() => assertGrant({ ...command, ownerId: 'other-actor' })).not.toThrow();
     expect(() => assertGrant({ ...command, taskId: '22222222-2222-4222-8222-222222222222' }))
       .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
     expect(() => assertGrant({ ...command, kind: 'REMOVE_PLACEMENTS' }))
-      .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
-    expect(() => assertGrant({ ...command, ownerId: 'other-actor' }))
       .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
     expect(() => assertGrant({ ...command, recipe: { planId: '66666666-6666-4666-8666-666666666666' } }))
       .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));

@@ -7,11 +7,10 @@ export const operatorError = (reason: string, status = 409) => new PersonalRoadm
 
 export interface TaskPolicy {
   enabled: boolean; allowApply: boolean; version: string; manifestVersion: string; profileVersion: string;
-  allowedActors: readonly string[];
   maxLiveTasks: number; maxActorTasks: number; maxSlots: number;
   taskTtlMs: number; workingTtlMs: number; metadataTtlMs: number;
   maxActiveMs: number; maxCalls: number; maxTools: number; leaseMs: number;
-  evaluationProfile?: { mode: 'DETERMINISTIC' | 'AI_WORKFLOW'; batchId: string; batchStartDay: Date; profileVersion: string; allowedActors: readonly string[] };
+  evaluationProfile?: { mode: 'DETERMINISTIC' | 'AI_WORKFLOW'; batchId: string; batchStartDay: Date; profileVersion: string };
   providerEnabled?: boolean;
   fixtureTextHashes?: readonly string[];
   provider?: { termsVersion: string; profileVersion: string };

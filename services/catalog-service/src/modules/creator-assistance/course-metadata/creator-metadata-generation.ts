@@ -75,7 +75,7 @@ export async function generateMetadata(input: MetadataGenerationRequest) {
     resource: { kind: 'COURSE', id: input.courseId, ...(input.revision > 0 ? { revision: input.revision } : {}) },
     provenance: { source: 'COURSE_FACADE', actorId: input.actorId, requestId: input.requestId },
     inputHash: serviceBodyHash(capabilityInput),
-    inputSchema: 'gemini.text.v1',
+    inputSchema: 'draft.text.v1',
     dataPolicy: 'GENERAL',
     consent: { termsVersion: input.profile.termsVersion!, profileVersion: input.profile.profileVersion, accepted: true },
     ...(input.profile.backupConsentProfile ? { backupConsent: { accepted: true as const,

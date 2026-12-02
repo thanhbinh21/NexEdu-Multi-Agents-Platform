@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 vi.mock('@/lib/server/api-client', () => ({ callApi: vi.fn(), fetchAuthenticatedCompanionAttachment: vi.fn(), uploadAuthenticatedCompanionAttachment: vi.fn() }));
 import { callApi, fetchAuthenticatedCompanionAttachment, uploadAuthenticatedCompanionAttachment } from '@/lib/server/api-client';
-import { companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionLookupTurn, companionDelete, companionList, companionRoadmapAction, companionAttachment, companionConsent } from './learning-companion-bff';
+import { companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionLookupTurn, companionDelete, companionList, companionRoadmapAction, companionAttachment, companionConsent, companionDelegationList, companionDelegationAccept, companionDelegationDecline, companionResearchList, standaloneResearchList } from './learning-companion-bff';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const origin = 'http://localhost:3000';
@@ -56,6 +56,17 @@ describe('Companion BFF trust boundary', () => {
     expect((await companionRead(new NextRequest(origin), '../foreign')).status).toBe(400);
     expect(callApi).not.toHaveBeenCalled();
   });
+  it('bounds conversation research cursors before proxying and forwards the 512-character limit', async () => {
+    const path = `/api/learning-companion/conversations/${id}/research`;
+    const headers = { 'x-expected-user-id': 'student' };
+    expect((await companionResearchList(new NextRequest(`${origin}${path}?cursor=${'x'.repeat(513)}`, { headers }), id)).status).toBe(400);
+    expect(callApi).not.toHaveBeenCalled();
+
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'OK', data: { items: [], nextCursor: null }, trace_id: '' });
+    expect((await companionResearchList(new NextRequest(`${origin}${path}?cursor=${'x'.repeat(512)}`, { headers }), id)).status).toBe(200);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/research?cursor=${'x'.repeat(512)}`,
+      { method: 'GET' }, true, undefined, 'student');
+  });
   it('keeps delete owner-authenticated and rejects cross-site deletion', async () => {
     expect((await companionDelete(new NextRequest(origin, { method: 'DELETE', headers: { origin: 'https://foreign.test' } }), id)).status).toBe(403);
     vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'Deleted', data: null, trace_id: '' });
@@ -84,6 +95,20 @@ describe('Companion BFF trust boundary', () => {
     const actionRes = await companionRoadmapAction(actionReq, id);
     expect(actionRes.status).toBe(202);
     expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/actions/roadmap`, { method: 'POST', body: JSON.stringify(roadmapBody) }, true, undefined, 'student');
+  });
+
+  it('forwards five resolved context refs and rejects a sixth before proxying', async () => {
+    const refs = ['roadmap.java', 'roadmap.python', 'roadmap.sql', 'roadmap.react', 'roadmap.node']
+      .map((id) => ({ kind: 'SKILL_ROADMAP' as const, id }));
+    const body = { refs };
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'OK', data: { contexts: [], rejected: [] }, trace_id: '' });
+    expect((await companionResolveContexts(request(body))).status).toBe(200);
+    expect(callApi).toHaveBeenCalledWith('/learning/api/learning-companion/contexts/resolve',
+      { method: 'POST', body: JSON.stringify(body) }, true, undefined, 'student');
+
+    vi.mocked(callApi).mockClear();
+    expect((await companionResolveContexts(request({ refs: [...refs, { kind: 'SKILL_ROADMAP', id: 'roadmap.go' }] }))).status).toBe(400);
+    expect(callApi).not.toHaveBeenCalled();
   });
 
   it('forwards recovery without a replacement goal and rejects injected recovery fields', async () => {
@@ -178,4 +203,73 @@ it('bounds context and reveal commands at the same origin boundary', async () =>
   expect((await companionResolveContexts(request({refs: [{kind: 'ITEM', id: 'item.test'}], text: 'private'}))).status).toBe(400);
   expect((await companionRevealPractice(request({requestId: id, expectedRevision: 1, questionId: id, stage: 'EXPLANATION'}, 'https://foreign.test'), id, id)).status).toBe(403);
   expect(callApi).not.toHaveBeenCalled();
+});
+
+it('proxies Multi-Agent V1 delegation list/accept/decline and allowlisted research scope with strict validation', async () => {
+  vi.mocked(callApi).mockClear();
+  const delegationId = '00000000-0000-4000-8000-000000000009';
+  const reqId = '00000000-0000-4000-8000-000000000010';
+
+  // List delegations
+  vi.mocked(callApi).mockResolvedValueOnce({ success: true, code: 200, message: 'OK', data: { items: [], nextCursor: null }, trace_id: '' });
+  const listRes = await companionDelegationList(new NextRequest(`${origin}/api/learning-companion/conversations/${id}/delegations`, { headers: { 'x-expected-user-id': 'student' } }), id);
+  expect(listRes.status).toBe(200);
+  expect(callApi).toHaveBeenLastCalledWith(`/learning/api/learning-companion/conversations/${id}/delegations`, { method: 'GET' }, true, undefined, 'student');
+  expect((await companionDelegationList(new NextRequest(`${origin}/api/learning-companion/conversations/${id}/delegations?extra=1`), id)).status).toBe(400);
+
+  // Accept delegation (202)
+  const acceptBody = {
+    version: 1,
+    requestId: reqId,
+    expectedRevision: 1,
+    proposalHash: 'a'.repeat(64),
+    consent: {
+      accepted: true,
+      purpose: 'research-text',
+      profileVersion: 'deepseek-v4-flash-v1',
+      termsVersion: 'research-terms-v1',
+      packetHash: 'b'.repeat(64),
+    },
+  };
+  const acceptedData = {
+    delegation: { id: delegationId, state: 'ACCEPTED' },
+    task: { id: '00000000-0000-4000-8000-000000000011', status: 'QUEUED' },
+  };
+  vi.mocked(callApi).mockResolvedValueOnce({ success: true, code: 202, message: 'Accepted', data: acceptedData, trace_id: '' });
+  const acceptRes = await companionDelegationAccept(request(acceptBody), id, delegationId);
+  expect(acceptRes.status).toBe(202);
+  expect(await acceptRes.json()).toMatchObject({ data: acceptedData });
+  expect(callApi).toHaveBeenLastCalledWith(
+    `/learning/api/learning-companion/conversations/${id}/delegations/${delegationId}/accept`,
+    { method: 'POST', body: JSON.stringify(acceptBody) },
+    true,
+    undefined,
+    'student',
+  );
+  // Reject cross-origin and invalid consent
+  expect((await companionDelegationAccept(request(acceptBody, 'https://evil.test'), id, delegationId)).status).toBe(403);
+  expect((await companionDelegationAccept(request({ ...acceptBody, consent: { ...acceptBody.consent, accepted: false } }), id, delegationId)).status).toBe(400);
+
+  // Decline delegation (200)
+  const declineBody = { requestId: reqId, expectedRevision: 1, proposalHash: 'a'.repeat(64) };
+  vi.mocked(callApi).mockResolvedValueOnce({ success: true, code: 200, message: 'OK', data: { id: delegationId, state: 'DECLINED' }, trace_id: '' });
+  const declineRes = await companionDelegationDecline(request(declineBody), id, delegationId);
+  expect(declineRes.status).toBe(200);
+  expect(callApi).toHaveBeenLastCalledWith(
+    `/learning/api/learning-companion/conversations/${id}/delegations/${delegationId}/decline`,
+    { method: 'POST', body: JSON.stringify(declineBody) },
+    true,
+    undefined,
+    'student',
+  );
+
+  // Standalone research tasks forwards validated scope/limit and rejects invalid values
+  vi.mocked(callApi).mockClear();
+  vi.mocked(callApi).mockResolvedValueOnce({ success: true, code: 200, message: 'OK', data: { items: [], nextCursor: null }, trace_id: '' });
+  const scopeRes = await standaloneResearchList(new NextRequest(`${origin}/api/learning-research/tasks?scope=active&limit=7`, { headers: { 'x-expected-user-id': 'student' } }));
+  expect(scopeRes.status).toBe(200);
+  expect(callApi).toHaveBeenLastCalledWith('/learning/api/learning-companion/research/tasks?scope=active&limit=7', { method: 'GET' }, true, undefined, 'student');
+  expect((await standaloneResearchList(new NextRequest(`${origin}/api/learning-research/tasks?scope=evil`))).status).toBe(400);
+  expect((await standaloneResearchList(new NextRequest(`${origin}/api/learning-research/tasks?limit=21`))).status).toBe(400);
+  expect(callApi).toHaveBeenCalledTimes(1);
 });

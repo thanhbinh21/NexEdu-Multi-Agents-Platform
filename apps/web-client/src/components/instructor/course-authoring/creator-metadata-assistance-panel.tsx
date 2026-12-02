@@ -80,7 +80,7 @@ export function CreatorMetadataAssistancePanel({
   blocked,
   onApplied,
 }: Props) {
-  const [capability, setCapability] = useState<{ enabled: boolean; mode: 'disabled' | 'mock' | 'gemini'; mockOnly: boolean; message: string; termsVersion?: string; profileVersion?: string; disclosure?: string } | null>(null);
+  const [capability, setCapability] = useState<{ enabled: boolean; mode: 'disabled' | 'mock' | 'ai'; mockOnly: boolean; message: string; termsVersion?: string; profileVersion?: string; disclosure?: string } | null>(null);
   const [proposals, setProposals] = useState<CreatorMetadataProposalDto[]>([]);
   const [proposal, setProposal] = useState<CreatorMetadataProposalDto | null>(null);
   const [hiddenProposalId, setHiddenProposalId] = useState('');
@@ -192,7 +192,7 @@ export function CreatorMetadataAssistancePanel({
       expectedRevision: draftRevision,
       context: context.trim(),
       targets: createTargets,
-      ...(capability?.mode === 'gemini' && capability.termsVersion && capability.profileVersion ? {
+      ...(capability?.mode === 'ai' && capability.termsVersion && capability.profileVersion ? {
         brief,
         providerConsent: { accepted: true as const, termsVersion: capability.termsVersion, profileVersion: capability.profileVersion },
       } : {}),
@@ -299,7 +299,7 @@ export function CreatorMetadataAssistancePanel({
             </CardDescription>
           </div>
           <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900">
-            {capability?.mode === 'gemini' ? 'NexEdu AI · provider được ủy quyền' : 'Mock development · không gọi AI provider'}
+            {capability?.mode === 'ai' ? 'NexEdu AI · provider được ủy quyền' : 'Mock development · không gọi AI provider'}
           </span>
         </div>
       </CardHeader>
@@ -331,7 +331,7 @@ export function CreatorMetadataAssistancePanel({
             </div>
 
             <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm">
-              <p className="mb-1 text-xs font-semibold text-muted-foreground">{displayedProposal.mode === 'gemini' ? 'Nội dung nguồn đã xác nhận gửi AI' : 'Context do Creator chủ động nhập · không có provider call'}</p>
+              <p className="mb-1 text-xs font-semibold text-muted-foreground">{displayedProposal.mode === 'ai' || displayedProposal.mode === 'gemini' ? 'Nội dung nguồn đã xác nhận gửi AI' : 'Context do Creator chủ động nhập · không có provider call'}</p>
               {displayedProposal.brief && <dl className="mb-3 grid gap-2 text-sm">
                 <div><dt className="font-semibold">Chủ đề</dt><dd>{displayedProposal.brief.topic}</dd></div>
                 <div><dt className="font-semibold">Người học</dt><dd>{displayedProposal.brief.audience}</dd></div>
@@ -441,7 +441,7 @@ export function CreatorMetadataAssistancePanel({
                 {chapters.length > 0 && <fieldset className="space-y-2 rounded-lg border border-border/70 p-3"><legend className="px-1 text-xs font-semibold">Tên chương hiện có</legend>{chapters.map((chapter) => <label key={chapter.id} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={createTargets.some((target) => target.field === 'sectionTitle' && target.sectionId === chapter.id)} onChange={(event) => changeCreateTarget({ field: 'sectionTitle', sectionId: chapter.id }, event.target.checked)} />{chapter.title}</label>)}</fieldset>}
               </fieldset>
 
-              {capability?.mode === 'gemini' && <fieldset className="grid gap-3 rounded-lg border border-border p-3 md:grid-cols-2" disabled={!generationAllowed || Boolean(createAttempt)}>
+              {capability?.mode === 'ai' && <fieldset className="grid gap-3 rounded-lg border border-border p-3 md:grid-cols-2" disabled={!generationAllowed || Boolean(createAttempt)}>
                 <legend className="px-1 text-sm font-semibold">Brief để AI viết đúng nội dung</legend>
                 <label className="flex flex-col gap-1 text-sm" htmlFor="metadata-topic">Chủ đề *<input id="metadata-topic" value={brief.topic} maxLength={200} onChange={e => setBrief(v => ({ ...v, topic: e.target.value }))} className="rounded-md border border-input bg-background p-2" /></label>
                 <label className="flex flex-col gap-1 text-sm" htmlFor="metadata-language">Ngôn ngữ đầu ra<Select id="metadata-language" value={brief.language} onChange={e => setBrief(v => ({ ...v, language: e.target.value as 'vi' | 'en' }))} className="rounded-md border border-input bg-background p-2"><option value="vi">Tiếng Việt</option><option value="en">English</option></Select></label>
@@ -450,7 +450,7 @@ export function CreatorMetadataAssistancePanel({
                 <label className="flex flex-col gap-1 text-sm md:col-span-2" htmlFor="metadata-instructions">Yêu cầu cách viết<textarea id="metadata-instructions" value={brief.instructions} maxLength={1000} onChange={e => setBrief(v => ({ ...v, instructions: e.target.value }))} className="rounded-md border border-input bg-background p-2" placeholder="Ví dụ: rõ ràng, ngắn gọn; không hứa hẹn việc làm." /></label>
               </fieldset>}
               <div>
-                <label htmlFor="creator-metadata-context" className="mb-1 block text-sm font-semibold">{capability?.mode === 'gemini' ? 'Nội dung nguồn bổ sung (tùy chọn)' : '2. Nhập context ngắn do bạn chủ động chọn'}</label>
+                <label htmlFor="creator-metadata-context" className="mb-1 block text-sm font-semibold">{capability?.mode === 'ai' ? 'Nội dung nguồn bổ sung (tùy chọn)' : '2. Nhập context ngắn do bạn chủ động chọn'}</label>
                 <textarea
                   id="creator-metadata-context"
                   value={context}
@@ -462,10 +462,10 @@ export function CreatorMetadataAssistancePanel({
                   placeholder="Mục tiêu khóa học, đối tượng học và nội dung bạn muốn làm rõ…"
                   aria-describedby="creator-metadata-context-help"
                 />
-                <p id="creator-metadata-context-help" className="mt-1 text-xs text-muted-foreground">Không nhập dữ liệu cá nhân, secret hoặc nội dung chưa có quyền sử dụng. {capability?.mode === 'gemini' ? 'Chỉ brief, nguồn ở đây và giá trị của trường đã chọn được gửi để tạo đề xuất; không tự đọc toàn bộ khóa học.' : 'Hiện chỉ chạy deterministic mock; context cần tối thiểu 20 ký tự.'}</p>
+                <p id="creator-metadata-context-help" className="mt-1 text-xs text-muted-foreground">Không nhập dữ liệu cá nhân, secret hoặc nội dung chưa có quyền sử dụng. {capability?.mode === 'ai' ? 'Chỉ brief, nguồn ở đây và giá trị của trường đã chọn được gửi để tạo đề xuất; không tự đọc toàn bộ khóa học.' : 'Hiện chỉ chạy deterministic mock; context cần tối thiểu 20 ký tự.'}</p>
                 <p className="mt-1 text-right text-xs text-muted-foreground">{context.length}/8.000</p>
               </div>
-              {capability?.mode === 'gemini' && capability.disclosure && (
+              {capability?.mode === 'ai' && capability.disclosure && (
                 <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm" role="note">
                   <p>{capability.disclosure}</p>
                   <p className="mt-1 text-xs text-muted-foreground">Điều khoản {capability.termsVersion} · cấu hình {capability.profileVersion}</p>
@@ -473,12 +473,12 @@ export function CreatorMetadataAssistancePanel({
               )}
               <label className="flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={contextConfirmed} onChange={(event) => { setContextConfirmed(event.target.checked); setCreateAttempt(null); }} disabled={!generationAllowed || Boolean(createAttempt)} />
-                <span>{capability?.mode === 'gemini' ? 'Tôi có quyền sử dụng brief, nguồn và các trường đã chọn. Tôi đã đọc thông tin trên và đồng ý gửi nội dung đó theo phiên bản điều khoản đang hiển thị.' : 'Tôi đã chọn nội dung context ở trên và xác nhận gửi nội dung đó để tạo proposal. Khi bật, development chỉ dùng mock, không gọi AI provider.'}</span>
+                <span>{capability?.mode === 'ai' ? 'Tôi có quyền sử dụng brief, nguồn và các trường đã chọn. Tôi đã đọc thông tin trên và đồng ý gửi nội dung đó theo phiên bản điều khoản đang hiển thị.' : 'Tôi đã chọn nội dung context ở trên và xác nhận gửi nội dung đó để tạo proposal. Khi bật, development chỉ dùng mock, không gọi AI provider.'}</span>
               </label>
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" onClick={handleCreate} disabled={!createAttempt && (!generationAllowed || (capability?.mode === 'gemini' ? brief.topic.trim().length < 3 || brief.audience.trim().length < 5 || brief.outcomes.trim().length < 10 : context.trim().length < 20) || context.trim().length > 8_000 || createTargets.length === 0 || !contextConfirmed)}>
+                <Button type="button" onClick={handleCreate} disabled={!createAttempt && (!generationAllowed || (capability?.mode === 'ai' ? brief.topic.trim().length < 3 || brief.audience.trim().length < 5 || brief.outcomes.trim().length < 10 : context.trim().length < 20) || context.trim().length > 8_000 || createTargets.length === 0 || !contextConfirmed)}>
                   {busy ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Sparkles className="mr-2 size-4" />}
-                  {createAttempt ? 'Thử lại cùng command' : capability?.mode === 'gemini' ? 'Tạo đề xuất bằng AI' : 'Tạo proposal mock'}
+                  {createAttempt ? 'Thử lại cùng command' : capability?.mode === 'ai' ? 'Tạo đề xuất bằng AI' : 'Tạo proposal mock'}
                 </Button>
                 {createAttempt && <Button type="button" variant="outline" disabled={busy} onClick={() => { setCreateAttempt(null); setNotice('Đã hủy lần thử mới. Không xóa proposal nào đã được server ghi nhận.'); }}>Hủy lần thử</Button>}
               </div>

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { transcribeGemini, transcribeGroq, type Segment } from '../transcription/transcription-provider.js';
+import { transcribeOpenAiCompatibleAudio, type Segment } from '../transcription/transcription-provider.js';
 
 type Fixture = { id: string; file: string; group: 'vi' | 'en' | 'mixed' | 'noise' | 'silence' | 'long'; duration: number;
   reference: string; terms: string[]; tailTerms?: string[]; anchors: { word: string; start: number }[] };
@@ -16,19 +16,19 @@ function wer(reference: string, actual: string) {
 }
 
 const manifestFile = process.argv[2], provider = process.argv[3];
-if (!manifestFile || !['gemini', 'groq'].includes(provider)) throw new Error('Usage: evaluate-transcription <fixture-manifest.json> <gemini|groq>');
-const key = process.env[provider === 'gemini' ? 'AI_TRANSCRIPTION_GEMINI_API_KEY' : 'AI_TRANSCRIPTION_GROQ_API_KEY'];
+if (!manifestFile || !['groq', 'openai-compatible'].includes(provider)) throw new Error('Usage: evaluate-transcription <fixture-manifest.json> <groq|openai-compatible>');
+const key = process.env.AI_TRANSCRIPTION_API_KEY?.trim() || process.env.AI_TRANSCRIPTION_GROQ_API_KEY?.trim();
 if (!key) throw new Error('Dedicated evaluation credential missing');
 const fixtures = JSON.parse((await readFile(resolve(manifestFile), 'utf8')).replace(/^\uFEFF/, '')) as Fixture[];
 const results: { id: string; group: string; duration: number; wer: number; termAccuracy: number; timestampP95Sec: number | null; tailPresent: boolean; pass: boolean; errorCode: string | null; latencyMs: number }[] = [];
 for (const fixture of fixtures) {
   const started = Date.now(); let segments: Segment[] = [], code: string | null = null;
   try {
-    segments = provider === 'gemini'
-      ? await transcribeGemini({ audio: await readFile(resolve(fixture.file)), duration: fixture.duration,
-        language: fixture.group === 'vi' ? 'vi' : fixture.group === 'en' ? 'en' : 'auto', key,
-        signal: AbortSignal.timeout(600_000) })
-      : await transcribeGroq(resolve(fixture.file), key, fixture.duration, AbortSignal.timeout(600_000));
+    segments = await transcribeOpenAiCompatibleAudio({
+      audio: await readFile(resolve(fixture.file)), key, duration: fixture.duration,
+      language: fixture.group === 'vi' ? 'vi' : fixture.group === 'en' ? 'en' : 'auto',
+      signal: AbortSignal.timeout(600_000),
+    });
   } catch (error) {
     code = error instanceof Error && /^[A-Z0-9_]+$/.test(error.message) ? error.message : 'EVALUATION_ERROR';
     if (fixture.group === 'silence' && code === 'NO_SPEECH_OR_TIMESTAMPS') code = null;

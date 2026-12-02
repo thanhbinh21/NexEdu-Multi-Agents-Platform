@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RESEARCH_BOUNDS,
   researchCapabilityViewV1Schema,
@@ -16,6 +16,7 @@ import {
 } from '@lms/types';
 import { newPersonalCommandId } from '../personal-client';
 import { emitResearchTaskUpdate } from '@/components/research/research-background-bus';
+import { useResearchActivity } from '@/components/research/use-research-activity';
 
 const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
 
@@ -184,6 +185,8 @@ export function useDeepResearch({
   onTerminalOrJoined?: () => void | Promise<unknown>;
 }) {
   const isStandalone = mode === 'standalone';
+  const researchActivity = useResearchActivity();
+  const sharedProviderActive = Boolean(actorId && researchActivity.actorId === actorId);
   const [rawTasks, setRawTasks] = useState<ResearchViewV1[]>([]);
   const pendingAdmissionRef = useRef<{ signature: string; requestId: string } | null>(null);
   const [selectedState, setSelectedState] = useState<{ scopeKey: string; taskId: string | null }>({
@@ -212,7 +215,14 @@ export function useDeepResearch({
   }, [onTerminalOrJoined]);
 
   const scopeKey = isStandalone ? '__standalone__' : (conversationId ?? '');
-  const tasks = isStandalone || conversationId ? rawTasks : [];
+  const tasks = useMemo(() => {
+    if (!isStandalone && !conversationId) return [];
+    if (!sharedProviderActive) return rawTasks;
+    const sharedScoped = isStandalone
+      ? researchActivity.tasks
+      : researchActivity.tasks.filter((task) => task.conversationId === conversationId);
+    return mergeResearchHistory(rawTasks, sharedScoped);
+  }, [conversationId, isStandalone, rawTasks, researchActivity.tasks, sharedProviderActive]);
   const selectedTaskId =
     selectedState.scopeKey === scopeKey ? selectedState.taskId : null;
   const setSelectedTaskId = useCallback(
@@ -301,6 +311,8 @@ export function useDeepResearch({
     };
   }, [enabled, fetchCapabilitiesData]);
 
+  const upsertSharedTasks = researchActivity.upsertTasks;
+
   const fetchList = useCallback(async (convId: string | null, cursor?: string) => {
     const scope = listScope.current;
     if (!enabled) return;
@@ -319,6 +331,9 @@ export function useDeepResearch({
       const parsed = researchListViewV1Schema.safeParse(json.data);
       if (parsed.success) {
         setRawTasks((previous) => mergeResearchHistory(previous, parsed.data.items));
+        if (sharedProviderActive) {
+          upsertSharedTasks(parsed.data.items);
+        }
         if (cursor || !loadedBeyondFirstPage.current) setNextCursor(parsed.data.nextCursor);
         if (cursor) loadedBeyondFirstPage.current = true;
         setError(null);
@@ -328,7 +343,7 @@ export function useDeepResearch({
     } finally {
       if (scope === listScope.current) { setLoading(false); setLoadingMore(false); }
     }
-  }, [enabled, isStandalone, actorId]);
+  }, [enabled, isStandalone, actorId, sharedProviderActive, upsertSharedTasks]);
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMore) return;
@@ -400,6 +415,10 @@ export function useDeepResearch({
 
   useEffect(() => {
     clearPoll();
+    // When mounted under the root ResearchActivityProvider, delegate active polling to the single shared loop (§14.3).
+    if (sharedProviderActive) {
+      return;
+    }
     const watchTaskId = activeTaskId ?? awaitingHandoffTaskId;
     if (!enabled || (!isStandalone && !conversationId) || !watchTaskId) {
       pollDelayRef.current = 2_000;
@@ -468,7 +487,7 @@ export function useDeepResearch({
       abortController.abort();
       clearPoll();
     };
-  }, [activeTaskId, actorId, awaitingHandoffTaskId, clearPoll, conversationId, enabled, isStandalone]);
+  }, [activeTaskId, actorId, awaitingHandoffTaskId, clearPoll, conversationId, enabled, isStandalone, sharedProviderActive]);
 
   const startResearch = useCallback(
     async (params: StartDeepResearchParams): Promise<ResearchViewV1 | null> => {

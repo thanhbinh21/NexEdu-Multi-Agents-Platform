@@ -1,5 +1,7 @@
 # NexEdu AI Agent — documentation entry
 
+> **2026-12-02 ICT — Multi-Agent V1 Development Closed (V6 Lite).** Multi-Agent V1 (Learning Copilot Groq + Technology Advisor **V6 Lite** DeepSeek, thống nhất Standalone & Delegated Research) đã hoàn thiện và chính thức đóng ở phạm vi Development. Xem hồ sơ nghiệm thu và đóng chính thức tại [Demo Readiness Master Plan §9](NEXEDU-MULTI-AGENT-V1-DEMO-READINESS-MASTER-PLAN.md#9-nghiệm-thu-cuối-và-đóng-multi-agent-v1--2026-12-02-ict). Các tài liệu G1–G5, D4 và `FIN-1–FIN-6` giữ vai trò provenance lịch sử.
+
 > **Agent 1 v1 · 2026-11-18 · PO APPROVED — DEVELOPMENT V1 FROZEN:** [Final Closure Report](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#agent-1-v1-final-closure-report). Handoff ghi quyết định đóng v1 của PO. Các checkpoint dưới đây giữ vai trò provenance. Architecture Standards quy định contracts và safety, Development Master Plan giữ bản đồ A0–A7.
 
 > **Historical Agent 1 closure entry - 2026-11-16:** use [Final Closure Implementation Plan §16](AGENT-1-STABILIZATION-IMPLEMENTATION-PLAN.md#16-final-closure-execution-fc-w1--fc-w2--development-verified-ready-for-po-acceptance--2026-11-16) and [Unified checkpoint §20](AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md#20-final-closure-source-audit-and-implementation-planning---2026-11-16). FC-W1 & FC-W2 are **DEVELOPMENT VERIFIED (READY FOR PO ACCEPTANCE OF BOUNDED HANDOFF)**; SSRC remains submitted/frozen. No production/R8/R9 phase or credential/billing change is opened.

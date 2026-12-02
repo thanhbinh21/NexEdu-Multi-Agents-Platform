@@ -2,6 +2,15 @@ import { validatePublicHttpsUrl } from '@lms/nestjs-common/pinned-https';
 import type { ResearchEvidenceV1 } from '@lms/types';
 
 export const PUBLISHER_INDEX_POLICY_VERSION = 'publisher-index-v1';
+export const PUBLISHER_INDEX_POLICY_VERSION_V2 = 'publisher-index-v2';
+
+export const APPROVED_PUBLISHER_SCOPE_V1 = [
+  'postgresql-docs', 'w3c-standards', 'nodejs-docs', 'react-docs', 'owasp-cheatsheets', 'ietf-rfc',
+  'sqlite-docs', 'fastapi-docs', 'python-docs', 'kubernetes-docs', 'docker-docs', 'mdn-docs', 'nextjs-docs', 'nestjs-docs',
+] as const;
+const LEGACY_APPROVED_PUBLISHER_KEYS = APPROVED_PUBLISHER_SCOPE_V1;
+export const APPROVED_PUBLISHER_SCOPE_V2: readonly string[] = [...APPROVED_PUBLISHER_SCOPE_V1, 'kafka-docs', 'rabbitmq-docs', 'spring-boot-docs', 'nestjs-site-docs'];
+export const PUBLISHER_INDEX_POLICY_V2_PUBLISHER_KEYS = APPROVED_PUBLISHER_SCOPE_V2;
 
 export type ApprovedPublisher = {
   publisherKey: string;
@@ -16,6 +25,8 @@ export type ApprovedPublisher = {
   discoveryKind?: 'LLMS_TXT' | 'SITEMAP_XML' | 'SEARCH_INDEX_JSON';
   attribution?: string;
   licenseUrl?: string;
+  replacesDiscoveryFor?: string;
+  markdownRoutes?: boolean;
 };
 
 export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
@@ -23,9 +34,10 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     publisherKey: 'postgresql-docs',
     label: 'PostgreSQL Official Documentation',
     host: 'www.postgresql.org',
-    allowedPathPrefixes: ['/docs/16/', '/docs/17/', '/docs/18/', '/docs/release/', '/docs/manuals/', '/about/licence/'],
+    allowedPathPrefixes: ['/docs/current/', '/docs/16/', '/docs/17/', '/docs/18/', '/docs/release/', '/docs/manuals/', '/about/licence/'],
     allowedQueryKeys: [],
     indexUrls: [
+      'https://www.postgresql.org/docs/current/index.html',
       'https://www.postgresql.org/docs/16/index.html',
       'https://www.postgresql.org/docs/17/index.html',
       'https://www.postgresql.org/docs/18/index.html',
@@ -147,9 +159,42 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
   {
     publisherKey: 'nestjs-docs', label: 'NestJS Documentation (official Markdown)', host: 'raw.githubusercontent.com',
     allowedPathPrefixes: ['/nestjs/docs.nestjs.com/master/content/', '/nestjs/docs.nestjs.com/master/README.md'], allowedQueryKeys: [],
-    indexUrls: ['https://raw.githubusercontent.com/nestjs/docs.nestjs.com/master/README.md'], discoveryKind: 'LLMS_TXT',
+    indexUrls: ['https://raw.githubusercontent.com/nestjs/docs.nestjs.com/master/content/http/performance.md',
+      'https://raw.githubusercontent.com/nestjs/docs.nestjs.com/master/content/faq/http-adapter.md',
+      'https://raw.githubusercontent.com/nestjs/docs.nestjs.com/master/content/middlewares.md'], discoveryKind: 'LLMS_TXT',
     rightsRef: 'NESTJS_DOCS_MIT', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
     attribution: 'Copyright © Kamil Myśliwiec — MIT; summaries by NexEdu', licenseUrl: 'https://github.com/nestjs/docs.nestjs.com/blob/master/LICENSE',
+  },
+  {
+    publisherKey: 'nestjs-site-docs', label: 'NestJS Official Documentation', host: 'docs.nestjs.com',
+    allowedPathPrefixes: ['/'], allowedQueryKeys: [], indexUrls: ['https://docs.nestjs.com/llms.txt'], discoveryKind: 'LLMS_TXT',
+    replacesDiscoveryFor: 'nestjs-docs', markdownRoutes: true,
+    rightsRef: 'NESTJS_DOCS_MIT', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Copyright © Kamil Myśliwiec — MIT; summaries by NexEdu', licenseUrl: 'https://github.com/nestjs/docs.nestjs.com/blob/master/LICENSE',
+  },
+  {
+    publisherKey: 'kafka-docs', label: 'Apache Kafka Official Documentation', host: 'kafka.apache.org',
+    allowedPathPrefixes: ['/43/', '/intro/', '/documentation/', '/quickstart/'], allowedQueryKeys: [],
+    indexUrls: ['https://kafka.apache.org/43/', 'https://kafka.apache.org/intro/'],
+    rightsRef: 'APACHE_KAFKA_DOCS_APACHE_2_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Apache Kafka contributors — Apache License 2.0; summaries by NexEdu',
+    licenseUrl: 'https://github.com/apache/kafka-site/blob/markdown/hugo.yaml',
+  },
+  {
+    publisherKey: 'rabbitmq-docs', label: 'RabbitMQ Official Documentation', host: 'www.rabbitmq.com',
+    allowedPathPrefixes: ['/docs', '/sitemap.xml'], allowedQueryKeys: [],
+    indexUrls: ['https://www.rabbitmq.com/sitemap.xml'], discoveryKind: 'SITEMAP_XML',
+    rightsRef: 'RABBITMQ_DOCS_APACHE_2_0_OR_MPL_2_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'RabbitMQ documentation contributors — Apache-2.0 OR MPL-2.0; summaries by NexEdu',
+    licenseUrl: 'https://github.com/rabbitmq/rabbitmq-website#copyright-and-license',
+  },
+  {
+    publisherKey: 'spring-boot-docs', label: 'Spring Boot Official Documentation', host: 'docs.spring.io',
+    allowedPathPrefixes: ['/spring-boot/'], allowedQueryKeys: [],
+    indexUrls: ['https://docs.spring.io/spring-boot/reference/index.html'],
+    rightsRef: 'SPRING_BOOT_DOCS_APACHE_2_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Spring Boot contributors — Apache License 2.0; summaries by NexEdu',
+    licenseUrl: 'https://github.com/spring-projects/spring-boot/blob/main/LICENSE.txt',
   },
 ] as const;
 
@@ -178,7 +223,7 @@ export type MatchedPublisherUrl = {
  * Validates and normalizes an external URL against the deny-by-default publisher manifest.
  * Rejects non-HTTPS, credentials, private IPs, signed queries, and unapproved hosts/paths.
  */
-export function matchApprovedPublisherUrl(rawUrl: string): MatchedPublisherUrl | null {
+export function matchApprovedPublisherUrl(rawUrl: string, publisherKeys?: readonly string[]): MatchedPublisherUrl | null {
   let url: URL;
   try {
     url = validatePublicHttpsUrl(rawUrl);
@@ -190,7 +235,8 @@ export function matchApprovedPublisherUrl(rawUrl: string): MatchedPublisherUrl |
     if (rfc) url = new URL(`https://www.rfc-editor.org/rfc/rfc${rfc[1]}.html`);
   }
   const host = url.hostname.toLowerCase();
-  const publisher = APPROVED_PUBLISHERS.find((entry) => entry.host === host);
+  const scope = publisherKeys ?? LEGACY_APPROVED_PUBLISHER_KEYS;
+  const publisher = APPROVED_PUBLISHERS.find((entry) => entry.host === host && scope.includes(entry.publisherKey));
   if (!publisher) return null;
 
   const pathMatch = publisher.allowedPathPrefixes.some((prefix) => url.pathname === prefix
@@ -204,6 +250,11 @@ export function matchApprovedPublisherUrl(rawUrl: string): MatchedPublisherUrl |
     }
   }
 
+  if (publisher.markdownRoutes && !publisher.indexUrls.some(index => new URL(index).pathname === url.pathname)) {
+    const route = /^\/((?:[a-z0-9-]+\/)*[a-z0-9-]+)(?:\.md|\/)?$/u.exec(url.pathname);
+    if (!route) return null;
+    url.pathname = `/${route[1]}.md`;
+  }
   url.hash = '';
   return {
     publisherKey: publisher.publisherKey,
@@ -226,6 +277,7 @@ export type ResearchEvidenceProviderExportFields = Pick<
 export function isResearchEvidenceProviderExportable(
   evidence: ResearchEvidenceProviderExportFields,
   now = Date.now(),
+  publisherKeys?: readonly string[],
 ): boolean {
   if (evidence.rightsExpiry) {
     const expiry = Date.parse(evidence.rightsExpiry);
@@ -246,7 +298,7 @@ export function isResearchEvidenceProviderExportable(
         && evidence.licenseUrl === `https://github.com/${proof.repository}/blob/${proof.commit}/${proof.licensePath}`
         && evidence.attribution?.includes(proof.repository));
     }
-    const matched = matchApprovedPublisherUrl(evidence.normalizedUrl);
+    const matched = matchApprovedPublisherUrl(evidence.normalizedUrl, publisherKeys ?? APPROVED_PUBLISHER_SCOPE_V2);
     return Boolean(
       matched?.allowProviderExport &&
       matched.publisherKey === evidence.publisherKey &&
@@ -265,13 +317,17 @@ export function isResearchEvidenceProviderExportable(
   );
 }
 
-export function getApprovedPublishersForFamilies(families: readonly string[]): ApprovedPublisher[] {
-  if (!families.length) return [...APPROVED_PUBLISHERS];
+export function getApprovedPublishersForFamilies(
+  families: readonly string[],
+  publisherKeys: readonly string[] = LEGACY_APPROVED_PUBLISHER_KEYS,
+): ApprovedPublisher[] {
+  const scope = APPROVED_PUBLISHERS.filter((entry) => publisherKeys.includes(entry.publisherKey));
+  if (!families.length) return scope;
   const matched = [...new Set(families)].flatMap(key => {
-    const publisher = APPROVED_PUBLISHERS.find(entry => entry.publisherKey === key);
+    const publisher = scope.find(entry => entry.replacesDiscoveryFor === key) ?? scope.find(entry => entry.publisherKey === key);
     return publisher ? [publisher] : [];
   });
-  return matched.length ? matched : [...APPROVED_PUBLISHERS];
+  return matched.length ? [...new Set(matched)] : scope;
 }
 
 export type StagedPublisher = {

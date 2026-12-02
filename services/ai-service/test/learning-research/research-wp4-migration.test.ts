@@ -12,7 +12,6 @@ import { serviceBodyHash } from '@lms/nestjs-common';
 import { isResearchGraphEnabled, AI_POLICY } from '../../src/agent-core/policies/ai-policy.js';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
-import { GeminiProviderTransport } from '../../src/infrastructure/llm/gemini-transport.js';
 import * as developmentSessionMod from '../../src/agent-core/policies/development-session.js';
 import { ResearchGraphService } from '../../src/learning-research/research-graph.js';
 import { ResearchRunnerService } from '../../src/learning-research/research-runner.service.js';
@@ -56,7 +55,7 @@ function baseStartInput(requestId = randomUUID()) {
   };
 }
 
-beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
+beforeEach(() => vi.stubEnv('NODE_ENV', 'development'));
 
 describe('WP4 T4.1 · Readers-first compatibility, flag gating & pinned admission', () => {
   it('defaults the Research graph off and enables it for every actor when the service is available', () => {
@@ -133,29 +132,30 @@ describe('WP4 T4.1 · Readers-first compatibility, flag gating & pinned admissio
       } as any;
     };
 
-    const taskSvc = new ResearchTaskService(makePrisma());
+    const taskSvc = new ResearchTaskService(makePrisma(), undefined, {
+      evaluateCapabilityRoutes: vi.fn(async () => ({
+        routes: [{ profile: { enabled: true, provider: 'deepseek', profileVersion: 'research-gemini-free-v1', termsVersion: 'research-free-20261122-v1' }, capacityState: 'AVAILABLE' }],
+      })),
+    } as never);
 
-    // Explicitly isolate this baseline from the Development runtime setting.
+    // Explicitly isolate this baseline: V1 non-graph and V1 graph flags fail closed after V2 cutover.
     vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ENABLED', 'false');
-    await taskSvc.startResearch('pilot-user-1', baseStartInput(), { traceId: 'trace-wp4-1' });
-    expect(createdRows[0]?.usageJournal).toBeUndefined();
+    await expect(taskSvc.startResearch('pilot-user-1', baseStartInput(), { traceId: 'trace-wp4-1' }))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE', statusCode: 503 });
 
-    // Keep V1 explicit so this test exercises historical compatibility.
     vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ENABLED', 'true');
     vi.stubEnv('NEXEDU_RESEARCH_V2_ENABLED', 'false');
+    await expect(taskSvc.startResearch('pilot-user-1', baseStartInput(), { traceId: 'trace-wp4-2' }))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE', statusCode: 503 });
 
-    await taskSvc.startResearch('pilot-user-1', baseStartInput(), { traceId: 'trace-wp4-2' });
-    const pilotJournal = researchExecutionJournalV1Schema.parse(createdRows[1]?.usageJournal);
-    expect(pilotJournal.engine).toBe('LANGGRAPH_V1');
-    expect(pilotJournal.boundsVersion).toBe(RESEARCH_GRAPH_BOUNDS.boundsVersion);
-    expect(pilotJournal.cursor).toBe('PLAN');
-    expect(pilotJournal.taskWorkflowEpoch).toBe(1);
-
-    await taskSvc.startResearch('non-pilot-user', baseStartInput(), { traceId: 'trace-wp4-3' });
-    expect(researchExecutionJournalV1Schema.parse(createdRows[2]?.usageJournal).engine).toBe('LANGGRAPH_V1');
+    // Enabling V2 admits LANGGRAPH_V2 while historical LANGGRAPH_V1 journal helper remains valid for existing V1 rows.
+    vi.stubEnv('NEXEDU_RESEARCH_V2_ENABLED', 'true');
+    await taskSvc.startResearch('pilot-user-1', baseStartInput(), { traceId: 'trace-wp4-3' });
+    expect(createdRows[0]?.usageJournal?.engine).toBe('LANGGRAPH_V2');
 
     const initialHelper = createInitialLangGraphJournal(3);
     expect(initialHelper.engine).toBe('LANGGRAPH_V1');
+    expect(researchExecutionJournalV1Schema.parse(initialHelper).boundsVersion).toBe(RESEARCH_GRAPH_BOUNDS.boundsVersion);
   });
 
   it('preserves historical missing-journal readback, fixed-vs-graph coexistence, and v3 recovery across both journal shapes', async () => {
@@ -485,7 +485,7 @@ describe('WP4 T4.2 · Pilot rollback rehearsal & CP2 backup/budget wiring harden
     // Verify Companion normal chat capability probe isn't impacted by research flag toggles
     const comp = new CompanionService(
       { learningCompanionTurn: {}, learningCompanionConversation: {} } as any,
-      { enabled: true, mode: 'GEMINI', reason: 'READY', policyVersion: 'p', profileVersion: 'p', termsVersion: 't', maxSlots: 1, leaseMs: 60_000, turnTimeoutMs: 10_000, retrievalTimeoutMs: 2_000 } as any,
+      { enabled: true, mode: 'PROVIDER', reason: 'READY', policyVersion: 'p', profileVersion: 'p', termsVersion: 't', maxSlots: 1, leaseMs: 60_000, turnTimeoutMs: 10_000, retrievalTimeoutMs: 2_000 } as any,
       {} as any,
       {} as any,
     );

@@ -2,10 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
+  AGENT_COLLABORATION_BOUNDS,
   RESEARCH_BOUNDS,
   RESEARCH_GRAPH_BOUNDS,
   RESEARCH_GRAPH_V2_BOUNDS,
-  RESEARCH_QUALITY_BOUNDS_V3,
+  RESEARCH_QUALITY_BOUNDS_V4,
+  RESEARCH_QUALITY_BOUNDS_V5,
+  RESEARCH_QUALITY_BOUNDS_V6,
   researchCancelInputV1Schema,
   researchCapabilityViewV1Schema,
   researchExecutionJournalV1Schema,
@@ -13,16 +16,20 @@ import {
   researchHandoffV1Schema,
   researchResultV1Schema,
   researchTaskStatusSchema,
+  researchTaskSummaryV1Schema,
   researchViewV1Schema,
   startResearchInputV1Schema,
   type AiBackgroundJobV3,
   type ResearchCancelInputV1,
   type ResearchCapabilityViewV1,
+  type ResearchDisplayState,
   type ResearchExecutionJournalV1,
   type ResearchExecutionJournalV2,
   type ResearchInputSnapshotV1,
+  type ResearchLiteAcceptedBriefV1,
   type ResearchListViewV1,
   type ResearchRouteCapabilityV2,
+  type ResearchTaskSummaryV1,
   type ResearchViewV1,
   type StartResearchInputV1,
 } from '@lms/types';
@@ -31,7 +38,6 @@ import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import {
   AI_POLICY,
   GROQ_MODEL,
-  geminiRoutingEnabled,
   isResearchBackupEnabled,
   isResearchGraphEnabled,
   isResearchV2Enabled,
@@ -42,16 +48,23 @@ import { developmentSession } from '../agent-core/policies/development-session.j
 import { browserLiveSession } from '../qualification/browser-live-session.js';
 import { loadVibiResearchTaskAuthorization } from '../qualification/vibi-research-authorization.js';
 import { AgentRuntimeError } from '../agent-core/agent-runtime.error.js';
-import { bindBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
+import { allocateExecutionSlot, bindBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
 import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
+import { operatorAdmissionLock } from '../learning-operator/operator-task.service.js';
+import { loadAuthorityCapacityPolicy } from './research-scheduling.js';
 import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
-import { APPROVED_PUBLISHERS, PUBLISHER_INDEX_POLICY_VERSION } from './publisher-manifest.js';
+import { lockAiGovernanceRevision } from '../capabilities/ai-governance.service.js';
+import { APPROVED_PUBLISHERS, PUBLISHER_INDEX_POLICY_VERSION, PUBLISHER_INDEX_POLICY_VERSION_V2 } from './publisher-manifest.js';
 import {
   evaluateResearchExecutionSessionAndWindow,
   resolveCurrentResearchExecutionSessionId,
 } from './research-execution-session.js';
 import { hasUnresolvedResearchProviderDispatch } from './research-recovery.js';
+import { classifyResearchPublicationIntegrity } from './research-finalization-integrity.js';
+import { buildStandaloneResearchLiteBrief, projectStructuredResearchReportForLearner } from './research-quality.js';
+
+export { buildStandaloneResearchLiteBrief };
 
 export const RESEARCH_ACTIVE_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'] as const;
 const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
@@ -74,6 +87,9 @@ export type ResearchLease = {
   conversationId: string | null;
   parentRequestId: string | null;
   leaseToken: number;
+  workerSlot?: number;
+  capacityRevision?: number;
+  permitValidUntil?: number;
   writerGeneration: number;
   workflowEpoch: number;
   revision: number;
@@ -84,6 +100,159 @@ export type ResearchLease = {
   termsVersion: string;
   sourcePolicyVersion: string;
 };
+
+export type ValidatedResearchAdmission = {
+  ownerId: string;
+  requestId: string;
+  requestHash: string;
+  conversationId: string | null;
+  parentRequestId: string | null;
+  delegationId: string | null;
+  input: StartResearchInputV1;
+  packetHash?: string;
+  researchLiteBrief?: ResearchLiteAcceptedBriefV1;
+  writerGeneration: number;
+  deadlineAt: Date;
+  deliveryUntil: Date | null;
+  workingExpiresAt: Date;
+  metadataExpiresAt: Date;
+  policyVersion: string;
+  profileVersion: string;
+  termsVersion: string;
+  sourcePolicyVersion: string;
+  useV2: boolean;
+  researchProviderPin?: 'deepseek' | 'vibi' | 'groq' | 'openai-compatible';
+  executionSessionId: string;
+  now: Date;
+  traceId: string;
+  causationId: string;
+};
+
+export function deriveResearchDisplayState(
+  status: ResearchViewV1['status'],
+  executionState: ResearchViewV1['executionState'],
+  hasLease: boolean,
+): ResearchDisplayState {
+  if (status === 'COMPLETED') return 'COMPLETED';
+  if (status === 'PARTIAL') return 'PARTIAL';
+  if (status === 'CANCELLED') return 'CANCELLED';
+  if (status === 'EXPIRED') return 'EXPIRED';
+  if (status === 'FAILED') return 'FAILED';
+  if (executionState === 'RECOVERING') return 'CHECKING_OUTCOME';
+  if (executionState === 'WAIT_CAPACITY') return 'WAIT_CAPACITY';
+  if (status === 'QUEUED' && !hasLease) return 'QUEUED';
+  return 'RUNNING';
+}
+
+export function deriveResearchSafeMessageCode(displayState: ResearchDisplayState, deliveryState: string): string {
+  switch (displayState) {
+    case 'QUEUED':
+      return 'RESEARCH_QUEUED';
+    case 'WAIT_CAPACITY':
+      return 'CAPACITY_WAIT';
+    case 'RUNNING':
+      return 'RESEARCH_RUNNING';
+    case 'CHECKING_OUTCOME':
+      return 'OUTCOME_CHECKING';
+    case 'COMPLETED':
+      return deliveryState === 'JOINED' ? 'RESEARCH_DELIVERED' : 'RESEARCH_COMPLETED';
+    case 'PARTIAL':
+      return deliveryState === 'JOINED' ? 'RESEARCH_PARTIAL_DELIVERED' : 'RESEARCH_PARTIAL';
+    case 'CANCELLED':
+      return 'RESEARCH_CANCELLED';
+    case 'EXPIRED':
+      return 'TASK_EXPIRED';
+    case 'FAILED':
+      return 'RESEARCH_FAILED';
+  }
+}
+
+export function toResearchTaskSummary(
+  row: {
+    id: string;
+    conversationId: string | null;
+    delegationId?: string | null;
+    delegation?: { originTurnId: string } | null;
+    status: string;
+    reason?: string | null;
+    revision: number;
+    workflowEpoch: number;
+    handoffStatus: string;
+    input: unknown;
+    result: unknown;
+    resultHash?: string | null;
+    usageJournal: unknown;
+    leaseUntil?: Date | null;
+    workingExpiresAt: Date;
+    acceptedAt: Date;
+    updatedAt: Date;
+  },
+  now = new Date(),
+): ResearchTaskSummaryV1 {
+  const parsedStatus = researchTaskStatusSchema.safeParse(row.status);
+  const rawStatus = parsedStatus.success ? parsedStatus.data : 'FAILED';
+  const publicationIntegrity = rawStatus === 'COMPLETED' || rawStatus === 'PARTIAL'
+    ? classifyResearchPublicationIntegrity({
+        taskStatus: rawStatus,
+        taskReason: row.reason,
+        result: row.result,
+        resultHash: row.resultHash,
+        journal: row.usageJournal,
+      })
+    : 'LEGACY';
+  const publicationInvalid = publicationIntegrity === 'INVALID';
+  const publicationRejected = publicationInvalid && (rawStatus === 'COMPLETED' || rawStatus === 'PARTIAL');
+  const status = publicationRejected ? 'FAILED' : rawStatus;
+  const isTerminal = TERMINAL_STATUSES.has(status);
+  const parsedV2Journal = researchExecutionJournalV2Schema.safeParse(row.usageJournal);
+  const hasBlockedUnknown = parsedV2Journal.success
+    && Object.values(parsedV2Journal.data.steps).some((s) => s.status === 'BLOCKED_UNKNOWN');
+  const executionState: ResearchTaskSummaryV1['executionState'] = hasBlockedUnknown
+    ? 'RECOVERING'
+    : isTerminal
+      ? 'TERMINAL'
+      : parsedV2Journal.success && parsedV2Journal.data.waitState
+        ? 'WAIT_CAPACITY'
+        : 'ACTIVE';
+  const hasActiveLease = Boolean(row.leaseUntil && row.leaseUntil.getTime() > now.getTime());
+  const displayState = deriveResearchDisplayState(status, executionState, hasActiveLease);
+  const handoffStatus = publicationInvalid ? 'REJECTED' : row.handoffStatus;
+  const deliveryState = (['NONE', 'PENDING', 'JOINED', 'REJECTED'].includes(handoffStatus)
+    ? handoffStatus
+    : 'NONE') as ResearchTaskSummaryV1['deliveryState'];
+  const payloadExpired = row.workingExpiresAt.getTime() <= now.getTime();
+  const parsedInput = startResearchInputV1Schema.safeParse(row.input);
+  const rawTitle = !payloadExpired && parsedInput.success
+    ? parsedInput.data.goal
+    : 'Nghiên cứu công nghệ';
+  const displayTitle = rawTitle.trim().slice(0, AGENT_COLLABORATION_BOUNDS.maxDisplayTitleChars) || 'Nghiên cứu công nghệ';
+  const parsedResult = !payloadExpired ? researchResultV1Schema.safeParse(row.result) : { success: false as const };
+  const reportAvailable = !publicationRejected && !payloadExpired
+    && (status === 'COMPLETED' || status === 'PARTIAL')
+    && parsedResult.success
+    && publicationIntegrity !== 'INVALID'
+    && publicationIntegrity !== 'NO_PUBLICATION';
+
+  return researchTaskSummaryV1Schema.parse({
+    id: row.id,
+    conversationId: row.conversationId,
+    originTurnId: row.delegation?.originTurnId ?? null,
+    displayTitle,
+    delegationId: row.delegationId ?? null,
+    revision: row.revision,
+    workflowEpoch: row.workflowEpoch,
+    status,
+    executionState,
+    displayState,
+    deliveryState,
+    payloadExpiresAt: row.workingExpiresAt.toISOString(),
+    reportAvailable,
+    acceptedAt: row.acceptedAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    canCancel: !isTerminal,
+    safeMessageCode: deriveResearchSafeMessageCode(displayState, deliveryState),
+  });
+}
 
 export type ResearchClaimResult =
   | { kind: 'CLAIMED'; lease: ResearchLease }
@@ -127,7 +296,7 @@ export function createInitialLangGraphJournal(
 export function createInitialLangGraphJournalV2(
   workflowEpoch = 1,
   asOf = new Date().toISOString(),
-  providerPin?: 'deepseek' | 'vibi',
+  providerPin?: 'deepseek' | 'vibi' | 'groq' | 'openai-compatible',
   executionSessionId = resolveCurrentResearchExecutionSessionId(),
 ): ResearchExecutionJournalV2 {
   return researchExecutionJournalV2Schema.parse({
@@ -149,14 +318,18 @@ export function createInitialLangGraphJournalV2(
 export function createInitialLangGraphQualityJournalV2(
   workflowEpoch = 1,
   asOf = new Date().toISOString(),
-  providerPin?: 'deepseek' | 'vibi',
+  providerPin?: 'deepseek' | 'vibi' | 'groq' | 'openai-compatible',
   executionSessionId = resolveCurrentResearchExecutionSessionId(),
+  demo = false,
+  researchLiteBrief?: ResearchLiteAcceptedBriefV1,
 ): ResearchExecutionJournalV2 {
+  const bounds = researchLiteBrief ? RESEARCH_QUALITY_BOUNDS_V6 : demo ? RESEARCH_QUALITY_BOUNDS_V5 : RESEARCH_QUALITY_BOUNDS_V4;
   return researchExecutionJournalV2Schema.parse({
     ...createInitialLangGraphJournalV2(workflowEpoch, asOf, providerPin, executionSessionId),
-    boundsVersion: RESEARCH_QUALITY_BOUNDS_V3.boundsVersion,
+    boundsVersion: bounds.boundsVersion,
     qualityVersion: 1,
-    quality: { bounds: { ...RESEARCH_QUALITY_BOUNDS_V3 }, contentVersion: 1 },
+    quality: { bounds, contentVersion: 1, finalizationVersion: researchLiteBrief ? 3 : demo ? 2 : 1,
+      ...(researchLiteBrief ? { researchLiteBrief } : {}) },
   });
 }
 
@@ -180,13 +353,19 @@ export function toResearchView(row: {
   handoffRevision: number;
   input: unknown;
   result: unknown;
+  resultHash?: string | null;
   handoff: unknown;
   usageJournal?: unknown;
   reason: string | null;
+  delegationId?: string | null;
+  delegation?: { originTurnId: string } | null;
+  deliveryReason?: string | null;
+  leaseUntil?: Date | null;
+  workingExpiresAt?: Date;
   acceptedAt: Date;
   updatedAt: Date;
   deadlineAt: Date;
-}): ResearchViewV1 {
+}, now = new Date()): ResearchViewV1 {
   const parsedInput = startResearchInputV1Schema.safeParse(row.input);
   const parsedResult = researchResultV1Schema.safeParse(row.result);
   const parsedHandoff = researchHandoffV1Schema.safeParse(row.handoff);
@@ -194,16 +373,27 @@ export function toResearchView(row: {
   const rawStatus = researchTaskStatusSchema.safeParse(row.status).success
     ? (row.status as ResearchViewV1['status'])
     : 'FAILED';
-  const nowMs = Date.now();
+  const publicationIntegrity = rawStatus === 'COMPLETED' || rawStatus === 'PARTIAL'
+    ? classifyResearchPublicationIntegrity({
+        taskStatus: rawStatus,
+        taskReason: row.reason,
+        result: row.result,
+        resultHash: row.resultHash,
+        journal: row.usageJournal,
+      })
+    : 'LEGACY';
+  const nowMs = now.getTime();
   const overdueActive = !TERMINAL_STATUSES.has(rawStatus) && nowMs >= row.deadlineAt.getTime();
-  const status: ResearchViewV1['status'] = overdueActive ? 'EXPIRED' : rawStatus;
+  const publicationInvalid = publicationIntegrity === 'INVALID';
+  const publicationRejected = publicationInvalid && (rawStatus === 'COMPLETED' || rawStatus === 'PARTIAL');
+  const status: ResearchViewV1['status'] = overdueActive ? 'EXPIRED' : publicationRejected ? 'FAILED' : rawStatus;
   const isTerminal = TERMINAL_STATUSES.has(status);
   const ageMs = nowMs - row.updatedAt.getTime();
   const stale =
     overdueActive ||
     (isTerminal && ageMs > RESEARCH_BOUNDS.freshnessTtlMs);
-  const reason = overdueActive ? (row.reason ?? 'EXPIRED') : row.reason;
-  const handoffStatus = overdueActive && row.handoffStatus === 'PENDING' ? 'REJECTED' : row.handoffStatus;
+  const reason = publicationRejected ? 'RESEARCH_OUTPUT_INVALID' : overdueActive ? (row.reason ?? 'EXPIRED') : row.reason;
+  const handoffStatus = publicationInvalid || overdueActive && row.handoffStatus === 'PENDING' ? 'REJECTED' : row.handoffStatus;
 
   let v2Extras: Pick<ResearchViewV1, 'executionState' | 'nextCheckAt' | 'progress'> = {};
   if (parsedV2Journal.success) {
@@ -231,6 +421,31 @@ export function toResearchView(row: {
     };
   }
 
+  const payloadExpired = Boolean(row.workingExpiresAt && row.workingExpiresAt.getTime() <= Date.now());
+  const summaryMeta = row.workingExpiresAt ? toResearchTaskSummary({
+    id: row.id,
+    conversationId: row.conversationId,
+    delegationId: (row as { delegationId?: string | null }).delegationId ?? null,
+    delegation: (row as { delegation?: { originTurnId: string } | null }).delegation ?? null,
+    status,
+    reason,
+    revision: row.revision,
+    workflowEpoch: row.workflowEpoch,
+    handoffStatus,
+    input: row.input,
+    result: row.result,
+    resultHash: row.resultHash,
+    usageJournal: row.usageJournal,
+    leaseUntil: (row as { leaseUntil?: Date | null }).leaseUntil ?? null,
+    workingExpiresAt: row.workingExpiresAt,
+    acceptedAt: row.acceptedAt,
+    updatedAt: row.updatedAt,
+  }) : undefined;
+
+  const quality = parsedV2Journal.success ? parsedV2Journal.data.quality : undefined;
+  const result = !publicationInvalid && !payloadExpired && parsedResult.success
+    ? projectStructuredResearchReportForLearner(parsedResult.data, quality?.brief, quality?.goalCoverage)
+    : null;
   const view: ResearchViewV1 = {
     id: row.id,
     requestId: row.requestId,
@@ -243,9 +458,9 @@ export function toResearchView(row: {
       ? handoffStatus
       : 'NONE') as ResearchViewV1['handoffStatus'],
     handoffRevision: row.handoffRevision,
-    goal: parsedInput.success ? parsedInput.data.goal : 'Nghiên cứu tài liệu công khai',
+    goal: !payloadExpired && parsedInput.success ? parsedInput.data.goal : 'Nghiên cứu tài liệu công khai',
     language: parsedInput.success ? parsedInput.data.language : 'vi',
-    ...(parsedInput.success
+    ...(!payloadExpired && parsedInput.success
       ? {
           inputSnapshot: {
             ...(parsedInput.data.additionalContext ? { additionalContext: parsedInput.data.additionalContext } : {}),
@@ -260,9 +475,20 @@ export function toResearchView(row: {
     stale,
     ...(reason ? { reason } : {}),
     ...v2Extras,
-    limitations: parsedResult.success ? parsedResult.data.limitations : [],
-    result: parsedResult.success ? parsedResult.data : null,
-    handoff: parsedHandoff.success ? parsedHandoff.data : null,
+    limitations: result?.limitations ?? [],
+    result,
+    handoff: !publicationInvalid && !payloadExpired && parsedHandoff.success ? parsedHandoff.data : null,
+    ...(summaryMeta ? {
+      delegationId: summaryMeta.delegationId,
+      originTurnId: summaryMeta.originTurnId,
+      displayTitle: summaryMeta.displayTitle,
+      displayState: summaryMeta.displayState,
+      payloadExpiresAt: summaryMeta.payloadExpiresAt,
+      reportAvailable: summaryMeta.reportAvailable,
+    } : {}),
+    ...((row as { deliveryReason?: string | null }).deliveryReason !== undefined
+      ? { deliveryReason: (row as { deliveryReason?: string | null }).deliveryReason ?? null }
+      : {}),
     acceptedAt: row.acceptedAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     deadlineAt: row.deadlineAt.toISOString(),
@@ -312,42 +538,35 @@ export class ResearchTaskService {
         (!actorId || devSession.allows(actorId, undefined, 'COMPANION')));
     const runtimePolicy = loadAiPolicy(env, authorityActive);
     const useV2 = isResearchV2Enabled(actorId, env);
-    const cutover = useV2 || !geminiRoutingEnabled(env);
-    const cutoverCandidates = (runtimePolicy.capabilityCandidates['research-text'] ?? [])
-      .filter((profile) => !cutover || ['deepseek', 'vibi'].includes(profile.provider));
-    const primaryCutoverProfile = cutover
-      ? (cutoverCandidates.find((profile) => profile.enabled) ?? cutoverCandidates[0])
-      : undefined;
+    const researchCandidates = runtimePolicy.capabilityCandidates['research-text'] ?? [];
+    const primaryCandidate = researchCandidates[0];
     const primaryProfileEnabled = Boolean(
-      cutoverCandidates.some((profile) => profile.enabled),
+      researchCandidates.some((profile) => profile.enabled && profile.configured && profile.provider !== 'disabled'),
     );
     const primaryAvailable = Boolean(
       authorityActive && !researchDisabled && !browserActive && devAllowed
-        && (cutover ? primaryCutoverProfile?.enabled : primaryProfileEnabled),
+        && primaryCandidate?.enabled && primaryProfileEnabled,
     );
 
-    const backupEnabled = !cutover && authorityActive && !researchDisabled && !browserActive && devAllowed
+    const backupEnabled = authorityActive && !researchDisabled && !browserActive && devAllowed
       && (!devSession || Boolean(devSession.definition.operational)) && isResearchBackupEnabled(env);
-    const researchBaseProfile = cutoverCandidates[0];
-    const groqServingEnabled = authorityActive && !researchDisabled && !browserActive && devAllowed
-      && Boolean(researchBaseProfile);
-    const groqProfile = groqServingEnabled && researchBaseProfile
-      ? loadGroqProfile(researchBaseProfile, GROQ_MODEL, authorityActive, 'SERVING', env)
-      : null;
-    const backupAvailable = !cutover && Boolean(
+    const backupCandidate = researchCandidates.find(
+      (profile) => profile.enabled && profile.configured && profile.provider !== primaryCandidate?.provider,
+    );
+    const backupAvailable = Boolean(
       backupEnabled &&
-        groqProfile?.enabled &&
-        groqProfile.configured &&
-        groqProfile.routeVersion &&
-        groqProfile.termsVersion &&
-        groqProfile.disclosure,
+        backupCandidate?.enabled &&
+        backupCandidate.configured &&
+        backupCandidate.routeVersion &&
+        backupCandidate.termsVersion &&
+        backupCandidate.disclosure,
     );
 
     let evaluatedRoutes: ResearchRouteCapabilityV2[] | undefined;
     let availabilityState: ResearchCapabilityViewV1['availabilityState'];
     let availabilityReason: string | undefined;
 
-    if (!authorityActive || researchDisabled || browserActive || !devAllowed || cutover && !useV2) {
+    if (!authorityActive || researchDisabled || browserActive || !devAllowed || !useV2) {
       availabilityState = 'BLOCKED';
       availabilityReason = !authorityActive
         ? 'RUNTIME_AUTHORITY_INACTIVE'
@@ -360,9 +579,8 @@ export class ResearchTaskService {
     } else if (this.capabilityService) {
       try {
         const evalResult = await this.capabilityService.evaluateCapabilityRoutes('research-text');
-        const dedupedByProvider = new Map<'gemini' | 'groq' | 'deepseek' | 'vibi', ResearchRouteCapabilityV2>();
+        const dedupedByProvider = new Map<ResearchRouteCapabilityV2['provider'], ResearchRouteCapabilityV2>();
         for (const r of evalResult.routes) {
-          if (cutover && !['deepseek', 'vibi'].includes(r.provider)) continue;
           const existing = dedupedByProvider.get(r.provider);
           const isBetter =
             !existing
@@ -399,6 +617,7 @@ export class ResearchTaskService {
     const backupEvaluated = primaryEvaluated
       ? evaluatedRoutes?.find((r) => r.provider !== primaryEvaluated.provider)
       : undefined;
+    const primaryProvider = primaryEvaluated?.provider ?? primaryCandidate?.provider;
 
     return researchCapabilityViewV1Schema.parse({
       primary: primaryEvaluated
@@ -410,9 +629,9 @@ export class ResearchTaskService {
           }
         : {
             available: primaryAvailable,
-            profileVersion: primaryCutoverProfile?.profileVersion ?? AI_POLICY.research.profileVersion,
-            termsVersion: primaryCutoverProfile?.termsVersion ?? AI_POLICY.research.termsVersion,
-            disclosure: primaryCutoverProfile?.disclosure ?? AI_POLICY.research.disclosure,
+            profileVersion: primaryCandidate?.profileVersion ?? AI_POLICY.research.profileVersion,
+            termsVersion: primaryCandidate?.termsVersion ?? AI_POLICY.research.termsVersion,
+            disclosure: primaryCandidate?.disclosure ?? AI_POLICY.research.disclosure,
           },
       backup: backupEvaluated
         ? {
@@ -421,12 +640,12 @@ export class ResearchTaskService {
             termsVersion: backupEvaluated.termsVersion,
             disclosure: backupEvaluated.disclosure,
           }
-        : backupAvailable
+        : backupAvailable && backupCandidate
           ? {
               available: true,
-              profileVersion: groqProfile!.profileVersion,
-              termsVersion: groqProfile!.termsVersion,
-              disclosure: groqProfile!.disclosure,
+              profileVersion: backupCandidate.profileVersion,
+              termsVersion: backupCandidate.termsVersion,
+              disclosure: backupCandidate.disclosure,
             }
           : {
               available: false,
@@ -441,7 +660,11 @@ export class ResearchTaskService {
         maxGoalLength: RESEARCH_BOUNDS.maxGoalLength,
         maxSeeds: RESEARCH_BOUNDS.maxSeeds,
         maxCustomFields: RESEARCH_BOUNDS.maxCustomFields,
-        hardDeadlineMs: useV2 ? (isResearchQualityEnabled() ? RESEARCH_QUALITY_BOUNDS_V3 : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs,
+        hardDeadlineMs: useV2
+          ? (isResearchQualityEnabled()
+              ? (primaryProvider === 'deepseek' ? RESEARCH_QUALITY_BOUNDS_V6 : RESEARCH_QUALITY_BOUNDS_V4)
+              : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs
+          : RESEARCH_BOUNDS.hardDeadlineMs,
       },
       approvedPublishers: APPROVED_PUBLISHERS.map((publisher) => ({
         publisherKey: publisher.publisherKey,
@@ -478,7 +701,18 @@ export class ResearchTaskService {
       conversationId,
     });
 
+    const useV2 = isResearchV2Enabled(ownerId);
+    const routeEvaluation = useV2 && this.capabilityService
+      ? await this.capabilityService.evaluateCapabilityRoutes('research-text')
+      : undefined;
+    const preEvaluatedRoutes = useV2
+      ? (routeEvaluation
+          ? routeEvaluation.routes.map((r) => r.profile)
+          : loadAiPolicy(process.env, true).capabilityCandidates['research-text'])
+      : undefined;
+
     const outcome = await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
       await researchAdmissionLock(tx, ownerId);
 
       if (conversationId) {
@@ -501,29 +735,55 @@ export class ResearchTaskService {
         return { created: false, view: toResearchView(existing) };
       }
 
-      const now = new Date();
-      const active = await tx.researchTask.findFirst({
-        where: { ownerId, status: { in: [...RESEARCH_ACTIVE_STATUSES] } },
-        select: {
-          id: true,
-          deadlineAt: true,
-          leaseUntil: true,
-          revision: true,
-          handoffStatus: true,
-        },
-      });
-      if (active) {
-        const overdueUnleased =
-          active.deadlineAt.getTime() <= now.getTime() &&
-          (!active.leaseUntil || active.leaseUntil.getTime() <= now.getTime());
-        if (!overdueUnleased) {
-          throw new AgentRuntimeError('BUSY', 429);
+      if (routeEvaluation?.governanceRevision !== undefined) {
+        await lockAiGovernanceRevision(tx);
+        const currentGovernance = await tx.aiGovernanceConfig.findUnique({
+          where: { id: 'ai' },
+          select: { revision: true },
+        });
+        if ((currentGovernance?.revision ?? 0) !== routeEvaluation.governanceRevision) {
+          throw new AgentRuntimeError('CONSENT_STALE', 409);
         }
+      }
+
+      const now = new Date();
+      const authority = await tx.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { generation: true, state: true, capacityPolicy: true, capacityRevision: true },
+      });
+      if (!authority || authority.state !== 'ACTIVE') {
+        throw new AgentRuntimeError('UNAVAILABLE', 503);
+      }
+      const capacityPolicy = loadAuthorityCapacityPolicy(authority);
+
+      // Expire any overdue unleased task for this actor before counting outstanding capacity
+      const overdueCandidates = typeof tx.researchTask.findMany === 'function'
+        ? await tx.researchTask.findMany({
+            where: {
+              ownerId,
+              status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+              deadlineAt: { lte: now },
+              OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+            },
+            select: { id: true, revision: true, handoffStatus: true, deadlineAt: true, leaseUntil: true },
+          })
+        : typeof tx.researchTask.findFirst === 'function'
+          ? await tx.researchTask.findFirst({
+              where: { ownerId, status: { in: [...RESEARCH_ACTIVE_STATUSES] } },
+              select: { id: true, revision: true, handoffStatus: true, deadlineAt: true, leaseUntil: true },
+            }).then((row) => (
+              row && row.deadlineAt.getTime() <= now.getTime()
+                && (!row.leaseUntil || row.leaseUntil.getTime() <= now.getTime())
+                ? [row]
+                : []
+            ))
+          : [];
+      for (const staleTask of overdueCandidates) {
         await tx.researchTask.updateMany({
           where: {
-            id: active.id,
+            id: staleTask.id,
             ownerId,
-            revision: active.revision,
+            revision: staleTask.revision,
             status: { in: [...RESEARCH_ACTIVE_STATUSES] },
           },
           data: {
@@ -534,40 +794,42 @@ export class ResearchTaskService {
             workflowEpoch: { increment: 1 },
             leaseUntil: null,
             workerSlot: null,
-            handoffStatus: active.handoffStatus === 'PENDING' ? 'REJECTED' : active.handoffStatus,
+            handoffStatus: staleTask.handoffStatus === 'PENDING' ? 'REJECTED' : staleTask.handoffStatus,
           },
         });
       }
 
-      const useV2 = isResearchV2Enabled(ownerId);
-      let researchProviderPin: 'deepseek' | 'vibi' | undefined;
-      const deadlineAt = new Date(now.getTime() + (useV2 ? (isResearchQualityEnabled() ? RESEARCH_QUALITY_BOUNDS_V3 : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs : RESEARCH_BOUNDS.hardDeadlineMs));
-      if (useV2 || !geminiRoutingEnabled()) {
-        const routes = this.capabilityService
-          ? (await this.capabilityService.evaluateCapabilityRoutes('research-text')).routes.map((r) => r.profile)
-          : loadAiPolicy(process.env, true).capabilityCandidates['research-text'];
-        const primary = routes.find(profile => profile.enabled && ['deepseek', 'vibi'].includes(profile.provider)
-          && (profile.logicalModelId === 'deepseek-v4-flash' || profile.provider === 'vibi' && profile.model === 'deepseek-v4-flash')
-          && profile.profileVersion === input.consent.profileVersion
-          && profile.termsVersion === input.consent.termsVersion);
-        if (!useV2) throw new AgentRuntimeError('UNAVAILABLE', 503);
-        if (!primary) throw new AgentRuntimeError('CONSENT_STALE', 409);
-        researchProviderPin = primary.provider as 'deepseek' | 'vibi';
-        if (primary.provider === 'vibi' && (!useV2 || (process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON && !loadVibiResearchTaskAuthorization({
-          id: input.requestId, requestId: input.requestId, ownerId, input, sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
-          acceptedAt: now, deadlineAt, conversationId, parentRequestId, status: 'QUEUED',
-        }, process.env, now.getTime())))) throw new AgentRuntimeError('FORBIDDEN', 403);
+      if (typeof tx.researchTask.count === 'function') {
+        const [globalOutstanding, actorOutstanding] = await Promise.all([
+          tx.researchTask.count({ where: { status: { in: [...RESEARCH_ACTIVE_STATUSES] } } }),
+          tx.researchTask.count({ where: { ownerId, status: { in: [...RESEARCH_ACTIVE_STATUSES] } } }),
+        ]);
+        if (
+          globalOutstanding >= capacityPolicy.maxOutstandingResearch ||
+          actorOutstanding >= capacityPolicy.maxOutstandingResearchPerActor
+        ) {
+          throw new AgentRuntimeError('CAPACITY_WAIT', 429);
+        }
       }
+
+      if (!useV2) throw new AgentRuntimeError('UNAVAILABLE', 503);
+      const routes = preEvaluatedRoutes ?? [];
+      const primary = routes.find(profile => profile.enabled
+        && ['deepseek', 'vibi', 'openai-compatible', 'groq'].includes(profile.provider)
+        && profile.profileVersion === input.consent.profileVersion
+        && profile.termsVersion === input.consent.termsVersion);
+      if (!primary) throw new AgentRuntimeError('CONSENT_STALE', 409);
+      const researchProviderPin = primary.provider as 'deepseek' | 'vibi' | 'groq' | 'openai-compatible';
+      const useResearchLite = useV2 && isResearchQualityEnabled() && researchProviderPin === 'deepseek';
+      const deadlineAt = new Date(now.getTime() + (useResearchLite ? RESEARCH_QUALITY_BOUNDS_V6
+        : isResearchQualityEnabled() ? RESEARCH_QUALITY_BOUNDS_V4 : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs);
+      if (primary.provider === 'vibi' && process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON && !loadVibiResearchTaskAuthorization({
+        id: input.requestId, requestId: input.requestId, ownerId, input, sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
+        acceptedAt: now, deadlineAt, conversationId, parentRequestId, status: 'QUEUED',
+      }, process.env, now.getTime())) throw new AgentRuntimeError('FORBIDDEN', 403);
       const workingExpiresAt = new Date(now.getTime() + RESEARCH_BOUNDS.payloadRetentionDays * 86_400_000);
       const metadataExpiresAt = new Date(now.getTime() + RESEARCH_BOUNDS.metadataRetentionDays * 86_400_000);
 
-      const authority = await tx.aiRuntimeAuthority.findUnique({
-        where: { id: 'ai' },
-        select: { generation: true, state: true },
-      });
-      if (authority && authority.state !== 'ACTIVE') {
-        throw new AgentRuntimeError('UNAVAILABLE', 503);
-      }
       const writerGeneration = authority?.generation ?? 1;
 
       const deterministicMatch =
@@ -626,45 +888,28 @@ export class ResearchTaskService {
       }
 
       const executionSessionId = resolveCurrentResearchExecutionSessionId(writerGeneration);
-      const task = await tx.researchTask.create({
-        data: {
-          ownerId,
-          requestId: input.requestId,
-          requestHash,
-          parentRequestId,
-          conversationId,
-          status: 'QUEUED',
-          phase: 'QUEUED',
-          writerGeneration,
-          revision: 1,
-          backgroundRevision: 1,
-          workflowEpoch: 1,
-          deadlineAt,
-          workingExpiresAt,
-          metadataExpiresAt,
-          policyVersion: AI_POLICY.research.policyVersion,
-          profileVersion: input.consent.profileVersion,
-          termsVersion: input.consent.termsVersion,
-          sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
-          input: input as unknown as Prisma.InputJsonValue,
-          ...(useV2
-            ? { usageJournal: (isResearchQualityEnabled() ? createInitialLangGraphQualityJournalV2 : createInitialLangGraphJournalV2)(1, now.toISOString(), researchProviderPin, executionSessionId) as unknown as Prisma.InputJsonValue }
-            : isResearchGraphEnabled(ownerId)
-              ? { usageJournal: createInitialLangGraphJournal(writerGeneration, executionSessionId) as unknown as Prisma.InputJsonValue }
-              : {}),
-          handoffStatus: conversationId ? 'PENDING' : 'NONE',
-          handoffRevision: 0,
-        },
-      });
-
-      await enqueueBackgroundJobV3(tx, {
-        kind: 'RUN_RESEARCH',
-        targetId: task.id,
-        targetRevision: task.backgroundRevision,
-        writerGeneration: task.writerGeneration,
-        workflowEpoch: task.workflowEpoch,
-        profileVersion: task.profileVersion,
-        expiresAt: deadlineAt.toISOString(),
+      const task = await this.admitResearch(tx, {
+        ownerId,
+        requestId: input.requestId,
+        requestHash,
+        conversationId,
+        parentRequestId,
+        delegationId: null,
+        input,
+        ...(useResearchLite ? { researchLiteBrief: buildStandaloneResearchLiteBrief(input) } : {}),
+        writerGeneration,
+        deadlineAt,
+        deliveryUntil: conversationId ? workingExpiresAt : null,
+        workingExpiresAt,
+        metadataExpiresAt,
+        policyVersion: AI_POLICY.research.policyVersion,
+        profileVersion: input.consent.profileVersion,
+        termsVersion: input.consent.termsVersion,
+        sourcePolicyVersion: useResearchLite ? PUBLISHER_INDEX_POLICY_VERSION_V2 : PUBLISHER_INDEX_POLICY_VERSION,
+        useV2,
+        researchProviderPin,
+        executionSessionId,
+        now,
         traceId: options.traceId,
         causationId: input.requestId,
       });
@@ -678,6 +923,76 @@ export class ResearchTaskService {
     return outcome.view;
   }
 
+  /**
+   * Shared transactional admission helper used by both standalone startResearch
+   * and delegated accept (T1). Caller must already hold authority + admission locks.
+   */
+  async admitResearch(
+    tx: Prisma.TransactionClient,
+    validated: ValidatedResearchAdmission,
+  ) {
+    // Keep task.input strictly compliant with startResearchInputV1Schema;
+    // packetHash is authoritatively stored on the linked ResearchDelegation row via delegationId.
+    const task = await tx.researchTask.create({
+      data: {
+        ownerId: validated.ownerId,
+        requestId: validated.requestId,
+        requestHash: validated.requestHash,
+        parentRequestId: validated.parentRequestId,
+        conversationId: validated.conversationId,
+        ...(validated.delegationId ? { delegationId: validated.delegationId } : {}),
+        status: 'QUEUED',
+        phase: 'QUEUED',
+        writerGeneration: validated.writerGeneration,
+        revision: 1,
+        backgroundRevision: 1,
+        workflowEpoch: 1,
+        deadlineAt: validated.deadlineAt,
+        ...(validated.deliveryUntil ? { deliveryUntil: validated.deliveryUntil } : {}),
+        workingExpiresAt: validated.workingExpiresAt,
+        metadataExpiresAt: validated.metadataExpiresAt,
+        policyVersion: validated.policyVersion,
+        profileVersion: validated.profileVersion,
+        termsVersion: validated.termsVersion,
+        sourcePolicyVersion: validated.sourcePolicyVersion,
+        input: validated.input as unknown as Prisma.InputJsonValue,
+        ...(validated.useV2
+          ? {
+              usageJournal: (isResearchQualityEnabled()
+                ? createInitialLangGraphQualityJournalV2(1, validated.now.toISOString(), validated.researchProviderPin,
+                  validated.executionSessionId, validated.sourcePolicyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2,
+                  validated.researchLiteBrief)
+                : createInitialLangGraphJournalV2(1, validated.now.toISOString(), validated.researchProviderPin,
+                  validated.executionSessionId)) as unknown as Prisma.InputJsonValue,
+            }
+          : isResearchGraphEnabled(validated.ownerId)
+            ? {
+                usageJournal: createInitialLangGraphJournal(
+                  validated.writerGeneration,
+                  validated.executionSessionId,
+                ) as unknown as Prisma.InputJsonValue,
+              }
+            : {}),
+        handoffStatus: validated.conversationId ? 'PENDING' : 'NONE',
+        handoffRevision: 0,
+      },
+    });
+
+    await enqueueBackgroundJobV3(tx, {
+      kind: 'RUN_RESEARCH',
+      targetId: task.id,
+      targetRevision: task.backgroundRevision,
+      writerGeneration: task.writerGeneration,
+      workflowEpoch: task.workflowEpoch,
+      profileVersion: task.profileVersion,
+      expiresAt: validated.deadlineAt.toISOString(),
+      traceId: validated.traceId,
+      causationId: validated.causationId,
+    });
+
+    return task;
+  }
+
   async getResearchTask(
     ownerId: string,
     researchTaskId: string,
@@ -689,6 +1004,7 @@ export class ResearchTaskService {
         ownerId,
         ...(conversationId ? { conversationId } : {}),
       },
+      include: { delegation: { select: { originTurnId: true } } },
     });
     if (!row) {
       throw new AgentRuntimeError('NOT_FOUND', 404);
@@ -726,6 +1042,16 @@ export class ResearchTaskService {
     if (!['COMPLETED', 'PARTIAL'].includes(row.status) || !parsedResult.success) {
       throw new AgentRuntimeError('REPORT_NOT_READY', 409);
     }
+    const publicationIntegrity = classifyResearchPublicationIntegrity({
+      taskStatus: row.status,
+      taskReason: row.reason,
+      result: row.result,
+      resultHash: row.resultHash,
+      journal: row.usageJournal,
+    });
+    if (publicationIntegrity === 'INVALID' || publicationIntegrity === 'NO_PUBLICATION') {
+      throw new AgentRuntimeError('REPORT_NOT_READY', 409);
+    }
 
     const rawInput =
       typeof row.input === 'object' && row.input !== null && !Array.isArray(row.input)
@@ -752,6 +1078,8 @@ export class ResearchTaskService {
         }
       : undefined;
 
+    const journal = researchExecutionJournalV2Schema.safeParse(row.usageJournal);
+    const quality = journal.success ? journal.data.quality : undefined;
     return {
       id: row.id,
       goal,
@@ -759,7 +1087,7 @@ export class ResearchTaskService {
       acceptedAt: row.acceptedAt,
       updatedAt: row.updatedAt,
       ...(inputSnapshot && Object.keys(inputSnapshot).length > 0 ? { inputSnapshot } : {}),
-      result: parsedResult.data,
+      result: projectStructuredResearchReportForLearner(parsedResult.data, quality?.brief, quality?.goalCoverage),
     };
   }
 
@@ -767,7 +1095,23 @@ export class ResearchTaskService {
     ownerId: string,
     conversationId?: string,
     cursor?: string,
+    scope: 'all' | 'active' = 'all',
+    limit?: number,
   ): Promise<ResearchListViewV1> {
+    if (conversationId) {
+      const conversation = await this.prisma.learningCompanionConversation.findFirst({
+        where: { id: conversationId, ownerId },
+        select: { id: true },
+      });
+      if (!conversation) {
+        throw new AgentRuntimeError('NOT_FOUND', 404);
+      }
+    }
+
+    const pageSize =
+      typeof limit === 'number' && Number.isFinite(limit)
+        ? Math.min(20, Math.max(1, Math.trunc(limit)))
+        : 20;
     let cursorFilter: Prisma.ResearchTaskWhereInput = {};
     if (cursor) {
       const [ts, id] = cursor.split('|');
@@ -786,19 +1130,21 @@ export class ResearchTaskService {
       where: {
         ownerId,
         ...(conversationId ? { conversationId } : {}),
+        ...(scope === 'active' ? { status: { in: [...RESEARCH_ACTIVE_STATUSES] } } : {}),
         ...cursorFilter,
       },
+      include: { delegation: { select: { originTurnId: true } } },
       orderBy: [{ acceptedAt: 'desc' }, { id: 'desc' }],
-      take: 21,
+      take: pageSize + 1,
     });
 
-    const hasMore = rows.length > 20;
-    const pageRows = rows.slice(0, 20);
+    const hasMore = rows.length > pageSize;
+    const pageRows = rows.slice(0, pageSize);
     const last = pageRows[pageRows.length - 1];
     const nextCursor = hasMore && last ? `${last.acceptedAt.toISOString()}|${last.id}` : null;
 
     return {
-      items: pageRows.map(toResearchView),
+      items: pageRows.map((row) => toResearchView(row)),
       nextCursor,
     };
   }
@@ -821,6 +1167,7 @@ export class ResearchTaskService {
         ownerId,
         ...(conversationId ? { conversationId } : {}),
       },
+      include: { delegation: { select: { originTurnId: true } } },
     });
     if (!existing) {
       throw new AgentRuntimeError('NOT_FOUND', 404);
@@ -832,44 +1179,65 @@ export class ResearchTaskService {
       throw new AgentRuntimeError('CONFLICT', 409);
     }
 
-    const updated = await this.prisma.researchTask.updateMany({
-      where: {
-        id: existing.id,
-        ownerId,
-        revision: existing.revision,
-        status: { in: [...RESEARCH_ACTIVE_STATUSES] },
-      },
-      data: {
-        status: 'CANCELLED',
-        phase: 'TERMINAL',
-        reason: 'CANCELLED',
-        revision: { increment: 1 },
-        workflowEpoch: { increment: 1 },
-        leaseUntil: null,
-        workerSlot: null,
-        handoffStatus: existing.handoffStatus === 'PENDING' ? 'REJECTED' : existing.handoffStatus,
-      },
-    });
+    let current = existing;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const updated = await this.prisma.researchTask.updateMany({
+        where: {
+          id: current.id,
+          ownerId,
+          revision: current.revision,
+          workflowEpoch: current.workflowEpoch,
+          status: { in: [...RESEARCH_ACTIVE_STATUSES] },
+        },
+        data: {
+          status: 'CANCELLED',
+          phase: 'TERMINAL',
+          reason: 'CANCELLED',
+          revision: { increment: 1 },
+          workflowEpoch: { increment: 1 },
+          leaseUntil: null,
+          workerSlot: null,
+          handoffStatus: current.handoffStatus === 'PENDING' ? 'REJECTED' : current.handoffStatus,
+        },
+      });
+      if (updated.count === 1) {
+        const latest = await this.prisma.researchTask.findUnique({
+          where: { id: existing.id },
+          include: { delegation: { select: { originTurnId: true } } },
+        });
+        if (!latest) throw new AgentRuntimeError('NOT_FOUND', 404);
+        return toResearchView(latest);
+      }
 
-    const latest = await this.prisma.researchTask.findUnique({ where: { id: existing.id } });
-    if (!latest) throw new AgentRuntimeError('NOT_FOUND', 404);
-    if (updated.count === 0 && !TERMINAL_STATUSES.has(latest.status)) {
-      throw new AgentRuntimeError('CONFLICT', 409);
+      const latest = await this.prisma.researchTask.findFirst({
+        where: { id: existing.id, ownerId, ...(conversationId ? { conversationId } : {}) },
+        include: { delegation: { select: { originTurnId: true } } },
+      });
+      if (!latest) throw new AgentRuntimeError('NOT_FOUND', 404);
+      if (TERMINAL_STATUSES.has(latest.status)) return toResearchView(latest);
+      if (input.expectedRevision !== undefined || attempt === 1) {
+        throw new AgentRuntimeError('CONFLICT', 409);
+      }
+      current = latest;
     }
-    return toResearchView(latest);
+    throw new AgentRuntimeError('CONFLICT', 409);
   }
 
   async claim(targetId: string, job: AiBackgroundJobV3): Promise<ResearchClaimResult> {
     const now = new Date();
-    const leaseUntil = new Date(now.getTime() + LEASE_MS);
 
     try {
       return await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = ${'ai'} FOR UPDATE`;
+        if (typeof tx.$executeRaw === 'function') {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('learning-operator:admission:v1'))`;
+        }
         const authority = await tx.aiRuntimeAuthority.findUnique({
           where: { id: 'ai' },
-          select: { generation: true, state: true },
+          select: { generation: true, state: true, capacityPolicy: true, capacityRevision: true },
         });
+        const capacityPolicy = loadAuthorityCapacityPolicy(authority);
+        const leaseUntil = new Date(now.getTime() + capacityPolicy.leaseMs);
         await tx.$queryRaw`SELECT id FROM research_tasks WHERE id = ${targetId} FOR UPDATE`;
         const task = await tx.researchTask.findUnique({ where: { id: targetId } });
         if (!task) {
@@ -938,6 +1306,21 @@ export class ResearchTaskService {
           return { kind: 'BUSY_LEASE' };
         }
 
+        // Shared DB slot allocation under authority + advisory lock (§10.1 / WP3)
+        let workerSlot: number | null = 0;
+        if (typeof tx.researchTask.findMany === 'function') {
+          workerSlot = await allocateExecutionSlot(tx, {
+            lane: 'RESEARCH',
+            ownerId: task.ownerId,
+            targetId: task.id,
+            policy: capacityPolicy,
+            now,
+          });
+          if (workerSlot === null) {
+            return { kind: 'BUSY_LEASE' };
+          }
+        }
+
         const nextLeaseToken = task.leaseToken + 1;
         const bound = await bindBackgroundJob(tx, job, nextLeaseToken);
         if (!bound) {
@@ -956,6 +1339,8 @@ export class ResearchTaskService {
             leaseToken: nextLeaseToken,
             leaseUntil,
             heartbeatAt: now,
+            workerSlot,
+            lastScheduledAt: now,
             status: task.status === 'QUEUED' ? 'PLANNING' : task.status,
             phase: task.phase === 'QUEUED' ? 'PLANNING' : task.phase,
             revision: { increment: 1 },
@@ -979,6 +1364,8 @@ export class ResearchTaskService {
             conversationId: task.conversationId,
             parentRequestId: task.parentRequestId,
             leaseToken: nextLeaseToken,
+            workerSlot,
+            capacityRevision: capacityPolicy.revision,
             writerGeneration: task.writerGeneration,
             workflowEpoch: task.workflowEpoch,
             revision: task.revision + 1,

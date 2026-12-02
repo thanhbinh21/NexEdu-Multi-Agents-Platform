@@ -1,7 +1,15 @@
 ﻿# NexEdu Research Advisor v1 — Final Implementation Plan & Execution Ledger
 
+> **2026-12-02 ICT — TECHNOLOGY ADVISOR V1 OFFICIAL ENGINE: V6 LITE (DEVELOPMENT CLOSED).** Cả **Standalone Research** (`/research`) và **Delegated Research** (`delegate_research@1`) hiện dùng chung engine **V6 Lite** (`research-quality-bounds-v6-lite-r1`, `finalizationVersion: 3`, `PUBLISHER_INDEX_POLICY_VERSION_V2`, một lượt DeepSeek `report-synth` và server-side citations). Xem chi tiết hợp nhất và nghiệm thu đóng Multi-Agent V1 tại [Demo Readiness Master Plan §9](NEXEDU-MULTI-AGENT-V1-DEMO-READINESS-MASTER-PLAN.md#9-nghiệm-thu-cuối-và-đóng-multi-agent-v1--2026-12-02-ict). Contracts, báo cáo và accounting V4/V5 lịch sử tiếp tục tương thích đọc lại.
+
+> **2026-12-02 - Scoped execution supersession: remaining delegated UC1 integration, affected provider portability and Gemini cleanup follow the new plan. Standalone Research acceptance, DeepSeek portability, historical accounting/reports and limitations remain; no subjective-quality campaign is reopened.** [Final Completion Master Plan](NEXEDU-MULTI-AGENT-PROVIDER-FINAL-COMPLETION-MASTER-PLAN.md). Research/audit/plan only; no implementation, acceptance or renewed LIVE allowance implied.
+
+
+
 > Authority: PO request and approved source-backed plan, 2026-11-29; PO V1 Acceptance & Final Closure, 2026-12-01. Status: **Agent 2 V1 — DONE (Development V1 Closed)** (§4.8 and [Quality Improvement Master Plan §12.20](NEXEDU-RESEARCH-ADVISOR-V1-QUALITY-IMPROVEMENT-MASTER-PLAN.md#1220-agent-2-v1-final-stabilization--closure--2026-12-01)). Production deployment readiness and formal human study remain separate future gates.
 > This is the sole Research v1 master plan (with §12.20 of the Quality Improvement Master Plan recording the final text-first/stabilization closure). Supersedes Gemini's earlier findings/counts, mandatory Gate 0/A-B campaign, Groq acceptance/fallback work, global flag inversion and flag-based rollback proposals.
+
+> **Latest scoped PO decision — 2026-12-01:** [Quality Master Plan §12.21](NEXEDU-RESEARCH-ADVISOR-V1-QUALITY-IMPROVEMENT-MASTER-PLAN.md#1221-po-amendment--evidence-driven-research-with-deterministic-finalization--2026-12-01) contains the targeted amendment for evidence-driven research and deterministic finalization, shared by standalone Research and delegated UC1. It replaces mandatory online REVIEW/REFINE in the future versioned profile. **Planning only; source/runtime unchanged, zero new LIVE calls.** Historical §4.8 acceptance and all stored journals/results remain intact; the amendment is not implemented or qualified. No separate implementation plan is created here.
 
 ## 1. Decisions and boundaries
 
@@ -262,6 +270,8 @@ Verification: RED→GREEN for document heading/grouping and terminal status vers
 
 
 ### 4.8 Agent 2 V1 Final Stabilization & Closure — 2026-12-01
+
+> **Current amendment status — 2026-12-02:** the Agent2 DONE verdict below is historical. Accepted DF-1–DF-5 V4 implementation and current qualification evidence are maintained at [Quality §12.21.7](NEXEDU-RESEARCH-ADVISOR-V1-QUALITY-IMPROVEMENT-MASTER-PLAN.md#12217-approved-implementation-checkpoint--2026-12-0102) and [Multi-Agent §20.2](NEXEDU-MULTI-AGENT-V1-MASTER-PLAN.md#202-final-integration-and-acceptance-continuation---2026-12-02). A fresh integrated V4 delegated PG/Redis/Kafka/actual-runner/finalizer/JOIN recording-stub case passed on final test source (1/1 selected; four unaffected cases skipped), and actual authenticated report/citation/reload Browser readback passed for task `df934128-293d-49a8-af02-8a91e1c7adcc`. Provider/CPM and retrieval remain stubbed, and the test consumer bridges the real services; no fresh production dispatcher/consumer or actual CPM settlement claim. The only newly authorized LIVE call was Groq DEL-08, SETTLED 971 input / 567 output, returning CHAT with no Research task. Routing cause remains unresolved; further LIVE paused for analysis, no new UNKNOWN/replay/replacement. G-LIVE INCOMPLETE, G-CLOSE OPEN; PO acceptance remains exclusively human. No application source, provider policy, credentials or architecture changed in this continuation.
 
 **Status: Agent 2 V1 — DONE (Development V1 Closed).** Following PO acceptance of Agent 2's research quality and functionality, final stabilization completed across the Kafka/model-dispatch lifecycle and technical cleanup boundaries (detailed ledger in [Quality Improvement Master Plan §12.20](NEXEDU-RESEARCH-ADVISOR-V1-QUALITY-IMPROVEMENT-MASTER-PLAN.md#1220-agent-2-v1-final-stabilization--closure--2026-12-01)):
 
