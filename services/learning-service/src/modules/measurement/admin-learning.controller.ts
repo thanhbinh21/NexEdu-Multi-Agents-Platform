@@ -6,6 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { ActiveAccountGuard } from '../../common/auth/active-account.guard.js';
 import { readHeaderValue, type Request, type Response } from '../../common/http.js';
 import { AdminAiOverviewClient, AdminAiOverviewClientError } from './admin-ai-overview.client.js';
+import { stateAfterOfficialAnswerChange, type QaBusinessState } from '../learning/qa-lifecycle.js';
 
 const paginationQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(1000).default(1),
@@ -585,10 +586,17 @@ export class AdminLearningController {
       }
       const hide = parsed.data.action === 'HIDE';
       const updated = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM questions WHERE id = ${existing.questionId} FOR UPDATE`;
         const answer = await tx.answer.update({
           where: { id: answerId },
           data: { isHidden: hide, hiddenReason: hide ? parsed.data.reason : null },
         });
+        const question = await tx.question.findUnique({ where: { id: existing.questionId } });
+        if (question?.visibility === 'COURSE') {
+          const count = await tx.answer.count({ where: { questionId: question.id, isOfficialAnswer: true, isHidden: false, deletedAt: null } });
+          const state = stateAfterOfficialAnswerChange(question.state as QaBusinessState, count > 0);
+          await tx.question.update({ where: { id: question.id }, data: { state, isAnswered: count > 0 } });
+        }
         await tx.communityModerationAction.create({
           data: {
             questionId: existing.questionId,
@@ -667,6 +675,7 @@ export class AdminLearningController {
       }
 
       const updated = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM questions WHERE id = ${id} FOR UPDATE`;
         const question = await tx.question.update({
           where: { id },
           data: updateData,

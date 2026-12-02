@@ -4,7 +4,7 @@ import { CreatorContentDocumentSchema, CreatorSkillCompositionSchema, type ApiRe
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import type { Course } from '../../../generated/prisma/index.js';
 import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
-import { computeEffectiveCourseMetadata } from '../../curriculum/application/course-authoring-command.js';
+import { assertCreatorContentNotDeleted, computeEffectiveCourseMetadata } from '../../curriculum/application/course-authoring-command.js';
 import { hasUsableLessonContent } from '../../curriculum/domain/course-version.validator.js';
 import { CourseVersionService } from './course-version.service.js';
 import { CreatorReviewService } from './creator-review.service.js';
@@ -56,6 +56,7 @@ export class CoursePublishService {
     if (course.instructorId !== instructorId && userRole.toLowerCase() !== 'admin') {
       throw new ForbiddenException('Forbidden — not your course');
     }
+    assertCreatorContentNotDeleted(course);
     return this.computeGuard(course);
   }
 
@@ -127,6 +128,9 @@ export class CoursePublishService {
     if (!course) return { kind: 'failure', statusCode: 404, message: 'Course not found' };
     if (course.instructorId !== instructorId && userRole.toLowerCase() !== 'admin') {
       return { kind: 'failure', statusCode: 403, message: 'Forbidden — not your course' };
+    }
+    if (course.creatorResourceKind === 'CONTENT' && course.creatorDeletedAt != null) {
+      return { kind: 'failure', statusCode: 404, message: 'Course not found' };
     }
     const eligibility = await checkCreatorMutationEligibility(instructorId, userRole, traceId);
     if (!eligibility.allowed) {
@@ -220,6 +224,7 @@ export class CoursePublishService {
     if (course.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') {
       throw new ForbiddenException('Khong co quyen - khong phai khoa hoc cua ban');
     }
+    assertCreatorContentNotDeleted(course);
     if (course.creatorResourceKind === 'CONTENT') {
       throw new ForbiddenException('Nội dung trong thư viện riêng không thể xuất bản thành sản phẩm.');
     }

@@ -2,14 +2,14 @@ import { Controller, Get, Post, Req, Res, UseGuards, Param } from '@nestjs/commo
 import { Request, Response } from 'express';
 import { randomBytes, randomUUID } from 'crypto';
 import { z } from 'zod';
-import type { ApiResponse, ContinuePaymentResult, CreateOrderResult, OrderDto, OrderLineDto } from '@lms/types';
+import type { ApiResponse, ContinuePaymentResult, CreatorPathPurchaseQuoteDto, CreateOrderResult, OrderDto, OrderLineDto } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { logger } from '@lms/logger';
 import { buildSePayPaymentInfo, loadSePayConfig, type SePayConfig } from '../lib/sepay.js';
-import { fetchCourseByIdWithStatus, type CourseLite } from '../lib/course-client.js';
+import { fetchCourseByIdWithStatus, fetchCreatorPathPurchaseCatalog, type CourseLite } from '../lib/course-client.js';
 import { checkEnrollmentStatus } from '../lib/learning-client.js';
-import { appendOrderEvents, lockOrderForEventAppend, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
+import { appendOrderEvents, lockOrderForEventAppend, lockUserCreatorContentCheckout, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 import { enqueueCreatorPathOrderRefundedOutbox, enqueuePaymentRefundedOutbox } from '../lib/outbox.js';
 import { ensureActiveCommercialPolicy, validateCommercialPolicyRatios } from '../lib/commercial-policy.js';
 import {
@@ -40,6 +40,7 @@ const continuePaymentSchema = z.object({
 });
 const PAYMENT_INSTRUCTIONS_TTL_MS = 15 * 60_000;
 const DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE = 'Thanh toán có phí hiện chưa khả dụng. Hãy thử lại sau.';
+const CREATOR_PATH_PURCHASE_DISABLED_MESSAGE = 'Thanh toán lộ trình Creator hiện chưa khả dụng. Hãy thử lại sau.';
 const DEVELOPMENT_REFUND_CONFIRM_DISABLED_MESSAGE = 'Xác nhận hoàn tiền hiện chưa khả dụng. Hãy thử lại sau.';
 
 class SePayConfigurationUnavailableError extends Error {
@@ -71,6 +72,10 @@ function safeApiErrorMessage(code: number): string {
 
 function isPricedCheckoutEnabled(): boolean {
   return process.env.NODE_ENV !== 'development' || process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED === 'true';
+}
+
+function isCreatorPathPurchaseEnabled(): boolean {
+  return process.env.PAYMENT_CREATOR_PATH_PURCHASE_ENABLED === 'true';
 }
 
 function isDevelopmentRefundConfirmationEnabled(): boolean {
@@ -434,6 +439,8 @@ type CreatorPathQuoteManifest = {
   }>;
 };
 
+type CreatorPathQuoteSnapshot = { manifest: CreatorPathQuoteManifest; amount: number };
+
 function isCreatorPathQuoteManifest(value: unknown): value is CreatorPathQuoteManifest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
@@ -455,6 +462,31 @@ function isCreatorPathQuoteManifest(value: unknown): value is CreatorPathQuoteMa
     });
 }
 
+function toPathQuoteDto(snapshot: CreatorPathQuoteSnapshot, quoteId: string | null, expiresAt: Date | null): CreatorPathPurchaseQuoteDto {
+  return {
+    quoteId,
+    pathId: snapshot.manifest.pathId,
+    slug: snapshot.manifest.pathSlug,
+    pathRevision: snapshot.manifest.pathRevision,
+    pathFingerprint: snapshot.manifest.pathFingerprint,
+    creatorId: snapshot.manifest.creatorId,
+    title: snapshot.manifest.title,
+    amount: snapshot.amount,
+    currency: 'VND',
+    expiresAt: expiresAt?.toISOString() ?? null,
+    requiresRegistration: snapshot.amount === 0,
+    contents: snapshot.manifest.contents.map((content) => ({
+      contentId: content.contentId,
+      courseVersionId: content.courseVersionId,
+      title: content.title,
+      slug: content.slug,
+      unitPriceVnd: content.unitPriceVnd,
+      chargedAmountVnd: content.chargedAmountVnd,
+      accessAtQuote: content.accessAtQuote,
+    })),
+  };
+}
+
 function generatePaymentCode(): string {
   // SePay extracts at most 30 alphanumeric suffix characters after its configured prefix.
   return `NEX${randomBytes(15).toString('hex').toUpperCase()}`;
@@ -464,14 +496,109 @@ function generatePaymentCode(): string {
 export class OrderController {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async resolveCreatorPathQuote(pathId: string, userId: string, traceId: string): Promise<
+    | { kind: 'FOUND'; snapshot: CreatorPathQuoteSnapshot }
+    | { kind: 'NOT_FOUND' }
+    | { kind: 'UNAVAILABLE' }
+    | { kind: 'CONTENT_UNAVAILABLE' }
+  > {
+    const lookup = await fetchCreatorPathPurchaseCatalog(pathId, traceId);
+    if (lookup.kind !== 'FOUND') return { kind: lookup.kind };
+    const catalog = lookup.catalog;
+    if (catalog.contents.some((content) => !content.available || !content.courseVersionId || content.priceVnd === null)) {
+      return { kind: 'CONTENT_UNAVAILABLE' };
+    }
+
+      const [accessStates, priorPathPurchases, priorContentPurchases] = await Promise.all([
+      Promise.all(catalog.contents.map((content) => checkEnrollmentStatus(userId, content.contentId, traceId))),
+      this.prisma.orderLine.findMany({
+        where: {
+          contentId: { in: catalog.contents.map((content) => content.contentId) },
+          accessAtQuote: 'NEW',
+          order: { userId, productType: 'CREATOR_PATH', status: 'COMPLETED' },
+        },
+        select: { contentId: true },
+      }),
+        this.prisma.order.findMany({
+          where: {
+            userId, productType: 'COURSE', courseId: { in: catalog.contents.map((content) => content.contentId) }, status: 'COMPLETED',
+          },
+          select: { courseId: true },
+        }),
+    ]);
+    if (accessStates.some((state) => state === 'UNAVAILABLE')) return { kind: 'UNAVAILABLE' };
+    const alreadyPurchased = new Set(priorPathPurchases.map((line) => line.contentId));
+      for (const order of priorContentPurchases) {
+        if (order.courseId) alreadyPurchased.add(order.courseId);
+      }
+    const manifest: CreatorPathQuoteManifest = {
+      pathId: catalog.pathId,
+      pathSlug: catalog.pathSlug,
+      pathRevision: catalog.pathRevision,
+      pathFingerprint: catalog.pathFingerprint,
+      creatorId: catalog.creatorId,
+      title: catalog.title,
+      learningMode: catalog.learningMode,
+      contentOrder: catalog.contentOrder,
+      contents: catalog.contents.map((content, index) => {
+        const owned = accessStates[index] === 'ACTIVE' || alreadyPurchased.has(content.contentId);
+        const unitPriceVnd = content.priceVnd!;
+        return {
+          lineId: content.contentId,
+          contentId: content.contentId,
+          courseVersionId: content.courseVersionId!,
+          title: content.title,
+          slug: content.slug,
+          unitPriceVnd,
+          chargedAmountVnd: owned ? 0 : unitPriceVnd,
+          accessAtQuote: owned ? 'ALREADY_OWNED' : 'NEW',
+        };
+      }),
+    };
+    return { kind: 'FOUND', snapshot: { manifest, amount: manifest.contents.reduce((total, content) => total + content.chargedAmountVnd, 0) } };
+  }
+
+  private async issueCreatorPathQuote(userId: string, snapshot: CreatorPathQuoteSnapshot): Promise<CreatorPathPurchaseQuoteDto> {
+    if (snapshot.amount === 0) return toPathQuoteDto(snapshot, null, null);
+    const expiresAt = new Date(Date.now() + 5 * 60_000);
+    const quote = await this.prisma.creatorPathPurchaseQuote.create({
+      data: {
+        userId,
+        pathId: snapshot.manifest.pathId,
+        pathRevision: snapshot.manifest.pathRevision,
+        pathFingerprint: snapshot.manifest.pathFingerprint,
+        manifest: snapshot.manifest as unknown as Prisma.InputJsonValue,
+        amount: snapshot.amount,
+        currency: 'VND',
+        expiresAt,
+      },
+      select: { id: true },
+    });
+    return toPathQuoteDto(snapshot, quote.id, expiresAt);
+  }
+
   @Get('api/creator-paths/:pathId/quote')
   @UseGuards(AuthGuard, ActiveAccountGuard)
   async quoteCreatorPath(@Param('pathId') pathId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = res.locals.userId as string;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pathId)) {
       return apiError(res, 400, 'A valid Creator Path ID is required', traceId);
     }
-    return apiError(res, 410, 'Creator Path purchases are no longer available', traceId);
+    try {
+      const resolved = await this.resolveCreatorPathQuote(pathId, userId, traceId);
+      if (resolved.kind === 'NOT_FOUND') return apiError(res, 404, 'Creator Path not found', traceId);
+      if (resolved.kind === 'UNAVAILABLE') return apiError(res, 503, 'Ownership could not be verified. Try again before checkout.', traceId);
+      if (resolved.kind === 'CONTENT_UNAVAILABLE') return apiError(res, 409, 'A Content in this path is not currently available for purchase', traceId);
+      if (resolved.snapshot.amount > 0 && !isCreatorPathPurchaseEnabled()) {
+        return apiError(res, 503, CREATOR_PATH_PURCHASE_DISABLED_MESSAGE, traceId);
+      }
+      const quote = await this.issueCreatorPathQuote(userId, resolved.snapshot);
+      return res.status(200).json({ success: true, code: 200, message: quote.requiresRegistration ? 'Lộ trình Creator đã sẵn sàng để đăng ký miễn phí.' : 'Đã tạo báo giá lộ trình Creator.', data: quote, trace_id: traceId });
+    } catch (error) {
+      logger.error({ errorCode: 'CREATOR_PATH_QUOTE_FAILED', traceId }, 'Creator Path quote failed');
+      return apiError(res, 503, 'Creator Path price or access could not be verified. Try again.', traceId);
+    }
   }
 
   @Post('api/creator-paths/:pathId/orders')
@@ -484,20 +611,181 @@ export class OrderController {
       || typeof quoteId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(quoteId)) {
       return apiError(res, 400, 'A Creator Path and a server-issued quote are required', traceId);
     }
+    if (!isPricedCheckoutEnabled()) return apiError(res, 503, DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE, traceId);
+    const sepayConfigFlag = await readRuntimeSystemConfig({
+      caller: 'payment-service',
+      key: 'sepay_enabled',
+      fallback: true,
+      validate: (value): value is boolean => typeof value === 'boolean',
+      traceId,
+    });
+    if (!sepayConfigFlag.value) {
+      return res.status(503).json({
+        success: false,
+        code: 503,
+        message: DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE,
+        data: null,
+        trace_id: traceId,
+      });
+    }
+
     try {
       const quote = await this.prisma.creatorPathPurchaseQuote.findUnique({ where: { id: quoteId } });
       if (!quote || quote.pathId !== pathId || quote.userId !== userId) return apiError(res, 404, 'Creator Path quote not found', traceId);
+      if (!isCreatorPathQuoteManifest(quote.manifest)) return apiError(res, 409, 'Creator Path quote is invalid; request a new quote', traceId);
+
       if (quote.orderId) {
         const quotedOrder = await this.prisma.order.findUnique({ where: { id: quote.orderId } });
         if (quotedOrder?.userId === userId && quotedOrder.productType === 'CREATOR_PATH' && quotedOrder.creatorPathId === pathId) {
           if (quotedOrder.status === 'PENDING' && isPaymentInfoStillUsable(quotedOrder, new Date())) {
+            if (!isPricedCheckoutEnabled()) return apiError(res, 503, DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE, traceId);
             const data = toCreatorPathOrderResult(quotedOrder);
             return res.status(200).json({ success: true, code: 200, message: 'Đơn lộ trình Creator đã sẵn sàng thanh toán.', data, trace_id: traceId });
           }
           if (quotedOrder.status === 'COMPLETED') return apiError(res, 409, 'This Creator Path order has already been paid', traceId);
         }
       }
-      return apiError(res, 410, 'New Creator Path orders are no longer available', traceId);
+
+      if (quote.amount.toNumber() > 0 && !isCreatorPathPurchaseEnabled()) {
+        return apiError(res, 503, CREATOR_PATH_PURCHASE_DISABLED_MESSAGE, traceId);
+      }
+
+      const current = await this.resolveCreatorPathQuote(pathId, userId, traceId);
+      if (current.kind === 'NOT_FOUND') return apiError(res, 404, 'Creator Path not found', traceId);
+      if (current.kind === 'UNAVAILABLE') return apiError(res, 503, 'Ownership could not be verified. Try again before checkout.', traceId);
+      if (current.kind === 'CONTENT_UNAVAILABLE') return apiError(res, 409, 'A Content in this path is not currently available for purchase', traceId);
+      const quoteChanged = hashEvidence(current.snapshot.manifest) !== hashEvidence(quote.manifest)
+        || current.snapshot.amount !== quote.amount.toNumber();
+      if (quoteChanged || quote.expiresAt.getTime() <= Date.now() || quote.orderId) {
+        const refreshedQuote = await this.issueCreatorPathQuote(userId, current.snapshot);
+        return res.status(409).json({
+          success: false, code: 409, message: 'Báo giá hoặc trạng thái lộ trình vừa thay đổi. Hãy xem lại mức giá mới trước khi tiếp tục.',
+          data: { quote: refreshedQuote }, trace_id: traceId,
+        });
+      }
+      if (current.snapshot.amount <= 0) return apiError(res, 409, 'This Creator Path should be registered through Learning without a payment order', traceId);
+
+      const config = requireSePayConfig();
+      const paymentCode = generatePaymentCode();
+      const paymentInfo = buildSePayPaymentInfo(config, { orderCode: paymentCode, amount: current.snapshot.amount });
+      const orderId = randomUUID();
+      const now = new Date();
+      const policyResult = await this.prisma.$transaction(async (tx) => {
+        await lockUserCreatorContentCheckout(tx, userId);
+        const lockedQuote = await tx.creatorPathPurchaseQuote.findUnique({ where: { id: quoteId } });
+        if (!lockedQuote || lockedQuote.orderId || lockedQuote.expiresAt.getTime() <= Date.now()) return { kind: 'QUOTE_STALE' as const };
+
+        const newlyPurchasedContents = current.snapshot.manifest.contents.filter((entry) => entry.accessAtQuote === 'NEW').map((entry) => entry.contentId);
+        const completedLines = await tx.orderLine.findMany({
+          where: {
+            contentId: { in: newlyPurchasedContents }, accessAtQuote: 'NEW',
+            order: { userId, productType: 'CREATOR_PATH', status: 'COMPLETED' },
+          },
+          select: { contentId: true },
+        });
+        if (completedLines.length > 0) return { kind: 'QUOTE_STALE' as const };
+
+        const pending = await tx.order.findFirst({
+          where: { userId, creatorPathId: pathId, productType: 'CREATOR_PATH', status: 'PENDING', expiresAt: { gt: now } },
+          include: { lines: true }, orderBy: { createdAt: 'desc' },
+        });
+        if (pending) {
+          const sameSnapshot = hashEvidence(pending.purchaseManifest) === hashEvidence(current.snapshot.manifest)
+            && Math.round(pending.amount.toNumber()) === current.snapshot.amount;
+          if (sameSnapshot && isPaymentInfoStillUsable(pending, now)) {
+            await tx.creatorPathPurchaseQuote.update({ where: { id: quoteId }, data: { orderId: pending.id } });
+            return { kind: 'PAY' as const, order: pending, created: false };
+          }
+          await expirePendingOrder(tx, pending, traceId, now);
+        }
+
+        const chargedContentIds = current.snapshot.manifest.contents
+          .filter((entry) => entry.accessAtQuote === 'NEW' && entry.chargedAmountVnd > 0)
+          .map((entry) => entry.contentId);
+        if (chargedContentIds.length > 0) {
+          const [pendingPathLine, pendingContentOrder, completedContentOrder] = await Promise.all([
+            tx.orderLine.findFirst({
+              where: {
+                contentId: { in: chargedContentIds }, accessAtQuote: 'NEW', chargedAmount: { gt: 0 },
+                order: {
+                  userId, productType: 'CREATOR_PATH', status: 'PENDING', expiresAt: { gt: now },
+                  creatorPathId: { not: pathId },
+                },
+              },
+              select: { orderId: true },
+            }),
+            tx.order.findFirst({
+              where: { userId, productType: 'COURSE', courseId: { in: chargedContentIds }, status: 'PENDING', expiresAt: { gt: now } },
+              select: { id: true },
+            }),
+            tx.order.findFirst({
+              where: { userId, productType: 'COURSE', courseId: { in: chargedContentIds }, status: 'COMPLETED' },
+              select: { id: true },
+            }),
+          ]);
+          if (pendingPathLine || pendingContentOrder) return { kind: 'PENDING_CONTENT_CHECKOUT' as const };
+          if (completedContentOrder) return { kind: 'QUOTE_STALE' as const };
+        }
+
+        const revenuePolicy = await ensureActiveCommercialPolicy(tx, now);
+        const ttlExpiresAt = new Date(now.getTime() + PAYMENT_INSTRUCTIONS_TTL_MS);
+        await appendOrderEvents(tx, orderId, [
+          {
+            eventType: ORDER_EVENT_TYPES.ORDER_CREATED,
+            payload: {
+              orderId, userId, productType: 'CREATOR_PATH', creatorPathId: pathId,
+              courseId: null, courseVersionId: null, instructorId: current.snapshot.manifest.creatorId,
+              productTitle: current.snapshot.manifest.title, pathRevision: current.snapshot.manifest.pathRevision,
+              pathFingerprint: current.snapshot.manifest.pathFingerprint, amount: current.snapshot.amount,
+              revenueSharePct: revenuePolicy.revenueSharePct, platformFeePct: revenuePolicy.platformFeePct,
+              commercialPolicyVersion: revenuePolicy.version, commercialPolicySnapshot: revenuePolicy,
+              currency: config.currency, paymentCode, traceId,
+            },
+            metadata: { traceId, actorId: userId, source: 'payment-service', productType: 'CREATOR_PATH' },
+            occurredAt: now,
+          },
+          {
+            eventType: ORDER_EVENT_TYPES.PAYMENT_INSTRUCTIONS_GENERATED,
+            payload: { orderId, provider: 'sepay', paymentCode, qrCodeUrl: paymentInfo.qrCodeUrl, expiresAt: ttlExpiresAt.toISOString() },
+            metadata: { traceId, actorId: userId, source: 'payment-service' },
+            occurredAt: now,
+          },
+        ]);
+        const order = await tx.order.create({
+          data: {
+            id: orderId, userId, productType: 'CREATOR_PATH', courseId: null, courseVersionId: null,
+            creatorPathId: pathId, productTitle: current.snapshot.manifest.title,
+            purchaseManifest: current.snapshot.manifest as unknown as Prisma.InputJsonValue,
+            instructorId: current.snapshot.manifest.creatorId,
+            amount: current.snapshot.amount, revenueSharePct: revenuePolicy.revenueSharePct,
+            platformFeePct: revenuePolicy.platformFeePct, commercialPolicyId: revenuePolicy.id,
+            commercialPolicyVersion: revenuePolicy.version,
+            commercialPolicySnapshot: revenuePolicy as unknown as Prisma.InputJsonValue,
+            currency: config.currency, status: 'PENDING', paymentMethod: 'SEPAY', paymentCode,
+            paymentQrUrl: paymentInfo.qrCodeUrl, expiresAt: ttlExpiresAt, traceId,
+            webhookAudits: { create: { provider: 'sepay', signatureValid: true, outcome: 'PAYMENT_INSTRUCTIONS_CREATED', payload: { paymentCode, amount: current.snapshot.amount, currency: config.currency }, note: 'Created SePay QR payment instructions for Creator Path' } },
+            lines: { create: current.snapshot.manifest.contents.map((line) => ({
+              lineId: line.lineId, contentId: line.contentId, courseVersionId: line.courseVersionId,
+              contentTitle: line.title, contentSlug: line.slug, unitPrice: line.unitPriceVnd,
+              chargedAmount: line.chargedAmountVnd, accessAtQuote: line.accessAtQuote,
+            })) },
+          },
+          include: { lines: true },
+        });
+        await tx.creatorPathPurchaseQuote.update({ where: { id: quoteId }, data: { orderId: order.id } });
+        return { kind: 'PAY' as const, order, created: true };
+      });
+      if (policyResult.kind === 'PENDING_CONTENT_CHECKOUT') {
+        return apiError(res, 409, 'A paid Content in this path is part of another pending checkout. Complete that order or wait for it to expire before continuing.', traceId);
+      }
+      if (policyResult.kind === 'QUOTE_STALE') {
+        const refreshed = await this.resolveCreatorPathQuote(pathId, userId, traceId);
+        const nextQuote = refreshed.kind === 'FOUND' ? await this.issueCreatorPathQuote(userId, refreshed.snapshot) : null;
+        return res.status(409).json({ success: false, code: 409, message: 'Quyền sở hữu lộ trình vừa thay đổi. Hãy xem lại báo giá mới trước khi tiếp tục.', data: { quote: nextQuote }, trace_id: traceId });
+      }
+      const order = policyResult.order as PaymentOrderRecord;
+      const result: CreateOrderResult = toCreatorPathOrderResult(order);
+      return res.status(policyResult.created ? 201 : 200).json({ success: true, code: policyResult.created ? 201 : 200, message: 'Đơn lộ trình Creator đã sẵn sàng thanh toán.', data: result, trace_id: traceId });
     } catch (error) {
       const configUnavailable = error instanceof SePayConfigurationUnavailableError;
       logger.error({ errorCode: configUnavailable ? 'SEPAY_CONFIGURATION_UNAVAILABLE' : 'CREATOR_PATH_ORDER_CREATE_FAILED', traceId }, 'Creator Path order creation failed');
@@ -527,7 +815,7 @@ export class OrderController {
       return res.status(503).json({
         success: false,
         code: 503,
-        message: 'Cổng thanh toán SePay hiện đang tạm tắt theo cấu hình hệ thống.',
+        message: DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE,
         data: null,
         trace_id: traceId,
       });
@@ -685,7 +973,7 @@ export class OrderController {
       return res.status(503).json({
         success: false,
         code: 503,
-        message: 'Cổng thanh toán SePay hiện đang tạm tắt theo cấu hình hệ thống.',
+        message: DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE,
         data: null,
         trace_id: traceId,
       });
@@ -716,7 +1004,7 @@ export class OrderController {
         if (targetOrder.status === 'PENDING') {
           await this.prisma.$transaction((tx) => expirePendingOrder(tx, targetOrder, traceId, now));
         }
-        return apiError(res, 410, 'Lộ trình đã ngừng bán và mã thanh toán không còn hiệu lực.', traceId);
+        return apiError(res, 409, 'Creator Path payment instructions expired. Request a new quote before paying.', traceId);
       }
       const targetCourseId = targetOrder.courseId;
       if (!targetCourseId) return apiError(res, 409, 'Course order is missing its Course reference', traceId);

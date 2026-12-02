@@ -104,6 +104,7 @@ interface VideoPlayerProps {
     certificateNumber?: string | null;
   }) => void;
   onPositionChange?: (seconds: number) => void;
+  seekRequest?: { seconds: number; sequence: number };
 }
 
 export function VideoPlayer({
@@ -124,6 +125,7 @@ export function VideoPlayer({
   captionLanguage,
   onComplete,
   onPositionChange,
+  seekRequest,
 }: VideoPlayerProps) {
   const videoRef = useRef<MuxPlayerRefAttributes>(null);
   const youtubeContainerRef = useRef<HTMLDivElement>(null);
@@ -145,6 +147,14 @@ export function VideoPlayer({
   const [mediaDurationSec, setMediaDurationSec] = useState(initialMediaDuration);
   const [playheadSeconds, setPlayheadSeconds] = useState(lastPosition);
   const [captionsEnabled, setCaptionsEnabled] = useState(true);
+  const requestedSeek = useRef(seekRequest?.seconds);
+  useEffect(() => {
+    if (!seekRequest || !Number.isFinite(seekRequest.seconds) || seekRequest.seconds < 0) return;
+    requestedSeek.current = seekRequest.seconds;
+    const seconds = Math.min(seekRequest.seconds, mediaDurationRef.current || duration);
+    if (sourceType === 'YOUTUBE') youtubePlayerRef.current?.seekTo(seconds, true);
+    else if (videoRef.current) videoRef.current.currentTime = seconds;
+  }, [seekRequest, duration, sourceType]);
 
   const thresholdPercent = completionRule.thresholdPercent ?? 80;
 
@@ -262,7 +272,8 @@ export function VideoPlayer({
             youtubePlayerRef.current = event.target;
             const actualDuration = event.target.getDuration();
             updateMediaDuration(actualDuration);
-            const resumePosition = actualDuration > 0 ? Math.min(lastPosition, actualDuration) : event.target.getCurrentTime();
+            const initialPosition = requestedSeek.current ?? lastPosition;
+            const resumePosition = actualDuration > 0 ? Math.min(initialPosition, actualDuration) : event.target.getCurrentTime();
             if (resumePosition > 0) event.target.seekTo(resumePosition, true);
             updatePosition(resumePosition, actualDuration);
           },
@@ -309,8 +320,9 @@ export function VideoPlayer({
     const element = videoRef.current;
     if (!element) return;
     updateMediaDuration(element.duration);
-    if (lastPosition > 0) element.currentTime = lastPosition;
-    updatePosition(lastPosition > 0 ? lastPosition : element.currentTime, element.duration);
+    const position = Math.min(requestedSeek.current ?? lastPosition, element.duration || duration);
+    if (position >= 0) element.currentTime = position;
+    updatePosition(position, element.duration);
   };
 
   const handleComplete = async () => {

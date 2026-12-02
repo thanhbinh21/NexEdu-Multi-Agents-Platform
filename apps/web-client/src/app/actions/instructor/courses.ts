@@ -49,6 +49,36 @@ export async function getInstructorCoursesAction() {
   return callApi<CourseDto[]>(`/course/api/instructor/courses`, { method: 'GET' }, true);
 }
 
+export async function deleteCreatorContentAction(courseId: string) {
+  const result = await callApi<null>(
+    `/course/api/courses/${encodeURIComponent(courseId)}`,
+    { method: 'DELETE' },
+    true,
+  );
+
+  if (result.success) {
+    revalidatePath('/creator/studio/contents');
+    revalidatePath(`/creator/studio/contents/${encodeURIComponent(courseId)}`);
+    revalidatePath('/courses');
+    revalidateTag('courses', 'max');
+    return { success: true, code: result.code, message: 'Đã xóa Content.' };
+  }
+
+  const message = result.code === 401
+    ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
+    : result.code === 403
+      ? 'Bạn không có quyền xóa Content này.'
+      : result.code === 404
+        ? 'Content không còn trong danh sách. Hãy tải lại để kiểm tra.'
+        : result.code === 409
+          ? 'Content không ở trạng thái có thể xóa. Hãy tải lại danh sách để kiểm tra.'
+          : result.code === 429
+            ? 'Bạn thao tác quá nhanh. Vui lòng đợi một chút rồi thử lại.'
+            : 'Chưa xóa được Content. Vui lòng thử lại sau.';
+
+  return { success: false, code: result.code, message };
+}
+
 export async function getCourseByIdAction(courseId: string) {
   return callApi<CourseDto>(`/course/api/instructor/courses/${courseId}`, { method: 'GET' }, true);
 }
@@ -64,12 +94,13 @@ export async function createCourseAction(
   idempotencyKey?: string,
   price = 0,
   contentFormat?: 'VIDEO' | 'ARTICLE',
+  information?: { categoryId: string; level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED'; language: string },
 ) {
   const result = await callApi<CourseDto>(
     '/course/api/courses',
     {
       method: 'POST',
-      body: JSON.stringify({ title, description, creatorResourceKind, ...(idempotencyKey ? { idempotencyKey } : {}), price, ...(contentFormat ? { contentFormat } : {}) }),
+      body: JSON.stringify({ title, description, creatorResourceKind, ...(idempotencyKey ? { idempotencyKey } : {}), price, ...(contentFormat ? { contentFormat } : {}), ...(information ? { categoryId: information.categoryId, level: information.level } : {}) }),
     },
     true,
   );
@@ -78,6 +109,29 @@ export async function createCourseAction(
     return { success: false, message: result.message, courseId: null };
   }
 
+  if (information) {
+    const current = await callApi<CourseDto>(`/course/api/instructor/courses/${encodeURIComponent(result.data.id)}`, { method: 'GET' }, true);
+    const draft = current.data?.authoringDraft;
+    if (!current.success || !current.data) return { success: false, message: 'Chưa tải được bản nháp vừa tạo. Thông tin đã nhập vẫn được giữ; hãy thử lại.', courseId: null };
+    const promise = draft?.promise ?? {
+      outcomes: [], targetLearners: [], prerequisites: [], workload: '', completionSummary: '', language: information.language,
+      guidedLearningMinutes: null, optionalPracticeMinutes: null,
+    };
+    if (!draft?.promise || promise.language !== information.language) {
+      const saved = await updateCourseAction(result.data.id, {
+        expectedRevision: current.data!.draftRevision ?? 0,
+        authoringDraft: {
+          ...draft,
+          promise: { ...promise, guidedLearningMinutes: promise.guidedLearningMinutes ?? null, optionalPracticeMinutes: promise.optionalPracticeMinutes ?? null, language: information.language },
+          completionPolicy: {
+            requiredAssessmentKeys: draft?.completionPolicy?.requiredAssessmentKeys ?? [],
+            outcomeMappings: (draft?.completionPolicy?.outcomeMappings ?? []).map(mapping => ({ ...mapping, assessmentEvidence: mapping.assessmentEvidence ?? [] })),
+          },
+        },
+      });
+      if (!saved.success) return { success: false, message: 'Chưa lưu được ngôn ngữ. Thông tin đã nhập vẫn được giữ; hãy thử lại.', courseId: null };
+    }
+  }
   return { success: true, message: result.message, courseId: result.data.id };
 }
 

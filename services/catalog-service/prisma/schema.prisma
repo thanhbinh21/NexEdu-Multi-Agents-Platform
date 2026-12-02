@@ -70,6 +70,9 @@ model Course {
   title           String
   slug            String       @unique
   creatorResourceKind String    @default("COURSE") @map("creator_resource_kind")
+  creatorDeletedAt DateTime?    @map("creator_deleted_at")
+  qaEnabled       Boolean?     @map("qa_enabled")
+  qaConfigurationRevision Int   @default(0) @map("qa_configuration_revision")
   description     String?
   thumbnail       String?
   price           Decimal      @default(0) @db.Decimal(10, 2)
@@ -128,6 +131,9 @@ model CreatorLearningPath {
   slug                String   @unique
   creatorId           String   @map("creator_id")
   status              String   @default("DRAFT")
+  /// Null preserves the legacy per-Content Q&A policy for paths created before Path-level configuration.
+  qaEnabled           Boolean? @default(false) @map("qa_enabled")
+  qaConfigurationRevision Int  @default(0) @map("qa_configuration_revision")
   moderationStatus    String   @default("VISIBLE") @map("moderation_status")
   moderationVersion   Int      @default(0) @map("moderation_version")
   moderationReason    String?  @map("moderation_reason") @db.Text

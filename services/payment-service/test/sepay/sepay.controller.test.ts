@@ -219,11 +219,12 @@ describe('SePayController payment completion contract', () => {
   });
 
   it('does not grant access when a valid late callback targets an expired order', async () => {
-    tx.order.findUnique.mockResolvedValue(order('EXPIRED'));
+    const expiredOrder = order('EXPIRED', new Date('2026-11-30T00:00:00Z'));
+    tx.order.findUnique.mockResolvedValue(expiredOrder);
     const controller = new SePayController(prismaMock as never);
 
     const outcome = await controller.completePaidOrderFromSePay({
-      order: order('EXPIRED') as never,
+      order: expiredOrder as never,
       webhook: { ...webhook, transactionDate: '2026-12-01 12:00:00' },
       traceId: 'trace-sepay-expired-late-callback',
     });
@@ -241,7 +242,7 @@ describe('SePayController payment completion contract', () => {
   });
 
   it('expires a pending order before ignoring a valid callback received after its payment URL expired', async () => {
-    const expiredOrder = order('PENDING', new Date(Date.now() - 1_000));
+    const expiredOrder = order('PENDING', new Date('2026-11-30T00:00:00Z'));
     tx.order.findUnique.mockResolvedValue(expiredOrder);
     const controller = new SePayController(prismaMock as never);
 

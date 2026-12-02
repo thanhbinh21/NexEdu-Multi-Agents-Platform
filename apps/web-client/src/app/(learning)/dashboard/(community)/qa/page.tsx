@@ -19,6 +19,9 @@ const STATUS_OPTIONS: Array<{ value: QaStatus; label: string }> = [
   { value: 'all', label: 'Tất cả' },
   { value: 'open', label: 'Chưa có trả lời' },
   { value: 'answered', label: 'Đã có trả lời' },
+  { value: 'follow_up', label: 'Hỏi tiếp' },
+  { value: 'resolved', label: 'Đã giải quyết' },
+  { value: 'closed', label: 'Đã đóng' },
 ];
 
 export default function DashboardQaPage() {
@@ -69,8 +72,8 @@ export default function DashboardQaPage() {
   const questions = useMemo(() => currentData?.items || [], [currentData]);
   const stats = useMemo(() => {
     const total = currentData?.pagination.total ?? 0;
-    const answered = questions.filter((q) => q.isAnswered).length;
-    const waiting = questions.filter((q) => !q.isAnswered).length;
+    const answered = questions.filter((q) => q.state === 'ANSWERED').length;
+    const waiting = questions.filter((q) => q.state === 'PENDING' || q.state === 'FOLLOW_UP').length;
     return { total, answered, waiting };
   }, [currentData?.pagination.total, questions]);
 
@@ -177,7 +180,8 @@ export default function DashboardQaPage() {
                         question.isAnswered ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                       }`}
                     >
-                      {question.isAnswered ? 'Đã trả lời' : 'Đang chờ'}
+                      {{ PENDING: 'Cần xử lý', ANSWERED: 'Đã phản hồi', FOLLOW_UP: 'Hỏi tiếp', RESOLVED: 'Đã giải quyết', CLOSED: 'Đã đóng' }[question.state]}
+                      {question.lockedAt ? ' · Đã khóa' : !question.effectiveQaEnabled ? ' · Chỉ xem' : ''}
                     </span>
                   </div>
                   <p className="mt-3 text-xs font-semibold text-muted-foreground">

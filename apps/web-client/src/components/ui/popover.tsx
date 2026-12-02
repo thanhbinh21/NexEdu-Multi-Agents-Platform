@@ -4,6 +4,7 @@ import * as React from "react"
 import { createPortal } from "react-dom"
 import { cn } from "@/lib/utils"
 import { useHydrated } from "@/hooks/use-hydrated"
+import { fitPopoverToAnchor } from "./popover-position"
 
 type PopoverAlign = "start" | "center" | "end"
 type PopoverSide = "top" | "right" | "bottom" | "left"
@@ -122,14 +123,15 @@ type PopoverContentProps = React.HTMLAttributes<HTMLDivElement> & {
   align?: PopoverAlign
   side?: PopoverSide
   sideOffset?: number
+  fitToAnchor?: boolean
 }
 
 const PopoverContent = React.forwardRef<HTMLDivElement, PopoverContentProps>(
-  ({ className, align = "center", side = "bottom", sideOffset = 4, style, ...props }, ref) => {
+  ({ className, align = "center", side = "bottom", sideOffset = 4, fitToAnchor = false, style, ...props }, ref) => {
     const { open, setOpen, triggerRef, anchorRef } = usePopoverContext()
     const contentRef = React.useRef<HTMLDivElement | null>(null)
     const mounted = useHydrated()
-    const [position, setPosition] = React.useState<{ top: number; left: number }>({ top: 0, left: 0 })
+    const [position, setPosition] = React.useState<{ top: number; left: number; maxHeight?: number }>({ top: 0, left: 0 })
 
     React.useEffect(() => {
       if (!open) return
@@ -152,37 +154,54 @@ const PopoverContent = React.forwardRef<HTMLDivElement, PopoverContentProps>(
 
     React.useLayoutEffect(() => {
       if (!open) return
-      const target = anchorRef.current ?? triggerRef.current
-      const content = contentRef.current
-      if (!target || !content) return
+      const updatePosition = () => {
+        const target = anchorRef.current ?? triggerRef.current
+        const content = contentRef.current
+        if (!target || !content) return
 
-      const rect = target.getBoundingClientRect()
-      const contentRect = content.getBoundingClientRect()
+        const rect = target.getBoundingClientRect()
+        const contentRect = content.getBoundingClientRect()
 
-      let top = rect.bottom + sideOffset
-      let left = rect.left + rect.width / 2 - contentRect.width / 2
+        let top = rect.bottom + sideOffset
+        let left = rect.left + rect.width / 2 - contentRect.width / 2
 
-      if (side === "top") top = rect.top - contentRect.height - sideOffset
-      if (side === "left") {
-        top = rect.top + rect.height / 2 - contentRect.height / 2
-        left = rect.left - contentRect.width - sideOffset
+        if (side === "top") top = rect.top - contentRect.height - sideOffset
+        if (side === "left") {
+          top = rect.top + rect.height / 2 - contentRect.height / 2
+          left = rect.left - contentRect.width - sideOffset
+        }
+        if (side === "right") {
+          top = rect.top + rect.height / 2 - contentRect.height / 2
+          left = rect.right + sideOffset
+        }
+
+        if (align === "start") left = rect.left
+        if (align === "end") left = rect.right - contentRect.width
+
+        const maxLeft = Math.max(8, window.innerWidth - contentRect.width - 8)
+        const maxTop = Math.max(8, window.innerHeight - contentRect.height - 8)
+
+        const fitted = fitToAnchor && side === "bottom"
+          ? fitPopoverToAnchor(rect, contentRect.height, window.innerHeight, sideOffset) : null
+        const next = {
+          top: fitted?.top ?? Math.min(Math.max(8, top), maxTop),
+          left: Math.min(Math.max(8, left), maxLeft),
+          maxHeight: fitted?.maxHeight,
+        }
+        setPosition((current) => current.top === next.top && current.left === next.left && current.maxHeight === next.maxHeight ? current : next)
       }
-      if (side === "right") {
-        top = rect.top + rect.height / 2 - contentRect.height / 2
-        left = rect.right + sideOffset
+      updatePosition()
+      if (!fitToAnchor) return
+      const observer = new ResizeObserver(updatePosition)
+      if (contentRef.current) observer.observe(contentRef.current)
+      window.addEventListener("resize", updatePosition)
+      window.addEventListener("scroll", updatePosition, true)
+      return () => {
+        observer.disconnect()
+        window.removeEventListener("resize", updatePosition)
+        window.removeEventListener("scroll", updatePosition, true)
       }
-
-      if (align === "start") left = rect.left
-      if (align === "end") left = rect.right - contentRect.width
-
-      const maxLeft = Math.max(8, window.innerWidth - contentRect.width - 8)
-      const maxTop = Math.max(8, window.innerHeight - contentRect.height - 8)
-
-      setPosition({
-        top: Math.min(Math.max(8, top), maxTop),
-        left: Math.min(Math.max(8, left), maxLeft),
-      })
-    }, [open, align, side, sideOffset, triggerRef, anchorRef])
+    }, [open, align, side, sideOffset, fitToAnchor, triggerRef, anchorRef])
 
     if (!mounted || !open) return null
 
@@ -197,7 +216,7 @@ const PopoverContent = React.forwardRef<HTMLDivElement, PopoverContentProps>(
           "z-50 w-72 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none",
           className,
         )}
-        style={{ position: "fixed", top: position.top, left: position.left, ...style }}
+        style={{ position: "fixed", top: position.top, left: position.left, ...style, ...(fitToAnchor && position.maxHeight !== undefined ? { maxHeight: position.maxHeight, overflowY: "auto" } : {}) }}
         data-state={open ? "open" : "closed"}
         data-side={side}
         {...props}

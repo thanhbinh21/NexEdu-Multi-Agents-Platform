@@ -20,6 +20,7 @@ export interface LockedCourseDraft {
     slug: string;
     categoryId: string | null;
     creatorResourceKind: string;
+    creatorDeletedAt: Date | null;
     instructorId: string;
     draftRevision: number;
     draftEditorIds: string[];
@@ -28,6 +29,15 @@ export interface LockedCourseDraft {
   currentRevision: number;
   nextRevision: number;
   editorIds: string[];
+}
+
+export function assertCreatorContentNotDeleted(course: {
+  creatorResourceKind?: string | null;
+  creatorDeletedAt?: Date | null;
+}): void {
+  if (course.creatorResourceKind === 'CONTENT' && course.creatorDeletedAt != null) {
+    throw new NotFoundException('Nội dung không tồn tại');
+  }
 }
 
 export async function withCourseDraftLock(
@@ -49,11 +59,12 @@ export async function withCourseDraftLock(
     slug: string;
     category_id: string | null;
     creator_resource_kind: string;
+    creator_deleted_at: Date | null;
     instructor_id: string;
     draft_revision: number;
     draft_editor_ids: unknown;
     authoring_draft: unknown;
-  }>>`SELECT id, title, description, price, draft_price, thumbnail, level, status, slug, category_id, creator_resource_kind, instructor_id, draft_revision, draft_editor_ids, authoring_draft FROM courses WHERE id = ${courseId} FOR UPDATE`;
+  }>>`SELECT id, title, description, price, draft_price, thumbnail, level, status, slug, category_id, creator_resource_kind, creator_deleted_at, instructor_id, draft_revision, draft_editor_ids, authoring_draft FROM courses WHERE id = ${courseId} FOR UPDATE`;
 
   if (!rows || rows.length === 0) {
     throw new NotFoundException('Khóa học không tồn tại');
@@ -65,6 +76,11 @@ export async function withCourseDraftLock(
   if (raw.instructor_id !== actor.userId && actor.userRole?.toLowerCase() !== 'admin') {
     throw new ForbiddenException('Không có quyền - không phải khóa học của bạn');
   }
+
+  assertCreatorContentNotDeleted({
+    creatorResourceKind: raw.creator_resource_kind,
+    creatorDeletedAt: raw.creator_deleted_at,
+  });
 
   // Active submission check (submission is frozen)
   const activeSubmission = await tx.courseReviewSubmission.findFirst({
@@ -112,6 +128,7 @@ export async function withCourseDraftLock(
       slug: raw.slug,
       categoryId: raw.category_id,
       creatorResourceKind: raw.creator_resource_kind,
+      creatorDeletedAt: raw.creator_deleted_at,
       instructorId: raw.instructor_id,
       draftRevision: raw.draft_revision,
       draftEditorIds: editorIds,
@@ -231,6 +248,8 @@ export async function getDraftPreview(
   if (course.instructorId !== actor.userId && actor.userRole?.toLowerCase() !== 'admin') {
     throw new ForbiddenException('Không có quyền xem bản nháp này');
   }
+
+  assertCreatorContentNotDeleted(course);
 
   if (expectedRevision !== undefined && course.draftRevision !== expectedRevision) {
     throw new ConflictException(

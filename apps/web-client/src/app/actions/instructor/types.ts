@@ -127,9 +127,19 @@ export interface CourseDto {
   createdAt: string;
   updatedAt?: string;
   draftRevision?: number;
+  qaEnabled?: boolean | null;
+  qaConfigurationRevision?: number;
+  qaUsage?: Array<{courseId:string;title:string;versionNumber:number;effectiveQaEnabled:boolean}>;
   activeVersionId?: string | null;
   activeVersionNumber?: number | null;
-  publishedVersions?: Array<{ id: string; versionNumber: number; title: string; status: string; publishedAt: string | null }>;
+  publishedVersions?: Array<{
+    id: string;
+    versionNumber: number;
+    title: string;
+    status: string;
+    publishedAt: string | null;
+    lessons?: Array<{ id: string; stableLessonKey: string; title: string }>;
+  }>;
   promise?: CourseCurriculumDto['promise'] | null;
   completionPolicy?: { completionMode?: 'CONTENT_ONLY' | 'ASSESSED'; requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
   authoringDraft?: {

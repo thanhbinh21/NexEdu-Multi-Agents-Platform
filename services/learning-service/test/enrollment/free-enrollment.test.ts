@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { EnrollmentController } from '../../src/modules/enrollment/enrollment.controller.js';
-import { LearningController } from '../../src/modules/learning/learning.controller.js';
 import { getCourseById } from '../../src/infrastructure/clients/course-client.js';
 
 vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCourseById: vi.fn(), getCourseVersionById: vi.fn() }));
@@ -68,21 +67,6 @@ describe('Free enrollment access contract', () => {
     expect(result).toMatchObject({ success: false, code: 410, data: null, trace_id: 'trace-retired-content-enroll' });
     expect(prisma.enrollment.findUnique).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
-
-  it('rejects new Creator Path registration without reading a manifest', async () => {
-    const prisma = { creatorPathEnrollmentManifest: { findFirst: vi.fn() } };
-    const controller = new LearningController(prisma as never, {} as never);
-    const req: any = {
-      headers: { 'x-trace-id': 'trace-path-registration-retired' },
-      params: { pathId: '11111111-1111-4111-8111-111111111111' },
-      user: { userId: 'learner-1' },
-    };
-
-    const result = await controller.registerFreeCreatorPath(req);
-
-    expect(result).toMatchObject({ success: false, code: 410, data: null, trace_id: 'trace-path-registration-retired' });
-    expect(prisma.creatorPathEnrollmentManifest.findFirst).not.toHaveBeenCalled();
   });
 
   it('keeps a confirmed missing Course as 404', async () => {

@@ -282,6 +282,7 @@ export const TOPICS = {
   CERTIFICATE_ISSUED: 'learning.certificate.issued.v1',
   QA_QUESTION_CREATED: 'learning.qa.question.created.v1',
   QA_ANSWER_CREATED: 'learning.qa.answer.created.v1',
+  QA_FOLLOW_UP_CREATED: 'learning.qa.followup.created.v1',
 
   // Bounded AI owner-effect reconciliation jobs (G3-derived A0 slice).
   AI_AGENT_JOBS: 'ai.agent.jobs.v1',
@@ -546,6 +547,8 @@ export const QaQuestionCreatedSchema = z.object({
   recipient_user_id: z.string().min(1),
   course_id: z.string().uuid(),
   course_version_id: z.string().uuid().optional(),
+  creator_path_id: z.string().uuid().optional(),
+  creator_path_revision: z.number().int().nonnegative().optional(),
   lesson_id: z.string().min(1).optional(),
   title: z.string().min(1),
   created_at: z.string().datetime(),
@@ -558,6 +561,23 @@ export const QaAnswerCreatedSchema = z.object({
   recipient_user_id: z.string().min(1),
   course_id: z.string().uuid(),
   course_version_id: z.string().uuid().optional(),
+  creator_path_id: z.string().uuid().optional(),
+  creator_path_revision: z.number().int().nonnegative().optional(),
+  lesson_id: z.string().min(1).optional(),
+  created_at: z.string().datetime(),
+});
+
+export const QaFollowUpCreatedSchema = z.object({
+  activity_id: z.string().min(1),
+  activity_type: z.enum(['FOLLOW_UP', 'REOPENED']),
+  answer_id: z.string().min(1).nullable().optional(),
+  question_id: z.string().min(1),
+  actor_user_id: z.string().min(1),
+  recipient_user_id: z.string().min(1),
+  course_id: z.string().uuid(),
+  course_version_id: z.string().uuid().optional(),
+  creator_path_id: z.string().uuid().optional(),
+  creator_path_revision: z.number().int().nonnegative().optional(),
   lesson_id: z.string().min(1).optional(),
   created_at: z.string().datetime(),
 });
@@ -571,6 +591,7 @@ export type ValidatedCompletionDecided = z.infer<typeof CompletionDecidedSchema>
 export type ValidatedCertificateIssued = z.infer<typeof CertificateIssuedSchema>;
 export type ValidatedQaQuestionCreated = z.infer<typeof QaQuestionCreatedSchema>;
 export type ValidatedQaAnswerCreated = z.infer<typeof QaAnswerCreatedSchema>;
+export type ValidatedQaFollowUpCreated = z.infer<typeof QaFollowUpCreatedSchema>;
 
 
 /**
@@ -746,6 +767,8 @@ export interface QaQuestionCreatedEvent {
   recipient_user_id: string;
   course_id: string;
   course_version_id?: string;
+  creator_path_id?: string;
+  creator_path_revision?: number;
   lesson_id?: string;
   title: string;
   created_at: string;
@@ -758,9 +781,13 @@ export interface QaAnswerCreatedEvent {
   recipient_user_id: string;
   course_id: string;
   course_version_id?: string;
+  creator_path_id?: string;
+  creator_path_revision?: number;
   lesson_id?: string;
   created_at: string;
 }
+
+export type QaFollowUpCreatedEvent = z.infer<typeof QaFollowUpCreatedSchema>;
 
 // Ban do type theo topic de ep kieu khi publish/consume.
 export interface TopicEventMap {
@@ -805,6 +832,7 @@ export interface TopicEventMap {
   [TOPICS.CERTIFICATE_ISSUED]: CertificateIssuedEvent;
   [TOPICS.QA_QUESTION_CREATED]: QaQuestionCreatedEvent;
   [TOPICS.QA_ANSWER_CREATED]: QaAnswerCreatedEvent;
+  [TOPICS.QA_FOLLOW_UP_CREATED]: QaFollowUpCreatedEvent;
   [TOPICS.AI_AGENT_JOBS]: unknown;
   [TOPICS.AI_AGENT_JOBS_RETRY_5S]: unknown;
   [TOPICS.AI_AGENT_JOBS_RETRY_30S]: unknown;

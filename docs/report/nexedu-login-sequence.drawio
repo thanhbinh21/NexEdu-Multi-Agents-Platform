@@ -1,0 +1,226 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net">
+  <diagram id="password" name="Đăng nhập bằng email và mật khẩu">
+    <mxGraphModel dx="800" dy="600" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="975" pageHeight="794" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="browser" value="Trình duyệt" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;size=40;fontFamily=Arial;fontSize=15;fontStyle=1;strokeWidth=1.4;fontColor=#14263e;fillColor=#eaf3ff;strokeColor=#789bc7;" vertex="1" parent="1">
+          <mxGeometry x="112" y="112" width="100" height="586" as="geometry" />
+        </mxCell>
+        <mxCell id="bff" value="Next.js (BFF)" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;size=40;fontFamily=Arial;fontSize=15;fontStyle=1;strokeWidth=1.4;fontColor=#14263e;fillColor=#eaf3ff;strokeColor=#789bc7;" vertex="1" parent="1">
+          <mxGeometry x="322" y="112" width="100" height="586" as="geometry" />
+        </mxCell>
+        <mxCell id="kong" value="Kong" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;size=40;fontFamily=Arial;fontSize=15;fontStyle=1;strokeWidth=1.4;fontColor=#14263e;fillColor=#eaf3ff;strokeColor=#789bc7;" vertex="1" parent="1">
+          <mxGeometry x="532" y="112" width="100" height="586" as="geometry" />
+        </mxCell>
+        <mxCell id="auth" value="Auth Service" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;size=40;fontFamily=Arial;fontSize=15;fontStyle=1;strokeWidth=1.4;fontColor=#14263e;fillColor=#eaf3ff;strokeColor=#789bc7;" vertex="1" parent="1">
+          <mxGeometry x="742" y="112" width="100" height="586" as="geometry" />
+        </mxCell>
+        <mxCell id="act0" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="auth">
+          <mxGeometry x="45" y="176" width="10" height="175" as="geometry" />
+        </mxCell>
+        <mxCell id="act1" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="kong">
+          <mxGeometry x="45" y="133" width="10" height="261" as="geometry" />
+        </mxCell>
+        <mxCell id="act2" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="bff">
+          <mxGeometry x="45" y="90" width="10" height="347" as="geometry" />
+        </mxCell>
+        <mxCell id="m0" value="Gửi form đăng nhập" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=0.5;exitY=0.1536;entryX=0;entryY=0.0;" edge="1" parent="1" source="browser" target="act2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m1" value="POST /auth/login" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.1239;entryX=0;entryY=0.0;" edge="1" parent="1" source="act2" target="act1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m2" value="Chuyển yêu cầu" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.1648;entryX=0;entryY=0.0;" edge="1" parent="1" source="act1" target="act0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m3" value="Xác minh mật khẩu&lt;br&gt;và trạng thái tài khoản" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.2457;entryX=1;entryY=0.4171;" edge="1" parent="1" source="act0" target="act0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="852" y="331" />
+              <mxPoint x="852" y="361" />
+            </Array>
+            <mxPoint x="35" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="m4" value="Lưu phiên và bản băm&lt;br&gt;refresh token" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.6229;entryX=1;entryY=0.7943;" edge="1" parent="1" source="act0" target="act0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="852" y="397" />
+              <mxPoint x="852" y="427" />
+            </Array>
+            <mxPoint x="35" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="m5" value="200 · cặp token và người dùng" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=1;entryY=0.8352;" edge="1" parent="1" source="act0" target="act1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m6" value="Trả kết quả xác thực" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=1;entryY=0.8761;" edge="1" parent="1" source="act1" target="act2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m7" value="Cookie HttpOnly + kết quả" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=0.5;entryY=0.7457;" edge="1" parent="1" source="act2" target="browser">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m8" value="Điều hướng theo returnTo&lt;br&gt;hoặc vai trò" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=0.5;exitY=0.8191;entryX=0.5;entryY=0.8703;" edge="1" parent="1" source="browser" target="browser">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="222" y="592" />
+              <mxPoint x="222" y="622" />
+            </Array>
+            <mxPoint x="35" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="figure-title" value="Biểu đồ tuần tự đăng nhập NexEdu" style="fontFamily=Arial;html=1;whiteSpace=wrap;fontColor=#14263e;text;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=29;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="19" width="895" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="figure-subtitle" value="Đăng nhập bằng email và mật khẩu" style="fontFamily=Arial;html=1;whiteSpace=wrap;fontColor=#14263e;text;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=14;fontColor=#425873;" vertex="1" parent="1">
+          <mxGeometry x="40" y="62" width="895" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="exception" value="&lt;b&gt;Ngoại lệ&lt;/b&gt; · Sai thông tin hoặc tài khoản không hoạt động. Auth từ chối và biểu mẫu hiển thị lỗi." style="fontFamily=Arial;html=1;whiteSpace=wrap;fontColor=#14263e;rounded=1;arcSize=12;fillColor=#f8fafc;strokeColor=#c8d5e4;align=left;spacingLeft=14;fontColor=#425873;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="717" width="895" height="49" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="google" name="Đăng nhập bằng Google OAuth">
+    <mxGraphModel dx="800" dy="600" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1150" pageHeight="1310" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="browser" value="Trình duyệt" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;size=40;fontFamily=Arial;fontSize=15;fontStyle=1;strokeWidth=1.4;fontColor=#14263e;fillColor=#eaf3ff;strokeColor=#789bc7;" vertex="1" parent="1">
+          <mxGeometry x="112" y="112" width="100" height="1102" as="geometry" />
+        </mxCell>
+        <mxCell id="bff" value="Next.js (BFF)" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;size=40;fontFamily=Arial;fontSize=15;fontStyle=1;strokeWidth=1.4;fontColor=#14263e;fillColor=#eaf3ff;strokeColor=#789bc7;" vertex="1" parent="1">
+          <mxGeometry x="322" y="112" width="100" height="1102" as="geometry" />
+        </mxCell>
+        <mxCell id="kong" value="Kong" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;size=40;fontFamily=Arial;fontSize=15;fontStyle=1;strokeWidth=1.4;fontColor=#14263e;fillColor=#eaf3ff;strokeColor=#789bc7;" vertex="1" parent="1">
+          <mxGeometry x="532" y="112" width="100" height="1102" as="geometry" />
+        </mxCell>
+        <mxCell id="auth" value="Auth Service" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;size=40;fontFamily=Arial;fontSize=15;fontStyle=1;strokeWidth=1.4;fontColor=#14263e;fillColor=#eaf3ff;strokeColor=#789bc7;" vertex="1" parent="1">
+          <mxGeometry x="742" y="112" width="100" height="1102" as="geometry" />
+        </mxCell>
+        <mxCell id="google" value="Google" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;size=40;fontFamily=Arial;fontSize=15;fontStyle=1;strokeWidth=1.4;fontColor=#14263e;fillColor=#e9f6f1;strokeColor=#7ba799;" vertex="1" parent="1">
+          <mxGeometry x="952" y="112" width="100" height="1102" as="geometry" />
+        </mxCell>
+        <mxCell id="act0" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="auth">
+          <mxGeometry x="45" y="133" width="10" height="43" as="geometry" />
+        </mxCell>
+        <mxCell id="act1" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="kong">
+          <mxGeometry x="45" y="90" width="10" height="129" as="geometry" />
+        </mxCell>
+        <mxCell id="act2" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="google">
+          <mxGeometry x="45" y="262" width="10" height="43" as="geometry" />
+        </mxCell>
+        <mxCell id="act3" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="google">
+          <mxGeometry x="45" y="500" width="10" height="43" as="geometry" />
+        </mxCell>
+        <mxCell id="act4" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="auth">
+          <mxGeometry x="45" y="391" width="10" height="261" as="geometry" />
+        </mxCell>
+        <mxCell id="act5" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="kong">
+          <mxGeometry x="45" y="348" width="10" height="347" as="geometry" />
+        </mxCell>
+        <mxCell id="act6" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="auth">
+          <mxGeometry x="45" y="824" width="10" height="109" as="geometry" />
+        </mxCell>
+        <mxCell id="act7" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="kong">
+          <mxGeometry x="45" y="781" width="10" height="195" as="geometry" />
+        </mxCell>
+        <mxCell id="act8" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;strokeColor=#94acc7;fillColor=#e9f2fd;" vertex="1" parent="bff">
+          <mxGeometry x="45" y="738" width="10" height="281" as="geometry" />
+        </mxCell>
+        <mxCell id="m0" value="GET /auth/google" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=0.5;exitY=0.0817;entryX=0;entryY=0.0;" edge="1" parent="1" source="browser" target="act1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m1" value="Khởi tạo OAuth" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.3333;entryX=0;entryY=0.0;" edge="1" parent="1" source="act1" target="act0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m2" value="302 tới Google + cookie PKCE" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=1;entryY=0.6667;" edge="1" parent="1" source="act0" target="act1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m3" value="Chuyển hướng tới Google" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=0.5;entryY=0.1987;" edge="1" parent="1" source="act1" target="browser">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m4" value="Đăng nhập tại Google" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=0.5;exitY=0.2377;entryX=0;entryY=0.0;" edge="1" parent="1" source="browser" target="act2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m5" value="302 về callback với mã ủy quyền" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=0.5;entryY=0.2768;" edge="1" parent="1" source="act2" target="browser">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m6" value="GET /auth/google/callback" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=0.5;exitY=0.3158;entryX=0;entryY=0.0;" edge="1" parent="1" source="browser" target="act5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m7" value="Chuyển callback" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.1239;entryX=0;entryY=0.0;" edge="1" parent="1" source="act5" target="act4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m8" value="Kiểm tra state và PKCE" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.1648;entryX=1;entryY=0.2797;" edge="1" parent="1" source="act4" target="act4">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="852" y="546" />
+              <mxPoint x="852" y="576" />
+            </Array>
+            <mxPoint x="35" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="m9" value="Đổi mã lấy ID token" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.4176;entryX=0;entryY=0.0;" edge="1" parent="1" source="act4" target="act3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m10" value="Trả ID token" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=1;entryY=0.5824;" edge="1" parent="1" source="act3" target="act4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m11" value="Xác minh ID token&lt;br&gt;và danh tính" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.7471;entryX=1;entryY=0.8621;" edge="1" parent="1" source="act4" target="act4">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="852" y="698" />
+              <mxPoint x="852" y="728" />
+            </Array>
+            <mxPoint x="35" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="m12" value="302 về Next.js + handoff" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=1;entryY=0.8761;" edge="1" parent="1" source="act4" target="act5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m13" value="Chuyển hướng tới Next.js" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=0.5;entryY=0.6307;" edge="1" parent="1" source="act5" target="browser">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m14" value="GET callback + handoff" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=0.5;exitY=0.6697;entryX=0;entryY=0.0;" edge="1" parent="1" source="browser" target="act8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m15" value="POST /auth/google/exchange" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.153;entryX=0;entryY=0.0;" edge="1" parent="1" source="act8" target="act7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m16" value="Đổi mã handoff" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.2205;entryX=0;entryY=0.0;" edge="1" parent="1" source="act7" target="act6">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m17" value="Dùng mã một lần&lt;br&gt;và tạo phiên" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.4;strokeColor=#245c98;fontColor=#14263e;exitX=1;exitY=0.3945;entryX=1;entryY=0.6697;" edge="1" parent="1" source="act6" target="act6">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="852" y="979" />
+              <mxPoint x="852" y="1009" />
+            </Array>
+            <mxPoint x="35" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="m18" value="200 · cặp token và người dùng" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=1;entryY=0.7795;" edge="1" parent="1" source="act6" target="act7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m19" value="Trả kết quả xác thực" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=1;entryY=0.847;" edge="1" parent="1" source="act7" target="act8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m20" value="Cookie HttpOnly + chuyển hướng" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;fontFamily=Arial;fontSize=13;strokeWidth=1.2;strokeColor=#667b95;fontColor=#425873;exitX=0;exitY=1.0;entryX=0.5;entryY=0.9247;" edge="1" parent="1" source="act8" target="browser">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="figure-title" value="Biểu đồ tuần tự đăng nhập NexEdu" style="fontFamily=Arial;html=1;whiteSpace=wrap;fontColor=#14263e;text;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=29;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="19" width="1070" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="figure-subtitle" value="Đăng nhập bằng Google OAuth" style="fontFamily=Arial;html=1;whiteSpace=wrap;fontColor=#14263e;text;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=14;fontColor=#425873;" vertex="1" parent="1">
+          <mxGeometry x="40" y="62" width="1070" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="exception" value="&lt;b&gt;Ngoại lệ&lt;/b&gt; · Nếu người dùng hủy hoặc callback không hợp lệ, hệ thống quay về đăng nhập. Email đã có nhưng chưa liên kết cần dùng tài khoản hiện có." style="fontFamily=Arial;html=1;whiteSpace=wrap;fontColor=#14263e;rounded=1;arcSize=12;fillColor=#f8fafc;strokeColor=#c8d5e4;align=left;spacingLeft=14;fontColor=#425873;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1233" width="1070" height="49" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
