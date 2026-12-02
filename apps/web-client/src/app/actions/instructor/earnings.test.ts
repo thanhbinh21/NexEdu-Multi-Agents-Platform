@@ -54,4 +54,16 @@ describe('Creator earnings summary action', () => {
       true,
     );
   });
+
+  it('forwards a selected Creator sales time range', async () => {
+    const response = { success: true, code: 200, message: 'ok', data: { items: [], total: 0, page: 1, limit: 20, hasMore: false } };
+    callApiMock.mockResolvedValueOnce(response);
+
+    await expect(getCreatorSalesAction({ days: 30 })).resolves.toEqual(response);
+    expect(callApiMock).toHaveBeenCalledWith(
+      '/payment/api/instructor/orders?page=1&limit=20&days=30',
+      { method: 'GET' },
+      true,
+    );
+  });
 });
