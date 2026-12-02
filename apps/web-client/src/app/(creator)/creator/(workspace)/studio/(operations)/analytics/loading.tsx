@@ -1,38 +1,37 @@
-import { Loader2 } from 'lucide-react';
+import { Skeleton } from '@/components/ui/empty-state';
 
 export default function AnalyticsLoading() {
   return (
-    <div className="workspace-page space-y-6">
-      <div className="space-y-2">
-        <div className="h-8 w-32 animate-pulse rounded-lg bg-slate-200" />
-        <div className="h-5 w-96 animate-pulse rounded bg-slate-100" />
+    <div className="flex flex-col gap-4" role="status" aria-label="Đang tải phân tích thu nhập">
+      <span className="sr-only">Đang tải phân tích thu nhập...</span>
+      <div className="flex flex-col gap-2 py-1">
+        <Skeleton className="h-3 w-40" />
+        <Skeleton className="h-8 w-64 max-w-full" />
+        <Skeleton className="h-4 w-96 max-w-full" />
       </div>
-      <div className="grid gap-4 sm:grid-cols-3">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="rounded-2xl border border-white/60 bg-white/50 p-4 shadow-sm">
-            <div className="flex items-center justify-between">
-              <div className="h-3 w-24 animate-pulse rounded bg-slate-100" />
-              <div className="size-8 animate-pulse rounded-lg bg-slate-100" />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {Array.from({ length: 5 }, (_, index) => (
+          <div key={index} className="glass-panel flex items-start gap-3 rounded-2xl border-white/80 p-3.5">
+            <Skeleton className="size-10 shrink-0 rounded-full" />
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <Skeleton className="h-3 w-20 max-w-full" />
+              <Skeleton className="h-6 w-24 max-w-full" />
+              <Skeleton className="h-3 w-full" />
             </div>
-            <div className="mt-3 h-8 w-20 animate-pulse rounded bg-slate-100" />
           </div>
         ))}
       </div>
-      <div className="rounded-2xl border border-white/60 bg-white/50 p-4 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <div className="h-4 w-32 animate-pulse rounded bg-slate-100" />
-            <div className="h-3 w-48 animate-pulse rounded bg-slate-100" />
-          </div>
-          <div className="size-10 animate-pulse rounded-xl bg-slate-100" />
+      {['lg:grid-cols-[1.65fr_1fr]', 'lg:grid-cols-[1.05fr_1fr]', 'lg:grid-cols-[1.8fr_1fr]'].map((layout, row) => (
+        <div key={layout} className={`grid gap-4 ${layout}`}>
+          {[0, 1].map((column) => (
+            <div key={column} className="glass-panel flex min-w-0 flex-col gap-3 rounded-2xl border-white/80 p-4">
+              <Skeleton className="h-4 w-40 max-w-full" />
+              <Skeleton className="h-3 w-64 max-w-full" />
+              <Skeleton className={row === 0 ? 'h-48 w-full' : row === 1 ? 'h-28 w-full' : 'h-40 w-full'} />
+            </div>
+          ))}
         </div>
-        <div className="mt-3 h-10 w-40 animate-pulse rounded bg-slate-100" />
-      </div>
-      <div className="rounded-2xl border border-white/60 bg-white/50 p-4 shadow-sm">
-        <div className="h-5 w-40 animate-pulse rounded bg-slate-100 mb-4" />
-        <div className="h-44 animate-pulse rounded-xl bg-slate-100" />
-      </div>
+      ))}
     </div>
   );
 }
-

@@ -61,6 +61,10 @@ export interface CreatorLearnerDetailDto {
 
 export interface CreatorLearnerListDto {
   learners: CreatorLearnerSummaryDto[];
+  summary?: {
+    inProgressLearners: number;
+    averageCompletionPercent: number | null;
+  };
   pagination: {
     page: number;
     limit: number;

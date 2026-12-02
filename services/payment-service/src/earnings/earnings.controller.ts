@@ -57,6 +57,7 @@ const creatorOrdersQuerySchema = z.object({
   status: z.enum(['PENDING', 'COMPLETED', 'FAILED', 'EXPIRED', 'REFUNDED']).optional(),
   productType: z.enum(['COURSE', 'CREATOR_PATH']).optional(),
   q: z.string().trim().max(200).optional(),
+  days: z.coerce.number().int().refine((value) => [7, 30, 90].includes(value)).optional(),
 }).strict();
 
 function maskBankAccount(value: string): string {
@@ -75,24 +76,38 @@ export class EarningsController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const parsed = creatorOrdersQuerySchema.safeParse(req.query ?? {});
     if (!parsed.success) return apiError(res, 400, '', traceId);
-    const { page, limit, status, productType, q } = parsed.data;
+    const { page, limit, status, productType, q, days } = parsed.data;
     const where: Prisma.OrderWhereInput = {
       instructorId: res.locals.userId as string,
       ...(status ? { status } : {}),
       ...(productType ? { productType } : {}),
       ...(q ? { OR: [{ productTitle: { contains: q, mode: 'insensitive' } }, { courseTitle: { contains: q, mode: 'insensitive' } }] } : {}),
+      ...(days ? { createdAt: { gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000) } } : {}),
     };
     try {
-      const [total, orders] = await Promise.all([
-        this.prisma.order.count({ where }),
+      const [orderGroups, orders] = await Promise.all([
+        this.prisma.order.groupBy({
+          by: ['status'],
+          where,
+          _count: { _all: true },
+          _sum: { amount: true },
+        }),
         this.prisma.order.findMany({
           where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit,
           select: { id: true, productType: true, productTitle: true, courseTitle: true, amount: true, currency: true, status: true, createdAt: true, paidAt: true },
         }),
       ]);
+      const completedGroup = orderGroups.find(group => group.status === 'COMPLETED');
+      const pendingGroup = orderGroups.find(group => group.status === 'PENDING');
+      const summary = {
+        totalOrders: orderGroups.reduce((total, group) => total + group._count._all, 0),
+        completedOrders: completedGroup?._count._all ?? 0,
+        pendingOrders: pendingGroup?._count._all ?? 0,
+        completedAmount: completedGroup?._sum.amount?.toNumber() ?? 0,
+      };
       return res.status(200).json({ success: true, code: 200, message: 'Đã tải đơn bán của bạn.', trace_id: traceId, data: {
         items: orders.map(order => ({ id: order.id, productType: order.productType, productTitle: order.productTitle || order.courseTitle || 'Nội dung đã mua', amount: order.amount.toNumber(), currency: order.currency, status: order.status, createdAt: order.createdAt.toISOString(), paidAt: order.paidAt?.toISOString() ?? null })),
-        total, page, limit, hasMore: page * limit < total,
+        total: summary.totalOrders, page, limit, hasMore: page * limit < summary.totalOrders, summary,
       } });
     } catch {
       return apiError(res, 503, '', traceId);

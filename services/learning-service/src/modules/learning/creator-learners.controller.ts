@@ -518,7 +518,11 @@ export class CreatorLearnersController {
       }
       const registrations = latestRegistrationPerPathRevision(parsed);
       if (registrations.length === 0) {
-        const data: CreatorLearnerListDto = { learners: [], pagination: { page: query.page, limit: query.limit, total: 0, totalPages: 0 } };
+        const data: CreatorLearnerListDto = {
+          learners: [],
+          summary: { inProgressLearners: 0, averageCompletionPercent: null },
+          pagination: { page: query.page, limit: query.limit, total: 0, totalPages: 0 },
+        };
         return res.status(200).json({ success: true, code: 200, message: 'Đã tải danh sách học viên.', data, trace_id: traceId });
       }
 
@@ -545,9 +549,18 @@ export class CreatorLearnersController {
       learners.sort((left, right) => (right.lastActivityAt ?? '').localeCompare(left.lastActivityAt ?? '')
         || left.displayName.localeCompare(right.displayName));
       const total = learners.length;
+      const completionPercentages = learners.flatMap((learner) =>
+        learner.averagePathCompletionPercent === null ? [] : [learner.averagePathCompletionPercent]);
+      const summary = {
+        inProgressLearners: learners.filter((learner) => learner.status === 'IN_PROGRESS').length,
+        averageCompletionPercent: completionPercentages.length > 0
+          ? completionPercentages.reduce((sum, percent) => sum + percent, 0) / completionPercentages.length
+          : null,
+      };
       const skip = (query.page - 1) * query.limit;
       const data: CreatorLearnerListDto = {
         learners: learners.slice(skip, skip + query.limit),
+        summary,
         pagination: { page: query.page, limit: query.limit, total, totalPages: Math.ceil(total / query.limit) },
       };
       return res.status(200).json({ success: true, code: 200, message: 'Đã tải danh sách học viên.', data, trace_id: traceId });
