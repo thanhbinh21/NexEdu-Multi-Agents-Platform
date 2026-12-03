@@ -56,7 +56,11 @@ describe('runtime environment ownership', () => {
       NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: 'false', NEXEDU_COMPANION_ENABLED: 'false' };
     expect(ownerCommandEnvironment('learning', env)).toEqual({ NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true',
       NEXEDU_OPERATOR_APPROVED_POLICY: 'approved-policy-fixture' });
-    expect(ownerCommandEnvironment('ai', env)).toEqual(env);
+    expect(ownerCommandEnvironment('ai', env)).toEqual({
+      NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true',
+      NEXEDU_OPERATOR_APPROVED_POLICY: 'approved-policy-fixture', NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: 'false',
+      NEXEDU_COMPANION_ENABLED: 'false',
+    });
     for (const owner of ['auth', 'course', 'payment', 'platform']) {
       expect(ownerCommandEnvironment(owner, env)).toEqual({});
     }
@@ -67,9 +71,9 @@ describe('runtime environment ownership', () => {
       GOOGLE_CLIENT_SECRET: 'auth-fixture', RESEND_API_KEY: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false', CAREER_JD_URL_ENABLED: 'true' };
     expect(ownerCommandEnvironment('learning', env)).toEqual({ CAREER_JD_URL_ENABLED: 'true' });
     expect(ownerCommandEnvironment('ai', env).CAREER_JD_URL_ENABLED).toBe('true');
-    expect(ownerCommandEnvironment('ai', env)).toEqual({ GEMINI_API_KEY: env.GEMINI_API_KEY, GROQ_API_KEY: env.GROQ_API_KEY, CAREER_JD_URL_ENABLED: 'true',
+    expect(ownerCommandEnvironment('ai', env)).toEqual({ GROQ_API_KEY: env.GROQ_API_KEY, CAREER_JD_URL_ENABLED: 'true',
       DEEPGRAM_API_KEY: env.DEEPGRAM_API_KEY, TRANSCRIPT_WORKER_ENABLED: 'false' });
-    expect(ownerCommandEnvironment('course', env)).toEqual({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'false' });
+    expect(ownerCommandEnvironment('course', env)).toEqual({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'false', CAREER_JD_URL_ENABLED: 'true' });
   });
 
   it('keeps AI provider credentials and database target isolated from Learning', () => {
@@ -87,8 +91,6 @@ describe('runtime environment ownership', () => {
     const learningEnv = ownerCommandEnvironment('learning', env);
     expect(learningEnv).toEqual({});
     expect(ownerCommandEnvironment('ai', env)).toEqual({
-      GEMINI_API_KEY: env.GEMINI_API_KEY,
-      NEXEDU_GEMINI_PROJECTS_JSON: env.NEXEDU_GEMINI_PROJECTS_JSON,
       GROQ_API_KEY: env.GROQ_API_KEY,
       NEXEDU_GROQ_ACCOUNT_ALIAS: env.NEXEDU_GROQ_ACCOUNT_ALIAS,
       NEXEDU_AI_HYDROGEN_ROUTING: 'true',
@@ -130,11 +132,11 @@ describe('runtime environment ownership', () => {
 
   it('keeps Creator transcription provider credentials in AI Service only', () => {
     const env = {
-      AI_TRANSCRIPTION_GEMINI_API_KEY: 'synthetic-fixture', AI_TRANSCRIPTION_ENABLED: 'false',
+      AI_TRANSCRIPTION_API_KEY: 'synthetic-fixture', AI_TRANSCRIPTION_GEMINI_API_KEY: 'legacy-fixture', AI_TRANSCRIPTION_ENABLED: 'false',
       COURSE_TRANSCRIPTION_GEMINI_API_KEY: 'retired-fixture', COURSE_TRANSCRIPTION_ENABLED: 'false',
       COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS: '3600',
     };
-    expect(ownerCommandEnvironment('ai', env)).toEqual({ AI_TRANSCRIPTION_GEMINI_API_KEY: env.AI_TRANSCRIPTION_GEMINI_API_KEY,
+    expect(ownerCommandEnvironment('ai', env)).toEqual({ AI_TRANSCRIPTION_API_KEY: env.AI_TRANSCRIPTION_API_KEY,
       AI_TRANSCRIPTION_ENABLED: env.AI_TRANSCRIPTION_ENABLED });
     expect(ownerCommandEnvironment('course', env)).toEqual({ COURSE_TRANSCRIPTION_ENABLED: env.COURSE_TRANSCRIPTION_ENABLED,
       COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS: env.COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS });

@@ -13,7 +13,6 @@ export type BackgroundTransportRestoreInput = { expectedGeneration: number; appl
 export async function pauseAiBackgroundTransport(prisma: PrismaService, input: BackgroundTransportPauseInput) {
   if (!Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration < 1) throw new Error('INVALID_ACTIVATION_GENERATION');
   return prisma.$transaction(async tx => {
-    if (input.apply) await operatorAdmissionLock(tx);
     const [authority] = input.apply
       ? await tx.$queryRaw<Array<{ state: string; generation: number; lane: string }>>`
         SELECT state, generation, background_transport_lane AS lane
@@ -23,6 +22,7 @@ export async function pauseAiBackgroundTransport(prisma: PrismaService, input: B
         SELECT state, generation, background_transport_lane AS lane
         FROM ai_runtime_authorities WHERE id = 'ai'
       `;
+    if (input.apply) await operatorAdmissionLock(tx, { authorityAlreadyLocked: true });
     if (authority?.state !== 'ACTIVE' || authority.generation !== input.expectedGeneration || authority.lane !== 'KAFKA') {
       return { ready: false, paused: false, reason: 'AUTHORITY_NOT_READY' };
     }
@@ -37,7 +37,6 @@ export async function pauseAiBackgroundTransport(prisma: PrismaService, input: B
 export async function activateAiBackgroundTransport(prisma: PrismaService, input: BackgroundTransportActivationInput) {
   if (!Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration < 1) throw new Error('INVALID_ACTIVATION_GENERATION');
   return prisma.$transaction(async tx => {
-    if (input.apply) await operatorAdmissionLock(tx);
     const now = new Date();
     const [authority] = input.apply
       ? await tx.$queryRaw<Array<{ state: string; generation: number; lane: string }>>`
@@ -48,6 +47,7 @@ export async function activateAiBackgroundTransport(prisma: PrismaService, input
         SELECT state, generation, background_transport_lane AS lane
         FROM ai_runtime_authorities WHERE id = 'ai'
       `;
+    if (input.apply) await operatorAdmissionLock(tx, { authorityAlreadyLocked: true });
     if (authority?.state !== 'ACTIVE' || authority.generation !== input.expectedGeneration
       || authority.lane !== 'DATABASE') return { ready: false, activated: false, reason: 'AUTHORITY_NOT_READY' };
 
@@ -94,7 +94,6 @@ export async function activateAiBackgroundTransport(prisma: PrismaService, input
 export async function restoreAiBackgroundTransport(prisma: PrismaService, input: BackgroundTransportRestoreInput) {
   if (!Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration < 1) throw new Error('INVALID_ACTIVATION_GENERATION');
   return prisma.$transaction(async tx => {
-    if (input.apply) await operatorAdmissionLock(tx);
     const [authority] = input.apply
       ? await tx.$queryRaw<Array<{ state: string; generation: number; lane: string }>>`
         SELECT state, generation, background_transport_lane AS lane
@@ -104,6 +103,7 @@ export async function restoreAiBackgroundTransport(prisma: PrismaService, input:
         SELECT state, generation, background_transport_lane AS lane
         FROM ai_runtime_authorities WHERE id = 'ai'
       `;
+    if (input.apply) await operatorAdmissionLock(tx, { authorityAlreadyLocked: true });
     const nextGeneration = input.expectedGeneration + 1;
     if (authority?.state !== 'FROZEN' || authority.generation !== input.expectedGeneration
       || authority.lane !== 'KAFKA' || !Number.isSafeInteger(nextGeneration)) {

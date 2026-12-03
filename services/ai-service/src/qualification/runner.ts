@@ -11,7 +11,7 @@ import { NestFactory } from '@nestjs/core';
 import { aiBackgroundJobSchema, companionGenerationInputSchema } from '@lms/types';
 import { AppModule } from '../app.module.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
-import { GeminiProviderTransport } from '../infrastructure/llm/gemini-transport.js';
+import { OpenAiCompatibleProviderTransport } from '../infrastructure/llm/openai-compatible-provider.js';
 import { AI_QUALIFICATION_RUNTIME, QUALIFICATION_CALL_BUDGET, bindApprovedDeepSeekOperatorChild, parseQualificationManifest,
   qualificationContextMatches, resolveAiQualificationRuntime, resolveQualificationCommand } from './qualification-runtime.js';
 import { configureAiRuntimeEnvironment, loadLocalEnv } from '../runtime-bootstrap.js';
@@ -218,7 +218,7 @@ async function executeQualificationWorker(app: QualificationApp, manifest: Retur
       providerRequestId = deriveOperatorCapabilityRequestId(task.id, Math.max(task.decisionCount + 1, attempts + 1));
     }
     await withQualificationGeminiFault(app.get(AiCapabilityService, { strict: false }),
-      app.get(GeminiProviderTransport, { strict: false }), { lane: fault.lane, actorId: manifest.actorId,
+      app.get(OpenAiCompatibleProviderTransport, { strict: false }), { lane: fault.lane, actorId: manifest.actorId,
         resourceId: targetId, admissionRequestId: fault.requestId, providerRequestId, geminiRoute: manifest.pinnedRoute,
         caseId: fault.caseId }, run);
     faultState.consumed = true;
@@ -946,6 +946,7 @@ async function main(): Promise<void> {
   let budgetSnapshot: QualificationBudgetUsageSnapshot | undefined;
   let liveStageResult: 0 | 1 = 1;
   let liveStagesStarted = false;
+  let admissionDrainFailed = false;
   try {
     await assertPrismaAiTarget(app, aiTarget);
     app.get(AI_QUALIFICATION_RUNTIME, { strict: false });
@@ -967,7 +968,10 @@ async function main(): Promise<void> {
           app.get(CompanionService, { strict: false }).beginDrain();
           if (httpRuntime.drain) {
             await httpRuntime.drain.beginDrain();
-            if (!await httpRuntime.drain.waitForDrain(18_000)) throw new Error('QUALIFICATION_ADMISSION_DRAIN_FAILED');
+            if (!await httpRuntime.drain.waitForDrain(18_000)) {
+              admissionDrainFailed = true;
+              process.stderr.write(`${JSON.stringify({ event: 'QUALIFICATION_SHUTDOWN_FAILED', code: 'QUALIFICATION_ADMISSION_DRAIN_FAILED' })}\n`);
+            }
           }
           const worker = app.get((await import('../learning-operator/jobs/background-job-worker.service.js')).BackgroundJobWorkerService,
             { strict: false });
@@ -981,7 +985,7 @@ async function main(): Promise<void> {
   if (caseSummary) {
     process.stdout.write(`${JSON.stringify({ event: 'CASE_SUMMARY', ...caseSummary })}\n`);
     if (budgetSnapshot) process.stdout.write(`${JSON.stringify({ event: 'BUDGET_SNAPSHOT', snapshot: budgetSnapshot })}\n`);
-    if (qualificationCaseExitCode(liveStageResult, caseSummary, Boolean(manifest.wpR4Study)) !== 0) process.exitCode = 1;
+    if (qualificationCaseExitCode(liveStageResult, caseSummary, Boolean(manifest.wpR4Study), admissionDrainFailed) !== 0) process.exitCode = 1;
   }
 }
 

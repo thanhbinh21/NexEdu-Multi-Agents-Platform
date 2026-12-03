@@ -1,4 +1,4 @@
-import { Agent1Avatar } from '@/components/ai/agent-identities';
+import { Agent1Avatar, Agent2Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { Suspense } from 'react';
 import Link from 'next/link';
 import {
@@ -412,64 +412,137 @@ export default function Home() {
         </div>
       </section>
 
-      {/* SECTION 5A: FEATURE SPOTLIGHT - AI LEARNING OPERATOR */}
-      <section className="relative overflow-hidden rounded-3xl border border-primary/25 bg-gradient-to-r from-white/90 via-blue-50/40 to-indigo-50/30 p-8 shadow-xl shadow-blue-900/10 backdrop-blur-xl md:p-10 lg:p-12">
-        <div className="grid gap-8 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
-          <div className="space-y-5">
-            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight text-foreground leading-tight">
-              Trợ lý học tập theo ngữ cảnh lộ trình
+      {/* SECTION 5A: UNIFIED AI ASSISTANTS ECOSYSTEM */}
+      <section
+        className="relative overflow-hidden rounded-3xl border border-border/75 bg-card/85 p-6 shadow-lg shadow-primary/5 backdrop-blur-xl md:p-10"
+        aria-labelledby="nexedu-ai-ecosystem-title"
+      >
+        <div
+          className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-primary/10 blur-3xl"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute -bottom-24 -left-24 size-72 rounded-full bg-info/10 blur-3xl"
+          aria-hidden="true"
+        />
+
+        <div className="relative z-10 space-y-8">
+          <div className="max-w-2xl space-y-3">
+            <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-semibold text-primary">
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              Trợ lý AI NexEdu
+            </div>
+            <h2
+              id="nexedu-ai-ecosystem-title"
+              className="text-2xl font-black tracking-tight text-foreground sm:text-3xl"
+            >
+              Ba trợ lý AI đồng hành xuyên suốt hành trình học
             </h2>
-
-            <p className="text-sm md:text-base leading-relaxed text-muted-foreground max-w-xl">
-              Đặt câu hỏi ngay tại mục đang học để được giải thích kiến thức và gợi ý bước tiếp theo.
+            <p className="text-sm leading-relaxed text-muted-foreground md:text-base">
+              Từ giải đáp theo đúng mục đang học, nghiên cứu công nghệ chuyên sâu đến xây lộ trình cá nhân hóa từ CV hoặc mô tả công việc.
             </p>
-
-            <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-muted-foreground pt-1">
-              <span className="flex items-center gap-1.5">
-                <Check className="size-4 text-emerald-600" aria-hidden="true" />
-                Giải đáp theo đúng ngữ cảnh node
-              </span>
-              <span>·</span>
-              <span className="flex items-center gap-1.5">
-                <Check className="size-4 text-emerald-600" aria-hidden="true" />
-                Phân tích bản chất, không học vẹt
-              </span>
-            </div>
-
-            <div className="pt-2">
-              <Button asChild size="lg" className="rounded-xl font-bold bg-primary text-white shadow-lg shadow-primary/25 hover:shadow-primary/35">
-                <Link href="/my-roadmaps/operator">
-                  Trải nghiệm Trợ lý AI
-                  <ArrowRight className="size-4 ml-2" aria-hidden="true" />
-                </Link>
-              </Button>
-            </div>
           </div>
 
-          {/* Interactive Chat Prompt Preview Mock */}
-          <div className="rounded-2xl border border-white/90 bg-white/90 p-5 shadow-lg shadow-blue-950/5 backdrop-blur-md space-y-3.5">
-            <div className="flex items-center gap-2 border-b border-border/50 pb-2.5">
-              <Agent1Avatar className="size-7" />
-              <div>
-                <p className="text-xs font-bold text-foreground">Trợ lý học tập NexEdu</p>
-                <p className="text-[10px] text-muted-foreground">Sẵn sàng hỗ trợ theo ngữ cảnh lộ trình</p>
-              </div>
-            </div>
+          <div className="grid gap-5 md:grid-cols-3">
+            {[
+              {
+                id: 'agent1',
+                href: '/my-roadmaps/operator',
+                tag: 'Hội thoại theo lộ trình',
+                title: 'Trợ lý học tập',
+                description: 'Giải thích bản chất kiến thức theo ngữ cảnh chủ đề đang học và đề xuất lộ trình cá nhân trực tiếp qua hội thoại.',
+                highlights: [
+                  'Giải đáp đúng ngữ cảnh node & học liệu',
+                  'Đề xuất & tạo My Roadmap linh hoạt',
+                ],
+                cta: 'Mở Trợ lý học tập',
+                tone: 'primary' as const,
+                avatar: <Agent1Avatar className="size-6" />,
+              },
+              {
+                id: 'agent2',
+                href: '/research',
+                tag: 'Phân tích đa nguồn',
+                title: 'Nghiên cứu công nghệ',
+                description: 'Tổng hợp và so sánh chủ đề kỹ thuật chuyên sâu có dẫn chứng rõ ràng, lưu lịch sử nghiên cứu và xuất báo cáo PDF.',
+                highlights: [
+                  'Phân tích có nguồn tham khảo minh bạch',
+                  'Tổng hợp cấu trúc rõ ràng & xuất PDF',
+                ],
+                cta: 'Mở Nghiên cứu công nghệ',
+                tone: 'info' as const,
+                avatar: <Agent2Avatar className="size-6" />,
+              },
+              {
+                id: 'career',
+                href: '/my-roadmaps/intelligence',
+                tag: 'Cá nhân hóa từ hồ sơ',
+                title: 'Lộ trình từ CV / JD',
+                description: 'Trích xuất kỹ năng từ CV hoặc mô tả công việc (văn bản, PDF), đối chiếu catalog NexEdu để dựng lộ trình phù hợp.',
+                highlights: [
+                  'Đọc PDF trên thiết bị, giữ quyền kiểm soát',
+                  'Đối chiếu học liệu chuẩn & tạo My Roadmap',
+                ],
+                cta: 'Tạo lộ trình từ CV / JD',
+                tone: 'primary' as const,
+                avatar: <CareerRoadmapAvatar className="size-6" />,
+              },
+            ].map((tool) => (
+              <div
+                key={tool.id}
+                className="group flex flex-col justify-between gap-5 rounded-2xl border border-border/70 bg-background/85 p-5 shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/35 hover:bg-card hover:shadow-md"
+              >
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={
+                        tool.tone === 'info'
+                          ? 'flex size-11 shrink-0 items-center justify-center rounded-2xl border border-info/25 bg-info/10'
+                          : 'flex size-11 shrink-0 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10'
+                      }
+                    >
+                      {tool.avatar}
+                    </span>
+                    <span
+                      className={
+                        tool.tone === 'info'
+                          ? 'rounded-full border border-info/25 bg-info/10 px-2.5 py-0.5 text-[11px] font-semibold text-info'
+                          : 'rounded-full border border-primary/20 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary'
+                      }
+                    >
+                      {tool.tag}
+                    </span>
+                  </div>
 
-            <div className="space-y-2.5 text-xs">
-              <div className="rounded-xl bg-muted/50 p-3 text-foreground/90 font-medium ml-4">
-                &ldquo;Cần nắm vững kiến thức gì trước khi bắt đầu học Docker Container?&rdquo;
-              </div>
+                  <div className="space-y-1.5">
+                    <h3 className="text-lg font-bold tracking-tight text-foreground">{tool.title}</h3>
+                    <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                      {tool.description}
+                    </p>
+                  </div>
 
-              <div className="rounded-xl border border-primary/20 bg-blue-50/70 p-3 text-foreground leading-relaxed mr-4 space-y-1.5">
-                <p className="font-semibold text-primary text-[11px]">3 nền tảng cốt lõi:</p>
-                <ol className="list-decimal pl-4 space-y-1 text-muted-foreground text-[11.5px]">
-                  <li>Linux Process & Isolation cơ bản.</li>
-                  <li>Khái niệm Namespaces & Cgroups.</li>
-                  <li>Mạng cơ bản (Bridge Network & Port Mapping).</li>
-                </ol>
+                  <ul className="space-y-1.5 border-t border-border/50 pt-3 text-xs text-muted-foreground">
+                    {tool.highlights.map((point) => (
+                      <li key={point} className="flex items-start gap-2">
+                        <Check className="mt-0.5 size-3.5 shrink-0 text-success" aria-hidden="true" />
+                        <span>{point}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <Button
+                  asChild
+                  variant={tool.id === 'agent1' ? 'default' : 'outline'}
+                  className="w-full justify-between rounded-xl font-semibold"
+                >
+                  <Link href={tool.href}>
+                    <span>{tool.cta}</span>
+                    <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                  </Link>
+                </Button>
               </div>
-            </div>
+            ))}
           </div>
         </div>
       </section>

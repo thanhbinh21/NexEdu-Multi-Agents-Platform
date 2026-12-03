@@ -18,6 +18,14 @@ export type ParsedCommand =
   | { kind: 'chat'; text: string }
   | { kind: 'unknown-command'; command: string; argument: string };
 
+export function isWorkspaceSubmitReady(input: {
+  conversationId: string;
+  loadedConversationId?: string;
+  draftReady: boolean;
+}): boolean {
+  return input.draftReady && (!input.conversationId || input.loadedConversationId === input.conversationId);
+}
+
 export function parseWorkspaceCommand(raw: string): ParsedCommand {
   const trimmed = raw.trim();
   if (!trimmed.startsWith('/')) {

@@ -5,6 +5,9 @@ const mockCallApi = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/server/api-client', () => ({
   callApi: mockCallApi,
 }));
+vi.mock('next/headers', () => ({
+  cookies: async () => ({ get: () => undefined, set: vi.fn() }),
+}));
 
 import { getAdminLoginRedirect, getServerAdminSession } from './admin-server-session';
 

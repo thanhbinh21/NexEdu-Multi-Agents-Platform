@@ -19,6 +19,10 @@ export const governancePatchSchema = z.object({
 export type GovernanceConfig = z.infer<typeof configSchema>;
 export type GovernancePatch = z.infer<typeof governancePatchSchema>;
 
+export async function lockAiGovernanceRevision(tx: Pick<Prisma.TransactionClient, '$executeRaw'>): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(708281119)`;
+}
+
 export class AiGovernanceError extends Error {
   constructor(readonly code: string, readonly status = 409) { super(code); }
 }
@@ -78,7 +82,7 @@ export class AiGovernanceService {
     const mutation = governancePatchSchema.parse(raw);
     const hash = serviceBodyHash(mutation);
     return this.prisma.$transaction(async tx => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(708281119)`;
+      await lockAiGovernanceRevision(tx);
       const prior = await tx.aiGovernanceRevision.findUnique({ where: { actorId_idempotencyKey: { actorId, idempotencyKey: mutation.idempotencyKey } } });
       if (prior) {
         if (prior.requestHash !== hash) throw new AiGovernanceError('REQUEST_MISMATCH');

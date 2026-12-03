@@ -1,6 +1,7 @@
 import 'reflect-metadata';
+import { closeCache } from '@lms/cache';
 import { logger, shutdownTelemetry } from '@lms/logger';
-import { configureAiRuntimeEnvironment, loadLocalEnv } from './runtime-bootstrap.js';
+import { configureAiRuntimeEnvironment, initializeAiRuntimeCache, loadLocalEnv } from './runtime-bootstrap.js';
 import { createAiHttpRuntime } from './http-runtime.js';
 
 async function bootstrap(): Promise<void> {
@@ -12,6 +13,11 @@ async function bootstrap(): Promise<void> {
     import('./learning-companion/companion.service.js'),
   ]);
   const config = resolveAiServiceConfig();
+  await initializeAiRuntimeCache();
+  logger.info(
+    { processRole: config.processRole, providers: config.providerDiagnostics },
+    'AI provider configuration resolved',
+  );
   const servesHttp = config.processRole === 'api' || config.processRole === 'combined';
   const httpRuntime = servesHttp ? await createAiHttpRuntime(config) : undefined;
   const app = httpRuntime?.app ?? await (await import('./worker.js')).bootstrapAiWorkerContext();
@@ -22,8 +28,12 @@ async function bootstrap(): Promise<void> {
     try {
       app.get(OperatorRunnerService, { strict: false }).beginDrain();
       app.get(CompanionService, { strict: false }).beginDrain();
-      if (httpRuntime) await httpRuntime.close();
-      else await app.close();
+      try {
+        if (httpRuntime) await httpRuntime.close();
+        else await app.close();
+      } finally {
+        await closeCache();
+      }
       await shutdownTelemetry();
       clearTimeout(watchdog);
       logger.info({ signal, processRole: config.processRole }, 'AI service closed');

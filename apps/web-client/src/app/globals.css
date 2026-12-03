@@ -111,7 +111,46 @@
   --font-mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
 }
 
-/* Dark mode is disabled manually as per requirement for White Theme */
+/* Global site remains light-only; scoped AI Workspace dark parity (§14.4) */
+[data-ai-workspace-theme='dark'] {
+  color-scheme: dark;
+  --background: 222 47% 8%;
+  --foreground: 210 40% 96%;
+  --card: 222 35% 12%;
+  --card-foreground: 210 40% 96%;
+  --popover: 222 35% 12%;
+  --popover-foreground: 210 40% 96%;
+  --primary: 217 91% 65%;
+  --primary-foreground: 222 47% 8%;
+  --secondary: 222 25% 20%;
+  --secondary-foreground: 210 40% 96%;
+  --muted: 222 25% 18%;
+  --muted-foreground: 215 20% 72%;
+  --accent: 222 25% 20%;
+  --accent-foreground: 210 40% 96%;
+  --destructive: 0 80% 72%;
+  --destructive-foreground: 222 47% 8%;
+  --success: 152 60% 55%;
+  --success-foreground: 222 47% 8%;
+  --warning: 43 90% 65%;
+  --warning-foreground: 222 47% 8%;
+  --info: 199 89% 65%;
+  --info-foreground: 222 47% 8%;
+  --border: 217 24% 28%;
+  --input: 217 24% 28%;
+  --ring: 217 91% 65%;
+  --shadow-subtle: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-glass: 0 10px 48px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-elevated: 0 16px 48px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: hsl(var(--foreground));
+}
+
+[data-ai-workspace-theme='dark'] .ai-workspace-surface {
+  background:
+    radial-gradient(56% 48% at 15% 8%, rgba(59, 130, 246, 0.14), transparent 70%),
+    radial-gradient(50% 44% at 88% 12%, rgba(56, 189, 248, 0.10), transparent 68%),
+    hsl(var(--background));
+}
 
 body {
   background:

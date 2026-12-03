@@ -194,6 +194,12 @@ describe('qualification corpus', () => {
     expect(qualificationCaseExitCode(1, summaryFor(manifest, 'SUCCESS'))).toBe(1);
   });
 
+  it('fails qualification exit when bounded admission shutdown does not drain', () => {
+    const manifest = createCorpus().cases[0].manifest;
+    expect(qualificationCaseExitCode(0, summaryFor(manifest, 'SUCCESS'), false, true)).toBe(1);
+    expect(qualificationCaseExitCode(0, summaryFor(manifest, 'FUNCTIONAL_FAIL'), false, true)).toBe(1);
+  });
+
   it('keeps a successful backup result functional while leaving retained source accounting unresolved', () => {
     const manifest = createCorpus().cases[0].manifest;
     const sourceRequestId = randomUUID();

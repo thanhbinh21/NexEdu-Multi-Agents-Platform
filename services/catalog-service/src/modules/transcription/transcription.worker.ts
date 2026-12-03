@@ -65,7 +65,7 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   private async cleanup() {
-    const rows = await this.prisma.transcriptJob.findMany({ where: { cleanupFile: { not: null }, status: { notIn: ['PROCESSING', 'QUEUED'] } }, take: 5 });
+    const rows = await this.prisma.transcriptJob.findMany({ where: { provider: 'groq', cleanupFile: { not: null }, status: { notIn: ['PROCESSING', 'QUEUED'] } }, take: 5 });
     for (const row of rows) if (row.cleanupFile && await deleteAiTranscriptionProviderFile(row.cleanupFile)) {
       await this.prisma.transcriptJob.updateMany({ where: { id: row.id, cleanupFile: row.cleanupFile }, data: { cleanupFile: null } });
     }
@@ -140,7 +140,7 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
       const duration = await extractTranscriptionAudio(source, audio, control.signal);
       await this.current(job);
       const config = readTranscriptionConfig();
-      if (!config.enabled || config.mode !== (job.provider === 'mock' ? 'mock' : 'gemini')) throw new Error('TRANSCRIPTION_DISABLED');
+      if (!config.enabled || config.mode !== (job.provider === 'mock' ? 'mock' : 'openai-compatible')) throw new Error('TRANSCRIPTION_DISABLED');
       const seconds = Math.ceil(duration); const quotaDate = new Date().toISOString().slice(0, 10);
       // Reserve quota and commit dispatch intent before any provider side effect.
       await this.prisma.$transaction(async tx => {

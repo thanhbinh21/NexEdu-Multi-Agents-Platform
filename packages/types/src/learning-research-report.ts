@@ -135,6 +135,25 @@ function markdownSourceLink(title: string, url: string | undefined, language: 'v
   return `[${title}](${markdownUrl})`;
 }
 
+function removeEmptyMarkdownHeadings(text: string): string {
+  const lines = text.split(/\r?\n/u);
+  return lines.filter((line, index) => {
+    if (!/^#{1,6}\s+\S/u.test(line)) return true;
+    if (/^#\s/u.test(line)) return true;
+    let next = index + 1;
+    while (next < lines.length && !lines[next]!.trim()) next += 1;
+    return next < lines.length && !/^#{1,6}\s+\S/u.test(lines[next]!);
+  }).join('\n');
+}
+
+function formatReportTimestamp(value: string, language: 'vi' | 'en'): string {
+  return new Intl.DateTimeFormat(language === 'vi' ? 'vi-VN' : 'en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: language === 'vi' ? 'Asia/Ho_Chi_Minh' : 'UTC',
+  }).format(new Date(value));
+}
+
 function substantiveReportChars(result: ResearchResultV1): number {
   const blueprint = result.blueprint;
   const paragraphs = [
@@ -398,6 +417,32 @@ export function buildResearchQuickSummary(input: ResearchReportInput): string {
 }
 
 export function formatResearchReportMarkdown(input: ResearchReportInput): string {
+  if (input.result.reportText) {
+    const modelOnly = input.result.reportMeta?.provenanceMode === 'MODEL_ONLY_ADVISORY';
+    const notice = input.language === 'vi'
+      ? 'Tư vấn dựa trên kiến thức mô hình — chưa đối chiếu tài liệu nguồn ngoài.'
+      : 'Model-only advisory — not verified against external sources.';
+    const vi = input.language === 'vi';
+    const lines = modelOnly ? [`> ${notice}`, '', removeEmptyMarkdownHeadings(input.result.reportText)] : [removeEmptyMarkdownHeadings(input.result.reportText)];
+    const conflicts = input.result.conflicts.map((value) => value.trim()).filter(Boolean);
+    const limitations = input.result.limitations
+      .map((value) => value.trim())
+      .filter((value) => value && !conflicts.some((conflict) => value.includes(conflict)));
+    const inertMarkdownText = (value: string) => value.replace(/[\r\n]+/gu, ' ').replace(/\]\(/gu, '] (');
+    if (conflicts.length || limitations.length) {
+      lines.push('', `## ${vi ? 'Giới hạn và điểm cần làm rõ' : 'Limitations and conflicts'}`, '');
+      for (const value of limitations) lines.push(`- ${inertMarkdownText(value)}`);
+      for (const value of conflicts) lines.push(`- ${vi ? 'Mâu thuẫn' : 'Conflict'}: ${inertMarkdownText(value)}`);
+    }
+    const sources = input.result.sources;
+    if (sources.length) lines.push('', `## ${vi ? 'Tài liệu tham khảo' : 'References'}`, '');
+    for (const [index, source] of sources.entries()) {
+      lines.push('', `[${index + 1}] ${markdownSourceLink(source.title, source.url, input.language, source.publisherKey)}${source.publishedAtOrVersion ? ` (${source.publishedAtOrVersion})` : ''}`);
+      if (source.attribution) lines.push(`  ${source.attribution}`);
+      if (hasSafeReferenceUrl(source.licenseUrl)) lines.push(`  [${vi ? 'Điều khoản sử dụng' : 'License'}](${markdownReferenceUrl(source.licenseUrl!)})`);
+    }
+    return lines.join('\n');
+  }
   const canonical = canonicalResearchMarkdown(input);
   if (canonical) return canonical;
   const report = buildResearchReportSections(input);
@@ -409,7 +454,7 @@ export function formatResearchReportMarkdown(input: ResearchReportInput): string
   const lines = [
     `# ${input.language === 'vi' ? 'Báo cáo nghiên cứu NexEdu' : 'NexEdu Research Report'}`,
     '',
-    `- **${input.language === 'vi' ? 'Cập nhật' : 'Updated'}:** ${conclusion.asOf}`,
+    `- **${input.language === 'vi' ? 'Cập nhật' : 'Updated'}:** ${formatReportTimestamp(conclusion.asOf, input.language)}`,
   ];
 
   if (modelOnly) lines.push('', input.language === 'vi'
@@ -442,7 +487,8 @@ export function formatResearchReportMarkdown(input: ResearchReportInput): string
     }
   }
 
-  lines.push('', `## ${analysis.title}`);
+  const hasAnalysis = Boolean(analysis.methodologySummary || analysis.findings.length || analysis.comparisonMatrix?.length || analysis.conflicts.length || analysis.limitations.length);
+  if (hasAnalysis) lines.push('', `## ${analysis.title}`);
   if (analysis.methodologySummary) {
     const method = analysis.methodologySummary;
     lines.push('', `**${input.language === 'vi' ? 'Phương pháp' : 'Method'}:** ${method.approach}`);
@@ -473,7 +519,8 @@ export function formatResearchReportMarkdown(input: ResearchReportInput): string
   for (const conflict of analysis.conflicts) lines.push(`- ${input.language === 'vi' ? 'Mâu thuẫn' : 'Conflict'}: ${conflict}`);
   for (const limitation of analysis.limitations) lines.push(`- ${limitation}`);
 
-  lines.push('', `## ${recommendations.title}`);
+  const hasRecommendations = Boolean(recommendations.blueprint || recommendations.nextCheck);
+  if (hasRecommendations) lines.push('', `## ${recommendations.title}`);
   const blueprint = recommendations.blueprint;
   if (blueprint) {
     const architecture = blueprint.architectureOverview;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { classifyInferenceFallback, deriveFallbackCapabilityRequestId, inferenceFallbackV1Schema } from '../../../src/infrastructure/llm/inference-fallback.js';
 
 const evidence = {
-  failure: { provider: 'gemini', origin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', httpStatus: 503, dispatchCertainty: 'NOT_SENT' as const },
+  failure: { provider: 'groq', origin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', httpStatus: 503, dispatchCertainty: 'NOT_SENT' as const },
   switchConsumed: false, restartSafe: true, routeAuthorized: true, budgetReady: true, sourceHasResult: false,
 };
 
@@ -31,9 +31,9 @@ describe('one-way independent inference policy', () => {
 
   it('allows authorized providers only before dispatch and never replays SENT or UNKNOWN including COUNT', () => {
     expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'PROVIDER', category: 'AUTH_FAILED',
-      httpStatus: 403, phase: 'GENERATE', dispatchCertainty: 'NOT_SENT' } })).toBe('ELIGIBLE');
+      httpStatus: 403, phase: 'GENERATE', dispatchCertainty: 'NOT_SENT' } })).toBe('BLOCKED');
     expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'PROVIDER', category: 'RATE_LIMIT_EXCEEDED',
-      httpStatus: 429, phase: 'GENERATE', dispatchCertainty: 'NOT_SENT' } })).toBe('ELIGIBLE');
+      httpStatus: 429, phase: 'GENERATE', dispatchCertainty: 'NOT_SENT' } })).toBe('BLOCKED');
     expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR',
       httpStatus: 503, phase: 'COUNT_TOKENS', dispatchCertainty: 'UNKNOWN' } })).toBe('BLOCKED');
     expect(classifyInferenceFallback({ ...evidence, failure: { provider: 'gemini', origin: 'LOCAL_RUNTIME', category: 'LOCAL_DEADLINE_EXCEEDED',

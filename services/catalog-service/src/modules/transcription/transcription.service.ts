@@ -47,9 +47,9 @@ export class TranscriptionService {
     const lesson = await this.owned(courseId, lessonId, actor);
     const config = readTranscriptionConfig();
     const tools = config.enabled ? await probeTranscriptionTools() : false;
-    const aiProfile = config.enabled && config.mode === 'gemini' ? await getAiTranscriptionProfile(actor.traceId) : null;
+    const aiProfile = config.enabled && config.mode === 'openai-compatible' ? await getAiTranscriptionProfile(actor.traceId) : null;
     const source = lesson.sourceType === 'UPLOAD' && Boolean(lesson.mediaAssetId);
-    const providerReady = config.mode !== 'gemini' || Boolean(aiProfile?.enabled && aiProfile.model);
+    const providerReady = config.mode !== 'openai-compatible' || Boolean(aiProfile?.enabled && aiProfile.model);
     const enabled = config.enabled && tools && source && providerReady;
     return { enabled, mode: config.enabled ? config.mode : 'disabled', provider: aiProfile?.provider ?? config.provider, model: aiProfile?.model ?? config.model,
       unqualifiedTest: enabled && Boolean(aiProfile?.unqualifiedTest),
@@ -92,8 +92,8 @@ export class TranscriptionService {
     });
     if (receipt) return { ...receipt.result, replayed: true };
     const initialConfig = readTranscriptionConfig();
-    const aiProfile = initialConfig.mode === 'gemini' ? await getAiTranscriptionProfile(actor.traceId) : null;
-    if (!initialConfig.enabled || (initialConfig.mode === 'gemini' && (!aiProfile?.enabled || !aiProfile.model))) {
+    const aiProfile = initialConfig.mode === 'openai-compatible' ? await getAiTranscriptionProfile(actor.traceId) : null;
+    if (!initialConfig.enabled || (initialConfig.mode === 'openai-compatible' && (!aiProfile?.enabled || !aiProfile.model))) {
       throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
     }
     if (lesson.sourceType !== 'UPLOAD' || !lesson.mediaAssetId) throw new BadRequestException('Cần video upload đã lưu.');
@@ -109,7 +109,7 @@ export class TranscriptionService {
       payload: { courseId, lessonId, ...input }, traceId: actor.traceId }, async tx => {
       const config = readTranscriptionConfig();
       if (!config.enabled || !await probeTranscriptionTools()) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
-      if (config.mode === 'gemini' && (!aiProfile?.enabled || !aiProfile.model)) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
+      if (config.mode === 'openai-compatible' && (!aiProfile?.enabled || !aiProfile.model)) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
       const locked = await withCourseDraftLock(tx, courseId, input.expectedRevision, actor);
       if (locked.course.status === 'ARCHIVED') throw new ConflictException('Course đã archive.');
       const current = await tx.lesson.findFirst({ where: { id: lessonId, draftRemovedAt: null, chapter: { courseId, draftRemovedAt: null } } });

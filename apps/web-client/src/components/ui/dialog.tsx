@@ -16,10 +16,11 @@ export interface DialogProps {
   focusTrapOptions?: FocusTrapProps['focusTrapOptions'];
   contentClassName?: string;
   overlayClassName?: string;
+  workspaceTheme?: 'light' | 'dark';
   children: React.ReactNode;
 }
 
-export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy, focusTrapOptions, contentClassName, overlayClassName, children }: DialogProps) {
+export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy, focusTrapOptions, contentClassName, overlayClassName, workspaceTheme, children }: DialogProps) {
   const dialogRef = React.useRef<HTMLDivElement>(null);
   const trapOptions = React.useMemo<FocusTrapProps['focusTrapOptions']>(() => {
     const userAllowOutsideClick = focusTrapOptions?.allowOutsideClick;
@@ -55,6 +56,7 @@ export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'ari
       <FocusTrap focusTrapOptions={trapOptions}>
         <div
           ref={dialogRef}
+          data-ai-workspace-theme={workspaceTheme}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
@@ -150,6 +152,7 @@ export interface ConfirmDialogProps {
   loadingLabel?: string;
   loading?: boolean;
   variant?: 'danger' | 'default';
+  workspaceTheme?: 'light' | 'dark';
   confirmationReason?: {
     value: string;
     onChange: (value: string) => void;
@@ -173,6 +176,7 @@ export function ConfirmDialog({
   loadingLabel = 'Đang xử lý...',
   loading = false,
   variant = 'default',
+  workspaceTheme,
   confirmationReason,
 }: ConfirmDialogProps) {
   const id = React.useId();
@@ -196,6 +200,7 @@ export function ConfirmDialog({
       onOpenChange={(open) => { if (!open) cancel(); }}
       aria-labelledby={id + "-title"}
       aria-describedby={id + "-description"}
+      workspaceTheme={workspaceTheme}
     >
       <DialogContent onClose={busy ? undefined : cancel} className="max-h-[calc(100dvh-2rem)] max-w-md overflow-y-auto">
         <div className="flex items-start gap-4 pb-4">

@@ -1,10 +1,11 @@
 import { resolveAiServiceEnv } from '@lms/env-validator';
-import { loadAiPolicy } from './agent-core/policies/ai-policy.js';
+import { loadAiPolicy, validateProviderConfiguration } from './agent-core/policies/ai-policy.js';
 import { resolveAiProcessRole } from './process-role.js';
 export { applyLocalEnvDefaults, applyProviderDispatchForRole, canConsumeAiJobs, canDispatchAiJobs, canRunAiInlinePumps,
   isAiQualificationRuntime, resolveAiProcessRole } from './process-role.js';
 
 export const AI_DEVELOPMENT_ENV_DEFAULTS = {
+  NEXEDU_RESEARCH_QUALITY_ENABLED: 'true',
   AUTH_SERVICE_URL: 'http://localhost:3001',
   COURSE_SERVICE_URL: 'http://localhost:3002',
   LEARNING_SERVICE_URL: 'http://localhost:3006',
@@ -19,7 +20,12 @@ export function applyAiDevelopmentDefaults(env: NodeJS.ProcessEnv): void {
 }
 
 export function resolveAiServiceConfig(env: NodeJS.ProcessEnv = process.env) {
+  const providerValidation = validateProviderConfiguration(env);
+  if (!providerValidation.valid) {
+    throw new Error(`INVALID_AI_PROVIDER_CONFIG:${providerValidation.errors.join(',')}`);
+  }
   const policy = loadAiPolicy(env, false);
   return { port: resolveAiServiceEnv(env).PORT, processRole: resolveAiProcessRole(env),
-    providerDispatchConfigured: policy.profiles.some((profile) => profile.configured) };
+    providerDispatchConfigured: policy.profiles.some((profile) => profile.configured),
+    providerDiagnostics: policy.diagnostics };
 }

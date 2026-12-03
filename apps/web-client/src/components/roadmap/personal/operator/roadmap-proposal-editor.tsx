@@ -237,7 +237,7 @@ export function RoadmapProposalEditor({
       </details>
 
       {proposalEdited && (
-        <p role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+        <p role="status" className="rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">
           Bạn vừa sửa đề xuất cục bộ. Hãy nhấn &ldquo;Cập nhật bản xem trước&rdquo; hoặc &ldquo;Bỏ thay đổi&rdquo; trước khi nhắn tiếp hay xác nhận.
         </p>
       )}

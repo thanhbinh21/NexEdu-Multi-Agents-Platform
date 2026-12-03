@@ -50,6 +50,18 @@ function sessionExpiresAt() {
 }
 
 describe('callApi response contract', () => {
+  it('returns a localized account-switch conflict without fetching or exposing prior-account data', async () => {
+    cookieJar.values.set('accessToken', accessToken());
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await callApi('/learning/api/research', { method: 'GET' }, true, undefined, 'previous-user');
+
+    expect(result).toMatchObject({ success: false, code: 409, data: null });
+    expect(result.message).toContain('Phiên đăng nhập đã thay đổi');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('does not rotate session cookies or retry a protected read after an owner 401', async () => {
     cookieJar.values.set('accessToken', accessToken());
     cookieJar.values.set('refreshToken', 'current-refresh');

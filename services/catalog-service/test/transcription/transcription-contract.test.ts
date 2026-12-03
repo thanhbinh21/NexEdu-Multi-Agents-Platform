@@ -6,12 +6,17 @@ describe('Creator transcription contracts', () => {
     expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true' }).enabled).toBe(false);
     expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_MODE: 'mock', COURSE_TRANSCRIPTION_ENABLED: 'true' }).enabled).toBe(false);
   });
+  it('fails closed for the retired Gemini mode', () => {
+    expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini' }))
+      .toMatchObject({ enabled: false, mode: 'disabled', provider: 'disabled' });
+  });
   it('keeps Course in charge of job availability while provider qualification stays in AI Service', () => {
-    const testEnv = { NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini' };
+    const testEnv = { NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'openai-compatible' };
     const config = readTranscriptionConfig(testEnv);
     expect(config.enabled).toBe(true);
     expect(config.model).toBe('ai-service:transcription');
-    expect(config.provider).toBe('gemini');
+    expect(config.provider).toBe('groq');
+    expect(config.mode).toBe('openai-compatible');
     expect(readTranscriptionConfig({ ...testEnv, NODE_ENV: 'production' }).enabled).toBe(false);
     expect(readTranscriptionConfig({ ...testEnv, COURSE_TRANSCRIPTION_ENABLED: 'false' }).enabled).toBe(false);
   });

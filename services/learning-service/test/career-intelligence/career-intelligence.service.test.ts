@@ -9,20 +9,20 @@ vi.mock('../../src/modules/roadmap-knowledge/career-intelligence/public-jd-impor
 import { CareerIntelligenceService } from '../../src/modules/roadmap-knowledge/career-intelligence/career-intelligence.service.js';
 import { prepareCareerDraft } from '../../src/modules/roadmap-knowledge/roadmap/personal-roadmap-skills.js';
 
-const routeModel = 'gemini-3.5-flash-lite';
-const routeTerms = 'career-gemini-free-reviewed-v1:test-route-v1';
+const routeModel = 'openai/gpt-oss-120b';
+const routeTerms = 'career-groq-zdr-v1:test-route-v1';
 const requestId = '96d73db1-1c8d-4e91-8d77-b8f77a11c9d0';
 const profile = {
   capability: 'career-intelligence' as const,
   configured: true,
   enabled: true,
   featureEnabled: true,
-  provider: 'gemini',
+  provider: 'groq',
   model: routeModel,
   routeVersion: 'test-route-v1',
   profileVersion: 'career-profile-v1',
   termsVersion: routeTerms,
-  disclosure: 'Reviewed redacted career text is sent to Google Gemini Free.',
+  disclosure: 'Reviewed redacted career text is sent to the approved Groq route.',
   maxOutputTokens: 2_000,
 };
 const groqModel = 'openai/gpt-oss-20b';
@@ -60,7 +60,7 @@ function configureAi(capabilityProfile = profile) {
 }
 
 function careerConsent(overrides: Record<string, unknown> = {}) {
-  return { accepted: true as const, provider: 'gemini' as const, model: routeModel, termsVersion: routeTerms,
+  return { accepted: true as const, provider: 'groq' as const, model: routeModel, termsVersion: routeTerms,
     profileVersion: profile.profileVersion, reviewedRedacted: true as const, dataRightsConfirmed: true as const, ...overrides };
 }
 
@@ -73,6 +73,11 @@ describe('CareerIntelligenceService', () => {
     });
     expect(result.provider.used).toBe(false);
     expect(ai.generateCapability).not.toHaveBeenCalled();
+  });
+  it('reports an unavailable provider when no compatible Career route is configured', async () => {
+    const ai = configureAi({ ...profile, configured: false, enabled: false, provider: 'disabled', model: null });
+    const capabilities = await new CareerIntelligenceService(ai as never).capabilities();
+    expect(capabilities.provider).toMatchObject({ id: 'disabled', configured: false, consentTermsAvailable: false });
   });
   beforeEach(() => {
     vi.clearAllMocks();
@@ -137,7 +142,7 @@ describe('CareerIntelligenceService', () => {
     expect(ai.generateCapability).not.toHaveBeenCalled();
   });
 
-  it('keeps deterministic candidates when Gemini omits them and quarantines its novel grounded mention', async () => {
+  it('keeps deterministic candidates when the provider omits them and quarantines its novel grounded mention', async () => {
     const ai = configureAi();
     vi.stubEnv('CAREER_V2_AI_PUBLIC_EXPORT_ENABLED', 'true');
     const service = new CareerIntelligenceService(ai as never);
@@ -198,7 +203,7 @@ describe('CareerIntelligenceService', () => {
     expect(ai.generateCapability).not.toHaveBeenCalled();
   });
 
-  it('uses the effective provider from the capability profile for public consent and preserves the Gemini text contract', async () => {
+  it('uses the effective provider from the capability profile for public consent and uses the provider-neutral text contract', async () => {
     const ai = configureAi(groqProfile);
     ai.generateCapability.mockImplementationOnce(async (request: { requestId: string }) => providerResponse({ mentions: [
       { sourceIndex: 0, start: 9, end: 12, label: 'SQL', priority: 'MUST', negated: false },
@@ -215,7 +220,7 @@ describe('CareerIntelligenceService', () => {
     expect(result.provider).toMatchObject({ used: true, status: 'USED' });
     expect(ai.generateCapability).toHaveBeenCalledOnce();
     expect(ai.generateCapability.mock.calls[0]![0]).toMatchObject({
-      purpose: 'career-intelligence', inputSchema: 'gemini.text.v1',
+      purpose: 'career-intelligence', inputSchema: 'draft.text.v1',
       consent: { accepted: true, termsVersion: groqTerms, profileVersion: 'career-profile-v1' },
     });
   });
@@ -225,7 +230,7 @@ describe('CareerIntelligenceService', () => {
     const service = new CareerIntelligenceService(ai as never);
     const result = await service.analyzeCareerSources('learner-stale-provider', {
       sources: [{ kind: 'JD', text: 'Required SQL.' }], useAi: true, commandId: 'stale-gemini-career-consent',
-      consent: careerConsent(),
+      consent: careerConsent({ provider: 'gemini', model: 'gemini-legacy-model', termsVersion: 'gemini-legacy-terms' }),
     });
     expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_CONSENT_REQUIRED' });
     expect(ai.generateCapability).not.toHaveBeenCalled();
@@ -263,7 +268,7 @@ describe('CareerIntelligenceService', () => {
     expect(ai.generateCapability.mock.calls[1]![0].requestId).toBe(request.requestId);
     expect(request).toMatchObject({
       purpose: 'career-intelligence', resource: { kind: 'CAREER_PROFILE', id: 'learner-1' },
-      inputSchema: 'gemini.text.v1', dataPolicy: 'GENERAL', options: { maxOutputTokens: 2_000 },
+      inputSchema: 'draft.text.v1', dataPolicy: 'GENERAL', options: { maxOutputTokens: 2_000 },
     });
     expect(request.inputHash).toBe(serviceBodyHash(request.input));
     expect(JSON.stringify(request.input)).not.toContain('user@example.com');

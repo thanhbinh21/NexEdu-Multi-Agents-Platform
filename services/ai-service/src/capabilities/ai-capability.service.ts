@@ -1,12 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
+import { validateResearchContext, researchContextAdditionalText } from '../integrations/learning/research-context-validation.js';
+import { researchContextPacketV1Schema } from '@lms/types';
 import { Inject, Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { z } from 'zod';
 import {
   AI_REQUEST_MAX_BYTES, aiCapabilityRequestSchema, aiCapabilitySchema, aiRequestReasonSchema, aiRequestViewSchema,
   companionGenerationInputSchema, companionReadDecisionInputV1Schema,
-  backupConsentProfileSchema, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, RESEARCH_QUALITY_BOUNDS_V3,
+  backupConsentProfileSchema, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, RESEARCH_QUALITY_BOUNDS_V3, RESEARCH_QUALITY_BOUNDS_V4,
+  RESEARCH_QUALITY_BOUNDS_V6, RESEARCH_QUALITY_BOUNDS_V7,
   researchBackupClaimSchema, researchEvidenceV1Schema, researchExecutionJournalV1Schema, researchExecutionJournalV2Schema,
-  researchGoalContextPacketV1Schema, researchReportDocumentV1Schema, researchResultV1Schema,
+  researchGoalContextPacketV1Schema, researchQualityStepResultV1Schema, researchReportDocumentV1Schema, researchResultV1Schema,
+  researchBriefV1Schema, researchLiteAcceptedBriefV1Schema, startResearchInputV1Schema,
   type AiCapability, type AiCapabilityRequest, type AiRequestReason, type AiRequestView,
   type BackupConsentProfile,
 } from '@lms/types';
@@ -15,15 +20,12 @@ import { getCacheClient } from '@lms/cache';
 import { Prisma as PrismaRuntime } from '../generated/prisma/index.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
-import { AI_POLICY, GROQ_MODEL, HYDROGEN_MODEL, capabilityScope, deriveAgentRoutingRequirements, geminiRoutingEnabled, hydrogenRoutingEnabled, loadAgentRoutingQualification, loadGroqProfile,
-  loadDeepSeekServingProfile, loadVibiQualificationProfile, resolveAgentRouting, type AgentRoutingCandidateRequest, type GeminiModel, type GroqModel, type ProviderProfile,
+import { AI_POLICY, GROQ_MODEL, capabilityScope, deriveAgentRoutingRequirements, loadGroqProfile,
+  loadDeepSeekServingProfile, loadVibiQualificationProfile, resolveAgentRouting, type ProviderProfile,
   type VibiModel } from '../agent-core/policies/ai-policy.js';
-import { AiProviderInputError, AiProviderRegistry, readGeminiUsage, sanitizeCapabilityProfile,
+import { AiProviderInputError, AiProviderRegistry, sanitizeCapabilityProfile,
   type ExtractedProviderResult, type PreparedProviderRequest, type ProviderUsage } from '../infrastructure/llm/provider-registry.js';
-import { geminiQuotaPoolKey, geminiQuotaWindow, GeminiQuotaStoreUnavailableError, RedisGeminiQuotaStore,
-  type GeminiQuotaCapacityResult, type GeminiQuotaRecovery } from '../infrastructure/llm/gemini-quota.store.js';
-import { GeminiProviderError, GeminiProviderTransport, type GeminiErrorCategory } from '../infrastructure/llm/gemini-transport.js';
-import { GroqProviderAdapter, GroqProviderError, GroqProviderTransport } from '../infrastructure/llm/groq-provider.js';
+import { OpenAiCompatibleProviderAdapter, OpenAiCompatibleProviderError, OpenAiCompatibleProviderTransport } from '../infrastructure/llm/openai-compatible-provider.js';
 import { classifyInferenceFallback, inferenceFallbackV1Schema } from '../infrastructure/llm/inference-fallback.js';
 import { QualificationCallBudget, QualificationCallLimitError, QUALIFICATION_CALL_BUDGET } from './qualification-call-budget.js';
 import { operatorSystemPromptForArm, type QualificationArm } from '../agent-core/tools/operator-provider-protocol.js';
@@ -43,10 +45,22 @@ import {
   studyCaptureAllowsSnapshots, studyCaptureAllowsSources, writeResearchStudyCapture,
 } from '../qualification/research-study-capture.js';
 import { isResearchEvidenceProviderExportable, isExtendedPublishersEnabled, matchApprovedPublisherUrl,
-  PUBLISHER_INDEX_POLICY_VERSION } from '../learning-research/publisher-manifest.js';
-import { assessResearchGoalCoverage, selectResearchContextForGoals } from '../learning-research/research-quality.js';
+  APPROVED_PUBLISHER_SCOPE_V2, PUBLISHER_INDEX_POLICY_VERSION,
+  PUBLISHER_INDEX_POLICY_VERSION_V2 } from '../learning-research/publisher-manifest.js';
+import {
+  assessResearchGoalCoverage,
+  buildStandaloneResearchLiteBrief,
+  isResearchCriterionEvidenceV2ConfigValid,
+  resolveDevelopmentSsrcDemoBinding,
+  buildCriterionEvidenceV2VerifierPacket, selectResearchContextForGoals } from '../learning-research/research-quality.js';
+import { hashCriterionEvidencePacket } from '../learning-research/criterion-evidence-verifier.js';
 import { getResearchFinalizationSuffixReserve, resolveResearchExecutionBounds, ResearchExecutionBoundsError,
   type ResearchQualityExecutionBounds } from '../learning-research/research-execution-bounds.js';
+import {
+  evaluateResearchExecutionSessionAndWindow,
+  RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
+  resolveCurrentResearchExecutionSessionId,
+} from '../learning-research/research-execution-session.js';
 import { resolveAiProcessRole } from '../process-role.js';
 import { AiGovernanceService, governanceFeatureFor, type GovernanceFeature } from './ai-governance.service.js';
 import { AgentAccountClient } from '../integrations/auth/agent-account.client.js';
@@ -55,6 +69,7 @@ const RESULT_TTL_MS = 60 * 60_000;
 const PROVIDER_SETTLEMENT_RESERVE_MS = 2_000;
 const GROQ_QUALIFICATION_CALLER = 'ai-qualification';
 const VIBI_QUALIFICATION_CALLER = 'ai-vibi-qualification';
+
 const groqQualificationInput = z.object({
   workload: z.string().min(1).max(80),
   system: z.string().min(1).max(2_000),
@@ -76,6 +91,17 @@ const BUSINESS_CODES: Record<string, { statusCode: number; message: string }> = 
   AI_FEATURE_DISABLED: { statusCode: 503, message: 'Tính năng AI này đang tạm ngưng. Vui lòng thử lại sau.' },
 };
 
+export type ResearchDispatchFence = {
+  taskId: string;
+  workflowEpoch: number;
+  leaseToken: number;
+  inferenceWorkflowEpoch?: number;
+  capacityRevision?: number;
+  lane?: 'RESEARCH';
+  slot?: number;
+  permitValidUntil?: number;
+};
+
 export class AiCapabilityError extends Error {
   readonly statusCode: number;
   readonly messageVi: string;
@@ -87,15 +113,22 @@ export class AiCapabilityError extends Error {
   }
 }
 
-export type AiProviderFailureDiagnostic = { provider: 'gemini' | 'openrouter' | 'groq' | 'deepseek' | 'vibi'; phase: 'COUNT_TOKENS' | 'GENERATE'; category: string;
+export type AiProviderFailureDiagnostic = { provider: 'gemini' | 'openrouter' | 'groq' | 'deepseek' | 'vibi' | 'openai-compatible'; phase: 'COUNT_TOKENS' | 'GENERATE'; category: string;
   errorOrigin: 'PROVIDER' | 'LOCAL_RUNTIME' | 'NETWORK' | 'ACCOUNTING' | 'AUTHORIZATION' | 'VALIDATION' | 'UNKNOWN'; providerStatus?: number };
+export type AiAccountingCertainty =
+  | 'ZERO_NOT_DISPATCHED'
+  | 'REPORTED'
+  | 'ESTIMATED'
+  | 'UNREPORTED_NONZERO_POSSIBLE'
+  | 'UNREPORTED_CONSERVATIVE_HOLD'
+  | 'MALFORMED';
 export type AiCapabilityPreparation =
   | { status: 'PREPARED'; dispatchCertainty: 'NOT_SENT'; requestId: string; purpose: AiCapability; resource: AiCapabilityRequest['resource'];
       profileVersion: string; model: string; requestBytes: { countTokens: number; generation: number };
       requestHashes?: { countTokens: string; generation: string }; qualificationArm?: QualificationArm; systemPromptHash?: string }
   | { status: 'REJECTED'; code: 'REQUEST_EXISTS' }
   | { status: 'NOT_SENT'; dispatchCertainty?: 'NOT_SENT'; code: AiCapabilityError['code'] };
-export type GroqCapacityInspectionResult =
+export type ProviderCapacityInspectionResult =
   | {
       ok: true;
       remainingMinuteTokens: number;
@@ -108,7 +141,7 @@ export type GroqCapacityInspectionResult =
   | { ok: false; kind: 'UNAVAILABLE'; reason: 'COST_ANOMALY' | 'REDIS_UNAVAILABLE' | 'NOT_CONFIGURED' };
 
 export type EvaluatedCapabilityRoute = {
-  provider: 'gemini' | 'groq' | 'deepseek' | 'vibi';
+  provider: 'groq' | 'deepseek' | 'vibi' | 'openai-compatible';
   profile: ProviderProfile;
   capacityState: 'AVAILABLE' | 'WAIT_CAPACITY' | 'UNAVAILABLE';
   reason: string;
@@ -118,6 +151,7 @@ export type EvaluatedCapabilityRoute = {
 
 export type CapabilityRouteEvaluation = {
   authorityActive: boolean;
+  governanceRevision?: number;
   routes: EvaluatedCapabilityRoute[];
   anyAvailable: boolean;
   earliestWaitRetryAtMs?: number;
@@ -128,7 +162,7 @@ export type ResearchV2StepSubmissionResult =
   | {
       kind: 'SETTLED';
       view: AiRequestView;
-      provider: 'gemini' | 'groq' | 'deepseek' | 'vibi';
+      provider: 'gemini' | 'groq' | 'deepseek' | 'vibi' | 'openai-compatible';
       model: string;
       tokenDetails?: { cachedTokens?: number; reasoningTokens?: number };
     }
@@ -139,24 +173,39 @@ export type ResearchV2StepSubmissionResult =
 
 export type AiUsageProjection = { attemptIds: string[]; reservedUsdMicros: string; actualUsdMicros: string;
   physicalPhases?: { attemptId: string; phase: 'COUNT_TOKENS' | 'GENERATE'; state: 'SENT' | 'UNKNOWN' }[];
-  inputTokens?: number; outputTokens?: number; cachedTokens?: number; reasoningTokens?: number; costBasis?: 'REPORTED' | 'ESTIMATED' | 'MISSING';
+  inputTokens?: number; outputTokens?: number; cachedTokens?: number; reasoningTokens?: number;
+  costBasis?: 'REPORTED' | 'ESTIMATED' | 'MISSING'; accountingCertainty?: AiAccountingCertainty;
   generateOutcomeUnknown?: true;
   generateDispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; dispatchCertainty: 'NOT_SENT' | 'SENT' | 'UNKNOWN'; providerFailure?: AiProviderFailureDiagnostic };
 
-const GEMINI_ERROR_CATEGORIES: readonly GeminiErrorCategory[] = [
+const HISTORICAL_GEMINI_ERROR_CATEGORIES = new Set<string>([
   'RATE_LIMIT_EXCEEDED', 'DAILY_QUOTA_EXCEEDED', 'QUOTA_EXCEEDED', 'BAD_REQUEST', 'PRECONDITION_FAILED', 'AUTH_FAILED',
   'TRANSIENT_SERVER_ERROR', 'RESPONSE_TOO_LARGE', 'LOCAL_DEADLINE_EXCEEDED', 'CALLER_ABORTED', 'TASK_LEASE_RENEWAL_FAILED',
   'OWNER_WRITER_RENEWAL_FAILED', 'TRANSPORT_FAILURE', 'MALFORMED_RESPONSE', 'REQUEST_LIMIT_EXCEEDED', 'UNKNOWN',
-];
+]);
+
+function isOpenAiCompatibleFamilyProvider(provider: unknown): provider is 'groq' | 'deepseek' | 'vibi' | 'openai-compatible' {
+  return provider === 'groq' || provider === 'deepseek' || provider === 'vibi' || provider === 'openai-compatible';
+}
+
+function providerOutcomeLabel(provider: unknown): string {
+  switch (provider) {
+    case 'deepseek': return 'DEEPSEEK';
+    case 'vibi': return 'VIBI';
+    case 'openai-compatible': return 'OPENAI_COMPATIBLE';
+    default: return 'GROQ';
+  }
+}
 
 function providerFailureDiagnostic(phase: unknown, outcome: unknown, provider: unknown): AiProviderFailureDiagnostic | undefined {
   if ((phase !== 'COUNT_TOKENS' && phase !== 'GENERATE') || typeof outcome !== 'string') return undefined;
+  // Historical readback only for previously persisted Gemini records.
   if (provider === 'gemini' && phase === 'GENERATE' && ['GEMINI_PRE_DISPATCH_PROVIDER_HOLD', 'GEMINI_PRE_DISPATCH_DAILY_QUOTA_EXCEEDED'].includes(outcome)) {
     return { provider, phase, errorOrigin: 'PROVIDER', category: outcome.slice('GEMINI_PRE_DISPATCH_'.length) };
   }
-  if (provider === 'openrouter' || provider === 'groq' || provider === 'deepseek' || provider === 'vibi') {
+  if (provider === 'openrouter' || provider === 'groq' || provider === 'deepseek' || provider === 'vibi' || provider === 'openai-compatible') {
     if (phase !== 'GENERATE') return undefined;
-    const match = /^GENERATE_(OPENROUTER|GROQ|DEEPSEEK|VIBI)_([A-Z_]+)_HTTP_(NONE|\d{3})/u.exec(outcome);
+    const match = /^GENERATE_(OPENROUTER|GROQ|DEEPSEEK|VIBI|OPENAI_COMPATIBLE)_([A-Z_]+)_HTTP_(NONE|\d{3})/u.exec(outcome);
     const originValue = /(?:^|\|)ORIGIN=(PROVIDER|LOCAL_RUNTIME|NETWORK|ACCOUNTING|AUTHORIZATION|VALIDATION|UNKNOWN)(?:\||$)/u.exec(outcome)?.[1];
     const errorOrigin: AiProviderFailureDiagnostic['errorOrigin'] | undefined = originValue &&
       ['PROVIDER', 'LOCAL_RUNTIME', 'NETWORK', 'ACCOUNTING', 'AUTHORIZATION', 'VALIDATION', 'UNKNOWN'].includes(originValue)
@@ -164,7 +213,8 @@ function providerFailureDiagnostic(phase: unknown, outcome: unknown, provider: u
     const allowed = ['BAD_REQUEST', 'PRECONDITION_FAILED', 'AUTH_FAILED', 'RATE_LIMIT_EXCEEDED', 'TRANSIENT_SERVER_ERROR',
       'RESPONSE_TOO_LARGE', 'LOCAL_DEADLINE_EXCEEDED', 'CALLER_ABORTED', 'TRANSPORT_FAILURE', 'MALFORMED_RESPONSE',
       'REQUEST_LIMIT_EXCEEDED', 'UNKNOWN'];
-    if (!match || match[1]?.toLowerCase() !== provider || !allowed.includes(match[2]!) || !errorOrigin) return undefined;
+    const labelMatch = match?.[1]?.toLowerCase().replace(/_/gu, '-');
+    if (!match || labelMatch !== provider || !allowed.includes(match[2]!) || !errorOrigin) return undefined;
     const status = match[3];
     return { provider, phase, category: match[2]!, errorOrigin,
       ...(status !== 'NONE' && Number(status) >= 100 && Number(status) <= 599 ? { providerStatus: Number(status) } : {}) };
@@ -175,8 +225,8 @@ function providerFailureDiagnostic(phase: unknown, outcome: unknown, provider: u
   const detail = outcome.slice(prefix.length).split('|', 1)[0]!;
   const separator = detail.lastIndexOf('_');
   if (separator < 1) return undefined;
-  const category = detail.slice(0, separator) as GeminiErrorCategory;
-  if (!GEMINI_ERROR_CATEGORIES.includes(category)) return undefined;
+  const category = detail.slice(0, separator);
+  if (!HISTORICAL_GEMINI_ERROR_CATEGORIES.has(category)) return undefined;
   const status = detail.slice(separator + 1);
   const origin = /(?:^|\|)ORIGIN=(GEMINI|LOCAL_RUNTIME|NETWORK|ACCOUNTING|AUTHORIZATION|VALIDATION|AI_SERVICE)(?:\||$)/u.exec(outcome)?.[1];
   const errorOrigin = origin === 'GEMINI' ? 'PROVIDER' : origin === 'LOCAL_RUNTIME' ? 'LOCAL_RUNTIME'
@@ -188,7 +238,7 @@ function providerFailureDiagnostic(phase: unknown, outcome: unknown, provider: u
 }
 
 type Authority = { generation: number; state: 'ACTIVE' | 'DRAINING' | 'FROZEN'; backgroundTransportLane?: 'IN_MEMORY' | 'KAFKA'; quotaCheckpoint?: unknown };
-type PersistedCapabilityOwner = { ownerId: string; requestId: string; revision: number; conversationRequestId?: string;
+type PersistedCapabilityOwner = { ownerId: string; requestId: string; requestHash?: string; revision: number; conversationRequestId?: string;
   conversationId?: string | null; sourcePolicyVersion?: string; profileVersion?: string; termsVersion?: string;
   decisionCount?: number; checkpoint?: unknown; input?: unknown; usageJournal?: unknown; acceptedAt?: Date; conversationCreatedAt?: Date;
   status?: string; kind?: string; currentOperationId?: string | null };
@@ -201,9 +251,6 @@ type SafeStoredResult = {
   reason?: AiRequestReason;
   usage?: { inputTokens: number; outputTokens: number; cachedTokens?: number; reasoningTokens?: number };
 };
-type QuotaCheckpointEntry = { pacificDay: string; minuteWindow: number; dayRequests: number; minuteRequests: number;
-  minuteTokens: number; source: 'CUTOVER' | 'FRESH_DAY' | 'HOLD' | 'JOURNAL'; generation: number; capturedAt: string;
-  exclusiveUseAttestation?: 'PO_EXCLUSIVE_NEXEDU_USAGE' };
 
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 
@@ -317,21 +364,6 @@ function reserveMicros(profile: ProviderProfile, countedTokens: number, maxOutpu
   return ceilMicros(countedTokens, profile.pricing.inputMicrosPerMillion)
     + ceilMicros(maxOutputTokens, profile.pricing.outputMicrosPerMillion);
 }
-function geminiStructuredInputHeadroom(profile: ProviderProfile, prepared: PreparedProviderRequest): number {
-  if (profile.provider !== 'gemini' || prepared.kind === 'TEXT') return 0;
-  const isResearchOrCompanion = prepared.kind === 'RESEARCH_PLAN'
-    || prepared.kind === 'RESEARCH_PLAN_V2'
-    || prepared.kind === 'RESEARCH_DECIDE'
-    || prepared.kind === 'RESEARCH_ANALYZE_V2'
-    || prepared.kind === 'RESEARCH_SYNTH'
-    || prepared.kind === 'RESEARCH_SYNTH_V2'
-    || prepared.kind === 'COMPANION';
-  const isGemini4 = /^gemini-4[-.]/u.test(profile.model ?? '');
-  if (!isResearchOrCompanion && !isGemini4) return 0;
-  // Google's countTokens API can omit compiled JSON-schema, tool declaration, and thinking tokens
-  // billed in generateContent usageMetadata.promptTokenCount (observed +881 tokens on PLAN).
-  return Math.max(1_500, Math.min(6_000, Math.ceil(Buffer.byteLength(prepared.generationBody, 'utf8') / 3)));
-}
 function actualMicros(profile: ProviderProfile, usage: { inputTokens: number; outputTokens: number }): bigint {
   if (profile.pricing.requestMicros > 0n) return profile.pricing.requestMicros;
   return ceilMicros(usage.inputTokens, profile.pricing.inputMicrosPerMillion)
@@ -348,7 +380,8 @@ function completionCost(profile: ProviderProfile, usage: ProviderUsage, reserved
     + ceilMicros(usage.outputTokens, profile.pricing.outputMicrosPerMillion);
   const actual = details.actualUsdMicros ?? estimated;
   const overrun = reserved > 0n && actual > reserved;
-  return { actual, anomaly: details.reportedCostStatus === 'MALFORMED' || overrun, overrun };
+  return { actual, anomaly: details.reportedCostStatus === 'MALFORMED' || overrun
+    || profile.freeTier === true && details.reportedCostStatus === 'REPORTED' && actual > 0n, overrun };
 }
 function safeReason(reason: unknown): AiRequestReason | undefined {
   const parsed = aiRequestReasonSchema.safeParse(reason);
@@ -363,20 +396,6 @@ function isDefinitiveSentHttpFailureOutcome(outcome: string | null | undefined):
   return typeof outcome === 'string'
     && /\|HTTP=(?:4\d\d|5\d\d)\|/u.test(outcome)
     && /\|CERTAINTY=SENT(?:\||$)/u.test(outcome);
-}
-function parseQuotaCheckpoint(value: unknown): { version: 1; pools: Record<string, QuotaCheckpointEntry> } {
-  if (!isRecord(value) || value.version !== 1 || !isRecord(value.pools)) return { version: 1, pools: {} };
-  const pools: Record<string, QuotaCheckpointEntry> = {};
-  for (const [key, raw] of Object.entries(value.pools)) {
-    if (!/^[a-f0-9]{64}$/u.test(key) || !isRecord(raw) || typeof raw.pacificDay !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(raw.pacificDay)
-      || !Number.isSafeInteger(raw.minuteWindow) || (raw.minuteWindow as number) < 0 || !['CUTOVER', 'FRESH_DAY', 'HOLD', 'JOURNAL'].includes(String(raw.source))
-      || !Number.isSafeInteger(raw.generation) || typeof raw.capturedAt !== 'string') continue;
-    if (raw.source === 'JOURNAL' && raw.exclusiveUseAttestation !== 'PO_EXCLUSIVE_NEXEDU_USAGE') continue;
-    const number = (field: unknown) => Number.isSafeInteger(field) && (field as number) >= 0;
-    if (!number(raw.dayRequests) || !number(raw.minuteRequests) || !number(raw.minuteTokens)) continue;
-    pools[key] = raw as unknown as QuotaCheckpointEntry;
-  }
-  return { version: 1, pools };
 }
 function parseStoredResult(value: unknown): SafeStoredResult {
   if (!isRecord(value)) return {};
@@ -408,9 +427,14 @@ function errorReason(error: unknown): AiRequestReason {
     return 'UNAVAILABLE';
   }
   if (error instanceof AiProviderInputError && error.code === 'POLICY_DENIED') return 'POLICY_DENIED';
-  if (error instanceof GroqProviderError) {
+  if (error instanceof OpenAiCompatibleProviderError) {
     if (error.category === 'RATE_LIMIT_EXCEEDED') return 'QUOTA_EXCEEDED';
-    if (error.category === 'BAD_REQUEST') return 'INVALID_INPUT';
+    if (error.category === 'BAD_REQUEST') {
+      if (error.malformedDetail === 'TOOL_USE_FAILED' || error.malformedDetail === 'JSON_VALIDATION_FAILED') {
+        return 'PROVIDER_RESPONSE_INVALID';
+      }
+      return 'INVALID_INPUT';
+    }
     if (error.category === 'PRECONDITION_FAILED') return 'POLICY_DENIED';
     if (error.category === 'AUTH_FAILED') return 'FORBIDDEN';
     if (error.category === 'TRANSIENT_SERVER_ERROR') return 'UNAVAILABLE';
@@ -420,19 +444,6 @@ function errorReason(error: unknown): AiRequestReason {
     if (error.providerStatus !== undefined && error.providerStatus >= 400 && error.providerStatus < 500
       && ![408, 499].includes(error.providerStatus)) return 'UNAVAILABLE';
     return error.phase === 'GENERATE' && error.dispatchCertainty !== 'NOT_SENT' ? 'UNKNOWN_OUTCOME' : 'UNAVAILABLE';
-  }
-  if (error instanceof GeminiProviderError) {
-    if (error.category === 'QUOTA_EXCEEDED' || error.category === 'RATE_LIMIT_EXCEEDED' || error.category === 'DAILY_QUOTA_EXCEEDED') {
-      return 'QUOTA_EXCEEDED';
-    }
-    if (error.category === 'BAD_REQUEST') return 'INVALID_INPUT';
-    if (error.category === 'PRECONDITION_FAILED') return 'POLICY_DENIED';
-    if (error.category === 'AUTH_FAILED') return 'FORBIDDEN';
-    if (error.category === 'TRANSIENT_SERVER_ERROR') return 'UNAVAILABLE';
-    if (error.providerStatus !== undefined && error.providerStatus >= 400 && error.providerStatus < 500
-      && ![408, 499].includes(error.providerStatus)) return 'UNAVAILABLE';
-    if (error.phase === 'COUNT_TOKENS' && error.providerStatus !== undefined) return 'UNAVAILABLE';
-    if (error.phase === 'GENERATE') return 'UNKNOWN_OUTCOME';
   }
   return 'UNKNOWN_OUTCOME';
 }
@@ -459,25 +470,22 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     private readonly registry: AiProviderRegistry = new AiProviderRegistry(),
-    private readonly quota: RedisGeminiQuotaStore = new RedisGeminiQuotaStore(),
-    private readonly transport: GeminiProviderTransport = new GeminiProviderTransport(),
     @Optional() @Inject(AI_CLOCK) private readonly now: () => number = Date.now,
     @Optional() @Inject(QUALIFICATION_CALL_BUDGET) readonly qualificationBudget?: QualificationCallBudget,
     @Optional() @Inject(AI_QUALIFICATION_RUNTIME) readonly qualificationRuntime?: AiQualificationRuntimeConfig,
-    @Optional() private readonly groqAdapter: GroqProviderAdapter = new GroqProviderAdapter(registry),
-    @Optional() private readonly groqTransport: GroqProviderTransport = new GroqProviderTransport(),
+    @Optional() private readonly providerAdapter: OpenAiCompatibleProviderAdapter = new OpenAiCompatibleProviderAdapter(registry),
+    @Optional() private readonly providerTransport: OpenAiCompatibleProviderTransport = new OpenAiCompatibleProviderTransport(),
     @Optional() private readonly governance?: AiGovernanceService,
     @Optional() private readonly agentAccounts?: AgentAccountClient,
+    @Optional() private readonly contextOwner: RemoteOwnerClient = new RemoteOwnerClient(),
   ) {}
 
+  private isCacheAvailable(): boolean {
+    if (!process.env.CACHE_REDIS_URL?.trim()) return true;
+    return Boolean(getCacheClient());
+  }
+
   async onModuleInit(): Promise<void> {
-    const routingStatus = this.registry.getAgentRoutingStatus();
-    if (geminiRoutingEnabled() && !routingStatus.enabled && !hydrogenRoutingEnabled()) {
-      console.warn('[AiCapabilityService] Agent routing uses legacy profiles', { code: routingStatus.reasonCode });
-    }
-    if (process.env.CACHE_REDIS_URL?.trim()) {
-      try { await this.quota.initialize(); } catch { /* Provider admission fails closed; status reads remain available. */ }
-    }
     if (process.env.AI_QUALIFICATION_MODE === 'VIBI') return;
     const browser = browserLiveSession();
     if (browser) {
@@ -500,9 +508,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         const recover = async () => {
           if (this.shuttingDown || devSession.isActive() || devSession.isStopped()) return;
           try {
-            if (!await this.quota.isAvailable()) await this.quota.initialize();
             const currentCache = getCacheClient();
-            if (!currentCache || !await this.quota.isAvailable()) throw new Error('ADMISSION_UNAVAILABLE');
+            if (!currentCache || !this.isCacheAvailable()) throw new Error('ADMISSION_UNAVAILABLE');
             await reconcileDevelopmentSession(this.prisma, currentCache, devSession, this.now());
           } catch {
             if (!this.shuttingDown && !devSession.isStopped()) {
@@ -538,106 +545,6 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       id: { in: expired.map((row) => row.id) }, resultExpiresAt: { lte: now }, result: { not: PrismaRuntime.DbNull },
     }, data: { result: PrismaRuntime.DbNull, resultRef: null } });
     return updated.count;
-  }
-
-  async initializePoolBaseline(
-    projectId: string,
-    model: GeminiModel,
-    source: 'CUTOVER',
-    baseline: { dayRequests: number; minuteRequests: number; minuteTokens: number },
-    quotaBucketId?: string,
-  ): Promise<{ pool: string; pacificDay: string; source: string; generation: number }> {
-    if (source !== 'CUTOVER' || !isRecord(baseline)
-      || ![baseline.dayRequests, baseline.minuteRequests, baseline.minuteTokens].every(value => Number.isSafeInteger(value) && Number(value) >= 0)) {
-      throw new AiCapabilityError('INVALID_INPUT');
-    }
-    if (quotaBucketId !== undefined) {
-      const configured = this.registry.getAgentRoutingProfiles(true)
-        .some(profile => profile.configured && profile.projectId === projectId && profile.model === model
-          && profile.quotaBucketId === quotaBucketId && !!profile.qualificationVersion
-          && (profile.eligibilityState === 'ENABLED' || profile.eligibilityState === 'QUALIFICATION_ONLY'));
-      if (!configured) throw new AiCapabilityError('INVALID_INPUT');
-    }
-    const pool = geminiQuotaPoolKey(projectId, quotaBucketId ?? model);
-    const nowMs = this.now();
-    const window = geminiQuotaWindow(nowMs);
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true, quotaCheckpoint: true } });
-      if (!authority) throw new AiCapabilityError('UNAVAILABLE');
-      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
-      if (authority.state !== 'FROZEN' || !Number.isSafeInteger(authority.generation)) throw new AiCapabilityError('UNAVAILABLE');
-      const prior = checkpoint.pools[pool];
-      if (prior?.pacificDay === window.pacificDay && prior.source !== 'HOLD') throw new AiCapabilityError('INVALID_INPUT');
-      const generation = authority.generation + 1;
-      if (!Number.isSafeInteger(generation)) throw new AiCapabilityError('UNAVAILABLE');
-      const entry: QuotaCheckpointEntry = {
-        pacificDay: window.pacificDay,
-        minuteWindow: window.minuteWindow,
-        dayRequests: baseline.dayRequests,
-        minuteRequests: baseline.minuteRequests,
-        minuteTokens: baseline.minuteTokens,
-        source,
-        generation,
-        capturedAt: new Date(nowMs).toISOString(),
-      };
-      checkpoint.pools[pool] = entry;
-      await tx.aiRuntimeAuthority.update({ where: { id: 'ai' }, data: { generation, quotaCheckpoint: checkpoint as Prisma.InputJsonValue } });
-      return { pool, pacificDay: window.pacificDay, source, generation };
-    });
-  }
-
-  async initializePoolBaselineFromJournal(projectId: string, model: GeminiModel,
-    attestation: 'PO_EXCLUSIVE_NEXEDU_USAGE'): Promise<{ pool: string; pacificDay: string; source: 'JOURNAL'; generation: number;
-      dayRequests: number; minuteRequests: number; minuteTokens: number }> {
-    if (attestation !== 'PO_EXCLUSIVE_NEXEDU_USAGE') throw new AiCapabilityError('INVALID_INPUT');
-    const pool = geminiQuotaPoolKey(projectId, model);
-    const profiles = (['creator-metadata', 'creator-metadata-titles', 'career-intelligence', 'companion-text', 'operator-decision', 'research-text'] as const)
-      .flatMap((capability) => this.registry.getCapabilityCandidates(capability, true))
-      .filter((profile) => profile.enabled && profile.configured && profile.provider === 'gemini' && profile.model === model
-        && profile.projectId && profile.routeVersion && profile.limits);
-    const target = profiles.find((profile) => profile.projectId === projectId);
-    const equivalentPeer = profiles.find((profile) => profile.projectId !== projectId
-      && JSON.stringify(profile.limits) === JSON.stringify(target?.limits));
-    if (!target || !equivalentPeer) throw new AiCapabilityError('UNAVAILABLE');
-
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' },
-        select: { generation: true, state: true, quotaCheckpoint: true } });
-      if (!authority || authority.state !== 'ACTIVE' || !Number.isSafeInteger(authority.generation)) {
-        throw new AiCapabilityError('UNAVAILABLE');
-      }
-      const rawCheckpoint = isRecord(authority.quotaCheckpoint) && isRecord(authority.quotaCheckpoint.pools)
-        ? authority.quotaCheckpoint.pools : {};
-      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
-      if (Object.hasOwn(rawCheckpoint, pool) || Object.hasOwn(checkpoint.pools, pool)) throw new AiCapabilityError('UNAVAILABLE');
-
-      const freeze = await tx.aiRuntimeAuthority.updateMany({ where: { id: 'ai', generation: authority.generation, state: 'ACTIVE' },
-        data: { state: 'FROZEN' } });
-      if (freeze.count !== 1) throw new AiCapabilityError('UNAVAILABLE');
-      const activeRequest = await tx.aiProviderRequest.findFirst({ where: { status: { in: ['ADMITTED', 'PENDING', 'RUNNING'] } },
-        select: { id: true } });
-      const activeAttempt = await tx.aiProviderAttempt.findFirst({ where: { dispatchState: 'DISPATCHING' }, select: { id: true } });
-      if (activeRequest || activeAttempt) throw new AiCapabilityError('UNAVAILABLE');
-
-      const nowMs = this.now();
-      const window = geminiQuotaWindow(nowMs);
-      const recovered = await this.quotaRecoveryFromAttempts(tx, pool, window, {
-        pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0,
-        minuteRequests: 0, minuteTokens: 0, source: 'FRESH_DAY', generation: 0, capturedAt: new Date(nowMs).toISOString(),
-      });
-      const generation = authority.generation + 1;
-      if (!Number.isSafeInteger(generation)) throw new AiCapabilityError('UNAVAILABLE');
-      checkpoint.pools[pool] = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow,
-        dayRequests: recovered.dayRequests, minuteRequests: recovered.minuteRequests, minuteTokens: recovered.minuteTokens,
-        source: 'JOURNAL', generation, capturedAt: new Date(nowMs).toISOString(), exclusiveUseAttestation: attestation };
-      const activate = await tx.aiRuntimeAuthority.updateMany({ where: { id: 'ai', generation: authority.generation, state: 'FROZEN' },
-        data: { state: 'ACTIVE', generation, quotaCheckpoint: checkpoint as Prisma.InputJsonValue } });
-      if (activate.count !== 1) throw new AiCapabilityError('UNAVAILABLE');
-      return { pool, pacificDay: window.pacificDay, source: 'JOURNAL' as const, generation,
-        dayRequests: recovered.dayRequests, minuteRequests: recovered.minuteRequests, minuteTokens: recovered.minuteTokens };
-    });
   }
 
   async getCapabilityProfile(capabilityValue: string, scopes?: readonly string[], operation?: AiCapabilityRequest['operation']) {
@@ -685,16 +592,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   private async currentBackupServingProfile(capability: AiCapability,
     operation?: AiCapabilityRequest['operation'], candidates?: ProviderProfile[]): Promise<ProviderProfile | undefined> {
     const routes = candidates ?? await this.governedCandidates(capability, true, operation);
-    const primary = routes.find(candidate => candidate.enabled && candidate.configured);
-    const backup = routes.find(candidate => candidate.enabled && candidate.configured && candidate.provider !== primary?.provider)
-      ?? (hydrogenRoutingEnabled() && primary?.provider !== 'groq' ? this.groqServingProfile(capability) : undefined);
+    const primary = routes.find((candidate) => candidate.enabled && candidate.configured);
+    const backup = routes.find((candidate) => candidate.enabled && candidate.configured && candidate.provider !== primary?.provider);
     return backup && backup.enabled && backup.configured && backup.provider !== primary?.provider ? backup : undefined;
-  }
-
-  private groqServingProfile(capability: AiCapability): ProviderProfile | undefined {
-    if (!hydrogenRoutingEnabled()) return undefined;
-    const base = this.registry.getCapabilityCandidates(capability, true).find(profile => profile.enabled);
-    return base && loadGroqProfile(base, GROQ_MODEL, true, 'SERVING');
   }
 
   async assertCapabilityAvailable(capabilityValue: string, scopes?: readonly string[], backupConsent?: {
@@ -708,11 +608,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (!authority || authority.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
     const resolution = await this.resolveCapabilityProfile(parsed.data, true);
     if (resolution.state === 'AVAILABLE') return;
-    const backup = this.groqServingProfile(parsed.data);
+    const backup = await this.currentBackupServingProfile(parsed.data);
     if (backup && backupConsent?.accepted === true && backupConsent.profileVersion === backup.profileVersion
       && backupConsent.termsVersion === backup.termsVersion && this.canUseBackupAfterCapacity(resolution.state)
-      && await this.quota.isAvailable()) return;
-    if (hydrogenRoutingEnabled()) throw new AiCapabilityError('UNAVAILABLE');
+      && this.isCacheAvailable()) return;
     if (resolution.state === 'PROJECT_QUOTA_EXCEEDED' || resolution.state === 'GLOBAL_SPEND_SAFETY') {
       throw new AiCapabilityError('QUOTA_EXCEEDED');
     }
@@ -751,33 +650,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         };
       }
     }));
-    const backup = hydrogenRoutingEnabled() ? await this.getGroqRuntimeStatus(authorityActive) : undefined;
-    return { providerDispatchEnabled: authorityActive && profiles.some((profile) => profile.enabled),
-      capabilities: profiles.map(sanitizeCapabilityProfile), ...(backup ? { backup } : {}) };
+    return {
+      providerDispatchEnabled: authorityActive && profiles.some((profile) => profile.enabled),
+      capabilities: profiles.map(sanitizeCapabilityProfile),
+    };
   }
 
-  private async getGroqRuntimeStatus(authorityActive: boolean) {
-    const profile = this.groqServingProfile('operator-decision') ?? this.groqServingProfile('career-intelligence')
-      ?? this.groqServingProfile('creator-metadata') ?? this.groqServingProfile('research-text');
-    let capacity: 'AVAILABLE' | 'UNAVAILABLE' | 'DEGRADED' = 'UNAVAILABLE';
-    if (profile && authorityActive) {
-      try {
-        if (await this.quota.isAvailable()) {
-          const groqStatus = await this.inspectGroqCapacity(this.prisma, profile, this.groqAccountPool(profile), 1);
-          capacity = groqStatus.ok ? 'AVAILABLE' : groqStatus.kind === 'WAIT_CAPACITY' ? 'DEGRADED' : 'UNAVAILABLE';
-        }
-      } catch {
-        capacity = 'UNAVAILABLE';
-      }
-    }
-    return { provider: 'groq' as const, model: GROQ_MODEL, configured: Boolean(profile), enabled: true, capacity,
-      health: capacity === 'AVAILABLE' ? 'HEALTHY' as const : capacity };
-  }
-
-  private groqAccountPool(profile: ProviderProfile): string {
-    const pool = profile.provider === 'deepseek' || profile.provider === 'vibi'
-      ? `${profile.eligibilityState === 'QUALIFICATION_ONLY' ? 'vibi' : 'deepseek'}:${profile.accountAlias}`
-      : `groq:${profile.accountAlias}:${profile.model}`;
+  private providerAccountPool(profile: ProviderProfile): string {
+    const pool = profile.accountAlias
+      ? `account:${profile.accountAlias}`
+      : `${profile.provider}:${profile.projectId}:${profile.model}`;
     return createHash('sha256').update(pool).digest('hex');
   }
 
@@ -787,79 +669,44 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   ): Promise<CapabilityRouteEvaluation> {
     const authority = options?.authoritySnapshot === undefined ? await this.authority() : options.authoritySnapshot;
     const authorityActive = authority?.state === 'ACTIVE';
-    const rawCandidates = await this.governedCandidates(capability, authorityActive);
-    const geminiCandidates = this.operationalCandidates(capability, rawCandidates).filter(
-      (profile) => profile.provider === 'gemini' && profile.enabled,
-    );
+    const governanceSnapshot = this.governance ? await this.governance.read() : undefined;
+    const rawCandidates = await this.governedCandidates(capability, authorityActive, undefined, governanceSnapshot);
     const routes: EvaluatedCapabilityRoute[] = [];
-    const nowMs = this.now();
 
-    for (const profile of geminiCandidates) {
-      const detailed = await this.capacityAvailabilityDetailed(profile, authority);
-      if (detailed.state === 'AVAILABLE') {
-        const modelDegradedUntil = profile.model
-          ? await this.quota.getModelDegradedUntil?.(profile.model as GeminiModel, nowMs).catch(() => 0) ?? 0
-          : 0;
-        if (modelDegradedUntil > nowMs) {
-          routes.push({
-            provider: 'gemini',
-            profile,
-            capacityState: 'WAIT_CAPACITY',
-            reason: 'MODEL_OVERLOADED',
-            retryAtMs: modelDegradedUntil,
-            waitDimension: 'MODEL_DEGRADED',
-          });
-          continue;
-        }
-        routes.push({ provider: 'gemini', profile, capacityState: 'AVAILABLE', reason: 'READY' });
-      } else if (detailed.state === 'PROJECT_QUOTA_EXCEEDED' || detailed.state === 'PROJECT_PROVIDER_HOLD') {
-        routes.push({
-          provider: 'gemini',
-          profile,
-          capacityState: 'WAIT_CAPACITY',
-          reason: detailed.state,
-          ...(detailed.retryAtMs !== undefined ? { retryAtMs: detailed.retryAtMs } : {}),
-          ...(detailed.waitDimension ? { waitDimension: detailed.waitDimension } : {}),
-        });
-      } else {
-        routes.push({ provider: 'gemini', profile, capacityState: 'UNAVAILABLE', reason: detailed.state });
-      }
-    }
-
-    const completionProfiles = geminiRoutingEnabled() ? [this.groqServingProfile(capability)]
-      : rawCandidates.filter(profile => profile.provider === 'groq' || profile.provider === 'deepseek' || profile.provider === 'vibi');
-    for (const groqProfile of completionProfiles) {
-      if (!groqProfile?.configured || !groqProfile.enabled || !authorityActive
-        || groqProfile.provider !== 'groq' && groqProfile.provider !== 'deepseek' && groqProfile.provider !== 'vibi') continue;
-      const provider = groqProfile.provider;
-      if (await this.quota.isAvailable().catch(() => false)) {
-        const groqCap = await this.inspectGroqCapacity(
+    const completionProfiles = rawCandidates.filter(
+      (profile) => profile.provider === 'groq' || profile.provider === 'deepseek' || profile.provider === 'vibi' || profile.provider === 'openai-compatible',
+    );
+    for (const candidateProfile of completionProfiles) {
+      if (!candidateProfile?.configured || !candidateProfile.enabled || !authorityActive) continue;
+      const provider = candidateProfile.provider as 'groq' | 'deepseek' | 'vibi' | 'openai-compatible';
+      if (this.isCacheAvailable()) {
+        const cap = await this.inspectOpenAiCompatibleCapacity(
           this.prisma,
-          groqProfile,
-          this.groqAccountPool(groqProfile),
-          provider === 'groq' ? options?.groqReservedTokens ?? 1 : 1,
+          candidateProfile,
+          this.providerAccountPool(candidateProfile),
+          candidateProfile.limits ? options?.groqReservedTokens ?? 1 : 1,
         ).catch(() => ({ ok: false as const, kind: 'UNAVAILABLE' as const, reason: 'REDIS_UNAVAILABLE' as const }));
-        if (groqCap.ok) {
-          routes.push({ provider, profile: groqProfile, capacityState: 'AVAILABLE', reason: 'READY' });
-        } else if (groqCap.kind === 'WAIT_CAPACITY') {
+        if (cap.ok) {
+          routes.push({ provider, profile: candidateProfile, capacityState: 'AVAILABLE', reason: 'READY' });
+        } else if (cap.kind === 'WAIT_CAPACITY') {
           routes.push({
             provider,
-            profile: groqProfile,
+            profile: candidateProfile,
             capacityState: 'WAIT_CAPACITY',
-            reason: `${provider.toUpperCase()}_${groqCap.dimension}`,
-            retryAtMs: groqCap.retryAtMs,
-            waitDimension: groqCap.dimension,
+            reason: `${provider.toUpperCase()}_${cap.dimension}`,
+            retryAtMs: cap.retryAtMs,
+            waitDimension: cap.dimension,
           });
         } else {
           routes.push({
             provider,
-            profile: groqProfile,
+            profile: candidateProfile,
             capacityState: 'UNAVAILABLE',
-            reason: groqCap.kind === 'REQUEST_TOO_LARGE' ? 'REQUEST_TOO_LARGE' : groqCap.reason,
+            reason: cap.kind === 'REQUEST_TOO_LARGE' ? 'REQUEST_TOO_LARGE' : cap.reason,
           });
         }
       } else {
-        routes.push({ provider, profile: groqProfile, capacityState: 'UNAVAILABLE', reason: 'REDIS_UNAVAILABLE' });
+        routes.push({ provider, profile: candidateProfile, capacityState: 'UNAVAILABLE', reason: 'REDIS_UNAVAILABLE' });
       }
     }
 
@@ -869,6 +716,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       .sort((a, b) => a.retryAtMs! - b.retryAtMs!);
     return {
       authorityActive,
+      ...(governanceSnapshot ? { governanceRevision: governanceSnapshot.revision } : {}),
       routes,
       anyAvailable,
       ...(waitRoutes[0]?.retryAtMs !== undefined ? { earliestWaitRetryAtMs: waitRoutes[0].retryAtMs } : {}),
@@ -910,15 +758,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (!this.backgroundWorkerReady()) {
         return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'WORKER_UNAVAILABLE' };
       }
-      if (hydrogenRoutingEnabled()) {
-        const evalResult = await this.evaluateCapabilityRoutes(capability, { authoritySnapshot: authority });
-        if (evalResult.anyAvailable) {
-          return { availabilityState: 'INFERENCE_READY', availabilityReason: 'READY' };
-        }
-        if (evalResult.routes.some((r) => r.capacityState === 'WAIT_CAPACITY')) {
-          return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'POOL_CAPACITY_UNAVAILABLE' };
-        }
-        return { availabilityState: 'SAFE_OFF', availabilityReason: 'DEPENDENCY_UNAVAILABLE' };
+      const evalResult = await this.evaluateCapabilityRoutes(capability, { authoritySnapshot: authority });
+      if (evalResult.anyAvailable) {
+        return { availabilityState: 'INFERENCE_READY', availabilityReason: 'READY' };
+      }
+      if (evalResult.routes.some((r) => r.capacityState === 'WAIT_CAPACITY')) {
+        return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'POOL_CAPACITY_UNAVAILABLE' };
       }
       const resolution = await this.resolveCapabilityProfile(capability, true, undefined, 0, authority);
       if (resolution.state === 'AVAILABLE') {
@@ -945,12 +790,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (prepared.prior) return { status: 'REJECTED', code: 'REQUEST_EXISTS' };
       if (!prepared.providerRequest || !prepared.profile?.model) return { status: 'NOT_SENT', dispatchCertainty: 'NOT_SENT', code: 'UNAVAILABLE' };
       const arm = this.qualificationRuntime?.manifest.qualificationArm;
+      const countTokensBody = prepared.providerRequest.countTokensBody ?? '';
       return { status: 'PREPARED', dispatchCertainty: 'NOT_SENT', requestId: prepared.request.requestId, purpose: prepared.request.purpose,
         resource: prepared.request.resource, profileVersion: prepared.profile.profileVersion, model: prepared.profile.model,
-        requestBytes: { countTokens: Buffer.byteLength(prepared.providerRequest.countTokensBody, 'utf8'),
+        requestBytes: { countTokens: Buffer.byteLength(countTokensBody, 'utf8'),
           generation: Buffer.byteLength(prepared.providerRequest.generationBody, 'utf8') },
         requestHashes: {
-          countTokens: createHash('sha256').update(prepared.providerRequest.countTokensBody, 'utf8').digest('hex'),
+          countTokens: createHash('sha256').update(countTokensBody, 'utf8').digest('hex'),
           generation: createHash('sha256').update(prepared.providerRequest.generationBody, 'utf8').digest('hex'),
         },
         ...(arm !== undefined ? { qualificationArm: arm,
@@ -965,12 +811,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     rawRequest: unknown,
     scopes: readonly string[],
     signal?: AbortSignal,
-    researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number; inferenceWorkflowEpoch?: number },
+    researchFence?: ResearchDispatchFence,
   ): Promise<AiRequestView> {
     return this.submitWithProvider(callerService, rawRequest, scopes, signal, 'default', researchFence);
   }
 
-  async submitQualificationBenchmarkCase(rawRequest: AiCapabilityRequest, model: GroqModel, signal?: AbortSignal): Promise<AiRequestView> {
+  async submitQualificationBenchmarkCase(rawRequest: AiCapabilityRequest, model: string, signal?: AbortSignal): Promise<AiRequestView> {
     const grant = this.qualificationRuntime?.manifest.groqBenchmark;
     const budget = this.qualificationBudget;
     const parsed = aiCapabilityRequestSchema.safeParse(rawRequest);
@@ -996,14 +842,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const prior = await this.findRequest(GROQ_QUALIFICATION_CALLER, request.requestId);
     if (prior) throw new AiCapabilityError('REQUEST_MISMATCH');
     const authority = await this.authority();
-    if (!authority || authority.state !== 'ACTIVE' || !await this.quota.isAvailable()) throw new AiCapabilityError('UNAVAILABLE');
+    if (!authority || authority.state !== 'ACTIVE' || !this.isCacheAvailable()) throw new AiCapabilityError('UNAVAILABLE');
     const base = this.registry.getCapabilityProfile(request.purpose, true);
     const qualificationProfile = loadGroqProfile(base, model, true, 'QUALIFICATION_ONLY');
     if (!qualificationProfile) throw new AiCapabilityError('UNAVAILABLE');
     const profile = researchPriceCheck ? { ...qualificationProfile, maxInputTokens: grant.maxInputTokensPerCall,
       maxOutputTokens: grant.maxOutputTokensPerCall } : qualificationProfile;
-    const prepared = researchPriceCheck ? this.groqAdapter.prepare(request, profile)
-      : this.groqAdapter.prepareGroqQualification(profile, groqQualificationInput.parse(request.input), request.options.maxOutputTokens);
+    const prepared = researchPriceCheck ? this.providerAdapter.prepare(request, profile)
+      : this.providerAdapter.prepareGroqQualification(profile, groqQualificationInput.parse(request.input), request.options.maxOutputTokens);
     const actorHash = createHash('sha256').update(grant.actorId).digest('hex');
     const created = await this.createRequest(GROQ_QUALIFICATION_CALLER, request, payloadHash, profile, authority, new Date(now), actorHash);
     if (!created.created) throw new AiCapabilityError('REQUEST_MISMATCH');
@@ -1023,10 +869,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (!inputHashMatches(request.input, request.inputHash)
       || signal?.aborted) throw new AiCapabilityError('FORBIDDEN');
     const authority = await this.authority();
-    if (!authority || authority.state !== 'ACTIVE' || !await this.quota.isAvailable()) throw new AiCapabilityError('UNAVAILABLE');
+    if (!authority || authority.state !== 'ACTIVE' || !this.isCacheAvailable()) throw new AiCapabilityError('UNAVAILABLE');
     const profile = loadVibiQualificationProfile(this.registry.getCapabilityProfile(request.purpose, true), model, grant.definition);
     if (!profile || request.options.maxOutputTokens > profile.maxOutputTokens) throw new AiCapabilityError('UNAVAILABLE');
-    const prepared = this.groqAdapter.prepare(request, profile);
+    const prepared = this.providerAdapter.prepare(request, profile);
     const deadlineAt = Math.min(Date.parse(request.deadlineAt), grant.expiresAt, now + profile.timeoutMs);
     if (deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS <= now || !prepared.inputEstimateTokens) throw new AiCapabilityError('FORBIDDEN');
     // A gateway token counter is unqualified. Reserve the entire approved input cap instead of the local estimate.
@@ -1043,7 +889,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     rawRequest: unknown,
     scopes: readonly string[],
     signal?: AbortSignal,
-    researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number; inferenceWorkflowEpoch?: number },
+    researchFence?: ResearchDispatchFence,
   ): Promise<AiRequestView> {
     return this.submitWithProvider(callerService, rawRequest, scopes, signal, 'backup', researchFence);
   }
@@ -1063,15 +909,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (error instanceof AiCapabilityError && [429, 503].includes(error.statusCode)) browser?.stop();
       throw error;
     });
-    const { request, payloadHash, authority, profile, providerRequest, actorHash, qualificationExpiresAt, skippedCandidates, prior, capacityFailure, demo, study } = capability;
+    const { request, payloadHash, authority, profile, providerRequest, actorHash, qualificationExpiresAt, skippedCandidates, prior, demo, study } = capability;
     if (prior) return this.replay(prior, payloadHash);
     if (!authority || !profile) throw new AiCapabilityError('UNAVAILABLE');
     const now = new Date(this.now());
-    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash, skippedCandidates, capacityFailure, demo, study);
+    const row = await this.createRequest(callerService, request, payloadHash, profile, authority, now, actorHash, skippedCandidates, undefined, demo, study);
     if (!row.created) return this.replay(row.request, payloadHash);
-    if (capacityFailure) {
-      return this.finishGeminiPreDispatchFailure(row.request, profile, authority, request, capacityFailure);
-    }
+    if (study && !(await checkResearchStudyCaptureSink())) return this.finishWithoutDispatch(row.request, 'FAILED', 'POLICY_DENIED');
     if (Date.parse(request.deadlineAt) <= now.getTime()) return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
     if (!profile.enabled || !providerRequest) {
       const reason: AiRequestReason = request.purpose === 'draft-assistance' || request.dataPolicy !== 'GENERAL' ? 'POLICY_DENIED'
@@ -1081,21 +925,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const deadlineAt = Math.min(Date.parse(request.deadlineAt), now.getTime() + profile.timeoutMs,
       qualificationExpiresAt ?? Number.MAX_SAFE_INTEGER);
     if (deadlineAt <= this.now()) return this.finishWithoutDispatch(row.request, 'FAILED', 'EXPIRED');
-    const probePool = profile.provider === 'gemini' && developmentSession()?.definition.operational && profile.projectId && profile.model
-      ? geminiQuotaPoolKey(profile.projectId, profile.quotaBucketId ?? profile.model) : undefined;
-    let probing = false;
-    let recovered = false;
     try {
-      if (probePool && typeof this.quota.claimRecoveryProbe === 'function') {
-        const admission = await this.quota.claimRecoveryProbe(probePool, request.requestId, this.now(), deadlineAt).catch(() => undefined);
-        if (!admission) return this.finishWithoutDispatch(row.request, 'FAILED', 'UNAVAILABLE');
-        if (admission === 'HOLD') return this.finishGeminiPreDispatchFailure(row.request, profile, authority, request, 'PROVIDER_HOLD');
-        probing = admission === 'PROBE';
-      }
-      const firstDeadlineAt = profile.provider === 'gemini' && hydrogenRoutingEnabled()
-        ? Math.min(deadlineAt, this.now() + (request.purpose === 'research-text' ? 32_000 : 22_000)) : deadlineAt;
-      let result = await this.dispatch(row.request, request, profile, providerRequest, authority, firstDeadlineAt, signal, researchFence);
-      recovered = result.status === 'SETTLED';
+      let result = await this.dispatch(row.request, request, profile, providerRequest, authority, deadlineAt, signal, researchFence);
       if (result.status !== 'SETTLED' && capability.failoverCandidates?.length) {
         result = await this.tryLinkedFailover(
           row.request,
@@ -1111,18 +942,6 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (result.status !== 'SETTLED') browser?.stop();
       return result;
     } catch (error) { browser?.stop(); throw error; }
-    finally {
-      if (probePool && probing) await this.quota.finishRecoveryProbe(probePool, request.requestId, recovered)
-        .catch(() => { /* The shared lease expires at the existing request deadline. */ });
-    }
-  }
-
-  private async finishGeminiPreDispatchFailure(row: any, profile: ProviderProfile, authority: Authority, request: AiCapabilityRequest,
-    reason: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED'): Promise<AiRequestView> {
-    await this.createAttempt(row, profile, authority, 'GENERATE', new Date(request.deadlineAt), {
-      outcome: `GEMINI_PRE_DISPATCH_${reason}`, settledAt: new Date(this.now()),
-    });
-    return this.finishWithoutDispatch(row, 'FAILED', reason === 'DAILY_QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
   }
 
   private async prepareCapabilityPipeline(callerService: string, rawRequest: unknown, scopes: readonly string[], forDispatch: boolean,
@@ -1172,28 +991,15 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (scope?.mode === 'CHECK' && forDispatch) throw new AiCapabilityError('FORBIDDEN');
     let persistedOwner: PersistedCapabilityOwner | undefined;
     let qualificationActorId: string | undefined;
-    const qualification = request.routingQualificationV1 ? loadAgentRoutingQualification(process.env, this.now()) : undefined;
     if (request.routingQualificationV1) {
-      if (!qualification || qualification.runId !== request.routingQualificationV1.runId || callerService !== 'ai-service') {
-        throw new AiCapabilityError('FORBIDDEN');
-      }
-      if (request.purpose === 'operator-decision' && request.resource?.kind === 'OPERATOR_TASK'
-        && request.provenance.taskId === request.resource.id) {
-        persistedOwner = await this.persistedCapabilityOwner(request);
-        qualificationActorId = persistedOwner?.ownerId;
-      } else if (request.purpose === 'companion-text' && request.resource?.kind === 'COMPANION_TURN'
-        && request.provenance.turnId === request.resource.id) {
-        persistedOwner = await this.persistedCapabilityOwner(request);
-        qualificationActorId = persistedOwner?.ownerId;
-      }
-      if (!qualificationActorId || !qualification.allowedActors.includes(qualificationActorId)) throw new AiCapabilityError('FORBIDDEN');
+      throw new AiCapabilityError('FORBIDDEN');
     }
-    if (request.purpose === 'companion-text' && request.resource?.kind === 'COMPANION_TURN' && !request.routingQualificationV1) {
+    if (request.purpose === 'companion-text' && request.resource?.kind === 'COMPANION_TURN') {
       persistedOwner = await this.persistedCapabilityOwner(request);
       qualificationActorId = persistedOwner?.ownerId;
       if (!qualificationActorId) throw new AiCapabilityError('FORBIDDEN');
     }
-    if (request.purpose === 'operator-decision' && request.resource?.kind === 'OPERATOR_TASK' && !request.routingQualificationV1) {
+    if (request.purpose === 'operator-decision' && request.resource?.kind === 'OPERATOR_TASK') {
       persistedOwner = await this.persistedCapabilityOwner(request);
       qualificationActorId = persistedOwner?.ownerId;
       if (!qualificationActorId) throw new AiCapabilityError('FORBIDDEN');
@@ -1208,7 +1014,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     await this.assertQualificationManifest(request, scope, forDispatch, persistedOwner, qualificationActorId);
     const devSession = developmentSession();
     if (devSession) {
-      const courseMetadata = !geminiRoutingEnabled() && callerService === 'course-service'
+      const courseMetadata = callerService === 'course-service'
         && (request.purpose === 'creator-metadata' || request.purpose === 'creator-metadata-titles');
       if (devSession.definition.operational && courseMetadata) {
         if (provider !== 'default' || request.dataPolicy !== 'GENERAL' || request.resource?.kind !== 'COURSE'
@@ -1228,10 +1034,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         }
       } else {
         const lane = request.purpose === 'operator-decision' ? 'OPERATOR' as const : 'COMPANION' as const;
-        // Operational serving authorization comes from the current persisted owner/grant and
-        // the AI actor grant. The development profile's actor allowlist is a stale rollout
-        // snapshot and must not shadow a later database grant. Evaluation sessions remain
-        // bounded by their explicit actor/time envelope.
+        // Operational serving authorization comes from the current persisted owner and
+        // active account status. Evaluation sessions remain bounded by their explicit time/budget envelope.
         if (!persistedOwner || (!devSession.definition.operational
           && (!devSession.allows(persistedOwner.ownerId, this.now(), lane)
             || (persistedOwner.acceptedAt?.getTime() ?? 0) < devSession.startsAt))) {
@@ -1271,7 +1075,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const routing = request.routingRequirements ? { decision: resolveAgentRouting(request.routingRequirements),
       agentCapability: request.purpose === 'operator-decision' ? 'OPERATOR' as const
         : request.inputSchema === 'companion.read.v1' ? 'COMPANION_READ' as const : 'COMPANION_INITIAL' as const,
-      projectStartIndex: 0, ...(qualification ? { qualificationRunId: qualification.runId, qualificationActorId } : {}) } : undefined;
+      projectStartIndex: 0 } : undefined;
     if (routing) {
       let advanced = false;
       if (routing.agentCapability === 'COMPANION_INITIAL' && request.routingRequirements?.reasoning === 'COMPLEX') {
@@ -1304,90 +1108,39 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const inDialogue = (profile: ProviderProfile) => !pinDialogue || !this.qualificationOperatorProfile
       || profileIdentity(profile) === this.qualificationOperatorProfile;
     const runtimeManifest = this.qualificationRuntime?.manifest;
-    const hydrogenOnly = hydrogenRoutingEnabled();
     const backupRoute = provider === 'backup';
-    const cutoverRoute = !geminiRoutingEnabled() && !study && !demo && !browser && !runtimeManifest
-      && !qualification && (!devSession || Boolean(devSession.definition.operational));
-    const preferredModel = hydrogenOnly || cutoverRoute ? undefined : request.options.preferredModel;
-    if (preferredModel) {
-      const allowedModels = AI_POLICY.geminiTaskChains[request.purpose] as readonly string[];
-      if (!allowedModels.includes(preferredModel)) throw new AiCapabilityError('FORBIDDEN');
-    }
     const filterPinned = (pool: ProviderProfile[]): ProviderProfile[] => {
       const dialoguePool = pool.filter(inDialogue);
+      const pinnedScope = browser?.definition;
+      const pinned = runtimeManifest?.pinnedRoute ?? (pinnedScope
+        ? request.purpose === 'companion-text' ? pinnedScope.companion : pinnedScope.operator : undefined);
+      if (browser && !pinned) throw new AiCapabilityError('FORBIDDEN');
       let scopedPool: ProviderProfile[];
-      if (study) {
-        const pin = study.grant.definition.route;
-        scopedPool = dialoguePool.filter(candidate => candidate.provider === 'gemini'
-          && candidate.projectId === pin.projectId && candidate.model === pin.model
-          && candidate.profileVersion === pin.profileVersion && candidate.termsVersion === pin.termsVersion);
-      } else if (demo) {
-        const pin = request.purpose === 'research-text' ? demo.definition.research : demo.definition.companion;
-        if (preferredModel && (request.purpose === 'research-text' || request.purpose === 'companion-text')) {
-          const allowedModels = AI_POLICY.geminiTaskChains[request.purpose] as readonly string[];
-          scopedPool = dialoguePool.filter(candidate => candidate.provider === 'gemini'
-            && candidate.projectId === pin.projectId && Boolean(candidate.model && allowedModels.includes(candidate.model)));
-        } else {
-          scopedPool = dialoguePool.filter(candidate => candidate.provider === 'gemini'
-            && candidate.projectId === pin.projectId && candidate.model === pin.model
-            && candidate.profileVersion === pin.profileVersion && candidate.termsVersion === pin.termsVersion);
-        }
+      if (!pinned || dialoguePool.length === 0) {
+        scopedPool = dialoguePool;
       } else {
-    const pinnedScope = browser?.definition;
-        if (hydrogenOnly && devSession?.definition.operational && !browser && !runtimeManifest?.pinnedRoute) {
-          scopedPool = this.operationalCandidates(request.purpose, dialoguePool);
-        } else if (pinnedScope && request.purpose === 'research-text') {
-          const researchModels = AI_POLICY.geminiTaskChains['research-text'] as readonly string[];
-          const matchedResearch = dialoguePool.filter(candidate =>
-            candidate.provider === 'gemini'
-            && Boolean(candidate.model && researchModels.includes(candidate.model)));
-          if (matchedResearch.length === 0) throw new AiCapabilityError('FORBIDDEN');
-          scopedPool = matchedResearch;
-        } else if (pinnedScope && request.purpose === 'career-intelligence') {
-          const careerModels = AI_POLICY.geminiTaskChains['career-intelligence'] as readonly string[];
-          const matchedCareer = dialoguePool.filter(candidate =>
-            candidate.provider === 'gemini'
-            && Boolean(candidate.model && careerModels.includes(candidate.model)));
-          if (matchedCareer.length === 0) throw new AiCapabilityError('FORBIDDEN');
-          scopedPool = matchedCareer;
-        } else if (!runtimeManifest?.pinnedRoute && pinnedScope && request.purpose === 'companion-text' && preferredModel) {
-          const matchedCompanion = dialoguePool.filter(candidate =>
-            candidate.provider === 'gemini'
-            && candidate.projectId === pinnedScope.companion.projectId);
-          if (matchedCompanion.length === 0) throw new AiCapabilityError('FORBIDDEN');
-          scopedPool = matchedCompanion;
-        } else {
-          const pinned = runtimeManifest?.pinnedRoute ?? (pinnedScope
-            ? request.purpose === 'companion-text' ? pinnedScope.companion : pinnedScope.operator : undefined);
-          if (browser && !pinned) throw new AiCapabilityError('FORBIDDEN');
-          if (!pinned || dialoguePool.length === 0) {
-            scopedPool = dialoguePool;
-          } else {
-            const matched = dialoguePool.filter(candidate =>
-              candidate.model === pinned.model
-              && candidate.projectId === pinned.projectId
-              && candidate.profileVersion === pinned.profileVersion
-              && (!pinnedScope || 'termsVersion' in pinned && candidate.termsVersion === pinned.termsVersion));
-            if (matched.length === 0) throw new AiCapabilityError('FORBIDDEN');
-            scopedPool = matched;
-          }
-        }
+        const matched = dialoguePool.filter(candidate =>
+          candidate.model === pinned.model
+          && candidate.projectId === pinned.projectId
+          && candidate.profileVersion === pinned.profileVersion
+          && (!pinnedScope || 'termsVersion' in pinned && candidate.termsVersion === pinned.termsVersion));
+        if (matched.length === 0) throw new AiCapabilityError('FORBIDDEN');
+        scopedPool = matched;
       }
-      if (preferredModel && !study) {
-        const preferredPool = scopedPool.filter(candidate =>
-          candidate.provider === 'gemini' && candidate.model === preferredModel);
+      if (request.options.preferredModel && !study) {
+        const preferredPool = scopedPool.filter(candidate => candidate.model === request.options.preferredModel);
         if (preferredPool.length === 0) throw new AiCapabilityError('FORBIDDEN');
         return preferredPool;
       }
       return scopedPool;
     };
-    let candidates = backupRoute
+    const candidates = backupRoute
       ? [await this.currentBackupServingProfile(request.purpose, request.operation)].filter((profile): profile is ProviderProfile => profile !== undefined)
-      : filterPinned(await this.governedCandidates(request.purpose, true, request.operation, routing));
+      : filterPinned(await this.governedCandidates(request.purpose, true, request.operation));
     if (backupRoute) {
       const profile = candidates[0];
       if (!profile || !devSession?.definition.operational || !persistedOwner || callerService !== 'ai-service'
-        || browser || demo || study || runtimeManifest || !await this.quota.isAvailable()) throw new AiCapabilityError('UNAVAILABLE');
+        || browser || demo || study || runtimeManifest || !this.isCacheAvailable()) throw new AiCapabilityError('UNAVAILABLE');
       if (request.dataPolicy !== 'GENERAL' || !request.backupConsent
         || request.backupConsent.profileVersion !== profile.profileVersion || request.backupConsent.termsVersion !== profile.termsVersion) {
         throw new AiCapabilityError('CONSENT_STALE');
@@ -1405,22 +1158,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const actorHash = qualificationActorId
       ? createHash('sha256').update(qualificationActorId).digest('hex') : await this.budgetActorHash(request);
     let prepared: PreparedProviderRequest | undefined;
-    let startIndex = 0;
-    const routeProfile = candidates.find((candidate) => candidate.enabled && candidate.routeVersion);
-    const distinctProjects = new Set(candidates.filter(candidate => candidate.enabled && candidate.projectId).map(candidate => candidate.projectId)).size;
-    const projectCount = routing ? distinctProjects : (distinctProjects || candidates.length);
-    if (!hydrogenOnly && provider === 'default' && forDispatch && routeProfile && projectCount > 1) {
-      try { startIndex = await this.quota.selectProjectIndex(routeProfile.routeVersion!, callerService, request.requestId, projectCount); }
-      catch { throw new AiCapabilityError('UNAVAILABLE'); }
-    }
-    if (routing && provider === 'default' && !hydrogenOnly && !cutoverRoute) {
-      candidates = filterPinned(this.registry.getCapabilityCandidates(request.purpose, true, { ...routing, projectStartIndex: startIndex }));
-      startIndex = 0;
-    }
     const resolution = backupRoute
       ? { profile: candidates[0]!, state: candidates[0]!.enabled ? 'AVAILABLE' as const : 'COMMON_UNAVAILABLE' as const, candidates: [] }
-      : await this.resolveCapabilityProfile(request.purpose, true, candidates, startIndex, authority);
-    let capacityFailure: 'PROVIDER_HOLD' | 'DAILY_QUOTA_EXCEEDED' | undefined;
+      : await this.resolveCapabilityProfile(request.purpose, true, candidates, 0, authority);
     const linkedFailoverAllowed = provider === 'default' && forDispatch && !this.qualificationRuntime && !study && !demo && !browser
       && request.purpose !== 'draft-assistance';
     const statelessBackup = linkedFailoverAllowed && request.dataPolicy === 'GENERAL'
@@ -1432,19 +1172,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     let selectedProfile = resolution.profile;
     if (candidates.some((candidate) => candidate.enabled) && resolution.state !== 'AVAILABLE') {
       if (forDispatch) this.recordCapacityFailure(request.purpose, request.requestId, resolution);
-      const localProviderFailure = provider === 'default' && forDispatch && callerService === 'ai-service'
-        && this.groqServingProfile(request.purpose)
-        && ['companion-text', 'operator-decision', 'research-text'].includes(request.purpose)
-        && ['PROJECT_QUOTA_EXCEEDED', 'PROJECT_PROVIDER_HOLD'].includes(resolution.state)
-        && candidates.filter(candidate => candidate.enabled).every(candidate => candidate.provider === 'gemini'
-          && candidate.configured && candidate.projectId && candidate.model && candidate.limits)
-        && await this.quota.isAvailable();
-      if (localProviderFailure) {
-        capacityFailure = resolution.state === 'PROJECT_QUOTA_EXCEEDED' ? 'DAILY_QUOTA_EXCEEDED' : 'PROVIDER_HOLD';
-      } else if (statelessBackup && (this.canUseBackupAfterCapacity(resolution.state) || (cutoverRoute && resolution.state === 'PROJECT_UNAVAILABLE')) && await this.quota.isAvailable()) {
+      if (statelessBackup && (this.canUseBackupAfterCapacity(resolution.state) || resolution.state === 'PROJECT_UNAVAILABLE') && this.isCacheAvailable()) {
         selectedProfile = statelessBackup;
       } else {
-        throw new AiCapabilityError(!hydrogenOnly && (resolution.state === 'PROJECT_QUOTA_EXCEEDED' || resolution.state === 'GLOBAL_SPEND_SAFETY')
+        throw new AiCapabilityError(resolution.state === 'PROJECT_QUOTA_EXCEEDED' || resolution.state === 'GLOBAL_SPEND_SAFETY'
           ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
       }
     }
@@ -1454,11 +1185,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (!inDialogue(profile)) throw new AiCapabilityError('FORBIDDEN');
       this.qualificationOperatorProfile = profileIdentity(profile);
     }
-    if (qualification && (profile.eligibilityState !== 'QUALIFICATION_ONLY' || profile.qualificationVersion !== qualification.version
-      || profile.projectId !== qualification.projectId || profile.model !== qualification.model)) throw new AiCapabilityError('FORBIDDEN');
-    if ((demo || study) && (!profile.freeTier || profile.provider !== 'gemini' || profile.pricing.requestMicros !== 0n
-      || profile.pricing.inputMicrosPerMillion > BigInt(AI_POLICY.operator.budget.inputMicrosPerMillion)
-      || profile.pricing.outputMicrosPerMillion > BigInt(AI_POLICY.operator.budget.outputMicrosPerMillion))) {
+    if ((demo || study) && !profile.freeTier) {
       throw new AiCapabilityError('FORBIDDEN');
     }
     const runtimeDeadlineMs = runtimeManifest ? Math.min(
@@ -1483,11 +1210,6 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         throw new AiCapabilityError('FORBIDDEN');
       }
     }
-    if (routing && provider === 'default' && !hydrogenOnly && !cutoverRoute && (!profile.enabled || !profile.routingGroup || !profile.routingReason
-      || profile.routingPolicyVersion !== routing.decision.policyVersion || profile.routingGroup !== routing.decision.group
-      || !profile.quotaBucketId || !profile.qualificationVersion)) {
-      throw new AiCapabilityError('UNAVAILABLE');
-    }
     const routeConsentMatches = request.consent.profileVersion === profile.profileVersion && request.consent.termsVersion === profile.termsVersion;
     const backupConsentMatches = backupRoute && request.backupConsent?.profileVersion === profile.profileVersion
       && request.backupConsent.termsVersion === profile.termsVersion;
@@ -1495,6 +1217,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       throw new AiCapabilityError('CONSENT_STALE');
     }
     if (profile.enabled) {
+      if (!isOpenAiCompatibleFamilyProvider(profile.provider)) {
+        throw new AiCapabilityError('UNAVAILABLE');
+      }
       const arm = this.qualificationRuntime?.manifest.qualificationArm;
       const maxDecisionOutputTokens = this.qualificationRuntime?.manifest.maxDecisionOutputTokens
         ?? this.qualificationBudget?.limits.maxDecisionOutputTokens;
@@ -1502,9 +1227,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         ? { ...(arm !== undefined ? { qualificationArm: arm } : {}),
             ...(maxDecisionOutputTokens !== undefined ? { maxOutputTokens: maxDecisionOutputTokens } : {}) }
         : undefined;
-      try { prepared = profile.provider === 'groq' || profile.provider === 'deepseek' || profile.provider === 'vibi'
-        ? this.groqAdapter.prepare(request, profile, qualificationOptions)
-        : qualificationOptions ? this.registry.prepare(request, profile, qualificationOptions) : this.registry.prepare(request, profile); }
+      try { prepared = this.providerAdapter.prepare(request, profile, qualificationOptions); }
       catch (error) {
         if (error instanceof AiProviderInputError) throw new AiCapabilityError(error.code === 'POLICY_DENIED' ? 'FORBIDDEN' : 'INVALID_INPUT');
         throw new AiCapabilityError('INVALID_INPUT');
@@ -1513,38 +1236,19 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const effectiveQualExpiresAt = Math.min(
       demo?.expiresAt ?? Number.MAX_SAFE_INTEGER,
       study?.grant.expiresAt ?? Number.MAX_SAFE_INTEGER,
-      qualification ? Date.parse(qualification.expiresAt) : Number.MAX_SAFE_INTEGER,
       runtimeDeadlineMs ?? Number.MAX_SAFE_INTEGER,
       browser?.expiresAt ?? Number.MAX_SAFE_INTEGER,
       devSession?.definition.expiresAt ? devSession.expiresAt : Number.MAX_SAFE_INTEGER,
     );
-    if (prepared && !forDispatch && profile.provider === 'gemini') {
-      const prepareDeadline = Math.min(Date.parse(request.deadlineAt), this.now() + profile.timeoutMs,
-        effectiveQualExpiresAt) - PROVIDER_SETTLEMENT_RESERVE_MS;
-      try {
-        this.transport.assertReady?.(profile, prepared.countTokensBody, 'COUNT_TOKENS', prepareDeadline);
-        this.transport.assertReady?.(profile, prepared.generationBody, 'GENERATE', prepareDeadline);
-      } catch { throw new AiCapabilityError('UNAVAILABLE'); }
-    }
-    const linkedFailover = linkedFailoverAllowed && (profile.provider === 'gemini'
-      || ((profile.provider === 'groq' || profile.provider === 'deepseek') && Boolean(statelessBackup)));
-    let failoverCandidates: ProviderProfile[] = [];
-    if (linkedFailover && profile.enabled) {
-      const ordered = this.orderTierFirstCandidates(candidates.filter((c) => c.enabled), startIndex);
-      const selectedIndex = ordered.indexOf(profile);
-      failoverCandidates = ordered.slice(selectedIndex + 1).filter(candidate => candidate.provider === 'gemini'
-        && (hydrogenOnly
-          ? candidate.model === profile.model && candidate.projectId !== profile.projectId
-          : candidate.profileVersion === profile.profileVersion && candidate.termsVersion === profile.termsVersion));
-      if (statelessBackup && statelessBackup.provider !== profile.provider
-        && (request.consent.profileVersion === statelessBackup.profileVersion && request.consent.termsVersion === statelessBackup.termsVersion
-          || request.backupConsent?.accepted === true && request.backupConsent.profileVersion === statelessBackup.profileVersion
-            && request.backupConsent.termsVersion === statelessBackup.termsVersion)) {
-        failoverCandidates.push(statelessBackup);
-      }
+    const linkedFailover = linkedFailoverAllowed && isOpenAiCompatibleFamilyProvider(profile.provider) && Boolean(statelessBackup);
+    const failoverCandidates: ProviderProfile[] = [];
+    if (linkedFailover && profile.enabled && statelessBackup && statelessBackup.provider !== profile.provider
+      && (request.consent.profileVersion === statelessBackup.profileVersion && request.consent.termsVersion === statelessBackup.termsVersion
+        || request.backupConsent?.accepted === true && request.backupConsent.profileVersion === statelessBackup.profileVersion
+          && request.backupConsent.termsVersion === statelessBackup.termsVersion)) {
+      failoverCandidates.push(statelessBackup);
     }
     return { request, payloadHash, authority, profile, ...(prepared ? { providerRequest: prepared } : {}), actorHash, demo, study,
-      ...(capacityFailure ? { capacityFailure } : {}),
       ...(failoverCandidates.length > 0 ? { failoverCandidates } : {}),
       qualificationExpiresAt: effectiveQualExpiresAt !== Number.MAX_SAFE_INTEGER ? effectiveQualExpiresAt : undefined,
       skippedCandidates: resolution.candidates.filter(candidate => candidate.state !== 'AVAILABLE').slice(0, 4) };
@@ -1624,9 +1328,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const stored = isRecord(operator ? owner.checkpoint : owner.usageJournal)
       ? (operator ? owner.checkpoint : owner.usageJournal) as Record<string, unknown> : undefined;
     const claim = inferenceFallbackV1Schema.safeParse(stored?.inferenceFallback);
+    const routes = await this.governedCandidates(request.purpose, true, request.operation);
+    const primary = routes.find(candidate => candidate.enabled && candidate.configured);
+    const backup = await this.currentBackupServingProfile(request.purpose, request.operation, routes);
     if (caller !== 'ai-service' || owner.status !== 'RUNNING' || !request.backupConsent || grant?.accepted !== true
       || grant.profileVersion !== request.backupConsent.profileVersion || grant.termsVersion !== request.backupConsent.termsVersion
-      || request.resource?.revision !== owner.revision || !claim.success || claim.data.activeProvider !== 'groq'
+      || request.resource?.revision !== owner.revision || !claim.success || !backup || claim.data.activeProvider !== backup.provider
       || claim.data.state !== 'RUNNING'
       || claim.data.activeRequestId !== request.requestId || claim.data.sourceRevision > owner.revision
       || (operator ? owner.kind !== 'GOAL_TO_SKILLS' || owner.currentOperationId !== null
@@ -1637,7 +1344,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const actorHash = createHash('sha256').update(owner.ownerId).digest('hex');
     const resourcePrefix = safeResourceRef({ ...request.resource, revision: undefined });
     const snapshot = isRecord(source?.routingSnapshot) ? source.routingSnapshot : undefined;
-    if (source?.provider !== 'gemini' || !['FAILED', 'UNKNOWN'].includes(source.status) || source.capability !== request.purpose
+    if (source?.provider !== primary?.provider || !['FAILED', 'UNKNOWN'].includes(source.status) || source.capability !== request.purpose
       || snapshot?.developmentAuthorizationId !== authorizationId
       || !source.ownerResourceRef?.startsWith(`${resourcePrefix}:`) || !source.ownerResourceRef.endsWith(`:actor-${actorHash}`)) {
       throw new AiCapabilityError('FORBIDDEN');
@@ -1715,7 +1422,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
             && request.backupConsent.termsVersion === currentProfile.termsVersion), budgetReady: true, sourceHasResult,
           failure: failure ? { provider: failure.provider, origin: failureOrigin ?? 'UNKNOWN', category: failure.category,
             httpStatus: failure.providerStatus } : undefined }) === 'ELIGIBLE';
-        if (!claim.success || !eligibleSource || !sourceRow || sourceRow.provider !== 'gemini'
+        if (!claim.success || !eligibleSource || !sourceRow || !isOpenAiCompatibleFamilyProvider(sourceRow.provider)
           || claim.data.state !== 'RUNNING' || claim.data.sourceRevision > owner.revision
           || claim.data.activeRequestId !== request.requestId || !claim.data.backupRequestIds.includes(request.requestId)
           || !storedGrant || storedGrant.accepted !== true || storedGrant.profileVersion !== request.backupConsent.profileVersion
@@ -1937,13 +1644,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (request.provenance.taskId !== request.resource.id) throw new AiCapabilityError('FORBIDDEN');
       const task = await db.researchTask.findUnique({
         where: { id: request.resource.id },
-        select: { ownerId: true, requestId: true, revision: true, acceptedAt: true, status: true, usageJournal: true, input: true,
+        select: { ownerId: true, requestId: true, requestHash: true, revision: true, acceptedAt: true, status: true, usageJournal: true, input: true,
           conversationId: true, sourcePolicyVersion: true, profileVersion: true, termsVersion: true },
       });
       if (task?.ownerId && (!request.provenance.actorId || request.provenance.actorId === task.ownerId)) {
         return {
           ownerId: task.ownerId,
           requestId: task.requestId,
+          requestHash: task.requestHash,
           revision: task.revision,
           acceptedAt: task.acceptedAt,
           status: task.status,
@@ -1991,8 +1699,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const generateDispatchState = aggregateDispatchCertainty(generateAttempts);
     const generateOutcomeUnknown = terminal.status === 'UNKNOWN' && generateAttempts.some((attempt) => attempt.dispatchState === 'UNKNOWN');
     const dispatchCertainty = aggregateDispatchCertainty(attempts);
-    const providerFailure = perRequest.at(-1)!.filter((attempt) => attempt.dispatchState === 'UNKNOWN'
-      || attempt.dispatchState === 'NOT_SENT' && typeof attempt.outcome === 'string' && attempt.outcome.startsWith('GEMINI_PRE_DISPATCH_'))
+    const providerFailure = perRequest.at(-1)!.filter((attempt) =>
+      attempt.dispatchState === 'UNKNOWN'
+      || attempt.dispatchState === 'NOT_SENT' && typeof attempt.outcome === 'string' && attempt.outcome.startsWith('GEMINI_PRE_DISPATCH_')
+      || (attempt.dispatchState === 'SETTLED' && typeof attempt.outcome === 'string' && attempt.outcome.startsWith('GENERATE_')))
       .map((attempt) => providerFailureDiagnostic(attempt.phase, attempt.outcome, terminal.provider)).filter((failure) => failure !== undefined).at(-1);
     for (const attempt of attempts) {
       if (attempt.phase === 'GENERATE' && ['RESERVED', 'DISPATCHING', 'UNKNOWN', 'SETTLED'].includes(attempt.dispatchState)) {
@@ -2015,15 +1725,18 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const certainty = attemptDispatchCertainty(attempt);
       return certainty === 'NOT_SENT' ? [] : [{ attemptId: attempt.attemptId, phase: attempt.phase, state: certainty }];
     });
-    const hasCostProvenance = terminal.provider === 'vibi' || terminal.provider === 'deepseek';
-    const completionOutcome = hasCostProvenance
-      ? perRequest.at(-1)!.filter(attempt => attempt.phase === 'GENERATE').at(-1)?.outcome ?? '' : '';
+    const hasCostProvenance = terminal.provider === 'vibi' || terminal.provider === 'deepseek' || terminal.provider === 'openai-compatible';
+    const lastGenerateOutcome = perRequest.at(-1)!.filter(attempt => attempt.phase === 'GENERATE').at(-1)?.outcome ?? '';
+    const completionOutcome = hasCostProvenance ? lastGenerateOutcome : '';
     const costBasis = /\|COST=(REPORTED|ESTIMATED)(?:\||$)/u.exec(completionOutcome)?.[1];
-    const cachedTokens = /\|CACHED=(\d+)(?:\||$)/u.exec(completionOutcome)?.[1];
-    const reasoningTokens = /\|REASONING=(\d+)(?:\||$)/u.exec(completionOutcome)?.[1];
+    const rawAccountingCertainty = /(?:^|\|)ACCOUNTING=(ZERO_NOT_DISPATCHED|REPORTED|ESTIMATED|UNREPORTED_NONZERO_POSSIBLE|UNREPORTED_CONSERVATIVE_HOLD|MALFORMED)(?:\||$)/u
+      .exec(lastGenerateOutcome)?.[1] as AiAccountingCertainty | undefined;
+    const cachedTokens = /\|CACHED=(\d+)(?:\||$)/u.exec(lastGenerateOutcome)?.[1];
+    const reasoningTokens = /\|REASONING=(\d+)(?:\||$)/u.exec(lastGenerateOutcome)?.[1];
     return { attemptIds: attempts.map((attempt) => attempt.attemptId), physicalPhases, reservedUsdMicros: reserved.toString(),
       actualUsdMicros: actual.toString(),
       ...(hasCostProvenance ? { costBasis: costBasis === 'REPORTED' || costBasis === 'ESTIMATED' ? costBasis : 'MISSING' } : {}),
+      ...(rawAccountingCertainty ? { accountingCertainty: rawAccountingCertainty } : {}),
       ...(cachedTokens === undefined ? {} : { cachedTokens: Number(cachedTokens) }),
       ...(reasoningTokens === undefined ? {} : { reasoningTokens: Number(reasoningTokens) }),
       ...(hasGenerateTokens ? { inputTokens, outputTokens } : {}),
@@ -2156,26 +1869,23 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
             routingSnapshot: { ...parentSnapshot, fallbackChildRequestId: request.requestId } as Prisma.InputJsonValue,
           } });
         }
-        const bucket = profile.routingGroup && profile.provider === 'gemini' && profile.projectId && profile.quotaBucketId
-          ? parseQuotaCheckpoint(current.quotaCheckpoint).pools[geminiQuotaPoolKey(profile.projectId, profile.quotaBucketId)] : undefined;
-        if (profile.routingGroup && profile.provider === 'gemini' && (!bucket || bucket.pacificDay !== geminiQuotaWindow(now.getTime()).pacificDay
-          || bucket.source === 'HOLD' && capacityFailure !== 'PROVIDER_HOLD')) throw new AiCapabilityError('UNAVAILABLE');
         const operational = developmentSession()?.definition;
-        const routeSnapshot = profile.routingGroup ? { version: 1, group: profile.routingGroup,
-          reason: profile.routingReason, policyVersion: profile.routingPolicyVersion, profileVersion: profile.profileVersion,
-          qualificationVersion: profile.qualificationVersion, bucketId: profile.quotaBucketId,
-          bucketGeneration: bucket!.generation, skippedCandidates,
-          ...(request.routingQualificationV1 ? { qualificationRunId: request.routingQualificationV1.runId } : {}) } : undefined;
-        const completionSnapshotBase = profile.provider === 'groq' || profile.provider === 'deepseek' || profile.provider === 'vibi' ? {
+        const completionSnapshotBase = isOpenAiCompatibleFamilyProvider(profile.provider) ? {
           version: 1, provider: profile.provider, accountAlias: profile.accountAlias, model: profile.model,
           profileVersion: profile.profileVersion, termsVersion: profile.termsVersion,
-          ...(profile.provider === 'deepseek' ? { logicalModelId: profile.logicalModelId, gatewayId: profile.gatewayId,
-            protocol: 'OPENAI_CHAT_COMPLETIONS', routeVersion: profile.routeVersion } : {}),
+          ...(profile.provider === 'deepseek' || profile.provider === 'openai-compatible'
+            ? {
+                logicalModelId: profile.logicalModelId,
+                gatewayId: profile.gatewayId,
+                protocol: 'OPENAI_CHAT_COMPLETIONS',
+                routeVersion: profile.routeVersion,
+              }
+            : {}),
           ...(callerService === GROQ_QUALIFICATION_CALLER ? { qualificationCampaignId: this.qualificationRuntime?.manifest.groqBenchmark?.campaignId } : {}),
           ...(vibiGrant ? { vibiQualificationGrantId: vibiGrant.definition.grantId, vibiQualificationGrantHash: serviceBodyHash(vibiGrant),
             routeVersion: profile.routeVersion } : {}),
           ...(vibiResearch ? { vibiResearchGrantHash: vibiResearch.grantHash, routeVersion: profile.routeVersion } : {}),
-        } : routeSnapshot;
+        } : undefined;
         const completionSnapshot = completionSnapshotBase && request.operation === 'ROADMAP_GENERATION'
           ? { ...completionSnapshotBase, operation: request.operation } : completionSnapshotBase;
         const baseSnapshot = operational?.operational
@@ -2247,255 +1957,19 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number; inferenceWorkflowEpoch?: number }): Promise<AiRequestView> {
     await this.assertGovernanceEnabled(request.purpose, request.operation);
     await this.assertActorAccess(request, profile);
-    if (profile.provider === 'groq' || profile.provider === 'deepseek' || profile.provider === 'vibi') {
-      return this.dispatchGroq(row, request, profile, prepared, authority, deadlineAt, signal, researchFence);
-    }
-    if (isRecord(row.routingSnapshot) && row.routingSnapshot.researchStudyGrantHash) {
-      const grant = researchStudyGrant(process.env, this.now());
-      if (!grant || grant.grantHash !== row.routingSnapshot.researchStudyGrantHash
-        || (prepared.kind === 'RESEARCH_SYNTH' && (!prepared.studyMeta
-          || !studyCaptureAllowsSources(grant.definition.capture.sources, prepared.studyMeta.packet)
-          || !studyCaptureAllowsSnapshots(grant.definition.capture.snapshots, prepared.studyMeta.packet)))
-        || !(await checkResearchStudyCaptureSink())) {
-        return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
-      }
-    }
-    const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
-    if (providerDeadlineAt <= this.now()) return this.finishWithoutDispatch(row, 'FAILED', 'EXPIRED');
-    const hydrogenLane = profile.pricing.version === 'gemini-hydrogen-free-v1';
-    const countDeadlineAt = hydrogenLane ? Math.min(providerDeadlineAt, this.now() + 5_000) : providerDeadlineAt;
-    try { this.qualificationBudget?.reserve(request, 'COUNT_TOKENS', undefined, this.now()); }
-    catch (error) {
-      if (error instanceof QualificationCallLimitError) return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
-      throw error;
-    }
-    let countAttempt: any;
-    let countAdmission: Awaited<ReturnType<typeof this.admit>>;
-    try {
-      countAttempt = await this.createAttempt(row, profile, authority, 'COUNT_TOKENS', new Date(countDeadlineAt));
-      countAdmission = await this.admit(countAttempt, row, profile, 0, countDeadlineAt, signal);
-    } catch (error) {
-      this.qualificationBudget?.release(request, 'COUNT_TOKENS');
-      throw error;
-    }
-    if (!countAdmission.ok) {
-      this.qualificationBudget?.release(request, 'COUNT_TOKENS');
-      return this.finishWithoutDispatch(row, 'FAILED', countAdmission.reason);
-    }
-    let countedTokens: number;
-    let countResponseReceived = false;
-    let countDispatchStarted = false;
-    let countStartedAt = this.now();
-    try {
-      countedTokens = await this.transport.countTokens(profile, prepared.countTokensBody, countDeadlineAt, signal,
-        async () => {
-          this.qualificationBudget?.assertReserved(request, 'COUNT_TOKENS');
-          await this.markDispatched(row, countAttempt, authority.generation, researchFence,
-            request, prepared.maxOutputTokens, undefined, prepared.inputEstimateTokens, profile);
-          countDispatchStarted = true;
-          countStartedAt = this.now();
-        });
-      countResponseReceived = true;
-      this.qualificationBudget?.settle(request, 'COUNT_TOKENS', { inputTokens: 0, outputTokens: 0, usdMicros: 0 });
-      await this.updateAttempt(row, countAttempt, authority.generation, 'SETTLED',
-        { outcome: 'COUNTED', observedInputTokens: countedTokens, observedUsdMicros: 0n, settledAt: new Date(this.now()) }, true);
-    } catch (error) {
-      const failedBeforeDispatch = !countDispatchStarted;
-      if (failedBeforeDispatch) this.qualificationBudget?.release(request, 'COUNT_TOKENS');
-      if (error instanceof QualificationCallLimitError) {
-        await this.updateAttempt(row, countAttempt, authority.generation, 'NOT_SENT', { outcome: 'QUALIFICATION_CALL_LIMIT' }, false);
-        return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
-      }
-      const receivedProviderFailure = error instanceof GeminiProviderError && error.providerStatus !== undefined
-        && error.dispatchCertainty !== 'UNKNOWN';
-      const recorded = await this.recordUnknown(row, countAttempt, authority.generation, error, 'COUNT_TOKENS', request.requestId,
-        request.provenance.traceId, providerDeadlineAt, this.now() - countStartedAt, countResponseReceived, failedBeforeDispatch);
-      if (failedBeforeDispatch && !recorded) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
-      await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), {
-        outcome: failedBeforeDispatch ? 'COUNT_TOKENS_NOT_SENT'
-          : receivedProviderFailure ? 'COUNT_TOKENS_REJECTED' : 'COUNT_TOKENS_UNKNOWN',
-      });
-      const countStatus = failedBeforeDispatch ? 'FAILED' : receivedProviderFailure ? 'FAILED' : 'UNKNOWN';
-      const countReason = failedBeforeDispatch ? 'UNAVAILABLE' : errorReason(error);
-      await this.maybeRecordStudyCapture(row, request, profile, prepared, {
-        attemptId: countAttempt.attemptId, providerPhase: 'COUNT_TOKENS', status: countStatus, terminalReason: countReason,
-      }, researchFence);
-      if (failedBeforeDispatch) return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
-      return this.finishWithoutDispatch(row, receivedProviderFailure ? 'FAILED' : 'UNKNOWN', errorReason(error));
-    }
-
-    const maxDecisionInputTokens = this.qualificationRuntime?.manifest.maxDecisionInputTokens
-      ?? this.qualificationBudget?.limits.maxDecisionInputTokens;
-    if (countedTokens > profile.maxInputTokens || countedTokens > (profile.limits?.tpm ?? 0)
-      || (maxDecisionInputTokens !== undefined && countedTokens > maxDecisionInputTokens)) {
-      const generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), { outcome: 'INPUT_TOKENS_EXCEEDED' });
-      return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
-    }
-    const effectiveInputCap = Math.min(
-      profile.maxInputTokens,
-      profile.limits?.tpm ?? 0,
-      maxDecisionInputTokens ?? Number.MAX_SAFE_INTEGER,
-    );
-    const reservedInputTokens = Math.min(
-      effectiveInputCap,
-      countedTokens + geminiStructuredInputHeadroom(profile, prepared),
-    );
-    const reservedUsdMicros = reserveMicros(profile, reservedInputTokens, prepared.maxOutputTokens);
-    try { this.qualificationBudget?.reserve(request, 'GENERATE', { inputTokens: reservedInputTokens,
-      outputTokens: prepared.maxOutputTokens, usdMicros: Number(reservedUsdMicros) }, this.now()); }
-    catch (error) {
-      if (error instanceof QualificationCallLimitError) return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
-      throw error;
-    }
-    let generateAttempt: any;
-    try {
-      generateAttempt = await this.createAttempt(row, profile, authority, 'GENERATE', new Date(providerDeadlineAt), {
-        reservedInputTokens, reservedOutputTokens: prepared.maxOutputTokens,
-      });
-    } catch (error) {
-      this.qualificationBudget?.release(request, 'GENERATE');
-      throw error;
-    }
-    let budget: BudgetReservation;
-    try {
-      budget = await this.reserveBudget(row, generateAttempt, profile, request, authority.generation, reservedInputTokens, prepared.maxOutputTokens);
-    } catch (error) {
-      this.qualificationBudget?.release(request, 'GENERATE');
-      if (error instanceof BudgetLimitError) {
-        await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'BUDGET_DENIED' }, false);
-        return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
-      }
-      await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'BUDGET_UNAVAILABLE' }, false);
+    if (!isOpenAiCompatibleFamilyProvider(profile.provider)) {
       return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
     }
-    let generationAdmission: Awaited<ReturnType<typeof this.admit>>;
-    try { generationAdmission = await this.admit(generateAttempt, row, profile, reservedInputTokens, providerDeadlineAt, signal); }
-    catch (error) {
-      this.qualificationBudget?.release(request, 'GENERATE');
-      await this.releaseBudget(row, generateAttempt, authority.generation, budget);
-      await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'ADMISSION_FAILED' }, false);
-      throw error;
-    }
-    if (!generationAdmission.ok) {
-      this.qualificationBudget?.release(request, 'GENERATE');
-      await this.releaseBudget(row, generateAttempt, authority.generation, budget);
-      await this.updateAttempt(row, generateAttempt, authority.generation, generationAdmission.quotaUnknown ? 'RESERVED' : 'NOT_SENT', {
-        reservedUsdMicros: 0n, ...(!generationAdmission.quotaUnknown ? { reservationId: null, quotaPool: null,
-          quotaMinuteWindow: null, quotaPacificDay: null } : {}), outcome: generationAdmission.quotaUnknown ? 'QUOTA_ADMISSION_UNKNOWN' : generationAdmission.reason,
-      }, false);
-      return this.finishWithoutDispatch(row, 'FAILED', generationAdmission.reason === 'QUOTA_EXCEEDED' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
-    }
-
-    let generated: { body: unknown; responseHash: string } | undefined;
-    let extracted: ExtractedProviderResult;
-    let generationStartedAt = this.now();
-    let generationResponseReceived = false;
-    let generationDispatchStarted = false;
-    try {
-      generated = await this.transport.generate(profile, prepared.generationBody, providerDeadlineAt, signal,
-        async () => {
-          this.qualificationBudget?.assertReserved(request, 'GENERATE');
-          await this.markDispatched(row, generateAttempt, authority.generation, researchFence,
-            request, prepared.maxOutputTokens, undefined, reservedInputTokens, profile);
-          generationDispatchStarted = true;
-          generationStartedAt = this.now();
-        });
-      generationResponseReceived = true;
-      extracted = this.registry.extract(request, profile, prepared, generated.body);
-      const encoded = JSON.stringify(extracted.result);
-      if (!encoded || Buffer.byteLength(encoded, 'utf8') > AI_REQUEST_MAX_BYTES) throw new AiProviderInputError();
-      const actual = extracted.actualUsdMicros ?? actualMicros(profile, extracted.usage);
-      const overDemoOrStudyTokens = isRecord(row.routingSnapshot)
-        && (row.routingSnapshot.researchDemoGrantHash || row.routingSnapshot.researchStudyGrantHash)
-        && (extracted.usage.inputTokens > reservedInputTokens || extracted.usage.outputTokens > prepared.maxOutputTokens);
-      if (actual > budget.amount || overDemoOrStudyTokens) {
-        const safeTrace = safeTraceId(request.provenance.traceId);
-        const elapsed = Math.min(3_600_000, Math.max(0, Math.floor(this.now() - generationStartedAt)));
-        const remaining = Math.min(3_600_000, Math.max(0, Math.floor(providerDeadlineAt - this.now())));
-        await this.updateAttempt(row, generateAttempt, authority.generation, 'UNKNOWN', {
-          outcome: `OVER_RESERVATION|ORIGIN=LOCAL_RUNTIME|HOP=AI_CAPABILITY_SERVICE|HTTP=NONE|NETWORK=NONE|ABORT=NONE`
-            + `|ELAPSED_MS=${elapsed}|REMAINING_MS=${remaining}|REQUEST_ID=${request.requestId}|ATTEMPT_ID=${generateAttempt.attemptId}`
-            + `${safeTrace ? `|TRACE_ID=${safeTrace}` : ''}|CERTAINTY=SENT`,
-          observedInputTokens: extracted.usage.inputTokens, observedOutputTokens: extracted.usage.outputTokens,
-          observedUsdMicros: actual, responseHash: generated.responseHash, settledAt: new Date(this.now()),
-        }, false);
-        this.qualificationBudget?.settle(request, 'GENERATE', { inputTokens: extracted.usage.inputTokens,
-          outputTokens: extracted.usage.outputTokens, usdMicros: Number(actual) });
-        await this.maybeRecordStudyCapture(row, request, profile, prepared, {
-          attemptId: generateAttempt.attemptId, providerPhase: 'GENERATE', countAttemptId: countAttempt.attemptId,
-          status: 'UNKNOWN', terminalReason: 'OVER_RESERVATION', responseHash: generated.responseHash, providerUsage: extracted.usage,
-        }, researchFence);
-        return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
-      }
-      await this.settleBudget(row, generateAttempt, authority.generation, budget, actual, extracted, generated.responseHash);
-      this.qualificationBudget?.settle(request, 'GENERATE', { inputTokens: extracted.usage.inputTokens,
-        outputTokens: extracted.usage.outputTokens, usdMicros: Number(actual) });
-      const expiresAt = new Date(this.now() + RESULT_TTL_MS);
-      try {
-        await this.writeRequestResult(row.id, authority.generation, 'SETTLED', {
-          payload: extracted.result,
-          usage: {
-            ...extracted.usage,
-            ...(extracted.tokenDetails?.cachedTokens !== undefined ? { cachedTokens: extracted.tokenDetails.cachedTokens } : {}),
-            ...(extracted.tokenDetails?.reasoningTokens !== undefined ? { reasoningTokens: extracted.tokenDetails.reasoningTokens } : {}),
-          },
-        }, expiresAt);
-      } catch {
-        return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
-      }
-      if (profile.provider === 'gemini' && profile.model) {
-        await this.quota.clearModelDegradedHint?.(profile.model as GeminiModel).catch(() => undefined);
-      }
-      await this.maybeRecordStudyCapture(row, request, profile, prepared, {
-        attemptId: generateAttempt.attemptId, providerPhase: 'GENERATE', countAttemptId: countAttempt.attemptId,
-        status: 'SETTLED', responseHash: generated.responseHash, extracted,
-      }, researchFence);
-      const fresh = await this.findRequest(row.callerService, row.requestId);
-      return this.toView(fresh ?? { ...row, status: 'UNKNOWN', result: { reason: 'UNKNOWN_OUTCOME' }, attempts: [] });
-    } catch (error) {
-      const failedBeforeDispatch = !generationDispatchStarted;
-      if (failedBeforeDispatch) this.qualificationBudget?.release(request, 'GENERATE');
-      if (error instanceof QualificationCallLimitError) {
-        await this.updateAttempt(row, generateAttempt, authority.generation, 'NOT_SENT', { outcome: 'QUALIFICATION_CALL_LIMIT' }, false);
-        await this.releaseBudget(row, generateAttempt, authority.generation, budget);
-        return this.finishWithoutDispatch(row, 'FAILED', 'QUOTA_EXCEEDED');
-      }
-      let providerUsage: ProviderUsage | undefined;
-      if (!failedBeforeDispatch && generated && isRecord(row.routingSnapshot) && row.routingSnapshot.researchStudyGrantHash) {
-        try {
-          const usage = readGeminiUsage(generated.body);
-          if (usage.inputTokens <= 2_147_483_647 && usage.outputTokens <= 2_147_483_647) providerUsage = usage;
-        } catch { /* The durable reservation remains charged when usage is absent or malformed. */ }
-      }
-      const recorded = await this.recordUnknown(row, generateAttempt, authority.generation, error, 'GENERATE', request.requestId,
-        request.provenance.traceId, providerDeadlineAt, this.now() - generationStartedAt, generationResponseReceived, failedBeforeDispatch,
-        providerUsage && generated ? { usage: providerUsage, responseHash: generated.responseHash } : undefined);
-      if (failedBeforeDispatch) {
-        if (!recorded) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
-        await this.releaseBudget(row, generateAttempt, authority.generation, budget);
-        await this.maybeRecordStudyCapture(row, request, profile, prepared, {
-          attemptId: generateAttempt.attemptId, providerPhase: 'GENERATE', countAttemptId: countAttempt.attemptId,
-          status: 'FAILED', terminalReason: 'UNAVAILABLE',
-        }, researchFence);
-        return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
-      }
-      const rejected = error instanceof GeminiProviderError && error.providerStatus !== undefined && error.dispatchCertainty !== 'UNKNOWN'
-        && error.providerStatus >= 400 && error.providerStatus < 500 && ![408, 499].includes(error.providerStatus);
-      await this.maybeRecordStudyCapture(row, request, profile, prepared, {
-        attemptId: generateAttempt.attemptId, providerPhase: 'GENERATE', countAttemptId: countAttempt.attemptId,
-        status: rejected ? 'FAILED' : 'UNKNOWN', terminalReason: errorReason(error), responseHash: generated?.responseHash, providerUsage,
-      }, researchFence);
-      return this.finishWithoutDispatch(row, rejected ? 'FAILED' : 'UNKNOWN', errorReason(error));
-    }
+    return this.dispatchOpenAiCompatible(row, request, profile, prepared, authority, deadlineAt, signal, researchFence);
   }
 
-  private async dispatchGroq(row: any, request: AiCapabilityRequest, profile: ProviderProfile, prepared: PreparedProviderRequest,
+  private async dispatchOpenAiCompatible(row: any, request: AiCapabilityRequest, profile: ProviderProfile, prepared: PreparedProviderRequest,
     authority: Authority, deadlineAt: number, signal?: AbortSignal,
     researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number; inferenceWorkflowEpoch?: number }): Promise<AiRequestView> {
     const providerDeadlineAt = deadlineAt - PROVIDER_SETTLEMENT_RESERVE_MS;
     const vibi = profile.provider === 'vibi';
     const deepseekServing = profile.provider === 'deepseek' && profile.eligibilityState === 'ENABLED';
-    const providerLabel = vibi ? 'VIBI' : deepseekServing ? 'DEEPSEEK' : 'GROQ';
+    const providerLabel = providerOutcomeLabel(profile.provider);
     const vibiServing = (vibi || deepseekServing) && profile.eligibilityState === 'ENABLED';
     const inputEstimate = vibi && !vibiServing ? profile.maxInputTokens : prepared.inputEstimateTokens;
     const maxDecisionInput = this.qualificationRuntime?.manifest.maxDecisionInputTokens ?? this.qualificationBudget?.limits.maxDecisionInputTokens;
@@ -2528,11 +2002,20 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     let budget: BudgetReservation;
     try { budget = await this.reserveBudget(row, attempt, profile, request, authority.generation, reservedInputTokens, prepared.maxOutputTokens); }
     catch (error) {
+      console.warn('[AiCapabilityService] Provider budget reservation unavailable', {
+        requestId: row.requestId, provider: profile.provider,
+        errorName: error instanceof Error && ['Error', 'TypeError', 'RangeError', 'AiCapabilityError', 'BudgetLimitError',
+          'PrismaClientKnownRequestError', 'PrismaClientUnknownRequestError', 'PrismaClientInitializationError'].includes(error.name)
+          ? error.name : 'Error',
+        errorCode: isRecord(error) && typeof error.code === 'string' && /^[A-Z0-9_]{1,32}$/u.test(error.code)
+          ? error.code : undefined,
+      });
       qualificationBudget?.release(request, 'GENERATE', meteredProvider);
       await this.updateAttempt(row, attempt, authority.generation, 'NOT_SENT', { outcome: 'BUDGET_UNAVAILABLE' }, false);
       return this.finishWithoutDispatch(row, 'FAILED', error instanceof BudgetLimitError ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE');
     }
-    const accountPool = this.groqAccountPool(profile);
+    const isFreeTierZeroCost = profile.freeTier === true;
+    const accountPool = this.providerAccountPool(profile);
     const minuteWindow = Math.floor(this.now() / 60_000);
     try {
       await this.updateAttempt(row, attempt, authority.generation, 'RESERVED', { reservationId: attempt.attemptId,
@@ -2547,10 +2030,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     let responseReceived = false;
     let costAnomalySeen = false;
     try {
-      generated = await this.groqTransport.generate(profile, prepared.generationBody, providerDeadlineAt, signal, async () => {
+      generated = await this.providerTransport.generate(profile, prepared.generationBody, providerDeadlineAt, signal, async () => {
         qualificationBudget?.assertReserved(request, 'GENERATE', meteredProvider);
-        if (profile.provider === 'groq' && ['companion-text', 'operator-decision'].includes(request.purpose)) {
-          await this.waitForGroqReadCapacity(profile, accountPool, reservedInputTokens + prepared.maxOutputTokens, providerDeadlineAt, signal);
+        if ((profile.limits || profile.tokensPerDay !== undefined) && ['companion-text', 'operator-decision'].includes(request.purpose)) {
+          await this.waitForOpenAiCompatibleReadCapacity(profile, accountPool, reservedInputTokens + prepared.maxOutputTokens, providerDeadlineAt, signal);
         }
         await this.markDispatched(row, attempt, authority.generation, researchFence,
           request, prepared.maxOutputTokens, { profile, pool: accountPool, reservedTokens: reservedInputTokens + prepared.maxOutputTokens },
@@ -2558,17 +2041,24 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         started = true;
       });
       responseReceived = true;
-      const extracted = this.groqAdapter.extract(request, profile, prepared, generated.body);
+      const extracted = this.providerAdapter.extract(request, profile, prepared, generated.body);
       const costStatus = extracted.reportedCostStatus ?? (extracted.actualUsdMicros === undefined ? 'MISSING' : 'REPORTED');
       const cost = completionCost(profile, extracted.usage, budget.amount, extracted);
       const actual = cost.actual;
       const overEstimate = exceedsTokenReservation(extracted.usage);
-      const costAnomaly = vibiServing && !qualifyingDeepSeek ? costStatus === 'MALFORMED' : cost.anomaly || qualifyingDeepSeek && overEstimate;
+      const costAnomaly = costStatus === 'MALFORMED' || cost.anomaly || qualifyingDeepSeek && overEstimate;
       costAnomalySeen = costAnomaly;
       if (costAnomaly) qualificationBudget?.markFreeProviderCostAnomaly();
+      if (costStatus === 'MALFORMED') {
+        await this.holdProviderUsageUnknown(row, attempt, authority.generation, budget,
+          new OpenAiCompatibleProviderError('GENERATE', 'MALFORMED_RESPONSE', 200, 'SENT', extracted.usage,
+            extracted.providerRequestId, undefined, undefined, 'MALFORMED', 'COST_MALFORMED'), generated.responseHash);
+        return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
+      }
       await this.settleBudget(row, attempt, authority.generation, budget, actual,
         { ...extracted, reportedCostStatus: costStatus }, generated.responseHash, generated.rateLimit,
-        (qualifyingDeepSeek || vibi && !vibiServing) && cost.overrun || (vibi || qualifyingDeepSeek) && overEstimate);
+        (qualifyingDeepSeek || vibi && !vibiServing) && cost.overrun || (vibi || qualifyingDeepSeek) && overEstimate,
+        true, undefined, costAnomaly);
       qualificationBudget?.settle(request, 'GENERATE', { ...extracted.usage, usdMicros: Number(actual) }, meteredProvider);
       if (costAnomaly) return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED');
       if (overEstimate) return this.finishWithoutDispatch(row, 'UNKNOWN', 'UNKNOWN_OUTCOME');
@@ -2584,8 +2074,26 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const fresh = await this.findRequest(row.callerService, row.requestId);
       return this.toView(fresh ?? { ...row, status: 'UNKNOWN', result: { reason: 'UNKNOWN_OUTCOME' }, attempts: [] });
     } catch (error) {
-      const providerError = error instanceof GroqProviderError ? error : undefined;
+      const providerError = error instanceof OpenAiCompatibleProviderError ? error : undefined;
       const knownUsage = providerError?.usage;
+      const failedBeforeDispatch = !started || providerError?.dispatchCertainty === 'NOT_SENT';
+      if (failedBeforeDispatch) {
+        qualificationBudget?.release(request, 'GENERATE', meteredProvider);
+        await this.releaseBudget(row, attempt, authority.generation, budget);
+        const localCode = isRecord(error) && typeof error.code === 'string'
+          && ['P1001','P1002','P1008','P1017','P2024','P2028','P2034'].includes(error.code) ? error.code : 'UNCLASSIFIED';
+        await this.updateAttempt(row, attempt, authority.generation, 'NOT_SENT', { reservationId: null, reservedUsdMicros: 0n,
+          observedInputTokens: 0, observedOutputTokens: 0, observedUsdMicros: 0n,
+          outcome: providerError
+            ? providerError.malformedDetail === 'TPM_REQUEST_TOO_LARGE'
+              ? `${providerLabel}_${providerError.category}_NOT_SENT|CERTAINTY=NOT_SENT|USAGE=ZERO_NOT_DISPATCHED|ACCOUNTING=ZERO_NOT_DISPATCHED|TPM_REQUEST_TOO_LARGE`
+              : `${providerLabel}_${providerError.category}_NOT_SENT|CERTAINTY=NOT_SENT|USAGE=ZERO_NOT_DISPATCHED|ACCOUNTING=ZERO_NOT_DISPATCHED`
+            : `${providerLabel}_LOCAL_FAILURE|LOCAL_CODE=${localCode}|CERTAINTY=NOT_SENT|USAGE=ZERO_NOT_DISPATCHED|ACCOUNTING=ZERO_NOT_DISPATCHED`,
+          settledAt: new Date(this.now()) }, false);
+        const reason = error instanceof BudgetLimitError ? 'QUOTA_EXCEEDED' : errorReason(error);
+        return this.finishWithoutDispatch(row, 'FAILED', reason === 'UNKNOWN_OUTCOME' ? 'UNAVAILABLE' : reason);
+      }
+
       if (started && generated && responseReceived && providerError && knownUsage) {
         if (providerError.malformedDetail) {
           console.warn('[AiCapabilityService] Malformed completion response', {
@@ -2597,51 +2105,121 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         const cost = completionCost(profile, knownUsage, budget.amount, { ...providerError, tokenDetails });
         const actual = cost.actual;
         const overEstimate = exceedsTokenReservation(knownUsage);
-        const costAnomaly = vibiServing && !qualifyingDeepSeek ? costStatus === 'MALFORMED' : cost.anomaly || qualifyingDeepSeek && overEstimate;
+        const costAnomaly = costStatus === 'MALFORMED' || cost.anomaly || qualifyingDeepSeek && overEstimate;
         if (costAnomaly) qualificationBudget?.markFreeProviderCostAnomaly();
+        if (costStatus === 'MALFORMED') {
+          await this.holdProviderUsageUnknown(row, attempt, authority.generation, budget, providerError, generated.responseHash);
+          return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED', knownUsage);
+        }
         const extracted = { result: {}, usage: knownUsage, responseHash: generated.responseHash,
           actualUsdMicros: actual, reportedCostStatus: costStatus, tokenDetails, providerRequestId: providerError.providerRequestId };
         await this.settleBudget(row, attempt, authority.generation, budget, actual, extracted, generated.responseHash, generated.rateLimit,
-          (qualifyingDeepSeek || vibi && !vibiServing) && cost.overrun || (vibi || qualifyingDeepSeek) && overEstimate);
+          (qualifyingDeepSeek || vibi && !vibiServing) && cost.overrun || (vibi || qualifyingDeepSeek) && overEstimate,
+          true, undefined, costAnomaly);
         qualificationBudget?.settle(request, 'GENERATE', { ...knownUsage, usdMicros: Number(actual) }, meteredProvider);
         return this.finishWithoutDispatch(row, 'FAILED', costAnomaly ? 'POLICY_DENIED' : errorReason(error), knownUsage);
       }
-      const sentWithoutAuthoritativeUsage = started && providerError !== undefined && providerError.dispatchCertainty !== 'NOT_SENT'
+
+      // FIN-1 Class A & C: Definitive pre-generation reject (400 schema error, 401, 402, 403, 404, 422, 429)
+      if (started && providerError && providerError.dispatchCertainty === 'SENT' && providerError.failureStage === 'PRE_GENERATION') {
+        if (providerError.malformedDetail) {
+          console.warn('[AiCapabilityService] Pre-generation provider reject', {
+            requestId: row.requestId, detail: providerError.malformedDetail, status: providerError.providerStatus,
+          });
+        }
+        const reportedActual = providerError.reportedCostStatus === 'REPORTED' ? providerError.actualUsdMicros : undefined;
+        const costAnomaly = providerError.reportedCostStatus === 'MALFORMED'
+          || (reportedActual !== undefined && (isFreeTierZeroCost && reportedActual > 0n || budget.amount > 0n && reportedActual > budget.amount));
+        if (costAnomaly) qualificationBudget?.markFreeProviderCostAnomaly();
+        if (providerError.reportedCostStatus !== 'MALFORMED' && (reportedActual !== undefined || isFreeTierZeroCost)) {
+          const usage = providerError.usage ?? { inputTokens: reservedInputTokens, outputTokens: prepared.maxOutputTokens };
+          const responseHash = generated?.responseHash ?? serviceBodyHash({ preGenerationReject: providerError.providerStatus ?? 0 });
+          const actual = reportedActual ?? 0n;
+          const retryLimit = providerError.providerStatus === 429
+            ? `RETRY_UNTIL=${this.now() + (providerError.retryAfterMs ?? 60_000)}` : undefined;
+          const accounting = reportedActual !== undefined ? 'REPORTED' : 'VERIFIED_FREE_TIER_ZERO_COST';
+          const outcome = `GENERATE_${providerLabel}_${providerError.category}_HTTP_${providerError.providerStatus ?? 'NONE'}`
+            + `|ORIGIN=${providerError.errorOrigin}|CERTAINTY=SENT|USAGE=${providerError.usage ? 'REPORTED' : 'UNKNOWN'}`
+            + `|COST=${providerError.reportedCostStatus}|ACCOUNTING=${accounting}`
+            + (providerError.malformedDetail ? `|DIAG=${providerError.malformedDetail}` : '')
+            + (costAnomaly ? '|COST_ANOMALY=UNRECONCILED' : '')
+            + (retryLimit ? `|${retryLimit}` : '');
+          await this.settleBudget(row, attempt, authority.generation, budget, actual,
+            { result: {}, usage, actualUsdMicros: reportedActual, reportedCostStatus: providerError.reportedCostStatus,
+              providerRequestId: providerError.providerRequestId, responseHash },
+            responseHash, retryLimit, false, providerError.usage !== undefined, outcome);
+          qualificationBudget?.settle(request, 'GENERATE', { ...usage, usdMicros: Number(actual) }, meteredProvider);
+        } else {
+          await this.holdProviderUsageUnknown(row, attempt, authority.generation, budget, providerError,
+            generated?.responseHash, 'UNREPORTED_CONSERVATIVE_HOLD');
+        }
+        return this.finishWithoutDispatch(row, 'FAILED', costAnomaly ? 'POLICY_DENIED' : errorReason(providerError));
+      }
+
+      // FIN-1 Class B: Definitive post-generation failure without usage (e.g. tool_use_failed, json_validate_failed, malformed 200 SENT)
+      const isDefinitivePostGenerationReject = started && providerError !== undefined
+        && providerError.dispatchCertainty === 'SENT'
+        && providerError.failureStage === 'POST_GENERATION'
+        && providerError.category !== 'TRANSIENT_SERVER_ERROR';
+      if (isDefinitivePostGenerationReject) {
+        if (providerError.malformedDetail) {
+          console.warn('[AiCapabilityService] Post-generation provider failure', {
+            requestId: row.requestId, detail: providerError.malformedDetail, status: providerError.providerStatus,
+          });
+        }
+        const reportedActual = providerError.reportedCostStatus === 'REPORTED' ? providerError.actualUsdMicros : undefined;
+        const costAnomaly = providerError.reportedCostStatus === 'MALFORMED'
+          || (reportedActual !== undefined && (isFreeTierZeroCost && reportedActual > 0n || budget.amount > 0n && reportedActual > budget.amount));
+        if (costAnomaly) qualificationBudget?.markFreeProviderCostAnomaly();
+        if (providerError.reportedCostStatus !== 'MALFORMED' && (reportedActual !== undefined || isFreeTierZeroCost)) {
+          const observedUsd = reportedActual ?? 0n;
+          const usage = providerError.usage ?? { inputTokens: reservedInputTokens, outputTokens: prepared.maxOutputTokens };
+          const accounting = reportedActual !== undefined ? 'REPORTED' : 'VERIFIED_FREE_TIER_ZERO_COST';
+          const outcome = `GENERATE_${providerLabel}_${providerError.category}_HTTP_${providerError.providerStatus ?? 'NONE'}`
+            + `|ORIGIN=${providerError.errorOrigin}|CERTAINTY=SENT|USAGE=${providerError.usage ? 'REPORTED' : 'UNKNOWN'}`
+            + `|COST=${providerError.reportedCostStatus}|ACCOUNTING=${accounting}`
+            + (providerError.malformedDetail ? `|DIAG=${providerError.malformedDetail}` : '')
+            + (costAnomaly ? '|COST_ANOMALY=UNRECONCILED' : '');
+          await this.settleBudget(row, attempt, authority.generation, budget, observedUsd,
+            { result: {}, usage, actualUsdMicros: reportedActual, reportedCostStatus: providerError.reportedCostStatus,
+              tokenDetails: providerError.tokenDetails, providerRequestId: providerError.providerRequestId,
+              responseHash: generated?.responseHash ?? serviceBodyHash({ postGenerationReject: providerError.providerStatus ?? 0 }) },
+            generated?.responseHash ?? serviceBodyHash({ postGenerationReject: providerError.providerStatus ?? 0 }),
+            generated?.rateLimit, false, providerError.usage !== undefined, outcome);
+          qualificationBudget?.settle(request, 'GENERATE', { ...usage, usdMicros: Number(observedUsd) }, meteredProvider);
+        } else {
+          // Paid tier post-gen reject without usage: execution FAILED, dispatch SENT, keep conservative USD hold.
+          await this.holdProviderUsageUnknown(row, attempt, authority.generation, budget, providerError, generated?.responseHash, 'UNREPORTED_CONSERVATIVE_HOLD');
+        }
+        return this.finishWithoutDispatch(row, 'FAILED', costAnomaly ? 'POLICY_DENIED' : errorReason(providerError));
+      }
+
+      // FIN-1 Class D: True transport/upstream ambiguous outcome -> isolated UNKNOWN (or conservative hold)
+      const sentWithoutAuthoritativeUsage = started && providerError !== undefined
         && providerError.category !== 'RESPONSE_TOO_LARGE'
         && (providerError.providerStatus !== undefined || responseReceived && providerError.category === 'MALFORMED_RESPONSE');
       if (sentWithoutAuthoritativeUsage) {
         if (providerError.malformedDetail) {
-          console.warn('[AiCapabilityService] Malformed completion response', {
+          console.warn('[AiCapabilityService] Malformed or transient completion response', {
             requestId: row.requestId, detail: providerError.malformedDetail,
           });
         }
         const actual = providerError.actualUsdMicros ?? 0n;
         const costAnomaly = providerError.reportedCostStatus === 'MALFORMED' || budget.amount > 0n && actual > budget.amount;
         if (costAnomaly) qualificationBudget?.markFreeProviderCostAnomaly();
-        await this.holdGroqUsageUnknown(row, attempt, authority.generation, budget, providerError, generated?.responseHash);
+        await this.holdProviderUsageUnknown(row, attempt, authority.generation, budget, providerError, generated?.responseHash,
+          isFreeTierZeroCost ? 'UNREPORTED_NONZERO_POSSIBLE' : 'UNREPORTED_CONSERVATIVE_HOLD');
         return this.finishWithoutDispatch(row, 'UNKNOWN', costAnomaly ? 'POLICY_DENIED' : errorReason(error));
       }
-      const failedBeforeDispatch = !started || error instanceof GroqProviderError && error.dispatchCertainty === 'NOT_SENT';
-      if (failedBeforeDispatch) {
-        qualificationBudget?.release(request, 'GENERATE', meteredProvider);
-        await this.releaseBudget(row, attempt, authority.generation, budget);
-        const localCode = isRecord(error) && typeof error.code === 'string'
-          && ['P1001','P1002','P1008','P1017','P2024','P2028','P2034'].includes(error.code) ? error.code : 'UNCLASSIFIED';
-        await this.updateAttempt(row, attempt, authority.generation, 'NOT_SENT', { reservationId: null, reservedUsdMicros: 0n,
-          outcome: error instanceof GroqProviderError
-            ? error.malformedDetail === 'TPM_REQUEST_TOO_LARGE'
-              ? `${providerLabel}_${error.category}_NOT_SENT|TPM_REQUEST_TOO_LARGE`
-              : `${providerLabel}_${error.category}_NOT_SENT`
-            : `${providerLabel}_LOCAL_FAILURE|LOCAL_CODE=${localCode}`, settledAt: new Date(this.now()) }, false);
-        const reason = error instanceof BudgetLimitError ? 'QUOTA_EXCEEDED' : errorReason(error);
-        return this.finishWithoutDispatch(row, 'FAILED', reason === 'UNKNOWN_OUTCOME' ? 'UNAVAILABLE' : reason);
-      }
-      const certainty = error instanceof GroqProviderError ? error.dispatchCertainty : 'UNKNOWN';
+
+      const certainty = providerError ? providerError.dispatchCertainty : 'UNKNOWN';
       await this.updateAttempt(row, attempt, authority.generation, 'UNKNOWN', {
-        outcome: `GENERATE_${providerLabel}_${error instanceof GroqProviderError ? error.category : 'UNKNOWN'}_HTTP_${error instanceof GroqProviderError ? error.providerStatus ?? 'NONE' : 'NONE'}`
-          + `|ORIGIN=${error instanceof GroqProviderError ? error.errorOrigin : 'UNKNOWN'}|CERTAINTY=${certainty}`
+        outcome: `GENERATE_${providerLabel}_${providerError ? providerError.category : 'UNKNOWN'}_HTTP_${providerError ? providerError.providerStatus ?? 'NONE' : 'NONE'}`
+          + `|ORIGIN=${providerError ? providerError.errorOrigin : 'UNKNOWN'}|CERTAINTY=${certainty}`
+          + `|USAGE=${isFreeTierZeroCost ? 'UNREPORTED_NONZERO_POSSIBLE' : 'UNKNOWN'}`
+          + `|ACCOUNTING=${isFreeTierZeroCost && budget.amount === 0n ? 'UNREPORTED_NONZERO_POSSIBLE' : 'UNREPORTED_CONSERVATIVE_HOLD'}`
           + (costAnomalySeen ? '|COST_ANOMALY=UNRECONCILED' : ''),
-        ...(error instanceof GroqProviderError && error.providerRequestId ? { providerRequestId: error.providerRequestId } : {}),
+        ...(providerError?.providerRequestId ? { providerRequestId: providerError.providerRequestId } : {}),
       }, false);
       return this.finishWithoutDispatch(row, 'UNKNOWN', errorReason(error));
     }
@@ -2656,7 +2234,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       reservedUsdMicros: 0n, observedUsdMicros: null, deadlineAt, ...extra } });
   }
 
-  private async waitForQuotaDependencyRetry(deadlineAt: number, signal?: AbortSignal,
+  private async waitMs(deadlineAt: number, signal?: AbortSignal,
     delayMs = 250 + Math.floor(Math.random() * 501)): Promise<boolean> {
     if (signal?.aborted || deadlineAt - this.now() <= delayMs) return false;
     return new Promise<boolean>((resolve) => {
@@ -2671,81 +2249,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async admit(attempt: any, row: any, profile: ProviderProfile, reservedTokens: number, deadlineAt: number, signal?: AbortSignal): Promise<
-    { ok: true } | { ok: false; reason: AiRequestReason; quotaUnknown?: boolean }> {
-    if (profile.pricing.version === 'gemini-hydrogen-free-v1' && attempt.phase === 'COUNT_TOKENS') {
-      if (signal?.aborted || deadlineAt <= this.now()) return { ok: false, reason: 'EXPIRED' };
-      if (!await this.quota.isAvailable()) return { ok: false, reason: 'UNAVAILABLE' };
-      // Google excludes countTokens from inference quota. The physical call is still journaled and fenced.
-      await this.updateAttempt(row, attempt, row.dispatchGeneration, 'RESERVED', { reservationId: attempt.attemptId }, false);
-      return { ok: true };
-    }
-    let dependencyRetries = 0;
-    const pool = geminiQuotaPoolKey(profile.projectId!, profile.quotaBucketId ?? profile.model!);
-    while (true) {
-      if (deadlineAt <= this.now()) {
-        await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { outcome: 'DEADLINE_EXCEEDED' }, false);
-        return { ok: false, reason: 'EXPIRED' };
-      }
-      const nowMs = this.now();
-      const window = geminiQuotaWindow(nowMs);
-      await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { quotaPool: pool,
-        quotaMinuteWindow: BigInt(window.minuteWindow), quotaPacificDay: window.pacificDay, outcome: 'QUOTA_PENDING' }, false);
-      try {
-        const result = await this.quota.reserveCall({ attemptId: attempt.attemptId, projectId: profile.projectId!, model: profile.model as never,
-          quotaBucketId: profile.quotaBucketId,
-          limits: profile.limits!, reservedTokens, nowMs, recover: () => this.recoverQuota(pool, window) });
-        if (!result.reserved) {
-          const operational = developmentSession()?.definition.operational;
-          const outcome = operational ? `GEMINI_PRE_DISPATCH_${result.reason === 'COOLDOWN' ? 'PROVIDER_HOLD' : 'DAILY_QUOTA_EXCEEDED'}`
-            : result.reason;
-          await this.updateAttempt(row, attempt, row.dispatchGeneration, 'NOT_SENT', { reservationId: null, quotaPool: null,
-            quotaMinuteWindow: null, quotaPacificDay: null, outcome }, false);
-          return { ok: false, reason: result.reason === 'RPD_EXCEEDED' || result.reason === 'RPM_EXCEEDED'
-            || result.reason === 'TPM_EXCEEDED' || result.reason === 'COOLDOWN' ? 'QUOTA_EXCEEDED' : 'UNAVAILABLE' };
-        }
-        await this.updateAttempt(row, attempt, row.dispatchGeneration, 'RESERVED', { reservationId: attempt.attemptId, outcome: null }, false);
-        return { ok: true };
-      } catch (error) {
-        if (error instanceof GeminiQuotaStoreUnavailableError && dependencyRetries === 0
-          && await this.waitForQuotaDependencyRetry(deadlineAt, signal)) {
-          dependencyRetries += 1;
-          continue;
-        }
-        await this.updateAttempt(row, attempt, row.dispatchGeneration, 'RESERVED', { reservationId: attempt.attemptId,
-          outcome: error instanceof GeminiQuotaStoreUnavailableError
-            ? 'QUOTA_RECOVERY_OR_STORE_UNKNOWN' : 'QUOTA_ADMISSION_UNKNOWN', settledAt: new Date(this.now()) }, false);
-        return { ok: false, reason: 'UNAVAILABLE', quotaUnknown: true };
-      }
-    }
-  }
-
-  private orderTierFirstCandidates(candidates: ProviderProfile[], startIndex = 0): ProviderProfile[] {
-    if (candidates.length <= 1) return candidates;
-    const tiers: ProviderProfile[][] = [];
-    const tierByModel = new Map<string, number>();
-    for (const profile of candidates) {
-      const key = profile.model ?? '';
-      let tierIdx = tierByModel.get(key);
-      if (tierIdx === undefined) {
-        tierIdx = tiers.length;
-        tierByModel.set(key, tierIdx);
-        tiers.push([]);
-      }
-      tiers[tierIdx]!.push(profile);
-    }
-    const ordered: ProviderProfile[] = [];
-    for (const tier of tiers) {
-      const tierStart = startIndex % tier.length;
-      for (let offset = 0; offset < tier.length; offset += 1) {
-        ordered.push(tier[(tierStart + offset) % tier.length]!);
-      }
-    }
-    return ordered;
-  }
-
   private async isLinkedFailoverEligible(rowId: string, lastResult: AiRequestView,
-    sourceProvider: string | null, targetProvider: string): Promise<boolean> {
+    _sourceProvider: string | null, _targetProvider: string): Promise<boolean> {
     if (lastResult.status !== 'FAILED') return false;
     const attempts = await this.prisma.aiProviderAttempt.findMany({
       where: { requestRowId: rowId },
@@ -2753,19 +2258,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       select: { attemptNumber: true, phase: true, dispatchState: true, outcome: true },
     });
     const ordered = [...attempts].sort((a, b) => b.attemptNumber - a.attemptNumber);
-    const latest = ordered[0]?.outcome === 'COUNT_TOKENS_REJECTED' || ordered[0]?.outcome === 'COUNT_TOKENS_UNKNOWN'
-      ? ordered[1] : ordered[0];
+    const latest = ordered[0];
     if (!latest || typeof latest.outcome !== 'string') return false;
     if (latest.dispatchState === 'NOT_SENT') {
-      return /^(?:GEMINI_PRE_DISPATCH_(?:PROVIDER_HOLD|DAILY_QUOTA_EXCEEDED)|RPD_EXCEEDED|RPM_EXCEEDED|TPM_EXCEEDED|COOLDOWN)$/u.test(latest.outcome)
-        || /^GENERATE_(?:GROQ|DEEPSEEK|VIBI)_[A-Z_]+_HTTP_(?:NONE|\d{3}).*\|CERTAINTY=NOT_SENT(?:\||$)/u.test(latest.outcome);
-    }
-    // A received, definitive Gemini project rejection can rotate within Gemini. This
-    // exception never authorizes a provider switch or retries an unknown outcome.
-    if (sourceProvider === 'gemini' && targetProvider === 'gemini'
-      && (latest.dispatchState === 'SETTLED'
-        || (latest.dispatchState === 'UNKNOWN' && /\|ORIGIN=GEMINI\|.*\|CERTAINTY=SENT(?:\||$)/u.test(latest.outcome)))) {
-      return /RATE_LIMIT_EXCEEDED.*(?:HTTP=429|_429)|AUTH_FAILED.*(?:HTTP=401|HTTP=403|_401|_403)/u.test(latest.outcome);
+      return /^GENERATE_(?:GROQ|DEEPSEEK|VIBI|OPENAI_COMPATIBLE)_[A-Z_]+_HTTP_(?:NONE|\d{3}).*\|CERTAINTY=NOT_SENT(?:\||$)/u.test(latest.outcome);
     }
     return false;
   }
@@ -2792,9 +2288,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const alternate = { ...request, requestId };
       let nextPrepared: PreparedProviderRequest;
       try {
-        nextPrepared = candidate.provider === 'groq' || candidate.provider === 'deepseek' || candidate.provider === 'vibi'
-          ? this.groqAdapter.prepare(alternate, candidate)
-          : this.registry.prepare(alternate, candidate);
+        nextPrepared = this.providerAdapter.prepare(alternate, candidate);
       } catch {
         continue;
       }
@@ -2876,12 +2370,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async governedCandidates(capability: AiCapability, authorityActive: boolean,
-    operation?: AiCapabilityRequest['operation'], routing?: AgentRoutingCandidateRequest): Promise<ProviderProfile[]> {
-    const candidates = this.registry.getCapabilityCandidates(capability, authorityActive, routing, operation);
+    operation?: AiCapabilityRequest['operation'],
+    governanceSnapshot?: Awaited<ReturnType<AiGovernanceService['read']>>): Promise<ProviderProfile[]> {
+    const candidates = this.registry.getCapabilityCandidates(capability, authorityActive, operation);
     const ordered = candidates;
     let governanceRevision = 0;
     if (this.governance) {
-      const { config, revision } = await this.governance.read();
+      const { config, revision } = governanceSnapshot ?? await this.governance.read();
       governanceRevision = revision;
       const feature = this.governanceFeature(capability, operation);
       if (feature && !config.features[feature].enabled) return [];
@@ -2890,7 +2385,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (manifest?.qualificationProvider === 'DEEPSEEK') {
       const pin = manifest.pinnedRoute;
       const pricing = manifest.deepseekOperatorPricing;
-      if (capability !== 'operator-decision' || !pin || !pricing || routing || !candidates[0]) return [];
+      if (capability !== 'operator-decision' || !pin || !pricing || !candidates[0]) return [];
       const env = { ...process.env, AI_QUALIFICATION_MODE: undefined };
       const profile = loadDeepSeekServingProfile({ ...candidates[0], configured: true, agentRoutingEnabled: false },
         authorityActive, env);
@@ -2901,7 +2396,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
     if (candidates.length && candidates.every(candidate => candidate.eligibilityState === 'QUALIFICATION_ONLY')) return candidates;
     const configured = candidates.filter(candidate => candidate.configured && candidate.routeVersion);
-    const textRoutes = configured.filter(candidate => candidate.provider === 'groq' || candidate.provider === 'deepseek');
+    const textRoutes = configured.filter(candidate => candidate.provider === 'groq' || candidate.provider === 'deepseek' || candidate.provider === 'openai-compatible');
     if (textRoutes.length < 2) return ordered;
     const chainBinding = [governanceRevision, textRoutes.map(candidate => [candidate.provider, candidate.logicalModelId ?? candidate.model,
       candidate.accountAlias, candidate.gatewayId, candidate.routeVersion, candidate.termsVersion])];
@@ -2925,119 +2420,20 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
   private async capacityAvailabilityDetailed(
     profile: ProviderProfile,
-    authoritySnapshot?: Authority | null,
+    _authoritySnapshot?: Authority | null,
   ): Promise<{ state: CapacityState; retryAtMs?: number; waitDimension?: string }> {
     if (!profile.enabled || !profile.projectId || !profile.model) return { state: 'PROJECT_UNAVAILABLE' };
     try {
-      if (profile.provider === 'groq' || profile.provider === 'deepseek' || profile.provider === 'vibi') {
-        if (!await this.quota.isAvailable()) return { state: 'COMMON_UNAVAILABLE' };
-        const capacity = await this.inspectGroqCapacity(this.prisma, profile, this.groqAccountPool(profile), 1);
+      if (isOpenAiCompatibleFamilyProvider(profile.provider)) {
+        if (!this.isCacheAvailable()) return { state: 'COMMON_UNAVAILABLE' };
+        const capacity = await this.inspectOpenAiCompatibleCapacity(this.prisma, profile, this.providerAccountPool(profile), 1);
         if (capacity.ok) return { state: 'AVAILABLE' };
         if (capacity.kind === 'WAIT_CAPACITY') return { state: capacity.dimension === 'COOLDOWN' ? 'PROJECT_PROVIDER_HOLD' : 'PROJECT_QUOTA_EXCEEDED',
           retryAtMs: capacity.retryAtMs, waitDimension: capacity.dimension };
         return { state: capacity.kind === 'UNAVAILABLE' && capacity.reason === 'COST_ANOMALY' ? 'GLOBAL_SPEND_SAFETY' : 'PROJECT_UNAVAILABLE' };
       }
-      if (!profile.limits || !geminiRoutingEnabled()) return { state: 'PROJECT_UNAVAILABLE' };
-      const nowMs = this.now();
-      const pool = geminiQuotaPoolKey(profile.projectId, profile.quotaBucketId ?? profile.model);
-      const window = geminiQuotaWindow(nowMs);
-      const authority = authoritySnapshot === undefined
-        ? await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, quotaCheckpoint: true } })
-        : authoritySnapshot;
-      if (!authority) return { state: 'COMMON_UNAVAILABLE' };
-      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
-      const entry = checkpoint.pools[pool];
-      const routingMissing = Boolean(profile.routingGroup && (!entry || entry.pacificDay !== window.pacificDay));
-      const projectHold = Boolean(entry?.pacificDay === window.pacificDay && entry.source === 'HOLD');
-      if (routingMissing || projectHold) {
-        return routingMissing
-          ? { state: 'PROJECT_UNAVAILABLE' }
-          : { state: 'PROJECT_PROVIDER_HOLD', retryAtMs: nowMs + 60_000, waitDimension: 'PROVIDER_HOLD' };
-      }
-
-      const inspectFn = this.quota.inspectCapacityWithRetry
-        ? this.quota.inspectCapacityWithRetry.bind(this.quota)
-        : this.quota.inspectCapacity.bind(this.quota);
-      const quota = await inspectFn({
-          projectId: profile.projectId,
-          quotaBucketId: profile.quotaBucketId,
-          model: profile.model as GeminiModel,
-          limits: profile.limits,
-          nowMs,
-          recover: () => this.readQuotaRecovery(pool, window, authority),
-        });
-      if (!quota.available) {
-        if (quota.reason === 'UNAVAILABLE') {
-          return { state: await this.quota.isAvailable() ? 'PROJECT_UNAVAILABLE' : 'COMMON_UNAVAILABLE' };
-        }
-        const retryAtMs = 'retryAtMs' in quota && typeof quota.retryAtMs === 'number' ? quota.retryAtMs : undefined;
-        return { state: 'PROJECT_QUOTA_EXCEEDED', ...(retryAtMs !== undefined ? { retryAtMs } : {}), waitDimension: quota.reason };
-      }
-      return { state: 'AVAILABLE' };
+      return { state: 'PROJECT_UNAVAILABLE' };
     } catch { return { state: 'COMMON_UNAVAILABLE' }; }
-  }
-
-  private async readQuotaRecovery(
-    pool: string,
-    window: ReturnType<typeof geminiQuotaWindow>,
-    authoritySnapshot?: Pick<Authority, 'generation' | 'quotaCheckpoint'> | null,
-  ): Promise<GeminiQuotaRecovery | null> {
-    const authority = authoritySnapshot === undefined
-      ? await this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, quotaCheckpoint: true } })
-      : authoritySnapshot;
-    if (!authority) return null;
-    const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
-    let entry = checkpoint.pools[pool];
-    if (!entry || entry.pacificDay !== window.pacificDay) {
-      entry = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0, minuteRequests: 0, minuteTokens: 0,
-        source: 'FRESH_DAY', generation: 0, capturedAt: new Date(this.now()).toISOString() };
-    } else if (entry.source === 'HOLD') return null;
-    return this.quotaRecoveryFromAttempts(this.prisma, pool, window, entry);
-  }
-
-  private async quotaRecoveryFromAttempts(tx: Prisma.TransactionClient, pool: string, window: ReturnType<typeof geminiQuotaWindow>,
-    entry: QuotaCheckpointEntry): Promise<GeminiQuotaRecovery> {
-    const attempts = await tx.aiProviderAttempt.findMany({ where: { quotaPool: pool, quotaPacificDay: window.pacificDay,
-      OR: [{ dispatchState: { in: ['RESERVED', 'DISPATCHING', 'SETTLED', 'UNKNOWN'] } },
-        { dispatchState: 'NOT_SENT', outcome: 'QUOTA_PENDING' }] }, select: {
-      attemptId: true, phase: true, dispatchState: true, quotaMinuteWindow: true, reservedInputTokens: true,
-      reservedOutputTokens: true, outcome: true, settledAt: true,
-      request: { select: { dispatchGeneration: true } },
-    } }) as Array<any>;
-    const counted = attempts.filter((attempt) => entry.source === 'JOURNAL'
-      ? attempt.request?.dispatchGeneration >= entry.generation
-      : entry.source !== 'CUTOVER' || attempt.request?.dispatchGeneration >= entry.generation || attempt.dispatchState !== 'SETTLED');
-    const minuteAttempts = counted.filter((attempt) => attempt.quotaMinuteWindow === BigInt(window.minuteWindow));
-    let cooldownUntil = 0;
-    for (const attempt of counted) {
-      const encoded = typeof attempt.outcome === 'string' ? /(?:^|\|)COOLDOWN_UNTIL[_=](\d+)(?:\||$)/u.exec(attempt.outcome) : null;
-      if (encoded) cooldownUntil = Math.max(cooldownUntil, Number(encoded[1]));
-    }
-    const anchorDay = entry.source === 'CUTOVER' || entry.source === 'JOURNAL' ? entry.dayRequests : 0;
-    const anchorMinute = (entry.source === 'CUTOVER' || entry.source === 'JOURNAL') && entry.minuteWindow === window.minuteWindow ? entry.minuteRequests : 0;
-    const anchorTokens = (entry.source === 'CUTOVER' || entry.source === 'JOURNAL') && entry.minuteWindow === window.minuteWindow ? entry.minuteTokens : 0;
-    return { dayRequests: anchorDay + counted.length,
-      minuteRequests: anchorMinute + minuteAttempts.length,
-      minuteTokens: anchorTokens + minuteAttempts.reduce((sum, attempt) => sum + (attempt.phase === 'GENERATE'
-        ? (attempt.reservedInputTokens ?? 0) : 0), 0),
-      cooldownUntil, attemptIds: counted.map((attempt) => attempt.attemptId) };
-  }
-
-  private async recoverQuota(pool: string, window: ReturnType<typeof geminiQuotaWindow>): Promise<GeminiQuotaRecovery | null> {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, quotaCheckpoint: true } });
-      if (!authority) return null;
-      const checkpoint = parseQuotaCheckpoint(authority.quotaCheckpoint);
-      let entry = checkpoint.pools[pool];
-      if (!entry || entry.pacificDay !== window.pacificDay) {
-        entry = { pacificDay: window.pacificDay, minuteWindow: window.minuteWindow, dayRequests: 0, minuteRequests: 0, minuteTokens: 0,
-          source: 'FRESH_DAY', generation: 0, capturedAt: new Date(this.now()).toISOString() };
-        checkpoint.pools[pool] = entry;
-        await tx.aiRuntimeAuthority.update({ where: { id: 'ai' }, data: { quotaCheckpoint: checkpoint as Prisma.InputJsonValue } });
-      } else if (entry.source === 'HOLD') return null;
-      return this.quotaRecoveryFromAttempts(tx, pool, window, entry);
-    });
   }
 
   private async markDispatched(row: any, attempt: any, generation: number,
@@ -3047,21 +2443,72 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     groq?: { profile: ProviderProfile; pool: string; reservedTokens: number },
     preparedInputTokens?: number,
     providerProfile?: ProviderProfile): Promise<void> {
+    let delegatedBinding: { delegationId: string; packetHash: string; storedPacketHash: string; inputHash: string;
+      acceptedBriefHash: string } | undefined;
+    let standaloneBinding: { packetHash: string; inputHash: string; acceptedBriefHash: string } | undefined;
+    if (researchFence) {
+      const task = await this.prisma.researchTask.findUnique({ where: { id: researchFence.taskId },
+        select: { ownerId: true, input: true, profileVersion: true, termsVersion: true, sourcePolicyVersion: true, delegationId: true, workingExpiresAt: true,
+          delegation: { select: { ownerId: true, state: true, contextPacket: true, packetHash: true, consent: true, payloadExpiresAt: true } } } });
+      if (task?.delegationId) {
+        const packet = researchContextPacketV1Schema.safeParse(task.delegation?.contextPacket);
+        const consent = task.delegation?.consent;
+        if (!packet.success || !isRecord(consent) || consent.packetHash !== packet.data.packetHash
+          || consent.actorId !== task.ownerId || task.delegation?.ownerId !== task.ownerId || task.delegation?.state !== 'ACCEPTED'
+          || task.delegation?.packetHash !== packet.data.packetHash
+          || task.delegation.payloadExpiresAt.getTime() <= this.now()
+          || task.profileVersion !== packet.data.exportBinding.profileVersion
+          || task.termsVersion !== packet.data.exportBinding.termsVersion
+          || task.sourcePolicyVersion !== packet.data.exportBinding.sourcePolicyVersion
+          || ![PUBLISHER_INDEX_POLICY_VERSION, PUBLISHER_INDEX_POLICY_VERSION_V2].includes(task.sourcePolicyVersion)) throw new AiCapabilityError('CONSENT_STALE');
+        if (!isRecord(task.input) || task.input.goal !== packet.data.goal || task.input.language !== packet.data.language
+          || task.input.additionalContext !== researchContextAdditionalText(packet.data)
+          || task.sourcePolicyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2
+            && serviceBodyHash(task.input.seeds ?? []) !== serviceBodyHash(packet.data.seedUrls ?? [])) throw new AiCapabilityError('CONSENT_STALE');
+        try { await validateResearchContext(packet.data, this.contextOwner, task.ownerId, row.requestId); }
+        catch { throw new AiCapabilityError('CONSENT_STALE'); }
+        if (task.delegation.payloadExpiresAt.getTime() <= this.now()) throw new AiCapabilityError('CONSENT_STALE');
+        delegatedBinding = { delegationId: task.delegationId, packetHash: packet.data.packetHash,
+          storedPacketHash: serviceBodyHash(task.delegation.contextPacket), inputHash: serviceBodyHash(task.input),
+          acceptedBriefHash: serviceBodyHash({ version: 1, packetHash: packet.data.packetHash, goal: packet.data.goal,
+            language: packet.data.language, focusQuestions: packet.data.focusQuestions, constraints: packet.data.constraints }) };
+      } else if (task && !task.delegationId && task.sourcePolicyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2) {
+        if (!(task.workingExpiresAt instanceof Date) || task.workingExpiresAt.getTime() <= this.now()) {
+          throw new AiCapabilityError('CONSENT_STALE');
+        }
+        const parsedInput = startResearchInputV1Schema.safeParse(task.input);
+        if (!parsedInput.success || parsedInput.data.consent.accepted !== true
+          || parsedInput.data.consent.profileVersion !== task.profileVersion
+          || parsedInput.data.consent.termsVersion !== task.termsVersion) {
+          throw new AiCapabilityError('CONSENT_STALE');
+        }
+        const ssrcDemoBinding = resolveDevelopmentSsrcDemoBinding(parsedInput.data);
+        const expectedBrief = buildStandaloneResearchLiteBrief(parsedInput.data, ssrcDemoBinding);
+        standaloneBinding = {
+          packetHash: expectedBrief.packetHash,
+          inputHash: serviceBodyHash(task.input),
+          acceptedBriefHash: serviceBodyHash(expectedBrief),
+        };
+      }
+    }
     const changed = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
       if (typeof tx.$executeRaw === 'function') await tx.$executeRaw`SELECT pg_advisory_xact_lock(708281119)`;
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      const authority = await tx.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { generation: true, state: true, capacityRevision: true },
+      });
       if (!authority || authority.generation !== generation || authority.state !== 'ACTIVE') return false;
       const request = await tx.aiProviderRequest.findUnique({
         where: { id: row.id },
         select: { id: true, dispatchGeneration: true, capability: true, callerService: true, requestId: true, inputHash: true,
           ownerResourceRef: true, provider: true, deadlineAt: true, projectId: true, model: true, profileVersion: true, routingSnapshot: true },
       });
-      if (!request || request.dispatchGeneration !== generation || request.provider === 'gemini' && !geminiRoutingEnabled()) return false;
+      if (!request || request.dispatchGeneration !== generation || !isOpenAiCompatibleFamilyProvider(request.provider)) return false;
       const binding = isRecord(request.routingSnapshot) ? request.routingSnapshot : undefined;
-      if (request.provider === 'deepseek' && binding?.gatewayId !== undefined) {
+      if ((request.provider === 'deepseek' || request.provider === 'openai-compatible') && binding?.gatewayId !== undefined) {
         const profile = groq?.profile;
-        if (!profile || profile.provider !== 'deepseek' || binding.logicalModelId !== profile.logicalModelId
+        if (!profile || profile.provider !== request.provider || binding.logicalModelId !== profile.logicalModelId
           || binding.gatewayId !== profile.gatewayId || binding.routeVersion !== profile.routeVersion
           || binding.accountAlias !== profile.accountAlias || binding.model !== profile.model
           || binding.profileVersion !== profile.profileVersion || binding.termsVersion !== profile.termsVersion) return false;
@@ -3091,7 +2538,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const vibiServing = request.provider === 'vibi' && request.callerService !== VIBI_QUALIFICATION_CALLER;
       const vibiResearch = vibiServing && request.capability === 'research-text';
       const vibiGeneralFallback = vibiServing && ['companion-text', 'operator-decision'].includes(request.capability);
-      if (vibiServing && (geminiRoutingEnabled() || request.callerService !== 'ai-service'
+      if (vibiServing && (request.callerService !== 'ai-service'
         || !capabilityRequest || capabilityRequest.dataPolicy !== 'GENERAL'
         || groq?.profile.provider !== 'vibi' || process.env.AI_PROVIDER_DISPATCH_ENABLED === 'false'
         || (!vibiResearch && !vibiGeneralFallback)
@@ -3111,25 +2558,65 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
             writerGeneration: true,
             workflowEpoch: true,
             leaseToken: true,
+            workerSlot: true,
             leaseUntil: true,
             deadlineAt: true,
             ownerId: true,
             sourcePolicyVersion: true,
             usageJournal: true,
+            delegationId: true,
+            workingExpiresAt: true,
           },
         });
-        const nowMs = this.now();
+        let delegatedExpiry = Infinity;
+        if (delegatedBinding) {
+          const delegation = await tx.researchDelegation.findUnique({ where: { id: delegatedBinding.delegationId },
+            select: { packetHash: true, contextPacket: true, consent: true, payloadExpiresAt: true } });
+          if (!task || task.delegationId !== delegatedBinding.delegationId || serviceBodyHash(task.input) !== delegatedBinding.inputHash
+            || delegation?.packetHash !== delegatedBinding.packetHash || !isRecord(delegation.consent)
+            || delegation.consent.packetHash !== delegatedBinding.packetHash || !isRecord(delegation.contextPacket)
+            || delegation.contextPacket.packetHash !== delegatedBinding.packetHash
+            || serviceBodyHash(delegation.contextPacket) !== delegatedBinding.storedPacketHash) return false;
+          delegatedExpiry = Math.min(delegation.payloadExpiresAt.getTime(), task.workingExpiresAt.getTime());
+        } else if (standaloneBinding) {
+          if (!task || task.delegationId || serviceBodyHash(task.input) !== standaloneBinding.inputHash) return false;
+          delegatedExpiry = task.workingExpiresAt.getTime();
+        }
+        let nowMs = this.now();
+        if (this.now === Date.now && typeof tx.$queryRaw === 'function') {
+          const clockRows = await tx.$queryRaw<Array<{ db_now?: Date }>>`SELECT NOW() AS db_now`.catch(() => []);
+          const dbNow = clockRows?.[0]?.db_now;
+          if (dbNow instanceof Date && Number.isFinite(dbNow.getTime())) {
+            nowMs = dbNow.getTime();
+          }
+        }
+        const sessionCheck = task
+          ? evaluateResearchExecutionSessionAndWindow({
+              acceptedAt: task.acceptedAt,
+              nowMs,
+              usageJournal: task.usageJournal,
+              currentExecutionSessionId: resolveCurrentResearchExecutionSessionId(generation),
+            })
+          : { allowed: false as const, reason: 'RESEARCH_EXECUTION_SESSION_STALE' as const };
+        if (delegatedExpiry <= nowMs) return false;
         if (
           !task ||
           task.writerGeneration !== generation ||
           !['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'].includes(task.status) ||
           task.deadlineAt.getTime() <= nowMs ||
           !task.leaseUntil ||
-          task.leaseUntil.getTime() <= nowMs
+          task.leaseUntil.getTime() <= nowMs ||
+          !sessionCheck.allowed
         ) {
           return false;
         }
-        dispatchUntil = Math.min(dispatchUntil, task.leaseUntil.getTime(), task.deadlineAt.getTime());
+        dispatchUntil = Math.min(
+          dispatchUntil,
+          delegatedExpiry,
+          task.leaseUntil.getTime(),
+          task.deadlineAt.getTime(),
+          task.acceptedAt.getTime() + RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
+        );
         const vibiAuthorization = vibiResearch && process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON
           ? loadVibiResearchTaskAuthorization(task, process.env, nowMs)
           : undefined;
@@ -3177,6 +2664,26 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           if (task.workflowEpoch !== researchFence.workflowEpoch || task.leaseToken !== researchFence.leaseToken) {
             return false;
           }
+          const extendedFence = researchFence as ResearchDispatchFence;
+          if (extendedFence.lane !== undefined && extendedFence.lane !== 'RESEARCH') {
+            return false;
+          }
+          if (
+            extendedFence.capacityRevision !== undefined &&
+            authority.capacityRevision !== undefined &&
+            authority.capacityRevision !== extendedFence.capacityRevision
+          ) {
+            return false;
+          }
+          if (extendedFence.slot !== undefined && task.workerSlot !== extendedFence.slot) {
+            return false;
+          }
+          if (extendedFence.permitValidUntil !== undefined) {
+            if (!Number.isFinite(extendedFence.permitValidUntil) || extendedFence.permitValidUntil <= nowMs) {
+              return false;
+            }
+            dispatchUntil = Math.min(dispatchUntil, extendedFence.permitValidUntil);
+          }
           const journal = isRecord(task.usageJournal) ? task.usageJournal : undefined;
           if (request.capability === 'research-text') {
             if (!capabilityRequest || capabilityRequest.purpose !== 'research-text'
@@ -3184,11 +2691,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
               || capabilityRequest.resource.id !== fencedTaskId) return false;
             const usesLangGraphOnlySchema = ['research.plan.v2', 'research.next-action.v1']
               .includes(capabilityRequest.inputSchema);
-            const usesV2Schema = ['research.plan.v2', 'research.next-action.v1', 'research.analyze.v2', 'research.synthesize.v1', 'research.synthesize.v2', 'research.review.v1']
-              .includes(capabilityRequest.inputSchema);
-            if (journal?.version === 2 && journal?.engine === 'LANGGRAPH_V2' && usesV2Schema) {
+            if (journal?.version === 2 && journal?.engine === 'LANGGRAPH_V2') {
               await this.assertResearchV2DispatchBudget(tx, task, request, attempt, researchFence, capabilityRequest,
-                preparedMaxOutputTokens, vibiAuthorization, preparedInputTokens, providerProfile);
+                preparedMaxOutputTokens, vibiAuthorization, preparedInputTokens, providerProfile,
+                delegatedBinding ?? standaloneBinding);
             } else if (vibiResearch) {
               return false;
             } else if (journal?.engine === 'LANGGRAPH_V1' || researchFence.inferenceWorkflowEpoch !== undefined || usesLangGraphOnlySchema) {
@@ -3213,7 +2719,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         }
         const owner = await this.persistedCapabilityOwner(capabilityRequest, tx);
         const demo = await this.authorizeResearchDemo(capabilityRequest, owner, request.callerService,
-          request.provider === 'gemini' ? 'default' : 'backup', tx);
+          'default', tx);
         if (demoBinding !== (demo ? serviceBodyHash(demo.definition) : undefined)) return false;
         if (demo) {
           if (resource.kind === 'COMPANION_TURN') {
@@ -3228,9 +2734,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           const preferred = isRecord(capabilityRequest.options) && typeof capabilityRequest.options.preferredModel === 'string'
             ? capabilityRequest.options.preferredModel
             : undefined;
-          const allowedModels = AI_POLICY.geminiTaskChains[request.capability as AiCapability] as readonly string[] | undefined;
-          const modelAllowed = request.model === pin.model
-            || Boolean(preferred && request.model === preferred && allowedModels?.includes(request.model));
+          const modelAllowed = request.model === pin.model || Boolean(preferred && request.model === preferred);
           if (request.projectId !== pin.projectId || !modelAllowed || request.profileVersion !== pin.profileVersion) return false;
           await this.assertDemoDispatchBudget(tx, demo, request, attempt.id, resource, Boolean(preferred));
         }
@@ -3241,7 +2745,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         const resource = capabilityRequest.resource;
         const owner = await this.persistedCapabilityOwner(capabilityRequest, tx);
         const study = await this.authorizeResearchStudy(capabilityRequest, owner, request.callerService,
-          request.provider === 'gemini' ? 'default' : 'backup', tx);
+          'default', tx);
         if (studyBinding !== study?.grantHash) return false;
         if (study) {
           if (typeof (tx as any).$executeRaw === 'function') {
@@ -3258,7 +2762,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           if (!isAllowRecordActiveForGrant(study.grant, readResearchStudyAllowRecord(), this.now())) return false;
         }
       }
-      if (groq) await this.assertGroqQuota(tx, groq.profile, groq.pool, groq.reservedTokens);
+      if (groq) await this.assertOpenAiCompatibleQuota(tx, groq.profile, groq.pool, groq.reservedTokens);
       if (dispatchUntil !== Number.MAX_SAFE_INTEGER && dispatchUntil <= this.now()) return false;
       const result = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'RESERVED' }, data: { dispatchState: 'DISPATCHING' } });
       if (!result.count) return false;
@@ -3268,26 +2772,30 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (!changed) throw new AiCapabilityError('UNAVAILABLE');
   }
 
-  private async inspectGroqCapacity(
+  private async inspectOpenAiCompatibleCapacity(
     tx: Prisma.TransactionClient,
     profile: ProviderProfile,
     pool: string,
     reservedTokens: number,
-  ): Promise<GroqCapacityInspectionResult> {
+  ): Promise<ProviderCapacityInspectionResult> {
     const limits = profile.limits;
-    if (!limits && !(['deepseek', 'vibi'].includes(profile.provider) && profile.eligibilityState === 'ENABLED')) {
+    const enabledWithoutMinuteLimits = ['deepseek', 'vibi', 'openai-compatible'].includes(profile.provider)
+      && profile.eligibilityState === 'ENABLED';
+    if (!limits && !enabledWithoutMinuteLimits && profile.tokensPerDay === undefined) {
       return { ok: false, kind: 'UNAVAILABLE', reason: 'NOT_CONFIGURED' };
     }
     const now = this.now();
-    const vibi = profile.provider === 'vibi' || profile.provider === 'deepseek';
-    const poolScope = { quotaPool: pool, request: { provider: profile.provider }, phase: 'GENERATE' as const };
+    const accountScope = profile.accountAlias
+      ? { OR: [{ quotaPool: pool }, { request: { projectId: profile.accountAlias } }] }
+      : { quotaPool: pool };
+    const poolScope = { ...accountScope, phase: 'GENERATE' as const };
     const chargeable = { dispatchState: { in: ['DISPATCHING', 'SETTLED', 'UNKNOWN'] as ('DISPATCHING' | 'SETTLED' | 'UNKNOWN')[] } };
-    const anomaly = await tx.aiProviderAttempt.findFirst({ where: { ...poolScope,
-      OR: [...(profile.provider === 'vibi' ? [{ outcome: 'VIBI_ACCOUNTING_LIMIT_EXCEEDED' }] : []),
+    const anomaly = await tx.aiProviderAttempt.findFirst({ where: { AND: [poolScope, { OR: [...(profile.provider === 'vibi' ? [{ outcome: 'VIBI_ACCOUNTING_LIMIT_EXCEEDED' }] : []),
         { outcome: 'GROQ_COST_MALFORMED_UNRECONCILED' },
-        { outcome: { contains: '|COST=MALFORMED' } }, { outcome: { endsWith: '|COST_ANOMALY=UNRECONCILED' } }],
-    }, select: { id: true } });
+        { outcome: { contains: '|COST=MALFORMED' } }, { outcome: { endsWith: '|COST_ANOMALY=UNRECONCILED' } }] }] }, select: { id: true } });
     if (anomaly) return { ok: false, kind: 'UNAVAILABLE', reason: 'COST_ANOMALY' };
+    if (!limits && profile.tokensPerDay === undefined) return { ok: true, remainingMinuteTokens: Infinity,
+      remainingDayTokens: Infinity, remainingMinuteRequests: Infinity, remainingDayRequests: Infinity };
     if (limits && reservedTokens > limits.tpm) {
       return { ok: false, kind: 'REQUEST_TOO_LARGE', maxWindowTokens: limits.tpm };
     }
@@ -3310,10 +2818,19 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (cooldownUntil > now) {
       return { ok: false, kind: 'WAIT_CAPACITY', dimension: 'COOLDOWN', retryAtMs: cooldownUntil };
     }
-    if (!limits) return { ok: true, remainingMinuteTokens: Infinity, remainingDayTokens: Infinity,
-      remainingMinuteRequests: Infinity, remainingDayRequests: Infinity };
+    const day = attempts.filter(item => attemptTimeMs(item) > now - 86_400_000);
+    const dailyRequests = limits?.rpd;
+    if (dailyRequests !== undefined && day.length >= dailyRequests) {
+      const oldestDayMs = Math.min(...day.map(attemptTimeMs));
+      return { ok: false, kind: 'WAIT_CAPACITY', dimension: 'RPD', retryAtMs: oldestDayMs + 86_401_000 };
+    }
+    const dailyTokens = day.reduce((sum, item) => sum + tokenCount(item), 0);
+    if (profile.tokensPerDay !== undefined && dailyTokens + reservedTokens > profile.tokensPerDay) {
+      const oldestDayMs = day.length > 0 ? Math.min(...day.map(attemptTimeMs)) : now;
+      return { ok: false, kind: 'WAIT_CAPACITY', dimension: 'TPD', retryAtMs: oldestDayMs + 86_401_000 };
+    }
     const minuteTokens = minute.reduce((sum, item) => sum + tokenCount(item), 0);
-    if (minute.length >= limits.rpm || minuteTokens + reservedTokens > limits.tpm) {
+    if (limits && (minute.length >= limits.rpm || minuteTokens + reservedTokens > limits.tpm)) {
       const oldestMinuteMs = minute.length > 0 ? Math.min(...minute.map(attemptTimeMs)) : now;
       return {
         ok: false,
@@ -3324,15 +2841,15 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
     return {
       ok: true,
-      remainingMinuteTokens: Math.max(0, limits.tpm - minuteTokens),
-      remainingDayTokens: Infinity,
-      remainingMinuteRequests: Math.max(0, limits.rpm - minute.length),
-      remainingDayRequests: Infinity,
+      remainingMinuteTokens: limits ? Math.max(0, limits.tpm - minuteTokens) : Infinity,
+      remainingDayTokens: profile.tokensPerDay === undefined ? Infinity : Math.max(0, profile.tokensPerDay - dailyTokens),
+      remainingMinuteRequests: limits ? Math.max(0, limits.rpm - minute.length) : Infinity,
+      remainingDayRequests: dailyRequests === undefined ? Infinity : Math.max(0, dailyRequests - day.length),
     };
   }
 
-  private async assertGroqQuota(tx: Prisma.TransactionClient, profile: ProviderProfile, pool: string, reservedTokens: number): Promise<void> {
-    const cap = await this.inspectGroqCapacity(tx, profile, pool, reservedTokens);
+  private async assertOpenAiCompatibleQuota(tx: Prisma.TransactionClient, profile: ProviderProfile, pool: string, reservedTokens: number): Promise<void> {
+    const cap = await this.inspectOpenAiCompatibleCapacity(tx, profile, pool, reservedTokens);
     if (cap.ok) return;
     if (cap.kind === 'UNAVAILABLE') {
       throw new AiCapabilityError(cap.reason === 'COST_ANOMALY' ? 'FORBIDDEN' : 'UNAVAILABLE');
@@ -3340,14 +2857,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     throw new BudgetLimitError();
   }
 
-  private async waitForGroqReadCapacity(profile: ProviderProfile, pool: string, reservedTokens: number,
+  private async waitForOpenAiCompatibleReadCapacity(profile: ProviderProfile, pool: string, reservedTokens: number,
     deadlineAt: number, signal?: AbortSignal): Promise<void> {
     while (true) {
       signal?.throwIfAborted();
-      const capacity = await this.inspectGroqCapacity(this.prisma, profile, pool, reservedTokens);
+      const capacity = await this.inspectOpenAiCompatibleCapacity(this.prisma, profile, pool, reservedTokens);
       if (capacity.ok || capacity.kind !== 'WAIT_CAPACITY' || !['TPM', 'RPM'].includes(capacity.dimension)) return;
       if (capacity.retryAtMs + 2_000 >= deadlineAt
-        || !await this.waitForQuotaDependencyRetry(deadlineAt, signal, Math.max(1, capacity.retryAtMs - this.now()))) {
+        || !await this.waitMs(deadlineAt, signal, Math.max(1, capacity.retryAtMs - this.now()))) {
         throw new BudgetLimitError();
       }
     }
@@ -3358,8 +2875,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     rawRequest: unknown,
     scopes: readonly string[],
     signal: AbortSignal | undefined,
-    researchFence: { taskId: string; workflowEpoch: number; leaseToken: number },
-    options?: { providerPin?: 'gemini' | 'groq' | 'deepseek' | 'vibi'; interactiveReserveTokens?: number },
+    researchFence: ResearchDispatchFence,
+    options?: { providerPin?: 'groq' | 'deepseek' | 'vibi' | 'openai-compatible'; interactiveReserveTokens?: number },
   ): Promise<ResearchV2StepSubmissionResult> {
     if (this.qualificationRuntime?.mode === 'CHECK' || process.env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON !== undefined) {
       return { kind: 'FAILED', reason: 'FORBIDDEN' };
@@ -3396,7 +2913,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const latest = linked.at(-1)!;
       const latestView = this.toView(latest);
       if (latestView.status === 'SETTLED') {
-        if (latest.provider !== 'groq' && latest.provider !== 'deepseek' && latest.provider !== 'vibi' && latest.provider !== 'gemini') {
+        if (!isOpenAiCompatibleFamilyProvider(latest.provider) && latest.provider !== 'gemini') {
           return { kind: 'FAILED', reason: 'INTEGRITY_FAILURE' };
         }
         const stored = parseStoredResult(latest.result);
@@ -3427,6 +2944,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
 
     const nowMs = this.now();
+    const sessionCheck = evaluateResearchExecutionSessionAndWindow({
+      acceptedAt: persistedOwner.acceptedAt,
+      nowMs,
+      usageJournal: persistedOwner.usageJournal,
+      currentExecutionSessionId: resolveCurrentResearchExecutionSessionId(authority.generation),
+    });
+    if (!sessionCheck.allowed) {
+      return { kind: 'FAILED', reason: sessionCheck.reason };
+    }
+
     const evalResult = await this.evaluateCapabilityRoutes('research-text', { authoritySnapshot: authority });
     const hasVibiGrantEnv = Boolean(process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON);
     const vibiTask = hasVibiGrantEnv && evalResult.routes.some(route => route.provider === 'vibi')
@@ -3448,11 +2975,6 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       return true;
     };
     const consentMatches = (profile: ProviderProfile): boolean => {
-      if (profile.provider === 'gemini') {
-        return request.consent.accepted === true
-          && request.consent.profileVersion === profile.profileVersion
-          && request.consent.termsVersion === profile.termsVersion;
-      }
       if (profile.provider === 'vibi') {
         if (hasVibiGrantEnv && !vibiAuth) return false;
         if (!vibiEvidenceExportable(request.input)) return false;
@@ -3460,16 +2982,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           && request.consent.profileVersion === profile.profileVersion
           && request.consent.termsVersion === profile.termsVersion;
       }
-      if (profile.provider === 'groq') {
-        const matchesPrimary = request.consent.accepted === true
-          && request.consent.profileVersion === profile.profileVersion
-          && request.consent.termsVersion === profile.termsVersion;
-        const matchesBackup = request.backupConsent?.accepted === true
-          && request.backupConsent.profileVersion === profile.profileVersion
-          && request.backupConsent.termsVersion === profile.termsVersion;
-        return matchesPrimary || matchesBackup;
-      }
-      if (profile.provider === 'deepseek') {
+      if (profile.provider === 'groq' || profile.provider === 'deepseek' || profile.provider === 'openai-compatible') {
         const matchesPrimary = request.consent.accepted === true
           && request.consent.profileVersion === profile.profileVersion
           && request.consent.termsVersion === profile.termsVersion;
@@ -3510,19 +3023,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     for (const route of orderedRoutes) {
       const profile = route.profile;
       try {
-        const prepared = route.provider !== 'gemini'
-          ? this.groqAdapter.prepare(request, profile)
-          : this.registry.prepare(request, profile);
+        const prepared = this.providerAdapter.prepare(request, profile);
         const maxWindowTokens = route.provider === 'groq' ? (profile.limits?.tpm ?? 8_000)
-          : route.provider === 'deepseek' || route.provider === 'vibi'
-            ? (profile.limits?.tpm ?? (profile.maxInputTokens + profile.maxOutputTokens))
-            : Math.min(profile.maxInputTokens, profile.limits?.tpm ?? 250_000);
+          : (profile.limits?.tpm ?? (profile.maxInputTokens + profile.maxOutputTokens));
         maxEmptyWindowTokens = Math.max(maxEmptyWindowTokens, maxWindowTokens);
         const inputEstimate = prepared.inputEstimateTokens ?? 0;
-        const estimatedWindowTokens = route.provider !== 'gemini'
-          ? inputEstimate + prepared.maxOutputTokens
-          : Math.ceil(Buffer.byteLength(prepared.generationBody, 'utf8') / 3);
-        const fitsEmptyWindow = route.provider === 'deepseek' || route.provider === 'vibi'
+        const estimatedWindowTokens = inputEstimate + prepared.maxOutputTokens;
+        const fitsEmptyWindow = route.provider === 'deepseek' || route.provider === 'vibi' || route.provider === 'openai-compatible'
           ? inputEstimate <= profile.maxInputTokens
             && prepared.maxOutputTokens <= profile.maxOutputTokens
             && (!profile.limits || estimatedWindowTokens <= profile.limits.tpm)
@@ -3564,22 +3071,22 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const profile = route.profile;
       if (route.capacityState === 'UNAVAILABLE') continue;
 
-      if (profile.provider === 'groq') {
-        const maxTpm = profile.limits?.tpm ?? 8_000;
+      if (profile.limits) {
+        const maxTpm = profile.limits.tpm;
         const interactiveHeadroom = Math.min(options?.interactiveReserveTokens ?? 0, Math.max(0, maxTpm - estimatedWindowTokens));
-        const groqCap = await this.inspectGroqCapacity(
+        const cap = await this.inspectOpenAiCompatibleCapacity(
           this.prisma,
           profile,
-          this.groqAccountPool(profile),
+          this.providerAccountPool(profile),
           estimatedWindowTokens + interactiveHeadroom,
         );
-        if (!groqCap.ok) {
-          if (groqCap.kind === 'WAIT_CAPACITY') {
-            waitCandidates.push({ retryAtMs: groqCap.retryAtMs, dimension: `GROQ_${groqCap.dimension}` });
-          } else if (groqCap.kind === 'REQUEST_TOO_LARGE') {
+        if (!cap.ok) {
+          if (cap.kind === 'WAIT_CAPACITY') {
+            waitCandidates.push({ retryAtMs: cap.retryAtMs, dimension: `${route.provider.toUpperCase()}_${cap.dimension}` });
+          } else if (cap.kind === 'REQUEST_TOO_LARGE') {
             // Only interactive headroom pushed it over; still wait if empty window fits.
-            if (estimatedWindowTokens <= (profile.limits?.tpm ?? 8_000)) {
-              waitCandidates.push({ retryAtMs: this.now() + 30_000, dimension: 'GROQ_INTERACTIVE_HEADROOM' });
+            if (estimatedWindowTokens <= maxTpm) {
+              waitCandidates.push({ retryAtMs: this.now() + 30_000, dimension: `${route.provider.toUpperCase()}_INTERACTIVE_HEADROOM` });
             }
           }
           continue;
@@ -3647,20 +3154,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (latestAttempt?.outcome?.includes('TPM_REQUEST_TOO_LARGE') || view.reason === 'POLICY_DENIED' && latestAttempt?.outcome?.includes('413')) {
         return { kind: 'REQUEST_TOO_LARGE', maxFitTokens: candidate.maxWindowTokens, reason: 'TPM_REQUEST_TOO_LARGE' };
       }
-      if (view.status === 'FAILED' && view.reason === 'PROVIDER_RESPONSE_INVALID'
-        && latestAttempt?.phase === 'GENERATE' && latestAttempt.dispatchState === 'SETTLED'
-        && proj?.dispatchCertainty === 'SENT') {
-        return { kind: 'FAILED', reason: view.reason };
-      }
-      const generateNotSent = proj?.generateDispatchState === 'NOT_SENT';
-      const definitive429 = proj?.providerFailure?.providerStatus === 429 && proj.dispatchCertainty !== 'UNKNOWN';
-      if (
-        view.status === 'UNKNOWN' || proj?.dispatchCertainty === 'UNKNOWN' ||
-        (!generateNotSent && !definitive429)
-      ) {
+      if (view.status === 'UNKNOWN' || proj?.dispatchCertainty === 'UNKNOWN') {
         return { kind: 'BLOCKED_UNKNOWN', requestId: attemptRequestId, reason: 'PROVIDER_OUTCOME_UNCERTAIN' };
       }
-      const isProviderTransient = proj?.providerFailure?.errorOrigin === 'PROVIDER'
+      if (view.status === 'FAILED' && view.reason === 'PROVIDER_RESPONSE_INVALID' && proj?.dispatchCertainty === 'SENT') {
+        return { kind: 'FAILED', reason: view.reason };
+      }
+      const definitive429 = proj?.providerFailure?.providerStatus === 429;
+      const isProviderTransient = proj?.providerFailure?.category === 'TRANSIENT_SERVER_ERROR'
         || proj?.providerFailure?.errorOrigin === 'NETWORK'
         || Boolean(latestAttempt?.outcome?.includes('TRANSIENT_SERVER_ERROR'));
       if (definitive429 || view.reason === 'QUOTA_EXCEEDED' || (view.reason === 'UNAVAILABLE' && isProviderTransient)) {
@@ -4123,12 +3624,17 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     request: AiCapabilityRequest,
     journal: z.infer<typeof researchExecutionJournalV2Schema>,
     allowedPublisherKeys?: readonly string[],
+    delegatedBinding?: { packetHash: string; acceptedBriefHash: string },
   ): boolean {
     try {
       const input = isRecord(request.input) ? request.input : undefined;
+      if (journal.quality?.finalizationVersion === 3) {
+        return this.isResearchLiteDispatchPayloadBound(request, journal, allowedPublisherKeys, delegatedBinding);
+      }
       const brief = journal.quality?.brief;
       if (!input || !brief || input.qualityVersion !== 1 || !Array.isArray(input.artifacts) || input.artifacts.length !== 0
         || input.contentVersion !== journal.quality?.contentVersion
+        || input.finalizationVersion !== journal.quality?.finalizationVersion
         || serviceBodyHash(input.brief) !== serviceBodyHash(brief)) return false;
       const parsedContext = researchGoalContextPacketV1Schema.safeParse(input.goalContext);
       if (!parsedContext.success || serviceBodyHash(parsedContext.data.brief) !== serviceBodyHash(brief)) return false;
@@ -4147,7 +3653,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         coverage: assessResearchGoalCoverage(brief, artifacts, journal.evidenceRefs, parsedDraft?.data),
         artifacts,
         evidence: journal.evidenceRefs,
-        maxInputTokens: 32_000,
+        maxInputTokens: journal.quality?.finalizationVersion === 2 ? 8_000 : 32_000,
       });
       if (serviceBodyHash(parsedContext.data) !== serviceBodyHash(expectedContext)) return false;
 
@@ -4196,6 +3702,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const selected = researchEvidenceV1Schema.array().safeParse(input.selectedExcerpts);
       if (!selected.success || new Set(selected.data.map((item) => item.evidenceId)).size !== selected.data.length
         || selected.data.length !== anchorsByEvidenceId.size) return false;
+      if (journal.quality?.finalizationVersion === 2 && serviceBodyHash(input.sourceTargets ?? {})
+        !== serviceBodyHash(Object.fromEntries(selected.data.map(item =>
+          [item.evidenceId, journal.quality?.sourceTargets?.[item.evidenceId]])))) return false;
       for (const item of selected.data) {
         const source = evidenceById.get(item.evidenceId);
         const anchors = anchorsByEvidenceId.get(item.evidenceId);
@@ -4213,6 +3722,127 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private isResearchLitePlanDispatchPayloadBound(
+    request: AiCapabilityRequest,
+    journal: z.infer<typeof researchExecutionJournalV2Schema>,
+    allowedPublisherKeys: readonly string[] | undefined,
+    delegatedBinding: { packetHash: string; acceptedBriefHash: string } | undefined,
+  ): boolean {
+    const input = isRecord(request.input) ? request.input : undefined;
+    const quality = journal.quality;
+    const acceptedBrief = researchLiteAcceptedBriefV1Schema.safeParse(quality?.researchLiteBrief);
+    if (!input || !quality || !acceptedBrief.success || !allowedPublisherKeys?.length || !delegatedBinding
+      || acceptedBrief.data.criterionEvidenceV2 || quality.criterionEvidenceV2 || journal.plan
+      || delegatedBinding.packetHash !== acceptedBrief.data.packetHash
+      || delegatedBinding.acceptedBriefHash !== serviceBodyHash(acceptedBrief.data)
+      || input.qualityVersion !== 1 || input.contentVersion !== 1 || input.finalizationVersion !== 3
+      || input.repairFeedback !== undefined
+      || input.goal !== acceptedBrief.data.goal || input.language !== acceptedBrief.data.language
+      || !Array.isArray(input.allowedPublishers) || input.allowedPublishers.length === 0
+      || input.allowedPublishers.some((key) => typeof key !== 'string' || !allowedPublisherKeys.includes(key))) {
+      return false;
+    }
+    return request.dataPolicy === 'GENERAL';
+  }
+
+  private isResearchLiteDispatchPayloadBound(
+    request: AiCapabilityRequest,
+    journal: z.infer<typeof researchExecutionJournalV2Schema>,
+    allowedPublisherKeys: readonly string[] | undefined,
+    delegatedBinding: { packetHash: string; acceptedBriefHash: string } | undefined,
+  ): boolean {
+    const input = isRecord(request.input) ? request.input : undefined;
+    const quality = journal.quality;
+    const acceptedBrief = researchLiteAcceptedBriefV1Schema.safeParse(quality?.researchLiteBrief);
+    const requestedBrief = researchLiteAcceptedBriefV1Schema.safeParse(input?.researchLiteBrief);
+    const reportBrief = researchBriefV1Schema.safeParse(input?.brief);
+    const plannedBrief = researchBriefV1Schema.safeParse(journal.plan?.brief);
+    const selected = researchEvidenceV1Schema.array().safeParse(input?.selectedExcerpts);
+    const targetsByEvidence = isRecord(input?.sourceTargets) ? input.sourceTargets : undefined;
+    if (!input || !quality || !acceptedBrief.success || !requestedBrief.success || !reportBrief.success || !plannedBrief.success
+      || !selected.success || !targetsByEvidence || !allowedPublisherKeys?.length || !delegatedBinding
+      || delegatedBinding.packetHash !== acceptedBrief.data.packetHash
+      || delegatedBinding.acceptedBriefHash !== serviceBodyHash(acceptedBrief.data)
+      || serviceBodyHash(requestedBrief.data) !== serviceBodyHash(acceptedBrief.data)
+      || serviceBodyHash(reportBrief.data) !== serviceBodyHash(plannedBrief.data)
+      || reportBrief.data.objective !== acceptedBrief.data.goal || reportBrief.data.language !== acceptedBrief.data.language
+      || reportBrief.data.goals.length !== Math.max(1, acceptedBrief.data.focusQuestions.length)
+      || reportBrief.data.goals.some((goal, index) => goal.question !== (acceptedBrief.data.focusQuestions[index] ?? acceptedBrief.data.goal))
+      || !Array.isArray(input.artifacts) || input.artifacts.length !== 0
+      || input.goalContext !== undefined || input.draft !== undefined || input.draftText !== undefined || input.review !== undefined
+      || input.repairFeedback !== undefined || input.finalizationVersion !== 3 || input.contentVersion !== 1 || input.qualityVersion !== 1
+      || selected.data.length === 0 || selected.data.length > 8
+      || new Set(selected.data.map(item => item.evidenceId)).size !== selected.data.length
+      || input.stepId !== undefined && input.stepId !== 'report-synth' || !Array.isArray(input.subQuestions)) {
+      return false;
+    }
+    const criterionConfig = acceptedBrief.data.criterionEvidenceV2;
+    if ((quality.methodVersion === 'criterion-evidence-v2') !== Boolean(criterionConfig)
+      || (quality.methodVersion === 'criterion-evidence-v2') !== Boolean(quality.criterionEvidenceV2)
+      || criterionConfig && (!isResearchCriterionEvidenceV2ConfigValid(criterionConfig)
+        || serviceBodyHash(criterionConfig) !== serviceBodyHash(quality.criterionEvidenceV2))) return false;
+    if (criterionConfig && (input.criterionEvidenceV2PacketHash !== quality.criterionEvidenceV2PacketHash
+      || !input.criterionEvidenceV2PacketHash || !selected.success
+      || (() => {
+        const packet = buildCriterionEvidenceV2VerifierPacket({ config: criterionConfig, evidence: selected.data,
+          allowedPublisherKeys, asOf: typeof input.asOf === 'string' ? input.asOf : '' });
+        return !packet || hashCriterionEvidencePacket(packet) !== input.criterionEvidenceV2PacketHash;
+      })())) return false;
+
+    const evidenceById = new Map(journal.evidenceRefs.map(item => [item.evidenceId, item]));
+    const plannedTargetIds = new Set(plannedBrief.data.targets?.map(target => target.targetId) ?? []);
+    if (plannedTargetIds.size !== (plannedBrief.data.targets?.length ?? 0)) return false;
+    for (const item of selected.data) {
+      const persisted = evidenceById.get(item.evidenceId);
+      const targetIds = targetsByEvidence[item.evidenceId];
+      const expectedTargets = quality.sourceTargets?.[item.evidenceId];
+      if (!persisted || persisted.stale || !isResearchEvidenceProviderExportable(persisted, this.now(), allowedPublisherKeys)
+        || serviceBodyHash(persisted) !== serviceBodyHash(item)
+        || !Array.isArray(targetIds) || !targetIds.length || !Array.isArray(expectedTargets)
+        || serviceBodyHash(targetIds) !== serviceBodyHash(expectedTargets)
+        || targetIds.some(id => typeof id !== 'string' || !plannedTargetIds.has(id))) return false;
+    }
+    const expectedSourceTargets = Object.fromEntries(selected.data.map(item => [item.evidenceId, quality.sourceTargets?.[item.evidenceId]]));
+    return serviceBodyHash(targetsByEvidence) === serviceBodyHash(expectedSourceTargets)
+      && serviceBodyHash(input.subQuestions ?? null) === serviceBodyHash(journal.plan?.subQuestions ?? null)
+      && (input.unapprovedCandidateDomains === undefined
+        || serviceBodyHash(input.unapprovedCandidateDomains) === serviceBodyHash(quality.unapprovedCandidateDomains))
+      && input.goal === acceptedBrief.data.goal && input.language === acceptedBrief.data.language
+      && request.dataPolicy === 'GENERAL';
+  }
+
+  private isV4RepairPayloadBound(
+    journal: z.infer<typeof researchExecutionJournalV2Schema>,
+    requestInput: Record<string, unknown> | undefined,
+    currentStep: z.infer<typeof researchExecutionJournalV2Schema>['steps'][string] | undefined,
+  ): boolean {
+    const quality = journal.quality;
+    const authorization = quality?.repairAuthorization;
+    const synthStep = journal.steps['report-synth'];
+    const repairStepCount = Object.keys(journal.steps).filter((stepId) => stepId.startsWith('report-repair')).length;
+    const settledSynthesis = quality?.settledResults.filter((item) => item.stepId === 'report-synth') ?? [];
+    const lastFailureCode = authorization?.code === 'EMPTY_CONTENT' ? 'EMPTY_CONTENT' : 'VALIDATION_FAILURE';
+    if (!authorization || !quality || quality.repairsUsed !== 1 || journal.resultCandidate !== null
+      || currentStep?.stepId !== 'report-repair' || currentStep.status !== 'CLAIMED' || !currentStep.currentIntent
+      || currentStep.currentIntent.stepId !== 'report-repair' || repairStepCount !== 1
+      || synthStep?.status !== 'SETTLED' || settledSynthesis.length !== 1
+      || quality.lastFailure?.stage !== 'SYNTHESIS' || quality.lastFailure.code !== lastFailureCode) return false;
+
+    const sourceResult = settledSynthesis[0]!.result;
+    if (serviceBodyHash(sourceResult) !== authorization.sourceResultHash) return false;
+    const parsedResult = researchQualityStepResultV1Schema.safeParse(sourceResult);
+    if (!parsedResult.success) return false;
+    if ('failure' in parsedResult.data) {
+      if (parsedResult.data.failure.stage !== 'SYNTHESIS' || parsedResult.data.failure.code !== authorization.code) return false;
+    } else if (!('reportText' in parsedResult.data) || authorization.code !== 'VALIDATION_FAILURE') {
+      return false;
+    }
+
+    const expectedFeedback = `Technical validation rejected report-synth output ${authorization.sourceResultHash} (${authorization.code}); correct only section or citation validity.`;
+    const feedback = requestInput?.repairFeedback;
+    return Array.isArray(feedback) && feedback.length === 1 && feedback[0] === expectedFeedback;
+  }
+
   private async assertResearchV2DispatchBudget(
     tx: Prisma.TransactionClient,
     task: { ownerId: string; sourcePolicyVersion: string; workflowEpoch: number; deadlineAt: Date; usageJournal: unknown },
@@ -4225,7 +3855,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     vibiAuthorization?: VibiResearchTaskAuthorization,
     preparedInputTokens?: number,
     providerProfile?: ProviderProfile,
+    researchLiteBinding?: { packetHash: string; inputHash: string; acceptedBriefHash: string },
   ): Promise<void> {
+    if (!['research.plan.v2', 'research.next-action.v1', 'research.analyze.v2', 'research.synthesize.v1',
+      'research.synthesize.v2', 'research.review.v1'].includes(request.inputSchema)) {
+      throw new AiCapabilityError('UNAVAILABLE');
+    }
     const parsedJournal = researchExecutionJournalV2Schema.safeParse(task.usageJournal);
     let bounds: ReturnType<typeof resolveResearchExecutionBounds> | undefined;
     if (parsedJournal.success) {
@@ -4236,6 +3871,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const isQuality = parsedJournal.success && parsedJournal.data.qualityVersion === 1;
     const currentHardCaps = isQuality ? RESEARCH_QUALITY_BOUNDS_V3 : RESEARCH_GRAPH_V2_BOUNDS;
     const qualityBounds = isQuality ? bounds as ResearchQualityExecutionBounds : undefined;
+    const isFinalizationV1 = qualityBounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V4.boundsVersion;
+    const isFinalizationV2 = parsedJournal.success && parsedJournal.data.quality?.finalizationVersion === 2;
+    const isResearchLite = parsedJournal.success && parsedJournal.data.quality?.finalizationVersion === 3;
+    const finalizationVersion = isResearchLite ? 3 : isFinalizationV2 ? 2 : isFinalizationV1 ? 1 : undefined;
     const linkedRequestId = (row: { requestId: string; routingSnapshot?: unknown }) => {
       const snapshot = isRecord(row.routingSnapshot) ? row.routingSnapshot : undefined;
       return typeof snapshot?.fallbackRootRequestId === 'string' ? snapshot.fallbackRootRequestId : row.requestId;
@@ -4245,12 +3884,43 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       ? Object.values(parsedJournal.data.steps).find((step) => step.currentIntent?.requestId === rootRequestId)
       : undefined;
     const currentIntent = matchingStep?.currentIntent;
-    const requestQualityVersion = isRecord(request.input) ? request.input.qualityVersion : undefined;
+    const requestInput = isRecord(request.input) ? request.input : undefined;
+    const requestQualityVersion = requestInput?.qualityVersion;
+    const requestContentVersion = requestInput?.contentVersion;
+    const requestFinalizationVersion = requestInput?.finalizationVersion;
     const requestPhase = request.inputSchema === 'research.plan.v2' ? 'PLAN'
       : request.inputSchema === 'research.next-action.v1' ? 'DECIDE'
         : request.inputSchema === 'research.analyze.v2' ? 'ANALYZE' : 'SYNTH';
     const isReviewRequest = request.inputSchema === 'research.review.v1';
     const reviewStepId = currentIntent?.stepId;
+    const demoStepMatches = requestPhase === 'PLAN' ? reviewStepId === 'plan-1'
+      : requestPhase === 'ANALYZE' ? reviewStepId === 'analyze-1'
+        || reviewStepId === 'analyze-gap-1' && Boolean(parsedJournal.success && parsedJournal.data.quality?.gapResearchUsed
+          && parsedJournal.data.steps['analyze-1']?.status === 'SETTLED')
+        : request.inputSchema === 'research.synthesize.v2' && reviewStepId === 'report-synth';
+    const demoEvidenceBound = !isFinalizationV2 || !parsedJournal.success || requestPhase !== 'ANALYZE' || (() => {
+      const refs = researchEvidenceV1Schema.array().safeParse(requestInput?.evidenceRefs);
+      const sourceTargets = isRecord(requestInput?.sourceTargets) ? requestInput.sourceTargets : undefined;
+      const quality = parsedJournal.data.quality;
+      return Boolean(sourceTargets && refs.success && refs.data.length
+        && serviceBodyHash(requestInput?.brief ?? null) === serviceBodyHash(quality?.brief ?? null)
+        && Object.keys(sourceTargets).length === refs.data.length
+        && new Set(refs.data.map(item => item.evidenceId)).size === refs.data.length
+        && refs.data.every(item => {
+          const snapshot = parsedJournal.data.evidenceRefs.find(evidence => evidence.evidenceId === item.evidenceId);
+          const targets = quality?.sourceTargets?.[item.evidenceId];
+          return snapshot && targets?.length && !snapshot.stale
+            && isResearchEvidenceProviderExportable(snapshot, this.now(), APPROVED_PUBLISHER_SCOPE_V2)
+            && serviceBodyHash(snapshot) === serviceBodyHash(item)
+            && serviceBodyHash(sourceTargets[item.evidenceId] ?? []) === serviceBodyHash(targets);
+        }));
+    })();
+    const isReviewOrRefineStep = reviewStepId?.startsWith('report-review') || reviewStepId?.startsWith('report-refine');
+    const isAllowedV4FinalizationStep = reviewStepId === 'report-synth' || reviewStepId === 'report-repair';
+    const hasV4DraftOrReviewPayload = requestInput?.draft !== undefined || requestInput?.draftText !== undefined || requestInput?.review !== undefined;
+    const hasInvalidV4RepairPayload = reviewStepId === 'report-synth' && requestInput?.repairFeedback !== undefined
+      || reviewStepId === 'report-repair' && (!parsedJournal.success
+        || !this.isV4RepairPayloadBound(parsedJournal.data, requestInput, matchingStep));
     const refinementsUsed = parsedJournal.success ? parsedJournal.data.quality?.refinementsUsed ?? 0 : 0;
     const isApprovedReviewStep = reviewStepId === 'report-review' && refinementsUsed === 0
       || reviewStepId === 'report-review-1' && refinementsUsed >= 1
@@ -4274,11 +3944,37 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       || !matchingStep || !currentIntent
       || currentIntent.phase !== requestPhase
       || (isReviewRequest && (!isApprovedReviewStep || !reviewDraftMatches))
+      || requestFinalizationVersion !== finalizationVersion || currentIntent.finalizationVersion !== finalizationVersion
+      || finalizationVersion !== undefined && (requestContentVersion !== 1 || currentIntent.contentVersion !== 1)
+      || (isFinalizationV2 || isResearchLite) !== (task.sourcePolicyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2)
+      || isFinalizationV2 && (!demoStepMatches || !demoEvidenceBound || isReviewRequest
+        || hasV4DraftOrReviewPayload || requestInput?.repairFeedback !== undefined
+        || parsedJournal.data.resultCandidate !== null || requestRow.provider !== 'deepseek')
+      || isResearchLite && (
+        !(
+          (requestPhase === 'SYNTH' && reviewStepId === 'report-synth'
+            && (qualityBounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion
+              || qualityBounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion))
+          || (requestPhase === 'PLAN' && reviewStepId === 'plan-1'
+            && qualityBounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion
+            && !parsedJournal.data.quality?.criterionEvidenceV2)
+        )
+        || !researchLiteBinding
+        || isReviewRequest || hasV4DraftOrReviewPayload || requestInput?.repairFeedback !== undefined
+        || parsedJournal.data.resultCandidate !== null || requestRow.provider !== 'deepseek')
+      || isFinalizationV1 && (isReviewRequest || isReviewOrRefineStep || hasV4DraftOrReviewPayload
+        || parsedJournal.data.resultCandidate !== null
+        || parsedJournal.data.quality?.review !== undefined || refinementsUsed !== 0
+        || requestPhase === 'SYNTH' && (!isAllowedV4FinalizationStep || hasInvalidV4RepairPayload))
       || parsedJournal.data.qualityVersion !== currentIntent.qualityVersion
       || currentIntent.qualityVersion !== requestQualityVersion
-      || (requestQualityVersion !== 1 && isRecord(request.input) && request.input.brief !== undefined)
+      || (requestQualityVersion !== 1 && requestInput?.brief !== undefined)
       || (isQuality && requestPhase === 'SYNTH'
-        && !this.isResearchQualityDispatchPayloadBound(request, parsedJournal.data, vibiAuthorization?.allowedPublisherKeys))
+        && !this.isResearchQualityDispatchPayloadBound(request, parsedJournal.data,
+          isFinalizationV2 || isResearchLite ? APPROVED_PUBLISHER_SCOPE_V2 : vibiAuthorization?.allowedPublisherKeys,
+          isResearchLite ? researchLiteBinding : undefined))
+      || (isResearchLite && requestPhase === 'PLAN'
+        && !this.isResearchLitePlanDispatchPayloadBound(request, parsedJournal.data, APPROVED_PUBLISHER_SCOPE_V2, researchLiteBinding))
       || ['SETTLED', 'BLOCKED_UNKNOWN'].includes(matchingStep.status)
       || currentIntent.inputHash !== request.inputHash
       || requestRow.ownerResourceRef !== safeResourceRef(request.resource, createHash('sha256').update(task.ownerId).digest('hex'))
@@ -4289,7 +3985,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       || currentIntent.stepId !== matchingStep.stepId
       || currentIntent.resourceRevision !== request.resource?.revision
       || currentIntent.sourcePolicyVersion !== task.sourcePolicyVersion
-      || !['gemini', 'groq', 'deepseek', ...((vibiAuthorization || (!process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON && !geminiRoutingEnabled())) ? ['vibi'] : [])].includes(requestRow.provider ?? '')
+      || !['groq', 'deepseek', 'openai-compatible', ...((vibiAuthorization || !process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON) ? ['vibi'] : [])].includes(requestRow.provider ?? '')
       || (currentIntent.providerPin && currentIntent.providerPin !== requestRow.provider)
       || !Number.isSafeInteger(preparedMaxOutputTokens) || preparedMaxOutputTokens! <= 0
       || (preparedInputTokens !== undefined && (!Number.isSafeInteger(preparedInputTokens) || preparedInputTokens < 0))
@@ -4319,7 +4015,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const profileInputLimit = providerProfile.maxInputTokens;
     const profileOutputLimit = providerProfile.maxOutputTokens;
     const packedInputLimit = isQuality
-      ? Math.min(qualityBounds!.maxPackedInputTokens, profileInputLimit)
+      ? Math.min((isFinalizationV2 || isResearchLite) && requestPhase === 'PLAN' ? 6_000 : qualityBounds!.maxPackedInputTokens, profileInputLimit)
       : profileInputLimit;
     const maxOutputTokens = preparedMaxOutputTokens!;
     if ((preparedInputTokens ?? 0) > packedInputLimit || (preparedInputTokens ?? 0) > taskCaps.maxInputTokens
@@ -4355,7 +4051,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       refinementsUsed: parsedJournal.data.quality?.refinementsUsed ?? 0,
       postRefinementReviewsUsed,
       repairsUsed: parsedJournal.data.quality?.repairsUsed ?? 0,
-      requiresCount: stableProviderPin === undefined || stableProviderPin === 'gemini',
+      requiresCount: false,
     }, qualityBounds!) : { physicalCalls: 0, generateCalls: 0, countCalls: 0, logicalSteps: 0, inputTokens: 0, outputTokens: 0,
       callTimeMs: 0, checkpointMarginMs: 0 };
     if (task.deadlineAt.getTime() - this.now() < phaseTimeout + suffix.callTimeMs + suffix.checkpointMarginMs) {
@@ -4396,18 +4092,21 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         const observedInput = ledgerAttempt.observedInputTokens;
         const reservedOutput = ledgerAttempt.reservedOutputTokens;
         const observedOutput = ledgerAttempt.observedOutputTokens;
+        const settledWithoutUsage = ledgerAttempt.dispatchState === 'SETTLED'
+          && typeof ledgerAttempt.outcome === 'string'
+          && ledgerAttempt.outcome.includes('USAGE=UNREPORTED_NONZERO_POSSIBLE');
         if (typeof reservedInput !== 'number' || !Number.isSafeInteger(reservedInput) || reservedInput < 0
           || typeof reservedOutput !== 'number' || !Number.isSafeInteger(reservedOutput) || reservedOutput < 0
           || observedInput !== null && observedInput !== undefined && (!Number.isSafeInteger(observedInput) || observedInput < 0)
           || observedOutput !== null && observedOutput !== undefined && (!Number.isSafeInteger(observedOutput) || observedOutput < 0)
-          || ledgerAttempt.dispatchState === 'SETTLED' && (observedInput === null || observedInput === undefined
-            || observedOutput === null || observedOutput === undefined)) throw new AiCapabilityError('UNAVAILABLE');
+          || (!settledWithoutUsage && ledgerAttempt.dispatchState === 'SETTLED' && (observedInput === null || observedInput === undefined
+            || observedOutput === null || observedOutput === undefined))) throw new AiCapabilityError('UNAVAILABLE');
         if (Math.max(reservedInput, observedInput ?? 0) > packedInputLimit) throw new AiCapabilityError('UNAVAILABLE');
         inputTokens += ledgerAttempt.dispatchState === 'SETTLED'
-          ? observedInput ?? 0
+          ? (observedInput ?? reservedInput)
           : Math.max(reservedInput, observedInput ?? 0);
         outputTokens += ledgerAttempt.dispatchState === 'SETTLED'
-          ? observedOutput ?? 0
+          ? (observedOutput ?? reservedOutput)
           : Math.max(reservedOutput, observedOutput ?? 0);
       }
     }
@@ -4434,7 +4133,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   private async updateAttempt(row: any, attempt: any, generation: number,
     state: 'NOT_SENT' | 'RESERVED' | 'DISPATCHING' | 'SETTLED' | 'UNKNOWN', data: Record<string, unknown>, requireDispatched: boolean): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      const authority = await tx.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { generation: true, state: true, capacityRevision: true },
+      });
       if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
       const request = await tx.aiProviderRequest.findUnique({ where: { id: row.id }, select: { dispatchGeneration: true } });
       if (!request || request.dispatchGeneration !== generation) throw new AiCapabilityError('UNAVAILABLE');
@@ -4448,7 +4150,10 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         await this.prisma.$transaction(async (tx) => {
-          const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+          const authority = await tx.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { generation: true, state: true, capacityRevision: true },
+      });
           if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
           const updated = await tx.aiProviderRequest.updateMany({ where: { id: rowId, dispatchGeneration: generation }, data: {
             status, result: result as Prisma.InputJsonValue, ...(expiresAt ? { resultExpiresAt: expiresAt } : {}),
@@ -4461,72 +4166,6 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         if (status !== 'SETTLED' || attempt !== 0 || !closedTransaction) throw error;
       }
     }
-  }
-
-  private async recordUnknown(row: any, attempt: any, generation: number, error: unknown, phase: 'COUNT_TOKENS' | 'GENERATE',
-    requestId: string, traceId: string | undefined, deadlineAt: number, elapsedMs: number, responseReceived = false,
-    failedBeforeDispatch = false, observed?: { usage: ProviderUsage; responseHash: string }): Promise<boolean> {
-    const providerError = error instanceof GeminiProviderError ? error : undefined;
-    const rateLimited = providerError?.providerStatus === 429;
-    const transientUnavailable = providerError?.providerStatus === 500 || providerError?.providerStatus === 503;
-    const requestedCooldownMs = providerError?.retryAfterMs;
-    const fallbackCooldownMs = rateLimited ? 60_000 : 30_000;
-    const cooldownMs = rateLimited || transientUnavailable
-      ? Math.min(300_000, Math.max(1_000, Math.floor(Number.isFinite(requestedCooldownMs) ? requestedCooldownMs! : fallbackCooldownMs))) : undefined;
-    const cooldownUntil = cooldownMs ? this.now() + cooldownMs : undefined;
-    const baseOutcome = failedBeforeDispatch ? `${phase}_DISPATCH_MARKER_FAILED`
-      : providerError
-      ? `${phase}_${providerError.category}_${providerError.providerStatus ?? 'UNKNOWN'}` : `${phase}_UNKNOWN`;
-    const cooldownOutcome = rateLimited && cooldownUntil !== undefined ? `|COOLDOWN_UNTIL_${cooldownUntil}`
-      : transientUnavailable && cooldownUntil !== undefined ? `|COOLDOWN_UNTIL=${cooldownUntil}` : '';
-    const safeFields = error instanceof GeminiProviderError ? error.safeFieldPaths : [];
-    const safeFieldOutcome = safeFields.length ? `|FIELDS=${safeFields.join(',')}` : '';
-    const diagnosticCode = error instanceof GeminiProviderError ? error.diagnosticCode : undefined;
-    const diagnosticOutcome = diagnosticCode ? `|DIAG=${diagnosticCode}` : '';
-    const googleStatusOutcome = error instanceof GeminiProviderError && error.googleStatus ? `|GOOGLE_STATUS=${error.googleStatus}` : '';
-    const shape = error instanceof GeminiProviderError ? error.requestShape : undefined;
-    const shapeOutcome = shape ? `|SHAPE_BYTES=${shape.bodyBytes}|SHAPE_TOOLS=${shape.toolCount}`
-      + `|SHAPE_DECLARATIONS=${shape.functionDeclarationCount}|SHAPE_DUPLICATE_NAMES=${shape.duplicateFunctionNames}`
-      + `|SHAPE_ALLOWED_MATCH=${shape.allowedFunctionNamesMatch}|SHAPE_ALLOWED_NAMES=${shape.allowedFunctionNameCount}`
-      + `|SHAPE_CALLING_MODE=${shape.functionCallingMode ?? 'NONE'}|SHAPE_SCHEMA_BYTES=${shape.schemaBytes}`
-      + `|SHAPE_ANYOF=${shape.anyOfCount}|SHAPE_PARAMETER_CONFLICTS=${shape.parameterSchemaConflictCount}`
-      + `|SHAPE_THINKING_CONFLICT=${shape.thinkingConfigConflict}`
-      + `|SHAPE_MAX_OUTPUT_TOKENS=${shape.maxOutputTokens ?? 'NONE'}|SHAPE_THINKING_LEVEL=${shape.thinkingLevel ?? 'NONE'}` : '';
-    const hop = providerError ? 'AI_GEMINI_TRANSPORT' : error instanceof AiProviderInputError ? 'AI_PROVIDER_REGISTRY' : 'AI_CAPABILITY_SERVICE';
-    const abortCause = providerError && ['LOCAL_DEADLINE_EXCEEDED', 'CALLER_ABORTED', 'TASK_LEASE_RENEWAL_FAILED', 'OWNER_WRITER_RENEWAL_FAILED']
-      .includes(providerError.category) ? providerError.category : 'NONE';
-    const certainty: DispatchCertainty = failedBeforeDispatch ? 'NOT_SENT'
-      : providerError?.dispatchCertainty ?? (providerError?.providerStatus !== undefined || responseReceived ? 'SENT' : 'UNKNOWN');
-    const origin = providerError?.category === 'RESPONSE_TOO_LARGE' ? 'LOCAL_RUNTIME'
-      : providerError?.providerStatus !== undefined ? 'GEMINI'
-      : providerError
-        ? abortCause !== 'NONE' || ['REQUEST_LIMIT_EXCEEDED', 'RESPONSE_TOO_LARGE'].includes(providerError.category)
-          ? 'LOCAL_RUNTIME' : providerError.networkCode || providerError.category === 'TRANSPORT_FAILURE' ? 'NETWORK' : 'GEMINI'
-        : 'AI_SERVICE';
-    const safeTrace = safeTraceId(traceId);
-    const remainingMs = Math.min(3_600_000, Math.max(0, Math.floor(deadlineAt - this.now())));
-    const elapsed = Math.min(3_600_000, Math.max(0, Math.floor(elapsedMs)));
-    const diagnostics = `|ORIGIN=${origin}|HOP=${hop}|HTTP=${providerError?.providerStatus ?? 'NONE'}`
-      + `|NETWORK=${providerError?.networkCode ?? 'NONE'}|ABORT=${abortCause}|ELAPSED_MS=${elapsed}|REMAINING_MS=${remainingMs}`
-      + `|REQUEST_ID=${requestId}|ATTEMPT_ID=${attempt.attemptId}${safeTrace ? `|TRACE_ID=${safeTrace}` : ''}|CERTAINTY=${certainty}`;
-    const outcome = `${baseOutcome}${cooldownOutcome}${safeFieldOutcome}${diagnosticOutcome}${googleStatusOutcome}${shapeOutcome}${diagnostics}`;
-    let recorded = false;
-    try {
-      await this.updateAttempt(row, attempt, generation, failedBeforeDispatch ? 'NOT_SENT' : 'UNKNOWN',
-        { outcome, settledAt: new Date(this.now()), ...(observed ? {
-          observedInputTokens: observed.usage.inputTokens, observedOutputTokens: observed.usage.outputTokens, responseHash: observed.responseHash,
-        } : {}) }, !failedBeforeDispatch);
-      recorded = true;
-    } catch { /* Preserve the fence when durable transport certainty cannot be recorded. */ }
-    if (!failedBeforeDispatch && (rateLimited || transientUnavailable) && row.projectId && row.model) {
-      const bucketId = isRecord(row.routingSnapshot) && typeof row.routingSnapshot.bucketId === 'string'
-        ? row.routingSnapshot.bucketId : undefined;
-      try { await this.quota.recordCooldown(row.projectId, row.model, this.now(), cooldownMs!, bucketId); } catch { /* Keep the durable UNKNOWN outcome. */ }
-      if (transientUnavailable && (providerError?.providerStatus === 503 || diagnosticCode === 'PROVIDER_OVERLOADED')) {
-        await this.quota.recordModelDegradedHint?.(row.model, row.projectId, this.now(), cooldownMs!).catch(() => undefined);
-      }
-    }
-    return recorded;
   }
 
   private scopeLimits(row: any, profile: ProviderProfile): ScopeLimit[] {
@@ -4548,7 +4187,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const ownerScope = resourceScope(row.ownerResourceRef, row.capability as AiCapability, profile.pricing.version, profile.pricing.actorDailyUsdMicros);
       if (ownerScope) scopes.push({ scopeKey: ownerScope.key, limit: null });
     }
-    return (profile.provider === 'deepseek' || profile.provider === 'vibi') && profile.eligibilityState === 'ENABLED'
+    return (profile.provider === 'deepseek' || profile.provider === 'vibi' || profile.provider === 'openai-compatible')
+      && profile.eligibilityState === 'ENABLED'
       ? scopes.map(scope => ({ ...scope, limit: null })) : scopes;
   }
 
@@ -4582,8 +4222,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const amount = reserveMicros(profile, inputTokens, outputTokens);
     const day = utcDay(new Date(this.now()));
     const scopes = this.scopeLimits(row, profile);
+    const remainingMs = Math.max(2, Date.parse(request.deadlineAt) - this.now() - PROVIDER_SETTLEMENT_RESERVE_MS);
+    const maxWait = Math.min(2_000, Math.max(1, Math.floor(remainingMs / 4)));
+    const timeout = Math.max(1, Math.min(15_000, remainingMs - maxWait));
     await this.prisma.$transaction(async (tx) => {
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      const authority = await tx.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { generation: true, state: true, capacityRevision: true },
+      });
       if (!authority || authority.generation !== generation || authority.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
       for (const scope of scopes) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ai-provider:usage:${scope.scopeKey}:${day.toISOString().slice(0, 10)}`}))`;
       for (const scope of scopes) {
@@ -4598,13 +4244,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         reservedOutputTokens: outputTokens, reservedUsdMicros: amount,
       } });
       if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
-    });
+    }, { maxWait, timeout });
     return { day, amount, scopes };
   }
 
   private async releaseBudget(row: any, attempt: any, generation: number, budget: BudgetReservation): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      const authority = await tx.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { generation: true, state: true, capacityRevision: true },
+      });
       if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
       for (const scope of budget.scopes) await tx.aiProviderDailyUsage.update({ where: { scopeKey_day: { scopeKey: scope.scopeKey, day: budget.day } },
         data: { reservedUsdMicros: { decrement: budget.amount } } });
@@ -4612,44 +4261,68 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async settleBudget(row: any, attempt: any, generation: number, budget: BudgetReservation, actual: bigint,
-    extracted: ExtractedProviderResult, responseHash: string, rateLimit?: string, accountingLimitExceeded = false): Promise<void> {
+    extracted: ExtractedProviderResult, responseHash: string, rateLimit?: string, accountingLimitExceeded = false,
+    usageObserved = true, outcomeOverride?: string, costAnomaly = false): Promise<void> {
+    if (extracted.reportedCostStatus === 'MALFORMED') {
+      await this.holdProviderUsageUnknown(row, attempt, generation, budget,
+        new OpenAiCompatibleProviderError('GENERATE', 'MALFORMED_RESPONSE', 200, 'SENT', extracted.usage,
+          extracted.providerRequestId, undefined, undefined, 'MALFORMED', 'COST_MALFORMED'), responseHash);
+      return;
+    }
     await this.prisma.$transaction(async (tx) => {
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      const authority = await tx.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { generation: true, state: true, capacityRevision: true },
+      });
       if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
       for (const scope of budget.scopes) await tx.aiProviderDailyUsage.update({ where: { scopeKey_day: { scopeKey: scope.scopeKey, day: budget.day } },
         data: { reservedUsdMicros: { decrement: budget.amount }, actualUsdMicros: { increment: actual } } });
       const tokenMeta = `${extracted.tokenDetails?.cachedTokens !== undefined ? `|CACHED=${extracted.tokenDetails.cachedTokens}` : ''}`
         + `${extracted.tokenDetails?.reasoningTokens !== undefined ? `|REASONING=${extracted.tokenDetails.reasoningTokens}` : ''}`;
-      const deepseekCost = row.provider === 'deepseek'
+      const deepseekCost = row.provider === 'deepseek' || row.provider === 'openai-compatible'
         ? extracted.reportedCostStatus === 'REPORTED' ? 'REPORTED'
           : extracted.reportedCostStatus === 'MALFORMED' ? 'MALFORMED'
             : actual > 0n ? 'ESTIMATED' : 'MISSING'
         : undefined;
+      const accountingCertainty: AiAccountingCertainty =
+        extracted.reportedCostStatus === 'REPORTED' ? 'REPORTED'
+          : extracted.reportedCostStatus === 'MALFORMED' ? 'MALFORMED'
+            : 'ESTIMATED';
+      const providerLabel = providerOutcomeLabel(row.provider);
+      const usageMarker = usageObserved ? '' : '|USAGE=UNKNOWN';
+      const outcome = outcomeOverride ?? ((deepseekCost ? `SETTLED|${providerLabel}|COST=${deepseekCost}|ACCOUNTING=${accountingCertainty}${accountingLimitExceeded ? '|LIMIT_EXCEEDED' : ''}${rateLimit ? `|${rateLimit}` : ''}${tokenMeta}`
+        : row.provider === 'groq' && extracted.reportedCostStatus === 'MALFORMED'
+        ? 'GROQ_COST_MALFORMED_UNRECONCILED'
+        : row.provider === 'vibi' && accountingLimitExceeded ? 'VIBI_ACCOUNTING_LIMIT_EXCEEDED'
+            : row.provider === 'vibi' ? `SETTLED|VIBI|COST=${extracted.reportedCostStatus === 'MALFORMED' ? 'MALFORMED'
+              : extracted.reportedCostStatus === 'REPORTED' ? 'REPORTED' : 'ESTIMATED'}|ACCOUNTING=${accountingCertainty}${rateLimit ? `|${rateLimit}` : ''}${tokenMeta}`
+              : rateLimit ? `SETTLED|GROQ|${rateLimit}|ACCOUNTING=${accountingCertainty}${tokenMeta}` : `SETTLED|ACCOUNTING=${accountingCertainty}${tokenMeta}`) + usageMarker);
       const updated = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'DISPATCHING' }, data: {
-        dispatchState: 'SETTLED', observedInputTokens: extracted.usage.inputTokens, observedOutputTokens: extracted.usage.outputTokens,
+        dispatchState: 'SETTLED', observedInputTokens: usageObserved ? extracted.usage.inputTokens : null,
+        observedOutputTokens: usageObserved ? extracted.usage.outputTokens : null,
         observedUsdMicros: deepseekCost === 'MISSING' || deepseekCost === 'MALFORMED' ? null : actual,
         responseHash, providerRequestId: extracted.providerRequestId ?? null,
-        outcome: deepseekCost ? `SETTLED|DEEPSEEK|COST=${deepseekCost}${accountingLimitExceeded ? '|LIMIT_EXCEEDED' : ''}${rateLimit ? `|${rateLimit}` : ''}${tokenMeta}`
-          : row.provider === 'groq' && extracted.reportedCostStatus === 'MALFORMED'
-          ? 'GROQ_COST_MALFORMED_UNRECONCILED'
-          : row.provider === 'vibi' && accountingLimitExceeded ? 'VIBI_ACCOUNTING_LIMIT_EXCEEDED'
-              : row.provider === 'vibi' ? `SETTLED|VIBI|COST=${extracted.reportedCostStatus === 'MALFORMED' ? 'MALFORMED'
-                : extracted.reportedCostStatus === 'REPORTED' ? 'REPORTED' : 'ESTIMATED'}${rateLimit ? `|${rateLimit}` : ''}${tokenMeta}`
-                : rateLimit ? `SETTLED|GROQ|${rateLimit}${tokenMeta}` : `SETTLED${tokenMeta}`,
+        outcome: `${outcome}${costAnomaly && !outcome.includes('|COST_ANOMALY=UNRECONCILED')
+          ? '|COST_ANOMALY=UNRECONCILED' : ''}`,
         settledAt: new Date(this.now()),
       } });
       if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
     });
   }
 
-  private async holdGroqUsageUnknown(row: any, attempt: any, generation: number, budget: BudgetReservation,
-    error: GroqProviderError, responseHash?: string): Promise<void> {
+  private async holdProviderUsageUnknown(row: any, attempt: any, generation: number, budget: BudgetReservation,
+    error: OpenAiCompatibleProviderError, responseHash?: string,
+    accountingCertainty: 'UNREPORTED_NONZERO_POSSIBLE' | 'UNREPORTED_CONSERVATIVE_HOLD' = 'UNREPORTED_CONSERVATIVE_HOLD'): Promise<void> {
     const actualUsdMicros = error.reportedCostStatus === 'REPORTED' ? error.actualUsdMicros : undefined;
     const vibi = row.provider === 'vibi';
-    const providerLabel = row.provider === 'deepseek' ? 'DEEPSEEK' : vibi ? 'VIBI' : 'GROQ';
+    const providerLabel = providerOutcomeLabel(row.provider);
     const overload = error.providerStatus === 503;
+    const usageMarker = error.usage ? 'OBSERVED' : accountingCertainty === 'UNREPORTED_NONZERO_POSSIBLE' ? 'UNREPORTED_NONZERO_POSSIBLE' : 'UNKNOWN';
     await this.prisma.$transaction(async (tx) => {
-      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } });
+      const authority = await tx.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { generation: true, state: true, capacityRevision: true },
+      });
       if (!authority || authority.generation !== generation || authority.state === 'FROZEN') throw new AiCapabilityError('UNAVAILABLE');
       const request = await tx.aiProviderRequest.findUnique({ where: { id: row.id }, select: { dispatchGeneration: true } });
       if (!request || request.dispatchGeneration !== generation) throw new AiCapabilityError('UNAVAILABLE');
@@ -4660,15 +4333,18 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         });
       }
       const updated = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'DISPATCHING' }, data: {
-        dispatchState: 'UNKNOWN', observedInputTokens: null, observedOutputTokens: null,
+        dispatchState: 'UNKNOWN', observedInputTokens: error.usage?.inputTokens ?? null,
+        observedOutputTokens: error.usage?.outputTokens ?? null,
         ...(actualUsdMicros !== undefined ? { reservedUsdMicros: 0n, observedUsdMicros: actualUsdMicros } : {}),
         ...(responseHash ? { responseHash } : {}), ...(error.providerRequestId ? { providerRequestId: error.providerRequestId } : {}),
         outcome: `GENERATE_${providerLabel}_${error.category}_HTTP_${error.providerStatus ?? 'NONE'}`
-          + `|ORIGIN=${error.errorOrigin}|CERTAINTY=${error.dispatchCertainty}|USAGE=UNKNOWN|COST=${error.reportedCostStatus}`
-          + (error.malformedDetail === 'JSON_VALIDATION_FAILED' ? '|DIAG=JSON_VALIDATION_FAILED' : '')
+          + `|ORIGIN=${error.errorOrigin}|CERTAINTY=${error.dispatchCertainty}|USAGE=${usageMarker}`
+          + `|COST=${error.reportedCostStatus}|ACCOUNTING=${accountingCertainty}`
+          + (error.malformedDetail ? `|DIAG=${error.malformedDetail}` : '')
           + (error.providerStatus === 429 || overload
             ? `|RETRY_UNTIL=${this.now() + (error.retryAfterMs ?? (overload ? 30_000 : 60_000))}` : '')
-          + (vibi && actualUsdMicros !== undefined && actualUsdMicros > budget.amount ? '|COST_ANOMALY=UNRECONCILED' : ''),
+          + (error.reportedCostStatus === 'MALFORMED'
+            || vibi && actualUsdMicros !== undefined && actualUsdMicros > budget.amount ? '|COST_ANOMALY=UNRECONCILED' : ''),
         settledAt: new Date(this.now()),
       } });
       if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');

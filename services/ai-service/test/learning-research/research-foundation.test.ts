@@ -14,6 +14,7 @@ import {
 } from '@lms/types';
 import {
   PUBLISHER_INDEX_POLICY_VERSION,
+  PUBLISHER_INDEX_POLICY_VERSION_V2,
   matchApprovedPublisherUrl,
 } from '../../src/learning-research/publisher-manifest.js';
 import {
@@ -21,7 +22,10 @@ import {
   inferVersionConstraint,
   partitionResearchSeeds,
   readResearchSource,
+  selectResearchTextExcerpt,
   searchPublisherIndex,
+  tokenizeResearchTerms,
+  tokenizeResearchTermsV2,
 } from '../../src/learning-research/research-source-reader.js';
 import { validateResearchResult } from '../../src/learning-research/research-validator.js';
 
@@ -37,6 +41,56 @@ function makeMockResponse(
 }
 
 describe('Research Foundation (WP1)', () => {
+  it('removes version-only query noise while keeping topic terms from Vietnamese input', () => {
+    const terms = tokenizeResearchTermsV2('xác thực RabbitMQ phiên bản v4.1 consumer requeues');
+    expect(terms).toContain('auth');
+    expect(terms).toContain('consumer');
+    expect(terms).toContain('requeues');
+    expect(terms).not.toContain('version');
+    expect(terms).not.toContain('v4');
+    expect(tokenizeResearchTerms('version v4.1')).toContain('version');
+    expect(tokenizeResearchTerms('version v4.1')).toContain('v4');
+  });
+
+  it('ranks an approved sitemap page by a plural topic term instead of a version-only slug', async () => {
+    const sitemap = `<urlset><url><loc>https://www.rabbitmq.com/docs/version-4.1</loc></url>
+      <url><loc>https://www.rabbitmq.com/docs/requeue</loc></url></urlset>`;
+    const found = await searchPublisherIndex({ version: 1, subQuestions: [], queries: ['requeues version 4.1'],
+      publisherFamilies: ['rabbitmq-docs'], clarificationNeeded: false }, {
+      policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: ['rabbitmq-docs'], maxIndexGets: 1,
+    }, new AbortController().signal, { fetchUrl: async () => makeMockResponse(sitemap, { 'content-type': 'application/xml' }) });
+    expect(found[0]?.normalizedUrl).toBe('https://www.rabbitmq.com/docs/requeue');
+  });
+
+  it('prefers canonical docs over versioned copies unless a version was explicitly requested', async () => {
+    const sitemap = `<urlset><url><loc>https://www.rabbitmq.com/docs/3.13/confirms</loc></url>
+      <url><loc>https://www.rabbitmq.com/docs/4.3/confirms</loc></url>
+      <url><loc>https://www.rabbitmq.com/docs/confirms</loc></url></urlset>`;
+    const plan: ResearchPlanV1 = { version: 1, subQuestions: [], queries: ['consumer acknowledgement publisher confirms'],
+      publisherFamilies: ['rabbitmq-docs'], clarificationNeeded: false };
+    const read = (versionConstraint?: string) => searchPublisherIndex(plan, {
+      policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: ['rabbitmq-docs'], maxIndexGets: 1, versionConstraint,
+    }, new AbortController().signal, {
+      fetchUrl: async () => makeMockResponse(sitemap, { 'content-type': 'application/xml' }),
+    });
+    expect((await read())[0]?.normalizedUrl).toBe('https://www.rabbitmq.com/docs/confirms');
+    expect((await read('4.3'))[0]?.normalizedUrl).toBe('https://www.rabbitmq.com/docs/4.3/confirms');
+  });
+
+  it('selects a matching page section when the topic appears after a long introduction', () => {
+    const text = `# Introduction\n${'General queue background that does not answer the question. '.repeat(8)}\n# Delivery Recovery\nThe worker can requeue a delivery after a rejected acknowledgement.`;
+    expect(selectResearchTextExcerpt(text, ['requeues'], 180)).not.toContain('requeue a delivery');
+    expect(selectResearchTextExcerpt(text, ['requeues'], 180, PUBLISHER_INDEX_POLICY_VERSION_V2)).toContain('requeue a delivery');
+  });
+
+  it('discovers the official NestJS adapter documentation without relying on repository README navigation', async () => {
+    const plan: ResearchPlanV1 = { version: 1, subQuestions: [{ questionId: 'q1', question: 'NestJS Fastify Express performance', desiredEvidenceKind: 'MANUAL' }],
+      queries: ['NestJS Fastify performance'], publisherFamilies: ['nestjs-docs'], clarificationNeeded: false };
+    const found = await searchPublisherIndex(plan, { policyVersion: PUBLISHER_INDEX_POLICY_VERSION, maxIndexGets: 1 }, new AbortController().signal, {
+      fetchUrl: async () => makeMockResponse('# Performance (Fastify)\nNestJS supports Fastify and Express adapters.', { 'content-type': 'text/plain' }),
+    });
+    expect(found.map((candidate) => candidate.normalizedUrl)).toContain('https://raw.githubusercontent.com/nestjs/docs.nestjs.com/master/content/http/performance.md');
+  });
   it('requires a path boundary for approved documentation prefixes', () => {
     expect(matchApprovedPublisherUrl('https://nextjs.org/docs/app')).not.toBeNull();
     expect(matchApprovedPublisherUrl('https://nextjs.org/docs-private/export')).toBeNull();
