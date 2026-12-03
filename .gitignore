@@ -155,3 +155,6 @@ Thumbs.db
 !/services/learning-service/test/common/agent-account-transport.test.ts
 /archive/
 /docs/diagrams/
+
+# Generated from canonical data/creator-paths/assets by seed:clean.
+/apps/web-client/public/demo/clean-content/

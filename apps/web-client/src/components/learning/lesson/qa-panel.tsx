@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Clock3, LockKeyhole, MessageCircle, Search, Send, Video } from 'lucide-react';
 import {
   answerQuestionAction, changeQaQuestionStateAction, createQuestionAction, getQuestionAction,
@@ -8,7 +8,7 @@ import {
 } from '@/app/actions/qa';
 import { listCourseFaqsAction, reportCourseFaqAction, type CourseFaqDto } from '@/app/actions/course-faq';
 import { Button } from '@/components/ui/button';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
+import { ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
@@ -73,6 +73,7 @@ export function QaPanel({
   initialTimestampSeconds?: number;
   onSeekVideo?: (seconds: number) => void;
 }) {
+  const questionFormId = useId();
   const ownerId = useAppSelector((state) => state.auth.user?.id);
   const [questions, setQuestions] = useState<QaQuestion[]>([]);
   const [questionList, setQuestionList] = useState<QaQuestionList | null>(null);
@@ -89,6 +90,7 @@ export function QaPanel({
   const [status, setStatus] = useState<QaListStatus>('all');
   const [reportReasons, setReportReasons] = useState<Record<string, string>>({});
   const [showQuestionForm, setShowQuestionForm] = useState(false);
+  const questionTitleRef = useRef<HTMLInputElement>(null);
   const [attachTimestamp, setAttachTimestamp] = useState(false);
   const [busyAction, setBusyAction] = useState('');
   const [message, setMessage] = useState<UserMessage | null>(null);
@@ -233,6 +235,14 @@ export function QaPanel({
     setMessage(null);
     void loadQuestionDetail(questionId);
   };
+  const toggleQuestionForm = () => {
+    if (showQuestionForm) {
+      setShowQuestionForm(false);
+      return;
+    }
+    setShowQuestionForm(true);
+    window.requestAnimationFrame(() => questionTitleRef.current?.focus());
+  };
   const refreshAfterMutation = async (questionId?: string) => {
     await loadQuestions(1, false);
     if (questionId) {
@@ -355,13 +365,13 @@ export function QaPanel({
   if (contentMode && !effectiveQaEnabled && faqs.length === 0 && questions.length === 0 && !faqLoadError && !listError && !listLoading) return null;
 
   return (
-    <section className="space-y-5 rounded-2xl border border-slate-200 bg-white px-4 py-5 shadow-sm sm:px-6" aria-labelledby="course-learning-support-title">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+    <section className="@container/qa scroll-mt-24 space-y-4 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4" aria-labelledby="course-learning-support-title">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="course-learning-support-title" className="flex items-center gap-2 text-base font-bold text-slate-800"><MessageCircle className="size-5 text-primary" />{contentMode ? 'Hỏi đáp và FAQ' : 'Hỏi đáp bài học'}</h2>
-          <p className="mt-1 text-xs text-muted-foreground">Câu hỏi và phản hồi được giới hạn theo quyền truy cập phiên bản bạn đang học.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Trao đổi với Creator và xem câu hỏi thường gặp.</p>
         </div>
-        {canAsk ? <Button type="button" onClick={() => setShowQuestionForm((current) => !current)} aria-expanded={showQuestionForm}>{showQuestionForm ? 'Đóng biểu mẫu' : 'Đặt câu hỏi'}</Button> : null}
+        {canAsk ? <Button type="button" onClick={toggleQuestionForm} disabled={busyAction === 'create'} aria-expanded={showQuestionForm}>{showQuestionForm ? 'Hủy' : 'Đặt câu hỏi'}</Button> : null}
       </header>
 
       {faqLoadError ? <p role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{faqLoadError}<Button type="button" size="sm" variant="outline" onClick={() => void loadFaqs()}>Thử lại</Button></p> : null}
@@ -382,34 +392,48 @@ export function QaPanel({
       {!effectiveQaEnabled ? <div role="status" aria-label="Trạng thái hỏi đáp" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700"><p className="font-semibold">Chức năng hỏi đáp hiện đang được tắt.</p><p className="mt-1 text-muted-foreground">Bạn có thể xem lịch sử còn được phép truy cập; không thể gửi câu hỏi mới hoặc phản hồi.</p></div> : null}
 
       {showQuestionForm && canAsk ? (
-        <form className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-4" onSubmit={(event) => { event.preventDefault(); void submitQuestion(); }}>
-          <div><h3 className="font-semibold text-slate-800">Đặt câu hỏi cho Creator</h3><p className="mt-1 text-xs text-muted-foreground">Câu hỏi được gửi trong đúng bài học và CourseVersion bạn đang học.</p></div>
-          <Input aria-label="Tiêu đề câu hỏi" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Tiêu đề câu hỏi" maxLength={200} disabled={busyAction === 'create'} />
-          <Textarea aria-label="Nội dung câu hỏi" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Mô tả điều bạn chưa rõ" maxLength={5000} rows={3} disabled={busyAction === 'create'} />
-          {isVideoLesson ? <label className="flex flex-wrap items-center gap-2 text-sm text-slate-700"><input type="checkbox" className="size-4 accent-primary" checked={attachTimestamp} onChange={(event) => setAttachTimestamp(event.target.checked)} disabled={busyAction === 'create'} /><span>Đính kèm thời điểm video hiện tại</span><span className="rounded-md bg-white px-2 py-0.5 font-mono text-xs">{formatTimestamp(currentTimeSec ?? 0)}</span></label> : null}
-          <Button type="submit" disabled={busyAction === 'create' || !title.trim() || !content.trim()}>{busyAction === 'create' ? 'Đang gửi...' : 'Gửi câu hỏi'}</Button>
+        <form className="space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4" onSubmit={(event) => { event.preventDefault(); void submitQuestion(); }}>
+          <div><h3 className="font-semibold text-slate-800">Đặt câu hỏi cho Creator</h3><p className="mt-1 text-xs text-muted-foreground">Mô tả điều bạn muốn làm rõ trong bài học.</p></div>
+          <div className="space-y-1.5">
+            <label htmlFor={`${questionFormId}-title`} className="block text-sm font-semibold text-slate-700">Tiêu đề câu hỏi</label>
+            <Input id={`${questionFormId}-title`} ref={questionTitleRef} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ví dụ: Khi nào nên dùng vòng lặp này?" maxLength={200} disabled={busyAction === 'create'} className="border-slate-200 bg-white text-sm shadow-none" />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor={`${questionFormId}-content`} className="block text-sm font-semibold text-slate-700">Nội dung câu hỏi</label>
+            <Textarea id={`${questionFormId}-content`} className="min-h-32 border-slate-200 bg-white shadow-none" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Nêu phần bạn chưa rõ và điều bạn đã thử." maxLength={5000} rows={5} disabled={busyAction === 'create'} />
+          </div>
+          {isVideoLesson ? <label className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" className="size-4 accent-primary" checked={attachTimestamp} onChange={(event) => setAttachTimestamp(event.target.checked)} disabled={busyAction === 'create'} /><span>Đính kèm thời điểm video</span><span className="rounded-md bg-slate-50 px-2 py-0.5 font-mono text-xs">{formatTimestamp(currentTimeSec ?? 0)}</span></label> : null}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+            <p aria-live="polite" className="text-xs tabular-nums text-muted-foreground">Tiêu đề {title.length}/200 <span aria-hidden="true">·</span> Nội dung {content.length}/5000</p>
+            <Button type="submit" disabled={busyAction === 'create' || !title.trim() || !content.trim()}>{busyAction === 'create' ? 'Đang gửi...' : 'Gửi câu hỏi'}</Button>
+          </div>
         </form>
       ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(17rem,0.36fr)_minmax(0,0.64fr)]">
-        <div className={(selectedQuestionId ? 'hidden lg:block ' : 'block ') + 'min-w-0 rounded-xl border border-slate-200 bg-white'}>
-          <div className="border-b border-slate-200 p-3 sm:p-4">
+      <div className={'grid gap-3 ' + (questions.length > 0 || selectedQuestionId ? '@min-[52rem]/qa:grid-cols-[minmax(20rem,0.85fr)_minmax(0,1.15fr)]' : '')}>
+        <div className={(selectedQuestionId ? 'hidden @min-[52rem]/qa:block ' : 'block ') + 'min-w-0 rounded-lg border border-slate-200 bg-white'}>
+          <div className="border-b border-slate-200 p-3">
             <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="Phạm vi câu hỏi">
-              <button type="button" role="tab" aria-selected={tab === 'all'} onClick={() => setTab('all')} className={'min-h-10 rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ' + (tab === 'all' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-slate-50')}>Tất cả câu hỏi</button>
-              <button type="button" role="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')} className={'min-h-10 rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ' + (tab === 'mine' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-slate-50')}>Câu hỏi của tôi</button>
+              <button type="button" role="tab" aria-selected={tab === 'all'} onClick={() => setTab('all')} className={'min-h-10 break-words whitespace-normal rounded-lg px-2 py-2 text-center text-sm font-semibold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ' + (tab === 'all' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-slate-50')}>Tất cả câu hỏi</button>
+              <button type="button" role="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')} className={'min-h-10 break-words whitespace-normal rounded-lg px-2 py-2 text-center text-sm font-semibold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ' + (tab === 'mine' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-slate-50')}>Câu hỏi của tôi</button>
             </div>
-            <form className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(event) => { event.preventDefault(); setSearch(searchInput.trim()); }}>
+            <form className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2" onSubmit={(event) => { event.preventDefault(); setSearch(searchInput.trim()); }}>
               <div className="relative min-w-0"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input aria-label={'Tìm câu hỏi trong ' + (contentMode ? 'Content' : 'khóa học')} className="pl-9" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} maxLength={120} placeholder="Tìm câu hỏi..." /></div>
               <Button type="submit" variant="outline" disabled={listLoading}><Search className="mr-2 size-4" />Tìm</Button>
             </form>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div className="mt-2 grid grid-cols-1 gap-2 @min-[28rem]/qa:grid-cols-2">
               <SoftSelect aria-label="Phạm vi tìm kiếm" size="sm" value={scope} onValueChange={(value) => setScope(value as QaScope)} options={[{ value: 'LESSON', label: 'Bài học này' }, { value: 'COURSE', label: contentMode ? 'Toàn Content' : 'Toàn khóa học' }]} />
               <SoftSelect aria-label="Trạng thái câu hỏi" size="sm" value={status} onValueChange={(value) => setStatus(value as QaListStatus)} options={STATUS_OPTIONS} />
             </div>
             <p className="mt-2 text-xs text-muted-foreground">{listLoading ? 'Đang tải...' : totalQuestions + ' câu hỏi'}</p>
           </div>
           {listLoading ? <div className="p-4"><LoadingState title="Đang tải câu hỏi..." /></div> : listError ? <div className="p-4"><ErrorState title="Không thể tải câu hỏi" description={listError} onRetry={() => void loadQuestions(1, false)} /></div> : questions.length === 0 ? (
-            <div className="p-4"><EmptyState icon={MessageCircle} title={search ? 'Không tìm thấy câu hỏi phù hợp' : 'Chưa có câu hỏi trong phạm vi này'} description={search ? 'Hãy thử từ khóa khác hoặc xóa bộ lọc.' : 'Khi có câu hỏi trong bài học, câu hỏi sẽ xuất hiện tại đây.'} action={search ? <Button type="button" variant="outline" onClick={() => { setSearchInput(''); setSearch(''); setStatus('all'); }}>Xóa bộ lọc</Button> : undefined} /></div>
+            <div role="status" className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+              <MessageCircle className="size-5 text-primary/70" aria-hidden="true" />
+              <p className="text-sm font-semibold text-foreground">{search ? 'Không tìm thấy câu hỏi phù hợp' : 'Chưa có câu hỏi trong phạm vi này'}</p>
+              <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">{search ? 'Thử từ khóa khác hoặc xóa bộ lọc để xem thêm câu hỏi.' : 'Câu hỏi trong phạm vi này sẽ xuất hiện tại đây.'}</p>
+              {search ? <Button type="button" size="sm" variant="ghost" onClick={() => { setSearchInput(''); setSearch(''); setStatus('all'); }}>Xóa bộ lọc</Button> : null}
+            </div>
           ) : (
             <div className="divide-y divide-slate-100">{questions.map((question) => (
               <button key={question.id} type="button" aria-current={selectedQuestionId === question.id ? 'true' : undefined} onClick={() => selectQuestion(question.id)} className={'block w-full min-w-0 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ' + (selectedQuestionId === question.id ? 'bg-primary/5 shadow-[inset_3px_0_0_hsl(var(--primary))]' : 'hover:bg-slate-50')}>
@@ -427,11 +451,11 @@ export function QaPanel({
           )}
         </div>
 
-        <div className={(selectedQuestionId ? 'block ' : 'hidden lg:block ') + 'min-w-0 rounded-xl border border-slate-200 bg-white'}>
+        {selectedQuestionId || questions.length > 0 ? <div className={(selectedQuestionId ? 'block ' : 'hidden @min-[52rem]/qa:block ') + 'min-w-0 rounded-lg border border-slate-200 bg-white'}>
           {selectedQuestionId ? (
             <>
               <div className="flex items-start gap-3 border-b border-slate-200 p-4 sm:p-5">
-                <Button type="button" variant="ghost" size="sm" className="shrink-0 px-2 lg:hidden" onClick={() => { selectedIdRef.current = ''; setSelectedQuestionId(''); setSelectedQuestion(null); }} aria-label="Quay lại danh sách câu hỏi"><ArrowLeft className="size-4" /></Button>
+                <Button type="button" variant="ghost" size="sm" className="shrink-0 px-2 @min-[52rem]/qa:hidden" onClick={() => { selectedIdRef.current = ''; setSelectedQuestionId(''); setSelectedQuestion(null); }} aria-label="Quay lại danh sách câu hỏi"><ArrowLeft className="size-4" /></Button>
                 <div className="min-w-0 flex-1">
                   {detailLoading ? <LoadingState title="Đang tải hội thoại..." /> : detailError ? <ErrorState title="Không thể tải hội thoại" description={detailError} onRetry={() => void loadQuestionDetail(selectedQuestionId)} /> : selectedQuestion ? (
                     <>
@@ -473,8 +497,8 @@ export function QaPanel({
                 </div>
               ) : null}
             </>
-          ) : <div className="p-4"><EmptyState icon={MessageCircle} title="Chọn một câu hỏi" description="Chọn câu hỏi trong danh sách để xem nội dung trao đổi." /></div>}
-        </div>
+          ) : <div className="hidden min-h-56 flex-col items-center justify-center gap-2 px-5 py-8 text-center @min-[52rem]/qa:flex"><MessageCircle className="size-5 text-primary/70" aria-hidden="true" /><p className="text-sm font-semibold text-foreground">Chọn một câu hỏi</p><p className="text-xs text-muted-foreground">Nội dung trao đổi sẽ hiện tại đây.</p></div>}
+        </div> : null}
       </div>
       {message ? <p role={message.type === 'error' ? 'alert' : 'status'} className={'rounded-lg px-3 py-2 text-sm ' + (message.type === 'error' ? 'border border-rose-200 bg-rose-50 text-rose-800' : 'border border-emerald-200 bg-emerald-50 text-emerald-800')}>{message.text}</p> : null}
     </section>
