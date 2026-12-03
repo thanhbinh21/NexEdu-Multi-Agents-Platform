@@ -12,11 +12,11 @@ export class AiUseGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<{ method: string; url: string; headers: Record<string, string | string[] | undefined> }>();
     const path = req.url.split('?')[0]!;
     const actor = { userId: readHeaderValue(req.headers['x-user-id']), userRole: '', traceId: readHeaderValue(req.headers['x-trace-id']) };
-    const research = path.includes('/research');
+    const research = path.includes('/research') || path.includes('/delegations');
     const operator = path.includes('/learning-operator') || path.includes('/drafts/operator');
     const feature = research ? 'research-text' : operator ? 'learning-assistant' : 'learning-assistant';
     const statusRead = req.method === 'GET' && path.endsWith('/capabilities');
-    const use = statusRead || req.method !== 'GET' && req.method !== 'DELETE' && !path.endsWith('/cancel') && !path.endsWith('/recover');
+    const use = statusRead || (req.method !== 'GET' && req.method !== 'DELETE' && !path.endsWith('/cancel') && !path.endsWith('/recover') && !path.endsWith('/decline'));
     const auth = new AgentAccountClient();
     try {
       const current = await auth.getAccount(actor);

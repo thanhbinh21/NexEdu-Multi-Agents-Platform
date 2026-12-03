@@ -101,4 +101,80 @@ describe.skipIf(!enabled)('AI background worker permits against Development Redi
     await store.release({ ...research1, leaseToken: 99 }, 'RESEARCH');
     expect(await store.renew(research1, 5_000, 'RESEARCH')).toBe(true);
   });
+
+  it('enforces versioned R2 + I2 lane isolation on real Development Redis without letting Research borrow interactive reserve', async () => {
+    const policy = {
+      revision: 99,
+      researchSlots: 2,
+      interactiveReservedSlots: 2,
+      maxOutstandingResearch: 20,
+      maxOutstandingResearchPerActor: 8,
+      researchExecutionsPerActor: 1,
+      leaseMs: 5_000,
+    };
+    const r1: BackgroundWorkerPermit = { ownerId: randomUUID(), targetId: randomUUID(), leaseToken: 1, writerGeneration: 99 };
+    const r2: BackgroundWorkerPermit = { ownerId: randomUUID(), targetId: randomUUID(), leaseToken: 1, writerGeneration: 99 };
+    const r3: BackgroundWorkerPermit = { ownerId: randomUUID(), targetId: randomUUID(), leaseToken: 1, writerGeneration: 99 };
+    const i1: BackgroundWorkerPermit = { ownerId: r1.ownerId, targetId: randomUUID(), leaseToken: 1, writerGeneration: 99 };
+    const i2: BackgroundWorkerPermit = { ownerId: randomUUID(), targetId: randomUUID(), leaseToken: 1, writerGeneration: 99 };
+    const i3: BackgroundWorkerPermit = { ownerId: randomUUID(), targetId: randomUUID(), leaseToken: 1, writerGeneration: 99 };
+
+    try {
+      const a1 = await store.reserveWithPolicy(r1, policy, 'RESEARCH');
+      const a2 = await store.reserveWithPolicy(r2, policy, 'RESEARCH');
+      const a3 = await store.reserveWithPolicy(r3, policy, 'RESEARCH');
+      expect(a1.acquired).toBe(true);
+      expect(a1.permitValidUntil).toBeInstanceOf(Date);
+      expect(a2.acquired).toBe(true);
+      // 3rd Research denied even though 2 interactive slots are free (cannot borrow reserve!)
+      expect(a3.acquired).toBe(false);
+
+      // Same actor as r1 + another actor can claim both interactive slots simultaneously
+      const b1 = await store.reserveWithPolicy(i1, policy, 'INTERACTIVE');
+      const b2 = await store.reserveWithPolicy(i2, policy, 'INTERACTIVE');
+      const b3 = await store.reserveWithPolicy(i3, policy, 'INTERACTIVE');
+      expect(b1.acquired).toBe(true);
+      expect(b2.acquired).toBe(true);
+      // 5th active slot (3rd interactive) denied
+      expect(b3.acquired).toBe(false);
+
+      // Wrong capacityRevision or leaseToken cannot renew
+      expect((await store.renewWithPolicy(r1, { ...policy, revision: 100 }, 'RESEARCH')).renewed).toBe(false);
+      expect((await store.renewWithPolicy({ ...r1, leaseToken: 99 }, policy, 'RESEARCH')).renewed).toBe(false);
+      expect((await store.renewWithPolicy(r1, policy, 'RESEARCH')).renewed).toBe(true);
+    } finally {
+      await Promise.all([
+        store.releaseWithPolicy(r1, policy, 'RESEARCH').catch(() => undefined),
+        store.releaseWithPolicy(r2, policy, 'RESEARCH').catch(() => undefined),
+        store.releaseWithPolicy(i1, policy, 'INTERACTIVE').catch(() => undefined),
+        store.releaseWithPolicy(i2, policy, 'INTERACTIVE').catch(() => undefined),
+      ]);
+    }
+  });
+
+  it('renews the same policy permit after the Redis client reconnects', async () => {
+    const policy = { revision: Date.now(), researchSlots: 2, interactiveReservedSlots: 2,
+      maxOutstandingResearch: 20, maxOutstandingResearchPerActor: 8, researchExecutionsPerActor: 1, leaseMs: 5_000 };
+    const permit: BackgroundWorkerPermit = { ownerId: randomUUID(), targetId: randomUUID(), leaseToken: 1, writerGeneration: 1 };
+    let reserved = false;
+    let disconnected = false;
+    try {
+      reserved = (await store.reserveWithPolicy(permit, policy, 'RESEARCH')).acquired;
+      expect(reserved).toBe(true);
+
+      await closeCache();
+      disconnected = true;
+      await initCache(process.env.CACHE_REDIS_URL!);
+      disconnected = false;
+
+      const reconnectedStore = new RedisBackgroundWorkerPermitStore();
+      expect((await reconnectedStore.renewWithPolicy(permit, policy, 'RESEARCH')).renewed).toBe(true);
+      await reconnectedStore.releaseWithPolicy(permit, policy, 'RESEARCH');
+      reserved = false;
+      expect((await store.renewWithPolicy(permit, policy, 'RESEARCH')).renewed).toBe(false);
+    } finally {
+      if (disconnected) await initCache(process.env.CACHE_REDIS_URL!).catch(() => undefined);
+      if (reserved) await new RedisBackgroundWorkerPermitStore().releaseWithPolicy(permit, policy, 'RESEARCH').catch(() => undefined);
+    }
+  });
 });

@@ -61,6 +61,40 @@ describe('learning research report format', () => {
     expect(buildResearchReportSections(input).kind).toBe('REPORT');
     expect(formatResearchReportMarkdown(input)).not.toContain('Dưới đây là một số kết quả và đề xuất nhanh');
   });
+  it('keeps a model-only reportText intact and adds its provenance caveat to Markdown output', () => {
+    const reportText = '# Kế hoạch triển khai\n\nBắt đầu bằng một MVP nhỏ.';
+    const input = makeInput({
+      reportText,
+      findings: [],
+      reportMeta: { researchMode: 'GENERAL_RESEARCH', generatedAt, provenanceMode: 'MODEL_ONLY_ADVISORY' },
+      limitations: ['Chưa có kiểm thử tải thực tế.'],
+      conflicts: ['Hai nguồn nêu khác nhau về phiên bản hỗ trợ.'],
+    });
+
+    const markdown = formatResearchReportMarkdown(input);
+    const caveat = 'Tư vấn dựa trên kiến thức mô hình — chưa đối chiếu tài liệu nguồn ngoài.';
+
+    expect(markdown).toContain(reportText);
+    expect(markdown).toContain(caveat);
+    expect(markdown.indexOf(caveat)).toBeLessThan(markdown.indexOf('# Kế hoạch triển khai'));
+    expect(markdown).toContain('Chưa có kiểm thử tải thực tế.');
+    expect(markdown).toContain('Hai nguồn nêu khác nhau về phiên bản hỗ trợ.');
+    expect(markdown).toContain('## Tài liệu tham khảo');
+    expect(markdown).toContain('[PostgreSQL 16 — Transactions](https://www.postgresql.org/docs/16/tutorial-transactions.html)');
+    expect(markdown).toContain('Copyright PostgreSQL Global Development Group');
+    expect(markdown).not.toContain(generatedAt);
+  });
+  it('omits report headings whose body has no content', () => {
+    const input = makeInput({
+      findings: [], conflicts: [], limitations: [], sources: [], summary: 'Nghiên cứu chưa có đủ dữ liệu.',
+      reportMeta: { researchMode: 'GENERAL_RESEARCH', generatedAt, disposition: 'REPORT' },
+    });
+    const markdown = formatResearchReportMarkdown(input);
+    expect(markdown).not.toContain('## Phân tích phát hiện');
+    expect(markdown).not.toContain('## Khuyến nghị');
+    expect(markdown).not.toContain('## Tài liệu tham khảo');
+    expect(markdown).toContain('## Kết luận');
+  });
   it('uses the canonical report disposition, tables, rationale and citations instead of legacy findings', () => {
     const input = makeInput({ summary: 'Legacy fallback', findings: [], reportDocument: {
       version: 1, language: 'vi', title: 'Thiết kế MVP', summary: 'Chọn một kiến trúc đơn giản.',

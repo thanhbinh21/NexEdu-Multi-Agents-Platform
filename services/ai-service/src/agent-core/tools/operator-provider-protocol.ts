@@ -19,13 +19,16 @@ export type OperatorProviderErrorCode =
 export class OperatorProviderError extends Error {
   readonly phase?: 'countTokens' | 'generateContent';
   readonly failoverEligible?: boolean;
+  readonly dispatchCertainty?: 'NOT_SENT' | 'SENT' | 'UNKNOWN';
   constructor(readonly code: OperatorProviderErrorCode, readonly usage?: { inputTokens: number; outputTokens: number },
     readonly httpStatus?: number, readonly retryHint?: 'REPAIR_TOOL_CALL', readonly retryAfterMs?: number,
-    readonly notDispatched = false, options?: { phase?: 'countTokens' | 'generateContent'; failoverEligible?: boolean }) {
+    readonly notDispatched = false, options?: { phase?: 'countTokens' | 'generateContent'; failoverEligible?: boolean;
+      dispatchCertainty?: 'NOT_SENT' | 'SENT' | 'UNKNOWN' }) {
     super(code);
     this.name = 'OperatorProviderError';
     this.phase = options?.phase;
     this.failoverEligible = options?.failoverEligible;
+    this.dispatchCertainty = options?.dispatchCertainty;
   }
 }
 

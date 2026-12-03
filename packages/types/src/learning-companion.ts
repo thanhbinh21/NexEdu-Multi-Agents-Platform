@@ -2,6 +2,11 @@ import { z } from 'zod';
 import { agentAvailabilityStateSchema, aiHarnessProjectionSchema, aiHarnessStateSchema, aiPendingActionV1Schema, backupConsentProfileSchema } from './ai-harness.js';
 import { companionReadCallsV1Schema } from './companion-read-contract.js';
 import { researchUseSelectionV1Schema, researchUseV1Schema } from './learning-research.js';
+import {
+  companionTurnPresentationV1Schema,
+  delegationDecisionV1Schema,
+  researchDelegationRefV1Schema,
+} from './agent-collaboration.js';
 
 export const COMPANION_BOUNDS = {
   textChars: 4_000,
@@ -127,6 +132,7 @@ export const createCompanionTurnRequestSchema = requestBody(z.object({
 export type CreateCompanionTurnRequest = z.infer<typeof createCompanionTurnRequestSchema>;
 export const companionContextRefSchema = companionContextRefSchemaBase;
 export type CompanionContextRef = z.infer<typeof companionContextRefSchema>;
+export const companionContextRefsSchema = z.array(companionContextRefSchema).min(1).max(COMPANION_BOUNDS.contextRefs);
 
 export const companionReadEntityRefV1Schema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('MY_ROADMAP'), id: uuid }).strict(),
@@ -573,6 +579,7 @@ export const companionActionDecisionV2Schema = z.discriminatedUnion('kind', [
     attemptedOperation: z.enum(['UPDATE', 'REMOVE', 'OTHER']),
     message: boundedNonblank(1_000).optional(),
   }).strict(),
+  delegationDecisionV1Schema,
 ]);
 export type CompanionActionDecisionV2 = z.infer<typeof companionActionDecisionV2Schema>;
 
@@ -910,6 +917,8 @@ export const companionTurnViewSchema = z.object({
   composition: companionCompositionProgressV1Schema.optional(),
   compositionRef: companionCompositionRefV1Schema.optional(),
   researchUse: z.array(researchUseV1Schema).max(3).optional(),
+  researchDelegationRef: researchDelegationRefV1Schema.optional(),
+  presentation: companionTurnPresentationV1Schema.optional(),
   imageRefs: z.array(z.object({
     attachmentId: uuid,
     filename: boundedNonblank(120).optional(),
@@ -1097,6 +1106,16 @@ export const companionGenerationInputSchema = z.object({
   actionOptions: companionActionOptionsSchema.optional(),
   readView: companionReadViewV1Schema.optional(),
   researchContext: z.array(companionResearchContextItemSchema).max(3).optional(),
+  researchAdvisorUnavailable: z.literal(true).optional(),
+  delegationOptions: z.object({
+    enabled: z.literal(true),
+    availableCapabilities: z.array(z.literal('research.advisor')).min(1).max(1),
+    observedContextRefs: z.array(z.object({
+      id: z.string().trim().min(1).max(120),
+      type: z.enum(['PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM', 'MY_ROADMAP', 'USER_CLARIFICATION']),
+      title: boundedNonblank(200),
+    }).strict()).max(12).optional(),
+  }).strict().optional(),
 }).strict().superRefine((input, context) => {
   if (input.retrievalReason === 'MATCH' && input.passages.length === 0) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['retrievalReason'], message: 'MATCH requires eligible passages' });

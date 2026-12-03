@@ -2,22 +2,25 @@ import { z } from 'zod';
 import {
   agentOwnedRoadmapDetailArgsV1Schema, agentOwnedRoadmapReadArgsV1Schema, agentPublicRoadmapDetailArgsV1Schema,
   agentPublicRoadmapReadArgsV1Schema,
+  delegateResearchToolArgsV1Schema, delegationDecisionV1Schema,
   operatorDecisionSchema, operatorReasonClaimSchema, operatorReasonSchema,
   previewSkillsArgsSchema, readItemArgsSchema, readSkillArgsSchema, searchSkillsArgsSchema,
   prepareRemovePlacementsArgsSchema, prepareRenameTitleArgsSchema, prepareReorderPlacementsArgsSchema,
+  type DelegationDecisionV1,
 } from '@lms/types';
 
-export type CapabilityEntry = 'COMPANION_READ' | 'OPERATOR';
-export type CapabilityEffect = 'READ' | 'PREPARE';
+export type CapabilityEntry = 'COMPANION' | 'COMPANION_READ' | 'OPERATOR';
+export type CapabilityEffect = 'READ' | 'PREPARE' | 'DELEGATE';
 export type CapabilityDefinition = {
   name: string;
   version: 1;
   owner: 'COURSE' | 'LEARNING' | 'AI';
   effect: CapabilityEffect;
   purpose: 'companion-text' | 'operator-decision';
+  executionPurpose?: 'research-text';
   inputSchema: z.ZodTypeAny;
   permission: string;
-  exportPolicy: 'PUBLIC_CATALOG' | 'OWNER_SCOPED_READ' | 'OWNER_PREPARE' | 'NONE';
+  exportPolicy: 'PUBLIC_CATALOG' | 'OWNER_SCOPED_READ' | 'OWNER_PREPARE' | 'SELECTED_CONTEXT' | 'NONE';
   availabilityKey: string;
   executorKey: string;
   description: string;
@@ -92,6 +95,11 @@ const definitions: CapabilityDefinition[] = [
   { name: 'stop_operator', version: 1, owner: 'AI', effect: 'READ', purpose: 'operator-decision', inputSchema: operatorStopArgs,
     permission: 'safe-stop', exportPolicy: 'NONE', availabilityKey: 'operator-decision', executorKey: 'stop-operator',
     description: 'Safely stop, including refusal of requests outside technology learning with OUTSIDE_SCOPE.', entry: 'OPERATOR' },
+  { name: 'delegate_research', version: 1, owner: 'AI', effect: 'DELEGATE', purpose: 'companion-text', executionPurpose: 'research-text',
+    inputSchema: delegateResearchToolArgsV1Schema, permission: 'research-delegation', exportPolicy: 'SELECTED_CONTEXT',
+    availabilityKey: 'research-delegation', executorKey: 'delegate-research',
+    description: 'Propose Research Advisor for a focused technology question needing authoritative sources or a comparison of two options by at most two decision criteria. The specialist finds sources, so a URL is optional. Suggest a narrow focus within broad requests. Write goal and focusQuestions in the learner’s language. Await separate consent. Use clarify_intent if the question lacks a target, and answer_learning for simple conceptual Q&A.',
+    entry: 'COMPANION' },
 ];
 
 export function getCapabilityDefinitions(entry: CapabilityEntry): CapabilityDefinition[] {
@@ -361,4 +369,46 @@ export function parseOperatorToolCall(value: unknown) {
   if (!args.success) return undefined;
   const decision = operatorDecisionSchema.safeParse({ kind: 'tool', name: definition.name, args: args.data });
   return decision.success && decision.data.kind === 'tool' ? decision.data : undefined;
+}
+
+export function projectCompanionDelegationProviderDeclaration(observedContextRefIds?: readonly string[]) {
+  const definition = getCapabilityDefinitions('COMPANION').find((candidate) => candidate.name === 'delegate_research');
+  if (!definition) throw new Error('MISSING_DELEGATE_RESEARCH_CAPABILITY');
+  const schema = projectOperatorDecodingSchema(projectProviderSchema(definition.inputSchema));
+  const properties = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+  if (properties.contextRefIds) {
+    properties.contextRefIds = observedContextRefIds?.length
+      ? { type: 'array', items: { type: 'string', enum: [...observedContextRefIds] } }
+      : { type: 'array', items: { type: 'string' }, description: 'Omit or pass empty array when no context refs are observed.' };
+  }
+  return {
+    name: definition.name,
+    description: definition.description,
+    parameters: { ...schema, properties },
+  };
+}
+
+export function parseCompanionDelegationCall(
+  rawArgs: unknown,
+  allowedContextRefIds?: ReadonlySet<string>,
+): DelegationDecisionV1 | undefined {
+  const definition = getCapabilityDefinitions('COMPANION').find((candidate) => candidate.name === 'delegate_research');
+  if (!definition) return undefined;
+  const parsedArgs = definition.inputSchema.safeParse(rawArgs);
+  if (!parsedArgs.success) return undefined;
+  const data = parsedArgs.data as z.infer<typeof delegateResearchToolArgsV1Schema>;
+  if (allowedContextRefIds && data.contextRefIds.some((id) => !allowedContextRefIds.has(id))) {
+    return undefined;
+  }
+  const decision = delegationDecisionV1Schema.safeParse({
+    kind: 'DELEGATE_RESEARCH',
+    capability: 'research.advisor',
+    capabilityVersion: 1,
+    goal: data.goal,
+    deliverable: data.deliverable,
+    language: data.language,
+    focusQuestions: data.focusQuestions,
+    contextRefIds: data.contextRefIds,
+  });
+  return decision.success ? decision.data : undefined;
 }

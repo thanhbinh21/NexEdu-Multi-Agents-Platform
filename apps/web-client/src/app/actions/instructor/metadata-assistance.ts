@@ -31,7 +31,7 @@ export interface CreatorMetadataProposalDto {
     sectionTitles?: Array<{ sectionId: string; title: string }>;
   };
   appliedPatch?: CreatorMetadataProposalDto['patch'] | null;
-  mode: 'mock' | 'gemini';
+  mode: 'mock' | 'ai' | 'gemini'; // Gemini is retained only for historical proposal records.
   model: string;
   promptVersion: string;
   schemaVersion: string;
@@ -50,7 +50,7 @@ const metadataAssistancePath = (courseId: string) =>
   `/course/api/creator/courses/${encodeURIComponent(courseId)}/metadata-assistance`;
 
 export async function getCreatorMetadataAssistanceCapabilityAction(courseId: string) {
-  return callApi<{ enabled: boolean; mode: 'disabled' | 'mock' | 'gemini'; mockOnly: boolean; message: string; termsVersion?: string; profileVersion?: string; disclosure?: string }>(
+  return callApi<{ enabled: boolean; mode: 'disabled' | 'mock' | 'ai'; mockOnly: boolean; message: string; termsVersion?: string; profileVersion?: string; disclosure?: string }>(
     `${metadataAssistancePath(courseId)}/capability`, { method: 'GET' }, true,
   );
 }

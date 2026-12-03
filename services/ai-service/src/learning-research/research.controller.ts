@@ -29,9 +29,12 @@ import {
   safeAgentErrorReason,
   safeAgentStatusCode,
 } from '../agent-core/agent-runtime.error.js';
+import { companionConversationQuerySchema } from '@lms/types';
 import { ResearchTaskService } from './research-task.service.js';
+import { ResearchDelegationService } from './research-delegation.service.js';
 import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
 import { ResearchPdfRendererService } from './report/research-pdf-renderer.service.js';
+import { researchTasksListQueryV1Schema } from '@lms/types';
 
 type ResearchRequest = {
   headers: Record<string, string | string[] | undefined>;
@@ -45,10 +48,8 @@ type ResearchPdfResponse = {
 };
 
 function actorFrom(req: ResearchRequest): { userId: string; traceId: string } {
-  const userId =
-    (req.headers['x-user-id'] as string) ||
-    ((req.body as Record<string, unknown>)?.actorId as string) ||
-    '';
+  const rawUserId = req.headers['x-user-id'];
+  const userId = typeof rawUserId === 'string' ? rawUserId.trim() : '';
   const traceId = readTraceId(req.headers);
   if (!userId) {
     throw new HttpException(
@@ -109,7 +110,90 @@ export class ResearchController {
     @Inject(ResearchTaskService) private readonly researchTasks: ResearchTaskService,
     @Inject(ResearchPdfRendererService)
     private readonly pdfRenderer: ResearchPdfRendererService = new ResearchPdfRendererService(),
+    @Inject(ResearchDelegationService)
+    private readonly delegations?: ResearchDelegationService,
   ) {}
+
+  @Get('learning-companion/conversations/:conversationId/delegations')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async listConversationDelegations(
+    @Req() req: ResearchRequest,
+    @Param('conversationId') conversationId: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      if (!this.delegations) throw new AgentRuntimeError('UNAVAILABLE', 503);
+      const parsedQuery = companionConversationQuerySchema.safeParse(cursor === undefined ? {} : { cursor });
+      if (!parsedQuery.success) throw new AgentRuntimeError('INVALID_INPUT', 400);
+      const data = await this.delegations.list(actor, conversationId, parsedQuery.data.cursor);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Đã tải danh sách đề xuất nghiên cứu.',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('learning-companion/conversations/:conversationId/delegations/:delegationId/accept')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async acceptConversationDelegation(
+    @Req() req: ResearchRequest,
+    @Param('conversationId') conversationId: string,
+    @Param('delegationId') delegationId: string,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      if (!this.delegations) throw new AgentRuntimeError('UNAVAILABLE', 503);
+      const data = await this.delegations.accept(actor, conversationId, delegationId, body, actor.traceId);
+      return {
+        success: true,
+        code: HttpStatus.ACCEPTED,
+        message: 'Đã tiếp nhận yêu cầu nghiên cứu sâu.',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('learning-companion/conversations/:conversationId/delegations/:delegationId/decline')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async declineConversationDelegation(
+    @Req() req: ResearchRequest,
+    @Param('conversationId') conversationId: string,
+    @Param('delegationId') delegationId: string,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      if (!this.delegations) throw new AgentRuntimeError('UNAVAILABLE', 503);
+      const data = await this.delegations.decline(actor, conversationId, delegationId, body);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Đã cập nhật trạng thái từ chối đề xuất nghiên cứu.',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
 
   @Get('learning-companion/research/capabilities')
   @Header('Cache-Control', 'private, no-store')
@@ -170,7 +254,9 @@ export class ResearchController {
   ) {
     const actor = actorFrom(req);
     try {
-      const data = await this.researchTasks.listResearchTasks(actor.userId, conversationId, cursor);
+      const parsedQuery = companionConversationQuerySchema.safeParse(cursor === undefined ? {} : { cursor });
+      if (!parsedQuery.success) throw new AgentRuntimeError('INVALID_INPUT', 400);
+      const data = await this.researchTasks.listResearchTasks(actor.userId, conversationId, parsedQuery.data.cursor);
       return {
         success: true,
         code: HttpStatus.OK,
@@ -271,10 +357,26 @@ export class ResearchController {
   async listStandaloneResearch(
     @Req() req: ResearchRequest,
     @Query('cursor') cursor?: string,
+    @Query('scope') scope?: string,
+    @Query('limit') limit?: string,
   ) {
     const actor = actorFrom(req);
     try {
-      const data = await this.researchTasks.listResearchTasks(actor.userId, undefined, cursor);
+      const parsedQuery = researchTasksListQueryV1Schema.safeParse({
+        ...(cursor !== undefined ? { cursor } : {}),
+        ...(scope !== undefined ? { scope } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      if (!parsedQuery.success) {
+        throw new AgentRuntimeError('INVALID_INPUT', 400);
+      }
+      const data = await this.researchTasks.listResearchTasks(
+        actor.userId,
+        undefined,
+        parsedQuery.data.cursor,
+        parsedQuery.data.scope ?? 'all',
+        parsedQuery.data.limit,
+      );
       return {
         success: true,
         code: HttpStatus.OK,

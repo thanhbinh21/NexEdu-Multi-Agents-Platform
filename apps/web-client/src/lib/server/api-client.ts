@@ -37,7 +37,7 @@ function authContextChanged<T>(): ApiResponse<T> {
   return {
     success: false,
     code: 409,
-    message: 'The signed-in account changed. Reload this page before continuing.',
+    message: 'Phiên đăng nhập đã thay đổi. Vui lòng tải lại trang trước khi tiếp tục.',
     data: null,
     trace_id: '',
   };

@@ -62,12 +62,17 @@ describe('CompanionController (AI Service)', () => {
       { userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' }, '11111111-1111-4111-8111-111111111111', body);
   });
 
-  it('resolves local context using the authenticated actor and validated references', async () => {
+  it('resolves up to five local context refs using the authenticated actor and rejects a sixth', async () => {
     const req = { headers: { 'x-user-id': 'learner-1', 'x-user-role': 'learner', 'x-trace-id': 'trace-1' } };
-    const body = { refs: [{ kind: 'SKILL_ROADMAP', id: 'roadmap.sql' }] };
+    const refs = ['roadmap.java', 'roadmap.python', 'roadmap.sql', 'roadmap.react', 'roadmap.node']
+      .map((id) => ({ kind: 'SKILL_ROADMAP' as const, id }));
+    const body = { refs };
     const res = await controller.resolveContexts(req, body);
     expect(res).toMatchObject({ success: true, data: { contexts: [], rejected: [] } });
-    expect(dummyCompanion.resolveContexts).toHaveBeenCalledWith({ userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' }, body.refs);
+    expect(dummyCompanion.resolveContexts).toHaveBeenCalledExactlyOnceWith(
+      { userId: 'learner-1', userRole: 'learner', traceId: 'trace-1' }, refs);
+    await expect(controller.resolveContexts(req, { refs: [...refs, { kind: 'SKILL_ROADMAP', id: 'roadmap.go' }] })).rejects.toBeDefined();
+    expect(dummyCompanion.resolveContexts).toHaveBeenCalledOnce();
   });
 
   it('returns companion capabilities', async () => {

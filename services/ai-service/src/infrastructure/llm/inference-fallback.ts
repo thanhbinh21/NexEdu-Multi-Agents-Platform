@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 export const inferenceFallbackV1Schema = z.object({
   version: z.literal(1), workflowAttempt: z.literal(1), switchConsumed: z.literal(true),
-  activeProvider: z.enum(['openrouter', 'groq', 'deepseek']),
+  activeProvider: z.enum(['openrouter', 'groq', 'deepseek', 'openai-compatible']),
   sourceRequestId: z.string().uuid(), backupRootRequestId: z.string().uuid(), activeRequestId: z.string().uuid(),
   sourceRevision: z.number().int().positive(), claimedAt: z.string().datetime(),
   reasonCode: z.enum(['PROVIDER_UNAVAILABLE', 'PROVIDER_QUOTA', 'PROVIDER_TRANSPORT_UNCERTAIN']),
@@ -29,7 +29,7 @@ type FallbackEvidence = {
 
 export function classifyInferenceFallback(evidence: FallbackEvidence): 'ELIGIBLE' | 'BLOCKED' {
   const failure = evidence.failure;
-  if (!failure || !['gemini', 'groq', 'deepseek'].includes(failure.provider) || failure.dispatchCertainty !== 'NOT_SENT' || evidence.switchConsumed
+  if (!failure || !['groq', 'deepseek'].includes(failure.provider) || failure.dispatchCertainty !== 'NOT_SENT' || evidence.switchConsumed
     || !evidence.restartSafe || !evidence.routeAuthorized || !evidence.budgetReady || evidence.sourceHasResult) return 'BLOCKED';
   if (failure.origin !== 'PROVIDER') return 'BLOCKED';
   const transient = failure.category === 'TRANSIENT_SERVER_ERROR' && failure.httpStatus !== undefined

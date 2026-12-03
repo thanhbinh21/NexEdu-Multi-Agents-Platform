@@ -182,7 +182,7 @@ export function AgentChatComposer({
 
         {/* Active Feedback / Workflow / Image / Context Chips */}
         {feedbackTask && (
-          <div className="flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+          <div className="flex items-center justify-between rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">
             <span className="truncate">
               Đang góp ý điều chỉnh: <strong>{feedbackTask.proposal?.title || 'Đề xuất lộ trình'}</strong>
             </span>
@@ -359,6 +359,7 @@ export function AgentChatComposer({
           <form
             onSubmit={(event) => {
               event.preventDefault();
+              if (!canSubmit) return;
               onSubmit();
             }}
             className="rounded-2xl border border-border/80 bg-background/85 p-2.5 shadow-sm backdrop-blur-md transition-all focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15"

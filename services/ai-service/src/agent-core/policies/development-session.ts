@@ -34,7 +34,6 @@ export function computeDevelopmentSessionApprovalHash(
     version: 1,
     id: session.id,
     mode: session.mode,
-    allowedActors: session.allowedActors,
     startsAt: session.startsAt,
     expiresAt: session.expiresAt,
     ...(session.operational ? { operational: session.operational } : {}),
@@ -110,11 +109,11 @@ export function parseDevelopmentSession(raw: string): DevelopmentSessionRuntime 
     hasRemainingBudget() {
       return budget?.hasRemainingBudget() ?? true;
     },
-    allows(actorId: string, now = Date.now(), lane?: 'COMPANION' | 'OPERATOR') {
+    allows(_actorId: string, now = Date.now(), lane?: 'COMPANION' | 'OPERATOR') {
       if (state !== 'ACTIVE') return false;
       if (lane === 'COMPANION' && !definition.allowCompanion) return false;
       if (lane === 'OPERATOR' && !definition.allowOperator) return false;
-      return (Boolean(definition.operational) || definition.allowedActors.includes(actorId)) && now >= startsAt && now < expiresAt && (budget?.hasRemainingBudget() ?? true);
+      return now >= startsAt && now < expiresAt && (budget?.hasRemainingBudget() ?? true);
     },
     applyRecoverySnapshot(snapshot) {
       budget?.applyRecoverySnapshot(snapshot);
@@ -186,22 +185,35 @@ export async function reconcileDevelopmentSession(
     status: 'ACTIVE',
   };
 
+  const needsBindingRefresh = (prior: Partial<DevelopmentSessionBindingRecord>): boolean => {
+    if (prior.status === 'STOPPED') {
+      session.stop();
+      throw new Error('DEVELOPMENT_SESSION_TAMPERED_OR_STOPPED');
+    }
+    if (prior.approvalHash === definition.approvalHash) {
+      return false;
+    }
+    if (!definition.operational) {
+      session.stop();
+      throw new Error('DEVELOPMENT_SESSION_TAMPERED_OR_STOPPED');
+    }
+    return true;
+  };
+
   if (options.persistBindingFile !== false) {
     const dirUrl = new URL('../../../../.tmp/agent1-dev-session/', import.meta.url);
     const fileUrl = new URL(`${definition.id}.json`, dirUrl);
     if (existsSync(fileUrl)) {
       const priorFile = JSON.parse(readFileSync(fileUrl, 'utf8')) as Partial<DevelopmentSessionBindingRecord>;
-      if (priorFile.approvalHash !== definition.approvalHash || priorFile.status === 'STOPPED') {
-        session.stop();
-        throw new Error('DEVELOPMENT_SESSION_TAMPERED_OR_STOPPED');
+      if (needsBindingRefresh(priorFile)) {
+        await fs.writeFile(fileUrl, JSON.stringify(expectedRecord), { flush: true });
       }
     } else {
       await fs.mkdir(dirUrl, { recursive: true });
       await fs.writeFile(fileUrl, JSON.stringify(expectedRecord), { flag: 'wx', flush: true }).catch(async () => {
         const retry = JSON.parse(await fs.readFile(fileUrl, 'utf8')) as Partial<DevelopmentSessionBindingRecord>;
-        if (retry.approvalHash !== definition.approvalHash || retry.status === 'STOPPED') {
-          session.stop();
-          throw new Error('DEVELOPMENT_SESSION_TAMPERED_OR_STOPPED');
+        if (needsBindingRefresh(retry)) {
+          await fs.writeFile(fileUrl, JSON.stringify(expectedRecord), { flush: true });
         }
       });
     }
@@ -211,9 +223,8 @@ export async function reconcileDevelopmentSession(
     const rawCached = await cache.get(redisKey);
     if (rawCached) {
       const priorCached = JSON.parse(rawCached) as Partial<DevelopmentSessionBindingRecord>;
-      if (priorCached.approvalHash !== definition.approvalHash || priorCached.status === 'STOPPED') {
-        session.stop();
-        throw new Error('DEVELOPMENT_SESSION_TAMPERED_OR_STOPPED');
+      if (needsBindingRefresh(priorCached)) {
+        await cache.set(redisKey, JSON.stringify(expectedRecord));
       }
     } else {
       await cache.set(redisKey, JSON.stringify(expectedRecord), definition.operational ? { NX: true } : { NX: true, PXAT: session.expiresAt });

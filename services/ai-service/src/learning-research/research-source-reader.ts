@@ -8,7 +8,7 @@ import {
 import { RESEARCH_BOUNDS, type ResearchEvidenceV1, type ResearchPlanV1 } from '@lms/types';
 import { load } from 'cheerio';
 import {
-  APPROVED_PUBLISHERS, getApprovedPublishersForFamilies,
+  APPROVED_PUBLISHERS, getApprovedPublishersForFamilies, PUBLISHER_INDEX_POLICY_VERSION, PUBLISHER_INDEX_POLICY_VERSION_V2,
   matchApprovedPublisherUrl,
   type MatchedPublisherUrl,
 } from './publisher-manifest.js';
@@ -26,6 +26,7 @@ export type ResearchCandidateRef = {
 
 export type ResearchSearchPolicy = {
   policyVersion: string;
+  publisherKeys?: readonly string[];
   maxIndexGets: number;
   onIndexGet?: () => void;
   versionConstraint?: string;
@@ -35,6 +36,7 @@ export type ResearchSearchPolicy = {
 
 export type ResearchReadPolicy = {
   policyVersion: string;
+  publisherKeys?: readonly string[];
   maxWireBytes: number;
   maxDecodedBytes: number;
   maxChars: number;
@@ -79,6 +81,7 @@ const RESEARCH_STOPWORDS = new Set([
   'thuc', 'kiem', 'tra', 'xem', 'co', 'khong', 'hay', 've', 'giua', 'nhu',
   'nao', 'quy', 'dinh', 'gi', 'bang', 'cac', 'cua',
 ]);
+const RESEARCH_STOPWORDS_V2 = new Set([...RESEARCH_STOPWORDS, 'version', 'versions', 'latest', 'current', 'phien', 'ban']);
 
 const VI_EN_QUERY_EXPANSIONS: ReadonlyArray<[RegExp, readonly string[]]> = [
   [/co\s*so\s*du\s*lieu|csdl/gu, ['database', 'sql', 'postgresql']],
@@ -93,6 +96,10 @@ const VI_EN_QUERY_EXPANSIONS: ReadonlyArray<[RegExp, readonly string[]]> = [
   [/chi\s*tiet\s*loi|bao\s*loi|xu\s*ly\s*loi/gu, ['error', 'problem', 'rfc9457']],
   [/sao\s*luu|khoi\s*phuc/gu, ['backup', 'recovery', 'restore']],
   [/kien\s*truc/gu, ['architecture', 'design', 'pattern']],
+  [/\bwal\b|\bnas\b|\bnfs\b|chia\s*se|he\s*thong\s*tap\s*tin|o\s*mang/gu, ['network', 'filesystem', 'shared', 'memory', 'locking']],
+  [/tuong\s*thich|trinh\s*duyet|du\s*phong\s*trinh\s*duyet/gu, ['fallback', 'compatibility', 'positioning']],
+  [/bo\s*nho|tran\s*bo\s*nho|gioi\s*han|out-of-core|spill/gu, ['spill', 'memory', 'limit', 'tuning', 'temp_directory', 'memory_limit']],
+  [/cuon|overflow|clipping/gu, ['scroll', 'clipping', 'overflow', 'shift', 'flip']],
 ];
 
 function foldVietnamese(input: string): string {
@@ -104,16 +111,18 @@ function foldVietnamese(input: string): string {
     .toLowerCase();
 }
 
-export function tokenizeResearchTerms(text: string): string[] {
-  const lower = text.toLowerCase();
+function tokenizeResearchTermsForScope(text: string, expanded: boolean): string[] {
   const folded = foldVietnamese(text);
-  const rawTokens = lower.split(/[^a-z0-9_]+/u).filter((t) => t.length >= 2 && !RESEARCH_STOPWORDS.has(t));
+  const lower = expanded ? folded : text.toLowerCase();
+  const stopwords = expanded ? RESEARCH_STOPWORDS_V2 : RESEARCH_STOPWORDS;
+  const rawTokens = lower.split(/[^a-z0-9_]+/u).filter((t) => t.length >= 2 && !stopwords.has(t)
+    && (!expanded || !isVersionOnlyTerm(t)));
   const out = new Set<string>();
   for (const token of rawTokens) {
     out.add(token);
     if (token.includes('_')) {
       for (const part of token.split('_')) {
-        if (part.length >= 2 && !RESEARCH_STOPWORDS.has(part)) out.add(part);
+        if (part.length >= 2 && !stopwords.has(part)) out.add(part);
       }
     }
   }
@@ -124,6 +133,47 @@ export function tokenizeResearchTerms(text: string): string[] {
     }
   }
   return [...out];
+}
+
+export function tokenizeResearchTerms(text: string): string[] {
+  return tokenizeResearchTermsForScope(text, false);
+}
+
+export function tokenizeResearchTermsV2(text: string): string[] {
+  return tokenizeResearchTermsForScope(text, true);
+}
+
+function isVersionOnlyTerm(token: string): boolean {
+  return /^v\d+(?:[._-]\d+)*$/iu.test(token);
+}
+
+function researchTermForms(value: string): Set<string> {
+  const term = foldVietnamese(value);
+  const forms = new Set([term]);
+  if (term.length > 4 && term.endsWith('ies')) forms.add(`${term.slice(0, -3)}y`);
+  if (term.length > 4 && term.endsWith('s') && !term.endsWith('ss')) forms.add(term.slice(0, -1));
+  if (term.length > 5 && term.endsWith('ing')) {
+    let stem = term.slice(0, -3);
+    if (/(.)\1$/u.test(stem)) stem = stem.slice(0, -1);
+    forms.add(stem);
+    if (!stem.endsWith('e')) forms.add(`${stem}e`);
+  }
+  if (term.length > 4 && term.endsWith('ed')) {
+    let stem = term.slice(0, -2);
+    if (/(.)\1$/u.test(stem)) stem = stem.slice(0, -1);
+    forms.add(stem);
+    if (!stem.endsWith('e')) forms.add(`${stem}e`);
+  }
+  return forms;
+}
+
+function matchingResearchTerms(text: string, queryTokens: readonly string[]): Set<string> {
+  const sourceTerms = tokenizeResearchTermsV2(text).flatMap((term) => [...researchTermForms(term)]);
+  const source = new Set(sourceTerms);
+  return new Set(queryTokens.filter((token) => !isVersionOnlyTerm(token)
+    && !/^\d{1,2}$/u.test(token)
+    && !RESEARCH_STOPWORDS_V2.has(token)
+    && [...researchTermForms(token)].some((form) => source.has(form))));
 }
 
 export function inferVersionConstraint(
@@ -152,11 +202,16 @@ function hasBoundaryToken(text: string, token: string): boolean {
   return new RegExp(`(?:^|[^a-z0-9.])${escaped}(?:[^a-z0-9]|$)`, 'u').test(text);
 }
 
+function hasVersionPathSegment(path: string): boolean {
+  return path.split('/').some((segment) => /^(?:v\d+(?:\.\d+)*|\d{2}|\d+\.\d+(?:\.\d+)?)$/iu.test(segment));
+}
+
 function scoreCandidate(
   url: string,
   title: string,
   queryTokens: Set<string>,
   versionConstraint?: string,
+  improvedRanking = false,
 ): number {
   const lowerUrl = url.toLowerCase();
   let urlPath = lowerUrl;
@@ -167,20 +222,27 @@ function scoreCandidate(
   }
   const lowerTitle = title.toLowerCase();
   const haystack = `${lowerTitle} ${urlPath}`;
+  const pathMatches = improvedRanking ? matchingResearchTerms(urlPath, [...queryTokens]) : undefined;
+  const titleMatches = improvedRanking ? matchingResearchTerms(lowerTitle, [...queryTokens]) : undefined;
   let score = 0;
   let tokenMatches = 0;
 
   for (const token of queryTokens) {
-    if (/^\d{1,2}$/u.test(token)) continue;
-    const matchPath = hasBoundaryToken(urlPath, token) || (token.length >= 5 && urlPath.includes(token));
-    if (matchPath) {
+    if (improvedRanking && (isVersionOnlyTerm(token) || /^\d{1,2}$/u.test(token) || RESEARCH_STOPWORDS_V2.has(token))) continue;
+    const pathMatch = improvedRanking ? pathMatches!.has(token)
+      : hasBoundaryToken(urlPath, token) || (token.length >= 5 && urlPath.includes(token));
+    const titleMatch = improvedRanking ? titleMatches!.has(token)
+      : hasBoundaryToken(lowerTitle, token) || (token.length >= 5 && lowerTitle.includes(token));
+    if (pathMatch) {
       score += 14;
       tokenMatches++;
-    } else if (hasBoundaryToken(lowerTitle, token) || (token.length >= 5 && lowerTitle.includes(token))) {
+    } else if (titleMatch) {
       score += 10;
       tokenMatches++;
     }
   }
+
+  if (improvedRanking && !versionConstraint?.trim() && hasVersionPathSegment(urlPath)) score -= 8;
 
   // Domain hub affinity so table-of-contents entries for Functions/Queries/SQL rank cleanly above minor chapters.
   if (urlPath.endsWith('/functions.html') && (queryTokens.has('json') || queryTokens.has('sql') || queryTokens.has('table'))) {
@@ -272,6 +334,16 @@ function scoreCandidate(
   } else if (tokenMatches > 0 && (lowerUrl.includes('/tr/') || lowerUrl.includes('/release/'))) {
     score += 3;
   }
+  if (tokenMatches > 0 && !versionConstraint) {
+    const minorVerMatch = /\/docs\/(\d+)\.(\d+)\//u.exec(lowerUrl);
+    if (minorVerMatch) {
+      const major = Number(minorVerMatch[1]);
+      const minor = Number(minorVerMatch[2]);
+      if (Number.isFinite(major) && Number.isFinite(minor)) {
+        score += Math.min(3, major * 0.5 + minor * 0.05);
+      }
+    }
+  }
   return score;
 }
 
@@ -280,6 +352,7 @@ function selectIndexUrlsForQuery(
   indexUrls: readonly string[],
   queryTokens: Set<string>,
   versionConstraint?: string,
+  improvedRanking = false,
 ): string[] {
   const ver = versionConstraint?.trim().toLowerCase();
   if (publisherKey === 'postgresql-docs') {
@@ -290,6 +363,10 @@ function selectIndexUrlsForQuery(
     for (const v of requestedVersions) {
       const match = indexUrls.find((u) => u.includes(`/docs/${v}/index.html`));
       if (match) chosen.push(match);
+    }
+    if (chosen.length === 0 && improvedRanking) {
+      const current = indexUrls.find((url) => new URL(url).pathname.endsWith('/docs/current/index.html'));
+      if (current) return [current];
     }
     if (chosen.length === 0) {
       const manuals = indexUrls.find((u) => u.endsWith('/docs/manuals/'));
@@ -350,6 +427,18 @@ function selectIndexUrlsForQuery(
     return [...indexUrls].sort((a, b) => scoreRfc(b) - scoreRfc(a));
   }
 
+  if (publisherKey === 'mdn-docs') {
+    const preferCss = [...queryTokens].some((t) =>
+      t.includes('css') || t.includes('anchor') || t.includes('popover')
+      || t.includes('overflow') || t.includes('clipping') || t.includes('scroll') || t.includes('layout'),
+    );
+    return [...indexUrls].sort((a, b) => {
+      const aCss = a.endsWith('/Web/CSS') ? 1 : 0;
+      const bCss = b.endsWith('/Web/CSS') ? 1 : 0;
+      return preferCss ? bCss - aCss : aCss - bCss;
+    });
+  }
+
   return [...indexUrls];
 }
 
@@ -371,21 +460,25 @@ type ExtractedSection = {
   heading: string;
   body: string;
   score: number;
+  hasCodeOrTable?: boolean;
 };
 
-function scoreTextOverlap(text: string, queryTokens: readonly string[], hasCodeOrTable = false): number {
+function scoreTextOverlap(text: string, queryTokens: readonly string[], hasCodeOrTable = false, improvedRanking = false): number {
   if (!queryTokens.length) return 0;
-  const lower = text.toLowerCase();
-  let score = 0;
-  let hits = 0;
-  for (const token of queryTokens) {
-    if (token.length < 2) continue;
-    const lowerToken = token.toLowerCase();
-    if (!lower.includes(lowerToken)) continue;
-    hits++;
-    // Exact compound technical identifier (e.g., json_table, wal_level) outweighs generic single words.
-    score += lowerToken.includes('_') ? 25 : 10;
+  if (!improvedRanking) {
+    const lower = text.toLowerCase();
+    let score = 0;
+    let hits = 0;
+    for (const token of queryTokens) {
+      if (token.length < 2 || !lower.includes(token.toLowerCase())) continue;
+      hits++;
+      score += token.includes('_') ? 25 : 10;
+    }
+    return score + (hasCodeOrTable && hits > 0 ? 15 : 0);
   }
+  const matches = matchingResearchTerms(text, queryTokens);
+  const hits = matches.size;
+  let score = [...matches].reduce((sum, token) => sum + (token.includes('_') ? 25 : 10), 0);
   if (hasCodeOrTable && hits > 0) {
     score += 15;
   }
@@ -396,13 +489,38 @@ function selectRelevantSections(
   sections: ExtractedSection[],
   maxExcerptChars: number,
   fallbackText: string,
+  queryTokens: readonly string[],
+  improvedRanking = false,
 ): { excerpt: string; bestLocator?: string } {
   const scored = sections.filter((s) => s.score > 0 && s.body.length > 0);
   if (scored.length === 0) {
     return { excerpt: fallbackText.slice(0, maxExcerptChars) };
   }
 
-  const ordered = [...scored].sort((a, b) => b.score - a.score);
+  let ordered: ExtractedSection[];
+  if (!improvedRanking) {
+    ordered = [...scored].sort((a, b) => b.score - a.score);
+  } else {
+    const remaining = scored.map((section) => ({ section,
+      headingTerms: matchingResearchTerms(section.heading, queryTokens),
+      bodyTerms: matchingResearchTerms(section.body, queryTokens) }));
+    const uncovered = new Set(queryTokens.filter((token) => !isVersionOnlyTerm(token) && !RESEARCH_STOPWORDS_V2.has(token)));
+    ordered = [];
+    while (remaining.length > 0) {
+      const ranked = remaining.map((entry) => ({ entry,
+        score: [...entry.headingTerms].filter((token) => uncovered.has(token)).length * 30
+          + [...entry.bodyTerms].filter((token) => uncovered.has(token)).length * 10
+          + (entry.section.hasCodeOrTable && [...entry.bodyTerms].some((token) => uncovered.has(token)) ? 15 : 0) }))
+        .sort((a, b) => b.score - a.score);
+      const next = ranked[0];
+      if (!next || next.score <= 0) break;
+      ordered.push(next.entry.section);
+      remaining.splice(remaining.indexOf(next.entry), 1);
+      for (const token of next.entry.headingTerms) uncovered.delete(token);
+      for (const token of next.entry.bodyTerms) uncovered.delete(token);
+    }
+    ordered.push(...remaining.map(({ section }) => section).sort((a, b) => b.score - a.score));
+  }
   const parts: string[] = [];
   let used = 0;
 
@@ -413,10 +531,12 @@ function selectRelevantSections(
   }
 
   for (const sec of ordered) {
-    const block = sec.heading ? `## ${sec.heading}\n${sec.body}` : sec.body;
     const remaining = maxExcerptChars - used - 2;
     if (remaining < 80) break;
-    const slice = block.slice(0, remaining).trim();
+    const heading = sec.heading ? `## ${sec.heading}\n` : '';
+    const bodyBudget = Math.max(40, remaining - heading.length - 1);
+    const body = improvedRanking ? selectRelevantBodyWindow(sec.body, queryTokens, bodyBudget) : sec.body;
+    const slice = `${heading}${body}`.slice(0, remaining).trim();
     if (!slice) continue;
     parts.push(slice);
     used += slice.length + 2;
@@ -429,7 +549,35 @@ function selectRelevantSections(
   };
 }
 
-export function selectResearchTextExcerpt(text: string, queryTokens: readonly string[], maxExcerptChars: number): string {
+function selectRelevantBodyWindow(text: string, queryTokens: readonly string[], maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const queryForms = queryTokens.filter((token) => !isVersionOnlyTerm(token) && !RESEARCH_STOPWORDS_V2.has(token))
+    .map((token) => researchTermForms(token));
+  const starts = new Set([0]);
+  const headroom = Math.min(48, Math.floor(maxChars * 0.12));
+  for (const word of text.matchAll(/[\p{L}\p{N}_]+/gu)) {
+    if (queryForms.some((forms) => [...researchTermForms(word[0]!)].some((form) => forms.has(form)))) {
+      starts.add(Math.max(0, word.index! - headroom));
+      if (starts.size >= 64) break;
+    }
+  }
+  let bestStart = 0;
+  let bestScore = -1;
+  for (const start of starts) {
+    const score = scoreTextOverlap(text.slice(start, start + maxChars), queryTokens, false, true);
+    if (score > bestScore) { bestStart = start; bestScore = score; }
+  }
+  const end = Math.min(text.length, bestStart + maxChars);
+  return `${bestStart > 0 ? '…' : ''}${text.slice(bestStart, end).trim()}${end < text.length ? '…' : ''}`.slice(0, maxChars);
+}
+
+export function selectResearchTextExcerpt(
+  text: string,
+  queryTokens: readonly string[],
+  maxExcerptChars: number,
+  policyVersion = PUBLISHER_INDEX_POLICY_VERSION,
+): string {
+  const improvedRanking = policyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2;
   const trimmed = text.trim();
   if (trimmed.length <= maxExcerptChars || queryTokens.length === 0) return trimmed.slice(0, maxExcerptChars);
   const blocks = trimmed.split(/\n(?=#{1,6}\s)/u);
@@ -437,10 +585,12 @@ export function selectResearchTextExcerpt(text: string, queryTokens: readonly st
   const sections = blocks.map(section => {
     const heading = /^#{1,6}\s+([^\n]+)/u.exec(section)?.[1] ?? '';
     const body = heading ? section.slice(section.indexOf('\n') + 1) : section;
-    return { heading, body: body.slice(0, Math.floor(maxExcerptChars / 3)),
-      score: scoreTextOverlap(heading, queryTokens) * 3 + scoreTextOverlap(body, queryTokens) };
+    const sectionBody = improvedRanking ? body : body.slice(0, Math.floor(maxExcerptChars / 3));
+    return { heading, body: sectionBody,
+      score: scoreTextOverlap(heading, queryTokens, false, improvedRanking) * 3
+        + scoreTextOverlap(sectionBody, queryTokens, false, improvedRanking) };
   });
-  return selectRelevantSections(sections, maxExcerptChars, trimmed).excerpt;
+  return selectRelevantSections(sections, maxExcerptChars, trimmed, queryTokens, improvedRanking).excerpt;
 }
 
 function extractInertTextAndTitle(
@@ -450,7 +600,9 @@ function extractInertTextAndTitle(
   queryTokens: readonly string[] = [],
   baseUrl?: string,
   versionConstraint?: string,
+  policyVersion = PUBLISHER_INDEX_POLICY_VERSION,
 ): { title: string; text: string; excerpt: string; locator: string; childCandidates: ResearchCandidateRef[] } {
+  const improvedRanking = policyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2;
   const $ = load(html);
   const rawTitle = $('head > title').first().text().trim() || $('h1').first().text().trim() || 'Untitled Source';
   $('script,style,noscript,iframe,form,nav,header,footer,svg,canvas,template,[hidden],[aria-hidden="true"]').remove();
@@ -482,7 +634,7 @@ function extractInertTextAndTitle(
       }
       seenChild.add(matched.normalizedUrl);
       const linkText = $(el).text().replace(/\s+/g, ' ').trim() || matched.normalizedUrl;
-      const score = scoreCandidate(matched.normalizedUrl, linkText, tokenSet, versionConstraint);
+      const score = scoreCandidate(matched.normalizedUrl, linkText, tokenSet, versionConstraint, improvedRanking);
       if (score >= 14) {
         childCandidates.push({
           evidenceId: `ev-${createHash('sha256').update(matched.normalizedUrl).digest('hex').slice(0, 12)}`,
@@ -505,9 +657,9 @@ function extractInertTextAndTitle(
   const flushSection = () => {
     const body = currentParts.join(' ').replace(/\s+/g, ' ').trim();
     if (body.length > 0) {
-      const headingBonus = scoreTextOverlap(currentHeading, queryTokens, false) * 2;
-      const bodyScore = scoreTextOverlap(body, queryTokens, currentHasCodeOrTable);
-      sections.push({ heading: currentHeading, body, score: headingBonus + bodyScore });
+      const headingBonus = scoreTextOverlap(currentHeading, queryTokens, false, improvedRanking) * 2;
+      const bodyScore = scoreTextOverlap(body, queryTokens, currentHasCodeOrTable, improvedRanking);
+      sections.push({ heading: currentHeading, body, score: headingBonus + bodyScore, hasCodeOrTable: currentHasCodeOrTable });
     }
     currentParts = [];
     currentHasCodeOrTable = false;
@@ -538,7 +690,7 @@ function extractInertTextAndTitle(
   const text = fullText.slice(0, maxChars);
   let excerpt = text.slice(0, maxExcerptChars);
   if (queryTokens.length > 0 && fullText.length > maxExcerptChars) {
-    const selected = selectRelevantSections(sections, maxExcerptChars, fullText);
+    const selected = selectRelevantSections(sections, maxExcerptChars, fullText, queryTokens, improvedRanking);
     excerpt = selected.excerpt;
     if (selected.bestLocator) locator = selected.bestLocator;
   }
@@ -550,7 +702,7 @@ function extractInertTextAndTitle(
  * Validates and deduplicates user-supplied seed URLs against the approved publisher manifest.
  * Counts rejected entries without exposing raw rejected URLs or internal addresses.
  */
-export function partitionResearchSeeds(seeds: readonly string[]): {
+export function partitionResearchSeeds(seeds: readonly string[], publisherKeys?: readonly string[]): {
   approvedSeeds: MatchedPublisherUrl[];
   rejectedSeedCount: number;
   rejectedSeedIndexes: number[];
@@ -561,7 +713,7 @@ export function partitionResearchSeeds(seeds: readonly string[]): {
   const rejectedSeedIndexes: number[] = [];
 
   for (const [index, seed] of seeds.entries()) {
-    const matched = matchApprovedPublisherUrl(seed);
+    const matched = matchApprovedPublisherUrl(seed, publisherKeys);
     if (!matched) {
       if (githubRepositoryQueryHint(seed)) continue;
       rejectedSeedCount++;
@@ -587,17 +739,19 @@ export async function searchPublisherIndex(
   deps: ResearchReaderDeps = {},
 ): Promise<ResearchCandidateRef[]> {
   const fetchFn = deps.fetchUrl ?? defaultFetchUrl;
-  const publishers = getApprovedPublishersForFamilies(plan.publisherFamilies);
+  const publishers = getApprovedPublishersForFamilies(plan.publisherFamilies, policy.publisherKeys);
+  const improvedRanking = policy.policyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2;
+  const tokenize = improvedRanking ? tokenizeResearchTermsV2 : tokenizeResearchTerms;
   const queryTokens = new Set<string>([
-    ...plan.queries.flatMap(tokenizeResearchTerms),
-    ...plan.subQuestions.flatMap((q) => tokenizeResearchTerms(q.question)),
+    ...plan.queries.flatMap(tokenize),
+    ...plan.subQuestions.flatMap((q) => tokenize(q.question)),
   ]);
 
   const seenUrls = new Map<string, ResearchCandidateRef>();
   let indexGets = 0;
 
   // Include explicit user-provided seeds (up to maxSeeds) if they pass the deny-by-default manifest.
-  const { approvedSeeds } = partitionResearchSeeds((policy.seeds ?? []).slice(0, RESEARCH_BOUNDS.maxSeeds));
+  const { approvedSeeds } = partitionResearchSeeds((policy.seeds ?? []).slice(0, RESEARCH_BOUNDS.maxSeeds), policy.publisherKeys);
   for (const matched of approvedSeeds) {
     if (!seenUrls.has(matched.normalizedUrl)) {
       seenUrls.set(matched.normalizedUrl, {
@@ -607,7 +761,8 @@ export async function searchPublisherIndex(
         normalizedUrl: matched.normalizedUrl,
         title: matched.normalizedUrl,
         rightsRef: matched.rightsRef,
-        score: 120,
+        score: policy.policyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2
+          ? Math.max(1, scoreCandidate(matched.normalizedUrl, '', queryTokens, policy.versionConstraint, improvedRanking)) : 120,
       });
     }
   }
@@ -616,7 +771,7 @@ export async function searchPublisherIndex(
   const directUrls = [...proposed.matchAll(/https:\/\/[^\s<>"']+/gu)].map((match) => match[0]);
   for (const match of proposed.matchAll(/\brfc\s*(\d{1,5})\b/giu)) directUrls.push(`https://www.rfc-editor.org/rfc/rfc${match[1]}.html`);
   for (const raw of directUrls.slice(0, 12)) {
-    const matched = matchApprovedPublisherUrl(raw);
+    const matched = matchApprovedPublisherUrl(raw, policy.publisherKeys);
     if (!matched || !publishers.some((publisher) => publisher.publisherKey === matched.publisherKey)) continue;
     if (seenUrls.has(matched.normalizedUrl)) continue;
     seenUrls.set(matched.normalizedUrl, { evidenceId: `ev-${createHash('sha256').update(matched.normalizedUrl).digest('hex').slice(0, 12)}`,
@@ -627,7 +782,7 @@ export async function searchPublisherIndex(
   // Round-robin 1 index URL per publisher first so multi-publisher blueprints discover every family before budget runs out.
   const perPublisherIndexes = publishers.map((publisher) => ({
     publisher,
-    urls: selectIndexUrlsForQuery(publisher.publisherKey, publisher.indexUrls, queryTokens, policy.versionConstraint),
+    urls: selectIndexUrlsForQuery(publisher.publisherKey, publisher.indexUrls, queryTokens, policy.versionConstraint, improvedRanking),
   }));
   const indexFetchQueue: Array<{ publisher: (typeof publishers)[number]; indexUrl: string }> = [];
   let depthIdx = 0;
@@ -646,7 +801,7 @@ export async function searchPublisherIndex(
 
   for (const { publisher, indexUrl } of indexFetchQueue) {
     if (indexGets >= policy.maxIndexGets || signal.aborted) break;
-    const matchedIndex = matchApprovedPublisherUrl(indexUrl);
+    const matchedIndex = matchApprovedPublisherUrl(indexUrl, policy.publisherKeys);
     if (!matchedIndex) continue;
 
     try {
@@ -684,24 +839,27 @@ export async function searchPublisherIndex(
             if (item && typeof item === 'object' && typeof item.url === 'string') refs.push({ url: item.url, title: typeof item.title === 'string' ? item.title : item.url });
           }
         } else {
+          if (new URL(matchedIndex.normalizedUrl).pathname.endsWith('.md')) {
+            refs.push({ url: matchedIndex.normalizedUrl, title: body.match(/^#{1,6}\s+(.+)$/mu)?.[1] ?? publisher.label });
+          }
           for (const match of body.matchAll(/\[([^\]\n]{1,300})\]\(([^\s)]+)\)/gu)) refs.push({ title: match[1]!, url: match[2]! });
         }
-        for (const ref of refs.slice(0, 2000)) {
+        for (const ref of refs.slice(0, 6000)) {
           let url: string;
           try { url = new URL(ref.url, matchedIndex.normalizedUrl).href; } catch { continue; }
-          const matched = matchApprovedPublisherUrl(url);
+          const matched = matchApprovedPublisherUrl(url, policy.publisherKeys);
           if (!matched || matched.publisherKey !== publisher.publisherKey) continue;
           seenUrls.set(matched.normalizedUrl, { evidenceId: `ev-${createHash('sha256').update(matched.normalizedUrl).digest('hex').slice(0, 12)}`,
             sourceKind: 'EXTERNAL', publisherKey: matched.publisherKey, normalizedUrl: matched.normalizedUrl,
             title: ref.title.slice(0, 280), rightsRef: matched.rightsRef,
-            score: scoreCandidate(matched.normalizedUrl, ref.title, queryTokens, policy.versionConstraint) });
+            score: scoreCandidate(matched.normalizedUrl, structured === 'SITEMAP_XML' ? '' : ref.title, queryTokens, policy.versionConstraint, improvedRanking) });
         }
         continue;
       }
       const $ = load(body);
       if (/\/rfc\/rfc\d+\.html$/u.test(matchedIndex.normalizedUrl)) {
         const docTitle = $('head > title').first().text().trim() || matchedIndex.normalizedUrl;
-        const docScore = scoreCandidate(matchedIndex.normalizedUrl, docTitle, queryTokens, policy.versionConstraint) + 12;
+        const docScore = scoreCandidate(matchedIndex.normalizedUrl, docTitle, queryTokens, policy.versionConstraint, improvedRanking) + 12;
         if (!seenUrls.has(matchedIndex.normalizedUrl)) {
           seenUrls.set(matchedIndex.normalizedUrl, {
             evidenceId: `ev-${createHash('sha256').update(matchedIndex.normalizedUrl).digest('hex').slice(0, 12)}`,
@@ -723,10 +881,10 @@ export async function searchPublisherIndex(
         } catch {
           return;
         }
-        const matched = matchApprovedPublisherUrl(resolved);
+        const matched = matchApprovedPublisherUrl(resolved, policy.publisherKeys);
         if (!matched) return;
         const linkText = $(el).text().replace(/\s+/g, ' ').trim() || matched.normalizedUrl;
-        const score = scoreCandidate(matched.normalizedUrl, linkText, queryTokens, policy.versionConstraint);
+        const score = scoreCandidate(matched.normalizedUrl, linkText, queryTokens, policy.versionConstraint, improvedRanking);
         const existing = seenUrls.get(matched.normalizedUrl);
         if (!existing || score > existing.score) {
           seenUrls.set(matched.normalizedUrl, {
@@ -763,7 +921,7 @@ async function readResearchSourceInternal(
   signal: AbortSignal,
   deps: ResearchReaderDeps = {},
 ): Promise<{ evidence: ResearchEvidenceV1; childCandidates: ResearchCandidateRef[] }> {
-  const matched = matchApprovedPublisherUrl(observedRef.normalizedUrl);
+  const matched = matchApprovedPublisherUrl(observedRef.normalizedUrl, policy.publisherKeys);
   if (!matched || matched.publisherKey !== observedRef.publisherKey) {
     throw new PinnedHttpError('INVALID_URL', 'Nguồn không nằm trong danh sách được phép.');
   }
@@ -796,7 +954,7 @@ async function readResearchSourceInternal(
       ? {
           title: observedRef.title,
           text: body.trim().slice(0, policy.maxChars),
-          excerpt: selectResearchTextExcerpt(body, queryTokens, maxExcerptChars),
+          excerpt: selectResearchTextExcerpt(body, queryTokens, maxExcerptChars, policy.policyVersion),
           locator: 'document:text',
           childCandidates: [] as ResearchCandidateRef[],
         }
@@ -807,6 +965,7 @@ async function readResearchSourceInternal(
           queryTokens,
           matched.normalizedUrl,
           policy.versionConstraint,
+          policy.policyVersion,
         );
 
   if (extracted.text.length < 20) {
@@ -887,16 +1046,18 @@ export function selectBalancedCandidatesForQuestions(
   subQuestions: readonly { questionId: string; question: string }[],
   limit: number,
   excludeUrls?: ReadonlySet<string>,
+  policyVersion = PUBLISHER_INDEX_POLICY_VERSION,
 ): ResearchCandidateRef[] {
   const eligible = candidates.filter((c) => !excludeUrls?.has(c.normalizedUrl));
   if (eligible.length <= 1 || subQuestions.length <= 1) {
     return eligible.slice(0, limit);
   }
   const perQuestionRanked = subQuestions.map((q) => {
-    const qTokens = new Set(tokenizeResearchTerms(q.question));
+    const improvedRanking = policyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2;
+    const qTokens = new Set((improvedRanking ? tokenizeResearchTermsV2 : tokenizeResearchTerms)(q.question));
     return [...eligible].sort((a, b) => {
-      const aScore = scoreCandidate(a.normalizedUrl, a.title, qTokens) + (a.score >= 100 ? 50 : 0);
-      const bScore = scoreCandidate(b.normalizedUrl, b.title, qTokens) + (b.score >= 100 ? 50 : 0);
+      const aScore = scoreCandidate(a.normalizedUrl, a.title, qTokens, undefined, improvedRanking) + (a.score >= 100 ? 50 : 0);
+      const bScore = scoreCandidate(b.normalizedUrl, b.title, qTokens, undefined, improvedRanking) + (b.score >= 100 ? 50 : 0);
       if (bScore !== aScore) return bScore - aScore;
       return b.score - a.score;
     });

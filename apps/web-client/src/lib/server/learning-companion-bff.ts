@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import {
-  companionContextRefSchema, revealCompanionPracticeRequestSchema,
+  companionContextRefsSchema, revealCompanionPracticeRequestSchema,
   createCompanionConversationRequestSchema,
   updateCompanionConversationConsentRequestSchema,
   createCompanionTurnRequestSchema,
@@ -11,6 +11,10 @@ import {
   completeCompanionAttachmentRequestSchema,
   startResearchInputV1Schema,
   researchCancelInputV1Schema,
+  companionConversationQuerySchema,
+  acceptResearchDelegationV1Schema,
+  declineResearchDelegationV1Schema,
+  researchTasksListQueryV1Schema,
 } from '@lms/types';
 import {
   callApi,
@@ -83,7 +87,7 @@ export async function companionDelete(request: NextRequest, conversationId: stri
 }
 
 export async function companionResolveContexts(request: NextRequest) {
-  const parsed = await parseOperatorBody(request, z.object({refs: z.array(companionContextRefSchema).min(1).max(5)}).strict());
+  const parsed = await parseOperatorBody(request, z.object({ refs: companionContextRefsSchema }).strict());
   if ('response' in parsed) return parsed.response;
   return proxy(request, `${prefix}/contexts/resolve`, 'POST', parsed.data);
 }
@@ -101,8 +105,11 @@ export async function companionResearchCapabilities(request: NextRequest) {
 
 export async function companionResearchList(request: NextRequest, conversationId: string) {
   if (!uuid.safeParse(conversationId).success) return invalid();
-  const cursor = request.nextUrl.searchParams.get('cursor');
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  const entries = Array.from(request.nextUrl.searchParams.entries());
+  if (new Set(entries.map(([key]) => key)).size !== entries.length) return invalid();
+  const parsedQuery = companionConversationQuerySchema.safeParse(Object.fromEntries(entries));
+  if (!parsedQuery.success) return invalid();
+  const query = parsedQuery.data.cursor ? `?cursor=${encodeURIComponent(parsedQuery.data.cursor)}` : '';
   return proxy(request, `${prefix}/conversations/${conversationId}/research${query}`, 'GET');
 }
 
@@ -125,9 +132,60 @@ export async function companionResearchCancel(request: NextRequest, conversation
   return proxy(request, `${prefix}/conversations/${conversationId}/research/${researchTaskId}/cancel`, 'POST', parsed.data);
 }
 
-export async function standaloneResearchList(request: NextRequest) {
+export async function companionDelegationList(request: NextRequest, conversationId: string) {
+  if (!uuid.safeParse(conversationId).success) return invalid();
+  const entries = Array.from(request.nextUrl.searchParams.entries());
+  if (new Set(entries.map(([key]) => key)).size !== entries.length) return invalid();
+  const allowedKeys = entries.every(([key]) => key === 'cursor');
+  if (!allowedKeys) return invalid();
   const cursor = request.nextUrl.searchParams.get('cursor');
+  if (cursor !== null && (cursor.length < 1 || cursor.length > 512)) return invalid();
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return proxy(request, `${prefix}/conversations/${conversationId}/delegations${query}`, 'GET');
+}
+
+export async function companionDelegationAccept(
+  request: NextRequest,
+  conversationId: string,
+  delegationId: string,
+) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(delegationId).success) return invalid();
+  const parsed = await parseOperatorBody(request, acceptResearchDelegationV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(
+    request,
+    `${prefix}/conversations/${conversationId}/delegations/${delegationId}/accept`,
+    'POST',
+    parsed.data,
+  );
+}
+
+export async function companionDelegationDecline(
+  request: NextRequest,
+  conversationId: string,
+  delegationId: string,
+) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(delegationId).success) return invalid();
+  const parsed = await parseOperatorBody(request, declineResearchDelegationV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(
+    request,
+    `${prefix}/conversations/${conversationId}/delegations/${delegationId}/decline`,
+    'POST',
+    parsed.data,
+  );
+}
+
+export async function standaloneResearchList(request: NextRequest) {
+  const entries = Array.from(request.nextUrl.searchParams.entries());
+  if (new Set(entries.map(([key]) => key)).size !== entries.length) return invalid();
+  const parsed = researchTasksListQueryV1Schema.safeParse(Object.fromEntries(entries));
+  if (!parsed.success) return invalid();
+  const params = new URLSearchParams();
+  if (parsed.data.cursor) params.set('cursor', parsed.data.cursor);
+  if (parsed.data.scope) params.set('scope', parsed.data.scope);
+  if (parsed.data.limit !== undefined) params.set('limit', String(parsed.data.limit));
+  const query = params.toString() ? `?${params.toString()}` : '';
   return proxy(request, `${prefix}/research/tasks${query}`, 'GET');
 }
 

@@ -13,12 +13,13 @@ import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
 import type { AiUsageProjection } from '../capabilities/ai-capability.service.js';
-import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
+import { isAgentPolicyEnabled } from '../agent-core/policies/actor-policy.js';
 import { developmentSession } from '../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../qualification/browser-live-session.js';
 import { AgentRuntimeError } from '../agent-core/agent-runtime.error.js';
 import { completeOwnerReconcile, failOwnerReconcile, retryOwnerReconcile } from './jobs/agent-job-outbox.js';
-import { bindBackgroundJob, lockBackgroundJob } from './jobs/background-job-claim.js';
+import { allocateExecutionSlot, bindBackgroundJob, lockBackgroundJob } from './jobs/background-job-claim.js';
+import { loadAuthorityCapacityPolicy } from '../learning-research/research-scheduling.js';
 import { allowsBackgroundClaim, readBackgroundTransportLane } from './jobs/background-job-lane.js';
 import { enqueueBackgroundJob } from './jobs/background-job-outbox.js';
 import { stableOwnerCommandId, stableOwnerOperationId } from './operator-tools.js';
@@ -219,7 +220,7 @@ export interface TaskPolicy {
   maxLiveTasks: number; maxActorTasks: number; maxSlots: number;
   taskTtlMs: number; workingTtlMs: number; metadataTtlMs: number;
   maxActiveMs: number; maxCalls: number; maxTools: number; leaseMs: number;
-  evaluationProfile?: { mode: 'DETERMINISTIC' | 'AI_WORKFLOW'; batchId: string; batchStartDay: Date; profileVersion: string; allowedActors: readonly string[] };
+  evaluationProfile?: { mode: 'DETERMINISTIC' | 'AI_WORKFLOW'; batchId: string; batchStartDay: Date; profileVersion: string };
   providerEnabled?: boolean;
   fixtureTextHashes?: readonly string[];
   provider?: { termsVersion: string; profileVersion: string; id?: string; model?: string; disclosure?: string };
@@ -278,8 +279,18 @@ function safeTraceId(value: unknown): string | undefined {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value) ? value : undefined;
 }
 
-/** Operator and Companion admission/slot changes share this lock; owner commits only take task/operation locks. */
-export async function operatorAdmissionLock(tx: Prisma.TransactionClient) {
+/**
+ * Universal admission lock rank (§8.2):
+ * (1) ai_runtime_authorities['ai'] FOR UPDATE -> (2) learning-operator:admission:v1 advisory lock.
+ * Guarded for mock Prisma unit tests that only stub $executeRaw.
+ */
+export async function operatorAdmissionLock(
+  tx: Prisma.TransactionClient,
+  options?: { authorityAlreadyLocked?: boolean },
+) {
+  if (!options?.authorityAlreadyLocked && typeof tx.$queryRaw === 'function') {
+    await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+  }
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('learning-operator:admission:v1'))`;
 }
 export async function lockOperatorTask(tx: Prisma.TransactionClient, taskId: string) {
@@ -307,7 +318,7 @@ export class OperatorTaskService {
   constructor(readonly prisma: PrismaService, public policy: TaskPolicy,
     private readonly assertCapacityAvailable: (backupConsent?: { accepted: true; profileVersion: string; termsVersion: string }) => Promise<void> = async () => {},
     private readonly lookupProviderRequest?: (requestId: string) => Promise<AiUsageProjection>,
-    readonly getBackupConsentProfile?: () => Promise<{ profileVersion: string; termsVersion: string; disclosure: string; provider?: 'groq' | 'deepseek' | 'openrouter' } | undefined>,
+    readonly getBackupConsentProfile?: () => Promise<{ profileVersion: string; termsVersion: string; disclosure: string; provider?: 'groq' | 'deepseek' | 'openrouter' | 'openai-compatible'; model?: string } | undefined>,
     private readonly currentRuntimeProfile?: (actor?: TaskActor) => Promise<import('@lms/nestjs-common').AiCapabilityProfile | undefined>) {}
 
   async refreshRuntimePolicy(actor?: TaskActor) {
@@ -360,11 +371,11 @@ export class OperatorTaskService {
     const requiresProvider = this.requiresProviderForStart(taskInput);
     if (browserLiveSession()?.allows(actor.userId, undefined, 'OPERATOR') === false) throw operatorError('UNAVAILABLE', 503);
     if (developmentSession()?.allows(actor.userId, undefined, 'OPERATOR') === false) throw operatorError('UNAVAILABLE', 503);
-    if (!this.policy.enabled || !agentActorAllowed(this.policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
+    if (!this.policy.enabled || !isAgentPolicyEnabled(this.policy)) throw operatorError('UNAVAILABLE', 503);
     const evaluation = this.policy.evaluationProfile;
     if (requiresProvider && this.policy.providerEnabled === false && evaluation?.mode !== 'DETERMINISTIC') throw operatorError('UNAVAILABLE', 503);
     if (evaluation && (evaluation.profileVersion !== this.policy.profileVersion || !evaluation.batchId.trim()
-      || !Number.isFinite(evaluation.batchStartDay.getTime()) || !evaluation.allowedActors.includes(actor.userId)
+      || !Number.isFinite(evaluation.batchStartDay.getTime())
       || evaluation.mode === 'AI_WORKFLOW' && !this.policy.providerEnabled)) throw operatorError('UNAVAILABLE', 503);
   }
 
@@ -714,13 +725,21 @@ export class OperatorTaskService {
           workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 }, revision: { increment: 1 },
         } });
       }
-        const busy = await tx.learningOperatorTask.findMany({ where: { writerGeneration, workerSlot: { not: null } },
+      const authorityCap = await tx.aiRuntimeAuthority?.findUnique?.({
+        where: { id: 'ai' },
+        select: { capacityPolicy: true, capacityRevision: true },
+      });
+      const capacityPolicy = loadAuthorityCapacityPolicy(authorityCap);
+      const interactiveSlots = authorityCap
+        ? capacityPolicy.interactiveReservedSlots
+        : this.policy.maxSlots;
+      const busy = await tx.learningOperatorTask.findMany({ where: { writerGeneration, workerSlot: { not: null } },
           select: { workerSlot: true, ownerId: true } });
-        const busyTurns = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, workerSlot: { not: null } },
+      const busyTurns = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, workerSlot: { not: null } },
           select: { workerSlot: true, ownerId: true } });
-      const slot = Array.from({ length: this.policy.maxSlots }, (_, i) => i + 1)
+      const preliminarySlot = Array.from({ length: interactiveSlots }, (_, i) => i + 1)
         .find(i => !busy.some(t => t.workerSlot === i) && !busyTurns.some(t => t.workerSlot === i));
-      if (!slot) return null;
+      if (!preliminarySlot) return null;
       const busyOwnerIds = [...new Set([...busy.map(t => t.ownerId), ...busyTurns.map(t => t.ownerId)])];
         const task = await tx.learningOperatorTask.findFirst({ where: { writerGeneration, workerSlot: null, expiresAt: { gt: now },
         ...(scopedQualification ? { id: taskId } : {}),
@@ -728,6 +747,16 @@ export class OperatorTaskService {
         status: { in: ['QUEUED', 'APPLY_QUEUED', 'VERIFYING'] } },
         orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }] });
       if (!task) return null;
+      const slot = authorityCap
+        ? await allocateExecutionSlot(tx, {
+            lane: 'INTERACTIVE',
+            ownerId: task.ownerId,
+            targetId: task.id,
+            policy: { ...capacityPolicy, interactiveReservedSlots: interactiveSlots },
+            now,
+          })
+        : preliminarySlot;
+      if (!slot) return null;
         const turn = scopedQualification ? null : await tx.learningCompanionTurn.findFirst({ where: { writerGeneration, workerSlot: null, status: 'QUEUED', payloadExpiresAt: { gt: now } },
         orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }], select: { id: true, ownerId: true, acceptedAt: true } });
       if (turn && (turn.acceptedAt < task.acceptedAt || turn.acceptedAt.getTime() === task.acceptedAt.getTime() && turn.id.localeCompare(task.id) < 0)) return null;
@@ -1079,7 +1108,7 @@ export class OperatorTaskService {
           metadataExpiresAt: this.metadataExpiry(task, now) } });
       }
       if (!this.policy.enabled || task.expiresAt <= new Date()) throw operatorError('EXPIRED');
-      if (!agentActorAllowed(this.policy, actor.userId)) throw operatorError('UNAVAILABLE', 503);
+      if (!isAgentPolicyEnabled(this.policy)) throw operatorError('UNAVAILABLE', 503);
       const browser = browserLiveSession();
       if (browser && (!browser.allows(actor.userId, undefined, 'OPERATOR') || task.acceptedAt.getTime() < browser.startsAt)) {
         throw operatorError('OUTSIDE_SCOPE', 403);
@@ -1557,7 +1586,7 @@ export class OperatorTaskService {
         if (task.taskRevision !== expectedTaskRevision || task.status !== 'PARTIAL' || task.currentOperationId
           || task.kind !== initial.kind || !currentPending || serviceBodyHash(currentPending) !== serviceBodyHash(pending)
           || exactNativeDelta && serviceBodyHash(task.payload) !== serviceBodyHash(initial.payload)
-          || !this.policy.enabled || !agentActorAllowed(this.policy, actor.userId) || task.policyVersion !== this.policy.version
+          || !this.policy.enabled || !isAgentPolicyEnabled(this.policy) || task.policyVersion !== this.policy.version
           || task.manifestVersion !== this.policy.manifestVersion || task.profileVersion !== this.policy.profileVersion
           || this.policy.providerEnabled && task.kind !== 'ARCHIVE_CREATED_PLAN' && task.consentVersion !== this.policy.provider?.termsVersion
           || task.expiresAt <= now || task.workingExpiresAt <= now || uncertainAttempt || otherUnknownWrite) throw operatorError('UNKNOWN_OUTCOME');
@@ -1607,7 +1636,7 @@ export class OperatorTaskService {
             || currentResolution.data.commandId !== operation.commandId
             || JSON.stringify(currentResolution.data) !== JSON.stringify(fencedResolution.data)
             || !currentOperation || currentOperation.commandId !== operation.commandId
-            || !this.policy.enabled || !this.policy.allowApply || !agentActorAllowed(this.policy, actor.userId)
+            || !this.policy.enabled || !this.policy.allowApply || !isAgentPolicyEnabled(this.policy)
             || task.policyVersion !== this.policy.version || task.manifestVersion !== this.policy.manifestVersion
             || task.profileVersion !== this.policy.profileVersion || task.expiresAt <= now || task.workingExpiresAt <= now
             || this.policy.providerEnabled && task.consentVersion !== this.policy.provider?.termsVersion
@@ -1709,7 +1738,7 @@ export class OperatorTaskService {
       const sourceReadRetry = outcome?.reason === 'SOURCE_UNAVAILABLE' && hasUnavailableReadObservation(checkpoint);
       if (!(['UNAVAILABLE', 'CAPACITY_UNAVAILABLE'].includes(String(outcome?.reason)) || sourceReadRetry)
         || task.kind !== 'GOAL_TO_SKILLS' || !this.policy.enabled
-        || !agentActorAllowed(this.policy, actor.userId) || task.policyVersion !== this.policy.version
+        || !isAgentPolicyEnabled(this.policy) || task.policyVersion !== this.policy.version
         || task.manifestVersion !== this.policy.manifestVersion || task.profileVersion !== this.policy.profileVersion
         || this.policy.providerEnabled && task.consentVersion !== this.policy.provider?.termsVersion
         || task.expiresAt <= now || task.workingExpiresAt <= now || !task.payload
