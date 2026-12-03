@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS,
   RESEARCH_QUALITY_BOUNDS_V1, RESEARCH_QUALITY_BOUNDS_V2, RESEARCH_QUALITY_BOUNDS_V3, RESEARCH_QUALITY_BOUNDS_V4,
   RESEARCH_QUALITY_BOUNDS_V6,
+  RESEARCH_QUALITY_BOUNDS_V7,
   researchExecutionJournalV1Schema, researchExecutionJournalV2Schema,
   type AiCapabilityRequest } from '@lms/types';
 import { serviceBodyHash, type fetchBounded } from '@lms/nestjs-common';
@@ -1223,6 +1224,16 @@ describe('central AI capability requests', () => {
       .resolves.toBeUndefined();
   });
 
+  it.each([8_000, 16_000])('keeps the V6 reservation within the packed-input bound: %i', async reserved => {
+    const h = researchLiteDispatchHarness({ standalone: true });
+    h.currentAttempt.reservedInputTokens = reserved;
+    const check = (h.service as any).assertResearchV2DispatchBudget(h.tx, h.task, h.requestRow,
+      h.currentAttempt, { taskId: h.taskId, workflowEpoch: 1, leaseToken: 1 }, h.request,
+      4_000, undefined, 2_398, h.providerProfile, h.standaloneBinding);
+    if (reserved === 8_000) await expect(check).resolves.toBeUndefined();
+    else await expect(check).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
   it('allows a V6 comparison dispatch when only one target has evidence so the finalizer can return honest partial findings', async () => {
     const harness = researchLiteDispatchHarness({ goal: 'Compare Node.js and PostgreSQL for request context propagation',
       focusQuestions: ['Compare Node.js and PostgreSQL approaches using official documentation.'],
@@ -1317,6 +1328,80 @@ describe('central AI capability requests', () => {
       { taskId: tampered.taskId, workflowEpoch: 1, leaseToken: 1 }, tampered.request,
       RESEARCH_QUALITY_BOUNDS_V6.synthOutputTokens, undefined, 3_049, tampered.providerProfile))
       .rejects.toMatchObject({ code: 'CONSENT_STALE' });
+  });
+
+  it('allows Adaptive V7 plan-1 dispatch on DeepSeek while blocking PLAN dispatch on V6 Lite bounds', async () => {
+    const goal = 'Should an online learning service adopt DuckDB or Apache DataFusion?';
+    const v7Harness = researchLiteDispatchHarness({ standalone: true, goal });
+    const planRequestId = randomUUID();
+    const planInput = {
+      goal,
+      language: 'en' as const,
+      allowedPublishers: ['duckdb-docs', 'datafusion-docs'],
+      qualityVersion: 1 as const,
+      contentVersion: 1 as const,
+      finalizationVersion: 3 as const,
+    };
+    const planRequest = {
+      ...v7Harness.request,
+      requestId: planRequestId,
+      provenance: { ...v7Harness.request.provenance, requestId: planRequestId },
+      inputSchema: 'research.plan.v2' as const,
+      inputHash: 'b'.repeat(64),
+      options: { maxOutputTokens: RESEARCH_QUALITY_BOUNDS_V7.planOutputTokens },
+      input: planInput,
+    };
+    const planRequestRow = {
+      ...v7Harness.requestRow,
+      requestId: planRequestId,
+      inputHash: requestPayloadHash(planRequest),
+    };
+    const planAttempt = {
+      ...v7Harness.currentAttempt,
+      requestRowId: planRequestRow.id,
+      reservedInputTokens: 1_500,
+      reservedOutputTokens: RESEARCH_QUALITY_BOUNDS_V7.planOutputTokens,
+    };
+    const v7Journal = {
+      ...v7Harness.task.usageJournal,
+      boundsVersion: RESEARCH_QUALITY_BOUNDS_V7.boundsVersion,
+      plan: null,
+      quality: {
+        ...v7Harness.task.usageJournal.quality,
+        bounds: RESEARCH_QUALITY_BOUNDS_V7,
+      },
+      steps: {
+        'plan-1': {
+          stepId: 'plan-1', phase: 'PLAN', dependencyIds: [], status: 'CLAIMED',
+          logicalRevision: 1, basisHash: 'f'.repeat(64), attemptIds: [],
+          currentIntent: {
+            requestId: planRequestId, stepId: 'plan-1', phase: 'PLAN', logicalRevision: 1, attemptOrdinal: 1,
+            basisHash: 'f'.repeat(64), taskWorkflowEpoch: 1, resourceRevision: 2, asOf: v7Harness.now.toISOString(),
+            effectiveDeadlineAt: v7Harness.requestRow.deadlineAt.toISOString(), inputHash: planRequest.inputHash,
+            sourcePolicyVersion: 'publisher-index-v2', qualityVersion: 1, contentVersion: 1, finalizationVersion: 3,
+          },
+        },
+      },
+    };
+    const v7Task = { ...v7Harness.task, usageJournal: v7Journal };
+    const v7Tx = {
+      ...v7Harness.tx,
+      researchTask: { findUnique: vi.fn(async () => v7Task) },
+      aiProviderAttempt: { findMany: vi.fn(async () => [{ ...planAttempt, request: planRequestRow }]) },
+    };
+    await expect((v7Harness.service as any).assertResearchV2DispatchBudget(
+      v7Tx, v7Task, planRequestRow, planAttempt, { taskId: v7Harness.taskId, workflowEpoch: 1, leaseToken: 1 },
+      planRequest, RESEARCH_QUALITY_BOUNDS_V7.planOutputTokens, undefined, 1_500, v7Harness.providerProfile, v7Harness.standaloneBinding,
+    )).resolves.toBeUndefined();
+
+    // Rejects plan-1 under V6 bounds
+    const v6Task = { ...v7Task, usageJournal: { ...v7Journal, boundsVersion: RESEARCH_QUALITY_BOUNDS_V6.boundsVersion,
+      quality: { ...v7Journal.quality, bounds: RESEARCH_QUALITY_BOUNDS_V6 } } };
+    await expect((v7Harness.service as any).assertResearchV2DispatchBudget(
+      { ...v7Tx, researchTask: { findUnique: vi.fn(async () => v6Task) } }, v6Task, planRequestRow, planAttempt,
+      { taskId: v7Harness.taskId, workflowEpoch: 1, leaseToken: 1 }, planRequest, RESEARCH_QUALITY_BOUNDS_V7.planOutputTokens,
+      undefined, 1_500, v7Harness.providerProfile, v7Harness.standaloneBinding,
+    )).rejects.toMatchObject({ code: 'UNAVAILABLE' });
   });
 
   it('rejects mismatched quality versions across the Research V2 journal, intent, and request input', async () => {

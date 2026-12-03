@@ -166,6 +166,6 @@ For a fresh local Course volume, set `POSTGRES_USER=course_user`, `POSTGRES_DB=n
 
 ## Documentation
 
-Product direction, phase tiếp theo, technical invariants và historical evidence map: xem [Master Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md). Source/config và fresh runtime quyết định behavior hiện tại.
+Product direction, phase tiếp theo, technical invariants và historical evidence map: xem [Master Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md). Agent V1 (Learning Copilot, Research Advisor **Adaptive V7** + SSRC `criterion-evidence-v2` và Multi-Agent handoff) đã hoàn thiện và đóng phạm vi V1 tại [Demo Readiness Master Plan §11](docs/ai-agent/NEXEDU-MULTI-AGENT-V1-DEMO-READINESS-MASTER-PLAN.md#11-nghiệm-thu-và-đóng-post-ssrc-agent-2-v1--2026-12-03-ict). Source/config và fresh runtime quyết định behavior hiện tại.
 
 Kiểm thử sản phẩm theo vai trò tại development runtime: [Manual Product UAT R1–R7](docs/testing/R1-R7-MANUAL-PRODUCT-UAT-GUIDE.md). Guide ghi các tài khoản ổn định, điểm bắt đầu, kết quả mong đợi và giới hạn đang được giữ; không cần reset hoặc seed toàn hệ thống để đăng nhập thủ công.

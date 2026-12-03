@@ -96,6 +96,10 @@ const VI_EN_QUERY_EXPANSIONS: ReadonlyArray<[RegExp, readonly string[]]> = [
   [/chi\s*tiet\s*loi|bao\s*loi|xu\s*ly\s*loi/gu, ['error', 'problem', 'rfc9457']],
   [/sao\s*luu|khoi\s*phuc/gu, ['backup', 'recovery', 'restore']],
   [/kien\s*truc/gu, ['architecture', 'design', 'pattern']],
+  [/\bwal\b|\bnas\b|\bnfs\b|chia\s*se|he\s*thong\s*tap\s*tin|o\s*mang/gu, ['network', 'filesystem', 'shared', 'memory', 'locking']],
+  [/tuong\s*thich|trinh\s*duyet|du\s*phong\s*trinh\s*duyet/gu, ['fallback', 'compatibility', 'positioning']],
+  [/bo\s*nho|tran\s*bo\s*nho|gioi\s*han|out-of-core|spill/gu, ['spill', 'memory', 'limit', 'tuning', 'temp_directory', 'memory_limit']],
+  [/cuon|overflow|clipping/gu, ['scroll', 'clipping', 'overflow', 'shift', 'flip']],
 ];
 
 function foldVietnamese(input: string): string {
@@ -330,6 +334,16 @@ function scoreCandidate(
   } else if (tokenMatches > 0 && (lowerUrl.includes('/tr/') || lowerUrl.includes('/release/'))) {
     score += 3;
   }
+  if (tokenMatches > 0 && !versionConstraint) {
+    const minorVerMatch = /\/docs\/(\d+)\.(\d+)\//u.exec(lowerUrl);
+    if (minorVerMatch) {
+      const major = Number(minorVerMatch[1]);
+      const minor = Number(minorVerMatch[2]);
+      if (Number.isFinite(major) && Number.isFinite(minor)) {
+        score += Math.min(3, major * 0.5 + minor * 0.05);
+      }
+    }
+  }
   return score;
 }
 
@@ -411,6 +425,18 @@ function selectIndexUrlsForQuery(
       (wantError && u.includes('rfc9457') ? 2 : 0) +
       (u.includes('rfc9110') ? 1 : 0);
     return [...indexUrls].sort((a, b) => scoreRfc(b) - scoreRfc(a));
+  }
+
+  if (publisherKey === 'mdn-docs') {
+    const preferCss = [...queryTokens].some((t) =>
+      t.includes('css') || t.includes('anchor') || t.includes('popover')
+      || t.includes('overflow') || t.includes('clipping') || t.includes('scroll') || t.includes('layout'),
+    );
+    return [...indexUrls].sort((a, b) => {
+      const aCss = a.endsWith('/Web/CSS') ? 1 : 0;
+      const bCss = b.endsWith('/Web/CSS') ? 1 : 0;
+      return preferCss ? bCss - aCss : aCss - bCss;
+    });
   }
 
   return [...indexUrls];
@@ -818,7 +844,7 @@ export async function searchPublisherIndex(
           }
           for (const match of body.matchAll(/\[([^\]\n]{1,300})\]\(([^\s)]+)\)/gu)) refs.push({ title: match[1]!, url: match[2]! });
         }
-        for (const ref of refs.slice(0, 2000)) {
+        for (const ref of refs.slice(0, 6000)) {
           let url: string;
           try { url = new URL(ref.url, matchedIndex.normalizedUrl).href; } catch { continue; }
           const matched = matchApprovedPublisherUrl(url, policy.publisherKeys);
@@ -826,7 +852,7 @@ export async function searchPublisherIndex(
           seenUrls.set(matched.normalizedUrl, { evidenceId: `ev-${createHash('sha256').update(matched.normalizedUrl).digest('hex').slice(0, 12)}`,
             sourceKind: 'EXTERNAL', publisherKey: matched.publisherKey, normalizedUrl: matched.normalizedUrl,
             title: ref.title.slice(0, 280), rightsRef: matched.rightsRef,
-            score: scoreCandidate(matched.normalizedUrl, ref.title, queryTokens, policy.versionConstraint, improvedRanking) });
+            score: scoreCandidate(matched.normalizedUrl, structured === 'SITEMAP_XML' ? '' : ref.title, queryTokens, policy.versionConstraint, improvedRanking) });
         }
         continue;
       }

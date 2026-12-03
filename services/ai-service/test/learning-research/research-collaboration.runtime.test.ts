@@ -20,6 +20,9 @@ import { buildResearchContext } from '../../src/learning-research/research-conte
 import { ResearchTaskService } from '../../src/learning-research/research-task.service.js';
 import { ResearchRunnerService } from '../../src/learning-research/research-runner.service.js';
 import { ResearchGraphService } from '../../src/learning-research/research-graph.js';
+import { buildCriterionEvidenceV2VerifierPacket } from '../../src/learning-research/research-quality.js';
+import { hashCriterionEvidencePacket, verifyCriterionAssessment } from '../../src/learning-research/criterion-evidence-verifier.js';
+import { APPROVED_PUBLISHER_SCOPE_V2 } from '../../src/learning-research/publisher-manifest.js';
 import { ResearchHandoffService } from '../../src/learning-research/research-handoff.service.js';
 import { rebindStrandedResearchJoin } from '../../src/learning-research/research-recovery.js';
 import {
@@ -71,6 +74,8 @@ describe.skipIf(!enabled)('WP7 Multi-Agent V1 Real Infrastructure (PostgreSQL + 
   const ownedActors = [actorA, actorB, actorC];
   const ownedJobIds = new Set<string>();
   const ownedTaskIds = new Set<string>();
+  const ssrcWp7bTaskIds = new Set<string>();
+  const ssrcWp7bJobTasks = new Map<string, string>();
   const ownedConvIds = new Set<string>();
   const testPermitPrefix = `nexedu:ai:wp7-test:${runId}`;
 
@@ -202,6 +207,17 @@ describe.skipIf(!enabled)('WP7 Multi-Agent V1 Real Infrastructure (PostgreSQL + 
         }
         if (ownedJobIds.size > 0) {
           await prisma.aiAgentJobOutbox.deleteMany({ where: { id: { in: [...ownedJobIds] } } }).catch(() => undefined);
+        }
+        const safeWp7bTaskIds = new Set((await prisma.researchTask.findMany({
+          where: { id: { in: [...ssrcWp7bTaskIds] }, status: 'PARTIAL' }, select: { id: true },
+        })).map(task => task.id));
+        const safeWp7bJobIds = [...ssrcWp7bJobTasks]
+          .filter(([, taskId]) => safeWp7bTaskIds.has(taskId)).map(([jobId]) => jobId);
+        if (safeWp7bJobIds.length > 0) {
+          await prisma.aiAgentJobOutbox.deleteMany({ where: { id: { in: safeWp7bJobIds } } }).catch(() => undefined);
+        }
+        if (safeWp7bTaskIds.size > 0) {
+          await prisma.researchTask.deleteMany({ where: { id: { in: [...safeWp7bTaskIds] }, status: 'PARTIAL' } }).catch(() => undefined);
         }
         // Delete child research tasks first (Restrict FK -> ResearchDelegation)
         await prisma.researchTask.deleteMany({ where: { ownerId: { in: ownedActors } } }).catch(() => undefined);
@@ -552,8 +568,8 @@ describe.skipIf(!enabled)('WP7 Multi-Agent V1 Real Infrastructure (PostgreSQL + 
     stub.assertZeroLiveUpstreamCalls();
   }, 40_000);
 
-  it.each(['V4', 'V5'] as const)('%s UC1 uses production Dispatcher, Worker, CPM, durable JOIN and duplicate-delivery fences', async (version) => {
-    const demo = version === 'V5';
+  it.each(['V4', 'V7'] as const)('%s UC1 uses production Dispatcher, Worker, CPM, durable JOIN and duplicate-delivery fences', async (version) => {
+    const demo = version === 'V7';
     const callBaseline = providerPhysicalCalls.length;
     const governance = new AiGovernanceService(prisma);
     const admissionCapabilities = new AiCapabilityService(prisma, undefined, undefined, undefined, undefined, undefined, undefined, governance);
@@ -590,8 +606,8 @@ describe.skipIf(!enabled)('WP7 Multi-Agent V1 Real Infrastructure (PostgreSQL + 
     retainedStubTaskId = taskId;
     const admitted = await prisma.researchTask.findUniqueOrThrow({ where: { id: taskId } });
     expect(admitted.usageJournal).toMatchObject({ qualityVersion: 1,
-      boundsVersion: demo ? 'research-quality-bounds-v5' : 'research-quality-bounds-v4',
-      quality: { contentVersion: 1, finalizationVersion: demo ? 2 : 1 } });
+      boundsVersion: demo ? 'research-quality-bounds-v7-adaptive' : 'research-quality-bounds-v4',
+      quality: { contentVersion: 1, finalizationVersion: demo ? 3 : 1 } });
     const providerRequestBaseline = await prisma.aiProviderRequest.count({ where: { callerService: 'ai-service' } });
 
     const evidence = [{ evidenceId: 'ev-v4-transaction', sourceKind: 'EXTERNAL' as const,
@@ -616,15 +632,34 @@ describe.skipIf(!enabled)('WP7 Multi-Agent V1 Real Infrastructure (PostgreSQL + 
         const system = body.messages[0].content as string;
         schema = body.response_format?.json_schema?.name as string | undefined;
         if (!schema && system.startsWith('You are NexEdu App & Technology Research Planner.')) {
-          schema = demo ? 'research_plan_v2_demo' : 'research_plan_v2_brief';
+          schema = demo ? 'research_plan_v2_adaptive' : 'research_plan_v2_brief';
         }
+        if (!schema && system.startsWith('You are NexEdu Technology Advisor.')) schema = 'research_advisor_lite_v1';
         if (!schema && system.startsWith('You are NexEdu Evidence Analyst.')) schema = 'research_analyze_v2';
         if (!schema && system.startsWith('You are NexEdu Bounded Research Router')) schema = 'research_decide';
         if (!schema && system.includes('criterionId') && system.includes('every target')) schema = 'research_report_structured_v2';
         providerPhysicalCalls[callIndex] = { schema, status: 200 };
         const userText = body.messages.at(-1).content as string;
         const userInput = schema?.startsWith('research_plan') ? null : JSON.parse(userText.slice(userText.indexOf('{')));
-        if (schema === 'research_plan_v2_demo') {
+        if (schema === 'research_plan_v2_adaptive') {
+          content = JSON.stringify({ targets: [{ name: 'PostgreSQL', publishers: ['postgresql-docs'] }],
+            queries: [{ targetIndex: 0, query: 'PostgreSQL transactions atomicity' }] });
+        } else if (schema === 'research_advisor_lite_v1') {
+          content = JSON.stringify({
+            facts: [{
+              claim: 'PostgreSQL transactions guarantee atomicity across statements.',
+              quote: 'Transactions provide all-or-nothing execution of a group of SQL statements.',
+              evidence: 1,
+            }],
+            advice: [{
+              choice: 'Wrap related writes in one PostgreSQL transaction atomicity block',
+              when: 'Several database writes form one logical change',
+              tradeoff: 'Keep the transaction short to limit lock duration',
+              nextStep: 'Force a statement failure and verify each write is rolled back',
+              evidence: [1],
+            }],
+          });
+        } else if (schema === 'research_plan_v2_demo') {
           content = JSON.stringify({ targets: [{ name: 'PostgreSQL', publishers: ['postgresql-docs'] }],
             criteria: [{ criterion: 'Explain all-or-nothing transaction behavior',
               queries: ['PostgreSQL transactions atomicity'] }] });
@@ -752,10 +787,10 @@ describe.skipIf(!enabled)('WP7 Multi-Agent V1 Real Infrastructure (PostgreSQL + 
       await actualWorker.waitForActiveResearch();
       const terminal = await prisma.researchTask.findUniqueOrThrow({ where: { id: taskId } });
       expect(providerFixtureErrors).toEqual([]);
-      expect(terminal.status).toBe('COMPLETED');
-      expect((terminal.result as any).reportText).toContain('PostgreSQL transaction atomicity');
+      expect(terminal.status).toBe(demo ? 'PARTIAL' : 'COMPLETED');
+      expect((terminal.result as any).reportText).toContain('PostgreSQL transaction');
       if (demo) {
-        expect(terminal.usageJournal).toMatchObject({ quality: { sourceTargets: { [evidence[0]!.evidenceId]: ['target-1'] } } });
+        expect(terminal.usageJournal).toMatchObject({ quality: { sourceTargets: { [evidence[0]!.evidenceId]: ['advisor-target-1'] } } });
         expect((terminal.result as any).reportText).toContain('verify each write is rolled back');
       }
       expect(JSON.stringify(terminal.usageJournal)).not.toContain('BLOCKED_UNKNOWN');
@@ -787,13 +822,16 @@ describe.skipIf(!enabled)('WP7 Multi-Agent V1 Real Infrastructure (PostgreSQL + 
         'V4_DUPLICATE_DELIVERIES_NOT_ACKNOWLEDGED');
       await actualWorker.waitForActiveResearch();
       expect(providerPhysicalCalls.length).toBe(callsBeforeSuccessDuplicates);
-      expect(providerPhysicalCalls.length - callBaseline).toBeGreaterThanOrEqual(3);
+      expect(providerPhysicalCalls.length - callBaseline).toBe(demo ? 1 : 3);
       expect(providerPhysicalCalls.slice(callBaseline).every(call => call.status === 200)).toBe(true);
-      expect(providerPhysicalCalls.slice(callBaseline).some(call => call.schema === (demo ? 'research_plan_v2_demo' : 'research_plan_v2_brief'))).toBe(true);
-      expect(providerPhysicalCalls.slice(callBaseline).some(call => call.schema === 'research_analyze_v2')).toBe(true);
-      if (demo) expect(providerPhysicalCalls.slice(callBaseline).map(call => call.schema)).toEqual([
-        'research_plan_v2_demo', 'research_analyze_v2', 'research_report_structured_v2',
-      ]);
+      if (demo) {
+        expect(providerPhysicalCalls.slice(callBaseline).map(call => call.schema)).toEqual([
+          'research_advisor_lite_v1',
+        ]);
+      } else {
+        expect(providerPhysicalCalls.slice(callBaseline).some(call => call.schema === 'research_plan_v2_brief')).toBe(true);
+        expect(providerPhysicalCalls.slice(callBaseline).some(call => call.schema === 'research_analyze_v2')).toBe(true);
+      }
 
       expect((await prisma.researchTask.findUniqueOrThrow({ where: { id: taskId } })).handoffStatus).toBe('JOINED');
       expect(await prisma.learningCompanionTurn.count({ where: { conversationId: convId } })).toBe(2);
@@ -808,6 +846,230 @@ describe.skipIf(!enabled)('WP7 Multi-Agent V1 Real Infrastructure (PostgreSQL + 
       await dispatcher.onModuleDestroy();
     }
   }, 120_000);
+
+  it('SSRC WP7B runs four frozen criterion-v2 cases through Development workflow and deterministic replay with no provider dispatch', async () => {
+    const source = (id: string, url: string, excerpt: string) => ({ evidenceId: id, sourceKind: 'EXTERNAL' as const,
+      publisherKey: 'postgresql-docs', normalizedUrl: url, title: 'PostgreSQL documentation', locator: 'frozen excerpt',
+      retrievedAt: new Date().toISOString(), publishedAtOrVersion: url.match(/\/docs\/(\d+)/u)?.[1] ?? '18', contentHash: serviceBodyHash(excerpt),
+      rightsRef: 'POSTGRESQL_DOC_LICENSE', excerpt, stale: false });
+    const evidence18 = source('wp7b-pg18', 'https://www.postgresql.org/docs/18/functions-json.html',
+      'PostgreSQL 18 supports JSON_TABLE for querying JSON data.');
+    const cases = [
+      {
+        caseId: 'attribution-defer', goal: 'Compare PostgreSQL and MySQL transaction support',
+        options: [{ id: 'pg18', productId: 'postgresql', release: '18' }, { id: 'mysql8', productId: 'mysql', release: '8' }],
+        criteria: [{ id: 'transactions', text: 'Supports database transactions' }], evidence: [evidence18],
+        evidenceMetadata: [{ url: evidence18.normalizedUrl, productId: 'postgresql', release: '18', metadataBasis: 'PINNED_URL' as const }],
+        draftTopOptionId: 'pg18', expected: { type: 'DEFER', reason: 'INSUFFICIENT' },
+        cells: [
+          { optionId: 'pg18', criterionId: 'transactions', rawVerdict: 'INSUFFICIENT' as const, anchors: [] },
+          { optionId: 'mysql8', criterionId: 'transactions', rawVerdict: 'SUPPORTED' as const,
+            anchors: [{ evidenceId: evidence18.evidenceId, quote: 'PostgreSQL 18 supports JSON_TABLE', relation: 'SUPPORTS' as const }] },
+        ],
+      },
+      {
+        caseId: 'valid-reselection', goal: 'Compare PostgreSQL 17 and 18 JSON_TABLE support',
+        options: [{ id: 'pg17', productId: 'postgresql', release: '17' }, { id: 'pg18', productId: 'postgresql', release: '18' }],
+        criteria: [{ id: 'json-table', text: 'Supports JSON_TABLE in release 18', applicability: { release: '18' } }], evidence: [evidence18],
+        evidenceMetadata: [{ url: evidence18.normalizedUrl, productId: 'postgresql', release: '18', metadataBasis: 'PINNED_URL' as const }],
+        draftTopOptionId: 'pg17', expected: { type: 'RECOMMEND', optionId: 'pg18', reason: 'RESELECT' },
+        cells: [
+          { optionId: 'pg17', criterionId: 'json-table', rawVerdict: 'INSUFFICIENT' as const, anchors: [] },
+          { optionId: 'pg18', criterionId: 'json-table', rawVerdict: 'SUPPORTED' as const,
+            anchors: [{ evidenceId: evidence18.evidenceId, quote: 'PostgreSQL 18 supports JSON_TABLE', relation: 'SUPPORTS' as const }] },
+        ],
+      },
+      {
+        caseId: 'scope-conflict-defer', goal: 'Check PostgreSQL 16 Windows installation on Linux',
+        options: [{ id: 'pg16', productId: 'postgresql', release: '16' }, { id: 'pg18', productId: 'postgresql', release: '18' }],
+        criteria: [{ id: 'linux-install', text: 'Supports source installation on Linux', applicability: { release: '16', platform: 'linux' } }],
+        evidence: [source('wp7b-pg16-win', 'https://www.postgresql.org/docs/16/install-windows.html',
+          'PostgreSQL 16 on Windows supports source installation. PostgreSQL 16 on Windows does not support source installation.')],
+        evidenceMetadata: [{ url: 'https://www.postgresql.org/docs/16/install-windows.html', productId: 'postgresql', release: '16',
+          platform: 'windows', metadataBasis: 'PINNED_URL' as const }], draftTopOptionId: 'pg16',
+        expected: { type: 'DEFER', reason: 'INSUFFICIENT' }, cells: [
+          { optionId: 'pg16', criterionId: 'linux-install', rawVerdict: 'CONFLICT' as const, anchors: [
+            { evidenceId: 'wp7b-pg16-win', quote: 'PostgreSQL 16 on Windows supports source installation', relation: 'SUPPORTS' as const },
+            { evidenceId: 'wp7b-pg16-win', quote: 'PostgreSQL 16 on Windows does not support source installation', relation: 'CONTRADICTS' as const },
+          ] },
+          { optionId: 'pg18', criterionId: 'linux-install', rawVerdict: 'INSUFFICIENT' as const, anchors: [] },
+        ],
+      },
+      {
+        caseId: 'semantic-limit', goal: 'Evaluate PostgreSQL zero-overhead feature claims',
+        options: [{ id: 'pg18', productId: 'postgresql', release: '18' }, { id: 'pg17', productId: 'postgresql', release: '17' }],
+        criteria: [{ id: 'zero-overhead', text: 'Feature X guarantees zero runtime overhead', applicability: { release: '18' } }],
+        evidence: [source('wp7b-pg18-semantic', 'https://www.postgresql.org/docs/18/functions.html',
+          'PostgreSQL 18 documentation describes Feature X.')],
+        evidenceMetadata: [{ url: 'https://www.postgresql.org/docs/18/functions.html', productId: 'postgresql', release: '18',
+          metadataBasis: 'PINNED_URL' as const }], draftTopOptionId: 'pg18',
+        expected: { type: 'RECOMMEND', optionId: 'pg18', reason: 'KEEP' }, cells: [
+          { optionId: 'pg18', criterionId: 'zero-overhead', rawVerdict: 'SUPPORTED' as const,
+            anchors: [{ evidenceId: 'wp7b-pg18-semantic', quote: 'PostgreSQL 18 documentation describes Feature X', relation: 'SUPPORTS' as const }] },
+          { optionId: 'pg17', criterionId: 'zero-overhead', rawVerdict: 'INSUFFICIENT' as const, anchors: [] },
+        ],
+      },
+    ];
+
+    const governance = new AiGovernanceService(prisma);
+    const admissionCapabilities = new AiCapabilityService(prisma, undefined, undefined, undefined, undefined, undefined, undefined, governance);
+    const admissionTasks = new ResearchTaskService(prisma, undefined, admissionCapabilities);
+    const admissionCaps = await admissionTasks.getCapabilities(actorA);
+    expect(admissionCaps.primary.available).toBe(true);
+    expect(loadAiPolicy(process.env, true).capabilityCandidates['research-text'][0]?.provider).toBe('deepseek');
+
+    const workflowCases = cases;
+    const replayInputs: Array<{ caseId: string; input: unknown; verification: unknown }> = [];
+    const fixtureCalls: string[] = [];
+    let activeCase: (typeof workflowCases)[number] | undefined;
+    const providerPhysicalCallBaseline = providerPhysicalCalls.length;
+    const liveUpstreamBaseline = stub.liveUpstreamCalls;
+    const countProviderTransports = () => providerPhysicalCalls.length - providerPhysicalCallBaseline
+      + stub.liveUpstreamCalls - liveUpstreamBaseline;
+    let providerRequestRowsCreated: number | undefined;
+    const capabilities = new AiCapabilityService(prisma, undefined, undefined, undefined, undefined, undefined, undefined, governance);
+    capabilities.submitResearchV2Step = (async (_caller: string, rawRequest: any) => {
+      if (rawRequest.inputSchema !== 'research.synthesize.v2' || !activeCase) throw new Error('WP7B_UNEXPECTED_CAPABILITY_REQUEST');
+      fixtureCalls.push(activeCase.caseId);
+      const input = rawRequest.input;
+      const packet = buildCriterionEvidenceV2VerifierPacket({ config: input.researchLiteBrief.criterionEvidenceV2,
+        evidence: input.selectedExcerpts, allowedPublisherKeys: APPROVED_PUBLISHER_SCOPE_V2, asOf: input.asOf });
+      if (!packet) throw new Error('WP7B_FIXTURE_PACKET_INVALID');
+      const packetHash = hashCriterionEvidencePacket(packet);
+      if (packetHash !== input.criterionEvidenceV2PacketHash) throw new Error('WP7B_PACKET_HASH_MISMATCH');
+      const assessment = { draftTopOptionId: activeCase.draftTopOptionId, cells: activeCase.cells.map(cell => ({
+        ...cell, anchors: cell.anchors.map(anchor => {
+          const excerpt = packet.evidence.find(item => item.id === anchor.evidenceId)?.excerpt;
+          const start = excerpt?.indexOf(anchor.quote) ?? -1;
+          if (start < 0) throw new Error('WP7B_QUOTE_NOT_FOUND');
+          return { ...anchor, locator: { start, end: start + anchor.quote.length } };
+        }),
+      })) };
+      const verifierInput = { ...packet, packetHash, assessment };
+      const verification = verifyCriterionAssessment(verifierInput);
+      const serializedInput = JSON.parse(JSON.stringify(verifierInput));
+      const replay = verifyCriterionAssessment(serializedInput);
+      expect(replay.assessmentHash).toBe(verification.assessmentHash);
+      expect(replay.packetHash).toBe(verification.packetHash);
+      expect(replay.decision).toEqual(verification.decision);
+      replayInputs.push({ caseId: activeCase.caseId, input: serializedInput, verification: replay });
+      const result = { criterionEvidenceV2: { packetId: packetHash, draftTopOptionId: assessment.draftTopOptionId,
+        cells: assessment.cells } };
+      return { kind: 'SETTLED', provider: 'deepseek', model: 'scripted-transport-v1',
+        view: { requestId: rawRequest.requestId, status: 'SETTLED', result, expiresAt: rawRequest.deadlineAt } } as any;
+    }) as any;
+    const actualResearchTasks = new ResearchTaskService(prisma, undefined, capabilities);
+    const runner = new ResearchRunnerService(prisma, capabilities, actualResearchTasks, new ResearchGraphService());
+    const originalRunClaimed = runner.runClaimed.bind(runner);
+    runner.runClaimed = (lease, signal, deps = {}) => originalRunClaimed(lease, signal, {
+      searchIndex: async () => (activeCase?.evidence ?? []).map(item => ({ evidenceId: item.evidenceId, sourceKind: 'EXTERNAL' as const,
+        publisherKey: item.publisherKey, normalizedUrl: item.normalizedUrl, title: item.title, rightsRef: item.rightsRef, score: 100 })),
+      collectExternal: async () => ({ evidence: activeCase?.evidence ?? [], failedUrls: [], sourceGets: activeCase?.evidence.length ?? 0 }),
+      collectCatalog: async () => [], ...deps,
+    });
+
+    const claims = { maxSlots: 2, leaseMs: 30_000 } as never;
+    const companion = { config: { maxSlots: 2, leaseMs: 30_000 } };
+    const actualCompanion = new CompanionService(prisma, companion.config as never, {} as never, {} as never);
+    const actualOperatorTasks = new OperatorTaskService(prisma, claims as never);
+    const recoverySession = { startsAt: Date.now() - 5_000, allows: (ownerId: string) => ownerId.startsWith(`ssrc-wp7b-${runId.slice(0, 8)}-`) };
+    const actualRecovery = new BackgroundJobRecoveryService(prisma, {} as never, capabilities, actualOperatorTasks, actualCompanion);
+    const runtimeConsumer = kafkaClient.consumer({ groupId: `wp7-ssrc-${runId.slice(0, 12)}`, allowAutoTopicCreation: false });
+    await runtimeConsumer.connect();
+    const actualWorker = new BackgroundJobWorkerService(prisma, actualOperatorTasks, actualCompanion, {} as never,
+      permitStore, actualRecovery, 'worker', async () => runtimeConsumer, undefined, actualResearchTasks, runner, new ResearchHandoffService(prisma));
+    const v2JobIds = new Set<string>();
+    const productionHandle = actualWorker.handle.bind(actualWorker);
+    actualWorker.handle = async (encoded, source) => {
+      let jobId: unknown;
+      try { jobId = (JSON.parse(encoded) as { data?: { jobId?: unknown } }).data?.jobId; } catch { return 'ACK'; }
+      return typeof jobId === 'string' && v2JobIds.has(jobId) ? productionHandle(encoded, source) : 'ACK';
+    };
+    const scopedPrisma = prisma.$extends({ query: { aiAgentJobOutbox: {
+      findMany({ args, query }) { return query({ ...args, where: { AND: [args.where ?? {}, { id: { in: [...v2JobIds] } }] } }); },
+    } } }) as unknown as PrismaService;
+    const dispatcher = new BackgroundJobDispatcherService(scopedPrisma, async (envelope, key) => {
+      aiBackgroundJobV3Schema.parse(envelope.data);
+      await kafkaProducer.send({ topic: envelope.event_type, acks: -1,
+        messages: [{ key, value: JSON.stringify(envelope), headers: { 'x-trace-id': envelope.trace_id, 'x-event-id': envelope.event_id } }] });
+    }, undefined, 'dispatcher', actualRecovery);
+    const waitFor = async (predicate: () => Promise<boolean>, code: string) => {
+      const until = Date.now() + 70_000;
+      while (Date.now() < until) {
+        if (await predicate()) return;
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      throw new Error(code);
+    };
+    const providerRequestBaseline = await prisma.aiProviderRequest.count({ where: { callerService: 'ai-service' } });
+    const captured: Array<Record<string, unknown>> = [];
+    try {
+      await actualRecovery.sweepStaleResearchBindings(new Date(), 100, recoverySession);
+      await actualWorker.onModuleInit();
+      await waitFor(async () => actualWorker.isReady(), 'WP7B_WORKER_NOT_READY');
+      for (const fixture of workflowCases) {
+        activeCase = fixture;
+        const ownerId = `ssrc-wp7b-${runId.slice(0, 8)}-${fixture.caseId}`;
+        const view = await admissionTasks.startResearch(ownerId, { requestId: randomUUID(), goal: fixture.goal,
+          seeds: [], language: 'en', researchMode: 'TECH_DECISION',
+          consent: { accepted: true, profileVersion: admissionCaps.primary.profileVersion, termsVersion: admissionCaps.primary.termsVersion } },
+        { traceId: `wp7b-${fixture.caseId}-${runId}`, internalCriterionEvidenceV2: {
+          options: fixture.options, criteria: fixture.criteria, evidenceMetadata: fixture.evidenceMetadata,
+        } });
+        ownedTaskIds.add(view.id);
+        ssrcWp7bTaskIds.add(view.id);
+        const runJob = await prisma.aiAgentJobOutbox.findFirstOrThrow({ where: { schemaVersion: 3,
+          AND: [{ job: { path: ['targetId'], equals: view.id } }, { job: { path: ['kind'], equals: 'RUN_RESEARCH' } }] } });
+        v2JobIds.add(runJob.id);
+        ssrcWp7bJobTasks.set(runJob.id, view.id);
+        await dispatcher.dispatchDue(new Date(), 100);
+        await waitFor(async () => ['COMPLETED', 'PARTIAL', 'FAILED', 'UNKNOWN', 'CANCELLED', 'EXPIRED']
+          .includes((await prisma.researchTask.findUnique({ where: { id: view.id }, select: { status: true } }))?.status ?? ''),
+        `WP7B_TASK_DID_NOT_TERMINATE:${fixture.caseId}`);
+        await actualWorker.waitForActiveResearch();
+        const stored = await prisma.researchTask.findUniqueOrThrow({ where: { id: view.id } });
+        const quality = (stored.usageJournal as any).quality;
+        const verification = quality?.criterionEvidenceV2Verification;
+        captured.push({ caseId: fixture.caseId, ownerId, taskId: view.id, status: stored.status,
+          result: stored.result, usageJournal: stored.usageJournal, packetHash: verification?.packetHash,
+          assessmentHash: verification?.assessmentHash, decision: verification?.decision,
+          sourceIds: (stored.usageJournal as any).evidenceRefs?.map((item: any) => item.evidenceId) ?? [],
+          transportDispatches: countProviderTransports() });
+        expect(stored.status).toBe('PARTIAL');
+        expect(verification).toBeTruthy();
+        expect(quality.methodVersion).toBe('criterion-evidence-v2');
+        expect(quality.criterionEvidenceV2PacketHash).toBe(verification.packetHash);
+        expect((stored.result as any).reportMeta.criterionEvidenceV2Verification).toMatchObject({ packetHash: verification.packetHash,
+          assessmentHash: verification.assessmentHash, decision: fixture.expected });
+        expect(verification.decision).toMatchObject(fixture.expected);
+        expect(await actualResearchTasks.getResearchTask(ownerId, view.id)).toMatchObject({ id: view.id, status: 'PARTIAL' });
+        await expect(actualResearchTasks.getResearchTask('ssrc-wp7b-not-owner', view.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+        const replay = replayInputs.find(item => item.caseId === fixture.caseId)!;
+        expect((replay.verification as any).decision).toMatchObject(fixture.expected);
+        if (fixture.caseId === 'attribution-defer') expect(verification.cells[1].anchorAudits[0].checks)
+          .toContainEqual(expect.objectContaining({ guard: 'P_opt', status: 'FAIL' }));
+        if (fixture.caseId === 'valid-reselection') expect(verification.decision).toMatchObject({ reason: 'RESELECT', optionId: 'pg18' });
+        if (fixture.caseId === 'scope-conflict-defer') expect(verification.cells[0].anchorAudits[0].checks)
+          .toContainEqual(expect.objectContaining({ guard: 'P_scope', status: 'FAIL' }));
+        if (fixture.caseId === 'semantic-limit') expect(verification.decision.type).toBe('RECOMMEND');
+      }
+      expect(fixtureCalls).toEqual(workflowCases.map(item => item.caseId));
+      const providerTransportDispatches = countProviderTransports();
+      expect(providerTransportDispatches).toBe(0);
+      const providerRequestRowsAfter = await prisma.aiProviderRequest.count({ where: { callerService: 'ai-service' } });
+      providerRequestRowsCreated = providerRequestRowsAfter - providerRequestBaseline;
+      expect(providerRequestRowsCreated).toBe(0);
+      expect(stub.liveUpstreamCalls).toBe(0);
+      console.log('SSRC_WP7B_CAPTURE', JSON.stringify({ mode: 'SCRIPTED_TRANSPORT_REAL_WORKFLOW', adapter: 'FROZEN_SETTLED_FIXTURE',
+        providerTransportDispatches, providerRequestRowsCreated, cases: captured, deterministicReplay: replayInputs.map(item => ({
+          caseId: item.caseId, packetHash: (item.verification as any).packetHash, assessmentHash: (item.verification as any).assessmentHash,
+          decision: (item.verification as any).decision,
+        })) }));
+    } finally {
+      await actualWorker.onModuleDestroy();
+      await dispatcher.onModuleDestroy();
+    }
+  }, 180_000);
 
   it('Real Redis R2 + I2 lane isolation, 3-actor fair scheduling, fault cases (NOT_SENT, UNKNOWN no-replay, cancel race, local JOIN generation rebind)', async () => {
     // 1. Real Redis R2 + I2 lane isolation across 3 actors (A, B, C)

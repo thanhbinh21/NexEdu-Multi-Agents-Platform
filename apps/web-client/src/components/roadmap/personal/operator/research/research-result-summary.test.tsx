@@ -85,6 +85,20 @@ describe('ResearchResultSummary report viewer', () => {
     expect(html).not.toContain('<table');
   });
 
+  it('shows structural verification notice before decision for SSRC criterion-evidence-v2 reports', () => {
+    const task = makeTask();
+    task.result!.reportMeta = {
+      ...task.result!.reportMeta!,
+      finalizationVersion: 3,
+      methodVersion: 'criterion-evidence-v2',
+    };
+    task.result!.reportText = '> **Lưu ý kiểm tra cấu trúc (SSRC — chưa xác minh ngữ nghĩa):** Kết quả này chỉ xác minh liên kết trích dẫn.\n\n## Kết luận kiểm tra cấu trúc\n\nĐề xuất **pg17**.';
+    const html = renderToStaticMarkup(<ResearchResultSummary task={task} copied={false} onCopy={vi.fn()} onDownloadPdf={vi.fn()} />);
+    expect(html).toContain('Kết quả kiểm tra cấu trúc (SSRC — chưa xác minh ngữ nghĩa)');
+    expect(html).toContain('role="note"');
+    expect(html.indexOf('role="note"')).toBeLessThan(html.indexOf('Kết luận kiểm tra cấu trúc'));
+  });
+
   it('hides PDF download for INSUFFICIENT_EVIDENCE reportText results', () => {
     const task = makeTask({
       status: 'INSUFFICIENT_EVIDENCE',

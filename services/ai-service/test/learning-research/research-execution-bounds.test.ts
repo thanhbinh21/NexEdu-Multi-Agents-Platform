@@ -7,6 +7,7 @@ import {
   RESEARCH_QUALITY_BOUNDS_V3,
   RESEARCH_QUALITY_BOUNDS_V4,
   RESEARCH_QUALITY_BOUNDS_V5,
+  RESEARCH_QUALITY_BOUNDS_V7,
   researchExecutionJournalV2Schema,
   researchResultV1Schema,
 } from '@lms/types';
@@ -323,6 +324,34 @@ describe('Research V2 execution bounds', () => {
     expect(result.journal.quality?.drafts).toEqual([]);
     expect(result.journal.quality?.executionStopReason).toBe('JOURNAL_SIZE');
     expect(assertResearchQualityJournalSize(result.journal)).toBeUndefined();
+  });
+
+  it('binds Adaptive V7 bounds and reserves only final report synthesis', () => {
+    const base = makeJournal(RESEARCH_QUALITY_BOUNDS_V4);
+    const adaptive = {
+      ...base,
+      boundsVersion: RESEARCH_QUALITY_BOUNDS_V7.boundsVersion,
+      quality: {
+        ...base.quality!,
+        bounds: RESEARCH_QUALITY_BOUNDS_V7,
+        finalizationVersion: 3,
+        researchLiteBrief: {
+          version: 1 as const,
+          packetHash: 'a'.repeat(64),
+          goal: 'Compare DuckDB and Apache DataFusion',
+          language: 'en' as const,
+          focusQuestions: [],
+          constraints: [],
+        },
+      },
+    };
+    expect(resolveResearchExecutionBounds(adaptive as typeof base)).toMatchObject({
+      maxGenerateCalls: 3, maxPackedInputTokens: 16_000, synthOutputTokens: 5_000, maxDiscoveryRounds: 2,
+    });
+    expect(getResearchFinalizationSuffixReserve({}, RESEARCH_QUALITY_BOUNDS_V7)).toMatchObject({
+      generateCalls: 1, inputTokens: 16_000, outputTokens: 5_000,
+    });
+    expect(getResearchFinalizationSuffixReserve({ synthesisCompleted: true }, RESEARCH_QUALITY_BOUNDS_V7).generateCalls).toBe(0);
   });
 
   it('throws when mandatory journal state still exceeds the limit after safe compaction', () => {

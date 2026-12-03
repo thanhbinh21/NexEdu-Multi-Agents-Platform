@@ -167,6 +167,32 @@ export function buildStartResearchPayload({
   return { ok: true, payload: parsed.data };
 }
 
+export async function reconcileResearchAdmissionByRequestId({
+  listUrl,
+  requestId,
+  actorId,
+  fetchImpl = fetch,
+}: {
+  listUrl: string;
+  requestId: string;
+  actorId?: string | null;
+  fetchImpl?: typeof fetch;
+}): Promise<ResearchViewV1 | null> {
+  try {
+    const res = await fetchImpl(listUrl, {
+      cache: 'no-store',
+      headers: actorId ? { 'x-expected-user-id': actorId } : {},
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) return null;
+    const listParsed = researchListViewV1Schema.safeParse(json.data);
+    if (!listParsed.success) return null;
+    return listParsed.data.items.find((item) => item.requestId === requestId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function useDeepResearch({
   enabled = true,
   mode = 'conversation',
@@ -542,6 +568,20 @@ export function useDeepResearch({
           emitResearchTaskUpdate({ taskId: parsed.data.id, status: parsed.data.status, actorId });
           return parsed.data;
         }
+        const reconciled = await reconcileResearchAdmissionByRequestId({
+          listUrl: startUrl,
+          requestId: built.payload.requestId,
+          actorId,
+        });
+        if (reconciled) {
+          pendingAdmissionRef.current = null;
+          setRawTasks((prev) => [reconciled, ...prev.filter((t) => t.id !== reconciled.id)]);
+          setSelectedTaskId(reconciled.id);
+          pollDelayRef.current = 2_000;
+          emitResearchTaskUpdate({ taskId: reconciled.id, status: reconciled.status, actorId });
+          return reconciled;
+        }
+        setError('Đã gửi yêu cầu nhưng phản hồi không hợp lệ; chưa xác nhận được tác vụ trong lịch sử.');
         return null;
       } catch {
         setError('Không thể gửi yêu cầu nghiên cứu công nghệ. Vui lòng thử lại.');

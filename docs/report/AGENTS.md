@@ -1,6 +1,22 @@
 # Quy tắc soạn báo cáo và quản lý sơ đồ
 
-Kế thừa root `AGENTS.md` và toàn bộ `AGENT-POLICY.md`. Phạm vi của file này là báo cáo NexEdu, tài liệu Google Docs được người dùng giao và hình phục vụ chúng; không thay product authority hoặc cấp thêm quyền runtime/provider.
+## Phạm vi hiện hành RPT-026 — Chương 3 refinement & implementation (03/12/2026)
+
+PO đã cho phép triển khai ngay toàn Chương3 theo Master Plan đã cập nhật, không chờ duyệt lại. Giữ25UC/nghiệp vụ, trống UseCase tổngquát/ERD. Bảng theo mẫu: thông tin chung gộp ô, luồng hai cột tác nhân/hệ thống. MỗiUC một Activity và một Sequence hoàn chỉnh, không panel, chữ thực≥10ptA4. Chốt ba mẫu01/17/10 qua tựreview trước đồngloạt; review độc lập→fix→verify. Dùng DrivePlugin/DocsAPI và renderlocal; cấm Chrome/browserautomation. Được dùng export/renderPlugin tạm choQAtrang, không duy trì báo cáo local song song. Main ghiDocs córevisionguard/readback; subagents theo cùngstyle. Chỉdocs/report vàCh3; khôngsource/DB/Ch1–2/Ch4/TOC/danhmục. Quy định này thay các giới hạn plan-only, browser và cấmexport trong các ghi chép lịch sử bên dưới.
+
+## Phạm vi hiện hành RPT-025 — Master Plan Chương 3 (03/12/2026)
+
+Chỉ nghiên cứu, audit, đặc tả, lập và review [Master Plan duy nhất](documents/nexedu-main/CHAPTER-03-FINAL-MASTER-IMPLEMENTATION-PLAN.md); chưa sửa Docs chính. Rà soát đủ35 Use Case/146 bảng hiện tại, chốt tập cần trình bày. Mỗi Use Case cuối có bảng→Activity→Sequence; giữ trống Use Case tổng quát và ERD. Tác nhân Guest/Learner/Creator/Admin. Không giữ mục tiêu số lượng cũ để làm vụn nghiệp vụ. Chỉ chuyển implementation khi PO duyệt; không sửa nguồn, DB, Chương4, mục lục/danh mục. Quy tắc này thay phạm vi thực thi ngay trong các đoạn lịch sử bên dưới.
+
+## Phạm vi hiện hành RPT-024 — Review, Restructure & Complete Chương 1–3 (02/12/2026)
+
+Yêu cầu mới thay phạm vi RPT-023: biên tập Chương 1–3, giữ Chương 4 trở đi và phần phân công chưa điền. Source hiện hành là căn cứ kỹ thuật. Chỉ ghi Docs chính và docs/report; không copy hoặc xuất PDF/DOCX.
+
+Chương 3: tổng thể, tác nhân chính/phụ, kiến trúc; Use Case tổng quát; danh sách phân nhóm (ID, tên, mô tả, chức năng, ghi chú); từng chức năng gồm bảng đặc tả → UML Activity → UML Sequence; thiết kế dữ liệu và mô tả chi tiết từng bảng; thiết kế chuyên sâu. Mục tiêu 30–35 Use Case có ý nghĩa, tối thiểu 20 và ưu tiên khoảng 30 đặc tả đầy đủ. Đặc tả đủ mã, tên, mô tả, tác nhân, tiền/hậu điều kiện, luồng chính/thay thế, ngoại lệ, quy tắc. Dịch vụ nội bộ không là tác nhân UML của toàn NexEdu.
+
+Giữ trống Use Case tổng quát và ERD; gỡ hình ERD, không vẽ thay thế. Mọi bảng nghiệp vụ thuộc sáu dịch vụ được mô tả theo Prisma và migration: tên vật lý/model, chức năng, PK, cột, kiểu, ràng buộc, default, NULL; đầy đủ UNIQUE/khóa ghép/index; phân biệt FK thực và ID liên dịch vụ. Không đọc dữ liệu người dùng/secret.
+
+Hình giữ tỷ lệ, dễ đọc trên A4; ảnh và caption căn giữa, tên hình/bảng ở dưới; số và dẫn chiếu nhất quán. Kiểm tra trực quan hình phức tạp. API First có revision guard, main tập trung ghi. Hoàn thiện nội dung trước kiểm tra tập trung; hoãn TOC/danh mục/số trang toàn báo cáo. Không sửa source/schema/migration/test/config/ADR/Master Plan.
 
 ## Nơi lưu và nguồn chính
 

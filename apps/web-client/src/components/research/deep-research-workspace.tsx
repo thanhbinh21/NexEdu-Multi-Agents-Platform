@@ -51,6 +51,8 @@ import {
 const STARTER_RESEARCH_PROMPTS: ReadonlyArray<{
   label: string;
   goal: string;
+  seeds?: string[];
+  researchMode?: 'APP_BLUEPRINT' | 'TECH_DECISION';
 }> = [
   {
     label: 'SQLite hay PostgreSQL cho ứng dụng nhỏ?',
@@ -63,6 +65,21 @@ const STARTER_RESEARCH_PROMPTS: ReadonlyArray<{
   {
     label: 'Xây REST API cần những kỹ năng gì?',
     goal: 'Xác định các kỹ năng cốt lõi và lộ trình học để xây dựng REST API an toàn theo chuẩn OWASP.',
+  },
+  {
+    label: 'SSRC Demo: PostgreSQL 17 vs 16 (JSON_TABLE)',
+    goal: '[SSRC Demo] Kiểm tra cấu trúc hỗ trợ JSON_TABLE giữa PostgreSQL 17 và PostgreSQL 16 theo tài liệu chính thức.',
+    seeds: [
+      'https://www.postgresql.org/docs/17/functions-json.html',
+      'https://www.postgresql.org/docs/16/functions-json.html',
+    ],
+    researchMode: 'TECH_DECISION',
+  },
+  {
+    label: 'SSRC Demo: Hoãn kết luận khi thiếu bằng chứng (DEFER)',
+    goal: '[SSRC Demo] Kiểm tra cấu trúc tiêu chí bắt buộc chưa có bằng chứng khớp phạm vi (DEFER).',
+    seeds: ['https://www.postgresql.org/docs/17/functions-json.html'],
+    researchMode: 'TECH_DECISION',
   },
 ];
 
@@ -414,7 +431,7 @@ function DeepResearchWorkspaceForActor({
                             onClick={() =>
                               setPrefillDraft({
                                 key: Date.now(),
-                                researchMode: 'APP_BLUEPRINT',
+                                researchMode: preset.researchMode ?? 'APP_BLUEPRINT',
                                 goal: preset.goal,
                                 appType: '',
                                 teamSize: '',
@@ -425,7 +442,7 @@ function DeepResearchWorkspaceForActor({
                                 versionConstraint: '',
                                 language: 'vi',
                                 customFields: [],
-                                seeds: [],
+                                seeds: preset.seeds ?? [],
                               })
                             }
                             className="rounded-full border border-border/80 bg-card/85 px-2.5 py-1 text-[11px] font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary"

@@ -90,6 +90,13 @@ export function formatReplySummary(result: ResearchResultV1, language: 'vi' | 'e
   // 1. Text-first branch (current A2 contentVersion=1 / reportText pipeline)
   if (result.reportText && result.reportText.trim().length > 0) {
     const lines: string[] = [];
+    if (result.reportMeta?.methodVersion === 'criterion-evidence-v2') {
+      lines.push(
+        language === 'vi'
+          ? '**Lưu ý kiểm tra cấu trúc (SSRC — chưa xác minh ngữ nghĩa):** Kết quả này chỉ xác minh liên kết trích dẫn và điều kiện metadata, chưa xác minh ngữ nghĩa.'
+          : '**Structural verification notice (SSRC — not semantically verified):** Checks quote spans and metadata scope only, not semantic entailment.',
+      );
+    }
     if (result.reportMeta?.provenanceMode === 'MODEL_ONLY_ADVISORY') {
       lines.push(
         language === 'vi'

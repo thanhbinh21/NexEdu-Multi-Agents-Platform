@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildResearchLitePlan, isResearchLiteEvidenceForTarget } from '../../src/learning-research/research-runner.service.js';
+import {
+  alignAdaptivePlanToAcceptedBrief,
+  buildResearchLitePlan,
+  isResearchLiteEvidenceForTarget,
+  shouldUseAdaptivePlan,
+} from '../../src/learning-research/research-runner.service.js';
 import {
   RESEARCH_QUALITY_BOUNDS_V4,
   RESEARCH_QUALITY_BOUNDS_V5,
   RESEARCH_QUALITY_BOUNDS_V6,
+  RESEARCH_QUALITY_BOUNDS_V7,
   researchExecutionJournalV2Schema,
   type ResearchEvidenceV1,
   type ResearchLiteAcceptedBriefV1,
@@ -13,6 +19,50 @@ import { PUBLISHER_INDEX_POLICY_VERSION, PUBLISHER_INDEX_POLICY_VERSION_V2 } fro
 import { ResearchTaskService, buildStandaloneResearchLiteBrief, toResearchView } from '../../src/learning-research/research-task.service.js';
 
 describe('Research Lite plan projection', () => {
+  it('bounds internal subquestions while preserving the accepted long objective', () => {
+    const goal = ('Compare PostgreSQL 17 and PostgreSQL 18. ' + 'Explain queue locking conditions. '.repeat(16)).trim();
+    const accepted: ResearchLiteAcceptedBriefV1 = { version: 1, packetHash: 'a'.repeat(64),
+      goal, language: 'en', focusQuestions: [], constraints: [] };
+    const plan = buildResearchLitePlan(accepted, ['postgresql-docs']);
+    expect(plan.brief?.objective).toBe(goal);
+    expect(plan.brief?.goals[0]?.question).toBe(goal.slice(0, 500));
+    expect(plan.subQuestions[0]?.question).toBe(goal.slice(0, 400));
+  });
+
+  it('preserves tail decision criteria across 400, 401, 500, and 2000-char Vietnamese goals in brief and retrieval queries', () => {
+    const tailCriterion = 'Tiêu chí bắt buộc: kiểm tra khóa tệp WAL trên NAS qua NFS và cơ chế shared-memory.';
+    const padding = 'Bối cảnh triển khai hệ thống học trực tuyến nhiều dịch vụ với yêu cầu ghi log bền vững và khả năng phục hồi khi khởi động lại. ';
+    const makeGoal = (targetLen: number) => {
+      const prefix = 'Đánh giá SQLite WAL cho dịch vụ nhiều máy chủ. ';
+      const needed = Math.max(0, targetLen - prefix.length - tailCriterion.length);
+      const mid = padding.repeat(Math.ceil(needed / padding.length)).slice(0, needed);
+      return `${prefix}${mid}${tailCriterion}`.slice(0, targetLen);
+    };
+
+    for (const length of [400, 401, 500, 2_000]) {
+      const goal = makeGoal(length);
+      expect(goal.length).toBe(length);
+      const brief = buildStandaloneResearchLiteBrief({
+        requestId: randomUUID(),
+        goal,
+        seeds: [],
+        language: 'vi',
+        consent: { termsVersion: 't1', profileVersion: 'p1', accepted: true },
+      });
+      expect(brief.goal).toBe(goal);
+      const plan = buildResearchLitePlan(brief, ['sqlite-docs']);
+      expect(plan.brief?.objective).toBe(goal);
+      expect(plan.subQuestions.every((q) => q.question.length <= 400)).toBe(true);
+      expect(plan.brief?.goals.every((g) => g.question.length <= 500)).toBe(true);
+      const allGoalText = plan.brief?.goals.map((g) => g.question).join(' ') ?? '';
+      expect(allGoalText).toContain('shared-memory');
+      expect(allGoalText).toContain('WAL');
+      const allQueriesText = plan.queries.join(' ');
+      expect(allQueriesText.toLowerCase()).toContain('shared-memory');
+      expect(allQueriesText.toLowerCase()).toContain('nas');
+    }
+  });
+
   it('builds discovery queries from the consented brief without a model-written plan', () => {
     const accepted: ResearchLiteAcceptedBriefV1 = {
       version: 1,
@@ -255,7 +305,7 @@ describe('Research Lite plan projection', () => {
       expect(saved.delegationId).toBeNull();
       expect(saved.sourcePolicyVersion).toBe(PUBLISHER_INDEX_POLICY_VERSION_V2);
       const journal = researchExecutionJournalV2Schema.parse(saved.usageJournal);
-      expect(journal.boundsVersion).toBe(RESEARCH_QUALITY_BOUNDS_V6.boundsVersion);
+      expect(journal.boundsVersion).toBe(RESEARCH_QUALITY_BOUNDS_V7.boundsVersion);
       expect(journal.quality?.finalizationVersion).toBe(3);
       expect(journal.quality?.researchLiteBrief?.goal).toBe('Compare Kafka and RabbitMQ for event replay and work queues');
       expect(journal.quality?.researchLiteBrief?.constraints.map((c) => c.text)).toEqual([
@@ -317,6 +367,64 @@ describe('Research Lite plan projection', () => {
           consent: { termsVersion: 'v1', profileVersion: 'p1', accepted: true },
         }).focusQuestions).toEqual([]);
       }
+    });
+
+    it('uses Fast Path for simple single-target queries and Adaptive PLAN for comparisons or unmatched topics', () => {
+      const simpleBrief = buildStandaloneResearchLiteBrief({
+        requestId: randomUUID(),
+        goal: 'PostgreSQL JSON_TABLE syntax',
+        seeds: [],
+        language: 'en',
+        consent: { termsVersion: 't1', profileVersion: 'p1', accepted: true },
+      });
+      const simplePlan = buildResearchLitePlan(simpleBrief, ['postgresql-docs', 'mdn-docs']);
+      expect(shouldUseAdaptivePlan(simpleBrief, simplePlan, {}, ['postgresql-docs', 'mdn-docs'])).toBe(false);
+
+      const comparisonBrief = buildStandaloneResearchLiteBrief({
+        requestId: randomUUID(),
+        goal: 'So sánh Floating UI và MDN CSS Anchor Positioning cho popover có overflow clipping',
+        seeds: [],
+        language: 'vi',
+        consent: { termsVersion: 't1', profileVersion: 'p1', accepted: true },
+      });
+      const comparisonPlan = buildResearchLitePlan(comparisonBrief, ['floating-ui-docs', 'mdn-docs']);
+      expect(shouldUseAdaptivePlan(comparisonBrief, comparisonPlan, {}, ['floating-ui-docs', 'mdn-docs'])).toBe(true);
+
+      const unmatchedBrief = buildStandaloneResearchLiteBrief({
+        requestId: randomUUID(),
+        goal: 'CSS Anchor Positioning fallback',
+        seeds: [],
+        language: 'en',
+        consent: { termsVersion: 't1', profileVersion: 'p1', accepted: true },
+      });
+      const unmatchedPlan = buildResearchLitePlan(unmatchedBrief, ['floating-ui-docs', 'mdn-docs']);
+      expect(shouldUseAdaptivePlan(unmatchedBrief, unmatchedPlan, {}, ['floating-ui-docs', 'mdn-docs'])).toBe(true);
+    });
+
+    it('matches topicHints in isResearchLiteEvidenceForTarget and preserves focusQuestions in alignAdaptivePlanToAcceptedBrief', () => {
+      expect(isResearchLiteEvidenceForTarget({
+        publisherKey: 'mdn-docs',
+        title: 'Using CSS anchor positioning',
+        excerpt: 'Anchor positioning allows elements to be tethered.',
+      } as ResearchEvidenceV1, { targetId: 'advisor-target-2', name: 'CSS Anchor Positioning' }, ['mdn-docs'])).toBe(true);
+
+      const longGoal = ('So sánh DuckDB và Apache DataFusion về spill-to-disk. '
+        + 'Cần phân tích cấu hình memory_limit, temp_directory và MemoryPool cho dữ liệu Parquet lớn. '.repeat(12)).trim();
+      const longBrief = buildStandaloneResearchLiteBrief({
+        requestId: randomUUID(),
+        goal: longGoal,
+        seeds: [],
+        language: 'vi',
+        consent: { termsVersion: 't1', profileVersion: 'p1', accepted: true },
+      });
+      expect(longBrief.focusQuestions.length).toBeGreaterThan(1);
+      const rawPlan = buildResearchLitePlan({
+        version: 1, packetHash: longBrief.packetHash, goal: longGoal, language: 'vi', focusQuestions: [], constraints: [],
+      }, ['duckdb-docs', 'datafusion-docs']);
+      const aligned = alignAdaptivePlanToAcceptedBrief(rawPlan, longBrief);
+      expect(aligned.brief?.objective).toBe(longBrief.goal);
+      expect(aligned.brief?.goals.map(g => g.question)).toEqual(longBrief.focusQuestions);
+      expect(aligned.brief?.queryPlan.length).toBeLessThanOrEqual(RESEARCH_QUALITY_BOUNDS_V7.maxQueries);
     });
   });
 });

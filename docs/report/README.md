@@ -1,5 +1,19 @@
 # Kho báo cáo NexEdu
 
+## Phạm vi hiện hành RPT-025 — Chỉ lập kế hoạch (03/12/2026)
+
+[Master Implementation Plan Chương 3](documents/nexedu-main/CHAPTER-03-FINAL-MASTER-IMPLEMENTATION-PLAN.md) là điểm vào duy nhất cho lần hoàn thiện tiếp theo. Lượt này chỉ nghiên cứu/audit/đặc tả/planning/review, chưa sửa báo cáo chính. Phải có phê duyệt của PO trước implementation. Yêu cầu mới chốt Use Case theo mục tiêu nghiệp vụ, mỗi ca đủ bảng→Activity→Sequence; giữ trống Use Case tổng quát và ERD. Các phạm vi RPT-024/023 dưới đây là lịch sử khi khác RPT-025.
+
+## Phạm vi hiện hành RPT-024 — Review, Restructure & Complete Chương 1–3 (02/12/2026)
+
+Yêu cầu mới thay phạm vi RPT-023: biên tập Chương 1–3, giữ Chương 4 trở đi và phần phân công chưa điền. Source hiện hành là căn cứ kỹ thuật. Chỉ ghi Docs chính và docs/report; không copy hoặc xuất PDF/DOCX.
+
+Chương 3: tổng thể, tác nhân chính/phụ, kiến trúc; Use Case tổng quát; danh sách phân nhóm (ID, tên, mô tả, chức năng, ghi chú); từng chức năng gồm bảng đặc tả → UML Activity → UML Sequence; thiết kế dữ liệu và mô tả chi tiết từng bảng; thiết kế chuyên sâu. Mục tiêu 30–35 Use Case có ý nghĩa, tối thiểu 20 và ưu tiên khoảng 30 đặc tả đầy đủ. Đặc tả đủ mã, tên, mô tả, tác nhân, tiền/hậu điều kiện, luồng chính/thay thế, ngoại lệ, quy tắc. Dịch vụ nội bộ không là tác nhân UML của toàn NexEdu.
+
+Giữ trống Use Case tổng quát và ERD; gỡ hình ERD, không vẽ thay thế. Mọi bảng nghiệp vụ thuộc sáu dịch vụ được mô tả theo Prisma và migration: tên vật lý/model, chức năng, PK, cột, kiểu, ràng buộc, default, NULL; đầy đủ UNIQUE/khóa ghép/index; phân biệt FK thực và ID liên dịch vụ. Không đọc dữ liệu người dùng/secret.
+
+Hình giữ tỷ lệ, dễ đọc trên A4; ảnh và caption căn giữa, tên hình/bảng ở dưới; số và dẫn chiếu nhất quán. Kiểm tra trực quan hình phức tạp. API First có revision guard, main tập trung ghi. Hoàn thiện nội dung trước kiểm tra tập trung; hoãn TOC/danh mục/số trang toàn báo cáo. Không sửa source/schema/migration/test/config/ADR/Master Plan.
+
 ## Quy chuẩn hiện hành — 02/12/2026
 
 ### Final-state System Documentation
@@ -100,3 +114,4 @@ Ví dụ: `SEQ-001-authentication`. Mã hình không phải số thứ tự in t
 5. Cập nhật danh mục: Google Doc, chương/mục, caption, vị trí hình hoặc dấu nhận diện, ngày đồng bộ và trạng thái. Xác minh lại tài liệu sau khi ghi. Nếu chỉ làm local, ghi rõ chưa đồng bộ.
 
 Không có tài liệu Google Docs hoặc liên kết giả được tạo trong bước chuẩn bị này.
+> RPT-026, PO03/12/2026: đang triển khai trực tiếp Chương3 theo [Master Plan](documents/nexedu-main/CHAPTER-03-FINAL-MASTER-IMPLEMENTATION-PLAN.md), không chờ duyệt lại. Bảng gộp ô theo mẫu, luồng tác nhân/hệ thống; mỗiUC một Activity/Sequence hoàn chỉnh không panel, font thực≥10pt. ChỉPlugin/API, cấmbrowserautomation; cho phép export/renderPlugin tạm đểQAtrang. Giữ trống generalUC/ERD, không mở Chương4/TOC/danhmục. Các scope cũ bên dưới là lịch sử; checkpoint mới nằm đầu documents/INDEX.md.
