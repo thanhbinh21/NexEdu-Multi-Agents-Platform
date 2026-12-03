@@ -261,6 +261,19 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
     setOrderStatus(null);
     setCheckoutAccessReady(false);
     try {
+      if (listedPrice === 0) {
+        const registration = await registerFreeCreatorPathAction(path.id, globalThis.crypto.randomUUID());
+        if (!registration.success || !registration.data) {
+          const requiresLogin = registration.code === 401;
+          setCheckoutRequiresLogin(requiresLogin);
+          setCheckoutError(requiresLogin ? null : safeCreatorActionError(registration.code, 'Không thể ghi danh lộ trình miễn phí.'));
+          return;
+        }
+        setAccessUpdate({ learnerId, status: 'ready', manifest: registration.data });
+        setRegistered(true);
+        setCheckoutAccessReady(true);
+        return;
+      }
       const result = await getCreatorPathQuoteAction(path.id);
       if (!result.success || !result.data) {
         const requiresLogin = result.code === 401;

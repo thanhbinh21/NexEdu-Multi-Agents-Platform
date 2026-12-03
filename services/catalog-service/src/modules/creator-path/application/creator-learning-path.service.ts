@@ -27,6 +27,7 @@ import { logger } from '@lms/logger';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { fetchInternalUsersBatch, fetchPublicCreators, checkCreatorMutationEligibility, resolveCreatorAvatar } from '../../../infrastructure/clients/auth-client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
+import { CourseVersionService } from '../../course/application/course-version.service.js';
 import { RoadmapService } from '../../roadmap-catalog/application/roadmap.service.js';
 import { enqueueCourseNotificationIntent } from '../../../infrastructure/messaging/notification-outbox/notification-outbox.js';
 import { fetchInternalMediaReadiness, type InternalMediaReadiness } from '../../../infrastructure/clients/media-client.js';
@@ -214,23 +215,57 @@ export class CreatorLearningPathService {
         where: {
           id: { in: contentIds },
           instructorId: actorId,
-          status: 'PUBLISHED',
-          discoveryStatus: 'VISIBLE',
+          status: { in: ['DRAFT', 'PUBLISHED'] },
           creatorResourceKind: 'CONTENT',
           creatorDeletedAt: null,
-          versions: { some: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' } },
+          discoveryStatus: 'VISIBLE',
         },
         select: { id: true },
       });
       const available = new Set(contents.map((content) => content.id));
       if (contentEntries.some((entry) => !available.has(entry.contentId))) {
-        throw new BadRequestException('CONTENT_REFERENCE_INVALID: Choose your currently published Content');
+        throw new BadRequestException('CONTENT_REFERENCE_INVALID: Chỉ chọn Content còn hiệu lực trong thư viện riêng của bạn.');
       }
     }
     const itemIds = [...new Set(entries.filter((entry) => entry.kind === 'SYSTEM_ITEM').map((entry) => entry.itemId))];
     const items = await Promise.all(itemIds.map((id) => this.roadmaps.getPublicItemReference(id)));
     if (items.some((item) => item === null)) {
       throw new BadRequestException('SYSTEM_ITEM_REFERENCE_INVALID: Choose a currently published canonical Item');
+    }
+  }
+
+  /** A Path publishes a serving snapshot of its owner's library, never a standalone Content product. */
+  private async preparePrivateContentSnapshots(actor: Actor, document: CreatorLearningPathDocument): Promise<void> {
+    const ids = [...new Set(document.stages.flatMap(stage => stage.entries.flatMap(entry => entry.kind === 'CONTENT' ? [entry.contentId] : [])))];
+    if (!ids.length) return;
+    const contents = await this.prisma.course.findMany({
+      where: { id: { in: ids }, instructorId: actor.id, creatorResourceKind: 'CONTENT', creatorDeletedAt: null, discoveryStatus: 'VISIBLE', status: { in: ['DRAFT', 'PUBLISHED'] } },
+      include: { chapters: { where: { draftRemovedAt: null }, include: { lessons: { where: { draftRemovedAt: null }, select: { duration: true } } } } },
+    });
+    if (contents.length !== ids.length || contents.some(content => content.instructorId !== actor.id)) {
+      throw new BadRequestException('Content không còn trong thư viện riêng của bạn. Hãy chọn lại.');
+    }
+    const versions = new CourseVersionService(this.prisma);
+    for (const content of contents) {
+      // Already serving snapshots retain their original promise and immutable learner pins.
+      if (content.status === 'PUBLISHED') continue;
+      const draft = content.authoringDraft as Record<string, unknown> | null;
+      let source;
+      try { source = parseCreatorContentDocument(draft?.creatorContentDocument); }
+      catch { throw new BadRequestException('Content chưa đủ nội dung để đưa vào lộ trình. Hãy hoàn thiện trong thư viện.'); }
+      const minutes = Math.round(content.chapters.flatMap(chapter => chapter.lessons).reduce((sum, lesson) => sum + lesson.duration, 0) / 60);
+      const input = {
+        completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [], traceId: actor.traceId,
+        promise: {
+          outcomes: [], targetLearners: ['Người học tham gia lộ trình Creator'], prerequisites: [],
+          workload: `${minutes} phút học và thực hành có hướng dẫn`, guidedLearningMinutes: minutes, optionalPracticeMinutes: 0,
+          language: 'vi', completionSummary: `Hoàn thành nội dung: ${source.title}`,
+          accessibilitySummary: source.lesson.format === 'ARTICLE' ? 'Bài đọc có cấu trúc và nội dung văn bản.' : 'Video theo nguồn và điều kiện truy cập đã xác minh.',
+          supportPromise: { hasDirectSupport: false, exclusions: ['Hỏi đáp được cấu hình theo lộ trình đã ghi danh.'] },
+        },
+      };
+      const readiness = await versions.preflight(content.id, input);
+      await versions.publish(content.id, { ...input, expectedSourceFingerprint: readiness.sourceFingerprint, expectedDraftRevision: readiness.draftRevision });
     }
   }
 
@@ -467,7 +502,7 @@ export class CreatorLearningPathService {
         select: { id: true, title: true, slug: true, price: true },
       }),
       this.prisma.course.findMany({
-        where: { instructorId: actor.id, creatorResourceKind: 'CONTENT', status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
+        where: { instructorId: actor.id, creatorResourceKind: 'CONTENT', creatorDeletedAt: null, discoveryStatus: 'VISIBLE', status: { in: ['DRAFT', 'PUBLISHED'] } },
         orderBy: { updatedAt: 'desc' }, take: 200,
         select: {
           id: true, title: true, slug: true, price: true,
@@ -478,9 +513,7 @@ export class CreatorLearningPathService {
     ]);
     return {
       courses: courses.map((course) => ({ id: course.id, title: course.title, slug: course.slug, price: Number(course.price) })),
-      contents: contents.flatMap((content) => content.versions[0]
-        ? [{ id: content.id, title: content.title, slug: content.slug, price: Number(content.price), courseVersionId: content.versions[0].id }]
-        : []),
+      contents: contents.map((content) => ({ id: content.id, title: content.title, slug: content.slug, price: Number(content.price), courseVersionId: content.versions[0]?.id ?? null })),
       items: items.slice(0, 200),
     };
   }
@@ -727,6 +760,7 @@ export class CreatorLearningPathService {
     }
     const document = validateCreatorLearningPathForSubmission(draft);
     await this.validateReferences(actor.id, document);
+    await this.preparePrivateContentSnapshots(actor, document);
     const thumbnailUrl = await this.requireOwnedThumbnail(actor.id, pathId, document.thumbnailMediaId, actor.traceId);
     const snapshot = { ...document, ...(thumbnailUrl ? { thumbnailUrl } : {}) };
     const fingerprint = hash(snapshot);
@@ -1206,7 +1240,7 @@ export class CreatorLearningPathService {
           const price = available && course ? Number(course.price) : null;
           const returnTo = `/creator-paths/${path.slug}`;
           const href = available && course && stableLessonKey && version
-            ? `/courses/${encodeURIComponent(course.slug)}?resourceVersionId=${encodeURIComponent(version.id)}&returnTo=${encodeURIComponent(returnTo)}`
+            ? `/learn/${encodeURIComponent(course.id)}?creatorVersionId=${encodeURIComponent(version.id)}&returnTo=${encodeURIComponent(returnTo)}`
             : null;
           return {
             id: entry.id, kind: entry.kind, contentId: entry.contentId, ...(version ? { courseVersionId: version.id } : {}),
@@ -1222,7 +1256,7 @@ export class CreatorLearningPathService {
         const price = available && course ? Number(course.price) : null;
         return {
           id: entry.id, kind: entry.kind, title: available && course ? course.title : 'Khóa học hiện không khả dụng', context: entry.context,
-          href: available && course ? `/courses/${encodeURIComponent(course.slug)}?returnTo=${encodeURIComponent(`/creator-paths/${path.slug}`)}` : null,
+          href: available && course ? `/learn/${encodeURIComponent(course.id)}?returnTo=${encodeURIComponent(`/creator-paths/${path.slug}`)}` : null,
           availability: available ? 'AVAILABLE' as const : 'UNAVAILABLE' as const,
           access: available ? (price === 0 ? 'FREE' as const : 'PAID' as const) : 'UNKNOWN' as const,
           price, reason: available ? (course?.saleStatus === 'OPEN' ? null : 'Khóa học hiện tạm dừng đăng ký mới.') : 'Khóa học chưa được công bố hoặc không còn khả dụng.',

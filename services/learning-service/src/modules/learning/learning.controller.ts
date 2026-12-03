@@ -557,7 +557,11 @@ export class LearningController {
       return { status: 200, message: 'Creator Path entitlement already granted', data: existing.manifest };
     }
 
-    const versions = await Promise.all(entries.map((entry) => getCourseVersionById(entry.courseVersionId)));
+    const versions: Array<CourseVersionInfo | null> = [];
+    // A Path may contain 200 Contents; stay within the existing owner-read bulkhead.
+    for (let index = 0; index < entries.length; index += 4) {
+      versions.push(...await Promise.all(entries.slice(index, index + 4).map(entry => getCourseVersionById(entry.courseVersionId))));
+    }
     const versionsValid = versions.every((version, index) => {
       if (!version || version.courseId !== entries[index].contentId || !['PUBLISHED', 'RETIRED'].includes(version.status)) return false;
       try {

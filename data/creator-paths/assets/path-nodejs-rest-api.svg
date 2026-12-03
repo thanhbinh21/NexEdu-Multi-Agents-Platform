@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" role="img" aria-label="Minh họa khóa học thiết kế REST API bằng Node.js qua bài toán đặt chỗ workshop">
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#11283a"/><stop offset=".55" stop-color="#183d52"/><stop offset="1" stop-color="#215a68"/></linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f5fbff"/><stop offset="1" stop-color="#dbeaf4"/></linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#67d5bf"/><stop offset="1" stop-color="#66aaf3"/></linearGradient>
+    <pattern id="grid" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0V44" fill="none" stroke="#bde9ed" stroke-opacity=".08" stroke-width="1"/></pattern>
+  </defs>
+  <rect width="1440" height="900" rx="42" fill="url(#background)"/><rect width="1440" height="900" rx="42" fill="url(#grid)"/>
+  <circle cx="1196" cy="110" r="250" fill="#73d9c0" opacity=".08"/><circle cx="760" cy="820" r="360" fill="#70b6f5" opacity=".07"/>
+  <rect x="82" y="91" width="318" height="48" rx="24" fill="#d6f6f0" opacity=".12"/><circle cx="111" cy="115" r="8" fill="#7ce0c7"/>
+  <text x="132" y="123" fill="#c8f2e8" font-family="Arial, sans-serif" font-size="20" font-weight="700" letter-spacing="2">LẬP TRÌNH VÀ PHÁT TRIỂN PHẦN MỀM</text>
+  <text x="82" y="248" fill="#f7fbff" font-family="Arial, sans-serif" font-size="58" font-weight="700">Thiết kế REST API</text>
+  <text x="82" y="322" fill="#f7fbff" font-family="Arial, sans-serif" font-size="58" font-weight="700">bằng Node.js qua</text>
+  <text x="82" y="396" fill="#f7fbff" font-family="Arial, sans-serif" font-size="58" font-weight="700">dự án đặt chỗ workshop</text>
+  <text x="86" y="468" fill="#c5dce7" font-family="Arial, sans-serif" font-size="25">Từ hợp đồng HTTP đến kiểm thử quyền sở hữu</text>
+  <g transform="translate(84 536)"><rect width="178" height="54" rx="27" fill="#d9f5ef" opacity=".14"/><text x="89" y="35" text-anchor="middle" fill="#d8f8ef" font-family="Arial, sans-serif" font-size="19" font-weight="700">12 BÀI ĐỌC</text><rect x="194" width="216" height="54" rx="27" fill="#d9f5ef" opacity=".14"/><text x="302" y="35" text-anchor="middle" fill="#d8f8ef" font-family="Arial, sans-serif" font-size="19" font-weight="700">DỰ ÁN API THỰC HÀNH</text></g>
+  <g transform="translate(706 151)">
+    <rect width="638" height="590" rx="30" fill="url(#panel)" stroke="#c9e3ea" stroke-width="3"/><rect width="638" height="68" rx="30" fill="#e6f1f7"/><path d="M0 42h638v26H0z" fill="#e6f1f7"/>
+    <circle cx="39" cy="34" r="8" fill="#f18479"/><circle cx="68" cy="34" r="8" fill="#f2c76b"/><circle cx="97" cy="34" r="8" fill="#70c7a3"/>
+    <text x="132" y="42" fill="#496677" font-family="Arial, sans-serif" font-size="19" font-weight="700">reservation.controller.ts</text>
+    <rect x="34" y="104" width="570" height="108" rx="18" fill="#17384a"/>
+    <text x="60" y="145" fill="#83dfc5" font-family="Consolas, monospace" font-size="21">POST /workshops/ws-24/reservations</text>
+    <text x="60" y="181" fill="#b9d6e2" font-family="Consolas, monospace" font-size="18">actor: learner · seatsRemaining: 1</text>
+    <text x="40" y="257" fill="#376a7a" font-family="Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="1.4">YÊU CẦU</text>
+    <rect x="34" y="275" width="268" height="178" rx="17" fill="#fff" stroke="#c7dce7" stroke-width="2"/>
+    <text x="58" y="314" fill="#577384" font-family="Consolas, monospace" font-size="17">{</text><text x="82" y="346" fill="#1b6f72" font-family="Consolas, monospace" font-size="17">"guestName": "Lan",</text><text x="82" y="378" fill="#1b6f72" font-family="Consolas, monospace" font-size="17">"email": "lan@demo.test"</text><text x="58" y="410" fill="#577384" font-family="Consolas, monospace" font-size="17">}</text>
+    <rect x="322" y="275" width="282" height="178" rx="17" fill="#e6f7f1" stroke="#a6ddcc" stroke-width="2"/>
+    <text x="347" y="314" fill="#397c6c" font-family="Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="1.2">KẾT QUẢ</text>
+    <text x="347" y="353" fill="#1b5862" font-family="Consolas, monospace" font-size="17">201 · HELD</text><text x="347" y="387" fill="#426a74" font-family="Consolas, monospace" font-size="15">reservationId: rsv-204</text><text x="347" y="419" fill="#426a74" font-family="Consolas, monospace" font-size="15">remainingSeats: 0</text>
+    <path d="M301 363h17" stroke="url(#accent)" stroke-width="7" stroke-linecap="round"/>
+    <rect x="34" y="480" width="570" height="77" rx="17" fill="#d4e8f0"/><circle cx="70" cy="518" r="15" fill="#2e958b"/><path d="m63 518 5 5 10-12" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="100" y="514" fill="#315b6b" font-family="Arial, sans-serif" font-size="18" font-weight="700">Invariant được giữ</text><text x="100" y="541" fill="#557582" font-family="Arial, sans-serif" font-size="16">Một chỗ cuối chỉ thuộc về một reservation</text>
+  </g>
+  <path d="M667 676c-55 39-91 60-151 62" fill="none" stroke="#7bdcc6" stroke-width="3" stroke-dasharray="8 11" opacity=".8"/><circle cx="510" cy="739" r="8" fill="#7bdcc6"/>
+  <text x="84" y="823" fill="#9fc1ce" font-family="Arial, sans-serif" font-size="17" letter-spacing="1.6">NEXEDU · HỒ SƠ VÀ NỘI DUNG DEMO HƯ CẤU</text>
+</svg>

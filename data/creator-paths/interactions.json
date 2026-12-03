@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "datasetId": "nexedu-clean-creator-path-interactions-v1",
+  "contentDatasetId": "nexedu-clean-creator-paths-v1",
+  "completionPathKey": "path-nodejs-rest-api",
+  "completedLearnerKeys": [
+    "minhanh",
+    "baotran",
+    "duchuy"
+  ],
+  "partialLearnerKey": "thaovy",
+  "partialContentKey": "path-nodejs-rest-api:contract-http:resource-and-api-boundary",
+  "reviews": [
+    {
+      "learnerKey": "minhanh",
+      "rating": 5,
+      "comment": "Ví dụ đặt chỗ workshop giúp tôi phân biệt resource với từng thao tác HTTP. Bảng đối chiếu request và response rõ ràng, tôi tự viết được hợp đồng endpoint sau bài đọc. Tôi muốn xem thêm trường hợp một yêu cầu không hợp lệ."
+    },
+    {
+      "learnerKey": "baotran",
+      "rating": 4,
+      "comment": "Phần chọn danh từ cho resource và tách mã trạng thái giúp tôi sửa được API đầu tiên của mình. Bài thực hành vừa sức; tôi phải đọc lại ví dụ lỗi quyền truy cập để hiểu hết."
+    },
+    {
+      "learnerKey": "duchuy",
+      "rating": 3,
+      "comment": "Tôi nắm được cách đặt đường dẫn resource và chọn phương thức HTTP. Phần giải thích mã trạng thái còn nhanh với người mới như tôi; thêm sơ đồ request và response sẽ dễ theo dõi hơn."
+    }
+  ],
+  "qa": {
+    "learnerKey": "minhanh",
+    "question": {
+      "key": "reservation-retry-after-timeout",
+      "title": "Client gửi lại yêu cầu đặt chỗ sau timeout thì xử lý khóa idempotency thế nào?",
+      "content": "Nếu API đã tạo đặt chỗ nhưng phản hồi bị timeout trên đường về, client có thể gửi lại POST. Em nên lưu khóa idempotency theo người dùng và endpoint trong bao lâu, đồng thời xử lý thế nào nếu request dùng lại cùng khóa nhưng payload đã đổi?"
+    },
+    "answer": {
+      "content": "Tạo phạm vi khóa theo người dùng và thao tác đặt chỗ, rồi lưu khóa cùng dấu vân tay của payload đã chuẩn hóa và kết quả thao tác trong cùng giao dịch với việc giữ chỗ. Khi nhận lại cùng khóa và cùng payload, trả kết quả đã lưu thay vì tạo booking mới. Nếu payload khác, trả lỗi xung đột để client tạo khóa mới sau khi người dùng xác nhận thay đổi. Chọn thời hạn lưu theo cửa sổ retry của sản phẩm và giữ đủ lâu để xử lý các lần gửi lại hợp lệ."
+    },
+    "faq": {
+      "question": "Cần làm gì khi yêu cầu đặt chỗ bị gửi lại sau timeout?",
+      "answer": "Dùng khóa idempotency theo người dùng và thao tác, đồng thời lưu khóa, payload đã chuẩn hóa và kết quả đặt chỗ một cách nguyên tử. Cùng khóa với cùng payload sẽ trả lại kết quả trước đó; cùng khóa với payload khác cần báo xung đột. Thời hạn lưu khóa nên khớp với cửa sổ retry mà sản phẩm hỗ trợ."
+    },
+    "contentKey": "path-nodejs-rest-api:identity-and-queries:idempotent-reservation",
+    "enabled": true
+  },
+  "reviewContentKey": "path-nodejs-rest-api:contract-http:resource-and-api-boundary"
+}
