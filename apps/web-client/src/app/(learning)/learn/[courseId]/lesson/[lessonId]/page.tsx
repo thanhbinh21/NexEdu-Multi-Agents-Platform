@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
+import { ArrowLeft, Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Keyboard, ListChecks, LockKeyhole, X } from 'lucide-react';
 import {
   completeLessonAction,
   getEnrollmentStatusAction,
@@ -21,6 +21,7 @@ import { VideoPlayer } from '@/components/learning/lesson/video-player';
 import { AssessmentPanel } from '@/components/learning/lesson/assessment-panel';
 import { QaPanel } from '@/components/learning/lesson/qa-panel';
 import { LearnerTranscriptPanel } from '@/components/learning/lesson/learner-transcript-panel';
+import { LessonStudySidebar } from '@/components/learning/lesson/lesson-study-sidebar';
 import { CreatorContentPanel } from '@/components/learning/lesson/creator-content-panel';
 import { LessonReading } from '@/components/learning/lesson/lesson-reading';
 import { PdfLessonViewer } from '@/components/learning/lesson/pdf-lesson-viewer';
@@ -540,6 +541,10 @@ export default function LessonPage() {
     : null;
   const hasTextContent = Boolean((lesson.contentType === 'TEXT' || primaryDocumentLesson?.format === 'ARTICLE') && articleBody);
   const isVideoLesson = lesson.contentType === 'VIDEO' || lesson.contentType === 'YOUTUBE' || !!lesson.videoUrl || !!lesson.mediaAssetId;
+  const isCreatorVideoWorkspace = isNewCreatorContent
+    && isVideoLesson
+    && lesson.contentType !== 'TEXT'
+    && primaryDocumentLesson?.format !== 'ARTICLE';
   const isCompleted = lesson.progress?.isCompleted || false;
   const isCreatorPathReader = Boolean(
     isNewCreatorContent
@@ -556,39 +561,14 @@ export default function LessonPage() {
     ...(hasTextContent ? [{ id: 'creator-path-reading', label: 'Nội dung bài học' }] : []),
     ...(pdfMediaAssetId && data.course.courseVersionId ? [{ id: 'creator-path-pdf', label: 'Tài liệu PDF' }] : []),
     ...(contentPractices.length > 0 && lesson.lessonVersionId && data.course.courseVersionId ? [{ id: 'creator-path-practice', label: 'Bài tập tự luyện' }] : []),
-    ...(data.enrolled && hasDedicatedCreatorQa ? [{ id: 'creator-path-qa', label: 'Hỏi đáp' }] : []),
-    ...(contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? [{ id: 'creator-path-attachments', label: 'PDF đính kèm' }] : []),
+    ...(!isCreatorVideoWorkspace && data.enrolled && hasDedicatedCreatorQa ? [{ id: 'creator-path-qa', label: 'Hỏi đáp' }] : []),
+    ...(!isCreatorVideoWorkspace && contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? [{ id: 'creator-path-attachments', label: 'PDF đính kèm' }] : []),
   ];
 
-  const lessonExperience = (
-    <div className={isNewCreatorContent ? 'glass-page flex min-h-screen flex-col' : 'min-h-screen bg-slate-50/60 pb-24'}>
-      {isNewCreatorContent && (
-        <header className="glass-navbar sticky top-0 z-30 border-b border-white/70">
-          <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-3">
-            <Button type="button" variant="outline" size="sm" onClick={closeContentReader} className="gap-1.5 rounded-xl bg-white/80 font-semibold">
-              <ArrowLeft className="size-4" aria-hidden="true" />
-              Quay lại
-            </Button>
-            <p className="min-w-0 flex-1 truncate text-center text-xs font-bold text-foreground/85 sm:text-sm">
-              {lesson.title}
-            </p>
-            <span className="w-16" aria-hidden="true" />
-          </div>
-        </header>
-      )}
-      <CreatorPathLessonWorkspace
-        enabled={isCreatorPathReader}
-        pathTitle={creatorPathContext?.data?.title || 'Lộ trình Creator'}
-        returnHref={readerReturnHref}
-        currentTitle={lesson.title}
-        previous={previousNavigation}
-        next={nextNavigation}
-        previousLocked={previousContentIsLocked}
-        nextLocked={nextContentIsLocked}
-        sections={creatorPathReaderSections}
-      >
-      {/* Video / Content Area */}
-      <div key={lesson.id} className={`mx-auto w-full max-w-5xl space-y-4 px-4 pt-4 animate-in fade-in duration-200 motion-reduce:animate-none ${isNewCreatorContent ? 'flex-1' : ''}`}>
+  const lessonMainContent = (
+      <div key={lesson.id} className={isCreatorVideoWorkspace
+        ? 'w-full min-w-0 space-y-4 animate-in fade-in duration-200 motion-reduce:animate-none'
+        : `mx-auto w-full max-w-5xl space-y-4 px-4 pt-4 animate-in fade-in duration-200 motion-reduce:animate-none ${isNewCreatorContent ? 'flex-1' : ''}`}>
         {/* Meta Bar */}
         <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
           {isCreatorContent ? (
@@ -682,6 +662,20 @@ export default function LessonPage() {
           </div>
         ) : null}
 
+        {isCreatorVideoWorkspace ? (
+          <details className="rounded-xl border border-white/80 bg-white/75 shadow-xs">
+            <summary aria-label="Phụ đề và bản chép lời đã duyệt" className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <FileText className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              <span className="min-w-0 flex-1">Phụ đề và bản chép lời đã duyệt</span>
+              <span className="hidden text-xs font-medium text-muted-foreground sm:inline">Trong thẻ Transcript</span>
+              <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </summary>
+            <p className="border-t border-slate-100 px-4 py-3 text-sm text-muted-foreground">
+              Bản chép lời có thể tìm kiếm và chọn thời điểm trong thẻ Transcript của bảng học tập.
+            </p>
+          </details>
+        ) : null}
+
         {pdfMediaAssetId && data.course.courseVersionId ? (
           <div id={isCreatorPathReader ? 'creator-path-pdf' : undefined} className={isCreatorPathReader ? 'scroll-mt-24' : undefined}>
             <PdfLessonViewer mediaAssetId={pdfMediaAssetId} courseVersionId={data.course.courseVersionId} title={lesson.title} />
@@ -702,13 +696,14 @@ export default function LessonPage() {
           </p>
         )}
 
-        {(!isNewCreatorContent || isVideoLesson) && lesson.contentType !== 'TEXT' && (
+        {(!isNewCreatorContent || isVideoLesson) && !isCreatorVideoWorkspace && lesson.contentType !== 'TEXT' && (
           <LearnerTranscriptPanel
             key={`${lesson.id}:${lesson.lessonVersionId || ''}`}
             lessonId={lesson.id}
             lessonVersionId={lesson.lessonVersionId}
             currentTimeSec={currentTimeSec}
             onTranscriptChange={setLearnerTranscript}
+            onSeekVideo={(seconds) => setQaSeekRequest((current) => ({ seconds, sequence: (current?.sequence ?? 0) + 1 }))}
           />
         )}
 
@@ -780,7 +775,7 @@ export default function LessonPage() {
           </div>
         )}
 
-        {data.enrolled ? (
+        {data.enrolled && !isCreatorVideoWorkspace ? (
           <div id={isCreatorPathReader ? 'creator-path-qa' : undefined} className={isCreatorPathReader ? 'scroll-mt-24' : undefined}>
             <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} contentMode={isNewCreatorContent}
               courseVersionId={courseVersionId} creatorPathId={learnerPathId} creatorPathRevision={learnerPathRevision}
@@ -790,7 +785,7 @@ export default function LessonPage() {
           </div>
         ) : null}
 
-        {contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? (
+        {contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId && !isCreatorVideoWorkspace ? (
           <section id={isCreatorPathReader ? 'creator-path-attachments' : undefined} className={`space-y-4 ${isCreatorPathReader ? 'scroll-mt-24' : ''}`} aria-labelledby="creator-content-attachments-title">
             <div>
               <h2 id="creator-content-attachments-title" className="text-base font-bold text-slate-800">PDF đính kèm</h2>
@@ -807,77 +802,226 @@ export default function LessonPage() {
           </section>
         ) : null}
       </div>
+  );
 
-      {/* Floating Bottom Bar */}
-      <div className={isNewCreatorContent
-        ? 'sticky bottom-0 inset-x-0 z-30 mt-auto border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)]'
-        : 'fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)] lg:left-80'}>
-        <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4 py-3">
-          {/* Prev */}
-          {previousNavigation ? (
-            <Button asChild variant="ghost" className="h-auto min-w-0 w-full max-w-[22rem] justify-self-start justify-start gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold">
-              <Link href={previousNavigation.href} data-nav="prev">
-                <ChevronLeft className="size-4 shrink-0" />
-                <span className="min-w-0">
-                  <span className="block text-[10px] font-medium text-muted-foreground">{hasCreatorPathNavigation ? 'CONTENT TRƯỚC' : 'BÀI TRƯỚC'}</span>
-                  <span className="block max-w-[32vw] truncate">{previousNavigation.title}</span>
-                </span>
-              </Link>
-            </Button>
-          ) : (
-            <div aria-hidden="true" />
-          )}
-
-          {/* Action Icons */}
-          <div className="flex items-center justify-center gap-2">
-            {/* Complete Toggle */}
-            {!isVideoLesson && (
-              <button
-                type="button"
-                onClick={handleToggleComplete}
-                disabled={togglingComplete}
-                className={cn(
-                  'flex flex-col items-center gap-0.5 rounded-xl border px-3 py-2.5 text-[10px] font-semibold transition-all',
-                  isCompleted
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                    : 'border-slate-200 bg-white text-emerald-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800',
-                  togglingComplete && 'opacity-50',
-                )}
-              >
-                {togglingComplete ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-                <span>{isCompleted ? 'Đã xong' : 'Xong'}</span>
-              </button>
-            )}
-
-          </div>
-
-          {/* Next */}
-          {nextNavigation && !nextContentIsLocked ? (
-            <Button asChild className="h-auto min-w-0 w-full max-w-[22rem] justify-self-end justify-between gap-2 rounded-xl px-4 py-2.5 text-left text-xs font-semibold shadow-md shadow-primary/20">
-              <Link href={nextNavigation.href} data-nav="next">
-                <span className="min-w-0">
-                  <span className="block text-[10px] font-medium text-primary-foreground/75">{hasCreatorPathNavigation ? 'CONTENT TIẾP THEO' : 'TIẾP THEO'}</span>
-                  <span className="block max-w-[32vw] truncate">{nextNavigation.title}</span>
-                </span>
-                <ChevronRight className="size-4 shrink-0" />
-              </Link>
-            </Button>
-          ) : (
-            <div className="flex justify-self-end">
-              {nextNavigation && nextContentIsLocked ? (
-                <p className="max-w-[18rem] text-right text-xs font-medium text-muted-foreground">Hoàn thành Content hiện tại để mở bài tiếp theo.</p>
-              ) : null}
-              {isCompleted && !nextNavigation && (
-                <Button asChild className="h-auto rounded-xl px-4 py-3 text-xs font-semibold shadow-md shadow-primary/20">
-                  <Link href={readerReturnHref}>
-                    {isCreatorPathLearning ? 'Về lộ trình Creator' : 'Về danh sách'}
-                  </Link>
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
+  const lessonOverview = (
+    <section className="space-y-4 p-4" aria-labelledby="lesson-overview-title">
+      <div>
+        <h2 id="lesson-overview-title" className="text-sm font-bold text-foreground">Bài học</h2>
+        <p className="mt-1 break-words text-sm text-muted-foreground">{lesson.title}</p>
       </div>
+      <dl className="space-y-3 text-sm">
+        <div>
+          <dt className="text-xs font-medium text-muted-foreground">Khóa học</dt>
+          <dd className="mt-0.5 break-words font-semibold text-foreground">{data.course.title}</dd>
+        </div>
+        {creatorPathContext?.data?.title ? (
+          <div>
+            <dt className="text-xs font-medium text-muted-foreground">Lộ trình Creator</dt>
+            <dd className="mt-0.5 break-words font-semibold text-foreground">{creatorPathContext.data.title}</dd>
+          </div>
+        ) : null}
+        {lesson.duration > 0 ? (
+          <div>
+            <dt className="text-xs font-medium text-muted-foreground">Thời lượng</dt>
+            <dd className="mt-0.5 font-semibold text-foreground">{formatDuration(lesson.duration)}</dd>
+          </div>
+        ) : null}
+        <div>
+          <dt className="text-xs font-medium text-muted-foreground">Trạng thái</dt>
+          <dd className="mt-0.5 font-semibold text-foreground">{isCompleted ? 'Đã hoàn thành' : 'Chưa hoàn thành'}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+
+  const lessonTranscript = (
+    <LearnerTranscriptPanel
+      key={`${lesson.id}:${lesson.lessonVersionId || ''}`}
+      lessonId={lesson.id}
+      lessonVersionId={lesson.lessonVersionId}
+      currentTimeSec={currentTimeSec}
+      onTranscriptChange={setLearnerTranscript}
+      onSeekVideo={(seconds) => setQaSeekRequest((current) => ({ seconds, sequence: (current?.sequence ?? 0) + 1 }))}
+      variant="sidebar"
+    />
+  );
+
+  const lessonQa = data.enrolled ? (
+    <div>
+      <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} contentMode={isNewCreatorContent}
+        courseVersionId={courseVersionId} creatorPathId={learnerPathId} creatorPathRevision={learnerPathRevision}
+        currentTimeSec={currentTimeSec} isVideoLesson={lesson.contentType === 'VIDEO' || lesson.contentType === 'YOUTUBE'}
+        initialQuestionId={searchParams.get('questionId') || undefined}
+        onSeekVideo={(seconds) => setQaSeekRequest((current) => ({ seconds, sequence: (current?.sequence ?? 0) + 1 }))} />
+      <p role="status" className="hidden only:block p-4 text-sm text-muted-foreground">Bài học này chưa có nội dung hỏi đáp.</p>
+    </div>
+  ) : (
+    <p className="p-4 text-sm text-muted-foreground">Hỏi đáp chỉ khả dụng với người học đã ghi danh khóa học.</p>
+  );
+
+  const lessonResources = contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? (
+    <section className="space-y-4 p-4" aria-labelledby="creator-content-attachments-title">
+      <div>
+        <h2 id="creator-content-attachments-title" className="text-sm font-bold text-foreground">PDF đính kèm</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Tài liệu đi kèm bài học này.</p>
+      </div>
+      {contentDocument.attachments.map((attachment) => (
+        <PdfLessonViewer
+          key={attachment.mediaAssetId}
+          mediaAssetId={attachment.mediaAssetId}
+          courseVersionId={data.course.courseVersionId!}
+          title={attachment.title}
+        />
+      ))}
+    </section>
+  ) : (
+    <p className="p-4 text-sm text-muted-foreground">Bài học này chưa có tài liệu đính kèm.</p>
+  );
+
+  const lessonNavigationContent = (
+    <div className={cn(
+      'mx-auto grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4',
+      isCreatorVideoWorkspace ? 'max-w-none' : 'max-w-5xl'
+    )}>
+      {previousNavigation && !previousContentIsLocked ? (
+        <Button asChild variant="ghost" className="h-auto min-w-0 w-full max-w-[22rem] justify-self-start justify-start gap-2 rounded-xl px-2 py-2.5 text-left text-xs font-semibold sm:px-3">
+          <Link href={previousNavigation.href} data-nav="prev">
+            <ChevronLeft className="size-4 shrink-0" />
+            <span className="min-w-0">
+              <span className="block text-[10px] font-medium text-muted-foreground">{hasCreatorPathNavigation ? 'CONTENT TRƯỚC' : 'BÀI TRƯỚC'}</span>
+              <span className="block max-w-[32vw] truncate">{previousNavigation.title}</span>
+            </span>
+          </Link>
+        </Button>
+      ) : previousNavigation ? (
+        <div aria-disabled="true" className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-2.5 text-xs font-semibold text-muted-foreground sm:px-3">
+          <ChevronLeft className="size-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[10px] font-medium">{hasCreatorPathNavigation ? 'CONTENT TRƯỚC' : 'BÀI TRƯỚC'}</span>
+            <span className="block max-w-[32vw] truncate">{previousNavigation.title}</span>
+          </span>
+          <LockKeyhole className="size-3.5 shrink-0" aria-label="Đang khóa" />
+        </div>
+      ) : <div aria-hidden="true" />}
+
+      <div className="flex items-center justify-center gap-2">
+        {!isVideoLesson ? (
+          <button
+            type="button"
+            onClick={handleToggleComplete}
+            disabled={togglingComplete}
+            className={cn(
+              'flex flex-col items-center gap-0.5 rounded-xl border px-3 py-2.5 text-[10px] font-semibold transition-all',
+              isCompleted
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                : 'border-slate-200 bg-white text-emerald-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800',
+              togglingComplete && 'opacity-50',
+            )}
+          >
+            {togglingComplete ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+            <span>{isCompleted ? 'Đã xong' : 'Xong'}</span>
+          </button>
+        ) : isCreatorVideoWorkspace && isCompleted ? (
+          <div role="status" className="flex flex-col items-center gap-0.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-[10px] font-semibold text-emerald-700">
+            <CheckCircle2 className="size-4" aria-hidden="true" />
+            <span>Đã xong</span>
+          </div>
+        ) : null}
+      </div>
+
+      {nextNavigation && !nextContentIsLocked ? (
+        <Button asChild className="h-auto min-w-0 w-full max-w-[22rem] justify-self-end justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold shadow-md shadow-primary/20 sm:px-4">
+          <Link href={nextNavigation.href} data-nav="next">
+            <span className="min-w-0">
+              <span className="block text-[10px] font-medium text-primary-foreground/75">{hasCreatorPathNavigation ? 'CONTENT TIẾP THEO' : 'TIẾP THEO'}</span>
+              <span className="block max-w-[32vw] truncate">{nextNavigation.title}</span>
+            </span>
+            <ChevronRight className="size-4 shrink-0" />
+          </Link>
+        </Button>
+      ) : (
+        <div className="flex min-w-0 justify-self-end">
+          {nextNavigation && nextContentIsLocked ? (
+            <p className="max-w-[18rem] text-right text-xs font-medium text-muted-foreground">Hoàn thành Content hiện tại để mở bài tiếp theo.</p>
+          ) : null}
+          {isCompleted && !nextNavigation ? (
+            <Button asChild className="h-auto rounded-xl px-4 py-3 text-xs font-semibold shadow-md shadow-primary/20">
+              <Link href={readerReturnHref}>
+                {isCreatorPathLearning ? 'Về lộ trình Creator' : 'Về danh sách'}
+              </Link>
+            </Button>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+
+  const lessonExperience = (
+    <div className={isNewCreatorContent ? 'glass-page flex min-h-dvh flex-col' : 'min-h-screen bg-slate-50/60 pb-24'}>
+      {isNewCreatorContent && (
+        <header className="glass-navbar sticky top-0 z-30 border-b border-white/70">
+          <div className={cn(
+            'relative mx-auto flex w-full items-center justify-between gap-3 px-4',
+            isCreatorVideoWorkspace ? 'max-w-[1920px] py-4' : 'max-w-5xl py-3',
+          )}>
+            <Button type="button" variant="outline" size="sm" onClick={closeContentReader} className="shrink-0 gap-1.5 rounded-xl bg-white/80 font-semibold">
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              Quay lại
+            </Button>
+            <p className={cn(
+              'truncate font-bold text-foreground/85',
+              isCreatorVideoWorkspace
+                ? 'pointer-events-none absolute left-1/2 max-w-[calc(100%-13rem)] -translate-x-1/2 text-center text-base lg:max-w-[calc(100%-14rem)] lg:text-lg'
+                : 'min-w-0 flex-1 text-center text-xs sm:text-sm',
+            )}>
+              {lesson.title}
+            </p>
+            <span className="w-16 shrink-0" aria-hidden="true" />
+          </div>
+        </header>
+      )}
+      <CreatorPathLessonWorkspace
+        enabled={isCreatorPathReader}
+        wide={isCreatorVideoWorkspace}
+        pathTitle={creatorPathContext?.data?.title || 'Lộ trình Creator'}
+        returnHref={readerReturnHref}
+        currentTitle={lesson.title}
+        previous={previousNavigation}
+        next={nextNavigation}
+        previousLocked={previousContentIsLocked}
+        nextLocked={nextContentIsLocked}
+        sections={creatorPathReaderSections}
+      >
+        {isCreatorVideoWorkspace ? (
+          <div className="mx-auto grid w-full max-w-[1920px] min-h-0 flex-1 grid-cols-1 items-start gap-5 pt-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,min(38vw,520px))] xl:items-stretch xl:gap-6">
+            <div className="flex min-h-0 min-w-0 flex-col gap-4 xl:min-h-[calc(100dvh-81px)]">
+              {lessonMainContent}
+              <div className="sticky bottom-0 z-20 mt-auto w-full min-w-0 shrink-0 rounded-t-2xl border border-b-0 border-white/80 bg-white/95 shadow-sm backdrop-blur-xl">
+                {lessonNavigationContent}
+              </div>
+            </div>
+            <aside className="min-w-0 xl:sticky xl:top-20 xl:self-start" aria-label="Bảng học tập">
+              <LessonStudySidebar
+                key={lesson.id}
+                initialTab={searchParams.has('questionId') ? 'qa' : 'transcript'}
+                overview={lessonOverview}
+                transcript={lessonTranscript}
+                qa={lessonQa}
+                resources={lessonResources}
+              />
+            </aside>
+          </div>
+        ) : (
+          <>
+            {lessonMainContent}
+            <div className={isNewCreatorContent
+              ? 'sticky bottom-0 inset-x-0 z-30 mt-auto border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)]'
+              : 'fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-xl shadow-[0_-4px_24px_rgba(0,0,0,0.08)] lg:left-80'}>
+              {lessonNavigationContent}
+            </div>
+          </>
+        )}
       </CreatorPathLessonWorkspace>
 
       {/* Keyboard shortcut hint */}

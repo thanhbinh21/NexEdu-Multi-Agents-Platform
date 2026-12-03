@@ -7,6 +7,7 @@ type ReaderSection = { id: string; label: string };
 
 type CreatorPathLessonWorkspaceProps = {
   enabled: boolean;
+  wide?: boolean;
   pathTitle: string;
   returnHref: string;
   currentTitle: string;
@@ -20,6 +21,7 @@ type CreatorPathLessonWorkspaceProps = {
 
 export function CreatorPathLessonWorkspace({
   enabled,
+  wide = false,
   pathTitle,
   returnHref,
   currentTitle,
@@ -30,7 +32,13 @@ export function CreatorPathLessonWorkspace({
   sections,
   children,
 }: CreatorPathLessonWorkspaceProps) {
-  if (!enabled) return <>{children}</>;
+  if (!enabled) {
+    return wide ? (
+      <div className="mx-auto flex w-full max-w-[1920px] min-w-0 flex-1 px-4 pt-4">
+        {children}
+      </div>
+    ) : <>{children}</>;
+  }
 
   const navigation = (
     <>
@@ -87,7 +95,9 @@ export function CreatorPathLessonWorkspace({
   );
 
   return (
-    <div className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 grid-rows-[auto_1fr] items-start gap-4 px-4 pt-5 md:gap-8 md:px-8 lg:grid-cols-[280px_minmax(0,1fr)] lg:grid-rows-1">
+    <div className={wide
+      ? 'mx-auto grid w-full max-w-[1920px] flex-1 grid-cols-1 grid-rows-[auto_1fr] items-start gap-4 px-4 pt-4 md:gap-6 lg:grid-cols-[220px_minmax(0,1fr)] lg:grid-rows-1 xl:grid-cols-[280px_minmax(0,1fr)]'
+      : 'mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 grid-rows-[auto_1fr] items-start gap-4 px-4 pt-5 md:gap-8 md:px-8 lg:grid-cols-[280px_minmax(0,1fr)] lg:grid-rows-1'}>
       <div className="lg:hidden">
         <details className="glass-panel rounded-2xl border-white/75 shadow-xs">
           <summary className="cursor-pointer list-none rounded-2xl px-4 py-3 text-sm font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

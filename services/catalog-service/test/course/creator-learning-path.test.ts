@@ -12,6 +12,11 @@ vi.mock('../../src/infrastructure/clients/auth-client.js', async (importOriginal
   ...auth,
 }));
 
+const versions = vi.hoisted(() => ({ preflight: vi.fn().mockResolvedValue({ sourceFingerprint: 'ready', draftRevision: 0 }), publish: vi.fn() }));
+vi.mock('../../src/modules/course/application/course-version.service.js', () => ({
+  CourseVersionService: class { preflight = versions.preflight; publish = versions.publish; },
+}));
+
 import { CreatorLearningPathService } from '../../src/modules/creator-path/application/creator-learning-path.service.js';
 
 const actor = { id: 'creator-current', role: 'CREATOR', traceId: 'trace-1' };
@@ -134,7 +139,7 @@ describe('Creator learning path owner API service', () => {
     }));
   });
 
-  it('pins only the authenticated Creator Content version in a new path', async () => {
+  it('composes a new Path with only the authenticated Creator Content', async () => {
     const { service, prisma } = setup();
     const contentId = '11111111-1111-4111-8111-111111111111';
     prisma.course.findMany.mockResolvedValue([{ id: contentId }]);
@@ -153,10 +158,8 @@ describe('Creator learning path owner API service', () => {
   });
 
   it.each([
-    { label: 'another Creator', instructorId: 'creator-other', status: 'PUBLISHED', discoveryStatus: 'VISIBLE', hasPublishedContentVersion: true },
-    { label: 'draft', instructorId: actor.id, status: 'DRAFT', discoveryStatus: 'VISIBLE', hasPublishedContentVersion: true },
-    { label: 'hidden', instructorId: actor.id, status: 'PUBLISHED', discoveryStatus: 'HIDDEN', hasPublishedContentVersion: true },
-    { label: 'without a published version', instructorId: actor.id, status: 'PUBLISHED', discoveryStatus: 'VISIBLE', hasPublishedContentVersion: false },
+    { label: 'another Creator', instructorId: 'creator-other', status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
+    { label: 'hidden', instructorId: actor.id, status: 'PUBLISHED', discoveryStatus: 'HIDDEN' },
   ])('rejects $label Content when adding it to a new Path', async (candidate) => {
     const { service, prisma } = setup();
     const contentId = '11111111-1111-4111-8111-111111111111';
@@ -168,10 +171,9 @@ describe('Creator learning path owner API service', () => {
     prisma.course.findMany.mockImplementation(async ({ where }: any) => {
       const matches = where.id.in.includes(contentId)
         && candidate.instructorId === where.instructorId
-        && candidate.status === where.status
+        && where.status.in.includes(candidate.status)
         && candidate.discoveryStatus === where.discoveryStatus
-        && where.creatorResourceKind === 'CONTENT'
-        && candidate.hasPublishedContentVersion === Boolean(where.versions?.some);
+        && where.creatorResourceKind === 'CONTENT';
       return matches ? [{ id: contentId }] : [];
     });
 
@@ -181,7 +183,7 @@ describe('Creator learning path owner API service', () => {
     });
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(prisma.course.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ instructorId: actor.id, status: 'PUBLISHED', discoveryStatus: 'VISIBLE', creatorResourceKind: 'CONTENT' }),
+      where: expect.objectContaining({ instructorId: actor.id, status: { in: ['DRAFT', 'PUBLISHED'] }, discoveryStatus: 'VISIBLE', creatorResourceKind: 'CONTENT' }),
     }));
   });
 
@@ -241,7 +243,7 @@ describe('Creator learning path owner API service', () => {
     tx.creatorLearningPath.findFirst.mockResolvedValue(current);
     tx.creatorLearningPath.update.mockImplementation(async ({ data }: any) => ({ ...current, ...data }));
     tx.creatorLearningPathPublication.create.mockImplementation(async ({ data }: any) => ({ id: 'publication-4', ...data }));
-    prisma.course.findMany.mockResolvedValue([{ id: contentId }]);
+    prisma.course.findMany.mockResolvedValue([{ id: contentId, instructorId: actor.id, status: 'PUBLISHED' }]);
 
     const result = await service.publish(actor, path.id, {
       commandId: '44444444-4444-4444-8444-444444444444', expectedRevision: 4, expectedFingerprint: fingerprint,

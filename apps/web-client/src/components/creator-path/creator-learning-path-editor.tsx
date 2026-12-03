@@ -607,7 +607,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
                             ...((document.schemaVersion === 2 || entry.kind === 'CONTENT')
                               ? references.contents.map((content) => ({
                                   value: `CONTENT:${content.id}`,
-                                  label: `${content.title} · ${content.price > 0 ? 'Có phí' : 'Miễn phí'} · v${content.courseVersionId.slice(0, 8)}`,
+                                  label: `${content.title} · ${content.price > 0 ? 'Có phí' : 'Miễn phí'} · ${content.courseVersionId ? `v${content.courseVersionId.slice(0, 8)}` : 'Trong thư viện'}`,
                                   group: 'Content của bạn',
                                 }))
                               : []),
