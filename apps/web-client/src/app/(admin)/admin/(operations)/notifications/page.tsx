@@ -56,14 +56,14 @@ export default function AdminNotificationsPage() {
         variant="workspace"
       />
 
-      <AdminNotificationBroadcastPanel />
-
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard label="Tổng bản ghi" value={loading ? '...' : String(items.length)} hint="30 bản ghi mới nhất" icon={<Bell className="size-5" />} tone="default" />
         <MetricCard label="Gửi thành công" value={loading ? '...' : String(summary.sent)} hint="Theo trạng thái trả về" icon={<CheckCircle2 className="size-5" />} tone="success" />
         <MetricCard label="Lỗi gửi" value={loading ? '...' : String(summary.failed)} hint="Cần kiểm tra trạng thái xử lý" icon={<AlertTriangle className="size-5" />} tone={summary.failed > 0 ? 'danger' : 'default'} />
         <MetricCard label="Email" value={loading ? '...' : String(summary.email)} hint="Kênh EMAIL" icon={<Mail className="size-5" />} tone="primary" />
       </div>
+
+      <AdminNotificationBroadcastPanel />
 
       {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
 

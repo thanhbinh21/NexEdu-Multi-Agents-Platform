@@ -13,7 +13,7 @@ import {
   type CreateOrderResult,
   type OrderStatus,
 } from '@/app/actions/payment';
-import { getLearnerCreatorPathManifestAction, registerFreeCreatorPathAction } from '@/app/actions/learning';
+import { enrollFreeAction, getEnrollmentStatusAction, getLearnerCreatorPathManifestAction, registerFreeCreatorPathAction } from '@/app/actions/learning';
 import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
@@ -151,6 +151,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   const enrollmentProgress = readLearnerPathProgress(access?.manifest);
   const enrolledContentIds = Object.keys(enrolledContentVersions);
   const listedPrice = path ? getCreatorPathListedPrice(path) : null;
+  const isPaidPath = listedPrice !== null && listedPrice > 0;
   const freeContent = path?.schemaVersion === 2
     ? path.stages.flatMap((stage) => stage.entries)
       .find((entry) => entry.kind === 'CONTENT' && entry.availability === 'AVAILABLE' && entry.access === 'FREE' && entry.href)
@@ -304,7 +305,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   }
 
   async function openFreeContentInReader(entry: CreatorLearningPathPublicEntryView) {
-    if (!path || !canPurchase || entry.kind !== 'CONTENT' || !entry.contentId || !entry.courseVersionId) return;
+    if (!path || !canPurchase || entry.kind !== 'CONTENT' || entry.access !== 'FREE' || !entry.contentId || !entry.courseVersionId) return;
 
     const readerTab = window.open('about:blank', '_blank');
     if (!readerTab) {
@@ -346,6 +347,24 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
         registeredPathRevision = enrollmentProgress.pathRevision;
       }
 
+      if (!courseVersionId && isPaidPath) {
+        const enrollment = await enrollFreeAction(entry.contentId, { pathId: path.id, courseVersionId: entry.courseVersionId });
+        if (!enrollment.success) {
+          if (enrollment.code === 401) {
+            readerTab.location.replace(loginHref);
+            return;
+          }
+          closeWithError(safeCreatorActionError(enrollment.code, 'Không thể mở bài học miễn phí. Hãy thử lại từ lộ trình.'));
+          return;
+        }
+        const status = await getEnrollmentStatusAction(entry.contentId);
+        if (!status.success || !status.data?.enrolled || !status.data.courseVersionId) {
+          closeWithError('Chưa thể xác nhận quyền học bài miễn phí. Hãy thử lại từ lộ trình.');
+          return;
+        }
+        courseVersionId = status.data.courseVersionId;
+      }
+
       if (!courseVersionId) {
         const registration = await registerFreeCreatorPathAction(path.id, globalThis.crypto.randomUUID());
         if (registration.success && registration.data) {
@@ -383,7 +402,8 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
       if (!isPathRegistration) readerUrl.searchParams.set('creatorPathPreview', '1');
       const destination = withCreatorPathReturnContext(`${readerUrl.pathname}${readerUrl.search}`, {
         ...contextForEntry(entry.id, sectionsView ? 'sections' : 'graph'),
-        ...(isPathRegistration ? { pathId: registeredPathId, pathRevision: registeredPathRevision } : {}),
+        pathId: registeredPathId,
+        pathRevision: registeredPathRevision,
       });
       readerTab.location.replace(destination);
     } catch {
@@ -394,7 +414,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   }
 
   function requestFreeContentInReader(entry: CreatorLearningPathPublicEntryView) {
-    if (entry.contentId && !enrolledContentVersions[entry.contentId]) {
+    if (!isPaidPath && entry.contentId && !enrolledContentVersions[entry.contentId]) {
       setFreeContentEnrollmentTarget(entry);
       return;
     }

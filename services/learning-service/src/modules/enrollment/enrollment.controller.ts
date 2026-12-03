@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { getCourseById, getCourseVersionById } from '../../infrastructure/clients/course-client.js';
+import { getCourseById, getCourseVersionById, getCreatorPathPurchaseManifest } from '../../infrastructure/clients/course-client.js';
 import { enqueueEnrollmentCreatedOutbox } from '../../infrastructure/messaging/outbox.js';
 import { AuthGuard } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../../common/http.js';
@@ -68,7 +68,24 @@ export class EnrollmentController {
         return res.status(503).json(response);
       }
 
-      if (course.creatorResourceKind !== 'COURSE') {
+      const reqBody = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const creatorPathId = reqBody.creatorPathId;
+      // Free Content preview requires the public path's exact-version proof;
+      // it grants only this Content and never registers or unlocks the path.
+      if (creatorPathId !== undefined) {
+        if (typeof creatorPathId !== 'string' || !COURSE_VERSION_ID_PATTERN.test(creatorPathId)
+          || typeof reqBody.expectedCourseVersionId !== 'string' || !COURSE_VERSION_ID_PATTERN.test(reqBody.expectedCourseVersionId)) {
+          return res.status(400).json({ success: false, code: 400, message: 'Thông tin bài học trong lộ trình không hợp lệ.', data: null, trace_id: traceId });
+        }
+        const manifest = await getCreatorPathPurchaseManifest(creatorPathId, { throwOnUnavailable: true });
+        const content = manifest?.contents.find((entry) => entry.contentId === courseId);
+        if (course.creatorResourceKind !== 'CONTENT' || !content?.available || content.priceVnd !== 0
+          || content.courseVersionId !== reqBody.expectedCourseVersionId || course.price !== 0) {
+          return res.status(403).json({ success: false, code: 403, message: 'Bài học không khả dụng miễn phí trong lộ trình này.', data: null, trace_id: traceId });
+        }
+      }
+
+      if (course.creatorResourceKind !== 'COURSE' && creatorPathId === undefined) {
         const response: ApiResponse<null> = {
           success: false, code: 410, message: 'Chỉ khóa học được hỗ trợ ghi danh mới', data: null, trace_id: traceId,
         };
@@ -92,7 +109,6 @@ export class EnrollmentController {
         return res.status(409).json(response);
       }
 
-      const reqBody = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
       const expectedCourseVersionId = typeof reqBody.expectedCourseVersionId === 'string'
         ? reqBody.expectedCourseVersionId
         : undefined;
