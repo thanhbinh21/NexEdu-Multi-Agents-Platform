@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { researchPlanV2QualityWriterSchema, researchQualityStepResultV1Schema, researchExecutionJournalV2Schema } from '@lms/types';
 import { loadDeepSeekServingProfile, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
-import { GroqProviderAdapter } from '../../../src/infrastructure/llm/groq-provider.js';
+import { OpenAiCompatibleProviderAdapter } from '../../../src/infrastructure/llm/openai-compatible-provider.js';
 import { getResearchPlanRepairFeedback, normalizeResearchStepArtifactV2ProviderOutput, projectResearchPlanV2BriefWriter } from '../../../src/infrastructure/llm/provider-registry.js';
 import { createInitialLangGraphQualityJournalV2 } from '../../../src/learning-research/research-task.service.js';
 
@@ -13,7 +13,7 @@ const request: any = { purpose:'research-text',inputSchema:'research.plan.v2',da
   consent:{accepted:true,profileVersion:route.profileVersion,termsVersion:route.termsVersion},
   input:{goal:'Build a notes application with reliable transactions',language:'vi',qualityVersion:1,contentVersion:1,
     allowedPublishers:['postgresql-docs','sqlite-docs']},options:{maxOutputTokens:8000} };
-const adapter = new GroqProviderAdapter();
+const adapter = new OpenAiCompatibleProviderAdapter();
 function extract(raw:unknown) { return adapter.extract(request,route,adapter.prepare(request,route),{
   id:'synthetic-plan',model:route.model,choices:[{finish_reason:'stop',message:{content:JSON.stringify(raw)}}],
   usage:{prompt_tokens:100,completion_tokens:200} }); }

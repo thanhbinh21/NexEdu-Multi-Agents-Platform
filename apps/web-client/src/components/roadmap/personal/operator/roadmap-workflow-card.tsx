@@ -247,9 +247,9 @@ export function RoadmapWorkflowCard({
           role="status"
           className={cn(
             'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold',
-            isWaitingConfirm && 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
-            isExecuting && 'bg-blue-500/10 text-blue-700 dark:text-blue-300',
-            showCompleteBanner && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+            isWaitingConfirm && 'bg-warning/15 text-warning',
+            isExecuting && 'bg-primary/10 text-primary',
+            showCompleteBanner && 'bg-success/15 text-success',
             !isWaitingConfirm && !isExecuting && !showCompleteBanner && 'bg-secondary text-secondary-foreground',
           )}
         >
@@ -418,7 +418,7 @@ export function RoadmapWorkflowCard({
 
       {/* Completed */}
       {showCompleteBanner && planId && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3.5 text-sm text-emerald-800 dark:text-emerald-200">
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-success/30 bg-success/10 p-3.5 text-sm text-foreground">
           <div className="flex items-center gap-2 font-medium">
             <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
             <span>

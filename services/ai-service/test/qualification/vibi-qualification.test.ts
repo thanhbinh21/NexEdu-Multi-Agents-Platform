@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import type { AiCapabilityRequest, AiRequestView } from '@lms/types';
 import {
+  authorizeVibiQualificationCase,
   loadVibiQualificationGrant,
   parseVibiQualificationCases,
   runVibiQualificationCases,
@@ -77,6 +78,23 @@ describe('Vibi qualification', () => {
     expect(() => parseVibiQualificationCases(JSON.stringify([...cases].reverse()), grant, NOW)).toThrow();
     expect(() => parseVibiQualificationCases(JSON.stringify([{ ...cases[0], request: { ...cases[0]!.request, provenance: { ...cases[0]!.request.provenance, actorId: 'other' } } }, cases[1]]), grant, NOW)).toThrow();
     expect(() => parseVibiQualificationCases(JSON.stringify([{ ...cases[0], request: request(cases[0]!.request.requestId, 'wrong-terms') }, cases[1]]), grant, NOW)).toThrow();
+  });
+
+  it('authorizes provider-neutral Creator text schemas on the Vibi qualification route', () => {
+    const textRequest: AiCapabilityRequest = {
+      ...request(grantBase.cases[0].requestId),
+      purpose: 'creator-metadata',
+      inputSchema: 'draft.text.v1',
+      input: { prompt: 'Synthetic public title extraction.', schema: {
+        type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false,
+      } },
+    };
+    const grantRaw = JSON.parse(grantJson()) as Record<string, any>;
+    grantRaw.maxPhysicalCalls = 1;
+    grantRaw.cases = [{ requestId: textRequest.requestId, requestHash: serviceBodyHash(textRequest), model: VIBI_MODELS[0] }];
+    const grant = loadVibiQualificationGrant({ NEXEDU_VIBI_QUALIFICATION_JSON: JSON.stringify(grantRaw) }, NOW);
+
+    expect(authorizeVibiQualificationCase(grant, textRequest, VIBI_MODELS[0], NOW)).toEqual(textRequest);
   });
 
   it('runs sequentially and stops after the first non-settled or unreadable case', async () => {

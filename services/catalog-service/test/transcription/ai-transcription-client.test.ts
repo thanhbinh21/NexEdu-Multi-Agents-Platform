@@ -4,6 +4,17 @@ import { requestAiTranscription } from '../../src/infrastructure/clients/ai-tran
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('Catalog AI transcription worker transport', () => {
+  it('accepts the configured compatible provider response and preserves timed segments', async () => {
+    const dispatch = vi.fn().mockResolvedValue(Response.json({ success: true, code: 200, data: {
+      provider: 'groq', model: 'whisper-large-v3', fullText: 'Hello.', segments: [{ start: 0, end: 1, text: 'Hello.' }],
+    } }));
+    vi.stubGlobal('fetch', dispatch);
+    await expect(requestAiTranscription({ requestId: 'job-compatible', audio: Buffer.from('audio'), duration: 3,
+      language: 'en', expectedModel: 'whisper-large-v3' })).resolves.toEqual({ provider: 'groq', model: 'whisper-large-v3',
+      fullText: 'Hello.', segments: [{ start: 0, end: 1, text: 'Hello.' }] });
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
   it('preserves its worker budget and audio payload bound, then cancels without replaying generation', async () => {
     vi.useFakeTimers();
     const controller = new AbortController();

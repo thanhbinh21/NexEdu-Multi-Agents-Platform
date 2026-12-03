@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { operatorDecisionSchema, type AiCapabilityRequest, type ProviderDecisionResult } from '@lms/types';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AiCapabilityError, AiCapabilityService } from '../../capabilities/ai-capability.service.js';
-import { AI_POLICY, deriveAgentRoutingRequirements, loadAgentRoutingQualification } from '../../agent-core/policies/ai-policy.js';
+import { AI_POLICY, deriveAgentRoutingRequirements } from '../../agent-core/policies/ai-policy.js';
 import { OperatorProviderError } from '../../agent-core/tools/operator-provider-protocol.js';
 
 type DecisionInput = {
@@ -78,9 +78,6 @@ export class AiDecisionProvider {
       sourceRefs: input.sourceRefs, policyVersion: input.policyVersion };
     const routingRequirements = profile.agentRoutingEnabled
       ? deriveAgentRoutingRequirements('OPERATOR', 'operator.decision.v1', payload) : undefined;
-    const qualification = routingRequirements && input.actorId ? loadAgentRoutingQualification() : undefined;
-    const routingQualificationV1 = input.actorId && qualification?.allowedActors.includes(input.actorId)
-      ? { version: 1 as const, runId: qualification.runId } : undefined;
     const now = Date.now();
     const outerDeadline = input.deadlineAt === undefined ? now + AI_POLICY.geminiFunctionTimeoutMs : Date.parse(input.deadlineAt);
     if (!Number.isFinite(outerDeadline) || outerDeadline <= now) {
@@ -94,7 +91,6 @@ export class AiDecisionProvider {
       dataPolicy: input.sourceRefs.some(ref => ref.startsWith('MY_ROADMAP:')) ? 'OWNER_SCOPED_READ' : 'GENERAL',
       consent: { termsVersion: input.termsVersion, profileVersion: input.profileVersion, accepted: true }, input: payload,
       ...(routingRequirements ? { routingRequirements } : {}),
-      ...(routingQualificationV1 ? { routingQualificationV1 } : {}),
       options: { maxOutputTokens: profile.maxOutputTokens },
       deadlineAt: new Date(Math.min(outerDeadline, now + AI_POLICY.geminiFunctionTimeoutMs)).toISOString(),
     };

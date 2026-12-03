@@ -28,25 +28,23 @@ export function ResearchForm({ capabilities, capabilitiesLoading, capabilitiesEr
   const [versionConstraint, setVersionConstraint] = useState(prefillDraft?.versionConstraint ?? '');
   const [error, setError] = useState<string | null>(null);
   const [errorTarget, setErrorTarget] = useState<string | null>(null);
-  const [acceptedVersion, setAcceptedVersion] = useState<string | null>(null);
+  const [consentAccepted, setConsentAccepted] = useState(false);
   const goalRef = useRef<HTMLTextAreaElement>(null);
   const sourceUrlRef = useRef<HTMLInputElement>(null);
   const eligible = isResearchStartEligible(capabilities);
   const version = capabilities && eligible ? JSON.stringify([actorId, capabilities.primary.profileVersion,
     capabilities.primary.termsVersion, 'research-public']) : null;
-  const consentKey = actorId && version ? `nexedu.research.consent:${version}` : null;
+  const customFieldsKey = JSON.stringify(customFields);
+  const seedsKey = JSON.stringify(seeds);
   useEffect(() => {
-    let accepted = false;
-    try { accepted = Boolean(consentKey && localStorage.getItem(consentKey) === 'accepted'); } catch { /* Optional UI hint. */ }
-    setAcceptedVersion(accepted ? version : null);
-  }, [consentKey, version]);
+    setConsentAccepted(false);
+  }, [version, goal, additionalContext, seedsKey, language, versionConstraint, customFieldsKey, prefillDraft?.key]);
   useEffect(() => {
     const textarea = goalRef.current;
     if (!textarea) return;
     textarea.style.height = 'auto';
     textarea.style.height = `${textarea.scrollHeight}px`;
   }, [goal]);
-  const consentAccepted = Boolean(version && acceptedVersion === version);
   const existingConstraints: ProjectConstraintsV1 = {
     ...(prefillDraft?.appType ? { appType: prefillDraft.appType } : {}),
     ...(prefillDraft?.teamSize ? { teamSize: prefillDraft.teamSize } : {}),
@@ -56,13 +54,7 @@ export function ResearchForm({ capabilities, capabilitiesLoading, capabilitiesEr
     ...(prefillDraft?.scaleOrCompliance ? { scaleOrCompliance: prefillDraft.scaleOrCompliance } : {}),
   };
   const setConsent = (accepted: boolean) => {
-    setAcceptedVersion(accepted ? version : null);
-    try {
-      if (consentKey) {
-        if (accepted) localStorage.setItem(consentKey, 'accepted');
-        else localStorage.removeItem(consentKey);
-      }
-    } catch { /* Submission still carries consent for server validation. */ }
+    setConsentAccepted(Boolean(version && accepted));
   };
   const addSeed = () => {
     const url = seedDraft.trim();

@@ -35,7 +35,7 @@ import {
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { readCompanionRecoveryLocator } from '../learning-companion/companion-read-journal.js';
-import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
+import { isAgentPolicyEnabled } from '../agent-core/policies/actor-policy.js';
 import { developmentSession } from '../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../qualification/browser-live-session.js';
 import {
@@ -157,7 +157,7 @@ export class OperatorController {
       task,
       op,
       readback,
-      Boolean(policy.enabled && agentActorAllowed(policy, actor.userId) && (fixture || evaluation)),
+      Boolean(policy.enabled && isAgentPolicyEnabled(policy) && (fixture || evaluation)),
       { ...(requestId ? { requestId } : {}), certainty },
       origin,
     );
@@ -177,14 +177,13 @@ export class OperatorController {
       fallback?: { automatic: boolean; candidate: string; activation: string };
     };
     const evaluation = policy.evaluationProfile;
-    const evaluationAllowed = !evaluation || evaluation.allowedActors.includes(actor.userId);
     const modeReady = evaluation?.mode === 'DETERMINISTIC' || policy.providerEnabled !== false;
-    const backupConsentProfile = policy.enabled && agentActorAllowed(policy, actor.userId)
+    const backupConsentProfile = policy.enabled && isAgentPolicyEnabled(policy)
       ? await this.tasks.getBackupConsentProfile?.() : undefined;
     const browserAllowed = browserLiveSession()?.allows(actor.userId, undefined, 'OPERATOR') ?? true;
     const dev = developmentSession();
     const devAllowed = dev ? dev.allows(actor.userId, undefined, 'OPERATOR') : true;
-    const baseEnabled = policy.enabled && agentActorAllowed(policy, actor.userId) && evaluationAllowed && modeReady
+    const baseEnabled = policy.enabled && isAgentPolicyEnabled(policy) && modeReady
       && browserAllowed && devAllowed;
     const liveReadiness = baseEnabled && modeReady && evaluation?.mode !== 'DETERMINISTIC' && this.capabilitiesService
       ? await this.capabilitiesService.getAgentReadinessStatus('operator-decision', ['ai:operator:use'])
@@ -194,7 +193,7 @@ export class OperatorController {
       && liveReadiness?.availabilityReason === 'POOL_CAPACITY_UNAVAILABLE'));
     const devExpired = Boolean(dev && (dev.isStopped() || !dev.withinWindow()));
     const devExhausted = Boolean(dev && !devExpired && !dev.hasRemainingBudget());
-    const availabilityState = !policy.enabled || !agentActorAllowed(policy, actor.userId) || !evaluationAllowed || !modeReady
+    const availabilityState = !policy.enabled || !isAgentPolicyEnabled(policy) || !modeReady
       ? 'SAFE_OFF'
       : !browserAllowed || devExpired
         ? 'SESSION_EXPIRED'
@@ -205,14 +204,14 @@ export class OperatorController {
             : liveReadiness
               ? (liveReadiness.availabilityState === 'INFERENCE_READY' && policy.allowApply ? 'CREATE_READY' : liveReadiness.availabilityState)
               : (policy.allowApply ? 'CREATE_READY' : 'INFERENCE_READY');
-    const availabilityReason = !policy.enabled || !agentActorAllowed(policy, actor.userId) || !evaluationAllowed || !modeReady
+    const availabilityReason = !policy.enabled || !isAgentPolicyEnabled(policy) || !modeReady
       ? 'OPERATOR_DISABLED'
       : !browserAllowed || devExpired
         ? 'SESSION_EXPIRED'
         : devExhausted
           ? 'DEV_SESSION_CAP_REACHED'
           : !devAllowed
-            ? 'ACTOR_NOT_ALLOWED'
+            ? 'DEV_SESSION_UNAVAILABLE'
             : liveReadiness && liveReadiness.availabilityState !== 'INFERENCE_READY' && liveReadiness.availabilityState !== 'CREATE_READY'
               ? liveReadiness.availabilityReason
               : policy.allowApply ? 'READY' : 'ALLOW_APPLY_DISABLED';
@@ -236,8 +235,8 @@ export class OperatorController {
         termsVersion: policy.providerEnabled ? policy.provider?.termsVersion ?? null : evaluation?.mode === 'DETERMINISTIC' ? policy.version : null,
         disclosure: policy.providerEnabled ? policy.provider?.disclosure ?? null : evaluation?.mode === 'DETERMINISTIC'
           ? 'Chế độ kiểm thử kỹ thuật: chọn Skill theo quy tắc, không gửi mục tiêu đến AI provider.' : null,
-        fallback: policy.fallback ?? { automatic: false, candidate: 'gemini', activation: 'EXPLICIT_PROFILE_AND_CONSENT_REQUIRED' },
-        executionMode: evaluation?.mode ?? 'OPERATOR', ...(evaluation && evaluationAllowed ? { evalBatchId: evaluation.batchId } : {}),
+        fallback: policy.fallback ?? { automatic: false, candidate: 'openai-compatible', activation: 'EXPLICIT_PROFILE_AND_CONSENT_REQUIRED' },
+        executionMode: evaluation?.mode ?? 'OPERATOR', ...(evaluation ? { evalBatchId: evaluation.batchId } : {}),
         bounds: { skills: 3, calls: policy.maxCalls, tools: policy.maxTools, activeMs: policy.maxActiveMs },
         ...(backupConsentProfile ? { backupConsentProfile } : {}),
       },

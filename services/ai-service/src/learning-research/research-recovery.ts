@@ -1,7 +1,14 @@
+import { createHash } from 'node:crypto';
 import type { AiBackgroundJobV3, ResearchExecutionJournalV2 } from '@lms/types';
 import { lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
+import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { RESEARCH_ACTIVE_STATUSES, type ResearchLease } from './research-task.service.js';
+import {
+  evaluateResearchExecutionSessionAndWindow,
+  RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
+  resolveCurrentResearchExecutionSessionId,
+} from './research-execution-session.js';
 
 const EXECUTION_RETRY_MS = 30_000;
 const TERMINAL_STATUSES = ['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED'] as const;
@@ -12,6 +19,19 @@ export type ResearchOutboxReconcileOutcome =
   | 'DEAD_LETTERED'
   | 'HELD'
   | 'COMPLETED';
+
+/**
+ * Locks the singleton runtime authority row inside the caller's Prisma transaction
+ * before any `research_tasks` or `ai_agent_job_outbox` row lock so sweep, claim,
+ * and rebind paths share one canonical lock order (`authority -> ... -> task -> outbox`).
+ */
+export async function lockRuntimeAuthorityForUpdate(
+  tx: Prisma.TransactionClient | Record<string, any>,
+): Promise<void> {
+  if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+    await (tx as Prisma.TransactionClient).$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+  }
+}
 
 /**
  * Locks a ResearchTask row inside the caller's Prisma transaction before any
@@ -72,17 +92,28 @@ export async function hasUnresolvedResearchProviderDispatch(
   const client = tx as Prisma.TransactionClient;
   if (!client.aiProviderRequest) return false;
 
+  const isUnresolved = (providerReq: { status: string; attempts?: Array<{ dispatchState: string }> } | null | undefined) =>
+    Boolean(
+      providerReq &&
+      (providerReq.status === 'UNKNOWN' ||
+        providerReq.status === 'RUNNING' ||
+        (providerReq.attempts ?? []).some((a) => ['RESERVED', 'DISPATCHING', 'UNKNOWN'].includes(a.dispatchState))),
+    );
+
+  if (typeof client.aiProviderRequest.findMany === 'function') {
+    const providerReqs = await client.aiProviderRequest.findMany({
+      where: { callerService: 'ai-service', requestId: { in: requestIds } },
+      include: { attempts: true },
+    });
+    return providerReqs.some(isUnresolved);
+  }
+
   for (const reqId of requestIds) {
     const providerReq = await client.aiProviderRequest.findUnique({
       where: { callerService_requestId: { callerService: 'ai-service', requestId: reqId } },
       include: { attempts: true },
     });
-    if (
-      providerReq &&
-      (providerReq.status === 'UNKNOWN' ||
-        providerReq.status === 'RUNNING' ||
-        providerReq.attempts.some((a) => ['DISPATCHING', 'SENT', 'UNKNOWN'].includes(a.dispatchState)))
-    ) {
+    if (isUnresolved(providerReq)) {
       return true;
     }
   }
@@ -135,6 +166,7 @@ export async function reconcileResearchRunOutbox(
       select: {
         id: true,
         status: true,
+        acceptedAt: true,
         writerGeneration: true,
         backgroundRevision: true,
         workflowEpoch: true,
@@ -262,7 +294,14 @@ export async function reconcileResearchRunOutbox(
     return 'HELD';
   }
 
-  if (task.deadlineAt.getTime() <= now.getTime() || Date.parse(job.expiresAt) <= now.getTime()) {
+  const admissionWindowExpired = Boolean(
+    task.acceptedAt && now.getTime() - task.acceptedAt.getTime() > RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
+  );
+  if (task.deadlineAt.getTime() <= now.getTime() || Date.parse(job.expiresAt) <= now.getTime() || admissionWindowExpired) {
+    const expiredCode =
+      admissionWindowExpired && task.deadlineAt.getTime() > now.getTime() && Date.parse(job.expiresAt) > now.getTime()
+        ? 'RESEARCH_DISPATCH_WINDOW_EXPIRED'
+        : 'TARGET_EXPIRED';
     await client.researchTask.updateMany({
       where: { id: task.id, workflowEpoch: task.workflowEpoch, revision: task.revision },
       data: {
@@ -284,7 +323,7 @@ export async function reconcileResearchRunOutbox(
         lockedUntil: null,
         boundLeaseToken: null,
         boundWriterGeneration: null,
-        lastErrorCode: 'TARGET_EXPIRED',
+        lastErrorCode: expiredCode,
       },
     });
     return 'COMPLETED';
@@ -305,6 +344,40 @@ export async function reconcileResearchRunOutbox(
       },
     });
     return 'HELD';
+  }
+
+  const sessionCheck = evaluateResearchExecutionSessionAndWindow({
+    acceptedAt: task.acceptedAt ?? now,
+    nowMs: now.getTime(),
+    usageJournal: task.usageJournal,
+    currentExecutionSessionId: resolveCurrentResearchExecutionSessionId(authority.generation),
+  });
+  if (!sessionCheck.allowed) {
+    await client.researchTask.updateMany({
+      where: { id: task.id, workflowEpoch: task.workflowEpoch, revision: task.revision },
+      data: {
+        status: 'EXPIRED',
+        phase: 'TERMINAL',
+        reason: sessionCheck.reason === 'RESEARCH_EXECUTION_SESSION_STALE' ? 'EXECUTION_SESSION_EXPIRED' : 'EXPIRED',
+        revision: { increment: 1 },
+        workflowEpoch: { increment: 1 },
+        leaseUntil: null,
+        workerSlot: null,
+        handoffStatus: task.handoffStatus === 'PENDING' ? 'REJECTED' : task.handoffStatus,
+      },
+    });
+    await client.aiAgentJobOutbox.update({
+      where: { id: row.id },
+      data: {
+        deliveryState: 'COMPLETE',
+        claimToken: null,
+        lockedUntil: null,
+        boundLeaseToken: null,
+        boundWriterGeneration: null,
+        lastErrorCode: sessionCheck.reason,
+      },
+    });
+    return 'COMPLETED';
   }
 
   const nextAttempts = (row.executionAttempts ?? 0) + 1;
@@ -349,7 +422,7 @@ export async function reconcileResearchRunOutbox(
 /**
  * Parks an active V2 Research run cleanly for a planned quota/capacity wait window
  * without incrementing crash `executionAttempts`. Preserves canonical lock order:
- * `research_tasks` FOR UPDATE -> `ai_agent_job_outbox` FOR UPDATE.
+ * `ai_runtime_authorities` -> `research_tasks` -> `ai_agent_job_outbox` FOR UPDATE.
  */
 export async function parkResearchRunForCapacity(
   tx: Prisma.TransactionClient | Record<string, any>,
@@ -362,6 +435,7 @@ export async function parkResearchRunForCapacity(
   },
 ): Promise<boolean> {
   const client = tx as Prisma.TransactionClient;
+  await lockRuntimeAuthorityForUpdate(client);
   await lockResearchTaskForUpdate(client, args.lease.taskId);
   const row = await lockBackgroundJob(client, args.job);
   if (
@@ -416,4 +490,75 @@ export async function parkResearchRunForCapacity(
     },
   });
   return outboxUpdated.count === 1;
+}
+
+/**
+ * Local-only current-generation JOIN rebind (§10.3 / MA-D12).
+ * Keeps original terminal task.writerGeneration, executionSession, workflowEpoch, and CPM accounting untouched.
+ * Never applies to non-terminal tasks or reactivates inference.
+ */
+export async function rebindStrandedResearchJoin(
+  tx: Prisma.TransactionClient | Record<string, any>,
+  taskId: string,
+  now = new Date(),
+  traceId = 'rebind-join',
+  options?: { locksHeld?: boolean },
+): Promise<{ rebound: boolean; jobId?: string; reason?: string }> {
+  const client = tx as Prisma.TransactionClient;
+  if (!options?.locksHeld) {
+    await lockRuntimeAuthorityForUpdate(client);
+    await lockResearchTaskForUpdate(client, taskId);
+  }
+
+  const [authority, task] = await Promise.all([
+    client.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true } }),
+    client.researchTask.findUnique({ where: { id: taskId } }),
+  ]);
+
+  if (!authority || authority.state !== 'ACTIVE') {
+    return { rebound: false, reason: 'AUTHORITY_NOT_ACTIVE' };
+  }
+  if (!task || (task.status !== 'COMPLETED' && task.status !== 'PARTIAL')) {
+    return { rebound: false, reason: 'TASK_NOT_TERMINAL_ARTIFACT' };
+  }
+  if (task.handoffStatus !== 'PENDING' || !task.resultHash || !task.conversationId || !task.parentRequestId) {
+    return { rebound: false, reason: 'HANDOFF_NOT_PENDING' };
+  }
+  const deliveryUntil = task.deliveryUntil ?? task.workingExpiresAt;
+  if (deliveryUntil.getTime() <= now.getTime()) {
+    return { rebound: false, reason: 'RETENTION_ELAPSED' };
+  }
+
+  const conversation = await client.learningCompanionConversation.findUnique({
+    where: { id: task.conversationId },
+    select: { id: true, ownerId: true, status: true, payloadExpiresAt: true },
+  });
+  if (!conversation || conversation.ownerId !== task.ownerId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= now) {
+    return { rebound: false, reason: 'RECIPIENT_UNAVAILABLE' };
+  }
+
+  const rebindDedupeKey = `rebind:${createHash('sha256')
+    .update(`${task.id}:${task.workflowEpoch}:${task.resultHash}:${authority.generation}:JOIN_RESEARCH`)
+    .digest('hex')
+    .slice(0, 32)}`;
+
+  const existing = await client.aiAgentJobOutbox.findUnique({ where: { dedupeKey: rebindDedupeKey } });
+  if (existing) {
+    return { rebound: true, jobId: existing.id };
+  }
+
+  const created = await enqueueBackgroundJobV3(client, {
+    kind: 'JOIN_RESEARCH',
+    targetId: task.id,
+    targetRevision: task.revision,
+    writerGeneration: authority.generation,
+    workflowEpoch: task.workflowEpoch,
+    profileVersion: task.profileVersion,
+    expiresAt: deliveryUntil.toISOString(),
+    traceId,
+    causationId: task.requestId,
+    dedupeKey: rebindDedupeKey,
+  });
+
+  return { rebound: true, jobId: created.jobId };
 }

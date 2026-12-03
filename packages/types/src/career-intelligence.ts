@@ -50,7 +50,7 @@ export interface CareerMatchInput {
 
 export interface CareerProviderConsent {
   accepted: true;
-  provider: 'gemini' | 'groq' | 'deepseek';
+  provider: 'gemini' | 'groq' | 'deepseek' | 'vibi' | 'openai-compatible';
   model: string;
   termsVersion: string;
   reviewedRedacted: true;
@@ -187,7 +187,7 @@ export interface CareerScopeReference {
 export interface CareerCapabilities {
   featureEnabled?: boolean;
   provider: {
-    id: 'gemini' | 'groq' | 'deepseek';
+    id: 'disabled' | 'groq' | 'deepseek' | 'vibi' | 'openai-compatible';
     name: string;
     model: string;
     configured: boolean;

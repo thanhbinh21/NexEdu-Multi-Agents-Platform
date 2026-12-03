@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { ResearchResultV1, ResearchViewV1 } from '@lms/types';
-import { ResearchResultSummary } from './research-result-summary';
+import { buildBlueprintMarkdown, ResearchResultSummary } from './research-result-summary';
 
 function makeTask(result: Partial<ResearchResultV1> = {}): ResearchViewV1 {
   return {
@@ -79,7 +79,84 @@ describe('ResearchResultSummary report viewer', () => {
     expect(html).toContain('TOEIC delivery plan');
     expect(html).toContain('Build a phased MVP with clear scoring assumptions. [1]');
     expect(html).toContain('PostgreSQL 16 Documentation');
+    expect(html).toContain('Tải báo cáo PDF');
+    expect(html).not.toContain('Tài liệu tham khảo');
+    expect(html.match(/PostgreSQL 16 Documentation/gu)).toHaveLength(1);
     expect(html).not.toContain('<table');
+  });
+
+  it('shows structural verification notice before decision for SSRC criterion-evidence-v2 reports', () => {
+    const task = makeTask();
+    task.result!.reportMeta = {
+      ...task.result!.reportMeta!,
+      finalizationVersion: 3,
+      methodVersion: 'criterion-evidence-v2',
+    };
+    task.result!.reportText = '> **Lưu ý kiểm tra cấu trúc (SSRC — chưa xác minh ngữ nghĩa):** Kết quả này chỉ xác minh liên kết trích dẫn.\n\n## Kết luận kiểm tra cấu trúc\n\nĐề xuất **pg17**.';
+    const html = renderToStaticMarkup(<ResearchResultSummary task={task} copied={false} onCopy={vi.fn()} onDownloadPdf={vi.fn()} />);
+    expect(html).toContain('Kết quả kiểm tra cấu trúc (SSRC — chưa xác minh ngữ nghĩa)');
+    expect(html).toContain('role="note"');
+    expect(html.indexOf('role="note"')).toBeLessThan(html.indexOf('Kết luận kiểm tra cấu trúc'));
+  });
+
+  it('hides PDF download for INSUFFICIENT_EVIDENCE reportText results', () => {
+    const task = makeTask({
+      status: 'INSUFFICIENT_EVIDENCE',
+      reportText: 'Chưa có phát hiện được xác thực để trình bày.',
+      sources: [],
+    });
+    const html = renderToStaticMarkup(<ResearchResultSummary task={task} copied={false} onCopy={vi.fn()} onDownloadPdf={vi.fn()} />);
+    expect(html).not.toContain('Tải báo cáo PDF');
+  });
+
+  it('shows the model-only caveat in the full text report and its Markdown copy', () => {
+    const task = makeTask({
+      status: 'PARTIAL',
+      reportText: '# Kế hoạch triển khai\n\n## Kết luận\nBắt đầu bằng một MVP nhỏ.\n\n## So sánh\n\n## Khuyến nghị\nChạy thử với nhóm nhỏ.',
+      reportMeta: {
+        researchMode: 'GENERAL_RESEARCH',
+        generatedAt: '2026-11-22T10:00:00.000Z',
+        provenanceMode: 'MODEL_ONLY_ADVISORY',
+        finalizationVersion: 2,
+      },
+      limitations: ['Chưa có kiểm thử tải thực tế.'],
+      conflicts: ['Hai nguồn nêu khác nhau về phiên bản hỗ trợ.'],
+    });
+    task.reason = 'RESEARCH_OUTPUT_INVALID';
+    const caveat = 'Tư vấn dựa trên kiến thức mô hình — chưa đối chiếu tài liệu nguồn ngoài.';
+    const markdown = buildBlueprintMarkdown(task);
+    const html = renderToStaticMarkup(<ResearchResultSummary task={task} copied={false} onCopy={vi.fn()} />);
+
+    expect(markdown).toContain(caveat);
+    expect(markdown).toContain('# Kế hoạch triển khai');
+    expect(markdown).toContain('PostgreSQL 16 Documentation');
+    expect(html).toContain(caveat);
+    expect(html).toContain('Bắt đầu bằng một MVP nhỏ.');
+    expect(html).toContain('Kết luận');
+    expect(html).toContain('Khuyến nghị');
+    expect(html).not.toContain('So sánh</h3>');
+    expect(markdown).not.toContain('## So sánh');
+    expect(html).not.toContain('RESEARCH_OUTPUT_INVALID');
+    expect(html).not.toContain('evidenceRefs');
+    expect(html).toContain('Chưa có kiểm thử tải thực tế.');
+    expect(html).toContain('Hai nguồn nêu khác nhau về phiên bản hỗ trợ.');
+    expect(html).not.toContain('Phân tích và đề xuất từ tài liệu đã xác minh');
+  });
+
+  it('localizes generated report dates and omits empty section headings', () => {
+    const task = makeTask({
+      status: 'PARTIAL',
+      reportMeta: { researchMode: 'GENERAL_RESEARCH', generatedAt: '2026-11-22T10:00:00.000Z', disposition: 'REPORT' },
+      findings: [], conflicts: [], limitations: [], summary: 'Có thể thử nghiệm theo từng bước.',
+    });
+    const markdown = buildBlueprintMarkdown(task);
+    const html = renderToStaticMarkup(<ResearchResultSummary task={task} copied={false} onCopy={vi.fn()} />);
+
+    expect(markdown).not.toContain(task.result!.asOf);
+    expect(markdown).toContain('17:00');
+    expect(markdown).not.toContain('## Phân tích phát hiện');
+    expect(html).not.toContain(task.result!.asOf);
+    expect(html).not.toContain('Phân tích phát hiện');
   });
 
   it('renders canonical report tables and all 24 references without exposing internal IDs', () => {

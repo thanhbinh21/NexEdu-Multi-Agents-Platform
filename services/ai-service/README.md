@@ -2,7 +2,7 @@
 
 Environment ownership, retained security gates, override precedence and process roles are documented in the [configuration inventory](../../docs/refactoring/ENV-CONFIGURATION-INVENTORY.md). Stable application defaults remain in `src/agent-core/policies/ai-policy.ts`; local `.env` and launcher overrides retain credentials and operational approvals.
 
-This is the source organization guide for `services/ai-service`, updated 2026-11-04. Product direction remains in the [Master Product Plan](../../docs/roadmap/MASTER-PRODUCT-PLAN.md); Agent invariants and stage authorization remain in the [Architecture Standards](../../docs/ai-agent/NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md) and [A1/A2 plan](../../docs/ai-agent/implementation/A1-A2-HARNESS-AND-READ-IMPLEMENTATION-PLAN.md). Moving existing code does not authorize another stage or change historical acceptance.
+This is the source organization guide for `services/ai-service`, updated 2026-12-02 (Multi-Agent V1 Development Closed on Technology Advisor V6 Lite for both Standalone & Delegated `learning-research`, alongside `learning-companion` and `learning-operator`). Product direction remains in the [Master Product Plan](../../docs/roadmap/MASTER-PRODUCT-PLAN.md); Agent invariants and Multi-Agent V1 closure remain in the [Architecture Standards](../../docs/ai-agent/NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md) and [Demo Readiness Master Plan §9](../../docs/ai-agent/NEXEDU-MULTI-AGENT-V1-DEMO-READINESS-MASTER-PLAN.md#9-nghiệm-thu-cuối-và-đóng-multi-agent-v1--2026-12-02-ict). Moving existing code does not authorize another stage or change historical acceptance.
 
 ```text
 src/
@@ -14,7 +14,7 @@ src/
     agent-runtime.error.ts        # Approved error reasons/messages/status
     policies/
       ai-policy.ts                # Existing profiles, consent and resource bounds
-      actor-policy.ts             # Shared actor admission predicate
+      actor-policy.ts             # Shared AI policy availability helper
     tools/
       capability-definitions.ts   # Tool schemas, projections and parsing
       operator-provider-protocol.ts # Operator prompt/envelope/checkpoint protocol
@@ -69,7 +69,7 @@ The Learning Service still contains historical `learning-companion/` and `learni
 | --- | --- |
 | `agent/agent-runtime.error.ts` | `agent-core/agent-runtime.error.ts` |
 | `ai/ai-policy.ts` | `agent-core/policies/ai-policy.ts` |
-| Shared `operatorActorAllowed` in task service | `agent-core/policies/actor-policy.ts`, named `agentActorAllowed` |
+| Shared `operatorActorAllowed` in task service | `agent-core/policies/actor-policy.ts`, named `isAgentPolicyEnabled` (actor allowlists removed) |
 | `ai/ai.module.ts`, capability controller/service | `capabilities/`, module named `CapabilitiesModule` |
 | `ai/provider-registry.ts`, `ai/gemini-quota.store.ts`, `providers/gemini-transport.ts` | `infrastructure/llm/` |
 | `learning-operator/capability-definitions.ts`, `providers/operator-provider-protocol.ts` | `agent-core/tools/` |

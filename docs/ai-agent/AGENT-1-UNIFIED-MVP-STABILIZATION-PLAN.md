@@ -1,5 +1,9 @@
 # Agent 1 — Unified MVP Stabilization Implementation Plan
 
+> **2026-12-02 ICT — Multi-Agent V1 Development Closed (V6 Lite):** Hợp tác Multi-Agent V1 giữa Copilot (Groq `openai/gpt-oss-120b`) và Technology Advisor **V6 Lite** (DeepSeek `deepseek-v4.1-flash`) đã hoàn tất và chính thức đóng ở phạm vi Development tại [Demo Readiness Master Plan §9](NEXEDU-MULTI-AGENT-V1-DEMO-READINESS-MASTER-PLAN.md#9-nghiệm-thu-cuối-và-đóng-multi-agent-v1--2026-12-02-ict). Scope, Owner boundaries và checkpoints độc lập của Agent 1/Operator bên dưới được giữ nguyên.
+
+> **2026-12-02 - Scoped execution supersession: remaining Multi-Agent/provider portability/Gemini work follows the new plan. Provider portions of sections 21-23 are historical inputs in that scope; section 24 behavior, unrelated work, prior evidence, accounting and Owner obligations remain preserved.** [Final Completion Master Plan](NEXEDU-MULTI-AGENT-PROVIDER-FINAL-COMPLETION-MASTER-PLAN.md). Research/audit/plan only; no implementation, acceptance or renewed LIVE allowance implied.
+
 **Owner topology (2026-11-27).** Media and Notification move into Platform in the database consolidation release. AI remains the provider execution and accounting owner, and Learning remains the native effect owner. Existing attachment authorization and exact receipt boundaries remain required. [Platform ADR](../decisions/ADR-019-platform-service-ownership.md)
 
 > **AI Provider Simplification · 2026-11-26 · RESEARCH / PLANNING.** [§22](#22-ai-provider-simplification-implementation-plan-2026-11-26) là thiết kế đích dùng chung cho AI Service theo quyết định BO mới nhất. Các checkpoint trước giữ bằng chứng của routing cũ. Việc chuyển active routing cần đợt triển khai và nghiệm thu riêng.

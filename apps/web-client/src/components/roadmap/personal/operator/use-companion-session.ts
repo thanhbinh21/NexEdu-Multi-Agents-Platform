@@ -68,7 +68,7 @@ import {
   operatorCommandRejectionMessage,
 } from './learning-operator-state';
 import { isRetryableImageTurnResponse, ownsActiveImageSend, shouldRevokeLateAllocation } from './image-send-lifecycle';
-import { canRecoverRoadmapAction } from './agent-workspace-state';
+import { canRecoverRoadmapAction, isWorkspaceSubmitReady } from './agent-workspace-state';
 import { useAgentWorkspaceDraft, isDeepLinkWorkspaceDraftDetached, type WorkspaceDraftContent } from './use-agent-workspace-draft';
 import {
   cloneDecisionTurnIds,
@@ -939,6 +939,11 @@ export function useCompanionSession(params: {
   const sendTurn = useCallback(async (textToSend: string, consentAccepted: boolean, backupAccepted = false) => {
     if (actionPending) return false;
     if (!actorId || !textToSend.trim() || !capabilities?.enabled || commandLock.current || activeTurnPending && !pending.current) return false;
+    if (!isWorkspaceSubmitReady({
+      conversationId,
+      loadedConversationId: conversation?.conversationId,
+      draftReady: workspaceDraft.loaded && !['loading', 'error', 'conflict'].includes(workspaceDraft.status),
+    })) return false;
     if (pendingWorkspaceSubmit && !pending.current) { setRetry(value => value + 1); return false; }
     if (pending.current && pending.current.text !== textToSend.trim()) {
       setError('Hãy kiểm tra lần gửi đang chờ trước khi bắt đầu câu hỏi mới.');
@@ -1188,7 +1193,7 @@ export function useCompanionSession(params: {
         } catch { /* Best effort. */ }
       }
       setImageTurnDispatching(Boolean(readyAttachmentId));
-      const pendingTurnId = pending.current.requestId;
+      let pendingTurnId = pending.current.requestId;
       const pendingDraftSaved = await workspaceDraft.save({
         ...workspaceContent,
         text: retryingExistingRequest ? workspaceContent.text : submittedText,
@@ -1232,10 +1237,42 @@ export function useCompanionSession(params: {
         }
       }
 
-      const result = await api<CompanionTurnAccepted>(`/conversations/${current.conversationId}/turns`, {
+      let result = await api<CompanionTurnAccepted>(`/conversations/${current.conversationId}/turns`, {
         method: 'POST', body: JSON.stringify(pending.current),
       });
       if (!alive.current) return false;
+      const initialReason = result.data && typeof result.data === 'object' && 'reason' in result.data ? String(result.data.reason) : '';
+      // Background research handoffs (JOIN_RESEARCH) advance conversation.revision asynchronously; resync once for fresh text turns.
+      if (!result.success && result.code === 409 && initialReason === 'STALE_TASK' && !retryingExistingRequest && !readyAttachmentId && pending.current) {
+        const latest = await refresh(current.conversationId);
+        if (!alive.current) return false;
+        if (
+          latest
+          && latest.conversationId === current.conversationId
+          && latest.status === 'ACTIVE'
+          && latest.revision > pending.current.expectedRevision
+          && !latest.turns.some((turn) => pendingCompanionTurnStatus(turn.status))
+        ) {
+          pendingTurnId = newPersonalCommandId();
+          pending.current = {
+            ...pending.current,
+            requestId: pendingTurnId,
+            expectedRevision: latest.revision,
+          };
+          const syncedDraftSaved = await workspaceDraft.save({
+            ...workspaceContent,
+            text: submittedText,
+            conversationId: latest.conversationId,
+            pendingSubmit: { requestId: pendingTurnId },
+          });
+          if (syncedDraftSaved && alive.current) {
+            result = await api<CompanionTurnAccepted>(`/conversations/${latest.conversationId}/turns`, {
+              method: 'POST', body: JSON.stringify(pending.current),
+            });
+            if (!alive.current) return false;
+          }
+        }
+      }
       const acceptedTurnRes = companionTurnAcceptedSchema.safeParse(result.data);
       if (result.success && acceptedTurnRes.success) {
         sendAccepted = true;

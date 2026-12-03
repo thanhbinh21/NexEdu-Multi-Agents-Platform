@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { ResearchCapabilityViewV1 } from '@lms/types';
+import type { ResearchCapabilityViewV1, ResearchViewV1 } from '@lms/types';
+import { reconcileResearchAdmissionByRequestId } from '../use-deep-research';
 import { ResearchForm } from './research-form';
 import type { ResearchRetryDraft } from './research-labels';
 
@@ -71,5 +72,46 @@ describe('ResearchForm composer', () => {
     expect(html).toContain('Ràng buộc đã giữ: Ứng dụng web · 2 người');
     expect(html).toContain('value="Docker"');
     expect(html).toContain('value="PostgreSQL 17"');
+  });
+
+  it('reconciles a malformed 2xx admission response by exact requestId without creating a duplicate', async () => {
+    const requestId = '44444444-4444-4444-8444-444444444444';
+    const recoveredTask: ResearchViewV1 = {
+      id: '55555555-5555-4555-8555-555555555555',
+      requestId,
+      conversationId: null,
+      status: 'QUEUED',
+      phase: 'QUEUED',
+      revision: 1,
+      workflowEpoch: 1,
+      handoffStatus: 'NONE',
+      handoffRevision: 0,
+      goal: 'So sánh PostgreSQL 16 và 17',
+      language: 'vi',
+      canCancel: true,
+      stale: false,
+      limitations: [],
+      result: null,
+      handoff: null,
+      acceptedAt: '2026-12-03T10:00:00.000Z',
+      updatedAt: '2026-12-03T10:00:00.000Z',
+      deadlineAt: '2026-12-03T10:04:00.000Z',
+    };
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { items: [recoveredTask], nextCursor: null } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    const found = await reconcileResearchAdmissionByRequestId({
+      listUrl: '/api/learning-research/tasks',
+      requestId,
+      actorId: 'user-1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(found?.id).toBe(recoveredTask.id);
+    expect(found?.requestId).toBe(requestId);
   });
 });

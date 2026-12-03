@@ -14,7 +14,7 @@ export type {
   AgentRoadmapDetailArgsV1, AgentRoadmapDetailQueryV1, AgentRoadmapReadQueryV1, CompanionReadCallV1, CompanionReadCallsV1,
 } from './companion-read-contract.js';
 import { validatePersonalRoadmapDocument } from './personal-roadmap.js';
-import { companionContextRefSchema, companionGenerationInputSchema, companionReadEntityRefV1Schema,
+import { companionContextRefsSchema, companionGenerationInputSchema, companionReadEntityRefV1Schema,
   companionOwnedRoadmapReadSummaryV1Schema, companionPublicRoadmapReadSummaryV1Schema, companionReadAnswerV1Schema,
   companionRoadmapReadSummaryV1Schema, resolvedCompanionContextSchema } from './learning-companion.js';
 import { validateRoadmapDataset, type RoadmapDataset } from './roadmap.js';
@@ -294,7 +294,7 @@ export const ownerControlAckSchema = z.object({
 export type OwnerControlAck = z.infer<typeof ownerControlAckSchema>;
 
 export const ownerResolveContextRequestSchema = z.object({
-  actorId: authUserIdSchema, refs: z.array(companionContextRefSchema).min(1).max(3)
+  actorId: authUserIdSchema, refs: companionContextRefsSchema
     .refine((refs) => new Set(refs.map((ref) => JSON.stringify(ref))).size === refs.length, 'Context references must be unique'),
 }).strict();
 export type OwnerResolveContextRequest = z.infer<typeof ownerResolveContextRequestSchema>;

@@ -2,6 +2,8 @@ import { expect, it } from 'vitest';
 import {
   RESEARCH_GRAPH_V2_BOUNDS,
   RESEARCH_QUALITY_BOUNDS_V1,
+  RESEARCH_QUALITY_BOUNDS_V3,
+  RESEARCH_QUALITY_BOUNDS_V6,
   researchBackupClaimSchema,
   researchBriefV1Schema,
   researchExecutionJournalV2Schema,
@@ -10,6 +12,7 @@ import {
   researchPlanV2QualityWriterSchema,
   researchToolActionV1Schema,
   researchStepIntentV2Schema,
+  researchResultV1Schema,
   startResearchInputV1Schema,
 } from '../src/learning-research.js';
 
@@ -161,4 +164,73 @@ it('reads legacy V2 journals and validates an opt-in quality snapshot without ac
   } }).success).toBe(true);
   expect(researchExecutionJournalV2Schema.safeParse({ ...quality, boundsVersion: 'unknown-quality-bounds' }).success).toBe(false);
   expect(researchExecutionJournalV2Schema.safeParse({ ...quality, quality: { bounds: { ...RESEARCH_QUALITY_BOUNDS_V1, maxGoals: 7 } } }).success).toBe(false);
+});
+
+it('pairs the V4 bounds, finalization marker, and text content version while leaving V3 historical', () => {
+  const v4Bounds = { ...RESEARCH_QUALITY_BOUNDS_V3, boundsVersion: 'research-quality-bounds-v4', maxRefinements: 0 };
+  const journal = {
+    version: 2,
+    engine: 'LANGGRAPH_V2',
+    boundsVersion: v4Bounds.boundsVersion,
+    qualityVersion: 1,
+    quality: { bounds: v4Bounds, finalizationVersion: 1, contentVersion: 1 },
+    asOf: '2026-12-01T00:00:00Z',
+  };
+
+  expect(researchExecutionJournalV2Schema.safeParse(journal).success).toBe(true);
+  expect(researchExecutionJournalV2Schema.safeParse({ ...journal,
+    quality: { ...journal.quality, finalizationVersion: undefined },
+  }).success).toBe(false);
+  expect(researchExecutionJournalV2Schema.safeParse({ ...journal,
+    quality: { ...journal.quality, contentVersion: undefined },
+  }).success).toBe(false);
+  expect(researchExecutionJournalV2Schema.safeParse({ ...journal,
+    quality: { ...journal.quality, refinementsUsed: 1 },
+  }).success).toBe(false);
+  expect(researchExecutionJournalV2Schema.safeParse({ ...journal,
+    quality: { ...journal.quality, review: { stepId: 'report-review', reportHash: 'c'.repeat(64), result: {
+      version: 1, action: 'ACCEPT', criteria: [], unsupportedAssertionIds: [], issues: [], researchGaps: [],
+    } } },
+  }).success).toBe(false);
+  expect(researchExecutionJournalV2Schema.safeParse({ ...journal,
+    boundsVersion: RESEARCH_QUALITY_BOUNDS_V3.boundsVersion,
+    quality: { ...journal.quality, bounds: RESEARCH_QUALITY_BOUNDS_V3 },
+  }).success).toBe(false);
+  expect(researchExecutionJournalV2Schema.safeParse({
+    ...journal,
+    boundsVersion: RESEARCH_QUALITY_BOUNDS_V3.boundsVersion,
+    quality: { bounds: RESEARCH_QUALITY_BOUNDS_V3, contentVersion: 1 },
+  }).success).toBe(true);
+
+  const intent = { requestId: '11111111-1111-4111-8111-111111111111', stepId: 'report-synth', phase: 'SYNTH',
+    logicalRevision: 1, attemptOrdinal: 1, basisHash: 'a'.repeat(64), taskWorkflowEpoch: 1, resourceRevision: 1,
+    asOf: '2026-12-01T00:00:00Z', effectiveDeadlineAt: '2026-12-01T00:01:00Z', inputHash: 'b'.repeat(64),
+    sourcePolicyVersion: 'research-v2', qualityVersion: 1, contentVersion: 1, finalizationVersion: 1 };
+  expect(researchStepIntentV2Schema.safeParse(intent).success).toBe(true);
+  expect(researchStepIntentV2Schema.safeParse({ ...intent, finalizationVersion: 4 }).success).toBe(false);
+  expect(researchStepIntentV2Schema.safeParse({ ...intent, contentVersion: undefined }).success).toBe(false);
+
+  const result = { version: 1, status: 'PARTIAL', summary: 'Evidence-limited report.', reportText: '# Report',
+    findings: [], sources: [], conflicts: [], limitations: [], asOf: '2026-12-01T00:00:00Z',
+    reportMeta: { researchMode: 'GENERAL_RESEARCH', generatedAt: '2026-12-01T00:00:00Z', finalizationVersion: 1 } };
+  expect(researchResultV1Schema.safeParse(result).success).toBe(true);
+  expect(researchResultV1Schema.safeParse({ ...result,
+    reportMeta: { ...result.reportMeta, finalizationVersion: 4 },
+  }).success).toBe(false);
+});
+
+it('uses a new immutable marker for tightened V6 bounds while decoding the already-persisted V6 snapshot', () => {
+  expect(RESEARCH_QUALITY_BOUNDS_V6.boundsVersion).toBe('research-quality-bounds-v6-lite-r1');
+  const acceptedBrief = { version: 1, packetHash: 'a'.repeat(64), goal: 'Research Node.js context propagation',
+    language: 'en', focusQuestions: ['When should context be propagated?'], constraints: [] };
+  const legacyV6 = { ...RESEARCH_QUALITY_BOUNDS_V6, boundsVersion: 'research-quality-bounds-v6-lite',
+    hardDeadlineMs: 300_000, maxOutputTokens: 3_000, maxIndexGets: 8, synthOutputTokens: 1_800, synthTimeoutMs: 90_000 };
+  const journal = { version: 2, engine: 'LANGGRAPH_V2', boundsVersion: legacyV6.boundsVersion, qualityVersion: 1,
+    quality: { bounds: legacyV6, contentVersion: 1, finalizationVersion: 3, researchLiteBrief: acceptedBrief },
+    taskWorkflowEpoch: 1, cursor: 'PLAN', logicalStepOrdinal: 0, asOf: '2026-12-02T00:00:00.000Z' };
+
+  expect(researchExecutionJournalV2Schema.safeParse(journal).success).toBe(true);
+  expect(researchExecutionJournalV2Schema.safeParse({ ...journal, quality: { ...journal.quality,
+    bounds: { ...legacyV6, maxIndexGets: 6 },
+  } }).success).toBe(false);
 });

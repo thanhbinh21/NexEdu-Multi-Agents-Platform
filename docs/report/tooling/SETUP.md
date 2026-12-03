@@ -1,5 +1,13 @@
 # Thử nghiệm diagram-skills-package trên NexEdu
 
+## Bổ sung kiểm chứng Chương 3 — 02/12/2026
+
+Đã dùng native renderer `C:/Users/iambi/AppData/Local/Programs/drawio-desktop-32.6.10/draw.io.exe` để render offline .drawio sang SVG và PNG 2×. Nguồn chính của hình mới ở `figures/<mã>/`; không gửi source lên PlantUML public. `chapter3_diagrams.py` cung cấp lệnh render các nguồn .drawio hiện có; các file `chapter3_views.py`, `chapter3_flows.py` và `chapter3_finish_erd.py` là helper dựng ban đầu, không thay nguồn .drawio đã được chỉnh/rà soát. Để sửa hình, chỉnh .drawio canonical rồi render; không chạy helper dựng ban đầu để ghi đè chỉnh sửa sau review.
+
+Ví dụ: `python docs/report/tooling/chapter3_diagrams.py docs/report/figures/ARCH-001-system/ARCH-001-system.drawio`. Cả SVG và PNG được sinh cạnh nguồn. Kiểm tra bằng `python C:/Users/iambi/.agents/skills/drawio-skill/scripts/validate.py <source.drawio> --score`, sau đó xem PNG; XML hợp lệ không tự chứng minh nhãn/đường nối đọc được.
+
+Google Docs: `updateTableColumnProperties` dùng `tableColumnProperties`; không đặt `pageBreakBefore` trong range gồm ô bảng. Dùng `pinTableHeaderRows` để lặp header. Chèn PNG local qua `image_uris` + `insertInlineImage` đã hoạt động; luôn giữ tỷ lệ, revision guard và đọc lại object ID. Figure paragraph dùng giãn dòng 100% và keepWithNext để caption đi cùng ảnh; body giữ 130%. Không xuất PDF/DOCX để QA báo cáo.
+
 Ngày thực hiện: 30/11/2026. Phạm vi: cài skill người dùng và tạo tài liệu thử nghiệm; không sửa ứng dụng, repository config, AGENTS.md, Claude hooks, dependencies của NexEdu hoặc dữ liệu runtime.
 
 ## Xem mẫu

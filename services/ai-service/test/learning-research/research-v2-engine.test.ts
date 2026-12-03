@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   RESEARCH_GRAPH_V2_BOUNDS,
   RESEARCH_QUALITY_BOUNDS_V1,
+  RESEARCH_QUALITY_BOUNDS_V3,
   researchExecutionJournalV2Schema,
   type AiBackgroundJobV3,
   type ResearchEvidenceV1,
@@ -22,7 +23,7 @@ import {
   type ResearchLease,
 } from '../../src/learning-research/research-task.service.js';
 import { parkResearchRunForCapacity } from '../../src/learning-research/research-recovery.js';
-import { PUBLISHER_INDEX_POLICY_VERSION } from '../../src/learning-research/publisher-manifest.js';
+import { PUBLISHER_INDEX_POLICY_VERSION, PUBLISHER_INDEX_POLICY_VERSION_V2 } from '../../src/learning-research/publisher-manifest.js';
 import { validateResearchResult, validateResearchStepArtifactV2 } from '../../src/learning-research/research-validator.js';
 import { formatReplySummary } from '../../src/learning-research/research-handoff.service.js';
 import { ResearchPdfRendererService } from '../../src/learning-research/report/research-pdf-renderer.service.js';
@@ -185,7 +186,12 @@ function makeArtifactV2(
 
 function createLegacyQualityJournal() {
   const journal = createInitialLangGraphQualityJournalV2(1, new Date().toISOString(), 'deepseek');
-  if (journal.quality) delete journal.quality.contentVersion;
+  journal.boundsVersion = RESEARCH_QUALITY_BOUNDS_V3.boundsVersion;
+  if (journal.quality) {
+    journal.quality.bounds = { ...RESEARCH_QUALITY_BOUNDS_V3 };
+    delete journal.quality.contentVersion;
+    delete journal.quality.finalizationVersion;
+  }
   return journal;
 }
 
@@ -424,6 +430,60 @@ function createV2EngineHarness(params: {
   };
 }
 
+it.each([false, true])('discovers from a topic query and uses one gap round only when needed (%s)', async (needsGap) => {
+  const plan = makePlanV2('TECH_DECISION', 1);
+  plan.outputProfile = { includeArchitectureBlueprint: false, includeComparisonMatrix: false, includeSkillLinks: false };
+  plan.brief = {
+    version: 1, objective: 'Explain a PostgreSQL transaction choice', audience: 'Learner', scope: 'Transactional behavior',
+    language: 'en', exclusions: [], assumptions: [], targets: [{ targetId: 'postgres', name: 'PostgreSQL' }],
+    deliverables: [{ deliverableId: 'report', title: 'Compare transaction choices' }],
+    goals: [{ goalId: 'q1', question: plan.subQuestions[0]!.question, priority: 'CORE',
+      answerCriteria: ['Explain transactional durability'], evidenceNeeds: [], deliverableIds: ['report'] }],
+    queryPlan: [{ queryId: 'query-1', goalIds: ['q1'], targetId: 'postgres',
+      query: plan.queries[0]!, publisherFamilies: ['postgresql-docs'], purpose: 'capability' }],
+  };
+  const h = createV2EngineHarness({ evidenceCount: needsGap ? 7 : 1, stepHandler: async (request, attempt) => {
+    const ref = request.input.evidenceRefs?.[0] as ResearchEvidenceV1 | undefined;
+    const supported = Boolean(ref && (!needsGap || attempt > 2));
+    const claim = { claimId: 'claim-transaction', questionId: 'q1', targetId: 'postgres', status: 'SUPPORTED',
+      statement: 'PostgreSQL provides transactional ACID guarantees.', locators: [ref?.locator], evidenceIds: [ref?.evidenceId],
+      scopeOrVersion: '16.4' };
+    const result = request.inputSchema === 'research.plan.v2' ? plan : request.inputSchema === 'research.analyze.v2' ? {
+      artifact: { questionIds: ['q1'], validatedAt: request.input.asOf, claims: supported ? [claim] : [],
+        coverage: { q1: supported ? 'COVERED' : 'INSUFFICIENT' }, goalAssessments: [{ goalId: 'q1',
+          anchors: supported ? [{ evidenceId: ref!.evidenceId, locator: ref!.locator }] : [], contradictions: [],
+          criteria: [{ criterionId: 'q1:criterion-1', state: supported ? 'ANSWERED' : 'MISSING',
+            claimIds: supported ? [claim.claimId] : [], evidenceIds: supported ? [ref!.evidenceId] : [] }] }] },
+    } : { reportSections: [{ goalId: 'q1', claimIds: [claim.claimId], analyses: [{ criterionId: 'q1:criterion-1',
+      claimIds: [claim.claimId], text: 'A transaction is a useful boundary when updates must stay consistent.' }],
+    recommendation: { claimIds: [claim.claimId], when: 'Related updates must stay consistent.', choice: 'Use a transaction.',
+      tradeoff: 'The boundary couples the related updates.', nextStep: 'Test a forced rollback.' } }] };
+    return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash',
+      view: { requestId: request.requestId, status: 'SETTLED', usage: { inputTokens: 200, outputTokens: 120 }, result } as any };
+  } });
+  h.lease.sourcePolicyVersion = h.taskRow.sourcePolicyVersion = PUBLISHER_INDEX_POLICY_VERSION_V2;
+  h.lease.deadlineAt = h.taskRow.deadlineAt = new Date(Date.now() + 240_000);
+  h.taskRow.usageJournal = createInitialLangGraphQualityJournalV2(1, h.taskRow.acceptedAt.toISOString(), 'deepseek', undefined, true);
+  let searchCount = 0;
+  h.deps.searchIndex = vi.fn(async (_plan, options) => {
+    expect(options.seeds).toEqual([]);
+    const refs = searchCount++ === 0 ? h.evidence.slice(0, needsGap ? 6 : 1) : h.evidence.slice(6);
+    options.onIndexGet?.();
+    return refs.map(ref => ({ ...ref, sourceKind: 'EXTERNAL', normalizedUrl: ref.normalizedUrl!, score: 100 }));
+  });
+  h.deps.collectExternal = vi.fn(async candidates => ({
+    evidence: h.evidence.filter(ref => candidates.some(candidate => candidate.evidenceId === ref.evidenceId)),
+    failedUrls: [], sourceGets: 1,
+  }));
+  expect(await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).toBe('COMPLETED');
+  expect(h.getCallCount()).toBe(needsGap ? 4 : 3);
+  expect(searchCount).toBe(needsGap ? 2 : 1);
+  expect(h.deps.collectExternal).toHaveBeenCalledTimes(needsGap ? 7 : 1);
+  expect(h.taskRow.result?.reportMeta?.finalizationVersion).toBe(2);
+  expect(h.taskRow.result?.sources.map((source: { evidenceId: string }) => source.evidenceId))
+    .toEqual([h.evidence[needsGap ? 6 : 0]!.evidenceId]);
+});
+
 function addUnknownStepAndNearLimitPadding(journal: Record<string, any>): { requestId: string; padding: string } {
   const stepId = 'prior-unknown-step';
   const requestId = randomUUID();
@@ -481,7 +541,7 @@ function padActionHistoryToJournalBytes(journal: Record<string, any>, targetByte
   expect(Buffer.byteLength(JSON.stringify(journal), 'utf8')).toBe(targetBytes);
 }
 
-function seedQualityTextFinalization(h: ReturnType<typeof createV2EngineHarness>) {
+function seedQualityTextFinalization(h: ReturnType<typeof createV2EngineHarness>, profile: 'V3' | 'V4' = 'V3') {
   const plan = makePlanV2('GENERAL_RESEARCH', 2);
   plan.outputProfile = { includeArchitectureBlueprint: false, includeComparisonMatrix: false, includeSkillLinks: false };
   plan.brief = {
@@ -499,6 +559,11 @@ function seedQualityTextFinalization(h: ReturnType<typeof createV2EngineHarness>
       query: plan.queries[0]!, publisherFamilies: ['postgresql-docs'], purpose: 'implementation' as const }],
   };
   const journal = createInitialLangGraphQualityJournalV2(1, new Date().toISOString(), 'deepseek');
+  if (profile === 'V3') {
+    journal.boundsVersion = RESEARCH_QUALITY_BOUNDS_V3.boundsVersion;
+    journal.quality!.bounds = { ...RESEARCH_QUALITY_BOUNDS_V3 };
+    delete journal.quality!.finalizationVersion;
+  }
   journal.cursor = 'SYNTHESIZE';
   journal.plan = plan;
   journal.evidenceRefs = h.evidence;
@@ -515,6 +580,482 @@ function seedQualityTextFinalization(h: ReturnType<typeof createV2EngineHarness>
 }
 
 describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
+  it.each(['empty', 'reserved', 'linked'] as const)('rebinds a reclaimed research step only when there is no provider dispatch obligation (%s)', async (state) => {
+    const h = createV2EngineHarness({ evidenceCount: 0, stepHandler: async (request, count) => {
+      if (count === 1) throw new Error('lease lost after admission');
+      return state !== 'empty'
+        ? { kind: 'BLOCKED_UNKNOWN', requestId: request.requestId, reason: 'PROVIDER_OUTCOME_UNCERTAIN' }
+        : { kind: 'FAILED', reason: 'UNAVAILABLE' };
+    } });
+    h.taskRow.sourcePolicyVersion = h.lease.sourcePolicyVersion = 'publisher-index-v2';
+    h.taskRow.usageJournal = createInitialLangGraphQualityJournalV2(1, h.taskRow.updatedAt.toISOString(), 'deepseek', undefined, true);
+    await expect(h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).rejects.toThrow('lease lost after admission');
+    const before = h.taskRow.usageJournal.steps['plan-1'].currentIntent;
+    h.reacquireLease();
+    h.lease.revision = h.taskRow.revision = 2;
+    h.prisma.aiProviderRequest = {
+      findUnique: vi.fn(async () => ({ status: 'ADMITTED', attempts: state === 'reserved' ? [{ id: randomUUID() }] : [],
+        routingSnapshot: state === 'linked' ? { fallbackChildRequestId: randomUUID() } : null })),
+    };
+
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    const second = h.capabilityService.submitResearchV2Step.mock.calls[1]![1];
+    expect(second.inputHash).toBe(before.inputHash);
+    if (state !== 'empty') {
+      expect(second).toMatchObject({ requestId: before.requestId, resource: { revision: before.resourceRevision } });
+      expect(h.taskRow.usageJournal.steps['plan-1'].status).toBe('BLOCKED_UNKNOWN');
+    } else {
+      expect(second.requestId).not.toBe(before.requestId);
+      expect(second.resource.revision).toBe(2);
+      expect(h.taskRow.usageJournal.steps['plan-1'].attemptIds).toEqual([before.requestId, second.requestId]);
+    }
+  });
+  it('researches and analyzes after empty initial retrieval before V4 synthesis', async () => {
+    const stages: string[] = [];
+    const h = createV2EngineHarness({ evidenceCount: 2, stepHandler: async request => {
+      stages.push(request.inputSchema);
+      const result = request.inputSchema === 'research.analyze.v2'
+        ? makeArtifactV2('analysis', 'a'.repeat(64), ['q1', 'q2'], h.evidence, 'deepseek')
+        : request.inputSchema === 'research.next-action.v1'
+          ? { decision: { kind: 'FINALIZE' } }
+          : { reportText: '# Report\n\n## [q1] First\nDocumented behavior [ev-v2-1].\n\n## [q2] Second\nDocumented behavior [ev-v2-2].' };
+      return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result,
+      } as any };
+    } });
+    seedQualityTextFinalization(h, 'V4');
+    h.taskRow.usageJournal.steps = {};
+    h.taskRow.usageJournal.artifacts = {};
+    h.taskRow.usageJournal.evidenceRefs = [];
+    h.taskRow.usageJournal.cursor = 'ACT';
+    vi.mocked(h.deps.collectExternal).mockResolvedValueOnce({ evidence: [], failedUrls: [], sourceGets: 0 });
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.deps.collectExternal).toHaveBeenCalledTimes(2);
+    expect(stages.indexOf('research.analyze.v2')).toBeGreaterThanOrEqual(0);
+    expect(stages.indexOf('research.analyze.v2')).toBeLessThan(stages.indexOf('research.synthesize.v2'));
+    expect(stages).not.toContain('research.review.v1');
+  });
+
+  it('D4: does not starve V4 primary publisher retrieval budget unless an explicit GitHub seed is present', async () => {
+    const runWithSeeds = async (seeds: string[]) => {
+      let seenMaxIndexGets: number | undefined;
+      let seenMaxSourceGets: number | undefined;
+      let githubLimits: { index: number; source: number } | undefined;
+      const h = createV2EngineHarness({
+        evidenceCount: 2,
+        stepHandler: async (request) => {
+          const result = request.inputSchema === 'research.analyze.v2'
+            ? makeArtifactV2('analysis', 'a'.repeat(64), ['q1', 'q2'], h.evidence, 'deepseek')
+            : request.inputSchema === 'research.next-action.v1'
+              ? { decision: { kind: 'FINALIZE' } }
+              : { reportText: '# Report\n\n## [q1] First\nDocumented behavior [ev-v2-1].\n\n## [q2] Second\nDocumented behavior [ev-v2-2].' };
+          return {
+            kind: 'SETTLED',
+            provider: 'deepseek',
+            model: 'deepseek-v4-flash',
+            view: { requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 100, outputTokens: 100 }, result } as any,
+          };
+        },
+      });
+      seedQualityTextFinalization(h, 'V4');
+      h.lease.input = { ...h.lease.input, seeds };
+      h.taskRow.input = { ...h.taskRow.input, seeds };
+      h.taskRow.usageJournal.steps = {};
+      h.taskRow.usageJournal.artifacts = {};
+      h.taskRow.usageJournal.evidenceRefs = [];
+      h.taskRow.usageJournal.cursor = 'ACT';
+      const depsWithGithub: ResearchRunnerDeps = {
+        ...h.deps,
+        searchIndex: vi.fn(async (_plan, opts) => {
+          if (seenMaxIndexGets === undefined) seenMaxIndexGets = opts.maxIndexGets;
+          for (let index = 0; index < opts.maxIndexGets; index += 1) opts.onIndexGet?.();
+          return [];
+        }),
+        collectExternal: vi.fn(async (candidates, opts) => {
+          if (seenMaxSourceGets === undefined) seenMaxSourceGets = opts.maxSourceGets;
+          return { evidence: h.evidence, failedUrls: [], sourceGets: opts.maxSourceGets! };
+        }),
+        discoverGitHub: vi.fn(async (_query, policy) => {
+          githubLimits = { index: policy.maxIndexGets, source: policy.maxSourceGets };
+          for (let index = 0; index < policy.maxIndexGets; index += 1) policy.onIndexGet();
+          for (let source = 0; source < policy.maxSourceGets; source += 1) policy.onSourceGet();
+          return [];
+        }),
+      };
+      await h.runner.runClaimed(h.lease, new AbortController().signal, depsWithGithub);
+      const readDebit = h.taskRow.usageJournal.readDebits.reduce((total: { index: number; source: number }, debit: any) => ({
+        index: total.index + debit.indexGetsUsed,
+        source: total.source + debit.sourceGetsUsed,
+      }), { index: 0, source: 0 });
+      return { seenMaxIndexGets, seenMaxSourceGets, githubLimits, readDebit };
+    };
+
+    const withoutSeed = await runWithSeeds([]);
+    expect(withoutSeed.seenMaxIndexGets).toBe(4);
+    expect(withoutSeed.seenMaxSourceGets).toBe(8);
+    expect(withoutSeed.githubLimits).toBeUndefined();
+    expect(withoutSeed.readDebit).toEqual({ index: 4, source: 8 });
+
+    const withGithubSeed = await runWithSeeds(['https://github.com/postgres/postgres']);
+    expect(withGithubSeed.seenMaxIndexGets).toBe(2);
+    expect(withGithubSeed.seenMaxSourceGets).toBe(6);
+    expect(withGithubSeed.githubLimits).toEqual({ index: 2, source: 2 });
+    expect(withGithubSeed.readDebit).toEqual({ index: 4, source: 8 });
+  });
+
+  it('D5: ignores fake headings and citations inside fenced and inline Markdown code', async () => {
+    const fencedReport = [
+      '# PostgreSQL Guide',
+      '',
+      '## [q1] First',
+      'Use explicit transactions [ev-v2-1].',
+      '',
+      '> ```markdown',
+      '> ## [q2] Fake heading inside a blockquote fence',
+      '> [ev-fake-quote]',
+      '> ```',
+      '',
+      '1. Parent list item',
+      '   - Nested list example',
+      '     ~~~markdown',
+      '     ## [q2] Fake heading inside a nested list fence',
+      '     [ev-fake-list]',
+      '     ~~~',
+      '',
+      '    ## [q2] Fake heading inside an indented code block',
+      '    [ev-fake-indented]',
+      '',
+      '    > [ev-fake-indented-quote]',
+      '',
+      '```markdown',
+      '## [q2] Fake heading inside code fence',
+      'Example snippet only.',
+      '```',
+      '',
+      '~~~markdown',
+      '## [q2] Fake heading inside tilde code fence',
+      'Example snippet only.',
+      '~~~',
+      '',
+      '````markdown',
+      '```',
+      '## [q2] Fake heading inside a shorter nested fence',
+      '```',
+      '````',
+      '',
+      'A stray unmatched marker in q1 stays local: `',
+      '',
+      '## [q2] Second',
+      'Verify query plans [ev-v2-2]. A separate unmatched marker in q2: `',
+      '',
+      '``Double-backtick inline code may span lines and include a ` single tick.',
+      '[ev-fake-inline]',
+      'It ends only at a matching double-backtick run.``',
+    ].join('\n');
+    const h = createV2EngineHarness({
+      evidenceCount: 2,
+      routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE' }],
+      stepHandler: async (request) => ({
+        kind: 'SETTLED',
+        provider: 'deepseek',
+        model: 'deepseek-v4-flash',
+        view: {
+          requestId: request.requestId,
+          purpose: 'research-text',
+          status: 'SETTLED',
+          usage: { inputTokens: 300, outputTokens: 150 },
+          result: request.inputSchema === 'research.review.v1'
+            ? {
+                review: {
+                  version: 1,
+                  action: 'ACCEPT',
+                  criteria: ['q1', 'q2'].map((goalId) => ({
+                    goalId,
+                    criterionId: `${goalId}:criterion-1`,
+                    verdict: 'ANSWERED',
+                    assertionIds: [`section-${goalId}`],
+                  })),
+                  unsupportedAssertionIds: [],
+                  safeAssertionIds: ['section-q1', 'section-q2'],
+                  issues: [],
+                  researchGaps: [],
+                },
+              }
+            : { reportText: fencedReport },
+        } as any,
+      }),
+    });
+    seedQualityTextFinalization(h, 'V4');
+
+    const disposition = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(disposition).toBe('COMPLETED');
+    expect(h.taskRow.status, `Research finalization reason: ${h.taskRow.reason}`).toBe('PARTIAL');
+    expect(h.taskRow.reason).toBe('INSUFFICIENT_EVIDENCE');
+    expect(h.taskRow.result?.reportMeta?.finalizationVersion).toBe(1);
+    expect(h.taskRow.result?.reportText).toContain('## [q1] First');
+    expect(h.taskRow.result?.reportText).toContain('## [q2] Second');
+    expect(h.taskRow.result?.reportText).toContain('[ev-fake-quote]');
+    expect(h.taskRow.result?.reportText).toContain('[ev-fake-list]');
+    expect(h.taskRow.result?.reportText).toContain('[ev-fake-indented]');
+    expect(h.taskRow.result?.reportText).toContain('[ev-fake-indented-quote]');
+    expect(h.taskRow.result?.reportText).toContain('[ev-fake-inline]');
+    expect(h.taskRow.result?.sources.map((source: any) => source.evidenceId)).toEqual(['ev-v2-1', 'ev-v2-2']);
+  });
+
+  it('A3: returns FENCED cleanly instead of throwing RESEARCH_LEASE_LOST when persistJournal loses lease in V4 modelInput', async () => {
+    const h = createV2EngineHarness({
+      evidenceCount: 2,
+      stepHandler: async () => {
+        throw new Error('must not dispatch synthesis after lease is lost in modelInput');
+      },
+    });
+    seedQualityTextFinalization(h, 'V4');
+    h.prisma.researchTask.updateMany = vi.fn(async () => ({ count: 0 }));
+
+    await expect(h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).resolves.toBe('FENCED');
+    expect(h.capabilityService.submitResearchV2Step).not.toHaveBeenCalled();
+  });
+
+  it('A3b: returns FENCED without provider dispatch when contentVersion modelInput loses its lease', async () => {
+    const h = createV2EngineHarness({
+      evidenceCount: 2,
+      stepHandler: async () => {
+        throw new Error('must not dispatch synthesis after lease is lost in modelInput');
+      },
+    });
+    seedQualityTextFinalization(h, 'V3');
+    h.prisma.researchTask.updateMany = vi.fn(async () => ({ count: 0 }));
+
+    await expect(h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).resolves.toBe('FENCED');
+    expect(h.capabilityService.submitResearchV2Step).not.toHaveBeenCalled();
+  });
+
+  it('A3c: returns FENCED without provider dispatch when the compatibility finalizer loses its lease', async () => {
+    const h = createV2EngineHarness({
+      evidenceCount: 2,
+      stepHandler: async () => {
+        throw new Error('must not dispatch synthesis after lease is lost in modelInput');
+      },
+    });
+    seedQualityTextFinalization(h, 'V3');
+    delete h.taskRow.usageJournal.quality.contentVersion;
+    h.prisma.researchTask.updateMany = vi.fn(async () => ({ count: 0 }));
+
+    await expect(h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).resolves.toBe('FENCED');
+    expect(h.capabilityService.submitResearchV2Step).not.toHaveBeenCalled();
+  });
+
+  it('A4: V4 JOURNAL_SIZE fallback stamps V4-compatible metadata that passes publication integrity without turning into FAILED/RESEARCH_OUTPUT_INVALID', async () => {
+    const h = createV2EngineHarness({
+      evidenceCount: 1,
+      stepHandler: async () => {
+        throw new Error('mandatory journal overflow must stop before provider dispatch');
+      },
+    });
+    seedQualityTextFinalization(h, 'V4');
+    const journal = h.taskRow.usageJournal;
+    const maxBytes = journal.quality.bounds.maxJournalBytes;
+    // Pad mandatory non-compactable V4 step records right up to maxJournalBytes so V4 compaction throws ResearchQualityJournalSizeError
+    const padAttemptIds = Array.from({ length: 10 }, () => randomUUID());
+    const baseBytes = Buffer.byteLength(JSON.stringify(journal), 'utf8');
+    const sampleStep = {
+      stepId: 'pad-step-0001',
+      phase: 'ANALYZE' as const,
+      dependencyIds: [] as string[],
+      status: 'SETTLED' as const,
+      logicalRevision: 1,
+      basisHash: 'a'.repeat(64),
+      attemptIds: padAttemptIds,
+    };
+    const perStepBytes = Buffer.byteLength(`,"pad-step-0001":${JSON.stringify(sampleStep)}`, 'utf8');
+    const padCount = Math.ceil((maxBytes - 50 - baseBytes) / perStepBytes);
+    for (let padIdx = 1; padIdx <= padCount; padIdx += 1) {
+      const stepId = `pad-step-${String(padIdx).padStart(4, '0')}`;
+      journal.steps[stepId] = { ...sampleStep, stepId };
+    }
+    h.taskRow.usageJournal = journal;
+
+    const disposition = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(disposition).toBe('COMPLETED');
+    expect({ status: h.taskRow.status, reason: h.taskRow.reason }).toEqual({ status: 'PARTIAL', reason: 'SYNTHESIS_FALLBACK' });
+    expect(h.taskRow.result?.reportMeta?.finalizationVersion).toBe(1);
+    expect(h.taskRow.result?.reportMeta?.provenanceMode).toBe('MODEL_ONLY_ADVISORY');
+    const projected = toResearchView(h.taskRow);
+    expect(projected.status).toBe('PARTIAL');
+    expect(projected.reason).toBe('SYNTHESIS_FALLBACK');
+  });
+
+  it('A3/A5: preserves the same V4 terminal status, result, and hash after lease loss at terminal CAS', async () => {
+    const partialReport = '# Research report\n\n## [q1] Durable design\nUse transactions and verify indexes against the workload. [ev-v2-1]';
+    const h = createV2EngineHarness({
+      evidenceCount: 2,
+      stepHandler: async (request) => ({
+        kind: 'SETTLED',
+        provider: 'deepseek',
+        model: 'deepseek-v4-flash',
+        view: {
+          requestId: request.requestId,
+          purpose: 'research-text',
+          status: 'SETTLED',
+          usage: { inputTokens: 400, outputTokens: 150 },
+          result: { reportText: partialReport },
+        } as any,
+      }),
+    });
+    seedQualityTextFinalization(h, 'V4');
+    const attemptedTerminal: Record<string, unknown>[] = [];
+    const updateMany = h.prisma.researchTask.updateMany;
+    const updateManyImpl = updateMany.getMockImplementation()!;
+    updateMany.mockImplementation(async (args: any) => {
+      if (args.data?.status === 'PARTIAL' && attemptedTerminal.length === 0) {
+        attemptedTerminal.push(structuredClone(args.data));
+        return { count: 0 };
+      }
+      return updateManyImpl(args);
+    });
+
+    expect(await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).toBe('FENCED');
+    expect(attemptedTerminal).toHaveLength(1);
+    expect(h.taskRow.result).toBeNull();
+    expect(h.outboxRow.deliveryState).toBe('CLAIMED');
+
+    const callsBeforeResume = h.getCallCount();
+    h.reacquireLease();
+    expect(await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps)).toBe('COMPLETED');
+
+    expect(h.getCallCount()).toBe(callsBeforeResume);
+    expect(attemptedTerminal[0]).toMatchObject({ status: 'PARTIAL', reason: 'INSUFFICIENT_EVIDENCE' });
+    expect({ status: h.taskRow.status, reason: h.taskRow.reason, result: h.taskRow.result,
+      resultHash: h.taskRow.resultHash }).toEqual({
+      status: attemptedTerminal[0]!.status,
+      reason: attemptedTerminal[0]!.reason,
+      result: attemptedTerminal[0]!.result,
+      resultHash: attemptedTerminal[0]!.resultHash,
+    });
+  });
+
+  it('finalizes a V4 valid subset without REVIEW/REFINE and checkpoints the result candidate', async () => {
+    const h = createV2EngineHarness({ evidenceCount: 2, stepHandler: async request => {
+      expect(request.inputSchema).toBe('research.synthesize.v2');
+      expect(request.input.finalizationVersion).toBe(1);
+      expect(request.input.contentVersion).toBe(1);
+      return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 400, outputTokens: 150 },
+        result: { reportText: '# Research report\n\n## [q1] Durable design\nUse transactions and verify indexes against the workload. [ev-v2-1]' },
+      } as any };
+    } });
+    seedQualityTextFinalization(h, 'V4');
+    vi.spyOn(h.runner as any, 'commitTerminal').mockResolvedValue('COMPLETED');
+
+    const result = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(result).toBe('COMPLETED');
+    expect(h.getCallCount()).toBe(1);
+    expect(h.taskRow.usageJournal.quality.refinementsUsed).toBe(0);
+    expect(h.taskRow.usageJournal.quality.review).toBeUndefined();
+    expect(h.taskRow.usageJournal.steps['report-review']).toBeUndefined();
+    expect(h.taskRow.usageJournal.steps['report-repair']).toBeUndefined();
+    expect(h.taskRow.usageJournal.quality.goalCoverage.map((goal: any) => goal.answerState)).toEqual(['PARTIAL', 'MISSING']);
+    expect(h.taskRow.usageJournal.resultCandidate).toMatchObject({
+      status: 'PARTIAL', reportMeta: { finalizationVersion: 1, provenanceMode: 'MODEL_ONLY_ADVISORY' },
+    });
+    expect(h.taskRow.usageJournal.resultCandidate.reportText).toContain('Use transactions');
+  });
+
+  it('revalidates a settled V4 candidate on checkpoint re-entry without another provider call', async () => {
+    const h = createV2EngineHarness({ evidenceCount: 2, stepHandler: async request => ({
+      kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 400, outputTokens: 150 },
+        result: { reportText: '# Research report\n\n## [q1] Durable design\nKeep the transaction boundary explicit. [ev-v2-1]\n\n## [q2] Index plan\nMeasure query plans before adding an index. [ev-v2-2]' },
+      } as any,
+    }) });
+    seedQualityTextFinalization(h, 'V4');
+    vi.spyOn(h.runner as any, 'commitTerminal').mockResolvedValue('COMPLETED');
+
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    const callsAfterFirstCheckpoint = h.getCallCount();
+    h.reacquireLease();
+    const resumed = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(resumed).toBe('COMPLETED');
+    expect(h.getCallCount()).toBe(callsAfterFirstCheckpoint);
+    expect(h.taskRow.usageJournal.resultCandidate.reportMeta.finalizationVersion).toBe(1);
+  });
+
+  it('retains a finalized V4 candidate through oversized-history compaction on resume', async () => {
+    const h = createV2EngineHarness({ evidenceCount: 2, stepHandler: async request => ({
+      kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 400, outputTokens: 150 },
+        result: { reportText: '# Report\n\n## [q1] First\nUse explicit transaction boundaries [ev-v2-1].\n\n## [q2] Second\nMeasure indexes [ev-v2-2].' },
+      } as any,
+    }) });
+    seedQualityTextFinalization(h, 'V4');
+    const commit = vi.spyOn(h.runner as any, 'commitTerminal').mockResolvedValue('COMPLETED');
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    const candidate = structuredClone(h.taskRow.usageJournal.resultCandidate);
+    const calls = h.getCallCount();
+    h.taskRow.usageJournal.actionHistory = ['x'.repeat(1_048_576)];
+    h.reacquireLease();
+    await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(h.getCallCount()).toBe(calls);
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(h.taskRow.usageJournal.resultCandidate).toEqual(candidate);
+  });
+
+  it('uses one technical repair only after a settled V4 draft fails deterministic validation', async () => {
+    const stepIds: string[] = [];
+    const h = createV2EngineHarness({ evidenceCount: 2, stepHandler: async request => {
+      const stepId = request.input.repairFeedback ? 'report-repair' : 'report-synth';
+      stepIds.push(stepId);
+      const reportText = stepId === 'report-synth'
+        ? 'This output has no goal section.'
+        : '# Research report\n\n## [q1] Durable design\nUse explicit transactions and constraints. [ev-v2-1]\n\n## [q2] Index plan\nUse query plans to validate index choices. [ev-v2-2]';
+      return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 400, outputTokens: 150 },
+        result: { reportText },
+      } as any };
+    } });
+    seedQualityTextFinalization(h, 'V4');
+
+    const result = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(result).toBe('COMPLETED');
+    expect(stepIds).toEqual(['report-synth', 'report-repair']);
+    expect(h.taskRow.usageJournal.quality.repairsUsed).toBe(1);
+    expect(h.taskRow.usageJournal.quality.review).toBeUndefined();
+    expect(h.taskRow.usageJournal.quality.lastFailure).toMatchObject({ stage: 'SYNTHESIS', code: 'VALIDATION_FAILURE' });
+    expect(h.taskRow.usageJournal.quality.repairAuthorization).toMatchObject({ rejectedStepId: 'report-synth', code: 'VALIDATION_FAILURE' });
+    expect(h.taskRow.usageJournal.resultCandidate.reportMeta.finalizationVersion).toBe(1);
+  });
+
+  it('resumes a V4 synthesis capacity wait without repeating or adding a review call', async () => {
+    let synthAttempts = 0;
+    const h = createV2EngineHarness({ evidenceCount: 2, stepHandler: async request => {
+      if (request.inputSchema !== 'research.synthesize.v2' || request.input.repairFeedback) throw new Error('Unexpected V4 stage');
+      synthAttempts += 1;
+      if (synthAttempts === 1) return { kind: 'WAIT_CAPACITY', retryAtMs: Date.now() + 30_000,
+        dimension: 'PROVIDER_CAPACITY', intentConsumed: false } as any;
+      return { kind: 'SETTLED', provider: 'deepseek', model: 'deepseek-v4-flash', view: {
+        requestId: request.requestId, purpose: 'research-text', status: 'SETTLED', usage: { inputTokens: 400, outputTokens: 150 },
+        result: { reportText: '# Research report\n\n## [q1] Durable design\nUse explicit transactions. [ev-v2-1]\n\n## [q2] Index plan\nMeasure query plans. [ev-v2-2]' },
+      } as any };
+    } });
+    seedQualityTextFinalization(h, 'V4');
+
+    const first = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+    expect(first).toMatchObject({ kind: 'WAIT_CAPACITY', stepId: 'report-synth' });
+    h.reacquireLease();
+    const resumed = await h.runner.runClaimed(h.lease, new AbortController().signal, h.deps);
+
+    expect(resumed).toBe('COMPLETED');
+    expect(synthAttempts).toBe(2);
+    expect(h.taskRow.usageJournal.steps['report-review']).toBeUndefined();
+    expect(h.taskRow.usageJournal.steps['report-refine-1']).toBeUndefined();
+    expect(h.taskRow.usageJournal.resultCandidate).toBeTruthy();
+  });
+
   it.each([false,true])('prioritizes specific brief publishers while preserving selected families for generic goals=%s', async generic => {
     const plan = makePlanV2('GENERAL_RESEARCH', 2);
     plan.outputProfile={includeArchitectureBlueprint:false,includeComparisonMatrix:false,includeSkillLinks:false};
@@ -1632,7 +2173,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
         provider: 'gemini',
         model: 'gemini-2.5-flash',
         view: { requestId: req.requestId, purpose: 'research-text', status: 'SETTLED',
-          result: req.inputSchema === 'research.plan.v2' ? plan : makeValidResultV1(mode, evidence, ['q1', 'q2']) } as any,
+          result: req.inputSchema === 'research.plan.v2' ? plan : req.inputSchema === 'research.analyze.v2' ? { artifact: makeArtifactV2(req.input.stepId, req.input.basisHash, req.input.questionIds, req.input.evidenceRefs, 'deepseek') } : makeValidResultV1(mode, evidence, ['q1', 'q2']) } as any,
       }),
     });
     const discoveryBudget = new AbortController();
@@ -1682,7 +2223,7 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
             purpose: 'research-text',
             status: 'SETTLED',
             usage: { inputTokens: 900, outputTokens: 350, cachedTokens: 300, reasoningTokens: 80 },
-            result: req.inputSchema === 'research.plan.v2' ? plan : expectedResult,
+            result: req.inputSchema === 'research.plan.v2' ? plan : req.inputSchema === 'research.analyze.v2' ? { artifact: makeArtifactV2(req.input.stepId, req.input.basisHash, req.input.questionIds, req.input.evidenceRefs, 'deepseek') } : expectedResult,
           } as any,
           tokenDetails: { cachedTokens: 300, reasoningTokens: 80 },
         }),
@@ -1692,9 +2233,9 @@ describe('WP3 Deep Research V2 Engine (H1/H2, G1/G2, M1, T1, Q1)', () => {
       expect(disposition).toBe('COMPLETED');
       expect(h.taskRow.status).toBe('COMPLETED');
       expect(h.taskRow.result?.status).toBe('COMPLETE');
-      expect(h.taskRow.usageJournal.metrics.cachedTokens).toBe(600);
-      expect(h.taskRow.usageJournal.metrics.reasoningTokens).toBe(160);
-      expect(h.getCallCount()).toBe(2); // fast path: PLAN + SYNTH
+      expect(h.taskRow.usageJournal.metrics.cachedTokens).toBe(900);
+      expect(h.taskRow.usageJournal.metrics.reasoningTokens).toBe(240);
+      expect(h.getCallCount()).toBe(3); // iterative V2: PLAN + ANALYZE + SYNTH
 
       const view = toResearchView(h.taskRow as any);
       expect(view.executionState).toBe('TERMINAL');

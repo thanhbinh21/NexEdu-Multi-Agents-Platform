@@ -115,7 +115,7 @@ export const agentRuntimeErrorReasonSchema = z.enum([
   'INVALID_INPUT', 'UNAUTHENTICATED', 'OUTSIDE_SCOPE', 'FORBIDDEN', 'PROVIDER_POLICY_REQUIRED', 'NOT_FOUND',
   'CONFLICT', 'TITLE_CONFLICT', 'STALE_TASK', 'STALE_PROPOSAL', 'REQUEST_MISMATCH', 'CONSENT_STALE', 'NO_CHANGES', 'EXPIRED', 'REPORT_EXPIRED', 'REPORT_NOT_READY', 'BUSY',
   'QUOTA_EXCEEDED', 'PROVIDER_RATE_LIMITED', 'LOCAL_QUOTA_DENIED', 'SOURCE_UNAVAILABLE', 'OWNER_UNAVAILABLE',
-  'CAPACITY_UNAVAILABLE', 'RECOVERY_UNAVAILABLE', 'UNAVAILABLE', 'CANCELLED', 'INTEGRITY_FAILURE', 'UNKNOWN_OUTCOME',
+  'CAPACITY_UNAVAILABLE', 'CAPACITY_WAIT', 'TASK_EXPIRED', 'OUTCOME_CHECKING', 'RECOVERY_UNAVAILABLE', 'UNAVAILABLE', 'CANCELLED', 'INTEGRITY_FAILURE', 'UNKNOWN_OUTCOME',
 ]);
 export type AgentRuntimeErrorReason = z.infer<typeof agentRuntimeErrorReasonSchema>;
 
@@ -145,6 +145,9 @@ export const AGENT_RUNTIME_ERROR_MESSAGES: Record<AgentRuntimeErrorReason, { sta
   SOURCE_UNAVAILABLE: { statusCode: 503, message: 'Nguồn học liệu hiện tạm thời không khả dụng. Vui lòng thử lại sau.' },
   OWNER_UNAVAILABLE: { statusCode: 503, message: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.' },
   CAPACITY_UNAVAILABLE: { statusCode: 503, message: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.' },
+  CAPACITY_WAIT: { statusCode: 429, message: 'Nghiên cứu đang chờ đến lượt. Bạn có thể tiếp tục trò chuyện.' },
+  TASK_EXPIRED: { statusCode: 410, message: 'Nghiên cứu đã hết thời gian thực hiện.' },
+  OUTCOME_CHECKING: { statusCode: 409, message: 'Đang kiểm tra trạng thái nghiên cứu. Bạn có thể tiếp tục trò chuyện.' },
   RECOVERY_UNAVAILABLE: { statusCode: 503, message: 'Chưa thể khôi phục trạng thái vào lúc này. Vui lòng thử lại sau.' },
   UNAVAILABLE: { statusCode: 503, message: DEFAULT_AGENT_ERROR_MESSAGE },
   CANCELLED: { statusCode: 409, message: 'Yêu cầu đã được dừng.' },
@@ -171,7 +174,7 @@ export type AiRequestView = z.infer<typeof aiRequestViewSchema>;
 
 const positiveBoundedInt = (max: number) => z.number().int().min(1).max(max);
 export const AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL = {
-  id: 'e0518658-f919-4ee1-a961-2c8bc2771411', actorId: 'nexedu-canonical-student-free', projectId: '1070931697961',
+  id: 'e0518658-f919-4ee1-a961-2c8bc2771411', projectId: '1070931697961',
   companion: { profileVersion: 'companion-general-live-dev-v1@b2a7c3e2522ce9a85d0ff01cbae0a676', termsVersion: 'companion-free-general-20261024-v1' },
   operator: { profileVersion: 'part2-gemini-free-v1@12aa9f0a8efdffdb939198d62a161c94', termsVersion: 'gemini-terms-v1' },
 } as const;
@@ -183,8 +186,6 @@ export const agentDevelopmentSessionSchema = z.object({
   version: z.literal(1),
   id: uuid,
   mode: z.enum(['SAFE_OFF', 'INFERENCE_READY', 'CREATE_AUTHORIZED']),
-  allowedActors: z.array(z.string().trim().min(1).max(160)).min(1).max(100)
-    .refine((actors) => new Set(actors).size === actors.length, 'Allowed actors must be unique'),
   startsAt: z.string().datetime({ offset: true }),
   expiresAt: z.string().datetime({ offset: true }).nullable(),
   operational: z.object({ companion: operationalGeminiRoute, operator: operationalGeminiRoute }).strict().optional(),
@@ -221,7 +222,7 @@ export const agentDevelopmentSessionSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['caps'], message: 'Evaluation caps are required only for finite sessions' });
   }
   const approval = AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL;
-  if (session.operational && (session.id !== approval.id || session.allowedActors.length !== 1 || session.allowedActors[0] !== approval.actorId
+  if (session.operational && (session.id !== approval.id
     || (['companion', 'operator'] as const).some(lane => {
       const route = session.operational![lane];
       return route.projectId !== approval.projectId || route.profileVersion !== approval[lane].profileVersion
