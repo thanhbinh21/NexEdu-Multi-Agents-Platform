@@ -1,159 +1,165 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { UserCircle, GraduationCap, ShieldCheck } from 'lucide-react';
-import { listInstructorsAction } from '@/app/actions/instructor';
+import { ArrowRight, BookOpen, GraduationCap, Route, ShieldCheck } from 'lucide-react';
+import { listInstructorsAction, type InstructorDirectoryFilters } from '@/app/actions/instructor';
 import { Button } from '@/components/ui/button';
-import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
+import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
-import { InstructorFilters } from '@/components/creator-directory/instructor-filters';
+import { InstructorDirectoryToolbar, InstructorFilters } from '@/components/creator-directory/instructor-filters';
 import { CreatorDirectoryError } from '@/components/creator-directory/creator-directory-error';
 import { withNestedReturnIntent, normalizeReturnIntent } from '@/lib/return-intent';
+import { Pagination } from '@/components/ui/pagination';
+import { cn } from '@/lib/utils';
 
-export default async function InstructorsPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string>>;
+const PAGE_SIZE = 12;
+const SORTS = new Set(['newest', 'courses', 'rating']);
+type SearchParams = Record<string, string | string[] | undefined>;
+
+function firstParam(params: SearchParams, key: string) {
+  const value = params[key];
+  return Array.isArray(value) ? value[0] ?? '' : value ?? '';
+}
+
+function buildPageHref(page: number, values: {
+  q: string;
+  sortBy: string;
+  expertise: string;
+  verified: boolean;
+  hasPaths: boolean;
+  view: 'grid' | 'list';
+  returnTo: string;
 }) {
-  const params = await searchParams;
-  const requestedPage = params.page ? Number(params.page) : 1;
-  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
-  const q = params.q || '';
-  const sortBy = params.sortBy || 'newest';
-  const origin = normalizeReturnIntent(params.returnTo);
+  const params = new URLSearchParams();
+  if (values.q) params.set('q', values.q);
+  if (values.sortBy !== 'newest') params.set('sortBy', values.sortBy);
+  if (values.expertise) params.set('expertise', values.expertise);
+  if (values.verified) params.set('verified', 'true');
+  if (values.hasPaths) params.set('hasPaths', 'true');
+  if (values.view === 'list') params.set('view', 'list');
+  if (values.returnTo) params.set('returnTo', values.returnTo);
+  params.set('page', String(page));
+  return `/creators?${params.toString()}`;
+}
 
-  const result = await listInstructorsAction(page, 20, q, sortBy);
+export default async function InstructorsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const params = await searchParams;
+  const requestedPage = Number(firstParam(params, 'page') || '1');
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const q = firstParam(params, 'q').trim().slice(0, 120);
+  const requestedSort = firstParam(params, 'sortBy');
+  const sortBy = SORTS.has(requestedSort) ? requestedSort : 'newest';
+  const expertise = firstParam(params, 'expertise').trim().slice(0, 3000);
+  const verified = firstParam(params, 'verified') === 'true';
+  const hasPaths = firstParam(params, 'hasPaths') === 'true';
+  const view = firstParam(params, 'view') === 'list' ? 'list' : 'grid';
+  const origin = normalizeReturnIntent(firstParam(params, 'returnTo'));
+  const filters: InstructorDirectoryFilters = {
+    ...(expertise ? { expertise } : {}),
+    ...(verified ? { verified: 'true' as const } : {}),
+    ...(hasPaths ? { hasPaths: 'true' as const } : {}),
+  };
+
+  const result = await listInstructorsAction(page, PAGE_SIZE, q || undefined, sortBy, filters);
   const items = result.success && result.data ? result.data.items : [];
-  const totalPages = result.success && result.data ? Math.max(1, Math.ceil(result.data.total / result.data.limit)) : 1;
+  const total = result.success && result.data ? result.data.total : 0;
+  const totalPages = result.success && result.data ? Math.max(1, Math.ceil(total / result.data.limit)) : 1;
   if (result.success && result.data && page > totalPages) {
-    const query = new URLSearchParams({ ...(q ? { q } : {}), ...(sortBy ? { sortBy } : {}), ...(origin ? { returnTo: origin } : {}), page: String(totalPages) });
-    redirect(`/creators?${query}`);
+    redirect(buildPageHref(totalPages, { q, sortBy, expertise, verified, hasPaths, view, returnTo: origin ?? '' }));
   }
+  const facets = result.success && result.data?.facets ? result.data.facets : { expertise: [], verified: 0, hasPaths: 0 };
+  const first = total > 0 ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const last = Math.min(page * PAGE_SIZE, total);
+  const clearHref = origin ? `/creators?${new URLSearchParams({ returnTo: origin })}` : '/creators';
 
   return (
-    <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
-      <PublicPageHeader
-        eyebrow="Creator"
-        title="Danh sách Creator"
-        description="Khám phá hồ sơ và lĩnh vực chuyên môn của các Creator trên NexEdu."
-      />
-
-      {/* Bộ lọc tìm kiếm và sắp xếp */}
-      <InstructorFilters initialQ={q} initialSortBy={sortBy} />
-
-      {q ? (
-        <p className="text-sm font-semibold text-muted-foreground">
-          Kết quả tìm kiếm cho <span className="text-foreground">&ldquo;{q}&rdquo;</span>
-        </p>
-      ) : null}
-
-      {/* Lỗi gọi API kết nối hệ thống */}
-      {!result.success ? (
-        <CreatorDirectoryError />
-      ) : null}
-
-      {/* Không có dữ liệu Creator */}
-      {result.success && items.length === 0 ? (
-        <PublicState
-          icon={UserCircle}
-          title={q ? 'Không tìm thấy Creator phù hợp' : 'Chưa có Creator công khai'}
-          description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Hồ sơ Creator công khai sẽ xuất hiện tại đây. Bạn có thể gửi hồ sơ để xin quyền đóng góp nội dung.'}
-          action={
-            <Button asChild className="rounded-xl font-semibold shadow-xs">
-              <Link href="/contribute">
-                <GraduationCap className="mr-2 size-4" />
-                Trở thành Creator
-              </Link>
-            </Button>
-          }
+    <PublicPageShell mainClassName="py-6 md:py-8">
+      <div className="grid min-w-0 gap-x-5 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
+        <InstructorFilters
+          key={`${q}:${expertise}:${verified}:${hasPaths}`}
+          initialQ={q}
+          selectedExpertise={expertise}
+          isVerified={verified}
+          hasPaths={hasPaths}
+          facets={facets}
         />
-      ) : null}
 
-      {/* Hiển thị danh sách Creator thành công */}
-      {result.success && items.length > 0 ? (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-            <p>
-              Hiển thị <strong className="font-semibold text-foreground">{items.length}</strong> /{' '}
-              <strong className="font-semibold text-foreground">{result.data?.total ?? items.length}</strong> Creator
-            </p>
-          </div>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {items.map((instructor) => {
-              const isDemo = /demo phát triển/i.test(`${instructor.bio ?? ''} ${instructor.headline ?? ''}`);
-              return (
-              <Link key={instructor.id} href={withNestedReturnIntent(`/creators/${instructor.slug}`, origin)} className="group rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
-                <article className="glass-panel glass-card-hover flex h-full flex-col justify-between rounded-2xl border-white/70 p-5 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
-                  <div className="flex flex-col items-center text-center">
-                    <div className="relative flex size-20 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-white shadow-xs">
-                      <InstructorAvatar
-                        src={instructor.avatar}
-                        alt={instructor.displayName}
-                        className="size-full object-cover"
-                        fallbackClassName="size-full text-primary/30"
-                      />
-                    </div>
-                    <h2 className="mt-3.5 line-clamp-1 text-base font-bold text-foreground transition-colors group-hover:text-primary">
-                      {instructor.displayName}
-                    </h2>
-                    <p className="mt-1 line-clamp-1 text-xs font-bold uppercase tracking-wide text-primary">
-                      {instructor.headline || 'Creator NEXEDU'}
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
-                      {(instructor.creatorCredibility?.status === 'REVIEWED' || instructor.creatorCredibility?.status === 'APPROVED') ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                          <ShieldCheck className="size-3.5" aria-hidden="true" /> Đã xác minh Creator
+        <section className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-start-2" aria-label="Kết quả Creator">
+          {q ? <p className="text-sm text-muted-foreground">Kết quả tìm kiếm cho <span className="font-semibold text-foreground">“{q}”</span></p> : null}
+          <InstructorDirectoryToolbar first={first} last={last} total={total} sortBy={sortBy} view={view} />
+          {!result.success ? <CreatorDirectoryError /> : null}
+
+          {result.success && items.length === 0 ? (
+            <PublicState
+              icon={BookOpen}
+              title={q || expertise || verified || hasPaths ? 'Không tìm thấy Creator phù hợp' : 'Chưa có Creator công khai'}
+              description={q || expertise || verified || hasPaths
+                ? 'Thử thay đổi từ khóa hoặc bộ lọc để xem thêm hồ sơ.'
+                : 'Hồ sơ Creator công khai sẽ xuất hiện tại đây. Bạn có thể gửi hồ sơ để xin quyền đóng góp nội dung.'}
+              action={q || expertise || verified || hasPaths ? (
+                <Button asChild variant="outline"><Link href={clearHref}>Xóa bộ lọc</Link></Button>
+              ) : (
+                <Button asChild className="rounded-xl font-semibold shadow-xs">
+                  <Link href="/contribute"><GraduationCap data-icon="inline-start" />Trở thành Creator</Link>
+                </Button>
+              )}
+            />
+          ) : null}
+
+          {result.success && items.length > 0 ? (
+            <div className={cn('grid min-w-0 gap-3.5', view === 'grid' ? 'sm:grid-cols-2 xl:grid-cols-4' : 'grid-cols-1')}>
+              {items.map((instructor) => {
+                const isDemo = /demo phát triển/i.test(`${instructor.bio ?? ''} ${instructor.headline ?? ''}`);
+                const verifiedCreator = instructor.creatorCredibility?.status === 'REVIEWED' || instructor.creatorCredibility?.status === 'APPROVED';
+                const tags = Array.from(new Set([
+                  instructor.creatorCredibility?.expertise,
+                  instructor.creatorCredibility?.specialization,
+                ].map((tag) => tag?.trim()).filter((tag): tag is string => Boolean(tag))));
+                return (
+                  <Link key={instructor.id} href={withNestedReturnIntent(`/creators/${instructor.slug}`, origin)} className="group min-w-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
+                    <article className={cn('glass-panel glass-card-hover !bg-white/75 flex h-full min-w-0 flex-col rounded-2xl border-white/75 p-3 shadow-xs transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass', view === 'list' && 'sm:flex-row sm:items-center sm:gap-5')}>
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <span className="relative size-12 shrink-0">
+                          <InstructorAvatar src={instructor.avatar} alt={instructor.displayName} className="size-12 rounded-full border-2 border-white object-cover shadow-xs" />
+                          {verifiedCreator ? <span title="Creator đã xác minh" aria-label="Creator đã xác minh" className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full border border-white bg-emerald-600 text-white"><ShieldCheck className="size-3" aria-hidden="true" /></span> : null}
                         </span>
-                      ) : null}
-                      {isDemo ? (
-                        <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                          Hồ sơ demo
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h2 className="line-clamp-1 text-sm font-bold text-foreground transition-colors group-hover:text-primary">{instructor.displayName}</h2>
+                            {isDemo ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-semibold text-slate-600">Hồ sơ demo</span> : null}
+                          </div>
+                          <p className="mt-1 line-clamp-1 text-[10px] font-bold uppercase tracking-wide text-primary">{instructor.headline || 'Creator NexEdu'}</p>
+                          <p className="mt-1.5 line-clamp-2 min-h-10 text-xs leading-relaxed text-muted-foreground">
+                            {instructor.bio || 'Chưa có thông tin giới thiệu chi tiết.'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className={cn('mt-2 flex min-w-0 flex-1 flex-col', view === 'list' && 'sm:mt-0')}>
+                        <div className="flex min-h-5 flex-wrap gap-1.5">
+                          {tags.slice(0, 3).map((tag) => <span key={tag} title={tag} className="max-w-full truncate rounded-full border border-primary/10 bg-primary/[0.05] px-2 py-1 text-[9px] font-semibold text-primary">{tag}</span>)}
+                        </div>
+                        <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/70 pt-2 text-[10px] font-medium text-muted-foreground">
+                          <span className="inline-flex items-center gap-1"><Route className="size-3.5 text-primary" aria-hidden="true" /><strong className="text-foreground">{instructor.pathCount.toLocaleString('vi-VN')}</strong> lộ trình</span>
+                          <span className="inline-flex items-center gap-1"><BookOpen className="size-3.5 text-primary" aria-hidden="true" /><strong className="text-foreground">{instructor.courseCount.toLocaleString('vi-VN')}</strong> khóa học</span>
+                        </div>
+                        <span className="mt-2.5 flex min-h-8 items-center justify-center gap-1.5 rounded-xl border border-primary/10 bg-primary/[0.06] px-3 text-xs font-bold text-primary transition-colors group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground">
+                          Xem hồ sơ <ArrowRight className="size-3.5" aria-hidden="true" />
                         </span>
-                      ) : null}
-                    </div>
+                      </div>
+                    </article>
+                  </Link>
+                );
+              })}
+            </div>
+          ) : null}
 
-                    <p className="mt-2.5 line-clamp-2 min-h-[2.5rem] text-xs leading-relaxed text-muted-foreground">
-                      {instructor.bio || 'Chưa có thông tin giới thiệu chi tiết.'}
-                    </p>
-                  </div>
-
-                  <div className="mt-4">
-                    <div className="flex items-center justify-center gap-2 border-t border-white/60 pt-3.5 text-center">
-                      <span className="text-base font-extrabold tabular-nums text-foreground">{instructor.courseCount}</span>
-                      <span className="text-xs font-medium text-muted-foreground">khóa học công khai</span>
-                    </div>
-
-                    <div className="mt-3.5 w-full">
-                      <span className="flex h-10 w-full items-center justify-center rounded-xl border border-border/70 bg-white/60 text-sm font-semibold text-foreground transition-all group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground">
-                        Xem hồ sơ
-                      </span>
-                    </div>
-                  </div>
-                </article>
-              </Link>
-            ); })}
-          </div>
-        </>
-      ) : null}
-
-      {result.success && result.data && result.data.total > result.data.limit ? (
-        <nav aria-label="Các trang Creator" className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-5">
-          <span className="text-sm text-muted-foreground">
-            Trang <strong className="font-semibold text-foreground">{result.data.page}</strong> / {totalPages} · {result.data.total} Creator
-          </span>
-          <div className="flex items-center gap-2">
-            {page > 1 ? (
-              <Button asChild variant="outline" className="rounded-xl font-semibold">
-                <Link href={`/creators?${new URLSearchParams({ ...(q ? { q } : {}), ...(sortBy ? { sortBy } : {}), ...(origin ? { returnTo: origin } : {}), page: String(page - 1) })}`}>Trang trước</Link>
-              </Button>
-            ) : null}
-            {page < totalPages ? (
-              <Button asChild variant="outline" className="rounded-xl font-semibold">
-                <Link href={`/creators?${new URLSearchParams({ ...(q ? { q } : {}), ...(sortBy ? { sortBy } : {}), ...(origin ? { returnTo: origin } : {}), page: String(page + 1) })}`}>Trang sau</Link>
-              </Button>
-            ) : null}
-          </div>
-        </nav>
-      ) : null}
+          {result.success && total > PAGE_SIZE ? (
+            <div className="flex flex-col items-center gap-2 border-t border-border/70 pt-4 sm:flex-row sm:justify-between">
+              <p className="text-xs text-muted-foreground">Trang <span className="font-semibold text-foreground">{page}</span> / {totalPages}</p>
+              <Pagination page={page} totalPages={totalPages} className="pt-0" />
+            </div>
+          ) : null}
+        </section>
+      </div>
     </PublicPageShell>
   );
 }
