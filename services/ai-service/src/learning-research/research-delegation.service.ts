@@ -9,7 +9,7 @@ import {
   RESEARCH_GRAPH_V2_BOUNDS,
   RESEARCH_QUALITY_BOUNDS_V4,
   RESEARCH_QUALITY_BOUNDS_V5,
-  RESEARCH_QUALITY_BOUNDS_V6,
+  RESEARCH_QUALITY_BOUNDS_V7,
   acceptResearchDelegationV1Schema,
   declineResearchDelegationV1Schema,
   delegationDecisionV1Schema,
@@ -487,7 +487,7 @@ export class ResearchDelegationService {
       const writerGeneration = authority?.generation ?? 1;
       const executionSessionId = resolveCurrentResearchExecutionSessionId(writerGeneration);
       const hardDeadlineMs = useV2
-        ? (packet.exportBinding.sourcePolicyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2 ? RESEARCH_QUALITY_BOUNDS_V6
+        ? (packet.exportBinding.sourcePolicyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2 ? RESEARCH_QUALITY_BOUNDS_V7
           : isResearchQualityEnabled() ? RESEARCH_QUALITY_BOUNDS_V4 : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs
         : RESEARCH_BOUNDS.hardDeadlineMs;
       const deadlineAt = new Date(now.getTime() + hardDeadlineMs);

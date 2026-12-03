@@ -221,6 +221,28 @@ export const RESEARCH_QUALITY_BOUNDS_V6 = Object.freeze({
   maxDiscoveryRounds: 1,
 } as const);
 
+export const RESEARCH_QUALITY_BOUNDS_V7 = Object.freeze({
+  ...RESEARCH_QUALITY_BOUNDS_V5,
+  boundsVersion: 'research-quality-bounds-v7-adaptive',
+  hardDeadlineMs: 240_000,
+  maxPhysicalCalls: 4,
+  maxGenerateCalls: 3,
+  maxCountCalls: 1,
+  maxLogicalSteps: 3,
+  maxInputTokens: 32_000,
+  maxOutputTokens: 10_000,
+  maxPackedInputTokens: 16_000,
+  maxGoals: 8,
+  maxQueries: 8,
+  maxIndexGets: 6,
+  maxSourceGets: 10,
+  planOutputTokens: 2_000,
+  planTimeoutMs: 35_000,
+  synthOutputTokens: 5_000,
+  synthTimeoutMs: 65_000,
+  maxDiscoveryRounds: 2,
+} as const);
+
 export const researchModeSchema = z.enum([
   'APP_BLUEPRINT',
   'TECH_DECISION',
@@ -351,22 +373,6 @@ export const researchConsentSchema = z.object({
   accepted: z.literal(true),
 }).strict();
 
-export const startResearchInputV1Schema = z.object({
-  requestId: uuid,
-  goal: z.string().trim().min(5).max(RESEARCH_BOUNDS.maxGoalLength),
-  additionalContext: z.string().trim().min(1).max(2_000).optional(),
-  seeds: z.array(z.string().url().max(2048).refine((u) => u.startsWith('https://'), 'HTTPS required'))
-    .max(RESEARCH_BOUNDS.maxSeeds).default([]),
-  language: z.enum(['vi', 'en']).default('vi'),
-  researchMode: researchModeSchema.optional(),
-  constraints: projectConstraintsV1Schema.optional(),
-  asOf: isoDate.optional(),
-  versionConstraint: z.string().trim().min(1).max(120).optional(),
-  consent: researchConsentSchema,
-  backupConsent: researchConsentSchema.optional(),
-}).strict();
-export type StartResearchInputV1 = z.infer<typeof startResearchInputV1Schema>;
-
 export const researchCancelInputV1Schema = z.object({
   expectedRevision: z.number().int().positive().optional(),
 }).strict();
@@ -473,6 +479,16 @@ export const researchResultV1Schema = z.object({
     researchMode: researchModeSchema,
     generatedAt: isoDatetime,
     finalizationVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    methodVersion: z.literal('criterion-evidence-v2').optional(),
+    criterionEvidenceV2Verification: z.object({ packetHash: sha256, assessmentHash: sha256,
+      asOf: isoDatetime.optional(),
+      sourcePolicyVersion: safeVersion.optional(),
+      rightsVerifiedAt: isoDatetime.optional(),
+      decision: z.union([
+      z.object({ type: z.literal('RECOMMEND'), optionId: safeRef, reason: z.enum(['KEEP', 'RESELECT']) }).strict(),
+      z.object({ type: z.literal('DEFER'), reason: z.enum(['UNCLEAR', 'NO_FEASIBLE_OPTION', 'CONFLICT', 'INSUFFICIENT']),
+        blockingCells: z.array(z.object({ optionId: safeRef, criterionId: safeRef }).strict()).max(9) }).strict(),
+    ]) }).strict().optional(),
     customConstraintsApplied: z.array(researchCustomFieldV1Schema).max(RESEARCH_BOUNDS.maxCustomFields).optional(),
   }).strict().optional(),
   methodologySummary: z.object({
@@ -756,6 +772,127 @@ export const researchBriefV1Schema = z.object({
 });
 export type ResearchBriefV1 = z.infer<typeof researchBriefV1Schema>;
 
+const researchCriterionEvidenceV2RequestBase = z.object({
+  options: z.array(z.object({ id: safeRef, productId: safeRef, release: z.string().trim().min(1).max(120).optional() }).strict()).min(2).max(3),
+  criteria: z.array(z.object({ id: safeRef, text: z.string().trim().min(1).max(400),
+    applicability: z.object({ productId: safeRef.optional(), release: z.string().trim().min(1).max(120).optional(),
+      platform: safeRef.optional(), topic: safeRef.optional() }).strict().optional() }).strict()).min(1).max(3),
+  evidenceMetadata: z.array(z.object({ url: z.string().url().max(2048), productId: safeRef.optional(),
+    release: z.string().trim().min(1).max(120).optional(), platform: safeRef.optional(), topic: safeRef.optional(),
+    metadataBasis: z.enum(['PINNED_URL', 'EXPLICIT_STATEMENT', 'REVIEWED_SNAPSHOT']),
+    metadataSpan: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
+  }).strict()).min(1).max(24),
+}).strict();
+export const researchCriterionEvidenceV2RequestSchema = researchCriterionEvidenceV2RequestBase.superRefine((value, ctx) => {
+  if (new Set(value.options.map(item => item.id)).size !== value.options.length) {
+    ctx.addIssue({ code: 'custom', path: ['options'], message: 'Option IDs must be distinct' });
+  }
+  if (new Set(value.criteria.map(item => item.id)).size !== value.criteria.length) {
+    ctx.addIssue({ code: 'custom', path: ['criteria'], message: 'Criterion IDs must be distinct' });
+  }
+  if (new Set(value.evidenceMetadata.map(item => item.url)).size !== value.evidenceMetadata.length) {
+    ctx.addIssue({ code: 'custom', path: ['evidenceMetadata'], message: 'Metadata URLs must be distinct' });
+  }
+  value.evidenceMetadata.forEach((item, index) => {
+    if (item.metadataBasis !== 'PINNED_URL' && !item.metadataSpan) {
+      ctx.addIssue({ code: 'custom', path: ['evidenceMetadata', index, 'metadataSpan'], message: 'Statement and reviewed metadata require a source span' });
+    }
+  });
+});
+export type ResearchCriterionEvidenceV2Request = z.infer<typeof researchCriterionEvidenceV2RequestSchema>;
+
+export const researchCriterionEvidenceV2ConfigSchema = z.object({
+  methodVersion: z.literal('criterion-evidence-v2'),
+  inputHash: sha256,
+  sourcePolicyVersion: safeVersion.optional(),
+  ...researchCriterionEvidenceV2RequestBase.shape,
+}).strict().superRefine((value, ctx) => {
+  if (new Set(value.options.map(item => item.id)).size !== value.options.length) {
+    ctx.addIssue({ code: 'custom', path: ['options'], message: 'Option IDs must be distinct' });
+  }
+  if (new Set(value.criteria.map(item => item.id)).size !== value.criteria.length) {
+    ctx.addIssue({ code: 'custom', path: ['criteria'], message: 'Criterion IDs must be distinct' });
+  }
+  if (new Set(value.evidenceMetadata.map(item => item.url)).size !== value.evidenceMetadata.length) {
+    ctx.addIssue({ code: 'custom', path: ['evidenceMetadata'], message: 'Metadata URLs must be distinct' });
+  }
+  value.evidenceMetadata.forEach((item, index) => {
+    if (item.metadataBasis !== 'PINNED_URL' && !item.metadataSpan) {
+      ctx.addIssue({ code: 'custom', path: ['evidenceMetadata', index, 'metadataSpan'], message: 'Statement and reviewed metadata require a source span' });
+    }
+  });
+});
+export type ResearchCriterionEvidenceV2Config = z.infer<typeof researchCriterionEvidenceV2ConfigSchema>;
+
+export const startResearchInputV1Schema = z.object({
+  requestId: uuid,
+  goal: z.string().trim().min(5).max(RESEARCH_BOUNDS.maxGoalLength),
+  additionalContext: z.string().trim().min(1).max(2_000).optional(),
+  seeds: z.array(z.string().url().max(2048).refine((u) => u.startsWith('https://'), 'HTTPS required'))
+    .max(RESEARCH_BOUNDS.maxSeeds).default([]),
+  language: z.enum(['vi', 'en']).default('vi'),
+  researchMode: researchModeSchema.optional(),
+  constraints: projectConstraintsV1Schema.optional(),
+  asOf: isoDate.optional(),
+  versionConstraint: z.string().trim().min(1).max(120).optional(),
+  consent: researchConsentSchema,
+  backupConsent: researchConsentSchema.optional(),
+}).strict();
+export type StartResearchInputV1 = z.infer<typeof startResearchInputV1Schema>;
+
+export const researchCriterionEvidenceV2AssessmentSchema = z.object({
+  packetId: sha256,
+  draftTopOptionId: safeRef.optional(),
+  cells: z.array(z.object({
+    optionId: safeRef,
+    criterionId: safeRef,
+    rawVerdict: z.enum(['SUPPORTED', 'CONTRADICTED', 'INSUFFICIENT', 'CONFLICT']),
+    anchors: z.array(z.object({
+      evidenceId: safeRef,
+      quote: z.string().trim().min(1).max(1_000).refine(value => Array.from(value).length <= 120),
+      relation: z.enum(['SUPPORTS', 'CONTRADICTS']),
+      locator: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
+    }).strict()).max(2),
+  }).strict()).max(9),
+}).strict();
+export type ResearchCriterionEvidenceV2Assessment = z.infer<typeof researchCriterionEvidenceV2AssessmentSchema>;
+
+const criterionVerifierCheckSchema = z.object({
+  guard: z.enum(['P_id', 'P_exp', 'P_span', 'P_opt', 'P_ver', 'P_scope']),
+  status: z.enum(['PASS', 'FAIL', 'UNAVAILABLE', 'NOT_REQUIRED']),
+  reasonCodes: z.array(safeRef), optionId: safeRef, criterionId: safeRef, evidenceId: safeRef,
+  resolvedSpan: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
+}).strict();
+export const researchCriterionEvidenceV2VerificationSchema = z.object({
+  methodVersion: z.literal('criterion-evidence-v2'),
+  packetHash: sha256,
+  assessmentHash: sha256,
+  asOf: isoDatetime.optional(),
+  sourcePolicyVersion: safeVersion.optional(),
+  rightsVerifiedAt: isoDatetime.optional(),
+  checks: z.array(criterionVerifierCheckSchema).max(1_000),
+  cells: z.array(z.object({
+    optionId: safeRef, criterionId: safeRef, role: z.literal('MANDATORY'),
+    rawVerdict: z.enum(['SUPPORTED', 'CONTRADICTED', 'INSUFFICIENT', 'CONFLICT']),
+    anchors: z.array(z.object({ evidenceId: safeRef, quote: z.string().trim().min(1).max(1_000)
+      .refine(value => Array.from(value).length <= 120), relation: z.enum(['SUPPORTS', 'CONTRADICTS']),
+      locator: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
+    }).strict()).max(2),
+    effectiveVerdict: z.enum(['SUPPORTED', 'CONTRADICTED', 'INSUFFICIENT', 'CONFLICT']),
+    reasonCodes: z.array(safeRef),
+    anchorAudits: z.array(z.object({ evidenceId: safeRef, relation: z.enum(['SUPPORTS', 'CONTRADICTS']),
+      excerptHash: sha256.optional(),
+      resolvedSpan: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
+      valid: z.boolean(), checks: z.array(criterionVerifierCheckSchema).max(6) }).strict()).max(2),
+  }).strict()).max(9),
+  decision: z.union([
+    z.object({ type: z.literal('RECOMMEND'), optionId: safeRef, reason: z.enum(['KEEP', 'RESELECT']) }).strict(),
+    z.object({ type: z.literal('DEFER'), reason: z.enum(['UNCLEAR', 'NO_FEASIBLE_OPTION', 'CONFLICT', 'INSUFFICIENT']),
+      blockingCells: z.array(z.object({ optionId: safeRef, criterionId: safeRef }).strict()).max(9) }).strict(),
+  ]),
+}).strict();
+export type ResearchCriterionEvidenceV2Verification = z.infer<typeof researchCriterionEvidenceV2VerificationSchema>;
+
 /** Immutable Agent 1 brief, copied from the accepted and hash-verified delegation packet. */
 export const researchLiteAcceptedBriefV1Schema = z.object({
   version: z.literal(1),
@@ -768,6 +905,7 @@ export const researchLiteAcceptedBriefV1Schema = z.object({
     basis: z.enum(['USER_PROVIDED', 'ADVISOR_ASSUMPTION']),
   }).strict()).max(12),
   targets: z.array(z.object({ targetId: safeRef, name: z.string().trim().min(1).max(160) }).strict()).max(2).optional(),
+  criterionEvidenceV2: researchCriterionEvidenceV2ConfigSchema.optional(),
 }).strict();
 export type ResearchLiteAcceptedBriefV1 = z.infer<typeof researchLiteAcceptedBriefV1Schema>;
 
@@ -1208,6 +1346,9 @@ const researchQualityBoundsV6LegacySchema = z.object(Object.fromEntries(
 const researchQualityBoundsV6Schema = z.object(Object.fromEntries(
   Object.entries(RESEARCH_QUALITY_BOUNDS_V6).map(([key, value]) => [key, z.literal(value)]),
 ) as { [K in keyof typeof RESEARCH_QUALITY_BOUNDS_V6]: z.ZodLiteral<(typeof RESEARCH_QUALITY_BOUNDS_V6)[K]> }).strict();
+const researchQualityBoundsV7Schema = z.object(Object.fromEntries(
+  Object.entries(RESEARCH_QUALITY_BOUNDS_V7).map(([key, value]) => [key, z.literal(value)]),
+) as { [K in keyof typeof RESEARCH_QUALITY_BOUNDS_V7]: z.ZodLiteral<(typeof RESEARCH_QUALITY_BOUNDS_V7)[K]> }).strict();
 
 const researchSafeSchemaIssues = z.array(z.object({ path: z.string().min(1).max(240),
   code: z.enum(['invalid_type', 'invalid_value', 'too_big', 'too_small', 'invalid_format', 'unrecognized_keys', 'invalid_union', 'custom', 'invalid_schema']),
@@ -1217,6 +1358,7 @@ export const researchQualityStepResultV1Schema = z.union([
   z.object({ reportText: z.string().trim().min(1).max(48_000) }).strict(),
   z.object({ reportSections: z.array(z.unknown()).max(RESEARCH_QUALITY_BOUNDS_V5.maxGoals) }).strict(),
   z.object({ researchLite: z.unknown() }).strict(),
+  z.object({ criterionEvidenceV2: researchCriterionEvidenceV2AssessmentSchema }).strict(),
   z.object({ document: researchReportDocumentV1Schema }).strict(),
   z.object({ review: researchReportReviewV1Schema }).strict(),
   z.object({ failure: z.object({
@@ -1233,9 +1375,13 @@ export const researchQualityStepResultV1Schema = z.union([
 export const researchQualityStateV1Schema = z.object({
   bounds: z.union([researchQualityBoundsV1Schema, researchQualityBoundsV2Schema, researchQualityBoundsV3Schema,
     researchQualityBoundsV4Schema, researchQualityBoundsV5Schema, researchQualityBoundsV6LegacySchema,
-    researchQualityBoundsV6Schema]),
+    researchQualityBoundsV6Schema, researchQualityBoundsV7Schema]),
   contentVersion: z.literal(1).optional(),
   finalizationVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+  methodVersion: z.literal('criterion-evidence-v2').optional(),
+  criterionEvidenceV2: researchCriterionEvidenceV2ConfigSchema.optional(),
+  criterionEvidenceV2PacketHash: sha256.optional(),
+  criterionEvidenceV2Verification: researchCriterionEvidenceV2VerificationSchema.optional(),
   lastFailure: z.object({
     version: z.literal(1),
     stage: z.enum(['PLAN', 'ANALYZE', 'SYNTHESIS', 'REVIEW', 'REFINE']),
@@ -1269,8 +1415,16 @@ export const researchQualityStateV1Schema = z.object({
   refinementsUsed: z.number().int().min(0).max(2).default(0),
   repairsUsed: z.number().int().min(0).max(1).default(0),
   gapResearchUsed: z.boolean().default(false),
+  adaptiveCandidateUrls: z.array(z.string().url().max(2_048)).max(8).optional(),
+  unapprovedCandidateDomains: z.array(z.string().trim().min(1).max(255)).max(8).optional(),
   executionStopReason: z.literal('JOURNAL_SIZE').optional(),
-}).strict();
+}).strict().superRefine((quality, ctx) => {
+  if ((quality.methodVersion === 'criterion-evidence-v2') !== Boolean(quality.criterionEvidenceV2)
+    || quality.methodVersion && quality.finalizationVersion !== 3
+    || quality.criterionEvidenceV2 && quality.researchLiteBrief?.criterionEvidenceV2?.inputHash !== quality.criterionEvidenceV2.inputHash) {
+    ctx.addIssue({ code: 'custom', path: ['methodVersion'], message: 'Invalid criterion-evidence-v2 journal binding' });
+  }
+});
 export type ResearchQualityStateV1 = z.infer<typeof researchQualityStateV1Schema>;
 
 export const researchExecutionJournalV2Schema = z.object({
@@ -1315,7 +1469,8 @@ export const researchExecutionJournalV2Schema = z.object({
   const finalizationV4 = journal.quality?.bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V4.boundsVersion;
   const finalizationV5 = journal.quality?.bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V5.boundsVersion;
   const finalizationV6 = journal.quality?.bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion
-    || journal.quality?.bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6_LEGACY.boundsVersion;
+    || journal.quality?.bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6_LEGACY.boundsVersion
+    || journal.quality?.bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion;
   const finalization = finalizationV6 ? 3 : finalizationV5 ? 2 : finalizationV4 ? 1 : undefined;
   if (journal.quality?.finalizationVersion !== finalization
     || finalization !== undefined && journal.quality?.contentVersion !== 1

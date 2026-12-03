@@ -9,7 +9,16 @@ export const APPROVED_PUBLISHER_SCOPE_V1 = [
   'sqlite-docs', 'fastapi-docs', 'python-docs', 'kubernetes-docs', 'docker-docs', 'mdn-docs', 'nextjs-docs', 'nestjs-docs',
 ] as const;
 const LEGACY_APPROVED_PUBLISHER_KEYS = APPROVED_PUBLISHER_SCOPE_V1;
-export const APPROVED_PUBLISHER_SCOPE_V2: readonly string[] = [...APPROVED_PUBLISHER_SCOPE_V1, 'kafka-docs', 'rabbitmq-docs', 'spring-boot-docs', 'nestjs-site-docs'];
+export const APPROVED_PUBLISHER_SCOPE_V2: readonly string[] = [
+  ...APPROVED_PUBLISHER_SCOPE_V1,
+  'kafka-docs',
+  'rabbitmq-docs',
+  'spring-boot-docs',
+  'nestjs-site-docs',
+  'floating-ui-docs',
+  'duckdb-docs',
+  'datafusion-docs',
+];
 export const PUBLISHER_INDEX_POLICY_V2_PUBLISHER_KEYS = APPROVED_PUBLISHER_SCOPE_V2;
 
 export type ApprovedPublisher = {
@@ -27,6 +36,7 @@ export type ApprovedPublisher = {
   licenseUrl?: string;
   replacesDiscoveryFor?: string;
   markdownRoutes?: boolean;
+  topicHints?: readonly string[];
 };
 
 export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
@@ -47,6 +57,7 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     rightsRef: 'POSTGRESQL_DOC_LICENSE',
     allowProviderExport: true,
     defaultFreshnessTtlMs: 24 * 60 * 60 * 1000,
+    topicHints: ['postgres', 'postgresql', 'sql', 'json_table', 'jsonb', 'plpgsql', 'vacuum', 'mvcc'],
   },
   {
     publisherKey: 'w3c-standards',
@@ -69,6 +80,7 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     rightsRef: 'NODEJS_MIT_DOC_LICENSE',
     allowProviderExport: true,
     defaultFreshnessTtlMs: 24 * 60 * 60 * 1000,
+    topicHints: ['node', 'nodejs', 'npm', 'typescript', 'esm', 'commonjs', 'async_hooks', 'worker_threads'],
   },
   {
     publisherKey: 'react-docs',
@@ -116,6 +128,7 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     allowedPathPrefixes: ['/'], allowedQueryKeys: [], indexUrls: ['https://sqlite.org/docs.html'],
     rightsRef: 'SQLITE_PUBLIC_DOMAIN', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
     attribution: 'SQLite authors — Public Domain', licenseUrl: 'https://sqlite.org/copyright.html',
+    topicHints: ['sqlite', 'wal', 'write-ahead', 'nas', 'nfs', 'network filesystem', 'locking'],
   },
   {
     publisherKey: 'fastapi-docs', label: 'FastAPI Documentation', host: 'fastapi.tiangolo.com',
@@ -145,10 +158,12 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
   },
   {
     publisherKey: 'mdn-docs', label: 'MDN Web Docs', host: 'developer.mozilla.org',
-    allowedPathPrefixes: ['/en-US/docs/'], allowedQueryKeys: [], indexUrls: ['https://developer.mozilla.org/en-US/docs/Web'],
+    allowedPathPrefixes: ['/en-US/docs/'], allowedQueryKeys: [],
+    indexUrls: ['https://developer.mozilla.org/en-US/docs/Web', 'https://developer.mozilla.org/en-US/docs/Web/CSS'],
     rightsRef: 'MDN_CC_BY_SA_2_5', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
     attribution: 'MDN contributors — CC BY-SA 2.5 or later; summaries by NexEdu under CC BY-SA 2.5',
     licenseUrl: 'https://developer.mozilla.org/en-US/docs/MDN/Writing_guidelines/Attrib_copyright_license',
+    topicHints: ['mdn', 'css', 'anchor positioning', 'popover', 'overflow', 'clipping', 'scroll', 'browser compatibility', 'html', 'dom', 'web api'],
   },
   {
     publisherKey: 'nextjs-docs', label: 'Next.js Documentation', host: 'nextjs.org',
@@ -171,6 +186,7 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     replacesDiscoveryFor: 'nestjs-docs', markdownRoutes: true,
     rightsRef: 'NESTJS_DOCS_MIT', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
     attribution: 'Copyright © Kamil Myśliwiec — MIT; summaries by NexEdu', licenseUrl: 'https://github.com/nestjs/docs.nestjs.com/blob/master/LICENSE',
+    topicHints: ['nestjs', 'fastify', 'express', 'middleware', 'decorator', 'interceptor'],
   },
   {
     publisherKey: 'kafka-docs', label: 'Apache Kafka Official Documentation', host: 'kafka.apache.org',
@@ -179,6 +195,7 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     rightsRef: 'APACHE_KAFKA_DOCS_APACHE_2_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
     attribution: 'Apache Kafka contributors — Apache License 2.0; summaries by NexEdu',
     licenseUrl: 'https://github.com/apache/kafka-site/blob/markdown/hugo.yaml',
+    topicHints: ['kafka', 'broker', 'topic', 'partition', 'consumer group', 'kraft', 'event streaming'],
   },
   {
     publisherKey: 'rabbitmq-docs', label: 'RabbitMQ Official Documentation', host: 'www.rabbitmq.com',
@@ -187,6 +204,7 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     rightsRef: 'RABBITMQ_DOCS_APACHE_2_0_OR_MPL_2_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
     attribution: 'RabbitMQ documentation contributors — Apache-2.0 OR MPL-2.0; summaries by NexEdu',
     licenseUrl: 'https://github.com/rabbitmq/rabbitmq-website#copyright-and-license',
+    topicHints: ['rabbitmq', 'amqp', 'exchange', 'quorum queue', 'message broker', 'routing key'],
   },
   {
     publisherKey: 'spring-boot-docs', label: 'Spring Boot Official Documentation', host: 'docs.spring.io',
@@ -195,6 +213,34 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     rightsRef: 'SPRING_BOOT_DOCS_APACHE_2_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
     attribution: 'Spring Boot contributors — Apache License 2.0; summaries by NexEdu',
     licenseUrl: 'https://github.com/spring-projects/spring-boot/blob/main/LICENSE.txt',
+    topicHints: ['spring boot', 'spring', 'jvm', 'virtual threads', 'actuator', 'autoconfiguration'],
+  },
+  {
+    publisherKey: 'floating-ui-docs', label: 'Floating UI Official Documentation', host: 'floating-ui.com',
+    allowedPathPrefixes: ['/docs/'], allowedQueryKeys: [],
+    indexUrls: ['https://floating-ui.com/docs/getting-started'],
+    rightsRef: 'FLOATING_UI_MIT', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Floating UI contributors — MIT; summaries by NexEdu',
+    licenseUrl: 'https://github.com/floating-ui/floating-ui/blob/master/LICENSE',
+    topicHints: ['floating ui', 'floating-ui', 'tooltip', 'popover', 'dropdown', 'anchor positioning', 'shift', 'flip', 'autoUpdate', 'overflow', 'clipping'],
+  },
+  {
+    publisherKey: 'duckdb-docs', label: 'DuckDB Official Documentation', host: 'duckdb.org',
+    allowedPathPrefixes: ['/docs/', '/sitemap.xml'], allowedQueryKeys: [],
+    indexUrls: ['https://duckdb.org/sitemap.xml'], discoveryKind: 'SITEMAP_XML',
+    rightsRef: 'DUCKDB_MIT', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'DuckDB Foundation contributors — MIT; summaries by NexEdu',
+    licenseUrl: 'https://github.com/duckdb/duckdb-web/blob/main/LICENSE',
+    topicHints: ['duckdb', 'parquet', 'olap', 'analytical sql', 'memory_limit', 'spill', 'temp_directory', 'out-of-core'],
+  },
+  {
+    publisherKey: 'datafusion-docs', label: 'Apache DataFusion Official Documentation', host: 'datafusion.apache.org',
+    allowedPathPrefixes: ['/user-guide/'], allowedQueryKeys: [],
+    indexUrls: ['https://datafusion.apache.org/user-guide/', 'https://datafusion.apache.org/user-guide/configs.html'],
+    rightsRef: 'APACHE_DATAFUSION_DOCS_APACHE_2_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Apache DataFusion contributors — Apache License 2.0; summaries by NexEdu',
+    licenseUrl: 'https://github.com/apache/datafusion/blob/main/LICENSE.txt',
+    topicHints: ['datafusion', 'apache datafusion', 'parquet', 'arrow', 'memory_pool', 'spill', 'fair_spill_pool', 'runtime.memory_limit'],
   },
 ] as const;
 
@@ -254,6 +300,9 @@ export function matchApprovedPublisherUrl(rawUrl: string, publisherKeys?: readon
     const route = /^\/((?:[a-z0-9-]+\/)*[a-z0-9-]+)(?:\.md|\/)?$/u.exec(url.pathname);
     if (!route) return null;
     url.pathname = `/${route[1]}.md`;
+  }
+  if (publisher.publisherKey === 'duckdb-docs' && url.pathname.startsWith('/docs/') && url.pathname.endsWith('.html')) {
+    url.pathname = url.pathname.slice(0, -5);
   }
   url.hash = '';
   return {

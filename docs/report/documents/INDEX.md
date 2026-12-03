@@ -1,11 +1,97 @@
 # Danh mục tài liệu báo cáo
 
+## RPT-026 — Nghiệm thu cuối Chương 3, 03/12/2026
+
+Đã hoàn thiện trực tiếp [REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0). Đây là trạng thái hiện hành, thay các ghi chú “đang làm/chưa đồng bộ” ở nhật ký lịch sử phía dưới.
+
+- Đủ 25 UC, 25 bảng native gộp thông tin chung và hai cột tác nhân/hệ thống; 569 hàng, 1138 ô kể cả ô placeholder sau merge. Đúng thứ tự tiêu đề → bảng → Activity → một Sequence hoàn chỉnh. Đã so lại nội dung từng ô với model cuối.
+- Đủ 50 sơ đồ UC và 4 hình kỹ thuật cùng phong cách; nguồn canonical .drawio/SVG/PNG đã render, xem ảnh ở cỡ A4 và đồng bộ. Font thực tối thiểu 10.338 pt; không chia Sequence thành panel.
+- API readback và PDF qua chính Drive Plugin xác nhận 54/54 ảnh, tỷ lệ/kích thước/thứ tự/caption. 40 ảnh khớp RGB trực tiếp; 14 ảnh được Docs giảm độ phân giải, đã so pixel với PNG nguồn resize (sai số trung bình <1,5 và RMS <8 trên thang 0–255). Không gọi ảnh đã resample là khớp byte.
+- Bảng UC TNR13, hai cột 219,5 pt, đệm dọc 2 pt/ngang 5 pt. Ngắt trước mỗi UC; chuẩn hóa 25 dòng tiêu đề trống và 53 dòng phân cách bảng/caption thành 1 pt, không giảm chữ nội dung. Bảy hàng có đệm ngắt trang riêng để tiêu đề luồng không bị lẻ. 50 bảng dữ liệu dùng cột 100/85/48/100/106 pt và lặp tiêu đề cột.
+- PDF cuối 235 trang; Chương 3 ở trang PDF 34–227. Quét toàn chương: không trang trắng, không tiêu đề luồng lẻ, không caption bảng tách khỏi bảng; đủ 87 caption bảng và 56 caption hình; không ứng viên tràn vùng chữ. Việc số trang sau chương thay đổi là hệ quả reflow, không sửa footer hoặc cấu hình đánh số.
+- Giữ trống Hình 3.1 (Use Case tổng quát) và Hình 3.54 (ERD). So cấu trúc bỏ index xác nhận nội dung/định dạng trước Chương 3 và từ Chương 4 trở đi không đổi. Không sửa source code, DB, Chương 4, mục lục hoặc danh mục toàn báo cáo.
+
+Bằng chứng cuối: [cấu trúc/API](../research/chapter3-final-structure-verification.json), [manifest 54 ảnh](../research/chapter3-final-image-manifest.json), [kiểm tra PDF](../research/chapter3-final-verification.json). Các manifest lô trước là lịch sử; manifest cuối này là nguồn đối chiếu hiện hành.
+
+Review độc lập GPT-6 Luna High đã phát hiện và xác minh sửa lỗi hình kỹ thuật chồng chữ/hình trụ, 25 trang trắng, header bảng users không lặp và các tiêu đề luồng bị lẻ. Main kiểm thêm caption UC-01/22 và cân cột dữ liệu. Phạm vi visual QA: toàn bộ ảnh nguồn; quét cấu trúc/pixel/bounds toàn PDF; review ảnh trang PDFium và kiểm lại các trang bị lỗi. Không tuyên bố đã kiểm trực quan từng ô trên từng trang ở revision cuối hoặc đã kiểm bản in giấy; không kiểm lại layout ngoài Chương 3.
+
+Review độc lập cuối đã kiểm contact sheet của vùng bảng dữ liệu trang PDF 138–220 trên bản 235 trang và các trang tiếp nối đại diện (users, courses, publications/course versions, enrollments, lesson evidence, certificates): tiêu đề cột lặp, cột NULL vừa chữ “Không”, không thấy tràn/caption lẻ; identifier dài xuống dòng nhưng không bị cắt. Không audit lại ý nghĩa từng ô dữ liệu hoặc runtime trong lượt trình bày này. Các PDF toàn báo cáo chỉ là bản QA tạm, được dọn sau kiểm tra; hash và manifest giữ lại để truy vết.
+
+## Nhật ký lịch sử — không phải trạng thái hiện hành
+
+## Tiến độ tuần tự mới nhất — UC-05 đến UC-09
+
+Đã render, xem ảnh và thay đủ10ảnh cho UC05/06/07/08/09. APIreadback xác nhận object/kíchthước; nguồn/hash/font tại research/chapter3-sync-uc05-09.json. Activity10.419pt; Sequence≥10pt. UC08 đã thêm Learner đọc trạng thái, UC09 giữ xác nhận riêng và trạng thái chưa rõ cần đối soát; không chia panel. Chưa kiểm PDFpagination của các ảnh mới. Nhóm UC11–16 đangrender bằng cùnghelper; UC10/17 là mẫu đãchốt. GoaltoànCh3vẫnđangthựchiện.
+
+## Tiếp tục tuần tự theo PO — UC-02 đến UC-04
+
+Đã rút gọn, render và xem ảnh của ba cặp UC-02 (đăng nhập/phiên), UC-03 (kích hoạt Creator), UC-04 (khám phá). Cỡ chữ thực Activity≥10.419pt, Sequence≥11.465pt. Đã thay đủ sáu ảnh trên Docs; API readback xác nhận object ID/kích thước theo `research/chapter3-sequential-sync.json`. Bảng đặc tả25UC đã có từ lượt trước. Bản render trang Docs cho sáu ảnh mới chưa kiểm lại; cần kiểm cùng lượt pagination tiếp theo. Tiếp tục UC-05 theo cùng style gọn, minh họa luồng chính; toàn Chương3 chưa nghiệm thu. Các subagent dừng do usage limit; main tiếp tục trực tiếp, không cần chờ.
+
+## RPT-026 — tiến độ xác minh mới nhất
+
+- Đã chốt ba mẫu01/10/17 quaAPIvàPDFthực;6ảnhcuối đãnhúng/đọclạikíchthước; font10.34–11.55pt.
+- Đủ25bảngnative/569hàng/1138ôplaceholder, merge/actor-system/UTF8sochínhxácmodelcuối;rowpreventOverflowbật. CộtID50pt.
+- Đãchuẩnhóafont/heading/caption/bodytoànCh3; ngoàiCh3so cấu trúc bỏindexkhôngđổi.
+- 22Activitycuốiđãrender/font10.419pt;22Sequencedangkiểm/render; chưa đồngbộ44ảnhnày.4hìnhthiếtkếngoàiUCcầnchỉnhfont;439×615ptchoARCH/NAV,535ptchoUC.
+- Lỗi429đọcchungprojectđãphụchồi;khôngghi lạimù, readbacklô22bảngđạt. Tiếp theođồngbộ44ảnh/4hình, reviewđộclậptoànCh3/PDF,fixvàverifycuối. Chưa nghiệmthu toànchương.
+
+## Điểm tiếp tục RPT-026 — 03/12/2026, đang triển khai
+
+- PO yêu cầu tiếp tục trực tiếp, không duyệt kế hoạch lại; [Master Plan](nexedu-main/CHAPTER-03-FINAL-MASTER-IMPLEMENTATION-PLAN.md) đã thay cấu trúc bảng nhãn/nội dung bằng ô thông tin chung gộp ngang + luồng hai cột tác nhân/hệ thống; cấm Sequence chia panel, chữ thực tối thiểu10pt, chỉ Plugin/API và render local, không browser.
+- API revision đầu lượt xác nhận25UC, không còn35UC; các phần25đặc tả/50model/kiến trúc đã triển khai từ lượt trước, không làm lại baseline nghiệp vụ. Checkpoint RPT-025 ngay dưới là lịch sử trước implementation.
+- Đã đọc trực tiếp Docs và mẫu Drive; XML bảng mẫu xác nhận grid4394/4394twip và gridSpan2. Ba mẫu đang thực hiện: UC-01 đăng ký, UC-17 mua khóa học, UC-10 nghiên cứu. Main giữ quyền ghi Docs duy nhất; LunaHigh hỗ trợ bảng/diagram/review độc lập.
+- Export_file trả403 nhưng stream PDF qua fetch của Drive Plugin thành công,282trang. Đã render và xem hai trang mẫu41/94: Activity chưa có lane, nhãn tác nhân cũ; chưa nghiệm thu hình hiện tại. BảnPDF là artifactQA tạm, không bản báo cáo song song.
+- Tiếp theo: chốt ba bảng/cặp hình mẫu, APIreadback+PDFQA; áp dụng22UC, chuẩn hóa toànCh3, review→fix→verify, ghi nguồn/hash/object/kích thước cuối. Chưa claim hoàn thiện hoặc đã đồng bộ các hình nguồn đang sửa. NgoàiCh3 giữ nguyên; generalUC/ERD trống.
+
+## Điểm tiếp tục RPT-025 — Master Plan Chương 3, 03/12/2026
+
+- [Master Implementation Plan duy nhất](nexedu-main/CHAPTER-03-FINAL-MASTER-IMPLEMENTATION-PLAN.md) hợp nhất quyết định, phạm vi, đặc tả và tiêu chí nghiệm thu. Chờ PO duyệt trước implementation; chưa sửa Docs trong lượt lập kế hoạch.
+- Audit35UC đã chốt23mục tiêu nghiệp vụ,23bảng/23Activity/23Sequence. Audit146model chọn50model/462thuộc tính chính để trình bày;96model còn lại có quyết định OUT trong ledger, không đồng nghĩa xóa chức năng.
+- Đã đọc trực tiếp Docs chính và mẫu qua Drive; nội dung văn bản Docs ở lượt đọc cuối giống lượt đầu (330864 ký tự), không có lệnh ghi Docs. Revision có thể thay giữa lượt đọc; không dùng token revision riêng lẻ làm bằng chứng nội dung thay đổi.
+- Kế hoạch khóa thứ tự bảng→Activity→Sequence, chỉ4tác nhânGuest/Learner/Creator/Admin, giữ trốngUseCase tổngquát/ERD, quy chuẩnAPI/batch/revisionguard, render/visualQA và kiểm tra phạm vi. Không làmCh4/TOC/danhmục/sốtrang.
+- Hai errata Ch1 đã chỉ rõ E01/E02 và có câu thay thế trong kế hoạch; chỉ sửa nếu PO duyệt phạm vi errata. Không tự mở rộng sửaCh1–2.
+- Các ghi chú RPT-024 dưới đây là lịch sử đang biên tập; không dùng completion-plan cũ hoặc đặc tả tạm làm nguồn chỉ dẫn cạnh tranh với Master Plan này. Nghiên cứu Luna dừng do giới hạn sử dụng; main hoàn thiện hợp nhất và reviewer độc lập kiểm tra kế hoạch.
+
+## Lượt RPT-024 đang thực hiện — 02/12/2026
+
+- 03/12: tạo [đặc tả kiến trúc và Use Case AI](nexedu-main/master-plan-ai-architecture-spec.md) làm annex nguồn nội bộ cho Chương 3. Chốt sáu owner, ranh giới BFF/Kong, outbox/Kafka/Redis/CPM và năm UC AI; Research mới dùng V6 Lite, còn V4/V5 là lịch sử tương thích. Chưa đồng bộ nội dung hoặc hình lên Google Docs; chưa tạo/render/kiểm tra hình trong lượt này.
+- Đã đọc Docs chính và mẫu Drive, nghiên cứu ba nhóm bằng Luna High; main tập trung ghi.
+- Đã sửa ba đoạn Chương 1–2: mua khóa học, nội dung riêng Creator, Research Advisor dùng bộ thực thi có nhật ký.
+- Đã gỡ chín hình ERD và caption khỏi Docs, giữ dòng thông tin liên miền; giữ mục ERD trống. Đang tái tổ chức, chưa chốt số hình/bảng.
+- Chưa nghiệm thu. Cần hoàn tất Use Case, sơ đồ, chi tiết schema và visual QA. Không sửa ứng dụng, không xuất/copy báo cáo.
+- Đã chuyển ARCH-001 vào 3.1.3 trước phần Use Case, object mới `kix.p2mevk1wkqxc`; giữ tỷ lệ và caption. Đã làm rõ tác nhân chính/phụ và ranh giới NexEdu. API so sánh cấu trúc bỏ index xác nhận Chương 4 trở đi giữ nguyên.
+- Nghiên cứu schema hiện ghi 146 model trên sáu dịch vụ; cần duyệt bản mô tả cột/migration trước khi chèn. Danh sách Use Case đang được chỉnh để loại một mục trùng và tách đối soát/chi trả; chưa coi số đếm nghiên cứu là số hoàn tất.
+- Đã chèn bảng users (User), 3.5.2.1, Bảng 3.24 tạm: 19 cột + header native năm cột; API readback so khớp đủ 100 ô, caption dưới bảng căn giữa, header lặp. DDL xác nhận UNIQUE email/username và unique expression lower(btrim(email)); đã thêm vào mô tả. Phân biệt SQL DEFAULT và Prisma uuid()/@updatedAt. Chưa visual QA bảng mới; chưa coi phần database hoàn tất.
+- Đã thay bảng danh sách cũ bằng 35 Use Case phân theo bảy nhóm, đủ năm cột ID/Tên/Mô tả/Chức năng/Ghi chú. Đã thay vùng 14 đặc tả + mục 3.3 gom sơ đồ bằng 35 đặc tả native (UC-01–UC-35), mỗi bảng 11 hàng/2 cột; API readback so khớp 770 ô. Định dạng Times New Roman 13, header đậm căn giữa/lặp, viền 0,75 pt, cột 105/334 pt. Caption đặc tả tạm Bảng 3.4–3.38; số các bảng kỹ thuật phía sau cần chốt lại.
+- Đặc tả OAuth đã sửa nhánh tạo LEARNER mới, không tự liên kết email trùng, chuyển lời mời Creator sang luồng riêng, và handoff một lần trước khi tạo phiên. Nguồn JSON nghiên cứu 35 trường hợp tại research/usecases-current.json; main đã kiểm tra riêng callback source.
+- Cặp Activity/Sequence chưa chèn đủ trong các mục mới; các hình tại mục 3.3 cũ đã gỡ khỏi Docs cùng vùng tổ chức cũ, nguồn canonical vẫn giữ để tái sử dụng. Đây là trạng thái đang biên tập, chưa đáp ứng DoD. Cần chốt lại đánh số heading/bảng/hình trong toàn Chương 3 sau khi đủ nội dung.
+- Browser MCP đã nối đúng tab Docs. Kiểm tra trực tiếp thấy bảng danh sách năm cột/header lặp đọc được; ID UC-12 bị xuống dòng do cột ID 38 pt nên cần nới cột ID/thu gọn ghi chú khi định dạng cuối. Snapshot phát hiện hai đoạn Chương 1 mới thay kế thừa Heading 3; đã sửa về NORMAL_TEXT/TNR13/căn đều qua API. Chưa chứng nhận visual QA toàn bộ.
+- Schema JSON đang bị main chặn dùng hàng loạt do parser PostgreSQL ghi nhầm TEXT NOT và NOT NULL=false; đã yêu cầu sửa và tự kiểm tra toàn bộ cột. Không đưa kết quả parser lỗi vào báo cáo.
+- Đã hoàn thiện thêm 22 bảng Auth (ngoài users), 3.5.2.2–3.5.2.23, Bảng 3.40–3.61 tạm; 1505 ô native được API readback so khớp toàn bộ, gồm 279 cột + 22 header. Có chức năng/model/tên vật lý/PK, index và FK thực với hành động ON DELETE/UPDATE, CHECK theo DDL. Caption dưới bảng căn giữa; header đậm căn giữa/lặp, cột tổng 439 pt. Còn cần danh sách tổng hợp, định nghĩa enum và visual QA.
+- Schema parser đã sửa và kiểm tra đủ 1989 cột/146 bảng. Riêng supporting_document_media_ids của InstructorRequest: SQL TEXT[] cho NULL, Prisma String[] bắt buộc; đã ghi rõ trong báo cáo và chọn NULL theo DDL. Không sửa schema/migration hay truy cập database.
+- Phân công hình: Auth agent UC02/03/05/06/07 (ACT014–018, SEQ007–011); diagram agent UC01/04 và UC08–17 (ACT012/013/019–028, SEQ005/006/012–021); schema agent chuyển sang UC18–23/28–30 (ACT029–037, SEQ022–030); main còn UC24–27/31–35. Chưa đánh dấu hình mới đạt khi agent còn sửa/kiểm tra.
+- 03/12/2026: đã thêm 32 bảng Catalog, 434 cột, 2330 ô native (gồm 32 header); API readback so khớp toàn bộ. Phạm vi 3.5.3.1–3.5.3.32, caption tạm Bảng 3.62–3.93. Đã áp dụng header lặp, cột tổng439pt, viền/caption theo nhóm database. Tổng mô tả chi tiết hiện 55/146 bảng (Auth23+Catalog32); còn Learning48/Payment18/AI18/Platform7, danh sách tổng hợp/enums và QA.
+- Main đã xem ACT012/SEQ005 và chưa chèn: Activity quá rộng làm chữ nhỏ trên439pt; Sequence đặt nhánh lỗi sau thành công và frame alt chưa đúng ngữ nghĩa. Đã yêu cầu diagram agent re-layout, dùng combined fragment đúng chỗ và chỉnh message/label. Không coi validator0error là chứng minh UML/độ đọc được. UC01/04 vẫn NEEDS_SYNC và chưa nghiệm thu.
+- Đã thử đọc Docs với Google API fields selector để giảm dữ liệu styles/objects không dùng trong mỗi lô; vẫn giữ revision/index/native table readback. Không xuất báo cáo.
+- 03/12: hoàn thiện 48 bảng Learning/601 cột (3245 ô gồm header), mục3.5.4.1–48/caption tạm3.94–141 và 18 bảng Payment/255 cột (1365 ô gồm header), mục3.5.5.1–18/caption tạm3.142–159. API readback so khớp toàn bộ trước định dạng; áp dụng style database thống nhất. Tổng hiện121/146 bảng, còn AI18+Platform7; danh sách tổng hợp/enums và visual QA còn thiếu.
+- Đọc Docs có gặp429 shared project quota một lần, lượt đọc lại thành công; không đổi connector, không tạo bản sao hoặc dùng đường xác thực khác. Lần lỗi không ghi Docs; mọi lô ghi có revision guard và đọc lại thành công.
+- 03/12: đã thêm AI18 bảng/319 cột và Platform7 bảng/82 cột; API so khớp2130ô và áp dụng style. Đủ146/146bảng,1989cột theo source sáu schema; chưa coi full database đạt trước QA semantics/layout. Caption chi tiết AI tạm3.160–177, Platform3.178–184.
+- Đã thêm hai bảng native tổng hợp:146bảng (dịch vụ/model/tên vật lý/chức năng) và45enum (dịch vụ/kiểu/giá trị); API so khớp726ô, header lặp/căn giữa/đậm, caption dưới bảng căn giữa. Caption tạm3.185/186; cần renumber theo thứ tự xuất hiện cuối.
+- Còn phải review mô tả chức năng/quan hệ/check/index và nguồn, loại jargon không cần thiết, kiểm tra trực quan bảng dài/kiểu tên dài, bảo toàn Chương4+; chưa claim applied database parity.
+- Main đang dựng9Activity cho UC24–27/31–35, mãACT038–046, nguồn drawio/SVG/PNG trong kho hình. Helper report-only finance-learning-activities.py có tự kiểm tra9UCduy nhất,10cạnh/hình và ký tự lỗi. Validator ACT0380error/3overlap do vòng ngoài+chấm giữa nút kết thúc; main đã xem ảnh và rút ngắn guard để chữ không cắt đường diamond. Chưa chèn hoặc coi9hình đạt trước kiểm tra cả bộ. Lô rút nhãn session35396 đã exit0 đủ9hình. Guard đầu vẫn cần giảm wrap; đã sửa font20/padding20 và bắt đầu render lại, xem handle tool mới nhất trước khi tiếp tục. Chưa claim tất cả nhãn đạt.
+- Đã chèn cặp UC24 ngay sau Bảng3.27: ACT038 object`kix.2stcrjpn8ceh`/captionHình3.52tạm, SEQ031 object`kix.n1clv3zgaa33`/captionHình3.53tạm. API readback xác nhận đúng thứ tự bảng→captionbảng→Activity→caption→Sequence→caption, hai ảnh thật. Nguồn source enrollmentcontroller đã kiểm tra trực tiếp; source/PNG local được main xem. Cần sửa kích thước API theo pixel chính xác (ACT1930x1474,SEQ1422x1663 tại thời điểm chèn), kiểm tra trên Docs và final renumber.
+- Main đã tạo đủ9Sequence UC24–27/31–35 với helper seqlayout offline, mãSEQ031–039. Bản đầu còn text self-call vượt frame và UC26 thiếu nhánh kiểm tra nộp bài riêng; đã sửa frame margin và nestedalt, đang render lại. UC24 ảnh đã chèn là bản trước lần render này; khi source thay phải đồng bộ ảnh lại, không coi đã sync final.
+- 03/12: đã chèn cặp UC34 (tiến độ bài học) ngay sau bảng đặc tả và trước UC35: ACT045/SEQ038, captionHình3.72/3.73tạm, main đã xem haiPNG và rút gọn nhãn lỗi Sequence để không cắt. Chèn giữ tỷ lệ theo1930x1474 và1212x1573, giới hạn439pt ngang/535pt cao. API readback xác nhận UC34 đúng1bảng/2ảnh, SEQ038`kix.lasfaisegiys`, ACT045`kix.1s2wcshnm6z5`; còn visualQA trong Docs. UC24 vẫn đúng1bảng/2ảnh.
+- Main dựng đủ9Sequence cho UC24–27/31–35; UC26 đã bổ sung nestedalt nộp bài sau admission. Nguồn canonical còn cần review và đồng bộ khi chỉnh. Không suy validator0error là đủ nghĩa UML.
+- [Kế hoạch/checklist nghiệm thu](../research/completion-plan.md). Các checkpoint RPT-023 dưới đây là lịch sử, không phải trạng thái hoàn tất của RPT-024.
+
 ## Checkpoint hiện hành — hoàn thiện Chương 3, 02/12/2026
 
+- Lượt đối chiếu ERD cuối đã sửa lực lượng quan hệ của các FK tùy chọn trong Auth, Catalog, Learning, Payment và AI theo Prisma schema; ResearchTask.delegationId còn có ràng buộc unique. Render và đồng bộ lại năm hình, validator không có lỗi/cảnh báo; API readback xác nhận toàn bộ thân tài liệu giữ nguyên ngoài năm object ID ảnh thay thế.
 - DOC-001 là bản chính thức duy nhất. Đã thay phần sườn Chương 3 bằng nội dung 3.1–3.8: phân tích tác nhân, 14 Use Case chuyên sâu, quy trình, kiến trúc sáu dịch vụ, giao tiếp/outbox/batch/Redis, dữ liệu, AI, bảo mật và điều hướng.
 - Có 23 bảng native (Bảng 3.1–3.23), 14 đặc tả đủ mục tiêu/tác nhân/tiền điều kiện/kích hoạt/luồng chính/ngoại lệ/hậu điều kiện/quy tắc. Header bảng được pin khi qua trang. Caption đặt dưới bảng.
 - Có 32 ảnh thực được chèn và 33 caption (Hình 3.1–3.33). Hình 3.1 là vùng trống có chủ đích duy nhất, dành cho người dùng tự vẽ Use Case tổng quát. Bộ hình gồm 4 Use Case phân hệ, 11 Activity, 3 Sequence (dùng lại SEQ-001), 3 Architecture, 1 góc nhìn logic liên miền, 9 ERD chọn lọc và 1 điều hướng. [Nguồn/hình/object ID](../figures/INDEX.md).
-- Soạn/chèn/định dạng bằng Google Drive Plugin batch API có requiredRevisionId; API readback cuối revision `AHj4eMQ2i0xGfHJN1PfKN2d44HXCh9JPtkfPuzOsn9_nYQl24w9vyRHL0wwrM124d5m20v6bpPzrVsyuUyvOIAm8ymCMo2zCQN35KocL68A` xác nhận đủ bảng, hình, đặc tả, số thứ tự, không còn marker. So sánh cấu trúc đã chuẩn hóa index xác nhận toàn bộ phần trước Chương 3 và từ Chương 4 trở đi giữ nguyên, gồm TOC/danh mục và tài liệu tham khảo.
+- Soạn/chèn/định dạng bằng Google Drive Plugin batch API có requiredRevisionId; API readback cuối revision `AHj4eMSjaltE9uOhZ0aGTvjlGxKKNnsFD0YAURX5nK0LuV9d9c2erUpiUD7cLQQ7aH-jaO7BehLZ3Zrfh7b4qUO4U-uLjY3CGx9226MSBZ0` xác nhận đủ bảng, hình, đặc tả, số thứ tự, không còn marker. So sánh cấu trúc đã chuẩn hóa index xác nhận toàn bộ phần trước Chương 3 và từ Chương 4 trở đi giữ nguyên, gồm TOC/danh mục và tài liệu tham khảo.
 - Các nghiên cứu do GPT-6 Luna High thực hiện theo miền, main duyệt nguồn và chỉ main ghi Docs. Review đã loại các đường submit/review/checkout cũ không còn được phục vụ, xác định đúng Creator tự công bố/hậu kiểm, Course checkout, chính sách chứng nhận, Research Lite journaled runner và polling. [Nghiệp vụ](nexedu-main/chapter-03-business-evidence.md), [kiến trúc/dữ liệu](nexedu-main/chapter-03-data-evidence.md), [AI](nexedu-main/chapter-03-ai-evidence.md), [review](nexedu-main/chapter-03-review.md), [review luồng](nexedu-main/chapter-03-review-flows.md).
 - Render offline bằng draw.io Desktop 32.6.10, giữ .drawio chỉnh sửa được và SVG/PNG. Đã xem hình, chỉnh nhãn/đường nối và kiểm tra lại chín ERD; không gửi sơ đồ lên renderer công khai. Validator cấu trúc kiểm tra 31 .drawio, không có file thất bại; SEQ-001 dùng lại bản Mermaid đã render/kiểm chứng trước.
 - Chrome MCP nối lại đúng tab REPORT_NEXEDU sau khi người dùng yêu cầu “mở lại đi”. Đã kiểm tra trực tiếp các trang đặc tả, bảng/caption, phân cấp heading và hình ERD trên Docs. Kiểm tra ảnh local bao phủ bộ hình; UI là kiểm tra trang đại diện, không phải chứng nhận mọi pixel của mọi trang giống Word.

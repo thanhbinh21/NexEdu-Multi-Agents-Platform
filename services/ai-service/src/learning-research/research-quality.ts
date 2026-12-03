@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { getEncoding } from 'js-tiktoken';
 import { z } from 'zod';
 import { serviceBodyHash } from '@lms/nestjs-common';
@@ -16,6 +17,9 @@ import {
   type ResearchGoalContextPacketV1,
   type ResearchGoalCoverageV1,
   type ResearchLiteAcceptedBriefV1,
+  type ResearchCriterionEvidenceV2Config,
+  type ResearchCriterionEvidenceV2Request,
+  type ResearchCriterionEvidenceV2Verification,
   type ResearchModeV1,
   type ResearchOutputProfile,
   type ResearchReportDocumentV1,
@@ -23,9 +27,16 @@ import {
   type ResearchStepArtifactV2,
   type StartResearchInputV1,
 } from '@lms/types';
-import { APPROVED_PUBLISHER_SCOPE_V1, APPROVED_PUBLISHER_SCOPE_V2, isResearchEvidenceProviderExportable } from './publisher-manifest.js';
+import {
+  APPROVED_PUBLISHER_SCOPE_V1,
+  APPROVED_PUBLISHER_SCOPE_V2,
+  PUBLISHER_INDEX_POLICY_VERSION_V2,
+  isResearchEvidenceProviderExportable,
+} from './publisher-manifest.js';
 import { tokenizeResearchTerms } from './research-source-reader.js';
 import { validateResearchStepArtifactV2 } from './research-validator.js';
+import { CriterionAssessmentInputError, verifyCriterionAssessment, type CriterionEvidenceVerifierOutput,
+  hashCriterionEvidencePacket, type CriterionEvidenceVerifierInput } from './criterion-evidence-verifier.js';
 
 const tokenizer = getEncoding('o200k_base');
 const MAX_CONTEXT_EXCERPT_CHARS = 4_000;
@@ -745,21 +756,21 @@ export function finalizeResearchStructuredReport(args: FinalizeResearchStructure
 }
 
 export const researchLiteResponseItemFactSchema = z.object({
-  claim: z.string().trim().min(1).max(800),
+  claim: z.string().trim().min(1).max(1_000),
   quote: z.string().trim().min(1).max(500),
   evidence: z.number().int().positive(),
 }).strict();
 
 export const researchLiteResponseItemAdviceSchema = z.object({
-  choice: z.string().trim().min(1).max(400),
-  tradeoff: z.string().trim().min(1).max(400),
-  when: z.string().trim().min(1).max(400),
-  nextStep: z.string().trim().min(1).max(400),
+  choice: z.string().trim().min(1).max(600),
+  tradeoff: z.string().trim().min(1).max(600),
+  when: z.string().trim().min(1).max(600),
+  nextStep: z.string().trim().min(1).max(600),
   evidence: z.array(z.number().int().positive()).min(1).max(6),
 }).strict();
 
 const researchLiteResponseEnvelopeSchema = z.object({
-  facts: z.array(z.unknown()).max(12),
+  facts: z.array(z.unknown()).max(14),
   advice: z.array(z.unknown()).max(4),
 }).strict();
 
@@ -774,11 +785,181 @@ export type FinalizeResearchLiteReportInput = {
   asOf: string;
   researchMode: ResearchModeV1;
   sourceTargets?: Readonly<Record<string, readonly string[]>>;
+  unapprovedCandidateDomains?: readonly string[];
 };
 
 export type FinalizeResearchLiteReportResult =
   | { valid: true; result: ResearchResultV1; facts: ResearchLiteFactV1[]; advice: ResearchLiteAdviceV1[] }
   | { valid: false; code: 'RESEARCH_OUTPUT_INVALID' };
+
+const criterionEvidenceV2ResponseSchema = z.object({
+  packetId: z.string().regex(/^[a-f0-9]{64}$/u),
+  draftTopOptionId: z.string().trim().min(1).max(120).optional(),
+  cells: z.array(z.object({
+    optionId: z.string().trim().min(1).max(120),
+    criterionId: z.string().trim().min(1).max(120),
+    rawVerdict: z.enum(['SUPPORTED', 'CONTRADICTED', 'INSUFFICIENT', 'CONFLICT']),
+    anchors: z.array(z.object({
+      evidenceId: z.string().trim().min(1).max(120),
+      quote: z.string().trim().min(1).max(1_000).refine(value => Array.from(value).length <= 120),
+      relation: z.enum(['SUPPORTS', 'CONTRADICTS']),
+      locator: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
+    }).strict()).max(2),
+  }).strict()).max(9),
+}).strict();
+
+export type FinalizeCriterionEvidenceV2ReportInput = Omit<FinalizeResearchLiteReportInput, 'response'> & {
+  response: unknown;
+  expectedPacketHash?: string;
+};
+export type FinalizeCriterionEvidenceV2ReportResult =
+  | { valid: true; result: ResearchResultV1; verification: ResearchCriterionEvidenceV2Verification }
+  | { valid: false; code: 'RESEARCH_OUTPUT_INVALID' };
+
+function excerptWithinUtf16Limit(value: string, limit = 1_600): string {
+  let result = '';
+  for (const point of value) {
+    if (result.length + point.length > limit) break;
+    result += point;
+  }
+  return result;
+}
+
+export function isResearchCriterionEvidenceV2ConfigValid(config: ResearchCriterionEvidenceV2Config): boolean {
+  const { inputHash: _inputHash, ...input } = config;
+  return serviceBodyHash(input) === config.inputHash;
+}
+
+export function buildCriterionEvidenceV2VerifierPacket(args: {
+  config: ResearchCriterionEvidenceV2Config;
+  evidence: readonly ResearchEvidenceV1[];
+  allowedPublisherKeys: readonly string[];
+  asOf: string;
+}): Omit<CriterionEvidenceVerifierInput, 'assessment' | 'packetHash'> | undefined {
+  const { config, evidence, allowedPublisherKeys, asOf } = args;
+  if (!isResearchCriterionEvidenceV2ConfigValid(config) || !Number.isFinite(Date.parse(asOf))
+    || (config.sourcePolicyVersion !== undefined && config.sourcePolicyVersion !== PUBLISHER_INDEX_POLICY_VERSION_V2)
+    || !allowedPublisherKeys.length || evidence.length > RESEARCH_QUALITY_BOUNDS_V1.maxSources) return undefined;
+  const metadataByUrl = new Map(config.evidenceMetadata.map(item => [item.url, item]));
+  const packetEvidence: CriterionEvidenceVerifierInput['evidence'] = [];
+  for (const item of evidence) {
+    const metadata = item.normalizedUrl ? metadataByUrl.get(item.normalizedUrl) : undefined;
+    if (item.stale || !item.excerpt || !metadata
+      || !isResearchEvidenceProviderExportable(item, Date.parse(asOf), allowedPublisherKeys)) continue;
+    const excerpt = excerptWithinUtf16Limit(item.excerpt);
+    packetEvidence.push({ id: item.evidenceId, url: item.normalizedUrl!, excerpt,
+      excerptHash: createHash('sha256').update(excerpt, 'utf8').digest('hex'), rightsRef: item.rightsRef,
+      ...(metadata.productId ? { productId: metadata.productId } : {}), ...(metadata.release ? { release: metadata.release } : {}),
+      ...(metadata.platform ? { platform: metadata.platform } : {}), ...(metadata.topic ? { topic: metadata.topic } : {}),
+      ...(metadata.metadataSpan ? { metadataSpan: metadata.metadataSpan } : {}),
+      metadataBasis: metadata.metadataBasis, rightsRecord: item });
+  }
+  if (new Set(packetEvidence.map(item => item.id)).size !== packetEvidence.length) return undefined;
+  return { asOf, options: config.options, criteria: config.criteria, evidence: packetEvidence };
+}
+
+/** Finalizes only an explicitly opted-in, hash-bound criterion-evidence-v2 assessment. */
+export function finalizeCriterionEvidenceV2Report(args: FinalizeCriterionEvidenceV2ReportInput): FinalizeCriterionEvidenceV2ReportResult {
+  const invalid = (): FinalizeCriterionEvidenceV2ReportResult => ({ valid: false, code: 'RESEARCH_OUTPUT_INVALID' });
+  const brief = researchLiteAcceptedBriefV1Schema.safeParse(args.brief);
+  const config = brief.success ? brief.data.criterionEvidenceV2 : undefined;
+  const evidenceResults = args.evidence.map(item => researchEvidenceV1Schema.safeParse(item));
+  if (!brief.success || !config || evidenceResults.some(item => !item.success)
+    || !z.string().datetime().safeParse(args.asOf).success) return invalid();
+
+  const evidence = evidenceResults.map(item => item.success ? item.data : undefined).filter((item): item is ResearchEvidenceV1 => Boolean(item));
+  const packet = buildCriterionEvidenceV2VerifierPacket({ config, evidence, allowedPublisherKeys: args.allowedPublisherKeys, asOf: args.asOf });
+  const packetHash = packet && hashCriterionEvidencePacket(packet);
+  if (!packet || !packetHash || args.expectedPacketHash !== undefined && args.expectedPacketHash !== packetHash) return invalid();
+  const responseInput = args.response === undefined && packet.evidence.length === 0
+    ? { packetId: packetHash, cells: packet.options.flatMap(option => packet.criteria.map(criterion => ({
+      optionId: option.id, criterionId: criterion.id, rawVerdict: 'INSUFFICIENT' as const, anchors: [],
+    }))) }
+    : args.response;
+  const response = criterionEvidenceV2ResponseSchema.safeParse(responseInput);
+  if (!response.success || response.data.packetId !== packetHash) return invalid();
+
+  let verification: CriterionEvidenceVerifierOutput;
+  try {
+    verification = verifyCriterionAssessment({ ...packet, packetHash: response.data.packetId,
+      assessment: { draftTopOptionId: response.data.draftTopOptionId, cells: response.data.cells } });
+  } catch (error) {
+    if (error instanceof CriterionAssessmentInputError) return invalid();
+    throw error;
+  }
+
+  const citedIds = [...new Set(verification.cells.flatMap(cell => cell.anchorAudits
+    .filter(anchor => anchor.valid).map(anchor => anchor.evidenceId)))];
+  const citedSources = evidence.filter(item => citedIds.includes(item.evidenceId));
+  const sourceNumberById = new Map(citedSources.map((source, index) => [source.evidenceId, index + 1]));
+  const cite = (id: string) => sourceNumberById.has(id) ? `[${sourceNumberById.get(id)}]` : '';
+  const decision = verification.decision;
+  const recommended = decision.type === 'RECOMMEND' ? config.options.find(option => option.id === decision.optionId) : undefined;
+  const isVi = brief.data.language === 'vi';
+  const disclaimer = isVi
+    ? '> **Lưu ý kiểm tra cấu trúc (SSRC — chưa xác minh ngữ nghĩa):** Kết quả này chỉ xác minh liên kết trích dẫn, phạm vi metadata và điều kiện cấu trúc; chưa xác minh ngữ nghĩa (semantic entailment).'
+    : '> **Structural verification notice (SSRC — not semantically verified):** These checks verify quote spans, metadata scope, and export rights only; they do not verify semantic entailment.';
+  const decisionLine = isVi
+    ? (recommended
+        ? `## Kết luận kiểm tra cấu trúc\n\nKiểm tra cấu trúc đề xuất **${recommended.id}** (${recommended.productId})${verification.decision.reason === 'RESELECT' && response.data.draftTopOptionId ? ' sau khi chọn lại từ phương án nháp ban đầu' : ''}.`
+        : verification.decision.type === 'DEFER' && verification.decision.reason === 'NO_FEASIBLE_OPTION'
+          ? '## Quyết định hoãn (DEFER)\n\nKhông có lựa chọn nào trong gói bằng chứng hiện tại đáp ứng toàn bộ tiêu chí bắt buộc.'
+          : `## Quyết định hoãn (DEFER)\n\nChưa thể chốt lựa chọn qua các bước kiểm tra cấu trúc (${verification.decision.type === 'DEFER' ? verification.decision.reason.toLowerCase().replaceAll('_', ' ') : 'unclear'}).`)
+    : (recommended
+        ? `## Recommendation\n\nThe structural evidence checks recommend **${recommended.id}** (${recommended.productId})${verification.decision.reason === 'RESELECT' && response.data.draftTopOptionId ? ' after reselecting from the draft choice' : ''}.`
+        : verification.decision.type === 'DEFER' && verification.decision.reason === 'NO_FEASIBLE_OPTION'
+          ? '## Decision\n\nNo option in this packet passed every mandatory criterion (no feasible option).'
+          : `## Decision\n\nNo option passed every mandatory criterion (${verification.decision.type === 'DEFER' ? verification.decision.reason.toLowerCase().replaceAll('_', ' ') : 'unclear'}).`);
+  const verdictLabelsVi: Record<string, string> = {
+    SUPPORTED: 'đạt kiểm tra cấu trúc',
+    CONTRADICTED: 'bị phủ định theo cấu trúc',
+    INSUFFICIENT: 'chưa đủ bằng chứng khớp phạm vi',
+    CONFLICT: 'có mâu thuẫn cấu trúc',
+  };
+  const cellLines = verification.cells.map(cell => {
+    const criterion = config.criteria.find(item => item.id === cell.criterionId)!;
+    const anchors = cell.anchorAudits.filter(anchor => anchor.valid).map(anchor => cite(anchor.evidenceId)).filter(Boolean);
+    const verdictLabel = isVi ? (verdictLabelsVi[cell.effectiveVerdict] ?? cell.effectiveVerdict.toLowerCase()) : cell.effectiveVerdict.toLowerCase();
+    return `- **${cell.optionId} — ${criterion.text}:** ${verdictLabel}${anchors.length ? ` ${[...new Set(anchors)].join(' ')}` : ''}`;
+  });
+  const limitations = packet.evidence.length
+    ? [isVi
+        ? 'Kiểm tra cấu trúc SSRC chỉ xác minh liên kết trích dẫn và điều kiện metadata; chưa xác minh ngữ nghĩa (semantic entailment).'
+        : 'Structural applicability checks do not determine whether a quoted passage semantically entails the criterion.']
+    : [isVi
+        ? 'Không có trích đoạn nào khớp metadata đã khóa và quyền xuất nguồn; bộ kiểm tra tự động hoãn kết luận (0 lượt gọi mô hình).'
+        : 'No retrieved excerpt matched the frozen metadata and export policy; the verifier deferred without synthesis.'];
+  const reportText = isVi
+    ? `${disclaimer}\n\n${decisionLine}\n\n## Chi tiết kiểm tra theo tiêu chí\n\n${cellLines.join('\n')}\n\n## Giới hạn\n\n${limitations[0]}`
+    : `${disclaimer}\n\n${decisionLine}\n\n## Criterion checks\n\n${cellLines.join('\n')}\n\n## Limitation\n\n${limitations[0]}`;
+  const summary = isVi
+    ? (verification.decision.type === 'RECOMMEND'
+        ? `Kiểm tra cấu trúc SSRC (chưa xác minh ngữ nghĩa) đề xuất ${verification.decision.optionId}.`
+        : `Kiểm tra cấu trúc SSRC (chưa xác minh ngữ nghĩa) hoãn kết luận: ${verification.decision.reason.toLowerCase().replaceAll('_', ' ')}.`)
+    : (verification.decision.type === 'RECOMMEND'
+        ? `Structural evidence checks recommend ${verification.decision.optionId}.`
+        : `Structural evidence checks defer: ${verification.decision.reason.toLowerCase().replaceAll('_', ' ')}.`);
+  const fullVerification: ResearchCriterionEvidenceV2Verification = {
+    ...verification,
+    asOf: args.asOf,
+    rightsVerifiedAt: args.asOf,
+    ...(config.sourcePolicyVersion ? { sourcePolicyVersion: config.sourcePolicyVersion } : {}),
+  };
+  const result = researchResultV1Schema.safeParse({ version: 1, status: 'PARTIAL', summary, reportText, findings: [],
+    sources: citedSources.map(source => ({ evidenceId: source.evidenceId, publisherKey: source.publisherKey, title: source.title,
+      ...(source.normalizedUrl ? { url: source.normalizedUrl } : {}), ...(source.entityId ? { entityId: source.entityId } : {}),
+      retrievedAt: source.retrievedAt, ...(source.publishedAtOrVersion ? { publishedAtOrVersion: source.publishedAtOrVersion } : {}),
+      rightsRef: source.rightsRef, ...(source.attribution ? { attribution: source.attribution } : {}), ...(source.licenseUrl ? { licenseUrl: source.licenseUrl } : {}) })),
+    conflicts: [], limitations, asOf: args.asOf,
+    reportMeta: { disposition: 'REPORT', ...(citedSources.length ? { provenanceMode: 'PARTIAL_EVIDENCE' as const } : {}),
+      researchMode: args.researchMode, generatedAt: args.asOf, finalizationVersion: 3, methodVersion: 'criterion-evidence-v2',
+      criterionEvidenceV2Verification: { packetHash: fullVerification.packetHash, assessmentHash: fullVerification.assessmentHash,
+        asOf: args.asOf, rightsVerifiedAt: args.asOf,
+        ...(config.sourcePolicyVersion ? { sourcePolicyVersion: config.sourcePolicyVersion } : {}),
+        decision: fullVerification.decision } },
+  });
+  return result.success ? { valid: true, result: result.data, verification: fullVerification } : invalid();
+}
 
 function hasLiteQuoteOverlap(claim: string, quote: string): boolean {
   const quoteTerms = new Set((quote.toLocaleLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []));
@@ -810,8 +991,124 @@ function escapeLiteQuote(value: string): string {
   return sanitizeResearchProseLinks(value, new Set()).replace(/[\r\n]+/gu, ' ').trim().replace(/([\[\]])/gu, '\\$1');
 }
 
-/** Projects a consented standalone StartResearchInputV1 into an immutable V6 Lite brief. */
-export function buildStandaloneResearchLiteBrief(input: StartResearchInputV1): ResearchLiteAcceptedBriefV1 {
+function splitLongGoalIntoFocusQuestions(goal: string): string[] {
+  if (goal.length <= 500) return [];
+  const rawUnits = goal.split(/(?<=[.!?;\n])\s+/u).map(part => part.trim()).filter(Boolean);
+  const units: string[] = [];
+  for (const unit of rawUnits) {
+    if (unit.length <= 480) {
+      units.push(unit);
+      continue;
+    }
+    let remaining = unit;
+    while (remaining.length > 480) {
+      const cut = remaining.lastIndexOf(' ', 480);
+      const splitAt = cut > 120 ? cut : 480;
+      units.push(remaining.slice(0, splitAt).trim());
+      remaining = remaining.slice(splitAt).trim();
+    }
+    if (remaining) units.push(remaining);
+  }
+  const chunks: string[] = [];
+  let current = '';
+  for (const unit of units) {
+    if (!current) {
+      current = unit;
+    } else if (current.length + 1 + unit.length <= 480) {
+      current = `${current} ${unit}`;
+    } else {
+      chunks.push(current);
+      current = unit;
+    }
+  }
+  if (current) chunks.push(current);
+  if (chunks.length <= 6) return chunks;
+  return [chunks[0]!, chunks[1]!, ...chunks.slice(-4)];
+}
+
+export const SSRC_DEMO_POSITIVE_GOAL =
+  '[SSRC Demo] Kiểm tra cấu trúc hỗ trợ JSON_TABLE giữa PostgreSQL 17 và PostgreSQL 16 theo tài liệu chính thức.';
+export const SSRC_DEMO_DEFER_GOAL =
+  '[SSRC Demo] Kiểm tra cấu trúc tiêu chí bắt buộc chưa có bằng chứng khớp phạm vi (DEFER).';
+
+/** Resolves Development-only SSRC demo criteria for canonical preset inputs. */
+export function resolveDevelopmentSsrcDemoBinding(
+  input: StartResearchInputV1,
+  env: NodeJS.ProcessEnv = process.env,
+): ResearchCriterionEvidenceV2Request | undefined {
+  if (env.NODE_ENV !== 'development') return undefined;
+  const goal = input.goal.trim();
+  const seeds = input.seeds;
+  if (
+    goal === SSRC_DEMO_POSITIVE_GOAL
+    && seeds.length === 2
+    && seeds[0] === 'https://www.postgresql.org/docs/17/functions-json.html'
+    && seeds[1] === 'https://www.postgresql.org/docs/16/functions-json.html'
+  ) {
+    return {
+      options: [
+        { id: 'pg17', productId: 'postgresql', release: '17' },
+        { id: 'pg16', productId: 'postgresql', release: '16' },
+      ],
+      criteria: [
+        {
+          id: 'json-table',
+          text: 'Hỗ trợ hàm SQL/JSON JSON_TABLE trong phiên bản 17',
+          applicability: { release: '17' },
+        },
+      ],
+      evidenceMetadata: [
+        {
+          url: 'https://www.postgresql.org/docs/17/functions-json.html',
+          productId: 'postgresql',
+          release: '17',
+          metadataBasis: 'PINNED_URL',
+        },
+        {
+          url: 'https://www.postgresql.org/docs/16/functions-json.html',
+          productId: 'postgresql',
+          release: '16',
+          metadataBasis: 'PINNED_URL',
+        },
+      ],
+    };
+  }
+  if (
+    goal === SSRC_DEMO_DEFER_GOAL
+    && seeds.length === 1
+    && seeds[0] === 'https://www.postgresql.org/docs/17/functions-json.html'
+  ) {
+    return {
+      options: [
+        { id: 'pg17', productId: 'postgresql', release: '17' },
+        { id: 'pg16', productId: 'postgresql', release: '16' },
+      ],
+      criteria: [
+        {
+          id: 'gpu-cluster-support',
+          text: 'Hỗ trợ chuẩn giao tiếp GPU Cluster trên phiên bản 18',
+          applicability: { release: '18', platform: 'gpu-cluster' },
+        },
+      ],
+      evidenceMetadata: [
+        {
+          url: 'https://www.postgresql.org/docs/18/functions-json.html',
+          productId: 'postgresql',
+          release: '18',
+          platform: 'gpu-cluster',
+          metadataBasis: 'PINNED_URL',
+        },
+      ],
+    };
+  }
+  return undefined;
+}
+
+/** Projects a consented standalone StartResearchInputV1 into an immutable V6/V7 Lite brief. */
+export function buildStandaloneResearchLiteBrief(
+  input: StartResearchInputV1,
+  internalCriterionEvidenceV2?: ResearchCriterionEvidenceV2Request,
+): ResearchLiteAcceptedBriefV1 {
   const constraintEntries: Array<{ text: string; basis: 'USER_PROVIDED' }> = [];
   const pushConstraint = (raw: string | undefined) => {
     const normalized = raw?.trim().slice(0, 400);
@@ -842,8 +1139,18 @@ export function buildStandaloneResearchLiteBrief(input: StartResearchInputV1): R
     packetHash: serviceBodyHash(input),
     goal: trimmedGoal,
     language: input.language,
-    focusQuestions: trimmedGoal.length > 500 ? [trimmedGoal.slice(0, 500)] : [],
+    focusQuestions: splitLongGoalIntoFocusQuestions(trimmedGoal),
     constraints: constraintEntries,
+    ...(internalCriterionEvidenceV2 ? { criterionEvidenceV2: {
+      methodVersion: 'criterion-evidence-v2',
+      sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2,
+      ...internalCriterionEvidenceV2,
+      inputHash: serviceBodyHash({
+        methodVersion: 'criterion-evidence-v2',
+        sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2,
+        ...internalCriterionEvidenceV2,
+      }),
+    } } : {}),
   });
 }
 
@@ -920,9 +1227,9 @@ export function finalizeResearchLiteReport(args: FinalizeResearchLiteReportInput
       + `${vi ? 'Tài liệu làm cơ sở tư vấn' : 'Sources informing advice'}: ${citations(cited)}`;
   });
   const reportText = [
-    ...(factLines.length ? [`## ${vi ? 'Dữ kiện được trích dẫn' : 'Quoted facts'}\n\n${factLines.join('\n\n')}`] : []),
     ...(adviceLines.length ? [`## ${vi ? 'Tư vấn của mô hình (nhận định suy luận)' : 'Advisor inference'}\n\n${vi ? 'Phần này là phân tích và đánh đổi do mô hình đưa ra, không phải phát biểu được trích nguyên văn từ nguồn.'
       : 'This section is model analysis and trade-off guidance, not a verbatim statement from a source.'}\n\n${adviceLines.join('\n\n')}`] : []),
+    ...(factLines.length ? [`## ${vi ? 'Dữ kiện được trích dẫn' : 'Quoted facts'}\n\n${factLines.join('\n\n')}`] : []),
   ].join('\n\n');
   const findings: ResearchResultV1['findings'] = facts.map((fact, index) => {
     const source = exportableByIndex.get(fact.evidence)!;
@@ -933,15 +1240,28 @@ export function finalizeResearchLiteReport(args: FinalizeResearchLiteReportInput
   const fallback = vi ? 'Chưa có phát hiện được xác thực để trình bày.'
     : 'No validated findings or evidence-linked advice were available.';
   const canonicalReport = reportText || fallback;
+  const unapprovedHosts = [...new Set((args.unapprovedCandidateDomains ?? []).map(host => host.trim()).filter(Boolean))];
+  const unapprovedLimitation = unapprovedHosts.length
+    ? [vi
+        ? `Một số tên miền tài liệu gợi ý (${unapprovedHosts.join(', ')}) nằm ngoài phạm vi nhà xuất bản được phê duyệt của NexEdu nên hệ thống không truy cập trực tiếp.`
+        : `Suggested external hosts (${unapprovedHosts.join(', ')}) are outside NexEdu's approved publisher scope and were not fetched.`]
+    : [];
+  const limitations = insufficient
+    ? [fallback, ...unapprovedLimitation]
+    : [
+        ...(comparisonEvidenceMissing && advice.length === 0
+          ? [vi ? 'Chưa đủ bằng chứng từ các phương án để đưa ra khuyến nghị so sánh.'
+              : 'Comparative advice was withheld because evidence from each option was not available.']
+          : []),
+        ...unapprovedLimitation,
+      ];
   const result = researchResultV1Schema.safeParse({ version: 1, status: insufficient ? 'INSUFFICIENT_EVIDENCE' : 'PARTIAL',
     summary: researchTextSummary(canonicalReport), reportText: canonicalReport, findings,
     sources: citedSources.map(source => ({ evidenceId: source.evidenceId, publisherKey: source.publisherKey,
       title: source.title, ...(source.normalizedUrl ? { url: source.normalizedUrl } : {}), ...(source.entityId ? { entityId: source.entityId } : {}),
       retrievedAt: source.retrievedAt, ...(source.publishedAtOrVersion ? { publishedAtOrVersion: source.publishedAtOrVersion } : {}),
       rightsRef: source.rightsRef, ...(source.attribution ? { attribution: source.attribution } : {}), ...(source.licenseUrl ? { licenseUrl: source.licenseUrl } : {}) })),
-    conflicts: [], limitations: insufficient ? [fallback] : comparisonEvidenceMissing
-      ? [vi ? 'Chưa đủ bằng chứng từ các phương án để đưa ra khuyến nghị so sánh.'
-        : 'Comparative advice was withheld because evidence from each option was not available.'] : [], asOf: args.asOf,
+    conflicts: [], limitations, asOf: args.asOf,
     reportMeta: { disposition: 'REPORT', ...(!insufficient ? { provenanceMode: citedIds.size ? 'PARTIAL_EVIDENCE' : 'MODEL_ONLY_ADVISORY' } : {}),
       researchMode: args.researchMode, generatedAt: args.asOf, finalizationVersion: 3 },
   });

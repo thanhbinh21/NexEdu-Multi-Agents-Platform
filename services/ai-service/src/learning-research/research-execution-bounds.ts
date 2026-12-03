@@ -7,13 +7,14 @@ import {
   RESEARCH_QUALITY_BOUNDS_V5,
   RESEARCH_QUALITY_BOUNDS_V6,
   RESEARCH_QUALITY_BOUNDS_V6_LEGACY,
+  RESEARCH_QUALITY_BOUNDS_V7,
   researchExecutionJournalV2Schema,
   type ResearchExecutionJournalV2,
 } from '@lms/types';
 
 export type ResearchQualityExecutionBounds = typeof RESEARCH_QUALITY_BOUNDS_V1 | typeof RESEARCH_QUALITY_BOUNDS_V2
   | typeof RESEARCH_QUALITY_BOUNDS_V3 | typeof RESEARCH_QUALITY_BOUNDS_V4 | typeof RESEARCH_QUALITY_BOUNDS_V5
-  | typeof RESEARCH_QUALITY_BOUNDS_V6_LEGACY | typeof RESEARCH_QUALITY_BOUNDS_V6;
+  | typeof RESEARCH_QUALITY_BOUNDS_V6_LEGACY | typeof RESEARCH_QUALITY_BOUNDS_V6 | typeof RESEARCH_QUALITY_BOUNDS_V7;
 export type ResearchExecutionBounds = typeof RESEARCH_GRAPH_V2_BOUNDS | ResearchQualityExecutionBounds;
 
 export class ResearchExecutionBoundsError extends Error {
@@ -109,7 +110,8 @@ export function resolveResearchExecutionBounds(journal: ResearchExecutionJournal
         : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V4.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V4
           : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V5.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V5
             : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6_LEGACY.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V6_LEGACY
-              : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V6 : undefined;
+              : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V6
+                : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V7 : undefined;
   if (value.qualityVersion !== 1 || !expected || value.boundsVersion !== expected.boundsVersion || !snapshot
     || Object.keys(snapshot).length !== Object.keys(expected).length
     || Object.entries(expected).some(([key, bound]) => snapshot[key as keyof typeof snapshot] !== bound)) {
@@ -164,7 +166,8 @@ export function getResearchFinalizationSuffixReserve(
   const deterministicFinalization = bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V4.boundsVersion
     || bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V5.boundsVersion
     || bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6_LEGACY.boundsVersion
-    || bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion;
+    || bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion
+    || bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion;
   if (!synthesisCompleted) steps.push({ input: bounds.maxPackedInputTokens, output: bounds.synthOutputTokens,
     time: bounds.synthTimeoutMs });
   if (!deterministicFinalization && !reviewCompleted) steps.push({ input: bounds.maxPackedInputTokens, output: bounds.reviewOutputTokens,

@@ -9,6 +9,7 @@ import {
   RESEARCH_QUALITY_BOUNDS_V4,
   RESEARCH_QUALITY_BOUNDS_V5,
   RESEARCH_QUALITY_BOUNDS_V6,
+  RESEARCH_QUALITY_BOUNDS_V7,
   researchCancelInputV1Schema,
   researchCapabilityViewV1Schema,
   researchExecutionJournalV1Schema,
@@ -22,6 +23,7 @@ import {
   type AiBackgroundJobV3,
   type ResearchCancelInputV1,
   type ResearchCapabilityViewV1,
+  type ResearchCriterionEvidenceV2Request,
   type ResearchDisplayState,
   type ResearchExecutionJournalV1,
   type ResearchExecutionJournalV2,
@@ -55,16 +57,28 @@ import { loadAuthorityCapacityPolicy } from './research-scheduling.js';
 import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { lockAiGovernanceRevision } from '../capabilities/ai-governance.service.js';
-import { APPROVED_PUBLISHERS, PUBLISHER_INDEX_POLICY_VERSION, PUBLISHER_INDEX_POLICY_VERSION_V2 } from './publisher-manifest.js';
+import {
+  APPROVED_PUBLISHERS,
+  APPROVED_PUBLISHER_SCOPE_V2,
+  isResearchEvidenceProviderExportable,
+  PUBLISHER_INDEX_POLICY_VERSION,
+  PUBLISHER_INDEX_POLICY_VERSION_V2,
+} from './publisher-manifest.js';
 import {
   evaluateResearchExecutionSessionAndWindow,
   resolveCurrentResearchExecutionSessionId,
 } from './research-execution-session.js';
 import { hasUnresolvedResearchProviderDispatch } from './research-recovery.js';
 import { classifyResearchPublicationIntegrity } from './research-finalization-integrity.js';
-import { buildStandaloneResearchLiteBrief, projectStructuredResearchReportForLearner } from './research-quality.js';
+import {
+  buildStandaloneResearchLiteBrief,
+  projectStructuredResearchReportForLearner,
+  resolveDevelopmentSsrcDemoBinding,
+  SSRC_DEMO_DEFER_GOAL,
+  SSRC_DEMO_POSITIVE_GOAL,
+} from './research-quality.js';
 
-export { buildStandaloneResearchLiteBrief };
+export { buildStandaloneResearchLiteBrief, SSRC_DEMO_DEFER_GOAL, SSRC_DEMO_POSITIVE_GOAL };
 
 export const RESEARCH_ACTIVE_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'] as const;
 const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
@@ -323,13 +337,17 @@ export function createInitialLangGraphQualityJournalV2(
   demo = false,
   researchLiteBrief?: ResearchLiteAcceptedBriefV1,
 ): ResearchExecutionJournalV2 {
-  const bounds = researchLiteBrief ? RESEARCH_QUALITY_BOUNDS_V6 : demo ? RESEARCH_QUALITY_BOUNDS_V5 : RESEARCH_QUALITY_BOUNDS_V4;
+  const bounds = researchLiteBrief
+    ? (researchLiteBrief.criterionEvidenceV2 ? RESEARCH_QUALITY_BOUNDS_V6 : RESEARCH_QUALITY_BOUNDS_V7)
+    : demo ? RESEARCH_QUALITY_BOUNDS_V5 : RESEARCH_QUALITY_BOUNDS_V4;
   return researchExecutionJournalV2Schema.parse({
     ...createInitialLangGraphJournalV2(workflowEpoch, asOf, providerPin, executionSessionId),
     boundsVersion: bounds.boundsVersion,
     qualityVersion: 1,
     quality: { bounds, contentVersion: 1, finalizationVersion: researchLiteBrief ? 3 : demo ? 2 : 1,
-      ...(researchLiteBrief ? { researchLiteBrief } : {}) },
+      ...(researchLiteBrief ? { researchLiteBrief } : {}),
+      ...(researchLiteBrief?.criterionEvidenceV2 ? { methodVersion: 'criterion-evidence-v2' as const,
+        criterionEvidenceV2: researchLiteBrief.criterionEvidenceV2 } : {}) },
   });
 }
 
@@ -662,7 +680,7 @@ export class ResearchTaskService {
         maxCustomFields: RESEARCH_BOUNDS.maxCustomFields,
         hardDeadlineMs: useV2
           ? (isResearchQualityEnabled()
-              ? (primaryProvider === 'deepseek' ? RESEARCH_QUALITY_BOUNDS_V6 : RESEARCH_QUALITY_BOUNDS_V4)
+              ? (primaryProvider === 'deepseek' ? RESEARCH_QUALITY_BOUNDS_V7 : RESEARCH_QUALITY_BOUNDS_V4)
               : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs
           : RESEARCH_BOUNDS.hardDeadlineMs,
       },
@@ -677,13 +695,19 @@ export class ResearchTaskService {
   async startResearch(
     ownerId: string,
     rawInput: unknown,
-    options: { conversationId?: string; parentRequestId?: string; traceId: string },
+    options: {
+      conversationId?: string;
+      parentRequestId?: string;
+      traceId: string;
+      internalCriterionEvidenceV2?: ResearchCriterionEvidenceV2Request;
+    },
   ): Promise<ResearchViewV1> {
     const parsed = startResearchInputV1Schema.safeParse(rawInput);
     if (!parsed.success) {
       throw new AgentRuntimeError('INVALID_INPUT', 400);
     }
     const input = parsed.data;
+    const resolvedCriterionEvidenceV2 = options.internalCriterionEvidenceV2 ?? resolveDevelopmentSsrcDemoBinding(input);
     const conversationId = options.conversationId ?? null;
     const parentRequestId = options.parentRequestId ?? (conversationId ? randomUUID() : null);
 
@@ -694,6 +718,7 @@ export class ResearchTaskService {
       language: input.language,
       ...(input.researchMode ? { researchMode: input.researchMode } : {}),
       ...(input.constraints ? { constraints: input.constraints } : {}),
+      ...(resolvedCriterionEvidenceV2 ? { criterionEvidenceV2: resolvedCriterionEvidenceV2 } : {}),
       asOf: input.asOf ?? null,
       versionConstraint: input.versionConstraint ?? null,
       consent: input.consent,
@@ -735,6 +760,8 @@ export class ResearchTaskService {
         return { created: false, view: toResearchView(existing) };
       }
 
+      const now = new Date();
+
       if (routeEvaluation?.governanceRevision !== undefined) {
         await lockAiGovernanceRevision(tx);
         const currentGovernance = await tx.aiGovernanceConfig.findUnique({
@@ -746,7 +773,6 @@ export class ResearchTaskService {
         }
       }
 
-      const now = new Date();
       const authority = await tx.aiRuntimeAuthority.findUnique({
         where: { id: 'ai' },
         select: { generation: true, state: true, capacityPolicy: true, capacityRevision: true },
@@ -821,7 +847,9 @@ export class ResearchTaskService {
       if (!primary) throw new AgentRuntimeError('CONSENT_STALE', 409);
       const researchProviderPin = primary.provider as 'deepseek' | 'vibi' | 'groq' | 'openai-compatible';
       const useResearchLite = useV2 && isResearchQualityEnabled() && researchProviderPin === 'deepseek';
-      const deadlineAt = new Date(now.getTime() + (useResearchLite ? RESEARCH_QUALITY_BOUNDS_V6
+      if (resolvedCriterionEvidenceV2 && !useResearchLite) throw new AgentRuntimeError('UNAVAILABLE', 503);
+      const deadlineAt = new Date(now.getTime() + (useResearchLite
+        ? (resolvedCriterionEvidenceV2 ? RESEARCH_QUALITY_BOUNDS_V6 : RESEARCH_QUALITY_BOUNDS_V7)
         : isResearchQualityEnabled() ? RESEARCH_QUALITY_BOUNDS_V4 : RESEARCH_GRAPH_V2_BOUNDS).hardDeadlineMs);
       if (primary.provider === 'vibi' && process.env.NEXEDU_VIBI_RESEARCH_GRANT_JSON && !loadVibiResearchTaskAuthorization({
         id: input.requestId, requestId: input.requestId, ownerId, input, sourcePolicyVersion: PUBLISHER_INDEX_POLICY_VERSION,
@@ -833,7 +861,7 @@ export class ResearchTaskService {
       const writerGeneration = authority?.generation ?? 1;
 
       const deterministicMatch =
-        input.seeds.length === 0 && !input.versionConstraint && !input.constraints && !input.additionalContext
+        !resolvedCriterionEvidenceV2 && input.seeds.length === 0 && !input.versionConstraint && !input.constraints && !input.additionalContext
           ? this.optimizer.matchDeterministicIntent({
               agent: 'AGENT_2_RESEARCH',
               text: input.goal,
@@ -896,7 +924,7 @@ export class ResearchTaskService {
         parentRequestId,
         delegationId: null,
         input,
-        ...(useResearchLite ? { researchLiteBrief: buildStandaloneResearchLiteBrief(input) } : {}),
+        ...(useResearchLite ? { researchLiteBrief: buildStandaloneResearchLiteBrief(input, resolvedCriterionEvidenceV2) } : {}),
         writerGeneration,
         deadlineAt,
         deliveryUntil: conversationId ? workingExpiresAt : null,
@@ -1053,6 +1081,19 @@ export class ResearchTaskService {
       throw new AgentRuntimeError('REPORT_NOT_READY', 409);
     }
 
+    const journal = researchExecutionJournalV2Schema.safeParse(row.usageJournal);
+    if (journal.success && parsedResult.data.sources.length > 0) {
+      const evidenceById = new Map(journal.data.evidenceRefs.map(item => [item.evidenceId, item]));
+      const nowMs = Date.now();
+      const allowedScope = row.sourcePolicyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2 ? APPROVED_PUBLISHER_SCOPE_V2 : undefined;
+      for (const source of parsedResult.data.sources) {
+        const ref = evidenceById.get(source.evidenceId);
+        if (ref && !isResearchEvidenceProviderExportable(ref, nowMs, allowedScope)) {
+          throw new AgentRuntimeError('REPORT_NOT_READY', 409);
+        }
+      }
+    }
+
     const rawInput =
       typeof row.input === 'object' && row.input !== null && !Array.isArray(row.input)
         ? (row.input as Record<string, unknown>)
@@ -1078,7 +1119,6 @@ export class ResearchTaskService {
         }
       : undefined;
 
-    const journal = researchExecutionJournalV2Schema.safeParse(row.usageJournal);
     const quality = journal.success ? journal.data.quality : undefined;
     return {
       id: row.id,

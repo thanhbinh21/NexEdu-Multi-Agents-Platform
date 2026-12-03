@@ -141,4 +141,44 @@ describe('V2 research source scope', () => {
     expect(matchApprovedPublisherUrl('https://docs.nestjs.com/script.js', APPROVED_PUBLISHER_SCOPE_V2)).toBeNull();
     expect(matchApprovedPublisherUrl('https://raw.githubusercontent.com/nestjs/docs.nestjs.com/master/content/microservices/kafka.md')).toBeTruthy();
   });
+
+  it('supports Adaptive V2 publishers (floating-ui, duckdb, datafusion) and MDN CSS URLs in V2 scope only', async () => {
+    expect(APPROVED_PUBLISHER_SCOPE_V2).toEqual(expect.arrayContaining([
+      'floating-ui-docs', 'duckdb-docs', 'datafusion-docs', 'mdn-docs',
+    ]));
+    expect(matchApprovedPublisherUrl('https://floating-ui.com/docs/shift', APPROVED_PUBLISHER_SCOPE_V2)?.publisherKey).toBe('floating-ui-docs');
+    const duckMatched = matchApprovedPublisherUrl('https://duckdb.org/docs/1.4/guides/performance/how_to_tune_workloads.html', APPROVED_PUBLISHER_SCOPE_V2);
+    expect(duckMatched?.publisherKey).toBe('duckdb-docs');
+    expect(duckMatched?.normalizedUrl).toBe('https://duckdb.org/docs/1.4/guides/performance/how_to_tune_workloads');
+    expect(matchApprovedPublisherUrl('https://duckdb.org/docs/2.0/configuration/overview.html', APPROVED_PUBLISHER_SCOPE_V2)?.normalizedUrl)
+      .toBe('https://duckdb.org/docs/2.0/configuration/overview');
+    expect(matchApprovedPublisherUrl('https://datafusion.apache.org/user-guide/configs.html', APPROVED_PUBLISHER_SCOPE_V2)?.publisherKey).toBe('datafusion-docs');
+    expect(matchApprovedPublisherUrl('https://floating-ui.com/docs/shift')).toBeNull();
+
+    const duckSitemap = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+      + '<url><loc>https://duckdb.org/docs/2.0/core_extensions/autocomplete.html</loc></url>'
+      + '<url><loc>https://duckdb.org/docs/2.0/configuration/overview.html</loc></url>'
+      + '</urlset>';
+    const duckCandidates = await searchPublisherIndex(
+      { version: 1, subQuestions: [], queries: ['DuckDB configuration memory limit'], publisherFamilies: ['duckdb-docs'], clarificationNeeded: false },
+      { policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: APPROVED_PUBLISHER_SCOPE_V2, maxIndexGets: 1 },
+      new AbortController().signal,
+      { fetchUrl: async () => response(duckSitemap, 'application/xml') },
+    );
+    expect(duckCandidates[0]?.normalizedUrl).toBe('https://duckdb.org/docs/2.0/configuration/overview');
+
+    const requested: string[] = [];
+    await searchPublisherIndex(
+      { version: 1, subQuestions: [], queries: ['CSS anchor positioning fallback'], publisherFamilies: ['mdn-docs'], clarificationNeeded: false },
+      { policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: APPROVED_PUBLISHER_SCOPE_V2, maxIndexGets: 1 },
+      new AbortController().signal,
+      {
+        fetchUrl: async (url) => {
+          requested.push(url.href);
+          return response('<main><a href="/en-US/docs/Web/CSS/Guides/Anchor_positioning">CSS Anchor Positioning</a></main>');
+        },
+      },
+    );
+    expect(requested[0]).toBe('https://developer.mozilla.org/en-US/docs/Web/CSS');
+  });
 });

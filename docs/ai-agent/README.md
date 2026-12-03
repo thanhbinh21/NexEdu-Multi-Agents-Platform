@@ -1,5 +1,7 @@
 # NexEdu AI Agent — documentation entry
 
+> **2026-12-03 ICT — Agent V1 Scope Closed (Post-SSRC Consolidation, Adaptive V7 & SSRC):** Đã hợp nhất lên `binhdevk4`, tích hợp SSRC (`criterion-evidence-v2`) và hoàn thiện Agent 2 Adaptive Research (`RESEARCH_QUALITY_BOUNDS_V7` trên DeepSeek `deepseek-v4.1-flash`) cùng Delegated UC1 `JOINED` qua Agent 1. Nghiệm thu P4 đạt Gate 1 `100%` (`152` `UNKNOWN` preserved) và Gate 2 LIVE `9/10` (`90%`). Xem [Demo Readiness Master Plan §11](NEXEDU-MULTI-AGENT-V1-DEMO-READINESS-MASTER-PLAN.md#11-nghiệm-thu-và-đóng-post-ssrc-agent-2-v1--2026-12-03-ict).
+
 > **2026-12-02 ICT — Multi-Agent V1 Development Closed (V6 Lite).** Multi-Agent V1 (Learning Copilot Groq + Technology Advisor **V6 Lite** DeepSeek, thống nhất Standalone & Delegated Research) đã hoàn thiện và chính thức đóng ở phạm vi Development. Xem hồ sơ nghiệm thu và đóng chính thức tại [Demo Readiness Master Plan §9](NEXEDU-MULTI-AGENT-V1-DEMO-READINESS-MASTER-PLAN.md#9-nghiệm-thu-cuối-và-đóng-multi-agent-v1--2026-12-02-ict). Các tài liệu G1–G5, D4 và `FIN-1–FIN-6` giữ vai trò provenance lịch sử.
 
 > **Agent 1 v1 · 2026-11-18 · PO APPROVED — DEVELOPMENT V1 FROZEN:** [Final Closure Report](AGENT-V1-FINAL-ACCEPTANCE-AND-HANDOFF.md#agent-1-v1-final-closure-report). Handoff ghi quyết định đóng v1 của PO. Các checkpoint dưới đây giữ vai trò provenance. Architecture Standards quy định contracts và safety, Development Master Plan giữ bản đồ A0–A7.

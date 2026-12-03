@@ -3,11 +3,13 @@ import {
   RESEARCH_QUALITY_BOUNDS_V4,
   RESEARCH_QUALITY_BOUNDS_V5,
   RESEARCH_QUALITY_BOUNDS_V6,
+  RESEARCH_QUALITY_BOUNDS_V7,
   researchExecutionJournalV2Schema,
   researchResultV1Schema,
 } from '@lms/types';
 import { assessResearchGoalCoverage, finalizeResearchStructuredReport, selectResearchContextForGoals,
-  finalizeResearchLiteReport, splitQualityTextSections } from './research-quality.js';
+  buildCriterionEvidenceV2VerifierPacket, finalizeCriterionEvidenceV2Report, finalizeResearchLiteReport,
+  splitQualityTextSections } from './research-quality.js';
 import { APPROVED_PUBLISHER_SCOPE_V2 } from './publisher-manifest.js';
 
 export type ResearchPublicationIntegrity = 'LEGACY' | 'VALID' | 'NO_PUBLICATION' | 'INVALID';
@@ -34,6 +36,8 @@ function hasFinalizationMarker(value: unknown): boolean {
     || bounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V5.boundsVersion
     || journal?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion
     || bounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion
+    || journal?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion
+    || bounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion
     || hasOwn(quality, 'finalizationVersion');
 }
 
@@ -170,27 +174,38 @@ function matchesStructuredFinalization(
     const quality = journal.quality;
     const acceptedBrief = quality?.researchLiteBrief;
     const plan = journal.plan;
+    const criterionEvidenceV2 = quality?.methodVersion === 'criterion-evidence-v2';
     if (!quality || !acceptedBrief || !plan?.brief || !quality.sourceTargets
-      || quality.selectedAnchorIds.length !== journal.evidenceRefs.length
-      || quality.selectedAnchorIds.some((id, index) => id !== journal.evidenceRefs[index]?.evidenceId)) return false;
+      || (quality.methodVersion === 'criterion-evidence-v2') !== (result.reportMeta.methodVersion === 'criterion-evidence-v2')
+      || (criterionEvidenceV2 ? (() => {
+        const packet = buildCriterionEvidenceV2VerifierPacket({ config: quality.criterionEvidenceV2!, evidence: journal.evidenceRefs,
+          allowedPublisherKeys: APPROVED_PUBLISHER_SCOPE_V2, asOf: journal.asOf });
+        const expectedIds = packet?.evidence.map(item => item.id) ?? [];
+        return !packet || quality.selectedAnchorIds.length !== expectedIds.length
+          || quality.selectedAnchorIds.some((id, index) => id !== expectedIds[index]);
+      })() : quality.selectedAnchorIds.length !== journal.evidenceRefs.length
+        || quality.selectedAnchorIds.some((id, index) => id !== journal.evidenceRefs[index]?.evidenceId))) return false;
     const synthResults = quality.settledResults.filter(item => item.stepId === 'report-synth');
     if (synthResults.length > 1) return false;
     const synth = synthResults[0]?.result;
-    const response = synth && 'researchLite' in synth ? synth.researchLite : undefined;
-    const noEvidenceNoSynthesis = journal.evidenceRefs.length === 0 && synthResults.length === 0
-      && !journal.steps['report-synth'] && quality.selectedAnchorIds.length === 0
-      && Object.keys(quality.sourceTargets).length === 0;
+    const response = criterionEvidenceV2
+      ? synth && 'criterionEvidenceV2' in synth ? synth.criterionEvidenceV2 : undefined
+      : synth && 'researchLite' in synth ? synth.researchLite : undefined;
+    const noEvidenceNoSynthesis = quality.selectedAnchorIds.length === 0 && synthResults.length === 0
+      && !journal.steps['report-synth'] && (criterionEvidenceV2 || Object.keys(quality.sourceTargets).length === 0);
     if (response === undefined && !noEvidenceNoSynthesis) return false;
-    const finalized = finalizeResearchLiteReport({
-      brief: { ...acceptedBrief, ...(plan.brief.targets ? { targets: plan.brief.targets } : {}) },
-      evidence: journal.evidenceRefs,
-      response,
-      allowedPublisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
-      asOf: journal.asOf,
-      researchMode: result.reportMeta.researchMode,
-      sourceTargets: quality.sourceTargets,
-    });
+    const finalBrief = { ...acceptedBrief, ...(plan.brief.targets ? { targets: plan.brief.targets } : {}) };
+    const finalized = criterionEvidenceV2
+      ? finalizeCriterionEvidenceV2Report({ brief: finalBrief, evidence: journal.evidenceRefs, response,
+        allowedPublisherKeys: APPROVED_PUBLISHER_SCOPE_V2, asOf: journal.asOf,
+        researchMode: result.reportMeta.researchMode, expectedPacketHash: quality.criterionEvidenceV2PacketHash })
+      : finalizeResearchLiteReport({ brief: finalBrief, evidence: journal.evidenceRefs, response,
+        allowedPublisherKeys: APPROVED_PUBLISHER_SCOPE_V2, asOf: journal.asOf,
+        researchMode: result.reportMeta.researchMode, sourceTargets: quality.sourceTargets,
+        ...(quality.unapprovedCandidateDomains ? { unapprovedCandidateDomains: quality.unapprovedCandidateDomains } : {}) });
     if (!finalized.valid || serviceBodyHash(finalized.result) !== serviceBodyHash(journal.resultCandidate)) return false;
+    if (criterionEvidenceV2 && (!('verification' in finalized)
+      || serviceBodyHash(finalized.verification) !== serviceBodyHash(quality.criterionEvidenceV2Verification))) return false;
     const draft = quality.drafts.find(item => item.stepId === 'report-synth');
     const reportText = finalized.result.reportText ?? finalized.result.summary;
     return Boolean(draft && draft.reportText === reportText && draft.hash === serviceBodyHash(reportText));
@@ -283,11 +298,11 @@ export function classifyResearchPublicationIntegrity(input: {
       : 'INVALID';
   }
   const quality = journal.quality;
-  const boundsVersion = quality?.finalizationVersion === 3
-    ? RESEARCH_QUALITY_BOUNDS_V6.boundsVersion
-    : quality?.finalizationVersion === 2 ? RESEARCH_QUALITY_BOUNDS_V5.boundsVersion : RESEARCH_QUALITY_BOUNDS_V4.boundsVersion;
-  if (!quality || journal.boundsVersion !== boundsVersion
-    || quality.bounds.boundsVersion !== boundsVersion || quality.finalizationVersion === undefined
+  const validBoundsVersions: readonly string[] = quality?.finalizationVersion === 3
+    ? [RESEARCH_QUALITY_BOUNDS_V6.boundsVersion, RESEARCH_QUALITY_BOUNDS_V7.boundsVersion]
+    : quality?.finalizationVersion === 2 ? [RESEARCH_QUALITY_BOUNDS_V5.boundsVersion] : [RESEARCH_QUALITY_BOUNDS_V4.boundsVersion];
+  if (!quality || !validBoundsVersions.includes(journal.boundsVersion)
+    || quality.bounds.boundsVersion !== journal.boundsVersion || quality.finalizationVersion === undefined
     || quality.contentVersion !== 1
     || result.reportMeta?.finalizationVersion !== quality.finalizationVersion
     || typeof input.resultHash !== 'string'

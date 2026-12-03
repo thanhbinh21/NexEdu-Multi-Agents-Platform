@@ -63,6 +63,7 @@ export function ResearchResultSummary({
   const reportMarkdown = formatResearchReportMarkdown(reportInput);
   const displayMarkdown = fullReport ? reportMarkdown.replace(/^# [^\n]+\n+/u, '') : reportMarkdown;
   const textTitle = result.reportText?.match(/^#\s+(.+)$/mu)?.[1]?.trim();
+  const isCriterionEvidenceV2 = result.reportMeta?.methodVersion === 'criterion-evidence-v2';
   const reportTextBodyMarkdown = result.reportText
     ? formatResearchReportMarkdown({ ...reportInput, result: { ...result, sources: [] } }).replace(/^# [^\n]+\n+/u, '')
     : '';
@@ -73,7 +74,7 @@ export function ResearchResultSummary({
         <div className="mx-auto max-w-[75ch] space-y-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{textTitle ?? canonical?.title ?? (fullReport ? 'Báo cáo nghiên cứu' : 'Tổng hợp nhanh')}</h2>
-          <p className="mt-1 text-xs text-muted-foreground">{result.reportText ? 'Báo cáo nghiên cứu và khuyến nghị' : fullReport ? 'Phân tích và đề xuất từ tài liệu đã xác minh' : 'Kết quả và gợi ý cho yêu cầu của bạn'}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{isCriterionEvidenceV2 ? 'Kết quả kiểm tra cấu trúc (SSRC — chưa xác minh ngữ nghĩa)' : result.reportText ? 'Báo cáo nghiên cứu và khuyến nghị' : fullReport ? 'Phân tích và đề xuất từ tài liệu đã xác minh' : 'Kết quả và gợi ý cho yêu cầu của bạn'}</p>
         </div>
       <div className="flex flex-wrap gap-2">
         {fullReport && result.status !== 'INSUFFICIENT_EVIDENCE' && onDownloadPdf && (
@@ -147,6 +148,11 @@ export function ResearchResultSummary({
 
       <div className="px-5 py-6 sm:px-8 sm:py-8">
       <div className="mx-auto min-w-0 max-w-[75ch] break-words [&_p]:text-[15px] [&_p]:leading-7 [&_li]:text-[15px] [&_li]:leading-7 [&_ul]:space-y-3 [&_ol]:space-y-3 [&_h2]:mt-8 [&_h2]:mb-3 [&_h2]:text-lg [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base">
+        {isCriterionEvidenceV2 && (
+          <div role="note" className="mb-5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-5 text-foreground">
+            <strong>Kiểm tra cấu trúc (SSRC — chưa xác minh ngữ nghĩa):</strong> Hệ thống chỉ kiểm tra liên kết trích dẫn, phạm vi phiên bản/nền tảng và quyền nguồn; không thay thế đánh giá ngữ nghĩa (semantic entailment).
+          </div>
+        )}
         {result.reportText ? <div className="space-y-5">
           <CompanionMarkdown text={reportTextBodyMarkdown} />
           {result.sources.length > 0 && <section>

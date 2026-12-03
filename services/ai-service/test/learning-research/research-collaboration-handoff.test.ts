@@ -82,6 +82,23 @@ const textFirstResult = researchResultV1Schema.parse({
   },
 });
 
+  const handoffResult = textFirstResult;
+  it('prepends the SSRC structural verification disclaimer before summary in JOIN formatReplySummary', () => {
+    const ssrcResult = researchResultV1Schema.parse({
+      ...handoffResult,
+      status: 'PARTIAL',
+      summary: 'Kiểm tra cấu trúc SSRC (chưa xác minh ngữ nghĩa) đề xuất pg17.',
+      reportMeta: {
+        ...handoffResult.reportMeta!,
+        finalizationVersion: 3,
+        methodVersion: 'criterion-evidence-v2',
+      },
+    });
+    const summary = formatReplySummary(ssrcResult, 'vi');
+    expect(summary).toContain('Lưu ý kiểm tra cấu trúc (SSRC — chưa xác minh ngữ nghĩa)');
+    expect(summary.indexOf('Lưu ý kiểm tra cấu trúc')).toBeLessThan(summary.indexOf('đề xuất pg17'));
+  });
+
 const evidenceList: ResearchEvidenceV1[] = [
   {
     evidenceId: 'ev-nestjs',

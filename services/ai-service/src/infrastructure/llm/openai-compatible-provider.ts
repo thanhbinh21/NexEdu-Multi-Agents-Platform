@@ -10,6 +10,7 @@ import {
   researchDecisionV1Schema,
   researchLegacyPlanV2Schema,
   researchModeSchema,
+  researchCriterionEvidenceV2AssessmentSchema,
   researchPlanV1Schema,
   researchPlanV2BriefWriterSchema,
   researchPlanV2QualityWriterSchema,
@@ -49,7 +50,9 @@ import {
   normalizeResearchStepArtifactV2ProviderOutput,
   normalizeResearchSynthesisProviderOutput,
   projectResearchPlanV2BriefWriter,
+  normalizeResearchPlanV2AdaptiveProviderOutput,
   normalizeResearchPlanV2DemoProviderOutput,
+  researchLiteProviderResponseSchema,
   researchPlanValidationFailure,
   researchQualityFailure,
   type ExtractedProviderResult,
@@ -725,14 +728,18 @@ export class OpenAiCompatibleProviderAdapter {
         }
         const allowedPublishers = isRecord(request.input) && Array.isArray(request.input.allowedPublishers)
           ? request.input.allowedPublishers.filter((value): value is string => typeof value === 'string') : [];
+        const adaptivePlan = qualityPlan && contentVersion && prepared.canonicalStep?.schemaName === 'research_plan_v2_adaptive';
+        const adaptiveResult = adaptivePlan ? normalizeResearchPlanV2AdaptiveProviderOutput(parsedJson, request.input) : undefined;
         const demoPlan = qualityPlan && contentVersion && prepared.canonicalStep?.schemaName === 'research_plan_v2_demo';
-        const writerPlan = qualityPlan && contentVersion && !demoPlan
+        const writerPlan = qualityPlan && contentVersion && !demoPlan && !adaptivePlan
           ? researchPlanV2BriefWriterSchema.safeParse(normalizeResearchPlanBriefWriter(parsedJson)) : undefined;
         if (writerPlan && !writerPlan.success) {
           return withDetails({ result: researchQualityFailure('PLAN', 'SCHEMA_MISMATCH', undefined, writerPlan.error.issues), usage,
             providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
         }
-        const normalizedPlan = demoPlan
+        const normalizedPlan = adaptivePlan
+          ? adaptiveResult?.plan
+          : demoPlan
           ? normalizeResearchPlanV2DemoProviderOutput(parsedJson, request.input)
           : qualityPlan && contentVersion
           ? projectResearchPlanV2BriefWriter(parsedJson, allowedPublishers, {
@@ -751,7 +758,11 @@ export class OpenAiCompatibleProviderAdapter {
             .map((issue) => `${issue.path.join('.') || 'root'}:${issue.code}`).join(',');
           throw malformed(`RESEARCH_PLAN_V2_SCHEMA_INVALID(${issueSummary})`);
         }
-        return withDetails({ result: { plan: plan.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+        return withDetails({ result: {
+          plan: plan.data,
+          ...(adaptiveResult ? { candidateUrls: adaptiveResult.candidateUrls, unmatchedTargetIds: adaptiveResult.unmatchedTargetIds } : {}),
+          model: profile.model, providerCalls: 1,
+        }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_DECIDE') {
         let parsedJson: unknown;
@@ -800,18 +811,35 @@ export class OpenAiCompatibleProviderAdapter {
         return withDetails({ result: { reportText: message.content.trim() }, usage, providerRequestId: responseId,
           responseHash, actualUsdMicros, reportedCostStatus });
       }
+      if (prepared.kind === 'RESEARCH_SYNTH_V2' && prepared.canonicalStep?.schemaName === 'criterion_evidence_v2') {
+        let parsed: unknown;
+        try { parsed = JSON.parse(message.content); } catch {
+          return withDetails({ result: researchQualityFailure('SYNTHESIS', 'INVALID_JSON'), usage,
+            providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+        }
+        const assessment = researchCriterionEvidenceV2AssessmentSchema.safeParse(parsed);
+        return withDetails({ result: assessment.success ? { criterionEvidenceV2: assessment.data }
+          : researchQualityFailure('SYNTHESIS', 'SCHEMA_MISMATCH', undefined, assessment.error.issues), usage,
+          providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+      }
       if (prepared.kind === 'RESEARCH_SYNTH_V2' && prepared.canonicalStep?.schemaName === 'research_advisor_lite_v1') {
         let parsed: unknown;
         try { parsed = JSON.parse(message.content); } catch {
           return withDetails({ result: researchQualityFailure('SYNTHESIS','INVALID_JSON'), usage,
             providerRequestId:responseId,responseHash,actualUsdMicros,reportedCostStatus });
         }
-        const envelope = isRecord(parsed) && Array.isArray(parsed.facts) && parsed.facts.length <= 12
+        const envelope = isRecord(parsed) && Array.isArray(parsed.facts) && parsed.facts.length <= 14
           && Array.isArray(parsed.advice) && parsed.advice.length <= 4
           && Object.keys(parsed).every(key => key === 'facts' || key === 'advice')
           ? { facts:parsed.facts, advice:parsed.advice } : undefined;
-        return withDetails({ result:envelope ? {researchLite:envelope} : researchQualityFailure('SYNTHESIS','SCHEMA_MISMATCH'),
-          usage,providerRequestId:responseId,responseHash,actualUsdMicros,reportedCostStatus });
+        if (envelope) {
+          return withDetails({ result: { researchLite: envelope },
+            usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+        }
+        const schemaCheck = researchLiteProviderResponseSchema.safeParse(parsed);
+        const issues = schemaCheck.success ? undefined : schemaCheck.error.issues;
+        return withDetails({ result: researchQualityFailure('SYNTHESIS', 'SCHEMA_MISMATCH', undefined, issues),
+          usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'RESEARCH_SYNTH_V2' && contentVersion
         && prepared.canonicalStep?.schemaName === 'research_report_structured_v2') {

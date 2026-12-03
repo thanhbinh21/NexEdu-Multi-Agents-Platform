@@ -7,6 +7,7 @@ import {
   RESEARCH_GRAPH_V2_BOUNDS,
   RESEARCH_QUALITY_BOUNDS_V5,
   RESEARCH_QUALITY_BOUNDS_V6,
+  RESEARCH_QUALITY_BOUNDS_V7,
   researchEvidenceV1Schema,
   researchExecutionJournalV1Schema,
   researchExecutionJournalV2Schema,
@@ -55,6 +56,9 @@ import {
   finalizeResearchTextReport,
   finalizeResearchStructuredReport,
   finalizeResearchLiteReport,
+  finalizeCriterionEvidenceV2Report,
+  buildCriterionEvidenceV2VerifierPacket,
+  isResearchCriterionEvidenceV2ConfigValid,
   mapMarkdownProse,
   sanitizeResearchProseLinks,
   selectResearchContextForGoals,
@@ -62,6 +66,7 @@ import {
   textWithoutMarkdownCode,
   isNarrowDirectQuoteEligible,
 } from './research-quality.js';
+import { hashCriterionEvidencePacket } from './criterion-evidence-verifier.js';
 import { classifyResearchPublicationIntegrity } from './research-finalization-integrity.js';
 import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
 import { classifyInferenceFallback } from '../infrastructure/llm/inference-fallback.js';
@@ -280,11 +285,37 @@ function findPublisherMentionIndex(text: string, publisher: typeof APPROVED_PUBL
   return indexes.length ? Math.min(...indexes) : Number.MAX_SAFE_INTEGER;
 }
 
+function buildResearchLiteQueryText(targetName: string, question: string, goal: string): string {
+  const cleanTarget = targetName.replace(/\s+/gu, ' ').trim();
+  const cleanQuestion = question.replace(/\s+/gu, ' ').trim();
+  const cleanGoal = goal.replace(/\s+/gu, ' ').trim();
+  const base = cleanQuestion.toLowerCase().includes(cleanTarget.toLowerCase())
+    ? cleanQuestion
+    : `${cleanTarget} ${cleanQuestion}`;
+  if (base.length <= 160) {
+    if (base.length >= 120 || cleanGoal.length <= base.length) return base;
+    const goalTail = cleanGoal.slice(-(160 - base.length - 1)).trim();
+    const combined = `${base} ${goalTail}`.replace(/\s+/gu, ' ').trim();
+    return combined.slice(0, 160);
+  }
+  const budget = Math.max(40, 159 - cleanTarget.length);
+  const headLen = Math.floor(budget * 0.45);
+  const tailLen = Math.max(20, budget - headLen - 1);
+  const head = cleanQuestion.slice(0, headLen).replace(/\s+\S*$/u, '').trim();
+  const tail = cleanQuestion.slice(-tailLen).replace(/^\S*\s+/u, '').trim();
+  const prefix = head.toLowerCase().includes(cleanTarget.toLowerCase()) ? head : `${cleanTarget} ${head}`;
+  return `${prefix} ${tail}`.replace(/\s+/gu, ' ').trim().slice(0, 160);
+}
+
 export function buildResearchLitePlan(
   accepted: ResearchLiteAcceptedBriefV1,
   allowedPublisherKeys: readonly string[],
 ): ResearchPlanV2 {
-  const focusQuestions = accepted.focusQuestions.length ? accepted.focusQuestions : [accepted.goal];
+  const focusQuestions = accepted.focusQuestions.length
+    ? accepted.focusQuestions
+    : accepted.goal.length > 500
+      ? [accepted.goal.slice(0, 500), accepted.goal.slice(-480).trim()].filter(Boolean)
+      : [accepted.goal];
   const goalIds = focusQuestions.map((_, index) => `advisor-focus-${index + 1}`);
   const briefText = `${accepted.goal} ${focusQuestions.join(' ')}`;
   const textTokens = new Set(normalizedResearchTerms(briefText));
@@ -347,7 +378,7 @@ export function buildResearchLitePlan(
   }));
   const queryPlan = focusQuestions.flatMap((question, index) => resolvedTargets.map(target => ({ question, index, target })))
     .slice(0, RESEARCH_QUALITY_BOUNDS_V6.maxQueries).map(({ question, index, target }) => {
-    const query = `${target.name} ${question} ${accepted.goal}`.replace(/\s+/gu, ' ').trim().slice(0, 160);
+    const query = buildResearchLiteQueryText(target.name, question, accepted.goal);
     const queryFamilies = target.publishers.length ? target.publishers : fallbackFamilies;
     return {
       queryId: `advisor-query-${index + 1}-${target.targetId}`, goalIds: [goalIds[index]!], targetId: target.targetId, query,
@@ -375,7 +406,7 @@ export function buildResearchLitePlan(
       deliverables: [{ deliverableId: 'advisor-report', title: 'Technology advisory report' }],
       goals, queryPlan,
     },
-    subQuestions: goals.map((goal) => ({ questionId: goal.goalId, question: goal.question, desiredEvidenceKind: 'COMPARISON' })),
+    subQuestions: goals.map((goal) => ({ questionId: goal.goalId, question: goal.question.slice(0, 400), desiredEvidenceKind: 'COMPARISON' })),
     queries: queryPlan.map((query) => query.query),
     publisherFamilies: publishers.length ? publishers : fallbackFamilies,
     initialActions: [], clarificationNeeded: false,
@@ -398,6 +429,15 @@ export function isResearchLiteEvidenceForTarget(
       || publisher.replacesDiscoveryFor === evidence.publisherKey
       || evidence.publisherKey === publisher.replacesDiscoveryFor);
   }
+  const targetLower = target.name.toLowerCase();
+  const evidencePublisher = APPROVED_PUBLISHERS.find((publisher) =>
+    allowedPublisherKeys.includes(publisher.publisherKey) && publisher.publisherKey === evidence.publisherKey);
+  if (evidencePublisher?.topicHints?.some((hint) => {
+    const lowerHint = hint.toLowerCase();
+    return lowerHint.includes(' ') ? targetLower.includes(lowerHint) : targetTerms.has(lowerHint);
+  })) {
+    return true;
+  }
   const sourceTerms = new Set(normalizedResearchTerms(`${evidence.title} ${evidence.excerpt ?? ''}`));
   const genericTerms = new Set(['about', 'after', 'against', 'among', 'and', 'approach', 'are', 'based', 'build', 'building',
     'compare', 'comparison', 'consider', 'deep', 'different', 'does', 'explain', 'for', 'from', 'how', 'implementation',
@@ -408,6 +448,118 @@ export function isResearchLiteEvidenceForTarget(
   if (!meaningful.length) return false;
   const matches = meaningful.filter((term) => sourceTerms.has(term)).length;
   return matches >= Math.min(2, meaningful.length) && matches / meaningful.length >= 0.5;
+}
+
+export function shouldUseAdaptivePlan(
+  accepted: ResearchLiteAcceptedBriefV1,
+  fastPlan: ResearchPlanV2,
+  input: { additionalContext?: string; versionConstraint?: string; constraints?: ProjectConstraintsV1 },
+  allowedPublisherKeys: readonly string[],
+): boolean {
+  const targets = fastPlan.brief?.targets ?? [];
+  const allTargetsDirectMatched = targets.length > 0 && targets.every((target) => {
+    const targetTerms = new Set(normalizedResearchTerms(target.name));
+    return APPROVED_PUBLISHERS.some((publisher) =>
+      allowedPublisherKeys.includes(publisher.publisherKey)
+      && approvedPublisherIdentityTermSets(publisher).some((terms) => terms.every((term) => targetTerms.has(term))),
+    );
+  });
+  if (!allTargetsDirectMatched) return true;
+  if (accepted.goal.length > 180 || accepted.focusQuestions.length > 1) return true;
+  if (input.additionalContext || input.versionConstraint || input.constraints) return true;
+  if (/(?:architecture|kiến trúc|blueprint|fallback|dự phòng|spill|nas\b|nfs\b|overflow|clipping|trade-?off|so sánh|compare|versus|\bvs\.?\b|chọn|nên dùng)/iu.test(accepted.goal)) {
+    return true;
+  }
+  return false;
+}
+
+export function alignAdaptivePlanToAcceptedBrief(
+  rawPlan: ResearchPlanV2,
+  accepted: ResearchLiteAcceptedBriefV1,
+): ResearchPlanV2 {
+  const expectedQuestions = accepted.focusQuestions.length ? accepted.focusQuestions : [accepted.goal];
+  const goals = expectedQuestions.map((question, index) => ({
+    goalId: `advisor-focus-${index + 1}`,
+    question: question.slice(0, 500),
+    priority: 'CORE' as const,
+    answerCriteria: [question.slice(0, 400)],
+    evidenceNeeds: [question.slice(0, 400)],
+    deliverableIds: ['advisor-report'],
+  }));
+  const rawBrief = rawPlan.brief;
+  const targets = (rawBrief?.targets?.length
+    ? rawBrief.targets
+    : [{ targetId: 'advisor-target-1', name: accepted.goal.slice(0, 160) }]).slice(0, 2);
+  const rawQueryPlan = rawBrief?.queryPlan ?? [];
+  const maxQueries = RESEARCH_QUALITY_BOUNDS_V7.maxQueries;
+  const queryPlan: ResearchBriefV1['queryPlan'] = [];
+  const pushQuery = (goalIndex: number, targetIndex: number, queryIndex: number) => {
+    const goal = goals[goalIndex]!;
+    const target = targets[targetIndex]!;
+    const forTarget = rawQueryPlan.filter((item) => item.targetId === target.targetId);
+    const source = forTarget[queryIndex % Math.max(1, forTarget.length)] ?? rawQueryPlan[0];
+    if (!source) return;
+    queryPlan.push({
+      queryId: `advisor-query-${queryPlan.length + 1}-${target.targetId}`,
+      goalIds: [goal.goalId],
+      targetId: target.targetId,
+      query: source.query.slice(0, 160),
+      publisherFamilies: source.publisherFamilies,
+      purpose: source.purpose,
+    });
+  };
+  if (goals.length * targets.length <= maxQueries) {
+    for (let g = 0; g < goals.length; g += 1) {
+      for (let t = 0; t < targets.length; t += 1) {
+        pushQuery(g, t, g);
+      }
+    }
+    if (queryPlan.length < maxQueries) {
+      for (let t = 0; t < targets.length && queryPlan.length < maxQueries; t += 1) {
+        const target = targets[t]!;
+        const extraQueries = rawQueryPlan.filter((item) => item.targetId === target.targetId);
+        for (let q = goals.length; q < extraQueries.length && queryPlan.length < maxQueries; q += 1) {
+          pushQuery(0, t, q);
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < maxQueries; i += 1) {
+      pushQuery(i % goals.length, i % targets.length, Math.floor(i / targets.length));
+    }
+  }
+  return researchQualityPlanV2Schema.parse({
+    ...rawPlan,
+    brief: {
+      ...(rawBrief ?? {
+        version: 1,
+        objective: accepted.goal,
+        audience: accepted.language === 'vi' ? 'Người học đưa ra quyết định kỹ thuật' : 'Learner making a technology decision',
+        language: accepted.language,
+        scope: accepted.goal,
+        exclusions: [],
+        assumptions: [],
+        deliverables: [{ deliverableId: 'advisor-report', title: 'Technology advisory report' }],
+      }),
+      objective: accepted.goal,
+      language: accepted.language,
+      scope: [accepted.goal, ...accepted.constraints.map((c) => c.text)].join('\n'),
+      targets,
+      assumptions: [
+        ...(rawBrief?.assumptions ?? []),
+        ...accepted.constraints.flatMap((constraint, index) => constraint.basis === 'ADVISOR_ASSUMPTION'
+          ? [{ id: `advisor-assumption-${index + 1}`, text: constraint.text, basis: 'INFERRED' as const }] : []),
+      ].slice(0, 8),
+      goals,
+      queryPlan: queryPlan.length ? queryPlan : rawQueryPlan.slice(0, maxQueries),
+    },
+    subQuestions: goals.map((goal) => ({
+      questionId: goal.goalId,
+      question: goal.question.slice(0, 400),
+      desiredEvidenceKind: 'COMPARISON' as const,
+    })),
+    queries: (queryPlan.length ? queryPlan : rawQueryPlan.slice(0, maxQueries)).map((item) => item.query),
+  });
 }
 
 @Injectable()
@@ -2302,8 +2454,13 @@ export class ResearchRunnerService {
     const finalizationStarted = Boolean(currentJournal.quality && currentJournal.steps['report-synth']);
     const demo = currentJournal.quality?.finalizationVersion === 2;
     const researchLite = currentJournal.quality?.finalizationVersion === 3;
+    const criterionEvidenceV2 = currentJournal.quality?.methodVersion === 'criterion-evidence-v2';
     if ((demo || researchLite) !== (lease.sourcePolicyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2)) {
       return this.commitTerminalFailed(lease, 'RESEARCH_OUTPUT_INVALID', [], currentJournal);
+    }
+    if (criterionEvidenceV2 && (!researchLite || !currentJournal.quality?.criterionEvidenceV2
+      || !isResearchCriterionEvidenceV2ConfigValid(currentJournal.quality.criterionEvidenceV2))) {
+      return this.commitTerminalFailed(lease, 'RESEARCH_OUTPUT_INVALID', currentJournal.evidenceRefs, currentJournal);
     }
     let lastPersistedJournal = currentJournal;
     if (currentJournal.waitState) {
@@ -2851,10 +3008,30 @@ export class ResearchRunnerService {
     };
 
     const runDemo = async (brief: ResearchBriefV1, activePlan: ResearchPlanV2): Promise<ResearchRunDisposition> => {
-      const bounds = researchLite ? RESEARCH_QUALITY_BOUNDS_V6 : RESEARCH_QUALITY_BOUNDS_V5;
+      const bounds = researchLite
+        ? (currentJournal.quality?.bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion
+            ? RESEARCH_QUALITY_BOUNDS_V7 : RESEARCH_QUALITY_BOUNDS_V6)
+        : RESEARCH_QUALITY_BOUNDS_V5;
       const acceptedBrief = currentJournal.quality?.researchLiteBrief;
       if (researchLite && !acceptedBrief) return this.commitTerminalFailed(lease, 'RESEARCH_OUTPUT_INVALID', currentJournal.evidenceRefs, currentJournal);
       const scope: readonly string[] = APPROVED_PUBLISHER_SCOPE_V2;
+      const planStepResult = currentJournal.quality?.settledResults.find(item => item.stepId === 'plan-1')?.result;
+      const adaptiveUnmatched = planStepResult && typeof planStepResult === 'object' && 'unmatchedTargetIds' in planStepResult
+        && Array.isArray((planStepResult as { unmatchedTargetIds?: unknown }).unmatchedTargetIds)
+        ? (planStepResult as { unmatchedTargetIds: unknown[] }).unmatchedTargetIds.filter((id): id is string => typeof id === 'string')
+        : undefined;
+      const unmatchedTargetSet = new Set<string>(adaptiveUnmatched ?? (brief.targets ?? [])
+        .filter((target) => {
+          const targetTerms = new Set(normalizedResearchTerms(target.name));
+          const hasPublisher = APPROVED_PUBLISHERS.some((publisher) =>
+            scope.includes(publisher.publisherKey)
+            && (approvedPublisherIdentityTermSets(publisher).some((terms) => terms.every((term) => targetTerms.has(term)))
+              || publisher.topicHints?.some((hint) => target.name.toLowerCase().includes(hint.toLowerCase()))));
+          const hasSeedsOrCandidates = (lease.input.seeds?.length ?? 0) > 0
+            || (currentJournal.quality?.adaptiveCandidateUrls?.length ?? 0) > 0;
+          return !hasPublisher && !hasSeedsOrCandidates;
+        })
+        .map((target) => target.targetId));
       const versionConstraint = lease.input.versionConstraint;
       const targetVersions = new Map(brief.targets!.map(target => [target.targetId,
         inferVersionConstraint(brief.targets!.length === 1 ? versionConstraint : undefined, target.name,
@@ -2875,10 +3052,11 @@ export class ResearchRunnerService {
           || brief.targets!.some(target => !claimed.has(target.targetId));
       }).map(goal => goal.goalId);
 
-      const collect = async (gap: boolean, goalIds: readonly string[]): Promise<boolean> => {
+      const collect = async (gap: boolean, goalIds: readonly string[], targetFilterIds?: readonly string[]): Promise<boolean> => {
         if (!(await stillOwned())) return false;
         const afterAnalysis = currentJournal.steps['analyze-1']?.status === 'SETTLED';
-        const queries = brief.queryPlan.filter(query => query.goalIds.some(id => goalIds.includes(id)));
+        const queries = brief.queryPlan.filter(query => query.goalIds.some(id => goalIds.includes(id))
+          && (!targetFilterIds || targetFilterIds.includes(query.targetId!)));
         const indexLimit = gap ? 2 : researchLite ? bounds.maxIndexGets : 4;
         const pageLimit = gap ? 4 : researchLite ? Math.min(bounds.maxSourceGets, bounds.maxSources) : 6;
         const debitIndex = currentJournal.readDebits.length;
@@ -2896,6 +3074,10 @@ export class ResearchRunnerService {
         const searched = new Set(currentJournal.quality!.searchedQueryIds);
         const excluded = new Set([...(currentJournal.failedSourceUrls ?? []), ...currentJournal.evidenceRefs.flatMap(item =>
           item.normalizedUrl ? [item.normalizedUrl] : [])]);
+        const mergedSeeds = [...new Set([
+          ...(lease.input.seeds ?? []),
+          ...(currentJournal.quality?.adaptiveCandidateUrls ?? []),
+        ])];
         let indexGets = 0;
         const batches: Array<{ query: ResearchBriefV1['queryPlan'][number]; candidates: ExternalSearchCandidate[] }> = [];
         for (const query of queries) {
@@ -2904,6 +3086,13 @@ export class ResearchRunnerService {
           if (!publisherFamilies.length) continue;
           const sourceKeys = new Set([...publisherFamilies, ...getApprovedPublishersForFamilies(publisherFamilies, scope)
             .flatMap(publisher => [publisher.publisherKey, publisher.replacesDiscoveryFor])]);
+          const matchingSeeds = mergedSeeds.filter(url => {
+            const approved = matchApprovedPublisherUrl(url, scope);
+            return approved && sourceKeys.has(approved.publisherKey);
+          });
+          if (query.targetId && unmatchedTargetSet.has(query.targetId) && !matchingSeeds.length) {
+            continue;
+          }
           const previous = indexGets;
           const searchPlan: ResearchPlanV1 = { version: 1, researchMode: effectiveMode,
             subQuestions: activePlan.subQuestions.filter(question => query.goalIds.includes(question.questionId)),
@@ -2912,10 +3101,7 @@ export class ResearchRunnerService {
             policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: scope,
             maxIndexGets: Math.max(0, Math.min(1, indexLimit - indexGets)),
             onIndexGet: () => { indexGets++; }, excludeUrls: excluded,
-            seeds: (lease.input.seeds ?? []).filter(url => {
-              const approved = matchApprovedPublisherUrl(url, scope);
-              return approved && sourceKeys.has(approved.publisherKey);
-            }),
+            seeds: matchingSeeds,
             versionConstraint: targetVersions.get(query.targetId!),
           }, indexSignal).catch(() => {
             indexGets = Math.max(indexGets, Math.min(indexLimit, previous + 1));
@@ -2949,7 +3135,8 @@ export class ResearchRunnerService {
           const read = await collectExternalFn([candidate], {
             policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: scope,
             maxSourceGets: 1, maxWireBytes: 512 * 1024, maxDecodedBytes: 2 * 1024 * 1024,
-            maxChars: 24_000, maxExcerptChars: 1_600, versionConstraint: sourceVersion,
+            maxChars: 24_000, maxExcerptChars: bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion ? 2_400 : 1_600,
+            versionConstraint: sourceVersion,
             queryTokens: [...new Set((researchLite
               ? tokenizeResearchTermsV2([acceptedBrief!.goal, ...acceptedBrief!.focusQuestions, ...matchedQueries].join(' '))
               : [...matchedQueries].flatMap(tokenizeResearchTerms)))],
@@ -3017,18 +3204,53 @@ export class ResearchRunnerService {
 
       const allGoals = brief.goals.map(goal => goal.goalId);
       if (researchLite) {
+        if (!currentJournal.steps['report-synth'] && !currentJournal.resultCandidate
+          && currentJournal.discoveryRound === 0 && !(await collect(false, allGoals))) return 'FENCED';
+        if (!criterionEvidenceV2 && bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion
+          && !currentJournal.steps['report-synth'] && !currentJournal.resultCandidate
+          && currentJournal.discoveryRound === 1) {
+          const coveredTargets = new Set(Object.values(sourceTargets()).flat());
+          const uncoveredTargetIds = (brief.targets ?? [])
+            .filter(target => !coveredTargets.has(target.targetId) && !unmatchedTargetSet.has(target.targetId))
+            .map(target => target.targetId);
+          if (uncoveredTargetIds.length > 0 && lease.deadlineAt.getTime() - Date.now() > bounds.synthTimeoutMs + 45_000) {
+            if (!(await collect(true, allGoals, uncoveredTargetIds))) return 'FENCED';
+          }
+        }
+        let selectedExcerpts = currentJournal.evidenceRefs;
+        let criterionPacketHash: string | undefined;
+        if (criterionEvidenceV2) {
+          const config = currentJournal.quality!.criterionEvidenceV2!;
+          const packet = buildCriterionEvidenceV2VerifierPacket({ config, evidence: selectedExcerpts,
+            allowedPublisherKeys: scope, asOf: currentJournal.asOf });
+          if (!packet) return this.commitTerminalFailed(lease, 'RESEARCH_OUTPUT_INVALID', currentJournal.evidenceRefs, currentJournal);
+          const eligibleEvidenceIds = new Set(packet.evidence.map(item => item.id));
+          selectedExcerpts = selectedExcerpts.filter(item => eligibleEvidenceIds.has(item.evidenceId));
+          criterionPacketHash = hashCriterionEvidencePacket(packet);
+          const persistedHash = currentJournal.quality!.criterionEvidenceV2PacketHash;
+          if (persistedHash && persistedHash !== criterionPacketHash) {
+            return this.commitTerminalFailed(lease, 'RESEARCH_OUTPUT_INVALID', currentJournal.evidenceRefs, currentJournal);
+          }
+          if (!persistedHash && currentJournal.steps['report-synth']) {
+            return this.commitTerminalFailed(lease, 'RESEARCH_OUTPUT_INVALID', currentJournal.evidenceRefs, currentJournal);
+          }
+        }
         if (!currentJournal.steps['report-synth'] && !currentJournal.resultCandidate) {
-          if (currentJournal.discoveryRound === 0 && !(await collect(false, allGoals))) return 'FENCED';
-          const selectedExcerpts = currentJournal.evidenceRefs;
-          if (selectedExcerpts.length > 0) {
+          if (criterionEvidenceV2 || selectedExcerpts.length > 0) {
             if (!(await persistJournal({ ...currentJournal, cursor: 'SYNTHESIZE', quality: { ...currentJournal.quality!,
-              selectedAnchorIds: selectedExcerpts.map(item => item.evidenceId) } }))) return 'FENCED';
+              selectedAnchorIds: selectedExcerpts.map(item => item.evidenceId),
+              ...(criterionPacketHash ? { criterionEvidenceV2PacketHash: criterionPacketHash } : {}) } }))) return 'FENCED';
+          }
+          if (selectedExcerpts.length > 0) {
             const result = await executeV2Step({
               stepId: 'report-synth', phase: 'SYNTH', inputSchema: 'research.synthesize.v2',
               inputPayload: { goal: acceptedBrief!.goal, language: acceptedBrief!.language, researchMode: effectiveMode,
                 asOf: currentJournal.asOf, subQuestions: activePlan.subQuestions, artifacts: [], selectedExcerpts,
                 researchLiteBrief: acceptedBrief!,
-                sourceTargets: Object.fromEntries(selectedExcerpts.map(item => [item.evidenceId, sourceTargets()[item.evidenceId]])) },
+                sourceTargets: Object.fromEntries(selectedExcerpts.map(item => [item.evidenceId, sourceTargets()[item.evidenceId]])),
+                ...(currentJournal.quality?.unapprovedCandidateDomains?.length
+                  ? { unapprovedCandidateDomains: currentJournal.quality.unapprovedCandidateDomains } : {}),
+                ...(criterionPacketHash ? { criterionEvidenceV2PacketHash: criterionPacketHash } : {}) },
               maxOutputTokens: bounds.synthOutputTokens, dependencyIds: [], questionIds: allGoals,
             });
             if (result.kind === 'WAIT_CAPACITY') return { ...result, usageJournal: currentJournal };
@@ -3040,16 +3262,24 @@ export class ResearchRunnerService {
           }
         }
         const settled = currentJournal.quality!.settledResults.find(item => item.stepId === 'report-synth')?.result;
-        const response = settled && 'researchLite' in settled ? settled.researchLite : undefined;
+        const response = criterionEvidenceV2
+          ? settled && 'criterionEvidenceV2' in settled ? settled.criterionEvidenceV2 : undefined
+          : settled && 'researchLite' in settled ? settled.researchLite : undefined;
         const finalBrief = { ...acceptedBrief!, ...(brief.targets?.length ? { targets: brief.targets } : {}) };
-        const finalized = finalizeResearchLiteReport({ brief: finalBrief, evidence: currentJournal.evidenceRefs, response,
-          allowedPublisherKeys: scope, asOf: currentJournal.asOf, researchMode: effectiveMode, sourceTargets: sourceTargets() });
+        const finalized = criterionEvidenceV2
+          ? finalizeCriterionEvidenceV2Report({ brief: finalBrief, evidence: currentJournal.evidenceRefs, response,
+            allowedPublisherKeys: scope, asOf: currentJournal.asOf, researchMode: effectiveMode, expectedPacketHash: criterionPacketHash })
+          : finalizeResearchLiteReport({ brief: finalBrief, evidence: currentJournal.evidenceRefs, response,
+            allowedPublisherKeys: scope, asOf: currentJournal.asOf, researchMode: effectiveMode, sourceTargets: sourceTargets(),
+            ...(currentJournal.quality?.unapprovedCandidateDomains?.length
+              ? { unapprovedCandidateDomains: currentJournal.quality.unapprovedCandidateDomains } : {}) });
         if (!finalized.valid || currentJournal.resultCandidate
           && serviceBodyHash(currentJournal.resultCandidate) !== serviceBodyHash(finalized.result)) {
           return this.commitTerminalFailed(lease, 'RESEARCH_OUTPUT_INVALID', currentJournal.evidenceRefs, currentJournal);
         }
         if (!(await persistJournal({ ...currentJournal, cursor: 'SYNTHESIZE', resultCandidate: finalized.result,
           quality: { ...currentJournal.quality!, goalCoverage: [],
+            ...(criterionEvidenceV2 && 'verification' in finalized ? { criterionEvidenceV2Verification: finalized.verification } : {}),
             drafts: [{ stepId: 'report-synth', hash: serviceBodyHash(finalized.result.reportText ?? finalized.result.summary), score: 0,
               reportText: finalized.result.reportText ?? finalized.result.summary }] } }))) return 'FENCED';
         return this.commitTerminal(lease, finalized.result.status === 'COMPLETE' ? 'COMPLETED' : 'PARTIAL',
@@ -3118,9 +3348,75 @@ export class ResearchRunnerService {
     if (!plan && researchLite) {
       const acceptedBrief = currentJournal.quality?.researchLiteBrief;
       if (!acceptedBrief) return this.commitTerminalFailed(lease, 'RESEARCH_OUTPUT_INVALID', currentJournal.evidenceRefs, currentJournal);
-      plan = buildResearchLitePlan(acceptedBrief, APPROVED_PUBLISHER_SCOPE_V2);
+      const fastPlan = buildResearchLitePlan(acceptedBrief, APPROVED_PUBLISHER_SCOPE_V2);
+      const isV7 = currentJournal.quality?.bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion;
+      let adaptiveCandidateUrls: string[] | undefined;
+      let unapprovedCandidateDomains: string[] | undefined;
+      if (!criterionEvidenceV2 && isV7 && shouldUseAdaptivePlan(acceptedBrief, fastPlan, lease.input, APPROVED_PUBLISHER_SCOPE_V2)) {
+        const planInput = {
+          goal: acceptedBrief.goal,
+          ...(lease.input.additionalContext ? { additionalContext: lease.input.additionalContext } : {}),
+          language: acceptedBrief.language,
+          researchMode: effectiveMode,
+          ...(lease.input.constraints ? { constraints: lease.input.constraints } : {}),
+          ...(lease.input.asOf ? { asOf: lease.input.asOf } : {}),
+          ...(lease.input.versionConstraint ? { versionConstraint: lease.input.versionConstraint } : {}),
+          allowedPublishers: APPROVED_PUBLISHER_SCOPE_V2,
+        };
+        const planStep = await executeV2Step({
+          stepId: 'plan-1',
+          phase: 'PLAN',
+          inputSchema: 'research.plan.v2',
+          inputPayload: planInput,
+          maxOutputTokens: currentJournal.quality?.bounds.planOutputTokens ?? RESEARCH_QUALITY_BOUNDS_V7.planOutputTokens,
+        });
+        if (planStep.kind === 'WAIT_CAPACITY') {
+          return { kind: 'WAIT_CAPACITY', retryAt: planStep.retryAt, dimension: planStep.dimension, stepId: planStep.stepId, usageJournal: currentJournal };
+        }
+        if (planStep.kind === 'FENCED_OR_EXPIRED') return isExpired() ? 'EXPIRED' : 'FENCED';
+        if (planStep.kind === 'UNCERTAIN') return 'UNCERTAIN';
+        if (planStep.kind === 'SETTLED' && planStep.result && typeof planStep.result === 'object' && !Array.isArray(planStep.result)) {
+          const resultObj = planStep.result as { plan?: unknown; candidateUrls?: unknown };
+          const parsedRawPlan = researchQualityPlanV2Schema.safeParse(resultObj.plan);
+          if (parsedRawPlan.success) {
+            try {
+              plan = alignAdaptivePlanToAcceptedBrief(parsedRawPlan.data, acceptedBrief);
+              const urls = Array.isArray(resultObj.candidateUrls)
+                ? resultObj.candidateUrls.filter((item): item is string => typeof item === 'string') : [];
+              const approvedUrls: string[] = [];
+              const unapprovedHosts: string[] = [];
+              for (const url of urls) {
+                if (matchApprovedPublisherUrl(url, APPROVED_PUBLISHER_SCOPE_V2)) {
+                  approvedUrls.push(url);
+                } else {
+                  try {
+                    const parsedUrl = new URL(url);
+                    if (parsedUrl.protocol === 'https:' && parsedUrl.hostname) {
+                      unapprovedHosts.push(parsedUrl.hostname.toLowerCase());
+                    }
+                  } catch {
+                    // ignore malformed candidate URL
+                  }
+                }
+              }
+              adaptiveCandidateUrls = [...new Set(approvedUrls)].slice(0, 6);
+              unapprovedCandidateDomains = [...new Set(unapprovedHosts)].slice(0, 8);
+            } catch {
+              plan = null;
+            }
+          }
+        }
+      }
+      if (!plan) {
+        plan = fastPlan;
+      }
       if (!(await persistJournal({ ...currentJournal, cursor: 'ACT', plan,
-        quality: { ...currentJournal.quality!, brief: plan.brief } }))) return isExpired() ? 'EXPIRED' : 'FENCED';
+        quality: {
+          ...currentJournal.quality!,
+          brief: plan.brief,
+          ...(adaptiveCandidateUrls?.length ? { adaptiveCandidateUrls } : {}),
+          ...(unapprovedCandidateDomains?.length ? { unapprovedCandidateDomains } : {}),
+        } }))) return isExpired() ? 'EXPIRED' : 'FENCED';
     }
     if (!plan) {
       const planInput = {
@@ -3213,13 +3509,17 @@ export class ResearchRunnerService {
     effectiveMode = plan.researchMode;
     if (demo || researchLite) {
       const brief = plan.brief;
-      const maxGoals = researchLite ? RESEARCH_QUALITY_BOUNDS_V6.maxGoals : RESEARCH_QUALITY_BOUNDS_V5.maxGoals;
-      const maxQueries = researchLite ? RESEARCH_QUALITY_BOUNDS_V6.maxQueries : RESEARCH_QUALITY_BOUNDS_V5.maxQueries;
+      const maxGoals = researchLite ? RESEARCH_QUALITY_BOUNDS_V7.maxGoals : RESEARCH_QUALITY_BOUNDS_V5.maxGoals;
+      const maxQueries = researchLite ? RESEARCH_QUALITY_BOUNDS_V7.maxQueries : RESEARCH_QUALITY_BOUNDS_V5.maxQueries;
+      const eachTargetCovered = brief?.targets?.every(target =>
+        brief.queryPlan.some(query => query.targetId === target.targetId)) ?? false;
+      const fullCartesianRequired = (brief?.goals.length ?? 0) * (brief?.targets?.length ?? 0) <= maxQueries;
+      const cartesianCovered = !fullCartesianRequired || (brief?.goals.every(goal => brief.targets!.every(target =>
+        brief.queryPlan.some(query => query.targetId === target.targetId && query.goalIds.includes(goal.goalId)))) ?? false);
       if (!brief?.targets?.length || brief.targets.length > 2 || brief.goals.length > maxGoals
         || brief.goals.some(goal => goal.answerCriteria.length !== 1)
         || brief.queryPlan.length > maxQueries || brief.queryPlan.some(query => !query.targetId || query.goalIds.length !== 1)
-        || brief.goals.some(goal => brief.targets!.some(target => !brief.queryPlan.some(query =>
-          query.targetId === target.targetId && query.goalIds.includes(goal.goalId))))) {
+        || !eachTargetCovered || !cartesianCovered) {
         return this.commitTerminalFailed(lease, 'RESEARCH_OUTPUT_INVALID', [], currentJournal);
       }
       return runDemo(brief, plan);

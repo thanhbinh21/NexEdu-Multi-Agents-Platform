@@ -8,7 +8,7 @@ import {
   AI_REQUEST_MAX_BYTES, aiCapabilityRequestSchema, aiCapabilitySchema, aiRequestReasonSchema, aiRequestViewSchema,
   companionGenerationInputSchema, companionReadDecisionInputV1Schema,
   backupConsentProfileSchema, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, RESEARCH_QUALITY_BOUNDS_V3, RESEARCH_QUALITY_BOUNDS_V4,
-  RESEARCH_QUALITY_BOUNDS_V6,
+  RESEARCH_QUALITY_BOUNDS_V6, RESEARCH_QUALITY_BOUNDS_V7,
   researchBackupClaimSchema, researchEvidenceV1Schema, researchExecutionJournalV1Schema, researchExecutionJournalV2Schema,
   researchGoalContextPacketV1Schema, researchQualityStepResultV1Schema, researchReportDocumentV1Schema, researchResultV1Schema,
   researchBriefV1Schema, researchLiteAcceptedBriefV1Schema, startResearchInputV1Schema,
@@ -47,7 +47,13 @@ import {
 import { isResearchEvidenceProviderExportable, isExtendedPublishersEnabled, matchApprovedPublisherUrl,
   APPROVED_PUBLISHER_SCOPE_V2, PUBLISHER_INDEX_POLICY_VERSION,
   PUBLISHER_INDEX_POLICY_VERSION_V2 } from '../learning-research/publisher-manifest.js';
-import { assessResearchGoalCoverage, buildStandaloneResearchLiteBrief, selectResearchContextForGoals } from '../learning-research/research-quality.js';
+import {
+  assessResearchGoalCoverage,
+  buildStandaloneResearchLiteBrief,
+  isResearchCriterionEvidenceV2ConfigValid,
+  resolveDevelopmentSsrcDemoBinding,
+  buildCriterionEvidenceV2VerifierPacket, selectResearchContextForGoals } from '../learning-research/research-quality.js';
+import { hashCriterionEvidencePacket } from '../learning-research/criterion-evidence-verifier.js';
 import { getResearchFinalizationSuffixReserve, resolveResearchExecutionBounds, ResearchExecutionBoundsError,
   type ResearchQualityExecutionBounds } from '../learning-research/research-execution-bounds.js';
 import {
@@ -232,7 +238,7 @@ function providerFailureDiagnostic(phase: unknown, outcome: unknown, provider: u
 }
 
 type Authority = { generation: number; state: 'ACTIVE' | 'DRAINING' | 'FROZEN'; backgroundTransportLane?: 'IN_MEMORY' | 'KAFKA'; quotaCheckpoint?: unknown };
-type PersistedCapabilityOwner = { ownerId: string; requestId: string; revision: number; conversationRequestId?: string;
+type PersistedCapabilityOwner = { ownerId: string; requestId: string; requestHash?: string; revision: number; conversationRequestId?: string;
   conversationId?: string | null; sourcePolicyVersion?: string; profileVersion?: string; termsVersion?: string;
   decisionCount?: number; checkpoint?: unknown; input?: unknown; usageJournal?: unknown; acceptedAt?: Date; conversationCreatedAt?: Date;
   status?: string; kind?: string; currentOperationId?: string | null };
@@ -1638,13 +1644,14 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (request.provenance.taskId !== request.resource.id) throw new AiCapabilityError('FORBIDDEN');
       const task = await db.researchTask.findUnique({
         where: { id: request.resource.id },
-        select: { ownerId: true, requestId: true, revision: true, acceptedAt: true, status: true, usageJournal: true, input: true,
+        select: { ownerId: true, requestId: true, requestHash: true, revision: true, acceptedAt: true, status: true, usageJournal: true, input: true,
           conversationId: true, sourcePolicyVersion: true, profileVersion: true, termsVersion: true },
       });
       if (task?.ownerId && (!request.provenance.actorId || request.provenance.actorId === task.ownerId)) {
         return {
           ownerId: task.ownerId,
           requestId: task.requestId,
+          requestHash: task.requestHash,
           revision: task.revision,
           acceptedAt: task.acceptedAt,
           status: task.status,
@@ -2475,7 +2482,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           || parsedInput.data.consent.termsVersion !== task.termsVersion) {
           throw new AiCapabilityError('CONSENT_STALE');
         }
-        const expectedBrief = buildStandaloneResearchLiteBrief(parsedInput.data);
+        const ssrcDemoBinding = resolveDevelopmentSsrcDemoBinding(parsedInput.data);
+        const expectedBrief = buildStandaloneResearchLiteBrief(parsedInput.data, ssrcDemoBinding);
         standaloneBinding = {
           packetHash: expectedBrief.packetHash,
           inputHash: serviceBodyHash(task.input),
@@ -3714,6 +3722,29 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private isResearchLitePlanDispatchPayloadBound(
+    request: AiCapabilityRequest,
+    journal: z.infer<typeof researchExecutionJournalV2Schema>,
+    allowedPublisherKeys: readonly string[] | undefined,
+    delegatedBinding: { packetHash: string; acceptedBriefHash: string } | undefined,
+  ): boolean {
+    const input = isRecord(request.input) ? request.input : undefined;
+    const quality = journal.quality;
+    const acceptedBrief = researchLiteAcceptedBriefV1Schema.safeParse(quality?.researchLiteBrief);
+    if (!input || !quality || !acceptedBrief.success || !allowedPublisherKeys?.length || !delegatedBinding
+      || acceptedBrief.data.criterionEvidenceV2 || quality.criterionEvidenceV2 || journal.plan
+      || delegatedBinding.packetHash !== acceptedBrief.data.packetHash
+      || delegatedBinding.acceptedBriefHash !== serviceBodyHash(acceptedBrief.data)
+      || input.qualityVersion !== 1 || input.contentVersion !== 1 || input.finalizationVersion !== 3
+      || input.repairFeedback !== undefined
+      || input.goal !== acceptedBrief.data.goal || input.language !== acceptedBrief.data.language
+      || !Array.isArray(input.allowedPublishers) || input.allowedPublishers.length === 0
+      || input.allowedPublishers.some((key) => typeof key !== 'string' || !allowedPublisherKeys.includes(key))) {
+      return false;
+    }
+    return request.dataPolicy === 'GENERAL';
+  }
+
   private isResearchLiteDispatchPayloadBound(
     request: AiCapabilityRequest,
     journal: z.infer<typeof researchExecutionJournalV2Schema>,
@@ -3745,6 +3776,18 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       || input.stepId !== undefined && input.stepId !== 'report-synth' || !Array.isArray(input.subQuestions)) {
       return false;
     }
+    const criterionConfig = acceptedBrief.data.criterionEvidenceV2;
+    if ((quality.methodVersion === 'criterion-evidence-v2') !== Boolean(criterionConfig)
+      || (quality.methodVersion === 'criterion-evidence-v2') !== Boolean(quality.criterionEvidenceV2)
+      || criterionConfig && (!isResearchCriterionEvidenceV2ConfigValid(criterionConfig)
+        || serviceBodyHash(criterionConfig) !== serviceBodyHash(quality.criterionEvidenceV2))) return false;
+    if (criterionConfig && (input.criterionEvidenceV2PacketHash !== quality.criterionEvidenceV2PacketHash
+      || !input.criterionEvidenceV2PacketHash || !selected.success
+      || (() => {
+        const packet = buildCriterionEvidenceV2VerifierPacket({ config: criterionConfig, evidence: selected.data,
+          allowedPublisherKeys, asOf: typeof input.asOf === 'string' ? input.asOf : '' });
+        return !packet || hashCriterionEvidencePacket(packet) !== input.criterionEvidenceV2PacketHash;
+      })())) return false;
 
     const evidenceById = new Map(journal.evidenceRefs.map(item => [item.evidenceId, item]));
     const plannedTargetIds = new Set(plannedBrief.data.targets?.map(target => target.targetId) ?? []);
@@ -3762,6 +3805,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const expectedSourceTargets = Object.fromEntries(selected.data.map(item => [item.evidenceId, quality.sourceTargets?.[item.evidenceId]]));
     return serviceBodyHash(targetsByEvidence) === serviceBodyHash(expectedSourceTargets)
       && serviceBodyHash(input.subQuestions ?? null) === serviceBodyHash(journal.plan?.subQuestions ?? null)
+      && (input.unapprovedCandidateDomains === undefined
+        || serviceBodyHash(input.unapprovedCandidateDomains) === serviceBodyHash(quality.unapprovedCandidateDomains))
       && input.goal === acceptedBrief.data.goal && input.language === acceptedBrief.data.language
       && request.dataPolicy === 'GENERAL';
   }
@@ -3905,8 +3950,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       || isFinalizationV2 && (!demoStepMatches || !demoEvidenceBound || isReviewRequest
         || hasV4DraftOrReviewPayload || requestInput?.repairFeedback !== undefined
         || parsedJournal.data.resultCandidate !== null || requestRow.provider !== 'deepseek')
-      || isResearchLite && (requestPhase !== 'SYNTH' || reviewStepId !== 'report-synth' || !researchLiteBinding
-        || qualityBounds?.boundsVersion !== RESEARCH_QUALITY_BOUNDS_V6.boundsVersion
+      || isResearchLite && (
+        !(
+          (requestPhase === 'SYNTH' && reviewStepId === 'report-synth'
+            && (qualityBounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion
+              || qualityBounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion))
+          || (requestPhase === 'PLAN' && reviewStepId === 'plan-1'
+            && qualityBounds?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion
+            && !parsedJournal.data.quality?.criterionEvidenceV2)
+        )
+        || !researchLiteBinding
         || isReviewRequest || hasV4DraftOrReviewPayload || requestInput?.repairFeedback !== undefined
         || parsedJournal.data.resultCandidate !== null || requestRow.provider !== 'deepseek')
       || isFinalizationV1 && (isReviewRequest || isReviewOrRefineStep || hasV4DraftOrReviewPayload
@@ -3920,6 +3973,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         && !this.isResearchQualityDispatchPayloadBound(request, parsedJournal.data,
           isFinalizationV2 || isResearchLite ? APPROVED_PUBLISHER_SCOPE_V2 : vibiAuthorization?.allowedPublisherKeys,
           isResearchLite ? researchLiteBinding : undefined))
+      || (isResearchLite && requestPhase === 'PLAN'
+        && !this.isResearchLitePlanDispatchPayloadBound(request, parsedJournal.data, APPROVED_PUBLISHER_SCOPE_V2, researchLiteBinding))
       || ['SETTLED', 'BLOCKED_UNKNOWN'].includes(matchingStep.status)
       || currentIntent.inputHash !== request.inputHash
       || requestRow.ownerResourceRef !== safeResourceRef(request.resource, createHash('sha256').update(task.ownerId).digest('hex'))
@@ -3960,7 +4015,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const profileInputLimit = providerProfile.maxInputTokens;
     const profileOutputLimit = providerProfile.maxOutputTokens;
     const packedInputLimit = isQuality
-      ? Math.min(isFinalizationV2 && requestPhase === 'PLAN' ? 6_000 : qualityBounds!.maxPackedInputTokens, profileInputLimit)
+      ? Math.min((isFinalizationV2 || isResearchLite) && requestPhase === 'PLAN' ? 6_000 : qualityBounds!.maxPackedInputTokens, profileInputLimit)
       : profileInputLimit;
     const maxOutputTokens = preparedMaxOutputTokens!;
     if ((preparedInputTokens ?? 0) > packedInputLimit || (preparedInputTokens ?? 0) > taskCaps.maxInputTokens

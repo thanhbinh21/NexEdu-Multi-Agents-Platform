@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { serviceBodyHash } from '@lms/nestjs-common';
 import { loadDeepSeekServingProfile, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
 import { OpenAiCompatibleProviderAdapter } from '../../../src/infrastructure/llm/openai-compatible-provider.js';
 import { normalizeResearchStepArtifactV2ProviderOutput } from '../../../src/infrastructure/llm/provider-registry.js';
@@ -42,6 +43,71 @@ describe('V2 structured research synthesis provider boundary', () => {
       choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(reply) } }],
       usage: { prompt_tokens: 100, completion_tokens: 200 } });
     expect(result.result).toEqual({ researchLite: reply });
+
+    const invalidEnvelope = adapter.extract(liteRequest, route, prepared, { model: route.model,
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ facts: 'SECRET_RAW_LEAK', advice: [] }) } }],
+      usage: { prompt_tokens: 100, completion_tokens: 200 } });
+    expect(invalidEnvelope.result).toMatchObject({
+      failure: { stage: 'SYNTHESIS', code: 'SCHEMA_MISMATCH' },
+    });
+    expect((invalidEnvelope.result as any).failure.issues).toEqual(
+      expect.arrayContaining([{ path: 'facts', code: 'invalid_type' }]),
+    );
+    expect(JSON.stringify(invalidEnvelope.result)).not.toContain('SECRET_RAW_LEAK');
+  });
+  it('uses the same synthesis slot for an explicitly hash-bound criterion-evidence-v2 matrix', () => {
+    const adapter = new OpenAiCompatibleProviderAdapter();
+    const evidence = { evidenceId: 'ev-node', sourceKind: 'EXTERNAL', publisherKey: 'nodejs-docs',
+      normalizedUrl: 'https://nodejs.org/api/async_context.html', title: 'Node.js async context', locator: 'section:asynclocalstorage',
+      retrievedAt: request.input.asOf, contentHash: 'a'.repeat(64), rightsRef: 'test-doc-rights',
+      excerpt: 'AsyncLocalStorage preserves a store through asynchronous operations.' };
+    const criterionEvidenceV2Base = { methodVersion: 'criterion-evidence-v2',
+      options: [{ id: 'node', productId: 'nodejs' }, { id: 'spring', productId: 'spring-boot' }],
+      criteria: [{ id: 'async-context', text: 'The platform preserves async context.' }],
+      evidenceMetadata: [{ url: evidence.normalizedUrl, productId: 'nodejs', metadataBasis: 'PINNED_URL' }] };
+    const criterionEvidenceV2 = { ...criterionEvidenceV2Base, inputHash: serviceBodyHash(criterionEvidenceV2Base) };
+    const input = { ...request.input, finalizationVersion: 3, selectedExcerpts: [evidence],
+      criterionEvidenceV2PacketHash: 'b'.repeat(64),
+      researchLiteBrief: { version: 1, packetHash: 'a'.repeat(64), goal: goal.question, language: 'vi', focusQuestions: [],
+        constraints: [], criterionEvidenceV2 } };
+    const optedInRequest = { ...request, input };
+    const prepared = adapter.prepare(optedInRequest, route);
+    expect(prepared.canonicalStep?.schemaName).toBe('criterion_evidence_v2');
+    expect(prepared.canonicalStep?.finalizationVersion).toBe(3);
+    expect(prepared.canonicalStep?.systemPrompt).toContain('every option/criterion pair');
+    expect(prepared.canonicalStep?.systemPrompt).toContain('provisionally select');
+    expect(prepared.canonicalStep?.systemPrompt).toContain('omit draftTopOptionId');
+    const wire = JSON.parse(prepared.generationBody) as any;
+    const schema = prepared.canonicalStep?.jsonSchema as any;
+    expect(wire.response_format).toEqual({ type: 'json_object' });
+    expect(wire.messages[0].content).toContain(JSON.stringify(schema));
+    expect(schema.properties.cells.items.properties.rawVerdict.enum)
+      .toEqual(['SUPPORTED', 'CONTRADICTED', 'INSUFFICIENT', 'CONFLICT']);
+    expect(schema.properties.cells.items.properties.anchors.items.properties.quote.maxLength).toBe(120);
+    expect(JSON.parse(prepared.canonicalStep!.userPayloadText!)).toMatchObject({
+      goal: goal.question,
+      packetId: 'b'.repeat(64), options: criterionEvidenceV2.options, criteria: criterionEvidenceV2.criteria,
+      sources: [{ id: 'ev-node', excerpt: evidence.excerpt }],
+    });
+
+    const response = { packetId: 'b'.repeat(64), draftTopOptionId: 'spring', cells: [
+      { optionId: 'node', criterionId: 'async-context', rawVerdict: 'SUPPORTED', anchors: [
+        { evidenceId: 'ev-node', quote: 'AsyncLocalStorage preserves a store', relation: 'SUPPORTS' },
+      ] },
+      { optionId: 'spring', criterionId: 'async-context', rawVerdict: 'INSUFFICIENT', anchors: [] },
+    ] };
+    const result = adapter.extract(optedInRequest, route, prepared, { model: route.model,
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(response) } }],
+      usage: { prompt_tokens: 100, completion_tokens: 200 } });
+    expect(result.result).toEqual({ criterionEvidenceV2: response });
+
+    const malformed = adapter.extract(optedInRequest, route, prepared, { model: route.model,
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ ...response,
+        draftTopOptionId: { privateMarker: 'do-not-retain' } }) } }],
+      usage: { prompt_tokens: 100, completion_tokens: 200 } });
+    expect(malformed.result).toMatchObject({ failure: { stage: 'SYNTHESIS', code: 'SCHEMA_MISMATCH',
+      issues: [{ path: 'draftTopOptionId', code: 'invalid_type' }] } });
+    expect(JSON.stringify(malformed.result)).not.toContain('do-not-retain');
   });
   it('accepts finalization v2 and asks for bounded, claim-linked sections', () => {
     const adapter = new OpenAiCompatibleProviderAdapter();
@@ -127,5 +193,54 @@ describe('V2 structured research synthesis provider boundary', () => {
         usage: { prompt_tokens: 100, completion_tokens: 200 } });
       expect(rejected.result).toMatchObject({ failure: { stage: 'PLAN', code: 'VALIDATION_FAILURE' } });
     }
+  });
+
+  it('prepares and parses research_plan_v2_adaptive with unmatched targets and candidateUrls', () => {
+    const adapter = new OpenAiCompatibleProviderAdapter();
+    const adaptivePlanRequest = {
+      ...planRequest,
+      input: {
+        ...planRequest.input,
+        finalizationVersion: 3,
+        goal: 'So sánh DuckDB và TanStack Query cho phân tích Parquet lớn',
+        allowedPublishers: ['duckdb-docs', 'postgresql-docs'],
+      },
+    };
+    const prepared = adapter.prepare(adaptivePlanRequest, route);
+    expect(prepared.canonicalStep?.schemaName).toBe('research_plan_v2_adaptive');
+    expect(prepared.canonicalStep?.finalizationVersion).toBe(3);
+
+    const payload = {
+      targets: [
+        { name: 'DuckDB', publishers: ['duckdb-docs'] },
+        { name: 'TanStack Query', publishers: [] },
+      ],
+      queries: [
+        { targetIndex: 0, query: 'DuckDB Parquet memory_limit temp_directory spill' },
+        { targetIndex: 1, query: 'TanStack Query caching' },
+      ],
+      candidateUrls: [
+        'https://duckdb.org/docs/1.4/guides/performance/how_to_tune_workloads.html',
+        'https://tanstack.com/query/latest',
+      ],
+    };
+    const extracted = adapter.extract(adaptivePlanRequest, route, prepared, {
+      model: route.model,
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(payload) } }],
+      usage: { prompt_tokens: 120, completion_tokens: 180 },
+    });
+    expect(extracted.result).toMatchObject({
+      candidateUrls: payload.candidateUrls,
+      unmatchedTargetIds: ['advisor-target-2'],
+      plan: {
+        brief: {
+          objective: adaptivePlanRequest.input.goal,
+          targets: [
+            { targetId: 'advisor-target-1', name: 'DuckDB' },
+            { targetId: 'advisor-target-2', name: 'TanStack Query' },
+          ],
+        },
+      },
+    });
   });
 });

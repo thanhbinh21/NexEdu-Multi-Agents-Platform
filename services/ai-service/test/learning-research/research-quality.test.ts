@@ -9,14 +9,18 @@ import {
   researchResultV1Schema,
   researchLiteAcceptedBriefV1Schema,
   researchStepArtifactV2Schema,
+  startResearchInputV1Schema,
 } from '@lms/types';
 import { assessResearchGoalCoverage, finalizeResearchTextReport, isNarrowDirectQuoteEligible, mapMarkdownProse,
-  finalizeResearchLiteReport, finalizeResearchStructuredReport, projectStructuredResearchReportForLearner, sanitizeResearchProseLinks,
-  selectResearchContextForGoals, splitQualityTextSections, textWithoutMarkdownCode } from '../../src/learning-research/research-quality.js';
-import { APPROVED_PUBLISHER_SCOPE_V2 } from '../../src/learning-research/publisher-manifest.js';
+  finalizeCriterionEvidenceV2Report, finalizeResearchLiteReport, finalizeResearchStructuredReport, projectStructuredResearchReportForLearner, sanitizeResearchProseLinks,
+  selectResearchContextForGoals, splitQualityTextSections, textWithoutMarkdownCode, buildStandaloneResearchLiteBrief,
+  isResearchCriterionEvidenceV2ConfigValid } from '../../src/learning-research/research-quality.js';
+import { APPROVED_PUBLISHER_SCOPE_V2, PUBLISHER_INDEX_POLICY_VERSION_V2 } from '../../src/learning-research/publisher-manifest.js';
 import { buildResearchLitePlan } from '../../src/learning-research/research-runner.service.js';
 import { createInitialLangGraphQualityJournalV2 } from '../../src/learning-research/research-task.service.js';
 import { classifyResearchPublicationIntegrity } from '../../src/learning-research/research-finalization-integrity.js';
+import { buildCriterionEvidenceV2VerifierPacket } from '../../src/learning-research/research-quality.js';
+import { hashCriterionEvidencePacket } from '../../src/learning-research/criterion-evidence-verifier.js';
 
 type GoalInput = { goalId: string; question: string; criteria: string[]; priority?: 'CORE' | 'SUPPORTING' };
 
@@ -148,6 +152,26 @@ function reverseObjectKeys<T>(value: T): T {
 }
 
 describe('research quality Lite finalization', () => {
+  it('keeps V6 Lite as the default and rejects public criterionEvidenceV2 while binding internal config cleanly', () => {
+    const base = { requestId: 'b1f13db7-bc70-4897-9a1e-000000000001', goal: 'Compare two databases', seeds: [], language: 'en' as const,
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true as const } };
+    const defaultBrief = buildStandaloneResearchLiteBrief(startResearchInputV1Schema.parse(base));
+    expect(defaultBrief.criterionEvidenceV2).toBeUndefined();
+    expect(startResearchInputV1Schema.safeParse({ ...base, criterionEvidenceV2: {
+      options: [{ id: 'postgres', productId: 'postgresql' }, { id: 'mysql', productId: 'mysql' }],
+      criteria: [{ id: 'transactions', text: 'The option supports transactions.' }],
+      evidenceMetadata: [{ url: 'https://www.postgresql.org/docs/18/transactions.html', productId: 'postgresql', metadataBasis: 'PINNED_URL' }],
+    } }).success).toBe(false);
+    const optedInBrief = buildStandaloneResearchLiteBrief(startResearchInputV1Schema.parse(base), {
+      options: [{ id: 'postgres', productId: 'postgresql' }, { id: 'mysql', productId: 'mysql' }],
+      criteria: [{ id: 'transactions', text: 'The option supports transactions.' }],
+      evidenceMetadata: [{ url: 'https://www.postgresql.org/docs/18/transactions.html', productId: 'postgresql', metadataBasis: 'PINNED_URL' }],
+    });
+    expect(optedInBrief.criterionEvidenceV2?.methodVersion).toBe('criterion-evidence-v2');
+    expect(optedInBrief.criterionEvidenceV2?.sourcePolicyVersion).toBe(PUBLISHER_INDEX_POLICY_VERSION_V2);
+    expect(isResearchCriterionEvidenceV2ConfigValid(optedInBrief.criterionEvidenceV2!)).toBe(true);
+  });
+
   it('finalizes Lite facts from verbatim quotes and labels recommendations as inference', () => {
     const evidence = [makeEvidence('ev-postgres', 'PostgreSQL docs', 'PostgreSQL supports transactions and foreign keys.')];
     const brief = { version: 1, packetHash: 'a'.repeat(64), goal: 'Choose a database', language: 'en' as const,
@@ -164,6 +188,8 @@ describe('research quality Lite finalization', () => {
     expect(finalized.facts).toHaveLength(1);
     expect(finalized.advice).toHaveLength(1);
     expect(finalized.result.reportText).toContain('Advisor inference');
+    expect(finalized.result.reportText!.indexOf('Advisor inference'))
+      .toBeLessThan(finalized.result.reportText!.indexOf('Quoted facts'));
     expect(finalized.result.reportText).toContain('Sources informing advice: [1]');
     expect(finalized.result.reportText).toContain('[1]');
     expect(finalized.result.reportText).not.toContain('ev-postgres');
@@ -171,6 +197,162 @@ describe('research quality Lite finalization', () => {
     expect(finalized.result.findings).toMatchObject([{ claim: 'PostgreSQL supports transactions.', evidenceIds: ['ev-postgres'],
       provenance: 'VERIFIED_SOURCE' }]);
     expect(finalized.result.sources.map(source => source.evidenceId)).toEqual(['ev-postgres']);
+
+    const withUnapproved = finalizeResearchLiteReport({
+      brief, evidence, response, allowedPublisherKeys: ['postgresql-docs'],
+      asOf: '2026-12-02T00:00:00.000Z', researchMode: 'TECH_DECISION',
+      unapprovedCandidateDomains: ['tanstack.com', 'redis.io'],
+    });
+    expect(withUnapproved.valid).toBe(true);
+    if (withUnapproved.valid) {
+      expect(withUnapproved.result.limitations.join(' ')).toContain('tanstack.com, redis.io');
+    }
+  });
+
+  it('finalizes an opted-in criterion-evidence-v2 matrix with the frozen brief and shared verifier', () => {
+    const evidence = [makeEvidence('ev-postgres', 'PostgreSQL docs', 'PostgreSQL supports transactions and foreign keys.')];
+    const v2 = {
+      methodVersion: 'criterion-evidence-v2' as const,
+      options: [{ id: 'postgres', productId: 'postgresql' }, { id: 'mysql', productId: 'mysql' }],
+      criteria: [{ id: 'transactions', text: 'The database supports transactions.' }],
+      evidenceMetadata: [{ url: evidence[0]!.normalizedUrl!, productId: 'postgresql', metadataBasis: 'PINNED_URL' as const }],
+    };
+    const brief = { version: 1 as const, packetHash: 'a'.repeat(64), goal: 'Choose a database', language: 'en' as const,
+      focusQuestions: ['Which database supports transactions?'], constraints: [],
+      criterionEvidenceV2: { ...v2, inputHash: serviceBodyHash(v2) } };
+    const packet = buildCriterionEvidenceV2VerifierPacket({ config: brief.criterionEvidenceV2, evidence,
+      allowedPublisherKeys: ['postgresql-docs'], asOf: '2026-12-02T00:00:00.000Z' })!;
+    const response = { packetId: hashCriterionEvidencePacket(packet), draftTopOptionId: 'mysql', cells: [
+      { optionId: 'postgres', criterionId: 'transactions', rawVerdict: 'SUPPORTED', anchors: [
+        { evidenceId: 'ev-postgres', quote: 'PostgreSQL supports transactions', relation: 'SUPPORTS', locator: { start: 0, end: 32 } },
+      ] },
+      { optionId: 'mysql', criterionId: 'transactions', rawVerdict: 'INSUFFICIENT', anchors: [] },
+    ] };
+
+    const finalized = finalizeCriterionEvidenceV2Report({ brief, evidence, response,
+      allowedPublisherKeys: ['postgresql-docs'], asOf: '2026-12-02T00:00:00.000Z', researchMode: 'TECH_DECISION' });
+
+    expect(finalized.valid).toBe(true);
+    if (!finalized.valid) return;
+    expect(finalized.verification.methodVersion).toBe('criterion-evidence-v2');
+    expect(finalized.verification.decision).toEqual({ type: 'RECOMMEND', optionId: 'postgres', reason: 'RESELECT' });
+    expect(finalized.result.reportMeta).toMatchObject({ finalizationVersion: 3, methodVersion: 'criterion-evidence-v2' });
+    expect(finalized.result.reportText).toContain('postgresql');
+    expect(finalized.result.reportText).toContain('[1]');
+    expect(finalized.result.reportText).toContain('after reselecting from the draft choice');
+    expect(finalized.result.reportText!.indexOf('Structural verification notice'))
+      .toBeLessThan(finalized.result.reportText!.indexOf('## Recommendation'));
+    const noDraft = finalizeCriterionEvidenceV2Report({ brief, evidence, response: { ...response, draftTopOptionId: undefined },
+      allowedPublisherKeys: ['postgresql-docs'], asOf: '2026-12-02T00:00:00.000Z', researchMode: 'TECH_DECISION' });
+    expect(noDraft.valid).toBe(true);
+    if (noDraft.valid) {
+      expect(noDraft.verification.decision).toEqual(finalized.verification.decision);
+      expect(noDraft.result.reportText).not.toContain('draft choice');
+    }
+    const viBrief = { ...brief, language: 'vi' as const };
+    const viFinalized = finalizeCriterionEvidenceV2Report({ brief: viBrief, evidence, response,
+      allowedPublisherKeys: ['postgresql-docs'], asOf: '2026-12-02T00:00:00.000Z', researchMode: 'TECH_DECISION' });
+    expect(viFinalized.valid).toBe(true);
+    if (viFinalized.valid) {
+      expect(viFinalized.result.reportText).toContain('Lưu ý kiểm tra cấu trúc (SSRC — chưa xác minh ngữ nghĩa)');
+      expect(viFinalized.result.reportText!.indexOf('Lưu ý kiểm tra cấu trúc'))
+        .toBeLessThan(viFinalized.result.reportText!.indexOf('## Kết luận kiểm tra cấu trúc'));
+    }
+  });
+
+  it('defers without synthesis when no retrieved excerpt matches the frozen metadata and export policy', () => {
+    const config = {
+      methodVersion: 'criterion-evidence-v2' as const,
+      options: [{ id: 'postgres', productId: 'postgresql' }, { id: 'mysql', productId: 'mysql' }],
+      criteria: [{ id: 'transactions', text: 'The database supports transactions.' }],
+      evidenceMetadata: [{ url: 'https://www.postgresql.org/docs/18/transactions.html', productId: 'postgresql', metadataBasis: 'PINNED_URL' as const }],
+    };
+    const brief = researchLiteAcceptedBriefV1Schema.parse({ version: 1, packetHash: 'a'.repeat(64),
+      goal: 'Choose a database', language: 'en', focusQuestions: ['Which option supports transactions?'], constraints: [],
+      criterionEvidenceV2: { ...config, inputHash: serviceBodyHash(config) } });
+
+    const finalized = finalizeCriterionEvidenceV2Report({ brief, evidence: [], allowedPublisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+      asOf: '2026-12-02T00:00:00.000Z', researchMode: 'TECH_DECISION' });
+
+    expect(finalized.valid).toBe(true);
+    if (!finalized.valid) return;
+    expect(finalized.verification.decision).toEqual({ type: 'DEFER', reason: 'INSUFFICIENT', blockingCells: [
+      { optionId: 'postgres', criterionId: 'transactions' }, { optionId: 'mysql', criterionId: 'transactions' },
+    ] });
+    expect(finalized.verification.cells).toHaveLength(2);
+    expect(finalized.verification.cells.every(cell => cell.effectiveVerdict === 'INSUFFICIENT' && cell.anchors.length === 0)).toBe(true);
+    expect(finalized.result.sources).toEqual([]);
+    expect(finalized.result.reportMeta).not.toHaveProperty('provenanceMode');
+    expect(finalized.result.limitations).toContain('No retrieved excerpt matched the frozen metadata and export policy; the verifier deferred without synthesis.');
+  });
+
+  it('fails closed when the criterion assessment is not bound to the persisted options and criteria', () => {
+    const evidence = [makeEvidence('ev-postgres', 'PostgreSQL docs', 'PostgreSQL supports transactions and foreign keys.')];
+    const v2 = {
+      methodVersion: 'criterion-evidence-v2' as const,
+      options: [{ id: 'postgres', productId: 'postgresql' }, { id: 'mysql', productId: 'mysql' }],
+      criteria: [{ id: 'transactions', text: 'The database supports transactions.' }],
+      evidenceMetadata: [{ url: evidence[0]!.normalizedUrl!, productId: 'postgresql', metadataBasis: 'PINNED_URL' as const }],
+    };
+    const brief = { version: 1 as const, packetHash: 'a'.repeat(64), goal: 'Choose a database', language: 'en' as const,
+      focusQuestions: ['Which database supports transactions?'], constraints: [],
+      criterionEvidenceV2: { ...v2, inputHash: serviceBodyHash(v2) } };
+
+    const finalized = finalizeCriterionEvidenceV2Report({ brief, evidence, response: { packetId: 'b'.repeat(64), cells: [] },
+      allowedPublisherKeys: ['postgresql-docs'], asOf: '2026-12-02T00:00:00.000Z', researchMode: 'TECH_DECISION' });
+
+    expect(finalized).toEqual({ valid: false, code: 'RESEARCH_OUTPUT_INVALID' });
+  });
+
+  it('persists and rechecks the opted-in method, packet hash, decision, and verifier trace', () => {
+    const asOf = '2026-12-02T00:00:00.000Z';
+    const evidence = [makeEvidence('ev-postgres', 'PostgreSQL docs', 'PostgreSQL supports transactions.')];
+    const config = {
+      methodVersion: 'criterion-evidence-v2' as const,
+      options: [{ id: 'postgres', productId: 'postgresql' }, { id: 'mysql', productId: 'mysql' }],
+      criteria: [{ id: 'transactions', text: 'The database supports transactions.' }],
+      evidenceMetadata: [{ url: evidence[0]!.normalizedUrl!, productId: 'postgresql', metadataBasis: 'PINNED_URL' as const }],
+    };
+    const acceptedBrief = researchLiteAcceptedBriefV1Schema.parse({ version: 1, packetHash: 'a'.repeat(64),
+      goal: 'Choose a database', language: 'en', focusQuestions: ['Which option supports transactions?'], constraints: [],
+      criterionEvidenceV2: { ...config, inputHash: serviceBodyHash(config) } });
+    const packet = buildCriterionEvidenceV2VerifierPacket({ config: acceptedBrief.criterionEvidenceV2!, evidence,
+      allowedPublisherKeys: APPROVED_PUBLISHER_SCOPE_V2, asOf })!;
+    const response = { packetId: hashCriterionEvidencePacket(packet), draftTopOptionId: 'mysql', cells: [
+      { optionId: 'postgres', criterionId: 'transactions', rawVerdict: 'SUPPORTED' as const,
+        anchors: [{ evidenceId: 'ev-postgres', quote: 'PostgreSQL supports transactions', relation: 'SUPPORTS' as const,
+          locator: { start: 0, end: 32 } }] },
+      { optionId: 'mysql', criterionId: 'transactions', rawVerdict: 'INSUFFICIENT' as const, anchors: [] },
+    ] };
+    const plan = buildResearchLitePlan(acceptedBrief, APPROVED_PUBLISHER_SCOPE_V2);
+    const finalized = finalizeCriterionEvidenceV2Report({ brief: { ...acceptedBrief, ...(plan.brief?.targets ? { targets: plan.brief.targets } : {}) },
+      evidence, response, allowedPublisherKeys: APPROVED_PUBLISHER_SCOPE_V2, asOf, researchMode: plan.researchMode,
+      expectedPacketHash: response.packetId });
+    expect(finalized.valid).toBe(true);
+    if (!finalized.valid) return;
+
+    const journal = createInitialLangGraphQualityJournalV2(1, asOf, 'deepseek', undefined, false, acceptedBrief);
+    journal.plan = plan;
+    journal.evidenceRefs = evidence;
+    journal.resultCandidate = finalized.result;
+    journal.quality!.sourceTargets = { 'ev-postgres': [plan.brief!.targets![0]!.targetId] };
+    journal.quality!.selectedAnchorIds = evidence.map(item => item.evidenceId);
+    journal.quality!.criterionEvidenceV2PacketHash = response.packetId;
+    journal.quality!.criterionEvidenceV2Verification = finalized.verification;
+    journal.quality!.settledResults = [{ stepId: 'report-synth', result: { criterionEvidenceV2: response },
+      provider: 'deepseek', model: 'deepseek-v4-flash' }];
+    const reportText = finalized.result.reportText!;
+    journal.quality!.drafts = [{ stepId: 'report-synth', hash: serviceBodyHash(reportText), score: 0, reportText }];
+    const input = { taskStatus: 'PARTIAL', taskReason: 'SYNTHESIS_VALIDATION_PARTIAL', result: finalized.result,
+      resultHash: serviceBodyHash(finalized.result), journal };
+
+    expect(journal.quality?.finalizationVersion).toBe(3);
+    expect(journal.quality?.methodVersion).toBe('criterion-evidence-v2');
+    expect(finalized.result.reportMeta?.criterionEvidenceV2Verification?.packetHash).toBe(response.packetId);
+    expect(classifyResearchPublicationIntegrity(input)).toBe('VALID');
+
+    journal.quality!.criterionEvidenceV2PacketHash = 'b'.repeat(64);
+    expect(classifyResearchPublicationIntegrity(input)).toBe('INVALID');
   });
 
   it('drops malformed, ungrounded, and out-of-range Lite items while preserving valid evidence', () => {
