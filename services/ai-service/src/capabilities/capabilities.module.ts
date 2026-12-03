@@ -3,9 +3,7 @@ import { AiCapabilityController } from './ai-capability.controller.js';
 import { AiCapabilityService, AI_CLOCK } from './ai-capability.service.js';
 import { AiRequestOptimizerService } from './ai-request-optimizer.service.js';
 import { AiProviderRegistry } from '../infrastructure/llm/provider-registry.js';
-import { RedisGeminiQuotaStore } from '../infrastructure/llm/gemini-quota.store.js';
-import { GeminiProviderTransport } from '../infrastructure/llm/gemini-transport.js';
-import { GroqProviderAdapter, GroqProviderTransport } from '../infrastructure/llm/groq-provider.js';
+import { OpenAiCompatibleProviderAdapter, OpenAiCompatibleProviderTransport } from '../infrastructure/llm/openai-compatible-provider.js';
 import { AI_QUALIFICATION_RUNTIME, QUALIFICATION_CALL_BUDGET, resolveAiQualificationRuntime,
   type AiQualificationRuntimeConfig } from '../qualification/qualification-runtime.js';
 import { CreatorPathThumbnailController } from './creator-path-thumbnail.controller.js';
@@ -24,17 +22,15 @@ import { IntegrationsModule } from '../integrations/integrations.module.js';
     { provide: AiRequestOptimizerService, useFactory: () => new AiRequestOptimizerService() },
     CreatorPathThumbnailService,
     AiProviderRegistry,
-    { provide: RedisGeminiQuotaStore, useFactory: () => new RedisGeminiQuotaStore() },
-    { provide: GeminiProviderTransport, useFactory: () => new GeminiProviderTransport() },
-    { provide: GroqProviderAdapter, inject: [AiProviderRegistry], useFactory: (registry: AiProviderRegistry) => new GroqProviderAdapter(registry) },
-    { provide: GroqProviderTransport, useFactory: () => new GroqProviderTransport() },
+    { provide: OpenAiCompatibleProviderAdapter, inject: [AiProviderRegistry], useFactory: (registry: AiProviderRegistry) => new OpenAiCompatibleProviderAdapter(registry) },
+    { provide: OpenAiCompatibleProviderTransport, useFactory: () => new OpenAiCompatibleProviderTransport() },
     { provide: AI_CLOCK, useValue: Date.now },
     { provide: AI_QUALIFICATION_RUNTIME, useFactory: () => resolveAiQualificationRuntime() },
     // The validated runtime creates one shared process-only meter; ordinary serving remains uncapped.
     { provide: QUALIFICATION_CALL_BUDGET, inject: [AI_QUALIFICATION_RUNTIME],
       useFactory: (runtime: AiQualificationRuntimeConfig | undefined) => runtime?.budget ?? browserLiveSession()?.budget ?? developmentSession()?.budget },
   ],
-  exports: [AiGovernanceService, AiCapabilityService, AiRequestOptimizerService, AiProviderRegistry, RedisGeminiQuotaStore, GeminiProviderTransport, GroqProviderAdapter,
-    GroqProviderTransport, QUALIFICATION_CALL_BUDGET, AI_QUALIFICATION_RUNTIME],
+  exports: [AiGovernanceService, AiCapabilityService, AiRequestOptimizerService, AiProviderRegistry, OpenAiCompatibleProviderAdapter,
+    OpenAiCompatibleProviderTransport, QUALIFICATION_CALL_BUDGET, AI_QUALIFICATION_RUNTIME],
 })
 export class CapabilitiesModule {}

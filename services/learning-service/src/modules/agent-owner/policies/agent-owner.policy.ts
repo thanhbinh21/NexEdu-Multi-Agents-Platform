@@ -22,8 +22,6 @@ const nativeOperationSchema = z.enum(['APPEND', 'ARCHIVE', 'RENAME_TITLE', 'REOR
 const developmentCreateGrantSchema = z.object({
   version: z.literal(1),
   id: z.string().uuid(),
-  allowedActors: z.array(z.string().trim().min(1).max(160)).min(1).max(100)
-    .refine(actors => new Set(actors).size === actors.length),
   startsAt: z.string().datetime({ offset: true }),
   expiresAt: z.string().datetime({ offset: true }).nullable(),
   operational: z.literal(true).optional(),
@@ -74,8 +72,7 @@ export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
         || createGrant !== undefined || windowMs <= 0) throw new Error();
       const approval = AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL;
       if (developmentCreateGrant.operational && (env.NEXEDU_DEV_LOOPBACK_ONLY !== 'true'
-        || developmentCreateGrant.id !== approval.id || developmentCreateGrant.allowedActors.length !== 1
-        || developmentCreateGrant.allowedActors[0] !== approval.actorId)) throw new Error();
+        || developmentCreateGrant.id !== approval.id)) throw new Error();
     } catch { throw new Error('INVALID_LEARNING_DEVELOPMENT_CREATE_GRANT'); }
   }
   return {

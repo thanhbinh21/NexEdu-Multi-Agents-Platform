@@ -155,3 +155,5 @@ Thumbs.db
 !/services/learning-service/test/common/agent-account-transport.test.ts
 /archive/
 /docs/diagrams/
+/docs/report/
+/services/.tmp/

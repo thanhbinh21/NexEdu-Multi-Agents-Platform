@@ -68,6 +68,36 @@ function liveCompanionRuntime() {
 }
 
 describe('AI background job worker', () => {
+  it('locks runtime authority before task and outbox on Research worker state transitions', async () => {
+    const fixture = workerFixture();
+    const researchJob = { ...job, schemaVersion: 3, kind: 'RUN_RESEARCH', deliveryRevision: 1 } as any;
+    const researchLease = { ...lease, workflowEpoch: 1 } as any;
+    const locks: string[] = [];
+    fixture.tx.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const sql = strings.join(' ').toLowerCase();
+      if (sql.includes('ai_runtime_authorities')) locks.push(`authority:${/for\s+update/iu.test(sql)}`);
+      else if (sql.includes('research_tasks')) locks.push(`task:${/for\s+update/iu.test(sql)}`);
+      else if (sql.includes('ai_agent_job_outbox')) locks.push(`outbox:${/for\s+update/iu.test(sql)}`);
+      return [];
+    });
+    const worker = fixture.worker as any;
+    const transitions: Array<[string, () => Promise<unknown>]> = [
+      ['defer claimed Research', () => worker.deferResearchClaim(researchLease, researchJob, 'TEST')],
+      ['complete Research JOIN', () => worker.completeResearchJoin({ ...researchJob, kind: 'JOIN_RESEARCH' }, 'JOINED')],
+      ['defer unclaimed Research', () => worker.deferResearchUnclaimed(researchJob, 'TEST')],
+      ['complete Research claim', () => worker.completeResearchClaim(researchJob, researchLease)],
+      ['recover Research after run', () => worker.recoverResearchAfterRun(researchJob, researchLease)],
+      ['park Research for capacity', () => worker.parkResearchClaim(researchJob, researchLease,
+        { kind: 'WAIT_CAPACITY', retryAt: new Date(), dimension: 'PROVIDER_RPM', usageJournal: {} })],
+    ];
+
+    for (const [name, transition] of transitions) {
+      locks.length = 0;
+      await transition();
+      expect(locks, name).toEqual(['authority:true', 'task:true', 'outbox:true']);
+    }
+  });
+
   it('restores readiness when Kafka rejoins after a transient crash', async () => {
     vi.stubEnv('KAFKA_BROKER', '127.0.0.1:9092');
     const listeners = new Map<string, () => void>();
@@ -1374,5 +1404,129 @@ describe('AI background job worker', () => {
     ] as any);
     const dialogueSummary = await fixture.worker.readQualificationCaseSummary();
     expect(dialogueSummary).toMatchObject({ settlement: 'SETTLED', draftCancelled: true, caseOutcome: 'SUCCESS' });
+  });
+
+  it.each([true, false])('logs sanitized runner failure metadata when recovery fails=%s', async (recoveryFails) => {
+    const fixture = workerFixture();
+    const researchJobId = '99999999-9999-4999-8999-999999999995';
+    const researchTaskId = '88888888-8888-4888-8888-888888888885';
+    const researchJob = {
+      schemaVersion: 3 as const,
+      jobId: researchJobId,
+      kind: 'RUN_RESEARCH' as const,
+      targetId: researchTaskId,
+      targetRevision: 1,
+      deliveryRevision: 1,
+      writerGeneration: 5,
+      workflowEpoch: 1,
+      profileVersion: 'research-deepseek-v1',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    const researchLease = {
+      taskId: researchTaskId,
+      ownerId: lease.ownerId,
+      requestId: '77777777-7777-4777-8777-777777777775',
+      conversationId: null,
+      parentRequestId: null,
+      leaseToken: 1,
+      workerSlot: 0,
+      writerGeneration: 5,
+      workflowEpoch: 1,
+      revision: 1,
+      deadlineAt: new Date(Date.now() + 60_000),
+      input: { goal: 'test', seeds: [], language: 'en', requestId: '77777777-7777-4777-8777-777777777775', consent: { accepted: true, termsVersion: 'v1', profileVersion: 'v1' } },
+      policyVersion: 'v1',
+      profileVersion: 'research-deepseek-v1',
+      termsVersion: 'v1',
+      sourcePolicyVersion: 'v1',
+    };
+    fixture.permits.reserve.mockResolvedValue(true);
+    const researchTasks = {
+      claim: vi.fn(async () => ({ kind: 'CLAIMED', lease: researchLease })),
+      renewLease: vi.fn(async () => true),
+      releaseLease: vi.fn(async () => undefined),
+    };
+    const runnerErr = recoveryFails
+      ? Object.assign(new Error('BearerToken123'), { name: 'BearerToken123', code: 'BearerToken123' })
+      : new Error('RESEARCH_READ_FENCED');
+    const researchRunner = { runClaimed: vi.fn(async () => { throw runnerErr; }) };
+    Object.assign(fixture.outbox, {
+      id: researchJobId,
+      schemaVersion: 3,
+      status: 'V3',
+      deliveryRevision: 1,
+      deliveryState: 'DELIVERED',
+      job: researchJob,
+    });
+    const prismaMock = {
+      ...fixture.tx,
+      $transaction: vi.fn(async (work: (value: unknown) => unknown) => work(fixture.tx)),
+    };
+    const worker = new BackgroundJobWorkerService(
+      prismaMock as never,
+      fixture.tasks as never,
+      fixture.companion as never,
+      fixture.operatorRunner as never,
+      fixture.permits as never,
+      undefined,
+      'combined',
+      undefined,
+      undefined,
+      researchTasks as never,
+      researchRunner as never,
+    );
+    const recoveryErr = Object.assign(new Error('secret-token-should-never-log'), { code: 'ECONNRESET' });
+    const recover = vi.spyOn(worker as any, 'recoverResearchAfterRun');
+    if (recoveryFails) recover.mockRejectedValueOnce(recoveryErr);
+    else recover.mockResolvedValueOnce(undefined);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const researchEnvelope = {
+        event_id: `${researchJobId}:1`,
+        event_type: 'ai.background.jobs.v2',
+        schema_version: 1,
+        timestamp: new Date().toISOString(),
+        trace_id: 'trace-research-warn',
+        correlation_id: researchTaskId,
+        data: researchJob,
+      };
+      await expect(worker.handle(JSON.stringify(researchEnvelope), {
+        topic: 'ai.background.jobs.v2', partition: 0, offset: '1',
+      })).resolves.toBe('ACK');
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[BackgroundJobWorkerService] Research run failed; recovery initiated',
+        expect.objectContaining({
+          code: 'RESEARCH_TRACKED_RUN_FAILED',
+          jobId: researchJobId,
+          taskId: researchTaskId,
+          traceId: 'trace-research-warn',
+          errorName: 'Error',
+          ...(recoveryFails ? {} : { errorCode: 'RESEARCH_READ_FENCED' }),
+        }),
+      );
+      expect(recover).toHaveBeenCalledOnce();
+      expect(recover).toHaveBeenCalledWith(researchJob, researchLease);
+      if (recoveryFails) expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('BearerToken123');
+      else expect(JSON.stringify(warnSpy.mock.calls)).toContain('RESEARCH_READ_FENCED');
+      if (!recoveryFails) {
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        return;
+      }
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[BackgroundJobWorkerService] Research run recovery failed',
+        expect.objectContaining({
+          code: 'RESEARCH_TRACKED_RUN_FAILED',
+          jobId: researchJobId,
+          taskId: researchTaskId,
+          traceId: 'trace-research-warn',
+          errorName: 'Error',
+          errorCode: 'ECONNRESET',
+        }),
+      );
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('secret-token-should-never-log');
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

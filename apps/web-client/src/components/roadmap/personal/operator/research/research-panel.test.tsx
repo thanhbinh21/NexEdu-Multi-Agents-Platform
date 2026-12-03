@@ -460,10 +460,10 @@ describe('Research Advisor WP-F3 & WP-F4', () => {
   });
 
   it.each([
-    ['PLANNING', 'Đang phân tích yêu cầu...'],
-    ['COLLECTING', 'Đang tìm kiếm tài liệu...'],
-    ['VERIFYING', 'Đang phân tích tài liệu...'],
-    ['SYNTHESIZING', 'Đang tổng hợp báo cáo...'],
+    ['PLANNING', 'Chuẩn bị câu hỏi'],
+    ['COLLECTING', 'Đọc tài liệu'],
+    ['VERIFYING', 'Đọc tài liệu'],
+    ['SYNTHESIZING', 'Viết kết quả'],
   ] as const)('uses the actual %s activity without duplicated request text', (phase, activity) => {
     const task = makeSampleTask({ phase, status: phase, result: null, canCancel: true });
     const html = renderToStaticMarkup(<ResearchProgress task={task} isRunning cancelling={false} onCancel={vi.fn()} />);
@@ -471,18 +471,32 @@ describe('Research Advisor WP-F3 & WP-F4', () => {
     expect(html).not.toContain(task.goal);
   });
 
-  it('shows a useful partial result as finished without a system error banner', () => {
+  it('shows the phase timeline and source count from the task without inventing progress', () => {
+    const task = makeSampleTask({
+      status: 'COLLECTING',
+      phase: 'COLLECTING',
+      progress: { completedSteps: 2, totalSteps: 4, verifiedSources: 3, verifiedSections: 0 },
+    });
+    const html = renderToStaticMarkup(<ResearchProgress task={task} isRunning cancelling={false} onCancel={vi.fn()} />);
+
+    for (const label of ['Đang chờ', 'Chuẩn bị câu hỏi', 'Đọc tài liệu', 'Viết kết quả']) expect(html).toContain(label);
+    expect(html).toContain('3 tài liệu đã đọc');
+    expect(html).toContain('aria-current="step"');
+    expect(html).not.toContain('50%');
+    expect(html).not.toContain('ETA');
+  });
+
+  it('labels a useful partial result clearly without a system error banner', () => {
     const task = makeSampleTask({ status: 'PARTIAL', reason: 'PARTIAL_EVIDENCE' });
     const html = renderToStaticMarkup(<ResearchProgress task={task} isRunning={false} cancelling={false} onCancel={vi.fn()} />);
-    expect(html).toContain('Hoàn thành');
+    expect(html).toContain('Kết quả một phần');
     expect(html).not.toContain('role="alert"');
-    expect(html).not.toContain('một phần');
   });
 
   it('lets terminal task status win over stale running and phase presentation', () => {
     const task = makeSampleTask({ status: 'PARTIAL', phase: 'PLANNING', canCancel: false });
     const html = renderToStaticMarkup(<ResearchProgress task={task} isRunning cancelling={false} onCancel={vi.fn()} />);
-    expect(html).toContain('Hoàn thành');
+    expect(html).toContain('Kết quả một phần');
     expect(html).not.toContain('Đang phân tích yêu cầu');
     expect(html).not.toContain('animate-spin');
   });

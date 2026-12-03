@@ -31,11 +31,17 @@ describe('Learning Operator BFF boundary', () => {
   it('validates task UUIDs and rejects malformed or non-strict command bodies', async () => {
     expect(validateOperatorTaskId(uuid)).toBe(true);
     expect(validateOperatorTaskId('task-1')).toBe(false);
-    expect((await invalidOperatorTaskId().json()).code).toBe(400);
+    const invalidTaskId = await invalidOperatorTaskId().json();
+    expect(invalidTaskId.code).toBe(400);
+    expect(invalidTaskId.message).toBe('Yêu cầu không hợp lệ. Vui lòng kiểm tra lại và thử lại.');
     const noOrigin = await parseOperatorBody(request('{"requestId":"' + uuid + '","kind":"ARCHIVE_CREATED_PLAN","sourceTaskId":"' + uuid + '"}', { 'Content-Type': 'application/json' }), operatorSchemas.start);
     expect('response' in noOrigin ? noOrigin.response.status : undefined).toBe(403);
     const extra = await parseOperatorBody(request(JSON.stringify({ requestId: uuid, kind: 'ARCHIVE_CREATED_PLAN', sourceTaskId: uuid, actorId: 'forged' })), operatorSchemas.start);
     expect('response' in extra ? extra.response.status : undefined).toBe(400);
+    if ('response' in extra) {
+      const json = await extra.response.json();
+      expect(json.message).toBe('Yêu cầu không hợp lệ. Vui lòng kiểm tra lại và thử lại.');
+    }
     expect(callApi).not.toHaveBeenCalled();
   });
 
@@ -67,7 +73,10 @@ describe('Learning Operator BFF boundary', () => {
     expect(await result.json()).toEqual(upstream);
 
     vi.clearAllMocks();
-    for (const query of [`requestId=bad`, `requestId=${uuid}&requestId=${uuid}`, `requestId=${uuid}&unexpected=1`]) {
+    const invalidRequestId = await lookupOperatorTask(new NextRequest(`${origin}/api/learning-operator/tasks?requestId=bad`));
+    expect(invalidRequestId.status).toBe(400);
+    expect((await invalidRequestId.json()).message).toBe('Yêu cầu không hợp lệ. Vui lòng kiểm tra lại và thử lại.');
+    for (const query of [`requestId=${uuid}&requestId=${uuid}`, `requestId=${uuid}&unexpected=1`]) {
       const invalid = await lookupOperatorTask(new NextRequest(`${origin}/api/learning-operator/tasks?${query}`));
       expect(invalid.status).toBe(400);
     }

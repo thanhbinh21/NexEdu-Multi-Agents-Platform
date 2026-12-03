@@ -595,7 +595,6 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
       version: 1,
       id: '11111111-1111-4111-8111-111111111111',
       mode: 'INFERENCE_READY',
-      allowedActors: ['learner-1'],
       startsAt: '2026-11-20T08:00:00.000Z',
       expiresAt: '2026-11-20T16:00:00.000Z',
       caps: {
@@ -681,7 +680,7 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
     expect(webChild.GEMINI_API_KEY_1).toBeUndefined();
 
     const operational = { ...createUnsigned, id: 'e0518658-f919-4ee1-a961-2c8bc2771411',
-      approvalRef: 'PO-agent1-always-on-development-2026-11-21', allowedActors: ['nexedu-canonical-student-free'],
+      approvalRef: 'PO-agent1-always-on-development-2026-11-21',
       caps: undefined, nativeCreate: undefined, expiresAt: null, operational: {
       companion: { projectId: '1070931697961', model: 'gemini-3.5-flash-lite', profileVersion: 'companion-general-live-dev-v1@b2a7c3e2522ce9a85d0ff01cbae0a676', termsVersion: 'companion-free-general-20261024-v1' },
       operator: { projectId: '1070931697961', model: 'gemini-3.5-flash-lite', profileVersion: 'part2-gemini-free-v1@12aa9f0a8efdffdb939198d62a161c94', termsVersion: 'gemini-terms-v1' },
@@ -695,16 +694,11 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
     expect(operationalEnv.NEXEDU_DEV_LOOPBACK_ONLY).toBe('true');
     expect(JSON.parse(operationalEnv.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON!)).toMatchObject({ expiresAt: null, operational: operational.operational });
     expect(JSON.parse(operationalEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON!)).toMatchObject({ expiresAt: null, operational: true });
-    const unapproved = { ...operational, allowedActors: ['another-learner'] };
+    expect(JSON.parse(operationalEnv.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON!)).not.toHaveProperty('allowedActors');
+    expect(JSON.parse(operationalEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON!)).not.toHaveProperty('allowedActors');
+    const unapproved = { ...operational, id: '22222222-2222-4222-8222-222222222222' };
     expect(() => parseAgentDevProfile(JSON.stringify({ ...unapproved, approvalHash: computeAgentDevProfileHash(unapproved) })))
       .toThrow('INVALID_AGENT_DEV_OPERATIONAL_SCOPE');
-
-    // Rejects email addresses in allowedActors (must be canonical user IDs)
-    const emailUnsigned = { ...unsigned, allowedActors: ['student.free@nexedu.test'] };
-    expect(() => parseAgentDevProfile(
-      JSON.stringify({ ...emailUnsigned, approvalHash: computeAgentDevProfileHash(emailUnsigned) }),
-      Date.parse('2026-11-20T10:00:00.000Z'),
-    )).toThrow('INVALID_AGENT_DEV_PROFILE_ACTORS');
 
     // Finite evaluation profiles cannot inherit serving fallback.
     const leakyBaseEnv = {

@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import {
-  Compass,
   FileText,
   Info,
   Loader2,
@@ -13,7 +12,8 @@ import {
   Route,
   Trash2,
 } from 'lucide-react';
-import { Agent1Avatar, Agent2Avatar } from '@/components/ai/agent-identities';
+import { Agent1Avatar } from '@/components/ai/agent-identities';
+import { AiWorkspaceCrossLinks } from '@/components/ai/ai-workspace-shell';
 import type { CompanionConversationSummary, OperatorTaskList } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -22,6 +22,7 @@ import { operatorWorkflowStatusLabels } from './companion-workspace-helpers';
 
 export interface AgentWorkspaceSidebarProps {
   open: boolean;
+  embedded?: boolean;
   onClose: () => void;
   onNewChat: () => void;
   onStartCreateRoadmap: () => void;
@@ -46,10 +47,12 @@ export interface AgentWorkspaceSidebarProps {
   onResumeDraftSlot: (slot: 'COMPANION' | 'OPERATOR') => void;
   onClearDraftSlot: (slot: 'COMPANION' | 'OPERATOR') => void;
   onOpenPrivacy: () => void;
+  researchCountByConversation?: (conversationId: string) => number;
 }
 
 export function AgentWorkspaceSidebar({
   open,
+  embedded = false,
   onClose,
   onNewChat,
   onStartCreateRoadmap,
@@ -74,6 +77,7 @@ export function AgentWorkspaceSidebar({
   onResumeDraftSlot,
   onClearDraftSlot,
   onOpenPrivacy,
+  researchCountByConversation,
 }: AgentWorkspaceSidebarProps) {
   const hasCompanionDraft = Boolean(companionDraftContent?.text.trim() || companionDraftContent?.pendingSubmit);
   const hasOperatorDraft = Boolean(
@@ -81,78 +85,60 @@ export function AgentWorkspaceSidebar({
     && (operatorDraftContent.text.trim() || operatorDraftContent.selectedSkillRoadmapIds?.length || operatorDraftContent.proposalEdit || operatorDraftContent.pendingSubmit),
   );
 
-  return (
+  const body = (
     <>
-      {open && (
-        <div
-          className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm md:hidden"
-          onClick={onClose}
-          aria-hidden="true"
-        />
-      )}
-
-      <aside
-        id="agent-workspace-sidebar"
-        aria-label="Thanh điều hướng trợ lý học tập"
-        aria-hidden={!open}
-        inert={!open}
-        className={cn(
-          'fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-72 shrink-0 flex-col border-r border-border bg-card p-3.5 shadow-xl transition-all duration-200 md:relative md:inset-auto md:z-auto md:bg-card/50 md:shadow-none md:backdrop-blur-md',
-          open ? 'translate-x-0 md:w-72' : '-translate-x-full md:hidden',
-        )}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-border/50 pb-3">
-          <div className="flex items-center gap-2.5">
-            <Agent1Avatar className="size-8" />
-            <div>
-              <p className="text-sm font-bold tracking-tight text-foreground">Trợ lý học tập</p>
-              <p className="text-[11px] font-medium text-muted-foreground">Hỏi đáp &amp; Lập lộ trình</p>
-            </div>
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-border/50 pb-3">
+        <div className="flex items-center gap-2.5">
+          <Agent1Avatar className="size-8" />
+          <div>
+            <p className="text-sm font-bold tracking-tight text-foreground">Trợ lý học tập</p>
+            <p className="text-[11px] font-medium text-muted-foreground">Hỏi đáp &amp; Lập lộ trình</p>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-9 text-muted-foreground hover:text-foreground"
-            aria-label="Đóng thanh bên"
-            aria-expanded={open}
-            aria-controls="agent-workspace-sidebar"
-            onClick={onClose}
-          >
-            <PanelLeft className="size-4" />
-          </Button>
         </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="size-9 text-muted-foreground hover:text-foreground"
+          aria-label="Đóng thanh bên"
+          aria-expanded={open}
+          aria-controls="agent-workspace-sidebar"
+          onClick={onClose}
+        >
+          <PanelLeft className="size-4" />
+        </Button>
+      </div>
 
-        {/* Primary actions */}
-        <div className="grid grid-cols-2 gap-1.5 pt-3 pb-2">
-          <Button
-            type="button"
-            variant="outline"
-            className="h-9 justify-start gap-1.5 bg-background/70 px-2.5 text-xs font-semibold text-foreground"
-            disabled={newChatDisabled}
-            onClick={() => {
-              onNewChat();
-              if (typeof window !== 'undefined' && window.innerWidth < 768) onClose();
-            }}
-          >
-            <Plus className="size-3.5 shrink-0 text-primary" />
-            <span className="truncate">Hội thoại mới</span>
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            className="h-9 justify-start gap-1.5 px-2.5 text-xs font-semibold"
-            disabled={newChatDisabled}
-            onClick={() => {
-              onStartCreateRoadmap();
-              if (typeof window !== 'undefined' && window.innerWidth < 768) onClose();
-            }}
-          >
-            <Route className="size-3.5 shrink-0 text-primary" />
-            <span className="truncate">Tạo lộ trình</span>
-          </Button>
-        </div>
+      {/* Primary actions */}
+      <div className="grid grid-cols-2 gap-1.5 pt-3 pb-2">
+        <Button
+          type="button"
+          variant="outline"
+          className="h-9 justify-start gap-1.5 bg-background/70 px-2.5 text-xs font-semibold text-foreground"
+          disabled={newChatDisabled}
+          onClick={() => {
+            onNewChat();
+            if (typeof window !== 'undefined' && window.innerWidth < 768) onClose();
+          }}
+        >
+          <Plus className="size-3.5 shrink-0 text-primary" />
+          <span className="truncate">Hội thoại mới</span>
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          className="h-9 justify-start gap-1.5 px-2.5 text-xs font-semibold"
+          disabled={newChatDisabled}
+          onClick={() => {
+            onStartCreateRoadmap();
+            if (typeof window !== 'undefined' && window.innerWidth < 768) onClose();
+          }}
+        >
+          <Route className="size-3.5 shrink-0 text-primary" />
+          <span className="truncate">Tạo lộ trình</span>
+        </Button>
+      </div>
 
         {/* Scrollable 3-group body */}
         <div className="flex-1 space-y-4 overflow-y-auto py-1 pr-0.5 text-xs">
@@ -178,6 +164,7 @@ export function AgentWorkspaceSidebar({
               <div className="space-y-1">
                 {conversations.map((item) => {
                   const isActive = activeConversationId === item.id;
+                  const activeResearchCount = researchCountByConversation?.(item.id) ?? 0;
                   return (
                     <div
                       key={item.id}
@@ -198,7 +185,18 @@ export function AgentWorkspaceSidebar({
                       >
                         <MessageSquare className="mt-0.5 size-3.5 shrink-0 opacity-75" aria-hidden="true" />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium">{item.title}</span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="block truncate font-medium">{item.title}</span>
+                            {activeResearchCount > 0 && (
+                              <span
+                                data-testid={`conversation-research-badge-${item.id}`}
+                                className="inline-flex shrink-0 items-center rounded-full bg-info/15 px-1.5 py-0.5 text-[10px] font-semibold text-info"
+                                title={`${activeResearchCount} nghiên cứu đang chạy`}
+                              >
+                                {activeResearchCount}
+                              </span>
+                            )}
+                          </span>
                           <span className="mt-0.5 block text-[11px] text-muted-foreground">
                             {item.turnCount} lượt · {new Date(item.lastActivity).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}
                           </span>
@@ -209,7 +207,7 @@ export function AgentWorkspaceSidebar({
                         aria-label={`Xóa hội thoại ${item.title}`}
                         disabled={newChatDisabled}
                         onClick={() => onDeleteConversation(item.id)}
-                        className="rounded p-1.5 text-muted-foreground opacity-80 transition-opacity hover:text-destructive focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
+                        className="ml-1 shrink-0 rounded-md p-1.5 text-muted-foreground opacity-70 transition-opacity hover:bg-destructive/10 hover:text-destructive hover:opacity-100 focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -246,6 +244,7 @@ export function AgentWorkspaceSidebar({
               <div className="space-y-1">
                 {activeTasks.map((item) => {
                   const isActive = activeTaskId === item.taskId;
+                  const isRunning = ['QUEUED', 'RUNNING', 'APPLY_QUEUED', 'VERIFYING'].includes(item.status);
                   return (
                     <button
                       key={item.taskId}
@@ -263,8 +262,13 @@ export function AgentWorkspaceSidebar({
                     >
                       <Route className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">
-                          {item.kind === 'GOAL_TO_SKILLS' ? 'Lập lộ trình học' : item.kind === 'EDIT_OWNED_ROADMAP' ? 'Chỉnh sửa My Roadmap' : 'Lưu trữ lộ trình'}
+                        <span className="flex items-center gap-1.5">
+                          <span className="block truncate font-medium">
+                            {item.kind === 'GOAL_TO_SKILLS' ? 'Lập lộ trình học' : item.kind === 'EDIT_OWNED_ROADMAP' ? 'Chỉnh sửa My Roadmap' : 'Lưu trữ lộ trình'}
+                          </span>
+                          {isRunning && (
+                            <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                          )}
                         </span>
                         <span className="mt-0.5 block text-[11px] text-muted-foreground">
                           {operatorWorkflowStatusLabels[item.status] ?? 'Đang xử lý'}
@@ -342,37 +346,56 @@ export function AgentWorkspaceSidebar({
         </div>
 
         {/* Footer links & privacy trigger */}
-        <div className="space-y-1 border-t border-border/50 pt-2.5 text-xs">
-          <Link
-            href="/research"
-            className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
-          >
-            <Agent2Avatar className="size-4" />
-            <span>Nghiên cứu công nghệ</span>
-          </Link>
-          <Link
-            href="/my-roadmaps"
-            className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
-          >
-            <Compass className="size-3.5 text-primary" aria-hidden="true" />
-            <span>My Roadmap của tôi</span>
-          </Link>
-          <Link
-            href="/roadmaps"
-            className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
-          >
-            <Map className="size-3.5 text-primary" aria-hidden="true" />
-            <span>Khám phá catalog Skill</span>
-          </Link>
-          <button
-            type="button"
-            onClick={onOpenPrivacy}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
-          >
-            <Info className="size-3.5 text-primary" aria-hidden="true" />
-            <span>Quyền riêng tư &amp; dữ liệu</span>
-          </button>
-        </div>
+        <AiWorkspaceCrossLinks
+          current="agent1"
+          extra={
+            <>
+              <Link
+                href="/roadmaps"
+                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Map className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                <span className="truncate">Khám phá catalog Skill</span>
+              </Link>
+              <button
+                type="button"
+                onClick={onOpenPrivacy}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Info className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                <span className="truncate">Quyền riêng tư &amp; dữ liệu</span>
+              </button>
+            </>
+          }
+        />
+      </>
+    );
+
+  if (embedded) {
+    return body;
+  }
+
+  return (
+    <>
+      {open && (
+        <div
+          className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm md:hidden"
+          onClick={onClose}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside
+        id="agent-workspace-sidebar"
+        aria-label="Thanh điều hướng trợ lý học tập"
+        aria-hidden={!open}
+        inert={!open}
+        className={cn(
+          'fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-72 shrink-0 flex-col border-r border-border bg-card p-3.5 shadow-xl transition-all duration-200 md:relative md:inset-auto md:z-auto md:bg-card/50 md:shadow-none md:backdrop-blur-md',
+          open ? 'translate-x-0 md:w-72' : '-translate-x-full md:hidden',
+        )}
+      >
+        {body}
       </aside>
     </>
   );

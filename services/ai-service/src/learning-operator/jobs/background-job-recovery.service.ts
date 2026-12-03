@@ -3,7 +3,7 @@ import { Prisma } from '../../generated/prisma/index.js';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { aiBackgroundJobSchema, aiBackgroundJobV3Schema, type AiBackgroundJob, type AiBackgroundJobV3 } from '@lms/types';
 import { AgentRuntimeError } from '../../agent-core/agent-runtime.error.js';
-import { agentActorAllowed } from '../../agent-core/policies/actor-policy.js';
+import { isAgentPolicyEnabled } from '../../agent-core/policies/actor-policy.js';
 import type { AdminActorClient } from '../../integrations/auth/admin-actor.client.js';
 import type { AiCapabilityService } from '../../capabilities/ai-capability.service.js';
 import type { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
@@ -12,7 +12,12 @@ import type { OperatorTaskService } from '../operator-task.service.js';
 import { operatorAdmissionLock, retainedInferenceSources } from '../operator-task.service.js';
 import { classifyBackgroundRecovery, type BackgroundDispatchProof } from './background-recovery.js';
 import { lockBackgroundJob } from './background-job-claim.js';
-import { lockResearchTaskForUpdate, reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
+import {
+  lockResearchTaskForUpdate,
+  lockRuntimeAuthorityForUpdate,
+  rebindStrandedResearchJoin,
+  reconcileResearchRunOutbox,
+} from '../../learning-research/research-recovery.js';
 
 const replayInputSchema = z.object({
   expectedDeliveryRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -379,12 +384,14 @@ export class BackgroundJobRecoveryService {
   async sweepStaleResearchBindings(
     now = new Date(),
     limit = 100,
+    session?: RecoverySession,
   ): Promise<{ requeued: number; deadLettered: number; held: number; completed: number }> {
     const counts = { requeued: 0, deadLettered: 0, held: 0, completed: 0 };
     const rows = await this.prisma.aiAgentJobOutbox.findMany({
       where: {
         schemaVersion: 3,
         status: 'V3',
+        ...(session ? { createdAt: { gte: new Date(session.startsAt) } } : {}),
         OR: [
           { deliveryState: 'CLAIMED', boundLeaseToken: { not: null } },
           { deliveryState: 'RETRY_WAIT', lastErrorCode: 'GENERATION_RECOVERY_REQUIRED', nextAttemptAt: { lte: now } },
@@ -397,7 +404,17 @@ export class BackgroundJobRecoveryService {
       const parsed = aiBackgroundJobV3Schema.safeParse(row.job);
       if (!parsed.success || parsed.data.jobId !== row.id || row.deliveryRevision < 1) continue;
       const job: AiBackgroundJobV3 = { ...parsed.data, deliveryRevision: row.deliveryRevision };
+      if (session) {
+        const rTask = await this.prisma.researchTask.findUnique({
+          where: { id: job.targetId },
+          select: { ownerId: true, acceptedAt: true },
+        });
+        if (!rTask || rTask.acceptedAt.getTime() < session.startsAt || !session.allows(rTask.ownerId, now.getTime(), 'COMPANION')) {
+          continue;
+        }
+      }
       const outcome = await this.prisma.$transaction(async (tx) => {
+        await lockRuntimeAuthorityForUpdate(tx);
         if (job.kind === 'RUN_RESEARCH') {
           return reconcileResearchRunOutbox(tx, {
             job,
@@ -430,7 +447,49 @@ export class BackgroundJobRecoveryService {
           });
           return 'COMPLETED' as const;
         }
-        if (!authority || authority.generation !== job.writerGeneration || task.writerGeneration !== job.writerGeneration) {
+        if (!authority || authority.generation !== job.writerGeneration) {
+          const isTerminalPending =
+            (task.status === 'COMPLETED' || task.status === 'PARTIAL') &&
+            task.handoffStatus === 'PENDING' &&
+            authority?.state === 'ACTIVE';
+          if (isTerminalPending) {
+            const rebound = await rebindStrandedResearchJoin(
+              tx,
+              task.id,
+              now,
+              row.traceId ?? 'rebind-join',
+              { locksHeld: true },
+            );
+            if (rebound.rebound) {
+              await tx.aiAgentJobOutbox.update({
+                where: { id: current.id },
+                data: {
+                  deliveryState: 'COMPLETE',
+                  claimToken: null,
+                  lockedUntil: null,
+                  boundLeaseToken: null,
+                  boundWriterGeneration: null,
+                  lastErrorCode: 'REBOUND_TO_CURRENT_GENERATION',
+                },
+              });
+              return 'REQUEUED' as const;
+            }
+          }
+          await tx.aiAgentJobOutbox.update({
+            where: { id: current.id },
+            data: {
+              deliveryState: 'RETRY_WAIT',
+              nextAttemptAt: new Date(job.expiresAt),
+              claimToken: null,
+              lockedUntil: null,
+              boundLeaseToken: null,
+              boundWriterGeneration: null,
+              lastErrorCode: 'GENERATION_RECOVERY_REQUIRED',
+            },
+          });
+          return 'HELD' as const;
+        }
+        if (task.writerGeneration !== job.writerGeneration && task.status !== 'COMPLETED' && task.status !== 'PARTIAL') {
           await tx.aiAgentJobOutbox.update({
             where: { id: current.id },
             data: {
@@ -531,7 +590,7 @@ export class BackgroundJobRecoveryService {
       || task.currentOperationId !== null || task.backgroundRevision !== job.targetRevision || task.writerGeneration !== job.writerGeneration
       || task.profileVersion !== job.profileVersion || task.expiresAt <= now || task.workingExpiresAt <= now
       || task.policyVersion !== this.tasks.policy.version || task.profileVersion !== this.tasks.policy.profileVersion
-      || !this.tasks.policy.enabled || this.tasks.policy.providerEnabled === false || !agentActorAllowed(this.tasks.policy, task.ownerId)
+      || !this.tasks.policy.enabled || this.tasks.policy.providerEnabled === false || !isAgentPolicyEnabled(this.tasks.policy)
       || !inspection.checkpointSafe || task.workerSlot !== null && task.workerSlot !== undefined) throw new AgentRuntimeError('CONFLICT', 409);
     const [attempts, authority] = await Promise.all([
       tx.learningOperatorUsageAttempt.findMany({ where: { taskId: task.id }, select: { requestId: true, status: true, outcome: true }, orderBy: { attemptNumber: 'asc' } }),

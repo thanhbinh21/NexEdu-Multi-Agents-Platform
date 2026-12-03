@@ -577,4 +577,124 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       }),
     });
   });
+
+  it('relays Multi-Agent V1 delegation list/accept/decline and allowlisted research scope with strict schema validation', async () => {
+    const convId = '11111111-1111-4111-8111-111111111111';
+    const delId = '22222222-2222-4222-8222-222222222222';
+    const reqId = '33333333-3333-4333-8333-333333333333';
+
+    // 1. List delegations
+    dummyAi.request.mockResolvedValueOnce({ items: [], nextCursor: null });
+    const listRes = mockRes();
+    await (companionController as any).listDelegations(convId, { headers: actorHeaders } as any, listRes);
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET',
+      path: `/internal/learning-companion/conversations/${convId}/delegations`,
+      purpose: 'ai:companion:use',
+      scope: 'ai:companion:use',
+    }));
+    expect(listRes.status).toHaveBeenCalledWith(200);
+
+    // 2. Accept delegation (202)
+    const acceptBody = {
+      version: 1 as const,
+      requestId: reqId,
+      expectedRevision: 1,
+      proposalHash: 'b'.repeat(64),
+      consent: {
+        accepted: true as const,
+        purpose: 'research-text' as const,
+        termsVersion: 'research-terms-v1',
+        profileVersion: 'deepseek-v4-flash-v1',
+        packetHash: 'a'.repeat(64),
+      },
+    };
+    const acceptedResult = { delegation: { delegationId: delId, status: 'ACCEPTED' }, task: { taskId: reqId, status: 'QUEUED' } };
+    dummyAi.request.mockResolvedValueOnce(acceptedResult);
+    const acceptRes = mockRes();
+    await (companionController as any).acceptDelegation(convId, delId, { headers: actorHeaders } as any, acceptRes, acceptBody);
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'POST',
+      path: `/internal/learning-companion/conversations/${convId}/delegations/${delId}/accept`,
+      requestId: reqId,
+      body: acceptBody,
+      purpose: 'ai:companion:use',
+      scope: 'ai:companion:use',
+    }));
+    expect(acceptRes.status).toHaveBeenCalledWith(202);
+    expect(acceptRes.json).toHaveBeenCalledWith(expect.objectContaining({ data: acceptedResult }));
+
+    // Rejects invalid accept payload (accepted: false)
+    await expect(
+      (companionController as any).acceptDelegation(convId, delId, { headers: actorHeaders } as any, mockRes(), {
+        ...acceptBody,
+        consent: { ...acceptBody.consent, accepted: false },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // 3. Decline delegation (200)
+    const declineBody = { requestId: reqId, expectedRevision: 1, proposalHash: 'b'.repeat(64) };
+    dummyAi.request.mockResolvedValueOnce({ delegationId: delId, status: 'DECLINED' });
+    const declineRes = mockRes();
+    await (companionController as any).declineDelegation(convId, delId, { headers: actorHeaders } as any, declineRes, declineBody);
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'POST',
+      path: `/internal/learning-companion/conversations/${convId}/delegations/${delId}/decline`,
+      requestId: reqId,
+      body: declineBody,
+    }));
+    expect(declineRes.status).toHaveBeenCalledWith(200);
+
+    // 4. Research tasks list forwards allowlisted scope=active and rejects unknown query params
+    dummyAi.request.mockResolvedValueOnce({ items: [], nextCursor: null });
+    const tasksRes = mockRes();
+    await (companionController as any).listStandaloneResearch({ headers: actorHeaders } as any, tasksRes, { scope: 'active' });
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET',
+      path: '/internal/learning-research/tasks?scope=active',
+    }));
+    expect(tasksRes.status).toHaveBeenCalledWith(200);
+
+    await expect(
+      (companionController as any).listStandaloneResearch({ headers: actorHeaders } as any, mockRes(), { scope: 'evil' }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('aligns contexts/resolve cap to 5 refs, accepts 512-char delegation cursor, and forwards research list limit', async () => {
+    const fiveRefs = Array.from({ length: 5 }, (_, idx) => ({ kind: 'SKILL_ROADMAP' as const, id: `roadmap.skill.${idx}` }));
+    const resFive = mockRes();
+    await companionController.resolveContexts({ headers: actorHeaders } as any, resFive, { refs: fiveRefs });
+    expect(resFive.status).toHaveBeenCalledWith(200);
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/internal/learning-companion/contexts/resolve',
+      body: { refs: fiveRefs },
+    }));
+
+    const sixRefs = [...fiveRefs, { kind: 'SKILL_ROADMAP' as const, id: 'roadmap.skill.5' }];
+    await expect(
+      companionController.resolveContexts({ headers: actorHeaders } as any, mockRes(), { refs: sixRefs }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    const convId = '11111111-1111-4111-8111-111111111111';
+    const longCursor = 'c'.repeat(512);
+    dummyAi.request.mockResolvedValueOnce({ items: [], nextCursor: null });
+    const delRes = mockRes();
+    await (companionController as any).listDelegations(convId, { headers: actorHeaders } as any, delRes, longCursor);
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET',
+      path: `/internal/learning-companion/conversations/${convId}/delegations?cursor=${longCursor}`,
+    }));
+
+    dummyAi.request.mockResolvedValueOnce({ items: [], nextCursor: null });
+    const limitRes = mockRes();
+    await (companionController as any).listStandaloneResearch(
+      { headers: actorHeaders } as any,
+      limitRes,
+      { scope: 'active', limit: '5' },
+    );
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET',
+      path: '/internal/learning-research/tasks?scope=active&limit=5',
+    }));
+  });
 });

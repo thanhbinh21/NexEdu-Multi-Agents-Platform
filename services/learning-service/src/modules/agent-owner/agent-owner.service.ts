@@ -413,7 +413,6 @@ export class AgentOwnerService {
         const usedEffects = await tx.agentOwnerCommand.count({
           where: {
             kind: 'SKILLS',
-            ownerId: { in: devGrant.allowedActors },
             grantAt: { gte: new Date(devGrant.startsAt) },
             id: { not: currentCommand.id },
             state: { in: ['CONFIRMED', 'APPLYING', 'COMMITTED', 'UNKNOWN'] },
@@ -431,7 +430,6 @@ export class AgentOwnerService {
         }));
         const usedEffects = await tx.agentOwnerCommand.count({ where: {
           kind: { in: nativeCommandKinds },
-          ownerId: { in: devGrant.allowedActors },
           grantAt: { gte: new Date(devGrant.startsAt) },
           state: { in: ['CONFIRMED', 'APPLYING', 'COMMITTED', 'UNKNOWN'] },
           OR: nativeTargets,
@@ -1064,8 +1062,7 @@ export class AgentOwnerService {
     if (command.kind !== 'SKILLS' && command.state !== 'COMMITTED' && !devGrant) throw operatorError('OUTSIDE_SCOPE', 403);
     if (devGrant) {
       if (devGrant.expiresAt && now.getTime() >= Date.parse(devGrant.expiresAt)) throw operatorError('EXPIRED', 410);
-      if (now.getTime() < Date.parse(devGrant.startsAt)
-        || (!devGrant.operational && !devGrant.allowedActors.includes(command.ownerId))) {
+      if (now.getTime() < Date.parse(devGrant.startsAt)) {
         throw operatorError('OUTSIDE_SCOPE', 403);
       }
       if (command.kind !== 'SKILLS') {
@@ -1179,11 +1176,10 @@ export class AgentOwnerService {
     return personalCommandHash(ownerId, 'ARCHIVE', recipe.planId, this.archiveInput(recipe));
   }
 
-  async hasDevelopmentCreateAllowance(ownerId: string): Promise<boolean> {
+  async hasDevelopmentCreateAllowance(_ownerId: string): Promise<boolean> {
     if (!this.policy.allowApply) return false;
     const devGrant = this.policy.developmentCreateGrant;
     if (!devGrant) return true;
-    if (!devGrant.operational && !devGrant.allowedActors.includes(ownerId)) return false;
     const now = await this.databaseNow(this.prisma);
     if (now.getTime() < Date.parse(devGrant.startsAt) || devGrant.expiresAt && now.getTime() >= Date.parse(devGrant.expiresAt)) {
       return false;
@@ -1192,7 +1188,6 @@ export class AgentOwnerService {
     const used = await this.prisma.agentOwnerCommand.count({
       where: {
         kind: 'SKILLS',
-        ownerId: { in: devGrant.allowedActors },
         grantAt: { gte: new Date(devGrant.startsAt) },
         state: { in: ['CONFIRMED', 'APPLYING', 'COMMITTED', 'UNKNOWN'] },
       },

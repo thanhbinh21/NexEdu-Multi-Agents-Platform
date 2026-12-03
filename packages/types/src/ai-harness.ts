@@ -3,7 +3,7 @@ import { z } from 'zod';
 const uuid = z.string().uuid();
 
 export const backupConsentProfileSchema = z.object({
-  provider: z.enum(['groq', 'deepseek', 'openrouter']).optional(),
+  provider: z.enum(['groq', 'deepseek', 'openrouter', 'openai-compatible']).optional(),
   model: z.string().min(1).max(160).optional(),
   profileVersion: z.string().min(34).max(120).regex(/^[a-z0-9][a-z0-9._:-]*@[a-f0-9]{32}$/u),
   termsVersion: z.string().min(1).max(120).regex(/^[a-z0-9][a-z0-9._:-]*$/u),

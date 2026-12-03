@@ -3,9 +3,104 @@ import {
   aiBackgroundJobAnySchema,
   aiBackgroundJobSchema,
   aiBackgroundJobV3Schema,
+  researchCapacityPolicyV1Schema,
   type AiBackgroundJobAny,
+  type ResearchCapacityPolicyV1,
 } from '@lms/types';
 import type { Prisma } from '../../generated/prisma/index.js';
+import { DEFAULT_CAPACITY_POLICY } from '../../learning-research/research-scheduling.js';
+
+export type ExecutionSlotLane = 'INTERACTIVE' | 'RESEARCH';
+
+const ACTIVE_INTERACTIVE_TURN_STATUSES = ['RUNNING'];
+const ACTIVE_INTERACTIVE_OPERATOR_STATUSES = ['RUNNING', 'APPLY_QUEUED', 'VERIFYING'];
+const ACTIVE_RESEARCH_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'];
+
+/**
+ * Shared DB execution slot allocator (§10.1 / WP3).
+ * Caller MUST hold ai_runtime_authorities['ai'] FOR UPDATE + operatorAdmissionLock
+ * (and researchAdmissionLock for RESEARCH) before invoking.
+ *
+ * - Lane INTERACTIVE: scans both learning_companion_turns and learning_operator_tasks
+ *   for unexpired leases (slots 1..interactiveReservedSlots), enforcing per-actor serialization.
+ * - Lane RESEARCH: scans research_tasks for unexpired leases (slots 0..researchSlots-1),
+ *   enforcing per-actor researchExecutionsPerActor cap.
+ */
+export async function allocateExecutionSlot(
+  tx: Prisma.TransactionClient,
+  params: {
+    lane: ExecutionSlotLane;
+    ownerId: string;
+    targetId: string;
+    policy?: ResearchCapacityPolicyV1;
+    now?: Date;
+  },
+): Promise<number | null> {
+  const policy = researchCapacityPolicyV1Schema.parse(params.policy ?? DEFAULT_CAPACITY_POLICY);
+  const now = params.now ?? new Date();
+
+  if (params.lane === 'INTERACTIVE') {
+    const [activeTurns, activeOperators] = await Promise.all([
+      tx.learningCompanionTurn.findMany({
+        where: {
+          status: { in: ACTIVE_INTERACTIVE_TURN_STATUSES },
+          workerSlot: { not: null },
+          leaseUntil: { gt: now },
+        },
+        select: { id: true, ownerId: true, workerSlot: true },
+      }),
+      tx.learningOperatorTask.findMany({
+        where: {
+          status: { in: ACTIVE_INTERACTIVE_OPERATOR_STATUSES },
+          workerSlot: { not: null },
+          leaseUntil: { gt: now },
+        },
+        select: { id: true, ownerId: true, workerSlot: true },
+      }),
+    ]);
+
+    const usedSlots = new Set<number>();
+    for (const turn of activeTurns) {
+      if (turn.id === params.targetId) continue;
+      if (turn.ownerId === params.ownerId) return null;
+      if (typeof turn.workerSlot === 'number') usedSlots.add(turn.workerSlot);
+    }
+    for (const task of activeOperators) {
+      if (task.id === params.targetId) continue;
+      if (task.ownerId === params.ownerId) return null;
+      if (typeof task.workerSlot === 'number') usedSlots.add(task.workerSlot);
+    }
+
+    for (let slot = 1; slot <= policy.interactiveReservedSlots; slot++) {
+      if (!usedSlots.has(slot)) return slot;
+    }
+    return null;
+  }
+
+  // Lane RESEARCH: separate DB slot namespace 0..researchSlots - 1
+  const activeResearch = await tx.researchTask.findMany({
+    where: {
+      status: { in: ACTIVE_RESEARCH_STATUSES },
+      workerSlot: { not: null },
+      leaseUntil: { gt: now },
+    },
+    select: { id: true, ownerId: true, workerSlot: true },
+  });
+
+  const usedSlots = new Set<number>();
+  let actorActive = 0;
+  for (const task of activeResearch) {
+    if (task.id === params.targetId) continue;
+    if (task.ownerId === params.ownerId) actorActive += 1;
+    if (typeof task.workerSlot === 'number') usedSlots.add(task.workerSlot);
+  }
+  if (actorActive >= policy.researchExecutionsPerActor) return null;
+
+  for (let slot = 0; slot < policy.researchSlots; slot++) {
+    if (!usedSlots.has(slot)) return slot;
+  }
+  return null;
+}
 
 export function backgroundJobMatches(row: { id: string; schemaVersion: number; status: string; deliveryRevision: number; job: unknown }, job: AiBackgroundJobAny) {
   if (row.id !== job.jobId || row.deliveryRevision !== job.deliveryRevision) return false;

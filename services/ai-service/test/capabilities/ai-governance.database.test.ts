@@ -19,7 +19,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI governance real D
         $transaction: (fn: (db: unknown) => unknown) => fn(tx) } as never);
       const current = await service.read();
       const mutation = { expectedRevision: current.revision, idempotencyKey: 'governance-transaction-test',
-        reason: 'Transaction-only integration check', enabled: false };
+        reason: 'Transaction-only integration check', features: { 'learning-assistant': { enabled: false } } };
       const receipt = await service.update('governance-test', mutation, async () => {});
       expect(receipt.revision).toBe(current.revision + 1);
       expect(await tx.aiGovernanceRevision.findUnique({ where: { id: receipt.receiptId } })).toMatchObject({ actorId: 'governance-test', revision: receipt.revision });

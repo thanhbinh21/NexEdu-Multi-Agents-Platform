@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { AiProviderRegistry } from '../../../src/infrastructure/llm/provider-registry.js';
-import { GroqProviderAdapter, GroqProviderTransport, toStrictJsonSchema } from '../../../src/infrastructure/llm/groq-provider.js';
+import { OpenAiCompatibleProviderAdapter, OpenAiCompatibleProviderTransport, toStrictJsonSchema } from '../../../src/infrastructure/llm/openai-compatible-provider.js';
 import { type fetchBounded } from '@lms/nestjs-common';
 import { loadDeepSeekServingProfile, VIBI_COMPLETIONS_URL, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
 
@@ -22,7 +22,7 @@ const request: any = {
     toolSchemas: [{ name: 'reply_to_user' }, { name: 'ask_user' }, { name: 'stop_operator' }], sourceRefs: [], policyVersion: profile.policyVersion },
   options: { maxOutputTokens: 256 },
 };
-const adapter = new GroqProviderAdapter(new AiProviderRegistry());
+const adapter = new OpenAiCompatibleProviderAdapter(new AiProviderRegistry());
 const prepared = adapter.prepare(request, profile);
 const completion = (calls: unknown[] = [{ id: 'call-1', type: 'function', function: { name: 'reply_to_user', arguments: '{"text":"Use SELECT 1 for a constant result."}' } }]) => ({
   id: 'gen_01', model: profile.model, choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: calls } }],
@@ -46,7 +46,7 @@ describe('Groq provider adapter', () => {
         expect(init?.redirect).toBe('error');
         return Response.json({ ...completion(), model: binding.DEEPSEEK_MODEL });
       });
-      const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+      const transport = new OpenAiCompatibleProviderTransport(fetcher as unknown as typeof fetchBounded);
       const sent = await transport.generate(route, body.generationBody, Date.now() + 2_000);
       const result = adapter.extract(request, route, body, sent.body);
       expect(fetcher).toHaveBeenCalledOnce();
@@ -84,12 +84,30 @@ describe('Groq provider adapter', () => {
     const vibi = { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash',
       capability: 'career-intelligence', requiredScope: 'ai:career:generate' } as unknown as ProviderProfile;
     const schema = { type: 'object', properties: { mentions: { type: 'array', items: { type: 'string' } } }, required: ['mentions'], additionalProperties: false };
-    const preparedVibi = adapter.prepare({ ...request, purpose: 'career-intelligence', inputSchema: 'gemini.text.v1',
+    const preparedVibi = adapter.prepare({ ...request, purpose: 'career-intelligence', inputSchema: 'draft.text.v1',
       input: { prompt: 'Extract SQL skills', schema } } as any, vibi);
     const body = JSON.parse(preparedVibi.generationBody);
     expect(body.response_format).toEqual({ type: 'json_object' });
     expect(body.messages.map((message: any) => message.content).join('\n')).toContain(JSON.stringify(schema));
     expect(body).not.toHaveProperty('reasoning_effort');
+  });
+
+  it('routes provider-neutral Creator text schema through the configured compatible adapter', () => {
+    const schema = { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false };
+    const draftRequest: any = { ...request, purpose: 'creator-metadata', inputSchema: 'draft.text.v1',
+      input: { prompt: 'Extract the lesson title.', schema }, options: { maxOutputTokens: 128 } };
+    const creatorProfile = { ...profile, capability: 'creator-metadata', requiredScope: 'ai:creator:metadata' } as ProviderProfile;
+    const preparedDraft = adapter.prepare(draftRequest, creatorProfile);
+    const body = JSON.parse(preparedDraft.generationBody);
+    expect(body.model).toBe(creatorProfile.model);
+    expect(body.messages.map((message: any) => message.content).join('\n')).toContain(draftRequest.input.prompt);
+    expect(body.response_format.json_schema.schema.properties.title.type).toBe('string');
+
+    const response = { id: 'draft-1', model: creatorProfile.model, choices: [{ finish_reason: 'stop',
+      message: { content: '{"title":"Reviewed title"}' } }], usage: { prompt_tokens: 12, completion_tokens: 8 } };
+    expect(adapter.extract(draftRequest, creatorProfile, preparedDraft, response).result)
+      .toEqual({ text: '{"title":"Reviewed title"}', model: creatorProfile.model, providerCalls: 1 });
+    expect(() => adapter.prepare({ ...draftRequest, inputSchema: 'gemini.text.v1' }, creatorProfile)).toThrow();
   });
 
   it('retains Vibi usage cost and cache/reasoning details while rejecting malformed usage', () => {
@@ -142,7 +160,7 @@ describe('Groq provider adapter', () => {
 
   it('rejects alternate hosts and models before a network call', async () => {
     const fetcher = vi.fn();
-    const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+    const transport = new OpenAiCompatibleProviderTransport(fetcher as unknown as typeof fetchBounded);
     for (const unsafe of [{ ...profile, endpoint: 'https://invalid.example/chat/completions' }, { ...profile, model: 'unapproved/model' }]) {
       await expect(transport.generate(unsafe, prepared.generationBody, Date.now() + 2_000))
         .rejects.toMatchObject({ dispatchCertainty: 'NOT_SENT' });
@@ -154,7 +172,7 @@ describe('Groq provider adapter', () => {
     const vibi = { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash' } as unknown as ProviderProfile;
     const vibiBody = adapter.prepare(request, vibi).generationBody;
     const fetcher = vi.fn();
-    const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+    const transport = new OpenAiCompatibleProviderTransport(fetcher as unknown as typeof fetchBounded);
     for (const unsafe of [{ ...vibi, endpoint: 'https://invalid.example/v1/chat/completions' }, { ...vibi, model: 'unapproved/model' }]) {
       await expect(transport.generate(unsafe, vibiBody, Date.now() + 2_000))
         .rejects.toMatchObject({ dispatchCertainty: 'NOT_SENT' });
@@ -174,13 +192,13 @@ describe('Groq provider adapter', () => {
     const two = completion([...(completion() as any).choices[0].message.tool_calls,
       { id: 'call-2', type: 'function', function: { name: 'stop_operator', arguments: '{"reason":"OUTSIDE_SCOPE"}' } }]);
     expect(() => adapter.extract(request, profile, prepared, two)).toThrowError(expect.objectContaining({
-      name: 'GroqProviderError', usage: { inputTokens: 12, outputTokens: 8 },
+      name: 'OpenAiCompatibleProviderError', usage: { inputTokens: 12, outputTokens: 8 },
     }));
   });
 
   it('rejects unexpected response models without losing valid usage', () => {
     expect(() => adapter.extract(request, profile, prepared, { ...completion(), model: 'different/model' }))
-      .toThrowError(expect.objectContaining({ name: 'GroqProviderError', usage: { inputTokens: 12, outputTokens: 8 } }));
+      .toThrowError(expect.objectContaining({ name: 'OpenAiCompatibleProviderError', usage: { inputTokens: 12, outputTokens: 8 } }));
   });
 
   it('journals before one bounded POST and never retries a failed transport', async () => {
@@ -191,7 +209,7 @@ describe('Groq provider adapter', () => {
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer not-a-real-key');
       return Response.json(completion());
     });
-    const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+    const transport = new OpenAiCompatibleProviderTransport(fetcher as unknown as typeof fetchBounded);
     const result = await transport.generate(profile, prepared.generationBody, Date.now() + 2_000, undefined, () => { order.push('journal'); });
     expect(order).toEqual(['journal', 'fetch:https://api.groq.com/openai/v1/chat/completions']);
     expect(fetcher).toHaveBeenCalledOnce();
@@ -201,10 +219,10 @@ describe('Groq provider adapter', () => {
   it('returns an HTTP200 error envelope for adapter parsing so known usage and cost can be settled centrally', async () => {
     const fetcher = vi.fn(async () => Response.json({ id: 'or-err-1', error: { message: 'sensitive provider detail' },
       usage: { prompt_tokens: 2, completion_tokens: 1, cost: '0.000025' } }));
-    const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+    const transport = new OpenAiCompatibleProviderTransport(fetcher as unknown as typeof fetchBounded);
     const result = await transport.generate(profile, prepared.generationBody, Date.now() + 2_000);
-    expect(() => new GroqProviderAdapter().extract(request, profile, prepared, result.body)).toThrowError(expect.objectContaining({
-      name: 'GroqProviderError', category: 'MALFORMED_RESPONSE', dispatchCertainty: 'SENT',
+    expect(() => new OpenAiCompatibleProviderAdapter().extract(request, profile, prepared, result.body)).toThrowError(expect.objectContaining({
+      name: 'OpenAiCompatibleProviderError', category: 'MALFORMED_RESPONSE', dispatchCertainty: 'SENT',
       usage: { inputTokens: 2, outputTokens: 1 }, actualUsdMicros: 25n, reportedCostStatus: 'REPORTED',
     }));
     expect(fetcher).toHaveBeenCalledOnce();
@@ -214,7 +232,7 @@ describe('Groq provider adapter', () => {
     const fetcher = vi.fn(async () => Response.json({ error: { code: 'json_validate_failed',
       message: 'sensitive provider detail', failed_generation: 'private fixture' } }, { status: 400,
       headers: { 'x-request-id': 'req_synthetic_400' } }));
-    const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+    const transport = new OpenAiCompatibleProviderTransport(fetcher as unknown as typeof fetchBounded);
     const error = await transport.generate(profile, prepared.generationBody, Date.now() + 2_000).catch(error => error);
     expect(error).toMatchObject({ providerStatus: 400, dispatchCertainty: 'SENT',
       malformedDetail: 'JSON_VALIDATION_FAILED', providerRequestId: 'req_synthetic_400', usage: undefined });
@@ -223,18 +241,56 @@ describe('Groq provider adapter', () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
-  it('treats Vibi HTTP 413 as sent because dispatch certainty is not provider-guaranteed', async () => {
-    const vibi = { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash' } as unknown as ProviderProfile;
-    const vibiBody = adapter.prepare(request, vibi).generationBody;
+  it('does not log provider-controlled HTTP error fields', async () => {
+    const fetcher = vi.fn(async () => Response.json({ error: {
+      type: 'secret-type-from-upstream', code: 'token-like-secret-from-upstream',
+      message: 'sensitive provider detail',
+    } }, { status: 400 }));
+    const transport = new OpenAiCompatibleProviderTransport(fetcher as unknown as typeof fetchBounded);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await transport.generate(profile, prepared.generationBody, Date.now() + 2_000).catch(() => undefined);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-type-from-upstream');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('token-like-secret-from-upstream');
+      expect(warn.mock.calls[0]?.[1]).not.toHaveProperty('errorType');
+      expect(warn.mock.calls[0]?.[1]).not.toHaveProperty('errorCode');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([
+    { status: 401, category: 'AUTH_FAILED', failureStage: 'PRE_GENERATION' },
+    { status: 403, category: 'AUTH_FAILED', failureStage: 'PRE_GENERATION' },
+    { status: 429, category: 'RATE_LIMIT_EXCEEDED', failureStage: 'PRE_GENERATION', retryAfterMs: 23_000 },
+    { status: 524, category: 'TRANSIENT_SERVER_ERROR', failureStage: 'POST_GENERATION' },
+  ] as const)('classifies received HTTP $status with bounded certainty and Retry-After', async ({ status, category, failureStage, retryAfterMs }) => {
+    const fetcher = vi.fn(async () => new Response(null, { status,
+      headers: retryAfterMs ? { 'retry-after': '23' } : undefined }));
+    const transport = new OpenAiCompatibleProviderTransport(fetcher as unknown as typeof fetchBounded);
+    const error = await transport.generate(profile, prepared.generationBody, Date.now() + 2_000).catch(error => error);
+
+    expect(error).toMatchObject({ providerStatus: status, category, dispatchCertainty: 'SENT', failureStage,
+      ...(retryAfterMs ? { retryAfterMs } : {}) });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['Groq', profile],
+    ['Vibi', { ...profile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash' }],
+  ] as const)('keeps received %s HTTP 413 as a sent provider attempt', async (_name, route) => {
+    const provider = route as unknown as ProviderProfile;
+    const body = adapter.prepare(request, provider).generationBody;
     const fetcher = vi.fn(async () => Response.json({ error: { message: 'payload rejected' } }, { status: 413 }));
-    const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
-    await expect(transport.generate(vibi, vibiBody, Date.now() + 2_000)).rejects.toMatchObject({
-      providerStatus: 413, category: 'REQUEST_LIMIT_EXCEEDED', dispatchCertainty: 'SENT',
+    const transport = new OpenAiCompatibleProviderTransport(fetcher as unknown as typeof fetchBounded);
+    await expect(transport.generate(provider, body, Date.now() + 2_000)).rejects.toMatchObject({
+      providerStatus: 413, category: 'REQUEST_LIMIT_EXCEEDED', dispatchCertainty: 'SENT', failureStage: 'PRE_GENERATION',
     });
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
   it('marks cost metadata as malformed separately from omitted free-tier cost', () => {
-    const adapter = new GroqProviderAdapter();
+    const adapter = new OpenAiCompatibleProviderAdapter();
     const invalid = completion(); (invalid.usage as any).cost = 'not-a-number';
     const extracted = adapter.extract(request, profile, prepared, invalid);
     expect(extracted).toMatchObject({ reportedCostStatus: 'MALFORMED' });
@@ -248,19 +304,19 @@ describe('Groq provider adapter', () => {
     (invalidOutput.usage as any).cost = 'not-a-number';
     (invalidOutput.choices as any[])[0].message.tool_calls = [{ type: 'function', function: { name: 'bad_tool', arguments: '{}' } }];
     try {
-      new GroqProviderAdapter().extract(request, profile, prepared, invalidOutput);
+      new OpenAiCompatibleProviderAdapter().extract(request, profile, prepared, invalidOutput);
       throw new Error('expected malformed output');
     } catch (error) {
-      expect(error).toMatchObject({ name: 'GroqProviderError', category: 'MALFORMED_RESPONSE',
+      expect(error).toMatchObject({ name: 'OpenAiCompatibleProviderError', category: 'MALFORMED_RESPONSE',
         usage: { inputTokens: expect.any(Number), outputTokens: expect.any(Number) }, reportedCostStatus: 'MALFORMED' });
     }
   });
 
   it('keeps bounded-connect failure certainty as unknown and does not retry', async () => {
     const fetcher = vi.fn(async () => { throw new Error('provider raw detail'); });
-    const transport = new GroqProviderTransport(fetcher as unknown as typeof fetchBounded);
+    const transport = new OpenAiCompatibleProviderTransport(fetcher as unknown as typeof fetchBounded);
     await expect(transport.generate(profile, prepared.generationBody, Date.now() + 2_000)).rejects.toMatchObject({
-      name: 'GroqProviderError', category: 'TRANSPORT_FAILURE', dispatchCertainty: 'UNKNOWN',
+      name: 'OpenAiCompatibleProviderError', category: 'TRANSPORT_FAILURE', dispatchCertainty: 'UNKNOWN',
     });
     expect(fetcher).toHaveBeenCalledOnce();
   });
@@ -275,7 +331,7 @@ describe('Groq provider adapter', () => {
     const nonEmpty = completion();
     (nonEmpty.choices[0]!.message as any).content = 'unexpected narration';
     expect(() => adapter.extract(request, profile, prepared, nonEmpty)).toThrowError(expect.objectContaining({
-      name: 'GroqProviderError', category: 'MALFORMED_RESPONSE', malformedDetail: 'NON_EMPTY_CONTENT',
+      name: 'OpenAiCompatibleProviderError', category: 'MALFORMED_RESPONSE', malformedDetail: 'NON_EMPTY_CONTENT',
     }));
   });
 
@@ -390,6 +446,81 @@ describe('Groq provider adapter', () => {
         }) },
       }]));
     expect((ignored.result as any).functionCall.args).not.toHaveProperty('researchUseSelection');
+  });
+
+  it('extracts delegate_research tool calls only when delegationOptions.enabled and rejects unapproved contextRefIds or disabled delegation', () => {
+    const companionReq: any = {
+      ...request,
+      purpose: 'companion-text',
+      inputSchema: 'companion.generation.v1',
+      dataPolicy: 'GENERAL',
+      input: {
+        approvedProfile: { id: 'companion.default', version: 'profile-v1' },
+        query: 'So sánh NestJS và Fastify để xây dựng API chịu tải cao',
+        messages: [],
+        passages: [],
+        retrievalReason: 'NO_MATCH',
+        delegationOptions: {
+          enabled: true,
+          availableCapabilities: ['research.advisor'],
+          observedContextRefs: [{ id: 'ctx-roadmap-1', type: 'PUBLIC_ROADMAP', title: 'Backend Track' }],
+        },
+      },
+    };
+    const companionProfile = { ...profile, capability: 'companion-text' as const, requiredScope: 'ai:companion:use' };
+    const preparedDelegation = adapter.prepare(companionReq, companionProfile);
+    const extracted = adapter.extract(companionReq, companionProfile, preparedDelegation, completion([{
+      id: 'call-1',
+      type: 'function',
+      function: {
+        name: 'delegate_research',
+        arguments: JSON.stringify({
+          goal: 'So sánh NestJS và Fastify cho API hiệu năng cao',
+          deliverable: 'TECH_RESEARCH_REPORT',
+          language: 'vi',
+          focusQuestions: ['Hiệu năng throughput và độ trễ'],
+          contextRefIds: ['ctx-roadmap-1'],
+        }),
+      },
+    }]));
+    expect((extracted.result as any).functionCall).toEqual({
+      name: 'delegate_research',
+      args: {
+        goal: 'So sánh NestJS và Fastify cho API hiệu năng cao',
+        deliverable: 'TECH_RESEARCH_REPORT',
+        language: 'vi',
+        focusQuestions: ['Hiệu năng throughput và độ trễ'],
+        contextRefIds: ['ctx-roadmap-1'],
+      },
+    });
+
+    // Rejects forged contextRefId not present in observedContextRefs
+    expect(() => adapter.extract(companionReq, companionProfile, preparedDelegation, completion([{
+      id: 'call-1',
+      type: 'function',
+      function: {
+        name: 'delegate_research',
+        arguments: JSON.stringify({
+          goal: 'So sánh NestJS và Fastify',
+          contextRefIds: ['forged-ref-999'],
+        }),
+      },
+    }]))).toThrowError(expect.objectContaining({
+      category: 'MALFORMED_RESPONSE',
+      malformedDetail: 'DELEGATE_RESEARCH_INVALID',
+    }));
+
+    // Rejects delegate_research when delegationOptions is disabled/omitted
+    const disabledReq = { ...companionReq, input: { ...companionReq.input, delegationOptions: undefined } };
+    const preparedDisabled = adapter.prepare(disabledReq, companionProfile);
+    expect(() => adapter.extract(disabledReq, companionProfile, preparedDisabled, completion([{
+      id: 'call-1',
+      type: 'function',
+      function: { name: 'delegate_research', arguments: JSON.stringify({ goal: 'Test' }) },
+    }]))).toThrowError(expect.objectContaining({
+      category: 'MALFORMED_RESPONSE',
+      malformedDetail: 'UNEXPECTED_TOOL_OR_KEYS',
+    }));
   });
 
   it('safely demotes leakedResearchFindingIds in Groq COMPANION extraction to GENERAL without failing', () => {
@@ -538,7 +669,7 @@ describe('Groq provider adapter', () => {
 
     const closedSchemaReq: any = {
       purpose: 'career-intelligence',
-      inputSchema: 'gemini.text.v1',
+      inputSchema: 'draft.text.v1',
       dataPolicy: 'GENERAL',
       consent: { accepted: true, profileVersion: profile.profileVersion, termsVersion: profile.termsVersion },
       input: {
@@ -832,6 +963,100 @@ describe('Groq provider adapter', () => {
       kind: 'tool',
       name: 'preview_skills',
       args: { roadmapIds: ['roadmap.sql'] },
+    });
+  });
+
+  it('FIN-2 Supervisor: sets reasoning_effort=medium and tool_choice=auto for companion-text, supports plain-text fallback, and normalizes clarify_intent/report_unsupported', () => {
+    const compProfile = { ...profile, capability: 'companion-text', requiredScope: 'ai:companion:use', maxOutputTokens: 2_000 } as ProviderProfile;
+    const compReq: any = {
+      requestId: randomUUID(),
+      purpose: 'companion-text',
+      inputSchema: 'companion.generation.v1',
+      dataPolicy: 'GENERAL',
+      consent: { accepted: true, profileVersion: compProfile.profileVersion, termsVersion: compProfile.termsVersion },
+      input: {
+        approvedProfile: { id: 'companion.default', version: 'profile-v1' },
+        query: 'So sánh PostgreSQL 16 và SQLite cho MVP web app 1 người làm.',
+        messages: [],
+        passages: [],
+        retrievalReason: 'NO_MATCH',
+        delegationOptions: {
+          enabled: true,
+          availableCapabilities: ['research.advisor'],
+          observedContextRefs: [],
+        },
+      },
+      options: { maxOutputTokens: 1_500 },
+      deadlineAt: new Date(Date.now() + 30_000).toISOString(),
+    };
+    const preparedComp = adapter.prepare(compReq, compProfile);
+    const body = JSON.parse(preparedComp.generationBody);
+    expect(body.reasoning_effort).toBe('medium');
+    expect(body.tool_choice).toBe('auto');
+
+    expect(() => adapter.extract(compReq, compProfile, preparedComp, {
+      id: 'comp-plain-research-1',
+      model: compProfile.model,
+      choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Compare PostgreSQL and SQLite for this scoped research request.' } }],
+      usage: { prompt_tokens: 40, completion_tokens: 15 },
+    })).toThrowError(expect.objectContaining({ category: 'MALFORMED_RESPONSE', malformedDetail: 'UNTYPED_COMPANION_RESPONSE' }));
+
+    // Plain-text fallback remains available on turns without a research handoff.
+    const chatOnlyReq = { ...compReq, input: { ...compReq.input, delegationOptions: undefined } };
+    const preparedChatOnly = adapter.prepare(chatOnlyReq, compProfile);
+    const plainFallback = adapter.extract(chatOnlyReq, compProfile, preparedChatOnly, {
+      id: 'comp-plain-1',
+      model: compProfile.model,
+      choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'SQLite phù hợp hơn cho MVP 1 người làm.' } }],
+      usage: { prompt_tokens: 40, completion_tokens: 15 },
+    });
+    expect((plainFallback.result as any).functionCall).toMatchObject({
+      name: 'answer_learning',
+      args: {
+        groundingStatus: 'GENERAL',
+        blocks: [{ text: 'SQLite phù hợp hơn cho MVP 1 người làm.', evidence: 'GENERAL', citationRefs: [] }],
+      },
+    });
+
+    const unavailableReq = { ...chatOnlyReq, input: { ...chatOnlyReq.input, researchAdvisorUnavailable: true } };
+    const preparedUnavailable = adapter.prepare(unavailableReq, compProfile);
+    const unavailablePrompt = JSON.parse(preparedUnavailable.generationBody).messages.find((message: any) => message.role === 'system').content;
+    expect(unavailablePrompt).toContain('Research Advisor is currently unavailable');
+    expect(() => adapter.extract(unavailableReq, compProfile, preparedUnavailable, {
+      id: 'comp-plain-unavailable-1', model: compProfile.model,
+      choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'A generic research answer without a typed action.' } }],
+      usage: { prompt_tokens: 40, completion_tokens: 15 },
+    })).toThrowError(expect.objectContaining({ category: 'MALFORMED_RESPONSE', malformedDetail: 'UNTYPED_COMPANION_RESPONSE' }));
+
+    // clarify_intent normalization (including null operation stripped cleanly)
+    const clarifyExtracted = adapter.extract(compReq, compProfile, preparedComp, completion([{
+      id: 'comp-clarify-1',
+      type: 'function',
+      function: {
+        name: 'clarify_intent',
+        arguments: JSON.stringify({ message: 'Bạn muốn nghiên cứu công nghệ cho mảng ứng dụng nào?', operation: null }),
+      },
+    }]));
+    expect((clarifyExtracted.result as any).functionCall).toEqual({
+      name: 'clarify_intent',
+      args: { message: 'Bạn muốn nghiên cứu công nghệ cho mảng ứng dụng nào?' },
+    });
+
+    // report_unsupported normalization (refusal/unauthorized request)
+    const unsupportedExtracted = adapter.extract(compReq, compProfile, preparedComp, completion([{
+      id: 'comp-unsupported-1',
+      type: 'function',
+      function: {
+        name: 'report_unsupported',
+        arguments: JSON.stringify({ attemptedOperation: 'OTHER', message: 'Mình không thể vượt quyền đồng ý hoặc chạy tác vụ cho tài khoản khác.' }),
+      },
+    }]));
+    expect((unsupportedExtracted.result as any).functionCall).toEqual({
+      name: 'report_unsupported',
+      args: {
+        attemptedOperation: 'OTHER',
+        message: 'Mình không thể vượt quyền đồng ý hoặc chạy tác vụ cho tài khoản khác.',
+      },
     });
   });
 });

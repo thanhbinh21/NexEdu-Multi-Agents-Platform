@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
+import { operatorAdmissionLock, OperatorTaskService } from '../../src/learning-operator/operator-task.service.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { RESEARCH_GRAPH_BOUNDS, type AiCapabilityRequest } from '@lms/types';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
-import { GeminiProviderError } from '../../src/infrastructure/llm/gemini-transport.js';
+import { CompanionService } from '../../src/learning-companion/companion.service.js';
+import { OpenAiCompatibleProviderError } from '../../src/infrastructure/llm/openai-compatible-provider.js';
 import { PrismaService } from '../../src/infrastructure/prisma/prisma.service.js';
 import { createInitialLangGraphJournal, deriveResearchCapabilityRequestIdV2 } from '../../src/learning-research/research-task.service.js';
+import { resolveCurrentResearchExecutionSessionId } from '../../src/learning-research/research-execution-session.js';
 import { parseResearchDemoGrant } from '../../src/qualification/browser-live-session.js';
 import { parseResearchStudyGrant, isAllowRecordActiveForGrant } from '../../src/qualification/research-study-grant.js';
 import { resolveDevelopmentTarget, verifyDevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
@@ -15,6 +17,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
   const caller = 'wp05-ai-database-test';
   const requestId = randomUUID();
   const resultRequestId = randomUUID();
+  const settlementRequestId = randomUUID();
+  const settlementScopeKey = `settlement-cas-test:${randomUUID()}`;
   const input = { prompt: 'Write a short title', schema: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] } };
   const request: AiCapabilityRequest = {
     requestId, purpose: 'creator-metadata', resource: { kind: 'COURSE', id: randomUUID() },
@@ -53,15 +57,16 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
     const registry = { getCapabilityProfile: vi.fn(() => profile), getCapabilityCandidates: vi.fn(() => [profile]), prepare: vi.fn(), extract: vi.fn() };
     const transport = { countTokens: vi.fn(async () => { throw new Error('must not call provider'); }),
       generate: vi.fn(async () => { throw new Error('must not call provider'); }) };
-    service = new AiCapabilityService(databasePort, registry as any, {} as any, transport as any);
+    service = new AiCapabilityService(databasePort, registry as any, undefined, undefined, undefined, undefined, transport as any);
   });
 
   afterAll(async () => {
     if (!prisma) return;
-    const requestIds = [requestId, responseRequestId, resultRequestId];
+    const requestIds = [requestId, responseRequestId, resultRequestId, settlementRequestId];
     const rows = await prisma.aiProviderRequest.findMany({ where: { callerService: caller, requestId: { in: requestIds } }, select: { id: true } });
     await prisma.aiProviderAttempt.deleteMany({ where: { requestRowId: { in: rows.map((row) => row.id) } } });
     await prisma.aiProviderRequest.deleteMany({ where: { callerService: caller, requestId: { in: requestIds } } });
+    await prisma.aiProviderDailyUsage.deleteMany({ where: { scopeKey: settlementScopeKey } });
     await prisma.$disconnect();
   });
 
@@ -70,6 +75,41 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       throw new Error('Lock holder completed before acquiring the row lock');
     }, error => Promise.reject(error))]);
   }
+
+  it('serializes Companion cleanup behind a real Operator admission lock without mutating expired data', async () => {
+    const target = resolveDevelopmentTarget('ai');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL_AI).toBe(target.connectionString);
+    let locked!: () => void;
+    const ready = new Promise<void>(resolve => { locked = resolve; });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const holder = prisma!.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      locked();
+      await held;
+    }, { timeout: 15_000 });
+    const service = new CompanionService(prisma!, {} as any, {} as any, {} as any);
+    let cleanupFinished = false;
+    let cleanup: Promise<unknown> | undefined;
+    try {
+      await waitForLock(ready, holder);
+      const cleanupRun = service.cleanupExpired(new Date(0)).finally(() => { cleanupFinished = true; });
+      cleanup = cleanupRun;
+      await new Promise(resolve => setTimeout(resolve, 250));
+      const finishedBeforeRelease = cleanupFinished;
+      release();
+      await holder;
+      await expect(cleanupRun).resolves.toEqual({ expiredConversations: 0, purgedPayloads: 0, purgedMetadata: 0, releasedSlots: 0 });
+      expect(finishedBeforeRelease).toBe(false);
+      await prisma!.$transaction(tx => operatorAdmissionLock(tx));
+    } finally {
+      release();
+      await holder.catch(() => undefined);
+      await cleanup?.catch(() => undefined);
+      service.onModuleDestroy();
+    }
+  }, 20_000);
 
   it('keeps dispatch fencing atomic across a six-second authority lock without calling a provider', async () => {
     const target = resolveDevelopmentTarget('ai');
@@ -135,6 +175,55 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       usage: { inputTokens: 4, outputTokens: 2 } } });
   }, 30_000);
 
+  it('rolls back accounting when settlement loses the attempt CAS', async () => {
+    const target = resolveDevelopmentTarget('ai');
+    await verifyDevelopmentTarget(target);
+    expect(process.env.DATABASE_URL_AI).toBe(target.connectionString);
+    const authority = await prisma!.aiRuntimeAuthority.findUniqueOrThrow({ where: { id: 'ai' } });
+    const rowId = randomUUID(), attemptId = randomUUID();
+    const day = new Date();
+    day.setUTCHours(0, 0, 0, 0);
+    await prisma!.aiProviderRequest.create({ data: { id: rowId, callerService: caller, requestId: settlementRequestId,
+      inputHash: 'c'.repeat(64), capability: 'research-text', purpose: 'research-text', profileVersion: 'settlement-cas-test',
+      policyVersion: 'settlement-cas-test', provider: 'deepseek', projectId: settlementScopeKey, model: 'synthetic',
+      deadlineAt: new Date(Date.now() + 60_000), status: 'RUNNING', dispatchGeneration: authority.generation } });
+    await prisma!.aiProviderAttempt.create({ data: { id: attemptId, requestRowId: rowId, attemptNumber: 1,
+      attemptId: randomUUID(), phase: 'GENERATE', dispatchState: 'DISPATCHING', policyVersion: 'settlement-cas-test',
+      deadlineAt: new Date(Date.now() + 60_000), reservedUsdMicros: 5n } });
+    await prisma!.aiProviderDailyUsage.create({ data: { scopeKey: settlementScopeKey, day,
+      reservedUsdMicros: 5n, actualUsdMicros: 0n } });
+
+    const port = new Proxy(prisma!, { get(targetDb, property, receiver) {
+      if (property !== '$transaction') {
+        const value = Reflect.get(targetDb, property, receiver);
+        return typeof value === 'function' ? value.bind(targetDb) : value;
+      }
+      return (operation: (tx: unknown) => unknown, options?: unknown) => targetDb.$transaction((tx) =>
+        operation(new Proxy(tx, { get(targetTx, delegateName, txReceiver) {
+          const delegate = Reflect.get(targetTx, delegateName, txReceiver);
+          if (delegateName !== 'aiProviderAttempt') return delegate;
+          return new Proxy(delegate, { get(targetDelegate, method, delegateReceiver) {
+            if (method === 'updateMany') return async () => ({ count: 0 });
+            const value = Reflect.get(targetDelegate, method, delegateReceiver);
+            return typeof value === 'function' ? value.bind(targetDelegate) : value;
+          } });
+        } })) as never, options as never);
+    } });
+
+    await expect((AiCapabilityService.prototype as any).settleBudget.call({ prisma: port, now: Date.now },
+      { id: rowId, provider: 'deepseek' }, { id: attemptId }, authority.generation,
+      { scopes: [{ scopeKey: settlementScopeKey }], day, amount: 5n }, 8n,
+      { usage: { inputTokens: 10, outputTokens: 5 }, reportedCostStatus: 'REPORTED' }, 'd'.repeat(64)))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    const [attempt, usage] = await Promise.all([
+      prisma!.aiProviderAttempt.findUniqueOrThrow({ where: { id: attemptId } }),
+      prisma!.aiProviderDailyUsage.findUniqueOrThrow({ where: { scopeKey_day: { scopeKey: settlementScopeKey, day } } }),
+    ]);
+    expect(attempt).toMatchObject({ dispatchState: 'DISPATCHING', reservedUsdMicros: 5n, observedUsdMicros: null, settledAt: null });
+    expect(usage).toMatchObject({ reservedUsdMicros: 5n, actualUsdMicros: 0n });
+  }, 30_000);
+
   it('fences a reclaimed Research dispatch and charges a prior UNKNOWN reservation under the real task row lock', async () => {
     const target = resolveDevelopmentTarget('ai');
     await verifyDevelopmentTarget(target);
@@ -171,13 +260,15 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
         status: 'SYNTHESIZING', phase: 'SYNTHESIZING', leaseToken: 2, leaseUntil: deadline,
         deadlineAt: deadline, workingExpiresAt: deadline, metadataExpiresAt: deadline,
         profileVersion: 'fixture-v1', policyVersion: 'fixture-v1', termsVersion: 'fixture-v1', sourcePolicyVersion,
-        usageJournal: { ...createInitialLangGraphJournal(1), cursor: 'SYNTHESIZE', logicalStepOrdinal: 3, stepIntents: {
+        acceptedAt: new Date(),
+        usageJournal: { ...createInitialLangGraphJournal(1), executionSessionId: resolveCurrentResearchExecutionSessionId(generation),
+          cursor: 'SYNTHESIZE', logicalStepOrdinal: 3, stepIntents: {
           'PLAN:1:1:0:PRIMARY': { ...intent, requestId: planRequestId, phase: 'PLAN', stepOrdinal: 0, inputHash: 'b'.repeat(64) },
           'SYNTH:1:1:3:PRIMARY': { ...intent, requestId: synthRequestId, phase: 'SYNTH', stepOrdinal: 3, inputHash: synthRequest.inputHash },
         } },
       } });
       const common = {
-        callerService: 'ai-service', provider: 'gemini', capability: 'research-text', purpose: 'research-text',
+        callerService: 'ai-service', provider: 'deepseek', capability: 'research-text', purpose: 'research-text',
         ownerResourceRef: `RESEARCH_TASK:${resourceHash}:2:actor-${actorHash}`,
         profileVersion: 'fixture-v1', policyVersion: 'fixture-v1', deadlineAt: deadline, dispatchGeneration: generation,
       };
@@ -194,8 +285,9 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
         policyVersion: 'fixture-v1', deadlineAt: deadline,
       } });
       const markerService = new AiCapabilityService(
-        { $transaction: (run: (port: unknown) => Promise<unknown>) => run(tx) } as never,
-        {} as never, {} as never, {} as never,
+        { $transaction: (run: (port: unknown) => Promise<unknown>) => run(tx),
+          researchTask: { findUnique: vi.fn(async () => null) } } as never,
+        {} as never,
       );
       const mark = (leaseToken: number) => (markerService as any).markDispatched(
         synth, synthAttempt, generation,
@@ -261,7 +353,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       const count = await makeAttempt(follow.id, 1, 'COUNT_TOKENS', 'SETTLED');
       const generate = await makeAttempt(follow.id, 2, 'GENERATE', 'RESERVED');
       const gate = () => {
-        const freshProcess = new AiCapabilityService({} as never, {} as never, {} as never, {} as never);
+        const freshProcess = new AiCapabilityService({} as never, {} as never);
         return (freshProcess as any).assertDemoDispatchBudget(tx, grant, follow, generate.id,
           { kind: 'COMPANION_TURN', id: turn.id, revision: 1 });
       };
@@ -299,7 +391,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       .rejects.toMatchObject({ code: 'REQUEST_MISMATCH', statusCode: 409 });
   });
 
-  it('claims one independent inference in a real transaction and retains the original synthetic UNKNOWN accounting', async () => {
+  it('does not claim inference fallback from a historical UNKNOWN provider request', async () => {
     const taskId = randomUUID(), sourceRequestId = randomUUID(), ownerId = `fallback-${randomUUID()}`;
     const rollback = new Error('ROLLBACK_INDEPENDENT_INFERENCE_PROBE');
     const backup = { accepted: true, profileVersion: 'backup-route-v1', termsVersion: 'backup-terms' };
@@ -335,11 +427,15 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
           }));
         const lease = { taskId, ownerId, writerGeneration: authority.generation, leaseToken: 1, workerSlot: 1 };
         const first = await service.claimInferenceFallback(lease, sourceRequestId, backup);
-        expect(first?.switchConsumed).toBe(true);
+        expect(first).toBeUndefined();
         expect(await service.claimInferenceFallback(lease, sourceRequestId, backup)).toBeUndefined();
         expect(await tx.aiProviderAttempt.findFirst({ where: { requestRowId: source.id } }))
           .toMatchObject({ dispatchState: 'UNKNOWN', reservedUsdMicros: 4n, observedUsdMicros: null });
-        expect(await tx.learningOperatorTask.findUnique({ where: { id: taskId } })).toMatchObject({ decisionCount: 2, toolCount: 2 });
+        expect(await tx.aiProviderRequest.count({ where: { callerService: 'ai-service',
+          ownerResourceRef: { startsWith: `OPERATOR_TASK:${createHash('sha256').update(taskId).digest('hex')}:` } } })).toBe(1);
+        expect(await tx.learningOperatorTask.findUnique({ where: { id: taskId } })).toMatchObject({
+          decisionCount: 1, toolCount: 2, checkpoint: { pendingAiRequestId: sourceRequestId },
+        });
         throw rollback;
       }, { timeout: 30_000 })).rejects.toBe(rollback);
       expect(await prisma!.learningOperatorTask.findUnique({ where: { id: taskId } })).toBeNull();
@@ -351,41 +447,52 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
   }, 35_000);
 
   it('persists provider HTTP status and SENT certainty while keeping a failed request non-replayable', async () => {
-    const profile = { capability: 'creator-metadata', enabled: true, configured: true, provider: 'gemini',
-      model: 'gemini-3.5-flash-lite', projectId: 'wp05-synthetic-project', apiKey: 'fixture-only', routeVersion: 'fixture-v1',
+    const syntheticAccount = `wp05-${randomUUID()}`;
+    const profile = { capability: 'creator-metadata', enabled: true, configured: true, provider: 'groq',
+      protocol: 'openai-chat-completions', gatewayId: 'groq-default', logicalModelId: 'openai/gpt-oss-120b',
+      model: 'openai/gpt-oss-120b', accountAlias: syntheticAccount, projectId: syntheticAccount,
+      apiKey: 'fixture-only', routeVersion: 'fixture-v1',
       profileVersion: 'fixture-v1', termsVersion: 'fixture-v1', policyVersion: 'fixture-v1', requiredScope: 'ai:metadata:generate',
       timeoutMs: 30_000, maxPromptBytes: 24_000, maxSchemaBytes: 16_000, maxInputTokens: 4_000, maxOutputTokens: 64,
-      limits: { rpm: 15, tpm: 250_000, rpd: 500 },
-      pricing: { version: 'fixture-v1', inputMicrosPerMillion: 1n, outputMicrosPerMillion: 1n, requestMicros: 0n,
-        actorDailyUsdMicros: 1_000_000n, projectDailyUsdMicros: 1_000_000n, globalDailyUsdMicros: 1_000_000n }, disclosure: '' };
+      limits: { rpm: 15, tpm: 250_000, rpd: 500 }, freeTier: true,
+      pricing: { version: 'fixture-v1', inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n, requestMicros: 0n,
+        actorDailyUsdMicros: 0n, projectDailyUsdMicros: 0n, globalDailyUsdMicros: 0n }, disclosure: '' };
     const registry = { getCapabilityCandidates: vi.fn(() => [profile]), getCapabilityProfile: vi.fn(() => profile),
-      prepare: vi.fn(() => ({ generationBody: '{}', countTokensBody: '{}', maxOutputTokens: 64 })), extract: vi.fn() };
-    const quota = { inspectCapacity: vi.fn(async () => ({ available: true })), reserveCall: vi.fn(async () => ({ reserved: true })),
-      recordCooldown: vi.fn(async () => {}) };
-    const transport = { countTokens: vi.fn(async (_profile, _body, _deadline, _signal, beforeFetch) => {
+      prepare: vi.fn(() => ({ kind: 'TEXT', generationBody: '{}', countTokensBody: '{}', maxOutputTokens: 64, inputEstimateTokens: 10 })), extract: vi.fn() };
+    const transport = { generate: vi.fn(async (_profile, _body, _deadline, _signal, beforeFetch) => {
       await beforeFetch();
-      throw new GeminiProviderError('COUNT_TOKENS', 503, undefined, 'TRANSIENT_SERVER_ERROR', undefined, [], undefined, undefined, 'SENT'); }),
-      generate: vi.fn() };
-    const responseService = new AiCapabilityService(databasePort, registry as any, quota as any, transport as any);
+      throw new OpenAiCompatibleProviderError('GENERATE', 'TRANSIENT_SERVER_ERROR', 503, 'SENT', undefined, undefined, undefined, 'PROVIDER', 'MISSING', undefined, undefined, undefined, 'TRANSPORT_AMBIGUOUS'); }) };
+    const adapter = { prepare: vi.fn(() => ({ kind: 'TEXT', generationBody: '{}', countTokensBody: '{}',
+      maxOutputTokens: 64, inputEstimateTokens: 10 })), extract: vi.fn() };
+    const responseService = new AiCapabilityService(databasePort, registry as any, undefined, undefined, undefined, adapter as any, transport as any);
     const scopes = ['ai:metadata:generate'];
 
+    await expect((responseService as any).inspectOpenAiCompatibleCapacity(prisma,
+      profile, (responseService as any).providerAccountPool(profile), 74)).resolves.toMatchObject({ ok: true });
+
     const liveResponseRequest: AiCapabilityRequest = { ...responseRequest, deadlineAt: new Date(Date.now() + 30_000).toISOString() };
-    const first = await responseService.submitCapability(caller, liveResponseRequest, scopes);
-    const replay = await responseService.submitCapability(caller, liveResponseRequest, scopes);
+    const cacheUrl = process.env.CACHE_REDIS_URL;
+    let first;
+    let replay;
+    delete process.env.CACHE_REDIS_URL;
+    try {
+      first = await responseService.submitCapability(caller, liveResponseRequest, scopes);
+      replay = await responseService.submitCapability(caller, liveResponseRequest, scopes);
+    } finally {
+      if (cacheUrl === undefined) delete process.env.CACHE_REDIS_URL;
+      else process.env.CACHE_REDIS_URL = cacheUrl;
+    }
     const row = await prisma!.aiProviderRequest.findUnique({ where: { callerService_requestId: { callerService: caller,
       requestId: responseRequestId } }, include: { attempts: true } });
-    const count = row!.attempts.find(attempt => attempt.phase === 'COUNT_TOKENS')!;
+    const gen = row!.attempts.find(attempt => attempt.phase === 'GENERATE')!;
     const projection = await responseService.getUsageProjection(caller, responseRequestId);
 
-    expect(first).toMatchObject({ status: 'FAILED', reason: 'UNAVAILABLE', harness: { dispatchCertainty: 'SENT' } });
+    expect(first).toMatchObject({ status: 'UNKNOWN', harness: { dispatchCertainty: 'SENT' } });
     expect(replay).toEqual(first);
-    expect(row?.attempts).toHaveLength(2);
-    expect(count.dispatchState).toBe('UNKNOWN');
-    expect(count.outcome).toMatch(new RegExp(`^COUNT_TOKENS_TRANSIENT_SERVER_ERROR_503\\|COOLDOWN_UNTIL=\\d+\\|ORIGIN=GEMINI\\|HOP=AI_GEMINI_TRANSPORT\\|HTTP=503\\|NETWORK=NONE\\|ABORT=NONE\\|ELAPSED_MS=\\d+\\|REMAINING_MS=\\d+\\|REQUEST_ID=${responseRequestId}\\|ATTEMPT_ID=${count.attemptId}\\|CERTAINTY=SENT$`, 'u'));
-    expect(projection).toMatchObject({ dispatchCertainty: 'SENT', generateDispatchState: 'NOT_SENT',
-      providerFailure: { phase: 'COUNT_TOKENS', category: 'TRANSIENT_SERVER_ERROR', providerStatus: 503 } });
-    expect(transport.countTokens).toHaveBeenCalledOnce();
-    expect(transport.generate).not.toHaveBeenCalled();
+    expect(gen.dispatchState).toBe('UNKNOWN');
+    expect(projection).toMatchObject({ dispatchCertainty: 'SENT',
+      providerFailure: { phase: 'GENERATE', category: 'TRANSIENT_SERVER_ERROR', providerStatus: 503 } });
+    expect(transport.generate).toHaveBeenCalledOnce();
   }, 30_000);
 
   it('meters TECH_DECISION_SSRC across 2 tasks, enforces per-case/aggregate caps, retains UNKNOWN, and blocks after stop/revocation across restart', async () => {
@@ -454,7 +561,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI capability reques
       const a2Gen = await tx.aiProviderAttempt.create({ data: { requestRowId: r2.id, attemptNumber: 2, attemptId: randomUUID(), phase: 'GENERATE', dispatchState: 'RESERVED', policyVersion: 'fixture-v1', deadlineAt, reservedInputTokens: 5, reservedOutputTokens: 3 } });
 
       const gate = () => {
-        const freshProcess = new AiCapabilityService({} as never, {} as never, {} as never, {} as never);
+        const freshProcess = new AiCapabilityService({} as never, {} as never);
         return (freshProcess as any).assertStudyDispatchBudget(tx, grant, grant.grantHash, cases[1]!, r2, a2Gen.id, { kind: 'RESEARCH_TASK', id: t2.id, revision: 1 }, 3);
       };
       await gate();

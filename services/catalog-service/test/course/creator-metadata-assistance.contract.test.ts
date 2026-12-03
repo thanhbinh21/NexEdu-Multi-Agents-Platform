@@ -85,6 +85,10 @@ describe('Course Creator metadata assistance contract', () => {
 
   it('keeps assistance and provider mode disabled by default and fails closed on unsafe configuration', () => {
     expect(readMetadataAssistanceConfig({ NODE_ENV: 'development' } as NodeJS.ProcessEnv)).toMatchObject({ enabled: false, mode: 'disabled', available: false, invalid: false });
+    expect(readMetadataAssistanceConfig({ NODE_ENV: 'development', COURSE_METADATA_ASSISTANCE_ENABLED: 'true', COURSE_METADATA_ASSISTANCE_MODE: 'ai' } as NodeJS.ProcessEnv))
+      .toMatchObject({ enabled: true, mode: 'ai', available: true, invalid: false });
+    expect(readMetadataAssistanceConfig({ NODE_ENV: 'development', COURSE_METADATA_ASSISTANCE_ENABLED: 'true', COURSE_METADATA_ASSISTANCE_MODE: 'gemini' } as NodeJS.ProcessEnv))
+      .toMatchObject({ available: false, invalid: true });
     expect(readMetadataAssistanceConfig({ NODE_ENV: 'development', COURSE_METADATA_ASSISTANCE_MODE: 'mock' } as NodeJS.ProcessEnv).available).toBe(false);
     expect(readMetadataAssistanceConfig({ NODE_ENV: 'production', COURSE_METADATA_ASSISTANCE_ENABLED: 'true', COURSE_METADATA_ASSISTANCE_MODE: 'mock' } as NodeJS.ProcessEnv)).toMatchObject({ available: false, invalid: true });
     expect(readMetadataAssistanceConfig({ NODE_ENV: 'development', COURSE_METADATA_ASSISTANCE_ENABLED: 'true', COURSE_METADATA_ASSISTANCE_MODE: 'provider' } as NodeJS.ProcessEnv)).toMatchObject({ available: false, invalid: true });

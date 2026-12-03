@@ -8,12 +8,14 @@ export type Segment = { start: number; end: number; text: string };
 const positiveInt = (value: string | undefined, fallback: number) => value && /^\d+$/.test(value) && Number(value) > 0 ? Number(value) : fallback;
 
 export function readTranscriptionConfig(env: NodeJS.ProcessEnv = process.env) {
-  const mode = env.COURSE_TRANSCRIPTION_MODE || 'disabled';
+  const requestedMode = env.COURSE_TRANSCRIPTION_MODE || 'disabled';
+  const mode = requestedMode === 'mock' || requestedMode === 'openai-compatible' ? requestedMode : 'disabled';
   const development = ['development', 'test'].includes(env.NODE_ENV || '');
-  const ready = mode === 'mock' || mode === 'gemini';
+  const ready = mode === 'mock' || mode === 'openai-compatible';
   return {
     enabled: development && env.COURSE_TRANSCRIPTION_ENABLED === 'true' && ready,
-    mode, provider: mode === 'mock' ? 'mock' : 'gemini', model: mode === 'mock' ? 'mock:transcription-v1' : 'ai-service:transcription',
+    mode, provider: mode === 'mock' ? 'mock' : mode === 'openai-compatible' ? 'groq' : 'disabled',
+    model: mode === 'mock' ? 'mock:transcription-v1' : 'ai-service:transcription',
     actorSeconds: positiveInt(env.COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS, 3600),
     projectSeconds: positiveInt(env.COURSE_TRANSCRIPTION_PROJECT_DAILY_SECONDS, 7200),
     deadlineMs: 600_000,

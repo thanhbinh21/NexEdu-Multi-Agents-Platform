@@ -7,7 +7,6 @@ describe('AI service-auth config', () => {
 
   it('keeps key ids and signed scope/purpose claims while secrets come from named env refs', () => {
     vi.stubEnv('AI_SERVICE_AUTH_SECRET_LEARNING', 'learning-test-secret-with-at-least-32-bytes');
-    vi.stubEnv('AI_SERVICE_AUTH_SECRET_AUTH_ELIGIBILITY', 'auth-eligibility-test-secret-with-32-bytes');
     vi.stubEnv('AI_SERVICE_AUTH_SECRET_AUTH_ADMIN_PROOF', 'auth-admin-test-secret-with-32-bytes');
     vi.stubEnv('AI_SERVICE_AUTH_SECRET_COURSE', 'course-test-secret-with-at-least-32-bytes');
 
@@ -19,7 +18,6 @@ describe('AI service-auth config', () => {
           'agent-owner:readback', 'agent-owner:invalidate', 'agent-owner:context', 'agent-owner:clone-cancel'],
         purposes: ['agent-owner:admit', 'agent-owner:prepare', 'agent-owner:confirm', 'agent-owner:execute', 'agent-owner:receipt',
           'agent-owner:readback', 'agent-owner:invalidate', 'agent-owner:context', 'agent-owner:clone-cancel'] },
-      { keyId: 'ai-to-auth-g1-20261110', issuer: 'ai-service', audience: 'auth-service',
       { keyId: 'ai-admin-actor-proof-dev-20261112', issuer: 'ai-service', audience: 'auth-service',
         scopes: ['auth:admin-actor:verify'], purposes: ['auth-admin-actor-verify'] },
       { keyId: 'ai-to-course-g1-20261110', issuer: 'ai-service', audience: 'course-service',
@@ -37,7 +35,6 @@ describe('AI service-auth config', () => {
 
   it('omits keys whose referenced secret is missing or too short', () => {
     vi.stubEnv('AI_SERVICE_AUTH_SECRET_LEARNING', 'short');
-    vi.stubEnv('AI_SERVICE_AUTH_SECRET_AUTH_ELIGIBILITY', '');
     vi.stubEnv('AI_SERVICE_AUTH_SECRET_AUTH_ADMIN_PROOF', '');
     vi.stubEnv('AI_SERVICE_AUTH_SECRET_COURSE', '');
     vi.stubEnv('AI_SERVICE_AUTH_SECRET_INBOUND_LEARNING', '');

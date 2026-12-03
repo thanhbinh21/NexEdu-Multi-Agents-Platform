@@ -65,7 +65,7 @@ describe('finite browser Research demo grant', () => {
       aiRuntimeAuthority: { findUnique: vi.fn().mockResolvedValue({ generation: 1, state: 'ACTIVE' }) },
       researchTask: { findUnique: vi.fn().mockResolvedValue(owner) } };
     const wire = { countTokens: vi.fn(), generate: vi.fn() };
-    const service = new AiCapabilityService(prisma as never, {} as never, {} as never, wire as never, () => nowReal);
+    const service = new AiCapabilityService(prisma as never, {} as never, () => nowReal);
     const dispatch = () => service.submitCapability('ai-service', request, ['ai:research:use']);
     vi.stubEnv('NEXEDU_AGENT_RESEARCH_DEMO_GRANT_JSON', undefined);
     await expect(dispatch()).rejects.toMatchObject({ code: 'FORBIDDEN' });
@@ -96,7 +96,7 @@ describe('finite browser Research demo grant', () => {
       input: storedInput, usageJournal: { engine: 'LANGGRAPH_V1' }, sourcePolicyVersion: definition.sourcePolicyVersion,
     };
     const db = { researchTask: { findUnique: vi.fn().mockResolvedValue(task) } };
-    const service = new AiCapabilityService(db as never, {} as never, {} as never, {} as never, () => now);
+    const service = new AiCapabilityService(db as never, {} as never, () => now);
     const authorize = (request: object, owner: object) => (service as any).authorizeResearchDemo(request,
       { ownerId: definition.actorId, conversationId: definition.conversationId, acceptedAt: new Date(now), ...versions, ...owner },
       'ai-service', 'default', db);

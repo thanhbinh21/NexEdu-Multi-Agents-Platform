@@ -62,7 +62,7 @@ export class CareerIntelligenceError extends Error {
 }
 
 interface ProviderConfig {
-  provider?: 'gemini' | 'groq' | 'deepseek';
+  provider?: 'groq' | 'deepseek' | 'vibi' | 'openai-compatible';
   enabled: boolean;
   featureEnabled?: boolean;
   model: string;
@@ -418,7 +418,8 @@ export class CareerIntelligenceService {
       }
     }
     const model = profile?.model ?? '';
-    const provider = profile?.provider === 'gemini' || profile?.provider === 'groq' || profile?.provider === 'deepseek' ? profile.provider : undefined;
+    const provider = profile?.provider === 'groq' || profile?.provider === 'deepseek'
+      || profile?.provider === 'vibi' || profile?.provider === 'openai-compatible' ? profile.provider : undefined;
     return {
       provider,
       featureEnabled: profile?.featureEnabled,
@@ -438,7 +439,7 @@ export class CareerIntelligenceService {
   async capabilities(traceId?: string, operation?: AiCapabilityRequest['operation']): Promise<CareerCapabilities> {
     const config = await this.providerConfig(traceId, operation);
     return { featureEnabled: config.featureEnabled, provider: {
-      id: config.provider ?? 'gemini',
+      id: config.provider ?? 'disabled',
       name: 'NexEdu AI',
       model: config.model,
       configured: config.enabled,
@@ -544,7 +545,7 @@ export class CareerIntelligenceService {
         resource: { kind: 'CAREER_PROFILE', id: actorId },
         provenance: { source: 'LEARNING_FACADE', actorId, requestId: centralRequestId },
         inputHash: serviceBodyHash(capabilityInput),
-        inputSchema: 'gemini.text.v1',
+        inputSchema: 'draft.text.v1',
         dataPolicy: 'GENERAL',
         consent: { termsVersion: config.termsVersion, profileVersion: config.profileVersion, accepted: true },
         ...(input.consent.backupConsent ? { backupConsent: input.consent.backupConsent } : {}),
@@ -663,7 +664,7 @@ export class CareerIntelligenceService {
     const centralRequestId = stableRequestId(actorId, `generation:${input.requestId}`);
     const view = await this.ai.generateCapability({ requestId: centralRequestId, purpose: 'career-intelligence', operation: 'ROADMAP_GENERATION',
       resource: { kind: 'CAREER_PROFILE', id: actorId }, provenance: { source: 'LEARNING_FACADE', actorId, requestId: centralRequestId },
-      inputHash: serviceBodyHash(capabilityInput), inputSchema: 'gemini.text.v1', dataPolicy: 'GENERAL', input: capabilityInput,
+      inputHash: serviceBodyHash(capabilityInput), inputSchema: 'draft.text.v1', dataPolicy: 'GENERAL', input: capabilityInput,
       consent: { accepted: true, profileVersion: config.profileVersion, termsVersion: config.termsVersion },
       ...(input.consent.backupConsent ? { backupConsent: input.consent.backupConsent } : {}),
       options: { maxOutputTokens: Math.min(MAX_OUTPUT_TOKENS, config.maxOutputTokens) }, deadlineAt: new Date(Date.now() + OWNER_DEADLINE_MS).toISOString() }, traceId);

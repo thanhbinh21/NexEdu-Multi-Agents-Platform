@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RESEARCH_BOUNDS,
   researchCapabilityViewV1Schema,
@@ -16,6 +16,7 @@ import {
 } from '@lms/types';
 import { newPersonalCommandId } from '../personal-client';
 import { emitResearchTaskUpdate } from '@/components/research/research-background-bus';
+import { useResearchActivity } from '@/components/research/use-research-activity';
 
 const TERMINAL_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'CANCELLED', 'EXPIRED', 'FAILED']);
 
@@ -166,6 +167,32 @@ export function buildStartResearchPayload({
   return { ok: true, payload: parsed.data };
 }
 
+export async function reconcileResearchAdmissionByRequestId({
+  listUrl,
+  requestId,
+  actorId,
+  fetchImpl = fetch,
+}: {
+  listUrl: string;
+  requestId: string;
+  actorId?: string | null;
+  fetchImpl?: typeof fetch;
+}): Promise<ResearchViewV1 | null> {
+  try {
+    const res = await fetchImpl(listUrl, {
+      cache: 'no-store',
+      headers: actorId ? { 'x-expected-user-id': actorId } : {},
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) return null;
+    const listParsed = researchListViewV1Schema.safeParse(json.data);
+    if (!listParsed.success) return null;
+    return listParsed.data.items.find((item) => item.requestId === requestId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function useDeepResearch({
   enabled = true,
   mode = 'conversation',
@@ -184,6 +211,8 @@ export function useDeepResearch({
   onTerminalOrJoined?: () => void | Promise<unknown>;
 }) {
   const isStandalone = mode === 'standalone';
+  const researchActivity = useResearchActivity();
+  const sharedProviderActive = Boolean(actorId && researchActivity.actorId === actorId);
   const [rawTasks, setRawTasks] = useState<ResearchViewV1[]>([]);
   const pendingAdmissionRef = useRef<{ signature: string; requestId: string } | null>(null);
   const [selectedState, setSelectedState] = useState<{ scopeKey: string; taskId: string | null }>({
@@ -212,7 +241,14 @@ export function useDeepResearch({
   }, [onTerminalOrJoined]);
 
   const scopeKey = isStandalone ? '__standalone__' : (conversationId ?? '');
-  const tasks = isStandalone || conversationId ? rawTasks : [];
+  const tasks = useMemo(() => {
+    if (!isStandalone && !conversationId) return [];
+    if (!sharedProviderActive) return rawTasks;
+    const sharedScoped = isStandalone
+      ? researchActivity.tasks
+      : researchActivity.tasks.filter((task) => task.conversationId === conversationId);
+    return mergeResearchHistory(rawTasks, sharedScoped);
+  }, [conversationId, isStandalone, rawTasks, researchActivity.tasks, sharedProviderActive]);
   const selectedTaskId =
     selectedState.scopeKey === scopeKey ? selectedState.taskId : null;
   const setSelectedTaskId = useCallback(
@@ -301,6 +337,8 @@ export function useDeepResearch({
     };
   }, [enabled, fetchCapabilitiesData]);
 
+  const upsertSharedTasks = researchActivity.upsertTasks;
+
   const fetchList = useCallback(async (convId: string | null, cursor?: string) => {
     const scope = listScope.current;
     if (!enabled) return;
@@ -319,6 +357,9 @@ export function useDeepResearch({
       const parsed = researchListViewV1Schema.safeParse(json.data);
       if (parsed.success) {
         setRawTasks((previous) => mergeResearchHistory(previous, parsed.data.items));
+        if (sharedProviderActive) {
+          upsertSharedTasks(parsed.data.items);
+        }
         if (cursor || !loadedBeyondFirstPage.current) setNextCursor(parsed.data.nextCursor);
         if (cursor) loadedBeyondFirstPage.current = true;
         setError(null);
@@ -328,7 +369,7 @@ export function useDeepResearch({
     } finally {
       if (scope === listScope.current) { setLoading(false); setLoadingMore(false); }
     }
-  }, [enabled, isStandalone, actorId]);
+  }, [enabled, isStandalone, actorId, sharedProviderActive, upsertSharedTasks]);
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMore) return;
@@ -400,6 +441,10 @@ export function useDeepResearch({
 
   useEffect(() => {
     clearPoll();
+    // When mounted under the root ResearchActivityProvider, delegate active polling to the single shared loop (§14.3).
+    if (sharedProviderActive) {
+      return;
+    }
     const watchTaskId = activeTaskId ?? awaitingHandoffTaskId;
     if (!enabled || (!isStandalone && !conversationId) || !watchTaskId) {
       pollDelayRef.current = 2_000;
@@ -408,6 +453,7 @@ export function useDeepResearch({
 
     let cancelled = false;
     let handoffPolls = 0;
+    const abortController = new AbortController();
     const schedule = () => {
       pollTimerRef.current = setTimeout(async () => {
         if (cancelled) return;
@@ -415,7 +461,11 @@ export function useDeepResearch({
           const detailUrl = isStandalone
             ? `/api/learning-research/tasks/${encodeURIComponent(watchTaskId)}`
             : `/api/learning-companion/conversations/${encodeURIComponent(conversationId!)}/research/${encodeURIComponent(watchTaskId)}`;
-          const res = await fetch(detailUrl, { cache: 'no-store', headers: actorId ? { 'x-expected-user-id': actorId } : {} });
+          const res = await fetch(detailUrl, {
+            cache: 'no-store',
+            signal: abortController.signal,
+            headers: actorId ? { 'x-expected-user-id': actorId } : {},
+          });
           const json = await res.json();
           const parsed = json?.success ? researchViewV1Schema.safeParse(json.data) : null;
           if (parsed?.success && !cancelled) {
@@ -446,22 +496,24 @@ export function useDeepResearch({
               emitResearchTaskUpdate({ taskId: updated.id, status: updated.status, actorId });
             }
           }
-        } catch {
+        } catch (err) {
+          if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
           // Keep polling with backoff on transient network hiccups.
         }
-          if (!cancelled) {
-            pollDelayRef.current = Math.min(5_000, Math.round(pollDelayRef.current * 1.5));
-            schedule();
-          }
-        }, pollDelayRef.current);
-      };
+        if (!cancelled) {
+          pollDelayRef.current = Math.min(5_000, Math.round(pollDelayRef.current * 1.5));
+          schedule();
+        }
+      }, pollDelayRef.current);
+    };
 
     schedule();
     return () => {
       cancelled = true;
+      abortController.abort();
       clearPoll();
     };
-  }, [activeTaskId, actorId, awaitingHandoffTaskId, clearPoll, conversationId, enabled, isStandalone]);
+  }, [activeTaskId, actorId, awaitingHandoffTaskId, clearPoll, conversationId, enabled, isStandalone, sharedProviderActive]);
 
   const startResearch = useCallback(
     async (params: StartDeepResearchParams): Promise<ResearchViewV1 | null> => {
@@ -516,6 +568,20 @@ export function useDeepResearch({
           emitResearchTaskUpdate({ taskId: parsed.data.id, status: parsed.data.status, actorId });
           return parsed.data;
         }
+        const reconciled = await reconcileResearchAdmissionByRequestId({
+          listUrl: startUrl,
+          requestId: built.payload.requestId,
+          actorId,
+        });
+        if (reconciled) {
+          pendingAdmissionRef.current = null;
+          setRawTasks((prev) => [reconciled, ...prev.filter((t) => t.id !== reconciled.id)]);
+          setSelectedTaskId(reconciled.id);
+          pollDelayRef.current = 2_000;
+          emitResearchTaskUpdate({ taskId: reconciled.id, status: reconciled.status, actorId });
+          return reconciled;
+        }
+        setError('Đã gửi yêu cầu nhưng phản hồi không hợp lệ; chưa xác nhận được tác vụ trong lịch sử.');
         return null;
       } catch {
         setError('Không thể gửi yêu cầu nghiên cứu công nghệ. Vui lòng thử lại.');
