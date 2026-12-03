@@ -1,64 +1,35 @@
-import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
+import { PublicPageShell } from '@/components/shared/public-page';
 
-export default function InstructorsLoading() {
+export default function CreatorsLoading() {
   return (
-    <PublicPageShell mainClassName="space-y-8 py-10">
-      <PublicPageHeader
-        centered
-        eyebrow="Creator"
-        title={<><span className="text-primary">Danh sách</span> Creator</>}
-        description="Khám phá hồ sơ và lĩnh vực chuyên môn của các Creator trên NexEdu."
-      />
-
-      {/* Placeholder bộ lọc */}
-      <div className="glass-panel flex flex-col gap-3 rounded-2xl border-white/70 p-4 lg:flex-row lg:items-center lg:justify-between animate-pulse">
-        <div className="h-11 bg-gray-200/60 dark:bg-gray-800/60 rounded-xl flex-1 lg:max-w-lg" />
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="h-10 w-24 bg-gray-200/60 dark:bg-gray-800/60 rounded-xl" />
-          <div className="h-10 w-32 bg-gray-200/60 dark:bg-gray-800/60 rounded-xl" />
-          <div className="h-10 w-20 bg-gray-200/60 dark:bg-gray-800/60 rounded-xl" />
-        </div>
-      </div>
-
-      {/* Grid skeleton profiles */}
-      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-        {Array.from({ length: 8 }).map((_, index) => (
-          <div key={index} className="glass-panel h-[380px] rounded-2xl border-white/70 p-6 flex flex-col justify-between animate-pulse">
-            <div className="flex flex-col items-center text-center space-y-4">
-              {/* Avatar placeholder */}
-              <div className="size-24 rounded-full bg-gray-200/60 dark:bg-gray-800/60 border-4 border-white" />
-              
-              {/* Name placeholder */}
-              <div className="h-5 w-32 bg-gray-200/60 dark:bg-gray-800/60 rounded-lg" />
-              
-              {/* Headline placeholder */}
-              <div className="h-4 w-40 bg-gray-200/60 dark:bg-gray-800/60 rounded-lg" />
-              
-              {/* Bio placeholder */}
-              <div className="space-y-2 w-full">
-                <div className="h-3 w-full bg-gray-200/60 dark:bg-gray-800/60 rounded-lg" />
-                <div className="h-3 w-5/6 bg-gray-200/60 dark:bg-gray-800/60 rounded-lg mx-auto" />
-                <div className="h-3 w-4/5 bg-gray-200/60 dark:bg-gray-800/60 rounded-lg mx-auto" />
-              </div>
-            </div>
-
-            {/* Footer metrics & CTA placeholders */}
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 border-t border-white/60 pt-4">
-                <div className="space-y-2">
-                  <div className="h-5 w-8 bg-gray-200/60 dark:bg-gray-800/60 rounded-lg mx-auto" />
-                  <div className="h-3 w-12 bg-gray-200/60 dark:bg-gray-800/60 rounded-lg mx-auto" />
+    <PublicPageShell mainClassName="flex flex-col gap-6 py-6 md:py-8">
+      <div role="status" aria-label="Đang tải danh sách Creator" className="flex flex-col gap-6">
+        <section aria-hidden="true" className="glass-panel flex min-h-60 animate-pulse flex-col justify-center gap-4 rounded-3xl border-white/75 p-7">
+          <div className="h-3 w-20 rounded bg-primary/10" />
+          <div className="h-9 w-64 max-w-full rounded-lg bg-primary/15" />
+          <div className="h-4 w-96 max-w-full rounded bg-muted" />
+          <div className="mt-2 h-11 w-full max-w-lg rounded-full bg-white/70" />
+        </section>
+        <div aria-hidden="true" className="grid items-start gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
+          <div className="glass-panel hidden h-96 animate-pulse rounded-2xl border-white/75 p-4 lg:block">
+            <div className="h-5 w-24 rounded bg-primary/10" />
+            {Array.from({ length: 7 }, (_, index) => <div key={index} className="mt-5 h-3 rounded bg-muted" />)}
+          </div>
+          <div className="flex min-w-0 flex-col gap-4">
+            <div className="h-9 animate-pulse rounded-xl bg-white/60" />
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {Array.from({ length: 12 }, (_, index) => (
+                <div key={index} className="glass-panel flex min-h-64 animate-pulse flex-col gap-3 rounded-2xl border-white/75 p-4">
+                  <div className="size-12 rounded-full bg-primary/10" />
+                  <div className="h-4 w-3/4 rounded bg-muted" />
+                  <div className="h-3 w-1/2 rounded bg-muted" />
+                  <div className="h-10 rounded bg-muted/70" />
+                  <div className="mt-auto h-8 rounded-xl bg-primary/10" />
                 </div>
-                <div className="space-y-2">
-                  <div className="h-5 w-8 bg-gray-200/60 dark:bg-gray-800/60 rounded-lg mx-auto" />
-                  <div className="h-3 w-12 bg-gray-200/60 dark:bg-gray-800/60 rounded-lg mx-auto" />
-                </div>
-              </div>
-              
-              <div className="h-10 w-full bg-gray-200/60 dark:bg-gray-800/60 rounded-xl" />
+              ))}
             </div>
           </div>
-        ))}
+        </div>
       </div>
     </PublicPageShell>
   );

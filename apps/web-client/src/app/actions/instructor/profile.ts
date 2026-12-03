@@ -48,15 +48,44 @@ export async function updateMyInstructorProfileAction(payload: Partial<Instructo
   return result;
 }
 
-export async function listInstructorsAction(page = 1, limit = 12, q?: string, sortBy?: string) {
+export type InstructorDirectoryFilters = {
+  expertise?: string;
+  verified?: 'true';
+  hasPaths?: 'true';
+};
+
+export type InstructorDirectoryFacets = {
+  expertise: Array<{ value: string; count: number }>;
+  verified: number;
+  hasPaths: number;
+};
+
+export type InstructorDirectoryPageDto = {
+  items: PublicInstructorCardDto[];
+  total: number;
+  page: number;
+  limit: number;
+  facets: InstructorDirectoryFacets;
+};
+
+export async function listInstructorsAction(
+  page = 1,
+  limit = 12,
+  q?: string,
+  sortBy?: string,
+  filters: InstructorDirectoryFilters = {},
+) {
   const params = new URLSearchParams({
     page: page.toString(),
     limit: limit.toString(),
   });
   if (q) params.append('q', q);
   if (sortBy) params.append('sortBy', sortBy);
+  if (filters.expertise) params.set('expertise', filters.expertise);
+  if (filters.verified) params.set('verified', filters.verified);
+  if (filters.hasPaths) params.set('hasPaths', filters.hasPaths);
 
-  return callApi<{ items: PublicInstructorCardDto[]; total: number; page: number; limit: number }>(
+  return callApi<InstructorDirectoryPageDto>(
     `/course/api/instructors?${params.toString()}`,
     { method: 'GET' },
   );

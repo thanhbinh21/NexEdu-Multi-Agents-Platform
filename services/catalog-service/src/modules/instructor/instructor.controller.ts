@@ -7,7 +7,7 @@ import type { ApiResponse } from '@lms/types';
 import { parseCreatorContentDocument } from '@lms/types';
 import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
-import { checkCreatorMutationEligibility, fetchInternalInstructors, fetchInternalUsersBatch, fetchPublicCreators, resolveCreatorAvatar } from '../../infrastructure/clients/auth-client.js';
+import { checkCreatorMutationEligibility, fetchInternalInstructors, fetchInternalUsersBatch, fetchPublicCreators, resolveCreatorAvatar, type InternalInstructorUser } from '../../infrastructure/clients/auth-client.js';
 import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
 import { publicCourseCatalogWhere } from '../../course/public-course-visibility.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
@@ -17,6 +17,9 @@ const listInstructorsQuerySchema = z.object({
   sortBy: z.enum(['name', 'courses', 'rating', 'newest']).default('newest'),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(12),
+  expertise: z.string().trim().min(1).max(3000).optional(),
+  verified: z.enum(['true']).optional(),
+  hasPaths: z.enum(['true']).optional(),
 });
 
 const listCoursesQuerySchema = z.object({
@@ -133,19 +136,83 @@ export function publicCreatorProfileSearchWhere(q: string, expertiseIds: string[
   ] } : {};
 }
 
-export function creatorDirectoryFilterSql(q: string, ids: string[], expertiseIds: string[]) {
+type CreatorDirectoryCandidate = {
+  id: string;
+  creatorCredibility?: Pick<NonNullable<InternalInstructorUser['creatorCredibility']>, 'status' | 'expertise' | 'specialization'> | null;
+};
+
+function hasVerifiedCreatorCredibility(candidate: CreatorDirectoryCandidate): boolean {
+  return candidate.creatorCredibility !== null && candidate.creatorCredibility !== undefined
+    && ['REVIEWED', 'APPROVED'].includes(candidate.creatorCredibility.status);
+}
+
+function verifiedExpertiseValues(candidate: CreatorDirectoryCandidate): string[] {
+  if (!hasVerifiedCreatorCredibility(candidate)) return [];
+  const values = [candidate.creatorCredibility!.expertise, candidate.creatorCredibility!.specialization]
+    .flatMap((value) => typeof value === 'string' ? [value.trim()] : [])
+    .filter(Boolean);
+  return [...new Map(values.map((value) => [value.toLocaleLowerCase(), value])).values()];
+}
+
+export function filterCreatorDirectoryIds(
+  candidates: CreatorDirectoryCandidate[],
+  filters: { expertise?: string; verified?: boolean } = {},
+): string[] {
+  const normalizedExpertise = filters.expertise?.trim().toLocaleLowerCase();
+  return candidates.filter((candidate) => {
+    const verified = hasVerifiedCreatorCredibility(candidate);
+    if (filters.verified && !verified) return false;
+    if (!normalizedExpertise) return true;
+    return verified && verifiedExpertiseValues(candidate)
+      .some((value) => value.toLocaleLowerCase() === normalizedExpertise);
+  }).map((candidate) => candidate.id);
+}
+
+export function buildCreatorDirectoryFacets(
+  candidates: CreatorDirectoryCandidate[],
+  matchedCreatorIds: string[],
+  hasPaths: number,
+) {
+  const candidatesById = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+  const expertiseCounts = new Map<string, { value: string; count: number }>();
+  let verified = 0;
+  for (const creatorId of new Set(matchedCreatorIds)) {
+    const candidate = candidatesById.get(creatorId);
+    if (!candidate || !hasVerifiedCreatorCredibility(candidate)) continue;
+    verified += 1;
+    for (const value of verifiedExpertiseValues(candidate)) {
+      const key = value.toLocaleLowerCase();
+      const existing = expertiseCounts.get(key);
+      if (existing) existing.count += 1;
+      else expertiseCounts.set(key, { value, count: 1 });
+    }
+  }
+  const expertise = [...expertiseCounts.values()].sort((left, right) =>
+    left.value.localeCompare(right.value, undefined, { sensitivity: 'base' }) || left.value.localeCompare(right.value));
+  return { expertise, verified, hasPaths };
+}
+
+export function creatorDirectoryFilterSql(q: string, ids: string[], expertiseIds: string[], hasPaths = false) {
+  if (!ids.length) return Prisma.sql`FALSE`;
   const eligibleIds = Prisma.join(ids);
   const expertiseMatch = expertiseIds.length
     ? Prisma.sql` OR instructor_id IN (${Prisma.join(expertiseIds)})`
     : Prisma.empty;
-  if (!q) return Prisma.sql`instructor_id IN (${eligibleIds})`;
+  const pathFilter = hasPaths ? Prisma.sql` AND EXISTS (
+    SELECT 1 FROM creator_learning_paths paths
+    WHERE paths.creator_id = instructor_profiles.instructor_id
+      AND paths.published_at IS NOT NULL AND paths.archived_at IS NULL
+      AND paths.moderation_status = 'VISIBLE'
+      AND paths.public_snapshot->>'schemaVersion' = '2'
+  )` : Prisma.empty;
+  if (!q) return Prisma.sql`instructor_id IN (${eligibleIds}) ${pathFilter}`;
   const pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
   return Prisma.sql`instructor_id IN (${eligibleIds}) AND (
     display_name ILIKE ${pattern} ESCAPE E'\\\\'
     OR headline ILIKE ${pattern} ESCAPE E'\\\\'
     OR bio ILIKE ${pattern} ESCAPE E'\\\\'
     ${expertiseMatch}
-  )`;
+  ) ${pathFilter}`;
 }
 
 @Controller('api/instructors')
@@ -349,7 +416,7 @@ export class InstructorController {
     }
 
     try {
-      const { q, sortBy, page, limit } = parsedQuery.data;
+      const { q, sortBy, page, limit, expertise, verified, hasPaths } = parsedQuery.data;
 
       const projection = await fetchPublicCreators(traceId);
       if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
@@ -359,17 +426,31 @@ export class InstructorController {
       const expertiseMatches = q ? instructors
         .filter(({ creatorCredibility }) => creatorCredibility
           && ['REVIEWED', 'APPROVED'].includes(creatorCredibility.status)
-          && [creatorCredibility.expertise, creatorCredibility.specialization].some((value) => value?.toLocaleLowerCase().includes(q.toLocaleLowerCase())))
+          && [creatorCredibility.expertise, creatorCredibility.specialization]
+            .some((value) => typeof value === 'string' && value.toLocaleLowerCase().includes(q.toLocaleLowerCase())))
         .map(({ id }) => id) : [];
       if (!sourceInstructorIds.length) {
-        const response: ApiResponse<{ items: unknown[]; total: number; page: number; limit: number }> = {
+        const response: ApiResponse<{
+          items: unknown[];
+          total: number;
+          page: number;
+          limit: number;
+          facets: { expertise: Array<{ value: string; count: number }>; verified: number; hasPaths: number };
+        }> = {
           success: true, code: 200, message: 'Danh sach giang vien',
-          data: { items: [], total: 0, page, limit }, trace_id: traceId,
+          data: { items: [], total: 0, page, limit, facets: { expertise: [], verified: 0, hasPaths: 0 } }, trace_id: traceId,
         };
         return res.status(200).json(response);
       }
 
-      const profileFilter = creatorDirectoryFilterSql(q ?? '', sourceInstructorIds, expertiseMatches);
+      const activeInstructorIds = filterCreatorDirectoryIds(instructors, {
+        expertise,
+        verified: verified === 'true',
+      });
+      const activeInstructors = new Set(activeInstructorIds);
+      const activeExpertiseMatches = expertiseMatches.filter((id) => activeInstructors.has(id));
+      const profileFilter = creatorDirectoryFilterSql(q ?? '', activeInstructorIds, activeExpertiseMatches, hasPaths === 'true');
+      const facetProfileFilter = creatorDirectoryFilterSql(q ?? '', sourceInstructorIds, expertiseMatches);
       const orderBy = sortBy === 'courses'
         ? Prisma.sql`course_count DESC, profile.instructor_id ASC`
         : sortBy === 'rating'
@@ -379,10 +460,28 @@ export class InstructorController {
             : Prisma.sql`profile.display_name ASC, profile.instructor_id ASC`;
       const offset = (page - 1) * limit;
       const [countRows, directoryRows] = await Promise.all([
-        this.prisma.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`
-          SELECT COUNT(*)::bigint AS total
-          FROM instructor_profiles
-          WHERE ${profileFilter}
+        this.prisma.$queryRaw<Array<{ total: bigint; facet_instructor_ids: string[]; facet_has_paths: bigint }>>(Prisma.sql`
+          WITH facet_profile AS (
+            SELECT instructor_id
+            FROM instructor_profiles
+            WHERE ${facetProfileFilter}
+          ), filtered_profile AS (
+            SELECT instructor_id
+            FROM instructor_profiles
+            WHERE ${profileFilter}
+          )
+          SELECT
+            (SELECT COUNT(*)::bigint FROM filtered_profile) AS total,
+            ARRAY(SELECT instructor_id::text FROM facet_profile) AS facet_instructor_ids,
+            (SELECT COUNT(*)::bigint
+             FROM facet_profile AS matched_profile
+             WHERE EXISTS (
+               SELECT 1 FROM creator_learning_paths paths
+               WHERE paths.creator_id = matched_profile.instructor_id
+                 AND paths.published_at IS NOT NULL AND paths.archived_at IS NULL
+                 AND paths.moderation_status = 'VISIBLE'
+                 AND paths.public_snapshot->>'schemaVersion' = '2'
+             )) AS facet_has_paths
         `),
         this.prisma.$queryRaw<Array<{
           id: string; instructor_id: string; slug: string; display_name: string;
@@ -436,7 +535,13 @@ export class InstructorController {
       ]);
 
       const credibilityById = new Map(instructors.map((instructor) => [instructor.id, instructor.creatorCredibility ?? null]));
-      const total = Number(countRows[0]?.total ?? 0n);
+      const countRow = countRows[0];
+      const total = Number(countRow?.total ?? 0n);
+      const facets = buildCreatorDirectoryFacets(
+        instructors,
+        countRow?.facet_instructor_ids ?? [],
+        Number(countRow?.facet_has_paths ?? 0n),
+      );
       const paged = directoryRows.map((row) => ({
         id: row.id,
         instructorId: row.instructor_id,
@@ -461,11 +566,12 @@ export class InstructorController {
         total: number;
         page: number;
         limit: number;
+        facets: typeof facets;
       }> = {
         success: true,
         code: 200,
         message: 'Danh sach giang vien',
-        data: { items: paged, total, page, limit },
+        data: { items: paged, total, page, limit, facets },
         trace_id: traceId,
       };
 

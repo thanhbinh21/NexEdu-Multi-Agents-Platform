@@ -32,11 +32,9 @@ function CertificateCard({ certificate }: { certificate: MyCertificateSummary })
     ? certificate.creatorPathSlug
       ? `/creator-paths/${encodeURIComponent(certificate.creatorPathSlug)}`
       : '/dashboard/creator-paths'
-    : certificate.course?.slug
-      ? `/courses/${certificate.course.slug}`
-      : certificate.courseId || certificate.course?.id
-        ? `/learn/${certificate.courseId || certificate.course.id}`
-        : null;
+    : certificate.courseId || certificate.course?.id
+      ? `/learn/${encodeURIComponent(certificate.courseId || certificate.course!.id)}`
+      : null;
   const date = new Date(certificate.completedAt);
 
   return (

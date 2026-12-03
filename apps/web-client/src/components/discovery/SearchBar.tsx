@@ -50,7 +50,7 @@ export function SearchBar() {
       action="/creator-paths"
       method="get"
       role="search"
-      className="flex w-full max-w-2xl items-center rounded-2xl border border-white/80 bg-white/70 p-2 shadow-xl shadow-primary/5 backdrop-blur-md focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30"
+      className="flex w-full max-w-[34rem] items-center rounded-full border border-white/90 bg-white/90 p-1.5 shadow-md shadow-primary/10 backdrop-blur-md focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/25"
       onSubmit={(event) => {
         event.preventDefault();
         if (timerRef.current) clearTimeout(timerRef.current);
@@ -60,7 +60,7 @@ export function SearchBar() {
       {Array.from(searchParams.entries()).filter(([key]) => key !== 'q' && key !== 'page').map(([key, entry], index) => (
         <input key={`${key}-${index}`} type="hidden" name={key} value={entry} />
       ))}
-      <Search className="ml-2 size-5 shrink-0 text-muted-foreground" />
+      <Search className="ml-3 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <input
         type="text"
         inputMode="search"
@@ -69,7 +69,7 @@ export function SearchBar() {
         value={value}
         onChange={handleChange}
         placeholder="Tìm lộ trình Creator hoặc chủ đề học..."
-        className="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm font-medium outline-none placeholder:text-muted-foreground"
+        className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-sm font-medium outline-none placeholder:text-muted-foreground"
         aria-label="Tìm kiếm lộ trình Creator"
       />
       {value ? (
@@ -77,7 +77,7 @@ export function SearchBar() {
           type="button"
           variant="ghost"
           size="icon"
-          className="size-9 rounded-xl"
+          className="size-8 rounded-full"
           aria-label="Xóa từ khóa"
           onClick={() => {
             if (timerRef.current) clearTimeout(timerRef.current);
@@ -88,7 +88,7 @@ export function SearchBar() {
           <X className="size-4" />
         </Button>
       ) : null}
-      <Button type="submit" size="sm" className="shrink-0">Tìm kiếm</Button>
+      <Button type="submit" size="sm" className="h-10 shrink-0 rounded-full px-4">Tìm kiếm</Button>
     </form>
   );
 }

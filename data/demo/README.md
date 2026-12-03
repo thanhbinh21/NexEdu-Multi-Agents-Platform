@@ -1,5 +1,7 @@
 # Bộ demo Creator NexEdu
 
+Bộ clean seed hiện hành dùng Creator Path và Content riêng tại [`../creator-paths/README.md`](../creator-paths/README.md), chạy bằng `pnpm seed:clean`. Các lệnh bên dưới thuộc bộ demo trước đó.
+
 `creator-catalog.json` là bộ dữ liệu tự chứa: **7 Creator (4 đã có nội dung, 3 trống), 4 Learner, 54 Content dạng bài đọc, 17 lộ trình, 17 ảnh bìa PNG 1200×320 không chữ và 7 avatar minh họa**. Có Content miễn phí/trả phí, học tự do/tuần tự, bài tự kiểm tra và hướng dẫn. Ảnh nhúng Base64 nên không cần cào web hoặc gọi AI khi seed.
 
 Các tác giả là nhân vật hư cấu. Bài đọc được biên soạn/tái sử dụng từ học liệu gốc NexEdu; `source` ghi nguồn và phạm vi sử dụng. Liên kết tài liệu/video là tài liệu đọc thêm, không phải nội dung được sao chép hoặc video đã tải về. Tình huống học tập không chứng minh hiệu quả học hay xác nhận của con người.

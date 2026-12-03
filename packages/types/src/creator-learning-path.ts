@@ -299,7 +299,7 @@ export interface CreatorPathLearningAnalyticsDto {
 
 export interface CreatorLearningPathReferencesDto {
   courses: Array<{ id: string; title: string; slug: string; price: number }>;
-  contents: Array<{ id: string; title: string; slug: string; price: number; courseVersionId: string }>;
+  contents: Array<{ id: string; title: string; slug: string; price: number; courseVersionId: string | null }>;
   items: Array<{ id: string; title: string; href: string }>;
 }
 

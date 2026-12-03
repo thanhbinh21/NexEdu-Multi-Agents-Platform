@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="Minh họa chân dung một người đàn ông Việt Nam trẻ với tóc đen ngắn và áo xanh teal">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d7f1ee"/><stop offset="1" stop-color="#c6dcf5"/></linearGradient>
+    <linearGradient id="shirt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#256d72"/><stop offset="1" stop-color="#174e58"/></linearGradient>
+  </defs>
+  <rect width="240" height="240" rx="40" fill="url(#bg)"/>
+  <circle cx="184" cy="47" r="24" fill="#f8fbff" opacity=".72"/><circle cx="48" cy="172" r="33" fill="#a7d5d4" opacity=".6"/>
+  <path d="M38 240c7-43 35-67 82-67s76 24 82 67H38Z" fill="url(#shirt)"/>
+  <path d="m92 180 28 24 29-24 11 60H81l11-60Z" fill="#f4f0e9"/>
+  <path d="M102 152h36v38c-8 11-28 11-36 0v-38Z" fill="#bb795c"/>
+  <path d="M75 91c0-35 19-57 48-57 31 0 49 22 49 58v27c0 34-22 57-50 57-29 0-47-23-47-57V91Z" fill="#c98565"/>
+  <path d="M73 100c-5-38 8-69 37-78 25-8 50 1 63 21 8 12 10 30 5 53-5-7-10-16-13-26-21 8-49 8-77 2-3 11-8 20-15 28Z" fill="#1e2b31"/>
+  <path d="M85 67c14-17 31-25 52-24 13 1 26 6 36 15-10-25-31-36-57-32-19 3-33 18-38 39 2 2 4 3 7 2Z" fill="#29383d"/>
+  <path d="M91 112c6-5 14-5 20 0m22 0c6-5 14-5 20 0" fill="none" stroke="#44302b" stroke-width="4" stroke-linecap="round"/>
+  <ellipse cx="102" cy="124" rx="3.5" ry="4.5" fill="#2d2928"/><ellipse cx="144" cy="124" rx="3.5" ry="4.5" fill="#2d2928"/>
+  <path d="M121 123c-2 11-5 20-3 23 2 2 6 3 10 2" fill="none" stroke="#a35f4b" stroke-width="3" stroke-linecap="round"/>
+  <path d="M105 151c9 8 24 8 34-1" fill="none" stroke="#7a4038" stroke-width="4" stroke-linecap="round"/>
+  <path d="M75 109c-9-4-12 2-10 13 2 10 7 15 13 14m91-27c9-4 12 2 10 13-2 10-7 15-13 14" fill="#c98565"/>
+  <path d="M91 211h59" stroke="#8dc3bd" stroke-width="4" stroke-linecap="round" opacity=".8"/>
+</svg>

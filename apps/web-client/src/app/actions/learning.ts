@@ -186,10 +186,15 @@ export interface PracticalReviewResultDto {
   reviewVersion: number;
 }
 
-export async function enrollFreeAction(courseId: string) {
+export async function enrollFreeAction(courseId: string, creatorPath?: { pathId: string; courseVersionId: string }) {
   return callApi<unknown>(
     `${LEARNING_API_PREFIX}/courses/${courseId}/enroll`,
-    { method: 'POST' },
+    {
+      method: 'POST',
+      ...(creatorPath ? {
+        body: JSON.stringify({ creatorPathId: creatorPath.pathId, expectedCourseVersionId: creatorPath.courseVersionId }),
+      } : {}),
+    },
     true,
   );
 }
