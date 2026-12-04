@@ -6,7 +6,7 @@ import type { OperatorCapabilities, OperatorTaskView, RoadmapCatalogSnapshot } f
 import { setUser } from '@/lib/redux/authSlice';
 import { makeStore } from '@/lib/redux/store';
 import { AppShell } from '@/components/layout/AppShell';
-import { AgentWorkspace } from './agent-workspace';
+import { AgentWorkspace, emptyPreferenceEditValues, preferenceEditValues } from './agent-workspace';
 import { AgentChatComposer, getNextCommandMenuIndex, shouldSubmitComposerKey } from './agent-chat-composer';
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
 import { RoadmapProposalEditor } from './roadmap-proposal-editor';
@@ -48,6 +48,21 @@ function renderUnifiedWorkspace(authenticated: boolean) {
 }
 
 describe('Unified AI Chat Workspace (W2)', () => {
+  it('prefills saved preference values for an explicit edit while retaining the saved kind', () => {
+    expect(preferenceEditValues({ kind: 'GOAL', value: 'Learn SQL' })).toEqual({
+      kind: 'GOAL', goal: 'Learn SQL', availability: '20', style: 'STEP_BY_STEP',
+    });
+    expect(preferenceEditValues({ kind: 'AVAILABILITY', value: 45 })).toEqual({
+      kind: 'AVAILABILITY', goal: '', availability: '45', style: 'STEP_BY_STEP',
+    });
+    expect(preferenceEditValues({ kind: 'STYLE', value: 'BRIEF' })).toEqual({
+      kind: 'STYLE', goal: '', availability: '20', style: 'BRIEF',
+    });
+  });
+
+  it('clears the stored preference draft and confirmation after forget or close', () => {
+    expect(emptyPreferenceEditValues()).toEqual({ kind: 'GOAL', goal: '', availability: '20', style: 'STEP_BY_STEP' });
+  });
   it('renders a single unified workspace without Companion/Operator mode tabs and keeps SSR continuity', () => {
     const guest = renderUnifiedWorkspace(false);
     const signedIn = renderUnifiedWorkspace(true);
@@ -235,6 +250,11 @@ describe('Unified AI Chat Workspace (W2)', () => {
         imagePolicy={null}
         canAttachImages={false}
         selectedContexts={[]}
+        selectedFocusSources={{
+          conversationId: '11111111-1111-4111-8111-111111111111',
+          session: { id: '33333333-3333-4333-8333-333333333333', label: 'Ôn authentication và authorization' },
+          artifact: { id: '44444444-4444-4444-8444-444444444444', label: 'Kết quả phân tích SQL' },
+        }}
         selectedSkillIds={[]}
         catalog={null}
         feedbackTask={null}
@@ -249,6 +269,7 @@ describe('Unified AI Chat Workspace (W2)', () => {
         onToggleSkillId={vi.fn()}
         onOpenContextPicker={vi.fn()}
         onClearContext={vi.fn()}
+        onClearFocusSource={vi.fn()}
         onSelectImageFile={vi.fn()}
         onClearImage={vi.fn()}
         onToggleImageConsent={vi.fn()}
@@ -263,6 +284,10 @@ describe('Unified AI Chat Workspace (W2)', () => {
     expect(html).toContain('Tạo &amp; Sửa lộ trình');
     expect(html).toContain('textarea');
     expect(html).toContain('text-base sm:text-sm');
+    expect(html).toContain('Ôn authentication và authorization');
+    expect(html).toContain('Kết quả phân tích SQL');
+    expect(html).toContain('Bỏ phiên ôn tập đã chọn');
+    expect(html).toContain('Bỏ kết quả phân tích đã chọn');
   });
 
   it('blocks Enter submission, keeps availability out of the composer, and renders searchable Skill selector', () => {

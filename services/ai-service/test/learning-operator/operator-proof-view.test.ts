@@ -141,6 +141,23 @@ function project(f: ReturnType<typeof makeFixture>, dispatch: { certainty: 'NOT_
 }
 
 describe('operatorTaskView authoritative Owner proof verification', () => {
+  it.each([
+    ['APPLIED_THEN_CHANGED', 'LATER_DOCUMENT_REVISION'],
+    ['APPLIED_THEN_LEARNING_CHANGED', 'LATER_LEARNING_EPOCH'],
+  ])('preserves immutable COMPLETE receipt after later change: %s', (kind, reason) => {
+    const f = makeFixture();
+    f.task.outcome = { kind, reason, planId: f.planId, committedRevision: 1, currentRevision: 2 };
+    f.operation.readback = f.task.outcome;
+    // The original receipt remains COMPLETE; only current owner readback advances.
+    const view = project(f);
+    expect(view.pendingAction?.verification?.status).toBe('APPLIED_THEN_CHANGED');
+    expect(view.pendingAction?.state).toBe('PARTIAL');
+    expect(view.harness?.availability).toBe('AVAILABLE');
+    expect(view.outcome?.reason).toBe('STALE_PROPOSAL');
+    f.operation.proof.readback.committedRevision = 99;
+    expect(project(f).pendingAction?.verification?.status).toBe('UNKNOWN');
+  });
+
   it('verifies canonical OwnerCommandAck proof persisted by Learning Owner on COMPLETE', () => {
     const f = makeFixture();
     const view = project(f);

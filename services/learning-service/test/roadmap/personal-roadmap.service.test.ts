@@ -110,6 +110,62 @@ describe('PersonalRoadmapService', () => {
       .rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
   });
 
+  it('prepares V2 Item Add against the exact owner target and server catalog provenance without changing data', async () => {
+    const { service, plan, prisma } = serviceWith();
+    plan.document = { ...blankDoc, placements: [{ id: 'canonical.java', ref: { kind: 'CANONICAL', itemId: 'java' },
+      groupId: blankDoc.groups[0].id, order: 0, importance: 'REQUIRED', context: '' }] };
+    const sourceRoadmap = { id: 'roadmap.backend', status: 'SUPPORTED', placements: [
+      { id: 'placement.docker', itemId: 'docker', groupId: 'group.source', order: 0, importance: 'RECOMMENDED' },
+    ], relations: [] };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { id: 'catalog-v1', roadmaps: [sourceRoadmap],
+      items: [{ id: 'docker', title: 'Docker', summary: 'Containers' }], sources: [], resources: [], itemResourceMappings: [] } } as any);
+    const recipe = { schemaVersion: 2 as const, commandId, planId, expectedRevision: 1, mode: 'ITEM_ADD' as const, itemId: 'docker',
+      sourceRoadmapId: 'roadmap.backend', sourcePlacementId: 'placement.docker', groupId: blankDoc.groups[0].id,
+      importance: 'RECOMMENDED' as const, context: 'Container practice' };
+
+    const prepared = await service.prepareAgentEdit('learner-a', recipe);
+    expect(prepared.preview.operation).toMatchObject({ kind: 'ITEM_ADD', addedPlacement: { placementId: 'canonical.docker', itemId: 'docker' } });
+    expect(prepared.saveInput).toMatchObject({ expectedRevision: 1, originRequests: [{ placementId: 'canonical.docker',
+      roadmapId: 'roadmap.backend', sourcePlacementId: 'placement.docker' }] });
+    expect(prepared.saveInput.document.placements.find((placement: any) => placement.id === 'canonical.docker')).toMatchObject({
+      ref: { kind: 'CANONICAL', itemId: 'docker' }, groupId: blankDoc.groups[0].id, context: 'Container practice',
+    });
+    expect(prepared.saveInput.document.placements.find((placement: any) => placement.id === 'canonical.docker')?.origin).toBeUndefined();
+    expect(prepared.sourceFingerprint).toMatch(/^[a-f0-9]{64}$/u);
+    expect(prepared.recipeHash).toMatch(/^[a-f0-9]{64}$/u);
+    expect(plan.revision).toBe(1);
+    expect(prisma.personalRoadmap.updateMany).not.toHaveBeenCalled();
+
+    await expect(service.prepareAgentEdit('learner-b', recipe)).rejects.toMatchObject({ code: 'PLAN_NOT_FOUND' });
+    await expect(service.prepareAgentEdit('learner-a', { ...recipe, planId: '2682db3a-7e53-4b86-b55c-11706c35e9b6' }))
+      .rejects.toMatchObject({ code: 'PLAN_NOT_FOUND' });
+    await expect(service.prepareAgentEdit('learner-a', { ...recipe, sourceRoadmapId: 'roadmap.other' })).rejects.toMatchObject({ code: 'INVALID_REFERENCE' });
+    plan.revision = 2;
+    await expect(service.prepareAgentEdit('learner-a', recipe)).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  });
+
+  it('aborts Item Add if the owner save snapshot sees changed source provenance', async () => {
+    const { service, plan, prisma } = serviceWith();
+    const sourceRoadmap = { id: 'roadmap.backend', status: 'SUPPORTED', placements: [
+      { id: 'placement.docker', itemId: 'docker', groupId: 'group.source', order: 0, importance: 'RECOMMENDED' },
+    ], relations: [] };
+    const catalog = (id: string) => ({ dataset: { id, roadmaps: [sourceRoadmap], items: [{ id: 'docker', title: 'Docker', summary: 'Containers' }],
+      sources: [], resources: [], itemResourceMappings: [] } } as any);
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockReset().mockResolvedValueOnce(catalog('catalog-before'))
+      .mockResolvedValueOnce(catalog('catalog-after'));
+    const recipe = { schemaVersion: 2 as const, commandId, planId, expectedRevision: 1, mode: 'ITEM_ADD' as const, itemId: 'docker',
+      sourceRoadmapId: 'roadmap.backend', sourcePlacementId: 'placement.docker', groupId: blankDoc.groups[0].id,
+      importance: 'RECOMMENDED' as const };
+    const prepared = await service.prepareAgentEdit('learner-a', recipe);
+    const boundary = { authorize: vi.fn(async () => undefined), afterReceipt: vi.fn(async () => undefined) } as any;
+
+    await expect(service.applyAgentEditWithBoundary('learner-a', prepared, boundary)).rejects.toMatchObject({ code: 'SOURCE_CHANGED' });
+    expect(boundary.authorize).not.toHaveBeenCalled();
+    expect(plan.revision).toBe(1);
+    expect(prisma.personalRoadmap.updateMany).not.toHaveBeenCalled();
+    expect(prisma.personalRoadmapCommand.create).not.toHaveBeenCalled();
+  });
+
   it('searches owned plans with title and public Item filters combined and omits private fields', async () => {
     const { service, plansList } = serviceWith();
     const plan = (id: string, title: string, status: 'ACTIVE' | 'ARCHIVED', itemId: string) => ({
@@ -1028,5 +1084,74 @@ describe('PersonalRoadmapService', () => {
       planId,
       revision: 2,
     });
+  });
+
+  it('prepares and applies V2 ITEM_ADD, ITEM_UPDATE, ITEM_REORDER, and ITEM_REMOVE with progress preservation, stale revision check, and idempotency', async () => {
+    const { service, plan, tx } = serviceWith();
+    const boundary = { authorize: vi.fn(async () => undefined), afterReceipt: vi.fn(async () => undefined) } as any;
+    const sourceRoadmap = {
+      id: 'roadmap.backend',
+      status: 'SUPPORTED',
+      placements: [{ id: 'placement.docker', itemId: 'docker', groupId: 'group.source', order: 0, importance: 'RECOMMENDED' }],
+      relations: [],
+    };
+    const itemMap: Record<string, { id: string; title: string; summary: string }> = {
+      java: { id: 'java', title: 'Java', summary: 'JVM basics' },
+      docker: { id: 'docker', title: 'Docker', summary: 'Containers' },
+    };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({
+      dataset: { id: 'catalog-v2', roadmaps: [sourceRoadmap], items: Object.values(itemMap), sources: [], resources: [], itemResourceMappings: [] },
+    } as any);
+    plan.document = {
+      ...blankDoc,
+      placements: [{ id: 'canonical.java', ref: { kind: 'CANONICAL' as const, itemId: 'java' }, groupId: blankDoc.groups[0].id, order: 0, importance: 'REQUIRED' as const, context: '' }],
+    };
+
+    const addCmdId = '11111111-1111-4111-8111-111111111111';
+    const addPrep = await service.prepareAgentEdit('learner-a', {
+      schemaVersion: 2, commandId: addCmdId, planId, expectedRevision: 1, mode: 'ITEM_ADD',
+      itemId: 'docker', sourceRoadmapId: 'roadmap.backend', sourcePlacementId: 'placement.docker',
+      groupId: blankDoc.groups[0].id, importance: 'RECOMMENDED', context: 'Practice containers',
+    });
+    const added = await service.applyAgentEditWithBoundary('learner-a', addPrep, boundary);
+    expect(added).toMatchObject({ planId, revision: 2, replayed: false });
+    expect(plan.document.placements.map((p: any) => p.id)).toEqual(['canonical.java', 'canonical.docker']);
+    expect(tx.personalRoadmapCommand.create).toHaveBeenCalledTimes(1);
+
+    const replayAdd = await service.applyAgentEditWithBoundary('learner-a', addPrep, boundary);
+    expect(replayAdd).toMatchObject({ planId, revision: 2, replayed: true });
+    expect(tx.personalRoadmapCommand.create).toHaveBeenCalledTimes(1);
+
+    await expect(service.prepareAgentEdit('learner-a', {
+      schemaVersion: 2, commandId: '22222222-2222-4222-8222-222222222222', planId, expectedRevision: 1,
+      mode: 'ITEM_UPDATE', placementId: 'canonical.docker', importance: 'REQUIRED', context: 'Must know',
+    })).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+
+    const updatePrep = await service.prepareAgentEdit('learner-a', {
+      schemaVersion: 2, commandId: '22222222-2222-4222-8222-222222222222', planId, expectedRevision: 2,
+      mode: 'ITEM_UPDATE', placementId: 'canonical.docker', importance: 'REQUIRED', context: 'Must know',
+    });
+    const updated = await service.applyAgentEditWithBoundary('learner-a', updatePrep, boundary);
+    expect(updated.revision).toBe(3);
+    expect(plan.document.placements.find((p: any) => p.id === 'canonical.docker')).toMatchObject({ importance: 'REQUIRED', context: 'Must know' });
+
+    const reorderPrep = await service.prepareAgentEdit('learner-a', {
+      schemaVersion: 2, commandId: '33333333-3333-4333-8333-333333333333', planId, expectedRevision: 3,
+      mode: 'ITEM_REORDER', groupId: blankDoc.groups[0].id, placementIdsInOrder: ['canonical.docker', 'canonical.java'],
+    });
+    const reordered = await service.applyAgentEditWithBoundary('learner-a', reorderPrep, boundary);
+    expect(reordered.revision).toBe(4);
+    expect(plan.document.placements.map((p: any) => p.id)).toEqual(['canonical.docker', 'canonical.java']);
+
+    const removePrep = await service.prepareAgentEdit('learner-a', {
+      schemaVersion: 2, commandId: '44444444-4444-4444-8444-444444444444', planId, expectedRevision: 4,
+      mode: 'ITEM_REMOVE', placementIds: ['canonical.docker'],
+    });
+    const removed = await service.applyAgentEditWithBoundary('learner-a', removePrep, boundary);
+    expect(removed.revision).toBe(5);
+    expect(plan.document.placements.map((p: any) => p.id)).toEqual(['canonical.java']);
+    expect(tx.roadmapItemProgress.deleteMany).not.toHaveBeenCalled();
+    expect(boundary.authorize).toHaveBeenCalledTimes(4);
+    expect(boundary.afterReceipt).toHaveBeenCalledTimes(4);
   });
 });

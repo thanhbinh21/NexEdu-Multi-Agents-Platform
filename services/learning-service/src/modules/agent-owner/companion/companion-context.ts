@@ -5,6 +5,8 @@ import type { TaskActor } from '../operator/operator-boundary.js';
 import {
   companionContextRefSchema,
   companionContextResolutionSchema,
+  companionLearnerFactsV1Schema,
+  personalRoadmapNextPlacement,
   COMPANION_BOUNDS,
 } from '@lms/types';
 import type {
@@ -304,10 +306,26 @@ export class CompanionContextResolver {
       || !Array.isArray(view.document.placements)) return null;
     const canonicalItemIds = view.document.placements.flatMap((placement: unknown) => isRecord(placement) && isRecord(placement.ref)
       && placement.ref.kind === 'CANONICAL' && typeof placement.ref.itemId === 'string' ? [placement.ref.itemId] : []);
-    const visible = { id: view.id, revision: view.revision, canonicalItemIds };
+    const placements = view.document.placements.flatMap(placement => placement.ref.kind === 'CANONICAL'
+      ? [{ id: placement.id, itemId: placement.ref.itemId }] : []);
+    const progress = isRecord(view.progress) ? view.progress : undefined;
+    const statuses = isRecord(progress?.statuses) ? progress.statuses : {};
+    const cursor = placements.find(placement => placement.id === progress?.cursorPlacementId);
+    const nextPlacementId = progress && Number.isSafeInteger(progress.progressRevision)
+      ? personalRoadmapNextPlacement(view.document, view.progress, view.resolutions) : null;
+    const next = placements.find(placement => placement.id === nextPlacementId);
+    const learnerFacts = progress && Number.isSafeInteger(progress.progressRevision)
+      ? companionLearnerFactsV1Schema.parse({ schemaVersion: 1, approvalRef: 'po-unified-personalization-development-20261204',
+        progressRevision: progress.progressRevision, total: placements.length,
+        completed: placements.filter(placement => statuses[placement.id] === 'COMPLETED').length,
+        inProgress: placements.filter(placement => statuses[placement.id] === 'LEARNING' || statuses[placement.id] === 'REVIEWED').length,
+        ...(cursor ? { cursorItemId: cursor.itemId } : {}), nextItemIds: next ? [next.itemId] : [],
+      }) : undefined;
+    const visible = { id: view.id, revision: view.revision, canonicalItemIds, ...(learnerFacts ? { learnerFacts } : {}) };
     const result = localOnly(ref, String(view.title), `Personal roadmap with ${canonicalItemIds.length} canonical placements; private content is omitted.`,
       hash(visible), source(ref.id, 'ROADMAP', 'owner roadmap structure'), LOCAL_OMISSIONS);
     result.freshness.roadmapRevision = Number(view.revision);
+    if (learnerFacts) result.learnerFacts = learnerFacts;
     return result;
   }
 

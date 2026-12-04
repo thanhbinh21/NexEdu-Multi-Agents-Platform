@@ -277,7 +277,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                 {itemView.kind === 'CANONICAL' && (
                   <Link
                     prefetch={false}
-                    href={`/my-roadmaps/operator?${new URLSearchParams({ contextKind: 'ITEM', id: itemView.view.item.id, roadmapId: planId, returnTo: `/my-roadmaps/${planId}/items/${placementId}` })}`}
+                    href={`/ai?${new URLSearchParams({ contextKind: 'ITEM', id: itemView.view.item.id, roadmapId: planId, returnTo: `/my-roadmaps/${planId}/items/${placementId}` })}`}
                     className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary transition-colors hover:border-primary/40 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <Agent1Avatar className="size-4" />

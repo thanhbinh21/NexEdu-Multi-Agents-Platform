@@ -1,5 +1,8 @@
 # Agent 1 Final Closure Implementation Plan
 
+<!-- UNIFIED-AI-SUPERSESSION-20261203 -->
+> **SUPERSEDED for future AI product/architecture/backlog - PO decision 2026-12-03.** Use the [Unified NexEdu AI Learning Assistant Master Plan](NEXEDU-UNIFIED-AI-LEARNING-ASSISTANT-MASTER-PLAN.md). One user-facing AI with Main, internal specialists, capabilities and workflows replaces independent Agent 1/Agent 2 product plans. This document retains historical source findings, acceptance, recovery and execution ledgers; it grants no continuation or LIVE allowance. Prior Single-Agent-only and SSRC-preservation-as-architecture-constraint recommendations are superseded; scientific records/results remain preserved. New work is research/design/planning only until separately authorized.
+
 <!-- FINAL-V1-PLAN-20-START -->
 ## 20. Post Tech Lead Review — PO Decision & Targeted Closure Plan — 2026-11-19
 

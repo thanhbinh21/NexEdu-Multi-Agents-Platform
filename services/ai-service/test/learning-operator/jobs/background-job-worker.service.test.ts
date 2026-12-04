@@ -14,6 +14,24 @@ const envelope = { event_id: `${job.jobId}:1`, event_type: 'ai.background.jobs.v
 const lease = { taskId: job.targetId, ownerId: '33333333-3333-4333-8333-333333333333', leaseToken: 9,
   workerSlot: 1, writerGeneration: job.writerGeneration };
 
+it('dispatches each v4 locator only to the unified child handler and acknowledges old deliveries', async () => {
+  for (const kind of ['RUN_CHILD', 'JOIN_CHILD']) {
+    const data = { ...job, schemaVersion: 4, workflowEpoch: 3, kind };
+    const fixture = workerFixture();
+    Object.assign(fixture.outbox, { schemaVersion: 4, status: 'V4', job: data });
+    const handle = vi.fn();
+    Object.assign(fixture.worker, { childTasks: { handle } });
+    const message = JSON.stringify({ ...envelope, data });
+    const source = { topic: envelope.event_type, partition: 0, offset: '4' };
+    expect(await fixture.worker.handle(message, source)).toBe('ACK');
+    expect(handle).toHaveBeenCalledTimes(1);
+    fixture.outbox.deliveryRevision++;
+    expect(await fixture.worker.handle(message, source)).toBe('ACK');
+    expect(handle).toHaveBeenCalledTimes(1);
+    expect(fixture.tasks.claim).not.toHaveBeenCalled();
+  }
+});
+
 function workerFixture(recovery?: { afterRun: (job: unknown, lease: unknown) => Promise<'HANDLED' | 'NOOP' | 'HOLD'> },
   role: 'api' | 'dispatcher' | 'worker' | 'combined' = 'api',
   consumerFactory?: (groupId: string) => Promise<any>, qualificationRuntime?: any) {

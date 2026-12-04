@@ -52,6 +52,7 @@ const fieldLabels: Record<string, string> = {
   resourceIds: 'Tài liệu học', provenance: 'Nguồn gốc biên tập', topic: 'Chủ đề', derivation: 'Cách biên soạn',
   accessedAt: 'Ngày đối chiếu', sourceRevision: 'Phiên bản nguồn', editorId: 'Người biên tập',
   granularityRationale: 'Lý do chọn phạm vi', reviewQuestionRationale: 'Lý do chọn câu hỏi ôn tập',
+  code: 'Mã ví dụ', expectedResult: 'Kết quả mong đợi', options: 'Lựa chọn trắc nghiệm', correctOption: 'Vị trí đáp án đúng (0 trở đi)',
   groups: 'Nhóm nội dung', choiceSets: 'Lựa chọn thay thế', candidates: 'Phương án', branches: 'Nhánh lộ trình',
   placements: 'Kiến thức trong lộ trình', relations: 'Quan hệ tiên quyết', links: 'Lộ trình liên quan',
   coverageManifest: 'Độ phủ kết quả học', requirements: 'Chủ đề cần đáp ứng', mappings: 'Nội dung đáp ứng',
@@ -146,7 +147,7 @@ function createRow(name: string, path: string[], dataset: RoadmapDataset): unkno
   if (name === 'outcomes' && path.includes('coverageManifest')) return { id: draftId('coverage-outcome'), description: '', scopeOutcomeIds: [], status: 'MISSING', mappings: [] };
   if (name === 'outcomes') return { id: draftId('outcome'), description: '' };
   if (name === 'coreIdeas') return { id: draftId('idea'), title: '', explanation: '', sourceIds: [], outcomeIds: [] };
-  if (name === 'examples') return { title: '', explanation: '' };
+  if (name === 'examples') return { title: '', explanation: '', code: '', language: '', expectedResult: '' };
   if (name === 'reviewQuestions') return { id: draftId('question'), prompt: '', answer: '', explanation: '', coreIdeaIds: [] };
   if (name === 'practice') return { id: draftId('practice'), title: '', instructions: '', sourceIds: [] };
   if (name === 'learningReferences') return { sourceId: '', supports: '', coreIdeaIds: [] };
@@ -277,6 +278,9 @@ function Field({ name, value, path, dataset, onChange, depth = 0, readOnlyId, fo
   if (typeof value === 'object' && value !== null) {
     const row = value as Record<string, unknown>;
     const isPlacement = path.includes('placements') && 'itemId' in row && 'groupId' in row;
+    const isReviewQuestion = path.at(-2) === 'reviewQuestions';
+    const isExample = path.at(-2) === 'examples';
+    const missingExampleFields = isExample && (['code', 'language', 'expectedResult'] as const).some(key => !(key in row));
     const addOptional = (key: 'branchId' | 'choiceMembership') => {
       onChange(key === 'branchId' ? { ...row, branchId: '' } : { ...row, choiceMembership: { choiceSetId: '', candidateId: '' } });
     };
@@ -320,6 +324,13 @@ function Field({ name, value, path, dataset, onChange, depth = 0, readOnlyId, fo
         onChange({ ...row, [key]: next });
       }} depth={depth + 1} readOnlyId={readOnlyId} focusPlacementId={focusPlacementId} />)}
       {name === 'content' && <div className="flex flex-wrap gap-2">{(['examples', 'reviewQuestions', 'practice', 'learningReferences'] as const).filter(section => !(section in row)).map(section => <Button key={section} type="button" variant="outline" size="sm" onClick={() => onChange({ ...row, [section]: [] })}>Thêm phần {labelFor(section).toLocaleLowerCase()}</Button>)}</div>}
+      {isExample && missingExampleFields && <Button type="button" variant="outline" size="sm" className="justify-self-start" onClick={() => onChange({ ...row, code: row.code ?? '', language: row.language ?? '', expectedResult: row.expectedResult ?? '' })}>Thêm mã ví dụ và kết quả mong đợi</Button>}
+      {isReviewQuestion && <Button type="button" variant="outline" size="sm" className="justify-self-start" onClick={() => {
+        const next = { ...row };
+        if ('options' in next) { delete next.options; delete next.correctOption; }
+        else { next.options = []; next.correctOption = 0; }
+        onChange(next);
+      }}>{'options' in row ? 'Bỏ lựa chọn trắc nghiệm' : 'Thêm lựa chọn trắc nghiệm'}</Button>}
       {isPlacement && <div className="flex flex-wrap gap-2">{!('branchId' in row) && <Button type="button" variant="outline" size="sm" onClick={() => addOptional('branchId')}>Gán vào branch</Button>}{!('choiceMembership' in row) && <Button type="button" variant="outline" size="sm" onClick={() => addOptional('choiceMembership')}>Gán vào choice set</Button>}{'branchId' in row && <Button type="button" variant="ghost" size="sm" onClick={() => removeOptional('branchId')}>Bỏ branch</Button>}{'choiceMembership' in row && <Button type="button" variant="ghost" size="sm" onClick={() => removeOptional('choiceMembership')}>Bỏ choice set</Button>}</div>}
     </fieldset>;
   }
@@ -336,11 +347,11 @@ function Field({ name, value, path, dataset, onChange, depth = 0, readOnlyId, fo
         ...(choices ?? []),
         ...(value && !(choices ?? []).some(option => option.value === value) ? [{ value, label: `${value} · ID không còn trong dataset` }] : []),
       ];
-      if (name === 'sourceId' || name === 'resourceId') return <SearchableReferenceSelect label={label} value={value} options={options} onChange={onChange as (value: string) => void} />;
+      if (name === 'sourceId' || name === 'resourceId' || name === 'itemId') return <SearchableReferenceSelect label={label} value={value} options={options} onChange={onChange as (value: string) => void} />;
       return <label className="grid gap-1.5 text-sm font-medium"><span>{label}</span><Select disabled={options.length === 0} className="h-10 w-full rounded-lg border border-input bg-background px-3 font-normal disabled:opacity-60" value={value} onChange={event => onChange(event.target.value)}><option value="">Chọn {label.toLocaleLowerCase()}</option>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select><span className="text-xs font-normal text-muted-foreground">{options.length ? 'ID được giới hạn trong các lựa chọn hiện có; validator kiểm tra liên kết trước khi lưu.' : 'Chưa có bản ghi tham chiếu để chọn.'}</span></label>;
     }
   }
-  const longText = typeof value === 'string' && (value.length > 120 || ['description', 'explanation', 'instructions', 'supports', 'reason', 'useBasis', 'context', 'scope', 'summary', 'answer', 'prompt', 'rationale'].includes(name));
+  const longText = typeof value === 'string' && (value.length > 120 || ['code', 'description', 'expectedResult', 'explanation', 'instructions', 'supports', 'reason', 'useBasis', 'context', 'scope', 'summary', 'answer', 'prompt', 'rationale'].includes(name));
   return <label className="grid gap-1.5 text-sm font-medium"><span>{label}</span>{longText
     ? <textarea className="min-h-24 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={String(value ?? '')} onChange={event => onChange(event.target.value)} aria-label={label} />
     : <input className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={String(value ?? '')} onChange={event => onChange(event.target.value)} aria-label={label} />}

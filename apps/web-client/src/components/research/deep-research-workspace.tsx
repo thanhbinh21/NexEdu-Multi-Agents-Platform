@@ -11,7 +11,6 @@ import {
   Monitor,
   Moon,
   PanelLeft,
-  Plus,
   ShieldAlert,
   Sparkles,
   Sun,
@@ -33,55 +32,15 @@ import { useHydrated } from '@/hooks/use-hydrated';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { cn } from '@/lib/utils';
 import { usePersonalActorId } from '../roadmap/personal/editor/personal-draft-provider';
-import { useDeepResearch, type StartDeepResearchParams } from '../roadmap/personal/operator/use-deep-research';
+import { useDeepResearch } from '../roadmap/personal/operator/use-deep-research';
 import { ResearchRequestMessage } from './research-request-message';
 import { ResearchHistoryItem } from '../roadmap/personal/operator/research/research-history-list';
 import { dismissTerminalTask, isActiveResearchStatus } from './research-background-bus';
-import { ResearchForm } from '../roadmap/personal/operator/research/research-form';
 import { ResearchProgress } from '../roadmap/personal/operator/research/research-progress';
 import {
   buildBlueprintMarkdown,
   ResearchResultSummary,
 } from '../roadmap/personal/operator/research/research-result-summary';
-import {
-  buildRetryDraftFromTask,
-  type ResearchRetryDraft,
-} from '../roadmap/personal/operator/research/research-labels';
-
-const STARTER_RESEARCH_PROMPTS: ReadonlyArray<{
-  label: string;
-  goal: string;
-  seeds?: string[];
-  researchMode?: 'APP_BLUEPRINT' | 'TECH_DECISION';
-}> = [
-  {
-    label: 'SQLite hay PostgreSQL cho ứng dụng nhỏ?',
-    goal: 'So sánh PostgreSQL 16 và SQLite cho hệ thống quản lý học tập quy mô nhỏ với ngân sách miễn phí.',
-  },
-  {
-    label: 'Ứng dụng đặt lịch nên có kiến trúc nào?',
-    goal: 'Thiết kế kiến trúc ứng dụng đặt lịch học tập trực tuyến cho nhóm 2 người trong 6 tuần.',
-  },
-  {
-    label: 'Xây REST API cần những kỹ năng gì?',
-    goal: 'Xác định các kỹ năng cốt lõi và lộ trình học để xây dựng REST API an toàn theo chuẩn OWASP.',
-  },
-  {
-    label: 'SSRC Demo: PostgreSQL 17 vs 16 (JSON_TABLE)',
-    goal: '[SSRC Demo] Kiểm tra cấu trúc hỗ trợ JSON_TABLE giữa PostgreSQL 17 và PostgreSQL 16 theo tài liệu chính thức.',
-    seeds: [
-      'https://www.postgresql.org/docs/17/functions-json.html',
-      'https://www.postgresql.org/docs/16/functions-json.html',
-    ],
-    researchMode: 'TECH_DECISION',
-  },
-  {
-    label: 'SSRC Demo: Hoãn kết luận khi thiếu bằng chứng (DEFER)',
-    goal: '[SSRC Demo] Kiểm tra cấu trúc tiêu chí bắt buộc chưa có bằng chứng khớp phạm vi (DEFER).',
-    seeds: ['https://www.postgresql.org/docs/17/functions-json.html'],
-    researchMode: 'TECH_DECISION',
-  },
-];
 
 function DeepResearchWorkspaceForActor({
   actorId,
@@ -94,10 +53,8 @@ function DeepResearchWorkspaceForActor({
   const { preference: themePreference, cyclePreference } = useAiWorkspaceTheme();
   const researchActivity = useResearchActivity();
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [composingNew, setComposingNew] = useState(!initialTaskId);
   const [preferredFormat, setPreferredFormat] = useState<'PDF' | 'MARKDOWN'>('PDF');
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
-  const [prefillDraft, setPrefillDraft] = useState<ResearchRetryDraft | null>(null);
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -107,7 +64,6 @@ function DeepResearchWorkspaceForActor({
       copyTimerRef.current = null;
     }
   }, []);
-  const [pendingRequest, setPendingRequest] = useState<StartDeepResearchParams | null>(null);
 
   const research = useDeepResearch({
     enabled: Boolean(actorId),
@@ -118,12 +74,12 @@ function DeepResearchWorkspaceForActor({
   });
 
   useEffect(() => {
-    if (!actorId || composingNew) return;
+    if (!actorId || !initialTaskId) return;
     const viewed = research.activeTask ?? research.displayedTask;
     if (viewed && !isActiveResearchStatus(viewed.status)) {
       dismissTerminalTask(actorId, viewed.id);
     }
-  }, [actorId, composingNew, research.activeTask, research.displayedTask]);
+  }, [actorId, initialTaskId, research.activeTask, research.displayedTask]);
 
   const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
   const handleOpenSidebar = useCallback(() => setSidebarOpen(true), []);
@@ -136,21 +92,8 @@ function DeepResearchWorkspaceForActor({
   );
 
   const handleSelectTask = (taskId: string) => {
-    setComposingNew(false);
-    setPendingRequest(null);
     research.setSelectedTaskId(taskId);
     syncTaskUrl(taskId);
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setSidebarOpen(false);
-    }
-  };
-
-  const handleNewResearch = () => {
-    setPendingRequest(null);
-    setPrefillDraft(null);
-    setComposingNew(true);
-    research.setSelectedTaskId(null);
-    syncTaskUrl(null);
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setSidebarOpen(false);
     }
@@ -172,25 +115,9 @@ function DeepResearchWorkspaceForActor({
     }
   };
 
-  const handleRetryWithConfig = (task: ResearchViewV1) => {
-    setPrefillDraft(buildRetryDraftFromTask(task, Date.now()));
-    setComposingNew(true);
-  };
-
-  const handleFollowUpResearch = (task: ResearchViewV1) => {
-    const baseDraft = buildRetryDraftFromTask(task, Date.now());
-    const nextHint = task.result?.nextCheck ? `\nTrọng tâm cần làm rõ thêm: ${task.result.nextCheck}` : '';
-    const goalText = `${task.goal}${nextHint}`.slice(0, 2_000);
-    setPrefillDraft({
-      ...baseDraft,
-      goal: goalText,
-    });
-    setComposingNew(true);
-  };
-
   const activeTask = research.activeTask;
-  const shownTask = composingNew ? null : research.displayedTask;
-  const showForm = Boolean(actorId && (composingNew || !shownTask));
+  const shownTask = initialTaskId ? research.displayedTask : null;
+  const showMigrationNotice = Boolean(actorId && !shownTask);
 
   const sidebarContent = (
     <>
@@ -218,14 +145,11 @@ function DeepResearchWorkspaceForActor({
       </div>
 
       <div className="pt-3 pb-2">
-        <Button
-          type="button"
-          className="h-9 w-full justify-start gap-2 text-xs font-semibold shadow-xs"
-          disabled={!actorId}
-          onClick={handleNewResearch}
-        >
-          <Plus className="size-4 shrink-0" aria-hidden="true" />
-          <span>Nghiên cứu mới</span>
+        <Button asChild className="h-9 w-full justify-start gap-2 text-xs font-semibold shadow-xs">
+          <Link href="/ai">
+            <MessageSquare className="size-4 shrink-0" aria-hidden="true" />
+            <span>Mở Trợ lý học tập NexEdu</span>
+          </Link>
         </Button>
       </div>
 
@@ -309,23 +233,19 @@ function DeepResearchWorkspaceForActor({
               </Link>
             </Button>
           )}
-          {actorId && !activeTask && !showForm ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={cn('h-8 shrink-0 gap-1.5 text-xs', sidebarOpen && 'md:hidden')}
-              onClick={handleNewResearch}
-            >
-              <Plus className="size-3.5 text-primary" aria-hidden="true" />
-              <span>Nghiên cứu mới</span>
+          {actorId ? (
+            <Button asChild variant="outline" size="sm" className={cn('h-8 shrink-0 gap-1.5 text-xs', sidebarOpen && 'md:hidden')}>
+              <Link href="/ai">
+                <MessageSquare className="size-3.5 text-primary" aria-hidden="true" />
+                <span>Mở NexEdu AI</span>
+              </Link>
             </Button>
           ) : null}
         </div>
       }
     >
       <div className="flex min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-10">
-        <div className={cn('mx-auto w-full max-w-4xl space-y-6', showForm && !pendingRequest && 'my-auto')}>
+        <div className={cn('mx-auto w-full max-w-4xl space-y-6', showMigrationNotice && 'my-auto')}>
           {!actorId ? (
             <div className="mx-auto max-w-2xl rounded-2xl border border-border/70 bg-card/90 p-6 shadow-xs backdrop-blur-md md:p-8">
               <div className="flex items-start gap-3.5">
@@ -381,84 +301,43 @@ function DeepResearchWorkspaceForActor({
                     </div>
                   )}
 
-                  {actorId && (
-                    <div hidden={!showForm || research.submitting} className="mx-auto max-w-3xl space-y-5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                  {showMigrationNotice && (
+                    <div
+                      data-testid="research-cutover-banner"
+                      className="mx-auto max-w-2xl rounded-2xl border border-border/70 bg-card/90 p-6 shadow-xs backdrop-blur-md md:p-8"
+                    >
+                      <div className="flex items-start gap-3.5">
+                        <Agent2Avatar className="size-11" />
                         <div>
-                          <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">Bạn muốn tìm hiểu điều gì?</h2>
-                          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-                            Mô tả yêu cầu bằng lời của bạn. Trợ lý tự xác định cách nghiên cứu và tổng hợp báo cáo có trích dẫn nguồn.
+                          <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                            Hợp nhất Trợ lý AI
+                          </span>
+                          <h2 className="mt-2 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+                            Nghiên cứu chuyên sâu đã chuyển sang NexEdu AI
+                          </h2>
+                          <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                            Tính năng tạo phiên nghiên cứu độc lập đã được hợp nhất vào Trợ lý học tập NexEdu (<code className="rounded bg-muted px-1 py-0.5 text-xs">/ai</code>). Tại đó bạn có thể hỏi đáp từ Catalog và tài liệu chính thức, ôn tập với Study Coach, phân tích chuyên sâu và lập My Roadmap trong một không gian duy nhất.
                           </p>
                         </div>
                       </div>
 
-                      <ResearchForm
-                        key={prefillDraft ? `prefill-${prefillDraft.key}` : 'default'}
-                        actorId={actorId}
-                        preferredFormat={preferredFormat}
-                        onPreferredFormatChange={setPreferredFormat}
-                        capabilities={research.capabilities}
-                        capabilitiesLoading={research.capabilitiesLoading}
-                        capabilitiesError={research.capabilitiesError}
-                        onReloadCapabilities={research.reloadCapabilities}
-                        submitting={research.submitting}
-                        disabledByActiveTask={Boolean(activeTask)}
-                        prefillDraft={prefillDraft}
-                        onStart={async (params) => {
-                          setPendingRequest(params);
-                          try {
-                            const created = await research.startResearch(params);
-                            if (created) {
-                              setComposingNew(false);
-                              setPrefillDraft(null);
-                              syncTaskUrl(created.id);
-                            }
-                            return created;
-                          } finally {
-                            setPendingRequest(null);
-                          }
-                        }}
-                      />
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                          <Sparkles className="size-3 text-primary" aria-hidden="true" />
-                          Gợi ý:
-                        </span>
-                        {STARTER_RESEARCH_PROMPTS.map((preset) => (
-                          <button
-                            key={preset.label}
-                            type="button"
-                            onClick={() =>
-                              setPrefillDraft({
-                                key: Date.now(),
-                                researchMode: preset.researchMode ?? 'APP_BLUEPRINT',
-                                goal: preset.goal,
-                                appType: '',
-                                teamSize: '',
-                                skillLevel: '',
-                                timeline: '',
-                                budget: '',
-                                scaleOrCompliance: '',
-                                versionConstraint: '',
-                                language: 'vi',
-                                customFields: [],
-                                seeds: preset.seeds ?? [],
-                              })
-                            }
-                            className="rounded-full border border-border/80 bg-card/85 px-2.5 py-1 text-[11px] font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary"
-                          >
-                            {preset.label}
-                          </button>
-                        ))}
+                      <div className="mt-5 rounded-xl border border-border/60 bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
+                        Toàn bộ lịch sử phiên nghiên cứu trước đây, liên kết <code className="rounded bg-background px-1 py-0.5">/research?task=…</code> và xuất báo cáo PDF/Markdown vẫn được giữ nguyên để bạn tra cứu bất kỳ lúc nào.
                       </div>
 
+                      <div className="mt-6 flex flex-wrap items-center gap-3">
+                        <Button asChild>
+                          <Link href="/ai">
+                            Mở Trợ lý học tập NexEdu
+                            <ArrowRight className="size-4" aria-hidden="true" />
+                          </Link>
+                        </Button>
+                        <Button asChild variant="outline">
+                          <Link href="/my-roadmaps">Xem My Roadmap</Link>
+                        </Button>
+                      </div>
                     </div>
                   )}
-
-                  {showForm && pendingRequest && <>
-                    <ResearchRequestMessage goal={pendingRequest.goal} language={pendingRequest.language} inputSnapshot={{ seeds: pendingRequest.seeds, additionalContext: pendingRequest.additionalContext, constraints: pendingRequest.constraints, versionConstraint: pendingRequest.versionConstraint }} />
-                    {research.submitting && <p role="status" className="flex items-center gap-3 text-sm text-muted-foreground"><Agent2Avatar className="size-8" /><Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />Đang phân tích yêu cầu...</p>}
-                  </>}
 
                   {shownTask && (
                     <div className="space-y-7">
@@ -468,7 +347,6 @@ function DeepResearchWorkspaceForActor({
                         isRunning={Boolean(activeTask && activeTask.id === shownTask.id)}
                         cancelling={research.cancelling}
                         onCancel={research.cancelResearch}
-                        onRetryWithConfig={handleRetryWithConfig}
                       />}
 
                       {shownTask.result && (
@@ -479,7 +357,6 @@ function DeepResearchWorkspaceForActor({
                           downloadingPdf={research.downloadingPdf}
                           onCopy={handleCopyMarkdown}
                           onDownloadPdf={research.downloadPdf}
-                          onAskFollowUp={shownTask.result.sources.length > 0 ? handleFollowUpResearch : undefined}
                           preferredFormat={preferredFormat}
                         />
                       )}

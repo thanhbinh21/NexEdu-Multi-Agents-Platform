@@ -274,6 +274,43 @@ describe('AI owner contracts', () => {
       privateNote: 'must not cross the owner preview boundary' } }).success).toBe(false);
   });
 
+  it('accepts only bounded V2 Personal Roadmap Item recipes with exact owner-bound targets', () => {
+    const common = { schemaVersion: 2, commandId, planId: requestId, expectedRevision: 4 };
+    const recipes = [
+      { ...common, mode: 'ITEM_ADD', itemId: 'item.docker', sourceRoadmapId: 'roadmap.backend',
+        sourcePlacementId: 'placement.docker', groupId: 'group.backend', importance: 'RECOMMENDED', context: 'Container practice' },
+      { ...common, mode: 'ITEM_REMOVE', placementIds: ['canonical.docker'] },
+      { ...common, mode: 'ITEM_UPDATE', placementId: 'canonical.docker', importance: 'OPTIONAL', context: 'Review later' },
+      { ...common, mode: 'ITEM_REORDER', groupId: 'group.backend', placementIdsInOrder: ['canonical.java', 'canonical.docker'] },
+      { ...common, mode: 'ITEM_UPDATE', placementId: 'private.11111111-1111-4111-8111-111111111111',
+        privateOverride: { title: 'Personal topic', description: 'A local note' } },
+    ] as const;
+
+    for (const recipe of recipes) {
+      expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3, recipe }).success)
+        .toBe(true);
+    }
+    expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: hash, kind: 'EDIT_OWNED_ROADMAP',
+      operations: ['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE'],
+      consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true }, profileVersion: 'profile-1' }).success).toBe(true);
+
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...recipes[0], canonicalTitle: 'forged' } }).success).toBe(false);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...recipes[0], actorId: 'other-user' } }).success).toBe(false);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...recipes[0], context: 'x'.repeat(5001) } }).success).toBe(false);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...recipes[2], reviewKey: 'answer' } }).success).toBe(false);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...recipes[2], content: { body: 'forged canonical content' } } }).success).toBe(false);
+    expect(ownerPrepareRequestSchema.safeParse({ taskId, operationId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { ...recipes[2], privateOverride: { id: 'retargeted-private-item', title: 'Changed identity' } } }).success).toBe(false);
+    expect(ownerAdmissionRequestSchema.safeParse({ taskId, requestId, requestHash: hash, kind: 'EDIT_OWNED_ROADMAP',
+      operations: ['ITEM_REMOVE', 'ITEM_REMOVE'], consent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true },
+      profileVersion: 'profile-1' }).success).toBe(false);
+  });
+
   it('binds up to five read-only context refs to the signed actor without requiring a task fence', () => {
     const actorId = 'nexedu-canonical-student-free';
     const refs = ['roadmap.java', 'roadmap.python', 'roadmap.sql', 'roadmap.react', 'roadmap.node']

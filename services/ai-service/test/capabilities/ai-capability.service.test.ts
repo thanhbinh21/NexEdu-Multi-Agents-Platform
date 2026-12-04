@@ -12,6 +12,8 @@ import { buildResearchLitePlan } from '../../src/learning-research/research-runn
 import { AGENT_ROUTING_POLICY_VERSION, AI_POLICY, deriveAgentRoutingRequirements, loadAiPolicy, loadDeepSeekServingProfile, type ProviderProfile } from '../../src/agent-core/policies/ai-policy.js';
 import * as developmentSessionMod from '../../src/agent-core/policies/development-session.js';
 import { AiProviderRegistry } from '../../src/infrastructure/llm/provider-registry.js';
+import { catalog, configured, configuredFor, ownerScopedCatalog } from '../agent-core/policies/canonical-routes.fixture.js';
+import type { AiInferenceIntentV1 } from '../../src/agent-core/policies/canonical-routes.js';
 import { assessResearchGoalCoverage, buildStandaloneResearchLiteBrief, selectResearchContextForGoals } from '../../src/learning-research/research-quality.js';
 import {
   RESEARCH_MODEL_DISPATCH_MAX_AGE_MS,
@@ -152,6 +154,196 @@ function request(requestId = randomUUID()): AiCapabilityRequest {
     deadlineAt: new Date(Date.now() + 30_000).toISOString(),
   };
 }
+
+describe('unified CPM dispatch and accounting', () => {
+  it.each(['settled','not-sent','unknown','missing-cost','stale-before-send','lost-fence','tampered-packet','child-takeover','managed-cost','scoped-context-mismatch','scoped-context-current',
+    'public-current','revoked','actor-passage','missing-validator','invalid-total','missing-count','alternate-consent','native-invalid-tool'] as const)('%s follows the durable fence',async mode => {
+    const now = Date.now(), deadline = new Date(now + 45_000);
+    const env = ['scoped-context-mismatch','scoped-context-current'].includes(mode) ? configuredFor(ownerScopedCatalog) : configured();
+    // Both slots have the same approved processor and consent, even though they are distinct bindings.
+    for (const key of Object.keys(env).filter(k => k.startsWith('NEXEDU_AI_PRIMARY_') && mode !== 'alternate-consent')) {
+      env[key.replace('PRIMARY_','SECONDARY_')] = env[key];
+    }
+    if (mode === 'alternate-consent') env.NEXEDU_AI_PRIMARY_LIMITS_JSON = JSON.stringify({...catalog.profiles[0]!.limits,maxOutputTokens:64});
+    const approved = ['scoped-context-mismatch','scoped-context-current'].includes(mode) ? ownerScopedCatalog
+      : mode === 'managed-cost' ? {...catalog,profiles:catalog.profiles.map(p => ({...p,costPolicy:'EXTERNALLY_MANAGED'}))}
+      : mode === 'native-invalid-tool' ? {...catalog,profiles:catalog.profiles.map(p => ({...p,
+        capabilities:{...p.capabilities,tools:true,structuredOutput:'JSON_SCHEMA'},options:{...p.options,unifiedWireMode:'NATIVE_TOOLS'}}))} : catalog;
+    if(mode==='native-invalid-tool') for(const slot of ['PRIMARY','SECONDARY']) {
+      const p=approved.profiles[slot==='PRIMARY'?0:1]!;
+      env[`NEXEDU_AI_${slot}_CAPABILITIES_JSON`]=JSON.stringify(p.capabilities);
+      env[`NEXEDU_AI_${slot}_OPTIONS_JSON`]=JSON.stringify(p.options);
+    }
+    const routes = loadAiPolicy(env,true,approved).canonicalRoutes!;
+    if (routes.status !== 'READY') throw Error('fixture');
+    const profiles = routes.candidates('GROUNDED_CHAT'), profile = profiles[0]!;
+    const consent = {accepted:true as const,profileVersion:profile.profileVersion,termsVersion:profile.termsVersion};
+    const intent: AiInferenceIntentV1 = {schemaVersion:1,requestId:randomUUID(),runId:randomUUID(),conversationId:randomUUID(),ownerId:'learner-a',
+      purpose:'MAIN',logicalStepId:'initial',runRevision:1,workflowEpoch:1,contextHash:'a'.repeat(64),taskClass:'GROUNDED_CHAT',
+      consent,outputSchemaRef:'ai.main.decision.v1',messages:[{role:'user',content:'Explain sorting.'}],maxOutputTokens:128,deadlineAt:deadline.toISOString(),
+      ...(['scoped-context-mismatch','scoped-context-current'].includes(mode)?{dataClass:'OWNER_SCOPED_READ' as const}:{}),
+      ...(mode==='native-invalid-tool'?{tools:[{name:'record_answer',description:'Prepare an answer for review.',parameters:{type:'object',properties:{
+        text:{type:'string'}},required:['text'],additionalProperties:false}}]}:{})};
+    const turnId = randomUUID(), goalHash = 'b'.repeat(64), policyVersion = 'test-policy-v1';
+    const contextPacket = {schemaVersion:1,packetId:randomUUID(),packetHash:intent.contextHash,ownerId:intent.ownerId,conversationId:intent.conversationId,
+      turnId,runId:intent.runId,purpose:'MAIN',goal:'Explain sorting',goalHash,constraints:[],selectedRefIds:[],candidateOrder:[],
+      passages:['public-current','revoked','actor-passage','missing-validator'].includes(mode) ? [{sourceRef:{schemaVersion:1,refId:'item-1',sourceOwner:'CATALOG',
+        entityId:'typescript',sectionLocator:'item.summary',contentFingerprint:'c'.repeat(64)},rights:{schemaVersion:1,
+        accessScope:mode === 'actor-passage' ? 'ACTOR' : 'PUBLIC',exportScope:'APPROVED',releaseStage:'CONTENT',fetchedAt:new Date(now).toISOString(),
+        expiresAt:deadline.toISOString()},text:'Sorting example.'}] : [],
+      ownerState:[],allowedCapabilities:['ANSWER'],omissions:[],policyVersion,termsVersion:consent.termsVersion,profileVersion:consent.profileVersion,
+      consentRevision:1,createdAt:new Date(now).toISOString(),expiresAt:deadline.toISOString()};
+    const {packetHash: _placeholder, ...contents} = contextPacket;
+    contextPacket.packetHash = intent.contextHash = serviceBodyHash(contents);
+    const run = {id:intent.runId,turnId,ownerId:intent.ownerId,conversationId:intent.conversationId,contextHash:intent.contextHash,goalHash,contextPacket,
+      engineVersion:'UNIFIED_V1',purpose:'MAIN',status:'RUNNING',revision:1,workflowEpoch:1,writerGeneration:1,profileVersion:consent.profileVersion,
+      termsVersion:consent.termsVersion,policyVersion,consentRevision:1,maxGenerates:6,reservedGenerates:1,usedGenerates:0,deadlineAt:deadline,payloadExpiresAt:deadline};
+    const childFence = mode === 'child-takeover' ? {taskId:randomUUID(),revision:1,workflowEpoch:1,leaseToken:1} : undefined;
+    if (childFence) Object.assign(intent,{purpose:'ANALYSIS',taskClass:'KNOWLEDGE_SYNTHESIS',outputSchemaRef:'ai.analysis.result.v1'});
+    const child = childFence ? {...childFence,id:childFence.taskId,purpose:'ANALYSIS',status:'RUNNING',parentRunId:run.id,
+      ownerId:run.ownerId,conversationId:run.conversationId,parentEpoch:run.workflowEpoch,contextHash:run.contextHash,profileVersion:run.profileVersion,
+      writerGeneration:1,deadlineAt:deadline,payloadExpiresAt:deadline,leaseUntil:deadline} : undefined;
+    const step = {run,child,requestHash:serviceBodyHash(intent),providerRequestId:intent.requestId,generateCount:1,status:'RESERVED',providerAttemptId:null};
+    const {prisma,requests,attempts} = memoryPrisma();
+    prisma.aiRunStepReservation = {findUnique:async () => step,updateMany:async ({data}:any) => {
+      Object.assign(step,data); return {count:1};
+    }};
+    prisma.learningCompanionConversation = {findUnique:async () => ({...run,status:'ACTIVE'})};
+    if (mode === 'lost-fence') {
+      let interrupted = false;
+      prisma.$transaction.mockImplementation(async (op:any) => {
+        const value = await op(prisma);
+        if (step.status === 'SENT' && !interrupted) { interrupted = true; throw Error('commit acknowledgement lost'); }
+        return value;
+      });
+    }
+    const registry = new AiProviderRegistry();
+    vi.spyOn(registry,'getUnifiedCandidates').mockReturnValue(profiles);
+    let sends = 0;
+    let sourceActive = true;
+    const generate = vi.fn(async (selected: ProviderProfile,_wire: string,_deadline: number,_signal: unknown,beforeSend: () => Promise<void>) => {
+      if (mode === 'not-sent' && selected.canonicalRoute!.slot === 'PRIMARY') {
+        throw new OpenAiCompatibleProviderError('GENERATE','REQUEST_LIMIT_EXCEEDED',undefined,'NOT_SENT');
+      }
+      if (mode === 'stale-before-send') run.revision++;
+      if (mode === 'tampered-packet') contextPacket.goal = 'Different unreviewed material';
+      if (child) child.leaseToken++;
+      if (mode === 'revoked') sourceActive = false;
+      await beforeSend();
+      sends++;
+      expect(step.status).toBe('SENT');
+      if (mode === 'unknown') throw new OpenAiCompatibleProviderError('GENERATE','TRANSPORT_FAILURE',undefined,'UNKNOWN');
+      if(mode==='native-invalid-tool') return {body:{model:selected.model,choices:[{finish_reason:'tool_calls',message:{content:null,tool_calls:[]}}],
+        usage:{prompt_tokens:20,completion_tokens:12,total_tokens:32,cost:'0.0001'}},responseHash:'d'.repeat(64)};
+      return {body:{model:selected.model,choices:[{finish_reason:'stop',message:{content:'{"schemaVersion":1,"kind":"ANSWER","text":"Sorted","sourceRefIds":[]}'}}],
+        usage:{prompt_tokens:20,...(mode === 'missing-count' ? {} : {completion_tokens:12}),...(mode === 'invalid-total' ? {total_tokens:1} : {}),
+          ...(['missing-cost','managed-cost'].includes(mode) ? {} : {cost:'0.0001'})}},responseHash:'c'.repeat(64)};
+    });
+    const cpm = new AiCapabilityService(prisma,registry,() => now,undefined,undefined,undefined,{generate} as never);
+    vi.spyOn(cpm as any,'isCacheAvailable').mockReturnValue(true);
+    if (mode === 'scoped-context-mismatch') {
+      await expect(cpm.submitUnifiedInference('ai-service',intent,['ai:companion:use'])).rejects.toMatchObject({code:'FORBIDDEN'});
+      expect(sends).toBe(0);
+      return;
+    }
+    if (mode === 'scoped-context-current') {
+      const consentProfile = await cpm.getUnifiedConsentProfile({taskClass:intent.taskClass,inputTokens:100,maxOutputTokens:128,deadlineAt:intent.deadlineAt,
+        wireBytes:1000,structuredOutput:'JSON_OBJECT',tools:false,streaming:false});
+      Object.assign(intent, { consent: { ...consent, profileVersion: consentProfile.profileVersion,
+        termsVersion: consentProfile.termsVersion, routeSet: consentProfile.routeSet } });
+      Object.assign(run, { profileVersion: consentProfile.profileVersion, termsVersion: consentProfile.termsVersion });
+      Object.assign(contextPacket, { profileVersion: consentProfile.profileVersion, termsVersion: consentProfile.termsVersion,
+        dataClass: 'OWNER_SCOPED_READ' });
+      const { packetHash: _old, ...updated } = contextPacket;
+      contextPacket.packetHash = run.contextHash = intent.contextHash = serviceBodyHash(updated);
+      Object.assign(step, { requestHash: serviceBodyHash(intent), providerRequestId: intent.requestId });
+    }
+    if (mode === 'alternate-consent') {
+      const consentProfile = await cpm.getUnifiedConsentProfile({taskClass:intent.taskClass,inputTokens:100,maxOutputTokens:128,deadlineAt:intent.deadlineAt,
+        wireBytes:1000,structuredOutput:'JSON_OBJECT',tools:false,streaming:false});
+      expect(consentProfile.routeSet.approvedRoutes).toEqual(expect.arrayContaining([
+        expect.objectContaining({slot:'PRIMARY',providerId:'alpha',modelId:'alpha-model',purposes:['MAIN','STUDY','ANALYSIS'],dataClasses:['GENERAL']}),
+        expect.objectContaining({slot:'SECONDARY',providerId:'beta',modelId:'beta-model',purposes:['MAIN','STUDY','ANALYSIS'],dataClasses:['GENERAL']}),
+      ]));
+      expect(consentProfile.routeSet.routeSetVersion).toBe(consentProfile.profileVersion);
+      expect(consentProfile.profileVersion).toMatch(/^processing-v1\.[a-f0-9]{32}$/u);
+      await expect(cpm.submitUnifiedInference('ai-service',intent,['ai:companion:use'])).rejects.toMatchObject({code:'CAPABILITY_UNAVAILABLE'});
+      expect(sends).toBe(0);
+      const secondConsent = {...consent,profileVersion:consentProfile.profileVersion,termsVersion:consentProfile.termsVersion,
+        routeSet:consentProfile.routeSet};
+      await expect(cpm.assertUnifiedConsentCurrent(secondConsent,intent.taskClass)).resolves.toMatchObject({routeSet:consentProfile.routeSet});
+      const tamperedRouteSet = {...secondConsent,routeSet:{...consentProfile.routeSet,approvedRoutes:consentProfile.routeSet.approvedRoutes.map((route,index) =>
+        index === 1 ? {...route,termsVersion:'stale-terms'} : route)}};
+      await expect(cpm.assertUnifiedConsentCurrent(tamperedRouteSet,intent.taskClass)).rejects.toMatchObject({code:'CONSENT_STALE'});
+      Object.assign(intent,{consent:secondConsent,requestId:randomUUID()});
+      contextPacket.profileVersion = run.profileVersion = secondConsent.profileVersion;
+      contextPacket.termsVersion = run.termsVersion = secondConsent.termsVersion;
+      const {packetHash: _old, ...updated} = contextPacket;
+      contextPacket.packetHash = run.contextHash = intent.contextHash = serviceBodyHash(updated);
+      Object.assign(step,{requestHash:serviceBodyHash(intent),providerRequestId:intent.requestId});
+      await expect(cpm.submitUnifiedInference('ai-service',intent,['ai:companion:use'])).resolves.toMatchObject({status:'SETTLED'});
+      expect(requests[0]?.routingSnapshot.resolvedRoute.slot).toBe('SECONDARY');
+      expect(sends).toBe(1);
+      return;
+    }
+    if (['public-current','revoked','actor-passage'].includes(mode)) cpm.registerUnifiedSourceRevalidation(async packet => {
+      expect(step.status).toBe('RESERVED');
+      expect(packet.packetHash).toBe(run.contextHash);
+      if (!sourceActive) throw Error('removed from source');
+      return packet;
+    });
+    if (mode === 'actor-passage') {
+      await expect(cpm.submitUnifiedInference('ai-service',intent,['ai:companion:use'])).rejects.toMatchObject({code:'FORBIDDEN'});
+      expect(sends).toBe(0);
+      return;
+    }
+    const view = await cpm.submitUnifiedInference('ai-service',intent,['ai:companion:use'],undefined,childFence);
+    if (mode === 'revoked' || mode === 'missing-validator') {
+      expect(view.status).toBe('FAILED');
+      expect(sends).toBe(0);
+      return;
+    }
+    if(mode==='native-invalid-tool') {
+      expect(view.status).toBe('FAILED');
+      expect(view.result).toBeUndefined();
+      expect(sends).toBe(1);
+      expect(attempts[0]?.dispatchState).toBe('SETTLED');
+      return;
+    }
+    if (mode === 'invalid-total' || mode === 'missing-count') {
+      expect(attempts[0]).toMatchObject({dispatchState:'UNKNOWN',observedInputTokens:null,observedOutputTokens:null,observedUsdMicros:100n});
+      const second = {...intent,requestId:randomUUID(),logicalStepId:'followup'};
+      Object.assign(step,{requestHash:serviceBodyHash(second),providerRequestId:second.requestId,status:'RESERVED',providerAttemptId:null});
+      await expect(cpm.submitUnifiedInference('ai-service',second,['ai:companion:use'])).rejects.toBeDefined();
+      expect(sends).toBe(1);
+      return;
+    }
+    const success = ['settled','not-sent','managed-cost','public-current','scoped-context-current'].includes(mode);
+    expect(view.status).toBe(success ? 'SETTLED' : ['stale-before-send','tampered-packet','child-takeover'].includes(mode) ? 'FAILED' : 'UNKNOWN');
+    expect(sends).toBe(['stale-before-send','lost-fence','tampered-packet','child-takeover'].includes(mode) ? 0 : 1);
+    if (mode === 'scoped-context-current') {
+      expect(intent.dataClass).toBe('OWNER_SCOPED_READ');
+      expect(requests[0]?.inputHash).toBe(serviceBodyHash(intent));
+      expect(requests[0]?.routingSnapshot.resolvedRoute.dataClasses).toContain('OWNER_SCOPED_READ');
+    }
+    if (mode === 'managed-cost') {
+      expect(attempts[0]?.observedUsdMicros).toBeNull();
+      expect((await cpm.getUsageProjection('ai-service',intent.requestId)).accountingCertainty).toBe('UNREPORTED_NONZERO_POSSIBLE');
+    }
+    expect(requests[0]?.routingSnapshot).toMatchObject({resolvedRoute:{slot:'PRIMARY',accountPoolId:'common-account'},runId:intent.runId});
+    expect(JSON.stringify(requests[0]?.routingSnapshot)).not.toContain('only-a-test');
+    if (mode === 'not-sent') {
+      expect(attempts.map(a => a.dispatchState)).toEqual(['NOT_SENT','SETTLED']);
+      expect(requests[1]?.routingSnapshot).toMatchObject({fallbackRootRequestId:intent.requestId,resolvedRoute:{slot:'SECONDARY'}});
+    }
+    if (mode === 'unknown' || mode === 'missing-cost') expect(attempts[0]?.dispatchState).toBe('UNKNOWN');
+    if (mode === 'lost-fence') expect(attempts).toHaveLength(1);
+    if (!['stale-before-send','lost-fence','tampered-packet','child-takeover'].includes(mode)) {
+      await cpm.submitUnifiedInference('ai-service',intent,['ai:companion:use']);
+      expect(sends).toBe(1);
+    }
+  });
+});
 
 describe('Vibi qualification dispatch', () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -402,6 +594,7 @@ function setup(overrides: { countTokens?: () => Promise<number>; generate?: () =
   };
   const profiles = {
     getCapabilityCandidates: vi.fn(() => [profile('project-test')]),
+    getUnifiedCandidates: vi.fn(() => []),
     getAgentRoutingProfiles: vi.fn(() => []),
     getCapabilityProfile: vi.fn(() => profile('project-test')),
     prepare: vi.fn(() => ({ kind: 'TEXT', generationBody: '{}', countTokensBody: '{}', maxOutputTokens: 128, inputEstimateTokens: 5 })),
@@ -414,6 +607,24 @@ function setup(overrides: { countTokens?: () => Promise<number>; generate?: () =
 
   return { service, ...store, quota, transport, wire, profiles };
 }
+
+describe('Unified AI runtime route projection', () => {
+  it('reports canonical slot identity and measured capacity without claiming upstream health', async () => {
+    const { service, profiles } = setup();
+    const canonical = loadAiPolicy(configured(), true, catalog).canonicalRoutes!;
+    (profiles.getUnifiedCandidates as any).mockImplementation((taskClass: any) => canonical.candidates(taskClass));
+    const inspectCapacity = vi.spyOn(service as any, 'inspectOpenAiCompatibleCapacity').mockResolvedValue({ ok: true });
+
+    const slots = await service.getUnifiedRuntimeRoutes();
+
+    expect(slots.map((slot) => slot.slot).sort()).toEqual(['PRIMARY', 'SECONDARY']);
+    expect(slots).toEqual(expect.arrayContaining([
+      expect.objectContaining({ slot: 'PRIMARY', configured: true, enabled: true, health: 'UNKNOWN', capacity: 'AVAILABLE' }),
+      expect.objectContaining({ slot: 'SECONDARY', configured: true, enabled: true, health: 'UNKNOWN', capacity: 'AVAILABLE' }),
+    ]));
+    expect(inspectCapacity).toHaveBeenCalledTimes(2);
+  });
+});
 
 function researchMarkerHarness(opts: {
   phase?: 'PLAN' | 'DECIDE' | 'SYNTH';
@@ -1118,6 +1329,57 @@ describe('central AI capability requests', () => {
     });
     await expect((service as any).inspectOpenAiCompatibleCapacity(prisma, profile, pool, 101)).resolves.toMatchObject({
       ok: false, kind: 'REQUEST_TOO_LARGE', maxWindowTokens: 100,
+    });
+  });
+
+  it('scopes canonicalRoute UNKNOWN hold check cleanly for EXTERNALLY_MANAGED vs metered routes', async () => {
+    const { service, prisma, attempts } = setup();
+    const now = Date.now();
+    const externalRoute = {
+      ...profile('shared-deepseek'),
+      provider: 'openai-compatible',
+      accountAlias: 'shared-deepseek',
+      accountMaxConcurrency: 2,
+      limits: { rpm: 30, tpm: 60_000 },
+      canonicalRoute: { profileId: 'deepseek-v4-flash-dev', costPolicy: 'EXTERNALLY_MANAGED' },
+    } as unknown as ProviderProfile;
+    const pool = (service as any).providerAccountPool(externalRoute);
+    attempts.push({
+      id: 'expired-unknown-21h',
+      quotaPool: pool,
+      phase: 'GENERATE',
+      dispatchState: 'UNKNOWN',
+      deadlineAt: new Date(now - 75_600_000),
+      outcome: 'GENERATE_DEEPSEEK_BAD_REQUEST_HTTP_400',
+    });
+    prisma.aiProviderAttempt.findFirst.mockImplementation(async (args: any) => {
+      if (args?.where?.dispatchState === 'UNKNOWN') {
+        const gt = args.where.deadlineAt?.gt as Date | undefined;
+        return attempts.find(a => a.dispatchState === 'UNKNOWN' && (!gt || a.deadlineAt > gt)) ?? null;
+      }
+      return null;
+    });
+
+    await expect((service as any).inspectOpenAiCompatibleCapacity(prisma, externalRoute, pool, 500)).resolves.toMatchObject({ ok: true });
+
+    const meteredRoute = {
+      ...externalRoute,
+      canonicalRoute: { profileId: 'metered-dev', costPolicy: 'LOCAL_PRICING_REQUIRED' },
+    } as unknown as ProviderProfile;
+    await expect((service as any).inspectOpenAiCompatibleCapacity(prisma, meteredRoute, pool, 500)).resolves.toMatchObject({
+      ok: false, kind: 'UNAVAILABLE', reason: 'COST_ANOMALY',
+    });
+
+    attempts.push({
+      id: 'active-unexpired-unknown',
+      quotaPool: pool,
+      phase: 'GENERATE',
+      dispatchState: 'UNKNOWN',
+      deadlineAt: new Date(now + 30_000),
+      outcome: 'GENERATE_DEEPSEEK_CALLER_ABORTED_HTTP_200',
+    });
+    await expect((service as any).inspectOpenAiCompatibleCapacity(prisma, externalRoute, pool, 500)).resolves.toMatchObject({
+      ok: false, kind: 'UNAVAILABLE', reason: 'COST_ANOMALY',
     });
   });
 

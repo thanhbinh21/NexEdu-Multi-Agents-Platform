@@ -1,4 +1,182 @@
+import {
+  companionContextRefSchema,
+  normalizeReturnIntent,
+  type AiUnifiedHistoryRefV1,
+  type AiUnifiedTaskRefV1,
+  type CompanionContextRef,
+  type OwnerRoadmapActionOperation,
+  type PersonalRoadmapItemActionPreviewV2,
+  type PersonalRoadmapView,
+  type RoadmapDataset,
+} from '@lms/types';
 import { isOperatorTaskId } from './learning-operator-state';
+
+const unifiedFocusKinds = ['session', 'artifact', 'job', 'workflow'] as const;
+
+export type UnifiedWorkspaceFocus = { kind: (typeof unifiedFocusKinds)[number]; id: string };
+export type UnifiedWorkspaceFocusSourceKind = 'session' | 'artifact';
+export type UnifiedWorkspaceFocusSource = { id: string; label: string };
+export type UnifiedWorkspaceFocusSources = {
+  conversationId: string;
+  session?: UnifiedWorkspaceFocusSource;
+  artifact?: UnifiedWorkspaceFocusSource;
+};
+export type UnifiedWorkspaceFocusSourceSelection = {
+  kind: UnifiedWorkspaceFocusSourceKind;
+  conversationId: string;
+  id: string;
+  label: string;
+};
+export type ItemReorderEditPreview = {
+  planId: string;
+  revision: number;
+  operation: Extract<PersonalRoadmapItemActionPreviewV2['operation'], { kind: 'ITEM_REORDER' }>;
+};
+
+export function ownedEditMenuOperations(unified: boolean): OwnerRoadmapActionOperation[] {
+  return unified
+    ? ['RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER']
+    : ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS'];
+}
+
+export function resolveItemReorderPreviewLabels(
+  edit: ItemReorderEditPreview,
+  target: PersonalRoadmapView,
+  dataset: RoadmapDataset | null,
+): { placementLabels: Record<string, string>; groupLabels: Record<string, string> } | null {
+  const { operation } = edit;
+  if (target.id !== edit.planId || target.status !== 'ACTIVE' || target.revision !== edit.revision) return null;
+  const group = target.document.groups.find((row) => row.id === operation.groupId);
+  if (!group?.title.trim()) return null;
+
+  const placements = target.document.placements.filter((row) => row.groupId === operation.groupId);
+  const targetById = new Map(placements.map((row) => [row.id, row]));
+  const beforeById = new Map(operation.before.map((row) => [row.placementId, row]));
+  const afterById = new Map(operation.after.map((row) => [row.placementId, row]));
+  if (!placements.length || beforeById.size !== operation.before.length || afterById.size !== operation.after.length
+    || beforeById.size !== placements.length || afterById.size !== placements.length
+    || placements.some((row) => beforeById.get(row.id)?.order !== row.order || !afterById.has(row.id))) return null;
+
+  const placementLabels: Record<string, string> = {};
+  for (const placement of placements) {
+    const ref = placement.ref;
+    const title = ref.kind === 'CANONICAL'
+      ? target.resolutions.find((row) => row.itemId === ref.itemId)?.title
+        ?? dataset?.items.find((row) => row.id === ref.itemId)?.title
+      : target.document.privateItems.find((row) => row.id === ref.privateItemId)?.title;
+    if (!title?.trim()) return null;
+    placementLabels[placement.id] = title.trim();
+  }
+
+  return { placementLabels, groupLabels: { [group.id]: group.title.trim() } };
+}
+
+export function selectUnifiedWorkspaceFocusSource(
+  current: UnifiedWorkspaceFocusSources | null,
+  next: UnifiedWorkspaceFocusSourceSelection,
+): UnifiedWorkspaceFocusSources {
+  const sameConversation = current?.conversationId === next.conversationId;
+  const base = sameConversation ? current : { conversationId: next.conversationId };
+  return next.kind === 'session'
+    ? { ...base, session: { id: next.id, label: next.label } }
+    : { ...base, artifact: { id: next.id, label: next.label } };
+}
+
+export function clearUnifiedWorkspaceFocusSource(
+  current: UnifiedWorkspaceFocusSources | null,
+  kind: UnifiedWorkspaceFocusSourceKind,
+  id: string,
+): UnifiedWorkspaceFocusSources | null {
+  if (!current || current[kind]?.id !== id) return current;
+  return kind === 'session'
+    ? current.artifact ? { conversationId: current.conversationId, artifact: current.artifact } : null
+    : current.session ? { conversationId: current.conversationId, session: current.session } : null;
+}
+
+export function unifiedWorkspaceFocusRequestRefs(
+  sources: UnifiedWorkspaceFocusSources | null,
+  conversationId: string,
+): { selectedSessionId?: string; selectedArtifactId?: string } {
+  if (sources?.conversationId !== conversationId) return {};
+  return {
+    ...(sources.session ? { selectedSessionId: sources.session.id } : {}),
+    ...(sources.artifact ? { selectedArtifactId: sources.artifact.id } : {}),
+  };
+}
+
+export type UnifiedWorkspaceUrl = {
+  taskId?: string;
+  conversationId?: string;
+  requestRecoveryId?: string;
+  focus?: UnifiedWorkspaceFocus;
+  view?: 'history' | 'tasks' | 'preferences';
+  preselect?: CompanionContextRef;
+  returnTo?: string;
+  invalidMessage?: string;
+};
+
+export const workspaceLinkUnavailable = 'Không thể mở nội dung theo liên kết này.';
+
+export function unifiedHistoryHref(item: Pick<AiUnifiedHistoryRefV1, 'kind' | 'id' | 'conversationId'>): string | null {
+  if (item.kind === 'LEGACY_RESEARCH') return `/research?${new URLSearchParams({ task: item.id })}`;
+  if (item.kind === 'LEGACY_OPERATOR') return `/my-roadmaps/operator?${new URLSearchParams({ task: item.id })}`;
+  if (item.kind === 'CONVERSATION') return `/ai?${new URLSearchParams({ conversation: item.id })}`;
+  if (!item.conversationId) return null;
+  const key = item.kind === 'STUDY_SESSION' ? 'session' : item.kind === 'ARTIFACT' ? 'artifact' : 'job';
+  return `/ai?${new URLSearchParams({ conversation: item.conversationId, [key]: item.id })}`;
+}
+
+export function unifiedTaskHref(item: Pick<AiUnifiedTaskRefV1, 'id' | 'conversationId' | 'status' | 'artifactId'>): string {
+  const query = new URLSearchParams({ conversation: item.conversationId });
+  if (item.status === 'COMPLETED' && item.artifactId) query.set('artifact', item.artifactId);
+  else query.set('job', item.id);
+  return `/ai?${query}`;
+}
+
+export function canStartWorkspaceConversation(
+  engineVersion: 'UNIFIED_V1' | undefined,
+  capabilities: { enabled?: boolean; unifiedEnabled?: boolean; unifiedConsentProfile?: unknown } | null,
+): boolean {
+  return engineVersion === 'UNIFIED_V1'
+    ? capabilities?.unifiedEnabled === true && Boolean(capabilities.unifiedConsentProfile)
+    : capabilities?.enabled === true;
+}
+
+export function followWorkspaceUrlSelection(
+  navigation: { seen: string; mount: number; local: string },
+  selection: string,
+) {
+  if (navigation.seen === selection) return navigation;
+  return { seen: selection, mount: navigation.mount + (navigation.local === selection ? 0 : 1), local: '' };
+}
+
+export function parseUnifiedWorkspaceUrl(params: URLSearchParams): UnifiedWorkspaceUrl {
+  const query = params.toString();
+  if (!normalizeReturnIntent(query ? `/ai?${query}` : '/ai')) return { invalidMessage: workspaceLinkUnavailable };
+
+  const conversationId = params.get('conversation');
+  const taskId = params.get('task');
+  const requestRecoveryId = params.get('requestId');
+  const focusKind = unifiedFocusKinds.find((kind) => params.has(kind));
+  const focusId = focusKind ? params.get(focusKind) : null;
+  const view = params.get('view');
+  const returnTo = params.get('returnTo');
+  const contextKind = params.get('contextKind');
+  const context = contextKind && companionContextRefSchema.safeParse(contextKind === 'LESSON'
+    ? { kind: contextKind, courseId: params.get('courseId'), lessonId: params.get('lessonId') }
+    : { kind: contextKind, id: params.get('id'), ...(params.has('roadmapId') ? { roadmapId: params.get('roadmapId') } : {}) });
+  if (context && !context.success) return { invalidMessage: workspaceLinkUnavailable };
+
+  return {
+    ...(conversationId ? { conversationId } : {}),
+    ...(taskId ? { taskId } : {}),
+    ...(requestRecoveryId ? { requestRecoveryId } : {}),
+    ...(focusKind && focusId ? { focus: { kind: focusKind, id: focusId } } : {}),
+    ...(view === 'history' || view === 'tasks' || view === 'preferences' ? { view } : {}),
+    ...(returnTo ? { returnTo } : {}),
+    ...(context ? { preselect: context.data } : {}),
+  };
+}
 
 export type WorkspaceSelection =
   | { kind: 'empty' }
@@ -104,12 +282,14 @@ export function verifyWorkflowLinkage(input: {
   }>;
   loadedTaskOrigin?: { conversationId: string; turnId: string } | null;
 }): { linked: true; taskId: string } | { linked: false } {
-  if (input.loadedTaskOrigin?.conversationId === input.requestedConversationId) {
-    return { linked: true, taskId: input.requestedWorkflowTaskId };
+  if (input.loadedTaskOrigin) {
+    return input.loadedTaskOrigin.conversationId === input.requestedConversationId
+      ? { linked: true, taskId: input.requestedWorkflowTaskId }
+      : { linked: false };
   }
   const matchesLoadedTurn = input.loadedConversationTurns.some(
     (turn) =>
-      turn.actionRef?.taskId === input.requestedWorkflowTaskId
+      (turn.actionRef?.kind === 'ROADMAP' && turn.actionRef.taskId === input.requestedWorkflowTaskId)
       || turn.actionRecovery?.taskId === input.requestedWorkflowTaskId,
   );
   if (matchesLoadedTurn) {
@@ -198,7 +378,9 @@ export function shouldRenderStandaloneOperatorTask(input: {
 export function resolveWorkspaceHeaderTitle(input: {
   operatorTask: { proposal?: { title?: string } } | null | undefined;
   showStandaloneOperator: boolean;
+  workspaceTitle?: string;
 }): string {
+  if (input.workspaceTitle) return input.workspaceTitle;
   if (input.showStandaloneOperator && input.operatorTask?.proposal?.title) {
     return input.operatorTask.proposal.title;
   }

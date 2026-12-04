@@ -26,8 +26,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import type { ComposerIntent } from './agent-workspace-state';
-import { formatContextScope } from './companion-context-picker';
+import type { ComposerIntent, UnifiedWorkspaceFocusSourceKind, UnifiedWorkspaceFocusSources } from './agent-workspace-state';
+import { contextProviderDisclosure } from './companion-context-picker';
 import type { SelectedImageDraft } from './use-companion-session';
 
 export interface SlashCommandOption {
@@ -89,6 +89,7 @@ export interface AgentChatComposerProps {
   imagePolicy: CompanionCapabilities['imagePolicy'] | null;
   canAttachImages: boolean;
   selectedContexts: ResolvedCompanionContext[];
+  selectedFocusSources?: UnifiedWorkspaceFocusSources | null;
   selectedSkillIds: string[];
   catalog?: RoadmapCatalogSnapshot | null;
   feedbackTask: OperatorTaskView | null;
@@ -105,6 +106,7 @@ export interface AgentChatComposerProps {
   onToggleSkillId: (skillId: string) => void;
   onOpenContextPicker: () => void;
   onClearContext: (context: ResolvedCompanionContext) => void;
+  onClearFocusSource?: (kind: UnifiedWorkspaceFocusSourceKind, id: string) => void;
   onSelectImageFile: (file: File) => void;
   onClearImage: () => void;
   onToggleImageConsent: (accepted: boolean) => void;
@@ -127,6 +129,7 @@ export function AgentChatComposer({
   imagePolicy,
   canAttachImages,
   selectedContexts,
+  selectedFocusSources,
   selectedSkillIds,
   catalog,
   feedbackTask,
@@ -143,6 +146,7 @@ export function AgentChatComposer({
   onToggleSkillId,
   onOpenContextPicker,
   onClearContext,
+  onClearFocusSource,
   onSelectImageFile,
   onClearImage,
   onToggleImageConsent,
@@ -229,7 +233,7 @@ export function AgentChatComposer({
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium text-foreground">{context.title}</p>
                   <p className="truncate text-[11px] text-muted-foreground">
-                    {context.providerDisposition === 'LOCAL_ONLY' ? 'Chỉ dùng trong NexEdu; chưa gửi tới AI.' : formatContextScope(context.ref.kind, context.scope)}
+                    {contextProviderDisclosure(context)}
                   </p>
                 </div>
                 <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={onOpenContextPicker}>Đổi</Button>
@@ -243,6 +247,42 @@ export function AgentChatComposer({
                 </button>
               </div>
             ))}
+          </div>
+        )}
+
+        {selectedFocusSources && (selectedFocusSources.session || selectedFocusSources.artifact) && (
+          <div role="group" aria-label="Nguồn ôn tập và phân tích đã chọn" className="flex flex-wrap gap-2">
+            {selectedFocusSources.session && (
+              <div role="status" className="flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs sm:max-w-[48%]">
+                <span className="min-w-0 flex-1 truncate font-medium text-foreground">Phiên ôn tập: {selectedFocusSources.session.label}</span>
+                {onClearFocusSource && (
+                  <button
+                    type="button"
+                    aria-label="Bỏ phiên ôn tập đã chọn"
+                    className="rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => onClearFocusSource('session', selectedFocusSources.session!.id)}
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+            {selectedFocusSources.artifact && (
+              <div role="status" className="flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs sm:max-w-[48%]">
+                <span className="min-w-0 flex-1 truncate font-medium text-foreground">Kết quả phân tích: {selectedFocusSources.artifact.label}</span>
+                {onClearFocusSource && (
+                  <button
+                    type="button"
+                    aria-label="Bỏ kết quả phân tích đã chọn"
+                    className="rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => onClearFocusSource('artifact', selectedFocusSources.artifact!.id)}
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+            <p className="basis-full px-1 text-[11px] text-muted-foreground">Các nguồn đã chọn sẽ được kiểm tra lại cùng yêu cầu tiếp theo.</p>
           </div>
         )}
 

@@ -224,7 +224,7 @@ export class OperatorController {
         availabilityState,
         availabilityReason,
         createAuthorized,
-        supportedKinds: ['GOAL_TO_SKILLS'],
+        supportedKinds: ['GOAL_TO_SKILLS', 'EDIT_OWNED_ROADMAP'],
         allowApply: policy.allowApply,
         providerEnabled: policy.providerEnabled ?? false,
         provider: policy.provider?.id ?? 'disabled',
