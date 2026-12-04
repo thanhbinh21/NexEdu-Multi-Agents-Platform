@@ -31,15 +31,15 @@ const errors: Record<string, string> = { VIDEO_TOO_LONG: 'Video dài hơn 30 ph�
 const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 type GenerateCommand = { commandId: string; expectedRevision: number; language: 'vi' | 'en' | 'auto'; providerConsent: true };
 
-export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftRevision, onRevisionChange }: {
-  courseId: string; lessonId: string; mediaAssetId?: string | null; draftRevision: number; onRevisionChange: (revision: number) => void;
+export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftRevision, onRevisionChange, privateContent = false }: {
+  courseId: string; lessonId: string; mediaAssetId?: string | null; draftRevision: number; onRevisionChange: (revision: number) => void; privateContent?: boolean;
 }) {
   const uid = useId(), video = useRef<HTMLVideoElement>(null), pendingCommand = useRef<GenerateCommand | null>(null);
   const [capability, setCapability] = useState<CreatorTranscriptionCapability | null>(null);
   const [data, setData] = useState<CreatorTranscriptList | null>(null);
   const [artifactId, setArtifactId] = useState(''), [segments, setSegments] = useState<CreatorTranscriptSegment[]>([]);
   const [manual, setManual] = useState(''), [dirty, setDirty] = useState(false);
-  const [language, setLanguage] = useState<'vi' | 'en' | 'auto'>('auto');
+  const [language, setLanguage] = useState<'vi' | 'en'>('vi');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loadError, setLoadError] = useState('');
   const [pollGeneration, setPollGeneration] = useState(0);
   const artifact = data?.transcripts.find(row => row.id === artifactId);
@@ -98,7 +98,11 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
       if (operation === 'save') {
         setArtifactId(result.data.transcriptId); setSegments(next?.transcripts.find(row => row.id === result.data!.transcriptId)?.segments || segments); setDirty(false);
       }
-      setMessage(operation === 'save' ? 'Đã lưu bản chỉnh sửa. Cần duyệt lại trước khi học viên xem.' : operation === 'select' ? 'Đã chọn bản dùng khi xuất bản.' : decision === 'APPROVED' ? 'Đã duyệt. Cần xuất bản phiên bản mới để cung cấp cho học viên.' : 'Đã từ chối transcript.');
+      setMessage(operation === 'save' ? 'Đã lưu bản chỉnh sửa. Cần duyệt lại trước khi học viên xem.' : operation === 'select'
+        ? privateContent ? 'Đã chọn transcript cho Content trong thư viện riêng.' : 'Đã chọn bản dùng khi xuất bản.'
+        : decision === 'APPROVED'
+          ? privateContent ? 'Đã duyệt transcript. Học viên chỉ xem qua lộ trình đã được cấp quyền.' : 'Đã duyệt. Cần xuất bản phiên bản mới để cung cấp cho học viên.'
+          : 'Đã từ chối transcript.');
     } catch { setMessage('Mất kết nối. Nội dung chỉnh sửa được giữ lại; tải trạng thái mới trước khi thao tác tiếp.'); }
     finally { setBusy(false); }
   };
@@ -137,8 +141,8 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
       {capability?.enabled && <>
         <p className="text-xs text-muted-foreground">Tối đa 30 phút/video · {capability.actorDailySeconds / 60} phút/Creator/ngày · {capability.projectDailySeconds / 60} phút/project/ngày UTC. Lượt gửi provider bị lỗi vẫn tính quota.</p>
         <label className="flex flex-col gap-1 text-sm" htmlFor={`${uid}-language`}>Ngôn ngữ audio
-          <Select id={`${uid}-language`} className="rounded-lg border border-input bg-background p-2" value={language} onChange={e => setLanguage(e.target.value as 'vi' | 'en' | 'auto')} disabled={busy || active}>
-            <option value="auto">Tự nhận diện / Việt–Anh</option><option value="vi">Tiếng Việt</option><option value="en">Tiếng Anh</option>
+          <Select id={`${uid}-language`} className="rounded-lg border border-input bg-background p-2" value={language} onChange={e => setLanguage(e.target.value as 'vi' | 'en')} disabled={busy || active}>
+            <option value="vi">Tiếng Việt</option><option value="en">Tiếng Anh</option>
           </Select>
         </label>
       </>}

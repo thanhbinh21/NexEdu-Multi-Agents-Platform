@@ -8,13 +8,14 @@ const provider = vi.hoisted(() => ({
 
 vi.mock('../../src/transcription/transcription-provider.js', () => ({
   GEMINI_TEXT_TRANSCRIPTION_MODEL: 'gemini-test-model',
-  MAX_TRANSCRIPTION_AUDIO_BYTES: 1024,
+  MAX_TRANSCRIPTION_AUDIO_BYTES: 25 * 1024 * 1024,
   transcribeGeminiCaptions: provider.transcribeGeminiCaptions,
   deleteGeminiFile: provider.deleteGeminiFile,
 }));
 
 import { AiTranscriptionError, AiTranscriptionService } from '../../src/transcription/ai-transcription.service.js';
 import { AiTranscriptionController } from '../../src/transcription/ai-transcription.controller.js';
+import { AiGovernanceService } from '../../src/capabilities/ai-governance.service.js';
 
 const input = {
   requestId: '11111111-1111-4111-8111-111111111111',
@@ -24,7 +25,7 @@ const input = {
   expectedModel: 'gemini-test-model',
 };
 
-function createHarness() {
+function createHarness(governance?: AiGovernanceService) {
   let row: Record<string, any> | undefined;
   const prisma: any = {
     aiTranscriptionRequest: {
@@ -48,7 +49,7 @@ function createHarness() {
   };
   prisma.$transaction = vi.fn(async (work: (tx: any) => unknown) => work({ ...prisma,
     $executeRaw: vi.fn(async () => 1) }));
-  return { service: new AiTranscriptionService(prisma as never), prisma, readRow: () => row };
+  return { service: new AiTranscriptionService(prisma as never, governance), prisma, readRow: () => row };
 }
 
 afterEach(() => {
@@ -69,6 +70,35 @@ describe('AI transcription request ownership and replay', () => {
 
   it('uses HTTP 200 for the successful transcription response envelope', () => {
     expect(Reflect.getMetadata(HTTP_CODE_METADATA, AiTranscriptionController.prototype.generate)).toBe(200);
+  });
+
+  it('uses its transcription profile when the injected governance manages only learner features', async () => {
+    configure();
+    const governance = new AiGovernanceService({} as never);
+    const { service, readRow } = createHarness(governance);
+    provider.transcribeGeminiCaptions.mockResolvedValue({ fullText: 'Xin chào', segments: [{ start: 0, end: 1, text: 'Xin chào' }] });
+
+    await expect(service.transcribe(input)).resolves.toMatchObject({ fullText: 'Xin chào' });
+    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+    expect(readRow()).toMatchObject({ status: 'COMPLETED' });
+  });
+
+  it('accepts multi-megabyte audio within the supported limit without overflowing validation', async () => {
+    configure();
+    const { service } = createHarness();
+    provider.transcribeGeminiCaptions.mockResolvedValue({ fullText: 'Xin chào', segments: [{ start: 0, end: 1, text: 'Xin chào' }] });
+
+    await expect(service.transcribe({ ...input, audioBase64: Buffer.alloc(4 * 1024 * 1024).toString('base64') }))
+      .resolves.toMatchObject({ fullText: 'Xin chào' });
+    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+  });
+
+  it.each(['Zg=', 'Zg===', 'Z g==', 'Zh==', '!!!!', ''])('rejects noncanonical audio without dispatch: %j', async (audioBase64) => {
+    configure();
+    const { service, prisma } = createHarness();
+    await expect(service.transcribe({ ...input, audioBase64 })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(provider.transcribeGeminiCaptions).not.toHaveBeenCalled();
+    expect(prisma.aiTranscriptionRequest.create).not.toHaveBeenCalled();
   });
 
   it('denies transcription provider work in qualification mode', async () => {

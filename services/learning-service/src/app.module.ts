@@ -13,9 +13,10 @@ import { CommunityModule } from './modules/community/community.module.js';
 import { RoadmapProgressModule } from './modules/roadmap-knowledge/roadmap/roadmap-progress.module.js';
 import { CareerIntelligenceModule } from './modules/roadmap-knowledge/career-intelligence/career-intelligence.module.js';
 import { AgentFacadeModule } from './modules/agent-owner/facade/agent-facade.module.js';
+import { CreatorPracticeSubmissionModule } from './modules/learning/creator-practice-submission/creator-practice-submission.module.js';
 
 @Module({
-  imports: [DrainModule,PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, RoadmapProgressModule, CareerIntelligenceModule, AgentFacadeModule, MetricsModule, CommunityModule],
+  imports: [DrainModule,PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, RoadmapProgressModule, CareerIntelligenceModule, AgentFacadeModule, MetricsModule, CommunityModule, CreatorPracticeSubmissionModule],
   controllers: [HealthController],
 })
 export class AppModule implements NestModule {

@@ -16,6 +16,7 @@ type CourseVersionMediaInfo = { versions: Array<{
   servingStatus: 'AVAILABLE' | 'UNAVAILABLE';
   publicationStatus: 'PUBLISHED' | 'RETIRED';
   isFree?: boolean;
+  enrollmentOnly?: boolean;
 }> };
 type EnrollmentStatus = { enrolled: boolean; courseVersionId: string | null; reason: string };
 
@@ -43,6 +44,7 @@ function isCourseVersionMediaInfo(value: unknown): value is CourseVersionMediaIn
     && ((version as Record<string, unknown>).publicationStatus === 'PUBLISHED'
       || (version as Record<string, unknown>).publicationStatus === 'RETIRED')
     && ((version as Record<string, unknown>).isFree === undefined || typeof (version as Record<string, unknown>).isFree === 'boolean')
+    && ((version as Record<string, unknown>).enrollmentOnly === undefined || typeof (version as Record<string, unknown>).enrollmentOnly === 'boolean')
     && ((version as Record<string, unknown>).servingStatus === 'AVAILABLE'
       || (version as Record<string, unknown>).servingStatus === 'UNAVAILABLE')
   ));
@@ -98,6 +100,9 @@ export class CourseAttachmentAuthorizationService {
       || typeof version.courseVersionId !== 'string' || !version.courseVersionId
       || !['AVAILABLE', 'UNAVAILABLE'].includes(version.servingStatus)
     ))) {
+      return { allowed: false, status: 503, message: 'Media version authorization data is invalid' };
+    }
+    if (references.data.versions.some((version) => version.enrollmentOnly === true && version.isFree === true)) {
       return { allowed: false, status: 503, message: 'Media version authorization data is invalid' };
     }
     // A single uploaded asset can be pinned by its original Skill and by one or

@@ -11,6 +11,7 @@ import { startPaymentOutboxWorker, stopPaymentOutboxWorker } from './lib/outbox.
 import { startPaymentNotificationOutboxWorker, stopPaymentNotificationOutboxWorker } from './lib/notification-outbox.js';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import { startEarningReleaseWorker, stopEarningReleaseWorker } from './lib/earnings-service.js';
+import { startOrderExpiryWorker, stopOrderExpiryWorker } from './lib/order-expiry.js';
 import { AppModule } from './app.module.js';
 import { PrismaService } from './prisma/prisma.service.js';
 import { PaymentExceptionFilter } from './common/filters/payment-exception.filter.js';
@@ -51,6 +52,7 @@ async function bootstrap(): Promise<void> {
   if (embeddedWorkersEnabled) {
     startPaymentNotificationOutboxWorker(prisma);
     startEarningReleaseWorker(prisma);
+    startOrderExpiryWorker(prisma);
   } else {
     logger.info('[PAYMENT-SERVICE] Embedded workers disabled for this process');
   }
@@ -74,7 +76,7 @@ async function bootstrap(): Promise<void> {
         });
         void listenerClosed.catch(() => undefined);
         const workers = drain.track(Promise.allSettled([
-          stopKafkaConsumers, stopEarningReleaseWorker, stopPaymentOutboxWorker, stopPaymentNotificationOutboxWorker
+          stopKafkaConsumers, stopEarningReleaseWorker, stopOrderExpiryWorker, stopPaymentOutboxWorker, stopPaymentNotificationOutboxWorker
         ].map(stop => stop())));
         if (!await drain.waitForDrain(18_000)) throw new Error('DRAIN_TIMEOUT');
         if ((await workers).some(result => result.status === 'rejected')) throw new Error('WORKER_DRAIN_FAILED');

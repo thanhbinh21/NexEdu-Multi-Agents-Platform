@@ -27,6 +27,7 @@ import { LessonReading } from '@/components/learning/lesson/lesson-reading';
 import { PdfLessonViewer } from '@/components/learning/lesson/pdf-lesson-viewer';
 import { CreatorPracticePanel } from '@/components/learning/lesson/creator-practice-panel';
 import { CreatorPathLessonWorkspace } from '@/components/learning/lesson/creator-path-lesson-workspace';
+import CreatorQaLessonPreview from '@/components/learning/lesson/creator-qa-lesson-preview';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
@@ -77,6 +78,10 @@ export default function LessonPage() {
   const requestedCreatorVersionId = searchParams.get('creatorVersionId') || searchParams.get('courseVersionId');
   const initialQaTimestamp = Number(searchParams.get('t'));
   const [qaSeekRequest, setQaSeekRequest] = useState<{ seconds: number; sequence: number }>();
+  const creatorQaQuestionId = searchParams.get('questionId') || '';
+  const isCreatorQaPreviewRequested = searchParams.get('creatorQaPreview') === '1';
+  const isCreatorQaPreview = isCreatorQaPreviewRequested
+    && /^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$/.test(creatorQaQuestionId);
   const isCreatorPathPreview = searchParams.get('creatorPathPreview') === '1';
   const creatorPathId = searchParams.get('creatorPathId') || undefined;
   const rawCreatorPathRevision = searchParams.get('creatorPathRevision');
@@ -121,6 +126,7 @@ export default function LessonPage() {
   }, [lessonId]);
 
   useEffect(() => {
+    if (isCreatorQaPreviewRequested) return;
     const context = parseCreatorPathReturnContext(origin);
     const pathId = context?.pathId ?? creatorPathId;
     const pathRevision = context?.pathRevision ?? creatorPathRevision;
@@ -188,7 +194,7 @@ export default function LessonPage() {
       if (active) setCreatorPathContext(null);
     });
     return () => { active = false; clearPathContext(); };
-  }, [courseId, creatorPathId, creatorPathRevision, origin, requestedCreatorVersionId, userId]);
+  }, [courseId, creatorPathId, creatorPathRevision, isCreatorQaPreviewRequested, origin, requestedCreatorVersionId, userId]);
 
   const fetchData = useCallback(async () => {
     const requestId = ++loadRequestId.current;
@@ -260,6 +266,7 @@ export default function LessonPage() {
   }, [courseId, lessonId, normalizedLessonId, origin, requestedCreatorResourceKey, requestedCreatorVersionId, creatorPathId, creatorPathRevision, router]);
 
   useEffect(() => {
+    if (isCreatorQaPreviewRequested) return;
     const timer = window.setTimeout(() => {
       setLoading(true);
       setCurrentTimeSec(undefined);
@@ -271,7 +278,7 @@ export default function LessonPage() {
       window.clearTimeout(timer);
       loadRequestId.current += 1;
     };
-  }, [fetchData, userId]);
+  }, [fetchData, isCreatorQaPreviewRequested, userId]);
 
   useEffect(() => {
     const scrollRegion = document.getElementById('learn-scroll-region');
@@ -316,13 +323,14 @@ export default function LessonPage() {
   }, [lesson, courseVersionId]);
 
   useEffect(() => {
+    if (isCreatorQaPreviewRequested) return;
     if (!lesson) return;
     const cancel = scheduleTask(() => { void requestMediaDelivery(); });
     return () => {
       deliveryRequestId.current += 1;
       cancel();
     };
-  }, [lesson, requestMediaDelivery]);
+  }, [isCreatorQaPreviewRequested, lesson, requestMediaDelivery]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -462,6 +470,15 @@ export default function LessonPage() {
   );
 
   const closeContentReader = () => router.push(readerReturnHref);
+
+  if (isCreatorQaPreviewRequested) {
+    if (!isCreatorQaPreview) {
+      return <div className="flex min-h-screen items-center justify-center px-4 text-center" role="alert">
+        <p className="text-sm font-semibold text-slate-700">Không thể xác nhận câu hỏi cần mở.</p>
+      </div>;
+    }
+    return <CreatorQaLessonPreview courseId={courseId} lessonId={lessonId} questionId={creatorQaQuestionId} />;
+  }
 
   if (loading && data && lesson) {
     const nextLesson = data.chapters.flatMap((chapter) => chapter.lessons).find((item) => item.id === normalizedLessonId);
@@ -723,6 +740,7 @@ export default function LessonPage() {
             lessonVersionId={lesson.lessonVersionId}
             practices={contentPractices}
             canSelfCheck={data.enrolled}
+            supportsSubmissions={data.course.creatorResourceKind === 'CONTENT'}
           />
           </div>
         ) : null}

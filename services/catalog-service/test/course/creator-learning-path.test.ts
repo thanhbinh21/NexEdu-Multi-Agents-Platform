@@ -257,6 +257,53 @@ describe('Creator learning path owner API service', () => {
     expect(tx.creatorLearningPathSubmission.update).not.toHaveBeenCalled();
   });
 
+  it('publishes an updated owned Content draft when republishing an existing Path revision', async () => {
+    const { service, prisma, tx, path } = setup();
+    const contentId = '11111111-1111-4111-8111-111111111111';
+    const document = {
+      schemaVersion: 2 as const, learningMode: 'FREE' as const,
+      title: 'Lộ trình đã đăng', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      stages: [{ id: 'stage-content', title: 'Nền tảng', entries: [{ id: 'entry-content', kind: 'CONTENT' as const, contentId, context: 'Bắt đầu tại đây.' }] }],
+    };
+    const current = { ...path, status: 'PUBLISHED', draftRevision: 4, draftDocument: document };
+    const contentDraft = {
+      creatorContentDocument: {
+        title: 'HTTP nền tảng', description: 'Một bài học về HTTP.', priceVnd: 0,
+        lesson: { stableLessonKey: 'lesson:http-basics', title: 'HTTP', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Requests.' } },
+        attachments: [{ title: 'Tài liệu bổ sung', filename: 'http-guide.pdf', mediaAssetId: '22222222-2222-4222-8222-222222222222' }],
+        practice: [],
+      },
+    };
+    const canonical = (value: unknown): string => {
+      if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+      if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+      return `{${Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(',')}}`;
+    };
+    const fingerprint = crypto.createHash('sha256').update(canonical(document)).digest('hex');
+    versions.preflight.mockReset().mockResolvedValue({ sourceFingerprint: 'updated-content-source', draftRevision: 7 });
+    versions.publish.mockReset().mockResolvedValue({ id: 'published-content-version' });
+    tx.creatorLearningPath.findFirst.mockResolvedValue(current);
+    tx.creatorLearningPath.update.mockImplementation(async ({ data }: any) => ({ ...current, ...data }));
+    tx.creatorLearningPathPublication.create.mockImplementation(async ({ data }: any) => ({ id: 'publication-4', ...data }));
+    prisma.course.findMany
+      .mockResolvedValueOnce([{ id: contentId, instructorId: actor.id }])
+      .mockResolvedValueOnce([{
+        id: contentId, instructorId: actor.id, status: 'PUBLISHED', authoringDraft: contentDraft,
+        chapters: [{ lessons: [{ duration: 60 }] }],
+      }]);
+
+    const result = await service.publish(actor, path.id, {
+      commandId: '55555555-5555-4555-8555-555555555555', expectedRevision: 4, expectedFingerprint: fingerprint,
+    });
+
+    expect(result).toMatchObject({ status: 'PUBLISHED', publicRevision: 4, replayed: false });
+    expect(versions.preflight).toHaveBeenCalledTimes(1);
+    expect(versions.preflight).toHaveBeenCalledWith(contentId, expect.objectContaining({ completionMode: 'CONTENT_ONLY' }));
+    expect(versions.publish).toHaveBeenCalledWith(contentId, expect.objectContaining({
+      expectedSourceFingerprint: 'updated-content-source', expectedDraftRevision: 7,
+    }));
+  });
+
   it('publishes the stable lesson key needed to resume owned Content from a Path', async () => {
     const { service, prisma, path } = setup();
     const avatar = '/demo/avatars/current.svg';

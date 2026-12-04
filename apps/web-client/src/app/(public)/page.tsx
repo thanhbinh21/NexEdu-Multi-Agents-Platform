@@ -16,11 +16,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { getRoadmapCatalog } from '@/app/actions/roadmap';
+import { listPublicCreatorLearningPathCardsAction } from '@/app/actions/creator-learning-path';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeFinalSecondaryCta, HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
 import { HeroLivingRoadmap } from '@/components/home/hero-living-roadmap';
 import { RoadmapDiscoveryTabs } from '@/components/home/roadmap-discovery-tabs';
+import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -62,15 +64,45 @@ async function FeaturedRoadmapsSection() {
   );
 }
 
-function CreatorSection() {
+async function CreatorSection() {
+  const result = await listPublicCreatorLearningPathCardsAction({ page: 1, limit: 6, sortBy: 'newest' });
+  const paths = result.success && result.data
+    ? result.data.items.filter((path) => path.schemaVersion === 2)
+    : null;
+
   return (
     <section className="space-y-5" aria-labelledby="creator-discovery-title">
-      <h2 id="creator-discovery-title" className="text-2xl font-bold text-foreground">Học cùng các Creator</h2>
-      <p className="text-sm text-muted-foreground">Khám phá tác giả và nội dung chia sẻ kinh nghiệm trên NexEdu.</p>
-      <div className="flex flex-wrap gap-3">
-        <Button asChild variant="outline"><Link href="/creators">Danh sách Creator</Link></Button>
-        <Button asChild variant="outline"><Link href="/contribute">Trở thành Creator</Link></Button>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <h2 id="creator-discovery-title" className="text-2xl font-bold text-foreground">Học cùng các Creator</h2>
+          <p className="text-sm text-muted-foreground">Khám phá lộ trình được biên soạn và xuất bản bởi các Creator trên NexEdu.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline"><Link href="/creator-paths">Xem tất cả lộ trình</Link></Button>
+          <Button asChild variant="outline"><Link href="/creators">Danh sách Creator</Link></Button>
+          <Button asChild variant="outline"><Link href="/contribute">Trở thành Creator</Link></Button>
+        </div>
       </div>
+
+      {paths === null ? (
+        <ErrorState
+          compact
+          title="Chưa tải được lộ trình Creator"
+          description="Bạn có thể thử tải lại để xem các lộ trình đã xuất bản."
+          action={<HomeRetryButton />}
+        />
+      ) : paths.length === 0 ? (
+        <EmptyState
+          compact
+          title="Chưa có lộ trình Creator để giới thiệu"
+          description="Hãy xem danh sách Creator hoặc quay lại sau để khám phá các lộ trình mới."
+          action={<Button asChild variant="outline"><Link href="/creators">Danh sách Creator</Link></Button>}
+        />
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <CreatorLearningPathCards paths={paths} headingLevel={3} />
+        </div>
+      )}
     </section>
   );
 }
@@ -318,6 +350,11 @@ export default function Home() {
         <FeaturedRoadmapsSection />
       </Suspense>
 
+      {/* SECTION 3B: PUBLISHED CREATOR PATHS */}
+      <Suspense fallback={<LoadingState compact title="Đang tải lộ trình Creator..." />}>
+        <CreatorSection />
+      </Suspense>
+
       {/* SECTION 4: HOW NEXEDU WORKS - CONNECTED 4-STEP VISUAL PIPELINE */}
       <section className="space-y-10" aria-labelledby="how-it-works-title">
         <div className="text-center max-w-3xl mx-auto space-y-3">
@@ -473,11 +510,6 @@ export default function Home() {
           </div>
         </div>
       </section>
-
-      {/* SECTION 5B: CREATOR VALUE */}
-      <Suspense fallback={<LoadingState compact title="Đang tải nội dung Creator..." />}>
-        <CreatorSection />
-      </Suspense>
 
       {/* SECTION 5C: 4 PILLARS OF TRANSPARENCY */}
       <section className="rounded-3xl border border-white/90 bg-white/80 p-8 shadow-lg shadow-blue-900/5 backdrop-blur-xl md:p-12">
